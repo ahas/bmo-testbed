@@ -485,7 +485,14 @@ impl<'a> Install<'a> {
     std::fs::create_dir_all(&kept).map_err(|why| why.to_string())?;
     std::fs::write(&beside, &manifest_bytes).map_err(|why| why.to_string())?;
 
-    if !archive.exists() {
+    // An archive kept from before is taken again only where its digest is the manifest's: the same name packed
+    // again holds other bytes.
+    let digest = manifest["sha256"].as_str().unwrap_or_default();
+    let kept_whole = std::fs::read(&archive).is_ok_and(|bytes| {
+      digest.is_empty() || format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&bytes)) == digest
+    });
+
+    if !kept_whole {
       let bytes = self.machine.channel_file(channel, &file)?;
 
       std::fs::write(&archive, bytes).map_err(|why| why.to_string())?;
