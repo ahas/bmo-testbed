@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use bmo_testbed_deploy::deployment::DeployPlaces;
 use bmo_testbed_deploy::expansion::{
-  TreeStore, build_target, committed_tree, idle_build_target, last_deployed_ms, lay_outside_trees,
-  lay_sibling_trees, remove_build_target,
+  Reach, TreeStore, build_target, clear_mirror_folder, committed_tree, idle_build_target, last_deployed_ms,
+  lay_outside_trees, lay_sibling_trees, mirrored, remove_build_target,
 };
 
 // A package standing in a folder, its library empty.
@@ -95,9 +95,14 @@ impl Laid {
   }
 
   fn lay(&self, tree: &Path, checkout: &Path) -> Result<Vec<String>, String> {
+    self.lay_reaching(tree, checkout, Reach::Chained)
+  }
+
+  fn lay_reaching(&self, tree: &Path, checkout: &Path, reach: Reach) -> Result<Vec<String>, String> {
     lay_outside_trees(
       tree,
       checkout,
+      reach,
       &TreeStore {
         store: &self.store,
         data_root: &self.data_root,
@@ -554,6 +559,92 @@ fn a_tree_a_named_sibling_names_by_a_path_is_laid_as_well() {
     "a dependency's dev-dependency is not followed"
   );
   assert!(resolves(&tree), "the build tree's whole graph resolves through the links");
+}
+
+// "The build tree stands at its checkout's own path, mirrored inside `deploy-expand`, and every link laid for it
+// stands inside that folder at its tree's own path"; "a tree named by a manifest of the workspace and again by
+// a manifest of a tree laid for it is one path only where every tree stands at its own place"
+#[test]
+fn a_chained_tree_two_manifests_name_is_one_path_inside_the_mirrored_folder() {
+  let root = tempfile::tempdir().unwrap();
+  let base = root.path().join("repos/work/bmo/base/text");
+  let lib = root.path().join("repos/work/kit/crates/lib");
+  let checkout = root.path().join("repos/work/bmo/services/app");
+  let folder = root.path().join("run/deploy-expand");
+  let tree = mirrored(&folder, &checkout);
+  // The app names the base and the library; the library names the base again, through a folder of its own.
+  let named = [("bmo-text", "../../base/text"), ("lib", "../../../kit/crates/lib")];
+  let laid = Laid::under(root.path());
+
+  package(&base, "bmo-text");
+  committed(&base);
+  package_naming(&lib, "lib", ("bmo-text", "../../../bmo/base/text"), ("probe", "../absent"));
+  app_on(&checkout, &named);
+  app_on(&tree, &named);
+
+  let heads = laid.lay(&tree, &checkout).unwrap();
+
+  assert_eq!(heads.len(), 2, "the base and the library, each laid once");
+  assert_eq!(symlink(&mirrored(&folder, &base)), Some(laid.committed_for(&base, &checkout)));
+  assert_eq!(symlink(&mirrored(&folder, &lib)), Some(laid.committed_for(&lib, &checkout)));
+  assert_eq!(
+    names(&root.path().join("run")),
+    ["deploy-expand", "deploy-trees"],
+    "nothing laid outside the folder"
+  );
+  assert!(resolves(&tree), "the base both manifests name is one package and the lock holds it");
+}
+
+// "A release lays the trees its own manifests name, and no further."
+#[test]
+fn a_named_reach_lays_the_trees_the_workspace_names_and_none_they_name_in_turn() {
+  let root = tempfile::tempdir().unwrap();
+  let middle = root.path().join("workspace/services/middle");
+  let far = root.path().join("workspace/services/far");
+  let checkout = root.path().join("workspace/services/app");
+  let tree = root.path().join("run/deploy-releases/0123456789ab");
+  let named = [("middle", "../middle")];
+  let laid = Laid::under(root.path());
+
+  sibling_workspace(&far, &["client"]);
+  package_naming(&middle, "middle", ("client", "../far/crates/client"), ("probe", "../absent"));
+  app_on(&checkout, &named);
+  app_on(&tree, &named);
+
+  let heads = laid.lay_reaching(&tree, &checkout, Reach::Named).unwrap();
+
+  assert_eq!(heads.len(), 1);
+  assert!(symlink(&root.path().join("run/deploy-releases/middle")).is_some());
+  assert!(
+    !root.path().join("run/deploy-releases/far").exists(),
+    "the tree the sibling names is not laid"
+  );
+}
+
+// "A folder `deploy-expand` that is itself a worktree is taken away, through the repository it belongs to,
+// before the build tree is made inside it."
+#[test]
+fn a_mirror_folder_standing_as_a_worktree_is_taken_away_and_any_other_left() {
+  let root = tempfile::tempdir().unwrap();
+  let repo = root.path().join("repo");
+  let folder = root.path().join("run/deploy-expand");
+  let plain = root.path().join("run/full-check");
+  let data_root = root.path().join("data");
+
+  package(&repo, "app");
+  committed(&repo);
+  git_in(&repo, &["worktree", "add", "-q", "--detach", &folder.to_string_lossy()]);
+  std::fs::create_dir_all(plain.join("kept")).unwrap();
+
+  clear_mirror_folder(&folder, &data_root, &runner()).unwrap();
+  clear_mirror_folder(&plain, &data_root, &runner()).unwrap();
+
+  assert!(!folder.exists());
+  assert!(
+    !git_in(&repo, &["worktree", "list"]).contains("deploy-expand"),
+    "its registration goes with it"
+  );
+  assert!(plain.join("kept").is_dir());
 }
 
 // "a link already on its committed tree is left as it is"
@@ -1015,7 +1106,7 @@ fn progress(places: &DeployPlaces, pid: u32, ended: bool) {
 }
 
 fn built(places: &DeployPlaces) -> PathBuf {
-  let target = build_target(&places.deploy_dir);
+  let target = build_target(&places.deploy_dir, &places.source);
 
   std::fs::create_dir_all(target.join("release")).unwrap();
   std::fs::write(target.join("release/app"), "built").unwrap();

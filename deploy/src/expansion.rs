@@ -1,7 +1,7 @@
-//! The build tree (docs/deploy.md, 「The releases」): `deploy-expand` beside the deploy tree, a detached
-//! worktree moved to each commit deployed, where the release build runs, so its own target directory keeps
-//! the build warm from one deployment to the next, until the prune takes it once the last deployment has
-//! outlived its span.
+//! The build tree (docs/deploy.md, 「The releases」): a detached worktree moved to each commit deployed,
+//! standing inside `deploy-expand` beside the deploy tree at the source checkout's own path, where the release
+//! build runs, so its own target directory keeps the build warm from one deployment to the next, until the
+//! prune takes it once the last deployment has outlived its span.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -24,17 +24,62 @@ use crate::unit::first_chars;
 /// Runs one command to its end in a directory: whether it passed, and what it printed on both streams.
 pub type CommandRun<'a> = &'a dyn Fn(&[String], &Path) -> Ran;
 
-/// The build tree: beside the deploy tree, named after it with `-expand`.
-pub fn expansion_tree(deploy_dir: &Path) -> PathBuf {
+/// The folder the build tree and the trees laid for it stand in: beside the deploy tree, named after it with
+/// `-expand`.
+pub fn expansion_folder(deploy_dir: &Path) -> PathBuf {
   beside(deploy_dir, "-expand")
+}
+
+/// The build tree of the deploy tree's deployments from `source`: inside its folder at the source's own path.
+pub fn expansion_tree(deploy_dir: &Path, source: &Path) -> PathBuf {
+  mirrored(&expansion_folder(deploy_dir), source)
+}
+
+/// Where a tree standing for `checkout` inside `folder` stands: at the checkout's own absolute path below the
+/// folder, so every tree laid for it at the path it has from the checkout stands inside the folder at its own
+/// path, and a path any manifest names resolves to one place (docs/deploy.md, 「The releases」).
+pub fn mirrored(folder: &Path, checkout: &Path) -> PathBuf {
+  let mut at = folder.to_path_buf();
+
+  at.extend(checkout.components().filter(|part| matches!(part, Component::Normal(_))));
+  at
+}
+
+/// The folder a tree standing for `checkout` was mirrored into, as `mirrored` puts it; none where the tree
+/// does not stand at the checkout's path.
+pub fn mirror_folder(tree: &Path, checkout: &Path) -> Option<PathBuf> {
+  let mut parts: Vec<Component<'_>> =
+    checkout.components().filter(|part| matches!(part, Component::Normal(_))).collect();
+  let mut folder = tree.to_path_buf();
+
+  while let Some(part) = parts.pop() {
+    if folder.file_name() != Some(part.as_os_str()) {
+      return None;
+    }
+
+    folder.pop();
+  }
+
+  Some(folder)
+}
+
+/// A folder a tree is to be mirrored into that stands as a worktree itself taken away through the repository
+/// it belongs to, so the tree is made inside an empty folder rather than inside another worktree; what git
+/// cannot take away goes through the guarded removal. A folder that is no worktree is left as it stands.
+pub fn clear_mirror_folder(folder: &Path, data_root: &Path, run: CommandRun<'_>) -> Result<(), String> {
+  if !folder.join(".git").exists() {
+    return Ok(());
+  }
+
+  discard_build_tree(folder, data_root, run)
 }
 
 /// The name of the build tree's target directory, which a move to another commit leaves standing.
 const TARGET_DIR: &str = "target";
 
 /// The build tree's target directory, where the release build keeps its output between deployments.
-pub fn build_target(deploy_dir: &Path) -> PathBuf {
-  expansion_tree(deploy_dir).join(TARGET_DIR)
+pub fn build_target(deploy_dir: &Path, source: &Path) -> PathBuf {
+  expansion_tree(deploy_dir, source).join(TARGET_DIR)
 }
 
 /// Whether a deployment of the deploy root is running: its progress record holds a run with no ending whose
@@ -56,7 +101,7 @@ pub fn last_deployed_ms(record: &Path) -> Option<i64> {
 /// releases」): the last deployment was laid down more than `span_ms` before `now`, and none is running. None
 /// where it stays, or there is none.
 pub fn idle_build_target(places: &DeployPlaces, now: i64, span_ms: i64) -> Option<PathBuf> {
-  let target = build_target(&places.deploy_dir);
+  let target = build_target(&places.deploy_dir, &places.source);
 
   (target.is_dir()
     && last_deployed_ms(&places.record).is_some_and(|at| at < now - span_ms)
@@ -307,15 +352,27 @@ fn empty_folder(folder: &Path, data_root: &Path) -> Result<(), String> {
   entries.flatten().try_for_each(|entry| remove_tree(&entry.path(), data_root))
 }
 
+/// How far a laying follows the trees a workspace names outside itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+  /// The trees the workspace's own manifests name, for a tree no Cargo build resolves in: a release, whose
+  /// binaries the build tree builds.
+  Named,
+  /// Those and every tree they name in turn, for a tree a Cargo build resolves in, standing at its checkout's
+  /// own path among the trees laid for it.
+  Chained,
+}
+
 /// The trees outside the repository a build of its workspace reads by a path, each as the root laid for it:
-/// those its manifests name and, followed until none is new, those the packages in them name in turn. A
+/// those its manifests name and, where the reach is chained, followed until none is new, those the packages in
+/// them name in turn. A
 /// member of another Cargo workspace is laid as its workspace root, a standalone package as itself; a tree
 /// inside another is reached through it and is not among them. Read from the checkout's workspace and its
 /// surroundings for the tree given.
-pub fn outside_roots(tree: &Path, checkout: &Path) -> Result<Vec<PathBuf>, String> {
+pub fn outside_roots(tree: &Path, checkout: &Path, reach: Reach) -> Result<Vec<PathBuf>, String> {
   let mut laid: Vec<PathBuf> = Vec::new();
 
-  for named in outside_trees(tree, checkout)? {
+  for named in outside_trees(tree, checkout, reach)? {
     let target = std::fs::canonicalize(&named).map_err(|why| {
       fill_shown(
         &DEPLOY.expansion.tree_absent,
@@ -350,6 +407,7 @@ pub fn outside_roots_at(
   tree: &Path,
   checkout: &Path,
   commit: &str,
+  reach: Reach,
   data_root: &Path,
   run: CommandRun<'_>,
 ) -> Result<Vec<PathBuf>, String> {
@@ -386,7 +444,7 @@ pub fn outside_roots_at(
 
   // The reading holds the commit's own files, its submodules left out: a workspace's members stand in the
   // repository itself, and bringing a submodule would clone it again for a reading of manifests alone.
-  let read = outside_roots(tree, &reading);
+  let read = outside_roots(tree, &reading, reach);
   let taken_away = take_reading_away(&reading, checkout, data_root, run);
   let roots = read?;
 
@@ -494,7 +552,8 @@ pub struct TreeStore<'a> {
 }
 
 /// The trees outside the repository a release build reads by a path — the base libraries and the sibling
-/// repositories' crates its manifests name, and every tree those name in turn — laid beside `tree` where
+/// repositories' crates its manifests name, and, where the reach is chained, every tree those name in turn —
+/// laid beside `tree` where
 /// those paths point, out of the checkout at the same place, each as a link into its repository's committed
 /// tree. A worktree of the repository carries nothing beside it, so a release built in one reads such a tree
 /// from a path only a link laid there makes.
@@ -511,10 +570,15 @@ pub struct TreeStore<'a> {
 /// no manifest until the trees its manifests name stand, and the checkout's surroundings are the one place
 /// they do.
 ///
+/// A tree a Cargo build resolves in stands at its checkout's own path inside a folder of its own (`mirrored`),
+/// so each tree laid at the path it has from the checkout stands at its own path, and a tree two manifests
+/// name is one path; `reach` says whether the trees named in turn are laid too.
+///
 /// The heads the trees were laid at, one for each tree laid.
 pub fn lay_outside_trees(
   tree: &Path,
   checkout: &Path,
+  reach: Reach,
   store: &TreeStore<'_>,
   run: CommandRun<'_>,
 ) -> Result<Vec<String>, String> {
@@ -523,9 +587,9 @@ pub fn lay_outside_trees(
   // workspace is what names their trees; a tree that is none names no commit of it.
   let head = git(run, &["rev-parse", "HEAD"], tree);
   let roots = if head.ok && worktree_of(tree, checkout, run) {
-    outside_roots_at(tree, checkout, head.out.trim(), store.data_root, run)?
+    outside_roots_at(tree, checkout, head.out.trim(), reach, store.data_root, run)?
   } else {
-    outside_roots(tree, checkout)?
+    outside_roots(tree, checkout, reach)?
   };
 
   for source in roots {
@@ -672,8 +736,8 @@ fn links_only(folder: &Path) -> bool {
 // points outside it, then each path dependency the package standing in such a tree names in turn, followed
 // until no new tree turns up. A tree reached that way is built as a dependency, whose dev-dependencies Cargo
 // never reads, so those are not followed. The checkout is what is read: `tree`'s own manifests resolve
-// nothing until the trees they name stand.
-fn outside_trees(tree: &Path, checkout: &Path) -> Result<Vec<PathBuf>, String> {
+// nothing until the trees they name stand. A named reach follows nothing.
+fn outside_trees(tree: &Path, checkout: &Path, reach: Reach) -> Result<Vec<PathBuf>, String> {
   if !tree.join("Cargo.toml").exists() {
     return Ok(Vec::new());
   }
@@ -699,6 +763,10 @@ fn outside_trees(tree: &Path, checkout: &Path) -> Result<Vec<PathBuf>, String> {
     }
 
     outside.push(at.clone());
+
+    if reach == Reach::Named {
+      continue;
+    }
 
     // A tree standing nowhere has nothing to follow; the laying names it as absent.
     let manifest = at.join("Cargo.toml");

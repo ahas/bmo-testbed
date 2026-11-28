@@ -11,6 +11,7 @@ use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
+use bmo_testbed_deploy::expansion::mirrored;
 
 use crate::stand::{Ran, git, install, ran, testbed};
 
@@ -219,7 +220,7 @@ fn the_daily_run_goes_to_a_unit_of_its_own_and_ends_at_once() {
   assert!(numbered(&unit, "bmo-full-suite-"), "{unit}");
   assert!(line.contains(&format!(
     "--setenv=BMO_FULL_CHECK_DIR={}",
-    scene.dir.path().join("live/full-check").display()
+    mirrored(&scene.dir.path().join("live/full-check"), &scene.repo).display()
   )));
   assert_eq!(
     line[line.len() - 2..],

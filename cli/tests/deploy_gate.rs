@@ -13,6 +13,7 @@ use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_deploy::expansion::expansion_tree;
 use bmo_testbed_record::{Record, TestRunEnd};
 
 use crate::stand::{Ran, finished, git, install, ran, testbed};
@@ -168,7 +169,7 @@ data_root = "{runtime}"
 #[test]
 fn the_gate_reads_a_tree_its_declared_setup_has_set_up() {
   let scene = Scene::new(PASSING);
-  let build_tree = scene.dir.path().join("live/deploy-expand");
+  let build_tree = expansion_tree(&scene.dir.path().join("live/deploy"), &scene.repo);
 
   let done = scene.run();
 
@@ -200,7 +201,9 @@ fn the_gate_runs_the_setup_the_deployed_commit_declares_not_the_checkouts() {
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert!(!done.err.contains("vendored.txt"), "the checkout's setup does not run: {}", done.err);
   assert!(
-    scene.dir.path().join("live/deploy-expand/node_modules/.bin/dep-check").exists(),
+    expansion_tree(&scene.dir.path().join("live/deploy"), &scene.repo)
+      .join("node_modules/.bin/dep-check")
+      .exists(),
     "the commit's setup ran: {}",
     done.err
   );

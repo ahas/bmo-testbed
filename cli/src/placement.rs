@@ -27,7 +27,7 @@ use bmo_testbed_core::silence::{Heard, Silence, said_while_quiet};
 use bmo_testbed_core::turn::{
   FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, process_env, stands_at_front, stands_next,
 };
-use bmo_testbed_deploy::expansion::{committed_tree, outside_roots, outside_roots_at};
+use bmo_testbed_deploy::expansion::{Reach, committed_tree, outside_roots, outside_roots_at};
 use bmo_testbed_suite::crates::checkout_target_name;
 use bmo_testbed_suite::quick::shared_versions::{main_shared_text, shared_checkout};
 use futures_util::StreamExt as _;
@@ -1345,9 +1345,9 @@ impl MachinePlacement {
       BenchFor::Deployment(_) => {
         let git = |line: &[String], cwd: &Path| bmo_testbed_deploy::run::run_quiet(line, Some(cwd));
 
-        outside_roots_at(checkout, checkout, commit, &self.data_root, &git)?
+        outside_roots_at(checkout, checkout, commit, Reach::Chained, &self.data_root, &git)?
       }
-      BenchFor::Run => outside_roots(checkout, checkout)?,
+      BenchFor::Run => outside_roots(checkout, checkout, Reach::Chained)?,
     };
     // The shared versions' file as the shared checkout's main holds it, laid over that checkout's copy, since
     // the copy is its working tree and the run there reads the copy as it stands.

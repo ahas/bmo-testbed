@@ -451,7 +451,7 @@ impl Deployments {
       .places
       .iter()
       .filter(|places| deployment_running(&places.progress))
-      .flat_map(|places| [places.source.clone(), expansion_tree(&places.deploy_dir)])
+      .flat_map(|places| [places.source.clone(), expansion_tree(&places.deploy_dir, &places.source)])
       .collect()
   }
 }

@@ -25,7 +25,7 @@ use bmo_testbed_deploy::deployment::{
   LaidUnits, Machine, StepAsk, StepRan, SuitePassed, deploy, gate_ground, major_change, passed_before,
   release_build, version_major, workspace_binaries,
 };
-use bmo_testbed_deploy::expansion::committed_tree;
+use bmo_testbed_deploy::expansion::{build_target, committed_tree, mirrored};
 use bmo_testbed_deploy::line::{DeployLine, DeployTicket, FirstMark, RootTurn};
 use bmo_testbed_deploy::progress::{Outcome, read_deploy_progress};
 use bmo_testbed_deploy::release::{LiveProcess, release_dir};
@@ -749,7 +749,7 @@ fn a_first_deployment_lays_the_trees_outside_the_workspace_at_their_committed_he
     said(&hands)
   );
   assert_eq!(
-    symlink(&scene.at("live/base/text")),
+    symlink(&mirrored(&scene.at("live/deploy-expand"), &library)),
     Some(committed.clone()),
     "the tree the build tree names outside it stands as a link into its committed tree: {}",
     said(&hands)
@@ -1970,7 +1970,11 @@ fn the_build_tree_s_target_directory_is_marked_before_anything_is_built_into_it(
   let code = scene.run(&hands);
 
   assert_eq!(code, 0, "{}", said(&hands));
-  assert!(scene.at("live/deploy-expand/target").join(RELEASE_TARGET_MARK).is_file());
+  assert!(
+    build_target(&scene.at("live/deploy"), &scene.source)
+      .join(RELEASE_TARGET_MARK)
+      .is_file()
+  );
   assert!(scene.at("live/deploy/bin/app").exists(), "{}", said(&hands));
 }
 
@@ -1987,7 +1991,7 @@ fn a_binary_gone_from_the_build_before_it_is_placed_fails_the_deployment_naming_
   });
 
   let code = scene.run(&hands);
-  let gone = scene.at("live/deploy-expand/target/release/app");
+  let gone = build_target(&scene.at("live/deploy"), &scene.source).join("release/app");
   let failed = fill_marks(
     &DEPLOY.run.place_failed,
     &[("why", &format!("{}: No such file or directory (os error 2)", gone.display()))],

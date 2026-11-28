@@ -397,7 +397,12 @@
 - **What it is:** the `full` verb puts a detached worktree of its own on the main branch's head, sets
   it up with the repository's declared setup, runs the static check, and runs every unit through the
   suite, waiting its turn like any other run.
-  - **Its setup lays the sibling trees first.** Each tree the declaration's `[test] sibling_trees` names
+  - **Its setup lays the trees outside the repository first.** Every tree the workspace at the head
+    names by a path outside the repository, and every tree those name in turn, is laid as a deployment
+    lays them beside its build tree (`docs/deploy.md`, 「The releases」), as a link into a detached
+    worktree of that tree's repository at the head of its main branch, so the whole run's build resolves
+    every path dependency the checkout's does.
+  - **Then the sibling trees.** Each tree the declaration's `[test] sibling_trees` names
     is laid beside the tree at the same path it has from the checkout, as a link into a detached
     worktree of that tree's repository at the head of the main branch its declaration names, read as
     `docs/declaration.md`, 「The main branch's head」, says, so a test opening a file in a neighbouring
@@ -407,8 +412,11 @@
     links is left as it is. A sibling tree that does not stand beside the checkout, that no repository
     holds, or whose main branch does not stand fails the setup, naming it. The declared setup commands
     run after, in the tree.
-  - The tree is `full-check` beside the repository's deploy tree, or wherever `BMO_FULL_CHECK_DIR`
-    names; a repository that declares no deploy root keeps it as `tree` in its own folder below. A tree
+  - The tree stands at the checkout's own absolute path inside `full-check` beside the repository's
+    deploy tree, as the build tree stands inside `deploy-expand`, so every tree laid for it stands inside
+    that folder at its own path; a repository that declares no deploy root keeps it inside `tree` in its
+    own folder below. `BMO_FULL_CHECK_DIR` names the tree itself where it is set. A folder that is itself
+    a worktree is taken away before the tree is made inside it. A tree
     standing there that another repository laid, as when a merged repository takes over a deploy root, is
     taken away and laid again from this repository, since its history holds none of this one's commits.
   - Its log is kept in the repository's own folder, `suite-full/<repository>/` in the data root's

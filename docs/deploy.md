@@ -34,7 +34,7 @@
 |---|---|
 | Deploy tree | A symbolic link to the live release: the one stable path every unit, every link and every caller names, moved from one release to the next by a single rename |
 | Releases | `deploy-releases/` beside the link, one release per deployed commit, named by its first twelve hex digits |
-| Build tree | `deploy-expand` beside the link, a detached worktree moved to each commit, where the gate run on this machine and the release build run, its target directory kept warm between deployments until the prune takes it (「The releases」) |
+| Build tree | A detached worktree moved to each commit inside `deploy-expand` beside the link, at the source checkout's own absolute path below that folder, where the gate run on this machine and the release build run, its target directory kept warm between deployments until the prune takes it (「The releases」) |
 | Committed trees | `deploy-trees/` beside the link, one detached worktree for each repository holding a tree outside the repository its build reads by a path, moved to the head of that repository's main branch, which the release and the build tree read such a tree from (「The releases」) |
 | Data root | The repository's runtime data, inside no checkout and inside no release |
 | Deployment record | `deployed.json` under the deploy root, naming the commit that runs, its subject, the reason it was deployed, its deployed version (「The deployed version」), when it was laid down and the backup behind it |
@@ -86,12 +86,23 @@
   its manifest names, its dev-dependencies left out since Cargo reads none of a dependency's, until no
   new tree turns up, and every tree on it is laid as the first ones are. A worktree of the repository
   alone carries nothing beside it, so the release and the build tree read such a tree through a link
-  laid where the path points; the
-  build tree's declared path reaches the deploy root's parent, where the repositories of one
-  workspace share one. A tree that is a member of another Cargo workspace — one Cargo, asked from the
+  laid where the path points. A tree that is a member of another Cargo workspace — one Cargo, asked from the
   checkout's copy of it, places under a workspace root above it — reads its inherited fields from
   that root, so the link is laid at the root instead, and the named path resolves through it; every
   tree named inside one workspace shares that one link. A standalone package is linked by itself.
+- **The build tree stands at its checkout's own path, mirrored inside `deploy-expand`,** and every link
+  laid for it stands inside that folder at its tree's own path, so each path a manifest names resolves
+  there as it does beside the checkout. Cargo reads a path as written, never through the links it
+  crosses: a tree named by a manifest of the workspace and again by a manifest of a tree laid for it is
+  one path only where every tree stands at its own place, and two paths to one package are two packages
+  of one name, which no lock can hold. A link laid beside a tree whose surroundings are not the
+  checkout's would put a tree's own path dependencies at a place the checkout's layout never names, and
+  links beside the deploy root would be shared with every other repository deployed beside it. A folder
+  `deploy-expand` that is itself a worktree is taken away, through the repository it belongs to, before
+  the build tree is made inside it.
+- **A release lays the trees its own manifests name, and no further.** A release builds nothing: its
+  binaries are built in the build tree and placed into it, so no Cargo workspace is resolved in it, and
+  the trees those trees name in turn are laid in the build tree alone, where the build resolves them.
 - **The list of trees is read off Cargo's word from the workspace at the commit deployed,** never from a
   checkout's working tree, which may stand at another commit, behind main among them, and miss a path
   dependency the commit adds. A worktree reads no manifest until the trees its manifests name stand

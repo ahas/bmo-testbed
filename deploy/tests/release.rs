@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bmo_testbed_deploy::expansion::expansion_tree;
+use bmo_testbed_deploy::expansion::{expansion_folder, expansion_tree};
 use bmo_testbed_deploy::release::{
   LiveProcess, Preparing, Pruned, Standing, differing_binaries, flip, is_deployment_tree, link_of,
   live_processes, live_release, live_release_real, logged_before, pinned_detail, place_binaries, prepare,
@@ -58,7 +58,11 @@ fn a_release_named_in_the_links_place_finds_what_stands_beside_the_link() {
     Path::new("/srv/app/-releases/0123456789ab")
   );
   assert_eq!(releases_dir(release), Path::new("/srv/app/deploy-releases"));
-  assert_eq!(expansion_tree(release), Path::new("/srv/app/deploy-expand"));
+  assert_eq!(expansion_folder(release), Path::new("/srv/app/deploy-expand"));
+  assert_eq!(
+    expansion_tree(release, Path::new("/work/services/app")),
+    Path::new("/srv/app/deploy-expand/work/services/app")
+  );
 }
 
 #[test]

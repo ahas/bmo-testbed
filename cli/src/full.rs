@@ -19,7 +19,10 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
-use bmo_testbed_deploy::expansion::{TreeStore, bring_submodules, lay_sibling_trees};
+use bmo_testbed_deploy::expansion::{
+  Reach, TreeStore, bring_submodules, clear_mirror_folder, lay_outside_trees, lay_sibling_trees,
+  mirror_folder, mirrored,
+};
 use bmo_testbed_deploy::release::beside;
 use bmo_testbed_deploy::run::{run_quiet, stamp_for_name, words};
 use bmo_testbed_deploy::unit::{DeployUnitStart, deploy_unit_of_process, start_deploy_unit, this_again};
@@ -353,16 +356,19 @@ pub fn sibling_store(tree: &Path) -> PathBuf {
   beside(tree, "-trees")
 }
 
-/// The tree a repository's daily whole run stands in where `BMO_FULL_CHECK_DIR` names none: `full-check` beside
-/// its deploy tree, or `tree` in its own folder of runs where it declares no deploy root.
+/// The tree a repository's daily whole run stands in where `BMO_FULL_CHECK_DIR` names none: at the checkout's
+/// own path inside `full-check` beside its deploy tree, or inside `tree` in its own folder of runs where it
+/// declares no deploy root, so the trees laid for it stand at their own paths as a build tree's do.
 pub fn own_tree(repo: &Repository, env: &Env, data_root: &Path) -> PathBuf {
-  repo
+  let folder = repo
     .declaration
     .deploy
     .root
     .as_ref()
     .map(|root| repo.path(root, env).join("full-check"))
-    .unwrap_or_else(|| runs_folder(data_root, &repo.name()).join("tree"))
+    .unwrap_or_else(|| runs_folder(data_root, &repo.name()).join("tree"));
+
+  mirrored(&folder, &repo.root)
 }
 
 /// The run's hands on this machine: the main branch read in the repository, its own tree, the log, and the hook.
@@ -399,23 +405,25 @@ impl FullHands for Machine {
 
   fn prepare(&self, commit: &str) -> Result<(), String> {
     let data_root = data_root();
+    let run = |line: &[String], cwd: &Path| run_quiet(line, Some(cwd));
+
+    if let Some(folder) = mirror_folder(&self.tree, &self.source) {
+      clear_mirror_folder(&folder, &data_root, &run)?;
+    }
 
     prepare_tree(&self.source, commit, &self.tree, &data_root, &|tree| {
       let repo = self.tree_repository()?;
-      let run = |line: &[String], cwd: &Path| run_quiet(line, Some(cwd));
+      let store = TreeStore {
+        store: &sibling_store(tree),
+        data_root: &data_root,
+      };
 
+      // The trees its build reads by a path, and those they name in turn, stand beside the tree as a
+      // deployment lays them beside its build tree, at their main heads (docs/deploy.md, 「The releases」).
+      lay_outside_trees(tree, &self.source, Reach::Chained, &store, &run)?;
       // The trees its tests read by a path no manifest names stand beside the tree as they stand beside the
       // checkout, at their main heads, before the setup, which may read them too.
-      lay_sibling_trees(
-        tree,
-        &self.source,
-        &repo.declaration.test.sibling_trees,
-        &TreeStore {
-          store: &sibling_store(tree),
-          data_root: &data_root,
-        },
-        &run,
-      )?;
+      lay_sibling_trees(tree, &self.source, &repo.declaration.test.sibling_trees, &store, &run)?;
 
       for line in &repo.declaration.test.setup {
         let ran = run_quiet(&words(["sh", "-c", line]), Some(tree));

@@ -18,6 +18,7 @@ use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::release_target::mark_release_target;
+use bmo_testbed_deploy::expansion::{build_target, expansion_tree};
 use bmo_testbed_deploy::progress::{DeployRun, DeployStart, Outcome, begin_deploy};
 use bmo_testbed_suite::ceiling::CeilingSetting;
 use bmo_testbed_suite::crates::{CHECKOUT_RECORD_NAME, checkout_target_name};
@@ -141,7 +142,10 @@ fn deployed_checkout(root: &Path, name: &str, at: &str) {
     &deploy_root.join("deployed.json"),
     &format!(r#"{{ "commit": "c0ffee", "subject": "a change", "at": "{at}", "backup": "" }}"#),
   );
-  write(&deploy_root.join("deploy-expand/target/release/app"), "built");
+  write(
+    &build_target(&deploy_root.join("deploy"), &root.join(name)).join("release/app"),
+    "built",
+  );
 }
 
 // "The same prune takes the deployments' build trees' target directories that have outlived their span. It finds
@@ -167,8 +171,8 @@ fn the_build_trees_of_the_registry_s_deployments_go_once_their_last_deployment_i
   assert_eq!(roots, [root.join("old-deployed"), root.join("fresh-deployed")]);
   assert_eq!(deployments.unread, None);
 
-  let old = root.join("old-deployed/deploy-expand/target");
-  let fresh = root.join("fresh-deployed/deploy-expand/target");
+  let old = build_target(&root.join("old-deployed/deploy"), &root.join("old"));
+  let fresh = build_target(&root.join("fresh-deployed/deploy"), &root.join("fresh"));
   let nowhere = root.join("nowhere");
   let dry = prune_in(
     &prune_words(&["--dry-run"]).unwrap(),
@@ -543,7 +547,7 @@ fn over_its_ceiling_a_prune_keeps_the_release_build_a_running_deployment_has_yet
   write(&root.join("checkouts.toml"), "checkouts = [\"app\"]\n");
 
   let deployments = Deployments::of_registry(&root.join("checkouts.toml"), &env);
-  let build_tree = root.join("app-deployed/deploy-expand");
+  let build_tree = expansion_tree(&root.join("app-deployed/deploy"), &root.join("app"));
   let release_build = recorded_checkout(&target, &build_tree, "app");
   let stray = recorded_checkout(&target, &root.join("hand"), "hand");
   let shared = built_unit(&target.join("debug"), "shared");

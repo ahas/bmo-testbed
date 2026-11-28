@@ -57,7 +57,7 @@ pub fn is_deployment_tree(deploy_dir: &Path, tree: &Path) -> bool {
   let tree = real(tree);
 
   tree == real(deploy_dir)
-    || tree == real(&crate::expansion::expansion_tree(deploy_dir))
+    || tree.starts_with(real(&crate::expansion::expansion_folder(deploy_dir)))
     || tree.parent() == Some(real(&releases_dir(deploy_dir)).as_path())
 }
 
@@ -120,7 +120,7 @@ pub fn rebuilt_beside(deploy_dir: &Path) -> Vec<PathBuf> {
   let live = live_release(&link).map(|release| name(&release)).unwrap_or_default();
   let retired = format!("{}{RETIRED}", name(&link));
 
-  let mut left_out: Vec<PathBuf> = [crate::expansion::expansion_tree(&link)]
+  let mut left_out: Vec<PathBuf> = [crate::expansion::expansion_folder(&link)]
     .into_iter()
     .filter(|tree| tree.is_dir())
     .chain(standing_dirs(&releases_dir(&link)).into_iter().filter(|release| {

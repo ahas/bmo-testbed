@@ -44,8 +44,8 @@ use crate::boot::{
 };
 use crate::console::{ConsoleHands, MachineConsole, PinnedLayer, probe};
 use crate::expansion::{
-  BuildTree, TreeStore, bring_submodules, build_target, committed_trees, expansion_tree, lay_outside_trees,
-  put_build_tree,
+  BuildTree, Reach, TreeStore, bring_submodules, build_target, clear_mirror_folder, committed_trees,
+  expansion_folder, expansion_tree, lay_outside_trees, put_build_tree,
 };
 use crate::line::{DeployLine, DeployTicket, FirstMark, RootTurn, waiting_commits};
 use crate::progress::{
@@ -1029,7 +1029,7 @@ impl<'a> Laying<'a> {
     let run = |line: &[String], cwd: &Path| self.hands.run(line, cwd);
 
     bring_submodules(release, &self.places.data_root, &run)?;
-    self.lay_committed_trees(release)?;
+    self.lay_committed_trees(release, Reach::Named)?;
     self.set_up_test_tree(&self.repo.declaration.test.setup, release)?;
 
     for link in &self.repo.declaration.deploy.env_links {
@@ -1045,16 +1045,17 @@ impl<'a> Laying<'a> {
     Ok(())
   }
 
-  // The trees the workspace names outside the repository laid beside `tree` as links into their committed
-  // trees, each repository put at its main head in the committed trees' folder (docs/deploy.md, 「The
-  // releases」).
-  fn lay_committed_trees(&self, tree: &Path) -> Result<Vec<String>, String> {
+  // The trees the workspace names outside the repository, as far as `reach` follows them, laid beside `tree`
+  // as links into their committed trees, each repository put at its main head in the committed trees' folder
+  // (docs/deploy.md, 「The releases」).
+  fn lay_committed_trees(&self, tree: &Path, reach: Reach) -> Result<Vec<String>, String> {
     let run = |line: &[String], cwd: &Path| self.hands.run(line, cwd);
     let store = committed_trees(&self.places.deploy_dir);
 
     lay_outside_trees(
       tree,
       &self.places.source,
+      reach,
       &TreeStore {
         store: &store,
         data_root: &self.places.data_root,
@@ -1067,9 +1068,10 @@ impl<'a> Laying<'a> {
   // this machine and the release build read: its path, and the heads laid beside it.
   fn put_commit_tree(&self, fresh: bool) -> Result<(PathBuf, Vec<String>), String> {
     let places = &self.places;
-    let tree = expansion_tree(&places.deploy_dir);
+    let tree = expansion_tree(&places.deploy_dir, &places.source);
     let run = |line: &[String], cwd: &Path| self.hands.run(line, cwd);
 
+    clear_mirror_folder(&expansion_folder(&places.deploy_dir), &places.data_root, &run)?;
     put_build_tree(
       &BuildTree {
         source: &places.source,
@@ -1080,7 +1082,7 @@ impl<'a> Laying<'a> {
       },
       &run,
     )?;
-    let heads = self.lay_committed_trees(&tree)?;
+    let heads = self.lay_committed_trees(&tree, Reach::Chained)?;
 
     Ok((tree, heads))
   }
@@ -1095,7 +1097,7 @@ impl<'a> Laying<'a> {
     let (tree, _) = self.put_commit_tree(false)?;
 
     let profile = &build.cargo_profile;
-    let target = build_target(&places.deploy_dir);
+    let target = build_target(&places.deploy_dir, &places.source);
     let cargo = tree.join("Cargo.toml").exists();
 
     // Marked before anything is built into it, so the prune never reads it as a stray `target/` from here until
@@ -2088,7 +2090,7 @@ async fn laid(
 
     let passed = gate.dependents(&GateAsk {
       root: source,
-      tree: &expansion_tree(&places.deploy_dir),
+      tree: &expansion_tree(&places.deploy_dir, &places.source),
       commit: &commit,
       since: run.previous.as_ref().map(|previous| previous.commit.as_str()),
       suite: true,
