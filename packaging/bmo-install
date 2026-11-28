@@ -100,11 +100,19 @@ say "BMO: an AI team that carries what you say to the end." "BMO: 말하면 끝�
 say "Packages come from $channel" "패키지는 $channel 에서 받아요."
 echo
 
-# 1. What only root makes: the account's database role and its lingering user services.
+# 1. What only root makes: the database servers running, the account's database role and its lingering user
+# services.
+if ! pg_isready --quiet 2> /dev/null || ! { redis-cli ping 2> /dev/null | grep -qx PONG; }; then
+  say "Starting PostgreSQL and Redis, which BMO keeps its data in (sudo asks once)." \
+    "BMO가 데이터를 두는 PostgreSQL과 Redis를 켜요(sudo로 한 번 물어요)."
+  sudo systemctl enable --now postgresql redis-server
+  for _ in 1 2 3 4 5 6 7 8 9 10; do pg_isready --quiet 2> /dev/null && break; sleep 1; done
+fi
+
 if ! psql --dbname=postgres --no-psqlrc --tuples-only --command 'select 1' > /dev/null 2>&1; then
   say "Your account needs a PostgreSQL role that may make databases (sudo asks once)." \
     "이 계정에 데이터베이스를 만들 수 있는 PostgreSQL 역할이 필요해요(sudo로 한 번 물어요)."
-  sudo -u postgres createuser --createdb "$(id -un)"
+  (cd / && sudo -u postgres createuser --createdb "$(id -un)")
 fi
 
 if [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2> /dev/null)" != yes ]; then
