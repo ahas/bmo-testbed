@@ -190,7 +190,7 @@ step that fails stops the deployment with every service untouched.
 |---|---|---|---|
 | `id` | string | required | The step's English id |
 | `command` | command | required | What it runs, from the release |
-| `phase` | string | required | `before-flip`: after the build, before the record and the flip, a failure stops the deployment; `after-health`: once the `bot` service is up and the console probe passed, a failure fails the deployment, which rolls back as a service that did not come up does |
+| `phase` | string | required | `before-flip`: after the build, before the record and the flip, a failure stops the deployment; `after-health`: once the `bot` service is up and the console probe passed, a failure fails the deployment, which rolls back as a service that did not come up does; `removal`: never in a deployment, only when the repository is taken off the machine, from the live release before its units go, a failure said and the removal going on (`docs/deploy.md`, 「Taking a repository off: `deploy remove`」) |
 | `timeout_seconds` | integer | none | Read and given no effect: a step runs until it ends |
 
 ### `[deploy.console]`: the console screen the repository brings

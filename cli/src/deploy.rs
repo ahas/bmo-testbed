@@ -30,6 +30,7 @@ use bmo_testbed_deploy::line::{
 };
 use bmo_testbed_deploy::progress::DEPLOY_PROGRESS_VARIABLE;
 use bmo_testbed_deploy::release::primary_checkout;
+use bmo_testbed_deploy::removal::{self, RemovalHands};
 use bmo_testbed_deploy::run::run_quiet;
 use bmo_testbed_deploy::tree::short;
 use bmo_testbed_deploy::unit::{
@@ -51,7 +52,7 @@ use crate::home_of;
 use crate::placement::{BenchFor, FarEnd, MachinePlacement, Ordered, PLACEMENT_VARIABLE, ReadyBench};
 use crate::recorded::suite_record;
 use crate::suite::repository;
-use crate::words::{BINARY, DeployFlags, FirstArgs};
+use crate::words::{BINARY, DeployFlags, FirstArgs, RemoveArgs};
 
 /// The gate a deployment passes: the declared static check over the range from what was live, then the
 /// suite over the same range, what failed run once more, unless the deployment left the suite out; nothing
@@ -1003,4 +1004,40 @@ fn from_artifact(archive: &std::path::Path, args: &DeployFlags, env: &bmo_testbe
       1
     }
   }
+}
+
+// The machine's own hands for a removal: a command run to its end, a line printed.
+struct MachineRemoval;
+
+impl RemovalHands for MachineRemoval {
+  fn run(&self, words: &[String], cwd: &Path) -> bmo_testbed_deploy::run::Ran {
+    run_quiet(words, Some(cwd))
+  }
+
+  fn say(&self, line: &str) {
+    println!("{line}");
+  }
+}
+
+/// `deploy remove`: the repository's deployment taken off this machine (docs/deploy.md, 「Taking a repository
+/// off: `deploy remove`」), planned unless `--yes` is said.
+pub fn remove(args: &RemoveArgs) -> u8 {
+  let env = process_env();
+
+  if harness_pid(&env).is_some() {
+    return refused(&DEPLOY.run.harness);
+  }
+
+  let repo = match repository() {
+    Ok(repo) => repo,
+    Err(code) => return code,
+  };
+  let places = match DeployPlaces::of(&repo, &env) {
+    Ok(places) => places,
+    Err(why) => return refused(&why),
+  };
+  let hands = MachineRemoval;
+  let live = removal::live_declaration(&places, &hands);
+
+  removal::remove(&removal::acts(&places, live.as_ref()), args.yes, &places, &hands)
 }

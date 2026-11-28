@@ -497,6 +497,9 @@ pub enum Phase {
   /// Once the `bot` service stays up and the console probe passed; a failure fails the deployment, which rolls
   /// back.
   AfterHealth,
+  /// Never in a deployment: only when the repository is taken off the machine, from the live release before its
+  /// units go; a failure is said and the removal goes on.
+  Removal,
 }
 
 /// One declared step of `[[deploy.step]]`.

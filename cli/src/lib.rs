@@ -390,6 +390,7 @@ fn run_deploy(args: DeployArgs) -> u8 {
     Some(DeployWord::Backups) => deploy::backups(),
     Some(DeployWord::First(args)) => deploy::raise_first(&args),
     Some(DeployWord::History(args)) => deploy_history::history(&args),
+    Some(DeployWord::Remove(args)) => deploy::remove(&args),
     None => deploy::deploy(&args.flags),
   }
 }

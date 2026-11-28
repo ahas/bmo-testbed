@@ -21,6 +21,8 @@
   changed; such a commit is deployed from a checkout brought to it.
 - **The hosted deploy tool** puts a commit live for a session the verb refuses, through the tool host
   (「The hosted deploy tool」).
+- **`deploy remove`** takes a repository's deployment off the machine again (「Taking a repository off:
+  `deploy remove`」).
 - **The `backups` verb** sends the backups deployments took to remote storage and keeps them rotated.
   A machine's runtime data apart from any deployment is the data backup's (`docs/backup.md`).
 - **One repository, one deploy tree.** Every place below is the declaration's, relative to the
@@ -980,6 +982,35 @@ flowchart TD
   to, whether the service answers now and the journal to read, and the deployment still fails with a
   `deploy-failed` event.
 - **A rollback by hand** is an ordinary deployment of the older commit.
+
+## Taking a repository off: `deploy remove`
+
+- **`deploy remove` takes a repository's deployment off the machine it runs on,** run in the
+  repository's checkout like the deployment itself. It is the inverse of what deployments laid: what
+  the repository's own removal steps undo of its own (a standing line it declared in another service,
+  a registration it made), the unit links into its deploy tree, and the deploy tree.
+- **It plans by default and changes nothing:** every act it would make is printed `planned`, one line
+  each. `--yes` makes them, each printed `doing` as it starts.
+- **What it does, in order:**
+  1. **The removal steps** the live release's own declaration carries, `phase = "removal"` in
+     `[[deploy.step]]` (`docs/declaration.md`), each run from the live release in their order. The
+     steps are the live release's and not the checkout's, since what goes is what that release laid. A
+     step that fails is said with its exit code and what it printed, and the removal goes on, so one
+     service that cannot be reached never leaves the rest standing.
+  2. **The units:** every unit link into the deploy tree (「The unit links」) is stopped, disabled and
+     unlinked, a link that will not go said and passed over, and the service manager reloaded once.
+  3. **The deploy tree:** the deploy root with its releases, its record, its log and its build tree,
+     through the guarded removal (「What it refuses」).
+- **What stays:** the data root and everything under it, the checkout and its git history, a unit laid
+  on a placed machine (「Where a deployment runs」), which that machine's own removal takes, and every
+  registration the repository's removal steps do not name.
+- **A repository with no live release** has no removal steps to run and says so; its unit links and its
+  deploy root, where any stand, go all the same.
+- **It is refused from a harness's shell,** as the deployment is (「What it refuses」): taking a service
+  off is the administrator's act, never a job's.
+- **Its exit code** is 0 once every act ran, a step that failed among them, 1 where the guarded removal
+  refused the deploy root, and 2 where it is refused before anything is done: from a harness's shell, or
+  for a repository that deploys nothing.
 
 ## What it refuses
 

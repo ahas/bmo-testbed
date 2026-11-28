@@ -151,6 +151,15 @@ pub enum DeployWord {
   First(FirstArgs),
   /// The machine's deployments as the record keeps them, newest first.
   History(HistoryArgs),
+  /// The repository's deployment taken off this machine: its removal steps, its units and its deploy tree.
+  Remove(RemoveArgs),
+}
+
+/// `deploy remove`: planned by default, made with `--yes`.
+#[derive(Debug, Args)]
+pub struct RemoveArgs {
+  #[arg(long)]
+  pub yes: bool,
 }
 
 /// `deploy history`: the machine's deployments, one repository's where one is named.

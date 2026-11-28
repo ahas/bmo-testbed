@@ -308,6 +308,25 @@ pub struct RemoveWords {
   pub holds: String,
 }
 
+/// What `deploy remove` says of each act it plans or makes (docs/deploy.md, 「Taking a repository off: `deploy
+/// remove`」).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemovalWords {
+  pub planned: String,
+  pub doing: String,
+  pub step: String,
+  pub unit: String,
+  pub reload: String,
+  pub tree: String,
+  pub step_failed: String,
+  pub unit_failed: String,
+  pub tree_refused: String,
+  pub no_live: String,
+  pub planned_only: String,
+  pub done: String,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Deploy {
@@ -323,6 +342,7 @@ pub struct Deploy {
   pub tree: TreeWords,
   pub unit: UnitWords,
   pub remove: RemoveWords,
+  pub removal: RemovalWords,
   pub restarts: RestartWords,
   pub console: ConsoleWords,
 }

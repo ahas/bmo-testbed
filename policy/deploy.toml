@@ -388,6 +388,22 @@ not_started = "refused: its unit {unit} could not be started, and it does not ru
 inside = "refusing to remove {path}: it is inside the runtime data root {data}"
 holds = "refusing to remove {path}: the runtime data root {data} is inside it"
 
+# What `deploy remove` says (docs/deploy.md, 「Taking a repository off: `deploy remove`」). {act} is one act's
+# line below; {id}, {command}, {name}, {path}, {code}, {said}, {why} and {data} fill each as named.
+[removal]
+planned = "planned {act}"
+doing = "doing {act}"
+step = "removal step {id}: {command}"
+unit = "unit {name}: stop, disable and unlink"
+reload = "service manager: reload"
+tree = "deploy tree {path}: remove"
+step_failed = "removal step {id} ended {code}; the removal goes on: {said}"
+unit_failed = "unit {name} did not go; passed over: {said}"
+tree_refused = "the deploy tree was not removed: {why}"
+no_live = "no live release at {path}: no removal steps to run"
+planned_only = "planned only; run again with --yes"
+done = "taken off this machine; the data root {data} and the checkout stay"
+
 # Why a deployment stops or restarts a unit, written into the record for the unit to read as it starts
 # again (docs/boundary.md, 「The record」). {deployment} is the deployment's id, {verb} `stop` or
 # `restart`, {commit} the commit and {repository} the repository's name.

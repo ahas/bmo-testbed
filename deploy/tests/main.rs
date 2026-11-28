@@ -12,6 +12,7 @@ mod line;
 mod own_units;
 mod progress;
 mod release;
+mod removal;
 mod rollback;
 mod run;
 mod stand;

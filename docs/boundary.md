@@ -467,6 +467,7 @@ bmo-testbed nightly [--when-due] [--dry-run]
 bmo-testbed deploy [--commit <sha>] [--message <why>] [--dry-run] [--no-check] [--before-start <command>] [--force-live] [--first <why> [--by <who>]]
 bmo-testbed deploy first <unit> --why <why> [--by <who>]
 bmo-testbed deploy history [--repository <name>] [--limit <n>]
+bmo-testbed deploy remove [--yes]
 bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
 ```
 
@@ -510,6 +511,12 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   `stopped` or `gone`) and the sentence beside its outcome. `--repository` keeps one repository's, named with or
   without a leading `bmo-`; `--limit` how many, 20 where none is given and 200 at most. It exits 0, saying so where
   no deployment stands, and 2 where the record cannot be read.
+- `deploy remove` takes the checkout's repository's deployment off this machine, as `docs/deploy.md`
+  「Taking a repository off: `deploy remove`」 states: the live release's `removal` steps, the unit links into
+  the deploy tree and the deploy tree, the data root kept. It prints each act `planned` and changes nothing,
+  unless `--yes` makes them, each printed `doing`. It exits 0 once every act ran, a removal step that failed
+  among them, 1 where the guarded removal refused the deploy root, and 2 where it is refused before anything
+  is done: from a harness's shell, or for a repository that deploys nothing.
 
 ### `install`
 

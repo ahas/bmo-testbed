@@ -218,6 +218,11 @@ command = "bin/example warm"
 phase = "after-health"
 timeout_seconds = 60
 
+[[deploy.step]]
+id = "withdraw"
+command = "bin/example withdraw"
+phase = "removal"
+
 [deploy.backup]
 dir = "~/backups"
 name = "example-data"
@@ -288,7 +293,7 @@ timeout_seconds = 5
       .iter()
       .map(|step| (step.phase, step.timeout_seconds))
       .collect::<Vec<_>>(),
-    [(Phase::BeforeFlip, None), (Phase::AfterHealth, Some(60))]
+    [(Phase::BeforeFlip, None), (Phase::AfterHealth, Some(60)), (Phase::Removal, None)]
   );
   assert_eq!(declaration.deploy.backup.as_ref().unwrap().keep, 2);
   assert_eq!(declaration.runner.placement.as_deref(), Some("http://placement.invalid/place"));
