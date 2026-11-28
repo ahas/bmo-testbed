@@ -185,9 +185,7 @@ backup_unnamed = "the backup could not be named: ninety-nine backups were alread
 backup_taken = "backup {path} taken ({bytes} bytes)"
 backup_failed = "the backup failed: {failure}; {left}"
 prepare_failed = "the release of {commit} could not be prepared: {why}; no service was touched"
-prepared = "release {release} {how}"
-made = "made afresh"
-taken = "taken as it stands"
+prepared = "release {release} made afresh"
 setup_failed = "`{command}` failed in {release}: {said}"
 build_failed = "the build failed at {step} (exit {code}): {said}; every service is untouched"
 # A build that failed with no exit code to name: binaries not read back, or a connection that broke.
@@ -362,7 +360,7 @@ unlogged = "the deployment log could not be appended to: {why}"
 # What preparing and pruning the releases says (docs/deploy.md, 「The releases」): {release} a release,
 # {commit} a short commit, {name} a release's name, {said} and {why} what a command or a call came to.
 [release]
-live_unbuilt = "the live release {release} does not stand built for {commit}, and it is not made again under what runs"
+live_unbuilt = "the live release {release} stands under the name of {commit}, which the deployment record does not name, and it is not made again under what runs"
 leftover = "taking away what an unfinished run left at {release}"
 not_added = "the release {release} could not be added at {commit}: {said}"
 unread_processes = "the live processes could not be read, so no release was pruned"

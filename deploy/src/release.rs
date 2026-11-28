@@ -216,8 +216,6 @@ pub fn primary_checkout(checkout: &Path, git: GitRun<'_>) -> PathBuf {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prepared {
   pub release: PathBuf,
-  /// Whether it was made afresh, rather than taken as it stood.
-  pub made: bool,
 }
 
 /// What a release is prepared out of.
@@ -230,9 +228,11 @@ pub struct Preparing<'a> {
   pub data_root: &'a Path,
 }
 
-/// The release of the commit, taken as it stands where it stands built, otherwise made afresh: whatever a
-/// cut-off run left under its name taken away, a detached worktree added at the commit and set up by
-/// `setup` — its submodules, the declared setup steps and the env links.
+/// The release of the commit made afresh: whatever another run left under its name taken away, a detached
+/// worktree added at the commit and set up by `setup` — its submodules, the declared setup steps and the env
+/// links. A deployment prepares a release only for a commit the deployment record does not name, so a
+/// release standing under that name was left by a run that never went live and may lack what the declared
+/// build steps place into it; only a fresh build runs those steps again.
 pub fn prepare(
   preparing: &Preparing<'_>,
   git: GitRun<'_>,
@@ -240,48 +240,44 @@ pub fn prepare(
   say: &dyn Fn(&str),
 ) -> Result<Prepared, String> {
   let release = release_dir(preparing.deploy_dir, preparing.commit);
-  let made = !stands_built(&release, preparing.commit, git);
 
-  if made {
-    // The release the deploy tree names is what runs; one that does not stand built is never made again
-    // over it.
-    if live_release(preparing.deploy_dir).is_some_and(|live| same_place(&live, &release)) {
-      return Err(fill_shown(
-        &DEPLOY.release.live_unbuilt,
-        &[("release", &release.display()), ("commit", &short(preparing.commit))],
-      ));
-    }
-
-    if std::fs::symlink_metadata(&release).is_ok() {
-      say(&fill_shown(&DEPLOY.release.leftover, &[("release", &release.display())]));
-      remove_tree(&release, preparing.data_root)?;
-    }
-
-    // A release taken away is still registered, and git refuses a second worktree under a name it thinks
-    // it already has; the prune forgets only registrations whose directory is gone.
-    git(&["worktree", "prune"], preparing.source);
-    std::fs::create_dir_all(releases_dir(preparing.deploy_dir)).map_err(|why| why.to_string())?;
-
-    let added = git(
-      &["worktree", "add", "--detach", &release.to_string_lossy(), preparing.commit],
-      preparing.source,
-    );
-
-    if !added.ok {
-      return Err(fill_shown(
-        &DEPLOY.release.not_added,
-        &[
-          ("release", &release.display()),
-          ("commit", &short(preparing.commit)),
-          ("said", &first_chars(&added.out, DEPLOY.numbers.quoted_chars)),
-        ],
-      ));
-    }
-
-    setup(&release)?;
+  // The release the deploy tree names is what runs, and it is never made again over it.
+  if live_release(preparing.deploy_dir).is_some_and(|live| same_place(&live, &release)) {
+    return Err(fill_shown(
+      &DEPLOY.release.live_unbuilt,
+      &[("release", &release.display()), ("commit", &short(preparing.commit))],
+    ));
   }
 
-  Ok(Prepared { release, made })
+  if std::fs::symlink_metadata(&release).is_ok() {
+    say(&fill_shown(&DEPLOY.release.leftover, &[("release", &release.display())]));
+    remove_tree(&release, preparing.data_root)?;
+  }
+
+  // A release taken away is still registered, and git refuses a second worktree under a name it thinks it
+  // already has; the prune forgets only registrations whose directory is gone.
+  git(&["worktree", "prune"], preparing.source);
+  std::fs::create_dir_all(releases_dir(preparing.deploy_dir)).map_err(|why| why.to_string())?;
+
+  let added = git(
+    &["worktree", "add", "--detach", &release.to_string_lossy(), preparing.commit],
+    preparing.source,
+  );
+
+  if !added.ok {
+    return Err(fill_shown(
+      &DEPLOY.release.not_added,
+      &[
+        ("release", &release.display()),
+        ("commit", &short(preparing.commit)),
+        ("said", &first_chars(&added.out, DEPLOY.numbers.quoted_chars)),
+      ],
+    ));
+  }
+
+  setup(&release)?;
+
+  Ok(Prepared { release })
 }
 
 /// A link naming `target` put at a place by one rename over whatever link or file stood there, a folder

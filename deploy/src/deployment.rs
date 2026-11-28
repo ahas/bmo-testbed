@@ -2214,7 +2214,7 @@ async fn laid(
     .collect(),
   );
 
-  let prepared = match prepare(
+  if let Err(why) = prepare(
     &Preparing {
       source,
       deploy_dir: &places.deploy_dir,
@@ -2225,34 +2225,21 @@ async fn laid(
     &|release| run.set_up(release),
     &|line| run.say(line),
   ) {
-    Ok(prepared) => prepared,
-    Err(why) => {
-      return run.failed(
-        Stage::Tree,
-        fill_marks(&said.prepare_failed, &[("commit", &shown), ("why", &why)]),
-        Outcome::Failed,
-      );
-    }
-  };
+    return run.failed(
+      Stage::Tree,
+      fill_marks(&said.prepare_failed, &[("commit", &shown), ("why", &why)]),
+      Outcome::Failed,
+    );
+  }
 
-  run.say(&fill_marks(
-    &said.prepared,
-    &[
-      ("release", &release.to_string_lossy()),
-      ("how", if prepared.made { &said.made } else { &said.taken }),
-    ],
-  ));
+  run.say(&fill_marks(&said.prepared, &[("release", &release.to_string_lossy())]));
 
-  // 6. The build, for a release made afresh; a taken one compared with the live one.
+  // 6. The build.
   run.stage(Stage::Build);
 
-  let changed = if prepared.made {
-    match run.build(&release, live.as_deref()) {
-      Ok(changed) => changed,
-      Err(why) => return run.failed(Stage::Build, why, Outcome::Failed),
-    }
-  } else {
-    live.as_deref().map(|live| differing_binaries(live, &release)).unwrap_or_default()
+  let changed = match run.build(&release, live.as_deref()) {
+    Ok(changed) => changed,
+    Err(why) => return run.failed(Stage::Build, why, Outcome::Failed),
   };
 
   // The release is built, so the next deployment's gate may begin while this one restarts.

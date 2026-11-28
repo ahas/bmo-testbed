@@ -128,8 +128,6 @@ pub struct RunWords {
   pub backup_failed: String,
   pub prepare_failed: String,
   pub prepared: String,
-  pub made: String,
-  pub taken: String,
   pub setup_failed: String,
   pub build_failed: String,
   pub build_unfinished: String,

@@ -58,6 +58,12 @@
   checkout of it is: its submodules brought to the commits it pins, then the declared setup steps, then
   the declared env links. Its `bin/` holds the binaries built for that commit, and its
   `bin/built-from` names that same commit.
+- **A deployment makes its release afresh every time.** It prepares a release only for a commit the
+  deployment record does not name, since a commit the record names is already live and lays nothing
+  down. So a release standing under that commit's name was left by a run that never went live, a
+  rollback's or one stopped before its record, and may lack what the declared build steps place into
+  it: nothing in it tells a whole release from a short one. It is taken away and the release built
+  again, so those steps run again.
 - **A deployment builds committed trees only.** The repository is read at the commit deployed, and
   every tree it names outside itself at the head of the main branch its own repository declares
   (`check.main`), read as `docs/declaration.md`, 「The main branch's head」, says, the remote asked
@@ -750,13 +756,13 @@ flowchart TD
      change」) after the gate and before the backup. A consumer's failure stops the deployment with
      nothing changed. `--no-check` leaves the gate out but not this run.
 4. **Take the backup,** before anything changes (「Backups」).
-5. **Prepare the release,** pruning the releases first. A release of that commit still standing whose
-   `bin/built-from` names it is taken as it stands; otherwise it is made afresh.
-6. **Build,** for a release made afresh: the build tree's target directory marked as the release build's
+5. **Prepare the release,** pruning the releases first. A release of that commit still standing is taken
+   away and the release made afresh (「The releases」).
+6. **Build:** the build tree's target directory marked as the release build's
    own (「The releases」), then the Cargo release build, on the placed machine where the
    settings name one, then the declared `[build]` steps in the build tree, then the
    declared binaries placed into the release's `bin/`, hard-linked or copied, the ones that differ
-   noted. `bin/built-from` is written last. A taken release is compared with the live one instead. A
+   noted. `bin/built-from` is written last. A
    build that fails stops the deployment with every service untouched, its line naming the step and
    the exit code it ended on, or the connection where that broke (「A connection that breaks under the
    placed machine」). The deployment line is let go here.

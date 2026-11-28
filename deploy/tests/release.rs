@@ -1,5 +1,5 @@
-//! The releases (docs/deploy.md, 「The releases」): where they stand beside the link, a release made or
-//! taken as it stands, the flip, the binaries placed, the live processes read off `/proc`, and a prune.
+//! The releases (docs/deploy.md, 「The releases」): where they stand beside the link, a release made
+//! afresh over whatever was left under its name, the flip, the binaries placed, the live processes read off `/proc`, and a prune.
 
 use std::path::{Path, PathBuf};
 
@@ -147,29 +147,27 @@ fn a_release_is_made_as_a_worktree_at_its_commit_and_set_up_once() {
   let setups = std::cell::Cell::new(0);
   let prepared = at.prepare(&head, &setups);
 
-  assert!(prepared.made);
   assert_eq!(prepared.release, release_dir(&at.deploy_dir, &head));
   assert_eq!(must(&["rev-parse", "HEAD"], &prepared.release), head);
   assert_eq!(setups.get(), 1);
 }
 
 #[test]
-fn a_release_standing_built_is_taken_as_it_stands_and_an_unfinished_one_is_made_again() {
+fn a_release_left_standing_is_made_afresh_even_where_it_stands_built() {
   let at = stand();
   let head = at.head();
   let setups = std::cell::Cell::new(0);
   let first = at.prepare(&head, &setups);
 
-  // Its build never finished: no `built-from`, so it is made afresh.
-  std::fs::write(first.release.join("left.txt"), "left by a cut-off run").unwrap();
-  assert!(at.prepare(&head, &setups).made);
-  assert!(!first.release.join("left.txt").exists());
-
+  // A run that never went live left it, built and marked, without what its build steps place.
   mark_built(&first.release, &head);
+  std::fs::write(first.release.join("left.txt"), "left by a rolled-back run").unwrap();
 
   let again = at.prepare(&head, &setups);
 
-  assert!(!again.made);
+  assert_eq!(again.release, first.release);
+  assert!(!again.release.join("left.txt").exists());
+  assert!(!again.release.join("bin/built-from").exists());
   assert_eq!(setups.get(), 2);
 }
 
