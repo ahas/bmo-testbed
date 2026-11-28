@@ -25,7 +25,7 @@ Version: $version
 Architecture: amd64
 Maintainer: BMO <bmo@ahas.io>
 Homepage: https://bmo.ahas.io
-Depends: systemd, dbus-user-session, sudo, curl, ca-certificates, jq, zstd, tar, git, rsync, openssh-client, postgresql, postgresql-contrib, redis-server, ffmpeg, poppler-utils, xvfb, util-linux, pipx, python3.11 | python3 (>= 3.11)
+Depends: systemd, gpg, dbus-user-session, sudo, curl, ca-certificates, jq, zstd, tar, git, rsync, openssh-client, postgresql, postgresql-contrib, redis-server, ffmpeg, poppler-utils, xvfb, util-linux, pipx, python3.11 | python3 (>= 3.11)
 Recommends: firefox
 Section: misc
 Priority: optional

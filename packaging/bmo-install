@@ -106,6 +106,23 @@ say "BMO: an AI team that carries what you say to the end." "BMO: 말하면 끝�
 say "Packages come from $channel" "패키지는 $channel 에서 받아요."
 echo
 
+# 0. The console's sessions are written with commands Redis has from 6.2 on; a release older than that, such as
+# Ubuntu 22.04's 6.0, is replaced with Redis's own package from its APT repository.
+redis_version="$(redis-server --version 2> /dev/null | sed -n 's/.* v=\([0-9]*\)\.\([0-9]*\).*/\1 \2/p')"
+redis_major="${redis_version%% *}"
+redis_minor="${redis_version#* }"
+if [ -n "$redis_version" ] && { [ "$redis_major" -lt 6 ] || { [ "$redis_major" -eq 6 ] && [ "$redis_minor" -lt 2 ]; }; }; then
+  say "Redis on this machine is older than 6.2; installing Redis's own newer package (sudo asks once)." \
+    "이 머신의 Redis가 6.2보다 오래돼서, Redis 공식 패키지로 새로 깔아요(sudo로 한 번 물어요)."
+  curl -fsSL https://packages.redis.io/gpg | sudo gpg --dearmor --yes -o /usr/share/keyrings/redis-archive-keyring.gpg
+  echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb $(. /etc/os-release && echo "$VERSION_CODENAME") main" |
+    sudo tee /etc/apt/sources.list.d/redis.list > /dev/null
+  sudo apt-get update -qq > /dev/null
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq redis-server redis-tools > /dev/null
+  sudo systemctl enable --now redis-server
+  sudo systemctl restart redis-server
+fi
+
 # 1. What only root makes: the database servers running, the account's database role and its lingering user
 # services.
 if ! pg_isready --quiet 2> /dev/null || ! { redis-cli ping 2> /dev/null | grep -qx PONG; }; then

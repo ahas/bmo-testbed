@@ -126,6 +126,8 @@ One JSON object beside the artifact:
   English otherwise.
 - **It asks for sudo once, for what only root makes:** the account's PostgreSQL role that may make databases, and
   lingering, so the account's services run while nobody is logged in.
+- **It brings Redis to 6.2 or later,** whose commands the console's sessions are written with: a machine whose Redis
+  is older, as Ubuntu 22.04's 6.0 is, gets Redis's own package from its APT repository in its place.
 - **It runs the install verb from the channel until it ends,** each step shown as it is done, the run started again
   after each value is given, then adds each extension the same way. `--nightly` takes the nightly channel.
 - **It signs Claude Code in where the first agent needs it:** where the run stops at the check that the first chat
