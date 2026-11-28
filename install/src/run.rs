@@ -1603,7 +1603,12 @@ impl<'a> Install<'a> {
       return true;
     }
 
-    if unit.deployed(&self.ask) {
+    // An install from a channel puts the artifact it fetched live: a tree left by a release that did not come
+    // up, or by an older artifact, is deployed over.
+    let fetched = artifact_of(&unit.checkout).map(|(_, commit)| commit);
+    if unit.deployed(&self.ask)
+      && fetched.is_none_or(|commit| unit.live_commit(&self.ask).as_deref() == Some(commit.as_str()))
+    {
       self.line(step, Status::Ok, mark(&said.deploy_live, &name), "");
       return true;
     }

@@ -1008,3 +1008,43 @@ fn an_upgrade_from_a_channel_moves_each_artifact_to_the_channel_s_commit_and_dep
   assert!(status_of(&lines, "checkout:one").unwrap().detail.contains("moved"));
   assert_eq!(*machine.deployments.borrow(), vec![("one".to_owned(), "c0ffeenew".to_owned(), true)]);
 }
+
+#[test]
+fn an_install_from_a_channel_deploys_over_a_tree_whose_record_is_not_the_fetched_artifact() {
+  let ground = ground();
+  let machine = Stand::default();
+  let channel = channel(&ground);
+
+  std::fs::remove_dir_all(ground.index.join("services")).unwrap();
+  std::fs::create_dir_all(ground.data_root.join("env")).unwrap();
+  std::fs::write(ground.data_root.join("env/one-owner"), "owner\n").unwrap();
+  std::fs::write(ground.data_root.join("env/two.minted"), "minted\n").unwrap();
+
+  let ran = || {
+    let mut asked = ask(&ground, solo(), false);
+
+    asked.index = None;
+    asked.prefix = ground.data_root.join("install/index");
+    asked.artifacts = Some(channel.display().to_string());
+
+    let mut lines = Vec::new();
+    let mut say = |line: &Line| lines.push(line.clone());
+    let outcome = Install::new(asked, &machine, &mut say).run();
+
+    (outcome, lines)
+  };
+
+  assert_eq!(ran().0, Outcome::Done);
+
+  // One's tree stands, but its record names a release other than the fetched artifact's, as a first release
+  // that never came up leaves it.
+  let record = ground.data_root.join("install/index/services/one/deploy-root/deployed.json");
+  std::fs::write(&record, serde_json::json!({ "commit": "0ldc0mm1t" }).to_string()).unwrap();
+  machine.deployments.borrow_mut().clear();
+
+  let (outcome, lines) = ran();
+  let printed: Vec<String> = lines.iter().map(Line::json).collect();
+
+  assert_eq!(outcome, Outcome::Done, "{printed:#?}");
+  assert_eq!(*machine.deployments.borrow(), vec![("one".to_owned(), "c0ffeeone".to_owned(), true)]);
+}

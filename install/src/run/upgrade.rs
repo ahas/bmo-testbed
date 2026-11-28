@@ -24,7 +24,7 @@ struct Target {
 
 impl Unit {
   // The commit the repository's deployment record names as live.
-  fn live_commit(&self, ask: &super::Ask) -> Option<String> {
+  pub(super) fn live_commit(&self, ask: &super::Ask) -> Option<String> {
     let text = std::fs::read_to_string(self.deploy_root(ask)?.join("deployed.json")).ok()?;
 
     serde_json::from_str::<serde_json::Value>(&text)

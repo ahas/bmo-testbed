@@ -129,6 +129,9 @@ bmo-testbed install --set <input> [<places>]
   after-steps run in its place.
 - **A repository is deployed by the install only where its deploy tree does not stand yet.** One deployed already
   is `ok` with the commit its record names; its later releases go by the deployment road (`docs/deploy.md`).
+  An install from an artifact channel (`--from`, `docs/artifacts.md`) counts a repository deployed only where its record names the commit
+  of the artifact it fetched: a deploy tree a release left that never came up, or an older artifact's, is deployed
+  over with the fetched one.
 - **The commit is the head of the main branch the declaration names,** fetched from the remote, and it is deployed
   with `--no-check`, since every commit on a main branch passed its close's suite and a fresh machine holds no record
   of it to take instead, and with `--force-live`, since nothing of the repository is live for a quiet to count, and
