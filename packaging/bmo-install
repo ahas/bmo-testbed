@@ -197,8 +197,8 @@ until run --preset "$preset"; do
     *) exit 1 ;;
   esac
   echo
-  say "BMO's agents answer through Claude Code, which is not signed in yet. Claude Code opens now: sign in with /login, then leave it with /exit." \
-    "BMO의 에이전트는 Claude Code로 답해요. 아직 로그인이 안 됐어요. 지금 Claude Code를 열게요: /login 으로 로그인한 뒤 /exit 로 나오세요."
+  say "BMO's agents answer through Claude Code, which is not signed in yet. Claude Code opens now and asks you to sign in (on a later run, type /login); once signed in, leave it with /exit." \
+    "BMO의 에이전트는 Claude Code로 답해요. 아직 로그인이 안 됐어요. 지금 Claude Code를 열면 로그인부터 안내해요(이미 한 번 연 적이 있으면 /login). 로그인이 끝나면 /exit 로 나오세요."
   ask "Press Enter to open it, or type q to stop:" "Enter를 누르면 열려요(그만하려면 q):"
   read -r go <&3
   [ "$go" = q ] && exit 1
