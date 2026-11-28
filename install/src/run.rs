@@ -449,6 +449,23 @@ impl<'a> Install<'a> {
     Ok(resolved)
   }
 
+  // Whether the artifact unpacked in a repository's folder is the one the channel names now, by its archive's
+  // digest; a run continued after the channel moved takes the new one.
+  fn channel_holds(&self, channel: &str, name: &str, path: &Path) -> bool {
+    let held = std::fs::read_to_string(path.join(ARTIFACT_MARK))
+      .ok()
+      .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+      .and_then(|mark| mark["sha256"].as_str().map(str::to_owned));
+    let named = self
+      .machine
+      .channel_file(channel, &format!("{name}.json"))
+      .ok()
+      .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+      .and_then(|manifest| manifest["sha256"].as_str().map(str::to_owned));
+
+    held == named
+  }
+
   // One repository's artifact taken from the channel: its manifest, `<name>.json`, then the archive it names, both
   // kept under the data root's `install/artifacts/`, the archive unpacked into the repository's folder with the
   // mark naming it.
@@ -556,7 +573,7 @@ impl<'a> Install<'a> {
       if let Some(channel) = self.ask.artifacts.clone() {
         let values = [("name", name.as_str()), ("url", channel.as_str()), ("path", shown.as_str())];
 
-        if stands(&path) {
+        if stands(&path) && self.channel_holds(&channel, name, &path) {
           standing.insert(name.clone());
           self.line(step, Status::Ok, mark(&said.clone_stands, &values), "");
         } else if self.ask.dry_run {
