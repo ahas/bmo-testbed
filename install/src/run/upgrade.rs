@@ -348,8 +348,14 @@ impl Install<'_> {
     let version = manifest["version"].as_str().unwrap_or_default().to_owned();
     let held = super::artifact_of(folder).map(|(_, commit)| commit).unwrap_or_default();
     let at = [("name", name), ("target", version.as_str()), ("commit", commit.as_str())];
+    // The same commit packed again, a runtime or a build step changed, is told apart by the archive's digest.
+    let held_digest = std::fs::read_to_string(folder.join(super::ARTIFACT_MARK))
+      .ok()
+      .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+      .and_then(|mark| mark["sha256"].as_str().map(str::to_owned))
+      .unwrap_or_default();
 
-    if held == commit {
+    if held == commit && held_digest == manifest["sha256"].as_str().unwrap_or_default() {
       self.line(step, Status::Ok, mark(&said.checkout_stands, &at), "");
       return Some(commit);
     }

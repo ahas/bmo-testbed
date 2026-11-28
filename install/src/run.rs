@@ -480,8 +480,12 @@ impl<'a> Install<'a> {
       return Err(ran.said);
     }
 
-    let mark_text =
-      serde_json::json!({ "archive": archive, "commit": commit, "version": manifest["version"] });
+    let mark_text = serde_json::json!({
+      "archive": archive,
+      "commit": commit,
+      "version": manifest["version"],
+      "sha256": manifest["sha256"],
+    });
 
     std::fs::write(path.join(ARTIFACT_MARK), mark_text.to_string()).map_err(|why| why.to_string())
   }
