@@ -20,6 +20,19 @@ pub fn pack(args: &PackArgs) -> u8 {
     cache: home.join(".cache/bmo-pack"),
   };
 
+  if let (Some(manifest), Some(key)) = (&args.sign, &args.key) {
+    return match bmo_testbed_deploy::pack::sign_manifest(manifest, key) {
+      Ok(_) => {
+        println!("signed {}", manifest.display());
+        0
+      }
+      Err(why) => {
+        eprintln!("{why}");
+        1
+      }
+    };
+  }
+
   match packed(&ask, &|line| println!("{line}")) {
     Ok(done) => {
       println!("{}", serde_json::to_string(&done.manifest_json).unwrap_or_default());

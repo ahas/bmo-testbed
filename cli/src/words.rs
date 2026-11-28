@@ -547,6 +547,9 @@ pub struct PackArgs {
   pub out: Option<PathBuf>,
   #[arg(long)]
   pub key: Option<PathBuf>,
+  /// A manifest of an artifact already packed, signed in place with `--key` instead of packing.
+  #[arg(long, requires = "key")]
+  pub sign: Option<PathBuf>,
 }
 
 /// `supervise`: the set's services run without systemd, and what is asked of them (docs/supervise.md).

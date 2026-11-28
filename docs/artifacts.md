@@ -18,6 +18,7 @@
 
 ```
 bmo-testbed pack [--commit <sha>] [--out <dir>] [--key <file>]
+bmo-testbed pack --sign <manifest> --key <file>
 bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
 ```
 
@@ -27,6 +28,8 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   under `--out`, the current directory where none is named. `--key` names the signing key's file, read as
   the policy's signer reads it; without one the manifest carries no signature, which a deployment from an
   artifact refuses unless the machine's settings allow unsigned artifacts.
+- **`pack --sign`** signs an artifact already packed in place: its archive's digest read again against the
+  manifest, and the manifest written back with the signature, as a channel's publish signs what was packed unsigned.
 - **`deploy --artifact`** puts the release an artifact holds live, as 「A deployment from an artifact」 states.
 
 ## The declaration

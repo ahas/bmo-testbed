@@ -994,7 +994,8 @@ fn an_upgrade_from_a_channel_moves_each_artifact_to_the_channel_s_commit_and_dep
 
   // The channel's manifest of one names a newer commit: one is unpacked again and deployed at it.
   let manifest = channel.join("one.json");
-  let mut read: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+  let mut read: serde_json::Value =
+    serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
 
   read["commit"] = serde_json::json!("c0ffeenew");
   std::fs::write(&manifest, read.to_string()).unwrap();
