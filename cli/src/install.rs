@@ -10,7 +10,32 @@ use bmo_testbed_suite::dependents::registry_path;
 
 use crate::words::{InstallArgs, UpgradeArgs};
 
+/// Where a package lays its guided install (docs/artifacts.md, 「The guided install」).
+const GUIDED: &str = "/usr/lib/bmo/bmo-install";
+
 pub fn install(args: &InstallArgs) -> u8 {
+  // Named with no mode, the install is a person's: the package's guided install where one stands.
+  if args.preset.is_none() && args.add.is_none() && args.set.is_none() && !args.status {
+    if !std::path::Path::new(GUIDED).is_file() {
+      eprintln!("{}", bmo_testbed_core::policy::install::INSTALL.refusal.words);
+      return 2;
+    }
+
+    let mut guided = std::process::Command::new(GUIDED);
+
+    if args.nightly {
+      guided.arg("--nightly");
+    }
+
+    return match guided.status() {
+      Ok(status) => u8::try_from(status.code().unwrap_or(1)).unwrap_or(1),
+      Err(why) => {
+        eprintln!("{GUIDED}: {why}");
+        1
+      }
+    };
+  }
+
   let mode = match (&args.preset, &args.add, &args.set) {
     (Some(name), _, _) => Mode::Preset {
       name: name.clone(),
@@ -67,6 +92,7 @@ pub fn upgrade(args: &UpgradeArgs) -> u8 {
   let prefix = args.prefix.clone().unwrap_or_else(|| home.join(".local/share"));
   let services = Services::default();
   let data_root = args.data_root.clone().unwrap_or_else(data_root);
+  let kept_root = data_root.clone();
   let checkouts = registry_path(&data_root, &process_env());
   let ask = Ask {
     mode: Mode::Upgrade {
@@ -81,7 +107,7 @@ pub fn upgrade(args: &UpgradeArgs) -> u8 {
     prefix,
     services: services.clone(),
     checkouts,
-    artifacts: args.from.clone(),
+    artifacts: args.from.clone().or_else(|| kept_channel(&kept_root, args.nightly)),
   };
   let host = Host::new(&services.postgres_host, &services.postgres_port);
   let mut say = |line: &Line| println!("{}", line.json());
@@ -92,4 +118,19 @@ pub fn upgrade(args: &UpgradeArgs) -> u8 {
   }
 
   exit_code(&outcome)
+}
+
+// The artifact channel an install from a package came from, kept by the guided install under the data root, the
+// nightly one of the same host where `--nightly` is named; none for an install from source.
+fn kept_channel(data_root: &std::path::Path, nightly: bool) -> Option<String> {
+  let kept = std::fs::read_to_string(data_root.join("install/channel")).ok()?;
+  let kept = kept.trim().trim_end_matches('/');
+
+  if !nightly {
+    return Some(kept.to_owned());
+  }
+
+  let base = kept.rsplit_once('/').map_or(kept, |(base, _)| base);
+
+  Some(format!("{base}/nightly"))
 }

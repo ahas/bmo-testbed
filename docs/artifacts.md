@@ -114,7 +114,9 @@ One JSON object beside the artifact:
   install, and depends on every system package the set runs on, PostgreSQL, Redis, ffmpeg and Python 3.11 among
   them, so nothing else is installed by hand.
 - **`bmo install` before BMO stands is the guided install;** once the account holds BMO, `/usr/bin/bmo` hands every
-  word to the account's own `bmo`, which the install links into `~/.local/bin`.
+  word to the account's own `bmo`, which the install links into `~/.local/bin`, and the testbed's `install` named
+  with no mode, `--preset`, `--add`, `--status` or `--set`, hands itself to the package's guided install where one
+  stands, so `bmo install` stays the guided install either way.
 
 ## The guided install
 

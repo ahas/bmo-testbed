@@ -158,7 +158,9 @@ bmo-testbed upgrade [--nightly] [--index <dir>] [--data-root <dir>] [--prefix <d
   brings each checkout of the install to the one target, then puts each installed repository's commit live through
   the deployment, one after the other in the install's order. `bmo upgrade` reaches it. It installs nothing new: a
   repository the install does not hold stays out, and one more is `install --add`'s.
-- **An install from an artifact channel moves to the channel's newest,** with `--from <channel>`: each repository's
+- **An install from an artifact channel moves to the channel's newest,** with `--from <channel>`, or with none where
+  the guided install kept the channel it came from under the data root's `install/channel`, `--nightly` then
+  taking the nightly channel beside it: each repository's
   folder is unpacked again from the archive the channel's manifest names where its commit differs, and deployed from
   it (bmo-testbed's `docs/artifacts.md`); `bmo upgrade` from the package names the channel the install came from,
   and `bmo upgrade --nightly` the nightly one.

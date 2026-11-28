@@ -488,8 +488,11 @@ pub struct McpArgs {
 
 /// `install`: a preset installed, a repository added, the install's status, or an input kept (docs/install.md).
 #[derive(Debug, Args)]
-#[command(group(clap::ArgGroup::new("mode").required(true).args(["preset", "add", "status", "set"])))]
+#[command(group(clap::ArgGroup::new("mode").args(["preset", "add", "status", "set"])))]
 pub struct InstallArgs {
+  /// With no mode, the package's guided install takes the nightly channel (docs/artifacts.md, 「The guided install」).
+  #[arg(long, conflicts_with = "mode")]
+  pub nightly: bool,
   #[arg(long, value_parser = named)]
   pub preset: Option<String>,
   #[arg(long, value_parser = named, requires = "preset")]
