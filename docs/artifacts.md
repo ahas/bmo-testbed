@@ -128,6 +128,8 @@ One JSON object beside the artifact:
   lingering, so the account's services run while nobody is logged in.
 - **It runs the install verb from the channel until it ends,** each step shown as it is done, the run started again
   after each value is given, then adds each extension the same way. `--nightly` takes the nightly channel.
+- **It signs Claude Code in where the first agent needs it:** where the run stops at the check that the first chat
+  agent's road answers, it opens Claude Code on the person's terminal to sign in, and runs on once it is left.
 
 ## Extensions
 

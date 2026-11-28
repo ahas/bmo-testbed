@@ -53,6 +53,7 @@ run() {
           printf '%s\n' "$value" | "$testbed" install --set "$name" --from "$channel" > /dev/null
           ;;
         failed)
+          failed_step="$step"
           printf '  ✗ %s\n' "$detail"
           next="$(printf '%s' "$line" | jq -r '.next')"
           [ -n "$next" ] && printf '    → %s\n' "$next"
@@ -137,8 +138,8 @@ fi
 if ! command -v claude > /dev/null 2>&1; then
   say "Installing Claude Code, the program BMO's agents run as" "BMO의 에이전트가 쓰는 Claude Code를 설치해요"
   curl -fsSL https://claude.ai/install.sh | bash
-  say "Sign Claude Code in once when the install ends: run  claude  and follow it." \
-    "설치가 끝나면 Claude Code에 한 번 로그인해 주세요:  claude  를 실행하면 안내가 나와요."
+  say "It is signed in later in this install, where the first agent needs it." \
+    "로그인은 첫 에이전트가 필요로 할 때 이 설치 안에서 안내해요."
 fi
 
 # A real browser for the web reading's pages a direct read cannot get: Google Chrome's own package, where neither it
@@ -185,7 +186,23 @@ fi
 
 echo
 mkdir -p "$data/install" && printf '%s\n' "$channel" > "$kept"
-run --preset "$preset" || exit 1
+# The first chat agent answers only once Claude Code is signed in, a step only the person can take: where the run
+# stops there, the person signs in now and the run goes on.
+failed_step=
+until run --preset "$preset"; do
+  case "$failed_step" in
+    *chat-agent-road*) ;;
+    *) exit 1 ;;
+  esac
+  echo
+  say "BMO's agents answer through Claude Code, which is not signed in yet. Claude Code opens now: sign in with /login, then leave it with /exit." \
+    "BMO의 에이전트는 Claude Code로 답해요. 아직 로그인이 안 됐어요. 지금 Claude Code를 열게요: /login 으로 로그인한 뒤 /exit 로 나오세요."
+  ask "Press Enter to open it, or type q to stop:" "Enter를 누르면 열려요(그만하려면 q):"
+  read -r go <&3
+  [ "$go" = q ] && exit 1
+  claude <&3 || true
+  failed_step=
+done
 
 for extra in $extras; do
   echo
