@@ -32,7 +32,24 @@ if [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2> /dev/null)" 
   sudo loginctl enable-linger "$(id -un)"
 fi
 
-# 2. The preset, and the chat service.
+# 2. What the agents run on and no system package carries: LiteLLM's proxy, the model gateway's child, from
+# its published wheels, and Claude Code, the program every agent is, from its own installer; each is signed in or
+# keyed later, in the console.
+export PATH="$HOME/.local/bin:$PATH"
+
+if ! command -v litellm > /dev/null 2>&1; then
+  say "Installing LiteLLM's proxy, the model gateway BMO runs (pipx)" "모델 게이트웨이(LiteLLM)를 설치해요(pipx)"
+  pipx install --quiet 'litellm[proxy]'
+fi
+
+if ! command -v claude > /dev/null 2>&1; then
+  say "Installing Claude Code, the program BMO's agents run as" "BMO의 에이전트가 쓰는 Claude Code를 설치해요"
+  curl -fsSL https://claude.ai/install.sh | bash
+  say "Sign Claude Code in once when the install ends: run  claude  and follow it." \
+    "설치가 끝나면 Claude Code에 한 번 로그인해 주세요:  claude  를 실행하면 안내가 나와요."
+fi
+
+# 3. The preset, and the chat service.
 echo
 say "Which install?" "무엇을 설치할까요?"
 say "  1) Basic: the console, the agents, memory, jobs, web reading, reports and vision" \
@@ -63,7 +80,7 @@ if [ "$preset" = basic ]; then
   esac
 fi
 
-# 3. The install, run until it ends, each value it waits for asked here.
+# 4. The install, run until it ends, each value it waits for asked here.
 run() {
   while :; do
     log="$(mktemp)"
