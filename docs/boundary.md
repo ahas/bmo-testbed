@@ -990,7 +990,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 ## The harness plugin
 
 - **`bmo-testbed mcp` is the MCP server and `bmo-testbed` its skill,** under `plugin/skills/`, telling
-  a harness when and how to use it. A harness's first use is to run its heavy test or build command
+  a harness how to use it. A harness's first use is to run its heavy test or build command
   through `testbed_run`, so it waits in the machine's one queue, and to read the run's counts and log
   with `testbed_test_run`.
 - **Its tools are exactly these,** each a thin call through the client or of one verb, their inputs and
