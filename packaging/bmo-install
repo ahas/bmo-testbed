@@ -39,10 +39,10 @@ run() {
           printf '\n  ? %s\n' "$detail"
           case "$name" in
             *password* | *token* | *key* | *secret*)
-              stty -echo 2> /dev/null || true
+              stty -echo <&3 2> /dev/null || true
               ask "    >" "    >"
               read -r value <&3
-              stty echo 2> /dev/null || true
+              stty echo <&3 2> /dev/null || true
               echo
               ;;
             *)
