@@ -128,7 +128,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 if ! command -v litellm > /dev/null 2>&1; then
   say "Installing LiteLLM's proxy, the model gateway BMO runs (pipx)" "모델 게이트웨이(LiteLLM)를 설치해요(pipx)"
-  pipx install --quiet 'litellm[proxy]'
+  pipx install 'litellm[proxy]' > /dev/null
 fi
 
 if ! command -v claude > /dev/null 2>&1; then
