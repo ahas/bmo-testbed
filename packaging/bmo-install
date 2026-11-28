@@ -138,6 +138,17 @@ if ! command -v claude > /dev/null 2>&1; then
     "설치가 끝나면 Claude Code에 한 번 로그인해 주세요:  claude  를 실행하면 안내가 나와요."
 fi
 
+# A real browser for the web reading's pages a direct read cannot get: Google Chrome's own package, where neither it
+# nor a signed-in Firefox stands.
+if [ ! -x /usr/bin/google-chrome ] && [ ! -x /snap/bin/firefox ]; then
+  say "Installing Google Chrome, the browser BMO reads hard pages with (sudo asks once)" \
+    "BMO가 어려운 웹 페이지를 읽을 때 쓰는 Google Chrome을 설치해요(sudo로 한 번 물어요)"
+  chrome="$(mktemp -d)/google-chrome-stable_current_amd64.deb"
+  curl -fsSL -o "$chrome" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+  sudo apt-get install -y -qq "$chrome" > /dev/null
+  rm -f "$chrome"
+fi
+
 # 3. The preset, and the chat service.
 echo
 say "Which install?" "무엇을 설치할까요?"
