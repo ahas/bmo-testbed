@@ -93,3 +93,33 @@ One JSON object beside the artifact:
   kept file above the floor, and a build that fails.
 - `deploy --artifact` refuses a digest that does not match, a missing or wrong signature, a floor above this
   machine's, and an artifact of a repository other than the deploy root's.
+
+## The channel
+
+- **A channel is one folder of the package host,** `units/<channel>/` under `https://pkg.ahas.io`, `stable` holding
+  the newest release and `nightly` the newest head of every main branch. It holds every artifact with its manifest,
+  each manifest again as `<name>.json` under the name the presets file gives its repository, and the presets file
+  itself, so `install --from <channel>` (`docs/install.md`) finds a preset and each of its repositories by name.
+- **`packaging/publish.sh` lays a channel,** from a folder of packed artifacts, the presets file and the `bmo`
+  package, into the host's folder, and the package into the APT repository's suite of the channel's name,
+  `apt/dists/<channel>/`, its index signed with the set's APT key, whose public half stands at `apt/bmo.gpg`.
+
+## The package
+
+- **`bmo` is the one package a person installs:** `packaging/build-deb.sh` builds it from the testbed's artifact.
+  It holds the testbed's binary as `/usr/lib/bmo/bmo-testbed`, the `bmo` command at `/usr/bin/bmo` and the guided
+  install, and depends on every system package the set runs on, PostgreSQL, Redis, ffmpeg and Python 3.11 among
+  them, so nothing else is installed by hand.
+- **`bmo install` before BMO stands is the guided install;** once the account holds BMO, `/usr/bin/bmo` hands every
+  word to the account's own `bmo`, which the install links into `~/.local/bin`.
+
+## The guided install
+
+- **It is for a person, and asks only what a person has:** the preset, basic, all-in-one or custom (basic and the
+  extensions named), the chat service for the basic one, the console, Telegram or Discord, and each value the
+  install verb waits for, a secret asked without being shown. It speaks Korean where the locale is Korean and
+  English otherwise.
+- **It asks for sudo once, for what only root makes:** the account's PostgreSQL role that may make databases, and
+  lingering, so the account's services run while nobody is logged in.
+- **It runs the install verb from the channel until it ends,** each step shown as it is done, the run started again
+  after each value is given, then adds each extension the same way. `--nightly` takes the nightly channel.

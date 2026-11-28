@@ -1,0 +1,18 @@
+#!/bin/sh
+# `bmo` as the package lays it (docs/artifacts.md, 「The package」): `bmo install` is the package's own guided
+# install; once the account holds BMO, every other word goes to the account's own `bmo`.
+set -eu
+
+own="$HOME/.local/bin/bmo"
+
+if [ "${1:-}" = "install" ] && { [ ! -x "$own" ] || [ "$#" -eq 1 ] || [ "${2:-}" = "--nightly" ]; }; then
+  shift
+  exec /usr/lib/bmo/bmo-install "$@"
+fi
+
+if [ -x "$own" ]; then
+  exec "$own" "$@"
+fi
+
+echo "BMO is not set up for this account yet: run  bmo install" >&2
+exit 2

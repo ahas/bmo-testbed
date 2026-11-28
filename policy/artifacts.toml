@@ -28,9 +28,9 @@ sha256 = "c678040f14fe0440eb839d37cbd0ce4c051a32da72806ac97de6a6aab6bf728f"
 binary = "bun-linux-x64-baseline/bun"
 
 [signing]
-# The set's public key, base64, every artifact's signature is checked against; empty until the set signs, when
-# only a machine whose environment allows unsigned artifacts deploys one.
-public_key = ""
+# The set's public key, base64, every artifact's signature is checked against; an unsigned artifact is deployed
+# only where the machine's environment allows it.
+public_key = "sKkyNoVdkaheSIAKG4sJyuaZTkVjx6pT/y4WMplr4Ys="
 # The variable that allows an unsigned artifact on this machine, set to 1.
 allow_unsigned = "BMO_ALLOW_UNSIGNED_ARTIFACTS"
 

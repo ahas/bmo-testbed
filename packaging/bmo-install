@@ -1,0 +1,124 @@
+#!/bin/sh
+# The package's guided install (docs/artifacts.md, 「The guided install」): one person answers a few questions and
+# the testbed's install verb lays the chosen preset from the package host's channel, with no agent and nothing
+# built. It asks for sudo once where the account lacks a database role or lingering, which only root makes.
+set -eu
+
+testbed=/usr/lib/bmo/bmo-testbed
+channel="${BMO_CHANNEL:-https://pkg.ahas.io/units/stable}"
+[ "${1:-}" = "--nightly" ] && channel="${BMO_CHANNEL:-https://pkg.ahas.io/units/nightly}"
+
+case "${LANG:-}${LC_ALL:-}" in
+  *ko*) ko=1 ;;
+  *) ko= ;;
+esac
+say() { if [ -n "$ko" ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
+ask() { if [ -n "$ko" ]; then printf '%s ' "$2"; else printf '%s ' "$1"; fi; }
+
+say "BMO: an AI team that carries what you say to the end." "BMO: 말하면 끝까지 해내는 AI 팀이에요."
+say "Packages come from $channel" "패키지는 $channel 에서 받아요."
+echo
+
+# 1. What only root makes: the account's database role and its lingering user services.
+if ! psql --dbname=postgres --no-psqlrc --tuples-only --command 'select 1' > /dev/null 2>&1; then
+  say "Your account needs a PostgreSQL role that may make databases (sudo asks once)." \
+    "이 계정에 데이터베이스를 만들 수 있는 PostgreSQL 역할이 필요해요(sudo로 한 번 물어요)."
+  sudo -u postgres createuser --createdb "$(id -un)"
+fi
+
+if [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2> /dev/null)" != yes ]; then
+  say "BMO keeps running after you log out; that needs lingering for your account (sudo asks once)." \
+    "로그아웃해도 BMO가 계속 돌게 계정의 linger를 켜요(sudo로 한 번 물어요)."
+  sudo loginctl enable-linger "$(id -un)"
+fi
+
+# 2. The preset, and the chat service.
+echo
+say "Which install?" "무엇을 설치할까요?"
+say "  1) Basic: the console, the agents, memory, jobs, web reading, reports and vision" \
+  "  1) 기본: 콘솔, 에이전트, 기억, 잡, 웹 읽기, 보고서, 비전"
+say "  2) All-in-one: every unit the set ships" "  2) 올인원: 모든 유닛"
+say "  3) Custom: basic, then the extensions you pick" "  3) 커스텀: 기본에 고른 익스텐션을 더해요"
+ask "[1]:" "[1]:"
+read -r pick
+preset=basic
+extras=""
+case "${pick:-1}" in
+  2) preset=all-in-one ;;
+  3)
+    say "Extensions, separated by spaces (e.g. bmo-research bmo-note bmo-calendar):" \
+      "익스텐션을 띄어 써서 적어 주세요(예: bmo-research bmo-note bmo-calendar):"
+    read -r extras
+    ;;
+esac
+
+if [ "$preset" = basic ]; then
+  say "Talk to BMO through: 1) the console only  2) Telegram  3) Discord" \
+    "BMO와 어디서 대화할까요: 1) 콘솔만  2) 텔레그램  3) 디스코드"
+  ask "[1]:" "[1]:"
+  read -r chat
+  case "${chat:-1}" in
+    2) extras="$extras bmo-telegram" ;;
+    3) extras="$extras bmo-discord" ;;
+  esac
+fi
+
+# 3. The install, run until it ends, each value it waits for asked here.
+run() {
+  while :; do
+    log="$(mktemp)"
+    "$testbed" install "$@" --from "$channel" > "$log" 2>&1 || true
+    waiting=0
+    while IFS= read -r line; do
+      step="$(printf '%s' "$line" | jq -r '.step // empty' 2> /dev/null)" || continue
+      [ -n "$step" ] || continue
+      status="$(printf '%s' "$line" | jq -r '.status')"
+      detail="$(printf '%s' "$line" | jq -r '.detail')"
+      case "$status" in
+        ok | planned) printf '  ✓ %s\n' "$detail" ;;
+        needs-input)
+          waiting=1
+          name="${step#input:}"
+          printf '\n  ? %s\n' "$detail"
+          case "$name" in
+            *password* | *token* | *key* | *secret*)
+              stty -echo 2> /dev/null || true
+              ask "    >" "    >"
+              read -r value
+              stty echo 2> /dev/null || true
+              echo
+              ;;
+            *)
+              ask "    >" "    >"
+              read -r value
+              ;;
+          esac
+          printf '%s\n' "$value" | "$testbed" install --set "$name" --from "$channel" > /dev/null
+          ;;
+        failed)
+          printf '  ✗ %s\n' "$detail"
+          next="$(printf '%s' "$line" | jq -r '.next')"
+          [ -n "$next" ] && printf '    → %s\n' "$next"
+          ;;
+      esac
+    done < "$log"
+    last="$(tail -n 1 "$log")"
+    rm -f "$log"
+    [ "$waiting" = 1 ] && continue
+    [ "$(printf '%s' "$last" | jq -r '.status' 2> /dev/null)" = ok ] && return 0
+    return 1
+  done
+}
+
+echo
+run --preset "$preset" || exit 1
+
+for extra in $extras; do
+  echo
+  say "Adding $extra" "$extra 를 더해요"
+  run --add "$extra" || exit 1
+done
+
+echo
+say "BMO is installed. Open the console at the address above; type  bmo  for its commands." \
+  "BMO 설치가 끝났어요. 위에 나온 주소로 콘솔을 여세요. 명령은  bmo  로 볼 수 있어요."
