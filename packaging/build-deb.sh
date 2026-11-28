@@ -8,7 +8,7 @@ artifact="$1"
 out="$2"
 here="$(cd "$(dirname "$0")" && pwd)"
 manifest="${artifact%.tar.zst}.json"
-version="$(jq -r .version "$manifest")"
+version="$(jq -r .version "$manifest").$(date -u +%H%M%S)"
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
 
