@@ -325,6 +325,10 @@ not_pinned = "could not bring the submodules of {tree} to their pins"
 trees_unread = "the trees {tree} names outside it could not be read: {said}"
 tree_absent = "{at}, which {tree} names outside it, stands nowhere beside the checkout: {why}"
 tree_unlinked = "{at} could not be laid beside {tree}: {why}"
+# The releases folder's link laid beside the build tree (docs/deploy.md, 「The releases」): {at} its place,
+# {releases} the deploy root's releases folder, {why} what a call came to.
+releases_unlinked = "the link {at} onto {releases} could not be laid: {why}"
+releases_blocked = "something other than the releases folder's link stands at its place, where a build step would write instead of the release"
 # A tree outside the repository whose committed tree a deployment cannot read, {why} one of the two below, why
 # its main branch has no head (main-branch.toml) or what a command came to.
 not_committed = "{tree}, named outside the repository, has no committed tree to deploy from: {why}"

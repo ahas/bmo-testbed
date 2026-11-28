@@ -246,6 +246,8 @@ pub struct ExpansionWords {
   pub trees_unread: String,
   pub tree_absent: String,
   pub tree_unlinked: String,
+  pub releases_unlinked: String,
+  pub releases_blocked: String,
   pub not_committed: String,
   pub no_repository: String,
   pub holds_checkout: String,

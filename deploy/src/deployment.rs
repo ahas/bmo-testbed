@@ -45,7 +45,7 @@ use crate::boot::{
 use crate::console::{ConsoleHands, MachineConsole, PinnedLayer, probe};
 use crate::expansion::{
   BuildTree, Reach, TreeStore, bring_submodules, build_target, clear_mirror_folder, committed_trees,
-  expansion_folder, expansion_tree, lay_outside_trees, put_build_tree,
+  expansion_folder, expansion_tree, lay_outside_trees, link_releases, put_build_tree,
 };
 use crate::line::{DeployLine, DeployTicket, FirstMark, RootTurn, waiting_commits};
 use crate::progress::{
@@ -1064,8 +1064,9 @@ impl<'a> Laying<'a> {
     )
   }
 
-  // The build tree put at the commit with its outside trees laid at their committed heads, which the gate on
-  // this machine and the release build read: its path, and the heads laid beside it.
+  // The build tree put at the commit with its outside trees laid at their committed heads and the releases
+  // folder's link beside it, which the gate on this machine and the release build read: its path, and the heads
+  // laid beside it.
   fn put_commit_tree(&self, fresh: bool) -> Result<(PathBuf, Vec<String>), String> {
     let places = &self.places;
     let tree = expansion_tree(&places.deploy_dir, &places.source);
@@ -1083,6 +1084,8 @@ impl<'a> Laying<'a> {
       &run,
     )?;
     let heads = self.lay_committed_trees(&tree, Reach::Chained)?;
+
+    link_releases(&places.deploy_dir, &tree, &places.data_root)?;
 
     Ok((tree, heads))
   }

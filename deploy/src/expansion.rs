@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 
 use crate::deployment::DeployPlaces;
 use crate::progress::read_deploy_progress;
-use crate::release::{beside, put_link};
+use crate::release::{beside, is_release_name, put_link, releases_dir};
 use crate::remove::remove_tree;
 use crate::run::{Ran, command, words};
 use crate::tree::{read_deploy_record, short};
@@ -72,6 +72,57 @@ pub fn clear_mirror_folder(folder: &Path, data_root: &Path, run: CommandRun<'_>)
   }
 
   discard_build_tree(folder, data_root, run)
+}
+
+/// The deploy root's releases folder reached from beside the build tree as from beside the deploy tree: a
+/// link named as that folder laid in the tree's parent onto it, the folder made where it does not stand yet
+/// (docs/deploy.md, 「The releases」). A folder of release-named folders a step wrote there before the link
+/// stood is taken away through the guarded removal; a link into the committed trees or anything else
+/// standing there refuses.
+pub fn link_releases(deploy_dir: &Path, tree: &Path, data_root: &Path) -> Result<(), String> {
+  let releases = releases_dir(deploy_dir);
+  let (Some(parent), Some(name)) = (tree.parent(), releases.file_name()) else {
+    return Ok(());
+  };
+  let place = parent.join(name);
+  let said = &DEPLOY.expansion;
+  let unlinked = |why: &str| {
+    fill_shown(
+      &said.releases_unlinked,
+      &[("at", &place.display()), ("releases", &releases.display()), ("why", &why)],
+    )
+  };
+
+  match std::fs::symlink_metadata(&place) {
+    Ok(meta) if meta.file_type().is_symlink() => {
+      let named = std::fs::read_link(&place).unwrap_or_default();
+
+      if named.starts_with(committed_trees(deploy_dir)) {
+        return Err(unlinked(&said.releases_blocked));
+      }
+    }
+    Ok(meta) if meta.is_dir() && releases_only(&place) => {
+      remove_tree(&place, data_root).map_err(|why| unlinked(&why))?
+    }
+    Ok(_) => return Err(unlinked(&said.releases_blocked)),
+    Err(_) => {}
+  }
+
+  std::fs::create_dir_all(&releases).map_err(|why| unlinked(&why.to_string()))?;
+  std::fs::create_dir_all(parent).map_err(|why| unlinked(&why.to_string()))?;
+  put_link(&place, &releases).map_err(|why| unlinked(&why.to_string()))
+}
+
+// Whether a folder holds nothing but folders named as releases are.
+fn releases_only(folder: &Path) -> bool {
+  std::fs::read_dir(folder).is_ok_and(|mut entries| {
+    entries.all(|entry| {
+      entry.is_ok_and(|entry| {
+        entry.file_type().is_ok_and(|kind| kind.is_dir())
+          && is_release_name(&entry.file_name().to_string_lossy())
+      })
+    })
+  })
 }
 
 /// The name of the build tree's target directory, which a move to another commit leaves standing.

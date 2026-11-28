@@ -100,6 +100,17 @@
   links beside the deploy root would be shared with every other repository deployed beside it. A folder
   `deploy-expand` that is itself a worktree is taken away, through the repository it belongs to, before
   the build tree is made inside it.
+- **The releases folder is reached from beside the build tree as it is from beside the deploy tree.** A
+  declared step that places files into its release names the releases folder by its place beside the
+  repository's top level, the build tree's parent joined to the releases folder's own name. So each time
+  the build tree is put at its commit, once the trees laid for it stand, a link of that name is laid in
+  the build tree's parent onto the deploy root's releases folder, which is made where it does not stand
+  yet. A link already onto it is left as it is, and a link pointing elsewhere outside the committed trees
+  is moved onto it. A folder standing there that holds nothing but folders named as releases are, which a
+  step that wrote through that place before the link stood leaves, is taken away through the guarded
+  removal and the link laid in its place. A tree laid there for the workspace, a link into the committed
+  trees, or anything else standing there stops the deployment before anything is built, the line naming
+  the place, since the step would write into it instead of the release.
 - **A release lays the trees its own manifests name, and no further.** A release builds nothing: its
   binaries are built in the build tree and placed into it, so no Cargo workspace is resolved in it, and
   the trees those trees name in turn are laid in the build tree alone, where the build resolves them.

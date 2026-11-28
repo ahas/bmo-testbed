@@ -1978,6 +1978,73 @@ fn the_build_tree_s_target_directory_is_marked_before_anything_is_built_into_it(
   assert!(scene.at("live/deploy/bin/app").exists(), "{}", said(&hands));
 }
 
+// The scene's build step also writing a page into its own release through the releases folder beside the
+// repository's top level, as a declaration placing files into its release names it.
+fn placing_a_page(declared: &str) -> String {
+  declared
+    .replace(
+      "command = \"mkdir -p target/release",
+      "command = '''site=\"$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)/site\" && mkdir -p \"$site\" && echo page > \"$site/page\" && mkdir -p target/release",
+    )
+    .replace("> target/release/app\"", "> target/release/app'''")
+}
+
+// "a link of that name is laid in the build tree's parent onto the deploy root's releases folder"
+#[test]
+fn a_build_step_writing_beside_its_top_level_places_into_its_own_release() {
+  let scene = Scene::new();
+  let hands = Hands::default();
+
+  rebuilt(&scene, placing_a_page);
+
+  let code = scene.run(&hands);
+
+  assert_eq!(code, 0, "{}", said(&hands));
+  assert_eq!(
+    std::fs::read_to_string(scene.at("live/deploy/site/page")).ok().as_deref(),
+    Some("page\n"),
+    "{}",
+    said(&hands)
+  );
+}
+
+// "A folder standing there that holds nothing but folders named as releases are ... is taken away through the
+// guarded removal and the link laid in its place"
+#[test]
+fn a_stray_releases_folder_beside_the_build_tree_gives_way_to_the_link() {
+  let scene = Scene::new();
+  let hands = Hands::default();
+  let tree = mirrored(&scene.at("live/deploy-expand"), &scene.source);
+  let stray = tree.parent().unwrap().join("deploy-releases");
+
+  std::fs::create_dir_all(stray.join("0123456789ab/site")).unwrap();
+  rebuilt(&scene, placing_a_page);
+
+  let code = scene.run(&hands);
+
+  assert_eq!(code, 0, "{}", said(&hands));
+  assert!(std::fs::symlink_metadata(&stray).unwrap().file_type().is_symlink());
+  assert!(scene.at("live/deploy/site/page").is_file(), "{}", said(&hands));
+}
+
+// "anything else standing there stops the deployment before anything is built, the line naming the place"
+#[test]
+fn something_else_at_the_releases_link_s_place_stops_the_deployment_naming_it() {
+  let scene = Scene::new();
+  let hands = Hands::default();
+  let tree = mirrored(&scene.at("live/deploy-expand"), &scene.source);
+  let place = tree.parent().unwrap().join("deploy-releases");
+
+  std::fs::create_dir_all(tree.parent().unwrap()).unwrap();
+  std::fs::write(&place, "not a release").unwrap();
+
+  let code = scene.run(&hands);
+
+  assert_eq!(code, 1, "{}", said(&hands));
+  assert!(said(&hands).contains(&place.display().to_string()), "{}", said(&hands));
+  assert!(!scene.at("live/deploy/bin/app").exists(), "{}", said(&hands));
+}
+
 // "A binary that is gone all the same when it is placed fails the deployment with every service untouched, the line
 // naming the file it looked for"
 #[test]
