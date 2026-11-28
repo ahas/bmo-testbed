@@ -83,6 +83,15 @@ impl Values {
   }
 
   fn value(&self, name: &str, depth: usize) -> Result<String, Unfilled> {
+    // A name ending in `?` stands for nothing where no declaration of the install declares it, so a repository
+    // names what another one carries only where the install holds that one too (docs/install.md, 「Values」).
+    if let Some(optional) = name.strip_suffix('?') {
+      return match self.value(optional, depth) {
+        Err(Unfilled::Unknown(_)) => Ok(String::new()),
+        other => other,
+      };
+    }
+
     if let Some(path) = name.strip_prefix("file.") {
       let path = self.path(path);
 

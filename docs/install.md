@@ -265,7 +265,9 @@ runs. A name nothing declares fails the step naming it.
 | `{{user}}` | The account the install runs as |
 
 - **Names are shared by the whole install,** so one declaration names what another declares: a consumer's settings
-  name its upstream's port and token. A name declared twice refuses the install, naming both declarations.
+  name its upstream's port and token. A name ending in `?`, as `{{port.<name>?}}`, stands for nothing where no
+  declaration of the install declares it, so a repository names what another repository carries only where the
+  install holds that one, as a preset without it leaves it out. A name declared twice refuses the install, naming both declarations.
 - **A filled value is never printed:** a line names a token, an input or a file by its name, never its content.
 
 ### Inputs

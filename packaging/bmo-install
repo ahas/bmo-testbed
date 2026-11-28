@@ -31,6 +31,7 @@ run() {
       case "$status" in
         ok | planned) printf '  ✓ %s\n' "$detail" ;;
         needs-input)
+          case "$step" in input:*) ;; *) continue ;; esac
           waiting=1
           name="${step#input:}"
           printf '\n  ? %s\n' "$detail"
