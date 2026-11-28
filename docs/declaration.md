@@ -217,6 +217,12 @@ screen declares no such table.
 | `profile` | string | none | The AWS command's profile for the remote |
 | `keep` | integer | 5 | How many backups stand remotely |
 
+## `[artifact]`: the release an artifact carries
+
+The paths of the release an artifact keeps beside the ones every artifact keeps, the paths under them it leaves out,
+and the runtimes it carries, as `docs/artifacts.md` 「The declaration」 states with each key's type. A repository
+with no `[artifact]` table packs nothing.
+
 ## `[runner]`: placement
 
 | Key | Type | Default | Meaning |

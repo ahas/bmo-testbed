@@ -6,6 +6,9 @@ set -eu
 
 artifact="$1"
 out="$2"
+# The package's maintainer, a name and an address, given by whoever builds it, since no address stands in this
+# repository (docs/PERSONAL-DATA.md).
+maintainer="${BMO_PACKAGE_MAINTAINER:?name the maintainer, a name and an address, in BMO_PACKAGE_MAINTAINER}"
 here="$(cd "$(dirname "$0")" && pwd)"
 manifest="${artifact%.tar.zst}.json"
 version="$(jq -r .version "$manifest").$(date -u +%H%M%S)"
@@ -23,7 +26,7 @@ cat > "$root/DEBIAN/control" <<CONTROL
 Package: bmo
 Version: $version
 Architecture: amd64
-Maintainer: BMO <bmo@ahas.io>
+Maintainer: $maintainer
 Homepage: https://bmo.ahas.io
 Depends: systemd, gpg, dbus-user-session, sudo, curl, ca-certificates, jq, zstd, tar, git, rsync, openssh-client, postgresql, postgresql-contrib, redis-server, ffmpeg, poppler-utils, xvfb, util-linux, pipx, python3.11 | python3 (>= 3.11)
 Recommends: firefox

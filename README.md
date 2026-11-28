@@ -46,6 +46,7 @@ and a release-based deployment of a repository onto the machine it runs on.
 | `install/` | The install: the presets file, the install declaration, a template's marks, and the run's stages against the machine |
 | `supervise/` | The supervisor: unit files read, their processes run, restarted and stopped, the control socket and the stand-ins |
 | `backup/` | The data backup: a machine's databases and data folders dumped, packed, sent to its destinations, rotated and restored by a drill |
+| `packaging/` | The `bmo` package and its channel: the package build, the publish onto the package host, the `bmo` command and the guided install |
 | `cli/` | The `bmo-testbed` binary: reading the words of each verb and handing them to the crates |
 | `client/` | The published client: the HTTP service's members, queries and error codes, and the client calling each route |
 | `record/` | The record every verb writes and the service reads: test runs, deployments, log lines, restarts and events |

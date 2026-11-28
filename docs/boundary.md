@@ -467,6 +467,7 @@ bmo-testbed nightly [--when-due] [--dry-run]
 bmo-testbed deploy [--commit <sha>] [--message <why>] [--dry-run] [--no-check] [--before-start <command>] [--force-live] [--first <why> [--by <who>]]
 bmo-testbed deploy first <unit> --why <why> [--by <who>]
 bmo-testbed deploy history [--repository <name>] [--limit <n>]
+bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
 ```
 
 - Puts the commit live (`docs/deploy.md`). `--message` is the reason the deploy is made, written into
@@ -495,6 +496,10 @@ bmo-testbed deploy history [--repository <name>] [--limit <n>]
   ahead of every deployment waiting there, never ahead of the one holding it, and those marked first
   go in the order they were marked (`docs/deploy.md`, 「The deployment line」). `--by` names who marked
   it, the account the verb runs as where none is given.
+- `deploy --artifact` puts the release an artifact holds live, as `docs/artifacts.md` 「A deployment from an
+  artifact」 states: its digest, signature and floor checked first, then the deployment from the release onward, with
+  no fetch, gate or build. It exits 0 where the release went live, 1 where it failed or was rolled back, and 2 where
+  it refuses the artifact, with nothing changed.
 - `deploy first` raises a deployment already waiting, before the line or in it, to first, by its unit,
   with the English reason `--why` gives and who `--by` names, the account the verb runs as where none is
   given. It prints one line naming the unit, who and why, and exits 0. It refuses with 2 a unit that is
@@ -513,8 +518,9 @@ bmo-testbed install --preset <name> [--with <repository>]… [<places>] [--dry-r
 bmo-testbed install --add <repository> [<places>] [--dry-run]
 bmo-testbed install --status [<places>]
 bmo-testbed install --set <input> [<places>]
+bmo-testbed install
 
-<places>: [--index <dir>] [--data-root <dir>] [--prefix <dir>] [--postgres-host <host>] [--postgres-port <port>]
+<places>: [--from <channel>] [--index <dir>] [--data-root <dir>] [--prefix <dir>] [--postgres-host <host>] [--postgres-port <port>]
           [--valkey <address>]
 ```
 
@@ -522,6 +528,10 @@ bmo-testbed install --set <input> [<places>]
   states whole: the preset an index's `presets.toml` names, each repository's own `install.toml`, one JSON line
   per step with its `step`, `status`, `detail` and `next`, and nothing asked on a terminal. It exits 0 where every
   step is done or planned, 1 where one failed, 2 where it refuses, and 3 where it waits for input.
+- `--from` takes every repository from an artifact channel, a package host's folder or a local one, in place of
+  a clone, and deploys each from its artifact (`docs/artifacts.md`, 「The channel」).
+- `install` named with no mode hands itself to the package's guided install where one stands, and refuses with 2
+  where none does (`docs/artifacts.md`, 「The package」).
 - It deploys a repository only where its deploy tree does not stand yet, through `deploy` with `--no-check` and `--force-live`, and
   hands that first deployment on without the harness's mark (`docs/install.md`, 「Deploying」).
 - A program a declaration needs and the machine lacks is built from the source its need names, where it names one,
@@ -532,7 +542,7 @@ bmo-testbed install --set <input> [<places>]
 ### `upgrade`
 
 ```
-bmo-testbed upgrade [--nightly] [--index <dir>] [--data-root <dir>] [--prefix <dir>] [--dry-run]
+bmo-testbed upgrade [--nightly] [--from <channel>] [--index <dir>] [--data-root <dir>] [--prefix <dir>] [--dry-run]
 ```
 
 - Moves the install the data root holds to the newest release tag, or with `--nightly` to the head of each main
@@ -540,6 +550,19 @@ bmo-testbed upgrade [--nightly] [--index <dir>] [--data-root <dir>] [--prefix <d
   moved forward, never over changes or a diverged branch, then every installed repository deployed in the install's
   order, waiting for quiet, without the gate, and stopping at the first that does not go live. It prints as
   `install` does and exits 0 where every step is done or planned, 1 where one failed and 2 where it refuses.
+  `--from` moves an install from an artifact channel to the channel's newest artifacts, an artifact whose commit
+  and digest stand already left as it stands.
+
+### `pack`
+
+```
+bmo-testbed pack [--commit <sha>] [--out <dir>] [--key <file>]
+bmo-testbed pack --sign <manifest> --key <file>
+```
+
+- Builds the repository at the commit into an artifact and its manifest, and signs one already packed, as
+  `docs/artifacts.md` 「The words」 states. It exits 0 where the artifact was written or signed, 1 where the build
+  failed, and 2 where it refuses: no `[artifact]` table, a deploy step that builds, or a kept file above the floor.
 
 ### `supervise`
 
@@ -671,6 +694,7 @@ verb's own name, and each noun takes what that verb takes.
 
 | Variable | Read by | Meaning |
 |---|---|---|
+| `BMO_ALLOW_UNSIGNED_ARTIFACTS` | `deploy --artifact` | Set to `1`, an artifact whose manifest carries no signature is deployed; any other value or none refuses it |
 | `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs and the record under `testbed/`, locks under `locks/`, the data backup's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
 | `TMPDIR` | the turn | Where the lane locks stand. Default `/tmp` |
 | `BMO_TESTBED_LOCK` | the turn | Another first wide seat's lock, the further seats and the narrow lane's beside it |

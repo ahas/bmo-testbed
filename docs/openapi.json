@@ -1420,6 +1420,7 @@
     "notice",
     "install",
     "upgrade",
+    "pack",
     "supervise"
   ],
   "x-events": [
