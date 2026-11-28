@@ -4,14 +4,17 @@
 install = 1
 
 [[needs]]
+build = true
 program = "cargo"
 what = "Rust's cargo, which builds every repository of the set; install it with rustup (https://rustup.rs) as the user who runs the set"
 
 [[needs]]
+build = true
 program = "cc"
 what = "a C compiler and linker, which crates with native parts build with; the system's build-essential package"
 
 [[needs]]
+build = true
 program = "git"
 what = "git, which every checkout and deployment reads; the system's git package"
 
