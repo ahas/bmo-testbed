@@ -60,6 +60,7 @@ unknown_language = "no language is named {name}; the languages are {names}"
 needs_input = "the quick check {name} reads {input}, which the declaration does not name"
 needs_data_root = "a deploy root needs its data root"
 half_database = "the migrations and the migrate command are named together or not at all"
+half_reads = "a test reads table names at least one test file and at least one path"
 no_silence = "a silence limit is at least one second"
 no_test_limit = "a per-test limit is at least one second"
 # {name} is the toolchain named.

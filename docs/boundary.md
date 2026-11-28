@@ -759,8 +759,9 @@ verb's own name, and each noun takes what that verb takes.
 
 - `testbed`: the major targeted;
 - `upstreams`: the repositories this one builds on, by their declared names;
-- `[test]` with `[test.database]`: the languages, files, fence and setup of the suite, the sibling
-  trees its tests read, and the silence limit of every command run for the repository;
+- `[test]` with `[test.database]` and `[[test.reads]]`: the languages, files, fence and setup of the
+  suite, the sibling trees its tests read, the paths test files read beyond their imports, and the
+  silence limit of every command run for the repository;
 - `[projects]` and `[tools]`: units found by their own files;
 - `[check]` with `[[check.step]]`: the quick checks enabled and their inputs, the toolchain the
   workspace's formatting runs on, and the static steps;

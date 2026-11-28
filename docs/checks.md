@@ -342,7 +342,9 @@
   counts as changed.
 - **What it touches is one function's answer:** a crate a changed path belongs to or declares it reads
   is tested, and it and every crate depending on it are checked; a test file runs where it changed
-  itself or loads a changed file through its imports.
+  itself, loads a changed file through its imports, or is one a `[[test.reads]]` table names whose
+  paths a changed path matches (`docs/declaration.md`). A test that reads files by listing a folder or
+  opening a path names no import, so only that table reaches it.
 - **A crate whose only changed paths are its test files runs those tests alone,** a step of its own for
   each test target they reach, read from `cargo metadata`; any other path of the crate, or one its `reads`
   match, runs the crate's tests whole. Both layouts of a crate's tests are read the same way:

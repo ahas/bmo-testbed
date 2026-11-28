@@ -145,6 +145,9 @@ pub struct Test {
   pub sibling_trees: Vec<PathBuf>,
   /// The test database, where the repository's tests use PostgreSQL.
   pub database: Option<Database>,
+  /// The test files that read paths beyond their imports, each set with the paths it reads.
+  #[serde(default)]
+  pub reads: Vec<TestReads>,
 }
 
 impl Test {
@@ -200,6 +203,17 @@ impl Database {
   fn max_files() -> u64 {
     DECLARATION.defaults.database.max_files
   }
+}
+
+/// `[[test.reads]]`: test files reading paths no import of theirs names, which a change to one of those paths
+/// runs in the change check.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TestReads {
+  /// The test files, as globs from the repository's root.
+  pub files: Vec<String>,
+  /// The paths they read, as globs from the repository's root.
+  pub paths: Vec<String>,
 }
 
 /// `[projects]`: projects of their own.
@@ -661,6 +675,10 @@ impl Declaration {
       && database.migrations.is_empty() != database.migrate.is_none()
     {
       return Some(("test.database", why.half_database.clone()));
+    }
+
+    if self.test.reads.iter().any(|one| one.files.is_empty() || one.paths.is_empty()) {
+      return Some(("test.reads", why.half_reads.clone()));
     }
 
     if self.test.silence_seconds == Some(0) {

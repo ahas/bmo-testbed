@@ -599,3 +599,16 @@ fn a_format_toolchain_that_is_no_single_name_is_refused_naming_the_key() {
     assert!(refusal.contains(&format!("\"{broken}\" is none")), "{refusal}");
   }
 }
+
+// "a `[[test.reads]]` table naming no test file or no path" is refused (docs/declaration.md)
+#[test]
+fn a_test_reads_table_naming_no_test_file_or_no_path_is_refused() {
+  for half in ["files = []\npaths = [\"docs/**\"]\n", "files = [\"tests/*.test.ts\"]\npaths = []\n"] {
+    let refusal = refused(&declared(&format!("[[test.reads]]\n{half}")));
+    assert!(refusal.contains("test.reads"), "{refusal}");
+  }
+
+  let whole =
+    parse(&declared("[[test.reads]]\nfiles = [\"tests/*.test.ts\"]\npaths = [\"docs/**\"]\n")).unwrap();
+  assert_eq!(whole.test.reads[0].paths, ["docs/**"]);
+}

@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::declaration::{Repository, TestReads};
 
 use crate::crates::workspace_crates;
 use crate::run::test_files;
@@ -24,13 +24,19 @@ pub struct Touched {
   /// The tests of the crates among them whose only changed paths are test files, each target those reach,
   /// whole or by its modules' filters; a tested crate not here owes its tests whole.
   pub targets: Vec<TargetTests>,
-  /// The TypeScript test files it owes: each changed itself, or loading a changed file.
+  /// The TypeScript test files it owes: each changed itself, loading a changed file, or declared in a
+  /// `[[test.reads]]` table to read a changed path.
   pub tests: Vec<String>,
   /// The projects of their own whose check it owes, each holding a changed path.
   pub projects: Vec<OwnProject>,
   /// The tools checked by their manifest whose check it owes, each holding a changed path, and the check of each
   /// package declaring one that a changed path belongs to or matches a `reads` glob of.
   pub tools: Vec<CheckedTool>,
+}
+
+// Whether any of the globs matches the path.
+fn matches_any(globs: &[String], path: &str) -> bool {
+  globs.iter().any(|glob| glob_matches(glob, path))
 }
 
 // Whether a crate was marked for a path of its own rather than through another crate or the workspace's
@@ -76,10 +82,18 @@ pub fn touched(repo: &Repository, changed: &[String]) -> Touched {
     .collect();
   let changed_set: HashSet<&String> = changed.iter().collect();
   let mut cache = HashMap::new();
+  let reaching_reads: Vec<&TestReads> = repo
+    .declaration
+    .test
+    .reads
+    .iter()
+    .filter(|one| changed.iter().any(|path| matches_any(&one.paths, path)))
+    .collect();
   let tests = test_files(repo)
     .into_iter()
     .filter(|file| {
       changed_set.contains(file)
+        || reaching_reads.iter().any(|one| matches_any(&one.files, file))
         || import_closure(root, file, &layout, &mut cache)
           .iter()
           .any(|loaded| changed_set.contains(loaded))

@@ -17,8 +17,8 @@
   refused naming the key: a language or a quick check the testbed has no member for, a quick check
   without the input it reads, an exception to the shared versions naming neither a line nor a version or
   with no reason, a format toolchain that is not one name, a deploy root without its data root, a test
-  database naming only one of its migrations and its migrate command, a silence limit of no seconds, and
-  two steps of one table under the same id.
+  database naming only one of its migrations and its migrate command, a silence limit of no seconds, a
+  `[[test.reads]]` table naming no test file or no path, and two steps of one table under the same id.
   Whether a path exists is asked by the verb that reads it, not here.
 
 ## The top level
@@ -55,6 +55,19 @@ make their own databases names neither, and its tests are handed the server alon
 | `migrations` | list of globs | `[]` | The files whose contents name the template; any change makes another template |
 | `migrate` | command | none | Makes the template: run with `BMO_TEST_TEMPLATE_URL` naming the empty template database, ends 0 once it is migrated |
 | `max_files` | integer | 10 | How many files using the database run at once |
+
+### `[[test.reads]]`: the paths a test file reads beyond its imports
+
+One table for each set of test files that reads paths no import of theirs names, such as a test listing a
+folder of components and reading each, or reading a document. A change to a path one names runs those
+test files in the change check, as a change to a file they import does (`docs/checks.md`, 「The change
+check」). Both lists name at least one glob, and globs are matched as a package's `reads` are: a `*` stays
+inside one directory and `**` crosses them.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `files` | list of globs | required | The test files that read the paths, each a test file the suite gathers (`[test] files`); a glob reaching no such file runs nothing |
+| `paths` | list of globs | required | The paths they read, from the repository's root |
 
 ## `[projects]`: projects of their own
 

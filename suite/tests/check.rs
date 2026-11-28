@@ -1046,3 +1046,26 @@ fn a_log_left_unnamed_is_one_file_per_checkout_under_the_data_root() {
   assert!(one.file_name().unwrap().to_string_lossy().starts_with("check-sample-"));
   assert_eq!(default_log(data, Path::new("/repos/a/sample")), one);
 }
+
+// "a test file runs where it ... is one a `[[test.reads]]` table names whose paths a changed path matches"
+// (docs/checks.md, 「The change check」): a test that reads a folder by listing it names no import of it
+#[test]
+fn a_test_file_declared_to_read_a_changed_path_runs_though_it_imports_none() {
+  let (dir, _) = checkout();
+  let root = dir.path();
+
+  write(
+    root,
+    "testbed.toml",
+    &format!(
+      "{DECLARED}\n[[test.reads]]\nfiles = [\"packages/*/labels.test.ts\"]\npaths = [\"docs/**\"]\n"
+    ),
+  );
+  write(root, "docs/labels/list.md", "a label\n");
+
+  let reached = plan(&repo(root), &files(&["docs/labels/list.md"])).unwrap();
+  let elsewhere = plan(&repo(root), &files(&["notes.md"])).unwrap();
+
+  assert_eq!(reached.touched.tests, ["packages/util/labels.test.ts"]);
+  assert!(elsewhere.touched.tests.is_empty(), "{:?}", elsewhere.touched.tests);
+}

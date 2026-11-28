@@ -75,6 +75,7 @@ pub struct WhyWords {
   pub needs_input: String,
   pub needs_data_root: String,
   pub half_database: String,
+  pub half_reads: String,
   pub no_silence: String,
   pub no_test_limit: String,
   pub bad_toolchain: String,
