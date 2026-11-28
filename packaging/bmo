@@ -10,6 +10,11 @@ if [ "${1:-}" = "install" ] && { [ ! -x "$own" ] || [ "$#" -eq 1 ] || [ "${2:-}"
   exec /usr/lib/bmo/bmo-install "$@"
 fi
 
+if [ "${1:-}" = "extension" ]; then
+  shift
+  exec /usr/lib/bmo/bmo-install --extension "$@"
+fi
+
 if [ -x "$own" ]; then
   exec "$own" "$@"
 fi

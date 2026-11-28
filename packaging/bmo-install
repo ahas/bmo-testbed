@@ -5,7 +5,9 @@
 set -eu
 
 testbed=/usr/lib/bmo/bmo-testbed
-channel="${BMO_CHANNEL:-https://pkg.ahas.io/units/stable}"
+data="${BMO_DATA_DIR:-$HOME/.local/share/bmo/data}"
+kept="$data/install/channel"
+channel="${BMO_CHANNEL:-$(cat "$kept" 2> /dev/null || echo https://pkg.ahas.io/units/stable)}"
 [ "${1:-}" = "--nightly" ] && channel="${BMO_CHANNEL:-https://pkg.ahas.io/units/nightly}"
 
 case "${LANG:-}${LC_ALL:-}" in
@@ -14,6 +16,85 @@ case "${LANG:-}${LC_ALL:-}" in
 esac
 say() { if [ -n "$ko" ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
 ask() { if [ -n "$ko" ]; then printf '%s ' "$2"; else printf '%s ' "$1"; fi; }
+
+# The install, run until it ends, each value it waits for asked here.
+run() {
+  while :; do
+    log="$(mktemp)"
+    "$testbed" install "$@" --from "$channel" > "$log" 2>&1 || true
+    waiting=0
+    while IFS= read -r line; do
+      step="$(printf '%s' "$line" | jq -r '.step // empty' 2> /dev/null)" || continue
+      [ -n "$step" ] || continue
+      status="$(printf '%s' "$line" | jq -r '.status')"
+      detail="$(printf '%s' "$line" | jq -r '.detail')"
+      case "$status" in
+        ok | planned) printf '  ✓ %s\n' "$detail" ;;
+        needs-input)
+          waiting=1
+          name="${step#input:}"
+          printf '\n  ? %s\n' "$detail"
+          case "$name" in
+            *password* | *token* | *key* | *secret*)
+              stty -echo 2> /dev/null || true
+              ask "    >" "    >"
+              read -r value
+              stty echo 2> /dev/null || true
+              echo
+              ;;
+            *)
+              ask "    >" "    >"
+              read -r value
+              ;;
+          esac
+          printf '%s\n' "$value" | "$testbed" install --set "$name" --from "$channel" > /dev/null
+          ;;
+        failed)
+          printf '  ✗ %s\n' "$detail"
+          next="$(printf '%s' "$line" | jq -r '.next')"
+          [ -n "$next" ] && printf '    → %s\n' "$next"
+          ;;
+      esac
+    done < "$log"
+    last="$(tail -n 1 "$log")"
+    rm -f "$log"
+    [ "$waiting" = 1 ] && continue
+    [ "$(printf '%s' "$last" | jq -r '.status' 2> /dev/null)" = ok ] && return 0
+    return 1
+  done
+}
+
+# `bmo extension list` and `bmo extension add <name>…` (docs/artifacts.md, 「Extensions」): every repository of the
+# channel's presets file the install does not hold yet, and one added from the channel the install came from.
+if [ "${1:-}" = "--extension" ]; then
+  shift
+  case "${1:-list}" in
+    list)
+      held="$("$testbed" install --status 2> /dev/null | jq -r '.step | select(startswith("status:")) | ltrimstr("status:")' | tr '\n' ' ')"
+      py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
+      { curl -fsSL "$channel/presets.toml" 2> /dev/null || cat "$channel/presets.toml"; } |
+        "$py" -I -c '
+import sys, tomllib
+held = set(sys.argv[1].split())
+for entry in tomllib.loads(sys.stdin.read())["repository"]:
+    print(("* " if entry["name"] in held else "  ") + entry["name"])
+' "$held"
+      say "(* installed)" "(* 는 설치된 것)"
+      ;;
+    add)
+      shift
+      for extra in "$@"; do
+        say "Adding $extra" "$extra 를 더해요"
+        run --add "$extra" || exit 1
+      done
+      ;;
+    *)
+      echo "usage: bmo extension list | bmo extension add <name>..." >&2
+      exit 2
+      ;;
+  esac
+  exit 0
+fi
 
 say "BMO: an AI team that carries what you say to the end." "BMO: 말하면 끝까지 해내는 AI 팀이에요."
 say "Packages come from $channel" "패키지는 $channel 에서 받아요."
@@ -80,54 +161,8 @@ if [ "$preset" = basic ]; then
   esac
 fi
 
-# 4. The install, run until it ends, each value it waits for asked here.
-run() {
-  while :; do
-    log="$(mktemp)"
-    "$testbed" install "$@" --from "$channel" > "$log" 2>&1 || true
-    waiting=0
-    while IFS= read -r line; do
-      step="$(printf '%s' "$line" | jq -r '.step // empty' 2> /dev/null)" || continue
-      [ -n "$step" ] || continue
-      status="$(printf '%s' "$line" | jq -r '.status')"
-      detail="$(printf '%s' "$line" | jq -r '.detail')"
-      case "$status" in
-        ok | planned) printf '  ✓ %s\n' "$detail" ;;
-        needs-input)
-          waiting=1
-          name="${step#input:}"
-          printf '\n  ? %s\n' "$detail"
-          case "$name" in
-            *password* | *token* | *key* | *secret*)
-              stty -echo 2> /dev/null || true
-              ask "    >" "    >"
-              read -r value
-              stty echo 2> /dev/null || true
-              echo
-              ;;
-            *)
-              ask "    >" "    >"
-              read -r value
-              ;;
-          esac
-          printf '%s\n' "$value" | "$testbed" install --set "$name" --from "$channel" > /dev/null
-          ;;
-        failed)
-          printf '  ✗ %s\n' "$detail"
-          next="$(printf '%s' "$line" | jq -r '.next')"
-          [ -n "$next" ] && printf '    → %s\n' "$next"
-          ;;
-      esac
-    done < "$log"
-    last="$(tail -n 1 "$log")"
-    rm -f "$log"
-    [ "$waiting" = 1 ] && continue
-    [ "$(printf '%s' "$last" | jq -r '.status' 2> /dev/null)" = ok ] && return 0
-    return 1
-  done
-}
-
 echo
+mkdir -p "$data/install" && printf '%s\n' "$channel" > "$kept"
 run --preset "$preset" || exit 1
 
 for extra in $extras; do

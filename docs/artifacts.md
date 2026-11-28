@@ -123,3 +123,11 @@ One JSON object beside the artifact:
   lingering, so the account's services run while nobody is logged in.
 - **It runs the install verb from the channel until it ends,** each step shown as it is done, the run started again
   after each value is given, then adds each extension the same way. `--nightly` takes the nightly channel.
+
+## Extensions
+
+- **An extension is any repository of the channel's presets file the install does not hold yet,** added after
+  the install from the same channel: `bmo extension list` lists every one, the installed marked, and
+  `bmo extension add <name>…` adds each as `install --add` does, each value it waits for asked as the guided
+  install asks it. The channel the guided install took is kept as `install/channel` under the data root, so an
+  extension comes from the same channel. No extension asks for sudo, so an agent adds one as a person does.
