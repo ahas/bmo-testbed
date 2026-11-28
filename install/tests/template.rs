@@ -106,7 +106,9 @@ fn a_mark_left_open_is_refused() {
 #[test]
 fn a_name_ending_in_a_question_mark_stands_for_nothing_where_nothing_declares_it() {
   let dir = tempfile::tempdir().unwrap();
-  let filled = values(dir.path()).fill("a = \"{{port.a?}}\"\nb = \"http://127.0.0.1:{{port.absent?}}\"\n").unwrap();
+  let filled = values(dir.path())
+    .fill("a = \"{{port.a?}}\"\nb = \"http://127.0.0.1:{{port.absent?}}\"\n")
+    .unwrap();
 
   assert_eq!(filled, "a = \"4100\"\nb = \"http://127.0.0.1:\"\n");
   assert!(matches!(values(dir.path()).fill("{{port.absent}}"), Err(Unfilled::Unknown(_))));
