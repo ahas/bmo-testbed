@@ -23,6 +23,7 @@ ask() { if [ -n "$ko" ]; then printf '%s ' "$2"; else printf '%s ' "$1"; fi; }
 run() {
   while :; do
     log="$(mktemp)"
+    failed_step=
     "$testbed" install "$@" --from "$channel" > "$log" 2>&1 || true
     waiting=0
     while IFS= read -r line; do
@@ -53,7 +54,8 @@ run() {
           printf '%s\n' "$value" | "$testbed" install --set "$name" --from "$channel" > /dev/null
           ;;
         failed)
-          failed_step="$step"
+          # The first step that failed, not the run's own closing line naming where it stopped.
+          [ -n "$failed_step" ] || failed_step="$step"
           printf '  ✗ %s\n' "$detail"
           next="$(printf '%s' "$line" | jq -r '.next')"
           [ -n "$next" ] && printf '    → %s\n' "$next"
