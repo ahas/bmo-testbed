@@ -10,6 +10,18 @@ if [ "${1:-}" = "install" ] && { [ ! -x "$own" ] || [ "$#" -eq 1 ] || [ "${2:-}"
   exec /usr/lib/bmo/bmo-install "$@"
 fi
 
+# `bmo upgrade` moves the install to the newest of the channel it came from, `--nightly` to the nightly channel's,
+# through the newest testbed standing: the account's own once BMO stands, the package's otherwise.
+if [ "${1:-}" = "upgrade" ]; then
+  shift
+  data="${BMO_DATA_DIR:-$HOME/.local/share/bmo/data}"
+  channel="$(cat "$data/install/channel" 2> /dev/null || echo https://pkg.ahas.io/units/stable)"
+  [ "${1:-}" = "--nightly" ] && channel="https://pkg.ahas.io/units/nightly"
+  testbed="$HOME/.local/bin/bmo-testbed"
+  [ -x "$testbed" ] || testbed=/usr/lib/bmo/bmo-testbed
+  exec "$testbed" upgrade --from "$channel" "$@"
+fi
+
 if [ "${1:-}" = "extension" ]; then
   shift
   exec /usr/lib/bmo/bmo-install --extension "$@"

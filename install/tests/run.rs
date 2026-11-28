@@ -956,3 +956,54 @@ fn an_install_from_a_channel_unpacks_each_artifact_and_deploys_it_with_nothing_c
     ]
   );
 }
+
+#[test]
+fn an_upgrade_from_a_channel_moves_each_artifact_to_the_channel_s_commit_and_deploys_it() {
+  let ground = ground();
+  let machine = Stand::default();
+  let channel = channel(&ground);
+
+  std::fs::remove_dir_all(ground.index.join("services")).unwrap();
+  std::fs::create_dir_all(ground.data_root.join("env")).unwrap();
+  std::fs::write(ground.data_root.join("env/one-owner"), "owner\n").unwrap();
+  std::fs::write(ground.data_root.join("env/two.minted"), "minted\n").unwrap();
+
+  let from = |mode: Mode| {
+    let mut asked = ask(&ground, mode, false);
+
+    asked.index = None;
+    asked.prefix = ground.data_root.join("install/index");
+    asked.artifacts = Some(channel.display().to_string());
+    asked
+  };
+  let ran = |mode: Mode| {
+    let mut lines = Vec::new();
+    let mut say = |line: &Line| lines.push(line.clone());
+    let outcome = Install::new(from(mode), &machine, &mut say).run();
+
+    (outcome, lines)
+  };
+
+  assert_eq!(ran(solo()).0, Outcome::Done);
+
+  // Nothing newer in the channel: nothing moves.
+  let (outcome, lines) = ran(Mode::Upgrade { nightly: true });
+
+  assert_eq!(outcome, Outcome::Done);
+  assert!(status_of(&lines, "checkout:one").unwrap().detail.contains("already"));
+
+  // The channel's manifest of one names a newer commit: one is unpacked again and deployed at it.
+  let manifest = channel.join("one.json");
+  let mut read: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+
+  read["commit"] = serde_json::json!("c0ffeenew");
+  std::fs::write(&manifest, read.to_string()).unwrap();
+  machine.deployments.borrow_mut().clear();
+
+  let (outcome, lines) = ran(Mode::Upgrade { nightly: true });
+  let printed: Vec<String> = lines.iter().map(Line::json).collect();
+
+  assert_eq!(outcome, Outcome::Done, "{printed:#?}");
+  assert!(status_of(&lines, "checkout:one").unwrap().detail.contains("moved"));
+  assert_eq!(*machine.deployments.borrow(), vec![("one".to_owned(), "c0ffeenew".to_owned(), true)]);
+}

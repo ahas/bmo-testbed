@@ -135,6 +135,11 @@ impl Install<'_> {
     let step = format!("checkout:{name}");
     let path = checkout.display().to_string();
 
+    // From a channel, the target is the commit the channel's manifest names, unpacked in place of the one held.
+    if let Some(channel) = self.ask.artifacts.clone() {
+      return self.move_artifact(&channel, name, &checkout, &step, rerun);
+    }
+
     if !checkout.join(".git").exists() {
       self.line(
         step,
@@ -312,6 +317,75 @@ impl Install<'_> {
     Some(target.commit)
   }
 
+  // One repository's artifact moved to the channel's: the commit its manifest names, the archive fetched and
+  // unpacked in place of the one held where the commit differs.
+  fn move_artifact(
+    &mut self,
+    channel: &str,
+    name: &str,
+    folder: &Path,
+    step: &str,
+    rerun: &str,
+  ) -> Option<String> {
+    let said = &INSTALL.upgrade;
+    let manifest = self
+      .machine
+      .channel_file(channel, &format!("{name}.json"))
+      .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|why| why.to_string()));
+    let manifest = match manifest {
+      Ok(manifest) => manifest,
+      Err(why) => {
+        self.line(
+          step,
+          Status::Failed,
+          mark(&said.checkout_failed, &[("name", name), ("target", channel), ("said", &why)]),
+          rerun,
+        );
+        return None;
+      }
+    };
+    let commit = manifest["commit"].as_str().unwrap_or_default().to_owned();
+    let version = manifest["version"].as_str().unwrap_or_default().to_owned();
+    let held = super::artifact_of(folder).map(|(_, commit)| commit).unwrap_or_default();
+    let at = [("name", name), ("target", version.as_str()), ("commit", commit.as_str())];
+
+    if held == commit {
+      self.line(step, Status::Ok, mark(&said.checkout_stands, &at), "");
+      return Some(commit);
+    }
+
+    if self.ask.dry_run {
+      let from = if held.is_empty() { "nothing" } else { held.as_str() };
+
+      self.line(
+        step,
+        Status::Planned,
+        mark(
+          &said.checkout_planned,
+          &[("name", name), ("from", from), ("target", &version), ("commit", &commit)],
+        ),
+        "",
+      );
+      return Some(commit);
+    }
+
+    match self.unpacked(channel, name, folder) {
+      Ok(()) => {
+        self.line(step, Status::Ok, mark(&said.checkout_moved, &at), "");
+        Some(commit)
+      }
+      Err(why) => {
+        self.line(
+          step,
+          Status::Failed,
+          mark(&said.checkout_failed, &[("name", name), ("target", &version), ("said", &why)]),
+          rerun,
+        );
+        None
+      }
+    }
+  }
+
   // One installed repository put live at the commit; false where the run stops here.
   fn redeploy(&mut self, unit: &Unit, commit: &str, message: &str, rerun: &str) -> bool {
     let said = &INSTALL.upgrade;
@@ -333,7 +407,10 @@ impl Install<'_> {
       return true;
     }
 
-    let (ran, deployment) = self.machine.deploy(&unit.checkout, commit, message, false);
+    let (ran, deployment) = match super::artifact_of(&unit.checkout) {
+      Some((archive, _)) => (self.machine.deploy_artifact(&archive, message), None),
+      None => self.machine.deploy(&unit.checkout, commit, message, false),
+    };
 
     if ran.ok() && unit.live_commit(&self.ask).as_deref() == Some(commit) && unit.deployed(&self.ask) {
       self.line(step, Status::Ok, mark(&said.deploy_done, &at), "");

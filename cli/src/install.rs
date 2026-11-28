@@ -81,7 +81,7 @@ pub fn upgrade(args: &UpgradeArgs) -> u8 {
     prefix,
     services: services.clone(),
     checkouts,
-    artifacts: None,
+    artifacts: args.from.clone(),
   };
   let host = Host::new(&services.postgres_host, &services.postgres_port);
   let mut say = |line: &Line| println!("{}", line.json());

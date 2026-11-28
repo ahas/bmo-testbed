@@ -84,7 +84,7 @@ fn stands(path: &Path) -> bool {
 }
 
 /// The archive and the commit an unpacked artifact names.
-fn artifact_of(path: &Path) -> Option<(PathBuf, String)> {
+pub(crate) fn artifact_of(path: &Path) -> Option<(PathBuf, String)> {
   let mark: serde_json::Value =
     serde_json::from_str(&std::fs::read_to_string(path.join(ARTIFACT_MARK)).ok()?).ok()?;
 
@@ -452,7 +452,7 @@ impl<'a> Install<'a> {
   // One repository's artifact taken from the channel: its manifest, `<name>.json`, then the archive it names, both
   // kept under the data root's `install/artifacts/`, the archive unpacked into the repository's folder with the
   // mark naming it.
-  fn unpacked(&self, channel: &str, name: &str, path: &Path) -> Result<(), String> {
+  pub(crate) fn unpacked(&self, channel: &str, name: &str, path: &Path) -> Result<(), String> {
     let manifest_bytes = self.machine.channel_file(channel, &format!("{name}.json"))?;
     let manifest: serde_json::Value =
       serde_json::from_slice(&manifest_bytes).map_err(|why| why.to_string())?;

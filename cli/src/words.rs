@@ -525,6 +525,9 @@ pub struct InstallArgs {
 pub struct UpgradeArgs {
   #[arg(long)]
   pub nightly: bool,
+  /// The artifact channel the install came from, which its repositories move to (docs/artifacts.md).
+  #[arg(long)]
+  pub from: Option<String>,
   #[arg(long)]
   pub index: Option<PathBuf>,
   #[arg(long)]
