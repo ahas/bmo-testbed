@@ -42,7 +42,7 @@ A repository's `testbed.toml` names what its release runs on in an `[artifact]` 
 | `drop` | list of globs | Paths under a kept one that the artifact leaves out, such as a folder of packages a built console no longer reads |
 | `runtimes` | list of strings | The runtimes the release runs on beside its own binaries, each one the policy names (`bun`), packed into the artifact's `runtime/` folder |
 
-- **Every artifact keeps** `bin/`, `deploy/`, `tools/`, `policy/`, `lang/`, `migrations/`, `testbed.toml`,
+- **Every artifact keeps** `bin/`, `deploy/`, `runtime/`, `tools/`, `policy/`, `lang/`, `migrations/`, `testbed.toml`,
   `install.toml` and the `LICENSE`, each where it stands.
 - **A repository with no `[artifact]` table packs nothing:** `pack` refuses it, naming the table, so a unit
   is only offered as an artifact once its repository has said what its release runs on.

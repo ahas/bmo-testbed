@@ -10,7 +10,7 @@ arches = ["x86_64"]
 
 [keep]
 # The paths, from the release's root, every artifact keeps where they stand.
-always = ["bin", "deploy", "tools", "policy", "lang", "migrations", "testbed.toml", "install.toml", "LICENSE"]
+always = ["bin", "deploy", "runtime", "tools", "policy", "lang", "migrations", "testbed.toml", "install.toml", "LICENSE"]
 # The paths left out under every kept one: a checkout's own records and the packages of a language's tooling.
 never = [".git", "**/node_modules/.cache", "**/.nuxt", "**/target"]
 
