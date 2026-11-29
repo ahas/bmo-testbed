@@ -110,11 +110,13 @@ One JSON object beside the artifact:
   package, into the host's folder, and the package into the APT repository's suite of the channel's name,
   `apt/dists/<channel>/`, its index signed with the set's APT key, whose public half stands at `apt/bmo.gpg`.
 - **`packaging/nightly.sh` lays the `nightly` channel whole:** every repository of the set's presets file whose
-  declaration holds an `[artifact]` table is packed at its main branch's head, read from its remote, and signed;
+  declaration holds an `[artifact]` table, its checkout in the set's folder or, kept outside it, among the ones
+  `BMO_TESTBED_SET_WITH` names, found by its remote, is packed at its main branch's head, read from its remote,
+  and signed;
   the `bmo` package is built from the testbed's artifact; and `publish.sh` lays them into the host's folder. A
   repository whose head has no passed run of its whole suite (`passed --commit`, 「The nightly round」 in
   `docs/suite.md`) is left at the artifact the channel already holds, so the channel only moves to a head its
-  suite passed on; `--ungated` packs every head as it stands, for a channel laid by hand. A repository whose
+  suite passed on; `--ungated` packs every head as it stands, for a channel laid by hand, and repository names after it pack those alone. A repository whose
   pack fails is left the same way and named, and the run goes on.
 - **It runs each morning, after the nightly round,** through `bmo-nightly-publish.timer`, which every deployment of
   this repository links and starts on the machine that builds the set; an artifact leaves both units out, since a

@@ -3,11 +3,13 @@
 # declaration holds an `[artifact]` table packed at its main branch's head and signed, the `bmo` package built from
 # the testbed's artifact, and both published by publish.sh. A head with no passed run of its whole suite is left at
 # the artifact the channel already holds, unless `--ungated` names a channel laid by hand.
-# Usage: nightly.sh [--ungated]
+# Usage: nightly.sh [--ungated] [<repository name>...]
 set -eu
 
 ungated=
-[ "${1:-}" = "--ungated" ] && ungated=1
+[ "${1:-}" = "--ungated" ] && { ungated=1; shift; }
+# The repositories named, where some are: the others are left at the channel's own artifacts.
+only=" $* "
 
 here="$(cd "$(dirname "$0")" && pwd)"
 data="${BMO_DATA_DIR:-$HOME/.local/share/bmo/data}"
@@ -25,6 +27,7 @@ setting() {
 }
 
 set_dir="$(setting BMO_TESTBED_SET)"
+set_with="$(setting BMO_TESTBED_SET_WITH)"
 host="$(setting BMO_PACKAGE_HOST_DIR)"
 gpg_key="$(setting BMO_PACKAGE_GPG_KEY)"
 BMO_PACKAGE_MAINTAINER="$(setting BMO_PACKAGE_MAINTAINER)"
@@ -62,13 +65,25 @@ py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 ||
 "$py" -I -c '
 import sys, tomllib
 for entry in tomllib.load(open(sys.argv[1], "rb"))["repository"]:
-    print(entry["name"], entry["folder"])
+    print(entry["name"], entry["folder"], entry.get("url", ""))
 ' "$set_dir/presets.toml" > "$work/repositories"
 
 packed=0
 left=""
-while read -r name folder; do
+# A repository the set keeps outside its folder (BMO_TESTBED_SET_WITH, as the nightly round reads it), found by its
+# remote.
+outside() {
+  printf '%s\n' "$set_with" | tr ':' '\n' | while read -r path; do
+    case "$path" in "~/"*) path="$HOME/${path#"~/"}" ;; esac
+    [ -n "$path" ] && [ "$(git -C "$path" remote get-url origin 2> /dev/null)" = "$1" ] && { printf '%s' "$path"; break; }
+  done
+}
+
+while read -r name folder url; do
+  [ "$only" = "  " ] || case "$only" in *" $name "*) ;; *) continue ;; esac
   checkout="$set_dir/$folder"
+  [ -e "$checkout/.git" ] || [ -z "$url" ] || checkout="$(outside "$url")"
+  [ -n "$checkout" ] || { left="$left $name(no checkout)"; continue; }
   [ -d "$checkout/.git" ] || [ -f "$checkout/.git" ] || { left="$left $name(no checkout)"; continue; }
   git -C "$checkout" fetch -q origin 2> /dev/null || { left="$left $name(fetch failed)"; continue; }
   head="$(git -C "$checkout" rev-parse -q --verify origin/main 2> /dev/null)" || { left="$left $name(no main)"; continue; }
