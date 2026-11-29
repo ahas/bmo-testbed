@@ -113,6 +113,8 @@ One JSON object beside the artifact:
   It holds the testbed's binary as `/usr/lib/bmo/bmo-testbed`, the `bmo` command at `/usr/bin/bmo` and the guided
   install, and depends on every system package the set runs on, PostgreSQL, Redis, ffmpeg and Python 3.11 among
   them, so nothing else is installed by hand.
+- **`bmo upgrade` moves the install to its channel's newest,** `--nightly` to the nightly channel's, each step said as
+  the guided install says it, a check or a cross and the next thing to do.
 - **`bmo install` before BMO stands is the guided install;** once the account holds BMO, `/usr/bin/bmo` hands every
   word to the account's own `bmo`, which the install links into `~/.local/bin`, and the testbed's `install` named
   with no mode, `--preset`, `--add`, `--status` or `--set`, hands itself to the package's guided install where one
@@ -121,7 +123,7 @@ One JSON object beside the artifact:
 ## The guided install
 
 - **It is for a person, and asks only what a person has:** the preset, basic, all-in-one or custom (basic and the
-  extensions named), the chat service for the basic one, the console, Telegram or Discord, and each value the
+  extensions named), all-in-one offered only once the channel carries an artifact of every unit it names, the chat service for the basic one, the console, Telegram or Discord, and each value the
   install verb waits for, a secret asked without being shown. It speaks Korean where the locale is Korean and
   English otherwise.
 - **It asks for sudo once, for what only root makes:** the account's PostgreSQL role that may make databases, and

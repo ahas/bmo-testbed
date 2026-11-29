@@ -187,14 +187,42 @@ echo
 say "Which install?" "무엇을 설치할까요?"
 say "  1) Basic: the console, the agents, memory, jobs, web reading, reports and vision" \
   "  1) 기본: 콘솔, 에이전트, 기억, 잡, 웹 읽기, 보고서, 비전"
-say "  2) All-in-one: every unit the set ships" "  2) 올인원: 모든 유닛"
+# All-in-one is offered once the channel carries an artifact of every unit it names, its extended presets' among them.
+py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
+whole="$({ curl -fsSL "$channel/presets.toml" 2> /dev/null || cat "$channel/presets.toml"; } | "$py" -I -c '
+import sys, tomllib, urllib.request, os
+presets, channel = tomllib.loads(sys.stdin.read())["preset"], sys.argv[1]
+def units(name):
+    preset = presets[name]
+    return (units(preset["extends"]) if "extends" in preset else []) + preset.get("units", [])
+def carried(name):
+    if "://" not in channel:
+        return os.path.isfile(os.path.join(channel, name + ".json"))
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"{channel}/{name}.json", method="HEAD"), timeout=15)
+        return True
+    except Exception:
+        return False
+print("yes" if all(carried(unit) for unit in units("all-in-one")) else "no")
+' "$channel" 2> /dev/null || echo no)"
+if [ "$whole" = yes ]; then
+  say "  2) All-in-one: every unit the set ships" "  2) 올인원: 모든 유닛"
+else
+  say "  2) All-in-one: not in this channel yet" "  2) 올인원: 이 채널엔 아직 없어요"
+fi
 say "  3) Custom: basic, then the extensions you pick" "  3) 커스텀: 기본에 고른 익스텐션을 더해요"
 ask "[1]:" "[1]:"
 read -r pick
 preset=basic
 extras=""
 case "${pick:-1}" in
-  2) preset=all-in-one ;;
+  2)
+    if [ "$whole" = yes ]; then
+      preset=all-in-one
+    else
+      say "All-in-one is not in this channel yet; the basic install goes on." "올인원은 아직 이 채널에 없어서 기본으로 설치해요."
+    fi
+    ;;
   3)
     say "Extensions, separated by spaces (e.g. bmo-research bmo-note bmo-calendar):" \
       "익스텐션을 띄어 써서 적어 주세요(예: bmo-research bmo-note bmo-calendar):"
