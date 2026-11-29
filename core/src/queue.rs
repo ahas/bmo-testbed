@@ -105,6 +105,38 @@ fn sorted_names(queue: &Path) -> Option<Vec<String>> {
   Some(names)
 }
 
+// A ticket stood under its name with its words in one step: written beside the queue's folder, then renamed in,
+// so a reader of the queue never finds it empty or half written, and a ticket standing there already is replaced
+// whole.
+fn stand_ticket(path: &Path, holder: &str) -> std::io::Result<()> {
+  let queue = path.parent().unwrap_or(path);
+  let staged = queue.with_file_name(format!(
+    ".{}.staged-{}-{}",
+    queue.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
+    std::process::id(),
+    TICKETS.fetch_add(1, Ordering::Relaxed) + 1,
+  ));
+
+  std::fs::write(&staged, holder)
+    .and_then(|()| std::fs::rename(&staged, path))
+    .inspect_err(|_| {
+      let _ = std::fs::remove_file(&staged);
+    })
+}
+
+// A ticket moved to a new name and given new words, never seen twice: the rename takes the old name away as the
+// new one stands, then the words are replaced whole. Whether it moved; words that could not be replaced leave the
+// old ones under the new name.
+fn move_ticket(from: &Path, to: &Path, holder: &str) -> bool {
+  let moved = std::fs::rename(from, to).is_ok();
+
+  if moved {
+    let _ = stand_ticket(to, holder);
+  }
+
+  moved
+}
+
 fn ticket_lines(queue: &Path, name: &str) -> Option<Vec<String>> {
   std::fs::read_to_string(queue.join(name))
     .ok()
@@ -248,22 +280,21 @@ pub fn take_lock(path: &Path, wait_seconds: f64, mut wait: LockWait<'_>) -> Opti
   let poll = wait.poll.unwrap_or(Duration::from_millis(LANES.numbers.poll_milliseconds));
   let mut deadline = now_ms() + (wait_seconds.max(0.0) * 1000.0) as i64;
 
-  let _ = std::fs::write(&ticket_path, &wait.holder);
+  let _ = stand_ticket(&ticket_path, &wait.holder);
 
   // A taker goes for the lock only while no living ticket stands ahead of its own, and only without
   // waiting on it: a taker blocked inside flock would be handed the lock by the kernel over a ticket stood
   // ahead of it meanwhile.
   loop {
-    // A taker moved to the front stands a front ticket of the moment, then lets its old one go, so it is never
-    // out of the queue meanwhile.
+    // A taker moved to the front moves its ticket to a front name of the moment in one rename, so it is never out
+    // of the queue meanwhile and never stands in it twice.
     if rank != Rank::Front
       && let Some(holder) = wait.raise.as_mut().and_then(|raise| raise())
     {
       let raised = ticket_name(Rank::Front);
       let raised_path = queue.join(&raised);
 
-      if std::fs::write(&raised_path, &holder).is_ok() {
-        let _ = std::fs::remove_file(&ticket_path);
+      if move_ticket(&ticket_path, &raised_path, &holder) {
         (ticket, ticket_path, rank) = (raised, raised_path, Rank::Front);
       }
     }
@@ -386,7 +417,7 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
   let poll = wait.lock.poll.unwrap_or(Duration::from_millis(LANES.numbers.poll_milliseconds));
   let mut deadline = now_ms() + (wait_seconds.max(0.0) * 1000.0) as i64;
 
-  let _ = std::fs::write(&ticket_path, &wait.lock.holder);
+  let _ = stand_ticket(&ticket_path, &wait.lock.holder);
 
   // As for one lock, a seat is only ever tried without waiting on it, so the kernel never hands one to a
   // taker over a ticket stood ahead of it meanwhile.

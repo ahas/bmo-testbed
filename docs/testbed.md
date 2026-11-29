@@ -117,6 +117,9 @@ flowchart TD
   (「Memory」).
 - **Each waiter's ticket says who it is:** the caller's opaque scope where `BMO_TESTBED_SCOPE` names
   one, its checkout, the command, its process and when it asked.
+- **A ticket stands and moves in one step each.** Its words are written beside the queue and renamed in, so
+  a reader never finds a ticket empty or half written; a waiter moved ahead renames its ticket to its new
+  place and then replaces its words whole, so the queue is never read holding one waiter twice or not at all.
 - **The holder writes a record beside each seat it holds** naming itself, its process and when the
   turn came, and takes them away when it lets go. A record whose process is gone is read as nobody's.
 - **A command started inside a held turn runs at once.** The holder hands its children

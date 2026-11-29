@@ -517,8 +517,8 @@ flowchart TD
 - **A deployment already waiting is raised to first** by `deploy first <unit> --why <why>`, naming its
   unit, the one name a waiting deployment has, since it has written nothing into the testbed's record
   yet. The raise leaves a mark for the unit beside the line's lock, `deploy-line.first/<unit>.json`
-  under the same `locks/`. The deployment reads it as it waits and moves itself ahead at once, marked
-  first in the order of the raise; one still waiting for its deploy root's turn reads it as it reaches
+  under the same `locks/`. The deployment reads it as it waits and moves itself ahead at once, its ticket
+  moved in one step (`docs/testbed.md`, 「The turn」), marked first in the order of the raise; one still waiting for its deploy root's turn reads it as it reaches
   the line. A raise is refused, with nothing left behind, for a unit that is not a running deployment
   unit, one the testbed's record already holds, since that one has passed the line, the one holding the
   line, and one already marked first.
