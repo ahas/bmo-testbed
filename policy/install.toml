@@ -146,6 +146,7 @@ done_failed = "the install stopped at {step}"
 set = "{name} kept at {file}"
 
 [upgrade]
+not_live_yet = "{name} is not live yet, so the upgrade leaves it to the install that adds it"
 target_release = "every checkout of the install moves to its newest release tag"
 target_nightly = "every checkout of the install moves to the head of its main branch, the day's nightly"
 release = "its newest release tag {tag}"

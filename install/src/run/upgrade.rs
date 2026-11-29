@@ -421,6 +421,12 @@ impl Install<'_> {
       return true;
     }
 
+    // A repository added but never live yet, one waiting for its values, is the install's to finish.
+    if !unit.deployed(&self.ask) {
+      self.line(step, Status::Ok, mark(&said.not_live_yet, &[("name", &unit.name)]), "");
+      return true;
+    }
+
     if unit.deployed(&self.ask) && unit.live_commit(&self.ask).as_deref() == Some(commit) {
       self.line(step, Status::Ok, mark(&said.deploy_live, &at), "");
       return true;

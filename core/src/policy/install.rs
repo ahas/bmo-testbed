@@ -21,6 +21,7 @@ pub struct Install {
 pub struct Upgrade {
   pub target_release: String,
   pub target_nightly: String,
+  pub not_live_yet: String,
   pub release: String,
   pub nightly: String,
   pub checkout_stands: String,

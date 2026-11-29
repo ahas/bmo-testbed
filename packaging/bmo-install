@@ -42,13 +42,13 @@ run() {
             *password* | *token* | *key* | *secret*)
               stty -echo <&3 2> /dev/null || true
               ask "    >" "    >"
-              read -r value <&3
+              read -r value <&3 || { stty echo <&3 2> /dev/null || true; echo; exit 1; }
               stty echo <&3 2> /dev/null || true
               echo
               ;;
             *)
               ask "    >" "    >"
-              read -r value <&3
+              read -r value <&3 || { stty echo <&3 2> /dev/null || true; echo; exit 1; }
               ;;
           esac
           # An empty answer sets nothing, so the value is asked again on the next run.
