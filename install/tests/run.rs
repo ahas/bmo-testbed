@@ -1048,3 +1048,33 @@ fn an_install_from_a_channel_deploys_over_a_tree_whose_record_is_not_the_fetched
   assert_eq!(outcome, Outcome::Done, "{printed:#?}");
   assert_eq!(*machine.deployments.borrow(), vec![("one".to_owned(), "c0ffeeone".to_owned(), true)]);
 }
+
+#[test]
+fn an_input_whose_file_holds_only_a_line_end_is_asked_again() {
+  let ground = ground();
+  let machine = Stand::default();
+  let channel = channel(&ground);
+
+  std::fs::remove_dir_all(ground.index.join("services")).unwrap();
+  std::fs::create_dir_all(ground.data_root.join("env")).unwrap();
+  // An answer left empty writes a file of one line end, which gives nothing.
+  std::fs::write(ground.data_root.join("env/one-owner"), "\n").unwrap();
+  std::fs::write(ground.data_root.join("env/two.minted"), "minted\n").unwrap();
+
+  let mut asked = ask(&ground, solo(), false);
+
+  asked.index = None;
+  asked.prefix = ground.data_root.join("install/index");
+  asked.artifacts = Some(channel.display().to_string());
+
+  let mut lines = Vec::new();
+  let mut say = |line: &Line| lines.push(line.clone());
+  let outcome = Install::new(asked, &machine, &mut say).run();
+
+  assert_eq!(outcome, Outcome::Waiting);
+  assert!(
+    lines
+      .iter()
+      .any(|line| line.status == Status::NeedsInput && line.step.starts_with("input:"))
+  );
+}

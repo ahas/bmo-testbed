@@ -127,7 +127,7 @@ pub fn resolve(named: &str, data_root: &Path, home: &Path) -> PathBuf {
 }
 
 // A file's content, its last line ending taken off; none where it does not stand or holds nothing.
-fn read_value(path: &Path) -> Option<String> {
+pub(crate) fn read_value(path: &Path) -> Option<String> {
   let text = std::fs::read_to_string(path).ok()?;
   let text = text.strip_suffix('\n').unwrap_or(&text);
   let text = text.strip_suffix('\r').unwrap_or(text);

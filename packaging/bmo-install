@@ -51,7 +51,8 @@ run() {
               read -r value <&3
               ;;
           esac
-          printf '%s\n' "$value" | "$testbed" install --set "$name" --from "$channel" > /dev/null
+          # An empty answer sets nothing, so the value is asked again on the next run.
+          [ -n "$value" ] && printf '%s\n' "$value" | "$testbed" install --set "$name" --from "$channel" > /dev/null
           ;;
         failed)
           # The first step that failed, not the run's own closing line naming where it stopped.

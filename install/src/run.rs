@@ -799,7 +799,8 @@ impl<'a> Install<'a> {
       for input in &unit.declaration.input {
         let path = values.path(&input.file);
         let step = format!("input:{}", input.name);
-        let given = std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 0);
+        // A file holding nothing but white space gives nothing, as the template reads it.
+        let given = crate::template::read_value(&path).is_some();
 
         if given {
           self.line(step, Status::Ok, mark(&said.input_given, &[("name", &input.name)]), "");
