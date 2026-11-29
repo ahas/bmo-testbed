@@ -62,7 +62,7 @@ failed. The deploy history is the system's record: nobody may edit or delete it.
 ## Refusals
 
 A tool error's text is JSON with `status` (when the service answered), `code` and `error`, an English
-sentence. Match on `code`:
+sentence, and `next`, the step to take instead, where the service names one. Match on `code`:
 
 | Code | What to do |
 |---|---|

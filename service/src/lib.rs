@@ -17,7 +17,8 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
-use bmo_testbed_client::{ErrorCode, Health, PageQuery, RestartsQuery, TestRunsQuery, WireError};
+use bmo_app_service::Refusal;
+use bmo_testbed_client::{ErrorCode, Health, PageQuery, RestartsQuery, TestRunsQuery};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::service::SERVICE;
 use bmo_testbed_core::turn::Env;
@@ -35,33 +36,42 @@ pub struct Ground {
   pub event_poll: Duration,
 }
 
-/// A failure answered in the error shape, with the status its code names.
+/// A failure answered in the application SDK's refusal shape, with the status its code names.
 pub struct Failure {
   code: ErrorCode,
-  error: String,
+  refusal: Refusal,
 }
 
 impl Failure {
   pub fn new(code: ErrorCode, error: impl Into<String>) -> Self {
     Self {
       code,
-      error: error.into(),
+      refusal: Refusal::new(code.name(), error),
     }
+  }
+
+  /// The step the caller takes instead.
+  pub fn next(mut self, next: impl Into<String>) -> Self {
+    self.refusal = self.refusal.next(next);
+    self
   }
 
   fn failed(why: String) -> Self {
     Self::new(ErrorCode::Failed, why)
   }
 
-  fn not_found(what: &str, id: i64) -> Self {
+  // `collection` is the route that lists the member, where the caller finds a key that stands.
+  fn not_found(what: &str, id: i64, collection: &str) -> Self {
     Self::new(
       ErrorCode::NotFound,
       fill_marks(&SERVICE.errors.not_found, &[("what", what), ("id", &id.to_string())]),
     )
+    .next(fill_marks(&SERVICE.errors.not_found_next, &[("collection", collection)]))
   }
 
   fn bad_query(why: &str) -> Self {
     Self::new(ErrorCode::BadRequest, fill_marks(&SERVICE.errors.bad_query, &[("why", why)]))
+      .next(SERVICE.errors.bad_query_next.clone())
   }
 }
 
@@ -69,14 +79,7 @@ impl IntoResponse for Failure {
   fn into_response(self) -> Response {
     let status = StatusCode::from_u16(self.code.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
 
-    (
-      status,
-      Json(WireError {
-        code: self.code,
-        error: self.error,
-      }),
-    )
-      .into_response()
+    bmo_app_service::refusal(status, self.refusal)
   }
 }
 
@@ -138,7 +141,9 @@ async fn bearer(
     .and_then(|value| value.strip_prefix("Bearer "));
 
   if given != Some(ground.token.as_str()) {
-    return Failure::new(ErrorCode::Unauthorized, SERVICE.errors.unauthorized.clone()).into_response();
+    return Failure::new(ErrorCode::Unauthorized, SERVICE.errors.unauthorized.clone())
+      .next(SERVICE.errors.unauthorized_next.clone())
+      .into_response();
   }
 
   next.run(request).await
@@ -152,6 +157,7 @@ async fn no_route(request: Request) -> Failure {
       &[("method", request.method().as_str()), ("path", request.uri().path())],
     ),
   )
+  .next(SERVICE.errors.no_route_next.clone())
 }
 
 async fn health(State(ground): State<Arc<Ground>>) -> Json<Health> {
@@ -161,7 +167,7 @@ async fn health(State(ground): State<Arc<Ground>>) -> Json<Health> {
     ready: opened.is_ok(),
     reason: opened
       .err()
-      .map(|failure| fill_marks(&SERVICE.errors.not_ready, &[("why", &failure.error)])),
+      .map(|failure| fill_marks(&SERVICE.errors.not_ready, &[("why", &failure.refusal.error)])),
     version: bmo_testbed_core::version::VERSION.to_owned(),
   })
 }
@@ -184,7 +190,7 @@ async fn test_run(
   reading(&ground, move |record| record.test_run(id))
     .await?
     .map(Json)
-    .ok_or_else(|| Failure::not_found("test run", id))
+    .ok_or_else(|| Failure::not_found("test run", id, "/test-runs"))
 }
 
 async fn deployments(
@@ -205,7 +211,7 @@ async fn deployment(
   reading(&ground, move |record| record.deployment(id))
     .await?
     .map(Json)
-    .ok_or_else(|| Failure::not_found("deployment", id))
+    .ok_or_else(|| Failure::not_found("deployment", id, "/deployments"))
 }
 
 async fn log_lines(
@@ -219,7 +225,7 @@ async fn log_lines(
   reading(&ground, move |record| record.log_lines(id, &asked))
     .await?
     .map(Json)
-    .ok_or_else(|| Failure::not_found("deployment", id))
+    .ok_or_else(|| Failure::not_found("deployment", id, "/deployments"))
 }
 
 async fn restarts(

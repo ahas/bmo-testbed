@@ -115,6 +115,16 @@ fn code_of(failure: ClientFailure) -> (u16, Option<ErrorCode>) {
   }
 }
 
+fn next_of(failure: ClientFailure) -> String {
+  match failure {
+    ClientFailure::Answered {
+      answer: Some(answer),
+      ..
+    } => answer.next.unwrap_or_default(),
+    other => panic!("the service answers in the error shape: {other}"),
+  }
+}
+
 // "every route takes the token, the health and a path no route answers among them"
 #[tokio::test]
 async fn every_route_takes_the_token() {
@@ -126,6 +136,7 @@ async fn every_route_takes_the_token() {
     code_of(wrong.test_runs(&TestRunsQuery::default()).await.unwrap_err()),
     (401, Some(ErrorCode::Unauthorized))
   );
+  assert!(next_of(wrong.health().await.unwrap_err()).contains("Bearer"));
 
   let health = served.client().health().await.unwrap();
 
@@ -160,6 +171,7 @@ async fn failures_answer_in_the_error_shape_with_their_codes() {
 
     assert_eq!(body["code"], code);
     assert!(body["error"].as_str().is_some_and(|error| !error.is_empty()));
+    assert!(body["next"].as_str().is_some_and(|next| !next.is_empty()), "{body}");
   }
 
   assert_eq!(
@@ -174,6 +186,7 @@ async fn failures_answer_in_the_error_shape_with_their_codes() {
     code_of(served.client().log_lines(7, &PageQuery::default()).await.unwrap_err()),
     (404, Some(ErrorCode::NotFound))
   );
+  assert!(next_of(served.client().test_run(7).await.unwrap_err()).contains("GET /test-runs"));
 }
 
 // "the test runs are the record's, newest first, narrowed by checkout"

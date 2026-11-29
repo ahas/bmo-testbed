@@ -11,18 +11,27 @@ event_poll_milliseconds = 250
 # A comment line on an open stream this often.
 keep_alive_seconds = 15
 
+# Each refusal's sentence, and beside it, under the same name and `_next`, the step the caller takes instead.
 [errors]
 unauthorized = "the bearer token is missing or wrong"
+unauthorized_next = "send the token the service was started with as Authorization: Bearer <token>"
 # {method} and {path} are the request's.
 no_route = "no route answers {method} {path}"
+no_route_next = "call one of the routes the OpenAPI document states, each by GET"
 # {what} names the member, {id} its key.
 not_found = "no {what} {id} stands"
+# {collection} is the route that lists the member.
+not_found_next = "list GET {collection} and name a key it answers"
 # {why} is what the query reader said.
 bad_query = "the query does not read: {why}"
+bad_query_next = "ask again with only the parameters the route takes, as the OpenAPI document states them"
 # {kind} is a word of kinds that names no kind.
 unknown_kind = "kinds names {kind}, which is no kind of event"
+# {kinds} are the stream's kinds.
+unknown_kind_next = "name only the stream's kinds: {kinds}"
 # {through} is the last event number past the window.
-gone = "the events up to {through} are past the window; read the collections again"
+gone = "the events up to {through} are past the window"
+gone_next = "read the collections again, then read the stream from the newest event"
 not_ready = "the record cannot be opened: {why}"
 
 [lines]

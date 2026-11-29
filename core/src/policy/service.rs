@@ -7,11 +7,17 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct ServiceErrors {
   pub unauthorized: String,
+  pub unauthorized_next: String,
   pub no_route: String,
+  pub no_route_next: String,
   pub not_found: String,
+  pub not_found_next: String,
   pub bad_query: String,
+  pub bad_query_next: String,
   pub unknown_kind: String,
+  pub unknown_kind_next: String,
   pub gone: String,
+  pub gone_next: String,
   pub not_ready: String,
 }
 

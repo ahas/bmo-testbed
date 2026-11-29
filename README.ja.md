@@ -16,7 +16,7 @@
   ルートとツールは `docs/openapi.json` にまとめられています。
 - **アップストリームです。** ハーネスは他に何も動かしていない状態で、MCP サーバーと `bmo-testbed` スキルを通じて
   これを最初の入口とします。
-- **他のリポジトリには依存しません。** 例外は基盤ライブラリの `bmo-chat`、`bmo-chat-client`、`bmo-console-face`、
+- **他のリポジトリには依存しません。** 例外は基盤ライブラリの `bmo-chat`、`bmo-chat-client`、`bmo-app-service`、`bmo-console-face`、
   `bmo-text`、`bmo-ui` だけで、利用側はテストキットを dev-dependency として取り込めます。
 
 ## ドキュメント

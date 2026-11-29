@@ -11,12 +11,15 @@ autotests = false
 
 [dependencies]
 axum.workspace = true
+bmo-app-service.workspace = true
 bmo-testbed-client = { path = "../client", default-features = false }
 bmo-testbed-core = { path = "../core" }
 bmo-testbed-record = { path = "../record" }
 futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# The stream's kinds, listed in the step a refused `kinds` names.
+strum.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]

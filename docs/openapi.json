@@ -887,13 +887,27 @@
         ]
       },
       "WireError": {
-        "description": "A failure: its code, and an English sentence saying what is wrong.",
+        "description": "A failure: its code, an English sentence saying what is wrong, and where there is one to say, who may do what\nwas refused and the step the caller takes instead.",
         "properties": {
           "code": {
             "$ref": "#/components/schemas/ErrorCode"
           },
           "error": {
             "type": "string"
+          },
+          "next": {
+            "description": "The step the caller takes instead; left out where there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "whoMay": {
+            "description": "Who may do what was refused; left out where the failure names nobody.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

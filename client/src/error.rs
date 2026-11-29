@@ -43,9 +43,17 @@ impl ErrorCode {
   }
 }
 
-/// A failure: its code, and an English sentence saying what is wrong.
+/// A failure: its code, an English sentence saying what is wrong, and where there is one to say, who may do what
+/// was refused and the step the caller takes instead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct WireError {
   pub code: ErrorCode,
   pub error: String,
+  /// Who may do what was refused; left out where the failure names nobody.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub who_may: Option<String>,
+  /// The step the caller takes instead; left out where there is none.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub next: Option<String>,
 }

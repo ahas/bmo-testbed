@@ -10,8 +10,8 @@ release. The version rules at the end are over this document.
   as its first entry point through its MCP server, with no other unit running. Its routes, members,
   tools and verbs name no caller; who stands in a lane is the caller's opaque `scope`.
 - **The wire format and the API design are the conventions' own,** and are not restated here: keys
-  in camelCase, times in epoch milliseconds, the error shape of `code` and `error`, pages of `items`
-  and `more`, and one event stream.
+  in camelCase, times in epoch milliseconds, pages of `items` and `more`, and one event stream. The error
+  shape is the application SDK's refusal (「The HTTP service」).
 - **`docs/openapi.json` is the contract of the routes and the tools,** generated from the client
   crate's types and the plugin's tool table; a test fails where the committed document differs from
   what the code generates.
@@ -905,7 +905,15 @@ keep (`docs/deploy.md`, 「The unit links」).
 - **It only reads.** Running anything is the verbs'; the routes serve what the record holds and the
   lanes as they stand. `serve` starts it (「`serve`」).
 - **Every route takes the bearer token,** `GET /health` included, and answers 401 `unauthorized`
-  without it.
+  without it, its `next` saying to send the token as the bearer. The one token is the service's alone:
+  a caller is never told apart from another, and no row it answers is owned by a person or a unit, so
+  the delegation chain's reach has nothing to judge here.
+- **A failure answers the application SDK's refusal shape:** `code`, `error`, an English sentence saying
+  what is wrong, `whoMay`, who may do what was refused, and `next`, the step the caller takes instead,
+  each of the last two left out where there is none. `unauthorized`, `no-route`, `not-found`,
+  `bad-request` and `gone` each carry a `next`: send the token, call a route this document states, list
+  the collection and name a key it answers, ask with the query the route takes, read the collections
+  again.
 
 ### Routes
 
@@ -1021,8 +1029,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   | `testbed_suite` | `bmo-testbed suite --json`, in the checkout named | a command run |
 
 - **A tool that fails** answers a tool error whose text is JSON: `status` where a route answered,
-  `code` and `error`. Arguments that are not the tool's shape are `bad-request`; a service nothing
-  answers at is an error with no `code`.
+  `code` and `error`, and the `whoMay` and `next` the route answered. Arguments that are not the tool's
+  shape are `bad-request`; a service nothing answers at is an error with no `code`.
 - **It sends no notifications,** since the service keeps no subscriptions.
 
 ## The hosted deploy tool

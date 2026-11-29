@@ -15,6 +15,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::service::SERVICE;
 use bmo_testbed_record::EventsRead;
 use futures_util::stream::{self, Stream};
+use strum::VariantArray;
 
 use crate::{Failure, Ground, query, reading};
 
@@ -26,7 +27,10 @@ fn kinds_of(asked: Option<&str>) -> Result<Vec<EventKind>, Failure> {
     .filter(|word| !word.is_empty())
     .map(|word| {
       EventKind::from_str(word).map_err(|_| {
+        let kinds: Vec<&str> = EventKind::VARIANTS.iter().map(|kind| kind.name()).collect();
+
         Failure::new(ErrorCode::BadRequest, fill_marks(&SERVICE.errors.unknown_kind, &[("kind", word)]))
+          .next(fill_marks(&SERVICE.errors.unknown_kind_next, &[("kinds", &kinds.join(", "))]))
       })
     })
     .collect()
@@ -34,6 +38,7 @@ fn kinds_of(asked: Option<&str>) -> Result<Vec<EventKind>, Failure> {
 
 fn gone(through: i64) -> Failure {
   Failure::new(ErrorCode::Gone, fill_marks(&SERVICE.errors.gone, &[("through", &through.to_string())]))
+    .next(SERVICE.errors.gone_next.clone())
 }
 
 fn wants_json(headers: &HeaderMap) -> bool {
