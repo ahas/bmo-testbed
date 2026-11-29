@@ -33,6 +33,18 @@ pub struct DeployRecord {
   pub at: String,
   /// The backup taken before it.
   pub backup: String,
+  /// The repository whose release the deploy tree stands on, by its declared name: the one repository that deploys
+  /// into this root. Empty where the record was written before this field was kept, which any repository may take.
+  #[serde(default)]
+  pub repository: String,
+}
+
+/// The repository another one's deployment would take a deploy root from: the name the root's record holds, where it
+/// names one other than `name`. None where the root has no record, its record names no repository, or names `name`.
+pub fn root_held_by_other(record: &Path, name: &str) -> Option<String> {
+  read_deploy_record(record)
+    .map(|kept| kept.repository)
+    .filter(|held| !held.is_empty() && held != name)
 }
 
 /// Where the running deployment is written down, under the deploy root.

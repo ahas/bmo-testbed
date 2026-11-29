@@ -10,9 +10,9 @@ use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_deploy::tree::{
   DeployRecord, PlacedMark, PlacedUnits, UnitInstall, UnitLink, UnitMark, UnitRelink, backup_name,
   backup_stamp, base_name, binary_restarts, bot_unit, link_units, mark_built_from, marked_units,
-  outside_relinks, placed_units, read_deploy_record, relink_units, retired_units, set_aside_plain_units,
-  timer_service, tree_fault, unit_link_plan, unit_links, unit_program, units_to_link, user_unit_dir_from,
-  write_deploy_record,
+  outside_relinks, placed_units, read_deploy_record, relink_units, retired_units, root_held_by_other,
+  set_aside_plain_units, timer_service, tree_fault, unit_link_plan, unit_links, unit_program,
+  units_to_link, user_unit_dir_from, write_deploy_record,
 };
 use chrono::TimeZone as _;
 
@@ -24,6 +24,7 @@ fn names(paths: &[&str]) -> Vec<String> {
 fn the_record_is_written_whole_and_read_back_and_none_stands_for_no_record() {
   let dir = tempfile::tempdir().unwrap();
   let record = DeployRecord {
+    repository: String::new(),
     commit: "b".to_owned(),
     subject: "s".to_owned(),
     message: "why this was deployed".to_owned(),
@@ -48,6 +49,7 @@ fn the_record_is_written_whole_and_read_back_and_none_stands_for_no_record() {
   assert_eq!(
     read_deploy_record(&path),
     Some(DeployRecord {
+      repository: String::new(),
       commit: "old".to_owned(),
       subject: "old subject".to_owned(),
       message: String::new(),
@@ -572,4 +574,29 @@ fn a_marked_unit_linked_into_a_checkout_is_pointed_at_the_deploy_tree() {
     std::fs::read_link(units.join("gate.service")).unwrap(),
     checkout.join("gate").join("gate.service")
   );
+}
+
+#[test]
+fn a_deploy_root_is_held_by_the_repository_its_record_names() {
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("deployed.json");
+  let record = |repository: &str| DeployRecord {
+    repository: repository.to_owned(),
+    commit: "c".to_owned(),
+    subject: "s".to_owned(),
+    message: String::new(),
+    version: String::new(),
+    at: "2026-11-29T00:00:00Z".to_owned(),
+    backup: String::new(),
+  };
+
+  // No record, or one written before the repository was kept, holds the root for no one.
+  assert_eq!(root_held_by_other(&path, "one"), None);
+  write_deploy_record(&path, &record("")).unwrap();
+  assert_eq!(root_held_by_other(&path, "one"), None);
+
+  // A root its own repository's record names is that repository's; another repository is named as refused.
+  write_deploy_record(&path, &record("one")).unwrap();
+  assert_eq!(root_held_by_other(&path, "one"), None);
+  assert_eq!(root_held_by_other(&path, "two"), Some("one".to_owned()));
 }

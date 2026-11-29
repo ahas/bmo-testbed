@@ -153,6 +153,7 @@ pub async fn roll_back(
   }
 
   let back = DeployRecord {
+    repository: previous.repository.clone(),
     commit: previous.commit.clone(),
     subject: previous.subject.clone(),
     message: previous.message.clone(),

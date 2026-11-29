@@ -64,8 +64,8 @@ use crate::run::{Ran, run_quiet, shell_words, words};
 use crate::tree::{
   DEPLOY_LOG, DEPLOY_RECORD, DeployRecord, UnitMark, backup_name, backup_stamp, base_name, binary_restarts,
   bot_unit, link_units, mark_built_from, marked_units, outside_relinks, placed_units, read_deploy_record,
-  relink_units, retired_units, set_aside_plain_units, short, timer_service, tree_fault, unit_link_plan,
-  unit_links, units_to_link, user_unit_dir_from, write_deploy_record,
+  relink_units, retired_units, root_held_by_other, set_aside_plain_units, short, timer_service, tree_fault,
+  unit_link_plan, unit_links, units_to_link, user_unit_dir_from, write_deploy_record,
 };
 use crate::unit::{BACKUP_SLICE, first_chars, move_to_cgroup, own_cgroup, upload_unit_name};
 
@@ -1476,6 +1476,19 @@ fn declared_places(
     return Err(refusal);
   }
 
+  // One deploy root is one repository's: another repository whose declaration names the same root would put its tree
+  // over the live one.
+  if let Some(holder) = root_held_by_other(&at_commit.record, &declared.name()) {
+    return Err(fill_marks(
+      &said.root_held,
+      &[
+        ("root", &shown(&at_commit.deploy_root)),
+        ("holder", &holder),
+        ("name", &declared.name()),
+      ],
+    ));
+  }
+
   let missing = declared.declaration.deploy.env_links.iter().find_map(|link| {
     let target = under_data(&at_commit.data_root, &link.target);
 
@@ -2394,6 +2407,7 @@ async fn laid(
   // 9. The record, written just before the flip.
   let message = run.ask.message.clone().unwrap_or_else(|| run.subject.clone());
   let record = DeployRecord {
+    repository: run.repo.name(),
     commit: commit.clone(),
     subject: run.subject.clone(),
     message,

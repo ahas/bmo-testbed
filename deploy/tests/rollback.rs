@@ -143,6 +143,7 @@ fn failure(live: &str, failed: &str) -> FailedDeploy {
     commit: failed.to_owned(),
     failure: BootFailure::NotAnswering,
     previous: Some(DeployRecord {
+      repository: String::new(),
       commit: live.to_owned(),
       subject: "live".to_owned(),
       message: "the live reason".to_owned(),
@@ -151,6 +152,7 @@ fn failure(live: &str, failed: &str) -> FailedDeploy {
       backup: "old-backup".to_owned(),
     }),
     written: DeployRecord {
+      repository: String::new(),
       commit: failed.to_owned(),
       subject: "failed".to_owned(),
       message: "the failed reason".to_owned(),
@@ -203,6 +205,7 @@ async fn a_failed_deployment_is_flipped_back_relinked_recorded_and_restarted() {
   assert_eq!(
     record,
     DeployRecord {
+      repository: String::new(),
       commit: at.live.clone(),
       subject: "live".to_owned(),
       message: "the live reason".to_owned(),
@@ -324,6 +327,7 @@ async fn a_deployment_a_later_one_has_overtaken_touches_nothing() {
   write_deploy_record(
     &at.record(),
     &DeployRecord {
+      repository: String::new(),
       commit: later.to_owned(),
       ..failure(&at.live, &at.failed).written
     },

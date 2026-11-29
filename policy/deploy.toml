@@ -97,6 +97,7 @@ no_commit = "{commit} names no commit of this checkout"
 # The declaration the commit carries, where the deployment cannot run by it: {commit} a short commit, {source}
 # the checkout.
 commit_no_deploy = "the declaration {commit} carries names no [deploy] root and data root, so the commit deploys nothing"
+root_held = "the deploy root {root} stands on {holder}'s release, and one deploy root is one repository's; {name} deploys into a root of its own"
 commit_elsewhere = "the declaration {commit} carries names the repository or places the deployment otherwise than the checkout's at {source}; deploy it from a checkout brought to {commit}"
 # Where a commit must stand to be deployable, as a refusal names it.
 remote = "any branch of the remote"

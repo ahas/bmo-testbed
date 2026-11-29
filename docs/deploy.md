@@ -38,7 +38,7 @@
 | Build tree | A detached worktree moved to each commit inside `deploy-expand` beside the link, at the source checkout's own absolute path below that folder, where the gate run on this machine and the release build run, its target directory kept warm between deployments until the prune takes it (「The releases」) |
 | Committed trees | `deploy-trees/` beside the link, one detached worktree for each repository holding a tree outside the repository its build reads by a path, moved to the head of that repository's main branch, which the release and the build tree read such a tree from (「The releases」) |
 | Data root | The repository's runtime data, inside no checkout and inside no release |
-| Deployment record | `deployed.json` under the deploy root, naming the commit that runs, its subject, the reason it was deployed, its deployed version (「The deployed version」), when it was laid down and the backup behind it |
+| Deployment record | `deployed.json` under the deploy root, naming the repository it is, the commit that runs, its subject, the reason it was deployed, its deployed version (「The deployed version」), when it was laid down and the backup behind it |
 | Deployment log | `deployed.log` under the deploy root, one line per deployment |
 | Progress record | `deploy-progress.json` under the deploy root, where a run stands while it runs |
 | Run lock | `deploy-run.lock` under the deploy root, the deploy root's turn, which the deployment under way holds to its end (「The deployment line」) |
@@ -891,8 +891,8 @@ flowchart TD
 
    This is the last step before the record, so the moment it answers 0 is seconds before the services
    stop.
-9. **Record it** in `deployed.json` and `deployed.log` under the deploy root. The record names, beside
-   the commit, its subject, when it was laid down and the backup, the reason the deploy was made and
+9. **Record it** in `deployed.json` and `deployed.log` under the deploy root. The record names the repository by its
+   declared name and, beside the commit, its subject, when it was laid down and the backup, the reason the deploy was made and
    the deployed version: the reason is `--message` where the caller gave one, else the commit's
    subject; the version is the one 「The deployed version」 names, read when the commit was picked. A
    relaunched session reads the reason and the version to say which unit was deployed and why.
@@ -1154,6 +1154,10 @@ flowchart TD
 - **A data root inside a git work tree,** and **a missing env file** the commit's declaration links.
 - **A commit whose declaration does not read,** names the repository otherwise than the checkout's,
   places the deployment elsewhere than the checkout's does, or deploys nothing.
+- **A deploy root another repository holds.** One deploy root is one repository's: its record names the repository
+  whose release it stands on, and a repository of another name whose declaration names the same root is refused
+  before anything changes, from a checkout and from an artifact alike, so it never lays its tree over the live one.
+  A record that names no repository holds the root for none.
 - **A backup directory inside the data root or inside a git work tree.** Every file the backup writes
   and takes away again, its staging, its scratch, a part file and a backup that failed, goes through
   the guarded removal, which nothing inside the data root passes.

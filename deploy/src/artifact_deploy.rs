@@ -9,6 +9,7 @@ use std::process::Command;
 use base64::Engine;
 use bmo_testbed_core::declaration::{Phase, Repository};
 use bmo_testbed_core::policy::artifacts::ARTIFACTS;
+use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::turn::Env;
 use sha2::{Digest, Sha256};
@@ -17,8 +18,8 @@ use crate::boot::{HealthWatch, wait_for_health};
 use crate::deployment::{DeployPlaces, unit_files};
 use crate::release::{flip, live_release, put_link, release_dir};
 use crate::tree::{
-  DeployRecord, UnitMark, base_name, link_units, marked_units, read_deploy_record, set_aside_plain_units,
-  timer_service, unit_links, units_to_link, write_deploy_record,
+  DeployRecord, UnitMark, base_name, link_units, marked_units, read_deploy_record, root_held_by_other,
+  set_aside_plain_units, timer_service, unit_links, units_to_link, write_deploy_record,
 };
 
 /// What a deployment from an artifact is asked.
@@ -195,6 +196,12 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
   }
 
   let places = DeployPlaces::of(&declared, env)?;
+
+  // One deploy root is one repository's, an artifact's as a source deployment's (docs/deploy.md, 「What it refuses」).
+  if let Some(holder) = root_held_by_other(&places.record, &name) {
+    let shown = places.deploy_root.to_string_lossy().into_owned();
+    return Err(said(&DEPLOY.run.root_held, &[("root", &shown), ("holder", &holder), ("name", &name)]));
+  }
   let release = release_dir(&places.deploy_dir, &commit);
   let shown = release.display().to_string();
 
@@ -264,6 +271,7 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
   say(&said(&words.flipped, &[("release", &shown)]));
 
   let record = DeployRecord {
+    repository: name.clone(),
     commit: commit.clone(),
     subject: format!("{name} {version}"),
     message: ask.message.clone().unwrap_or_else(|| format!("{name} {version}")),
