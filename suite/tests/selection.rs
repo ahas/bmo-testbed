@@ -1139,15 +1139,20 @@ mod the_changed_paths {
     );
   }
 
-  // "a base the checkout cannot read narrows nothing"
+  // "a base the checkout cannot read narrows nothing": the base is another repository's own commit, as a unit's
+  // record names the last live commit of the repository whose unit this one took over.
   #[test]
   fn a_base_the_checkout_cannot_read_narrows_nothing() {
     let (fixture, _) = committed();
+    let (other, _) = committed();
 
-    assert!(matches!(
-      changed_paths(fixture.root(), "no-such-commit"),
-      Ok(ChangedPaths::CommitNotInHistory)
-    ));
+    write(other.root(), "other.md", "another repository\n");
+    git(other.root(), &["add", "-A"]);
+    git(other.root(), &["commit", "-qm", "another repository's live commit"]);
+
+    let foreign = git(other.root(), &["rev-parse", "HEAD"]);
+
+    assert!(matches!(changed_paths(fixture.root(), &foreign), Ok(ChangedPaths::CommitNotInHistory)));
   }
   // "a range that cannot be narrowed counts every tracked path"
   #[test]
