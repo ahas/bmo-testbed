@@ -87,6 +87,9 @@ One JSON object beside the artifact:
 - **It checks the artifact first:** the digest against the manifest, the signature against the set's public
   key the policy names, and the floor against this machine's C library, refusing any that does not hold,
   with nothing changed.
+- **A unit the release no longer carries is taken away:** a unit link into the deploy tree whose file the new release
+  leaves out, as a person's machine leaves out the build directory's prune, is stopped, disabled and removed, so no
+  link is left dangling.
 - **The runtimes it carries stand first on its steps' `PATH`,** so a step or a service that runs `bun` runs the
   one the artifact carries.
 

@@ -18,7 +18,7 @@ use crate::deployment::{DeployPlaces, unit_files};
 use crate::release::{flip, live_release, put_link, release_dir};
 use crate::tree::{
   DeployRecord, UnitMark, base_name, link_units, marked_units, read_deploy_record, set_aside_plain_units,
-  timer_service, units_to_link, write_deploy_record,
+  timer_service, unit_links, units_to_link, write_deploy_record,
 };
 
 /// What a deployment from an artifact is asked.
@@ -336,6 +336,17 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
 
   for one in &installs {
     say(&said(&words.unit_linked, &[("name", &one.name)]));
+  }
+
+  // A unit link into this deploy tree whose file the release no longer carries, one a person's machine leaves out,
+  // is stopped, disabled and taken away, so no link is left dangling.
+  for gone in unit_links(&places.unit_dir)
+    .into_iter()
+    .filter(|link| link.target.starts_with(&places.deploy_root) && !link.target.exists())
+  {
+    systemctl(&["disable", "--now", &gone.name]);
+    let _ = std::fs::remove_file(places.unit_dir.join(&gone.name));
+    say(&said(&words.unit_taken_away, &[("name", &gone.name)]));
   }
 
   systemctl(&["daemon-reload"]);

@@ -74,6 +74,7 @@ pub struct Said {
   pub step_failed: String,
   pub flipped: String,
   pub unit_linked: String,
+  pub unit_taken_away: String,
   pub restarted: String,
   pub health_failed: String,
   pub rolled_back: String,
