@@ -19,7 +19,24 @@ if [ "${1:-}" = "upgrade" ]; then
   [ "${1:-}" = "--nightly" ] && channel="https://pkg.ahas.io/units/nightly"
   testbed="$HOME/.local/bin/bmo-testbed"
   [ -x "$testbed" ] || testbed=/usr/lib/bmo/bmo-testbed
-  exec "$testbed" upgrade --from "$channel" "$@"
+  # Each step the verb prints as a line, said as the guided install says it; the verb's JSON stays its own.
+  log="$(mktemp)"
+  trap 'rm -f "$log"' EXIT
+  status=0
+  "$testbed" upgrade --from "$channel" "$@" > "$log" 2>&1 || status=$?
+  while IFS= read -r line; do
+    case "$(printf '%s' "$line" | jq -r '.status // empty' 2> /dev/null)" in
+      ok | planned) printf '  ✓ %s\n' "$(printf '%s' "$line" | jq -r '.detail')" ;;
+      failed)
+        printf '  ✗ %s\n' "$(printf '%s' "$line" | jq -r '.detail')"
+        next="$(printf '%s' "$line" | jq -r '.next')"
+        [ -n "$next" ] && printf '    → %s\n' "$next"
+        ;;
+      "") printf '%s\n' "$line" ;;
+      *) printf '  · %s\n' "$(printf '%s' "$line" | jq -r '.detail')" ;;
+    esac
+  done < "$log"
+  exit "$status"
 fi
 
 if [ "${1:-}" = "extension" ]; then

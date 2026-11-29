@@ -76,15 +76,25 @@ if [ "${1:-}" = "--extension" ]; then
   shift
   case "${1:-list}" in
     list)
-      held="$("$testbed" install --status 2> /dev/null | jq -r '.step | select(startswith("status:")) | ltrimstr("status:")' | tr '\n' ' ')"
+      held="$("$testbed" install --status --from "$channel" 2> /dev/null | jq -r '.step | select(startswith("status:")) | ltrimstr("status:")' | tr '\n' ' ')"
       py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
+      # Only a repository the channel carries an artifact of can be added: a base library ships inside the units.
       { curl -fsSL "$channel/presets.toml" 2> /dev/null || cat "$channel/presets.toml"; } |
         "$py" -I -c '
-import sys, tomllib
-held = set(sys.argv[1].split())
+import sys, tomllib, urllib.request, os
+held, channel = set(sys.argv[1].split()), sys.argv[2]
+def carried(name):
+    if "://" not in channel:
+        return os.path.isfile(os.path.join(channel, name + ".json"))
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"{channel}/{name}.json", method="HEAD"), timeout=15)
+        return True
+    except Exception:
+        return False
 for entry in tomllib.loads(sys.stdin.read())["repository"]:
-    print(("* " if entry["name"] in held else "  ") + entry["name"])
-' "$held"
+    if entry["name"] in held or carried(entry["name"]):
+        print(("* " if entry["name"] in held else "  ") + entry["name"])
+' "$held" "$channel"
       say "(* installed)" "(* 는 설치된 것)"
       ;;
     add)
