@@ -8,11 +8,13 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::policy::deploy::DEPLOY;
+use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
 use bmo_testbed_deploy::line::{
   CANCEL_MARKS, CancelMark, DeployLine, DeployTicket, FIRST_MARKS, FirstMark, MarkAsk, RootTurn, Standing,
-  WaitsFor, cancel_left, cancel_taken, cancel_waiting, raise_first, served, standing, status_lines,
+  WaitsFor, cancel_left, cancel_taken, cancel_waiting, mark_passed, passed_by, passed_taken, raise_first,
+  served, standing, status_lines,
 };
 
 // A line under the folder given, looking and saying where it stands every few milliseconds.
@@ -495,4 +497,43 @@ fn a_cancel_marks_a_waiting_unit_and_refuses_the_holder_one_begun_one_gone_and_o
   cancel_taken(&line.lock, "bmo-deploy-waiting");
   assert!(cancel_left(&line.lock, "bmo-deploy-waiting").is_none());
   drop(holder);
+}
+
+// "and one whose commit another running deployment has already taken, which carries it ..."; a taker that has ended
+// carries it no longer, so the cancel goes through
+#[test]
+fn a_cancel_of_a_deployment_begun_or_carried_by_a_running_one_is_refused_and_one_carried_by_a_gone_one_is_left()
+ {
+  let dir = tempfile::tempdir().unwrap();
+  let line = line_in(dir.path());
+  let said = &DEPLOY.run;
+  let running = |unit: &str| unit != "bmo-deploy-gone";
+  let cancel = |unit: &str| {
+    cancel_waiting(&MarkAsk {
+      line: &line.lock,
+      unit,
+      mark: CancelMark::now("chat", "the batch is held"),
+      running: &running,
+      recorded: &|_| Ok(false),
+    })
+  };
+
+  mark_passed(&line.lock, "bmo-deploy-begun", "bmo-deploy-begun");
+  mark_passed(&line.lock, "bmo-deploy-taken", "bmo-deploy-taker");
+  mark_passed(&line.lock, "bmo-deploy-orphan", "bmo-deploy-gone");
+
+  assert_eq!(
+    cancel("bmo-deploy-begun").unwrap_err(),
+    said.cancel_past.replace("{unit}", "bmo-deploy-begun")
+  );
+  assert_eq!(
+    cancel("bmo-deploy-taken").unwrap_err(),
+    fill_marks(&said.cancel_carried, &[("unit", "bmo-deploy-taken"), ("by", "bmo-deploy-taker")])
+  );
+  assert!(cancel("bmo-deploy-orphan").is_ok());
+  assert!(passed_by(&line.lock, "bmo-deploy-orphan").is_none());
+  assert!(cancel_left(&line.lock, "bmo-deploy-taken").is_none(), "a refused cancel leaves no mark");
+
+  passed_taken(&line.lock, "bmo-deploy-taken");
+  assert!(passed_by(&line.lock, "bmo-deploy-taken").is_none());
 }

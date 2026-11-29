@@ -479,7 +479,8 @@ flowchart TD
   since the pass it stands on is its own commit's, and a waiting deployment asked with `--before-start`, whose
   command runs only in its own restart. A waiting commit whose newest ended deployment in the testbed's record
   failed in its gate is not taken, since its gate would fail again; its own deployment answers for it at its
-  own turn.
+  own turn. A waiting deployment a cancel has marked is not taken either (「A deployment still waiting is
+  cancelled」).
 - **A deployment whose commit went live while it waited ends there.** At every look while it waits for its deploy
   root's turn or in the machine's line, a deployment reads the deployment record; where the live commit is its own
   or carries it, and no later commit was left for it, it says so on a line and ends live at once, its turns let go
@@ -534,9 +535,22 @@ flowchart TD
   gate. Reading it, it says on a line who cancelled it and why, lets both turns go, writes nothing into
   its progress record or the testbed's record and exits 2; a later commit left for it goes with it. The
   mark is taken away as the deployment ends, and a cancel takes away the marks of units no longer
-  running first. A cancel is refused, with nothing left behind, for a name that is no deployment unit,
-  a unit that is not running, the one holding the line and one the testbed's record already holds,
-  since those have begun and run to their own end, and one cancelled already. Each refusal names who
+  running first.
+  - **A cancel and the deployment's last look never cross.** Both are made under one short lock beside the
+    line's, `deploy-line.cancel.lock` under the same `locks/`, held only while a cancel is judged and left
+    or a deployment looks. A deployment whose last look finds no cancel leaves a passed mark for its unit,
+    `deploy-line.passed/<unit>` under the same `locks/`, naming itself, before its gate; a cancel asked from
+    then on finds it and is refused, so a cancel said done is always read.
+  - **A commit another deployment took is no longer cancelled.** A deployment that takes the commit of one
+    waiting behind it (「A deployment whose turn comes lays down the newest commit asked for behind it」,
+    above) passes over every waiting deployment a cancel has marked, and chooses under the same lock; each
+    waiting deployment whose commit the one it takes carries gets a passed mark naming the taker, since the
+    taker puts that commit live. A cancel of one of them is refused saying which running deployment carries
+    its commit; a passed mark whose taker no longer runs carries nothing and is taken away.
+  - **A cancel is refused,** with nothing left behind, for a name that is no deployment unit, a unit that is
+    not running, the one holding the line, one whose passed mark names itself or one the testbed's record
+    already holds, since those have begun and run to their own end, one whose commit a running deployment
+    carries, and one cancelled already. Each refusal names who
   may act and what to do next. Who is the `--by` given, else the account the verb runs as; the hosted
   tool names the session's holder. It is refused from a harness's shell, as the deployment is (「What
   it refuses」): a session cancels through the hosted tool.
@@ -607,7 +621,8 @@ flowchart TD
     `testbed/deploy_history_remove` refuse to change it (「The deploy history: `deploy_history`」).
 
   Each entry has its own input schema and manual beside the manifest. The entries that act are reached by
-  `act`, and `deploy_history` by `call`. A call waits for what it follows however long it takes; the
+  `act`; `deploy_history` and the two entries that refuse to change it declare themselves read-only, so
+  they are reached by `call`. A call waits for what it follows however long it takes; the
   manifest names no span.
 - **What follows, up to the entries' own sections below, is `testbed/deploy`'s.**
 - **Its arguments,** stated by the input schema beside its manifest:
@@ -722,8 +737,11 @@ flowchart TD
 - **What it answers:** `cancelled:` with the repository, the commit, the unit, who and why, where the unit
   ended with the testbed's record holding no deployment of it; an error saying it had begun and runs to
   its own end where the record holds one, since it took its turn before it read the mark.
+- **It reads the deploy root's turn first, then the line,** so the deployment cancelled is the one that asked
+  for the commit, never one that took the commit over while it waited in the line.
 - **What it refuses,** each saying who may act and the next step: arguments that are not its shape, the
-  refusals `testbed/deploy` makes of the repository, a commit no deployment of the repository waits for,
+  refusals `testbed/deploy` makes of the repository, a commit a call left for a deployment already standing,
+  saying that deployment carries it and runs to its end, a commit no deployment of the repository waits for,
   since one under way is no longer waiting and nothing waits otherwise, and whatever `deploy cancel`
   refuses, with what it said.
 

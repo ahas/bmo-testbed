@@ -97,6 +97,7 @@ pub struct RunWords {
   pub cancel_done: String,
   pub cancel_unit: String,
   pub cancel_holding: String,
+  pub cancel_carried: String,
   pub cancel_already: String,
   pub cancel_not_running: String,
   pub cancel_past: String,

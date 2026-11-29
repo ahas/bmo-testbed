@@ -4,7 +4,7 @@
 
 use bmo_testbed_core::policy::deploy_tool::DEPLOY_TOOL;
 use bmo_testbed_core::policy::fill_marks;
-use bmo_testbed_deploy::line::{DeployLine, RootTurn, waiting_ticket};
+use bmo_testbed_deploy::line::{DeployLine, RootTurn, left_for, waiting_ticket};
 use bmo_testbed_record::Record;
 use serde::Deserialize;
 use serde_json::Value;
@@ -47,8 +47,18 @@ pub fn cancel(arguments: &CancelArguments, ground: &Ground) -> Answer {
   let why = arguments.why.trim();
   let line = DeployLine::under(&ground.data_root()).lock;
   let turn = RootTurn::under(&places.deploy_root).lock;
-  let Some(unit) = waiting_ticket(&[&line, &turn], &repository, commit).and_then(|ticket| ticket.unit)
+  // The deploy root's turn is read first: a deployment that took this commit while it waited in the line stands
+  // there under the commit too, and the one cancelled is the deployment that asked for it.
+  let Some(unit) = waiting_ticket(&[&turn, &line], &repository, commit).and_then(|ticket| ticket.unit)
   else {
+    // A commit a call left for a deployment already standing is carried by that one.
+    if let Some(carrier) = left_for(&turn, commit) {
+      return Answer::error(fill_marks(
+        &said.cancel_carried,
+        &[("repository", &repository), ("commit", commit), ("unit", &carrier)],
+      ));
+    }
+
     return Answer::error(fill_marks(
       &said.cancel_none,
       &[("repository", &repository), ("commit", commit)],

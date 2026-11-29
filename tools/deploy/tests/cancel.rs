@@ -6,7 +6,7 @@ use std::path::Path;
 
 use bmo_testbed_client::{Deployment, DeploymentState};
 use bmo_testbed_core::queue::now_ms;
-use bmo_testbed_deploy::line::DeployTicket;
+use bmo_testbed_deploy::line::{DeployTicket, RootTurn, leave_later};
 use bmo_testbed_record::{Record, record_path};
 use serde_json::json;
 
@@ -123,4 +123,30 @@ fn nothing_waiting_a_refused_cancel_and_one_begun_answer_errors() {
     "{}",
     text(&begun)
   );
+}
+
+// "a commit a call left for a deployment already standing ... is refused saying it is already carried by that
+// running deployment"
+#[test]
+fn a_commit_left_for_a_standing_deployment_is_refused_as_carried_by_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let bin = dir.path().join("bin");
+  let root = checkout(dir.path(), "agency", "bmo-agency");
+  let env = env(dir.path(), &bin, &registry(dir.path(), &[&root]));
+  let turn = RootTurn::under(&dir.path().join("agency-deploy")).lock;
+
+  testbed(&bin, "echo cancelled");
+  assert!(leave_later(&turn, "bmo-deploy-carrier", COMMIT));
+
+  let answer = tool(&asked(), &env).answer();
+
+  assert_eq!(answer["isError"], true);
+  assert!(
+    text(&answer).starts_with(
+      "0123456 of bmo-agency is already carried by the running deployment in bmo-deploy-carrier"
+    ),
+    "{}",
+    text(&answer)
+  );
+  assert!(logged(dir.path(), "words").is_empty(), "the verb never ran");
 }

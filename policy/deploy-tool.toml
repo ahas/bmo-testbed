@@ -90,6 +90,7 @@ waiting_empty = "the checkout registry {path} lists no repository deployed on th
 # {commit} the deployment asked for, {unit} its unit, {by} and {why} who cancelled it and why, {said} what the verb
 # said.
 cancel_none = "no deployment of {repository} at {commit} waits, so nothing is cancelled: one under way has begun and runs to its own end, and once it is live a session with the deploy capability takes it back by putting the commit before it live with testbed/deploy; read the waiting deployments with the testbed's status"
+cancel_carried = "{commit} of {repository} is already carried by the running deployment in {unit}, which runs to its own end and puts it live, so nobody may cancel it; once it is live, a session with the deploy capability takes it back by putting the commit before it live with testbed/deploy"
 cancel_refused = "{unit} could not be cancelled: {said}"
 cancelled = "cancelled: {repository} {commit} in {unit}, by {by}: {why}; nothing was built or written"
 cancel_begun = "not cancelled: {unit} took its turn before it read the cancel, so it has begun and runs to its own end; read its outcome with testbed/deploy and attach, and once it is live take it back by putting the commit before it live"

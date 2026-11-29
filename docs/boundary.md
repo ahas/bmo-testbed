@@ -512,8 +512,9 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   reason `--why` gives and who `--by` names, the account the verb runs as where none is given (`docs/deploy.md`,
   「The deployment line」): the deployment ends at its next look, before its gate, with nothing written. It prints
   one line naming the unit, who and why, and exits 0. It refuses with 2 a harness's shell, a name that is no
-  deployment unit, a unit that is not running, the one holding the line, one the testbed's record already
-  holds and one cancelled already, each refusal naming who may act and the next step.
+  deployment unit, a unit that is not running, the one holding the line, one that has begun, one whose commit
+  a running deployment has taken and carries, and one cancelled already, each refusal naming who may act and
+  the next step.
 - `deploy history` prints the machine's deployments as the testbed's record keeps them, newest first, one a
   line: when it started, its repository, its commit, how it stands (`running`, `live`, `rolled back`, `failed`,
   `stopped` or `gone`) and the sentence beside its outcome. `--repository` keeps one repository's, named with or
@@ -1049,7 +1050,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   `repository`, a string, and `limit`, a whole number. It is read-only, reached by `call`.
 - **`testbed/deploy_history_set` and `testbed/deploy_history_remove`** take any arguments and refuse every
   call: the deploy history is the system's record, which nobody may change (`docs/deploy.md`, 「The deploy
-  history: `deploy_history`」).
+  history: `deploy_history`」). Both are read-only, reached by `call`.
 - **Its answers** are text. A deployment that went live answers a first line beginning `live:`, naming the
   commit and its subject; `deploy_waiting` answers a line for each repository, `deploy_cancel` a first line
   beginning `cancelled:`. A deployment that did not go live, a refusal and arguments that do not read

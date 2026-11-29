@@ -47,7 +47,7 @@ use crate::expansion::{
   BuildTree, Reach, TreeStore, bring_submodules, build_target, clear_mirror_folder, committed_trees,
   expansion_folder, expansion_tree, lay_outside_trees, link_releases, put_build_tree,
 };
-use crate::line::{DeployLine, DeployTicket, FirstMark, RootTurn, waiting_commits};
+use crate::line::{DeployLine, DeployTicket, FirstMark, RootTurn, waiting_tickets};
 use crate::progress::{
   DeployRun, DeployStart, Outcome, Part, Stage, begin_deploy, deploy_progress_at, deploy_progress_path,
 };
@@ -1527,7 +1527,10 @@ pub async fn deploy(
     crate::line::later_taken(&RootTurn::under(&places.deploy_root).lock, unit);
 
     if let Some(line) = &ask.line {
+      let _guard = crate::line::cancel_guard(&line.lock);
+
       crate::line::cancel_taken(&line.lock, unit);
+      crate::line::passed_taken(&line.lock, unit);
     }
   }
 
@@ -1536,14 +1539,20 @@ pub async fn deploy(
 
 // The commit a deployment waiting for the deploy root's turn asks for that carries the one in hand, the furthest
 // on where several do (docs/deploy.md, 「The deployment line」). The remote is read again first, since a commit
-// asked for after this deployment began may not be in the checkout yet.
+// asked for after this deployment began may not be in the checkout yet. A waiting deployment a cancel has marked
+// is passed over; the choice is made under the cancel lock, and every waiting deployment whose commit the one taken
+// carries is marked as passed, carried by this one, so no cancel reaches a commit this deployment will lay down.
 fn later_asked(run: &Laying<'_>, lock: &Path, commit: &str) -> Option<String> {
   let source = &run.places.source;
-  let mut asked = waiting_commits(lock, &run.repo.name());
+  // Each commit asked for, with the unit of the waiting deployment asking for it where one does.
+  let mut asked: Vec<(String, Option<String>)> = waiting_tickets(lock, &run.repo.name())
+    .into_iter()
+    .filter_map(|ticket| Some((ticket.commit?, ticket.unit)))
+    .collect();
 
   // A later commit a call left for this very deployment rather than standing a deployment of its own.
   if let Some(later) = run.ask.unit.as_deref().and_then(|unit| crate::line::later_left(lock, unit)) {
-    asked.push(later);
+    asked.push((later, None));
   }
 
   if asked.is_empty() {
@@ -1561,19 +1570,42 @@ fn later_asked(run: &Laying<'_>, lock: &Path, commit: &str) -> Option<String> {
       .as_deref()
       .is_some_and(|data_root| failed_gate(data_root, &run.repo.name(), later, 0).is_some())
   };
-
-  asked
-    .iter()
-    .filter_map(|named| {
+  let resolved: Vec<(String, Option<String>)> = asked
+    .into_iter()
+    .filter_map(|(named, unit)| {
       let resolved = run.git(&["rev-parse", "--verify", "--quiet", &format!("{named}^{{commit}}")], source);
 
-      resolved.ok.then(|| resolved.out.trim().to_owned())
+      resolved.ok.then(|| (resolved.out.trim().to_owned(), unit))
     })
-    .filter(|later| later != commit && carries(later, commit) && !failed(later))
-    .fold(None, |furthest: Option<String>, later| match furthest {
-      Some(furthest) if !carries(&later, &furthest) => Some(furthest),
-      _ => Some(later),
-    })
+    .filter(|(later, _)| later != commit && carries(later, commit) && !failed(later))
+    .collect();
+  let line = run.ask.line.as_ref().map(|line| line.lock.clone());
+  let _guard = line.as_deref().and_then(crate::line::cancel_guard);
+  let cancelled = |unit: &Option<String>| {
+    line
+      .as_deref()
+      .zip(unit.as_deref())
+      .is_some_and(|(line, unit)| crate::line::cancel_left(line, unit).is_some())
+  };
+  let open: Vec<&(String, Option<String>)> = resolved.iter().filter(|(_, unit)| !cancelled(unit)).collect();
+  let taken = open.iter().fold(None, |furthest: Option<&String>, (later, _)| match furthest {
+    Some(furthest) if !carries(later, furthest) => Some(furthest),
+    _ => Some(later),
+  })?;
+
+  if let Some(line) = &line {
+    let by = run.ask.unit.as_deref().unwrap_or_default();
+
+    for (later, unit) in &open {
+      if let Some(unit) = unit
+        && (later == taken || carries(taken, later))
+      {
+        crate::line::mark_passed(line, unit, by);
+      }
+    }
+  }
+
+  Some(taken.clone())
 }
 
 // The turns a run that took a later commit carries into its run on that commit: its deploy root's turn, and the
@@ -1872,8 +1904,22 @@ async fn laid(
 
   let _root_turn = root_turn;
 
-  // A cancel read as the turns came ends the deployment before its gate, with nothing written.
-  if let Some(mark) = cancelled() {
+  // The last look for a cancel, as the turns came and before the gate, under the cancel lock: a cancel read ends the
+  // deployment with nothing written; otherwise it is marked as passed, so a cancel asked from here on is refused
+  // rather than said done and never read.
+  let last_look = ask.line.as_ref().zip(ask.unit.as_deref()).map(|(held, unit)| {
+    let _guard = crate::line::cancel_guard(&held.lock);
+
+    match crate::line::cancel_left(&held.lock, unit) {
+      Some(mark) => Err(mark),
+      None => {
+        crate::line::mark_passed(&held.lock, unit, unit);
+        Ok(())
+      }
+    }
+  });
+
+  if let Some(Err(mark)) = last_look {
     drop(line);
 
     return cancelled_end(&run, mark);

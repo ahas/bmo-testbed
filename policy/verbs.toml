@@ -284,8 +284,8 @@ usage: {verb} deploy cancel <unit> --why <why> [--by <who>]
 Cancels a deployment waiting for its deploy root's turn or in the deployment line, by its unit
 (docs/deploy.md, 「The deployment line」): it ends at its next look, before its gate, with nothing built or
 written. Prints one line naming the unit, who and why, and exits 0; exits 2 from a harness's shell, for a
-unit that is not a running deployment unit, the one holding the line, one past it and one cancelled
-already.
+unit that is not a running deployment unit, the one holding the line, one that has begun, one whose commit
+a running deployment carries, and one cancelled already.
 
 --why  why it is cancelled, in English
 --by   who cancels it; the account this runs as where none is named"""

@@ -32,6 +32,13 @@ pub const FIRST_MARKS: &str = "deploy-line.first";
 /// The folder beside the line's lock holding the cancel mark of each waiting deployment cancelled, a file for
 /// each, named by its unit.
 pub const CANCEL_MARKS: &str = "deploy-line.cancel";
+/// The folder beside the line's lock holding the passed mark of each deployment no cancel reaches any more, a file
+/// for each, named by its unit and naming the unit that carries its commit: its own once it has begun, another
+/// deployment's once that one took its commit.
+pub const PASSED_MARKS: &str = "deploy-line.passed";
+/// The lock beside the line's under which a cancel is judged and left, and a deployment reads it for the last time
+/// or takes a waiting one's commit, so the two never cross.
+pub const CANCEL_LOCK: &str = "deploy-line.cancel.lock";
 
 /// Who marked a deployment first, why, and when, in milliseconds since the epoch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,15 +179,16 @@ pub fn standing(lock: &Path) -> Standing {
   Standing { holder, waiting }
 }
 
-/// The commits the deployments waiting under a lock ask for, of the repository named, in the order the lock
-/// serves them: what a deployment whose turn came may put live in place of its own (docs/deploy.md, 「The
-/// deployment line」). One asked with a command to run before its start names none.
-pub fn waiting_commits(lock: &Path, repository: &str) -> Vec<String> {
+/// The tickets of the deployments waiting under a lock that ask for a commit of the repository named, in the order
+/// the lock serves them: those a deployment whose turn came may take the commit of in place of its own
+/// (docs/deploy.md, 「The deployment line」). One asked with a command to run before its start is none of them.
+pub fn waiting_tickets(lock: &Path, repository: &str) -> Vec<DeployTicket> {
   standing(lock)
     .waiting
     .into_iter()
-    .filter(|ticket| ticket.repository.as_deref() == Some(repository) && !ticket.before_start)
-    .filter_map(|ticket| ticket.commit)
+    .filter(|ticket| {
+      ticket.repository.as_deref() == Some(repository) && !ticket.before_start && ticket.commit.is_some()
+    })
     .collect()
 }
 
@@ -210,6 +218,27 @@ pub fn later_left(turn: &Path, unit: &str) -> Option<String> {
   let commit = text.trim();
 
   (!commit.is_empty()).then(|| commit.to_owned())
+}
+
+/// The unit a later commit of the deploy root was left for, either commit the other's start: the deployment that
+/// will lay it down.
+pub fn left_for(turn: &Path, commit: &str) -> Option<String> {
+  let asked = commit.trim().to_ascii_lowercase();
+
+  std::fs::read_dir(turn.with_file_name(LATER_MARKS))
+    .into_iter()
+    .flatten()
+    .flatten()
+    .find_map(|entry| {
+      let file = entry.path();
+      let left = std::fs::read_to_string(&file).ok()?.trim().to_ascii_lowercase();
+      let same =
+        !left.is_empty() && !asked.is_empty() && (left.starts_with(&asked) || asked.starts_with(&left));
+
+      (same && file.extension().is_some_and(|kind| kind == "commit"))
+        .then(|| file.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
+        .flatten()
+    })
 }
 
 /// The later commit left for a unit taken away, once its deployment has ended.
@@ -445,6 +474,64 @@ fn cancels_of(lock: &Path) -> PathBuf {
   lock.with_file_name(CANCEL_MARKS)
 }
 
+// The folder of passed marks beside a line's lock.
+fn passed_of(lock: &Path) -> PathBuf {
+  lock.with_file_name(PASSED_MARKS)
+}
+
+/// The cancel lock beside a line's lock, held until it is dropped.
+pub struct CancelGuard {
+  _file: std::fs::File,
+}
+
+/// The cancel lock beside the line's lock at `lock`, waited for: it is held only while a cancel is judged or a
+/// deployment looks for one, never across a wait. None where it cannot be opened.
+pub fn cancel_guard(lock: &Path) -> Option<CancelGuard> {
+  use std::os::fd::AsRawFd;
+
+  let path = lock.with_file_name(CANCEL_LOCK);
+
+  if let Some(dir) = path.parent() {
+    let _ = std::fs::create_dir_all(dir);
+  }
+
+  let file = std::fs::OpenOptions::new().append(true).create(true).open(path).ok()?;
+  // SAFETY: the descriptor is the open file's own, and flock reads nothing else.
+  let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0;
+
+  taken.then_some(CancelGuard { _file: file })
+}
+
+/// A unit marked as no cancel reaches it any more, the unit carrying its commit named. Held under the cancel lock.
+pub fn mark_passed(lock: &Path, unit: &str, by: &str) {
+  if plain_unit(unit) {
+    let marks = passed_of(lock);
+    let staged = marks.join(format!(".{unit}-{}", std::process::id()));
+    let written = std::fs::create_dir_all(&marks)
+      .and_then(|()| std::fs::write(&staged, by))
+      .and_then(|()| std::fs::rename(&staged, marks.join(unit)));
+
+    if written.is_err() {
+      let _ = std::fs::remove_file(&staged);
+    }
+  }
+}
+
+/// The unit carrying a unit's commit where no cancel reaches it any more, none where a cancel still does.
+pub fn passed_by(lock: &Path, unit: &str) -> Option<String> {
+  plain_unit(unit)
+    .then(|| std::fs::read_to_string(passed_of(lock).join(unit)).ok())
+    .flatten()
+    .map(|by| by.trim().to_owned())
+}
+
+/// A unit's passed mark taken away, once its deployment has ended.
+pub fn passed_taken(lock: &Path, unit: &str) {
+  if plain_unit(unit) {
+    let _ = std::fs::remove_file(passed_of(lock).join(unit));
+  }
+}
+
 // Whether a unit is a name and never a path, since it names its mark's file.
 fn plain_unit(unit: &str) -> bool {
   !unit.is_empty() && !unit.starts_with('.') && !unit.contains('/')
@@ -490,9 +577,25 @@ pub fn cancel_waiting(ask: &MarkAsk<'_>) -> Result<String, String> {
     return Err(named(&said.cancel_unit));
   }
 
+  // Judged and left under the cancel lock, which the deployment holds for its last look before it begins and while
+  // it takes a waiting one's commit, so a cancel said done is always read.
+  let Some(_guard) = cancel_guard(ask.line) else {
+    let why = ask.line.with_file_name(CANCEL_LOCK).to_string_lossy().into_owned();
+
+    return Err(fill_marks(&said.cancel_unwritten, &[("unit", unit), ("why", &why)]));
+  };
   let marks = cancels_of(ask.line);
 
   clear_gone(&marks, ask.running);
+  clear_gone(&passed_of(ask.line), ask.running);
+
+  match passed_by(ask.line, unit) {
+    Some(by) if by == unit || by.is_empty() => return Err(named(&said.cancel_past)),
+    // A deployment that took its commit and has ended without putting it live carries it no longer.
+    Some(by) if !(ask.running)(&by) => passed_taken(ask.line, unit),
+    Some(by) => return Err(fill_marks(&said.cancel_carried, &[("unit", unit), ("by", &by)])),
+    None => {}
+  }
 
   if standing(ask.line).holder.and_then(|holder| holder.unit).as_deref() == Some(unit) {
     return Err(named(&said.cancel_holding));
