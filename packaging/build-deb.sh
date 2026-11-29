@@ -11,7 +11,7 @@ out="$2"
 maintainer="${BMO_PACKAGE_MAINTAINER:?name the maintainer, a name and an address, in BMO_PACKAGE_MAINTAINER}"
 here="$(cd "$(dirname "$0")" && pwd)"
 manifest="${artifact%.tar.zst}.json"
-version="$(jq -r .version "$manifest").$(date -u +%H%M%S)"
+version="$(jq -r .version "$manifest").$(date -u +%Y%m%d%H%M%S)"
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
 
