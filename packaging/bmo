@@ -19,6 +19,25 @@ if [ "${1:-}" = "upgrade" ]; then
   [ "${1:-}" = "--nightly" ] && channel="https://pkg.ahas.io/units/nightly"
   testbed="$HOME/.local/bin/bmo-testbed"
   [ -x "$testbed" ] || testbed=/usr/lib/bmo/bmo-testbed
+  # The testbed moves first, deployed by the binary its new artifact carries, since an older testbed cannot read a
+  # declaration a newer one writes; the rest then moves through it.
+  fetch() { case "$channel" in *://*) curl -fsSL "$channel/$1" -o "$2" ;; *) cp "$channel/$1" "$2" ;; esac; }
+  work="$(mktemp -d)"
+  if fetch bmo-testbed.json "$work/manifest.json" 2> /dev/null; then
+    target="$(jq -r .commit "$work/manifest.json")"
+    live="$(jq -r .commit "$HOME/.local/share/bmo-testbed/deployed.json" 2> /dev/null || true)"
+    if [ "$target" != "$live" ]; then
+      file="$(jq -r .file "$work/manifest.json")"
+      fetch "$file" "$work/$file"
+      cp "$work/manifest.json" "$work/${file%.tar.zst}.json"
+      mkdir -p "$work/new"
+      tar --zstd -xf "$work/$file" -C "$work/new"
+      "$work/new/bin/bmo-testbed" deploy --artifact "$work/$file" --message "bmo upgrade: the testbed first" > /dev/null 2>&1 ||
+        echo "  ✗ the testbed's own new release did not go live; the upgrade goes on with the one standing" >&2
+      testbed="$HOME/.local/bin/bmo-testbed"
+    fi
+  fi
+  rm -rf "$work"
   # Each step the verb prints as a line, said as the guided install says it; the verb's JSON stays its own.
   log="$(mktemp)"
   trap 'rm -f "$log"' EXIT

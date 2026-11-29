@@ -93,9 +93,27 @@ impl Install<'_> {
 
     for name in &resolved.units {
       let checkout = Self::checkout_of(index, presets, name);
+      // A declaration this testbed cannot read, one a newer testbed wrote, stops the run rather than passing as one
+      // that deploys nothing.
+      let testbed = if checkout.join("testbed.toml").exists() {
+        match Repository::read(&checkout) {
+          Ok(repository) => Some(repository.declaration),
+          Err(why) => {
+            self.line(
+              format!("deploy:{name}"),
+              Status::Failed,
+              mark(&INSTALL.detail.testbed_unread, &[("name", name), ("why", &why.0)]),
+              &rerun,
+            );
+            break;
+          }
+        }
+      } else {
+        None
+      };
       let unit = Unit {
         name: name.clone(),
-        testbed: Repository::read(&checkout).ok().map(|repository| repository.declaration),
+        testbed,
         checkout,
         declaration: InstallDeclaration::default(),
       };

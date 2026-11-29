@@ -114,7 +114,9 @@ One JSON object beside the artifact:
   install, and depends on every system package the set runs on, PostgreSQL, Redis, ffmpeg and Python 3.11 among
   them, so nothing else is installed by hand.
 - **`bmo upgrade` moves the install to its channel's newest,** `--nightly` to the nightly channel's, each step said as
-  the guided install says it, a check or a cross and the next thing to do.
+  the guided install says it, a check or a cross and the next thing to do. The testbed moves first, deployed by the
+  binary its new artifact carries, since an older testbed cannot read a declaration a newer one writes; an upgrade
+  that meets a declaration its testbed cannot read stops there, naming it, rather than leaving that repository behind.
 - **`bmo install` before BMO stands is the guided install;** once the account holds BMO, `/usr/bin/bmo` hands every
   word to the account's own `bmo`, which the install links into `~/.local/bin`, and the testbed's `install` named
   with no mode, `--preset`, `--add`, `--status` or `--set`, hands itself to the package's guided install where one
