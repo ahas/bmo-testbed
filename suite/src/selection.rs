@@ -331,10 +331,31 @@ fn mark_dependents<'a>(
   }
 }
 
+// Every crate but the one named whose `reads` match the path, marked for it without passing the mark on.
+fn mark_readers(
+  crates: &[CrateDeclaration],
+  path: &str,
+  except: Option<&str>,
+  marked: &mut BTreeMap<String, Vec<MarkReason>>,
+  passing: &mut HashSet<String>,
+) {
+  for one in crates.iter().filter(|one| Some(one.name.as_str()) != except) {
+    if let Some(glob) = one.reads.iter().find(|glob| glob_matches(glob, path)) {
+      let reason = MarkReason::Reads {
+        path: path.to_owned(),
+        glob: glob.clone(),
+      };
+
+      mark(marked, passing, &one.name, reason, false);
+    }
+  }
+}
+
 /// The crates a set of changed paths marks: a path inside a crate marks that crate wherever the crate
-/// stands, the workspace's root files mark every crate, a path no crate holds marks a crate whose `reads`
-/// match it and, where nothing else of the layout holds it, the crate standing at the workspace's root, and
-/// a crate depending on a crate marked by any rule but `reads` is marked in turn.
+/// stands, the workspace's root files mark every crate, any other path marks every other crate whose `reads`
+/// match it, inside a crate or outside every crate, and a path no crate holds marks, where nothing else of
+/// the layout holds it, the crate standing at the workspace's root; a crate depending on a crate marked by
+/// any rule but `reads` is marked in turn.
 pub fn select_crates(layout: &Layout, changed: &[String]) -> BTreeMap<String, Vec<MarkReason>> {
   let crates = layout.crates.as_slice();
   let at_root = crates.iter().find(|one| one.dir.is_empty());
@@ -344,20 +365,12 @@ pub fn select_crates(layout: &Layout, changed: &[String]) -> BTreeMap<String, Ve
   for path in changed {
     if let Some(owner) = owning_crate(crates, path) {
       mark(&mut marked, &mut passing, &owner.name, MarkReason::Owner { path: path.clone() }, true);
+      mark_readers(crates, path, Some(&owner.name), &mut marked, &mut passing);
       continue;
     }
 
     if !is_cargo_path(path) {
-      for one in crates {
-        if let Some(glob) = one.reads.iter().find(|glob| glob_matches(glob, path)) {
-          let reason = MarkReason::Reads {
-            path: path.clone(),
-            glob: glob.clone(),
-          };
-
-          mark(&mut marked, &mut passing, &one.name, reason, false);
-        }
-      }
+      mark_readers(crates, path, None, &mut marked, &mut passing);
 
       if let Some(owner) = at_root.filter(|_| !layout.held_beside_crates(path)) {
         mark(&mut marked, &mut passing, &owner.name, MarkReason::Owner { path: path.clone() }, true);

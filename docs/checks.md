@@ -8,7 +8,9 @@
 - **What a package declares,** in a `bmo` section of its own manifest (a crate in
   `[package.metadata.bmo]`):
   - `reads`: globs of paths outside any package that its tests read, such as a document or a prompt.
-    A glob another package claims does not mark this one, so every such read is declared;
+    A glob another package claims does not mark this one, so every such read is declared. A crate's
+    `reads` also reach the paths of another crate, such as a test reading another crate's source, so
+    such a read is declared too;
   - `runs`: files of another package it launches as a process, or a crate's directory whose binary its
     tests start, which the suite builds for its test files only where a package names it so (`docs/suite.md`,
     「Heavy units run in a lane of one」);
@@ -59,7 +61,9 @@
     declared language runs. Such a path marks it as its own, beside any crate whose `reads` match it;
   - the root `Cargo.toml`, `Cargo.lock` and `rustfmt.toml`, and anything under `.cargo/`, mark every
     crate;
-  - a path matching a crate's `reads` marks that crate, and the mark stops there;
+  - a path matching a crate's `reads` marks that crate, and the mark stops there, wherever the path
+    stands: outside every crate, or inside another crate beside that crate's own mark. A crate marked so
+    has its tests run whole, and its dependents are not marked for it;
   - a crate whose dependencies name a marked crate is marked in turn, read from `cargo metadata`.
 - **A path inside a project of its own marks that project** for its own check and no package; so does
   the project's own path where a range moved a submodule's pin. Where projects nest, a path belongs to

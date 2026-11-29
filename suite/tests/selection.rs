@@ -605,6 +605,37 @@ mod the_crates {
     );
   }
 
+  // "a path inside a crate marks every other crate whose reads match it, and the mark stops there"
+  #[test]
+  fn a_path_inside_a_crate_marks_every_other_crate_whose_reads_match_it_and_the_mark_stops_there() {
+    let one = |name: &str, dependencies: &[&str], reads: &[&str]| CrateDeclaration {
+      dir: format!("crates/{name}"),
+      name: name.to_owned(),
+      dependencies: strings(dependencies),
+      reads: strings(reads),
+      binaries: Vec::new(),
+      library: true,
+      tests: Vec::new(),
+    };
+    let layout = Layout {
+      crates: vec![
+        one("client", &[], &["crates/client/src/**"]),
+        one("plugin", &[], &["crates/client/src/**"]),
+        one("host", &["plugin"], &[]),
+      ],
+      ..Layout::default()
+    };
+    let marked = select_crates(&layout, &strings(&["crates/client/src/routes.rs"]));
+
+    assert_eq!(
+      marked,
+      BTreeMap::from([
+        ("client".to_owned(), vec![owner("crates/client/src/routes.rs")]),
+        ("plugin".to_owned(), vec![reads("crates/client/src/routes.rs", "crates/client/src/**")]),
+      ])
+    );
+  }
+
   // "a crate's path marks no package as unclaimed, only the one whose runs name that crate"
   #[test]
   fn a_crate_s_path_marks_no_package_as_unclaimed_only_the_one_whose_runs_name_that_crate() {
