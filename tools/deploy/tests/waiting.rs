@@ -1,0 +1,131 @@
+//! `testbed/deploy_waiting` (docs/deploy.md, 「Every waiting main put live: `deploy_waiting`」): each repository of
+//! the registry read against its live commit, a line for each in name order: nothing waits where its main branch's
+//! head is live, a repository with nothing live passed over, and a waiting head deployed through the verb as
+//! `testbed/deploy` deploys it, or on a dry run only said.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::json;
+
+use crate::stand::{
+  call_of, checkout, env, logged, record, record_path, registry, script, testbed, text, tool, write,
+};
+
+fn git(at: &Path, args: &[&str]) -> String {
+  let ran = Command::new("git")
+    .args([
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "-c",
+      "init.defaultBranch=main",
+    ])
+    .args(args)
+    .current_dir(at)
+    .env_remove("GIT_DIR")
+    .env_remove("GIT_WORK_TREE")
+    .output()
+    .unwrap();
+
+  assert!(ran.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&ran.stderr));
+  String::from_utf8_lossy(&ran.stdout).trim().to_owned()
+}
+
+// A checkout of the name under `dir` with a remote holding `commits` commits on main, its deployment record naming
+// the commit `live` back from the head where one is given; its main branch's head.
+fn repository(
+  dir: &Path,
+  folder: &str,
+  name: &str,
+  commits: usize,
+  live: Option<usize>,
+) -> (PathBuf, String) {
+  let origin = dir.join(format!("{folder}.git"));
+  let root = checkout(dir, folder, name);
+
+  git(dir, &["init", "-q", "--bare", &origin.to_string_lossy()]);
+  git(&root, &["init", "-q"]);
+  git(&root, &["remote", "add", "origin", &origin.to_string_lossy()]);
+
+  for nth in 0..commits {
+    write(&root.join("work.txt"), &nth.to_string());
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", &format!("work {nth}")]);
+  }
+
+  git(&root, &["push", "-q", "origin", "HEAD:main"]);
+
+  if let Some(back) = live {
+    let commit = git(&root, &["rev-parse", &format!("HEAD~{back}")]);
+
+    write(&record_path(dir, folder), &record(&commit, "Work", "Because", "2026-11-01T10:00:00"));
+  }
+
+  (root.clone(), git(&root, &["rev-parse", "HEAD"]))
+}
+
+// A registry of three: `agency` whose head is live, `job` whose head is one commit past what is live, and `mail`
+// with nothing live.
+fn registry_of_three(dir: &Path) -> (PathBuf, String, PathBuf) {
+  let (agency, _) = repository(dir, "agency", "bmo-agency", 1, Some(0));
+  let (job, head) = repository(dir, "job", "bmo-job", 2, Some(1));
+  let (mail, _) = repository(dir, "mail", "bmo-mail", 1, None);
+
+  (registry(dir, &[&mail, &job, &agency]), head, job)
+}
+
+// "`dry_run`, a boolean, which says what waits and starts nothing"; "A repository with no live release is never put
+// live by it"
+#[test]
+fn a_dry_run_says_each_repository_in_name_order_and_starts_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+  let bin = dir.path().join("bin");
+  let (at, head, _) = registry_of_three(dir.path());
+
+  testbed(&bin, "exit 0");
+
+  let answer = tool(
+    &call_of("testbed/deploy_waiting", json!({ "why": "Batch", "dry_run": true })).to_string(),
+    &env(dir.path(), &bin, &at),
+  )
+  .answer();
+  let lines: Vec<String> = text(&answer).lines().map(str::to_owned).collect();
+
+  assert_eq!(answer["isError"], false, "{lines:?}");
+  assert_eq!(lines.len(), 3, "{lines:?}");
+  assert!(lines[0].starts_with("bmo-agency: nothing waits"), "{lines:?}");
+  assert!(lines[1].starts_with("bmo-job: waits: live ") && lines[1].contains(&head), "{lines:?}");
+  assert!(lines[2].starts_with("bmo-mail: passed over: nothing of it is live"), "{lines:?}");
+  assert!(logged(dir.path(), "words").is_empty(), "nothing is started on a dry run");
+}
+
+// "It starts every waiting repository's deployment first, then follows each to its end, each as `testbed/deploy`
+// does with the head as its commit"; "The answer is an error where any deployment did not go live"
+#[test]
+fn a_waiting_head_is_deployed_through_the_verb_and_what_it_came_to_answered() {
+  let dir = tempfile::tempdir().unwrap();
+  let bin = dir.path().join("bin");
+  let (at, head, job) = registry_of_three(dir.path());
+
+  testbed(&bin, "echo 'its gate failed and main still stands on it' >&2\nexit 2");
+  script(&bin, "systemctl", "echo inactive\nexit 3");
+
+  let answer = tool(
+    &call_of("testbed/deploy_waiting", json!({ "why": "Batch carrying the queue fix" })).to_string(),
+    &env(dir.path(), &bin, &at),
+  )
+  .answer();
+  let said = text(&answer);
+
+  assert_eq!(answer["isError"], true, "{said}");
+  assert!(said.contains("bmo-job: the deploy verb refused: its gate failed"), "{said}");
+  assert!(said.lines().next().unwrap().starts_with("bmo-agency: nothing waits"), "{said}");
+  assert_eq!(
+    logged(dir.path(), "words").lines().collect::<Vec<_>>(),
+    ["deploy", &format!("--commit={head}"), "--message=Batch carrying the queue fix"]
+  );
+  assert_eq!(logged(dir.path(), "cwd").trim(), job.to_string_lossy());
+  assert_eq!(logged(dir.path(), "harness"), "none none");
+}

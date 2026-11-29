@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use bmo_testbed_client::{Deployment, DeploymentState};
 use bmo_testbed_core::answer::{Cut, cap_items};
+use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::deploy_tool::DEPLOY_TOOL;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::turn::{Env, process_env};
@@ -59,43 +60,51 @@ pub struct Arguments {
 
 /// The arguments read off a call, or why they do not read.
 pub fn read_arguments(arguments: &Value) -> Result<Arguments, String> {
-  let said = &DEPLOY_TOOL.lines;
-  let read: Arguments = serde_json::from_value(arguments.clone())
-    .map_err(|why| fill_marks(&said.arguments, &[("why", &why.to_string())]))?;
+  let read: Arguments = shaped(arguments)?;
 
-  let first = read.first.as_ref();
-
-  for (argument, value) in [
+  filled(&[
     ("repository", Some(&read.repository)),
     ("commit", Some(&read.commit)),
     ("why", Some(&read.why)),
-    ("first", first),
-  ]
-  .into_iter()
-  .filter_map(|(argument, value)| value.map(|value| (argument, value)))
-  {
-    if value.trim().is_empty() {
-      return Err(fill_marks(&said.empty, &[("argument", argument)]));
-    }
-  }
-
-  let numbers = &DEPLOY_TOOL.numbers;
-  let commit = read.commit.trim();
-
-  if !(numbers.commit_shortest..=numbers.commit_longest).contains(&commit.len())
-    || !commit.chars().all(|digit| digit.is_ascii_hexdigit())
-  {
-    return Err(fill_marks(
-      &said.commit,
-      &[
-        ("shortest", &numbers.commit_shortest.to_string()),
-        ("longest", &numbers.commit_longest.to_string()),
-        ("commit", commit),
-      ],
-    ));
-  }
-
+    ("first", read.first.as_ref()),
+  ])?;
+  hexadecimal(&read.commit)?;
   Ok(read)
+}
+
+/// A call's arguments read into the shape an entry's schema states, or why they do not read.
+pub fn shaped<T: serde::de::DeserializeOwned>(arguments: &Value) -> Result<T, String> {
+  serde_json::from_value(arguments.clone())
+    .map_err(|why| fill_marks(&DEPLOY_TOOL.lines.arguments, &[("why", &why.to_string())]))
+}
+
+/// Why one of the string arguments given, by its name, is empty; none given is passed over.
+pub fn filled(arguments: &[(&str, Option<&String>)]) -> Result<(), String> {
+  match arguments.iter().find(|(_, value)| value.is_some_and(|value| value.trim().is_empty())) {
+    Some((argument, _)) => Err(fill_marks(&DEPLOY_TOOL.lines.empty, &[("argument", argument)])),
+    None => Ok(()),
+  }
+}
+
+/// Why a commit is not a commit's hexadecimal name of the policy's lengths.
+pub fn hexadecimal(commit: &str) -> Result<(), String> {
+  let numbers = &DEPLOY_TOOL.numbers;
+  let commit = commit.trim();
+
+  if (numbers.commit_shortest..=numbers.commit_longest).contains(&commit.len())
+    && commit.chars().all(|digit| digit.is_ascii_hexdigit())
+  {
+    return Ok(());
+  }
+
+  Err(fill_marks(
+    &DEPLOY_TOOL.lines.commit,
+    &[
+      ("shortest", &numbers.commit_shortest.to_string()),
+      ("longest", &numbers.commit_longest.to_string()),
+      ("commit", commit),
+    ],
+  ))
 }
 
 /// Where a call runs: its environment, the testbed binary the verb is run with, and how the unit is waited
@@ -124,7 +133,8 @@ impl Ground {
     }
   }
 
-  fn data_root(&self) -> PathBuf {
+  /// The testbed's data root the call reads, the variable's where the call names one.
+  pub fn data_root(&self) -> PathBuf {
     self
       .env
       .get(DATA_ROOT_VARIABLE)
@@ -132,8 +142,8 @@ impl Ground {
       .map_or_else(data_root, PathBuf::from)
   }
 
-  // The testbed's record under the data root, which every deployment writes its course into.
-  fn record(&self) -> PathBuf {
+  /// The testbed's record under the data root, which every deployment writes its course into.
+  pub fn record(&self) -> PathBuf {
     record_path(&self.data_root())
   }
 
@@ -145,7 +155,8 @@ impl Ground {
       .filter(|(name, _)| *name != HARNESS_VARIABLE && *name != DEPLOY_UNIT_MARKER)
   }
 
-  fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
+  /// A program run in the verb's environment, reading nothing on its standard input.
+  pub fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
 
     command.env_clear().envs(self.verb_env()).stdin(Stdio::null());
@@ -194,13 +205,13 @@ fn capped(text: &str) -> String {
   out
 }
 
-// What a finished verb said: standard error where it wrote there, standard output otherwise.
-fn what_it_said(out: &str, err: &str) -> String {
+/// What a finished verb said: standard error where it wrote there, standard output otherwise.
+pub fn what_it_said(out: &str, err: &str) -> String {
   capped(if err.trim().is_empty() { out } else { err })
 }
 
-// Whether the unit has not yet ended, as the service manager answers; why it could not be asked.
-fn still_active(ground: &Ground, unit: &str) -> Result<bool, String> {
+/// Whether the unit has not yet ended, as the service manager answers; why it could not be asked.
+pub fn still_active(ground: &Ground, unit: &str) -> Result<bool, String> {
   let asked = ground
     .command("systemctl")
     .args(["--user", "is-active", unit])
@@ -388,9 +399,61 @@ fn follow(
   }
 }
 
-// The newest deployment of the repository and commit the record holds followed to its end, starting
-// nothing; or why there is none to follow.
-fn attach(repository: &str, commit: &str, places: &DeployPlaces, ground: &Ground) -> Answer {
+/// A deployment a call has started or found and follows to its end: its course through the record, whether the
+/// call started it with the deployment record as it stood before, its commit and its places.
+pub struct Followed {
+  course: Course,
+  started: Option<Option<DeployRecord>>,
+  commit: String,
+  places: DeployPlaces,
+}
+
+impl Followed {
+  /// The deployment followed until it has ended, however long that takes, and what came of it.
+  pub fn answer(self, ground: &Ground) -> Answer {
+    let begun = match &self.started {
+      Some(before) => Begun::Started(before.as_ref()),
+      None => Begun::Attached,
+    };
+
+    follow(self.course, begun, &self.commit, &self.places, ground)
+  }
+}
+
+/// What a call came to before it follows anything: a deployment to follow, or its answer already.
+pub enum Start {
+  Follow(Box<Followed>),
+  Answered(Answer),
+}
+
+impl Start {
+  /// What the call answers: the deployment it follows waited out, or the answer it already has.
+  pub fn answer(self, ground: &Ground) -> Answer {
+    match self {
+      Self::Follow(followed) => followed.answer(ground),
+      Self::Answered(answer) => answer,
+    }
+  }
+}
+
+// A deployment the call follows, by its course, attached to or started with the record before it.
+fn following(
+  course: Course,
+  started: Option<Option<DeployRecord>>,
+  commit: &str,
+  places: &DeployPlaces,
+) -> Start {
+  Start::Follow(Box::new(Followed {
+    course,
+    started,
+    commit: commit.to_owned(),
+    places: places.clone(),
+  }))
+}
+
+// The newest deployment of the repository and commit the record holds, to follow to its end, starting nothing; or
+// why there is none to follow.
+fn attach(repository: &str, commit: &str, places: &DeployPlaces, ground: &Ground) -> Start {
   let said = &DEPLOY_TOOL.lines;
   let record = ground.record();
   let found = Record::open_file(&record).and_then(|read| {
@@ -400,15 +463,15 @@ fn attach(repository: &str, commit: &str, places: &DeployPlaces, ground: &Ground
   });
 
   match found {
-    Ok(Some(deployment)) => {
-      follow(Course::of(&record, deployment), Begun::Attached, commit, places, ground)
-    }
-    Ok(None) => {
-      Answer::error(fill_marks(&said.attach_none, &[("repository", repository), ("commit", commit)]))
-    }
-    Err(why) => {
-      Answer::error(fill_marks(&said.attach_unread, &[("path", &record.to_string_lossy()), ("why", &why)]))
-    }
+    Ok(Some(deployment)) => following(Course::of(&record, deployment), None, commit, places),
+    Ok(None) => Start::Answered(Answer::error(fill_marks(
+      &said.attach_none,
+      &[("repository", repository), ("commit", commit)],
+    ))),
+    Err(why) => Start::Answered(Answer::error(fill_marks(
+      &said.attach_unread,
+      &[("path", &record.to_string_lossy()), ("why", &why)],
+    ))),
   }
 }
 
@@ -425,14 +488,14 @@ fn under_way(repository: &str, commit: &str, ground: &Ground) -> Option<Deployme
 
 // The deployment waiting as the unit raised to first by the deploy verb's `deploy first`, then followed to its
 // end as a deployment the call started would be; or why the raise was refused.
-fn raise_and_follow(
+fn raise(
   unit: &str,
   why: &str,
   root: &Path,
   commit: &str,
   places: &DeployPlaces,
   ground: &Ground,
-) -> Answer {
+) -> Start {
   let said = &DEPLOY_TOOL.lines;
   // The record's last event is taken before the raise, so none of the deployment's is missed.
   let mut course = Course::before_start(&ground.record());
@@ -446,10 +509,10 @@ fn raise_and_follow(
   let ran = match verb.output() {
     Ok(ran) => ran,
     Err(why) => {
-      return Answer::error(fill_marks(
+      return Start::Answered(Answer::error(fill_marks(
         &said.not_started,
         &[("binary", &ground.testbed.to_string_lossy()), ("why", &why.to_string())],
-      ));
+      )));
     }
   };
 
@@ -457,30 +520,44 @@ fn raise_and_follow(
     let said_there =
       what_it_said(&String::from_utf8_lossy(&ran.stdout), &String::from_utf8_lossy(&ran.stderr));
 
-    return Answer::error(fill_marks(&said.not_raised, &[("unit", unit), ("said", &said_there)]));
+    return Start::Answered(Answer::error(fill_marks(
+      &said.not_raised,
+      &[("unit", unit), ("said", &said_there)],
+    )));
   }
 
   course.run_in(unit);
-  follow(course, Begun::Attached, commit, places, ground)
+  following(course, None, commit, places)
 }
 
 /// One call: the commit put live from the checkout the registry names for the repository, and what came of
 /// it.
 pub fn deploy(arguments: &Arguments, ground: &Ground) -> Answer {
-  let said = &DEPLOY_TOOL.lines;
+  start(arguments, ground).answer(ground)
+}
+
+/// The checkout the registry names for the repository and the places its declaration deploys into, or the
+/// refusal saying why there are none.
+pub fn deployed_from(repository: &str, ground: &Ground) -> Result<(Repository, DeployPlaces), Answer> {
   let registry = registry_path(&ground.data_root(), &ground.env);
-  let repo = match find_checkout(&arguments.repository, &registry, &ground.env) {
-    Ok(repo) => repo,
-    Err(why) => return Answer::error(why),
-  };
-  let places = match DeployPlaces::of(&repo, &ground.env) {
-    Ok(places) => places,
-    Err(why) => {
-      return Answer::error(fill_marks(
-        &said.no_deploy,
-        &[("repository", &repo.name()), ("root", &repo.root.to_string_lossy()), ("why", &why)],
-      ));
-    }
+  let repo = find_checkout(repository, &registry, &ground.env).map_err(Answer::error)?;
+  let places = DeployPlaces::of(&repo, &ground.env).map_err(|why| {
+    Answer::error(fill_marks(
+      &DEPLOY_TOOL.lines.no_deploy,
+      &[("repository", &repo.name()), ("root", &repo.root.to_string_lossy()), ("why", &why)],
+    ))
+  })?;
+
+  Ok((repo, places))
+}
+
+/// The deployment a call asks for started, or the one standing for it found, to follow to its end; or what
+/// the call answers instead: a refusal, a dry run, or what the verb said where it named no unit.
+pub fn start(arguments: &Arguments, ground: &Ground) -> Start {
+  let said = &DEPLOY_TOOL.lines;
+  let (repo, places) = match deployed_from(&arguments.repository, ground) {
+    Ok(found) => found,
+    Err(answer) => return Start::Answered(answer),
   };
   let commit = arguments.commit.trim();
   let dry_run = arguments.dry_run.unwrap_or(false);
@@ -491,7 +568,7 @@ pub fn deploy(arguments: &Arguments, ground: &Ground) -> Answer {
   }
 
   if !dry_run && let Some(running) = under_way(&repo.name(), commit, ground) {
-    return follow(Course::of(&ground.record(), running), Begun::Attached, commit, &places, ground);
+    return following(Course::of(&ground.record(), running), None, commit, &places);
   }
 
   // A deployment of the commit already waiting, for its deploy root's turn or in the line, is raised and
@@ -508,10 +585,10 @@ pub fn deploy(arguments: &Arguments, ground: &Ground) -> Answer {
         let mut course = Course::before_start(&ground.record());
 
         course.run_in(unit);
-        return follow(course, Begun::Attached, commit, &places, ground);
+        return following(course, None, commit, &places);
       }
 
-      return raise_and_follow(unit, why, &repo.root, commit, &places, ground);
+      return raise(unit, why, &repo.root, commit, &places, ground);
     }
   }
 
@@ -535,10 +612,10 @@ pub fn deploy(arguments: &Arguments, ground: &Ground) -> Answer {
   let ran = match verb.output() {
     Ok(ran) => ran,
     Err(why) => {
-      return Answer::error(fill_marks(
+      return Start::Answered(Answer::error(fill_marks(
         &said.not_started,
         &[("binary", &ground.testbed.to_string_lossy()), ("why", &why.to_string())],
-      ));
+      )));
     }
   };
   let out = String::from_utf8_lossy(&ran.stdout).into_owned();
@@ -546,24 +623,31 @@ pub fn deploy(arguments: &Arguments, ground: &Ground) -> Answer {
   let code = ran.status.code();
 
   if code == Some(i32::from(REFUSED_EXIT_CODE)) {
-    return Answer::error(fill_marks(&said.refused, &[("said", &what_it_said(&out, &err))]));
+    return Start::Answered(Answer::error(fill_marks(
+      &said.refused,
+      &[("said", &what_it_said(&out, &err))],
+    )));
   }
 
   if code != Some(0) {
     let code = code.map_or_else(|| said.no_code.clone(), |code| code.to_string());
 
-    return Answer::error(fill_marks(
+    return Start::Answered(Answer::error(fill_marks(
       &said.failed,
       &[("code", &code), ("said", &what_it_said(&out, &err))],
-    ));
+    )));
   }
 
   let Some(mut course) = course else {
-    return Answer::text(capped(&out));
+    return Start::Answered(Answer::text(capped(&out)));
   };
   let Some(unit) = unit_of(&out) else {
-    return Answer::error(fill_marks(&said.no_unit, &[("said", &what_it_said(&out, &err))]));
+    return Start::Answered(Answer::error(fill_marks(
+      &said.no_unit,
+      &[("said", &what_it_said(&out, &err))],
+    )));
   };
+
   course.run_in(&unit);
-  follow(course, Begun::Started(before.as_ref()), commit, &places, ground)
+  following(course, Some(before), commit, &places)
 }

@@ -1,0 +1,4 @@
+{
+  "type": "object",
+  "description": "Any arguments: the call is refused whatever it is handed, since nobody may change the deploy history."
+}

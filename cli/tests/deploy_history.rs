@@ -1,38 +1,32 @@
-//! `deploy history` prints a deployment as one line: when it started, its repository without the set's prefix,
-//! its commit cut to nine characters, how it stands in the policy's words, and the sentence beside its outcome
-//! where one stands (docs/boundary.md, `deploy`).
+//! `deploy history set` and `deploy history remove` (docs/boundary.md, `deploy`): the deploy history is the
+//! system's record, so a change asked of it is refused whatever it is handed, saying nobody may change it and
+//! what to do instead, and the record is left as it stood.
 
-use bmo_testbed_cli::deploy_history::line_of;
-use bmo_testbed_client::{Deployment, DeploymentState};
+use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::verbs::VERBS;
 
-fn deployment(state: DeploymentState, reason: Option<&str>) -> Deployment {
-  Deployment {
-    id: 7,
-    repository_name: Some("bmo-unit-a".to_owned()),
-    unit_name: Some("deploy-unit-a".to_owned()),
-    pid: 1,
-    commit: Some("0123456789abcdef".to_owned()),
-    state,
-    plan: vec![],
-    stages: vec![],
-    steps: vec![],
-    rolled_back: false,
-    stopped_for: None,
-    reason: reason.map(str::to_owned),
-    started_at: 0,
-    ended_at: None,
-  }
-}
+use crate::stand::{ran, testbed};
 
+// "`deploy history set` and `deploy history remove`, whatever follows them, refuse with 2"
 #[test]
-fn a_deployment_is_one_line_of_its_repository_commit_state_and_reason() {
-  let live = line_of(&deployment(DeploymentState::Live, None));
-  let failed = line_of(&deployment(DeploymentState::Failed, Some("the suite ended with exit 1")));
+fn a_change_of_the_deploy_history_is_refused_whatever_it_is_handed() {
+  let dir = tempfile::tempdir().unwrap();
 
-  assert!(live.ends_with(&format!(" unit-a 012345678 {}", VERBS.history.live)), "{live}");
-  assert!(
-    failed.ends_with(&format!(" unit-a 012345678 {} · the suite ended with exit 1", VERBS.history.failed)),
-    "{failed}"
-  );
+  for (asked, words) in [
+    ("set", &["deploy", "history", "set", "7", "--state", "live"][..]),
+    ("remove", &["deploy", "history", "remove", "7"]),
+    ("remove", &["deploy", "history", "remove"]),
+  ] {
+    let refused = ran(&mut testbed(dir.path(), dir.path(), words));
+
+    assert_eq!(refused.code, 2, "{words:?}: {}", refused.err);
+    assert!(
+      refused.err.contains(&fill_marks(&VERBS.history.unchanged, &[("asked", asked)])),
+      "{words:?}: {}",
+      refused.err
+    );
+    assert!(refused.err.contains("nobody may change it"), "{}", refused.err);
+  }
+
+  assert!(!dir.path().join("testbed").exists(), "no record is opened for a change refused");
 }

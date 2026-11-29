@@ -1,5 +1,7 @@
-# The hosted deploy tool: a session the deploy verb refuses puts a commit live through the tool host, which
-# runs this executable outside every harness (docs/deploy.md, 「The hosted deploy tool」).
+# The hosted deploy tool: a session the deploy verb refuses puts commits live, cancels a waiting deployment and
+# reads the deploy history through the tool host, which runs this executable outside every harness
+# (docs/deploy.md, 「The hosted deploy tool」). Every entry asks for the capability deploy, so whoever may put a
+# commit live may use each of them, and nobody else.
 [tool]
 name = "deploy"
 protocol = 1
@@ -25,3 +27,79 @@ ends_at_stop = true
 read_only = false
 destructive = true
 open_world = true
+
+[[entry]]
+namespace = "testbed"
+name = "deploy_waiting"
+title = "Put every waiting main live"
+description = "Put live, in one call, every repository on this machine whose main branch's head is not yet live, and answer what came of each."
+manual = "deploy_waiting.md"
+input = "deploy_waiting.json"
+capabilities = ["deploy"]
+ends_at_stop = true
+
+[entry.hints]
+read_only = false
+destructive = true
+open_world = true
+
+[[entry]]
+namespace = "testbed"
+name = "deploy_cancel"
+title = "Cancel a waiting deployment"
+description = "Cancel a deployment of a repository and commit that still waits in the deployment line, before its gate begins."
+manual = "deploy_cancel.md"
+input = "deploy_cancel.json"
+capabilities = ["deploy"]
+ends_at_stop = true
+
+[entry.hints]
+read_only = false
+destructive = true
+open_world = false
+
+[[entry]]
+namespace = "testbed"
+name = "deploy_history"
+title = "Read the deploy history"
+description = "List the deployments this machine's testbed record keeps, newest first: when each started, its repository, commit and outcome."
+manual = "deploy_history.md"
+input = "deploy_history.json"
+capabilities = ["deploy"]
+ends_at_stop = true
+
+[entry.hints]
+read_only = true
+destructive = false
+open_world = false
+
+# The deploy history is the system's record: both changes of it refuse every call, saying nobody may change it.
+[[entry]]
+namespace = "testbed"
+name = "deploy_history_set"
+title = "Edit the deploy history (refused)"
+description = "Refuses every call: the deploy history is the system's record and nobody may change it."
+manual = "deploy_history.md"
+input = "deploy_history_change.json"
+capabilities = ["deploy"]
+ends_at_stop = true
+
+[entry.hints]
+read_only = true
+destructive = false
+open_world = false
+
+[[entry]]
+namespace = "testbed"
+name = "deploy_history_remove"
+title = "Delete from the deploy history (refused)"
+description = "Refuses every call: the deploy history is the system's record and nobody may delete from it."
+manual = "deploy_history.md"
+input = "deploy_history_change.json"
+capabilities = ["deploy"]
+ends_at_stop = true
+
+[entry.hints]
+read_only = true
+destructive = false
+open_world = false

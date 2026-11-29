@@ -132,6 +132,18 @@ raise_not_running = "{unit} is no running deployment unit, so nothing waits unde
 raise_past = "{unit} has passed the deployment line, so there is nothing to raise"
 raise_unread = "whether {unit} has passed the deployment line could not be read: {why}"
 raise_unwritten = "the first mark of {unit} could not be written: {why}"
+# A waiting deployment cancelled (docs/deploy.md, 「The deployment line」): {unit} its unit, {by} who cancelled it,
+# {why} the English reason. Each refusal says who may act and the next step.
+cancelled = "cancelled by {by} while it waited: {why}; nothing was built or written, and its turns are let go"
+cancel_done = "{unit} cancelled by {by}: {why}; it ends at its next look, within the deployment line's pace, before its gate"
+cancel_unit = "{unit} names no deployment unit; name the unit status lists beside the waiting deployment"
+cancel_holding = "{unit} holds the deployment line, so its gate has begun and it is no longer waiting: nobody may cancel it, and it runs to its own end; to take it back once it is live, deploy the commit before it"
+cancel_already = "{unit} is cancelled already; it ends at its next look, so nothing more is needed"
+cancel_not_running = "{unit} is no running deployment unit, so nothing waits under it to cancel; read the waiting deployments with status and name one of their units"
+cancel_past = "{unit} has begun, since the testbed's record holds it: nobody may cancel it, and it runs to its own end; to take it back once it is live, deploy the commit before it"
+cancel_unread = "whether {unit} has begun could not be read, so it is not cancelled: {why}; run the same cancel again once the testbed's record reads"
+cancel_unwritten = "the cancel mark of {unit} could not be written, so it is not cancelled: {why}; run the same cancel again once the locks folder takes a file"
+cancel_harness = "a harness's shell does not cancel a deployment: CLAUDE_PID names a harness's process; a session cancels a waiting deployment through the hosted tool testbed/deploy_cancel, and the administrator from a shell outside a harness"
 # Who marked a deployment first where nobody is named and the account the verb runs as reads as none.
 raise_who = "the account at this machine"
 # The connection to the placed machine broke under the deployment's work there (docs/deploy.md, 「A connection that

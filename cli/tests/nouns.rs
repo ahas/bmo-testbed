@@ -4,8 +4,8 @@
 use std::ffi::OsString;
 
 use bmo_testbed_cli::words::{
-  CargoArgs, CargoWord, DeployArgs, DeployFlags, DeployWord, PruneArgs, SuiteArgs, TestArgs, TestWord,
-  Verb, read,
+  CancelArgs, CargoArgs, CargoWord, ChangeWords, DeployArgs, DeployFlags, DeployWord, HistoryArgs,
+  HistoryWord, PruneArgs, SuiteArgs, TestArgs, TestWord, Verb, read,
 };
 
 use crate::stand::{ran, testbed};
@@ -36,6 +36,8 @@ fn the_nouns_are_printed_one_a_line() {
       "cargo prune",
       "deploy commit",
       "deploy backups",
+      "deploy history",
+      "deploy cancel",
       "backup snapshot",
       "backup media",
       "backup drill",
@@ -62,6 +64,8 @@ fn every_noun_hands_its_words_to_the_verb_it_names() {
     (&["cargo", "prune"], "prune"),
     (&["deploy", "commit"], "deploy"),
     (&["deploy", "backups"], "backups"),
+    (&["deploy", "history"], "deploy history"),
+    (&["deploy", "cancel"], "deploy cancel"),
     (&["backup", "snapshot"], "backup"),
     (&["backup", "media"], "backup"),
     (&["backup", "drill"], "backup"),
@@ -113,5 +117,38 @@ fn the_compound_nouns_read_as_the_verbs_they_name() {
       ..
     }) => {}
     other => panic!("{other:?}"),
+  }
+
+  match read_words(&["deploy", "cancel", "bmo-deploy-7", "--why", "The batch is held"]) {
+    Verb::Deploy(DeployArgs {
+      word: Some(DeployWord::Cancel(CancelArgs {
+        unit,
+        why,
+        by: None,
+      })),
+      ..
+    }) => assert_eq!((unit.as_str(), why.as_str()), ("bmo-deploy-7", "The batch is held")),
+    other => panic!("{other:?}"),
+  }
+
+  // A change of the history reads whatever it is handed, so its refusal is said whatever was asked.
+  for (asked, set) in [("set", true), ("remove", false)] {
+    match read_words(&["deploy", "history", asked, "7", "--state", "live"]) {
+      Verb::Deploy(DeployArgs {
+        word: Some(DeployWord::History(HistoryArgs {
+          word: Some(word), ..
+        })),
+        ..
+      }) => {
+        let ChangeWords { words } = match word {
+          HistoryWord::Set(words) if set => words,
+          HistoryWord::Remove(words) if !set => words,
+          other => panic!("{asked}: {other:?}"),
+        };
+
+        assert_eq!(words, ["7", "--state", "live"]);
+      }
+      other => panic!("{asked}: {other:?}"),
+    }
   }
 }

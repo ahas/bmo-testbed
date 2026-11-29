@@ -1525,6 +1525,10 @@ pub async fn deploy(
 
   if let Some(unit) = ask.unit.as_deref() {
     crate::line::later_taken(&RootTurn::under(&places.deploy_root).lock, unit);
+
+    if let Some(line) = &ask.line {
+      crate::line::cancel_taken(&line.lock, unit);
+    }
   }
 
   code
@@ -1780,8 +1784,21 @@ async fn laid(
       None
     }
   };
-  let gone = || live_already().is_some();
+  // A cancel left for this deployment's unit while it waits (docs/deploy.md, 「The deployment line」).
+  let cancelled = || {
+    let line = ask.line.as_ref()?;
+
+    crate::line::cancel_left(&line.lock, ask.unit.as_deref()?)
+  };
+  let cancelled_end = |run: &Laying<'_>, mark: crate::line::CancelMark| -> u8 {
+    run.refused(fill_marks(&said.cancelled, &[("by", &mark.by), ("why", &mark.why)]))
+  };
+  let gone = || cancelled().is_some() || live_already().is_some();
   let ended_live = |run: &Laying<'_>| -> u8 {
+    if let Some(mark) = cancelled() {
+      return cancelled_end(run, mark);
+    }
+
     let words = if live_already() == Some(true) { &said.carried_live } else { &said.already_live };
 
     run.say(&fill_marks(words, &[("commit", &shown)]));
@@ -1854,6 +1871,13 @@ async fn laid(
   }
 
   let _root_turn = root_turn;
+
+  // A cancel read as the turns came ends the deployment before its gate, with nothing written.
+  if let Some(mark) = cancelled() {
+    drop(line);
+
+    return cancelled_end(&run, mark);
+  }
 
   // A gate of this very commit that failed while this deployment waited would fail again: it ends here, before
   // its gate, with nothing written, since that failure was told already.

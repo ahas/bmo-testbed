@@ -24,6 +24,7 @@ shell, and never by hand.
 
 - Read the deployments already waiting first. A repository is never queued twice: its newest commit carries the
   older ones, so only the newest goes.
+- Read what went live and what failed with `testbed/deploy_history`.
 - Each time a job ends, and each time you are woken, read with `job_items` the items whose label
   `close-phase:<repository>` reads `waiting-batch` (label filter `close-phase:<repository>=waiting-batch`), and the
   older ones whose bare `close-phase` does. For each such repository, look for related work still open or leased:
@@ -32,6 +33,10 @@ shell, and never by hand.
 - While any is left, the commits wait. When none is left, or the owner says now, put that repository's main live
   once, without asking anybody: every item that runs was approved, and that approval covers putting its commit
   live. A `series` that spans several repositories goes live together, each repository's main in turn.
+- When every repository may go at once, or the owner says now for all of them, put every waiting main live in one
+  call with `testbed/deploy_waiting`, reading its `dry_run` first.
+- A deployment still waiting that must not go, its batch held after it was asked: cancel it with
+  `testbed/deploy_cancel` before its gate begins.
 - Agency flushes the whole deploy queue every hour by itself, related work open or not. You never deploy for the
   flush and never wait for it; its outcome comes to you as `deploy-live` or `deploy-failed`.
 - Only the owner's own hold on an item keeps you from putting its commit live. Then say that the commit waits and

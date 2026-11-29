@@ -29,6 +29,9 @@ pub const ROOT_TURNS: &str = "deploy-line.roots";
 /// The folder beside the line's lock holding the first mark of each waiting deployment raised to first, a file
 /// for each, named by its unit.
 pub const FIRST_MARKS: &str = "deploy-line.first";
+/// The folder beside the line's lock holding the cancel mark of each waiting deployment cancelled, a file for
+/// each, named by its unit.
+pub const CANCEL_MARKS: &str = "deploy-line.cancel";
 
 /// Who marked a deployment first, why, and when, in milliseconds since the epoch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,8 +419,12 @@ pub fn status_lines(lock: &Path, now: i64) -> Vec<String> {
   lines
 }
 
-/// What a raise of a waiting deployment asks, and how it learns where that deployment stands.
-pub struct RaiseAsk<'a> {
+/// Who cancelled a waiting deployment, why, and when: what a first mark says of who raised one.
+pub type CancelMark = FirstMark;
+
+/// What a mark left for a waiting deployment asks, a raise or a cancel, and how it learns where that deployment
+/// stands.
+pub struct MarkAsk<'a> {
   /// The line's lock.
   pub line: &'a Path,
   pub unit: &'a str,
@@ -433,29 +440,118 @@ fn marks_of(lock: &Path) -> PathBuf {
   lock.with_file_name(FIRST_MARKS)
 }
 
-/// A waiting deployment raised to first by its unit (docs/deploy.md, 「The deployment line」): the line saying
-/// so, or why it is refused, with nothing written. Marks of units no longer running are taken away first.
-pub fn raise_first(ask: &RaiseAsk<'_>) -> Result<String, String> {
+// The folder of cancel marks beside a line's lock.
+fn cancels_of(lock: &Path) -> PathBuf {
+  lock.with_file_name(CANCEL_MARKS)
+}
+
+// Whether a unit is a name and never a path, since it names its mark's file.
+fn plain_unit(unit: &str) -> bool {
+  !unit.is_empty() && !unit.starts_with('.') && !unit.contains('/')
+}
+
+// The marks in a folder whose units no longer run taken away.
+fn clear_gone(marks: &Path, running: &dyn Fn(&str) -> bool) {
+  for gone in std::fs::read_dir(marks).into_iter().flatten().flatten() {
+    let file = gone.path();
+    let stem = file.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+
+    if !running(&stem) {
+      let _ = std::fs::remove_file(&file);
+    }
+  }
+}
+
+// A mark written for a unit into a folder, staged beside and renamed in, so the deployment reading it never reads
+// half a mark; why it could not be.
+fn write_mark(marks: &Path, unit: &str, mark: &FirstMark) -> Result<(), String> {
+  let staged = marks.join(format!(".{unit}.json-{}", std::process::id()));
+  let text = serde_json::to_string(mark).map_err(|why| why.to_string())?;
+
+  std::fs::create_dir_all(marks)
+    .and_then(|()| std::fs::write(&staged, text))
+    .and_then(|()| std::fs::rename(&staged, marks.join(format!("{unit}.json"))))
+    .map_err(|why| {
+      let _ = std::fs::remove_file(&staged);
+
+      why.to_string()
+    })
+}
+
+/// A waiting deployment cancelled by its unit (docs/deploy.md, 「The deployment line」): the line saying so, or
+/// why it is refused, with nothing written. Marks of units no longer running are taken away first. One that holds
+/// the line, or that the testbed's record holds, has begun and is never cancelled.
+pub fn cancel_waiting(ask: &MarkAsk<'_>) -> Result<String, String> {
   let said = &DEPLOY.run;
   let unit = ask.unit;
   let named = |line: &str| fill_marks(line, &[("unit", unit)]);
-  // The unit names the mark's file, so it is a name and never a path.
-  let plain = !unit.is_empty() && !unit.starts_with('.') && !unit.contains('/');
 
-  if !plain {
+  if !plain_unit(unit) {
+    return Err(named(&said.cancel_unit));
+  }
+
+  let marks = cancels_of(ask.line);
+
+  clear_gone(&marks, ask.running);
+
+  if standing(ask.line).holder.and_then(|holder| holder.unit).as_deref() == Some(unit) {
+    return Err(named(&said.cancel_holding));
+  }
+
+  if marks.join(format!("{unit}.json")).exists() {
+    return Err(named(&said.cancel_already));
+  }
+
+  if !(ask.running)(unit) {
+    return Err(named(&said.cancel_not_running));
+  }
+
+  match (ask.recorded)(unit) {
+    Ok(false) => {}
+    Ok(true) => return Err(named(&said.cancel_past)),
+    Err(why) => return Err(fill_marks(&said.cancel_unread, &[("unit", unit), ("why", &why)])),
+  }
+
+  write_mark(&marks, unit, &ask.mark)
+    .map_err(|why| fill_marks(&said.cancel_unwritten, &[("unit", unit), ("why", &why)]))?;
+
+  Ok(fill_marks(
+    &said.cancel_done,
+    &[("unit", unit), ("by", &ask.mark.by), ("why", &ask.mark.why)],
+  ))
+}
+
+/// The cancel mark left for a unit under the line's lock, none where none was left: what a waiting deployment
+/// reads at each look.
+pub fn cancel_left(lock: &Path, unit: &str) -> Option<CancelMark> {
+  if !plain_unit(unit) {
+    return None;
+  }
+
+  serde_json::from_str(&std::fs::read_to_string(cancels_of(lock).join(format!("{unit}.json"))).ok()?).ok()
+}
+
+/// The cancel mark left for a unit taken away, once its deployment has ended.
+pub fn cancel_taken(lock: &Path, unit: &str) {
+  if plain_unit(unit) {
+    let _ = std::fs::remove_file(cancels_of(lock).join(format!("{unit}.json")));
+  }
+}
+
+/// A waiting deployment raised to first by its unit (docs/deploy.md, 「The deployment line」): the line saying
+/// so, or why it is refused, with nothing written. Marks of units no longer running are taken away first.
+pub fn raise_first(ask: &MarkAsk<'_>) -> Result<String, String> {
+  let said = &DEPLOY.run;
+  let unit = ask.unit;
+  let named = |line: &str| fill_marks(line, &[("unit", unit)]);
+
+  if !plain_unit(unit) {
     return Err(named(&said.raise_unit));
   }
 
   let marks = marks_of(ask.line);
 
-  for gone in std::fs::read_dir(&marks).into_iter().flatten().flatten() {
-    let file = gone.path();
-    let stem = file.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
-
-    if !(ask.running)(&stem) {
-      let _ = std::fs::remove_file(&file);
-    }
-  }
+  clear_gone(&marks, ask.running);
 
   let line = standing(ask.line);
   let mark = marks.join(format!("{unit}.json"));
@@ -483,19 +579,8 @@ pub fn raise_first(ask: &RaiseAsk<'_>) -> Result<String, String> {
     }
   }
 
-  let unwritten = |why: String| fill_marks(&said.raise_unwritten, &[("unit", unit), ("why", &why)]);
-  let staged = marks.join(format!(".{unit}.json-{}", std::process::id()));
-  let text = serde_json::to_string(&ask.mark).map_err(|why| unwritten(why.to_string()))?;
-
-  // Staged beside and renamed in, so the deployment reading it never reads half a mark.
-  std::fs::create_dir_all(&marks)
-    .and_then(|()| std::fs::write(&staged, text))
-    .and_then(|()| std::fs::rename(&staged, &mark))
-    .map_err(|why| {
-      let _ = std::fs::remove_file(&staged);
-
-      unwritten(why.to_string())
-    })?;
+  write_mark(&marks, unit, &ask.mark)
+    .map_err(|why| fill_marks(&said.raise_unwritten, &[("unit", unit), ("why", &why)]))?;
 
   Ok(fill_marks(
     &said.raise_done,

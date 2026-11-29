@@ -1,7 +1,7 @@
-//! The deployment line's first marks (docs/deploy.md, 「The deployment line」): a deployment marked first goes
-//! ahead of every one waiting, never ahead of the one holding the line, those marked first in the order they
-//! were marked; a waiting one is raised to first by its unit; and every mark names who made it and why where
-//! the line's tickets are listed.
+//! The deployment line's first and cancel marks (docs/deploy.md, 「The deployment line」): a deployment marked
+//! first goes ahead of every one waiting, never ahead of the one holding the line, those marked first in the order
+//! they were marked; a waiting one is raised to first, or cancelled, by its unit; and every first mark names who
+//! made it and why where the line's tickets are listed.
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -11,8 +11,8 @@ use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
 use bmo_testbed_deploy::line::{
-  DeployLine, DeployTicket, FIRST_MARKS, FirstMark, RaiseAsk, RootTurn, Standing, WaitsFor, raise_first,
-  served, standing, status_lines,
+  CANCEL_MARKS, CancelMark, DeployLine, DeployTicket, FIRST_MARKS, FirstMark, MarkAsk, RootTurn, Standing,
+  WaitsFor, cancel_left, cancel_taken, cancel_waiting, raise_first, served, standing, status_lines,
 };
 
 // A line under the folder given, looking and saying where it stands every few milliseconds.
@@ -163,7 +163,7 @@ fn a_raise_moves_a_waiting_deployment_after_those_marked_before_it_and_its_ticke
 
     until_said(&marked, &DEPLOY.run.line_waiting);
 
-    let raised = raise_first(&RaiseAsk {
+    let raised = raise_first(&MarkAsk {
       line: &line.lock,
       unit: "bmo-deploy-late",
       mark: FirstMark::now("chat", "the paint fix is urgent"),
@@ -219,7 +219,7 @@ fn a_raise_of_the_holder_of_one_marked_first_or_of_one_not_waiting_is_refused_an
     let running = |unit: &str| unit != "bmo-deploy-gone";
     let recorded = |unit: &str| Ok(unit == "bmo-deploy-past");
     let raise = |unit: &str| {
-      raise_first(&RaiseAsk {
+      raise_first(&MarkAsk {
         line: &line.lock,
         unit,
         mark: FirstMark::now("chat", "the paint fix"),
@@ -391,7 +391,7 @@ fn the_line_is_taken_in_the_order_status_reads_those_waiting_for_their_deploy_ro
     }
 
     let unmarked = served_names(&line.lock);
-    let raised = raise_first(&RaiseAsk {
+    let raised = raise_first(&MarkAsk {
       line: &line.lock,
       unit: "bmo-deploy-x2",
       mark: FirstMark::now("ops", "the paint fix"),
@@ -441,4 +441,58 @@ fn the_line_is_taken_in_the_order_status_reads_those_waiting_for_their_deploy_ro
       "{listed}"
     );
   });
+}
+
+// "The cancel leaves a mark for the unit beside the line's lock ... saying who cancelled it, why and when"; "A
+// cancel is refused, with nothing left behind, for a name that is no deployment unit, a unit that is not running,
+// the one holding the line and one the testbed's record already holds ..., and one cancelled already"
+#[test]
+fn a_cancel_marks_a_waiting_unit_and_refuses_the_holder_one_begun_one_gone_and_one_cancelled_already() {
+  let dir = tempfile::tempdir().unwrap();
+  let line = line_in(dir.path());
+  let holder = line.take(&ticket("holder", None), &|_| {}).unwrap();
+  let said = &DEPLOY.run;
+  let running = |unit: &str| unit != "bmo-deploy-gone";
+  let recorded = |unit: &str| Ok(unit == "bmo-deploy-past");
+  let cancel = |unit: &str| {
+    cancel_waiting(&MarkAsk {
+      line: &line.lock,
+      unit,
+      mark: CancelMark::now("chat", "the batch is held"),
+      running: &running,
+      recorded: &recorded,
+    })
+  };
+
+  for (unit, refusal) in [
+    ("bmo-deploy-holder", &said.cancel_holding),
+    ("bmo-deploy-gone", &said.cancel_not_running),
+    ("bmo-deploy-past", &said.cancel_past),
+    ("../bmo-deploy-gone", &said.cancel_unit),
+  ] {
+    assert_eq!(cancel(unit).unwrap_err(), refusal.replace("{unit}", unit));
+  }
+
+  assert!(cancel_left(&line.lock, "bmo-deploy-waiting").is_none());
+
+  let done = cancel("bmo-deploy-waiting").unwrap();
+  let left = cancel_left(&line.lock, "bmo-deploy-waiting").unwrap();
+
+  assert!(done.contains("bmo-deploy-waiting cancelled by chat: the batch is held"), "{done}");
+  assert_eq!((left.by.as_str(), left.why.as_str()), ("chat", "the batch is held"));
+  assert_eq!(
+    cancel("bmo-deploy-waiting").unwrap_err(),
+    said.cancel_already.replace("{unit}", "bmo-deploy-waiting")
+  );
+
+  let marks: Vec<_> = std::fs::read_dir(dir.path().join("locks").join(CANCEL_MARKS))
+    .unwrap()
+    .flatten()
+    .collect();
+
+  assert_eq!(marks.len(), 1, "only the waiting unit's mark is left");
+
+  cancel_taken(&line.lock, "bmo-deploy-waiting");
+  assert!(cancel_left(&line.lock, "bmo-deploy-waiting").is_none());
+  drop(holder);
 }

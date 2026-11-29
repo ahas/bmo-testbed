@@ -1,4 +1,4 @@
-//! What the hosted deploy tool reads and says (docs/deploy.md, 「The hosted deploy tool」): the entry it
+//! What the hosted deploy tool reads and says (docs/deploy.md, 「The hosted deploy tool」): the entries it
 //! answers, how it waits a deployment out, and the lines it answers with.
 
 use serde::Deserialize;
@@ -50,6 +50,20 @@ pub struct Lines {
   pub no_names: String,
   pub ambiguous: String,
   pub no_deploy: String,
+  pub waiting_answer: String,
+  pub waiting_none: String,
+  pub waiting_dry: String,
+  pub waiting_never: String,
+  pub waiting_head: String,
+  pub waiting_unread: String,
+  pub waiting_passed: String,
+  pub waiting_empty: String,
+  pub cancel_none: String,
+  pub cancel_refused: String,
+  pub cancelled: String,
+  pub cancel_begun: String,
+  pub cancel_unread: String,
+  pub nobody: String,
   pub attach_none: String,
   pub attach_unread: String,
   pub request: String,
@@ -59,11 +73,37 @@ pub struct Lines {
   pub other_kind: String,
 }
 
+/// The entries the tool answers, by their full names.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entries {
+  pub deploy: String,
+  pub waiting: String,
+  pub cancel: String,
+  pub history: String,
+  pub history_set: String,
+  pub history_remove: String,
+}
+
+impl Entries {
+  /// Every entry, in the manifest's order.
+  pub fn all(&self) -> [&str; 6] {
+    [
+      &self.deploy,
+      &self.waiting,
+      &self.cancel,
+      &self.history,
+      &self.history_set,
+      &self.history_remove,
+    ]
+  }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeployTool {
-  pub entry: String,
   pub protocol: u32,
+  pub entries: Entries,
   pub numbers: Numbers,
   pub lines: Lines,
 }

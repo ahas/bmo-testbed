@@ -141,6 +141,19 @@ pub struct FirstArgs {
   pub by: Option<String>,
 }
 
+/// `deploy cancel`: a waiting deployment cancelled before its gate, by its unit.
+#[derive(Debug, Args)]
+pub struct CancelArgs {
+  #[arg(value_parser = named)]
+  pub unit: String,
+  /// Why it is cancelled, in English.
+  #[arg(long, value_parser = named)]
+  pub why: String,
+  /// Who cancels it; the account the verb runs as where none is named.
+  #[arg(long, value_parser = named)]
+  pub by: Option<String>,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum DeployWord {
   /// The deployment itself, as `deploy` runs it.
@@ -149,6 +162,8 @@ pub enum DeployWord {
   Backups,
   /// A waiting deployment raised to first in the deployment line.
   First(FirstArgs),
+  /// A waiting deployment cancelled before its gate.
+  Cancel(CancelArgs),
   /// The machine's deployments as the record keeps them, newest first.
   History(HistoryArgs),
   /// The repository's deployment taken off this machine: its removal steps, its units and its deploy tree.
@@ -162,13 +177,31 @@ pub struct RemoveArgs {
   pub yes: bool,
 }
 
-/// `deploy history`: the machine's deployments, one repository's where one is named.
+/// `deploy history`: the machine's deployments, one repository's where one is named; a change asked of it
+/// refused.
 #[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true, disable_help_subcommand = true)]
 pub struct HistoryArgs {
+  #[command(subcommand)]
+  pub word: Option<HistoryWord>,
   #[arg(long, value_parser = named)]
   pub repository: Option<String>,
   #[arg(long)]
   pub limit: Option<usize>,
+}
+
+/// A change asked of the deploy history, whatever it is handed: refused, since nobody may change it.
+#[derive(Debug, Subcommand)]
+pub enum HistoryWord {
+  Set(ChangeWords),
+  Remove(ChangeWords),
+}
+
+/// Whatever a change of the deploy history is handed, taken whole so the refusal is said whatever it is.
+#[derive(Debug, Args)]
+pub struct ChangeWords {
+  #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+  pub words: Vec<String>,
 }
 
 /// `backup` and the word naming what it does (docs/backup.md).
@@ -678,6 +711,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
         .mut_subcommand("commit", |word| word.override_help(usage(&said.deploy)))
         .mut_subcommand("backups", |word| word.override_help(usage(&said.backups)))
         .mut_subcommand("first", |word| word.override_help(usage(&said.deploy_first)))
+        .mut_subcommand("cancel", |word| word.override_help(usage(&said.deploy_cancel)))
         .mut_subcommand("history", |word| word.override_help(usage(&said.deploy_history)))
     })
     .mut_subcommand("backups", |verb| verb.override_help(usage(&said.backups)))

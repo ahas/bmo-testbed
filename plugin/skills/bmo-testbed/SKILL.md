@@ -54,7 +54,10 @@ Both answer as `testbed_run` does.
 ## Putting a commit live
 
 Put a pushed commit live only with the hosted tool `testbed/deploy`; the shell's `deploy` verb refuses an
-agent. Read its arguments with `bmo use testbed/deploy --describe`.
+agent. Read its arguments with `bmo use testbed/deploy --describe`. Beside it, for the same sessions:
+`testbed/deploy_waiting` puts every repository's waiting main branch live in one call, `testbed/deploy_cancel`
+cancels a deployment that still waits in the line, and `testbed/deploy_history` lists what went live and what
+failed. The deploy history is the system's record: nobody may edit or delete it.
 
 ## Refusals
 

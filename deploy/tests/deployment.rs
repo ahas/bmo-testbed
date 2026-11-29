@@ -26,7 +26,10 @@ use bmo_testbed_deploy::deployment::{
   release_build, version_major, workspace_binaries,
 };
 use bmo_testbed_deploy::expansion::{build_target, committed_tree, mirrored};
-use bmo_testbed_deploy::line::{DeployLine, DeployTicket, FirstMark, RootTurn};
+use bmo_testbed_deploy::line::{
+  CancelMark, DeployLine, DeployTicket, FirstMark, MarkAsk, RootTurn, cancel_left as cancel_left_for,
+  cancel_waiting,
+};
 use bmo_testbed_deploy::progress::{Outcome, read_deploy_progress};
 use bmo_testbed_deploy::release::{LiveProcess, release_dir};
 use bmo_testbed_deploy::run::{Ran, run_quiet};
@@ -2835,4 +2838,82 @@ fn a_release_the_testbeds_record_holds_under_way_outlasts_a_later_deployments_pr
   deploy("v3");
 
   assert!(release_dir(&scene.deploy_dir(), &first).exists());
+}
+
+// A cancel left for the unit named under the scene's line, as `deploy cancel` leaves it.
+fn cancel_left(line: &DeployLine, unit: &str) {
+  let left = cancel_waiting(&MarkAsk {
+    line: &line.lock,
+    unit,
+    mark: CancelMark::now("chat", "the batch is held"),
+    running: &|_| true,
+    recorded: &|_| Ok(false),
+  });
+
+  assert!(left.is_ok(), "{left:?}");
+}
+
+// "once more as its turns come, before its gate. Reading it, it says on a line who cancelled it and why, lets both
+// turns go, writes nothing into its progress record or the testbed's record and exits 2"; "The mark is taken away as
+// the deployment ends"
+#[test]
+fn a_deployment_cancelled_before_its_turns_came_ends_there_with_nothing_laid_down() {
+  let scene = Scene::new();
+  let line = line_of(&scene, Duration::from_secs(3600));
+  let unit = "bmo-deploy-77";
+  let gate = Footed::on("cargo: rustc 1.0.0\n");
+  let hands = Hands::default();
+
+  cancel_left(&line, unit);
+
+  let ask = DeployAsk {
+    unit: Some(unit.to_owned()),
+    line: Some(line.clone()),
+    ..DeployAsk::default()
+  };
+  let code = scene.run_with(&ask, &gate, &hands, &scene.env());
+  let lines = said(&hands);
+
+  assert_eq!(code, 2, "{lines}");
+  assert!(lines.contains("cancelled by chat while it waited: the batch is held"), "{lines}");
+  assert_eq!(gate.ran.get(), 0, "{lines}");
+  assert!(hands.systemctl.borrow().is_empty(), "{:?}", hands.systemctl.borrow());
+  assert!(read_deploy_record(&scene.at("live/deployed.json")).is_none());
+  assert!(!scene.at("live/deploy-progress.json").exists());
+  assert!(cancel_left_for(&line.lock, unit).is_none(), "the mark is taken away as the run ends");
+  // Both turns are let go: the next deployment takes them at once.
+  assert!(line.take(&earlier_ticket(), &|_| {}).is_some());
+}
+
+// "The deployment reads it at each look while it waits for its deploy root's turn": a deployment waiting behind
+// another of its deploy root ends cancelled while that one still holds the turn.
+#[test]
+fn a_deployment_cancelled_while_it_waits_for_its_deploy_roots_turn_ends_without_the_turn() {
+  let scene = Scene::new();
+  let line = line_of(&scene, Duration::from_secs(3600));
+  let unit = "bmo-deploy-78";
+  let repo = Repository::read(&scene.source).unwrap();
+  let root = RootTurn {
+    poll: Some(Duration::from_millis(5)),
+    ..RootTurn::under(&DeployPlaces::of(&repo, &scene.env()).unwrap().deploy_root)
+  };
+  let held = root.take(&earlier_ticket(), &|_| {}).unwrap();
+
+  cancel_left(&line, unit);
+
+  let ask = DeployAsk {
+    unit: Some(unit.to_owned()),
+    line: Some(line),
+    root_poll: Some(Duration::from_millis(5)),
+    ..DeployAsk::default()
+  };
+  let hands = Hands::default();
+  let code = scene.run_with(&ask, &Told(true), &hands, &scene.env());
+  let lines = said(&hands);
+
+  drop(held);
+
+  assert_eq!(code, 2, "{lines}");
+  assert!(lines.contains(words_of(&DEPLOY.run.cancelled)), "{lines}");
+  assert!(read_deploy_record(&scene.at("live/deployed.json")).is_none());
 }

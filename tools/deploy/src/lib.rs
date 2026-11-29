@@ -1,50 +1,80 @@
 //! The testbed's hosted deploy tool (docs/deploy.md, 「The hosted deploy tool」; docs/boundary.md, 「The
-//! hosted deploy tool」): the tool host hands it one call of `testbed/deploy`, and it puts the commit live
-//! through the deploy verb from outside the harness the session stands in, waits the deployment out and
-//! answers what came of it.
+//! hosted deploy tool」): the tool host hands it one call of one of its entries, and it acts through the deploy
+//! verb from outside the harness the session stands in: a commit put live and waited out, every repository's
+//! waiting main put live, a waiting deployment cancelled, or the deploy history read, and what came of it
+//! answered.
 
 mod call;
+mod cancel;
 mod checkout;
 mod deployment;
 mod following;
+mod history;
+mod waiting;
 
 use bmo_testbed_core::policy::deploy_tool::DEPLOY_TOOL;
 use bmo_testbed_core::policy::fill_marks;
 use serde_json::{Value, json};
 
 pub use call::{Answer, Asked, Content, Handed, read_handed};
+pub use cancel::{CancelArguments, cancel, read_cancel_arguments};
 pub use checkout::{find_checkout, same_name};
 pub use deployment::{
-  Arguments, Begun, DATA_ROOT_VARIABLE, Ground, HARNESS_VARIABLE, PLACED, TESTBED, deploy, outcome,
-  read_arguments, recorded, release_testbed, unit_of,
+  Arguments, Begun, DATA_ROOT_VARIABLE, Followed, Ground, HARNESS_VARIABLE, PLACED, Start, TESTBED, deploy,
+  outcome, read_arguments, recorded, release_testbed, start, unit_of,
 };
 pub use following::{Course, newest, of_commit, of_repository};
+pub use history::{HistoryArguments, history, read_history_arguments, unchanged};
+pub use waiting::{WaitingArguments, deploy_waiting, read_waiting_arguments};
+
+// One entry's call answered: its arguments read, then acted on, or why they do not read.
+fn answered<T>(
+  arguments: &Value,
+  read: fn(&Value) -> Result<T, String>,
+  act: impl FnOnce(&T) -> Answer,
+) -> Answer {
+  match read(arguments) {
+    Ok(arguments) => act(&arguments),
+    Err(why) => Answer::error(why),
+  }
+}
 
 /// What a request is answered with on standard output, or why it is answered with none: a kind the tool
 /// does not serve, which the host takes as a failed call.
 pub fn answer(handed: &Handed, ground: &Ground) -> Result<Value, String> {
   let said = &DEPLOY_TOOL.lines;
+  let entries = &DEPLOY_TOOL.entries;
 
   match &handed.asked {
     Asked::Call { entry, arguments } => {
-      let answered = if *entry != DEPLOY_TOOL.entry {
-        Answer::error(fill_marks(&said.other_entry, &[("ours", &DEPLOY_TOOL.entry), ("asked", entry)]))
-      } else {
-        match read_arguments(arguments) {
-          Ok(arguments) => {
-            // Who marks a deployment first is the session's holder, as its record names it.
-            let asked_by = Ground {
-              asker: handed.session["holderName"].as_str().map(str::to_owned),
-              ..ground.clone()
-            };
-
-            deploy(&arguments, &asked_by)
-          }
-          Err(why) => Answer::error(why),
+      // Who marks a deployment first or cancels one is the session's holder, as its record names it.
+      let ground = Ground {
+        asker: handed.session["holderName"].as_str().map(str::to_owned),
+        ..ground.clone()
+      };
+      let ground = &ground;
+      let answer = match entry.as_str() {
+        asked if asked == entries.deploy => {
+          answered(arguments, read_arguments, |read| deploy(read, ground))
         }
+        asked if asked == entries.waiting => {
+          answered(arguments, read_waiting_arguments, |read| deploy_waiting(read, ground))
+        }
+        asked if asked == entries.cancel => {
+          answered(arguments, read_cancel_arguments, |read| cancel(read, ground))
+        }
+        asked if asked == entries.history => {
+          answered(arguments, read_history_arguments, |read| history(read, ground))
+        }
+        asked if asked == entries.history_set => unchanged("set"),
+        asked if asked == entries.history_remove => unchanged("remove"),
+        asked => Answer::error(fill_marks(
+          &said.other_entry,
+          &[("ours", &entries.all().join(", ")), ("asked", asked)],
+        )),
       };
 
-      serde_json::to_value(answered).map_err(|why| why.to_string())
+      serde_json::to_value(answer).map_err(|why| why.to_string())
     }
     Asked::ResourcesList => Ok(json!({ "resources": [] })),
     Asked::ResourcesRead { .. } => Ok(json!({ "error": said.no_resources })),

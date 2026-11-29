@@ -1,0 +1,26 @@
+# testbed/deploy_waiting
+
+Put every repository's waiting main branch live in one call. A repository waits where its main branch's head is
+not the commit live on this machine. Only a session that may use `testbed/deploy` may call it, and the same rules
+hold: never through the shell, and only commits you may put live.
+
+## The call
+
+- `bmo use testbed/deploy_waiting --async --room <room> --agent <you> --json '{"why": "Batch carrying #4100 and
+  #4101"}'`. Call it with `--async`: it waits for every deployment it starts.
+- `why` is English and names the items the batch carries.
+- `dry_run: true` lists what waits, each repository with its live commit and its main branch's head, and starts
+  nothing. Read it first: every repository it lists goes live, so call it only when none of them is held by related
+  work still open or by the owner's own hold. Otherwise put the repositories that may go one by one with
+  `testbed/deploy`.
+- A repository with nothing live on this machine is never put live by it: adding a service is `bmo install --add`,
+  which only the owner approves.
+
+## The answer
+
+- A line for each repository, in name order: `<repository>: live: ...` where it went live, `<repository>: not
+  live: ...` with why where it did not, `nothing waits` where its head is live, or why it was passed over.
+- The answer is marked `isError` true where any deployment did not go live. Handle each repository as
+  `testbed/deploy`'s manual says for a deployment that went live or did not.
+- A call the tool host's restart ended: every deployment was started first and goes on. Read what came of each
+  with `testbed/deploy_history`.

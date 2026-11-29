@@ -108,12 +108,17 @@ pub fn logged(dir: &Path, name: &str) -> String {
   std::fs::read_to_string(dir.join("log").join(name)).unwrap_or_default()
 }
 
-/// A call of the entry, as the tool host hands it.
+/// A call of `testbed/deploy`, as the tool host hands it.
 pub fn call(arguments: Value) -> Value {
+  call_of("testbed/deploy", arguments)
+}
+
+/// A call of the entry named, as the tool host hands it.
+pub fn call_of(entry: &str, arguments: Value) -> Value {
   json!({
     "protocol": 1,
     "kind": "call",
-    "entry": "testbed/deploy",
+    "entry": entry,
     "arguments": arguments,
     "session": { "holderName": "chat", "capabilities": ["deploy"], "variables": {} },
     "callback": "/run/calls/1.sock",

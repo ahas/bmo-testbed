@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["why"],
+  "properties": {
+    "why": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Why the batch is put live, in English, naming the items it carries. It is written into each deployment's record."
+    },
+    "dry_run": {
+      "type": ["boolean", "null"],
+      "description": "Say which repositories wait, with their live commit and their main branch's head, and start nothing."
+    }
+  }
+}

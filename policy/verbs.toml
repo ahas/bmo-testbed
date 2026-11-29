@@ -278,6 +278,17 @@ already first.
 
 --why  why it goes first, in English
 --by   who raises it; the account this runs as where none is named"""
+deploy_cancel = """
+usage: {verb} deploy cancel <unit> --why <why> [--by <who>]
+
+Cancels a deployment waiting for its deploy root's turn or in the deployment line, by its unit
+(docs/deploy.md, 「The deployment line」): it ends at its next look, before its gate, with nothing built or
+written. Prints one line naming the unit, who and why, and exits 0; exits 2 from a harness's shell, for a
+unit that is not a running deployment unit, the one holding the line, one past it and one cancelled
+already.
+
+--why  why it is cancelled, in English
+--by   who cancels it; the account this runs as where none is named"""
 deploy_history = """
 usage: {verb} deploy history [--repository <name>] [--limit <n>]
 
@@ -286,7 +297,10 @@ started, its repository, its commit, how it stands and the sentence beside its o
 `deploy`). Exits 0, and 2 where the record cannot be read.
 
 --repository  one repository's deployments, named with or without a leading bmo-
---limit       how many, 20 where none is given and 200 at most"""
+--limit       how many, 20 where none is given and 200 at most
+
+deploy history set and deploy history remove refuse with 2: the history is the system's record, which
+nobody may change."""
 backups = """
 usage: {verb} backups
 
@@ -457,6 +471,8 @@ locked = "backups: waiting for another run's upload to end"
 unread = "deploy history: the record could not be read: {why}"
 none = "deploy history: no deployment stands in the record{of}"
 of = " for {repository}"
+# A change asked of the history, {asked} the word asked: refused, whoever asks.
+unchanged = "deploy history {asked}: the deploy history is the record the testbed's deployments write as they run, and nobody may change it or take a deployment out of it, not an agent, a job, the supervisor or the administrator; to put another commit live, deploy it (a session through the hosted tool testbed/deploy), and to take a deployment back, deploy the commit before it"
 running = "running"
 live = "live"
 rolled_back = "rolled back"

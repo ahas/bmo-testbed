@@ -466,7 +466,9 @@ bmo-testbed nightly [--when-due] [--dry-run]
 ```
 bmo-testbed deploy [--commit <sha>] [--message <why>] [--dry-run] [--no-check] [--before-start <command>] [--force-live] [--first <why> [--by <who>]]
 bmo-testbed deploy first <unit> --why <why> [--by <who>]
+bmo-testbed deploy cancel <unit> --why <why> [--by <who>]
 bmo-testbed deploy history [--repository <name>] [--limit <n>]
+bmo-testbed deploy history set|remove [<anything>…]
 bmo-testbed deploy remove [--yes]
 bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
 ```
@@ -479,8 +481,8 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   deployment's unit, how long ago it asked and the command that reads its journal, and exits 0, unless it
   is asked with `--before-start`, `--no-check` or `--force-live`; inside it, it runs and exits 0 where the commit
   went live, or was live already when its turn came, 1 where it failed or was rolled back, 2 where a
-  deployment of its commit failed in its gate while it waited. Its refusals exit 2 in the caller's own
-  process, among them a commit whose newest ended deployment failed in its gate while the main branch still
+  deployment of its commit failed in its gate while it waited or where it was cancelled while it waited.
+  Its refusals exit 2 in the caller's own process, among them a commit whose newest ended deployment failed in its gate while the main branch still
   stands on it, unless it is asked with `--first` or `--no-check` (`docs/deploy.md`, 「The deployment
   line」).
   Deployments started together each run in their own unit and pass their gate and their build one after
@@ -506,11 +508,19 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   given. It prints one line naming the unit, who and why, and exits 0. It refuses with 2 a unit that is
   not a running deployment unit, one the testbed's record already holds, the one holding the line and
   one already marked first.
+- `deploy cancel` cancels a deployment still waiting, before the line or in it, by its unit, with the English
+  reason `--why` gives and who `--by` names, the account the verb runs as where none is given (`docs/deploy.md`,
+  「The deployment line」): the deployment ends at its next look, before its gate, with nothing written. It prints
+  one line naming the unit, who and why, and exits 0. It refuses with 2 a harness's shell, a name that is no
+  deployment unit, a unit that is not running, the one holding the line, one the testbed's record already
+  holds and one cancelled already, each refusal naming who may act and the next step.
 - `deploy history` prints the machine's deployments as the testbed's record keeps them, newest first, one a
   line: when it started, its repository, its commit, how it stands (`running`, `live`, `rolled back`, `failed`,
   `stopped` or `gone`) and the sentence beside its outcome. `--repository` keeps one repository's, named with or
   without a leading `bmo-`; `--limit` how many, 20 where none is given and 200 at most. It exits 0, saying so where
-  no deployment stands, and 2 where the record cannot be read.
+  no deployment stands, and 2 where the record cannot be read. `deploy history set` and `deploy history remove`,
+  whatever follows them, refuse with 2: the history is the record the testbed's deployments write, which nobody
+  may change or take a deployment out of, and the refusal names the next step, a deployment of the wanted commit.
 - `deploy remove` takes the checkout's repository's deployment off this machine, as `docs/deploy.md`
   「Taking a repository off: `deploy remove`」 states: the live release's `removal` steps, the unit links into
   the deploy tree and the deploy tree, the data root kept. It prints each act `planned` and changes nothing,
@@ -690,6 +700,8 @@ verb's own name, and each noun takes what that verb takes.
 | `cargo prune` | the words `prune` takes | `prune` |
 | `deploy commit` | the words `deploy` takes | `deploy` |
 | `deploy backups` | the words `backups` takes | `backups` |
+| `deploy history` | the words `deploy history` takes | `deploy history` |
+| `deploy cancel` | the words `deploy cancel` takes | `deploy cancel` |
 | `backup snapshot` | nothing | `backup snapshot` |
 | `backup media` | nothing | `backup media` |
 | `backup drill` | nothing | `backup drill` |
@@ -1015,24 +1027,37 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 ## The hosted deploy tool
 
 - **One tool the tool host runs,** in bmo-pocket's call protocol 1 (bmo-pocket's `docs/mcp-host.md`,
-  「Placed tools」): the tool `deploy`, whose one entry `testbed/deploy` is shown to a session whose
-  record holds the capability `deploy`, and which puts a commit live for a session `deploy` refuses
-  (`docs/deploy.md`, 「The hosted deploy tool」). It serves no resources.
-- **Its arguments** are `repository`, `commit` and `why`, strings and required, `dry_run` and
-  `attach`, booleans, and `first`, a string; its input schema, beside its manifest, takes no other.
-- **Its manual,** `manual.md` beside its manifest, says how a supervisor calls it and when: the waiting
-  deployments read first, a repository put live once no related work is left, and what is done once a
-  deployment went live or did not.
+  「Placed tools」): the tool `deploy`, whose entries are each shown to a session whose record holds the
+  capability `deploy`, and which act for a session `deploy` refuses (`docs/deploy.md`, 「The hosted deploy
+  tool」). It serves no resources. Each entry has its own input schema and manual beside the manifest, and
+  each schema takes no argument but those named here.
+- **`testbed/deploy`** puts a commit live. Its arguments are `repository`, `commit` and `why`, strings and
+  required, `dry_run` and `attach`, booleans, and `first`, a string. Its manual, `manual.md`, says how a
+  supervisor calls it and when: the waiting deployments read first, a repository put live once no related
+  work is left, and what is done once a deployment went live or did not.
   `attach` starts nothing and answers the outcome of the newest deployment of the commit the testbed's
   record holds. `first` marks the deployment first in the deployment line with that reason, the
   session record's `holderName` as who; where a deployment of the same repository and commit already
   waits, the call raises it and follows it instead of starting another.
-- **Its answer** is text. A deployment that went live answers a first line beginning `live:`, naming the
-  commit and its subject. A deployment that did not, a refusal and arguments that do not read answer the
-  same text marked as an error, `isError`. A dry run answers what the verb said.
-- **Its entry declares `ends_at_stop`,** so a call of it holds neither the tool host's stop nor its
-  `quiet`. A call the host's stop ends is answered by the host as failed; the deployment goes on, and a
-  call with `attach` answers its outcome.
+- **`testbed/deploy_waiting`** puts every repository's waiting main branch live in one call, each repository
+  whose live commit is not its main branch's head (`docs/deploy.md`, 「Every waiting main put live:
+  `deploy_waiting`」). Its arguments are `why`, a string and required, and `dry_run`, a boolean.
+- **`testbed/deploy_cancel`** cancels a deployment of a repository and commit still waiting, through `deploy
+  cancel` (`docs/deploy.md`, 「A waiting deployment cancelled: `deploy_cancel`」). Its arguments are
+  `repository`, `commit` and `why`, strings and required.
+- **`testbed/deploy_history`** reads the deploy history as `deploy history` prints it. Its arguments are
+  `repository`, a string, and `limit`, a whole number. It is read-only, reached by `call`.
+- **`testbed/deploy_history_set` and `testbed/deploy_history_remove`** take any arguments and refuse every
+  call: the deploy history is the system's record, which nobody may change (`docs/deploy.md`, 「The deploy
+  history: `deploy_history`」).
+- **Its answers** are text. A deployment that went live answers a first line beginning `live:`, naming the
+  commit and its subject; `deploy_waiting` answers a line for each repository, `deploy_cancel` a first line
+  beginning `cancelled:`. A deployment that did not go live, a refusal and arguments that do not read
+  answer text marked as an error, `isError`; the refusals of `deploy_cancel` and of the history's changes
+  say who may act and the next step. A dry run answers what would be done.
+- **Its entries declare `ends_at_stop`,** so a call of one holds neither the tool host's stop nor its
+  `quiet`. A call the host's stop ends is answered by the host as failed; a deployment goes on, and a
+  call of `testbed/deploy` with `attach` answers its outcome.
 - **The testbed's own deployment places it** from the release's `tools/deploy/.placed/` into the tool
   host's registry, for the service `testbed`.
 
@@ -1372,7 +1397,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **`suite`:** the whole-suite run, change selection, the static and quick checks, the Cargo verb, the
   superseded removal and the prune.
 - **`deploy`:** releases, the link flip, unit links, the deploy run, the progress record, rollback
-  through the tree's and the services' hands, backups. The run asks its gate through a trait of its
+  through the tree's and the services' hands, backups, the deployment line with its first and cancel
+  marks, and the deploy history's lines. The run asks its gate through a trait of its
   own, which the binary answers with the suite crate's static check and suite, so `deploy` depends on
   no other crate of the testbed but `core` and `record`.
 - **`install`:** the install (`docs/install.md`): the presets file read and a preset resolved, a repository's
@@ -1398,8 +1424,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
     programs to stand in for and the directories to name, and answers the home and its `bin`;
     the consumer's own preload calls it once.
   - `scratch` hands a test a directory taken away as its file ends; `ids` holds the fixed ids.
-- **`tools/deploy`:** `deploy-tool`, the hosted deploy tool (「The hosted deploy tool」): its call
-  read, the checkout found in the registry, the verb run and its unit waited out, and the outcome answered.
+- **`tools/deploy`:** `deploy-tool`, the hosted deploy tool (「The hosted deploy tool」): each call
+  read and answered by its entry: the checkout found in the registry, the verb run and its unit waited out,
+  and the outcome answered.
 - **`test-support`:** the fixed ids a test names a user, a room, a message, an account, a worker and a
   unit by, the same values as the test kit's `ids`; a consumer's crate may take it as a
   dev-dependency.

@@ -115,6 +115,37 @@ fn the_deploy_verb_refuses_a_harness_s_shell_before_anything_is_done() {
   assert_eq!(std::fs::read_dir(scene.dir.path().join("runtime")).unwrap().count(), 0);
 }
 
+// "`deploy cancel` refuses a harness's shell, a name that is no deployment unit and a unit that is not running,
+// each naming who may act and the next step, and leaves no mark"
+#[test]
+fn a_cancel_from_a_harness_s_shell_or_of_no_waiting_unit_is_refused_and_leaves_no_mark() {
+  let scene = Scene::new("");
+  let bin = scene.dir.path().join("bin");
+
+  std::fs::create_dir_all(&bin).unwrap();
+  // No unit is active under the stand-in service manager.
+  install("#!/bin/sh\nexit 3\n", &bin.join("systemctl"));
+
+  let said = &DEPLOY.run;
+  let cancel = |unit: &str| ["deploy", "cancel", unit, "--why", "The batch is held"].map(str::to_owned);
+
+  for (unit, harness, refusal) in [
+    ("bmo-deploy-7", true, said.cancel_harness.clone()),
+    ("../bmo-deploy-7", false, said.cancel_unit.replace("{unit}", "../bmo-deploy-7")),
+    ("bmo-deploy-7", false, said.cancel_not_running.replace("{unit}", "bmo-deploy-7")),
+  ] {
+    let words = cancel(unit);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let env: &[(&str, &str)] = if harness { &[("CLAUDE_PID", "4242")] } else { &[] };
+    let refused = scene.run(&words, env, Some(&bin));
+
+    assert_eq!(refused.code, 2, "{unit}: {}", refused.err);
+    assert!(refused.err.contains(&refusal), "{unit}: {}", refused.err);
+  }
+
+  assert!(!scene.data.join("locks/deploy-line.cancel/bmo-deploy-7.json").exists());
+}
+
 // "the deployment called from anywhere goes to a unit of its own and ends at once"
 #[test]
 fn the_deployment_goes_to_a_unit_of_its_own_and_ends_at_once() {

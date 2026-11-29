@@ -1,11 +1,18 @@
-# What the hosted deploy tool does and says (docs/deploy.md, 「The hosted deploy tool」): the entry it
+# What the hosted deploy tool does and says (docs/deploy.md, 「The hosted deploy tool」): the entries it
 # answers, how it follows a deployment to its end, and the lines it answers with. A session reads the lines, so they
 # are English. Each `{name}` is filled in with what it names.
 
-# The one entry the tool answers, by its full name, as its manifest declares it.
-entry = "testbed/deploy"
 # The tool host's call protocol the tool speaks.
 protocol = 1
+
+# The entries the tool answers, by their full names, as its manifest declares them.
+[entries]
+deploy = "testbed/deploy"
+waiting = "testbed/deploy_waiting"
+cancel = "testbed/deploy_cancel"
+history = "testbed/deploy_history"
+history_set = "testbed/deploy_history_set"
+history_remove = "testbed/deploy_history_remove"
 
 [numbers]
 # How often the testbed's record is read for the deployment's course and its unit asked whether it is still
@@ -58,8 +65,8 @@ said_how = "run the same deploy verb from a shell outside a harness to read them
 arguments = "the arguments do not read: {why}"
 empty = "{argument} must not be empty"
 commit = "commit must be a commit's hexadecimal name of {shortest} to {longest} digits, not {commit}"
-no_registry = "the checkout registry {path} does not stand, so no checkout can be found"
-registry = "the checkout registry {path} does not read: {why}"
+no_registry = "the checkout registry {path} does not stand, so no checkout can be found; the administrator lists the machine's checkouts there, then call again"
+registry = "the checkout registry {path} does not read: {why}; the administrator mends it, then call again"
 unknown = "no checkout in {path} is named {repository}; the names its checkouts declare: {names}"
 unread = "the checkouts whose declaration does not read: {checkouts}"
 no_names = "none"
@@ -68,9 +75,30 @@ no_deploy = "{repository} at {root}: {why}"
 # A call with `attach` that finds nothing to attach to.
 attach_none = "the testbed's record holds no deployment of {repository} at {commit} to attach to"
 attach_unread = "the testbed's record {path} could not be read to attach: {why}"
+# What `deploy_waiting` says of each repository (docs/deploy.md, 「Every waiting main put live: `deploy_waiting`」):
+# {repository} its name, {live} its live commit, {head} its main branch's head, {said} what its deployment answered
+# or why it was passed over.
+waiting_answer = "{repository}: {said}"
+waiting_none = "{repository}: nothing waits, its main branch's head {head} is live"
+waiting_dry = "{repository}: waits: live {live}, main branch's head {head}; a call without dry_run puts it live"
+waiting_never = "{repository}: passed over: nothing of it is live on this machine, and putting a new service live is install --add, which only the owner approves; ask the supervisor to put it to the owner"
+waiting_head = "{repository}: passed over: its main branch's head could not be read: {why}; whoever works on the checkout mends its main branch, then call again"
+waiting_unread = "passed over: the checkouts whose declaration does not read: {checkouts}; whoever works on them mends their testbed.toml, then call again"
+waiting_passed = "passed over: {why}"
+waiting_empty = "the checkout registry {path} lists no repository deployed on this machine, so nothing waits"
+# What `deploy_cancel` says (docs/deploy.md, 「A waiting deployment cancelled: `deploy_cancel`」): {repository} and
+# {commit} the deployment asked for, {unit} its unit, {by} and {why} who cancelled it and why, {said} what the verb
+# said.
+cancel_none = "no deployment of {repository} at {commit} waits, so nothing is cancelled: one under way has begun and runs to its own end, and once it is live a session with the deploy capability takes it back by putting the commit before it live with testbed/deploy; read the waiting deployments with the testbed's status"
+cancel_refused = "{unit} could not be cancelled: {said}"
+cancelled = "cancelled: {repository} {commit} in {unit}, by {by}: {why}; nothing was built or written"
+cancel_begun = "not cancelled: {unit} took its turn before it read the cancel, so it has begun and runs to its own end; read its outcome with testbed/deploy and attach, and once it is live take it back by putting the commit before it live"
+cancel_unread = "whether {unit} began could not be read from the testbed's record: {why}; read it with testbed/deploy_history"
+# Who cancels where the session's record names no holder.
+nobody = "a session with no holder"
 # Requests the tool does not answer.
 request = "the request does not read: {why}"
 protocol = "the request speaks protocol {asked}, and this tool speaks {ours}"
-other_entry = "this tool answers {ours}, not {asked}"
+other_entry = "this tool answers {ours}, not {asked}; call one of those"
 no_resources = "this tool serves no resources"
 other_kind = "this tool answers calls alone"

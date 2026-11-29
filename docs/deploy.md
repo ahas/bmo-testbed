@@ -19,8 +19,9 @@
   suites of. A commit whose declaration does not read, names the repository otherwise, places the
   deploy root, the deploy tree or the data root elsewhere, or deploys nothing is refused with nothing
   changed; such a commit is deployed from a checkout brought to it.
-- **The hosted deploy tool** puts a commit live for a session the verb refuses, through the tool host
-  (「The hosted deploy tool」).
+- **The hosted deploy tool** puts a commit live for a session the verb refuses, puts every
+  repository's waiting main branch live in one call, cancels a waiting deployment and reads the deploy
+  history, through the tool host (「The hosted deploy tool」).
 - **`deploy remove`** takes a repository's deployment off the machine again (「Taking a repository off:
   `deploy remove`」).
 - **The `backups` verb** sends the backups deployments took to remote storage and keeps them rotated.
@@ -524,6 +525,21 @@ flowchart TD
   runs as; the hosted tool names the session's holder. Why is the English reason given. The deployment
   says both on a line once it is marked, its waiting lines name them, and `status` shows them beside
   its ticket.
+- **A deployment still waiting is cancelled** by `deploy cancel <unit> --why <why>`, naming its unit as
+  the raise does. A deployment waits, and may be cancelled, until it holds both its turns and has begun
+  its progress record: up to then it has built, restarted and written nothing. The cancel leaves a mark
+  for the unit beside the line's lock, `deploy-line.cancel/<unit>.json` under the same `locks/`, saying
+  who cancelled it, why and when. The deployment reads it at each look while it waits for its deploy
+  root's turn or in the line, which come at the line's pace, and once more as its turns come, before its
+  gate. Reading it, it says on a line who cancelled it and why, lets both turns go, writes nothing into
+  its progress record or the testbed's record and exits 2; a later commit left for it goes with it. The
+  mark is taken away as the deployment ends, and a cancel takes away the marks of units no longer
+  running first. A cancel is refused, with nothing left behind, for a name that is no deployment unit,
+  a unit that is not running, the one holding the line and one the testbed's record already holds,
+  since those have begun and run to their own end, and one cancelled already. Each refusal names who
+  may act and what to do next. Who is the `--by` given, else the account the verb runs as; the hosted
+  tool names the session's holder. It is refused from a harness's shell, as the deployment is (「What
+  it refuses」): a session cancels through the hosted tool.
 - **`status` lists the line as it will serve it,** after the lanes and the close line (`docs/boundary.md`,
   「`status`」): the deployment holding it, then every deployment waiting, each with its repository, its
   commit, its unit, how long ago it asked, its first mark where it has one, and whether it waits in the line
@@ -579,9 +595,21 @@ flowchart TD
   tool, which the tool host runs outside every harness (bmo-pocket's `docs/mcp-host.md`, 「Placed
   tools」), and a session calls it through `bmo use`, waiting for its answer, or with `--async` going on
   and woken by it once the deployment has ended.
-- **Its full name is `testbed/deploy`:** the namespace `testbed` and the entry `deploy`, shown only to a
-  session whose record holds the capability `deploy`. The entry acts, so the toolbook reaches it by
-  `act`. A call waits for its deployment however long it takes; its manifest names no span.
+- **It is one tool, `deploy`, of six entries under the namespace `testbed`,** each shown only to a session
+  whose record holds the capability `deploy`, so whoever may put a commit live is whoever may use any of
+  them, and nobody else:
+  - `testbed/deploy` puts one commit live (below);
+  - `testbed/deploy_waiting` puts every repository's waiting main branch live in one call (「Every waiting
+    main put live: `deploy_waiting`」);
+  - `testbed/deploy_cancel` cancels one waiting deployment (「A waiting deployment cancelled:
+    `deploy_cancel`」);
+  - `testbed/deploy_history` reads the deploy history, and `testbed/deploy_history_set` and
+    `testbed/deploy_history_remove` refuse to change it (「The deploy history: `deploy_history`」).
+
+  Each entry has its own input schema and manual beside the manifest. The entries that act are reached by
+  `act`, and `deploy_history` by `call`. A call waits for what it follows however long it takes; the
+  manifest names no span.
+- **What follows, up to the entries' own sections below, is `testbed/deploy`'s.**
 - **Its arguments,** stated by the input schema beside its manifest:
 
   | Argument | Type | Meaning |
@@ -655,8 +683,63 @@ flowchart TD
   - with `attach`, a commit of which the record holds no deployment of the repository, or a record that
     cannot be read.
 - **The testbed's own deployment places it,** before the flip: the tool's executable, its manifest and
-  its input schema are copied into the release's `tools/deploy/.placed/`, which is put into the tool
-  host's registry for the service `testbed` with the capability `deploy` allowed.
+  its entries' input schemas and manuals are copied into the release's `tools/deploy/.placed/`, which is
+  put into the tool host's registry for the service `testbed` with the capability `deploy` allowed.
+- **Every entry ends with its host's stop** (`ends_at_stop`), for the reason `testbed/deploy` does.
+
+### Every waiting main put live: `deploy_waiting`
+
+- **A repository's main waits where its head is not live.** For the supervisor who puts commits live in
+  batches, one call puts every waiting one live: for each checkout of the machine's registry whose
+  declaration reads and deploys, whose deploy record names a live commit, and whose main branch's head
+  (`docs/declaration.md`, 「The main branch's head」, the remote asked first) is neither that commit nor
+  carried by it, that head waits. A repository the registry lists under one name in more than one
+  checkout is passed over, said as `testbed/deploy` refuses it. A repository with no live release is
+  never put live by it: adding a service to the machine is `install --add`, the owner's alone.
+- **Its arguments:** `why`, a required English string naming the batch, handed to each deployment as
+  `--message`, and `dry_run`, a boolean, which says what waits and starts nothing.
+- **It starts every waiting repository's deployment first, then follows each to its end,** each as
+  `testbed/deploy` does with the head as its commit and the same environment, binary and checkout, so
+  the deployment line takes them in its own order and a deployment of the same commit already standing
+  is followed rather than started again. Starting them all before following any means a deployment
+  of the tool host itself, which ends the call at its stop, leaves every other one started.
+- **What it answers:** a line for each repository of the registry, in name order: `live:` with the
+  commit where it went live, `not live:` with what `testbed/deploy` answers where it did not, `waits:`
+  with the live commit and the head on a dry run, `nothing waits` where its head is live, and the reason
+  where it was passed over. The answer is an error where any deployment it started or followed did not go
+  live; a dry run, a repository passed over and a call where nothing waits make it none.
+- **What it refuses,** before anything starts: arguments that are not its shape or an empty `why`, and a
+  registry that does not stand or does not read, naming the administrator as who mends it.
+
+### A waiting deployment cancelled: `deploy_cancel`
+
+- **It cancels one deployment of a repository and commit that waits** for its deploy root's turn or in
+  the line (「The deployment line」): its arguments are `repository`, `commit` and `why`, strings and
+  required, read as `testbed/deploy` reads them.
+- **It finds the waiting deployment's unit by its ticket** and runs `deploy cancel` in the checkout with
+  that unit, the reason and `--by` naming the session record's `holderName`, in the environment
+  `testbed/deploy` runs the verb in. It then asks the unit every few seconds until it has ended.
+- **What it answers:** `cancelled:` with the repository, the commit, the unit, who and why, where the unit
+  ended with the testbed's record holding no deployment of it; an error saying it had begun and runs to
+  its own end where the record holds one, since it took its turn before it read the mark.
+- **What it refuses,** each saying who may act and the next step: arguments that are not its shape, the
+  refusals `testbed/deploy` makes of the repository, a commit no deployment of the repository waits for,
+  since one under way is no longer waiting and nothing waits otherwise, and whatever `deploy cancel`
+  refuses, with what it said.
+
+### The deploy history: `deploy_history`
+
+- **The deploy history is the testbed's record of deployments,** written by each deployment as it runs.
+  It is made by the system, so nobody changes it or takes a deployment out of it: not a session, not a
+  job, not the supervisor and not the administrator through any verb or entry.
+- **`testbed/deploy_history` reads it** as `deploy history` prints it (`docs/boundary.md`, `deploy`):
+  the deployments newest first, one a line. Its arguments are `repository`, a string, one repository's,
+  named with or without a leading `bmo-`, and `limit`, a whole number, 20 where none is given and 200 at
+  most. A record that cannot be read answers an error naming why.
+- **`testbed/deploy_history_set` and `testbed/deploy_history_remove` refuse whatever they are handed,**
+  as `deploy history set` and `deploy history remove` do: an error saying the history is the system's
+  record that nobody may change, and that the next step is to put the wanted commit live with
+  `testbed/deploy`, a deployment taken back being the deployment of the commit before it.
 
 ## What the deploy run does, in order
 
@@ -1043,7 +1126,8 @@ flowchart TD
 ## What it refuses
 
 - **A harness's shell.** A process a harness started, `CLAUDE_PID` set, is refused before anything is
-  done. A harness's session deploys through the hosted tool (「The hosted deploy tool」).
+  done, by the deployment and by `deploy cancel` alike. A harness's session deploys and cancels through
+  the hosted tool (「The hosted deploy tool」).
 - **A checkout with uncommitted changes to tracked files,** where the run takes the checkout's own
   `HEAD`; a run handed `--commit` reads nothing of the open files.
 - **A commit the remote has never seen.** A commit only on this machine can never be fetched again if

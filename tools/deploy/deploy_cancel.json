@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repository", "commit", "why"],
+  "properties": {
+    "repository": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The repository of the waiting deployment, by the name its checkout's testbed.toml declares, with or without a leading bmo-."
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{4,64}$",
+      "description": "The commit the waiting deployment asks for, by its hexadecimal name, whole or shortened."
+    },
+    "why": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Why it is cancelled, in English. The deployment says it, with the session's holder as who cancelled it."
+    }
+  }
+}

@@ -26,7 +26,8 @@ use bmo_testbed_deploy::deployment::{
   LaidUnits, Machine, Passed, SuitePassed, deploy as deploy_run, iso, passed_before,
 };
 use bmo_testbed_deploy::line::{
-  DeployLine, DeployTicket, FirstMark, RaiseAsk, RootTurn, raise_first as raise_first_in_line,
+  CancelMark, DeployLine, DeployTicket, FirstMark, MarkAsk, RootTurn, cancel_waiting,
+  raise_first as raise_first_in_line,
 };
 use bmo_testbed_deploy::progress::DEPLOY_PROGRESS_VARIABLE;
 use bmo_testbed_deploy::release::primary_checkout;
@@ -52,7 +53,7 @@ use crate::home_of;
 use crate::placement::{BenchFor, FarEnd, MachinePlacement, Ordered, PLACEMENT_VARIABLE, ReadyBench};
 use crate::recorded::suite_record;
 use crate::suite::repository;
-use crate::words::{BINARY, DeployFlags, FirstArgs, RemoveArgs};
+use crate::words::{BINARY, CancelArgs, DeployFlags, FirstArgs, RemoveArgs};
 
 /// The gate a deployment passes: the declared static check over the range from what was live, then the
 /// suite over the same range, what failed run once more, unless the deployment left the suite out; nothing
@@ -839,7 +840,7 @@ fn attach(args: &DeployFlags, standing: &DeployTicket, env: &Env) -> u8 {
   if let Some(why) = &args.first {
     let mark = FirstMark::now(&who(args.by.as_deref(), env), why);
 
-    match raise_unit(unit, mark) {
+    match mark_unit(unit, mark, raise_first_in_line) {
       Ok(line) | Err(line) => println!("{line}"),
     }
   }
@@ -884,8 +885,13 @@ fn recorded_in(record: &Record, unit: &str) -> Result<bool, String> {
   }
 }
 
-// A waiting deployment raised to first in the machine's line by its unit: the line saying so, or the refusal.
-fn raise_unit(unit: &str, mark: FirstMark) -> Result<String, String> {
+// A mark left for a waiting deployment in the machine's line by its unit, a raise or a cancel as `leave` makes it:
+// the line saying so, or the refusal.
+fn mark_unit(
+  unit: &str,
+  mark: FirstMark,
+  leave: fn(&MarkAsk<'_>) -> Result<String, String>,
+) -> Result<String, String> {
   let line = DeployLine::under(&data_root());
   let running = |unit: &str| {
     unit.starts_with(DEPLOY_UNIT_PREFIX)
@@ -893,7 +899,7 @@ fn raise_unit(unit: &str, mark: FirstMark) -> Result<String, String> {
   };
   let recorded = |unit: &str| Record::open(&data_root()).and_then(|record| recorded_in(&record, unit));
 
-  raise_first_in_line(&RaiseAsk {
+  leave(&MarkAsk {
     line: &line.lock,
     unit,
     mark,
@@ -907,7 +913,29 @@ fn raise_unit(unit: &str, mark: FirstMark) -> Result<String, String> {
 pub fn raise_first(args: &FirstArgs) -> u8 {
   let env = process_env();
 
-  match raise_unit(&args.unit, FirstMark::now(&who(args.by.as_deref(), &env), &args.why)) {
+  match mark_unit(
+    &args.unit,
+    FirstMark::now(&who(args.by.as_deref(), &env), &args.why),
+    raise_first_in_line,
+  ) {
+    Ok(line) => {
+      println!("{line}");
+      0
+    }
+    Err(why) => refused(&why),
+  }
+}
+
+/// `deploy cancel`: a waiting deployment cancelled before its gate by its unit (docs/deploy.md, 「The deployment
+/// line」); refused from a harness's shell, and a refusal exits 2.
+pub fn cancel(args: &CancelArgs) -> u8 {
+  let env = process_env();
+
+  if harness_pid(&env).is_some() {
+    return refused(&DEPLOY.run.cancel_harness);
+  }
+
+  match mark_unit(&args.unit, CancelMark::now(&who(args.by.as_deref(), &env), &args.why), cancel_waiting) {
     Ok(line) => {
       println!("{line}");
       0
