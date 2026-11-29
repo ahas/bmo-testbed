@@ -31,7 +31,8 @@ fn unit_files() -> Vec<String> {
 }
 
 #[test]
-fn the_repositorys_deployment_keeps_the_prune_the_data_backup_the_nightly_round_and_their_timers() {
+fn the_repositorys_deployment_keeps_the_prune_the_data_backup_the_nightly_round_the_nightly_publish_and_their_timers()
+ {
   let repo = Repository::read(&root()).unwrap();
   let files = unit_files();
   let read = |path: &str| std::fs::read_to_string(root().join(path)).unwrap_or_default();
@@ -66,6 +67,8 @@ fn the_repositorys_deployment_keeps_the_prune_the_data_backup_the_nightly_round_
       "units/bmo-data-backup.service",
       "units/bmo-data-backup.timer",
       "units/bmo-deploy.slice",
+      "units/bmo-nightly-publish.service",
+      "units/bmo-nightly-publish.timer",
       "units/bmo-nightly-suites.service",
       "units/bmo-nightly-suites.timer",
       "units/bmo-suite.slice",
@@ -73,10 +76,13 @@ fn the_repositorys_deployment_keeps_the_prune_the_data_backup_the_nightly_round_
     ]
   );
   assert!(files.iter().all(|file| globs.iter().any(|glob| glob.matches(file))), "{files:?}");
-  assert_eq!(
-    marked_units(&files, &read, ".timer", UnitMark::Timer),
-    timers.iter().map(|(timer, _, _)| *timer).collect::<Vec<_>>()
-  );
+  // The nightly channel's publishing runs the deploy tree's packaging script rather than a verb of the binary.
+  let publish = "units/bmo-nightly-publish.timer";
+  let mut marked: Vec<&str> = timers.iter().map(|(timer, _, _)| *timer).collect();
+
+  marked.push(publish);
+  marked.sort();
+  assert_eq!(marked_units(&files, &read, ".timer", UnitMark::Timer), marked);
 
   let places = DeployPlaces::of(&repo, &Env::from([("HOME".to_owned(), "/account".to_owned())])).unwrap();
 
@@ -91,6 +97,13 @@ fn the_repositorys_deployment_keeps_the_prune_the_data_backup_the_nightly_round_
     assert!(started.ends_with(verb), "{started}");
   }
 
+  assert_eq!(timer_service(publish.trim_start_matches("units/")), "bmo-nightly-publish.service");
+
+  let unit = read("units/bmo-nightly-publish.service");
+  let program = unit_program(&unit).unwrap().replace("%h", "/account");
+
+  assert_eq!(PathBuf::from(program), places.deploy_dir.join("packaging/nightly.sh"));
+  assert!(root().join("packaging/nightly.sh").is_file());
   assert!(repo.declaration.build.binaries.unwrap().contains(&"bmo-testbed".to_owned()));
 }
 

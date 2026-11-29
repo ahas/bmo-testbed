@@ -95,5 +95,6 @@ brain="$HOME/.local/share/bmo-brain/deploy/bin/bmo-brain"
 # every artifact keeps, the units the deployment links, and the deploy tool's own folder.
 [artifact]
 keep = ["units", "tools/deploy"]
-# A person's machine builds nothing and runs no suite, so the build directory's prune and the nightly round stay out.
-drop = ["units/bmo-cargo-prune.*", "units/bmo-nightly-suites.*"]
+# A person's machine builds nothing, runs no suite and publishes nothing, so the build directory's prune, the nightly
+# round and the nightly channel's publishing stay out.
+drop = ["units/bmo-cargo-prune.*", "units/bmo-nightly-suites.*", "units/bmo-nightly-publish.*"]

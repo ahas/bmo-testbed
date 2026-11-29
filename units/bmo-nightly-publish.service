@@ -1,0 +1,15 @@
+[Unit]
+Description=Nightly channel: every repository of the set packed at its main branch's head where its suite passed there, and published with the bmo package
+# docs/artifacts.md, 「The channel」. Started by its timer each morning, after the nightly round has run the suites
+# whose passed runs gate it; its settings stand in the environment file below.
+
+[Service]
+Type=oneshot
+# docs/deploy.md, 「The slices」.
+Slice=bmo-suite.slice
+# The deploy tree, whose script and binary it runs.
+WorkingDirectory=%h/.local/share/bmo-testbed/deploy
+ExecStart=%h/.local/share/bmo-testbed/deploy/packaging/nightly.sh
+Environment=PATH=%h/.local/bin:%h/.bun/bin:%h/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+EnvironmentFile=-%h/.local/share/bmo/data/env/testbed.env
+Nice=10

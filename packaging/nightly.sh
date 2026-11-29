@@ -1,0 +1,103 @@
+#!/bin/sh
+# The nightly channel laid whole (docs/artifacts.md, 「The channel」): every repository of the set's presets file whose
+# declaration holds an `[artifact]` table packed at its main branch's head and signed, the `bmo` package built from
+# the testbed's artifact, and both published by publish.sh. A head with no passed run of its whole suite is left at
+# the artifact the channel already holds, unless `--ungated` names a channel laid by hand.
+# Usage: nightly.sh [--ungated]
+set -eu
+
+ungated=
+[ "${1:-}" = "--ungated" ] && ungated=1
+
+here="$(cd "$(dirname "$0")" && pwd)"
+data="${BMO_DATA_DIR:-$HOME/.local/share/bmo/data}"
+testbed="$here/../bin/bmo-testbed"
+[ -x "$testbed" ] || testbed="$(command -v bmo-testbed)"
+
+# A setting from the environment, else from the machine's testbed environment file: each line's key before its first
+# `=` and its value verbatim after it, never sourced, so a value stands as it is written.
+setting() {
+  eval "value=\${$1:-}"
+  if [ -z "$value" ] && [ -f "$data/env/testbed.env" ]; then
+    value="$(sed -n "s/^$1=//p" "$data/env/testbed.env" | tail -n 1)"
+  fi
+  printf '%s' "$value"
+}
+
+set_dir="$(setting BMO_TESTBED_SET)"
+host="$(setting BMO_PACKAGE_HOST_DIR)"
+gpg_key="$(setting BMO_PACKAGE_GPG_KEY)"
+BMO_PACKAGE_MAINTAINER="$(setting BMO_PACKAGE_MAINTAINER)"
+export BMO_PACKAGE_MAINTAINER
+signing="$data/env/artifact-signing.key"
+gnupg="$data/env/pkg-gnupg"
+case "$set_dir" in "~/"*) set_dir="$HOME/${set_dir#"~/"}" ;; esac
+
+missing=
+[ -n "$set_dir" ] && [ -f "$set_dir/presets.toml" ] || missing="$missing BMO_TESTBED_SET"
+[ -n "$host" ] && [ -d "$host" ] || missing="$missing BMO_PACKAGE_HOST_DIR"
+[ -n "$gpg_key" ] || missing="$missing BMO_PACKAGE_GPG_KEY"
+[ -n "$BMO_PACKAGE_MAINTAINER" ] || missing="$missing BMO_PACKAGE_MAINTAINER"
+[ -f "$signing" ] || missing="$missing env/artifact-signing.key"
+[ -d "$gnupg" ] || missing="$missing env/pkg-gnupg"
+if [ -n "$missing" ]; then
+  echo "nightly publish: missing:$missing; nothing published" >&2
+  exit 1
+fi
+
+# One publishing at a time on the machine.
+mkdir -p "$data/locks"
+exec 9> "$data/locks/nightly-publish.lock"
+if ! flock -n 9; then
+  echo "nightly publish: another publishing holds the lock; nothing published" >&2
+  exit 1
+fi
+
+work="$data/testbed/nightly-publish"
+rm -rf "$work"
+mkdir -p "$work/artifacts" "$work/deb"
+
+# Each repository of the presets file, by its name and its folder in the set.
+py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
+"$py" -I -c '
+import sys, tomllib
+for entry in tomllib.load(open(sys.argv[1], "rb"))["repository"]:
+    print(entry["name"], entry["folder"])
+' "$set_dir/presets.toml" > "$work/repositories"
+
+packed=0
+left=""
+while read -r name folder; do
+  checkout="$set_dir/$folder"
+  [ -d "$checkout/.git" ] || [ -f "$checkout/.git" ] || { left="$left $name(no checkout)"; continue; }
+  git -C "$checkout" fetch -q origin 2> /dev/null || { left="$left $name(fetch failed)"; continue; }
+  head="$(git -C "$checkout" rev-parse -q --verify origin/main 2> /dev/null)" || { left="$left $name(no main)"; continue; }
+  # A repository that declares no artifact is no unit of a channel.
+  git -C "$checkout" show "$head:testbed.toml" 2> /dev/null |
+    "$py" -I -c 'import sys, tomllib; sys.exit(0 if "artifact" in tomllib.loads(sys.stdin.read()) else 1)' 2> /dev/null ||
+    continue
+  if [ -z "$ungated" ] && ! (cd "$checkout" && "$testbed" passed --commit "$head" > /dev/null 2>&1); then
+    left="$left $name(suite not passed at ${head%"${head#???????????}"})"
+    continue
+  fi
+  if (cd "$checkout" && "$testbed" pack --commit "$head" --key "$signing" --out "$work/artifacts") > "$work/pack-$name.log" 2>&1; then
+    packed=$((packed + 1))
+    echo "packed $name at $(printf '%.12s' "$head")"
+  else
+    left="$left $name(pack failed: $work/pack-$name.log)"
+  fi
+done < "$work/repositories"
+
+# The package from the testbed's artifact: the one packed now, else the one the channel holds.
+testbed_artifact="$(ls "$work"/artifacts/bmo-testbed-*-x86_64.tar.zst 2> /dev/null | head -n 1)"
+if [ -z "$testbed_artifact" ]; then
+  held="$host/units/nightly/bmo-testbed.json"
+  [ -f "$held" ] || { echo "nightly publish: no testbed artifact packed or held; nothing published" >&2; exit 1; }
+  testbed_artifact="$host/units/nightly/$(jq -r .file "$held")"
+fi
+deb="$("$here/build-deb.sh" "$testbed_artifact" "$work/deb")"
+
+"$here/publish.sh" nightly "$work/artifacts" "$set_dir/presets.toml" "$deb" "$host" "$gnupg" "$gpg_key"
+echo "nightly publish: $packed repositories packed"
+[ -z "$left" ] || echo "nightly publish: left at the channel's own artifact:$left"
+rm -rf "$work/artifacts"
