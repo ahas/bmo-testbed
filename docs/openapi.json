@@ -1434,6 +1434,7 @@
     "notice",
     "install",
     "upgrade",
+    "remove",
     "pack",
     "supervise"
   ],
