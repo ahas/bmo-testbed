@@ -69,7 +69,9 @@ impl Install<'_> {
     let mut targets: BTreeMap<String, String> = BTreeMap::new();
 
     for name in resolved.clone.iter().chain(&resolved.units) {
-      if let Some(target) = self.move_checkout(index, presets, name, nightly, &rerun) {
+      let unit = resolved.units.contains(name);
+
+      if let Some(target) = self.move_checkout(index, presets, name, unit, nightly, &rerun) {
         targets.insert(name.clone(), target);
       }
     }
@@ -145,6 +147,7 @@ impl Install<'_> {
     index: &Path,
     presets: &PresetsFile,
     name: &str,
+    unit: bool,
     nightly: bool,
     rerun: &str,
   ) -> Option<String> {
@@ -153,8 +156,9 @@ impl Install<'_> {
     let step = format!("checkout:{name}");
     let path = checkout.display().to_string();
 
-    // From a channel, the target is the commit the channel's manifest names, unpacked in place of the one held.
-    if let Some(channel) = self.ask.artifacts.clone() {
+    // From a channel, a unit's target is the commit the channel's manifest names, unpacked in place of the one
+    // held; a repository the install only checks out, which the channel packs no artifact of, moves by git.
+    if let Some(channel) = self.ask.artifacts.clone().filter(|_| unit) {
       return self.move_artifact(&channel, name, &checkout, &step, rerun);
     }
 

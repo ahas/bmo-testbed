@@ -958,6 +958,57 @@ fn an_install_from_a_channel_unpacks_each_artifact_and_deploys_it_with_nothing_c
 }
 
 #[test]
+fn an_install_from_a_channel_clones_a_library_the_channel_packs_no_artifact_of() {
+  let ground = ground();
+  let machine = Stand::default();
+  let channel = channel(&ground);
+  // A base library the preset only checks out: the channel holds no manifest of it.
+  let presets = PRESETS.replace(
+    "[preset.solo]\nsummary = \"Both.\"\n",
+    "[[repository]]\nname = \"library\"\nfolder = \"base/library\"\nurl = \"https://example.invalid/library.git\"\n\n[preset.solo]\nsummary = \"Both.\"\nclone = [\"library\"]\n",
+  );
+
+  assert_ne!(presets, PRESETS);
+  std::fs::write(channel.join("presets.toml"), presets).unwrap();
+  std::fs::remove_dir_all(ground.index.join("services")).unwrap();
+  std::fs::create_dir_all(ground.data_root.join("env")).unwrap();
+  std::fs::write(ground.data_root.join("env/one-owner"), "owner\n").unwrap();
+  std::fs::write(ground.data_root.join("env/two.minted"), "minted\n").unwrap();
+
+  let ran = |mode: Mode| {
+    let mut asked = ask(&ground, mode, false);
+
+    asked.index = None;
+    asked.prefix = ground.data_root.join("install/index");
+    asked.artifacts = Some(channel.display().to_string());
+
+    let mut lines = Vec::new();
+    let mut say = |line: &Line| lines.push(line.clone());
+    let outcome = Install::new(asked, &machine, &mut say).run();
+
+    (outcome, lines)
+  };
+
+  let (outcome, lines) = ran(solo());
+  let printed: Vec<String> = lines.iter().map(Line::json).collect();
+
+  assert_eq!(outcome, Outcome::Done, "{printed:#?}");
+  assert_eq!(status_of(&lines, "clone:library").unwrap().status, Status::Ok);
+  assert!(
+    ground.data_root.join("install/index/base/library/.git").is_dir(),
+    "cloned from its address"
+  );
+  assert!(ground.data_root.join("install/index/services/one").join(ARTIFACT_MARK).is_file());
+
+  // The upgrade moves the library by git and the units by the channel.
+  let (outcome, lines) = ran(Mode::Upgrade { nightly: true });
+  let printed: Vec<String> = lines.iter().map(Line::json).collect();
+
+  assert_eq!(outcome, Outcome::Done, "{printed:#?}");
+  assert_ne!(status_of(&lines, "checkout:library").unwrap().status, Status::Failed);
+}
+
+#[test]
 fn an_upgrade_from_a_channel_moves_each_artifact_to_the_channel_s_commit_and_deploys_it() {
   let ground = ground();
   let machine = Stand::default();

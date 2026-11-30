@@ -577,7 +577,11 @@ impl<'a> Install<'a> {
       let step = format!("clone:{name}");
       let values = [("name", name.as_str()), ("url", entry.url.as_str()), ("path", shown.as_str())];
 
-      if let Some(channel) = self.ask.artifacts.clone() {
+      // A unit is taken from the channel's artifact; a repository the preset only checks out, a base library or a
+      // content set the channel packs no artifact of, is cloned from its address.
+      let channel = self.ask.artifacts.clone().filter(|_| resolved.units.contains(name));
+
+      if let Some(channel) = channel {
         let values = [("name", name.as_str()), ("url", channel.as_str()), ("path", shown.as_str())];
 
         if stands(&path) && self.channel_holds(&channel, name, &path) {
