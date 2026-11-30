@@ -27,6 +27,7 @@ pub struct UsageWords {
   pub deploy: String,
   pub deploy_first: String,
   pub deploy_cancel: String,
+  pub remove: String,
   pub deploy_history: String,
   pub backups: String,
   pub backup: String,

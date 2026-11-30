@@ -54,6 +54,9 @@ pub enum Verb {
   Notice(NoticeArgs),
   Install(InstallArgs),
   Upgrade(UpgradeArgs),
+  /// The repository's deployment taken off this machine, as `deploy remove` takes it: its removal steps, its units
+  /// and its deploy tree, the data root kept.
+  Remove(RemoveArgs),
   /// A repository's release built once and packed as an artifact (docs/artifacts.md).
   Pack(PackArgs),
   Supervise(SuperviseArgs),
@@ -727,6 +730,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     .mut_subcommand("notice", |verb| verb.override_help(usage(&said.notice)))
     .mut_subcommand("install", |verb| verb.override_help(usage(&INSTALL.usage)))
     .mut_subcommand("upgrade", |verb| verb.override_help(usage(&INSTALL.upgrade_usage)))
+    .mut_subcommand("remove", |verb| verb.override_help(usage(&said.remove)))
     .mut_subcommand("supervise", |verb| {
       ["serve", "status", "env", "stop-all"]
         .iter()

@@ -1115,7 +1115,8 @@ flowchart TD
 ## Taking a repository off: `deploy remove`
 
 - **`deploy remove` takes a repository's deployment off the machine it runs on,** run in the
-  repository's checkout like the deployment itself. It is the inverse of what deployments laid: what
+  repository's checkout like the deployment itself; `remove` is the same verb under its own name, which `bmo remove`
+  reaches. It is the inverse of what deployments laid: what
   the repository's own removal steps undo of its own (a standing line it declared in another service,
   a registration it made), the unit links into its deploy tree, and the deploy tree.
 - **It plans by default and changes nothing:** every act it would make is printed `planned`, one line

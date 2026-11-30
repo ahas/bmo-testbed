@@ -278,6 +278,15 @@ already first.
 
 --why  why it goes first, in English
 --by   who raises it; the account this runs as where none is named"""
+remove = """
+usage: {verb} remove [--yes]
+
+Takes the repository whose checkout it runs in off this machine, the same as deploy remove (docs/deploy.md,
+「Taking a repository off: `deploy remove`」): the removal steps its live release declares, its units and its
+deploy tree, the data root kept. Planned by default, each act printed planned; --yes makes them. Exits 2 from
+a harness's shell and for a repository that deploys nothing.
+"""
+
 deploy_cancel = """
 usage: {verb} deploy cancel <unit> --why <why> [--by <who>]
 

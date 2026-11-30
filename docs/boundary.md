@@ -709,6 +709,7 @@ verb's own name, and each noun takes what that verb takes.
 | `backup prune` | the words `backup prune` takes | `backup prune` |
 | `install` | the words `install` takes | `install` |
 | `upgrade` | the words `upgrade` takes | `upgrade` |
+| `remove` | the words `deploy remove` takes | `remove`, the same as `deploy remove` |
 
 ## The environment
 

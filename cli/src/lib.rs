@@ -475,6 +475,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
     Verb::Notice(args) => notice::notice(&args.event),
     Verb::Install(args) => install::install(&args),
     Verb::Upgrade(args) => install::upgrade(&args),
+    Verb::Remove(args) => deploy::remove(&args),
     Verb::Pack(args) => pack::pack(&args),
     Verb::Supervise(args) => supervise::supervise(args.word),
     Verb::Nouns => print_nouns(),
