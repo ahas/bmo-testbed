@@ -18,6 +18,8 @@ name = "bmo-testbed"
 path = "src/main.rs"
 
 [dependencies]
+# The road this service answers on beside its port, and the road its calls take.
+bmo-app-transport = { workspace = true, features = ["serve"] }
 axum.workspace = true
 bmo-testbed-backup = { path = "../backup" }
 bmo-testbed-client = { path = "../client" }

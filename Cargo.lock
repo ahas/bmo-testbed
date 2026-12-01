@@ -329,10 +329,20 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "bmo-app-manifest",
+ "bmo-app-transport",
  "bmo-chain",
  "reqwest",
  "serde",
  "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "bmo-app-transport"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "reqwest",
  "tokio",
 ]
 
@@ -382,6 +392,7 @@ name = "bmo-testbed-cli"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "bmo-app-transport",
  "bmo-testbed-backup",
  "bmo-testbed-client",
  "bmo-testbed-core",
@@ -414,6 +425,7 @@ dependencies = [
 name = "bmo-testbed-client"
 version = "0.0.0"
 dependencies = [
+ "bmo-app-transport",
  "reqwest",
  "schemars",
  "serde",
@@ -522,6 +534,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "bmo-app-service",
+ "bmo-app-transport",
  "bmo-testbed-client",
  "bmo-testbed-core",
  "bmo-testbed-record",

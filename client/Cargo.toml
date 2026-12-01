@@ -8,10 +8,12 @@ license.workspace = true
 
 [features]
 default = ["http"]
-# The HTTP client; a crate taking the types alone leaves it out.
-http = ["dep:reqwest"]
+# The HTTP client, road included; a crate taking the types alone leaves both out.
+http = ["dep:reqwest", "dep:bmo-app-transport"]
 
 [dependencies]
+# The road a call to the testbed service takes within one machine.
+bmo-app-transport = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 schemars.workspace = true
 serde.workspace = true

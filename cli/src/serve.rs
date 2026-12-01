@@ -134,7 +134,11 @@ pub fn serve(args: &ServeArgs, data_root: &Path, env: Env) -> u8 {
       Duration::from_millis(SERVICE.queue_poll_milliseconds),
     ));
 
-    match axum::serve(listener, router(ground)).with_graceful_shutdown(stopped()).await {
+    // Both roads answer this router: the address bound, and the machine's socket beside its port.
+    match bmo_app_transport::serving(listener, router(ground))
+      .with_graceful_shutdown(stopped())
+      .await
+    {
       Ok(()) => 0,
       Err(why) => {
         unbound(&why);

@@ -54,11 +54,17 @@ pub struct TestbedClient {
 }
 
 impl TestbedClient {
+  /// The client of the service at `base`: calls take the road the base's transport gives that
+  /// address, the service's socket where one answers beside its port on this machine, the address
+  /// itself everywhere else.
   pub fn new(base: impl Into<String>, token: impl Into<String>) -> Self {
+    let base = base.into().trim_end_matches('/').to_owned();
+    let http = bmo_app_transport::client(&base).expect("a client with no proxy set always builds");
+
     Self {
-      base: base.into().trim_end_matches('/').to_owned(),
+      base,
       token: token.into(),
-      http: reqwest::Client::new(),
+      http,
     }
   }
 

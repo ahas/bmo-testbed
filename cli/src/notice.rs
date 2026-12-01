@@ -55,10 +55,14 @@ impl Receiver {
   /// was queued as, or the line saying why it was not.
   pub async fn queued(&self, event: &str, fact: Value) -> Result<String, String> {
     let said = policy();
-    let client = reqwest::Client::builder()
-      .timeout(Duration::from_secs(said.seconds))
-      .build()
-      .map_err(|why| self.unreached(event, why.to_string()))?;
+    // The road is the base's: the receiver's socket where one answers beside the port of its
+    // address on this machine, the address itself everywhere else.
+    let client = bmo_app_transport::apply(
+      reqwest::Client::builder().timeout(Duration::from_secs(said.seconds)),
+      &self.address,
+    )
+    .build()
+    .map_err(|why| self.unreached(event, why.to_string()))?;
     let owner = self.answered(event, client.get(self.at(&said.owner_route))).await?;
     let Some(room) = owner.get("room").and_then(Value::as_i64) else {
       return Err(fill_marks(

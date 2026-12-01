@@ -683,7 +683,9 @@ impl HttpPlacement {
       front: stands_at_front(ask.env),
       next: stands_next(ask.env),
     };
-    let client = reqwest::Client::new();
+    // The endpoint is named by the deployment: a loopback one is reached by its socket where one
+    // answers beside its port on this machine, an endpoint elsewhere by the address itself.
+    let client = bmo_app_transport::client(&self.endpoint).unwrap_or_default();
     let local = |why: &str| {
       eprintln!("{}", fill_marks(&LANES.placed.local, &[("endpoint", &self.endpoint), ("why", why)]));
       None
