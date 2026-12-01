@@ -8,9 +8,8 @@ use bmo_testbed_client::{
   Deployment, DeploymentState, EventKind, PageQuery, RestartsQuery, TestRun, TestRunKind, TestRunState,
   TestRunsQuery,
 };
-use bmo_testbed_record::{
-  EventsRead, GateGround, GatePass, Record, TestRunEnd, record_path, run_loss_state,
-};
+use bmo_testbed_core::policy::record::RECORD;
+use bmo_testbed_record::{EventsRead, GateGround, GatePass, Record, TestRunEnd, record_path};
 
 fn test_run(checkout: &str, pid: i64) -> TestRun {
   TestRun {
@@ -452,6 +451,14 @@ fn ended_events(record: &Record) -> usize {
   }
 }
 
+// How many times the record changed a deployment, by its own events.
+fn changed_events(record: &Record) -> usize {
+  match record.events(0, &[EventKind::DeploymentChanged], None).unwrap() {
+    EventsRead::Page(page) => page.items.len(),
+    EventsRead::Gone(through) => panic!("events past {through} are gone"),
+  }
+}
+
 // "a run the record holds running whose process is gone is ended as it is written to again, with its own
 // end event"
 #[test]
@@ -519,42 +526,120 @@ fn a_run_whose_process_stands_is_left_to_end_itself() {
   );
 }
 
-// "the match ends a run lost where the machine restarted since it was written, and killed where the
-// machine saw its process go"
+// "a deployment the record holds `running` whose process is gone is ended as it is written to again, with
+// its own change event"
 #[test]
-fn a_run_the_machine_lost_to_a_restart_is_lost_and_one_it_saw_go_is_killed() {
-  let this_boot = "bbbb-2222 4200";
+fn a_deployment_whose_process_went_is_ended_killed_with_its_own_change_event() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut record = Record::open(dir.path()).unwrap();
+  let at = bmo_testbed_core::queue::now_ms();
+  let gone = record.write_deployment(&deployment(GONE_PID, at, DeploymentState::Running)).unwrap();
 
-  // A mark naming another boot: the machine began again while the run stood.
-  assert_eq!(run_loss_state(Some("aaaa-1111 100"), 10, this_boot, Some(0)), TestRunState::Lost);
-  // A mark naming this boot, and its process gone: the machine saw it go.
-  assert_eq!(run_loss_state(Some(this_boot), 10, this_boot, Some(0)), TestRunState::Killed);
-  // A run written before a mark stood, placed before and after this boot began.
-  assert_eq!(run_loss_state(None, 5, this_boot, Some(10)), TestRunState::Lost);
-  assert_eq!(run_loss_state(None, 50, this_boot, Some(10)), TestRunState::Killed);
-  // A machine that names no boot, and one that does not say when its boot began, never claim a restart.
-  assert_eq!(run_loss_state(Some("aaaa-1111 100"), 10, "", Some(0)), TestRunState::Killed);
-  assert_eq!(run_loss_state(None, 5, this_boot, None), TestRunState::Killed);
+  // The writing that made the deployment leaves it standing: what is matched is what stood before.
+  assert_eq!(kinds(&record, 0), vec![EventKind::DeploymentCreated]);
+
+  let living = record
+    .write_deployment(&deployment(own_pid(), at + 1, DeploymentState::Running))
+    .unwrap();
+
+  let ended = record.deployment(gone.id).unwrap().expect("the deployment stands");
+
+  assert_eq!(ended.state, DeploymentState::Killed);
+  assert!(ended.ended_at.is_some());
+  // Its commit and its unit are what the row held, and the sentence beside its outcome is the record's.
+  assert_eq!((ended.commit.as_deref(), ended.pid), (Some("abc123"), GONE_PID));
+  assert_eq!(ended.reason.as_deref(), Some(RECORD.lines.deployment_killed.as_str()));
+  assert_eq!(
+    kinds(&record, 0),
+    vec![EventKind::DeploymentCreated, EventKind::DeploymentChanged, EventKind::DeploymentCreated]
+  );
+
+  // A deployment the match ended is under way no longer; the one whose process stands is.
+  assert_eq!(
+    record
+      .deployments_under_way("repository")
+      .unwrap()
+      .iter()
+      .map(|one| one.id)
+      .collect::<Vec<_>>(),
+    vec![living.id]
+  );
+
+  // Ended once: every later writing finds the match has nothing left to end.
+  record
+    .post_event(EventKind::QueueChanged, &serde_json::json!({ "name": "wide" }))
+    .unwrap();
+
+  assert_eq!(changed_events(&record), 1);
+  assert_eq!(record.deployment(gone.id).unwrap().unwrap().state, DeploymentState::Killed);
+}
+
+// "the machine's mark, not its number alone, says whose deployment a row stands for: a number the machine
+// has since given another process carries no deployment of the one that held it first"
+#[test]
+fn a_deployment_whose_number_the_machine_has_taken_up_again_is_nobody_s() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut record = Record::open(dir.path()).unwrap();
+  let at = bmo_testbed_core::queue::now_ms();
+  let stood = record.write_deployment(&deployment(own_pid(), at, DeploymentState::Running)).unwrap();
+
+  // The process the record was begun for stands under its own number, and carries the deployment.
+  assert_eq!(record.deployment(stood.id).unwrap().unwrap().state, DeploymentState::Running);
+
+  drop(record);
+
+  // The number has gone to another process of the same boot: the machine still stands under it, the
+  // deployment's process does not.
+  let taken_up = rusqlite::Connection::open(record_path(dir.path())).unwrap();
+
+  taken_up
+    .execute(
+      "UPDATE deployments SET process_start = ?1 WHERE id = ?2",
+      rusqlite::params![format!("{} 1", bmo_testbed_core::process::boot_mark()), stood.id],
+    )
+    .unwrap();
+  drop(taken_up);
+
+  let mut record = Record::open(dir.path()).unwrap();
+
+  // Read before the match, the deployment is gone; the line of ones under way holds none of it.
+  assert_eq!(record.deployment(stood.id).unwrap().unwrap().state, DeploymentState::Gone);
+  assert!(record.deployments_under_way("repository").unwrap().is_empty());
+
+  record.write_deployment(&deployment(own_pid(), at + 1, DeploymentState::Live)).unwrap();
+
+  let ended = record.deployment(stood.id).unwrap().expect("the deployment stands");
+
+  // The machine stood the while, so it saw the deployment's process go.
+  assert_eq!(ended.state, DeploymentState::Killed);
+  assert_eq!(ended.reason.as_deref(), Some(RECORD.lines.deployment_killed.as_str()));
+  assert!(ended.ended_at.is_some_and(|ended| ended >= at));
 }
 
 // "a record file that stands short of the shape its readers ask is brought up to it as it is opened"
 #[test]
-fn a_record_file_short_of_the_mark_column_is_brought_up_as_it_is_opened() {
+fn a_record_file_short_of_the_mark_columns_is_brought_up_as_it_is_opened() {
   let dir = tempfile::tempdir().unwrap();
   let mut record = Record::open(dir.path()).unwrap();
   let begun = record.begin_test_run(&test_run("/checkout", own_pid())).unwrap();
+  let stood = record
+    .write_deployment(&deployment(own_pid(), bmo_testbed_core::queue::now_ms(), DeploymentState::Running))
+    .unwrap();
 
   drop(record);
 
-  // The shape an earlier revision made: the same table, with nothing beside the member.
+  // The shape an earlier revision made: the same tables, with nothing beside the member.
   let earlier = rusqlite::Connection::open(record_path(dir.path())).unwrap();
 
   earlier.execute("ALTER TABLE test_runs DROP COLUMN process_start", []).unwrap();
+  earlier.execute("ALTER TABLE deployments DROP COLUMN process_start", []).unwrap();
   drop(earlier);
 
   let reopened = Record::open(dir.path()).unwrap();
 
-  // The column the readers ask for stands again, and the run the earlier shape wrote reads as it does now.
+  // The columns the readers ask for stand again, and what the earlier shape wrote reads as it does now.
   assert_eq!(reopened.test_run(begun.id).unwrap().unwrap().state, TestRunState::Running);
   assert_eq!(reopened.test_runs(&TestRunsQuery::default()).unwrap().items.len(), 1);
+  assert_eq!(reopened.deployment(stood.id).unwrap().unwrap().state, DeploymentState::Running);
+  assert_eq!(reopened.deployments_under_way("repository").unwrap().len(), 1);
 }

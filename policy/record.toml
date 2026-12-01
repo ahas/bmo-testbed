@@ -17,3 +17,7 @@ limit_ceiling = 500
 [lines]
 # The record could not be opened or written; the verb goes on. {why} is what it came to.
 unwritten = "record: not written, the verb goes on: {why}"
+# The sentence beside a deployment the record ended because its process is gone: the machine stood and saw
+# it go, or its boot began while the deployment stood.
+deployment_killed = "its process went while the machine stood, and the record ended it"
+deployment_lost = "the machine restarted while it ran, so nothing says how its process went"

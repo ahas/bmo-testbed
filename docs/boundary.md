@@ -169,6 +169,11 @@ bmo-testbed status [--json | --free [--narrow]]
   start), and `first`: null, or `by`, `why` and `at` (epoch milliseconds)
   of the mark that put it first. A ticket a testbed of an earlier revision stood carries its `words` and
   `pid` alone, every other field null.
+- **The words a ticket stands under name the machine's mark for the process standing it** beside the number
+  and the moment its own name carries. No answer of the line gives the mark; it is how whoever reads the
+  line tells the ticket's process from the next one to hold its number, and a ticket carried by another
+  process is nobody's place in the line, is left out as the line is read and is taken away
+  (`docs/testbed.md`, 「A holder that dies lets go」).
 - **A close entry** carries `scope`, `checkout`, `askedAt`, `heldAt` and `pid` as a queue entry does.
 - **`--free`** prints nothing and exits 0 where this machine takes a run of its wide lane now: a seat free,
   nobody waiting for one, and the machine not loaded (`docs/testbed.md`, 「A run on another machine」). Where it
@@ -520,9 +525,9 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   a running deployment has taken and carries, and one cancelled already, each refusal naming who may act and
   the next step.
 - `deploy history` prints the machine's deployments as the testbed's record keeps them, newest first, one a
-  line: when it started, its repository, its commit, how it stands (`running`, `live`, `rolled back`, `failed`,
-  `stopped` or `gone`) and the sentence beside its outcome. `--repository` keeps one repository's, named with or
-  without a leading `bmo-`; `--limit` how many, 20 where none is given and 200 at most. It exits 0, saying so where
+  line: when it started, its repository, its commit, how it stands (`running`, `live`, `rolled back`,
+  `failed`, `stopped`, `gone`, `killed` or `lost`) and the sentence beside its outcome. `--repository`
+  keeps one repository's, named with or without a leading `bmo-`; `--limit` how many, 20 where none is given and 200 at most. It exits 0, saying so where
   no deployment stands, and 2 where the record cannot be read. `deploy history set` and `deploy history remove`,
   whatever follows them, refuse with 2: the history is the record the testbed's deployments write, which nobody
   may change or take a deployment out of, and the refusal names the next step, a deployment of the wanted commit.
@@ -882,16 +887,18 @@ keep (`docs/deploy.md`, 「The unit links」).
   answering nothing), and whether it was a run of the whole suite. A deployment's gate reads them to
   leave its suite out (`docs/deploy.md`, 「What the deploy run does, in order」, step 3); a run written
   before the record held them holds null, which never stands for a passed whole suite.
-- **The record's runs are matched to the machine's processes as it is written to:** a run it still holds
-  `running` whose process has gone is ended in that moment, with its own `test-run.ended` event, its
-  counts as the run left them and its `endedAt` the moment it was found gone. Where the machine saw its
-  process go the run ends `killed`; where the machine has restarted since the run was written it ends
-  `lost`, since the record can say nothing of how it ended. A run standing behind a process that is
-  living is never ended by the match, and a run that ends itself afterwards is written as it ended.
-- **Beside each test run the record keeps the machine's mark for the process that is to end it:** the
-  machine's boot and the kernel's own moment for its start (`docs/testbed.md`, 「A holder that dies lets
-  go」). No route answers it; it is how a later reading tells the run's process from the next one to hold
-  its number. A record file that stands short of the shape its readers ask is brought up to it as the
+- **The record's runs and deployments are matched to the machine's processes as it is written to:** a
+  member it still holds `running` whose process has gone is ended in that moment, with its own event (a
+  `test-run.ended` for a run, a `deployment.changed` for a deployment), its stages, steps and counts as its
+  process left them and its `endedAt` the moment it was found gone. Where the machine saw its process go
+  the member ends `killed`; where the machine has restarted since it was written it ends `lost`, since the
+  record can say nothing of how it ended, and a deployment names beside its outcome which of the two
+  it came to. A member standing behind a process that is living is never ended by the match, and
+  one that ends itself afterwards is written as it ended.
+- **Beside each test run and each deployment the record keeps the machine's mark for the process that is to
+  end it:** the machine's boot and the kernel's own moment for its start (`docs/testbed.md`, 「A holder
+  that dies lets go」). No route answers it; it is how a later reading tells that process from the next one
+  to hold its number. A record file that stands short of the shape its readers ask is brought up to it as the
   record is opened, under the lock that sets a fresh one up.
 - **A gate's pass** is written by a deployment whose gate passed, on the machine the deployment runs on
   whatever machine the gate ran on: the repository, the commit, the commit the gate's range began at,
@@ -988,11 +995,14 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   null), `pid`, `commit` (string or null), `state`, `plan` (the stages it means to pass), `stages`
   (each with `stage` and `startedAt`), `steps`, `rolledBack` (boolean), `stoppedFor` (string or null),
   `reason` (string or null), `startedAt`, `endedAt` (null while it runs).
-  - Its `state` is `running`, then one of `live`, `rolled-back`, `failed` or `stopped`; a run whose
-    process went without ending it is answered `gone`.
+  - Its `state` is `running`, then one of `live`, `rolled-back`, `failed`, `stopped`, `killed` or `lost`. A
+    deployment whose process went without ending it is ended `killed` where the machine saw it go, and
+    `lost` where the machine has restarted since it was written (`docs/testbed.md`, 「A holder that dies
+    lets go」); one read before the record matches it to the machine is answered `gone`.
   - `stoppedFor` is the code of why it did not go live: the stage it stopped in (`check`, `backup`,
-    `tree`, `build`, `before`, `restart`, `stay-up`), or `refused` for a refusal; null while it runs
-    and once it went live. `reason` is the sentence beside its outcome.
+    `tree`, `build`, `before`, `restart`, `stay-up`), or `refused` for a refusal; null while it runs,
+    once it went live, and once the record has ended one whose process went, whose stage it had reached
+    stands in `stages`. `reason` is the sentence beside its outcome.
 - **Deployment step:** `name` (its declared English id), `stage` (string or null), `part` (`snapshot`,
   `pack`, `check` or null), `state` (`ahead`, `running` or `ended`), `exitCode`, `waitedMs`, `spentMs`
   (each null until it ended), `startedAt` (null while ahead), `endedAt` (null until it ended).

@@ -89,6 +89,8 @@ pub fn line_of(deployment: &Deployment) -> String {
     DeploymentState::Failed => &said.failed,
     DeploymentState::Stopped => &said.stopped,
     DeploymentState::Gone => &said.gone,
+    DeploymentState::Killed => &said.killed,
+    DeploymentState::Lost => &said.lost,
   };
   let reason = deployment
     .reason

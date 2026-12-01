@@ -293,6 +293,30 @@ fn a_line_held_under_an_earlier_revisions_words_names_that_holder_and_a_first_on
   });
 }
 
+// "Every ticket's words name the machine's mark for the process standing it": a ticket whose number the
+// machine has since given another process is nobody's place in the line, is left out as the line is read,
+// and is taken away (docs/testbed.md, 「A holder that dies lets go」).
+#[test]
+fn a_ticket_whose_number_the_machine_has_taken_up_again_is_taken_out_of_the_line() {
+  let dir = tempfile::tempdir().unwrap();
+  let line = line_in(dir.path());
+  let queue = line.lock.with_file_name("deploy-line.lock.queue");
+  let name = format!("{}-000001-{}", "0".repeat(15), std::process::id());
+
+  std::fs::create_dir_all(&queue).unwrap();
+
+  // The name carries this test's own number, so a process stands under it; the words name another's mark.
+  let words = r#"{"words":"app 0123456789ab","process_start":"another boot of the machine 1"}"#;
+
+  std::fs::write(queue.join(&name), format!("{words}\n")).unwrap();
+
+  let now = standing(&line.lock);
+
+  assert_eq!(now.holder, None, "the line holds nobody it cannot name a standing process for");
+  assert!(now.waiting.is_empty());
+  assert!(!queue.join(&name).exists(), "the ticket is taken away as the line is read");
+}
+
 // A deploy root's turn under the folder given, named `name`, enrolled beside the line and looked at every few
 // milliseconds.
 fn root_in(dir: &Path, line: &DeployLine, name: &str) -> RootTurn {

@@ -7,7 +7,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::policy::lanes::LANES;
-use bmo_testbed_core::process::{boot_mark, own_process_mark, process_alive, process_mark, process_named};
+use bmo_testbed_core::process::{
+  ProcessLoss, boot_mark, own_process_mark, process_alive, process_loss, process_mark, process_named,
+};
 use bmo_testbed_core::queue::now_ms;
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -105,4 +107,22 @@ fn a_process_ended_and_left_uncollected_is_not_standing() {
 
   // Collected here, so the test leaves nothing standing once it has read what it was for.
   child.wait().unwrap();
+}
+
+// "where the machine saw its process go it is killed; where the machine has restarted since the entry was
+// written it is lost, since nothing says how it ended"
+#[test]
+fn a_process_the_machine_lost_to_a_restart_is_lost_and_one_it_saw_go_is_killed() {
+  let this_boot = "bbbb-2222 4200";
+
+  // A mark naming another boot: the machine began again while the entry stood.
+  assert_eq!(process_loss(Some("aaaa-1111 100"), 10, this_boot, Some(0)), ProcessLoss::Lost);
+  // A mark naming this boot, and its process gone: the machine saw it go.
+  assert_eq!(process_loss(Some(this_boot), 10, this_boot, Some(0)), ProcessLoss::Killed);
+  // An entry written before a mark stood, placed before and after this boot began.
+  assert_eq!(process_loss(None, 5, this_boot, Some(10)), ProcessLoss::Lost);
+  assert_eq!(process_loss(None, 50, this_boot, Some(10)), ProcessLoss::Killed);
+  // A machine that names no boot, and one that does not say when its boot began, never claim a restart.
+  assert_eq!(process_loss(Some("aaaa-1111 100"), 10, "", Some(0)), ProcessLoss::Killed);
+  assert_eq!(process_loss(None, 5, this_boot, None), ProcessLoss::Killed);
 }

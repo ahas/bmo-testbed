@@ -3,7 +3,8 @@
 //! the restarts, the gates' passes a deployment reads, and an event for each change of the members among them, each member kept in the shape the client answers it
 //! in. Every write that makes or changes a member writes its event in the same transaction, so the stream
 //! never tells of a change the collections do not hold. As it is written to, the record is matched to the
-//! machine's processes: a test run its own process never ended is ended there, with its own event.
+//! machine's processes: a test run or a deployment its own process never ended is ended there, with its own
+//! event.
 //!
 //! Each process opens its own connection; SQLite's write-ahead log lets the service read while a verb
 //! writes, and a writer meeting another's lock waits the policy's milliseconds for it.
@@ -17,7 +18,9 @@ use bmo_testbed_client::{
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::record::RECORD;
-use bmo_testbed_core::process::{boot_mark, boot_started_ms, process_alive, process_mark, process_named};
+use bmo_testbed_core::process::{
+  ProcessLoss, boot_mark, boot_started_ms, process_loss, process_mark, process_named,
+};
 use bmo_testbed_core::queue::now_ms;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
@@ -46,6 +49,7 @@ const SCHEMA: &str = "
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     pid INTEGER NOT NULL,
     started_at INTEGER NOT NULL,
+    process_start TEXT,
     member TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS deployments_by_run ON deployments (pid, started_at);
@@ -150,9 +154,12 @@ fn test_run_now(mut run: TestRun, process_start: Option<&str>) -> TestRun {
   run
 }
 
-/// A deployment as it reads now: one still running whose process is gone is gone.
-fn deployment_now(mut deployment: Deployment) -> Deployment {
-  if deployment.state == DeploymentState::Running && !process_alive(deployment.pid) {
+/// A deployment as it reads now: one still running whose process is gone is gone, until the next writing
+/// matches it to the machine and ends it.
+fn deployment_now(mut deployment: Deployment, process_start: Option<&str>) -> Deployment {
+  if deployment.state == DeploymentState::Running
+    && !process_named(deployment.pid, process_start, deployment.started_at)
+  {
     deployment.state = DeploymentState::Gone;
   }
   deployment
@@ -208,6 +215,7 @@ impl Record {
     setup.lock().map_err(failed)?;
     connection.execute_batch(SCHEMA).map_err(failed)?;
     add_column(&connection, "test_runs", "process_start", "TEXT")?;
+    add_column(&connection, "deployments", "process_start", "TEXT")?;
     drop(setup);
 
     Ok(Self { connection })
@@ -215,18 +223,21 @@ impl Record {
 
   // A write's transaction takes the write lock as it begins, waiting the busy timeout for another writer, so it is
   // never refused at once for having read before it wrote. What stands in the record is matched to the machine's
-  // processes first, so a run its own process never ended is ended before anything new is written beside it.
+  // processes first, so a run or a deployment its own process never ended is ended before anything new is
+  // written beside it.
   fn writing<T>(&mut self, write: impl FnOnce(&Transaction<'_>) -> Result<T, String>) -> Result<T, String> {
     let transaction = self
       .connection
       .transaction_with_behavior(TransactionBehavior::Immediate)
       .map_err(failed)?;
+    let now = now_ms();
 
-    reconcile_runs(&transaction, now_ms())?;
+    reconcile_runs(&transaction, now)?;
+    reconcile_deployments(&transaction, now)?;
 
     let written = write(&transaction)?;
 
-    prune(&transaction, now_ms())?;
+    prune(&transaction, now)?;
     transaction.commit().map_err(failed)?;
 
     Ok(written)
@@ -403,9 +414,9 @@ impl Record {
       .map_err(failed)
   }
 
-  /// A deployment written as it stands now: made, with its `deployment.created` event, where no deployment
-  /// of its run stands yet, or else written over that one, with a `deployment.changed` event. Its id is the
-  /// record's own.
+  /// A deployment written as it stands now: made, with its `deployment.created` event and beside it the
+  /// machine's mark for the process running it, where no deployment of its run stands yet, or else written
+  /// over that one, with a `deployment.changed` event. Its id is the record's own.
   pub fn write_deployment(&mut self, deployment: &Deployment) -> Result<Deployment, String> {
     let standing = self.deployment_of(deployment.pid, deployment.started_at)?;
 
@@ -415,8 +426,8 @@ impl Record {
         None => {
           transaction
             .execute(
-              "INSERT INTO deployments (pid, started_at, member) VALUES (?1, ?2, '{}')",
-              params![deployment.pid, deployment.started_at],
+              "INSERT INTO deployments (pid, started_at, process_start, member) VALUES (?1, ?2, ?3, '{}')",
+              params![deployment.pid, deployment.started_at, process_mark(deployment.pid)],
             )
             .map_err(failed)?;
           (transaction.last_insert_rowid(), EventKind::DeploymentCreated)
@@ -427,9 +438,7 @@ impl Record {
         ..deployment.clone()
       };
 
-      transaction
-        .execute("UPDATE deployments SET member = ?1 WHERE id = ?2", params![text_of(&written)?, id])
-        .map_err(failed)?;
+      write_deployment_member(transaction, &written)?;
       post(transaction, kind, &written)?;
       Ok(written)
     })
@@ -437,13 +446,19 @@ impl Record {
 
   /// One deployment, as it reads now.
   pub fn deployment(&self, id: i64) -> Result<Option<Deployment>, String> {
-    let member: Option<String> = self
+    let row: Option<(String, Option<String>)> = self
       .connection
-      .query_row("SELECT member FROM deployments WHERE id = ?1", params![id], |row| row.get(0))
+      .query_row("SELECT member, process_start FROM deployments WHERE id = ?1", params![id], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+      })
       .optional()
       .map_err(failed)?;
 
-    member.map(|member| member_of(&member).map(deployment_now)).transpose()
+    row
+      .map(|(member, process_start)| {
+        deployment_row(&member, process_start.as_deref()).map(DeploymentRow::now)
+      })
+      .transpose()
   }
 
   /// The deployments, newest first, older than the cursor.
@@ -451,38 +466,45 @@ impl Record {
     let limit = limit_of(query.limit);
     let mut statement = self
       .connection
-      .prepare("SELECT member FROM deployments WHERE id < ?1 ORDER BY id DESC LIMIT ?2")
+      .prepare("SELECT member, process_start FROM deployments WHERE id < ?1 ORDER BY id DESC LIMIT ?2")
       .map_err(failed)?;
     let rows = statement
-      .query_map(params![query.after.unwrap_or(i64::MAX), limit + 1], |row| row.get::<_, String>(0))
+      .query_map(params![query.after.unwrap_or(i64::MAX), limit + 1], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+      })
       .map_err(failed)?;
     let mut items = Vec::new();
 
     for row in rows {
-      items.push(deployment_now(member_of(&row.map_err(failed)?)?));
+      let (member, process_start) = row.map_err(failed)?;
+      items.push(deployment_row(&member, process_start.as_deref())?.now());
     }
 
     Ok(paged(items, limit))
   }
 
-  /// The deployments of the repository named still under way: written running, their process alive.
+  /// The deployments of the repository named still under way: written running, their process standing
+  /// behind the mark written with them.
   pub fn deployments_under_way(&self, repository: &str) -> Result<Vec<Deployment>, String> {
     let mut statement = self
       .connection
       .prepare(
-        "SELECT member FROM deployments
+        "SELECT member, process_start FROM deployments
           WHERE json_extract(member, '$.repositoryName') = ?1
             AND json_extract(member, '$.state') = 'running'
           ORDER BY id",
       )
       .map_err(failed)?;
     let rows = statement
-      .query_map(params![repository], |row| row.get::<_, String>(0))
+      .query_map(params![repository], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+      })
       .map_err(failed)?;
     let mut under_way = Vec::new();
 
     for row in rows {
-      let deployment = deployment_now(member_of(&row.map_err(failed)?)?);
+      let (member, process_start) = row.map_err(failed)?;
+      let deployment = deployment_row(&member, process_start.as_deref())?.now();
 
       if deployment.state == DeploymentState::Running {
         under_way.push(deployment);
@@ -502,18 +524,21 @@ impl Record {
     let mut statement = self
       .connection
       .prepare(
-        "SELECT member FROM deployments
+        "SELECT member, process_start FROM deployments
           WHERE json_extract(member, '$.repositoryName') = ?1
             AND json_extract(member, '$.commit') = ?2
           ORDER BY id DESC",
       )
       .map_err(failed)?;
     let rows = statement
-      .query_map(params![repository, commit], |row| row.get::<_, String>(0))
+      .query_map(params![repository, commit], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+      })
       .map_err(failed)?;
 
     for row in rows {
-      let deployment = deployment_now(member_of(&row.map_err(failed)?)?);
+      let (member, process_start) = row.map_err(failed)?;
+      let deployment = deployment_row(&member, process_start.as_deref())?.now();
 
       if deployment.state != DeploymentState::Running {
         return Ok(Some(deployment));
@@ -764,24 +789,45 @@ fn run_row(member: &str, process_start: Option<&str>) -> Result<RunRow, String> 
   })
 }
 
-/// The state a run standing `running` is ended in once its process is found gone: `lost` where the machine
-/// restarted between the run and the finding, `killed` where the machine stood the while and so saw its
-/// process go (docs/boundary.md, 「The record」). `this_boot` names the machine's current boot and
-/// `boot_started_ms` when it began; a machine that cannot name its boot never claims a restart, and a run
-/// written before marks stood is placed in a boot only by its own moment.
-pub fn run_loss_state(
-  process_start: Option<&str>,
-  started_at: i64,
-  this_boot: &str,
-  this_boot_started: Option<i64>,
-) -> TestRunState {
-  let restarted = match (process_start, this_boot) {
-    (Some(mark), boot) if !boot.is_empty() => !mark.starts_with(boot),
-    (None, _) => this_boot_started.is_some_and(|began| began > started_at),
-    _ => false,
-  };
+/// A deployment as the record holds it: the member, beside the machine's mark for the process running it,
+/// which no route answers.
+struct DeploymentRow {
+  deployment: Deployment,
+  process_start: Option<String>,
+}
 
-  if restarted { TestRunState::Lost } else { TestRunState::Killed }
+impl DeploymentRow {
+  // The deployment as it reads now.
+  fn now(self) -> Deployment {
+    deployment_now(self.deployment, self.process_start.as_deref())
+  }
+}
+
+// One deployment row read: its member and the mark written beside it.
+fn deployment_row(member: &str, process_start: Option<&str>) -> Result<DeploymentRow, String> {
+  Ok(DeploymentRow {
+    deployment: member_of(member)?,
+    process_start: process_start.map(str::to_owned),
+  })
+}
+
+// How a member standing `running` is ended once its process is found gone: `killed` where the machine
+// stood the while and so saw its process go, `lost` where the machine has restarted since the row was
+// written, so nothing says how it ended (docs/boundary.md, 「The record」). Each member names its own two
+// states; what the machine says is `core`'s one rule.
+fn run_loss(process_start: Option<&str>, started_at: i64) -> TestRunState {
+  match process_loss(process_start, started_at, boot_mark(), boot_started_ms()) {
+    ProcessLoss::Killed => TestRunState::Killed,
+    ProcessLoss::Lost => TestRunState::Lost,
+  }
+}
+
+// The state and the sentence beside its outcome for a deployment the record ends the same way.
+fn deployment_loss(process_start: Option<&str>, started_at: i64) -> (DeploymentState, String) {
+  match process_loss(process_start, started_at, boot_mark(), boot_started_ms()) {
+    ProcessLoss::Killed => (DeploymentState::Killed, RECORD.lines.deployment_killed.clone()),
+    ProcessLoss::Lost => (DeploymentState::Lost, RECORD.lines.deployment_lost.clone()),
+  }
 }
 
 // Every run the record holds as `running`, with the mark of the process that was to end it. A row whose
@@ -820,12 +866,7 @@ fn reconcile_runs(transaction: &Transaction<'_>, now: i64) -> Result<(), String>
 
   for row in gone {
     let ended = TestRun {
-      state: run_loss_state(
-        row.process_start.as_deref(),
-        row.run.started_at,
-        boot_mark(),
-        boot_started_ms(),
-      ),
+      state: run_loss(row.process_start.as_deref(), row.run.started_at),
       ended_at: Some(now),
       ..row.run
     };
@@ -837,9 +878,72 @@ fn reconcile_runs(transaction: &Transaction<'_>, now: i64) -> Result<(), String>
   Ok(())
 }
 
+// Every deployment the record holds as `running`, with the mark of the process running it. A row whose
+// member does not read is none the match can end, and is passed over.
+fn running_deployment_rows(transaction: &Transaction<'_>) -> Result<Vec<DeploymentRow>, String> {
+  let mut statement = transaction
+    .prepare(
+      "SELECT member, process_start FROM deployments WHERE json_extract(member, '$.state') = 'running'",
+    )
+    .map_err(failed)?;
+  let rows = statement
+    .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))
+    .map_err(failed)?;
+  let mut running = Vec::new();
+
+  for row in rows {
+    let (member, process_start) = row.map_err(failed)?;
+
+    if let Ok(row) = deployment_row(&member, process_start.as_deref()) {
+      running.push(row);
+    }
+  }
+
+  Ok(running)
+}
+
+// As the runs are: a deployment still held `running` whose process is gone is ended there and then, its
+// stages and steps as its process left them, its `endedAt` the moment it was found gone and the sentence
+// beside its outcome naming what the machine can say of how it went, each with its own `deployment.changed`
+// event. One whose process stands is left to its own end, however long that takes, and a deployment that
+// ends itself afterwards is written as it ended.
+fn reconcile_deployments(transaction: &Transaction<'_>, now: i64) -> Result<(), String> {
+  let gone: Vec<DeploymentRow> = running_deployment_rows(transaction)?
+    .into_iter()
+    .filter(|row| {
+      !process_named(row.deployment.pid, row.process_start.as_deref(), row.deployment.started_at)
+    })
+    .collect();
+
+  for row in gone {
+    let (state, reason) = deployment_loss(row.process_start.as_deref(), row.deployment.started_at);
+    let ended = Deployment {
+      state,
+      reason: Some(reason),
+      ended_at: Some(now),
+      ..row.deployment
+    };
+
+    write_deployment_member(transaction, &ended)?;
+    post(transaction, EventKind::DeploymentChanged, &ended)?;
+  }
+
+  Ok(())
+}
+
 fn write_test_run(transaction: &Transaction<'_>, run: &TestRun) -> Result<(), String> {
   transaction
     .execute("UPDATE test_runs SET member = ?1 WHERE id = ?2", params![text_of(run)?, run.id])
+    .map_err(failed)?;
+  Ok(())
+}
+
+fn write_deployment_member(transaction: &Transaction<'_>, deployment: &Deployment) -> Result<(), String> {
+  transaction
+    .execute(
+      "UPDATE deployments SET member = ?1 WHERE id = ?2",
+      params![text_of(deployment)?, deployment.id],
+    )
     .map_err(failed)?;
   Ok(())
 }

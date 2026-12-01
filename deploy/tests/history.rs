@@ -4,6 +4,7 @@
 //! characters, how it stands in the policy's words, and the sentence beside its outcome where one stands.
 
 use bmo_testbed_client::{Deployment, DeploymentState};
+use bmo_testbed_core::policy::record::RECORD;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_deploy::history::{history_lines, line_of, none_line};
 use bmo_testbed_record::Record;
@@ -36,6 +37,22 @@ fn a_deployment_is_one_line_of_its_repository_commit_state_and_reason() {
   assert!(
     failed.ends_with(&format!(" unit-a 012345678 {} · the suite ended with exit 1", VERBS.history.failed)),
     "{failed}"
+  );
+
+  // A deployment the record ended names the state it came to and the sentence beside it.
+  let killed = line_of(&deployment(DeploymentState::Killed, Some(&RECORD.lines.deployment_killed)));
+  let lost = line_of(&deployment(DeploymentState::Lost, Some(&RECORD.lines.deployment_lost)));
+
+  assert!(
+    killed.ends_with(&format!(
+      " unit-a 012345678 {} · {}",
+      VERBS.history.killed, RECORD.lines.deployment_killed
+    )),
+    "{killed}"
+  );
+  assert!(
+    lost.ends_with(&format!(" unit-a 012345678 {} · {}", VERBS.history.lost, RECORD.lines.deployment_lost)),
+    "{lost}"
   );
 }
 

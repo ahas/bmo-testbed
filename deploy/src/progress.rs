@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_client::{
   Deployment, DeploymentStage, DeploymentState, DeploymentStep, StageName, StepPart, StepState, StopCode,
 };
-use bmo_testbed_core::process::process_alive;
+use bmo_testbed_core::process::{process_mark, process_named};
 use bmo_testbed_record::{Record, say_unwritten};
 use serde::{Deserialize, Serialize};
 
@@ -136,6 +136,10 @@ pub struct DeployProgress {
   pub unit: Option<String>,
   /// The process of the run that began the record.
   pub pid: i64,
+  /// The machine's mark for that process, written as the record is begun; a record an earlier testbed
+  /// began carries none (docs/testbed.md, 「A holder that dies lets go」).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub process_start: Option<String>,
   /// The commit going live, once it is known.
   pub commit: Option<String>,
   /// When the run began, in milliseconds.
@@ -189,11 +193,16 @@ impl DeployProgress {
     self.ending.is_none() && unit.is_some() && self.unit.as_deref() == unit
   }
 
-  /// The commit of the run this record holds while it is under way: unended, its process alive.
+  /// Whether the run this record holds still stands: unended, and its process still the one the record was
+  /// begun for, so a number the machine has since given another process never carries a deployment nobody
+  /// is running (docs/testbed.md, 「A holder that dies lets go」).
+  pub fn process_standing(&self) -> bool {
+    self.ending.is_none() && process_named(self.pid, self.process_start.as_deref(), self.started_at)
+  }
+
+  /// The commit of the run this record holds while it is under way: unended, its process standing.
   pub fn under_way(&self) -> Option<&str> {
-    (self.ending.is_none() && process_alive(self.pid))
-      .then_some(self.commit.as_deref())
-      .flatten()
+    self.process_standing().then_some(self.commit.as_deref()).flatten()
   }
 }
 
@@ -437,6 +446,7 @@ pub fn begin_deploy(path: &Path, start: &DeployStart, now: fn() -> i64) -> Deplo
   let record = DeployProgress {
     unit: start.unit.clone(),
     pid: start.pid,
+    process_start: process_mark(start.pid),
     commit: start.commit.clone(),
     started_at: start.now,
     plan: start.plan.clone(),

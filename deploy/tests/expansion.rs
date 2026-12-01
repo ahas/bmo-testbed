@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use bmo_testbed_core::process::{boot_mark, process_mark};
 use bmo_testbed_deploy::deployment::DeployPlaces;
 use bmo_testbed_deploy::expansion::{
   Reach, TreeStore, build_target, clear_mirror_folder, committed_tree, idle_build_target, last_deployed_ms,
@@ -1097,12 +1098,36 @@ fn deployed_at(places: &DeployPlaces, at: &str) {
   .unwrap();
 }
 
-// A progress record of a run by `pid`, ended or not.
+// A progress record of a run by `pid` begun now, ended or not, naming the machine's mark for that process
+// where the machine has one: what a run writes as it is stood.
 fn progress(places: &DeployPlaces, pid: u32, ended: bool) {
   let ending = if ended { r#", "ending": { "outcome": "live", "at": 2, "why": null }"# } else { "" };
+  let mark =
+    process_mark(i64::from(pid)).map_or_else(String::new, |mark| format!(r#", "processStart": "{mark}""#));
 
-  std::fs::write(&places.progress, format!(r#"{{ "unit": null, "pid": {pid}, "startedAt": 1{ending} }}"#))
-    .unwrap();
+  std::fs::write(
+    &places.progress,
+    format!(
+      r#"{{ "unit": null, "pid": {pid}, "startedAt": {}{mark}{ending} }}"#,
+      bmo_testbed_core::queue::now_ms()
+    ),
+  )
+  .unwrap();
+}
+
+// A progress record naming this process's number with another process's mark: the number stands, and the
+// deployment it was written for does not.
+fn progress_taken_up(places: &DeployPlaces) {
+  std::fs::write(
+    &places.progress,
+    format!(
+      r#"{{ "unit": null, "pid": {}, "startedAt": {}, "processStart": "{} 1" }}"#,
+      std::process::id(),
+      bmo_testbed_core::queue::now_ms(),
+      boot_mark(),
+    ),
+  )
+  .unwrap();
 }
 
 fn built(places: &DeployPlaces) -> PathBuf {
@@ -1147,6 +1172,10 @@ fn a_build_tree_s_target_goes_once_the_last_deployment_outlived_its_span_and_non
   progress(&places, std::process::id(), true);
   assert_eq!(idle_build_target(&places, now, span), Some(target.clone()));
   progress(&places, 999_999_999, false);
+  assert_eq!(idle_build_target(&places, now, span), Some(target.clone()));
+
+  // A run whose number the machine has since given another process holds it no more.
+  progress_taken_up(&places);
   assert_eq!(idle_build_target(&places, now, span), Some(target.clone()));
 
   remove_build_target(&places, &target).unwrap();

@@ -67,6 +67,8 @@ pub struct HistoryWords {
   pub failed: String,
   pub stopped: String,
   pub gone: String,
+  pub killed: String,
+  pub lost: String,
 }
 
 #[derive(Debug, Deserialize)]

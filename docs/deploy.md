@@ -502,6 +502,10 @@ flowchart TD
   ends sooner, failed or stopped, lets the line go as it ends, and one whose process dies lets go with it.
 - **While it waits it says so,** every policy's seconds, sixty: how long it has waited, how many
   deployments stand ahead and which one holds the line. Once its turn comes it says how long it waited.
+- **A ticket stands for its taker's process alone:** its words name the machine's mark for that process
+  beside the number and the moment its name carries, so whoever reads a line takes away a ticket whose
+  number the machine has since given another process, and no deployment waits behind one that has ended
+  (`docs/testbed.md`, 「A holder that dies lets go」).
 - **The wait has a bound and never fails the deployment.** Once it has waited the policy's minutes, 720,
   it says so on a line naming the holder and goes on beside it, outside the line. The bound stands far
   past what a whole batch of deployments takes, so only a holder that has stopped coming to an end is
@@ -1064,12 +1068,20 @@ flowchart TD
 - **What a failed step said is quoted from its end,** to the length the policy names: a command says why it
   failed last, so the end of a long build output is the part that tells what stopped the run. A step ended as
   hung names that first, ahead of everything it wrote before it fell silent.
-- **A run that dies leaves the record unended.** Its process gone, a reader takes it as cut off; the
-  next run writes over it.
+- **A run that dies leaves its progress record unended.** The file names the machine's mark for the process
+  that wrote it beside that process's number, so a reader takes the record as cut off once the number
+  carries another process or none, and does not wait on the next run to write over it; the record itself
+  is never ended by a reader.
 - **The testbed's record holds the same,** written with every change of the progress record as the
   deployment the HTTP service answers, with every line the run says as one of its log lines, and,
   before every unit the run stops or restarts, a restart naming the unit and why, for the unit to read
   as it starts again (`docs/boundary.md`, 「The record」).
+- **A deployment whose own process never ended is ended in the testbed's record,** not here: as the record
+  is written to again it ends one it still holds `running` whose process is gone, `killed` where the
+  machine saw it go and `lost` where the machine restarted while it ran, so its release is no longer held
+  out of the prune as one a deployment under way stands in, and `deploy history` says what the machine can
+  of how it ended (`docs/boundary.md`, 「The record」;
+  「A holder that dies lets go」).
 
 ## A deployment cut off in the middle
 

@@ -202,18 +202,23 @@ flowchart TD
 - **A holder process that dies lets its seats go with it:** each seat's lock goes the moment the
   process holding it ends, and the next in line takes it.
 - **A process number is the entry's process only while the entry's own process stands behind it.** Every
-  entry of the lanes, and every test run the record keeps, names the machine's mark for its process as
-  well: the machine's boot and the kernel's own moment for the start of that process, taken as the entry is
-  stood. A reader that finds the number carried by a process of another mark, or by one that has ended and
+  entry of the lanes, every ticket of a deployment line, and every test run and deployment the record keeps
+  names the machine's mark for its process as well: the machine's boot and the kernel's own moment for the
+  start of that process, taken as the entry is stood. A reader that finds the number carried by a process of another mark, or by one that has ended and
   stands only because nothing has collected it, reads the entry as nobody's, whatever a later process of
   the same number is doing. An entry that carries no mark is read by the same rule from the number's own
   start: a process that began later than the entry by more than the lane policy's
   `process_start_slack_seconds` is a different process. Where the machine will not tell a number's mark at
   all, the entry keeps its process, so a holder the reader cannot read is never cut.
 - **Whoever reads a lane takes the entries of gone processes away as it reads them:** a seat's holder
-  record, a waiter's ticket, a placed run's entry and a close line's record alike. A line therefore
+  record, a waiter's ticket, a placed run's entry, a close line's record and a deployment's ticket alike,
+  in the machine's deployment line and for a deploy root's turn. A line therefore
   holds nobody it cannot name a standing process for, and a number taken up by a later process never
   hands its turn, its seat or its line to that process.
+- **A record matches what it holds to the machine's processes as it is written to,** and ends a test run or
+  a deployment its own process never ended: `killed` where the machine stood the while and so saw its
+  process go, `lost` where the machine's own boot began after the entry was written, so nothing says how it
+  ended (`docs/boundary.md`, 「The record」).
 - **A harness that dies holding the turn lets it go too.** The holder of a harness's turn watches the harness's
   process named in `CLAUDE_PID`; once that process is gone the watch kills the holder and every process
   under it at once, since nobody is left to read what they would answer, and its seats go with them.

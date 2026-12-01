@@ -227,8 +227,12 @@ pub enum DeploymentState {
   RolledBack,
   Failed,
   Stopped,
-  /// Its process went without ending it.
+  /// Its process went without ending it, read before the record matched it to the machine.
   Gone,
+  /// Its process went while the machine stood, which ended the deployment where its own process could not.
+  Killed,
+  /// The machine restarted while the deployment stood, so nothing says how its process ended.
+  Lost,
 }
 
 /// Why a deployment did not go live: the stage it stopped in, or a refusal.

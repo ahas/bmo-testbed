@@ -6,6 +6,10 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct RecordLines {
   pub unwritten: String,
+  /// The sentence beside a deployment the record ended because its process went while the machine stood.
+  pub deployment_killed: String,
+  /// The sentence beside a deployment the record ended because its process went across a restart.
+  pub deployment_lost: String,
 }
 
 #[derive(Debug, Deserialize)]

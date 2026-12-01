@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use bmo_testbed_client::{DeploymentState, PageQuery, RestartsQuery, StageName, StepState, StopCode};
+use bmo_testbed_core::process::process_mark;
 use bmo_testbed_deploy::progress::{
   DeployProgress, DeployStart, Outcome, Part, Stage, StepAhead, begin_deploy, read_deploy_progress,
 };
@@ -235,4 +236,43 @@ fn a_refusal_ends_the_deployment_stopped_for_the_refusal() {
     .unwrap();
 
   assert_eq!((ended.state, ended.stopped_for), (DeploymentState::Stopped, Some(StopCode::Refused)));
+}
+
+// "A reader needs only the file and the run's process": the commit a record holds is under way while the
+// process that wrote it stands behind the mark it carries, and is nobody's once its process is gone or the
+// machine has given its number to another process (docs/testbed.md, 「A holder that dies lets go」).
+#[test]
+fn the_commit_under_way_stands_only_while_the_run_that_wrote_it_does() {
+  let me = i64::from(std::process::id());
+  let gone = i64::from(i32::MAX);
+  let began = bmo_testbed_core::queue::now_ms();
+  let mark = process_mark(me).expect("this process names itself");
+  let record = |pid: i64, written: &str| {
+    read_deploy_progress(Some(&format!(
+      r#"{{"unit":null,"pid":{pid},"processStart":"{written}","commit":"abc","startedAt":{began}}}"#
+    )))
+    .expect("the record reads")
+  };
+
+  assert_eq!(record(me, &mark).under_way(), Some("abc"));
+
+  // The number stands under another process: the deployment it was written for has gone.
+  let taken_up = record(me, "another boot of the machine 1");
+
+  assert!(!taken_up.process_standing());
+  assert_eq!(taken_up.under_way(), None);
+
+  // No process stands under the number at all.
+  assert_eq!(record(gone, &mark).under_way(), None);
+
+  // An ended record holds nothing under way, whatever its process.
+  assert_eq!(
+    read_deploy_progress(Some(&format!(
+      r#"{{"unit":null,"pid":{me},"processStart":"{mark}","commit":"abc","startedAt":{began},
+         "ending":{{"outcome":"live","at":{began},"why":null}}}}"#
+    )))
+    .expect("the record reads")
+    .under_way(),
+    None
+  );
 }

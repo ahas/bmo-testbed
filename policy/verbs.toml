@@ -490,6 +490,8 @@ rolled_back = "rolled back"
 failed = "failed"
 stopped = "stopped"
 gone = "gone"
+killed = "killed"
+lost = "lost"
 
 # What `passed` says (docs/boundary.md, 「The verbs」): {id} the test run, {commit} a short commit, {when}
 # when it began, {checkout} where it ran, {log} its log, {named} the commit as given.

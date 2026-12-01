@@ -9,7 +9,6 @@ use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_shown;
-use bmo_testbed_core::process::process_alive;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -134,10 +133,10 @@ pub fn build_target(deploy_dir: &Path, source: &Path) -> PathBuf {
 }
 
 /// Whether a deployment of the deploy root is running: its progress record holds a run with no ending whose
-/// process is alive.
+/// process still stands.
 pub fn deployment_running(progress: &Path) -> bool {
   read_deploy_progress(std::fs::read_to_string(progress).ok().as_deref())
-    .is_some_and(|run| run.ending.is_none() && process_alive(run.pid))
+    .is_some_and(|run| run.process_standing())
 }
 
 /// When the deploy root's last deployment was laid down, in milliseconds since the epoch, as its deployment

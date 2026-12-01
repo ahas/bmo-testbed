@@ -4,7 +4,9 @@
 //! waiting unmarked, never ahead of the one holding the line, and a waiting one is raised to first by a mark its
 //! unit names. A deployment waiting there says where it stands, and once it has waited the bound it goes on
 //! beside the holder, so the wait never fails it. Before the line, a deployment waits for its deploy root's
-//! turn, which keeps one deployment of a deploy root under way at a time.
+//! turn, which keeps one deployment of a deploy root under way at a time. Every ticket's words name the
+//! machine's mark for the process standing it, so whoever reads a line takes away a ticket whose number the
+//! machine has since given another process (docs/testbed.md, 「A holder that dies lets go」).
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -14,6 +16,7 @@ use std::time::Duration;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::process::own_process_mark;
 use bmo_testbed_core::queue::{HeldLock, LockWait, QueueTicket, Rank, now_ms, queue_tickets, take_lock};
 use bmo_testbed_core::verb::age;
 use serde::{Deserialize, Serialize};
@@ -116,9 +119,22 @@ impl DeployTicket {
     })
   }
 
-  /// The ticket as a queue's words hold it.
+  /// The words a queue holds this ticket under: its fields beside the machine's mark for the process
+  /// standing it, under the key whoever reads a queue asks for one (docs/testbed.md, 「A holder that dies
+  /// lets go」). The mark is this process's own, so a ticket never claims another process's, and no answer
+  /// of the line gives it: whoever reads the ticket back has its number and its moment from its name. Where
+  /// the words do not read as an object they are the line naming the ticket, as a taker outside the testbed
+  /// stands one.
   pub fn written(&self) -> String {
-    serde_json::to_string(self).unwrap_or_else(|_| self.words.clone())
+    let Ok(serde_json::Value::Object(mut words)) = serde_json::to_value(self) else {
+      return self.words.clone();
+    };
+
+    if let Some(mark) = own_process_mark() {
+      words.insert("process_start".to_owned(), serde_json::Value::from(mark));
+    }
+
+    serde_json::to_string(&words).unwrap_or_else(|_| self.words.clone())
   }
 
   /// The words a line names it by, with its first mark where it has one.

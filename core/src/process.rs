@@ -112,6 +112,35 @@ pub fn process_named(pid: i64, mark: Option<&str>, since_ms: i64) -> bool {
   }
 }
 
+/// How the machine says a process it no longer has went, for an entry written for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessLoss {
+  /// The machine stood the while, so it saw the process go.
+  Killed,
+  /// The machine's own boot began after the entry was written, so nothing says how the process went.
+  Lost,
+}
+
+/// How the machine tells an entry's process went once it finds it gone: the machine restarted between the
+/// entry and the finding, or stood the while and so saw it go. `mark` is the entry's own where it carries
+/// one and `since_ms` the entry's own moment; `this_boot` names the machine's current boot and
+/// `boot_started` when it began. A machine that cannot name its boot never claims a restart, and an entry
+/// written before marks stood is placed in a boot only by its own moment.
+pub fn process_loss(
+  mark: Option<&str>,
+  since_ms: i64,
+  this_boot: &str,
+  boot_started: Option<i64>,
+) -> ProcessLoss {
+  let restarted = match (mark, this_boot) {
+    (Some(written), boot) if !boot.is_empty() => !written.starts_with(boot),
+    (None, _) => boot_started.is_some_and(|began| began > since_ms),
+    _ => false,
+  };
+
+  if restarted { ProcessLoss::Lost } else { ProcessLoss::Killed }
+}
+
 /// A process's processor time in user and system mode, in clock ticks; none where it has gone.
 pub(crate) fn processor_ticks(pid: i64) -> Option<u64> {
   kernel_record(pid).map(|record| record.used_ticks)

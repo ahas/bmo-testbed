@@ -202,7 +202,17 @@
           },
           {
             "const": "gone",
-            "description": "Its process went without ending it.",
+            "description": "Its process went without ending it, read before the record matched it to the machine.",
+            "type": "string"
+          },
+          {
+            "const": "killed",
+            "description": "Its process went while the machine stood, which ended the deployment where its own process could not.",
+            "type": "string"
+          },
+          {
+            "const": "lost",
+            "description": "The machine restarted while the deployment stood, so nothing says how its process ended.",
             "type": "string"
           }
         ]
