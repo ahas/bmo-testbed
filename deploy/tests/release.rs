@@ -1,5 +1,6 @@
-//! The releases (docs/deploy.md, 「The releases」): where they stand beside the link, a release made
-//! afresh over whatever was left under its name, the flip, the binaries placed, the live processes read off `/proc`, and a prune.
+//! The releases (docs/deploy.md, 「The releases」, 「The env files」): where they stand beside the link, a
+//! release made afresh over whatever was left under its name, the flip, the binaries placed, the live
+//! processes read off `/proc`, a prune, and an env link laid over a settings file copied into a release.
 
 use std::path::{Path, PathBuf};
 
@@ -7,7 +8,7 @@ use bmo_testbed_deploy::expansion::{expansion_folder, expansion_tree};
 use bmo_testbed_deploy::release::{
   LiveProcess, Preparing, Pruned, Standing, differing_binaries, flip, is_deployment_tree, link_of,
   live_processes, live_release, live_release_real, logged_before, pinned_detail, place_binaries, prepare,
-  prune, rebuilt_beside, release_dir, release_holding, releases_dir, standing,
+  prune, put_link, rebuilt_beside, release_dir, release_holding, releases_dir, standing,
 };
 use bmo_testbed_deploy::tree::short;
 
@@ -487,4 +488,21 @@ fn more_than_twelve_releases_standing_is_the_releases_pinned_detail() {
   assert_eq!(detail["releases"][0]["processes"][0]["pid"], 1);
   assert_eq!(detail["releases"][0]["processes"][0]["unit"], "app-job-7");
   assert_eq!(detail["releases"][0]["processes"][0]["command"], "runner");
+}
+
+#[test]
+fn an_env_link_takes_the_place_of_a_copied_settings_file_so_the_release_reads_the_data_root() {
+  let root = tempfile::tempdir().unwrap();
+  let target = root.path().join("data/env/app.toml");
+  std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+  std::fs::write(&target, "current").unwrap();
+  let link = root.path().join("release/server/settings.local.toml");
+  std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+  std::fs::write(&link, "copied").unwrap();
+
+  put_link(&link, &target).unwrap();
+
+  assert_eq!(std::fs::read_link(&link).unwrap(), target);
+  std::fs::write(&target, "rotated").unwrap();
+  assert_eq!(std::fs::read_to_string(&link).unwrap(), "rotated");
 }
