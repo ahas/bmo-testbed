@@ -36,7 +36,7 @@ bmo-text = { path = "../../base/text", default-features = false }
 # The HTTP service's routes, and a stand-in placement endpoint served by the binary's tests.
 axum = { version = "0.8.9", features = ["macros", "multipart", "ws"] }
 # The application SDK's service skeleton, a base library: the refusal the HTTP service answers its failures in.
-bmo-app-service = { path = "../../../bmo-app-sdk/crates/service" }
+bmo-app-service = { path = "../../base/app-sdk/crates/service" }
 # The base library's console face, whose reading of a console manifest through the layer's own release the
 # console probe runs, and whose constants name the contract's route and headers.
 bmo-console-face = { path = "../../base/chat/console-face" }
