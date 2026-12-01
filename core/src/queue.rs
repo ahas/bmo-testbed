@@ -84,24 +84,22 @@ fn ticket_moment(name: &str) -> i64 {
     .unwrap_or(0)
 }
 
-// What a ticket's own words say of its process: the machine's mark for it, and the moment its taker wrote
-// beside it. Words stood as plain text, by a taker outside the testbed, say neither.
-fn ticket_claim(body: &str) -> (Option<String>, Option<i64>) {
+// What a ticket's own words say of its process: the machine's mark for it, which words stood as plain
+// text, by a taker outside the testbed, do not carry. Its number and the moment it was stood are the
+// name's, which every taker writes the same way whatever its words hold.
+fn ticket_mark(body: &str) -> Option<String> {
   let claimed: serde_json::Value =
     serde_json::from_str(body.lines().next().unwrap_or_default()).unwrap_or_default();
 
-  (
-    claimed.get("process_start").and_then(serde_json::Value::as_str).map(str::to_owned),
-    claimed.get("asked").and_then(serde_json::Value::as_i64),
-  )
+  claimed.get("process_start").and_then(serde_json::Value::as_str).map(str::to_owned)
 }
 
 // Whether the process a ticket stands on is still the one that stood it (docs/testbed.md, 「A holder that
 // dies lets go」). Where its words carry no mark, the moment in its name decides.
 fn ticket_standing(name: &str, body: &str) -> bool {
-  let (mark, asked) = ticket_claim(body);
+  let mark = ticket_mark(body);
 
-  process_named(ticket_pid(name), mark.as_deref(), asked.unwrap_or_else(|| ticket_moment(name)))
+  process_named(ticket_pid(name), mark.as_deref(), ticket_moment(name))
 }
 
 /// A ticket as the queue holds it.
