@@ -151,8 +151,16 @@ pub fn cargo_dependencies(
           .find_map(|one| one.get("package").and_then(toml::Value::as_str))
           .unwrap_or(key);
 
+        // An entry taken from the workspace (`taken` stands only where the crate asks for one) holds
+        // its path in the workspace manifest, which the build reads from that manifest's folder: the
+        // workspace manifest is where the path stands, so it names the dependency.
+        let written = match (shared.map(|(at, _)| at), taken) {
+          (Some(at), Some(one)) if one.get("path").is_some() => joined(at, "Cargo.toml"),
+          _ => manifest.to_owned(),
+        };
+
         Dependency {
-          manifest: manifest.to_owned(),
+          manifest: written,
           name: name.to_owned(),
           dev,
           origin: cargo_origin(folder, key, entry, shared),

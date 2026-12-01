@@ -287,6 +287,9 @@ refused, naming it.
   repository checked out beside it. Before a repository is deployed, every such path it names is asked whether it
   stands, read from the crate and package manifests the checkout holds, and one that does not is a `failed` line
   naming the manifest, the path as it is written there, and where the build will look for it.
+- **A crate taking an entry from its Cargo workspace names no path of its own:** the path stands in the workspace
+  manifest and reads from the folder that manifest stands in, as the build reads it. Such a dependency is asked,
+  and named, by the workspace manifest where its path is written.
 - **A preset's `clone` list is what checks out the repositories a build reads,** and only a repository this run
   means to deploy is asked, so one already live on this machine is not asked again. An install from an artifact
   channel builds nothing and asks nothing here.

@@ -1238,16 +1238,13 @@ fn a_machine_that_says_nothing_of_its_cpu_refuses_no_feature() {
   assert_eq!(status_of(&lines, "input:one.owner").unwrap().status, Status::NeedsInput);
 }
 
-/// The first repository's checkout made a real git one holding a manifest that names a sibling it builds
-/// against, by a path leading outside the repository.
-fn building_against(ground: &Ground, path: &str) {
-  let checkout = ground.index.join("services/one");
-
+/// The first repository's checkout made a real git one, so manifests count as a checkout's.
+fn as_git_checkout(checkout: &Path) {
   std::fs::remove_dir_all(checkout.join(".git")).unwrap();
 
   let done = std::process::Command::new("git")
     .args(["init", "-q"])
-    .current_dir(&checkout)
+    .current_dir(checkout)
     .env("GIT_CONFIG_GLOBAL", "/dev/null")
     .env("GIT_CONFIG_SYSTEM", "/dev/null")
     .stdin(std::process::Stdio::null())
@@ -1255,9 +1252,38 @@ fn building_against(ground: &Ground, path: &str) {
     .unwrap();
 
   assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+}
+
+/// The first repository's checkout made a real git one holding a manifest that names a sibling it builds
+/// against, by a path leading outside the repository.
+fn building_against(ground: &Ground, path: &str) {
+  let checkout = ground.index.join("services/one");
+
+  as_git_checkout(&checkout);
   std::fs::write(
     checkout.join("Cargo.toml"),
     format!("[package]\nname = \"one\"\n[dependencies]\nsister = {{ path = \"{path}\" }}\n"),
+  )
+  .unwrap();
+}
+
+/// The first repository's checkout made a real git one whose workspace manifest holds the path of a
+/// sibling a member crate takes, the way a workspace-shared dependency is written.
+fn building_against_through_the_workspace(ground: &Ground, path: &str) {
+  let checkout = ground.index.join("services/one");
+
+  as_git_checkout(&checkout);
+  std::fs::write(
+    checkout.join("Cargo.toml"),
+    format!(
+      "[workspace]\nmembers = [\"member\"]\n\n[workspace.dependencies]\nsister = {{ path = \"{path}\" }}\n"
+    ),
+  )
+  .unwrap();
+  std::fs::create_dir_all(checkout.join("member")).unwrap();
+  std::fs::write(
+    checkout.join("member/Cargo.toml"),
+    "[package]\nname = \"member\"\n\n[dependencies]\nsister = { workspace = true }\n",
   )
   .unwrap();
 }
@@ -1292,6 +1318,33 @@ fn a_build_that_reads_a_missing_sibling_fails_before_anything_is_deployed() {
   assert_eq!(stands.status, Status::Ok);
   assert_eq!(stands.detail, "every repository one builds against outside its own checkout stands");
   assert_eq!(outcome, Outcome::Waiting, "the run is back to asking the person for their value");
+}
+
+#[test]
+fn a_workspace_inherited_sibling_is_asked_where_the_workspace_manifest_reads_it() {
+  let ground = ground();
+
+  building_against_through_the_workspace(&ground, "../../sister/crates/service");
+
+  let machine = Stand::default();
+  let (outcome, lines) = run(&ground, &machine, solo(), false);
+  let miss = status_of(&lines, "builds-against:one").unwrap();
+
+  assert_eq!(outcome, Outcome::Failed);
+  assert_eq!(miss.status, Status::Failed);
+  // The path is named by the workspace manifest and looked for where that manifest reads it:
+  // beside the repository, not below the member crate that only takes the entry.
+  assert!(miss.detail.contains("../../sister/crates/service"), "{miss:?}");
+  assert!(!miss.detail.contains("member/"), "{miss:?}");
+  assert!(miss.next.contains("run the install again"), "{miss:?}");
+
+  std::fs::create_dir_all(ground.index.join("sister/crates/service")).unwrap();
+
+  let (outcome, lines) = run(&ground, &machine, solo(), false);
+  let stands = status_of(&lines, "builds-against:one").unwrap();
+
+  assert_eq!(stands.status, Status::Ok);
+  assert_eq!(outcome, Outcome::Waiting);
 }
 
 #[test]

@@ -195,9 +195,11 @@ fn the_check_reads_every_manifest_of_a_checkout_crates_taking_shared_entries_fro
   assert_eq!(found.dependencies, 6);
   assert_eq!(found.findings.len(), 2);
   assert!(found.findings[0].starts_with("broken/package.json: "));
+  // The `stray` path is written in the workspace manifest, which the member only takes, so it is
+  // the workspace manifest the finding names.
   assert_eq!(
     found.findings[1],
-    "crates/a/Cargo.toml: stray comes from another repository (../stray) and is no declared base library"
+    "Cargo.toml: stray comes from another repository (../stray) and is no declared base library"
   );
 }
 
@@ -215,7 +217,7 @@ fn the_siblings_a_checkout_builds_against_are_the_paths_its_manifests_name_outsi
   let dir = checkout(&[
     (
       "Cargo.toml",
-      "[package]\nname = \"a\"\n[dependencies]\nbmo-chat = { path = \"../../chat/crates/chat\" }\nserde = \"1\"\nkit = { git = \"https://example.com/kit.git\" }\n",
+      "[package]\nname = \"a\"\n[workspace]\nmembers = [\"crates/b\"]\n[workspace.dependencies]\nbmo-text = { path = \"../../../text/crates/text\" }\n[dependencies]\nbmo-chat = { path = \"../../chat/crates/chat\" }\nserde = \"1\"\nkit = { git = \"https://example.com/kit.git\" }\n",
     ),
     (
       "web/package.json",
@@ -223,7 +225,7 @@ fn the_siblings_a_checkout_builds_against_are_the_paths_its_manifests_name_outsi
     ),
     (
       "crates/b/Cargo.toml",
-      "[package]\nname = \"b\"\n[dependencies]\na = { path = \"../a\" }\n",
+      "[package]\nname = \"b\"\n[dependencies]\na = { path = \"../a\" }\nbmo-text = { workspace = true }\n",
     ),
   ]);
   let mut found: Vec<(String, String, String)> = checkout_outside_paths(dir.path())
@@ -241,7 +243,9 @@ fn the_siblings_a_checkout_builds_against_are_the_paths_its_manifests_name_outsi
   assert_eq!(
     found,
     [
+      // The workspace-taken entry is named by the workspace manifest, where its path is written.
       ("Cargo.toml".to_owned(), "bmo-chat".to_owned(), "../../chat/crates/chat".to_owned()),
+      ("Cargo.toml".to_owned(), "bmo-text".to_owned(), "../../../text/crates/text".to_owned()),
       ("web/package.json".to_owned(), "ui".to_owned(), "../../../ui/release/ui.tgz".to_owned()),
     ]
   );
