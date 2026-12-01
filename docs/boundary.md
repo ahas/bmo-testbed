@@ -864,6 +864,7 @@ keep (`docs/deploy.md`, 「The unit links」).
   | `placed-recovered` | `machine`, `since` (when the outage began). Sent once the placed machine answers again after an outage `placed-unreachable` told, by the one process that finds it so |
   | `placed-release-failed` | `machine`, `command`, `live` (the live testbed release's commit), `far` (the commit the testbed there names, or null), `said` (what bringing it came to). Sent once for each live release, by the first run whose placed machine answers but whose testbed could not be brought to that release; that run and every one after it passes on down the order. A run that finds the testbed there at the live release clears this, so a failure after it is sent again (「The placed machine」) |
   | `placed-disk-low` | `machine` (the placed machine's label), `floor_bytes`, `disks`, each with `path` (as the settings name it), `source` (the filesystem's source, the drive itself for a WSL drive mount) and `free_bytes`. Sent once as a disk there comes to stand below the floor, and again only every two hours one stays below |
+  | `placed-compile-cache-missing` | `machine` (the placed machine's label), `program` (the compile cache's program name). Sent once as the sweep of the benches finds that program off the search path there, and again only every two hours it stays off (「The placed machine」) |
   | `disk-trim-failed` | `path` (the build directory the trim was run on), `said` |
   | `full-suite-failed` | `head`, `log`, `step` (the failing setup or static step, or null), `verdict` (the line saying what failed), `failures`, each with `unit` and `package` |
   | `nightly-suites-failed` | `repositories` (how many the round read, the folders passed over left out), `passed`, `skipped` (each a repository's name), `failed`, each with `repository`, `root`, `commit` (or null), `outcome` (`failed` or `not-run`), `verdict`, `step` (or null), `log` (or null) and `failures`, each with `unit` and `package`. Sent once a round has ended where any repository failed or was not run |
@@ -1139,17 +1140,21 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   run's lane, before its bench is made ready; an answer that does not say the machine takes one counts as one
   saying every seat is held or waited for, the line it gave saying why passed on. A machine full of seats takes
   the run only where it stands last in the order, and then waits for it in its line; a machine loaded past its
-  share takes none wherever it stands. Where no machine of the order takes the run, it runs where it was
-  started. A placed machine whose testbed is not this machine's live testbed release is brought to it
-  (「The placed machine」); one that cannot be reached, whose testbed cannot be brought there, or whose
+  share takes none wherever it stands, and neither does one whose disk stands below the settings' free floor:
+  the disks there — the build directory's and each the settings name (「The placed machine」) — are read with
+  the lane answer before the bench is made ready, and one reading below the floor passes the run on, the line
+  saying why naming the disk, its source and its free space, while a disk whose free space does not read counts
+  as above the floor. This machine's own disk stops nothing. Where no machine of the order takes the run, it
+  runs where it was started. A placed machine whose testbed is not this machine's live testbed release is
+  brought to it (「The placed machine」); one that cannot be reached, whose testbed cannot be brought there, or whose
   connection breaks under the run passes the run on down the order, and the
   first run that finds it not answering sends an event (「Events」). The placement endpoint chooses
   for itself and is told nothing of the order.
 - **A change check over several checkouts is placed as one set** wherever the settings name a placed
   machine that takes it. It walks the placed machine's `combined_order` (「The placed machine」), whose default
   is the placed machine alone, so while that machine is calm it waits in its line however long that takes, and
-  the set goes on to the machines that order names after it as any run walks `order`, a loaded machine turning
-  it away as any run. Where the
+  the set goes on to the machines that order names after it as any run walks `order`, a loaded machine or one
+  whose disk stands below the free floor turning it away as any run. Where the
   machine cannot be reached, or its testbed cannot be brought to the live release, the set passes on down
   `combined_order`, on the line naming the machine, as any placed run does. It runs here only where
   `combined_order` names `local` and the walk comes to it.
@@ -1191,7 +1196,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   | `ssh` | list of strings | `["ssh"]` | The `ssh` program and its options |
   | `testbed` | string | `~/.local/share/bmo-testbed/deploy/bin/bmo-testbed` | The testbed binary there, its `built-from` beside it; the testbed's deployment copies its release's binary of the same name and its `built-from` onto them |
   | `cargo_target` | string | `~/.local/share/bmo/cargo-target` | That machine's shared Cargo build directory; a deployment's build is read back from the bench's own directory under it, the one that machine's Cargo verb builds in (`docs/deploy.md`, 「The Cargo build directory」) |
-  | `disk_free_gigabytes` | number | 50, the prune policy's | The free space, in gigabytes of a thousand million bytes, below which a disk of that machine sends `placed-disk-low` from this machine's prune (`docs/deploy.md`, 「The Cargo build directory」). Not negative |
+  | `disk_free_gigabytes` | number | 50, the prune policy's | The free space, in gigabytes of a thousand million bytes, below which a disk of that machine sends `placed-disk-low` from this machine's prune and takes no placed run (「Placement」; `docs/deploy.md`, 「The Cargo build directory」). Not negative |
   | `disk_paths` | list of strings | none | Paths on that machine whose disks' free space the prune reads beside `cargo_target`'s. A machine on a virtual disk names the mount of the host drive the disk file stands on, `/mnt/c` for a WSL machine whose disk file is on `C:`, since the virtual disk's own free space says nothing of that drive |
   | `order` | list of strings | the placed machine, then `local`; `local` alone where placement is paused | The machines a run that can be placed goes to, first choice first (「Placement」): the placed machine by its label, `machine` or else `destination`, and this machine as `local`. Each at most once and none other; an empty list does not read. A deployment's gate and release build go to the placed machine whatever it says |
   | `combined_order` | list of strings | the placed machine alone; `local` alone where placement is paused | The machines a change check over several checkouts goes to, first choice first, read as `order` is (「Placement」). Left at its default the set never runs on this machine and waits in the placed machine's line; naming `local` lets the set fall to this machine as `order` lets a run |
@@ -1306,6 +1311,22 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   A removal that fails is said on a line and fails nothing. The directory that machine's build root kept
   for a removed bench is then the directory of a checkout that no longer exists, which its prune takes
   away (`docs/deploy.md`, 「The Cargo build directory」).
+- **A placed run's superseded benches go when the run ends.** Once a run the caller placed there has ended
+  (a set once its last command there has ended), the caller sweeps the bench roots there: every tree under
+  the runs' bench root, or under one repository's folder of the deployments', standing at a place this
+  machine lays trees at whose counterpart no longer stands here is taken away, the trees it took said on a
+  line. A tree a run there could still be reading stands at a checkout or tree that stands here, so the
+  sweep leaves it; a sweep that cannot be read is said on a line and fails nothing. The build directory a
+  taken tree leaves behind is then the directory of a checkout that no longer exists, which that machine's
+  prune removes at its next prune, and the freed blocks go back to the drive its disk stands on with that
+  trim (`docs/deploy.md`, 「The Cargo build directory」).
+- **The sweep reads the compile cache there too.** Where that machine's `ssh` finds none of the cache
+  programs the Cargo verb there names on its search path — the same search the builds there make — the
+  caller says so on a line and sends `placed-compile-cache-missing` (「Events」) to the machine's hook, once
+  as the machine comes to lack it and again only every two hours it stays lacking; a machine found to have
+  it takes the mark away, so a later lack is told at once. Without the cache every checkout there compiles
+  its own dependencies, slow and large, but the run goes there all the same: the cache is the machine's
+  care, not the run's.
 - **The run is then one `ssh` command:** the testbed binary there, in the bench, asked the `placed`
   verb with the words. Its standard error is this run's standard error, its standard output its one
   result line, and its exit code this run's exit code. The caller passes both on as they come, but for

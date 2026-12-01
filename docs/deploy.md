@@ -260,7 +260,10 @@
 
   A laid unit is the release's file as it stands, written whole under that machine's
   `~/.config/systemd/user/` and renamed over whatever stood at its name there, then that machine's user
-  service manager reloaded and each laid timer enabled and started. The placed machine keeps no release
+  service manager reloaded, each laid timer enabled and started, and that account's login linger turned
+  on there, so its user manager — and with it every timer laid on it — stands beyond the connection that
+  laid them. Where linger cannot be turned on the machine is said on a line with what it answered, the
+  units laid and the timers started all the same. The placed machine keeps no release
   of the repository, so a laid unit is a plain file rather than a link; it names its programs by the
   same paths under that machine's home as here, `%h` read there as that machine's home. A machine that
   cannot be reached, or a unit that cannot be laid or a timer started there, is a warning naming the
@@ -1462,7 +1465,9 @@ flowchart TD
   stands by default. Its ceiling is that machine's own, the `BMO_CARGO_TARGET_CEILING_GB` its own
   `env/testbed.env` names, held to the filesystem there, as its build root is its own. Its events,
   `cargo-target-over-ceiling` among them, go to that machine's own hook,
-  or its own journal where it has none.
+  or its own journal where it has none. The placing machine takes away the benches there whose places
+  stand nowhere here once a placed run ends, so this prune finds those checkouts gone and, with them,
+  whole build directories rather than units (`docs/boundary.md`, 「The placed machine」).
 - **The placed machine's free disk is read here after every prune** where the settings name a placed
   machine. Through one `ssh` command, `findmnt` reads the filesystem holding that machine's build root and
   each path in the settings' `disk_paths`: its source and its free space.

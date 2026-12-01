@@ -160,6 +160,24 @@ ran_there = "it ran on {machine} in {bench}"
 # 「A deployment's bench stands apart」): taken away, {names} their folders; or not, {said} what was said.
 stale_removed = "testbed: took away the benches other checkouts of the repository left on {machine}: {names}"
 stale_unremoved = "testbed: the benches other checkouts of the repository left on {machine} could not be taken away: {said}"
+# A placed run's superseded benches, taken away where the run ended (docs/boundary.md, 「The placed
+# machine」): {names} the trees swept; or not, {said} what the machine or `ssh` said.
+swept = "testbed: took away the benches on {machine} whose places stand nowhere here: {names}"
+swept_unswept = "testbed: the benches whose places stand nowhere here could not be taken away from {machine}: {said}"
+# The compile cache the sweep reads there (docs/boundary.md, 「The placed machine」): the line, {program}
+# the cache's program and {machine} the machine; and the same, as the event's summary.
+cache_missing = "testbed: the compile cache {program} is off the search path on {machine}: its checkouts compile their own dependencies"
+cache_missing_event = "The placed machine {machine} has no {program} on its search path, so every checkout there compiles its own dependencies."
+# A disk of the placed machine below the settings' free floor, which takes no placed run (docs/boundary.md,
+# 「Placement」): {path} the path the settings name, {source} the filesystem holding it, {free} its free
+# space and {floor} the floor. A disk whose free space does not read, or the reading itself failing, is
+# said on one of the next two lines and counts as above the floor.
+disk_low = "disk {path} on {source}: {free} free, below the {floor} floor"
+disk_unread = "testbed: the free space of {path} on {machine} does not read, so its disk counts as above the floor"
+disk_unread_whole = "testbed: the free space of the disks on {machine} could not be read ({said}), so they count as above the floor"
+# Where the laid units' linger could not be turned on for the account there (docs/deploy.md,
+# 「The unit links」): {machine} the machine, {said} what it answered.
+linger_unenabled = "testbed: linger could not be turned on for the account on {machine}, so its laid timers may not stand past the connection that started them: {said}"
 # A deployment's bench made ready without a tree its manifests name by a path (docs/boundary.md,
 # 「A deployment's bench stands apart」): the bench is at fault and not the commit, {machine} the machine and
 # {names} the trees that do not stand there; or the guard itself could not ask the machine, {said} what it said.

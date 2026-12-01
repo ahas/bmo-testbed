@@ -22,11 +22,16 @@
 //! run standing in its lane here while it lasts, running once the far side says its turn came, that line read
 //! and not passed on, and the `placed` verb there passing its command's output on, telling its own holder
 //! while it comes and ending it whole once it falls silent for the declared limit. The units a release marks
-//! for the machine laid in its user units and their timers started there, and the prune's reading of its free
+//! for the machine laid in its user units, their timers started there and that account's linger turned on so
+//! they stand past the connection, and the prune's reading of its free
 //! disk against the settings' floor, sending `placed-disk-low` for each disk below it, as one comes below and
 //! again only each due span. The settings' order read
 //! by name, and a run going to the first machine in it with a seat of its lane free, falling to the next when
-//! that one is full. The testbed there brought to
+//! that one is full, and one whose disk stands below the free floor taking none wherever it stands, the run
+//! passing on naming the disk. A placed run's end sweeping its superseded benches there, every tree whose
+//! place stands nowhere here taken away while standing places and the run's own bench stay, and the sweep's
+//! read of the compile cache, telling its lack once and again only each due span and forgetting it when the
+//! cache is found again. The testbed there brought to
 //! a live release carrying one and read back at its commit, unless the caller keeps it as it stands.
 
 use std::convert::Infallible;
@@ -40,8 +45,8 @@ use axum::routing::{get, post};
 use bmo_testbed_cli::cargo::placed_disk;
 use bmo_testbed_cli::deploy::{PlacedGate, brings_testbed};
 use bmo_testbed_cli::placement::{
-  BenchFor, MACHINE_ENV_FILE, MachinePlacement, MachineSettings, MachineState, Ordered, PlacementState,
-  ReadyBench, STANDING_VARIABLE, machine_hook, reachable_remote,
+  BenchFor, CACHE_MISSING_DIR, MACHINE_ENV_FILE, MachinePlacement, MachineSettings, MachineState, Ordered,
+  PlacementState, ReadyBench, STANDING_VARIABLE, machine_hook, reachable_remote,
 };
 use bmo_testbed_core::declaration::Declaration;
 use bmo_testbed_core::events::Hook;
@@ -2010,8 +2015,8 @@ fn the_placed_verb_tells_its_own_holder_while_its_command_writes() {
   assert!(std::fs::metadata(&heard).unwrap().modified().unwrap() > long_ago);
 }
 
-// A stand-in `ssh` whose far side is a home of its own under the directory given, with a `systemctl` there
-// that writes down each line it is asked and answers 0.
+// A stand-in `ssh` whose far side is a home of its own under the directory given, with `systemctl` and
+// `loginctl` there that write down each line they are asked and answer 0.
 fn far_home(dir: &Path) -> std::path::PathBuf {
   let ssh = dir.join("far-ssh");
   let bin = dir.join("far-bin");
@@ -2030,6 +2035,10 @@ fn far_home(dir: &Path) -> std::path::PathBuf {
   install(
     &format!("#!/bin/sh\necho \"$*\" >> '{}'\n", dir.join("systemctl.log").display()),
     &bin.join("systemctl"),
+  );
+  install(
+    &format!("#!/bin/sh\necho \"$*\" >> '{}'\n", dir.join("loginctl.log").display()),
+    &bin.join("loginctl"),
   );
   ssh
 }
@@ -2064,6 +2073,17 @@ fn the_units_marked_for_the_machine_are_laid_in_its_user_units_and_their_timers_
     std::fs::read_to_string(dir.join("systemctl.log")).unwrap(),
     "--user daemon-reload\n--user enable --now sweep.timer\n"
   );
+  assert_eq!(std::fs::read_to_string(dir.join("loginctl.log")).unwrap(), "enable-linger\n");
+
+  // Where linger cannot be turned on, the units are laid and the timers started all the same.
+  install(
+    "#!/bin/sh\necho 'Interactive authentication required.' >&2\nexit 1\n",
+    &dir.join("far-bin/loginctl"),
+  );
+  std::fs::remove_file(dir.join("systemctl.log")).unwrap();
+
+  assert_eq!(machine.lay_units(&units, &["sweep.timer".to_owned()]), Ok(()));
+  assert!(dir.join("systemctl.log").exists(), "linger failing stopped the timers");
 
   let refusing = dir.join("refusing-ssh");
 
@@ -2472,6 +2492,207 @@ fn placed_disk_low_goes_out_as_a_disk_comes_below_its_floor_and_again_only_each_
   placed_disk(&machine, &dir, true, &hook);
 
   assert_eq!(sent(), 3, "below again");
+}
+
+// "A machine whose disk stands below the settings' free floor takes none wherever it stands ... a disk whose
+// free space does not read counts as above the floor ... This machine's own disk stops nothing": the machine
+// that answers its lane as free still takes no run with a disk below the floor, stands last or not, while one
+// at or above it, or one whose free space does not read at all, takes the run.
+#[test]
+fn a_machine_whose_disk_stands_below_the_free_floor_takes_no_run_wherever_it_stands() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut machine = released(&dir, None, None);
+
+  install(RUNS, Path::new(&machine.settings.testbed));
+  machine.settings.disk_paths = vec![dir.to_string_lossy().into_owned()];
+
+  // A floor no disk reaches.
+  machine.settings.disk_free_gigabytes = Some(1e9);
+
+  assert!(!machine.takes_run(Lane::Wide, true), "below the floor takes none standing last");
+  assert!(!machine.takes_run(Lane::Wide, false), "below the floor takes none standing first");
+
+  machine.settings.disk_free_gigabytes = Some(0.0);
+
+  assert!(machine.takes_run(Lane::Wide, false), "above the floor takes one");
+
+  // Nothing there reads at all: the machine is not refused on figures it does not have.
+  machine.settings.disk_paths = Vec::new();
+  machine.settings.disk_free_gigabytes = Some(1e9);
+
+  assert!(
+    machine.takes_run(Lane::Wide, false),
+    "a disk that does not read counts as above the floor"
+  );
+}
+
+// "neither does one whose disk stands below the settings' free floor: ... one reading below the floor passes
+// the run on, the line saying why naming the disk, its source and its free space ... Where no machine of the
+// order takes the run, it runs where it was started": the run whose placed machine takes its lane but whose
+// disk reads below the floor is not benched there, is passed on naming the disk, and runs here.
+#[test]
+fn a_run_passes_a_machine_whose_disk_stands_below_the_floor_and_runs_where_it_was_started() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let (ssh, lines) = set_ssh(&dir, "exit 0");
+
+  settle(&dir, &ssh, "stand");
+
+  let settings = dir.join("env/placement.toml");
+  let named = std::fs::read_to_string(&settings).unwrap()
+    + &format!("disk_free_gigabytes = 1000000000.0\ndisk_paths = [\"{}\"]\n", dir.to_string_lossy());
+
+  std::fs::write(&settings, named).unwrap();
+  checkout(&repo, "testbed = 0\n");
+
+  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "true"]);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(!lines.exists(), "a machine below its floor was handed the run");
+  assert!(
+    done.err.contains(&format!("takes no run now (disk {}", dir.to_string_lossy())),
+    "{}",
+    done.err
+  );
+  assert!(done.err.contains(", below the "), "{}", done.err);
+}
+
+// "A placed run's superseded benches go when the run ends: every tree under the runs' bench root, or under
+// one repository's folder of the deployments', standing at a place this machine lays trees at whose
+// counterpart no longer stands here is taken away ... A tree a run there could still be reading stands at a
+// checkout or tree that stands here, so the sweep leaves it"
+#[test]
+fn a_placed_run_takes_the_benches_whose_places_stand_nowhere_here_with_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let cache_bin = dir.join("cache-bin");
+  let ssh = dir.join("ssh");
+
+  // The search path there holds the compile cache, so the run's sweep removes benches and tells nothing.
+  std::fs::create_dir_all(&cache_bin).unwrap();
+  install("#!/bin/sh\nexit 0\n", &cache_bin.join("sccache"));
+  install(
+    &SSH.replacen(
+      "#!/bin/sh\n",
+      &format!("#!/bin/sh\nexport PATH='{bin}:/usr/bin:/bin'\n", bin = cache_bin.display()),
+      1,
+    ),
+    &ssh,
+  );
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  // A run bench whose checkout no longer stands here, one whose place still does, and deployment trees
+  // beside the repository's one bench, same and gone.
+  std::fs::create_dir_all(dir.join("bench/gone/.git")).unwrap();
+  std::fs::create_dir_all(dir.join("bench/kept/.git")).unwrap();
+  std::fs::create_dir_all(dir.join("kept")).unwrap();
+  let deploy_bench = dir.join(".local/share/bmo/deploy-bench");
+
+  std::fs::create_dir_all(deploy_bench.join("gone-repo/gone/.git")).unwrap();
+  std::fs::create_dir_all(deploy_bench.join("repo/repo/.git")).unwrap();
+
+  let done = ran(
+    testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "true"])
+      .env("HOME", &dir)
+      .env_remove("BMO_TESTBED_PLACEMENT")
+      .env("BMO_TESTBED_EVENT_HOOK", format!("echo {} >> '{}'", "$1", dir.join("events").display())),
+  );
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(!dir.join("bench/gone").exists(), "the superseded run bench stayed");
+  assert!(dir.join("bench/kept").exists(), "a standing place's bench was taken");
+  assert!(dir.join("bench/repo").exists(), "the run's own bench was taken");
+  assert!(!deploy_bench.join("gone-repo/gone").exists(), "the superseded deployment tree stayed");
+  assert!(deploy_bench.join("repo/repo").exists(), "the repository's standing bench was taken");
+  assert!(
+    done
+      .err
+      .contains(&fill_marks(&LANES.placed.swept, &[("machine", "machine-2"), ("names", "gone")])),
+    "{}",
+    done.err
+  );
+  assert!(
+    done.err.contains(&fill_marks(
+      &LANES.placed.swept,
+      &[("machine", "machine-2"), ("names", "gone-repo/gone")]
+    )),
+    "{}",
+    done.err
+  );
+  assert!(
+    !dir.join("testbed/placed-cache-missing").exists(),
+    "the machine with the cache was told lacking"
+  );
+  assert!(!dir.join("events").exists(), "the run sent an event: {}", done.err);
+}
+
+// "Where that machine's `ssh` finds none of the cache programs the Cargo verb there names on its search path
+// ... the caller says so on a line and sends `placed-compile-cache-missing` ... once as the machine comes to
+// lack it and again only every two hours it stays lacking; a machine found to have it takes the mark away, so
+// a later lack is told at once"
+#[test]
+fn a_placed_machine_lacking_the_compile_cache_is_told_once_and_anew_when_lacking_again() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut machine = released(&dir, None, None);
+  let cache_bin = dir.join("cache-bin");
+  let ssh = dir.join("path-ssh");
+
+  // A far side whose whole search path is the directory the test empties and fills, so the cache question
+  // answers to the stub alone; the listing's own programs stand in that directory beside it.
+  std::fs::create_dir_all(&cache_bin).unwrap();
+
+  for program in ["find", "rm"] {
+    std::os::unix::fs::symlink(format!("/usr/bin/{program}"), cache_bin.join(program)).ok();
+  }
+
+  install(
+    &format!(
+      "#!/bin/sh\nexport PATH='{bin}'\n\
+       while [ $# -gt 0 ]; do case \"$1\" in -o|-p|-i|-l|-F) shift 2 ;; -*) shift ;; *) break ;; esac; done\n\
+       shift\nexec /bin/sh -c \"$*\"\n",
+      bin = cache_bin.display(),
+    ),
+    &ssh,
+  );
+  machine.settings.ssh = vec![ssh.to_string_lossy().into_owned()];
+  machine.hook = writing_hook(&dir);
+
+  let marked = dir.join("data").join(CACHE_MISSING_DIR).join("machine-2");
+  let sent = || std::fs::read_to_string(dir.join("events")).unwrap_or_default().lines().count();
+
+  machine.sweep_benches();
+
+  assert_eq!(sent(), 1, "the machine lacking the cache is told once");
+  assert!(marked.exists());
+
+  machine.sweep_benches();
+
+  assert_eq!(sent(), 1, "the machine lacking it is not told twice within the span");
+
+  install("#!/bin/sh\nexit 0\n", &cache_bin.join("sccache"));
+  machine.sweep_benches();
+
+  assert!(!marked.exists(), "the machine found with the cache keeps the mark");
+  assert_eq!(sent(), 1);
+
+  std::fs::remove_file(cache_bin.join("sccache")).unwrap();
+  machine.sweep_benches();
+
+  assert_eq!(sent(), 2, "a later lack is told at once");
+
+  let payload: Value = serde_json::from_str(
+    std::fs::read_to_string(dir.join("payloads")).unwrap().trim().lines().last().unwrap(),
+  )
+  .unwrap();
+
+  assert_eq!(payload["event"], "placed-compile-cache-missing");
+  assert_eq!(payload["detail"]["machine"], "machine-2");
+  assert_eq!(payload["detail"]["program"], "sccache");
 }
 
 // "Where the machine's disk is a virtual one inside a host drive, as a WSL machine's is, the settings'

@@ -70,7 +70,7 @@ pub fn cargo(words: &[String]) -> u8 {
   run_cargo(&root, words)
 }
 
-fn gigabytes(bytes: u64) -> String {
+pub(crate) fn gigabytes(bytes: u64) -> String {
   fill_marks(&VERBS.prune.gigabytes, &[("size", &format!("{:.1}", bytes as f64 / 1e9))])
 }
 
@@ -222,7 +222,7 @@ fn said_of_ceiling(enforcement: &Enforcement, verb: &str) -> Vec<String> {
 
 // The mark at `marked` of the last time a warning went out taken away, the state it warns of gone, so the warning
 // goes out at once the next time that state comes.
-fn forget_sent(marked: &Path) {
+pub(crate) fn forget_sent(marked: &Path) {
   // A mark that stands nowhere is the state this asks for.
   let _ = std::fs::remove_file(marked);
 }
@@ -230,7 +230,7 @@ fn forget_sent(marked: &Path) {
 // Whether a warning whose last sending the mark at `marked` records goes out at `now` for a state that stands: where
 // no mark says it went out since the state last went, or the mark is the prune policy's due span old or more. The
 // mark is written where it goes out.
-fn sent_due(marked: &Path, now: i64) -> bool {
+pub(crate) fn sent_due(marked: &Path, now: i64) -> bool {
   if marked_at(marked).is_some_and(|sent| now - sent < PRUNE.due_hours * HOUR_MS) {
     return false;
   }

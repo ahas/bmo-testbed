@@ -147,7 +147,9 @@ pub const INCREMENTAL_VARIABLES: [&str; 3] = [
 /// Cargo's variable naming the program every compiler call goes through.
 pub const WRAPPER_VARIABLE: &str = "RUSTC_WRAPPER";
 
-const CACHE_PROGRAM: &str = "sccache";
+/// The compile cache's program name, what a build is given as `RUSTC_WRAPPER` where the search path holds
+/// it and what the placed machine is read for beside its benches.
+pub const CACHE_PROGRAM: &str = "sccache";
 
 /// What a build is given so that it compiles as little as it must, as the Cargo Book states both: the
 /// incremental state its profiles' `incremental` setting keeps, set for each profile over the manifest's own

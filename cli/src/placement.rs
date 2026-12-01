@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bmo_testbed_core::declaration::Repository;
-use bmo_testbed_core::events::Hook;
+use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::placement::{
   Closed, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, Placement, SetAsk, lane_closed, lane_takes,
 };
@@ -23,17 +23,21 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::quick_checks::QUICK_CHECKS;
 use bmo_testbed_core::policy::suite::SUITE;
+use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::silence::{Heard, Silence, said_while_quiet};
 use bmo_testbed_core::turn::{
   FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, process_env, stands_at_front, stands_next,
 };
 use bmo_testbed_deploy::expansion::{Reach, committed_tree, outside_roots, outside_roots_at};
+use bmo_testbed_suite::cargo::CACHE_PROGRAM;
 use bmo_testbed_suite::crates::checkout_target_name;
 use bmo_testbed_suite::quick::shared_versions::{main_shared_text, shared_checkout};
 use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sse_stream::SseStream;
 
+use crate::cargo::{forget_sent, gigabytes, sent_due};
 use crate::words::BINARY;
 
 mod far_release;
@@ -49,6 +53,20 @@ pub use outage::{OUTAGE_DIR, Outage, RELEASE_FAILED_DIR, ReleaseFailure};
 pub const PLACEMENT_VARIABLE: &str = "BMO_TESTBED_PLACEMENT";
 /// The branch a bench is handed the caller's commit on.
 pub const BENCH_BRANCH: &str = "bmo-bench";
+/// The directory under the data root where a placed machine's lacking compile cache is remembered, one file
+/// for the machine whose modification time says when the telling last went out (docs/boundary.md, 「The
+/// placed machine」).
+pub const CACHE_MISSING_DIR: &str = "testbed/placed-cache-missing";
+
+// The sentinel lines the bench sweep's listing stands between: the machine answers one where its search path
+// holds no compile cache, and the two others divide the runs' trees from the deployments'.
+const CACHE_MISS_MARK: &str = "#cache-missing";
+const BENCH_SECTION: &str = "#runs";
+const DEPLOY_SECTION: &str = "#deployments";
+
+// How many trees one removal command is handed, so a machine's whole accumulation of leftovers is no one
+// command line too long.
+const SWEEP_CHUNK: usize = 60;
 
 // The events a placed run's stream carries.
 const OUTPUT_EVENT: &str = "output";
@@ -1193,8 +1211,10 @@ impl MachinePlacement {
   }
 
   /// The units a release marks for this machine laid there (docs/deploy.md, 「The unit links」): each written
-  /// whole under that machine's user units and renamed over whatever stood at its name, then its service
-  /// manager reloaded and each timer enabled and started; what that machine or `ssh` said where a step failed.
+  /// whole under that machine's user units and renamed over whatever stood at its name, that account's login
+  /// linger turned on so its user manager and every timer laid on it stand past the connection that laid them
+  /// (its failure said on a line, the units laid all the same), then its service manager reloaded and each
+  /// timer enabled and started; what that machine or `ssh` said where a step failed.
   pub fn lay_units(&self, units: &[(String, String)], timers: &[String]) -> Result<(), String> {
     let (program, options) = self.ssh_program();
     let made = self.ssh().arg(format!("mkdir -p {}", far_path(FAR_UNIT_DIR))).output();
@@ -1210,6 +1230,18 @@ impl MachinePlacement {
       if !succeeded(&laid) {
         return Err(said(&laid));
       }
+    }
+
+    let linger = self.ssh().arg("loginctl enable-linger").output();
+
+    if !succeeded(&linger) {
+      eprintln!(
+        "{}",
+        fill_marks(
+          &LANES.placed.linger_unenabled,
+          &[("machine", self.settings.label()), ("said", &said(&linger))]
+        )
+      );
     }
 
     let started = std::iter::once("systemctl --user daemon-reload".to_owned())
@@ -1266,21 +1298,69 @@ impl MachinePlacement {
 
   /// Whether the machine takes a run of the lane now, as its `status --free` answers: seats free and the machine
   /// calm take it, every seat held or waited for takes one only where the machine stands `last` in the order,
-  /// and a loaded machine takes none wherever it stands. Said on the `full` line where it takes none, carrying
-  /// the line it gave or `no_answer` where the answer does not come.
+  /// and a loaded machine or one whose disk reads below the settings' free floor takes none wherever it stands
+  /// (docs/boundary.md, 「Placement」). Said on the `full` line where it takes none, carrying the line it gave,
+  /// the line of the disk below its floor, or `no_answer` where the answer does not come.
   pub fn takes_run(&self, lane: Lane, last: bool) -> bool {
     let FarLane { closed, said } = self.asked_lane(lane);
+    let why = if lane_takes(closed, last) { self.disk_below_floor() } else { Some(said) };
 
-    if lane_takes(closed, last) {
+    let Some(why) = why else {
       return true;
-    }
+    };
 
     eprintln!(
       "{}",
-      fill_marks(&LANES.placed.full, &[("machine", self.settings.label()), ("why", &said)])
+      fill_marks(&LANES.placed.full, &[("machine", self.settings.label()), ("why", &why)])
     );
 
     false
+  }
+
+  // The line naming a disk of the machine below the settings' free floor, none where every disk that reads
+  // stands at or above it. A disk whose free space does not read is said on a line and counts as above, and
+  // so does every one at once where the reading itself does not come: the machine is never refused on a
+  // figure it does not have (docs/boundary.md, 「Placement」).
+  fn disk_below_floor(&self) -> Option<String> {
+    let readings = match self.disk_free() {
+      Ok(readings) => readings,
+      Err(said) => {
+        eprintln!(
+          "{}",
+          fill_marks(
+            &LANES.placed.disk_unread_whole,
+            &[("machine", self.settings.label()), ("said", &said)]
+          )
+        );
+        return None;
+      }
+    };
+    let floor = self.settings.disk_floor_bytes();
+    let mut low = None;
+
+    for (path, disk) in readings {
+      let Some(disk) = disk else {
+        eprintln!(
+          "{}",
+          fill_marks(&LANES.placed.disk_unread, &[("path", &path), ("machine", self.settings.label())])
+        );
+        continue;
+      };
+
+      if disk.free_bytes < floor && low.is_none() {
+        low = Some(fill_marks(
+          &LANES.placed.disk_low,
+          &[
+            ("path", &path),
+            ("source", &disk.source),
+            ("free", &gigabytes(disk.free_bytes)),
+            ("floor", &gigabytes(floor)),
+          ],
+        ));
+      }
+    }
+
+    low
   }
 
   /// What the machine's `status --free` said of the lane. An answer that does not come, or comes with a code
@@ -1521,6 +1601,173 @@ impl MachinePlacement {
         fill_marks(&words.stale_unremoved, &[("machine", machine), ("said", &said(&done))])
       ),
     }
+  }
+
+  /// The superseded benches taken away there and the compile cache read, once a run the caller placed there
+  /// has ended (docs/boundary.md, 「The placed machine」): every tree under either bench root whose place is
+  /// one this machine lays trees at and whose counterpart no longer stands here is removed, the trees it took
+  /// said on a line; where the machine's `ssh` finds no compile cache on its search path, `cache_there` says
+  /// and tells it. Nothing here fails a run: a listing the machine will not answer is said on a line, and a
+  /// tree that stands under a checkout or tree which stands here is left whatever else it holds.
+  pub fn sweep_benches(&self) {
+    // One command lists both roots, each tree relative to its root so its place maps back to this machine
+    // without knowing that machine's home, and the cache question is asked in the same `ssh` the builds
+    // there answer from. The sentinels divide the three answers; a relative path never begins with one.
+    let listing = format!(
+      "{{ command -v {program} >/dev/null 2>&1 || echo {missing}; echo {runs}; \
+       {{ cd {bench} 2>/dev/null && find . -mindepth 2 -name .git -prune -print; }} 2>/dev/null; \
+       echo {deploys}; \
+       {{ cd {deploy} 2>/dev/null && find . -mindepth 3 -name .git -prune -print; }} 2>/dev/null; \
+       true; }}",
+      program = quoted(CACHE_PROGRAM),
+      missing = quoted(CACHE_MISS_MARK),
+      runs = quoted(BENCH_SECTION),
+      bench = far_path(self.settings.bench.trim_end_matches('/')),
+      deploys = quoted(DEPLOY_SECTION),
+      deploy = far_path(self.settings.deploy_bench.trim_end_matches('/')),
+    );
+    let read = self.ssh().arg(listing).output();
+
+    if !succeeded(&read) {
+      eprintln!(
+        "{}",
+        fill_marks(
+          &LANES.placed.swept_unswept,
+          &[("machine", self.settings.label()), ("said", &said(&read))]
+        )
+      );
+      return;
+    }
+
+    let listing = read.map(|done| String::from_utf8_lossy(&done.stdout).into_owned()).unwrap_or_default();
+
+    self.cache_there(!listing.lines().any(|line| line == CACHE_MISS_MARK));
+
+    let mut section = "";
+    let mut runs: Vec<String> = Vec::new();
+    let mut deploys: Vec<String> = Vec::new();
+
+    for line in listing.lines().filter(|line| !line.is_empty()) {
+      if line.starts_with('#') {
+        section = line;
+        continue;
+      }
+
+      let Some(tree) = line.strip_suffix("/.git").map(|rest| rest.trim_start_matches("./")) else {
+        continue;
+      };
+
+      if !self.superseded(section, tree) {
+        continue;
+      }
+
+      match section {
+        BENCH_SECTION => runs.push(tree.to_owned()),
+        DEPLOY_SECTION => deploys.push(tree.to_owned()),
+        _ => {}
+      }
+    }
+
+    self.sweep_root(self.settings.bench.trim_end_matches('/'), &runs);
+    self.sweep_root(self.settings.deploy_bench.trim_end_matches('/'), &deploys);
+  }
+
+  // Whether the tree the sweep found under `section` at `tree`, relative to its bench root and without its
+  // `.git`, is superseded: the counterpart of its place — this machine's home before it, or the whole path it
+  // mirrors where that never stood under home — no longer exists here. A listing of a section the sweep did
+  // not ask for names nothing.
+  fn superseded(&self, section: &str, tree: &str) -> bool {
+    // A deployment's trees stand under the folder of the repository's name, which maps to no place here.
+    let place = match section {
+      DEPLOY_SECTION => tree.split_once('/').map_or("", |(_, rest)| rest),
+      BENCH_SECTION => tree,
+      _ => return false,
+    };
+
+    if place.is_empty() {
+      return false;
+    }
+
+    // The counterpart either where a tree under home is laid or where one outside it is laid as its whole
+    // path from the root; superseded where neither stands.
+    let under_home = self.home.join(place);
+    let from_root = PathBuf::from(format!("/{place}"));
+
+    !(under_home.exists() || from_root.exists())
+  }
+
+  // The listed trees of one bench root taken away, in chunks, each `cd`ed into its root first so the
+  // relative places carry that machine's own expansion of it; what it took, or what it said, on a line.
+  fn sweep_root(&self, root: &str, trees: &[String]) {
+    if trees.is_empty() {
+      return;
+    }
+
+    let mut taken: Vec<&str> = Vec::new();
+
+    for chunk in trees.chunks(SWEEP_CHUNK) {
+      let removal = format!(
+        "cd {root} && rm -rf -- {trees}",
+        root = far_path(root),
+        trees = chunk.iter().map(|tree| quoted(tree)).collect::<Vec<_>>().join(" ")
+      );
+      let done = self.ssh().arg(removal).output();
+
+      if succeeded(&done) {
+        taken.extend(chunk.iter().map(String::as_str));
+      } else {
+        eprintln!(
+          "{}",
+          fill_marks(
+            &LANES.placed.swept_unswept,
+            &[("machine", self.settings.label()), ("said", &said(&done))]
+          )
+        );
+      }
+    }
+
+    if taken.is_empty() {
+      return;
+    }
+
+    eprintln!(
+      "{}",
+      fill_marks(&LANES.placed.swept, &[("machine", self.settings.label()), ("names", &taken.join(", "))])
+    );
+  }
+
+  // What the sweep's read of the compile cache costs (docs/boundary.md, 「The placed machine」): a machine
+  // found without one is said and sent `placed-compile-cache-missing` once as it comes to lack it and again
+  // only every due span it stays lacking, the telling remembered under the data root; a machine found with
+  // one has the memory taken away, so a later lack is told at once.
+  fn cache_there(&self, present: bool) {
+    let marked = self.data_root.join(CACHE_MISSING_DIR).join(self.settings.label());
+
+    if present {
+      forget_sent(&marked);
+      return;
+    }
+
+    if !sent_due(&marked, now_ms()) {
+      return;
+    }
+
+    let machine = self.settings.label();
+
+    eprintln!(
+      "{}",
+      fill_marks(&LANES.placed.cache_missing, &[("program", CACHE_PROGRAM), ("machine", machine)])
+    );
+
+    self.hook.send(&Event {
+      name: "placed-compile-cache-missing",
+      commit: None,
+      summary: fill_marks(
+        &LANES.placed.cache_missing_event,
+        &[("machine", machine), ("program", CACHE_PROGRAM)],
+      ),
+      detail: json!({ "machine": machine, "program": CACHE_PROGRAM }),
+    });
   }
 
   // Every tree a deployment's manifests name by a path standing on the bench before any step reads it: where
@@ -1812,8 +2059,13 @@ impl MachinePlacement {
   /// back.
   fn placed(&self, ask: &PlaceAsk<'_>, last: bool) -> Option<u8> {
     let heard = Arc::new(AtomicU64::new(0));
+    let went = standing(self.settings.label(), &heard, || self.placed_heard(ask, last, &heard));
 
-    standing(self.settings.label(), &heard, || self.placed_heard(ask, last, &heard))
+    if went.is_some() {
+      self.sweep_benches();
+    }
+
+    went
   }
 
   // The run placed as `placed` places it, every byte of its output that comes back counted into `heard`.
@@ -1898,8 +2150,13 @@ impl MachinePlacement {
   /// does.
   fn placed_set(&self, ask: &SetAsk<'_>, last: bool) -> Option<u8> {
     let heard = Arc::new(AtomicU64::new(0));
+    let went = standing(self.settings.label(), &heard, || self.placed_set_heard(ask, last, &heard));
 
-    standing(self.settings.label(), &heard, || self.placed_set_heard(ask, last, &heard))
+    if went.is_some() {
+      self.sweep_benches();
+    }
+
+    went
   }
 
   // The set placed as `placed_set` places it, every byte of its output that comes back counted into `heard`.
