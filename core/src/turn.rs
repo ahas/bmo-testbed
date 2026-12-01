@@ -17,7 +17,8 @@ use crate::memory::machine_available_bytes;
 use crate::placement::PLACED_VARIABLE;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
-use crate::queue::{HeldSeats, LockWait, Rank, SeatWait, now_ms, process_alive, queue_tickets, take_seats};
+use crate::process::{own_process_mark, process_alive, process_named};
+use crate::queue::{HeldSeats, LockWait, Rank, SeatWait, now_ms, queue_tickets, take_seats};
 
 /// The exit code of a command that did not run because its turn did not come.
 pub const NOT_RUN_EXIT_CODE: u8 = 75;
@@ -214,6 +215,10 @@ pub struct TurnEntry {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub since: Option<i64>,
   pub pid: i64,
+  /// The machine's mark for the process it stands on; an entry an earlier testbed stood carries none
+  /// (docs/testbed.md, 「A holder that dies lets go」).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub process_start: Option<String>,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub front: bool,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -295,11 +300,18 @@ fn holder_record_path(path: &Path) -> PathBuf {
   PathBuf::from(record)
 }
 
+// The record a holder wrote beside its seat: its holder, where the process it names still stands. One
+// whose process is gone is nobody's, and is taken away.
 fn read_holder_record(path: &Path) -> Option<TurnEntry> {
-  let record: TurnEntry =
-    serde_json::from_str(&std::fs::read_to_string(holder_record_path(path)).ok()?).ok()?;
+  let record = holder_record_path(path);
+  let entry: TurnEntry = serde_json::from_str(&std::fs::read_to_string(&record).ok()?).ok()?;
 
-  process_alive(record.pid).then_some(record)
+  if process_named(entry.pid, entry.process_start.as_deref(), entry.asked) {
+    return Some(entry);
+  }
+
+  let _ = std::fs::remove_file(&record);
+  None
 }
 
 /// One lane's line read now, from its first seat's lock: every seat that stands. A holder record whose
@@ -575,6 +587,7 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
     asked,
     since: None,
     pid: me,
+    process_start: own_process_mark(),
     front,
     next,
   };

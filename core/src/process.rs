@@ -1,0 +1,176 @@
+//! The machine's processes, and whether a number still stands for the process a record or an entry was
+//! written for (docs/testbed.md, 「A holder that dies lets go」).
+//!
+//! A process number is recycled, so the number alone never says the entry's process stands: the machine's
+//! own mark for it does, which is the machine's boot beside the kernel's moment for its start. An entry
+//! takes that mark as it is stood and a later reader compares it, so a number taken up by a fresh process
+//! never carries an entry that is nobody's.
+//!
+//! The kernel's line for a process is read here, its fields counted as `proc(5)` lays them out. No crate
+//! the workspace holds reads it, and the mark is the kernel's own count rather than a moment the clock
+//! could have been moved over: a machine whose clock is corrected after a process began still tells that
+//! process by the same mark.
+
+use std::sync::OnceLock;
+
+use crate::policy::lanes::LANES;
+
+// The state a process stands in once it has ended and nothing has collected it: its number is still there,
+// and its work is not.
+const UNCOLLECTED: char = 'Z';
+
+// What the kernel's line for a process says of it.
+struct KernelRecord {
+  state: char,
+  // Its processor time in user and system mode, in clock ticks.
+  used_ticks: u64,
+  // The kernel's own moment for its start, in clock ticks since the boot.
+  start_ticks: u64,
+}
+
+/// Whether a process of this number stands: the machine has it, and it has not ended and gone uncollected.
+/// A process of another account, whose record the machine will not let this one read, answers that it
+/// stands.
+pub fn process_alive(pid: i64) -> bool {
+  if pid <= 0 {
+    return false;
+  }
+
+  match kernel_record(pid) {
+    Some(record) => record.state != UNCOLLECTED,
+    None => number_stands(pid),
+  }
+}
+
+/// The machine's mark for a living process of this number, or none where none stands: its boot and the
+/// kernel's own moment for its start, in one word.
+pub fn process_mark(pid: i64) -> Option<String> {
+  let record = kernel_record(pid)?;
+
+  (record.state != UNCOLLECTED).then(|| mark_of(&record))
+}
+
+// The machine's mark for a process the kernel has just described.
+fn mark_of(record: &KernelRecord) -> String {
+  format!("{} {}", boot_mark(), record.start_ticks)
+}
+
+/// This process's own mark, which an entry carries from the moment it is stood.
+pub fn own_process_mark() -> Option<String> {
+  process_mark(i64::from(std::process::id()))
+}
+
+/// The machine's boot, which every mark of this boot begins with; empty where the machine does not name
+/// it, and then no mark can be told from another boot's.
+pub fn boot_mark() -> &'static str {
+  static BOOT: OnceLock<String> = OnceLock::new();
+
+  BOOT.get_or_init(|| {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+      .map_or_else(|_| String::new(), |id| id.trim().to_owned())
+  })
+}
+
+/// When this boot of the machine began, in milliseconds since the epoch; none where the machine does not
+/// say. The answer is held once read, so a machine whose clock is moved over the running of a process
+/// keeps telling the same moment for the start of every process of its boot.
+pub fn boot_started_ms() -> Option<i64> {
+  static BOOTED: OnceLock<Option<i64>> = OnceLock::new();
+
+  *BOOTED.get_or_init(|| {
+    std::fs::read_to_string("/proc/stat")
+      .ok()?
+      .lines()
+      .find_map(|line| line.strip_prefix("btime"))
+      .and_then(|seconds| seconds.trim().parse::<i64>().ok())
+      .map(|seconds| seconds * 1000)
+  })
+}
+
+/// Whether the process a record or an entry names is still the one it was written for: the number carries
+/// the mark the entry holds, or, where the entry was stood before marks were written, the number stands
+/// and its process began no later than the entry's own moment, within the lane policy's
+/// `process_start_slack_seconds`. An entry whose number the machine will not describe keeps its process,
+/// so a holder nobody can read is never cut.
+pub fn process_named(pid: i64, mark: Option<&str>, since_ms: i64) -> bool {
+  if pid <= 0 {
+    return false;
+  }
+
+  let Some(record) = kernel_record(pid) else { return number_stands(pid) };
+
+  if record.state == UNCOLLECTED {
+    return false;
+  }
+
+  match mark {
+    Some(written) => mark_of(&record) == written,
+    None => match process_started_ms(&record) {
+      Some(started) => started <= since_ms.saturating_add(slack_ms()),
+      None => true,
+    },
+  }
+}
+
+/// A process's processor time in user and system mode, in clock ticks; none where it has gone.
+pub(crate) fn processor_ticks(pid: i64) -> Option<u64> {
+  kernel_record(pid).map(|record| record.used_ticks)
+}
+
+// How much later than the entry's own moment a process may appear to have begun and still be the entry's:
+// the machine's clock moved over the entry's own, and the entry's moment is taken after its process began.
+fn slack_ms() -> i64 {
+  i64::try_from(LANES.numbers.process_start_slack_seconds)
+    .unwrap_or(i64::MAX)
+    .saturating_mul(1000)
+}
+
+// Where in the machine's clock a process began, in milliseconds since the epoch: its start counted from
+// the boot it belongs to. None where the machine does not say when that boot began.
+fn process_started_ms(record: &KernelRecord) -> Option<i64> {
+  let since_boot = record.start_ticks as f64 * 1000.0 / ticks_per_second();
+
+  boot_started_ms().map(|booted| booted + since_boot as i64)
+}
+
+/// The kernel's clock ticks in a second, the unit it counts a process's start and its processor time in.
+pub(crate) fn ticks_per_second() -> f64 {
+  static TICKS: OnceLock<f64> = OnceLock::new();
+
+  *TICKS.get_or_init(|| {
+    // SAFETY: asks the kernel for a constant of the system.
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+
+    if ticks > 0 { ticks as f64 } else { 100.0 }
+  })
+}
+
+// The kernel's own line for a process, as `proc(5)` lays it out: none where no process of the number
+// stands or its line cannot be read. Its second field, the process's name in parentheses, is the one that
+// may hold spaces or parentheses itself, so the fields are counted from the last closing parenthesis,
+// which ends it.
+fn kernel_record(pid: i64) -> Option<KernelRecord> {
+  let line = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+  let fields: Vec<&str> = line[line.rfind(')')? + 1..].split_whitespace().collect();
+  let state = fields.first()?.chars().next()?;
+  let user: u64 = fields.get(11)?.parse().ok()?;
+  let system: u64 = fields.get(12)?.parse().ok()?;
+  let start_ticks: u64 = fields.get(19)?.parse().ok()?;
+
+  Some(KernelRecord {
+    state,
+    used_ticks: user + system,
+    start_ticks,
+  })
+}
+
+// Whether the machine has a process of this number at all, told by the answer to a signal that asks for
+// nothing: a refusal to send it for whose it is says one stands there.
+fn number_stands(pid: i64) -> bool {
+  let Ok(number) = i32::try_from(pid) else { return false };
+
+  // SAFETY: signal 0 asks the kernel only whether the process exists.
+  let answered = unsafe { libc::kill(number, 0) };
+
+  answered == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}

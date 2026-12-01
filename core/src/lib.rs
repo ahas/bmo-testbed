@@ -18,6 +18,7 @@ pub mod memory;
 pub mod open_files;
 pub mod placement;
 pub mod policy;
+pub mod process;
 pub mod queue;
 pub mod release_target;
 pub mod run;

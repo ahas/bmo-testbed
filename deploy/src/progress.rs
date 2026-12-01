@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_client::{
   Deployment, DeploymentStage, DeploymentState, DeploymentStep, StageName, StepPart, StepState, StopCode,
 };
-use bmo_testbed_core::queue::process_alive;
+use bmo_testbed_core::process::process_alive;
 use bmo_testbed_record::{Record, say_unwritten};
 use serde::{Deserialize, Serialize};
 

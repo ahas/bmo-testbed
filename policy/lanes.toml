@@ -34,6 +34,11 @@ silence_seconds = 600
 silence_grace_seconds = 10
 silence_look_seconds = 3
 working_share_percent = 10
+# How much later than an entry's own moment a process of its number may appear to have begun and still be
+# the process that entry stands on, where the entry carries no mark for its process: the machine's clock
+# moved over the entry's own moment, which is in any case taken after its process began (docs/testbed.md,
+# 「A holder that dies lets go」).
+process_start_slack_seconds = 120
 # How many of the processes still standing under a command ended as hung its line names, and how much of each
 # one's command line.
 hung_named_processes = 4

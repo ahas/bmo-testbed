@@ -23,7 +23,8 @@ commands through that queue and reads the record back.
    build; default: the wide lane. The answer has `exitCode`, `logPath`, `waitedMs` (the wait for a seat),
    `spentMs` (the run itself) and `testRunId`.
 2. Read the result with `testbed_test_run` and `{ "testRunId": <id> }`: `state` (`passed`, `failed`,
-   `not-run`, `running`, or `gone` when its process went without ending it), `passedCount`, `failedCount`,
+   `not-run` or `running`, and for a run whose process went without ending it `killed` or `lost` once the
+   record matched it to the machine, or `gone` while that match waits), `passedCount`, `failedCount`,
    `skippedCount` and `logPath`. Read the log file for the failures. Do not run the command again only to see
    its output another way.
 

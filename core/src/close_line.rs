@@ -16,7 +16,8 @@ use sha2::{Digest, Sha256};
 use crate::declaration::Repository;
 use crate::policy::close_line::CLOSE_LINE;
 use crate::policy::fill_marks;
-use crate::queue::{HeldLock, LockWait, Rank, now_ms, process_alive, queue_tickets, take_lock};
+use crate::process::{own_process_mark, process_alive, process_named};
+use crate::queue::{HeldLock, LockWait, Rank, now_ms, queue_tickets, take_lock};
 use crate::turn::{self, Env, Lane, TestbedTurn, TurnAsk, harness_pid, scope_of, watch_harness};
 
 /// Who stands in the line, or holds it.
@@ -31,6 +32,10 @@ pub struct CloseEntry {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub since: Option<i64>,
   pub pid: i64,
+  /// The machine's mark for the process it stands on; an entry an earlier testbed wrote carries none
+  /// (docs/testbed.md, 「A holder that dies lets go」).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub process_start: Option<String>,
 }
 
 impl CloseEntry {
@@ -63,11 +68,18 @@ fn holder_record_path(path: &Path) -> PathBuf {
   PathBuf::from(record)
 }
 
+// The record a close wrote beside its line: its holder, where the process it names still stands. One
+// whose process is gone is nobody's, and is taken away.
 fn read_holder(path: &Path) -> Option<CloseEntry> {
-  let record: CloseEntry =
-    serde_json::from_str(&std::fs::read_to_string(holder_record_path(path)).ok()?).ok()?;
+  let record = holder_record_path(path);
+  let entry: CloseEntry = serde_json::from_str(&std::fs::read_to_string(&record).ok()?).ok()?;
 
-  process_alive(record.pid).then_some(record)
+  if process_named(entry.pid, entry.process_start.as_deref(), entry.asked) {
+    return Some(entry);
+  }
+
+  let _ = std::fs::remove_file(&record);
+  None
 }
 
 /// Where the close line of the repository a directory stands in is kept under a data root: one lock to a
@@ -193,6 +205,7 @@ pub fn take_close_line(ask: &CloseLineAsk<'_>) -> Option<CloseTurn> {
     asked,
     since: None,
     pid: me,
+    process_start: own_process_mark(),
   };
   let mut wait_on = |_: Option<&str>| -> Option<i64> {
     if job.is_some_and(|job| !process_alive(job)) {

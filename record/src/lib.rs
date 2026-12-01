@@ -2,7 +2,8 @@
 //! verb writes and the HTTP service reads. It holds the test runs, the deployments with their log lines,
 //! the restarts, the gates' passes a deployment reads, and an event for each change of the members among them, each member kept in the shape the client answers it
 //! in. Every write that makes or changes a member writes its event in the same transaction, so the stream
-//! never tells of a change the collections do not hold.
+//! never tells of a change the collections do not hold. As it is written to, the record is matched to the
+//! machine's processes: a test run its own process never ended is ended there, with its own event.
 //!
 //! Each process opens its own connection; SQLite's write-ahead log lets the service read while a verb
 //! writes, and a writer meeting another's lock waits the policy's milliseconds for it.
@@ -16,7 +17,8 @@ use bmo_testbed_client::{
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::record::RECORD;
-use bmo_testbed_core::queue::{now_ms, process_alive};
+use bmo_testbed_core::process::{boot_mark, boot_started_ms, process_alive, process_mark, process_named};
+use bmo_testbed_core::queue::now_ms;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -34,9 +36,12 @@ const SCHEMA: &str = "
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     checkout TEXT NOT NULL,
     started_at INTEGER NOT NULL,
+    process_start TEXT,
     member TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS test_runs_by_checkout ON test_runs (checkout, id);
+  CREATE INDEX IF NOT EXISTS test_runs_still_running ON test_runs (json_extract(member, '$.state'))
+    WHERE json_extract(member, '$.state') = 'running';
   CREATE TABLE IF NOT EXISTS deployments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     pid INTEGER NOT NULL,
@@ -92,6 +97,28 @@ fn setup_lock_path(record: &Path) -> PathBuf {
   PathBuf::from(name)
 }
 
+// A column the shape above asks for that a file an earlier revision made does not hold is added as the
+// record is opened, under the lock that sets a fresh one up (docs/boundary.md, 「The record」). SQLite
+// takes no parameter for a table or a column name, so both are written into the statement: every call
+// names a table and a column of the record's own, never anything a caller gives.
+fn add_column(connection: &Connection, table: &str, column: &str, kind: &str) -> Result<(), String> {
+  let mut held = connection.prepare(&format!("PRAGMA table_info({table})")).map_err(failed)?;
+  let standing = held
+    .query_map([], |row| row.get::<_, String>(1))
+    .map_err(failed)?
+    .flatten()
+    .any(|name| name == column);
+
+  if standing {
+    return Ok(());
+  }
+
+  connection
+    .execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"), [])
+    .map(|_| ())
+    .map_err(failed)
+}
+
 /// Says on standard error that the record was not written, and nothing more: a verb never stops over it.
 pub fn say_unwritten(why: &str) {
   eprintln!("{}", fill_marks(&RECORD.lines.unwritten, &[("why", why)]));
@@ -114,9 +141,10 @@ fn text_of(member: &impl Serialize) -> Result<String, String> {
   serde_json::to_string(member).map_err(failed)
 }
 
-/// A test run as it reads now: one still running whose process is gone is gone.
-fn test_run_now(mut run: TestRun) -> TestRun {
-  if run.state == TestRunState::Running && !process_alive(run.pid) {
+/// A test run as it reads now: one still running whose process is gone is gone, until the next writing
+/// matches it to the machine and ends it.
+fn test_run_now(mut run: TestRun, process_start: Option<&str>) -> TestRun {
+  if run.state == TestRunState::Running && !process_named(run.pid, process_start, run.started_at) {
     run.state = TestRunState::Gone;
   }
   run
@@ -179,18 +207,23 @@ impl Record {
 
     setup.lock().map_err(failed)?;
     connection.execute_batch(SCHEMA).map_err(failed)?;
+    add_column(&connection, "test_runs", "process_start", "TEXT")?;
     drop(setup);
 
     Ok(Self { connection })
   }
 
   // A write's transaction takes the write lock as it begins, waiting the busy timeout for another writer, so it is
-  // never refused at once for having read before it wrote.
+  // never refused at once for having read before it wrote. What stands in the record is matched to the machine's
+  // processes first, so a run its own process never ended is ended before anything new is written beside it.
   fn writing<T>(&mut self, write: impl FnOnce(&Transaction<'_>) -> Result<T, String>) -> Result<T, String> {
     let transaction = self
       .connection
       .transaction_with_behavior(TransactionBehavior::Immediate)
       .map_err(failed)?;
+
+    reconcile_runs(&transaction, now_ms())?;
+
     let written = write(&transaction)?;
 
     prune(&transaction, now_ms())?;
@@ -199,13 +232,14 @@ impl Record {
     Ok(written)
   }
 
-  /// A test run begun: written with its own id and as running, with its `test-run.created` event.
+  /// A test run begun: written with its own id and as running, with its `test-run.created` event, and beside
+  /// it the machine's mark for the process that is to end it.
   pub fn begin_test_run(&mut self, run: &TestRun) -> Result<TestRun, String> {
     self.writing(|transaction| {
       transaction
         .execute(
-          "INSERT INTO test_runs (checkout, started_at, member) VALUES (?1, ?2, '{}')",
-          params![run.checkout, run.started_at],
+          "INSERT INTO test_runs (checkout, started_at, process_start, member) VALUES (?1, ?2, ?3, '{}')",
+          params![run.checkout, run.started_at, process_mark(run.pid)],
         )
         .map_err(failed)?;
 
@@ -235,7 +269,7 @@ impl Record {
         failed_count: end.failed_count,
         skipped_count: end.skipped_count,
         ended_at: Some(end.ended_at),
-        ..standing
+        ..standing.run
       };
 
       write_test_run(transaction, &ended)?;
@@ -246,7 +280,7 @@ impl Record {
 
   /// One test run, as it reads now.
   pub fn test_run(&self, id: i64) -> Result<Option<TestRun>, String> {
-    Ok(read_test_run(&self.connection, id)?.map(test_run_now))
+    Ok(read_test_run(&self.connection, id)?.map(RunRow::now))
   }
 
   /// The test runs, newest first, older than the cursor, of one checkout where the query names one.
@@ -255,18 +289,20 @@ impl Record {
     let mut statement = self
       .connection
       .prepare(
-        "SELECT member FROM test_runs WHERE id < ?1 AND (?2 IS NULL OR checkout = ?2) ORDER BY id DESC LIMIT ?3",
+        "SELECT member, process_start FROM test_runs
+          WHERE id < ?1 AND (?2 IS NULL OR checkout = ?2) ORDER BY id DESC LIMIT ?3",
       )
       .map_err(failed)?;
     let rows = statement
       .query_map(params![query.after.unwrap_or(i64::MAX), query.checkout, limit + 1], |row| {
-        row.get::<_, String>(0)
+        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
       })
       .map_err(failed)?;
     let mut items = Vec::new();
 
     for row in rows {
-      items.push(test_run_now(member_of(&row.map_err(failed)?)?));
+      let (member, process_start) = row.map_err(failed)?;
+      items.push(run_row(&member, process_start.as_deref())?.now());
     }
 
     Ok(paged(items, limit))
@@ -278,10 +314,10 @@ impl Record {
   /// that run did not pass or none stands. A run whose commit, wholeness or tree the record does not hold
   /// is none of them.
   pub fn passed_suite(&self, repository: &str, commit: &str) -> Result<Option<TestRun>, String> {
-    let member: Option<String> = self
+    let member: Option<(String, Option<String>)> = self
       .connection
       .query_row(
-        "SELECT member FROM test_runs
+        "SELECT member, process_start FROM test_runs
           WHERE json_extract(member, '$.kind') = 'suite'
             AND json_extract(member, '$.repositoryName') = ?1
             AND json_extract(member, '$.commit') = ?2
@@ -289,14 +325,14 @@ impl Record {
             AND json_extract(member, '$.clean') = 1
           ORDER BY id DESC LIMIT 1",
         params![repository, commit],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
       )
       .optional()
       .map_err(failed)?;
-    let Some(member) = member else {
+    let Some((member, process_start)) = member else {
       return Ok(None);
     };
-    let run = test_run_now(member_of(&member)?);
+    let run = run_row(&member, process_start.as_deref())?.now();
 
     Ok((run.state == TestRunState::Passed).then_some(run))
   }
@@ -693,13 +729,112 @@ pub struct TestRunEnd {
   pub ended_at: i64,
 }
 
-fn read_test_run(connection: &Connection, id: i64) -> Result<Option<TestRun>, String> {
-  let member: Option<String> = connection
-    .query_row("SELECT member FROM test_runs WHERE id = ?1", params![id], |row| row.get(0))
+/// A test run as the record holds it: the member, beside the machine's mark for the process that is to end
+/// it, which no route answers.
+struct RunRow {
+  run: TestRun,
+  process_start: Option<String>,
+}
+
+impl RunRow {
+  // The run as it reads now.
+  fn now(self) -> TestRun {
+    test_run_now(self.run, self.process_start.as_deref())
+  }
+}
+
+fn read_test_run(connection: &Connection, id: i64) -> Result<Option<RunRow>, String> {
+  let row: Option<(String, Option<String>)> = connection
+    .query_row("SELECT member, process_start FROM test_runs WHERE id = ?1", params![id], |row| {
+      Ok((row.get(0)?, row.get(1)?))
+    })
     .optional()
     .map_err(failed)?;
 
-  member.map(|member| member_of(&member)).transpose()
+  row
+    .map(|(member, process_start)| run_row(&member, process_start.as_deref()))
+    .transpose()
+}
+
+// One row read: its member and the mark written beside it.
+fn run_row(member: &str, process_start: Option<&str>) -> Result<RunRow, String> {
+  Ok(RunRow {
+    run: member_of(member)?,
+    process_start: process_start.map(str::to_owned),
+  })
+}
+
+/// The state a run standing `running` is ended in once its process is found gone: `lost` where the machine
+/// restarted between the run and the finding, `killed` where the machine stood the while and so saw its
+/// process go (docs/boundary.md, 「The record」). `this_boot` names the machine's current boot and
+/// `boot_started_ms` when it began; a machine that cannot name its boot never claims a restart, and a run
+/// written before marks stood is placed in a boot only by its own moment.
+pub fn run_loss_state(
+  process_start: Option<&str>,
+  started_at: i64,
+  this_boot: &str,
+  this_boot_started: Option<i64>,
+) -> TestRunState {
+  let restarted = match (process_start, this_boot) {
+    (Some(mark), boot) if !boot.is_empty() => !mark.starts_with(boot),
+    (None, _) => this_boot_started.is_some_and(|began| began > started_at),
+    _ => false,
+  };
+
+  if restarted { TestRunState::Lost } else { TestRunState::Killed }
+}
+
+// Every run the record holds as `running`, with the mark of the process that was to end it. A row whose
+// member does not read is none the match can end, and is passed over.
+fn running_rows(transaction: &Transaction<'_>) -> Result<Vec<RunRow>, String> {
+  let mut statement = transaction
+    .prepare(
+      "SELECT member, process_start FROM test_runs WHERE json_extract(member, '$.state') = 'running'",
+    )
+    .map_err(failed)?;
+  let rows = statement
+    .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))
+    .map_err(failed)?;
+  let mut running = Vec::new();
+
+  for row in rows {
+    let (member, process_start) = row.map_err(failed)?;
+
+    if let Ok(row) = run_row(&member, process_start.as_deref()) {
+      running.push(row);
+    }
+  }
+
+  Ok(running)
+}
+
+// What stands in the record is matched to the machine's processes (docs/boundary.md, 「The record」): a run
+// still held `running` whose process is gone is ended there and then, its counts as its process left them
+// and its `endedAt` the moment it was found gone, each with its own `test-run.ended` event. A run whose
+// process stands is left to its own end, however long it takes.
+fn reconcile_runs(transaction: &Transaction<'_>, now: i64) -> Result<(), String> {
+  let gone: Vec<RunRow> = running_rows(transaction)?
+    .into_iter()
+    .filter(|row| !process_named(row.run.pid, row.process_start.as_deref(), row.run.started_at))
+    .collect();
+
+  for row in gone {
+    let ended = TestRun {
+      state: run_loss_state(
+        row.process_start.as_deref(),
+        row.run.started_at,
+        boot_mark(),
+        boot_started_ms(),
+      ),
+      ended_at: Some(now),
+      ..row.run
+    };
+
+    write_test_run(transaction, &ended)?;
+    post(transaction, EventKind::TestRunEnded, &ended)?;
+  }
+
+  Ok(())
 }
 
 fn write_test_run(transaction: &Transaction<'_>, run: &TestRun) -> Result<(), String> {

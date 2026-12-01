@@ -13,6 +13,7 @@ use bmo_testbed_core::close_line::{
 };
 use bmo_testbed_core::policy::close_line::CLOSE_LINE;
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::process::own_process_mark;
 use bmo_testbed_core::queue::{now_ms, queue_tickets};
 use bmo_testbed_core::turn::{
   Env, FRONT_VARIABLE, Lane, NEXT_VARIABLE, SEATS_VARIABLE, TurnAsk, read_queue, take_turn,
@@ -359,4 +360,30 @@ fn leaves_the_line_once_its_harness_is_gone() {
   assert_eq!(queue_tickets(&path).len(), 1);
   drop(holder);
   assert_eq!(read_close_line(&path), CloseLine::default());
+}
+
+// "an entry that carries the machine's mark for its process is nobody's once a later process holds the
+// number"
+#[test]
+fn a_close_line_record_of_a_number_taken_up_by_a_later_process_is_taken_away() {
+  let dir = tempfile::tempdir().unwrap();
+  let line = dir.path().join("close.lock");
+  let record = dir.path().join("close.lock.holder");
+  let me = i64::from(std::process::id());
+  let gone =
+    json!({ "checkout": "/checkout", "asked": now_ms(), "pid": me, "process_start": "another boot 1" });
+
+  std::fs::write(&record, gone.to_string()).unwrap();
+
+  assert_eq!(read_close_line(&line), CloseLine::default());
+  assert!(!record.exists(), "the line's record of a process that has gone is taken away");
+
+  // The same number with the mark of the close standing behind it is the line's holder.
+  let held =
+    json!({ "checkout": "/checkout", "asked": now_ms(), "pid": me, "process_start": own_process_mark() });
+
+  std::fs::write(&record, held.to_string()).unwrap();
+
+  assert_eq!(read_close_line(&line).holder.map(|holder| holder.pid), Some(me));
+  assert!(record.exists());
 }

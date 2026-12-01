@@ -10,6 +10,7 @@ mod memory;
 mod open_files;
 mod placement;
 mod policy;
+mod process;
 mod run;
 mod silence;
 mod turn;

@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
-use bmo_testbed_core::queue::process_alive;
+use bmo_testbed_core::process::process_alive;
 use regex::Regex;
 use sqlx::{Connection as _, PgConnection};
 

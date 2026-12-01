@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::process::own_process_mark;
 use bmo_testbed_core::queue::{
   LockWait, Rank, SeatWait, WaitOn, now_ms, queue_tickets, take_lock, take_seats,
 };
@@ -67,12 +68,16 @@ fn a_ticket_at_the_front_stands_ahead_of_every_ordinary_one_and_a_next_one_betwe
   let queue = lock.with_extension("lock.queue");
 
   // Tickets stood by hand for processes that live as long as this one, in the order the ranks put them.
-  for (name, holder) in [
-    ("000000000000001-000001-", "ordinary"),
-    ("0.000000000000002-000001-", "next"),
-    ("0-000000000000003-000001-", "front"),
-  ] {
-    std::fs::write(queue.join(format!("{name}{}", std::process::id())), holder).unwrap();
+  // Each name carries a moment of its own, a few milliseconds apart, as the takers asked in turn: a
+  // ticket stood before its process began is read as one whose process has gone.
+  let asked = now_ms();
+
+  for (mark, holder, moment) in
+    [("", "ordinary", asked - 1), ("0.", "next", asked - 2), ("0-", "front", asked - 3)]
+  {
+    let name = format!("{mark}{moment:015}-000001-{}", std::process::id());
+
+    std::fs::write(queue.join(name), holder).unwrap();
   }
 
   let order: Vec<String> = queue_tickets(&lock).into_iter().map(|one| one.holder).collect();
@@ -497,4 +502,114 @@ fn a_seat_whose_holder_dies_is_taken_by_the_next() {
   holding.wait().unwrap();
 
   assert!(next.join().unwrap().had());
+}
+
+const HOUR_MS: i64 = 60 * 60 * 1000;
+
+// An entry standing on `pid`, asked at the moment given and carrying the machine's mark given for it.
+fn entry_on(pid: i64, asked: i64, process_start: Option<String>) -> TurnEntry {
+  TurnEntry {
+    pid,
+    asked,
+    process_start,
+    ..TurnEntry::default()
+  }
+}
+
+// A seat's holder record, as its holder would have written it.
+fn stand_holder(lock: &Path, holder: &TurnEntry) -> PathBuf {
+  let record = PathBuf::from(format!("{}.holder", lock.display()));
+
+  std::fs::write(&record, serde_json::to_string(holder).unwrap()).unwrap();
+  record
+}
+
+// A ticket in a lane's queue, under a name of the moment, its place and its process, with the words it
+// stands on.
+fn stand_ticket(lock: &Path, moment: i64, place: u32, pid: i64, words: &str) -> PathBuf {
+  let queue = PathBuf::from(format!("{}.queue", lock.display()));
+
+  std::fs::create_dir_all(&queue).unwrap();
+
+  let ticket = queue.join(format!("{moment:015}-{place:06}-{pid}"));
+
+  std::fs::write(&ticket, words).unwrap();
+  ticket
+}
+
+// An entry's words, as the testbed stands them under its ticket.
+fn entry_words(entry: &TurnEntry) -> String {
+  serde_json::to_string(entry).unwrap()
+}
+
+// "an entry that carries the machine's mark for its process is nobody's once a later process holds the
+// number"
+#[test]
+fn a_holder_record_of_a_number_taken_up_by_a_later_process_is_taken_away() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let me = i64::from(std::process::id());
+  let gone = stand_holder(&lock, &entry_on(me, now_ms(), Some("another boot of the machine 1".to_owned())));
+
+  assert!(read_queue(&lock).holders.is_empty());
+  assert!(!gone.exists(), "the seat's record of a process that has gone is taken away");
+
+  // The same number with the mark of the process standing behind it is the seat's holder, and stays.
+  let held = stand_holder(&lock, &entry_on(me, now_ms(), own_process_mark()));
+
+  assert_eq!(read_queue(&lock).holders.iter().map(|one| one.pid).collect::<Vec<_>>(), vec![me]);
+  assert!(held.exists());
+}
+
+// "a number taken up by a later process never hands its turn, its seat or its line to that process"
+#[test]
+fn a_number_taken_up_by_a_later_process_does_not_hand_its_held_turn_to_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let me = i64::from(std::process::id());
+  let env =
+    Env::from([(HELD_VARIABLE.to_owned(), me.to_string()), (SEATS_VARIABLE.to_owned(), "1".to_owned())]);
+
+  // The seat's holder died and the machine gave its number to this process: the record stood long before
+  // this process began, and carries no mark to tell them apart.
+  stand_holder(&lock, &entry_on(me, now_ms() - HOUR_MS, None));
+
+  assert!(!inside_held_turn(&lock, &env), "a stranger to the turn runs as one standing inside it");
+  assert!(read_queue(&lock).holders.is_empty());
+
+  // The seat's own holder, told by its mark, is the turn this process stands in.
+  stand_holder(&lock, &entry_on(me, now_ms(), own_process_mark()));
+
+  assert!(inside_held_turn(&lock, &env));
+}
+
+// "whoever reads a lane takes the tickets of gone processes away as it reads them"
+#[test]
+fn a_ticket_whose_process_is_gone_is_taken_out_of_the_line() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let me = i64::from(std::process::id());
+  let now = now_ms();
+
+  // A ticket whose words name another process's mark, and one whose plain words carry no mark while the
+  // process behind its number began an hour after it was stood: neither stands a waiter.
+  let marked =
+    stand_ticket(&lock, now, 1, me, &entry_words(&entry_on(me, now, Some("another boot 1".to_owned()))));
+  let plain = stand_ticket(&lock, now - HOUR_MS, 2, me, "a taker outside the testbed");
+
+  assert!(queue_tickets(&lock).is_empty());
+  assert!(read_queue(&lock).waiting.is_empty());
+  assert!(!marked.exists(), "a ticket whose process is gone is taken out of the line");
+  assert!(
+    !plain.exists(),
+    "a ticket whose number began after it was stood is taken out of the line"
+  );
+
+  // This process stands behind both ways of naming it, so both waiters keep their place.
+  let named = stand_ticket(&lock, now, 3, me, &entry_words(&entry_on(me, now, own_process_mark())));
+  let living = stand_ticket(&lock, now, 4, me, "a taker outside the testbed");
+
+  assert_eq!(queue_tickets(&lock).len(), 2);
+  assert_eq!(read_queue(&lock).waiting.len(), 2);
+  assert!(named.exists() && living.exists());
 }

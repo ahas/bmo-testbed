@@ -14,6 +14,9 @@
 //! A lane of several seats is several such locks sharing the first one's queue (docs/testbed.md, 「The
 //! turn」). A taker that has its seat marks its ticket seated, a line of its own under the name, and a seated
 //! ticket stands ahead of nobody taking a seat: only the first unseated ticket goes for one.
+//!
+//! A ticket stands for its taker's process alone: whoever reads the queue takes away the tickets whose
+//! process is gone, so a number the machine recycled never keeps a place in the line behind it.
 
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
@@ -22,6 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::policy::lanes::LANES;
+use crate::process::process_named;
 
 const FRONT_MARK: &str = "0-";
 const NEXT_MARK: &str = "0.";
@@ -32,20 +36,6 @@ static TICKETS: AtomicU64 = AtomicU64::new(0);
 /// Milliseconds since the epoch, as the queue's names and records write time.
 pub fn now_ms() -> i64 {
   SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as i64)
-}
-
-/// Whether a process of this machine is still running; another user's answers that it is.
-pub fn process_alive(pid: i64) -> bool {
-  let Ok(pid) = i32::try_from(pid) else { return false };
-
-  if pid <= 0 {
-    return false;
-  }
-
-  // SAFETY: signal 0 asks the kernel only whether the process exists.
-  let answered = unsafe { libc::kill(pid, 0) };
-
-  answered == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 fn queue_dir_of(path: &Path) -> PathBuf {
@@ -80,6 +70,38 @@ fn ticket_name(rank: Rank) -> String {
 
 fn ticket_pid(name: &str) -> i64 {
   name.rsplit('-').next().and_then(|pid| pid.parse().ok()).unwrap_or(0)
+}
+
+// When a ticket was stood, as its name carries it: the moment its taker wrote, ahead of the counter and
+// its number.
+fn ticket_moment(name: &str) -> i64 {
+  name
+    .trim_start_matches(FRONT_MARK)
+    .trim_start_matches(NEXT_MARK)
+    .split('-')
+    .next()
+    .and_then(|moment| moment.parse().ok())
+    .unwrap_or(0)
+}
+
+// What a ticket's own words say of its process: the machine's mark for it, and the moment its taker wrote
+// beside it. Words stood as plain text, by a taker outside the testbed, say neither.
+fn ticket_claim(body: &str) -> (Option<String>, Option<i64>) {
+  let claimed: serde_json::Value =
+    serde_json::from_str(body.lines().next().unwrap_or_default()).unwrap_or_default();
+
+  (
+    claimed.get("process_start").and_then(serde_json::Value::as_str).map(str::to_owned),
+    claimed.get("asked").and_then(serde_json::Value::as_i64),
+  )
+}
+
+// Whether the process a ticket stands on is still the one that stood it (docs/testbed.md, 「A holder that
+// dies lets go」). Where its words carry no mark, the moment in its name decides.
+fn ticket_standing(name: &str, body: &str) -> bool {
+  let (mark, asked) = ticket_claim(body);
+
+  process_named(ticket_pid(name), mark.as_deref(), asked.unwrap_or_else(|| ticket_moment(name)))
 }
 
 /// A ticket as the queue holds it.
@@ -148,31 +170,31 @@ fn seated(lines: &[String]) -> bool {
 }
 
 /// The living tickets of a lock's queue, in the order they stand: the holder's among them while the lock
-/// is held. Nothing is taken away; a ticket whose process is gone is left out.
+/// is held. A ticket whose process is gone is taken away as it is read, so nobody waits behind a process
+/// that has ended.
 pub fn queue_tickets(path: &Path) -> Vec<QueueTicket> {
   let queue = queue_dir_of(path);
+  let mut living = Vec::new();
 
-  sorted_names(&queue)
-    .unwrap_or_default()
-    .into_iter()
-    .filter_map(|name| {
-      let pid = ticket_pid(&name);
+  for name in sorted_names(&queue).unwrap_or_default() {
+    let Some(lines) = ticket_lines(&queue, &name) else { continue };
+    let holder = lines.first().cloned().unwrap_or_default();
 
-      if !process_alive(pid) {
-        return None;
-      }
+    if !ticket_standing(&name, &holder) {
+      let _ = std::fs::remove_file(queue.join(&name));
+      continue;
+    }
 
-      let lines = ticket_lines(&queue, &name)?;
+    living.push(QueueTicket {
+      pid: ticket_pid(&name),
+      holder,
+      front: name.starts_with(FRONT_MARK),
+      next: name.starts_with(NEXT_MARK),
+      seated: seated(&lines),
+    });
+  }
 
-      Some(QueueTicket {
-        pid,
-        holder: lines.first().cloned().unwrap_or_default(),
-        front: name.starts_with(FRONT_MARK),
-        next: name.starts_with(NEXT_MARK),
-        seated: seated(&lines),
-      })
-    })
-    .collect()
+  living
 }
 
 // The living ticket standing ahead of this one, as the name it was stood under (empty where its taker
@@ -184,19 +206,20 @@ fn ticket_ahead(queue: &Path, ticket: &str, pass_seated: bool) -> Option<String>
       return None;
     }
 
-    if !process_alive(ticket_pid(&name)) {
+    // Let go between the listing and the read: the next look finds the queue as it now is.
+    let Some(lines) = ticket_lines(queue, &name) else { return Some(String::new()) };
+    let holder = lines.first().cloned().unwrap_or_default();
+
+    if !ticket_standing(&name, &holder) {
       let _ = std::fs::remove_file(queue.join(&name));
       continue;
     }
-
-    // Let go between the listing and the read: the next look finds the queue as it now is.
-    let Some(lines) = ticket_lines(queue, &name) else { return Some(String::new()) };
 
     if pass_seated && seated(&lines) {
       continue;
     }
 
-    return Some(lines.first().cloned().unwrap_or_default());
+    return Some(holder);
   }
 
   None

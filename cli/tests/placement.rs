@@ -54,7 +54,7 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
-use bmo_testbed_core::queue::process_alive;
+use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn, TurnAsk, lock_path, take_turn};
 use bmo_testbed_deploy::deployment::{BuildAsk, Gate, GateAsk, GateFault, Passed, none_earlier};
 use bmo_testbed_suite::prune::{HOUR_MS, PLACED_LOW_SENT_MARK_NAME};

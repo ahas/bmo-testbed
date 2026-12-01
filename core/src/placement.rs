@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
-use crate::queue::{now_ms, process_alive};
+use crate::process::{own_process_mark, process_named};
+use crate::queue::now_ms;
 use crate::turn::{
   Env, HELD_VARIABLE, Lane, TurnEntry, lane_seats_held, leading_number, lock_path, machine_threads,
   read_queue, scope_of, stands_at_front, stands_next,
@@ -284,13 +285,26 @@ fn placed_files(dir: &Path) -> Vec<(PathBuf, PlacedEntry)> {
 }
 
 /// The runs this machine placed elsewhere in a lane, from the lane's first seat's lock, in the order they were
-/// placed. An entry whose process is gone is nobody's and is left out.
+/// placed. An entry whose process is gone is nobody's, is left out, and is taken away.
 pub fn read_placed(lock: &Path) -> Vec<PlacedEntry> {
   placed_files(&placed_dir_of(lock))
     .into_iter()
+    .filter(|(file, placed)| placed_stands(file, placed))
     .map(|(_, placed)| placed)
-    .filter(|placed| process_alive(placed.entry.pid))
     .collect()
+}
+
+// Whether a placed run's entry still stands on the process that placed it; one whose process is gone is
+// taken away (docs/testbed.md, 「A holder that dies lets go」).
+fn placed_stands(file: &Path, placed: &PlacedEntry) -> bool {
+  let entry = &placed.entry;
+
+  if process_named(entry.pid, entry.process_start.as_deref(), entry.asked) {
+    return true;
+  }
+
+  let _ = std::fs::remove_file(file);
+  false
 }
 
 /// A placed run standing in its lane here while it lasts, taken away when dropped. Writing it never changes
@@ -317,6 +331,7 @@ impl PlacedRun {
         asked,
         since: None,
         pid: i64::from(pid),
+        process_start: own_process_mark(),
         front: stands_at_front(ask.env),
         next: stands_next(ask.env),
       },
@@ -324,9 +339,7 @@ impl PlacedRun {
     };
 
     for (file, gone) in placed_files(&dir) {
-      if !process_alive(gone.entry.pid) {
-        let _ = std::fs::remove_file(file);
-      }
+      placed_stands(&file, &gone);
     }
 
     let run = Self {

@@ -8,7 +8,9 @@ use bmo_testbed_client::{
   Deployment, DeploymentState, EventKind, PageQuery, RestartsQuery, TestRun, TestRunKind, TestRunState,
   TestRunsQuery,
 };
-use bmo_testbed_record::{EventsRead, GateGround, GatePass, Record, TestRunEnd, record_path};
+use bmo_testbed_record::{
+  EventsRead, GateGround, GatePass, Record, TestRunEnd, record_path, run_loss_state,
+};
 
 fn test_run(checkout: &str, pid: i64) -> TestRun {
   TestRun {
@@ -437,4 +439,122 @@ fn a_fresh_record_opened_by_several_at_once_refuses_none() {
     assert!(answered.iter().all(Result::is_ok), "{answered:?}");
     assert_eq!(kinds(&Record::open(dir.path()).unwrap(), 0).len(), 4);
   }
+}
+
+// A number the machine never gave a process, and cannot give one: every pid_max stands below it.
+const GONE_PID: i64 = u32::MAX as i64;
+
+// How many times the record ended a run, by its own events.
+fn ended_events(record: &Record) -> usize {
+  match record.events(0, &[EventKind::TestRunEnded], None).unwrap() {
+    EventsRead::Page(page) => page.items.len(),
+    EventsRead::Gone(through) => panic!("events past {through} are gone"),
+  }
+}
+
+// "a run the record holds running whose process is gone is ended as it is written to again, with its own
+// end event"
+#[test]
+fn a_run_whose_process_went_is_ended_killed_with_its_own_end_event() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut record = Record::open(dir.path()).unwrap();
+  let gone = record.begin_test_run(&test_run("/gone", GONE_PID)).unwrap();
+
+  // The writing that made the run leaves it standing: what is matched is what stood before.
+  assert_eq!(kinds(&record, 0), vec![EventKind::TestRunCreated]);
+
+  let _living = record.begin_test_run(&test_run("/living", own_pid())).unwrap();
+
+  let ended = record.test_run(gone.id).unwrap().expect("the run stands");
+
+  assert_eq!(ended.state, TestRunState::Killed);
+  assert!(ended.ended_at.is_some());
+  // Its counts are what the row held, and its checkout is where it was read from.
+  assert_eq!((ended.passed_count, ended.failed_count, ended.skipped_count), (9, 9, 9));
+  assert_eq!((ended.checkout.as_str(), ended.pid), ("/gone", GONE_PID));
+  assert_eq!(
+    kinds(&record, 0),
+    vec![EventKind::TestRunCreated, EventKind::TestRunEnded, EventKind::TestRunCreated]
+  );
+
+  // Ended once: every later writing finds the match has nothing left to end.
+  record
+    .post_event(EventKind::QueueChanged, &serde_json::json!({ "name": "wide" }))
+    .unwrap();
+
+  assert_eq!(ended_events(&record), 1);
+  assert_eq!(record.test_run(gone.id).unwrap().unwrap().state, TestRunState::Killed);
+}
+
+// "a run standing behind a process that is living is never ended by the match, and a run that ends itself
+// afterwards is written as it ended"
+#[test]
+fn a_run_whose_process_stands_is_left_to_end_itself() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut record = Record::open(dir.path()).unwrap();
+  let living = record.begin_test_run(&test_run("/living", own_pid())).unwrap();
+
+  record.begin_test_run(&test_run("/another", own_pid())).unwrap();
+
+  assert_eq!(record.test_run(living.id).unwrap().unwrap().state, TestRunState::Running);
+  assert_eq!(ended_events(&record), 0);
+
+  let ended = record
+    .end_test_run(
+      living.id,
+      &TestRunEnd {
+        state: TestRunState::Passed,
+        passed_count: 4,
+        failed_count: 0,
+        skipped_count: 1,
+        ended_at: living.started_at + 5,
+      },
+    )
+    .unwrap()
+    .expect("the run stands");
+
+  assert_eq!(
+    (ended.state, ended.ended_at, ended.passed_count),
+    (TestRunState::Passed, Some(living.started_at + 5), 4)
+  );
+}
+
+// "the match ends a run lost where the machine restarted since it was written, and killed where the
+// machine saw its process go"
+#[test]
+fn a_run_the_machine_lost_to_a_restart_is_lost_and_one_it_saw_go_is_killed() {
+  let this_boot = "bbbb-2222 4200";
+
+  // A mark naming another boot: the machine began again while the run stood.
+  assert_eq!(run_loss_state(Some("aaaa-1111 100"), 10, this_boot, Some(0)), TestRunState::Lost);
+  // A mark naming this boot, and its process gone: the machine saw it go.
+  assert_eq!(run_loss_state(Some(this_boot), 10, this_boot, Some(0)), TestRunState::Killed);
+  // A run written before a mark stood, placed before and after this boot began.
+  assert_eq!(run_loss_state(None, 5, this_boot, Some(10)), TestRunState::Lost);
+  assert_eq!(run_loss_state(None, 50, this_boot, Some(10)), TestRunState::Killed);
+  // A machine that names no boot, and one that does not say when its boot began, never claim a restart.
+  assert_eq!(run_loss_state(Some("aaaa-1111 100"), 10, "", Some(0)), TestRunState::Killed);
+  assert_eq!(run_loss_state(None, 5, this_boot, None), TestRunState::Killed);
+}
+
+// "a record file that stands short of the shape its readers ask is brought up to it as it is opened"
+#[test]
+fn a_record_file_short_of_the_mark_column_is_brought_up_as_it_is_opened() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut record = Record::open(dir.path()).unwrap();
+  let begun = record.begin_test_run(&test_run("/checkout", own_pid())).unwrap();
+
+  drop(record);
+
+  // The shape an earlier revision made: the same table, with nothing beside the member.
+  let earlier = rusqlite::Connection::open(record_path(dir.path())).unwrap();
+
+  earlier.execute("ALTER TABLE test_runs DROP COLUMN process_start", []).unwrap();
+  drop(earlier);
+
+  let reopened = Record::open(dir.path()).unwrap();
+
+  // The column the readers ask for stands again, and the run the earlier shape wrote reads as it does now.
+  assert_eq!(reopened.test_run(begun.id).unwrap().unwrap().state, TestRunState::Running);
+  assert_eq!(reopened.test_runs(&TestRunsQuery::default()).unwrap().items.len(), 1);
 }

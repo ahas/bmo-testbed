@@ -9,7 +9,7 @@ use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_shown;
-use bmo_testbed_core::queue::process_alive;
+use bmo_testbed_core::process::process_alive;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 

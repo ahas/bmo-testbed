@@ -26,6 +26,7 @@ pub struct Numbers {
   pub silence_grace_seconds: u64,
   pub silence_look_seconds: u64,
   pub working_share_percent: u64,
+  pub process_start_slack_seconds: u64,
   pub hung_named_processes: usize,
   pub hung_process_chars: usize,
   pub placed_lock_seconds: u64,

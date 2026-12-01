@@ -155,8 +155,12 @@ pub enum TestRunState {
   Passed,
   Failed,
   NotRun,
-  /// Its process went without ending it.
+  /// Its process went without ending it, read before the record matched it to the machine.
   Gone,
+  /// Its process went while the machine stood, which ended the run where its own process could not.
+  Killed,
+  /// The machine restarted while the run stood, so nothing says how its process ended.
+  Lost,
 }
 
 /// One test run and its counts.

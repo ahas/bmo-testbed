@@ -882,6 +882,17 @@ keep (`docs/deploy.md`, 「The unit links」).
   answering nothing), and whether it was a run of the whole suite. A deployment's gate reads them to
   leave its suite out (`docs/deploy.md`, 「What the deploy run does, in order」, step 3); a run written
   before the record held them holds null, which never stands for a passed whole suite.
+- **The record's runs are matched to the machine's processes as it is written to:** a run it still holds
+  `running` whose process has gone is ended in that moment, with its own `test-run.ended` event, its
+  counts as the run left them and its `endedAt` the moment it was found gone. Where the machine saw its
+  process go the run ends `killed`; where the machine has restarted since the run was written it ends
+  `lost`, since the record can say nothing of how it ended. A run standing behind a process that is
+  living is never ended by the match, and a run that ends itself afterwards is written as it ended.
+- **Beside each test run the record keeps the machine's mark for the process that is to end it:** the
+  machine's boot and the kernel's own moment for its start (`docs/testbed.md`, 「A holder that dies lets
+  go」). No route answers it; it is how a later reading tells the run's process from the next one to hold
+  its number. A record file that stands short of the shape its readers ask is brought up to it as the
+  record is opened, under the lock that sets a fresh one up.
 - **A gate's pass** is written by a deployment whose gate passed, on the machine the deployment runs on
   whatever machine the gate ran on: the repository, the commit, the commit the gate's range began at,
   the heads of the repositories laid beside the tree it judged, the toolchains `toolchain` answered
@@ -969,8 +980,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   or null), `pid`, `state`, `passedCount`, `failedCount`, `skippedCount`, `logPath`, `startedAt`,
   `endedAt` (null while it runs). `whole` and `clean` are null for a run written before the record held
   them.
-  - Its `state` is `running`, then one of `passed`, `failed` or `not-run`; a run whose process went
-    without ending it is answered `gone`.
+  - Its `state` is `running`, then one of `passed`, `failed`, `not-run`, `killed` or `lost`. A run whose
+    process went without ending it is ended `killed` where the machine saw it go, and `lost` where the
+    machine has restarted since the run was written (`docs/testbed.md`, 「A holder that dies lets go」);
+    one read before the record matches it to the machine is answered `gone`.
 - **Deployment:** `id`, `repositoryName` (string or null), `unitName` (the deployment's unit, or
   null), `pid`, `commit` (string or null), `state`, `plan` (the stages it means to pass), `stages`
   (each with `stage` and `startedAt`), `steps`, `rolledBack` (boolean), `stoppedFor` (string or null),
@@ -1373,7 +1386,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   process that placed it, when it was placed (`askedAt`), the placed machine's label (`machine`, the
   label the endpoint answered for a run it placed), and its front and next marks.
 - **It stands from the moment the run is placed,** its bench made ready meanwhile, until the run
-  ends there, is dropped or does not go; an entry whose process is gone is nobody's and is left out.
+  ends there, is dropped or does not go; an entry whose process is gone is nobody's, is left out and is
+  taken away (`docs/testbed.md`, 「A holder that dies lets go」).
 - **`heldAt` is null while the run waits there,** its bench made ready, its setup run and its wait in
   that machine's line, and is the moment its first turn there came once that machine says so. A testbed
   run with `BMO_TESTBED_PLACED` set writes one line on standard error each time a turn it takes comes,

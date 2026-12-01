@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::declaration::Repository;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
-use crate::queue::process_alive;
+use crate::process::{process_alive, processor_ticks, ticks_per_second};
 use crate::turn::{descendants_of, signal};
 
 /// The exit code of a command ended as hung, the one `timeout` ends a command on.
@@ -400,14 +400,6 @@ impl Work {
   }
 }
 
-// The kernel's clock ticks in a second, the unit it counts a process's processor time in.
-fn ticks_per_second() -> f64 {
-  // SAFETY: asks the kernel for a constant of the system.
-  let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-
-  if ticks > 0 { ticks as f64 } else { 100.0 }
-}
-
 // The processor time each process of a command's tree has used, the command it started among them, by its pid.
 fn tree_ticks(leader: u32) -> HashMap<i64, u64> {
   let leader = i64::from(leader);
@@ -416,22 +408,8 @@ fn tree_ticks(leader: u32) -> HashMap<i64, u64> {
   tree.push(leader);
   tree
     .into_iter()
-    .filter_map(|pid| process_ticks(pid).map(|ticks| (pid, ticks)))
+    .filter_map(|pid| processor_ticks(pid).map(|ticks| (pid, ticks)))
     .collect()
-}
-
-// A process's processor time in user and system mode, in clock ticks: the fourteenth and fifteenth fields of the
-// kernel's record of it, laid out as proc(5) says; none where it has gone. The record is the kernel's own line, which
-// no crate the workspace holds reads. Its second field, the process's name in parentheses, is the one that may hold
-// spaces or parentheses itself, so the fields are counted from the last closing parenthesis, which ends it.
-fn process_ticks(pid: i64) -> Option<u64> {
-  let record = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-  let after_name = &record[record.rfind(')')? + 1..];
-  let fields: Vec<&str> = after_name.split_whitespace().collect();
-  let user: u64 = fields.get(11)?.parse().ok()?;
-  let system: u64 = fields.get(12)?.parse().ok()?;
-
-  Some(user + system)
 }
 
 // What still stood under a command found silent: each process of its tree that had started nothing further, by

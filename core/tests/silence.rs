@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
-use bmo_testbed_core::queue::process_alive;
+use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::silence::{HUNG_EXIT_CODE, Output, Silence, Watch, said_while_quiet};
 
 fn short() -> Silence {

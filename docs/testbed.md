@@ -120,8 +120,9 @@ flowchart TD
 - **A ticket stands and moves in one step each.** Its words are written beside the queue and renamed in, so
   a reader never finds a ticket empty or half written; a waiter moved ahead renames its ticket to its new
   place and then replaces its words whole, so the queue is never read holding one waiter twice or not at all.
-- **The holder writes a record beside each seat it holds** naming itself, its process and when the
-  turn came, and takes them away when it lets go. A record whose process is gone is read as nobody's.
+- **The holder writes a record beside each seat it holds** naming itself, its process and the machine's
+  mark for it, and when the turn came, and takes them away when it lets go. A record whose process is
+  gone is read as nobody's and taken away.
 - **A command started inside a held turn runs at once.** The holder hands its children
   `BMO_TESTBED_HELD`, its own process number, and a command that finds that number holding any seat
   of its lane takes the turn as its own, in the holder's seats: a deployment's suite, a build inside a
@@ -200,6 +201,19 @@ flowchart TD
 
 - **A holder process that dies lets its seats go with it:** each seat's lock goes the moment the
   process holding it ends, and the next in line takes it.
+- **A process number is the entry's process only while the entry's own process stands behind it.** Every
+  entry of the lanes, and every test run the record keeps, names the machine's mark for its process as
+  well: the machine's boot and the kernel's own moment for the start of that process, taken as the entry is
+  stood. A reader that finds the number carried by a process of another mark, or by one that has ended and
+  stands only because nothing has collected it, reads the entry as nobody's, whatever a later process of
+  the same number is doing. An entry that carries no mark is read by the same rule from the number's own
+  start: a process that began later than the entry by more than the lane policy's
+  `process_start_slack_seconds` is a different process. Where the machine will not tell a number's mark at
+  all, the entry keeps its process, so a holder the reader cannot read is never cut.
+- **Whoever reads a lane takes the entries of gone processes away as it reads them:** a seat's holder
+  record, a waiter's ticket, a placed run's entry and a close line's record alike. A line therefore
+  holds nobody it cannot name a standing process for, and a number taken up by a later process never
+  hands its turn, its seat or its line to that process.
 - **A harness that dies holding the turn lets it go too.** The holder of a harness's turn watches the harness's
   process named in `CLAUDE_PID`; once that process is gone the watch kills the holder and every process
   under it at once, since nobody is left to read what they would answer, and its seats go with them.
