@@ -55,12 +55,17 @@ inputs = ["a.bot"]
 id = "hello"
 run = "true"
 what = "a message is read back"
+
+[[skill]]
+name = "a"
+dir = "skills/a"
 "#,
   )
   .unwrap();
 
   assert_eq!(declaration.token[0].encoding, Encoding::Base64);
   assert!(declaration.input[0].secret);
+  assert_eq!(declaration.skill[0].dir, "skills/a");
   assert_eq!(declaration.names(), ["token.a.service", "port.a.web", "input.a.bot", "value.a.address"]);
 }
 

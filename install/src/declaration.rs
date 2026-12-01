@@ -1,6 +1,6 @@
 //! A repository's install declaration (docs/install.md, 「The install declaration」): `install.toml` at its root,
 //! naming the programs, CPU features, ports, tokens, inputs, values, databases, settings, lines, after-steps and verifications
-//! installing it needs.
+//! installing it needs, and the skills its service brings.
 
 use std::path::Path;
 
@@ -40,6 +40,8 @@ pub struct InstallDeclaration {
   pub after: Vec<After>,
   #[serde(default)]
   pub verify: Vec<Verify>,
+  #[serde(default)]
+  pub skill: Vec<Skill>,
 }
 
 /// A CPU feature the machine must hold for the repository to build or run.
@@ -169,6 +171,16 @@ pub struct Verify {
   pub id: String,
   pub run: String,
   pub what: String,
+}
+
+/// A skill the repository's service brings, which the release carries and the agency hands to a session; the install
+/// runs nothing for it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Skill {
+  pub name: String,
+  /// The folder of the repository holding the skill's `SKILL.md`.
+  pub dir: String,
 }
 
 /// How reading a checkout's declaration ends.

@@ -238,6 +238,7 @@ refused, naming it.
 | `[[line]]` | table | A `KEY=VALUE` line added at the end of a file another declaration writes, where the file holds no line beginning with the key and `=`: `file`, `key`, `value`, a template. A line waits for its file, so one added to a file put off is put off with it |
 | `[[after]]` | table | A step run once the repository's first release is live (「After-steps」): `id`, `run`, `done`, `inputs` |
 | `[[verify]]` | table | A check run once everything is installed (「Verifications」): `id`, `run`, `what` |
+| `[[skill]]` | table | A skill the repository's service brings: `name`; `dir`, the folder of the repository holding its `SKILL.md`. The install reads it as part of what the repository brings and runs nothing for it: the release carries the folder into the deploy tree, where the agency hands the skill to a session with the first call of the service's tools |
 | `report` | template | The address the install reports at its end, where the repository is the console (「The report」) |
 
 - **A path a declaration names** is read under the data root, unless it begins with `~/`, which stands for the
