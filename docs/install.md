@@ -103,7 +103,13 @@ bmo-testbed install --set <input> [<places>]
 4. **`needs:<program>`:** every program a declaration needs, once each, asked whether it stands. One missing whose
    need names its source is built from it (「A program built from its source」). One missing otherwise, or whose
    build did not make it stand, is `failed`, its `detail` saying what it is for and its `next` the declaration's
-   own words on where it comes from. The run stops after this stage where any program is missing.
+   own words on where it comes from.
+   Then **`machine:cpu`,** one line naming which of the CPU features the testbed reports this machine's CPU holds,
+   so a program that ends on an illegal instruction is told from a fault of the code before anything is built. Then
+   **`cpu:<feature>`:** every CPU feature a declaration needs, once each (「A CPU feature the machine must hold」).
+   Then **`builds-against:<repository>`:** for every repository this run means to deploy, the sibling checkouts its
+   manifests name by a path leading outside their own repository (「What a repository builds against」). The run
+   stops after this stage where any of these is missing.
 5. **`place:<repository>` and `port:<name>`:** every repository's deploy root and data root read against the
    install prefix and the data root, one standing elsewhere failed; then every port chosen (「Ports」).
 6. **`input:<name>`:** every input the installed repositories declare, read where it is kept. A required input not
@@ -149,7 +155,10 @@ bmo-testbed install --set <input> [<places>]
   shell may not hold that folder yet.
 - **The deployment runs in its own unit,** as every deployment does, and the install waits for that unit to end,
   then reads the deployment record: `ok` where it names the commit, `failed` otherwise, its `next` the command that
-  reads the unit's journal.
+  reads the unit's journal. Where it failed, the reason is read from the deployment's own progress record of that
+  commit, which carries its outcome and the reason it ended on, so the install's line says what stopped the run
+  before any journal is opened. Where the record names no such run, the line says only that the record names
+  another commit or none.
 - **The repositories deploy one at a time, in the order the preset lists them,** so one whose deploy steps call
   another's command finds it live.
 
@@ -219,6 +228,7 @@ refused, naming it.
 | `install` | integer | The major of this schema the declaration is written for: `1` |
 | `restart` | command | Restarts the repository's services, run where a settings file it reads changed after its first release |
 | `[[needs]]` | table | A program the machine must hold: `program`, asked with `command -v`, or `check`, a command answering 0 where it stands; `build`, true where only building the repository from source needs it, so an install from an artifact channel (docs/artifacts.md) passes it over; `what`, what it is for and where it comes from, in English; `source`, where the install builds it from where it is missing (「A program built from its source」) |
+| `[[cpu]]` | table | A CPU feature the repository needs (「A CPU feature the machine must hold」): `feature`, the flag as the machine names it; `build`, true where only building from source needs it, so an install from an artifact channel passes it over; `what`, what it is for, in English |
 | `[[port]]` | table | A port the repository listens on: `name`, `number` |
 | `[[token]]` | table | A random token: `name`; `file`, where it is kept under the data root; `bytes`, its length before encoding, 32 by default; `encoding`, `hex` or `base64`, `hex` by default |
 | `[[input]]` | table | A value only a person has (「Inputs」): `name`, `what`, `file`, `secret`, `optional`, `default` |
@@ -255,6 +265,30 @@ refused, naming it.
 - **The build is a command like any other:** run with the environment every command is handed (「After-steps」),
   never a template. What the build itself needs, a compiler of a given version among it, is its `what`'s to name,
   and a build that lacks it fails saying so.
+
+### A CPU feature the machine must hold
+
+- **A declaration may name a CPU feature** the machine must hold for the repository to build or run: `feature` is
+  the flag as the machine names it among its CPU's features, and `what` says what it is for. It is asked the way a
+  program is, before anything is built, and a feature the machine lacks is a `failed` line naming which repository
+  needs it. A feature marked `build` is passed over by an install from an artifact channel, which builds nothing.
+- **What needs no feature is named nowhere.** The set builds and runs on the plain x86-64 baseline and asks no CPU
+  feature beyond it, so a `[[cpu]]` stands only where a repository genuinely cannot build or run without the
+  feature. Where a prebuilt native module assumes a feature the machine lacks it ends on an illegal instruction,
+  and the answer is the module's version rather than the machine's; the `machine:cpu` line says what the machine
+  holds, which is how the two are told apart.
+- **Where the machine says nothing of its CPU,** a kernel naming no feature flags, the line says so and no feature
+  is refused.
+
+### What a repository builds against
+
+- **A manifest names a dependency by a path leading outside its own repository** for a base library or another
+  repository checked out beside it. Before a repository is deployed, every such path it names is asked whether it
+  stands, read from the crate and package manifests the checkout holds, and one that does not is a `failed` line
+  naming the manifest, the path as it is written there, and where the build will look for it.
+- **A preset's `clone` list is what checks out the repositories a build reads,** and only a repository this run
+  means to deploy is asked, so one already live on this machine is not asked again. An install from an artifact
+  channel builds nothing and asks nothing here.
 
 ### Values
 

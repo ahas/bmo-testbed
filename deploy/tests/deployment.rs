@@ -1,7 +1,8 @@
 //! The deploy run a declaration drives (docs/deploy.md, 「What the deploy run does, in order」), over a
 //! repository with a remote of its own in temporary directories: the gate and the service manager stand-ins,
 //! every other command real. A commit goes live with its `bot` service restarted and watched; what may not
-//! be deployed is refused with nothing changed; a gate that fails puts nothing live; and a service that does
+//! be deployed is refused with nothing changed, a commit held only on this machine excepted, which goes
+//! live with a warning once the run asks for it; a gate that fails puts nothing live; and a service that does
 //! not come up is rolled back onto the release before. Once live, the testbed the placed machine runs is
 //! brought to the release, and a machine that does not take it leaves the deployment live with a warning.
 
@@ -1027,6 +1028,65 @@ fn an_open_change_an_unpushed_commit_and_a_backup_inside_the_data_root_are_refus
   assert!(!scene.deploy_dir().exists());
   assert!(scene.events().is_empty());
   assert!(read_deploy_record(&scene.at("live/deployed.json")).is_none());
+}
+
+// "A commit the remote has never seen, which --local-commit lifts for the run asked with it ... the run
+// says one warning line naming the commit and that no branch of the remote holds it ... The word lifts
+// this refusal alone"
+#[test]
+fn a_commit_only_this_machine_holds_is_refused_and_goes_live_with_a_warning_once_asked() {
+  let scene = Scene::new();
+
+  // A fix made here and not sent anywhere: the commit stands in no branch of the remote.
+  scene.write("note", "a local fix\n");
+  must(&["add", "."], &scene.source);
+  must(&["commit", "--quiet", "-m", "a local fix"], &scene.source);
+  let local = must(&["rev-parse", "HEAD"], &scene.source);
+
+  let refused = Hands::default();
+  let asked = DeployAsk {
+    commit: Some(local.clone()),
+    ..DeployAsk::default()
+  };
+
+  assert_eq!(scene.run_with(&asked, &Told(true), &refused, &scene.env()), 2, "{}", said(&refused));
+  assert!(said(&refused).contains("not on"), "{}", said(&refused));
+  assert!(!scene.deploy_dir().exists());
+  assert!(scene.events().is_empty());
+
+  // The same run, asked with the word: the commit goes live, and the fact the refusal stood for is said.
+  let live = Hands::default();
+  let worded = DeployAsk {
+    commit: Some(local.clone()),
+    local_commit: true,
+    ..DeployAsk::default()
+  };
+
+  assert_eq!(scene.run_with(&worded, &Told(true), &live, &scene.env()), 0, "{}", said(&live));
+
+  let warning = fill_marks(&DEPLOY.run.local_commit, &[("commit", &short(&local))]);
+
+  assert!(
+    said(&live).contains(&fill_marks(&DEPLOY.run.warning, &[("warning", &warning)])),
+    "{}",
+    said(&live)
+  );
+  assert!(scene.deploy_dir().exists());
+  assert_eq!(read_deploy_record(&scene.at("live/deployed.json")).unwrap().commit, local);
+  assert_eq!(scene.names(), ["deployed"]);
+  assert_eq!(scene.events()[0]["detail"]["warnings"][0], warning);
+
+  // The word lifts that refusal alone: a run taking its own HEAD with the tree left open is refused.
+  scene.write("units/app.service", "changed\n");
+
+  let open = Hands::default();
+  let by_head = DeployAsk {
+    local_commit: true,
+    ..DeployAsk::default()
+  };
+
+  assert_eq!(scene.run_with(&by_head, &Told(true), &open, &scene.env()), 2, "{}", said(&open));
+  assert!(said(&open).contains("uncommitted"), "{}", said(&open));
 }
 
 // "the deploy tree is the declaration's alone, whatever release the caller stands in"

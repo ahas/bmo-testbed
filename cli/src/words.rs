@@ -120,6 +120,9 @@ pub struct DeployFlags {
   pub before_start: Option<String>,
   #[arg(long)]
   pub force_live: bool,
+  /// Put the commit live all the same where no branch of the remote holds it, said on a warning.
+  #[arg(long)]
+  pub local_commit: bool,
   /// Mark the deployment first in the deployment line, with this English reason.
   #[arg(long, value_parser = named)]
   pub first: Option<String>,
@@ -127,7 +130,10 @@ pub struct DeployFlags {
   #[arg(long, value_parser = named, requires = "first")]
   pub by: Option<String>,
   /// An artifact to put live in place of a commit of the checkout (docs/artifacts.md).
-  #[arg(long, conflicts_with_all = ["commit", "no_check", "before_start", "force_live", "first"])]
+  #[arg(
+    long,
+    conflicts_with_all = ["commit", "no_check", "before_start", "force_live", "local_commit", "first"]
+  )]
   pub artifact: Option<std::path::PathBuf>,
 }
 

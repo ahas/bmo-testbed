@@ -12,6 +12,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::install::INSTALL;
 use bmo_testbed_core::turn::process_env;
 use bmo_testbed_suite::dependents::read_registry;
+use bmo_testbed_suite::quick::dependencies::{Origin, checkout_outside_paths};
 use serde::{Deserialize, Serialize};
 
 use crate::declaration::{Encoding, InstallDeclaration, NeedSource, Read};
@@ -26,6 +27,10 @@ mod upgrade;
 pub const INDEX_VARIABLE: &str = "BMO_INDEX";
 /// The console features file, under the data root (docs/install.md, 「The console features」).
 pub const FEATURES_FILE: &str = "env/console-features.toml";
+/// What a deployment writes of itself as it runs, under the repository's deploy root (bmo-testbed's
+/// docs/deploy.md, 「What a deployment says of itself as it runs」), which the install reads when a first release
+/// did not go live.
+const DEPLOY_PROGRESS: &str = "deploy-progress.json";
 /// The install's own state, under the data root (docs/install.md, 「The install's own state」).
 pub const STATE_FILE: &str = "install/preset.json";
 /// The ports the install chose, by name, under the data root (docs/install.md, 「Ports」).
@@ -781,6 +786,23 @@ impl<'a> Install<'a> {
             &next.mend_and_rerun,
           );
         }
+      }
+    }
+
+    // What the machine's CPU is able of, said before anything is built: a program built for a feature the CPU
+    // lacks ends on an illegal instruction, and the line tells that from a fault of the code.
+    self.cpu(&units);
+
+    // The repositories each unit builds against, asked in the same stage: an install that means to build a
+    // repository finds out here, not an hour into its first release. One that takes every release as an artifact
+    // builds nothing, so it has nothing to read.
+    if !self.stops() && self.ask.artifacts.is_none() {
+      for unit in &units {
+        if unit.deploy_tree(&self.ask).is_none() || unit.deployed(&self.ask) {
+          continue;
+        }
+
+        self.builds_against(unit);
       }
     }
 
@@ -1598,6 +1620,184 @@ impl<'a> Install<'a> {
   }
 
   // The repository's first release; false where the run stops here.
+  /// What the machine's CPU is able of, and every feature a unit's declaration says it needs: asked before
+  /// anything is built, since a program that assumed a feature this CPU lacks ends on an illegal instruction
+  /// hours later. Where the machine names no features at all nothing is refused, as it told us nothing.
+  fn cpu(&mut self, units: &[Unit]) {
+    let said = &INSTALL.detail;
+    let held = self.machine.cpu_features();
+
+    if held.is_empty() {
+      self.line("machine:cpu", Status::Ok, said.cpu_unnamed.clone(), "");
+      return;
+    }
+
+    let holds = |feature: &str| held.iter().any(|one| one == feature);
+    let reported: Vec<String> =
+      INSTALL.machine.reported_features.iter().filter(|named| holds(named)).cloned().collect();
+    let line = if reported.is_empty() {
+      mark(&said.cpu_holds_none, &[("features", &listed(&INSTALL.machine.reported_features))])
+    } else {
+      mark(&said.cpu_holds, &[("features", &listed(&reported))])
+    };
+
+    self.line("machine:cpu", Status::Ok, line, "");
+
+    let mut asked = BTreeSet::new();
+
+    for unit in units {
+      for need in &unit.declaration.cpu {
+        // A feature only a build from source needs is no need of an install from artifacts.
+        if need.build && self.ask.artifacts.is_some() {
+          continue;
+        }
+
+        if !asked.insert(need.feature.clone()) {
+          continue;
+        }
+
+        let step = format!("cpu:{}", need.feature);
+
+        if holds(&need.feature) {
+          self.line(
+            step,
+            Status::Ok,
+            mark(
+              &said.cpu_needed_stands,
+              &[("name", unit.name.as_str()), ("feature", need.feature.as_str())],
+            ),
+            "",
+          );
+          continue;
+        }
+
+        self.line(
+          step,
+          Status::Failed,
+          mark(
+            &said.cpu_needed_lacks,
+            &[
+              ("name", unit.name.as_str()),
+              ("feature", need.feature.as_str()),
+              ("what", need.what.as_str()),
+            ],
+          ),
+          mark(&INSTALL.next.cpu_missing, &[("feature", need.feature.as_str())]),
+        );
+      }
+    }
+  }
+
+  /// The repositories a unit's manifests name by a path leading outside its own checkout: the sibling checkouts
+  /// its build reads, each asked once whether it stands. A preset's `clone` list is what puts them in place, so
+  /// one the preset carries no repository the build reads leaves the run here rather than in its first release.
+  fn builds_against(&mut self, unit: &Unit) {
+    let said = &INSTALL.detail;
+    let step = format!("builds-against:{}", unit.name);
+    let (mut asked, mut standing) = (BTreeSet::new(), 0);
+    let mut missing = Vec::new();
+
+    for one in checkout_outside_paths(&unit.checkout) {
+      // A path naming the home directory leads where only the machine can say, so it is asked of no preset.
+      let Origin::Outside(named) = &one.origin else {
+        continue;
+      };
+
+      if named.starts_with('~') {
+        continue;
+      }
+
+      let folder = one.manifest.rsplit_once('/').map_or(Path::new("."), |(folder, _)| Path::new(folder));
+      let looks = if named.starts_with('/') {
+        PathBuf::from(named)
+      } else {
+        canonical(&unit.checkout.join(folder).join(named))
+      };
+
+      if !asked.insert(looks.display().to_string()) {
+        continue;
+      }
+
+      if looks.exists() {
+        standing += 1;
+        continue;
+      }
+
+      missing.push((one.manifest.clone(), named.clone(), looks));
+    }
+
+    if missing.is_empty() {
+      let detail = if standing == 0 {
+        mark(&said.builds_none, &[("name", &unit.name)])
+      } else {
+        mark(&said.builds_stands, &[("name", unit.name.as_str())])
+      };
+
+      self.line(step, Status::Ok, detail, "");
+      return;
+    }
+
+    for (manifest, named, looks) in missing {
+      let where_ = looks.display().to_string();
+
+      self.line(
+        step.clone(),
+        Status::Failed,
+        mark(
+          &said.builds_missing,
+          &[
+            ("name", unit.name.as_str()),
+            ("manifest", &manifest),
+            ("path", &named),
+            ("where", &where_),
+          ],
+        ),
+        mark(&INSTALL.next.builds_against, &[("where", &where_)]),
+      );
+    }
+  }
+
+  /// What the deployment's own progress record says of its run of this commit: its outcome and the reason beside
+  /// it, none where no record stands, where it names another commit, or where its run never ended.
+  fn deployment_ended(&self, unit: &Unit, commit: &str) -> Option<String> {
+    let root = unit.deploy_root(&self.ask)?;
+    let text = std::fs::read_to_string(root.join(DEPLOY_PROGRESS)).ok()?;
+    let record: serde_json::Value = serde_json::from_str(&text).ok()?;
+
+    if record.get("commit").and_then(serde_json::Value::as_str) != Some(commit) {
+      return None;
+    }
+
+    let ending = record.get("ending")?;
+    let outcome = ending.get("outcome").and_then(serde_json::Value::as_str)?;
+    let why = ending
+      .get("why")
+      .and_then(serde_json::Value::as_str)
+      .filter(|said| !said.trim().is_empty());
+
+    Some(match why {
+      Some(why) => mark(&INSTALL.detail.deploy_ended, &[("outcome", outcome), ("said", &quoted(why))]),
+      None => mark(&INSTALL.detail.deploy_ended_only, &[("outcome", outcome)]),
+    })
+  }
+
+  /// Why a deployment did not go live: what the deploy command said where it failed, else what the deployment
+  /// said of itself, else that the record names another commit or none.
+  fn deploy_said(&self, unit: &Unit, commit: &str, ran: &Ran, recorded: Option<String>) -> String {
+    if !ran.ok() {
+      return quoted(&ran.said);
+    }
+
+    if let Some(ended) = self.deployment_ended(unit, commit) {
+      return ended;
+    }
+
+    recorded.map_or_else(
+      || INSTALL.detail.deploy_no_record.clone(),
+      |live| mark(&INSTALL.detail.deploy_other_record, &[("live", &live)]),
+    )
+  }
+
   fn deploy(&mut self, unit: &Unit) -> bool {
     let said = &INSTALL.detail;
     let step = format!("deploy:{}", unit.name);
@@ -1694,14 +1894,7 @@ impl<'a> Install<'a> {
       return true;
     }
 
-    let why = if ran.ok() {
-      recorded.map_or_else(
-        || "no deployment record names it".to_owned(),
-        |live| format!("the record names {live}"),
-      )
-    } else {
-      quoted(&ran.said)
-    };
+    let why = self.deploy_said(unit, &commit, &ran, recorded);
 
     self.line(
       step,

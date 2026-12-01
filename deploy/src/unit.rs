@@ -149,3 +149,15 @@ pub fn this_again() -> Vec<String> {
 pub fn first_chars(text: &str, count: usize) -> String {
   text.chars().take(count).collect()
 }
+
+/// The last characters of a text, as a line quotes what a command that failed said: a command ends with why
+/// it failed, so the end of a long output is the part a reader needs and its start is build noise.
+pub fn last_chars(text: &str, count: usize) -> String {
+  let length = text.chars().count();
+
+  if length <= count {
+    return text.to_owned();
+  }
+
+  text.chars().skip(length - count).collect()
+}

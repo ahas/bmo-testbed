@@ -73,6 +73,7 @@ pub struct RunWords {
   pub commit_elsewhere: String,
   pub root_held: String,
   pub remote: String,
+  pub local_commit: String,
   pub deploying: String,
   pub line_waiting: String,
   pub line_taken: String,

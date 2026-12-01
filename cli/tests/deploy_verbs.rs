@@ -146,6 +146,18 @@ fn a_cancel_from_a_harness_s_shell_or_of_no_waiting_unit_is_refused_and_leaves_n
   assert!(!scene.data.join("locks/deploy-line.cancel/bmo-deploy-7.json").exists());
 }
 
+// "A verb handed the wrong thing names that one thing in a line, points at --help, and exits 2": an
+// artifact is put live in place of a commit of the checkout, so no word of a commit goes with it
+#[test]
+fn an_artifact_deployment_refuses_the_word_for_a_local_commit() {
+  let scene = Scene::new("");
+  let refused = scene.run(&["deploy", "--artifact", "sample.artifact", "--local-commit"], &[], None);
+
+  assert_eq!(refused.code, 2, "{}", refused.err);
+  assert!(refused.err.contains("--local-commit"), "{}", refused.err);
+  assert!(scene.line().is_empty(), "nothing was handed on");
+}
+
 // "the deployment called from anywhere goes to a unit of its own and ends at once"
 #[test]
 fn the_deployment_goes_to_a_unit_of_its_own_and_ends_at_once() {

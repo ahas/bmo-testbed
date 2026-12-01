@@ -22,17 +22,22 @@ use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 
 use crate::words::BackupWord;
 
-/// `backup <word>`: 0 where every step passed, 1 where any failed, 2 where the settings do not read, 75
-/// where another run of the same word holds its lock.
+/// `backup <word>`: 0 where every step passed, and where no settings file stands at all, the machine
+/// being set to back up nothing, 1 where any failed, 2 where the settings file does not read, 75 where
+/// another run of the same word holds its lock.
 pub fn backup(word: &BackupWord) -> u8 {
   let words = &BACKUP.words;
   let env = process_env();
   let root = data_root();
   let path = settings_path(&root);
+  let mut say = Printed {
+    journal: output_is_journal(env.get("JOURNAL_STREAM").map(String::as_str)),
+  };
 
+  // No settings file standing is the machine set to back up nothing: said once, and the run ends well.
   if !path.exists() {
-    eprintln!("{}", fill_shown(&words.no_settings, &[("path", &path.display())]));
-    return REFUSED_EXIT_CODE;
+    say.line(&fill_shown(&words.no_settings, &[("path", &path.display())]));
+    return 0;
   }
 
   let home = env.get("HOME").map(PathBuf::from).unwrap_or_default();
@@ -57,9 +62,6 @@ pub fn backup(word: &BackupWord) -> u8 {
   let Some(_held) = take_lock(&root.join("locks").join(lock), 0.0, wait) else {
     eprintln!("{}", fill_marks(&words.locked, &[("holder", holder)]));
     return NOT_RUN_EXIT_CODE;
-  };
-  let mut say = Printed {
-    journal: output_is_journal(env.get("JOURNAL_STREAM").map(String::as_str)),
   };
   let now = chrono::Local::now();
   let outcome: Outcome = match word {

@@ -101,6 +101,9 @@ root_held = "the deploy root {root} stands on {holder}'s release, and one deploy
 commit_elsewhere = "the declaration {commit} carries names the repository or places the deployment otherwise than the checkout's at {source}; deploy it from a checkout brought to {commit}"
 # Where a commit must stand to be deployable, as a refusal names it.
 remote = "any branch of the remote"
+# The fact the refusal of a commit the remote does not hold stands for, said as a warning where
+# --local-commit lifts that refusal (docs/deploy.md, 「What it refuses」): {commit} a short commit.
+local_commit = "{commit} is on no branch of the remote, and --local-commit puts it live all the same: it can never be fetched again if the disk dies"
 deploying = "deploying {commit}: {subject}"
 # The deployment line (docs/deploy.md, 「The deployment line」): {seconds} and {minutes} how long it waited,
 # {ahead} how many deployments stand ahead, {holder} the one holding the line, or `line_nobody`.

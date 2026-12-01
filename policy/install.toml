@@ -11,10 +11,11 @@ usage: {verb} install --preset <name> [--with <repository>]… [<places>] [--dry
           [--postgres-port <port>] [--valkey <address>]
 
 Installs a set of repositories onto this machine, or continues an install that stopped (docs/install.md): the
-preset's repositories cloned into the index checkout, the programs they need checked, their tokens, databases and
-settings made, each one's first release put live and its after-steps run, and every health read. Each step prints
-one JSON line, its step, status (ok, planned, needs-input, failed), detail and next. Nothing is asked on the
-terminal: a missing value is a needs-input line naming the command that gives it.
+preset's repositories cloned into the index checkout, the programs and CPU features they need checked, the
+repositories each builds against, their tokens, databases and settings made, each one's first release put live
+and its after-steps run, and every health read. Each step prints one JSON line, its step, status (ok, planned,
+needs-input, failed), detail and next. Nothing is asked on the terminal: a missing value is a needs-input line
+naming the command that gives it.
 
 --preset     the preset of the index's presets.toml to install
 --with       the repository chosen for one of the preset's choices; once for each choice
@@ -55,12 +56,19 @@ token_bytes = 32
 # The characters of what a command said that a line quotes.
 quoted_chars = 400
 
+[machine]
+# The CPU features the `machine:cpu` line names, in the order it names them. A program built for a feature this
+# machine lacks crashes with an illegal instruction, so the line says what the machine holds before anything runs.
+reported_features = ["sse4_2", "avx", "avx2", "avx512f"]
+
 [next]
 rerun = "bmo install --preset {preset}"
 set = "bmo install --set {name}"
 choose = "bmo install --preset {preset} --with <one of {units}>"
 read_declaration = "read {file} and its repository's documents"
 install_program = "install {program}, then run the install again"
+builds_against = "put what the build reads where its path names it, then run the install again"
+cpu_missing = "run the install on a machine whose CPU holds {feature}, or install from an artifact channel, which builds nothing"
 mend_and_rerun = "mend what the detail names, then run the install again"
 journal = "journalctl --user -u {unit}"
 open = "open {address}"
@@ -86,6 +94,14 @@ need_missing = "{program} is missing: {what}"
 need_built = "{program} was missing and is built from {repository} at {rev}"
 need_build_planned = "{program} is missing and would be built from {repository} at {rev}"
 need_build_failed = "{program} is missing and its build from {repository} at {rev} did not make it stand: {said}"
+builds_none = "{name} builds against no repository outside its own checkout"
+builds_stands = "every repository {name} builds against outside its own checkout stands"
+builds_missing = "{name} builds against {path}, named by {manifest}, which does not stand at {where}"
+cpu_holds = "this machine's CPU holds {features}"
+cpu_holds_none = "this machine's CPU holds none of {features}"
+cpu_unnamed = "this machine says nothing of its CPU's features, so none is asked"
+cpu_needed_stands = "{name} needs a CPU holding {feature}, and this machine holds it"
+cpu_needed_lacks = "{name} needs a CPU holding {feature}, which this machine does not hold: {what}"
 port_free = "{name} listens on {number}"
 port_kept = "{name} listens on {number}, as the install chose before"
 port_moved = "{name} listens on {number}, since {declared} is taken on this machine"
@@ -121,6 +137,10 @@ deploy_live = "{name} is live already"
 deploy_done = "{name}'s first release is live at {commit}"
 deploy_planned = "{name}'s first release would be put live at the head of {main}"
 deploy_failed = "{name}'s first release did not go live: {said}"
+deploy_no_record = "no deployment record names it"
+deploy_other_record = "the record names {live}"
+deploy_ended = "its deployment ended {outcome}: {said}"
+deploy_ended_only = "its deployment ended {outcome}"
 restart_done = "{name} restarted, since {file} changed after its first release"
 restart_failed = "{name} did not restart after {file} changed: {said}"
 restart_none = "{file} changed after {name}'s first release, and {name} declares no restart"

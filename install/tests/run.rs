@@ -34,6 +34,10 @@ struct Stand {
   artifact_deploys: RefCell<Vec<String>>,
   /// Where each archive was unpacked, and the commit it holds, as the test lays them.
   unpacked_at: RefCell<BTreeMap<PathBuf, PathBuf>>,
+  /// What the machine says its CPU holds, as it names them; none where it says nothing.
+  cpu: Vec<String>,
+  /// Whether a deployment lays its tree and ends well without writing the record, as one that failed does.
+  failed_deploy: bool,
 }
 
 const FIRST: &str = "0123456789abcdef";
@@ -180,6 +184,10 @@ impl Machine for Stand {
     self.taken_port != Some(port)
   }
 
+  fn cpu_features(&self) -> Vec<String> {
+    self.cpu.clone()
+  }
+
   fn random(&self, bytes: usize) -> Result<Vec<u8>, String> {
     Ok(vec![7; bytes])
   }
@@ -200,6 +208,23 @@ impl Machine for Stand {
     }
 
     std::fs::create_dir_all(root.join("deploy-releases/one")).unwrap();
+
+    // A deployment that failed after its build: the tree is made ready, and nothing is recorded live.
+    if self.failed_deploy {
+      self.deployments.borrow_mut().push((
+        checkout.file_name().unwrap().to_string_lossy().into_owned(),
+        commit.to_owned(),
+        first,
+      ));
+
+      return (
+        Ran {
+          code: 0,
+          said: String::new(),
+        },
+        Some("bmo-deploy-1".to_owned()),
+      );
+    }
     let _ = std::fs::remove_file(root.join("deploy"));
     std::os::unix::fs::symlink(root.join("deploy-releases/one"), root.join("deploy")).unwrap();
     self.deployments.borrow_mut().push((
@@ -1128,4 +1153,197 @@ fn an_input_whose_file_holds_only_a_line_end_is_asked_again() {
       .iter()
       .any(|line| line.status == Status::NeedsInput && line.step.starts_with("input:"))
   );
+}
+
+/// The first repository's declaration with one more table: a CPU feature its build needs.
+fn needing_a_feature(ground: &Ground, feature: &str) {
+  let declaration = ground.index.join("services/one/install.toml");
+  let mut text = std::fs::read_to_string(&declaration).unwrap();
+
+  text.push_str(&format!(
+    r#"
+[[cpu]]
+feature = "{feature}"
+what = "the native module its bundle links against assumes it"
+"#
+  ));
+  std::fs::write(declaration, text).unwrap();
+}
+
+#[test]
+fn the_machine_says_which_cpu_features_it_holds_and_one_it_lacks_stops_the_run() {
+  let ground = ground();
+  let machine = Stand {
+    cpu: ["sse4_2".to_owned(), "avx".to_owned()].into(),
+    ..Stand::default()
+  };
+
+  needing_a_feature(&ground, "avx2");
+
+  let (outcome, lines) = run(&ground, &machine, solo(), false);
+  let said = status_of(&lines, "machine:cpu").unwrap();
+
+  assert_eq!(said.status, Status::Ok);
+  assert_eq!(said.detail, "this machine's CPU holds sse4_2, avx");
+
+  let lack = status_of(&lines, "cpu:avx2").unwrap();
+
+  assert_eq!(outcome, Outcome::Failed);
+  assert_eq!(lack.status, Status::Failed);
+  assert!(
+    lack.detail.contains("one needs a CPU holding avx2, which this machine does not hold"),
+    "{lack:?}"
+  );
+  assert!(lack.detail.contains("the native module"), "{lack:?}");
+  assert_eq!(
+    lack.next,
+    "run the install on a machine whose CPU holds avx2, or install from an artifact channel, which builds nothing"
+  );
+  // Nothing was written, made or deployed once the machine was found wanting.
+  assert!(status_of(&lines, "deploy:one").is_none());
+  assert!(status_of(&lines, "token:one.service").is_none());
+  assert!(machine.deployed.borrow().is_empty());
+}
+
+#[test]
+fn a_cpu_feature_the_machine_holds_passes_and_the_run_goes_on() {
+  let ground = ground();
+  let machine = Stand {
+    cpu: ["avx".to_owned(), "avx2".to_owned()].into(),
+    ..Stand::default()
+  };
+
+  needing_a_feature(&ground, "avx2");
+
+  let (_, lines) = run(&ground, &machine, solo(), false);
+  let stands = status_of(&lines, "cpu:avx2").unwrap();
+
+  assert_eq!(stands.status, Status::Ok);
+  assert_eq!(stands.detail, "one needs a CPU holding avx2, and this machine holds it");
+  assert_eq!(status_of(&lines, "input:one.owner").unwrap().status, Status::NeedsInput);
+}
+
+#[test]
+fn a_machine_that_says_nothing_of_its_cpu_refuses_no_feature() {
+  let ground = ground();
+
+  needing_a_feature(&ground, "avx2");
+
+  let machine = Stand::default();
+  let (_, lines) = run(&ground, &machine, solo(), false);
+  let said = status_of(&lines, "machine:cpu").unwrap();
+
+  assert_eq!(said.detail, "this machine says nothing of its CPU's features, so none is asked");
+  assert!(status_of(&lines, "cpu:avx2").is_none());
+  assert_eq!(status_of(&lines, "input:one.owner").unwrap().status, Status::NeedsInput);
+}
+
+/// The first repository's checkout made a real git one holding a manifest that names a sibling it builds
+/// against, by a path leading outside the repository.
+fn building_against(ground: &Ground, path: &str) {
+  let checkout = ground.index.join("services/one");
+
+  std::fs::remove_dir_all(checkout.join(".git")).unwrap();
+
+  let done = std::process::Command::new("git")
+    .args(["init", "-q"])
+    .current_dir(&checkout)
+    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+    .env("GIT_CONFIG_SYSTEM", "/dev/null")
+    .stdin(std::process::Stdio::null())
+    .output()
+    .unwrap();
+
+  assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+  std::fs::write(
+    checkout.join("Cargo.toml"),
+    format!("[package]\nname = \"one\"\n[dependencies]\nsister = {{ path = \"{path}\" }}\n"),
+  )
+  .unwrap();
+}
+
+#[test]
+fn a_build_that_reads_a_missing_sibling_fails_before_anything_is_deployed() {
+  let ground = ground();
+
+  building_against(&ground, "../../sister/crates/service");
+
+  let machine = Stand::default();
+  let (outcome, lines) = run(&ground, &machine, solo(), false);
+  let miss = status_of(&lines, "builds-against:one").unwrap();
+
+  assert_eq!(outcome, Outcome::Failed);
+  assert_eq!(miss.status, Status::Failed);
+  assert!(miss.detail.contains("../../sister/crates/service"), "{miss:?}");
+  assert!(miss.detail.contains("Cargo.toml"), "{miss:?}");
+  assert!(miss.next.contains("run the install again"), "{miss:?}");
+  assert_eq!(
+    status_of(&lines, "builds-against:two").unwrap().detail,
+    "two builds against no repository outside its own checkout"
+  );
+  assert!(status_of(&lines, "deploy:one").is_none());
+
+  // The sibling standing where the manifest names it is all the run was waiting for.
+  std::fs::create_dir_all(ground.index.join("sister/crates/service")).unwrap();
+
+  let (outcome, lines) = run(&ground, &machine, solo(), false);
+  let stands = status_of(&lines, "builds-against:one").unwrap();
+
+  assert_eq!(stands.status, Status::Ok);
+  assert_eq!(stands.detail, "every repository one builds against outside its own checkout stands");
+  assert_eq!(outcome, Outcome::Waiting, "the run is back to asking the person for their value");
+}
+
+#[test]
+fn a_first_release_that_did_not_go_live_says_what_its_deployment_ended_on() {
+  let ground = ground();
+
+  std::fs::create_dir_all(ground.data_root.join("env")).unwrap();
+  std::fs::write(ground.data_root.join("env/one-owner"), "owner\n").unwrap();
+  std::fs::write(ground.data_root.join("env/two.minted"), "minted\n").unwrap();
+
+  let deploy_root = ground.index.join("services/one/deploy-root");
+
+  std::fs::create_dir_all(&deploy_root).unwrap();
+  std::fs::write(
+    deploy_root.join("deploy-progress.json"),
+    format!(
+      "{{\"unit\":\"bmo-deploy-1\",\"pid\":7,\"commit\":\"{FIRST}\",\"startedAt\":0,\
+       \"ending\":{{\"outcome\":\"failed\",\"at\":1,\
+       \"why\":\"the build failed at cargo-release (exit 1): CPU lacks AVX support\"}}}}"
+    ),
+  )
+  .unwrap();
+
+  let machine = Stand {
+    failed_deploy: true,
+    ..Stand::default()
+  };
+  let (outcome, lines) = run(&ground, &machine, solo(), false);
+  let failed = status_of(&lines, "deploy:one").unwrap();
+
+  assert_eq!(outcome, Outcome::Failed);
+  assert_eq!(failed.status, Status::Failed);
+  assert!(failed.detail.contains("its deployment ended failed"), "{failed:?}");
+  assert!(failed.detail.contains("CPU lacks AVX support"), "{failed:?}");
+  assert_eq!(failed.next, "journalctl --user -u bmo-deploy-1");
+}
+
+#[test]
+fn a_failed_release_whose_deployment_left_no_record_says_only_that() {
+  let ground = ground();
+
+  std::fs::create_dir_all(ground.data_root.join("env")).unwrap();
+  std::fs::write(ground.data_root.join("env/one-owner"), "owner\n").unwrap();
+  std::fs::write(ground.data_root.join("env/two.minted"), "minted\n").unwrap();
+
+  let machine = Stand {
+    failed_deploy: true,
+    ..Stand::default()
+  };
+  let (_, lines) = run(&ground, &machine, solo(), false);
+  let failed = status_of(&lines, "deploy:one").unwrap();
+
+  assert_eq!(failed.status, Status::Failed);
+  assert_eq!(failed.detail, "one's first release did not go live: no deployment record names it");
 }

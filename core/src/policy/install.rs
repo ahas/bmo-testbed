@@ -9,10 +9,19 @@ pub struct Install {
   pub usage: String,
   pub upgrade_usage: String,
   pub numbers: Numbers,
+  pub machine: Machine,
   pub next: Next,
   pub detail: Detail,
   pub upgrade: Upgrade,
   pub refusal: Refusal,
+}
+
+/// What the install says of the machine it runs on (docs/install.md, 「The machine's CPU」).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Machine {
+  /// The CPU features the install names on its line, in the order it names them.
+  pub reported_features: Vec<String>,
 }
 
 /// What the `upgrade` verb's lines say (docs/install.md, 「Upgrading: `upgrade`」).
@@ -64,6 +73,8 @@ pub struct Next {
   pub choose: String,
   pub read_declaration: String,
   pub install_program: String,
+  pub builds_against: String,
+  pub cpu_missing: String,
   pub mend_and_rerun: String,
   pub journal: String,
   pub open: String,
@@ -92,6 +103,14 @@ pub struct Detail {
   pub need_built: String,
   pub need_build_planned: String,
   pub need_build_failed: String,
+  pub builds_none: String,
+  pub builds_stands: String,
+  pub builds_missing: String,
+  pub cpu_holds: String,
+  pub cpu_holds_none: String,
+  pub cpu_unnamed: String,
+  pub cpu_needed_stands: String,
+  pub cpu_needed_lacks: String,
   pub port_free: String,
   pub port_kept: String,
   pub port_moved: String,
@@ -127,6 +146,10 @@ pub struct Detail {
   pub deploy_done: String,
   pub deploy_planned: String,
   pub deploy_failed: String,
+  pub deploy_no_record: String,
+  pub deploy_other_record: String,
+  pub deploy_ended: String,
+  pub deploy_ended_only: String,
   pub restart_done: String,
   pub restart_failed: String,
   pub restart_none: String,

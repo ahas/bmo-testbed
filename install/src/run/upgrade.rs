@@ -451,14 +451,7 @@ impl Install<'_> {
       return true;
     }
 
-    let why = if ran.ok() {
-      unit.live_commit(&self.ask).map_or_else(
-        || "no deployment record names it".to_owned(),
-        |live| format!("the record names {live}"),
-      )
-    } else {
-      ran.said.trim().to_owned()
-    };
+    let why = self.deploy_said(unit, commit, &ran, unit.live_commit(&self.ask));
     let next =
       deployment.map_or_else(|| rerun.to_owned(), |unit| mark(&INSTALL.next.journal, &[("unit", &unit)]));
 

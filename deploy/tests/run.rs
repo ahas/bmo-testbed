@@ -9,7 +9,8 @@ use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_deploy::remove::{git_tree_above, removal_fault, remove_tree};
 use bmo_testbed_deploy::run::{run_quiet, shell_words, stamp_for_name, words};
 use bmo_testbed_deploy::unit::{
-  DeployUnitStart, deploy_unit_line, deploy_unit_name, deploy_unit_notice, first_chars, upload_unit_name,
+  DeployUnitStart, deploy_unit_line, deploy_unit_name, deploy_unit_notice, first_chars, last_chars,
+  upload_unit_name,
 };
 
 #[test]
@@ -106,4 +107,18 @@ fn a_unit_is_named_for_what_it_runs_and_its_notice_names_its_journal() {
   );
   assert!(deploy_unit_notice("bmo-deploy-5").contains("journalctl --user -u bmo-deploy-5 --no-pager"));
   assert_eq!(first_chars("abcdef", 3), "abc");
+}
+
+// "what a failed step said is quoted from its end"
+#[test]
+fn a_failing_commands_quote_keeps_its_end() {
+  let said = "Compiling bmo-example v0.0.0
+warning: unused import
+error[E0308]: mismatched types";
+
+  assert_eq!(last_chars(said, 16), "mismatched types");
+  // A text no longer than the quote stands whole, and a cut counts characters, never bytes: cut by bytes, the
+  // last one would end between the two bytes that make the accented letter.
+  assert_eq!(last_chars("abc", 30), "abc");
+  assert_eq!(last_chars("café", 2), "fé");
 }

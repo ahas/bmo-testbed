@@ -67,7 +67,7 @@ use crate::tree::{
   relink_units, retired_units, root_held_by_other, set_aside_plain_units, short, timer_service, tree_fault,
   unit_link_plan, unit_links, units_to_link, user_unit_dir_from, write_deploy_record,
 };
-use crate::unit::{BACKUP_SLICE, first_chars, move_to_cgroup, own_cgroup, upload_unit_name};
+use crate::unit::{BACKUP_SLICE, first_chars, last_chars, move_to_cgroup, own_cgroup, upload_unit_name};
 
 /// The variable naming another backup directory over the declaration's.
 pub const BACKUP_DIR_VARIABLE: &str = "BMO_BACKUP_DIR";
@@ -148,6 +148,9 @@ pub struct DeployAsk {
   pub before_start: Option<String>,
   /// Go on past the declared `quiet` command where work still stands under way once its wait is over.
   pub force_live: bool,
+  /// Put the commit live all the same where the remote holds it on no branch and only this machine does,
+  /// which the run says as a warning (docs/deploy.md, 「What it refuses」).
+  pub local_commit: bool,
   /// The deployment's own unit, which its progress record names.
   pub unit: Option<String>,
   /// What the backup upload's unit is started with after `systemd-run`'s own words and the working directory
@@ -568,23 +571,32 @@ impl DeployHands for Machine {
     let err = gathered(child.stderr.take().expect("the errors are piped"), heard);
     // The step is waited for until it ends, however long that takes while it writes.
     let waited = watch.wait(&mut child, &ask.command.join(" "));
-    let mut said = format!(
+    let said = format!(
       "{}{}",
       String::from_utf8_lossy(&out.join().unwrap_or_default()),
       String::from_utf8_lossy(&err.join().unwrap_or_default())
     );
 
-    // A step ended as hung says so first, where the start of what it said is kept.
+    // What a step said is quoted from its end, since a command says why it failed last. A step ended as hung
+    // says so first, ahead of all it had written before it fell silent.
+    let quoted = last_chars(said.trim(), DEPLOY.numbers.quoted_chars);
+
     if let Some(hung) = &waited.hung {
       eprintln!("{hung}");
-      said = format!("{hung}\n{said}");
+
+      return StepRan {
+        code: waited.code().map_or(1, i64::from),
+        waited_seconds,
+        ran_seconds: started.elapsed().as_secs_f64(),
+        said: format!("{hung}\n{quoted}"),
+      };
     }
 
     StepRan {
       code: waited.code().map_or(1, i64::from),
       waited_seconds,
       ran_seconds: started.elapsed().as_secs_f64(),
-      said: first_chars(said.trim(), DEPLOY.numbers.quoted_chars),
+      said: quoted,
     }
   }
 
@@ -1708,8 +1720,14 @@ async fn laid(
     .trim()
     .is_empty();
 
-  if let Some(fault) = tree_fault(&dirty, &run.commit, on_remote, &said.remote) {
+  if let Some(fault) = tree_fault(&dirty, &run.commit, on_remote, ask.local_commit, &said.remote) {
     return run.refused(fault);
+  }
+
+  // Where the caller's word lifted the refusal of a commit the remote does not hold, the fact it stands
+  // for is said rather than dropped (docs/deploy.md, 「What it refuses」).
+  if !on_remote {
+    run.warn(fill_marks(&said.local_commit, &[("commit", &short(&run.commit))]));
   }
 
   run.subject = run.git(&["log", "-1", "--format=%s", &run.commit], source).out.trim().to_owned();

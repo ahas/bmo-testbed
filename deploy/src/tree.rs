@@ -84,8 +84,16 @@ pub fn backup_stamp(now: chrono::DateTime<chrono::Local>) -> String {
 }
 
 /// Why a checkout cannot be deployed, or none: changes this run left uncommitted, no commit, or a commit
-/// the remote has never seen.
-pub fn tree_fault(dirty: &[String], head: &str, on_remote: bool, remote_branch: &str) -> Option<String> {
+/// the remote has never seen. `local_commit` is the caller's word that the commit is held only on this
+/// machine and goes live all the same, which lifts that last one alone: the run says the fact as a
+/// warning instead (docs/deploy.md, 「What it refuses」).
+pub fn tree_fault(
+  dirty: &[String],
+  head: &str,
+  on_remote: bool,
+  local_commit: bool,
+  remote_branch: &str,
+) -> Option<String> {
   let shown = DEPLOY.numbers.dirty_shown;
 
   if !dirty.is_empty() {
@@ -103,7 +111,7 @@ pub fn tree_fault(dirty: &[String], head: &str, on_remote: bool, remote_branch: 
     return Some(DEPLOY.tree.no_commit.clone());
   }
 
-  (!on_remote)
+  (!on_remote && !local_commit)
     .then(|| fill_shown(&DEPLOY.tree.unpushed, &[("commit", &short(head)), ("branch", &remote_branch)]))
 }
 

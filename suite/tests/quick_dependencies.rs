@@ -2,8 +2,8 @@
 //! comes from, and which of those from another repository the declaration allows.
 
 use bmo_testbed_suite::quick::dependencies::{
-  Dependency, DependencyFindings, Origin, cargo_dependencies, checkout_dependencies, dependency_fault,
-  normal, package_dependencies,
+  Dependency, DependencyFindings, Origin, cargo_dependencies, checkout_dependencies,
+  checkout_outside_paths, dependency_fault, normal, package_dependencies,
 };
 
 use crate::quick::checkout;
@@ -23,6 +23,10 @@ fn dependency(name: &str, dev: bool, origin: Origin) -> Dependency {
 
 fn foreign(source: &str) -> Origin {
   Origin::Foreign(source.to_owned())
+}
+
+fn outside(path: &str) -> Origin {
+  Origin::Outside(path.to_owned())
 }
 
 // "a path is worked out from the root, and one climbing above it or starting elsewhere leads out"
@@ -58,9 +62,9 @@ built = { path = "../../../built" }
   assert_eq!(
     found,
     [
-      ("built", false, foreign("../../../built")),
-      ("far", false, foreign("../../../far")),
-      ("kit", true, foreign("/opt/kit")),
+      ("built", false, outside("../../../built")),
+      ("far", false, outside("../../../far")),
+      ("kit", true, outside("/opt/kit")),
       ("near", false, Origin::Inside),
       ("real-name", false, foreign("https://example.com/other.git")),
       ("serde", false, Origin::Registry),
@@ -85,8 +89,8 @@ fn an_entry_taken_from_the_workspace_is_read_where_the_workspace_names_it_from_i
   assert_eq!(
     found,
     [
-      ("lib", false, foreign("../lib")),
-      ("real-lib", false, foreign("../real")),
+      ("lib", false, outside("../lib")),
+      ("real-lib", false, outside("../real")),
       ("serde", false, Origin::Registry),
       ("shared", false, Origin::Inside),
     ]
@@ -122,14 +126,14 @@ fn a_packages_spec_is_a_registrys_a_workspaces_a_paths_or_another_repositorys() 
     found,
     [
       ("alias", false, Origin::Registry),
-      ("far", false, foreign("../../far")),
+      ("far", false, outside("../../far")),
       ("hosted", false, foreign("owner/name")),
-      ("kit", true, foreign("../../kit")),
-      ("linked", false, foreign("../../linked")),
+      ("kit", true, outside("../../kit")),
+      ("linked", false, outside("../../linked")),
       ("near", false, Origin::Inside),
       ("peer", false, Origin::Registry),
       ("plain", false, Origin::Registry),
-      ("relative", false, foreign("../../relative")),
+      ("relative", false, outside("../../relative")),
       ("remote", false, foreign("git+https://example.com/remote.git")),
       ("sibling", false, Origin::Inside),
     ]
@@ -143,13 +147,13 @@ fn a_foreign_dependency_passes_as_a_declared_base_library_or_as_a_dev_dependency
 
   assert_eq!(dependency_fault(&dependency("serde", false, Origin::Registry), &base), None);
   assert_eq!(dependency_fault(&dependency("near", false, Origin::Inside), &base), None);
-  assert_eq!(dependency_fault(&dependency("bmo-chat", false, foreign("../chat")), &base), None);
+  assert_eq!(dependency_fault(&dependency("bmo-chat", false, outside("../chat")), &base), None);
   assert_eq!(
-    dependency_fault(&dependency("bmo-testbed-test-support", true, foreign("../testbed")), &base),
+    dependency_fault(&dependency("bmo-testbed-test-support", true, outside("../testbed")), &base),
     None
   );
   assert_eq!(
-    dependency_fault(&dependency("bmo-testbed-test-support", false, foreign("../testbed")), &base)
+    dependency_fault(&dependency("bmo-testbed-test-support", false, outside("../testbed")), &base)
       .as_deref(),
     Some(
       "app/Cargo.toml: bmo-testbed-test-support comes from another repository (../testbed) and is no declared base library"
@@ -203,4 +207,42 @@ fn a_checkout_naming_no_manifest_has_no_dependency_to_fault() {
   let dir = checkout(&[("notes.txt", "")]);
 
   assert_eq!(checkout_dependencies(dir.path(), &[]), DependencyFindings::default());
+}
+
+// "the siblings a checkout builds against are the paths its manifests name outside its own root"
+#[test]
+fn the_siblings_a_checkout_builds_against_are_the_paths_its_manifests_name_outside_its_root() {
+  let dir = checkout(&[
+    (
+      "Cargo.toml",
+      "[package]\nname = \"a\"\n[dependencies]\nbmo-chat = { path = \"../../chat/crates/chat\" }\nserde = \"1\"\nkit = { git = \"https://example.com/kit.git\" }\n",
+    ),
+    (
+      "web/package.json",
+      "{ \"dependencies\": { \"ui\": \"file:../../../ui/release/ui.tgz\", \"plain\": \"^1\" } }\n",
+    ),
+    (
+      "crates/b/Cargo.toml",
+      "[package]\nname = \"b\"\n[dependencies]\na = { path = \"../a\" }\n",
+    ),
+  ]);
+  let mut found: Vec<(String, String, String)> = checkout_outside_paths(dir.path())
+    .into_iter()
+    .map(|one| {
+      let Origin::Outside(path) = one.origin else {
+        panic!("only a path leading outside the root is named here: {:?}", one);
+      };
+
+      (one.manifest, one.name, path)
+    })
+    .collect();
+
+  found.sort();
+  assert_eq!(
+    found,
+    [
+      ("Cargo.toml".to_owned(), "bmo-chat".to_owned(), "../../chat/crates/chat".to_owned()),
+      ("web/package.json".to_owned(), "ui".to_owned(), "../../../ui/release/ui.tgz".to_owned()),
+    ]
+  );
 }

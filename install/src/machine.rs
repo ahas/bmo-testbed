@@ -49,6 +49,8 @@ pub trait Machine {
   fn create_database(&self, name: &str) -> Ran;
   /// Whether nothing listens on the port of the loopback address.
   fn port_free(&self, port: u16) -> bool;
+  /// The CPU features this machine names for itself, by the names it gives them.
+  fn cpu_features(&self) -> Vec<String>;
   fn random(&self, bytes: usize) -> Result<Vec<u8>, String>;
   /// A repository's commit put live from its checkout, waited for until its deployment unit ends; the unit's name
   /// where one was started. A first release goes live at once, since nothing of it is live to wait quiet for; a
@@ -240,6 +242,27 @@ impl Machine for Host {
 
   fn port_free(&self, port: u16) -> bool {
     TcpListener::bind(("127.0.0.1", port)).is_ok()
+  }
+
+  // What the kernel says of this machine's CPU, read from the file the kernel writes it in: this machine's own
+  // state rather than a format, and its feature names are the ones a program is written against, so no library
+  // stands between the two. The line is `flags` on x86 and `Features` on the Arm kernel.
+  fn cpu_features(&self) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string("/proc/cpuinfo") else {
+      return Vec::new();
+    };
+
+    for line in text.lines() {
+      let Some((key, flags)) = line.split_once(':') else {
+        continue;
+      };
+
+      if matches!(key.trim(), "flags" | "Features") {
+        return flags.split_whitespace().map(str::to_owned).collect();
+      }
+    }
+
+    Vec::new()
   }
 
   fn random(&self, bytes: usize) -> Result<Vec<u8>, String> {

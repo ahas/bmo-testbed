@@ -57,7 +57,9 @@ quoted_chars = 300
 # {seconds} what was sent where, {database}, {tables} and {rows} a dump or a restore, {count}, {failed} and
 # the other marks what each line names.
 [words]
-no_settings = "backup: no settings at {path}, so nothing is backed up (docs/backup.md, 「The settings」)"
+# The one line of a run where no settings file stands, which is not a fault: it goes to standard output
+# and the run ends well (docs/backup.md, 「The settings」).
+no_settings = "backup: nothing is backed up, since no settings stand at {path}; docs/backup.md, 「The settings」 says what to write there"
 settings_unread = "backup: the settings {path} do not read: {why}"
 settings_wrong = "backup: the settings are wrong: {why}"
 locked = "backup: another {holder} run holds the lock, so this one did nothing; the next runs as usual"

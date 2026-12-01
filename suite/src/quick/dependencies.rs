@@ -37,7 +37,9 @@ pub enum Origin {
   Registry,
   /// A folder of this repository, or another package of its workspace.
   Inside,
-  /// Another repository, by what names it: a path outside the root, a git address.
+  /// Another repository, by a path leading outside this root: a sibling checkout a build reads.
+  Outside(String),
+  /// Another repository, by what names it: a git address, a package spec naming no registry.
   Foreign(String),
 }
 
@@ -84,7 +86,7 @@ fn path_origin(folder: &str, path: &str) -> Origin {
 
   match from_root {
     Some(_) => Origin::Inside,
-    None => Origin::Foreign(path.to_owned()),
+    None => Origin::Outside(path.to_owned()),
   }
 }
 
@@ -207,7 +209,7 @@ pub fn package_dependencies(manifest: &str, folder: &str, package: &Value) -> Ve
 /// that is no declared base library, nor a dev-dependency on the test kit.
 pub fn dependency_fault(dependency: &Dependency, base_libraries: &[String]) -> Option<String> {
   let words = &QUICK_CHECKS.dependencies;
-  let Origin::Foreign(source) = &dependency.origin else {
+  let (Origin::Foreign(source) | Origin::Outside(source)) = &dependency.origin else {
     return None;
   };
   let known = |names: &[String]| names.contains(&dependency.name);
@@ -242,6 +244,28 @@ fn folder_of(path: &str) -> &str {
 
 /// The check over every crate's and package's manifest the checkout tracks or holds new.
 pub fn checkout_dependencies(root: &Path, base_libraries: &[String]) -> DependencyFindings {
+  let (dependencies, mut findings) = checkout_manifests(root);
+
+  findings.dependencies = dependencies.len();
+  findings
+    .findings
+    .extend(dependencies.iter().filter_map(|one| dependency_fault(one, base_libraries)));
+  findings
+}
+
+/// The dependencies a checkout's manifests name by a path leading outside its own root: the sibling
+/// checkouts a build reads, each with the manifest and the path as it is written there.
+pub fn checkout_outside_paths(root: &Path) -> Vec<Dependency> {
+  checkout_manifests(root)
+    .0
+    .into_iter()
+    .filter(|one| matches!(one.origin, Origin::Outside(_)))
+    .collect()
+}
+
+/// Every dependency the crate and package manifests the checkout tracks or holds new name, and a line for
+/// each manifest that does not read.
+fn checkout_manifests(root: &Path) -> (Vec<Dependency>, DependencyFindings) {
   let unreadable =
     |path: &str, why: String| fill_marks(&QUICK_CHECKS.unreadable, &[("path", path), ("why", &why)]);
   let manifests =
@@ -293,9 +317,5 @@ pub fn checkout_dependencies(root: &Path, base_libraries: &[String]) -> Dependen
     dependencies.extend(cargo_dependencies(&joined(folder, "Cargo.toml"), folder, table, shared));
   }
 
-  found.dependencies = dependencies.len();
-  found
-    .findings
-    .extend(dependencies.iter().filter_map(|one| dependency_fault(one, base_libraries)));
-  found
+  (dependencies, found)
 }

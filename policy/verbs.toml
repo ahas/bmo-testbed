@@ -249,14 +249,14 @@ none failed but one did not run; a second round meeting one at work is refused w
             today, its window has not passed, and no round started since it
 --dry-run   say for each repository whether it would run or be skipped, and run nothing"""
 deploy = """
-usage: {verb} deploy [--commit <sha>] [--message <why>] [--dry-run] [--no-check] [--before-start <command>] [--force-live] [--first <why> [--by <who>]]
+usage: {verb} deploy [--commit <sha>] [--message <why>] [--dry-run] [--no-check] [--before-start <command>] [--force-live] [--local-commit] [--first <why> [--by <who>]]
 
 Puts a commit of the repository live (docs/deploy.md): the checkout's HEAD, or the commit named,
 gated by the static check and the suite, backed up, built into a release of its own, flipped onto,
 its services restarted and watched, and rolled back where they do not come up. Outside a
 deployment's unit it starts one, prints its name and how to read its journal, and exits 0.
 
---commit        the commit to put live, which the remote must hold
+--commit        the commit to put live, which the remote must hold unless --local-commit is given
 --message       the reason this deploy is made, written into the record and the event; the commit's
                 subject where none is given
 --dry-run       say what would be done, here, and change nothing
@@ -264,6 +264,8 @@ deployment's unit it starts one, prints its name and how to read its journal, an
 --before-start  a command run between the bot service's stop and its start
 --force-live    go on at once past the declared quiet command where work stands under way, cutting it,
                 or where it could not tell
+--local-commit  put the commit live all the same though no branch of the remote holds it, said on a
+                warning; the commit then stands only on this machine
 --first         go ahead of every deployment waiting in the deployment line, never ahead of the one
                 holding it, for the English reason given
 --by            who marks it first; the account this runs as where none is named"""

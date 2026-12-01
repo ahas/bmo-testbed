@@ -764,7 +764,8 @@ flowchart TD
 1. **Check the data root and the backup directory,** and stop where either stands where it may not
    (「What it refuses」).
 2. **Pick the commit.** After `git fetch`, take the commit `--commit` names, or the checkout's `HEAD`,
-   and check it is on the remote. Read the commit's declaration, and stop where it does not read, names
+   and check it is on the remote; `--local-commit` lifts that refusal with one warning line naming the
+   commit (「What it refuses」). Read the commit's declaration, and stop where it does not read, names
    the repository otherwise than the checkout's, places the deployment elsewhere or deploys nothing, or
    where an env file it declares is missing. Check every unit link will still find its unit file. From
    here on, read the repository through its primary checkout (「The releases」). Then
@@ -1060,6 +1061,9 @@ flowchart TD
   written as passed, exit 0 with no wait and no run (`docs/checks.md`, 「The static check」).
 - **It ends with an outcome:** `live`, `rolled-back`, `failed`, or `stopped` where nothing went live by
   the run's own judgement, with the reason beside it.
+- **What a failed step said is quoted from its end,** to the length the policy names: a command says why it
+  failed last, so the end of a long build output is the part that tells what stopped the run. A step ended as
+  hung names that first, ahead of everything it wrote before it fell silent.
 - **A run that dies leaves the record unended.** Its process gone, a reader takes it as cut off; the
   next run writes over it.
 - **The testbed's record holds the same,** written with every change of the progress record as the
@@ -1149,8 +1153,13 @@ flowchart TD
   the hosted tool (「The hosted deploy tool」).
 - **A checkout with uncommitted changes to tracked files,** where the run takes the checkout's own
   `HEAD`; a run handed `--commit` reads nothing of the open files.
-- **A commit the remote has never seen.** A commit only on this machine can never be fetched again if
-  the disk dies.
+- **A commit the remote has never seen,** which `--local-commit` lifts for the run asked with it. A
+  commit only on this machine can never be fetched again if the disk dies, and a release laid from one is
+  not recoverable from the remote: this machine's checkout is where that commit stands, and no fetch
+  brings it back. Asked with the word, the run says one warning line naming the commit and that no branch
+  of the remote holds it, which stands in the deploy output and in the `deployed` event's warnings
+  (「What the deploy run does, in order」) instead of vanishing. The word lifts this refusal alone: every
+  other refusal above stands, and a run that was not asked with it is refused as before.
 - **A unit link the commit would leave dangling** with no single file of its name to relink to.
 - **A data root inside a git work tree,** and **a missing env file** the commit's declaration links.
 - **A commit whose declaration does not read,** names the repository otherwise than the checkout's,

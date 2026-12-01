@@ -721,6 +721,7 @@ pub fn deploy(args: &DeployFlags) -> u8 {
     no_check: args.no_check,
     before_start: args.before_start.clone(),
     force_live: args.force_live,
+    local_commit: args.local_commit,
     unit,
     upload: Some(upload),
     record: Some(data_root()),

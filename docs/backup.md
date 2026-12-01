@@ -129,6 +129,10 @@
 `<data root>/env/backup.toml`. A key the file leaves out takes the policy's default, where it has one; a
 key the testbed does not know refuses the run.
 
+- **A machine with no settings file backs up nothing, and that is no fault.** Where none stands, each
+  word says so on a line of its own naming where the file would stand, and ends with exit code 0. A file
+  that stands and does not read is a fault, and is refused with exit code 2.
+
 | Key | Default | What it is |
 |---|---|---|
 | `root` | none, required | The folder `folders`, `exclude` and the media sets are read from; `~` stands for the home directory |

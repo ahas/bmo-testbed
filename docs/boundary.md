@@ -464,7 +464,7 @@ bmo-testbed nightly [--when-due] [--dry-run]
 ### `deploy`
 
 ```
-bmo-testbed deploy [--commit <sha>] [--message <why>] [--dry-run] [--no-check] [--before-start <command>] [--force-live] [--first <why> [--by <who>]]
+bmo-testbed deploy [--commit <sha>] [--message <why>] [--dry-run] [--no-check] [--before-start <command>] [--force-live] [--local-commit] [--first <why> [--by <who>]]
 bmo-testbed deploy first <unit> --why <why> [--by <who>]
 bmo-testbed deploy cancel <unit> --why <why> [--by <who>]
 bmo-testbed deploy history [--repository <name>] [--limit <n>]
@@ -495,6 +495,10 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   tell, instead of waiting for it to answer 0 (`docs/deploy.md`, 「What the deploy run does, in order」),
   saying what it answered. A `quiet` that could not tell, left unforced, fails the deployment once it
   repeats the policy's number of asks running.
+  `--local-commit` puts the commit live all the same where no branch of the remote holds it and only this
+  machine does, saying one warning line naming the commit and that fact; a commit the remote does not hold
+  is refused without the word, and a release laid from one cannot be fetched back from the remote
+  (`docs/deploy.md`, 「What it refuses」).
   `--first` marks the deployment first in the deployment line, with the English reason given: it goes
   ahead of every deployment waiting there, never ahead of the one holding it, and those marked first
   go in the order they were marked (`docs/deploy.md`, 「The deployment line」). `--by` names who marked
@@ -626,8 +630,9 @@ bmo-testbed backup prune [--dry-run]
   A step that failed is said on a line of its own, and a run that failed ends with a line naming its event,
   `data-backup-failed` or `restore-drill-failed`, and the event's summary; where the output goes to the
   journal, those lines are written at its error priority (`docs/backup.md`, 「What it is」).
-- Exits 0 where every step passed, 1 where any failed, the rest done all the same, 2 where the settings
-  file is missing or does not read, and 75 where another run of the same word holds its lock; `prune`
+- Exits 0 where every step passed, and where no settings file stands at all, the machine being set to back
+  up nothing, which the run says in one line; 1 where any step failed, the rest done all the same; 2
+  where the settings file does not read; and 75 where another run of the same word holds its lock; `prune`
   shares the snapshot's.
 
 ### `serve`

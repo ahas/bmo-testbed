@@ -1,5 +1,5 @@
 //! A repository's install declaration (docs/install.md, 「The install declaration」): `install.toml` at its root,
-//! naming the programs, ports, tokens, inputs, values, databases, settings, lines, after-steps and verifications
+//! naming the programs, CPU features, ports, tokens, inputs, values, databases, settings, lines, after-steps and verifications
 //! installing it needs.
 
 use std::path::Path;
@@ -21,6 +21,8 @@ pub struct InstallDeclaration {
   #[serde(default)]
   pub needs: Vec<Need>,
   #[serde(default)]
+  pub cpu: Vec<Cpu>,
+  #[serde(default)]
   pub port: Vec<Port>,
   #[serde(default)]
   pub token: Vec<Token>,
@@ -38,6 +40,18 @@ pub struct InstallDeclaration {
   pub after: Vec<After>,
   #[serde(default)]
   pub verify: Vec<Verify>,
+}
+
+/// A CPU feature the machine must hold for the repository to build or run.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cpu {
+  /// The flag as the machine names it among its CPU's features.
+  pub feature: String,
+  pub what: String,
+  /// Whether only a build from source needs it, so an install from an artifact channel passes it over.
+  #[serde(default)]
+  pub build: bool,
 }
 
 #[derive(Debug, Deserialize)]
