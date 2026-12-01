@@ -1807,7 +1807,8 @@ async fn laid(
   // The deploy root's turn and then the deployment line, once nothing is left to refuse, both taken before the
   // progress record is begun so two deployments of one repository never write one record at once; then what
   // the deployment before it put live, read again (docs/deploy.md, 「The deployment line」). A run carrying on
-  // the one whose unit it stands in takes no turn of its own: that run holds it.
+  // the one whose unit it stands in takes no turn of its own: that run holds it. Where that run's process has
+  // gone its lock went with it and nothing is carried, so this run takes the turn and begins its own record.
   let ticket = DeployTicket {
     first: ask.first.clone(),
     before_start: ask.before_start.is_some(),

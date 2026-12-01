@@ -414,9 +414,13 @@ flowchart TD
   - **While it waits it says so,** at once and then at the line's pace, naming the deployment it
     waits behind. It holds no ticket in the line meanwhile, so deployments of other repositories pass
     it.
-  - **A deployment started inside the unit of a run of its own deploy root that has not ended** carries
-    that run on (「What a deployment says of itself as it runs」) and takes no turn of its own, since the
-    run it carries holds it.
+  - **A deployment started inside the unit of a run of its own deploy root that has not ended and whose
+    process still stands** carries that run on (「What a deployment says of itself as it runs」) and takes
+    no turn of its own, since the run it carries holds it. Whether that run stands is read from the
+    machine's mark its progress record carries, by the same rule as every other entry of the machine
+    (`docs/testbed.md`, 「A holder that dies lets go」): a record whose number the machine has given to
+    another process, or to none, is a run that has gone, and its lock went with it. Nothing is then
+    carried, so the deployment takes the deploy root's turn itself and begins the record it will end.
 - **A deployment stands in the line once its refusals are judged** and its deploy root's turn has come,
   after the commit is read and before it writes its progress record (「What the deploy run does, in
   order」, step 2), so a refusal and a dry run never wait. A deployment waiting for either has written
@@ -1072,6 +1076,11 @@ flowchart TD
   that wrote it beside that process's number, so a reader takes the record as cut off once the number
   carries another process or none, and does not wait on the next run to write over it; the record itself
   is never ended by a reader.
+- **A record is carried on only while the run that began it stands,** since that run is the one that ends
+  it. A deployment started inside the unit of a run whose process has gone begins a record of its own,
+  which it ends itself, and that record stands in the file in place of the cut-off one; what the gone run
+  reached is read from the testbed's record, where its deployment is ended by the record's own rule
+  (「The deployment line」; `docs/testbed.md`, 「A holder that dies lets go」).
 - **The testbed's record holds the same,** written with every change of the progress record as the
   deployment the HTTP service answers, with every line the run says as one of its log lines, and,
   before every unit the run stops or restarts, a restart naming the unit and why, for the unit to read

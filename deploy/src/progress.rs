@@ -8,7 +8,9 @@
 //!
 //! The outermost run begins the record; a deployment started inside that run's unit carries it on, writing
 //! its own stages into it, and the outermost run ends it. The two are separate processes writing one file,
-//! so every change reads the file as it stands and writes it whole.
+//! so every change reads the file as it stands and writes it whole. A record is carried on only while the
+//! run that began it stands: once its process has gone nobody is left to end it, so the run inside the unit
+//! begins a record of its own.
 
 use std::path::{Path, PathBuf};
 
@@ -188,9 +190,12 @@ pub fn read_deploy_progress(text: Option<&str>) -> Option<DeployProgress> {
 
 impl DeployProgress {
   /// Whether a run in the unit given carries this record on: it is unended and begun in that same unit, so
-  /// the run is a deployment started inside the unit of the run that began it.
+  /// the run is a deployment started inside the unit of the run that began it, and that run still stands.
+  /// Its own process mark says whether it does, so a number the machine has given to another process, or to
+  /// none, leaves the record cut off with nobody to end it and the run begins one of its own
+  /// (docs/testbed.md, 「A holder that dies lets go」).
   pub fn carried_in(&self, unit: Option<&str>) -> bool {
-    self.ending.is_none() && unit.is_some() && self.unit.as_deref() == unit
+    unit.is_some() && self.unit.as_deref() == unit && self.process_standing()
   }
 
   /// Whether the run this record holds still stands: unended, and its process still the one the record was
@@ -421,8 +426,10 @@ fn take_ahead(record: &mut DeployProgress, name: &str, part: Option<Part>) {
   }
 }
 
-/// Begins the record, or carries on the one a run in the same unit began and has not ended: a deployment
-/// another run starts inside its own unit writes into that run's record.
+/// Begins the record, or carries on the one a run in the same unit began, has not ended and still stands
+/// behind: a deployment another run starts inside its own unit writes into that run's record. Where the run
+/// that began it has gone, its record is cut off and this one is begun fresh, so the deployment that writes
+/// it is the one that ends it.
 pub fn begin_deploy(path: &Path, start: &DeployStart, now: fn() -> i64) -> DeployRun {
   if let Some(standing) = deploy_progress_at(path)
     && standing.carried_in(start.unit.as_deref())

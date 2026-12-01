@@ -1,6 +1,6 @@
 //! The progress record (docs/deploy.md, 「What a deployment says of itself as it runs」): begun by the
-//! outermost run, carried on by a run in the same unit, written stage by stage and step by step, and ended
-//! by the run that began it.
+//! outermost run, carried on by a run in the same unit only while that run stands, written stage by stage
+//! and step by step, and ended by the run that began it.
 
 use std::path::Path;
 
@@ -11,8 +11,20 @@ use bmo_testbed_deploy::progress::{
 };
 use bmo_testbed_record::Record;
 
+use crate::stand::{Sleeper, sleeper};
+
 fn now() -> i64 {
   1_760_418_900_000
+}
+
+// The number a sleeper run of the test stands under.
+fn run_pid(run: &Sleeper) -> i64 {
+  i64::from(run.0.id())
+}
+
+// The test process's own number, which stands for the whole while it runs.
+fn own_pid() -> i64 {
+  i64::from(std::process::id())
 }
 
 fn read(path: &Path) -> DeployProgress {
@@ -98,18 +110,22 @@ fn a_run_writes_its_plan_its_stages_and_its_steps_and_ends() {
   assert_eq!(read(&path).stages.len(), 3);
 }
 
+// The record of a run that stands is the one a run inside its unit carries on: the outer run keeps the
+// record and ends it, and the inner one writes its stages into it (docs/deploy.md, 「What a deployment
+// says of itself as it runs」).
 #[test]
-fn a_run_in_the_same_unit_carries_the_record_on_and_the_first_ends_it() {
+fn a_run_in_the_same_unit_carries_the_record_of_a_run_that_stands_and_the_first_ends_it() {
   let dir = tempfile::tempdir().unwrap();
   let path = dir.path().join("deploy-progress.json");
-  let outer = begin_deploy(&path, &start(Some("bmo-deploy-1"), 41, None), now);
+  let outer_process = sleeper(dir.path(), None);
+  let outer = begin_deploy(&path, &start(Some("bmo-deploy-1"), run_pid(&outer_process), None), now);
 
   outer.stage(Stage::Check);
 
-  let inner = begin_deploy(&path, &start(Some("bmo-deploy-1"), 42, Some("abc")), now);
+  let inner = begin_deploy(&path, &start(Some("bmo-deploy-1"), own_pid(), Some("abc")), now);
 
   assert!(!inner.owner);
-  assert_eq!(read(&path).pid, 41);
+  assert_eq!(read(&path).pid, run_pid(&outer_process));
   assert_eq!(read(&path).commit.as_deref(), Some("abc"));
 
   inner.stage(Stage::Restart);
@@ -124,6 +140,72 @@ fn a_run_in_the_same_unit_carries_the_record_on_and_the_first_ends_it() {
   assert_eq!(record.stages.len(), 2);
   assert!(record.rolled_back);
   assert_eq!(record.ending.unwrap().outcome, Outcome::RolledBack);
+}
+
+// Where the run that began the record has gone, nobody is left to end it, so a run inside the same unit
+// begins a record of its own instead of carrying that one on (docs/deploy.md, 「What a deployment says of
+// itself as it runs」).
+#[test]
+fn a_run_in_the_same_unit_begins_its_own_record_where_the_record_s_run_has_gone() {
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("deploy-progress.json");
+  let mut outer_process = sleeper(dir.path(), None);
+  let outer = begin_deploy(&path, &start(Some("bmo-deploy-1"), run_pid(&outer_process), Some("old")), now);
+
+  outer.stage(Stage::Check);
+
+  // The outer run ends before its record, which is left unended as it stands.
+  outer_process.0.kill().unwrap();
+  outer_process.0.wait().unwrap();
+
+  let inner = begin_deploy(&path, &start(Some("bmo-deploy-1"), own_pid(), Some("new")), now);
+
+  assert!(inner.owner, "the run that began the record is gone, so this one began it");
+
+  let record = read(&path);
+
+  assert_eq!(record.pid, own_pid());
+  assert_eq!(record.unit.as_deref(), Some("bmo-deploy-1"));
+  assert_eq!(record.commit.as_deref(), Some("new"));
+  assert_eq!(record.plan, Stage::PLANNED);
+  assert!(record.stages.is_empty(), "the gone run's stages are not carried into a fresh record");
+
+  // The gone run writes no more: the record in the file is another run's.
+  outer.stage(Stage::Restart);
+  assert!(read(&path).stages.is_empty());
+
+  inner.end(Outcome::Live, None);
+  assert_eq!(read(&path).ending.unwrap().outcome, Outcome::Live);
+}
+
+// The number the record carries can stand under another process while the run it was written for has gone;
+// the mark the record holds says so, and the run inside the unit begins its own record.
+#[test]
+fn a_run_in_the_same_unit_begins_its_own_record_where_the_number_carries_another_process() {
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("deploy-progress.json");
+  let outer = begin_deploy(&path, &start(Some("bmo-deploy-1"), own_pid(), Some("old")), now);
+
+  outer.stage(Stage::Check);
+
+  let mut taken_up = read(&path);
+
+  taken_up.process_start = Some("another boot of the machine 1".to_owned());
+  std::fs::write(&path, serde_json::to_string(&taken_up).unwrap()).unwrap();
+
+  let inner_process = sleeper(dir.path(), None);
+  let inner = begin_deploy(&path, &start(Some("bmo-deploy-1"), run_pid(&inner_process), Some("new")), now);
+
+  assert!(inner.owner, "a number carrying another process is a run that has gone");
+
+  let record = read(&path);
+
+  assert_eq!(record.pid, run_pid(&inner_process));
+  assert_eq!(record.commit.as_deref(), Some("new"));
+  assert!(record.stages.is_empty());
+
+  outer.stage(Stage::Restart);
+  assert!(read(&path).stages.is_empty(), "the record is no longer the one its run holds");
 }
 
 #[test]
