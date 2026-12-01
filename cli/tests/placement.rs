@@ -28,8 +28,9 @@
 //! again only each due span. The settings' order read
 //! by name, and a run going to the first machine in it with a seat of its lane free, falling to the next when
 //! that one is full, and one whose disk stands below the free floor taking none wherever it stands, the run
-//! passing on naming the disk. A placed run's end sweeping its superseded benches there, every tree whose
-//! place stands nowhere here taken away while standing places and the run's own bench stay, and the sweep's
+//! passing on naming the disk. A placed run's end, and a disk refusal just before it passes the run on,
+//! sweeping that machine's superseded benches there, every tree whose place stands nowhere here taken away
+//! while standing places and the run's own bench stay, a seat refusal sweeping nothing, and the sweep's
 //! read of the compile cache, telling its lack once and again only each due span and forgetting it when the
 //! cache is found again. The testbed there brought to
 //! a live release carrying one and read back at its commit, unless the caller keeps it as it stands.
@@ -2628,6 +2629,108 @@ fn a_placed_run_takes_the_benches_whose_places_stand_nowhere_here_with_it() {
     "the machine with the cache was told lacking"
   );
   assert!(!dir.join("events").exists(), "the run sent an event: {}", done.err);
+}
+
+// "one reading below the floor first sweeps the benches there ... and then passes the run on" and "Once a
+// run the caller placed there has ended ... and once before the caller passes a run on for a disk there
+// reading below the settings' free floor ... the caller sweeps the bench roots there": the machine that took
+// a run while its disk had room refuses the next one below the floor, and the refusal itself sweeps: the
+// bench of a place that vanished goes while the one whose place still stands here, and the run's own bench
+// made by that first run, stay.
+#[test]
+fn a_machine_turned_away_for_a_disk_below_its_floor_sweeps_its_benches_before_passing_the_run_on() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let cache_bin = dir.join("cache-bin");
+  let ssh = dir.join("sweeping-ssh");
+  let settings = dir.join("env/placement.toml");
+
+  // The search path there holds the compile cache, so each sweep removes benches and tells nothing. The
+  // stand-in `ssh` hands every other line to this machine's own shell, so the home and the data root the
+  // sweep reads stay the test's.
+  std::fs::create_dir_all(&cache_bin).unwrap();
+  install("#!/bin/sh\nexit 0\n", &cache_bin.join("sccache"));
+  install(
+    &SSH.replacen(
+      "#!/bin/sh\n",
+      &format!("#!/bin/sh\nexport PATH='{bin}:/usr/bin:/bin'\n", bin = cache_bin.display()),
+      1,
+    ),
+    &ssh,
+  );
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  // Above the floor the run goes there, and the bench it makes stands the machine's own.
+  let first = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "true"]);
+
+  assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+  assert!(dir.join("bench/repo").exists(), "the run made no bench on the machine");
+
+  // A bench whose place no longer stands here, made after that run's end swept and so reachable by no
+  // other sweep, and one whose place still does.
+  std::fs::create_dir_all(dir.join("bench/gone/.git")).unwrap();
+  std::fs::create_dir_all(dir.join("bench/kept/.git")).unwrap();
+  std::fs::create_dir_all(dir.join("kept")).unwrap();
+
+  // The disk falls below the floor: the next run is turned away, and the turning sweeps.
+  let below = std::fs::read_to_string(&settings).unwrap()
+    + &format!("disk_free_gigabytes = 1000000000.0\ndisk_paths = [\"{}\"]\n", dir.to_string_lossy());
+
+  std::fs::write(&settings, below).unwrap();
+
+  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "true"]);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(
+    done.err.contains(&format!("takes no run now (disk {}", dir.to_string_lossy())),
+    "{}",
+    done.err
+  );
+  assert!(!dir.join("bench/gone").exists(), "the disk refusal swept nothing");
+  assert!(dir.join("bench/kept").exists(), "a standing place's bench was taken");
+  assert!(dir.join("bench/repo").exists(), "the run's own bench was taken");
+  assert!(
+    done
+      .err
+      .contains(&fill_marks(&LANES.placed.swept, &[("machine", "machine-2"), ("names", "gone")])),
+    "{}",
+    done.err
+  );
+}
+
+// "A machine full of seats takes the run only where it stands last in the order" and the sweep standing only
+// where a disk turns a run away: the machine that answers it holds every seat of the lane passes the run on
+// without sweeping, whatever benches of vanished places it holds.
+#[test]
+fn a_machine_turned_away_for_its_seats_sweeps_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let (ssh, lines) = set_ssh(&dir, "exit 1");
+
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  // A bench whose place no longer stands here: only a sweep would take it.
+  std::fs::create_dir_all(dir.join("bench/gone/.git")).unwrap();
+
+  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "true"]);
+  let swept = LANES.placed.swept.split('{').next().unwrap();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(!lines.exists(), "a machine full of seats was handed the run");
+  assert!(
+    done.err.contains(&fill_marks(
+      &LANES.placed.full,
+      &[("machine", "machine-2"), ("why", &LANES.placed.no_answer)]
+    )),
+    "{}",
+    done.err
+  );
+  assert!(dir.join("bench/gone").exists(), "a seat refusal swept");
+  assert!(!done.err.contains(swept), "{}", done.err);
 }
 
 // "Where that machine's `ssh` finds none of the cache programs the Cargo verb there names on its search path

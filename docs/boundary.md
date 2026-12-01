@@ -1142,11 +1142,13 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   the run only where it stands last in the order, and then waits for it in its line; a machine loaded past its
   share takes none wherever it stands, and neither does one whose disk stands below the settings' free floor:
   the disks there — the build directory's and each the settings name (「The placed machine」) — are read with
-  the lane answer before the bench is made ready, and one reading below the floor passes the run on, the line
-  saying why naming the disk, its source and its free space, while a disk whose free space does not read counts
-  as above the floor. This machine's own disk stops nothing. Where no machine of the order takes the run, it
-  runs where it was started. A placed machine whose testbed is not this machine's live testbed release is
-  brought to it (「The placed machine」); one that cannot be reached, whose testbed cannot be brought there, or whose
+  the lane answer before the bench is made ready, and one reading below the floor first sweeps the benches
+  there (「The placed machine」), which gives space back to the machine turned away for want of it, and then
+  passes the run on; the line saying why naming the disk, its source and its free space, while a disk whose
+  free space does not read counts as above the floor. This machine's own disk stops nothing. Where no
+  machine of the order takes the run, it runs where it was started. A placed machine whose testbed is not
+  this machine's live testbed release is brought to it (「The placed machine」); one that cannot be reached,
+  whose testbed cannot be brought there, or whose
   connection breaks under the run passes the run on down the order, and the
   first run that finds it not answering sends an event (「Events」). The placement endpoint chooses
   for itself and is told nothing of the order.
@@ -1311,15 +1313,16 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   A removal that fails is said on a line and fails nothing. The directory that machine's build root kept
   for a removed bench is then the directory of a checkout that no longer exists, which its prune takes
   away (`docs/deploy.md`, 「The Cargo build directory」).
-- **A placed run's superseded benches go when the run ends.** Once a run the caller placed there has ended
-  (a set once its last command there has ended), the caller sweeps the bench roots there: every tree under
-  the runs' bench root, or under one repository's folder of the deployments', standing at a place this
-  machine lays trees at whose counterpart no longer stands here is taken away, the trees it took said on a
-  line. A tree a run there could still be reading stands at a checkout or tree that stands here, so the
-  sweep leaves it; a sweep that cannot be read is said on a line and fails nothing. The build directory a
-  taken tree leaves behind is then the directory of a checkout that no longer exists, which that machine's
-  prune removes at its next prune, and the freed blocks go back to the drive its disk stands on with that
-  trim (`docs/deploy.md`, 「The Cargo build directory」).
+- **A placed machine's superseded benches go when its run ends, and when its disk turns a run away.** Once a
+  run the caller placed there has ended (a set once its last command there has ended), and once before the
+  caller passes a run on for a disk there reading below the settings' free floor (「Placement」), the caller
+  sweeps the bench roots there: every tree under the runs' bench root, or under one repository's folder of
+  the deployments', standing at a place this machine lays trees at whose counterpart no longer stands here is
+  taken away, the trees it took said on a line. A tree a run there could still be reading stands at a
+  checkout or tree that stands here, so the sweep leaves it; a sweep that cannot be read is said on a line
+  and fails nothing. The build directory a taken tree leaves behind is then the directory of a checkout
+  that no longer exists, which that machine's prune removes at its next prune, and the freed blocks go back
+  to the drive its disk stands on with that trim (`docs/deploy.md`, 「The Cargo build directory」).
 - **The sweep reads the compile cache there too.** Where that machine's `ssh` finds none of the cache
   programs the Cargo verb there names on its search path — the same search the builds there make — the
   caller says so on a line and sends `placed-compile-cache-missing` (「Events」) to the machine's hook, once

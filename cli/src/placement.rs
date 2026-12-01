@@ -1300,18 +1300,31 @@ impl MachinePlacement {
   /// calm take it, every seat held or waited for takes one only where the machine stands `last` in the order,
   /// and a loaded machine or one whose disk reads below the settings' free floor takes none wherever it stands
   /// (docs/boundary.md, 「Placement」). Said on the `full` line where it takes none, carrying the line it gave,
-  /// the line of the disk below its floor, or `no_answer` where the answer does not come.
+  /// the line of the disk below its floor, or `no_answer` where the answer does not come. A machine turned
+  /// away for a disk below the floor sweeps its benches there before the refusal is said; a refusal of
+  /// seats or load sweeps nothing.
   pub fn takes_run(&self, lane: Lane, last: bool) -> bool {
     let FarLane { closed, said } = self.asked_lane(lane);
-    let why = if lane_takes(closed, last) { self.disk_below_floor() } else { Some(said) };
 
-    let Some(why) = why else {
+    if !lane_takes(closed, last) {
+      eprintln!(
+        "{}",
+        fill_marks(&LANES.placed.full, &[("machine", self.settings.label()), ("why", &said)])
+      );
+      return false;
+    }
+
+    let Some(low) = self.disk_below_floor() else {
       return true;
     };
 
+    // A sweep only ever takes space away, so the machine a run passes on from for want of it is the one
+    // that gains most by sweeping before it says so (docs/boundary.md, 「The placed machine」).
+    self.sweep_benches();
+
     eprintln!(
       "{}",
-      fill_marks(&LANES.placed.full, &[("machine", self.settings.label()), ("why", &why)])
+      fill_marks(&LANES.placed.full, &[("machine", self.settings.label()), ("why", &low)])
     );
 
     false
@@ -1604,7 +1617,8 @@ impl MachinePlacement {
   }
 
   /// The superseded benches taken away there and the compile cache read, once a run the caller placed there
-  /// has ended (docs/boundary.md, 「The placed machine」): every tree under either bench root whose place is
+  /// has ended and once where the machine turns a run away for a disk below the settings' free floor
+  /// (`takes_run`; docs/boundary.md, 「The placed machine」): every tree under either bench root whose place is
   /// one this machine lays trees at and whose counterpart no longer stands here is removed, the trees it took
   /// said on a line; where the machine's `ssh` finds no compile cache on its search path, `cache_there` says
   /// and tells it. Nothing here fails a run: a listing the machine will not answer is said on a line, and a
