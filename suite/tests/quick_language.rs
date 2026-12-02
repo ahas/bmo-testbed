@@ -13,6 +13,10 @@ use crate::quick::{checkout, env, repository, write};
 // A Korean word, which the check reads as a line that is not English and the ledger counts.
 const WORD: &str = "보류";
 
+// The corner brackets and quotation marks a document reference of this system's comments is written in,
+// and the marks a literal or a regular expression carries. None is a letter.
+const MARKS: [char; 13] = ['「', '」', '『', '』', '“', '”', '‘', '’', '—', '·', '→', '…', '€'];
+
 fn kinds(path: &str, text: &str, people: &[&str]) -> Vec<(usize, &'static str)> {
   let people: Vec<String> = people.iter().map(|glob| (*glob).to_owned()).collect();
 
@@ -186,6 +190,18 @@ let e = "\u{2014}\u00e9\U0001F600";
 
   assert_eq!(foreign_line_count(text), 5);
   assert_eq!(kinds("src/one.rs", text, &[])[3..], [(4, "literal"), (5, "comment")]);
+}
+
+// "a mark is no letter wherever it stands, and a letter standing between marks is"
+#[test]
+fn a_mark_is_no_letter_wherever_it_stands_and_a_letter_between_marks_is() {
+  for mark in MARKS {
+    assert_eq!(foreign_line_count(&format!("let a = \"x{mark}y\";\n")), 0, "{mark}");
+  }
+
+  // A mark sets aside no letter standing between two of them, in a literal or in a comment.
+  assert_eq!(foreign_line_count(&format!("let a = \"「{WORD}」\";\n")), 1);
+  assert_eq!(kinds("src/one.rs", &format!("// 「{WORD}」\n"), &[]), [(1, "comment")]);
 }
 
 // "a ledger not yet written allows none, and one that does not read is said to"

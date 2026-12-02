@@ -194,7 +194,9 @@
   repository's ledger allows it, and a file the ledger does not name is allowed none; a ledger file not
   yet written allows none anywhere. Whether a line holds such a letter, written as itself or named by an
   escape, in a comment as much as in a literal, is bmo-text's verdict (bmo-text's `docs/api.md`,
-  `english`): a letter of any script but Latin. A language a file cannot do without, the letters of a
+  `english`): a letter of any script but Latin. A mark is no letter, so the corner brackets and
+  typographic quotation marks a document reference is written in hold no line on their own, and a letter
+  standing between them holds it all the same. A language a file cannot do without, the letters of a
   check that reads them or the input of its tests, is written as itself and stands in the ledger. The
   ledger is a JSON object from each file's path to its count. `--settle` lowers the ledger to what each
   file holds now and never raises it; `--kinds` reads each area's such lines by what holds them: a

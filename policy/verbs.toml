@@ -428,8 +428,8 @@ how = "read the log itself for the rest."
 unread = "check: the change could not be read: {why}"
 server_down = "check: the test database server is not up, so the crates' tests will fail on it: {why}"
 not_enabled = "check: the declaration does not enable {part} ([check] quick)"
-settled = "settled {ledger}: {lowered} files lowered, {kept} still hold Korean"
-unsettled = "korean: {why}"
+settled = "settled {ledger}: {lowered} files lowered, {kept} still hold letters that are not English"
+unsettled = "language: {why}"
 # A checkout of a change check over several checkouts that does not read: {word} the word given, {since} the
 # since that names no commit.
 no_checkout = "check: {word} names no checkout"
