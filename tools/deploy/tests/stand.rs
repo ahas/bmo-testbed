@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 pub const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// The line the deploy verb prints as it hands its run to a unit of its own.
-pub const HANDED_OFF: &str = "running as bmo-deploy-1793328193818, which outlives this call; read it with: journalctl --user -u bmo-deploy-1793328193818 --no-pager";
+pub const HANDED_OFF: &str = "running as bmo-deploy-1793328193818-4812, which outlives this call; read it with: journalctl --user -u bmo-deploy-1793328193818-4812 --no-pager";
 
 pub fn write(path: &Path, text: &str) {
   std::fs::create_dir_all(path.parent().unwrap()).unwrap();

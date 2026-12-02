@@ -2782,7 +2782,7 @@ async fn laid(
   let remote = repo.declaration.deploy.backup.as_ref().and_then(|backup| backup.remote.as_ref());
 
   if let (Some(_), Some(upload)) = (remote, &ask.upload) {
-    let unit = upload_unit_name(hands.now_ms());
+    let unit = upload_unit_name(hands.now_ms(), std::process::id());
     let line: Vec<String> = ["systemd-run", "--user", "--quiet", "--collect"]
       .into_iter()
       .map(str::to_owned)

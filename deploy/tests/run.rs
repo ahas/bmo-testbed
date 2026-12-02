@@ -2,6 +2,7 @@
 //! (docs/deploy.md, 「What it refuses」), and the transient unit a deploy run stands in (「Where a
 //! deployment runs」).
 
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::policy::deploy::DEPLOY;
@@ -9,8 +10,8 @@ use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_deploy::remove::{git_tree_above, removal_fault, remove_tree};
 use bmo_testbed_deploy::run::{run_quiet, shell_words, stamp_for_name, words};
 use bmo_testbed_deploy::unit::{
-  DeployUnitStart, deploy_unit_line, deploy_unit_name, deploy_unit_notice, first_chars, last_chars,
-  upload_unit_name,
+  DeployUnitStart, deploy_unit_line, deploy_unit_name, deploy_unit_notice, deploy_unit_stamp, first_chars,
+  last_chars, upload_unit_name,
 };
 
 #[test]
@@ -99,14 +100,114 @@ fn the_unit_line_hands_over_the_slice_the_marker_the_path_the_roots_and_the_work
 
 #[test]
 fn a_unit_is_named_for_what_it_runs_and_its_notice_names_its_journal() {
-  assert_eq!(deploy_unit_name(5), "bmo-deploy-5");
-  assert_eq!(upload_unit_name(5), "bmo-backup-upload-5");
+  assert_eq!(deploy_unit_name(5, 4_812), "bmo-deploy-5-4812");
+  assert_eq!(upload_unit_name(5, 4_812), "bmo-backup-upload-5-4812");
   assert_eq!(
-    deploy_unit_notice("bmo-deploy-5"),
-    fill_shown(&DEPLOY.unit.notice, &[("unit", &"bmo-deploy-5")])
+    deploy_unit_notice("bmo-deploy-5-4812"),
+    fill_shown(&DEPLOY.unit.notice, &[("unit", &"bmo-deploy-5-4812")])
   );
-  assert!(deploy_unit_notice("bmo-deploy-5").contains("journalctl --user -u bmo-deploy-5 --no-pager"));
+  assert!(
+    deploy_unit_notice("bmo-deploy-5-4812").contains("journalctl --user -u bmo-deploy-5-4812 --no-pager")
+  );
   assert_eq!(first_chars("abcdef", 3), "abc");
+}
+
+// "a unit's name carries the moment its deployment was asked, and a reader takes it back"
+#[test]
+fn a_units_name_carries_the_moment_it_was_asked() {
+  assert_eq!(deploy_unit_stamp("bmo-deploy-1796179729398-4812"), Some(1_796_179_729_398));
+  // A name carrying no moment answers nothing: no unit, another unit's name, a part that is no number.
+  assert_eq!(deploy_unit_stamp("bmo-deploy-"), None);
+  assert_eq!(deploy_unit_stamp("bmo-suite-9"), None);
+  assert_eq!(deploy_unit_stamp("bmo-deploy-none-1"), None);
+}
+
+/// A moment, so that every name made for it is made for one and the same millisecond.
+const MOMENT: i64 = 1_796_179_729_398;
+
+// "two calls naming a unit in one millisecond name two units"
+#[test]
+fn two_calls_naming_a_unit_in_one_millisecond_name_two() {
+  assert_ne!(deploy_unit_name(MOMENT, 4_812), deploy_unit_name(MOMENT, 4_813));
+  assert_ne!(upload_unit_name(MOMENT, 4_812), upload_unit_name(MOMENT, 4_813));
+  // The moment stays readable from either name, so a reader of one still knows when it was asked.
+  assert_eq!(deploy_unit_stamp(&deploy_unit_name(MOMENT, 4_812)), Some(MOMENT));
+  assert_eq!(deploy_unit_stamp(&deploy_unit_name(MOMENT, 4_813)), Some(MOMENT));
+}
+
+/// A `systemd-run` that stands nothing but remembers what it was told to stand, and refuses a name already
+/// standing as the service manager refuses a name already loaded.
+struct Standing {
+  dir: tempfile::TempDir,
+}
+
+impl Standing {
+  fn new() -> Self {
+    let dir = tempfile::tempdir().unwrap();
+    let standing = dir.path().join("standing");
+
+    std::fs::create_dir_all(&standing).unwrap();
+
+    let script = format!(
+      "#!/bin/sh
+for word in \"$@\"; do case \"$word\" in --unit=*) unit=\"${{word#--unit=}}\";; esac; done
+[ -n \"$unit\" ] || exit 3
+[ -e \"{standing}/$unit\" ] && exit 1
+: > \"{standing}/$unit\"
+",
+      standing = standing.display()
+    );
+    let program = dir.path().join("systemd-run");
+
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    Self { dir }
+  }
+
+  /// The line the mechanism builds for the unit, run with this stand-in in `systemd-run`'s place.
+  fn start(&self, unit: &str) -> bool {
+    let mut line = deploy_unit_line(
+      &DeployUnitStart {
+        unit: unit.to_owned(),
+        slice: "bmo-test.slice".to_owned(),
+        cwd: self.dir.path().to_path_buf(),
+        command: words(["true"]),
+        env: vec![],
+      },
+      "/bin",
+    );
+
+    line[0] = self.dir.path().join("systemd-run").to_string_lossy().into_owned();
+
+    run_quiet(&line, None).ok
+  }
+
+  /// Every unit name the stand-in was told to stand.
+  fn stood(&self) -> Vec<String> {
+    std::fs::read_dir(self.dir.path().join("standing"))
+      .unwrap()
+      .flatten()
+      .map(|entry| entry.file_name().to_string_lossy().into_owned())
+      .collect()
+  }
+}
+
+// "two deployments asked in one millisecond both start a unit of their own"
+#[test]
+fn two_deployments_asked_in_one_millisecond_both_start_their_units() {
+  let standing = Standing::new();
+  let first = deploy_unit_name(MOMENT, 4_812);
+  let second = deploy_unit_name(MOMENT, 4_813);
+
+  assert!(standing.start(&first), "{first}");
+  assert!(standing.start(&second), "{second}");
+
+  let stood = standing.stood();
+
+  assert!(stood.contains(&first) && stood.contains(&second), "{stood:?}");
+  // A name once stood is stood: the stand-in refuses it again, so the two starts above say something.
+  assert!(!standing.start(&first));
 }
 
 // "what a failed step said is quoted from its end"

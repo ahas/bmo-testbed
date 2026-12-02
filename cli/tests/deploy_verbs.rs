@@ -12,6 +12,7 @@ use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
 use bmo_testbed_deploy::expansion::mirrored;
+use bmo_testbed_deploy::unit::deploy_unit_stamp;
 
 use crate::stand::{Ran, git, install, ran, testbed};
 
@@ -84,6 +85,39 @@ impl Scene {
       .unwrap_or_default()
       .lines()
       .map(str::to_owned)
+      .collect()
+  }
+
+  // A stand-in `systemd-run` that stands nothing but remembers what it was told to stand, under the unit
+  // name it was given, and refuses a name already standing as the service manager refuses a loaded name.
+  fn systemd_run_standing(&self) -> PathBuf {
+    let bin = self.dir.path().join("bin");
+    let stood = self.dir.path().join("stood");
+
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&stood).unwrap();
+    install(
+      &format!(
+        "#!/bin/sh
+for word in \"$@\"; do case \"$word\" in --unit=*) unit=\"${{word#--unit=}}\";; esac; done
+[ -n \"$unit\" ] || exit 3
+[ -e \"{stood}/$unit\" ] && exit 1
+printf '%s\\n' \"$@\" > \"{stood}/$unit\"
+",
+        stood = stood.display()
+      ),
+      &bin.join("systemd-run"),
+    );
+
+    bin
+  }
+
+  /// Every unit the stand-in was told to stand.
+  fn stood(&self) -> Vec<String> {
+    std::fs::read_dir(self.dir.path().join("stood"))
+      .unwrap()
+      .flatten()
+      .map(|entry| entry.file_name().to_string_lossy().into_owned())
       .collect()
   }
 }
@@ -168,7 +202,8 @@ fn the_deployment_goes_to_a_unit_of_its_own_and_ends_at_once() {
   let unit = unit_of(&line);
 
   assert_eq!(done.code, 0, "{}", done.err);
-  assert!(numbered(&unit, "bmo-deploy-"), "{unit}");
+  // The name is a deployment unit's, carrying the moment it was asked.
+  assert!(deploy_unit_stamp(&unit).is_some(), "{unit}");
   assert!(line.contains(&format!("--setenv=BMO_DEPLOY_UNIT={unit}")));
   assert!(line.contains(&"--collect".to_owned()));
   assert!(line.contains(&"--setenv=BMO_TESTBED_FRONT=1".to_owned()));
@@ -184,6 +219,31 @@ fn the_deployment_goes_to_a_unit_of_its_own_and_ends_at_once() {
     ]
   );
   assert!(done.out.contains(&fill_shown(&DEPLOY.unit.notice, &[("unit", &unit)])), "{}", done.out);
+}
+
+// "deployments asked together each start a unit of their own, and none is refused for a name already standing"
+#[test]
+fn deployments_asked_together_each_start_a_unit_of_their_own() {
+  let scene = Scene::new("");
+  let bin = scene.systemd_run_standing();
+
+  let (one, other) = std::thread::scope(|both| {
+    let one = both.spawn(|| scene.run(&["deploy", "--no-check"], &[], Some(&bin)));
+    let other = both.spawn(|| scene.run(&["deploy", "--no-check"], &[], Some(&bin)));
+
+    (one.join().unwrap(), other.join().unwrap())
+  });
+
+  assert_eq!(one.code, 0, "{}\n{}", one.out, one.err);
+  assert_eq!(other.code, 0, "{}\n{}", other.out, other.err);
+
+  let stood = scene.stood();
+
+  assert_eq!(stood.len(), 2, "{stood:?}");
+
+  for unit in &stood {
+    assert!(deploy_unit_stamp(unit).is_some(), "{unit}");
+  }
 }
 
 // "a unit that cannot be started is a refusal, and nothing runs in the caller's place"

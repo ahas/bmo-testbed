@@ -60,14 +60,22 @@ pub fn move_to_cgroup(cgroup: &str) -> Result<(), String> {
   std::fs::write(&at, format!("{}\n", std::process::id())).map_err(|why| why.to_string())
 }
 
-/// A fresh deployment unit's name: `bmo-deploy-<stamp>`, the stamp in milliseconds.
-pub fn deploy_unit_name(now_ms: i64) -> String {
-  format!("{DEPLOY_UNIT_PREFIX}{now_ms}")
+/// A fresh deployment unit's name: `bmo-deploy-<stamp>-<call>`. `now_ms` is the millisecond the call asked,
+/// written as the stamp, and `call` the process the call runs in, written beside it: the service manager
+/// refuses a unit whose name already stands, and two calls asked in one millisecond are two processes.
+pub fn deploy_unit_name(now_ms: i64, call: u32) -> String {
+  format!("{DEPLOY_UNIT_PREFIX}{now_ms}-{call}")
 }
 
-/// A fresh backup upload unit's name: `bmo-backup-upload-<stamp>`, the stamp in milliseconds.
-pub fn upload_unit_name(now_ms: i64) -> String {
-  format!("{UPLOAD_UNIT_PREFIX}{now_ms}")
+/// A fresh backup upload unit's name: `bmo-backup-upload-<stamp>-<call>`, its parts as a deployment unit's.
+pub fn upload_unit_name(now_ms: i64, call: u32) -> String {
+  format!("{UPLOAD_UNIT_PREFIX}{now_ms}-{call}")
+}
+
+/// The moment a deployment unit's name carries, none where it carries none: the stamp part, standing
+/// between the prefix and the call.
+pub fn deploy_unit_stamp(unit: &str) -> Option<i64> {
+  unit.strip_prefix(DEPLOY_UNIT_PREFIX)?.split('-').next()?.parse().ok()
 }
 
 /// What a deployment's unit is started with.

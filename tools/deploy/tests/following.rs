@@ -23,7 +23,7 @@ use crate::stand::{
   script, testbed, text, write,
 };
 
-const UNIT: &str = "bmo-deploy-1793328193818";
+const UNIT: &str = "bmo-deploy-1793328193818-4812";
 
 // The moment this test binary's deployments start from: now, so the record keeps them, since it takes away
 // deployments older than its policy's days as it is written.

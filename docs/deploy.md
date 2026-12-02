@@ -291,9 +291,9 @@
 
 | Slice | What runs in it |
 |---|---|
-| `bmo-backup.slice` | The data backup's services, `bmo-data-backup`, `bmo-data-backup-media` and `bmo-data-backup-drill` (`docs/backup.md`), and a deployment's backup upload, `bmo-backup-upload-<stamp>` |
+| `bmo-backup.slice` | The data backup's services, `bmo-data-backup`, `bmo-data-backup-media` and `bmo-data-backup-drill` (`docs/backup.md`), and a deployment's backup upload, `bmo-backup-upload-<stamp>-<call>` |
 | `bmo-check.slice` | Every check step's fence, `bmo-check-<pid>-<n>.scope` (`docs/checks.md`, 「The static check」) |
-| `bmo-deploy.slice` | Every deployment's unit, `bmo-deploy-<stamp>` (「Where a deployment runs」) |
+| `bmo-deploy.slice` | Every deployment's unit, `bmo-deploy-<stamp>-<call>` (「Where a deployment runs」) |
 | `bmo-suite.slice` | A suite run's fence, `bmo-suite-<pid>.scope`, the daily whole run's unit, `bmo-full-suite-<stamp>`, the nightly round's, `bmo-nightly-suites` started by its timer and `bmo-nightly-suites-<stamp>` started by hand, the nightly channel's publishing, `bmo-nightly-publish` started by its timer (`docs/artifacts.md`, 「The channel」), and the test server, `bmo-test-postgres` (`docs/suite.md`) |
 | `bmo-upkeep.slice` | The prune of the Cargo build directory, `bmo-cargo-prune` (「The Cargo build directory」) |
 
@@ -303,10 +303,15 @@
 
 ## Where a deployment runs
 
-- **Every deploy run runs in a transient user unit of its own,** `bmo-deploy-<stamp>`, in
-  `bmo-deploy.slice` (「The slices」). A run that is
-  not already inside a deployment's unit starts one, prints its name and the command that reads its
-  journal, and exits 0; the caller's death reaches nothing from then on.
+- **Every deploy run runs in a transient user unit of its own,** `bmo-deploy-<stamp>-<call>`, in
+  `bmo-deploy.slice` (「The slices」). A run that is not already inside a deployment's unit starts one,
+  prints its name and the command that reads its journal, and exits 0; the caller's death reaches nothing
+  from then on.
+- **A unit's name belongs to the one call that made it,** and says when and from where it was made: the
+  stamp is the millisecond the call asked, the call the number of the process that asked, standing
+  between the stamp and the end of the name. The service manager refuses a unit whose name already
+  stands, and two calls asked in one millisecond are two processes. A reader takes the moment a
+  deployment was asked from the stamp part of its unit's name.
 - **A unit that cannot be started is a refusal.**
 - **What runs inside a deployment's unit runs where it is,** but for the gate and the Cargo release
   build: the unit is started with `BMO_DEPLOY_UNIT` naming it, and every process in it inherits the
@@ -948,8 +953,9 @@ flowchart TD
     could still roll the deployment back, so that machine never runs a release this one has left. What
     fails there is a warning.
 17. **Start the backup upload,** where the declaration names a remote, as a transient user unit of its
-    own, `bmo-backup-upload-<stamp>`, in `bmo-backup.slice`, running the `backups` verb in the primary
-    checkout (「The releases」), and end without waiting for it.
+    own, `bmo-backup-upload-<stamp>-<call>`, its two parts as a deployment unit's (「Where a deployment
+    runs」), in `bmo-backup.slice`, running the `backups` verb in the primary checkout (「The releases」),
+    and end without waiting for it.
 
 - **The deployment ends** with its outcome written into the progress record and the testbed's record,
   and only then sends its `deployed` event naming the commit, the flaky tests its gate found, and the

@@ -42,7 +42,7 @@ fn recorded(commit: &str, subject: &str, at: &str) -> DeployRecord {
 // "the unit is the word of the verb's line that names a deployment's unit"
 #[test]
 fn the_unit_is_read_off_the_verbs_line() {
-  assert_eq!(unit_of(HANDED_OFF).as_deref(), Some("bmo-deploy-1793328193818"));
+  assert_eq!(unit_of(HANDED_OFF).as_deref(), Some("bmo-deploy-1793328193818-4812"));
   assert_eq!(unit_of("deploy: nothing to say"), None);
   assert_eq!(unit_of("bmo-deploy- alone"), None);
 }

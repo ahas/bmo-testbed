@@ -35,8 +35,8 @@ use bmo_testbed_deploy::removal::{self, RemovalHands};
 use bmo_testbed_deploy::run::run_quiet;
 use bmo_testbed_deploy::tree::short;
 use bmo_testbed_deploy::unit::{
-  DEPLOY_SLICE, DEPLOY_UNIT_PREFIX, DeployUnitStart, deploy_unit_name, deploy_unit_of_process, hand_off,
-  this_again,
+  DEPLOY_SLICE, DEPLOY_UNIT_PREFIX, DeployUnitStart, deploy_unit_name, deploy_unit_of_process,
+  deploy_unit_stamp, hand_off, this_again,
 };
 use bmo_testbed_deploy::upload::{
   AwsHands, BackupNames, Remote, send_backups, upload_failed_detail, upload_failed_summary,
@@ -683,7 +683,7 @@ pub fn deploy(args: &DeployFlags) -> u8 {
     }
 
     let start = DeployUnitStart {
-      unit: deploy_unit_name(bmo_testbed_core::queue::now_ms()),
+      unit: deploy_unit_name(bmo_testbed_core::queue::now_ms(), std::process::id()),
       slice: DEPLOY_SLICE.to_owned(),
       cwd: repo.root.clone(),
       command: this_again(),
@@ -869,7 +869,7 @@ fn who(named: Option<&str>, env: &Env) -> String {
 // Whether the testbed's record holds a deployment run in the unit, read newest first and no further back than
 // the moment the unit's name carries, since its deployment begins its record after it.
 fn recorded_in(record: &Record, unit: &str) -> Result<bool, String> {
-  let since = unit.strip_prefix(DEPLOY_UNIT_PREFIX).and_then(|at| at.parse::<i64>().ok()).unwrap_or(0);
+  let since = deploy_unit_stamp(unit).unwrap_or(0);
   let mut query = PageQuery::default();
 
   loop {
