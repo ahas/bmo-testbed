@@ -25,9 +25,11 @@ shell, and never by hand.
 - Read the deployments already waiting first. A repository is never queued twice: its newest commit carries the
   older ones, so only the newest goes.
 - Read what went live and what failed with `testbed/deploy_history`.
-- Each time a job ends, and each time you are woken, read with `job_items` the items whose label
-  `close-phase:<repository>` reads `waiting-batch` (label filter `close-phase:<repository>=waiting-batch`), and the
-  older ones whose bare `close-phase` does. For each such repository, look for related work still open or leased:
+- Each time a job ends, and each time you are woken, read with `job_items` the items whose record of closes
+  stands at `waiting-batch` (the `close` filter `waiting-batch`, the job service's `docs/api.md`, 「Where its
+  closes stand」): each such entry names its repository and the commit of it that waits on that repository's main
+  for its batch deployment. An entry at `open` or `testing` says nothing has merged and waits for no batch. For
+  each such repository, look for related work still open or leased:
   an item of the same repository, one naming it in its `repositories` label, or one of the same `series` in another
   repository.
 - While any is left, the commits wait. When none is left, or the owner says now, put that repository's main live
@@ -44,15 +46,16 @@ shell, and never by hand.
 
 ## After it ends
 
-- Went live: for each item that waited on that repository, take its pair off with `job_item_update`, the labels
-  `close-phase:<repository>` and `close-commit:<repository>` set to null. An item that still carries another
-  repository's pair reading `waiting-batch` keeps waiting for that batch; close every other item with
-  `job_item_update` and `state` `done`. Say it once in the room: the repository, the commit that went live, the items
-  closed and the items still waiting.
-- Did not go live: read the failing step, its last lines and the commits the batch carried, and name the commit that
-  broke it: the one whose files the failing step reads, else the newest. Send that item back: take its pair off,
-  put what failed on it with `job_note_add`, and launch it again. The other items wait for the next batch, which goes
-  out once the mend is merged.
+- Went live: nothing of the record is cleared by hand. Agency reads a deployment's end and takes that
+  commit's entry back by itself, leaving each item saying only what still waits. An item whose record still
+  holds another repository's entry at `waiting-batch` keeps waiting for that batch; close every item whose
+  record then holds no entry at all with `job_item_update` and `state` `done`. Say it once in the room: the
+  repository, the commit that went live, the items closed and the items still waiting.
+- Did not go live: read the failing step, its last lines and the commits the batch carried, and name the commit
+  that broke it: the one whose files the failing step reads, else the newest. Send that item back: put what
+  failed on it with `job_note_add`, and launch it again. Its entry stands at `waiting-batch` while that
+  repository's main waits to go live, and the batch that carries the repository takes the mended commit with
+  it. The other items wait for the next batch, which goes out once the mend is merged.
 - A job under review that waits on its own commit going live: put the commit live while the job stays under review,
   then send the review back naming the stage that holds the check, saying the commit is live.
 
