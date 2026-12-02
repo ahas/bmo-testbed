@@ -7,7 +7,7 @@
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use bmo_testbed_client::TestRunState;
 use bmo_testbed_core::policy::fill_marks;
@@ -300,19 +300,92 @@ fn agent(id: i64, bound: Duration) -> u8 {
   }
 }
 
-/// Where the reader of a file stands: how far it has read, which file it stands in, and the bytes it
-/// last read. Those bytes tell a file written anew under the same name from one that only grew, at
-/// every length the new writing leaves it at.
+/// When the kernel says a file last changed, to the nanosecond. No caller may set it, so a writing
+/// leaves it other than it was even where it leaves the length and the bytes the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+  pub seconds: i64,
+  pub nanoseconds: i64,
+}
+
+/// One look at a file: how long it stood, and the stamp of its last change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+  pub length: u64,
+  pub changed: Stamp,
+}
+
+impl Look {
+  fn of(held: &std::fs::Metadata) -> Self {
+    Self {
+      length: held.len(),
+      changed: Stamp {
+        seconds: held.ctime(),
+        nanoseconds: held.ctime_nsec(),
+      },
+    }
+  }
+}
+
+/// A file left at the length of the last look under another change stamp, held for one look more before
+/// it is told written anew: a writing in progress shows its new stamp before its new length, and a file
+/// that only grew must never be read from its top.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct Held(Option<Look>);
+
+impl Held {
+  /// What this look says next to the look before it: whether the file was emptied where it stood and
+  /// filled again to the same length with the same bytes, and what the following look holds for that
+  /// judgement. A length that moves at all is growth or a cut short, and lets the holding go.
+  pub fn judged(self, before: Look, now: Look) -> (bool, Self) {
+    if self.0 == Some(now) {
+      return (true, Self::default());
+    }
+
+    if now.length == before.length && now.changed != before.changed {
+      return (false, Self(Some(now)));
+    }
+
+    (false, Self::default())
+  }
+}
+
+/// The file the reader stands in: its device and number, and the moment it was made where the file
+/// system gives one. A file made again under the same name differs in its number, or in that moment
+/// where the number comes back to it; where the file system gives no moment, the number, the bytes the
+/// reader kept and the holding of each look carry the judgement.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Known {
+  device: u64,
+  number: u64,
+  made: Option<SystemTime>,
+}
+
+impl Known {
+  fn of(held: &std::fs::Metadata) -> Self {
+    Self {
+      device: held.dev(),
+      number: held.ino(),
+      made: held.created().ok(),
+    }
+  }
+}
+
+/// Where the reader of a file stands: how far it has read, which file it stands in, the bytes it last
+/// read, and what its last look held. These tell a file written anew under the same name from one that
+/// only grew, whatever the new writing leaves its length at and whatever it leaves its bytes at.
 #[derive(Default)]
 struct Standing {
-  /// The device and number of the file the reader last read, which a file written anew under the same
-  /// name differs in; none where no file has been read yet.
-  file: Option<(u64, u64)>,
+  /// The file the reader last read; none where no file has been read yet.
+  file: Option<Known>,
   /// How far the reader has read.
   offset: u64,
   /// The bytes ending where `offset` stands, at most the policy's window, which the reader expects to
   /// find standing there again.
   window: Vec<u8>,
+  /// The file as the last look found it, and what that look held for this one.
+  look: Option<Look>,
+  held: Held,
 }
 
 impl Standing {
@@ -334,16 +407,28 @@ impl Standing {
     window.truncate(window.len().min(length as usize));
 
     Self {
-      file: Some((held.dev(), held.ino())),
+      file: Some(Known::of(&held)),
       offset: length,
       window,
+      look: Some(Look::of(&held)),
+      held: Held::default(),
     }
   }
 
-  /// Back to the file's top, with nothing of what was read kept.
+  /// Judging this look against the one before it: whether the file is told written anew where it stood,
+  /// and what the next look holds. A first look judges nothing.
+  fn judged(&self, now: Look) -> (bool, Held) {
+    match self.look {
+      Some(before) => self.held.judged(before, now),
+      None => (false, Held::default()),
+    }
+  }
+
+  /// Back to the file's top, with nothing of what was read or held kept.
   fn rewound(&mut self) {
     self.offset = 0;
     self.window.clear();
+    self.held = Held::default();
   }
 
   /// Moving past the whole lines just read, keeping the policy's window of the bytes they end with.
@@ -357,8 +442,9 @@ impl Standing {
 
 /// A file's lines new since the call: a line holding the fixed text, or a number of new lines, whichever
 /// comes first. A file not written yet is waited for; a file written anew under the same name — emptied
-/// where it stood or replaced by another file, left shorter, the same length or longer — is read again
-/// from its top. The text is a fixed string, never a pattern to match.
+/// where it stood or made again under that name, left shorter, the same length or longer, and however
+/// much of its bytes the new writing leaves as they were — is read again from its top. The text is a
+/// fixed string, never a pattern to match.
 fn log_file(file: &Path, text: Option<&str>, wanted: Option<u64>, bound: Duration) -> u8 {
   let lines = &WAIT.lines;
 
@@ -431,24 +517,37 @@ fn read_from(opened: &mut std::fs::File, from: u64) -> std::io::Result<Vec<u8>> 
 
 /// The whole lines written since the reader stood there, which is moved past them; a last line the
 /// writer has not ended is left for the next read. Where the reader stands is tried again first: a file
-/// whose device and number differ, one cut short under the read, or one whose kept bytes no longer
-/// stand where the reader left them is read again from its top.
+/// whose device, number or making differs, one cut short under the read, one whose kept bytes no longer
+/// stand where the reader left them, or one held since its last look at the same length under another
+/// change stamp and found so again, is read again from its top.
 fn new_lines(file: &Path, standing: &mut Standing) -> std::io::Result<Vec<String>> {
   let mut opened = std::fs::File::open(file)?;
   let held = opened.metadata()?;
-  let known = (held.dev(), held.ino());
+  let known = Known::of(&held);
+  let now = Look::of(&held);
 
-  // Another file took the name, this one was cut short under the read, or what the reader left there no
-  // longer stands there: at the same length or a longer one, the file was written anew.
-  let anew = standing.file != Some(known)
-    || held.len() < standing.offset
-    || !stands_where_it_stood(&mut opened, standing)?;
+  // Another file took the name, or this one was cut short under the read.
+  let mut anew = standing.file != Some(known) || now.length < standing.offset;
+
+  if !anew {
+    // What the reader left standing there is the next thing to try.
+    anew = !stands_where_it_stood(&mut opened, standing)?;
+  }
+
+  if !anew {
+    // Left at the length of the last look under another change stamp: this look has to find it so
+    // again before the file is told emptied where it stood and filled to the same length.
+    let (found, holding) = standing.judged(now);
+    standing.held = holding;
+    anew = found;
+  }
 
   if anew {
     standing.rewound();
   }
 
   standing.file = Some(known);
+  standing.look = Some(now);
   let read = read_from(&mut opened, standing.offset)?;
   let whole = read.iter().rposition(|byte| *byte == b'\n').map_or(0, |at| at + 1);
   let ended = &read[..whole];

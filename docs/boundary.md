@@ -384,11 +384,14 @@ bmo-testbed wait process <pid> [--timeout <seconds>]
 - **`wait log <file>`** waits for lines new since the call — the file is read only past where it
   stood when the call began — either a line holding the fixed text `--for` names, which is a fixed
   string and never a pattern to match, or `--lines <n>` new lines arrived; given both, the first to
-  come answers. A file not there yet is waited for. A file written anew under the same name —
-  emptied where it stood, or another file taking its name — is read again from its top whatever the
-  length the new writing leaves it at, shorter, the same or longer: the read knows the file by its
-  device and number and by the bytes it last read. A file that only grows is read on from where it
-  stood, and no line that stood before the call answers it. What was waited for is printed: the line, or the count. With
+  come answers. A file not there yet is waited for. A file written anew under the same name — emptied
+  where it stood, or made again under that name — is read again from its top whatever the length the new
+  writing leaves it at, shorter, the same or longer, and whatever bytes it leaves as they were: the read
+  knows the file by its device, its number and the moment it was made where the file system gives one, by
+  the bytes it last read, and by a length the last look found under another change stamp, which is told a
+  rewriting only once the next look finds that very length and stamp again, since a writing in progress
+  shows its new stamp before its new length. A file that only grows is read on from where it stood, and no
+  line that stood before the call answers it. What was waited for is printed: the line, or the count. With
   neither `--for` nor `--lines` it is refused, exit 2.
 - **`wait process <pid>`** reads `/proc` directly until no process of that number stands, counting an
   ended one nothing has collected as gone; how long the wait lasted is printed.

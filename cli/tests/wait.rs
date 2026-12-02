@@ -10,6 +10,7 @@ use std::path::Path;
 use std::process::{Child, Command};
 use std::time::Duration;
 
+use bmo_testbed_cli::wait::{Held, Look, Stamp};
 use bmo_testbed_client::TestRunState;
 use bmo_testbed_record::Record;
 
@@ -246,6 +247,108 @@ fn relation_of(old: &str, new: &str) -> &'static str {
     Ordering::Less => "longer",
     Ordering::Equal => "the same length",
     Ordering::Greater => "shorter",
+  }
+}
+
+// "a file written anew with the very bytes it stood at is read again from its top": a rewriting that
+// leaves the length and the bytes where they were is still a file written anew, emptied where it stood or
+// deleted and made again under the same name, and so is one whose content begins with the whole of what
+// stood there. The call begun on the old content answers on the line; that the same content standing there
+// before the call answers nothing is the test beside this one.
+#[test]
+fn a_file_written_anew_with_the_very_same_bytes_is_read_from_its_top() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  // Emptying the file where it stands keeps its number; deleting it and making it again hands the very
+  // number back as often as the file system has nothing else to give, so the number alone tells nothing.
+  for (taking_the_name, old, new) in [
+    (false, "run one passed\n", "run one passed\n"),
+    (true, "run one passed\n", "run one passed\n"),
+    (true, "run one passed\n", "run one passed\nand then it ran again\n"),
+  ] {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("run.log");
+    let staged = folder.path().join("staged.log");
+
+    std::fs::write(&file, old).unwrap();
+    std::fs::write(&staged, new).unwrap();
+
+    let (way, rewriting) = if taking_the_name {
+      (
+        "deleted and made again",
+        format!(
+          "rm -f '{file}'; cat '{staged}' > '{file}'",
+          file = file.display(),
+          staged = staged.display()
+        ),
+      )
+    } else {
+      (
+        "emptied where it stood",
+        format!("cat '{staged}' > '{file}'", file = file.display(), staged = staged.display()),
+      )
+    };
+
+    // The rewriting waits a moment, so the call first takes its stand at the old content.
+    let writer = Command::new("sh").arg("-c").arg(format!("sleep 0.3; {rewriting}")).spawn().unwrap();
+
+    let waited = ran(&mut testbed(
+      &repo,
+      dir.path(),
+      &["wait", "log", &file.display().to_string(), "--for", "run one passed", "--timeout", "15"],
+    ));
+
+    assert_eq!(waited.code, 0, "{old:?} rewritten to {new:?}, {way}: {}", waited.out);
+    assert!(
+      waited.out.contains("run one passed"),
+      "{old:?} rewritten to {new:?}, {way} prints the line it waited for: {}",
+      waited.out
+    );
+    ended_ok(writer);
+  }
+}
+
+// "a file left at the length of the last look under another change stamp is held for one look more": the
+// look that finds that very length and that very stamp again tells a file emptied where it stood and
+// filled again to the same length with the same bytes. One look is not enough, since a writing in
+// progress shows its new stamp before its new length, and a longer length is growth, never a rewriting.
+#[test]
+fn a_same_length_under_a_new_stamp_is_held_one_look_more() {
+  let stood = looked(15, 1);
+  let rewritten = looked(15, 2);
+  let grown = looked(40, 3);
+
+  let (found, held) = Held::default().judged(stood, rewritten);
+  assert!(!found, "one look at another stamp under the same length tells nothing");
+  let (found, _) = held.judged(rewritten, rewritten);
+  assert!(found, "the look that finds that length and stamp again tells the rewriting");
+
+  // A file at rest, found the same twice over, is never told written anew.
+  let (found, held) = Held::default().judged(stood, stood);
+  assert!(!found, "the same length under the same stamp tells nothing");
+  let (found, _) = held.judged(stood, stood);
+  assert!(!found, "an idle file is never read from its top");
+
+  // The held look giving way to a longer one is growth, and nothing is held past it.
+  let (found, held) = Held::default().judged(stood, rewritten);
+  assert!(!found, "the first look at a new stamp holds, it tells nothing");
+  let (found, held) = held.judged(rewritten, grown);
+  assert!(!found, "a longer length is growth, not a rewriting");
+  let (found, _) = held.judged(grown, grown);
+  assert!(!found, "nothing was held past the growth");
+}
+
+// A look at a file `length` bytes long whose last change stands at `seconds`.
+fn looked(length: u64, seconds: i64) -> Look {
+  Look {
+    length,
+    changed: Stamp {
+      seconds,
+      nanoseconds: 0,
+    },
   }
 }
 
