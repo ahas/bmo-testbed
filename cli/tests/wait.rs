@@ -1,0 +1,352 @@
+//! `wait` (docs/boundary.md, 「`wait`」): the one waiting device, each form run as a caller runs it. A
+//! run of the record is waited out to its end and answered with that end's code; a bound that runs out
+//! says what was still waited on and ends 75; the log form reads only lines new since the call; the
+//! process form reads `/proc`; the agency form asks the service's own road, found in the environment or
+//! the settings file the data root holds.
+
+use std::path::Path;
+use std::process::{Child, Command};
+use std::time::Duration;
+
+use bmo_testbed_client::TestRunState;
+use bmo_testbed_record::Record;
+
+use crate::stand::{Ran, checkout, finished, ran, testbed, until};
+
+// The wide seat of one, so a second run stands in the line while the first holds it, and a wait can see
+// a run that is standing.
+fn occupied_seat(repo: &Path, data: &Path, seconds: &str) -> Child {
+  let mut command = testbed(repo, data, &["run", "--", "sh", "-c", &format!("sleep {seconds}")]);
+
+  command.env("BMO_TESTBED_SEATS", "1");
+  std::os::unix::process::CommandExt::process_group(&mut command, 0);
+  command.spawn().unwrap()
+}
+
+// A run ended, and what it left in its own group taken with it.
+fn ended(run: Child) -> Ran {
+  let group = run.id();
+  let done = finished(run);
+
+  // SAFETY: what the run left in its own group goes with it.
+  unsafe { libc::kill(-(group as i32), libc::SIGKILL) };
+  done
+}
+
+// The id of the newest run of this checkout that stands running, none where none stands.
+fn running_id(data: &Path, checkout_root: &Path) -> Option<i64> {
+  let record = Record::open(data).unwrap();
+  let page = record
+    .test_runs(&bmo_testbed_client::TestRunsQuery {
+      checkout: Some(checkout_root.to_string_lossy().into_owned()),
+      after: None,
+      limit: Some(5),
+    })
+    .unwrap();
+
+  page.items.into_iter().find(|one| one.state == TestRunState::Running).map(|one| one.id)
+}
+
+// The last standard output line of a `--json` run of the binary.
+fn json_last(printed: &Ran) -> serde_json::Value {
+  let line = printed.out.lines().last().unwrap_or_default();
+
+  serde_json::from_str(line).unwrap_or_else(|why| panic!("not a json line: {line}: {why}"))
+}
+
+// "a run of the record is waited out and answered with its end": the `run` verb's own testRunId, its log
+// path absolute, its end line and code.
+#[test]
+fn a_run_of_the_record_ends_the_wait_with_its_code_and_its_log_path() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let printed = ran(&mut testbed(&repo, dir.path(), &["run", "--json", "--", "sh", "-c", "echo done"]));
+  let id = json_last(&printed)["testRunId"].as_i64().expect("the run kept its test run");
+
+  let waited = ran(&mut testbed(&repo, dir.path(), &["wait", "run", &id.to_string()]));
+
+  assert_eq!(waited.code, 0, "{}", waited.out);
+  assert!(waited.out.contains(&format!("wait: run {id} ended passed")), "{}", waited.out);
+  assert!(waited.out.contains("exit code 0"), "{}", waited.out);
+  assert!(
+    waited.out.contains(&format!("log: {}", dir.path().join("testbed").display())),
+    "the log path is absolute under the data root: {}",
+    waited.out
+  );
+
+  // A run that failed ends the wait 1, and the record keeps its counts.
+  let failed = ran(&mut testbed(&repo, dir.path(), &["run", "--json", "--", "sh", "-c", "exit 3"]));
+  let id = json_last(&failed)["testRunId"].as_i64().expect("the run kept its test run");
+  let waited = ran(&mut testbed(&repo, dir.path(), &["wait", "run", &id.to_string()]));
+
+  assert_eq!(waited.code, 1, "{}", waited.out);
+  assert!(waited.out.contains("ended failed"), "{}", waited.out);
+}
+
+// "a bound that runs out names what was still waited on": a queued run's id is waited on until its bound
+// passes, and ends 75 with the last state.
+#[test]
+fn a_wait_that_ran_out_says_still_going_and_ends_75() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let holder = occupied_seat(&repo, dir.path(), "30");
+  until(
+    "the running row stands in the record",
+    || running_id(dir.path(), &repo).is_some(),
+    seconds(20),
+  );
+  let id = running_id(dir.path(), &repo).unwrap();
+
+  let waited = ran(&mut testbed(&repo, dir.path(), &["wait", "run", &id.to_string(), "--timeout", "1"]));
+
+  assert_eq!(waited.code, 75, "{}", waited.out);
+  assert!(waited.out.contains("still running after 1s"), "{}", waited.out);
+
+  drop(ended(holder));
+}
+
+// "an id the record holds nothing for is a run not begun": waited on as absent, ran out ends 75; a word
+// that is no id is refused 2.
+#[test]
+fn a_run_not_begun_is_waited_on_as_absent_and_a_bad_id_is_refused() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let waited = ran(&mut testbed(&repo, dir.path(), &["wait", "run", "987654", "--timeout", "1"]));
+
+  assert_eq!(waited.code, 75, "{}", waited.out);
+  assert!(waited.out.contains("still absent after 1s"), "{}", waited.out);
+
+  let refused = ran(&mut testbed(&repo, dir.path(), &["wait", "run", "nope", "--timeout", "1"]));
+
+  assert_eq!(refused.code, 2, "{}", refused.err);
+  assert!(refused.err.contains("an id is a whole number"), "{}", refused.err);
+}
+
+// "a line of a log new since the call": a line holding the fixed text answers, as does a count of new
+// lines; old content is not new, and a bound that runs out says so.
+#[test]
+fn a_new_line_holding_the_fixed_text_or_a_count_of_lines_answers() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let file = dir.path().join("server.log");
+  std::fs::write(&file, "starting\n").unwrap();
+  let writer = Command::new("sh")
+    .arg("-c")
+    .arg(format!("sleep 0.3; echo 'ready at the port' >> {}", file.display()))
+    .spawn()
+    .unwrap();
+
+  let waited = ran(&mut testbed(
+    &repo,
+    dir.path(),
+    &["wait", "log", &file.display().to_string(), "--for", "ready", "--timeout", "15"],
+  ));
+
+  assert_eq!(waited.code, 0, "{}", waited.out);
+  assert!(waited.out.contains("ready at the port"), "{}", waited.out);
+  ended_ok(writer);
+
+  let counted = ran(&mut testbed(
+    &repo,
+    dir.path(),
+    &["wait", "log", &file.display().to_string(), "--lines", "2", "--timeout", "1"],
+  ));
+
+  assert_eq!(counted.code, 75, "{}", counted.out);
+  assert!(counted.out.contains("new lines"), "{}", counted.out);
+
+  let unasked = ran(&mut testbed(&repo, dir.path(), &["wait", "log", &file.display().to_string()]));
+
+  assert_eq!(unasked.code, 2, "{}", unasked.err);
+}
+
+fn ended_ok(run: Child) {
+  let done = run.wait_with_output().unwrap();
+
+  assert!(done.status.success(), "the writer ended {}", done.status);
+}
+
+// "a process waited out of the kernel's own record": a killed process answers gone at once, a living one
+// ran out ends 75 naming the kernel's letter.
+#[test]
+fn a_process_is_waited_until_the_kernel_says_it_is_gone() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let standing = Command::new("sleep").arg("30").spawn().unwrap();
+  let waited = ran(&mut testbed(
+    &repo,
+    dir.path(),
+    &["wait", "process", &standing.id().to_string(), "--timeout", "1"],
+  ));
+
+  assert_eq!(waited.code, 75, "{}", waited.out);
+  assert!(waited.out.contains("still runs ("), "{}", waited.out);
+
+  let group = standing.id();
+  standing.wait_with_output().ok();
+  let _ = unsafe { libc::kill(group as i32, libc::SIGKILL) };
+
+  let gone = ran(&mut testbed(
+    &repo,
+    dir.path(),
+    &["wait", "process", &group.to_string(), "--timeout", "5"],
+  ));
+
+  assert_eq!(gone.code, 0, "{}", gone.out);
+  assert!(gone.out.contains("is gone after"), "{}", gone.out);
+}
+
+// "an agency run asked over the service's own road": the road and token come from the settings file the
+// data root holds; going states are waited through, the end state prints, a road nobody named is
+// refused, and a run the ledger does not hold is waited on as absent.
+#[test]
+fn an_agency_run_is_asked_until_it_leaves_its_going_state() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let ending = AgencyStand::serving(2);
+  write_road(dir.path(), &ending.address);
+  let waited = ran(&mut testbed(&repo, dir.path(), &["wait", "agent", "7", "--timeout", "15"]));
+
+  assert_eq!(waited.code, 0, "{}", waited.out);
+  assert!(waited.out.contains("ended closed: outcome answered"), "{}", waited.out);
+  let asked_with = ending.authorizations();
+
+  assert!(!asked_with.is_empty(), "the service was asked");
+  assert!(asked_with.iter().all(|one| one == "Bearer test-token"), "{asked_with:?}");
+  ending.stop();
+
+  let going = AgencyStand::serving(usize::MAX);
+  write_road(dir.path(), &going.address);
+  let waited = ran(&mut testbed(&repo, dir.path(), &["wait", "agent", "7", "--timeout", "1"]));
+
+  assert_eq!(waited.code, 75, "{}", waited.out);
+  assert!(waited.out.contains("still open after 1s"), "{}", waited.out);
+  going.stop();
+
+  let missing = AgencyStand::serving(0);
+  write_road(dir.path(), &missing.address);
+  let waited = ran(&mut testbed(&repo, dir.path(), &["wait", "agent", "7", "--timeout", "1"]));
+
+  assert_eq!(waited.code, 75, "{}", waited.out);
+  assert!(waited.out.contains("still absent after 1s"), "{}", waited.out);
+  missing.stop();
+
+  let bare = tempfile::tempdir().unwrap();
+  let refused = ran(&mut testbed(&repo, bare.path(), &["wait", "agent", "7", "--timeout", "1"]));
+
+  assert_eq!(refused.code, 2, "{}", refused.err);
+  assert!(refused.err.contains("no agency road is named"), "{}", refused.err);
+}
+
+// The road written the way the receiver's is: an env file under the data root, the port left unnamed so
+// the address row is what answers.
+fn write_road(data: &Path, address: &str) {
+  let file = data.join("env/agency.env");
+
+  std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+  std::fs::write(&file, format!("AGENCY_ADDRESS={address}\nAGENCY_CONTROL_TOKEN=test-token\n")).unwrap();
+}
+
+fn seconds(of: u64) -> Duration {
+  Duration::from_secs(of)
+}
+
+// A stand-in agency ledger: `GET /runs/{id}` answers `open` until the request count reaches `closed_at`,
+// `closed` after; `0` answers 404 throughout. What authorization it was asked with, it keeps.
+struct AgencyStand {
+  runtime: tokio::runtime::Runtime,
+  address: String,
+  asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+  handle: tokio::task::JoinHandle<()>,
+}
+
+impl AgencyStand {
+  fn serving(closed_at: usize) -> Self {
+    use axum::extract::Request;
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use axum::routing::get;
+    use std::sync::Arc;
+    use std::sync::Mutex;
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+      .worker_threads(1)
+      .enable_all()
+      .build()
+      .unwrap();
+    let listener = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let keeping = Arc::clone(&asked);
+    let counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counting = Arc::clone(&counter);
+    let app = axum::Router::new().route(
+      "/runs/{id}",
+      get(move |request: Request| {
+        let keeping = Arc::clone(&keeping);
+        let counting = Arc::clone(&counting);
+
+        async move {
+          let authorization = request
+            .headers()
+            .get("authorization")
+            .and_then(|one| one.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+          keeping.lock().unwrap().push(authorization);
+
+          let number = counting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+
+          if closed_at == 0 {
+            return (StatusCode::NOT_FOUND, "no run of that id").into_response();
+          }
+
+          let closed = number + 1 >= closed_at;
+          let body = serde_json::json!({
+            "id": 7,
+            "state": if closed { "closed" } else { "open" },
+            "outcome": closed.then_some("answered"),
+            "endedAt": closed.then_some(1_700_000_000_000_i64),
+          });
+
+          axum::Json(body).into_response()
+        }
+      }),
+    );
+    let handle = runtime.spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    Self {
+      runtime,
+      address,
+      asked,
+      handle,
+    }
+  }
+
+  fn authorizations(&self) -> Vec<String> {
+    self.asked.lock().unwrap().clone()
+  }
+
+  fn stop(self) {
+    self.handle.abort();
+    self.runtime.shutdown_background();
+  }
+}

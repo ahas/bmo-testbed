@@ -612,3 +612,45 @@ fn a_test_reads_table_naming_no_test_file_or_no_path_is_refused() {
     parse(&declared("[[test.reads]]\nfiles = [\"tests/*.test.ts\"]\npaths = [\"docs/**\"]\n")).unwrap();
   assert_eq!(whole.test.reads[0].paths, ["docs/**"]);
 }
+
+// "the console the test console verb runs against": every key reads, the ready read alone stands
+// elsewhere, and a table that breaks what its keys ask of each other is refused naming the table.
+#[test]
+fn the_console_table_reads_its_commands_and_its_one_ready_read() {
+  let declaration = parse(&declared(
+    "[console]\nup = \"up\"\ndown = \"down\"\nready_url = \"http://127.0.0.1:3000/\"\nrestart = \"r\"\n",
+  ))
+  .unwrap();
+  let console = declaration.console.unwrap();
+
+  assert_eq!(
+    (console.up.as_deref(), console.down.as_deref(), console.restart.as_deref()),
+    (Some("up"), Some("down"), Some("r"))
+  );
+  assert_eq!(console.ready_url.as_deref(), Some("http://127.0.0.1:3000/"));
+  assert_eq!(console.ready_port, None);
+  assert!(!console.stands_elsewhere());
+
+  let standing = parse(&declared("[console]\nready_port = 3000\n")).unwrap();
+  let console = standing.console.unwrap();
+
+  assert_eq!(console.ready_port, Some(3000));
+  assert!(console.stands_elsewhere());
+}
+
+#[test]
+fn a_console_that_breaks_what_its_keys_ask_is_refused_naming_the_key() {
+  for (text, said) in [
+    ("[console]\nup = \"u\"\ndown = \"d\"\n", "ready"),
+    ("[console]\nready_url = \"http://127.0.0.1/\"\nready_port = 1\n", "one"),
+    ("[console]\nready_port = 0\n", "real port"),
+    ("[console]\nup = \"u\"\nready_url = \"http://127.0.0.1/\"\n", "together"),
+    ("[console]\nready_url = \"http://127.0.0.1/\"\nrestart = \"r\"\n", "restarts"),
+    ("[console]\nready_url = \"http://127.0.0.1/\"\nside = \"x\"\n", "side"),
+  ] {
+    let refusal = refused(&declared(text));
+
+    assert!(refusal.contains("console"), "{text}: {refusal}");
+    assert!(refusal.contains(said), "{text}: {refusal}");
+  }
+}

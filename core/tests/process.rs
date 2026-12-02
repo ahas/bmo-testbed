@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::{
   ProcessLoss, boot_mark, own_process_mark, process_alive, process_loss, process_mark, process_named,
+  process_state,
 };
 use bmo_testbed_core::queue::now_ms;
 
@@ -125,4 +126,16 @@ fn a_process_the_machine_lost_to_a_restart_is_lost_and_one_it_saw_go_is_killed()
   // A machine that names no boot, and one that does not say when its boot began, never claim a restart.
   assert_eq!(process_loss(Some("aaaa-1111 100"), 10, "", Some(0)), ProcessLoss::Killed);
   assert_eq!(process_loss(None, 5, this_boot, None), ProcessLoss::Killed);
+}
+
+// "the kernel's letter for a process": a living process answers with a state letter and none with
+// nothing at all, which is what a wait that ran out names for the process it could not wait out.
+#[test]
+fn the_kernel_s_letter_is_read_for_a_living_process_and_nothing_for_a_number_that_stands_nowhere() {
+  assert!(
+    process_state(i64::from(std::process::id())).is_some_and(|letter| !letter.is_whitespace()),
+    "this process's own letter was not read"
+  );
+  assert_eq!(process_state(GONE_PID), None);
+  assert_eq!(process_state(0), None);
 }

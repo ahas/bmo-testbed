@@ -46,6 +46,12 @@ pub fn testbed(dir: &Path, data: &Path, args: &[&str]) -> Command {
     .env_remove("BMO_TESTBED_EVENT_HOOK")
     .env_remove("RECEIVER_ADDRESS")
     .env_remove("RECEIVER_TOKEN")
+    // A testbed run under test finds no agency road but the one its test names.
+    .env_remove("AGENCY_ADDRESS")
+    .env_remove("BMO_AGENCY_URL")
+    .env_remove("AGENCY_CONTROL_PORT")
+    .env_remove("AGENCY_CONTROL_TOKEN")
+    .env_remove("AGENCY_CONTROL_TOKEN_FILE")
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());

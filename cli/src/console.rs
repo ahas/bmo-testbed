@@ -118,11 +118,13 @@ impl Ready {
           Ok(client) => {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
 
-            runtime.map_or(false, |runtime| {
-              runtime.block_on(async {
-                client.get(url).send().await.is_ok_and(|answer| answer.status().as_u16() < 400)
+            runtime
+              .map(|runtime| {
+                runtime.block_on(async {
+                  client.get(url).send().await.is_ok_and(|answer| answer.status().as_u16() < 400)
+                })
               })
-            })
+              .unwrap_or(false)
           }
           Err(_) => false,
         }

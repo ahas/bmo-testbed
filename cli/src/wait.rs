@@ -321,29 +321,23 @@ fn log_file(file: &Path, text: Option<&str>, wanted: Option<u64>, bound: Duratio
   let shown = file.display().to_string();
 
   loop {
-    match new_lines(file, &mut offset) {
-      Ok(whole) => {
-        for line in whole {
-          seen += 1;
+    // A file that stands open for no reader yet is a file not written yet: read nothing of it and wait.
+    if let Ok(whole) = new_lines(file, &mut offset) {
+      for line in whole {
+        seen += 1;
 
-          if text.is_some_and(|asked| line.contains(asked)) {
-            println!("{}", fill_marks(&lines.log_seen, &[("file", &shown), ("line", &line)]));
+        if text.is_some_and(|asked| line.contains(asked)) {
+          println!("{}", fill_marks(&lines.log_seen, &[("file", &shown), ("line", &line)]));
 
-            return 0;
-          }
+          return 0;
+        }
 
-          if wanted.is_some_and(|count| seen >= count) {
-            println!(
-              "{}",
-              fill_marks(&lines.log_arrived, &[("file", &shown), ("count", &seen.to_string())])
-            );
+        if wanted.is_some_and(|count| seen >= count) {
+          println!("{}", fill_marks(&lines.log_arrived, &[("file", &shown), ("count", &seen.to_string())]));
 
-            return 0;
-          }
+          return 0;
         }
       }
-      // A file that stands open for no reader yet is a file not written yet.
-      Err(_) => {}
     }
 
     if began.elapsed() >= bound {

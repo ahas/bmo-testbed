@@ -23,7 +23,7 @@ fn files_and_a_commit_together_and_a_flag_it_does_not_read_are_refused() {
   for given in [
     &["check", "--since", "abc", "a.ts"][..],
     &["check", "--fast"],
-    &["check", "quick", "--all"],
+    &["check", "quick", "--every"],
     &["check", "korean", "--settle", "--kinds"],
     &["check", "dashes"],
   ] {
@@ -253,5 +253,85 @@ fn a_checkout_that_does_not_read_refuses_the_set_before_anything_runs() {
     assert_eq!(refused.code, 2, "{given:?}: {}", refused.err);
     assert!(refused.err.contains(said), "{given:?}: {}", refused.err);
     assert!(!refused.out.contains("check:"), "{given:?}: {}", refused.out);
+  }
+}
+
+// "quick --all is the close's pre-check": the language check runs even where the declaration does not
+// enable it and fails a code file holding Hangul; a clean tree with no Cargo workspace passes whole;
+// plain quick is unchanged.
+#[test]
+fn the_pre_check_runs_the_language_check_whole_and_plain_quick_unchanged() {
+  let dir = tempfile::tempdir().unwrap();
+  let dirty = dir.path().join("dirty");
+
+  checkout(&dirty, "testbed = 0\n\n[check]\nquick = []\n");
+  std::fs::write(dirty.join("words.rs"), "// 한글 on a line the ledger does not name\nfn main() {}\n")
+    .unwrap();
+
+  let dirty_repo = Repository::read(&dirty).unwrap();
+  let over = checked_part(
+    CheckPart::Quick {
+      all: true,
+      since: None,
+    },
+    &dirty_repo,
+    &Env::new(),
+    dir.path(),
+  );
+
+  assert_eq!(over.code, 1, "{:?}", over.out);
+  assert!(over.out.iter().any(|line| line.contains("language: ")), "{:?}", over.out);
+
+  // The plain quick runs only what the declaration enables: nothing here, and not the language check.
+  let plain = checked_part(
+    CheckPart::Quick {
+      all: false,
+      since: None,
+    },
+    &dirty_repo,
+    &Env::new(),
+    dir.path(),
+  );
+
+  assert_eq!(plain.code, 0, "{:?}", plain.out);
+  assert!(!plain.out.iter().any(|line| line.contains("language")), "{:?}", plain.out);
+
+  // A whole tree of no Hangul and no Cargo workspace passes, the base named or not.
+  let clean = dir.path().join("clean");
+
+  checkout(&clean, "testbed = 0\n\n[check]\nquick = []\n");
+  std::fs::write(clean.join("plain.rs"), "fn main() {}\n").unwrap();
+
+  let clean_repo = Repository::read(&clean).unwrap();
+
+  for since in [None, Some("HEAD".to_owned())] {
+    let passed = checked_part(CheckPart::Quick { all: true, since }, &clean_repo, &Env::new(), dir.path());
+
+    assert_eq!(passed.code, 0, "{:?}", passed.out);
+    assert!(passed.out.iter().any(|line| line.contains("language: ")), "{:?}", passed.out);
+  }
+}
+
+// "the flag reads": the pre-check words reach the quick part whole.
+#[test]
+fn the_pre_check_words_read() {
+  use bmo_testbed_cli::words::{Verb, read};
+  use std::ffi::OsString;
+
+  let given = ["bmo-testbed", "check", "quick", "--all", "--since", "HEAD"]
+    .iter()
+    .map(OsString::from)
+    .collect::<Vec<_>>();
+  let words = read(given).expect("the words read");
+
+  match words.verb {
+    Verb::Check(args) => match args.part {
+      Some(CheckPart::Quick {
+        all: true,
+        since: Some(since),
+      }) => assert_eq!(since, "HEAD"),
+      other => panic!("{other:?}"),
+    },
+    other => panic!("{other:?}"),
   }
 }
