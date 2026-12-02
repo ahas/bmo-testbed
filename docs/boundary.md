@@ -48,7 +48,7 @@ release. The version rules at the end are over this document.
 | 1 | Ran and failed: a test, a check, a step, a deployment |
 | 2 | Refused: words that do not read, a declaration that does not read or names another major, a change that cannot be read, a refusal a verb names |
 | 3 | `status --free`: the machine is loaded past its share, so it takes no run (「`status`」); `install`: the install waits for input (`docs/install.md`) |
-| 75 | Not run: the harness it waited for went away before the turn came, or the placement endpoint's stream ended with no result. Run the same command again |
+| 75 | Not run: the harness it waited for went away before the turn came, or the placement endpoint's stream ended with no result; `wait`: a bound that ran out while its thing was still going, or a run that ended never run. Run the same command again |
 | 124 | Ended as hung: the command holding a lane's turn neither wrote nor worked for the silence limit (`docs/testbed.md`, 「A holder whose command falls silent lets go」) |
 | any other | `run` only: the command's own exit code, passed through |
 
@@ -245,6 +245,39 @@ bmo-testbed suite [--since <commit>] [--again] [--json] [<word>…]
 - Exits 0 where it passed, 1 where anything failed, 75 where it was not run, 2 where its words or the
   declaration do not read.
 
+### `test console`
+
+```
+bmo-testbed test console [--checkout <dir>] [--timeout <seconds>] [--restart] [--keep] -- <test files…>
+```
+
+- **The platform's one browser-console verb:** bring the console up, wait until it answers ready, run
+  the given files, print the results, take the console down. The console is the repository's
+  declaration's `[console]` (「The declaration」): the command that brings it up, the command that
+  takes it down, the one ready read — a URL the verb reads, ready when it answers HTTP below 400, or a
+  loopback port, ready when it accepts a connection — and optionally one restart command.
+- **The order is fixed.** Readiness is probed first. Where nothing answers, `up` runs and ready is
+  waited for within the bound; a console brought up that does not answer within it is taken down and
+  brought up once more before the call gives up: the half-start rule, one retry, never a second one.
+  The files then run through the same path `suite` takes — the machine's queue, the repository's own
+  runners, the browser tallying and the run's own log (「`suite`」). The tally prints beside the
+  absolute local paths of both the run's log and the console log. The console is taken down, unless
+  `--keep` or it was declared as standing elsewhere: a `[console]` of the ready read alone is checked,
+  never started or stopped here, and `--restart` is refused for it, exit 2.
+- **`--checkout`** names the checkout whose declaration is read, from the directory the verb was given
+  its words in; the current one by default. **`--timeout`** bounds each wait for ready, the policy's
+  300 seconds by default, probed every 500 milliseconds. **`--restart`** goes down and up before the
+  files run though the console answers already. **`--keep`** leaves the console standing after them.
+  A checkout of the testbed runs its own binary for the verb, as `suite` does.
+- **Every failure names the stage that failed** — `ready`, `up`, `restart`, `down` or `run` — and
+  prints the console log's absolute path: every line of the call stands there beside the stage
+  commands' own output, and the log keeps its place under the data root's `testbed/` as every other
+  run's does.
+- **Exits 0** where every file passed, the run's own code where they did not — 1 where a test failed,
+  75 where the run was not run, 124 where one was ended as hung; 1 where the console would not come
+  up, would not answer, or would not go down; 2 where the words or the declaration do not read or the
+  repository declares no `[console]`.
+
 ### `passed`
 
 ```
@@ -313,6 +346,48 @@ bmo-testbed log <log file> [--json]
   `verdict`, `failed_units`, `unstarted_units`, and `failures`, each with `test` and `unit`, the unit
   null where the log names none for it. Exits 1 where the log holds a failure.
 
+### `wait`
+
+```
+bmo-testbed wait run <id> [--timeout <seconds>]
+bmo-testbed wait agent <run-id> [--timeout <seconds>]
+bmo-testbed wait log <file> [--for <text>] [--lines <n>] [--timeout <seconds>]
+bmo-testbed wait process <pid> [--timeout <seconds>]
+```
+
+- **The platform's one waiting device:** one thing waited out — a background job's run, a delegated
+  run, a log line, or a process the job made — by a verb that reads again on the policy's fixed
+  interval, half a second, and sleeps between reads. That sleeping is the device working: the caller
+  polls nothing, waits on no hook and holds no tool open.
+- **`wait run <id>`** reads this machine's record the way `status` and `GET /test-runs/{testRunId}`
+  read it (「The record」) and writes nothing of its own. A run's row stands once its turn has come,
+  so an id the record holds nothing for is waited on as a run not begun. Once the run leaves
+  `running` the verb prints its end — the state, the counts, the exit code the state answers with and
+  the absolute local path of its log — and ends on that code: 0 for `passed`, 1 for `failed`, and the
+  ran-out code for `not-run`, `gone`, `killed` and `lost`, which is the answer the same command asked
+  over again takes.
+- **`wait agent <run-id>`** reads a run of the agency service's ledger over the service's own road:
+  `GET /runs/{id}` behind bearer authorization, at the address `AGENCY_ADDRESS` or `BMO_AGENCY_URL`
+  names, or where neither is named at the loopback port `AGENCY_CONTROL_PORT` names, each read first
+  from the environment and then from `<data root>/env/agency.env`; the token is
+  `AGENCY_CONTROL_TOKEN`, or the contents of the file `AGENCY_CONTROL_TOKEN_FILE` names. The run is
+  asked again until it leaves a going state (`open`, `launched`, `stopping`); a run the ledger does
+  not hold yet is waited on as absent, and a service not heard is waited through. Its end state is
+  printed and the verb ends 0. Where no road is named it is refused, exit 2.
+- **`wait log <file>`** waits for lines new since the call — the file is read only past where it
+  stood when the call began — either a line holding the fixed text `--for` names, which is a fixed
+  string and never a pattern to match, or `--lines <n>` new lines arrived; given both, the first to
+  come answers. A file not there yet is waited for; a file found smaller than where the read stood, a
+  fresh log of the same name, is read again from its top. What was waited for is printed: the line, or
+  the count. With neither `--for` nor `--lines` it is refused, exit 2.
+- **`wait process <pid>`** reads `/proc` directly until no process of that number stands, counting an
+  ended one nothing has collected as gone; how long the wait lasted is printed.
+- **Every form takes `--timeout <seconds>`,** the policy's 300 by default. Where a wait runs out the
+  verb prints one line naming what was still waited on and its last state and ends 75 — the code this
+  machine's queue already answers a ran-out wait with — so a caller tells still going (75) from done
+  (0) and from failure (any other code). A number that is no id and a record that cannot be read are
+  refused, exit 2; 1 is an internal error.
+
 ### `template`
 
 ```
@@ -329,6 +404,7 @@ bmo-testbed template make|drop|sweep <name>
 bmo-testbed check [--since <commit>] [--log <path>] [--json] [<file…>]
 bmo-testbed check --checkout <path>[@<rev>]… [--log <path>] [--json]
 bmo-testbed check quick
+bmo-testbed check quick --all [--since <commit>]
 bmo-testbed check static [--since <commit>]
 bmo-testbed check wording|layout|dependencies|cargo-profile|personal-data|shared-versions
 bmo-testbed check shared-versions --report
@@ -363,6 +439,12 @@ bmo-testbed check dashes <file…> [--write]
   and lints, and no test; a declared step that only repeats those formatting and lints is left out, said in
   one line and counted as passed. It exits 1 where a step failed. A deployment whose gate stands on a placed
   machine runs it there before the suite (「The placed machine」).
+- **`check quick --all`** is the close's pre-check (`docs/checks.md`, 「The close's pre-check:
+  `check quick --all`): every enabled quick check, the language check whether or not the declaration
+  enables it, and the Cargo workspace's own formatting and lints, over the whole branch and with the
+  changed-paths filter ignored; no declared step and no test. `--since` names the branch's base; the
+  checks run whole and the range narrows nothing. It exits 1 where anything failed; plain `quick` is
+  unchanged.
 - With a part named, that quick check alone, or every enabled one for `quick`. `language --settle`
   lowers the ledger, and `korean` names the same part; `shared-versions` holds the Cargo manifests, the
   lock and the packages the package manifests vendor, both against the shared versions as the main branch
@@ -700,7 +782,9 @@ verb's own name, and each noun takes what that verb takes.
 
 | Noun | Takes | Verb it runs |
 |---|---|---|
+| `wait` | the words `wait` takes | `wait` |
 | `test suite` | the words `suite` takes | `suite` |
+| `test console` | the words `test console` takes | `test console` |
 | `test count` | the words `count` takes | `count` |
 | `test log` | the words `log` takes | `log` |
 | `test template` | the words `template` takes | `template` |
@@ -725,6 +809,10 @@ verb's own name, and each noun takes what that verb takes.
 
 | Variable | Read by | Meaning |
 |---|---|---|
+| `AGENCY_ADDRESS`, `BMO_AGENCY_URL` | `wait agent` | The agency service's base address, from the environment or `<data root>/env/agency.env`; where neither names one, `AGENCY_CONTROL_PORT` does |
+| `AGENCY_CONTROL_PORT` | `wait agent` | The agency service's port on this machine's loopback, from the environment or `<data root>/env/agency.env`, where no address is named |
+| `AGENCY_CONTROL_TOKEN` | `wait agent` | The agency service's bearer token, from the environment or `<data root>/env/agency.env`; else the contents of the file `AGENCY_CONTROL_TOKEN_FILE` names |
+| `AGENCY_CONTROL_TOKEN_FILE` | `wait agent` | A file whose contents are the agency service's bearer token |
 | `BMO_ALLOW_UNSIGNED_ARTIFACTS` | `deploy --artifact` | Set to `1`, an artifact whose manifest carries no signature is deployed; any other value or none refuses it |
 | `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs and the record under `testbed/`, locks under `locks/`, the data backup's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
 | `TMPDIR` | the turn | Where the lane locks stand. Default `/tmp` |
@@ -792,6 +880,9 @@ verb's own name, and each noun takes what that verb takes.
 - `[build]` with `[[build.step]]`: the release build;
 - `[deploy]` with `[[deploy.step]]`, `[deploy.console]` and `[deploy.backup]`: the deploy tree, data root,
   env links, units, health, declared steps, the console screen the deployment probes and backups;
+- `[console]`: the browser console the `test console` verb runs against — the commands that bring it
+  up and take it down, the one ready read of URL or port, and an optional restart; the ready read
+  alone means the console stands elsewhere;
 - `[runner]`: the placement endpoint and the variables and files that keep a run here;
 - `[events]`: the event hook.
 

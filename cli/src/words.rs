@@ -5,6 +5,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use bmo_testbed_core::policy::console::CONSOLE;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::install::INSTALL;
 use bmo_testbed_core::policy::prune::PRUNE;
@@ -12,6 +13,8 @@ use bmo_testbed_core::policy::service::SERVICE;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::supervise::SUPERVISE;
 use bmo_testbed_core::policy::verbs::VERBS;
+use bmo_testbed_core::policy::wait::WAIT;
+use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
 use bmo_testbed_suite::template::is_database_name;
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 
@@ -39,6 +42,9 @@ pub enum Verb {
   Toolchain(ToolchainArgs),
   Count(CountArgs),
   Log(LogArgs),
+  /// The one waiting device: a run, an agency run, a log line, or a process, waited out (docs/boundary.md,
+  /// 「`wait`」).
+  Wait(WaitArgs),
   Template(TemplateArgs),
   Check(CheckArgs),
   Imports(ImportsArgs),
@@ -388,6 +394,72 @@ pub struct LogArgs {
   pub json: bool,
 }
 
+/// `wait`: the one waiting device, one of four things waited out (docs/boundary.md, 「`wait`」).
+#[derive(Debug, Args)]
+#[command(disable_help_subcommand = true)]
+pub struct WaitArgs {
+  #[command(subcommand)]
+  pub word: WaitWord,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WaitWord {
+  /// A run in this machine's record, the id the run verb's `--json` answers, waited out to its end.
+  Run {
+    #[arg(value_parser = named)]
+    id: String,
+    #[arg(long, value_name = "SECONDS")]
+    timeout: Option<u64>,
+  },
+  /// A run the agency service keeps in its ledger, asked over its own road until it leaves a going state.
+  Agent {
+    #[arg(value_parser = named)]
+    id: String,
+    #[arg(long, value_name = "SECONDS")]
+    timeout: Option<u64>,
+  },
+  /// A file's new lines: a line holding the fixed text, or a number of new lines, whichever comes first.
+  Log {
+    file: PathBuf,
+    /// The fixed text a new line must hold; not a pattern to match.
+    #[arg(long = "for", value_name = "TEXT")]
+    text: Option<String>,
+    /// How many new lines arriving answers ready; at least 1.
+    #[arg(long, value_name = "N")]
+    lines: Option<u64>,
+    #[arg(long, value_name = "SECONDS")]
+    timeout: Option<u64>,
+  },
+  /// A process, waited out until the kernel says no process of that number stands.
+  Process {
+    pid: u32,
+    #[arg(long, value_name = "SECONDS")]
+    timeout: Option<u64>,
+  },
+}
+
+/// `test console`: the repository's browser console brought up, its files run, and the console taken
+/// down again (docs/boundary.md, 「`test console`」).
+#[derive(Debug, Args)]
+pub struct ConsoleArgs {
+  /// The checkout to run in, read from the directory the verb was given its words in; the current one
+  /// where none is named.
+  #[arg(long, value_name = "DIR")]
+  pub checkout: Option<PathBuf>,
+  /// How long each wait for the console to answer ready may last, in seconds.
+  #[arg(long, value_name = "SECONDS")]
+  pub timeout: Option<u64>,
+  /// Take the console down and bring it up again before the files run, though it answers already.
+  #[arg(long)]
+  pub restart: bool,
+  /// Leave the console standing once the files have run.
+  #[arg(long)]
+  pub keep: bool,
+  /// The test files, after `--`.
+  #[arg(last = true, required = true, num_args = 1..)]
+  pub files: Vec<String>,
+}
+
 /// What the template verb is asked to do.
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum TemplateWord {
@@ -434,7 +506,16 @@ pub struct CheckArgs {
 /// One of the quick checks, run alone.
 #[derive(Debug, Subcommand)]
 pub enum CheckPart {
-  Quick,
+  Quick {
+    /// The close's pre-check: every enabled quick check, the language check, and the workspace's
+    /// formatting and lints, over the whole branch, the changed-paths filter ignored.
+    #[arg(long)]
+    all: bool,
+    /// With `--all`, the base the whole branch is read since; its merge base with the declared main by
+    /// default. The checks run whole: the range narrows nothing.
+    #[arg(long)]
+    since: Option<String>,
+  },
   /// The static check a deployment's gate passes, alone: no test runs.
   Static {
     #[arg(long)]
@@ -501,6 +582,8 @@ pub struct TestArgs {
 #[derive(Debug, Subcommand)]
 pub enum TestWord {
   Suite(SuiteArgs),
+  /// The repository's browser console brought up, its files run, and the console taken down.
+  Console(ConsoleArgs),
   Count(CountArgs),
   Log(LogArgs),
   Template(TemplateArgs),
@@ -660,6 +743,11 @@ fn usage(text: &str) -> String {
       ("build_days", &PRUNE.deploy_build_days.to_string()),
       ("due_hours", &PRUNE.due_hours.to_string()),
       ("listen", &SERVICE.listen),
+      ("poll_ms", &WAIT.numbers.poll_ms.to_string()),
+      ("timeout_seconds", &WAIT.numbers.timeout_seconds.to_string()),
+      ("timeout_code", &NOT_RUN_EXIT_CODE.to_string()),
+      ("env_file", &WAIT.agency.env_file),
+      ("ready_seconds", &CONSOLE.numbers.ready_seconds.to_string()),
     ],
   )
 }
@@ -699,6 +787,13 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     .mut_subcommand("toolchain", |verb| verb.override_help(usage(&said.toolchain)))
     .mut_subcommand("count", |verb| verb.override_help(usage(&said.count)))
     .mut_subcommand("log", |verb| verb.override_help(usage(&said.log)))
+    .mut_subcommand("wait", |verb| {
+      ["run", "agent", "log", "process"]
+        .iter()
+        .fold(verb.override_help(usage(&WAIT.words.usage)), |verb, word| {
+          verb.mut_subcommand(word, |word| word.override_help(usage(&WAIT.words.usage)))
+        })
+    })
     .mut_subcommand("template", |verb| verb.override_help(usage(&said.template)))
     .mut_subcommand("check", |verb| {
       parts.iter().fold(verb.override_help(check.clone()), |verb, part| {
@@ -747,6 +842,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     .mut_subcommand("test", |verb| {
       verb
         .mut_subcommand("suite", |word| word.override_help(usage(&said.suite)))
+        .mut_subcommand("console", |word| word.override_help(usage(&CONSOLE.words.usage)))
         .mut_subcommand("count", |word| word.override_help(usage(&said.count)))
         .mut_subcommand("log", |word| word.override_help(usage(&said.log)))
         .mut_subcommand("template", |word| word.override_help(usage(&said.template)))

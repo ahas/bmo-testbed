@@ -3,8 +3,10 @@
 //! `nouns` prints it.
 
 /// The nouns `bmo` dispatches to this binary, one a line, as `nouns` prints them.
-pub const NOUNS: [&str; 20] = [
+pub const NOUNS: [&str; 22] = [
+  "wait",
   "test suite",
+  "test console",
   "test count",
   "test log",
   "test template",

@@ -20,8 +20,10 @@ use bmo_testbed_suite::check::{
 };
 use bmo_testbed_suite::quick::language::{language_report, settle};
 use bmo_testbed_suite::quick::shared_versions::shared_versions_report;
-use bmo_testbed_suite::quick::{Checked, enabled_checks, quick_check};
-use bmo_testbed_suite::static_check::{check_steps, run_static_check, spawn_step};
+use bmo_testbed_suite::quick::{Checked, enabled_checks, language_check_whole, quick_check};
+use bmo_testbed_suite::static_check::{
+  OwnPackages, cargo_format, cargo_lint, check_steps, run_static_check, spawn_step,
+};
 use bmo_testbed_suite::test_server::test_server_settled;
 use bmo_testbed_suite::workspace::git_lines;
 
@@ -330,6 +332,33 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
   checked.code
 }
 
+// The close's pre-check (docs/checks.md, 「The close's pre-check: `check quick --all`」): every enabled
+// quick check and the language check over the whole tree, then the Cargo workspace's own formatting and
+// lints — no declared steps, no tests, and the changed-paths filter nowhere: the whole branch stands
+// judged whichever base its caller named. 1 where anything failed.
+fn quick_all(repo: &Repository, env: &Env) -> Said {
+  let mut checks = enabled_checks(repo, env);
+
+  if !repo.declaration.check.quick.contains(&QuickCheck::Language) {
+    checks.push(language_check_whole(repo, env));
+  }
+
+  let mut answer = printed(&checks);
+
+  let workspace = repo.root.join("Cargo.toml").exists().then(|| OwnPackages::of(&repo.root));
+
+  if let Some(own) = workspace.filter(OwnPackages::any) {
+    let toolchain = repo.declaration.check.format_toolchain.as_deref();
+    let steps = vec![cargo_format(&own, toolchain), cargo_lint(&own)];
+    let failed =
+      run_static_check(&repo.root, &steps, &mut |text| eprint!("{text}"), &spawn_step, &mut |_| {});
+
+    answer.code = u8::from(answer.code != 0 || failed.is_some());
+  }
+
+  answer
+}
+
 // The static check a deployment's gate passes, alone: the steps the change since the commit reaches, each run
 // to its end and said as it ends; 1 where one failed.
 fn static_alone(repo: &Repository, since: Option<&str>) -> Said {
@@ -418,7 +447,8 @@ fn printed(checks: &[Checked]) -> Said {
 /// declaration does not enable is refused.
 pub fn checked_part(part: CheckPart, repo: &Repository, env: &Env, base: &Path) -> Said {
   let named = match &part {
-    CheckPart::Quick => return printed(&enabled_checks(repo, env)),
+    CheckPart::Quick { all: false, .. } => return printed(&enabled_checks(repo, env)),
+    CheckPart::Quick { .. } => return quick_all(repo, env),
     CheckPart::Static { since } => return static_alone(repo, since.as_deref()),
     CheckPart::Wording => QuickCheck::Wording,
     CheckPart::Layout => QuickCheck::Layout,

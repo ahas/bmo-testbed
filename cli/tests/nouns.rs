@@ -25,7 +25,9 @@ fn the_nouns_are_printed_one_a_line() {
   assert_eq!(
     printed.out.lines().collect::<Vec<_>>(),
     [
+      "wait",
       "test suite",
+      "test console",
       "test count",
       "test log",
       "test template",
@@ -54,7 +56,9 @@ fn every_noun_hands_its_words_to_the_verb_it_names() {
   let dir = tempfile::tempdir().unwrap();
 
   for (noun, verb) in [
-    (&["test", "suite"][..], "suite"),
+    (&["wait"][..], "wait"),
+    (&["test", "suite"], "suite"),
+    (&["test", "console"], "test console"),
     (&["test", "count"], "count"),
     (&["test", "log"], "log"),
     (&["test", "template"], "template"),

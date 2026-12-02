@@ -1439,6 +1439,7 @@
     "toolchain",
     "count",
     "log",
+    "wait",
     "template",
     "check",
     "imports",

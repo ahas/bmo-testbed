@@ -314,6 +314,23 @@
     last line counting the checkouts that differ. It ends 1 where any checkout differs.
 - **`quick` runs every enabled one** and prints a line for each, ending non-zero where any failed.
 
+## The close's pre-check: `check quick --all`
+
+- **One call answers for the whole branch before a close:** `check quick --all`. It runs the enabled
+  quick checks, the language check, and the Cargo workspace's own formatting and lints, and runs no
+  declared step and no test.
+- **The changed-paths filter is ignored, whole by design.** The quick checks read the whole tree as
+  they always do; the language check is run even where the declaration does not enable it, held to its
+  declared ledger or, where the declaration names none, to no ledger at all — which allows no line with
+  a letter that is not English in any file; and the formatting and lints run wherever the repository
+  holds a Cargo workspace with a member of its own, whether or not any change marks a crate.
+  `--since <commit>` names the base the branch is read since, as `check static` reads a base; the
+  checks run whole all the same, and the range narrows nothing, so a base that names no commit this
+  checkout holds changes the answer none.
+- **What each part says is what the plain part says,** the formatting and lints saying their step lines
+  as the static check says them. It ends 1 where anything failed and 0 where none did.
+- **`check quick` without `--all` is unchanged:** the enabled quick checks and nothing else.
+
 ## The change check
 
 - **One call for a change's writing check and its first verification:** the `check` verb. In order:
@@ -388,6 +405,10 @@
   check keeps it on the machine it ran on, and its lines, which come back, carry what failed and that path;
   the machine that placed it then brings the file here and names the copy on a line of its own
   (`docs/testbed.md`, 「A run on another machine」).
+- **Every log path a check prints is an absolute path of the machine that prints it:** the data root is
+  expanded to an absolute path as the verb reads it (`BMO_DATA_DIR`, else under the home directory), and
+  the `failing log kept:` and `log:` lines name the file under it whole, never a path the caller has to
+  work out the standing of.
 - **It ends 1 where any step failed, 2 where the change could not be read.**
 
 ## The change check over several checkouts

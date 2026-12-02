@@ -42,7 +42,15 @@ fn a_part_the_declaration_does_not_enable_is_refused() {
 
   let repo = Repository::read(dir.path()).unwrap();
   let refused = checked_part(CheckPart::Dependencies, &repo, &Env::new(), dir.path());
-  let quick = checked_part(CheckPart::Quick, &repo, &Env::new(), dir.path());
+  let quick = checked_part(
+    CheckPart::Quick {
+      all: false,
+      since: None,
+    },
+    &repo,
+    &Env::new(),
+    dir.path(),
+  );
 
   assert_eq!(refused.code, 2);
   assert!(refused.err[0].contains("dependencies"), "{:?}", refused.err);
