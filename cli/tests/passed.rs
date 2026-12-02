@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use bmo_testbed_client::TestRun;
+use bmo_testbed_client::{TestRun, TestRunKind};
 
 use crate::stand::{Ran, checkout, git, ran, testbed};
 
@@ -54,6 +54,75 @@ fn a_whole_suite_from_a_clean_checkout_is_the_passed_run() {
     "{}",
     named.out
   );
+}
+
+// "with `--check` the newest change check of the repository begun on the commit from a clean tree that
+// recorded the checkouts its set saw, where that run passed"
+#[test]
+fn a_passed_change_check_is_answered_with_the_checkouts_its_set_saw() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("work/alpha");
+  let beta = dir.join("base/beta");
+  let data = dir.join("data");
+
+  crate::stand::checkout(&alpha, "testbed = 0\nname = \"alpha\"\n");
+  crate::stand::checkout(&beta, "testbed = 0\nname = \"beta\"\n");
+  std::fs::write(alpha.join("page.md"), "a page\n").unwrap();
+  std::fs::write(beta.join("page.md"), "a page\n").unwrap();
+
+  let nothing = ran(&mut testbed(&alpha, &data, &["passed", "--check", "--json"]));
+
+  assert_eq!(nothing.code, 1, "{}\n{}", nothing.out, nothing.err);
+  assert!(nothing.out.contains("no change check on"), "{}", nothing.out);
+
+  let checked = ran(
+    testbed(&alpha, &data, &["check", "--checkout", ".", "--checkout", "../../base/beta"])
+      .env("BMO_TESTBED_PLACED", "1"),
+  );
+
+  assert_eq!(checked.code, 0, "{}\n{}", checked.out, checked.err);
+
+  let found = ran(&mut testbed(&alpha, &data, &["passed", "--check", "--json"]));
+
+  assert_eq!(found.code, 0, "{}\n{}", found.out, found.err);
+
+  let answered: TestRun = serde_json::from_str(found.out.trim()).expect("one test run");
+  let seen: Vec<(String, String, String)> = answered
+    .set
+    .expect("the checkouts the set saw")
+    .into_iter()
+    .map(|one| (one.repository, one.head, one.since))
+    .collect();
+
+  assert_eq!(answered.kind, TestRunKind::Check);
+  assert_eq!(answered.clean, Some(true));
+  assert_eq!(
+    seen,
+    vec![
+      (
+        "alpha".to_owned(),
+        crate::stand::git(&alpha, &["rev-parse", "HEAD"]),
+        crate::stand::git(&alpha, &["rev-parse", "HEAD"])
+      ),
+      (
+        "beta".to_owned(),
+        crate::stand::git(&beta, &["rev-parse", "HEAD"]),
+        crate::stand::git(&beta, &["rev-parse", "HEAD"])
+      ),
+    ]
+  );
+
+  let said = ran(&mut testbed(&alpha, &data, &["passed", "--check"]));
+
+  assert_eq!(said.code, 0, "{}\n{}", said.out, said.err);
+  assert!(said.out.contains("passed the change check over 2 checkout(s)"), "{}", said.out);
+
+  // A change check is no whole suite: the plain form still asks for one, and none was run.
+  let suite = ran(&mut testbed(&alpha, &data, &["passed", "--json"]));
+
+  assert_eq!(suite.code, 1, "{}\n{}", suite.out, suite.err);
+  assert!(suite.out.contains("no run of the whole suite"), "{}", suite.out);
 }
 
 // "a run from a checkout with an uncommitted change to a tracked file, or a run of part of the suite, is no

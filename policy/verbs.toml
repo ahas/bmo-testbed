@@ -113,15 +113,18 @@ upstreams, each by its declared name and root (docs/suite.md, 「The dependents 
        lane, and end non-zero where one failed
 """
 passed = """
-usage: {verb} passed [--commit <sha>] [--json]
+usage: {verb} passed [--commit <sha>] [--check] [--json]
 
 Names the run of the repository's whole suite a deployment's gate takes in place of its own
 (docs/deploy.md): the newest one in this machine's record begun on the commit, from a checkout with no
 uncommitted changes to tracked files, however long ago it began while the record keeps it, where it
-passed. It runs nothing.
+passed. With --check it names instead the newest change check over several checkouts of the repository
+begun on the commit from a clean tree that recorded the checkouts it saw, which is what a close of
+several checkouts reads to know a checkout was already checked. It runs nothing.
 Exits 0 where such a run stands and 1 where none does.
 
 --commit  the commit, the checkout's HEAD by default
+--check   a change check over several checkouts, not the whole suite
 --json    the test run as one JSON object (docs/boundary.md)"""
 toolchain = """
 usage: {verb} toolchain [--json]
@@ -176,10 +179,12 @@ could not be read.
 --checkout, named once for each checkout and never with --since or files, checks a change that
 spans several checkouts in one call: each path is read from the directory the verb runs in, its
 change since the commit after an @ where given and since its merge base with its main branch
-otherwise, each planned by its own declaration, the set run on the placed machine in one wide seat,
-every line of a checkout's check opening with its repository's name, and the last lines naming each
-failed repository and its failed steps (docs/checks.md). Exits 2 where a checkout could not be
-read, before anything runs, and 75 where the set was not run.
+otherwise, each planned by its own declaration, every checkout's steps that read the tree run
+before any checkout runs one of its own, those steps run checkout by checkout as many checkouts at
+once as the wide lane has seats, and a failing step stopping the set, every line of a checkout's
+check opening with its repository's name, and the last lines naming each failed repository and its
+failed steps (docs/checks.md). Exits 2 where a checkout could not be read, before anything runs,
+and 75 where the placed machine could not be reached.
 
 quick         every quick check the declaration enables; with --all the close's pre-check: those
               checks, the language check, and the workspace's formatting and lints over the whole
@@ -501,6 +506,8 @@ lost = "lost"
 [passed]
 found = "passed: test run {id} passed the whole suite on {commit} from a clean tree, begun {when} in {checkout}; its log is {log}"
 none = "passed: no run of the whole suite on {commit} from a clean tree passed in this machine's record"
+found_check = "passed: test run {id} passed the change check over {count} checkout(s) on {commit} from a clean tree, begun {when} in {checkout}; its log is {log}"
+none_check = "passed: no change check on {commit} from a clean tree passed in this machine's record"
 no_commit = "passed: {named} names no commit of this checkout"
 
 # What `prune` says (docs/deploy.md, 「The Cargo build directory」): {root} the build directory, {what}

@@ -14,8 +14,9 @@ use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::turn::{Lane, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
-use bmo_testbed_deploy::deployment::{iso, passed_suite};
+use bmo_testbed_deploy::deployment::iso;
 use bmo_testbed_deploy::tree::short;
+use bmo_testbed_record::Record;
 use bmo_testbed_suite::count::{GitRange, count_range, tree_count};
 use bmo_testbed_suite::log::{
   failed_files_of, failed_tests_of, failures_of, tally_of, unstarted_of, verdict_of,
@@ -101,8 +102,9 @@ pub fn suite(args: SuiteArgs) -> u8 {
   ended.code
 }
 
-/// `passed`: the passed run of the repository's whole suite on the commit, from a clean tree however long
-/// ago, that this machine's record holds; 0 where it stands, 1 where none does.
+/// `passed`: the passed run of the repository's whole suite, or where `--check` says of its change check over
+/// several checkouts, on the commit, from a clean tree however long ago, that this machine's record holds; 0
+/// where it stands, 1 where none does.
 pub fn passed(args: &PassedArgs) -> u8 {
   let said = &VERBS.passed;
   let repo = match repository() {
@@ -118,13 +120,43 @@ pub fn passed(args: &PassedArgs) -> u8 {
     eprintln!("{}", fill_marks(&said.no_commit, &[("named", named)]));
     return REFUSED_EXIT_CODE;
   };
-  let Some(run) = passed_suite(&data_root(), &repo.name(), &commit) else {
-    println!("{}", fill_marks(&said.none, &[("commit", &short(&commit))]));
+  // The newest run of the kind asked, read from the record and never run again: a whole suite a deployment's
+  // gate would take in place of its own, or the change check a close of several checkouts already made.
+  let standing = |record: Record| match args.check {
+    false => record.passed_suite(&repo.name(), &commit),
+    true => record.passed_check(&repo.name(), &commit),
+  };
+  let Some(run) = Record::open(&data_root()).and_then(standing).ok().flatten() else {
+    println!(
+      "{}",
+      fill_marks(
+        match args.check {
+          false => &said.none,
+          true => &said.none_check,
+        },
+        &[("commit", &short(&commit))],
+      )
+    );
     return 1;
   };
 
   if args.json {
     println!("{}", serde_json::to_string(&run).unwrap_or_default());
+  } else if args.check {
+    println!(
+      "{}",
+      fill_marks(
+        &said.found_check,
+        &[
+          ("id", &run.id.to_string()),
+          ("commit", &short(&commit)),
+          ("when", &iso(run.started_at)),
+          ("checkout", &run.checkout),
+          ("count", &run.set.as_ref().map_or(0, Vec::len).to_string()),
+          ("log", &run.log_path),
+        ],
+      )
+    );
   } else {
     println!(
       "{}",

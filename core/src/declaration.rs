@@ -408,6 +408,10 @@ pub struct CheckStep {
   pub when: Option<Vec<String>>,
   #[serde(default)]
   pub retry_out_of_memory: bool,
+  /// Whether the command reads the tree and runs none of it, so a check over several checkouts may run it
+  /// before any checkout's build. A step naming a lane is never one, whatever it says here.
+  #[serde(default)]
+  pub reads_only: bool,
 }
 
 /// `[build]`: building a release.

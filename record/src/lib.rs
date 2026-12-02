@@ -348,6 +348,34 @@ impl Record {
     Ok((run.state == TestRunState::Passed).then_some(run))
   }
 
+  /// The newest run of a change check over several checkouts of one repository begun on the commit from a
+  /// clean tree, as it reads now: only one that recorded the checkouts its set saw, since a reader tells a
+  /// pass by what the set stood on (docs/boundary.md, 「`passed`」). None where no such run stands, or where
+  /// that run did not pass.
+  pub fn passed_check(&self, repository: &str, commit: &str) -> Result<Option<TestRun>, String> {
+    let member: Option<(String, Option<String>)> = self
+      .connection
+      .query_row(
+        "SELECT member, process_start FROM test_runs
+          WHERE json_extract(member, '$.kind') = 'check'
+            AND json_extract(member, '$.repositoryName') = ?1
+            AND json_extract(member, '$.commit') = ?2
+            AND json_extract(member, '$.clean') = 1
+            AND json_type(member, '$.set') = 'array'
+          ORDER BY id DESC LIMIT 1",
+        params![repository, commit],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+      )
+      .optional()
+      .map_err(failed)?;
+    let Some((member, process_start)) = member else {
+      return Ok(None);
+    };
+    let run = run_row(&member, process_start.as_deref())?.now();
+
+    Ok((run.state == TestRunState::Passed).then_some(run))
+  }
+
   /// A gate's pass written as it stands (docs/boundary.md, 「The record」); no event tells of it.
   pub fn write_gate_pass(&mut self, pass: &GatePass) -> Result<(), String> {
     self.writing(|transaction| {

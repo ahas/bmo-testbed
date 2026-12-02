@@ -370,6 +370,9 @@ pub struct DependentsArgs {
 pub struct PassedArgs {
   #[arg(long)]
   pub commit: Option<String>,
+  /// Ask for a change check over several checkouts rather than the repository's whole suite.
+  #[arg(long)]
+  pub check: bool,
   #[arg(long)]
   pub json: bool,
 }

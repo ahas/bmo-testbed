@@ -163,6 +163,17 @@ pub enum TestRunState {
   Lost,
 }
 
+/// One checkout a change check over several checkouts saw, as its own check was read: the repository its
+/// declaration names, the commit its `HEAD` stood on, and the commit its change was read since. A pass is
+/// remembered by these and never by a path, which differs between the checkouts of one repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SeenCheckout {
+  pub repository: String,
+  pub head: String,
+  pub since: String,
+}
+
 /// One test run and its counts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -179,6 +190,10 @@ pub struct TestRun {
   /// Whether the checkout's tracked files stood unchanged against its `HEAD` as the run began; none where
   /// git could not tell, or for a run written before the record held it.
   pub clean: Option<bool>,
+  /// Every checkout a change check over several checkouts saw, in the order it was given, each by its
+  /// repository's name and the commits it stood on; none for a run of anything else, and for a check written
+  /// before the record held it.
+  pub set: Option<Vec<SeenCheckout>>,
   /// The words run, as one line.
   pub command: String,
   pub scope: Option<String>,

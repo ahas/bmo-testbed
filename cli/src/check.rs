@@ -5,14 +5,14 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use bmo_testbed_client::TestRunKind;
+use bmo_testbed_client::{SeenCheckout, TestRunKind};
 use bmo_testbed_core::answer::{Cut, cap_items};
 use bmo_testbed_core::declaration::{QuickCheck, Repository, root_of};
 use bmo_testbed_core::placement::{PlaceAsk, SetAsk, runs_here};
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TurnAsk, process_env, take_turn};
+use bmo_testbed_core::turn::{Env, Lane, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_suite::check::{
   CheckAsk, SetMember, default_log, default_set_log, default_since, plan, run_check, run_set, run_standing,
@@ -206,13 +206,18 @@ fn set_change(words: &[String], log: Option<PathBuf>, json: bool, env: &Env) -> 
   set_here(read, log, json, env)
 }
 
-// The set run here: every checkout planned by its own declaration, one wide turn taken for the whole set and
-// handed to every step, the checkouts run in turn, each kept as one test run of kind `check`.
+// The set run here: every checkout planned by its own declaration, every checkout's steps that read the tree
+// alone run first, then their steps that run part of it one checkout to a worker up to the machine's wide
+// seats, and each checkout kept as one test run of kind `check`.
 fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, env: &Env) -> u8 {
   let said = &VERBS.check;
   let started = Instant::now();
   let data = data_root();
   let mut members = Vec::with_capacity(read.len());
+  // What the set saw, by repository name and the commits it stood on: every checkout's run is kept with it, so
+  // a later close can tell what a pass was read against (docs/checks.md, 「The change check over several
+  // checkouts」).
+  let mut seen: Vec<SeenCheckout> = Vec::with_capacity(read.len());
 
   for (repo, since) in read {
     let plan = match plan(
@@ -231,6 +236,11 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
       }
     };
 
+    seen.push(SeenCheckout {
+      head: commit_named(&repo.root, "HEAD").unwrap_or_default(),
+      repository: repo.name(),
+      since: since.clone(),
+    });
     members.push(SetMember {
       command: checkout_words([(repo.root.display().to_string(), &since)], false).join(" "),
       log: default_log(&data, &repo.root),
@@ -252,42 +262,16 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
     let _ = std::fs::create_dir_all(dir);
   }
 
-  let command = members
-    .iter()
-    .map(|member| member.command.as_str())
-    .collect::<Vec<_>>()
-    .join(&SUITE.check.set_steps_joiner);
-  let turn = take_turn(&TurnAsk {
-    command: format!("{BINARY} {command}"),
-    lane: Lane::Wide,
-    say: &|line| eprintln!("{line}"),
-    path: None,
-    env: env.clone(),
-    checkout: roots.first().map(|root| root.to_string_lossy().into_owned()).unwrap_or_default(),
-    poll: None,
-    notice_seconds: None,
-  });
-
-  if !turn.had() {
-    eprintln!("{}", fill_shown(&SUITE.check.no_turn, &[("words", &turn.words())]));
-
-    if json {
-      let seconds = started.elapsed().as_secs_f64();
-
-      println!("{}", command_run(NOT_RUN_EXIT_CODE, Some(&log), turn.waited_seconds(), seconds, None));
-    }
-
-    return NOT_RUN_EXIT_CODE;
-  }
-
   eprintln!(
     "{}",
-    fill_shown(&SUITE.check.set_turn, &[("count", &members.len()), ("words", &turn.words())])
+    fill_shown(
+      &SUITE.check.set_open,
+      &[("count", &members.len()), ("seats", &Lane::Wide.seats(env).max(1))]
+    )
   );
 
-  // Every step runs inside the set's one turn, and says it still runs under its repository's name.
-  let held: Vec<(String, String)> =
-    turn.held_variable().map(|(name, value)| (name.to_owned(), value)).into_iter().collect();
+  // Every step says it still runs under its repository's name, and every heavy command under it waits for its
+  // own seat in the machine's line.
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
   let names: Vec<(PathBuf, String)> =
     members.iter().map(|member| (member.repo.root.clone(), member.repo.name())).collect();
@@ -296,13 +280,12 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
     &log,
     env,
     &|root, step| {
-      let mut step = step.clone();
+      let step = step.clone();
       let repository = names.iter().find(|(known, _)| known == root).map_or("", |(_, name)| name.as_str());
       let standing = |line: &str| {
         eprintln!("{}", fill_shown(&SUITE.check.set_line, &[("repository", &repository), ("line", &line)]));
       };
 
-      step.step.env.extend(held.iter().cloned());
       run_standing(&step, every, &standing, || run_step(root, &step))
     },
     &|repo| {
@@ -310,6 +293,7 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
         data_root: data.clone(),
         kind: TestRunKind::Check,
         repository_name: Some(repo.name()),
+        set: Some(seen.clone()),
       })
     },
     &mut |line| {
@@ -323,12 +307,10 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
 
   if json {
     let seconds = started.elapsed().as_secs_f64();
-    let waited = checked.waited_seconds + turn.waited_seconds();
 
-    println!("{}", command_run(checked.code, Some(&log), waited, seconds, None));
+    println!("{}", command_run(checked.code, Some(&log), checked.waited_seconds, seconds, None));
   }
 
-  drop(turn);
   checked.code
 }
 

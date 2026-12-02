@@ -431,13 +431,25 @@
   workspace, the test files, crates, projects and tools its change touches. Nothing is planned across them:
   what one checkout's change touches in another is that other checkout's change only where it is changed
   there too.
-- **The set runs in one wide seat:** the call takes one turn of the wide lane for the whole set and runs
-  every step of every checkout inside it, the checkouts one after another in the order given, each step
-  of one checkout run in that checkout. The steps that take a turn of their own, the test files and the
-  Cargo verb among them, run inside the set's turn and never wait in the line again. While the turn is
-  waited for, the line says where the call stands every notice; once it came, a line says how many
-  checkouts the one seat holds and what the turn came to; while a step runs, its line every minute, as for
-  one checkout, so the call is never silent while it lasts.
+- **The steps that read the tree alone come first, over every checkout.** Each plan holds steps that read
+  the tree and steps that run part of it: the quick checks, the Cargo workspace's formatting, and a declared
+  step the declaration says reads the tree alone are the first kind; every other step, the workspace's lints,
+  a declared step, a test file, a crate's tests, a project's or a tool's check, the second. The set runs the
+  first kind of every checkout, in the order the checkouts were given, before it runs one step of the second
+  kind of any of them, so a fault a checkout commits in seconds ends the set while a build of any of them is
+  still words in a plan. Within a checkout each kind keeps the order its plan gave it, and a step left out
+  because the workspace's check covers it says so wherever it falls.
+- **The steps that run the tree go checkout by checkout, as many checkouts at once as the wide lane has
+  seats.** A checkout's own steps never run beside one another: their order is its plan's, and what the seats
+  bound is how many checkouts are under way. The set takes no seat of its own, so every heavy command under a
+  step waits for its seat in the machine's line as it does in the check of one checkout, and a seat beside a
+  held one stands only while the machine has the memory to spare (`docs/testbed.md`, 「The turn」). A caller
+  standing next, a close holding its lines among them, is handed `BMO_TESTBED_NEXT` and comes ahead of
+  ordinary waiters.
+- **A failing step stops the set.** Once a step of any checkout fails, no checkout not already under way
+  starts; the checkouts already under way run to their end, since nothing is pushed where any step failed and
+  a checkout cut short would owe the whole check again all the same. The last lines name the repository of
+  every checkout that failed and every step of it that failed.
 - **Where the settings name a placed machine, it runs there alone** (`docs/boundary.md`, 「Placement」,
   `combined_order`): the whole set goes there as one run, every checkout laid in one bench at the place it
   has under this machine's home, so the checkouts stand there as they stand to one another here and a path
@@ -447,20 +459,26 @@
   machine, the set runs on this machine, each checkout where it stands.
 - **Every line of a checkout's check names its repository:** the heading of its change, each step's line
   as the step ends, printed as it ends, what failed under a failing step, the line a running step says every
-  minute, and its own log's line, each opening with the name of the repository its declaration gives. The
-  set's own lines name none: where its turn stands, the last lines below, and what the placement says.
-  Each checkout writes its own log as the check of one checkout does, and
-  the set writes one log holding every checkout's log in turn, under the data root's `testbed/` named for
+  minute, and its own log's line, each opening with the name of the repository its declaration gives. Where
+  several checkouts are under way their lines come between one another, each carrying its own repository's
+  name. The set's own lines name none: the line it opens with, the last lines below, and what the placement
+  says. It opens with one line naming how many checkouts it was given and how many of them may be under way
+  at once. Each checkout writes its own log as the check of one checkout does, and the set writes one log
+  holding every checkout's log, each added as that checkout ends, under the data root's `testbed/` named for
   the set unless `--log` names another.
-- **The last lines name what failed:** a line for each repository with a failed step, naming the
-  repository and every step of it that failed; then, where any failed, the set's log kept apart as one
-  checkout's is, on its `failing log kept:` line; and last the set's `log:` line.
-- **Each repository is one test run in the record** of the machine the steps ran on (`docs/boundary.md`,
-  「The record」): kind `check`, its checkout, its repository's name and its commit, begun once the set's
-  turn came and ended with the counts its own test files and crates came to.
+- **The last lines name what failed:** a line for each repository with a failed step, in the order the
+  checkouts were given, naming the repository and every step of it that failed; then, where any failed, the
+  set's log kept apart as one checkout's is, on its `failing log kept:` line; and last the set's `log:` line.
+- **Each checkout begun is one test run in the record** of the machine the steps ran on
+  (`docs/boundary.md`, 「The record」): kind `check`, its checkout, its repository's name and its commit,
+  begun as that checkout's own check begins and ended with the counts its own test files and crates came to.
+  A checkout the stop never let start is written nowhere, and one begun but stopped short of the steps that
+  run the tree ends not run. Every run of a check carries beside it the checkouts its set saw, each by its
+  repository's name and the commits it stood on, which is what tells a later reading what the pass was read
+  against (`docs/boundary.md`, 「`passed`」).
 - **It ends 0 where every step of every checkout passed;** 1 where any failed, or where the placement
-  refuses to run the set here; 2 where a checkout could not be read; and 75 where the set was not run: its
-  turn never came, or the placed machine could not be reached or brought to the live release.
+  refuses to run the set here; 2 where a checkout could not be read; and 75 where the set never ran because
+  the placed machine could not be reached or brought to the live release.
 
 ## Imports a move left behind
 

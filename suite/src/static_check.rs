@@ -33,6 +33,11 @@ pub struct CheckStep {
   pub command: Vec<String>,
   pub env: Vec<(String, String)>,
   pub lane: Option<Lane>,
+  /// Whether running the command means running some of the tree: compiling, linting, building or testing. A
+  /// check over several checkouts runs every step that reads the tree alone before any step that runs part of
+  /// it, so a reading fault ends the set before a build starts (`docs/checks.md`, 「The change check over
+  /// several checkouts」). The step's own maker says which it is.
+  pub heavy: bool,
   pub retry_out_of_memory: bool,
   /// Whether a step run where it stands, in no lane, is watched for silence and ended as hung where it
   /// writes nothing for the limit; a step in a lane always is.
@@ -44,20 +49,23 @@ pub struct CheckStep {
 
 impl CheckStep {
   // A step of the testbed's own at the root, run where it stands: the verbs it runs take their own turns.
-  fn own(step: DeployStep, command: Vec<String>) -> Self {
+  fn own(step: DeployStep, heavy: bool, command: Vec<String>) -> Self {
     Self {
       id: step.name().to_owned(),
       dir: PathBuf::from("."),
       command,
       env: Vec::new(),
       lane: None,
+      heavy,
       retry_out_of_memory: false,
       watched: false,
       covered_by: None,
     }
   }
 
-  /// A step the repository declares, its command one line run through `sh` in the directory it names.
+  /// A step the repository declares, its command one line run through `sh` in the directory it names. What it
+  /// runs is the repository's own command, so its weight is the declaration's to say: a step is heavy unless
+  /// it names no lane and says it reads the tree alone.
   pub fn declared(step: &declaration::CheckStep) -> Self {
     Self {
       id: step.id.clone(),
@@ -65,6 +73,7 @@ impl CheckStep {
       command: vec!["sh".to_owned(), "-c".to_owned(), step.command.clone()],
       env: Vec::new(),
       lane: step.lane,
+      heavy: step.lane.is_some() || !step.reads_only,
       retry_out_of_memory: step.retry_out_of_memory,
       watched: false,
       covered_by: None,
@@ -73,9 +82,9 @@ impl CheckStep {
 }
 
 /// The quick checks the repository enables, read in about a second, by the running `bmo-testbed`'s `check
-/// quick`.
+/// quick`. They run none of the tree, so they are the first steps of a check over several checkouts.
 pub fn quick_check() -> CheckStep {
-  CheckStep::own(DeployStep::Quick, testbed_line(&["check", "quick"]))
+  CheckStep::own(DeployStep::Quick, false, testbed_line(&["check", "quick"]))
 }
 
 /// The packages of a Cargo workspace its formatting and lints judge: the repository's own, none of a sibling
@@ -126,7 +135,7 @@ impl OwnPackages {
 
 /// The formatting of the repository's own packages, through the Cargo verb, which runs it at once since it
 /// compiles nothing, on the toolchain the declaration names for it where it names one. No path dependency is
-/// followed, so a sibling repository's files are never read.
+/// followed, so a sibling repository's files are never read. It runs none of the tree, so it is a reading step.
 pub fn cargo_format(own: &OwnPackages, toolchain: Option<&str>) -> CheckStep {
   let args: Vec<String> = toolchain
     .map(|name| format!("+{name}"))
@@ -135,7 +144,7 @@ pub fn cargo_format(own: &OwnPackages, toolchain: Option<&str>) -> CheckStep {
     .chain(own.args(&[]))
     .collect();
 
-  CheckStep::own(DeployStep::CargoFormat, cargo_verb_line(&args))
+  CheckStep::own(DeployStep::CargoFormat, false, cargo_verb_line(&args))
 }
 
 /// The lints of the repository's own packages, which check every crate as they lint it, through the Cargo
@@ -150,7 +159,7 @@ pub fn cargo_lint(own: &OwnPackages) -> CheckStep {
 
   CheckStep {
     watched: true,
-    ..CheckStep::own(DeployStep::CargoLint, cargo_verb_line(&args))
+    ..CheckStep::own(DeployStep::CargoLint, true, cargo_verb_line(&args))
   }
 }
 

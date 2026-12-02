@@ -659,6 +659,26 @@
         ],
         "type": "object"
       },
+      "SeenCheckout": {
+        "description": "One checkout a change check over several checkouts saw, as its own check was read: the repository its\ndeclaration names, the commit its `HEAD` stood on, and the commit its change was read since. A pass is\nremembered by these and never by a path, which differs between the checkouts of one repository.",
+        "properties": {
+          "head": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository",
+          "head",
+          "since"
+        ],
+        "type": "object"
+      },
       "SetCheckout": {
         "additionalProperties": false,
         "description": "One checkout of a change check over several checkouts: its path, and the commit its change is read from,\nits merge base with its declared main branch where none is named.",
@@ -790,6 +810,16 @@
               "null"
             ]
           },
+          "set": {
+            "description": "Every checkout a change check over several checkouts saw, in the order it was given, each by its\nrepository's name and the commits it stood on; none for a run of anything else, and for a check written\nbefore the record held it.",
+            "items": {
+              "$ref": "#/components/schemas/SeenCheckout"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "skippedCount": {
             "format": "int64",
             "type": "integer"
@@ -824,6 +854,7 @@
           "commit",
           "whole",
           "clean",
+          "set",
           "command",
           "scope",
           "unitName",

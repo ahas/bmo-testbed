@@ -471,6 +471,7 @@ fn a_running_step_is_said_to_run_on_until_it_ends() {
       command: vec!["true".to_owned()],
       env: vec![],
       lane: None,
+      heavy: true,
       retry_out_of_memory: false,
       watched: false,
       covered_by: None,

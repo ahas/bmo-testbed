@@ -94,6 +94,7 @@ fn test_run(checkout: &str) -> TestRun {
     commit: None,
     whole: None,
     clean: None,
+    set: None,
     command: "bmo-testbed suite".to_owned(),
     scope: None,
     unit_name: None,

@@ -154,6 +154,8 @@ pub struct ImportsWords {
 pub struct PassedWords {
   pub found: String,
   pub none: String,
+  pub found_check: String,
+  pub none_check: String,
   pub no_commit: String,
 }
 

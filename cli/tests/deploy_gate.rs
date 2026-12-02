@@ -124,6 +124,7 @@ data_root = "{runtime}"
         commit: Some(git(&self.repo, &["rev-parse", "HEAD"])),
         whole: Some(true),
         clean: Some(clean),
+        set: None,
         command: "bmo-testbed suite".to_owned(),
         scope: None,
         unit_name: None,

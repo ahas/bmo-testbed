@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bmo_testbed_client::{CommandRun, TestRun, TestRunKind, TestRunState};
+use bmo_testbed_client::{CommandRun, SeenCheckout, TestRun, TestRunKind, TestRunState};
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::placement::DEPLOY_UNIT_VARIABLE;
 use bmo_testbed_core::turn::scope_of;
@@ -19,6 +19,9 @@ pub struct Recorded {
   pub data_root: PathBuf,
   pub kind: TestRunKind,
   pub repository_name: Option<String>,
+  /// Every checkout a change check over several checkouts saw, written on each of its runs; none for a run of
+  /// anything else.
+  pub set: Option<Vec<SeenCheckout>>,
 }
 
 impl Recorded {
@@ -28,6 +31,7 @@ impl Recorded {
       data_root: data_root.to_path_buf(),
       kind: TestRunKind::Command,
       repository_name: None,
+      set: None,
     }
   }
 
@@ -60,6 +64,7 @@ impl RunWitness for Recorded {
       commit,
       whole: Some(run.whole),
       clean,
+      set: self.set.clone(),
       command: run.command.to_owned(),
       scope: scope_of(run.env),
       unit_name: run.env.get(DEPLOY_UNIT_VARIABLE).filter(|unit| !unit.is_empty()).cloned(),
@@ -103,6 +108,7 @@ pub fn suite_record(data_root: &Path, repo: &Repository, command: String) -> Sui
       data_root: data_root.to_path_buf(),
       kind: TestRunKind::Suite,
       repository_name: Some(repo.name()),
+      set: None,
     }),
   }
 }
