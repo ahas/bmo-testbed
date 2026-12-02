@@ -28,8 +28,11 @@ usage: {verb} wait run <id> [--timeout <seconds>]
                    A run the ledger does not hold yet is waited on as absent.
     log <file>     waits for a line new since the call to hold the fixed text --for names,
                    or for --lines <n> new lines to arrive, whichever comes first; prints
-                   what it waited for. A file not written yet is waited for; the text is
-                   a fixed string, never a pattern to match.
+                   what it waited for. A file not written yet is waited for; a file
+                   written anew under the same name - emptied where it stood or replaced
+                   by another file, left shorter, the same length or longer - is read
+                   again from its top. The text is a fixed string, never a pattern to
+                   match.
     process <pid>  waits until /proc says no process of that number stands; an ended one
                    nothing collected is gone already. Prints how long it waited.
 
@@ -47,6 +50,11 @@ timeout_seconds = 300
 poll_ms = 500
 # How long one ask of another service may take, in seconds.
 ask_seconds = 10
+# How many bytes the reader of a log keeps of what it stands past, to tell a file written anew under the
+# same name from one that only grew: a file emptied where it stood keeps no byte of what the reader
+# expects there, and one replaced by another file is known by its number. The window bounds what every
+# read looks at again, so a long log costs no more than this to try again at each pace.
+window_bytes = 65536
 
 [agency]
 # How the agency service's road is named, each variable read first from the environment, then

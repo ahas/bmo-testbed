@@ -1,9 +1,11 @@
 //! `wait` (docs/boundary.md, 「`wait`」): the one waiting device, each form run as a caller runs it. A
 //! run of the record is waited out to its end and answered with that end's code; a bound that runs out
-//! says what was still waited on and ends 75; the log form reads only lines new since the call; the
-//! process form reads `/proc`; the agency form asks the service's own road, found in the environment or
+//! says what was still waited on and ends 75; the log form reads only lines new since the call, a file
+//! written anew under the same name being read again from its top at every length; the process form
+//! reads `/proc`; the agency form asks the service's own road, found in the environment or
 //! the settings file the data root holds.
 
+use std::cmp::Ordering;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::time::Duration;
@@ -176,6 +178,99 @@ fn ended_ok(run: Child) {
   let done = run.wait_with_output().unwrap();
 
   assert!(done.status.success(), "the writer ended {}", done.status);
+}
+
+// "a file written anew under the same name is read again from its top": the call begun while the old
+// content stood there ends on the line the new content holds, whatever length the rewriting leaves the
+// file at, and whether the old file was emptied where it stood (its number left standing) or another
+// file took its name.
+#[test]
+fn a_file_written_anew_is_read_from_its_top_at_every_length() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  // Every length a rewriting leaves the file at, against what it stood at when the call began.
+  for (relation, old, new) in [
+    ("longer", "run one\n", "run two passed\n"),
+    ("the same length", "run one passed\n", "run two passed\n"),
+    (
+      "shorter",
+      "run one passed, with the earlier run left standing longer\n",
+      "run two passed\n",
+    ),
+  ] {
+    assert_eq!(relation_of(old, new), relation, "{old:?} rewritten to {new:?} is not {relation}");
+
+    for taking_the_name in [false, true] {
+      let folder = tempfile::tempdir().unwrap();
+      let file = folder.path().join("run.log");
+      let staged = folder.path().join("staged.log");
+
+      std::fs::write(&file, old).unwrap();
+      std::fs::write(&staged, new).unwrap();
+
+      // The rewriting waits a moment, so the call first takes its stand at the old content. Emptying
+      // the file where it stands keeps the file; moving another file onto its name does not.
+      let (way, writing) = if taking_the_name {
+        (
+          "another file taking its name",
+          format!("mv -f '{}' '{}'", staged.display(), file.display()),
+        )
+      } else {
+        ("emptied where it stood", format!("cat '{}' > '{}'", staged.display(), file.display()))
+      };
+      let writer = Command::new("sh").arg("-c").arg(format!("sleep 0.3; {writing}")).spawn().unwrap();
+
+      let waited = ran(&mut testbed(
+        &repo,
+        dir.path(),
+        &["wait", "log", &file.display().to_string(), "--for", "run two", "--timeout", "15"],
+      ));
+
+      assert_eq!(waited.code, 0, "a rewriting {relation} by {way}: {}", waited.out);
+      assert!(
+        waited.out.contains(new.trim_end()),
+        "a rewriting {relation} by {way} prints the line it waited for: {}",
+        waited.out
+      );
+      ended_ok(writer);
+    }
+  }
+}
+
+// How a rewriting's new content stands against the content it replaces, in the words a case is named by.
+fn relation_of(old: &str, new: &str) -> &'static str {
+  match old.len().cmp(&new.len()) {
+    Ordering::Less => "longer",
+    Ordering::Equal => "the same length",
+    Ordering::Greater => "shorter",
+  }
+}
+
+// "no line that stood before the call answers it": a file already rewritten when the call began, at
+// the very length the call first sees it at, holds nothing new for that call.
+#[test]
+fn a_file_rewritten_before_the_call_began_answers_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let file = dir.path().join("run.log");
+
+  std::fs::write(&file, "run one passed\n").unwrap();
+  std::fs::write(&file, "run two passed\n").unwrap();
+
+  let waited = ran(&mut testbed(
+    &repo,
+    dir.path(),
+    &["wait", "log", &file.display().to_string(), "--for", "run two", "--timeout", "1"],
+  ));
+
+  assert_eq!(waited.code, 75, "{}", waited.out);
+  assert!(waited.out.contains("saw no new line holding"), "{}", waited.out);
 }
 
 // "a process waited out of the kernel's own record": a killed process answers gone at once, a living one

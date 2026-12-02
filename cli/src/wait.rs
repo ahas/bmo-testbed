@@ -5,6 +5,7 @@
 //! this machine's queue answers a ran-out wait with, so a caller tells still going from done.
 
 use std::io::{Read as _, Seek as _, SeekFrom};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -299,13 +300,65 @@ fn agent(id: i64, bound: Duration) -> u8 {
   }
 }
 
-fn end_of(file: &Path) -> u64 {
-  std::fs::metadata(file).map(|held| held.len()).unwrap_or(0)
+/// Where the reader of a file stands: how far it has read, which file it stands in, and the bytes it
+/// last read. Those bytes tell a file written anew under the same name from one that only grew, at
+/// every length the new writing leaves it at.
+#[derive(Default)]
+struct Standing {
+  /// The device and number of the file the reader last read, which a file written anew under the same
+  /// name differs in; none where no file has been read yet.
+  file: Option<(u64, u64)>,
+  /// How far the reader has read.
+  offset: u64,
+  /// The bytes ending where `offset` stands, at most the policy's window, which the reader expects to
+  /// find standing there again.
+  window: Vec<u8>,
+}
+
+impl Standing {
+  /// Where the reader stands when the call begins: at the end of what the file holds then, keeping the
+  /// bytes before that end, so nothing that stood there before the call answers. A file not written
+  /// yet, or not openable, leaves the reader at its top with nothing kept.
+  fn at(file: &Path) -> Self {
+    let Ok(mut opened) = std::fs::File::open(file) else {
+      return Self::default();
+    };
+    let Ok(held) = opened.metadata() else {
+      return Self::default();
+    };
+
+    let length = held.len();
+    let mut window =
+      read_from(&mut opened, length.saturating_sub(WAIT.numbers.window_bytes)).unwrap_or_default();
+    // What the writer added between the length and the read is not what the reader stands past.
+    window.truncate(window.len().min(length as usize));
+
+    Self {
+      file: Some((held.dev(), held.ino())),
+      offset: length,
+      window,
+    }
+  }
+
+  /// Back to the file's top, with nothing of what was read kept.
+  fn rewound(&mut self) {
+    self.offset = 0;
+    self.window.clear();
+  }
+
+  /// Moving past the whole lines just read, keeping the policy's window of the bytes they end with.
+  fn stood_past(&mut self, ended: &[u8]) {
+    self.offset += ended.len() as u64;
+    self.window.extend_from_slice(ended);
+    let front = self.window.len().saturating_sub(WAIT.numbers.window_bytes as usize);
+    self.window.drain(..front);
+  }
 }
 
 /// A file's lines new since the call: a line holding the fixed text, or a number of new lines, whichever
-/// comes first. A file not written yet is waited for; a file turned back under the read (a fresh log of
-/// the same name) is read again from its top. The text is a fixed string, never a pattern to match.
+/// comes first. A file not written yet is waited for; a file written anew under the same name — emptied
+/// where it stood or replaced by another file, left shorter, the same length or longer — is read again
+/// from its top. The text is a fixed string, never a pattern to match.
 fn log_file(file: &Path, text: Option<&str>, wanted: Option<u64>, bound: Duration) -> u8 {
   let lines = &WAIT.lines;
 
@@ -316,13 +369,13 @@ fn log_file(file: &Path, text: Option<&str>, wanted: Option<u64>, bound: Duratio
   };
 
   let began = Instant::now();
-  let mut offset = end_of(file);
+  let mut standing = Standing::at(file);
   let mut seen: u64 = 0;
   let shown = file.display().to_string();
 
   loop {
     // A file that stands open for no reader yet is a file not written yet: read nothing of it and wait.
-    if let Ok(whole) = new_lines(file, &mut offset) {
+    if let Ok(whole) = new_lines(file, &mut standing) {
       for line in whole {
         seen += 1;
 
@@ -367,28 +420,60 @@ fn log_file(file: &Path, text: Option<&str>, wanted: Option<u64>, bound: Duratio
   }
 }
 
-/// The whole lines written since `offset`, which is moved past them; a last line the writer has not ended
-/// is left for the next read.
-fn new_lines(file: &Path, offset: &mut u64) -> std::io::Result<Vec<String>> {
-  let mut held = std::fs::File::open(file)?;
+/// Everything of the file from `from` to where it ends as the read reaches it.
+fn read_from(opened: &mut std::fs::File, from: u64) -> std::io::Result<Vec<u8>> {
+  opened.seek(SeekFrom::Start(from))?;
+  let mut read = Vec::new();
+  opened.read_to_end(&mut read)?;
 
-  if held.metadata()?.len() < *offset {
-    *offset = 0;
+  Ok(read)
+}
+
+/// The whole lines written since the reader stood there, which is moved past them; a last line the
+/// writer has not ended is left for the next read. Where the reader stands is tried again first: a file
+/// whose device and number differ, one cut short under the read, or one whose kept bytes no longer
+/// stand where the reader left them is read again from its top.
+fn new_lines(file: &Path, standing: &mut Standing) -> std::io::Result<Vec<String>> {
+  let mut opened = std::fs::File::open(file)?;
+  let held = opened.metadata()?;
+  let known = (held.dev(), held.ino());
+
+  // Another file took the name, this one was cut short under the read, or what the reader left there no
+  // longer stands there: at the same length or a longer one, the file was written anew.
+  let anew = standing.file != Some(known)
+    || held.len() < standing.offset
+    || !stands_where_it_stood(&mut opened, standing)?;
+
+  if anew {
+    standing.rewound();
   }
 
-  held.seek(SeekFrom::Start(*offset))?;
-  let mut read = Vec::new();
-  held.read_to_end(&mut read)?;
+  standing.file = Some(known);
+  let read = read_from(&mut opened, standing.offset)?;
   let whole = read.iter().rposition(|byte| *byte == b'\n').map_or(0, |at| at + 1);
-  *offset += whole as u64;
+  let ended = &read[..whole];
+  standing.stood_past(ended);
 
   Ok(
-    read[..whole]
+    ended
       .split(|byte| *byte == b'\n')
       .filter(|line| !line.is_empty())
       .map(|line| String::from_utf8_lossy(line).into_owned())
       .collect(),
   )
+}
+
+/// Whether the bytes the reader kept still stand where it left them, read back from the file. A read
+/// coming up short is not the file the reader left: it was emptied where it stood.
+fn stands_where_it_stood(opened: &mut std::fs::File, standing: &Standing) -> std::io::Result<bool> {
+  if standing.window.is_empty() {
+    return Ok(true);
+  }
+
+  let kept = standing.window.len();
+  let read = read_from(opened, standing.offset - kept as u64)?;
+
+  Ok(read.len() >= kept && read[..kept] == standing.window[..])
 }
 
 /// A process of the machine's own, read out of `/proc` every interval until the kernel says none of that

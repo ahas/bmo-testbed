@@ -24,6 +24,7 @@ pub struct Numbers {
   pub timeout_seconds: u64,
   pub poll_ms: u64,
   pub ask_seconds: u64,
+  pub window_bytes: u64,
 }
 
 #[derive(Debug, Deserialize)]
