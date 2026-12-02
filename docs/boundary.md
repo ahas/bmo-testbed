@@ -281,7 +281,7 @@ bmo-testbed test console [--checkout <dir>] [--timeout <seconds>] [--restart] [-
 ### `passed`
 
 ```
-bmo-testbed passed [--commit <sha>] [--json]
+bmo-testbed passed [--commit <sha>] [--check] [--json]
 ```
 
 - Answers from this machine's record (「The record」) the run of the repository's whole suite a
@@ -289,8 +289,15 @@ bmo-testbed passed [--commit <sha>] [--json]
   order」, step 3): the newest test run of kind `suite` of the repository it is run in that is `whole`,
   begun on the commit, the checkout's `HEAD` by default, with `clean` true, however long ago it began
   while the record keeps it (「The record」), where that run passed. It runs nothing and takes no turn.
-- Prints one line naming the run: its id, the commit, when it began, its checkout and its log.
-  **`--json`** prints the test run (「Members」) instead.
+- **With `--check`** it answers instead the newest test run of kind `check` of the repository begun on the
+  commit with `clean` true that recorded the checkouts its set saw, where that run passed: the change check
+  over several checkouts a close already made. A close of several checkouts reads it, with the run's `set`
+  (「Members」), to tell whether a checkout still owes a check or was checked as it stands. A run written
+  before the record held the checkouts its set saw is none, whatever its state. It runs nothing and takes no
+  turn.
+- Prints one line naming the run: its id, the commit, when it began, its checkout and its log, and for
+  `--check` how many checkouts the set saw. **`--json`** prints the test run (「Members」) instead, whose
+  `set` names each checkout the set saw, its repository, its head and its since.
 - Exits 0 where such a run stands, 1 where none does, the line saying so, and 2 where its words or the
   declaration do not read or the commit names none.
 
@@ -424,11 +431,14 @@ bmo-testbed check dashes <file…> [--write]
   line opening `failing log kept:` before the last line, `log:` (`docs/checks.md`, 「The change check」).
 - **`--checkout`**, given once or more, is the change check over several checkouts (`docs/checks.md`,
   「The change check over several checkouts」): each checkout read from the directory the verb runs in, its
-  since after an `@` where given, each planned by its own declaration and the set run in one wide seat, every
-  line of a checkout's check, its minute line among them, opening with its repository's name and the last
-  lines naming each failed repository and its failed steps; a since that is not an ancestor of its checkout's
-  `HEAD` is refused, exit 2. It is never given with `--since` or files. It exits 1 where any step failed or the placement
-  refuses the set, 2 where a checkout does not read, and 75 where the set was not run. Started outside a
+  since after an `@` where given, each planned by its own declaration, the steps that read the tree alone run
+  over every checkout before any step that runs part of it, and those run checkout by checkout as many
+  checkouts at once as the wide lane has seats, the set taking no seat of its own. A failing step stops the
+  set: no checkout not already under way starts. Every line of a checkout's check, its minute line among them,
+  opens with its repository's name and the last lines name each failed repository and its failed steps; a
+  since that is not an ancestor of its checkout's `HEAD` is refused, exit 2. It is never given with `--since`
+  or files. It exits 1 where any step failed or the placement refuses the set, 2 where a checkout does not
+  read, and 75 where the placed machine could not be reached or brought to the live release. Started outside a
   held turn, a deployment's or a whole run's unit and a placed machine, it goes where the placed machine's
   `combined_order` sends it (「Placement」) and runs there as that testbed's change check over the same
   checkouts, each named by its place from the first checkout's bench and its since by the commit itself;
@@ -970,7 +980,9 @@ keep (`docs/deploy.md`, 「The unit links」).
   `suite`, kind `suite`, a deployment's gate, the daily whole run and the nightly round among them. It is written once
   its turn has come and ended with its counts; a run ending not run from there on ends `not-run`. A change
   check over several checkouts writes one test run of kind `check` for each repository, its checkout, its
-  repository's name and its commit, once the set's turn has come. A run placed elsewhere is written by the
+  repository's name, its commit and the checkouts its set saw, as that repository's own check begins; a
+  checkout the set never started is written nowhere, and one it stopped short of the steps that run the tree
+  ends `not-run`. A run placed elsewhere is written by the
   machine it runs on, a change check over several checkouts among them: its test runs stand in the record of
   the machine that ran its steps, each naming its checkout as it stands there, and none is copied to the
   machine that placed it.
@@ -1074,7 +1086,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   `commit` (the checkout's `HEAD` as the run began, or null where git could not tell), `whole` (boolean
   or null: true for a suite run of every unit, with no range, no word naming a path and no word for the
   runner; false for any other run), `clean` (boolean or null: whether the checkout's tracked files stood
-  unchanged against its `HEAD` as the run began, null where git could not tell), `command` (the words
+  unchanged against its `HEAD` as the run began, null where git could not tell), `set` (a list or null: for a
+  run of kind `check`, every checkout its set saw in the order it was given, each with `repository`, the name
+  its declaration gives, `head`, the commit its `HEAD` stood on, and `since`, the commit its change was read
+  from; null for a run of any other kind and for a check written before the record held it), `command` (the words
   run, as one line), `scope` (string or null), `unitName` (the unit it runs in, from `BMO_DEPLOY_UNIT`,
   or null), `pid`, `state`, `passedCount`, `failedCount`, `skippedCount`, `logPath`, `startedAt`,
   `endedAt` (null while it runs). `whole` and `clean` are null for a run written before the record held

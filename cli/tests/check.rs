@@ -180,7 +180,13 @@ fn a_set_plans_each_checkout_by_its_own_declaration_and_since_and_names_what_fai
   let lines: Vec<&str> = done.out.lines().collect();
 
   assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
-  assert!(done.err.contains("check: 2 checkout(s) in one wide seat: "), "{}", done.err);
+  assert!(
+    done
+      .err
+      .contains("check: 2 checkout(s): their reading steps first, then their heavy steps up to"),
+    "{}",
+    done.err
+  );
   assert!(lines.contains(&&*format!("alpha: check: 2 path(s) changed (since {alpha_base}); 0 test file(s), 0 crate(s) tested, 0 checked, 0 project check(s), 0 tool check(s)")), "{}", done.out);
   assert!(lines.contains(&&*format!("beta: check: 1 path(s) changed (since {beta_since}); 0 test file(s), 0 crate(s) tested, 0 checked, 0 project check(s), 0 tool check(s)")), "{}", done.out);
   assert_ne!(beta_since, beta_base);
@@ -212,6 +218,98 @@ fn a_set_plans_each_checkout_by_its_own_declaration_and_since_and_names_what_fai
   assert_eq!(of("beta").checkout, beta.to_string_lossy());
   assert_eq!(of("beta").commit.as_deref(), Some(&*git(&beta, &["rev-parse", "HEAD"])));
   assert_eq!(of("beta").state, TestRunState::Failed);
+
+  // Each run carries the checkouts the set saw, by repository name and the commits each stood on, so a later
+  // close can tell what a pass was read against.
+  let seen = |name: &str| -> Vec<(String, String, String)> {
+    of(name)
+      .set
+      .clone()
+      .unwrap_or_default()
+      .into_iter()
+      .map(|one| (one.repository, one.head, one.since))
+      .collect()
+  };
+  let expected = vec![
+    ("alpha".to_owned(), git(&alpha, &["rev-parse", "HEAD"]), alpha_base.clone()),
+    ("beta".to_owned(), git(&beta, &["rev-parse", "HEAD"]), beta_since.clone()),
+  ];
+
+  assert_eq!(seen("alpha"), expected, "{:?}", seen("alpha"));
+  assert_eq!(seen("beta"), expected, "{:?}", seen("beta"));
+}
+
+// A checkout whose personal-data quick check finds a home path faults while it only reads the tree, so the set
+// ends before the other checkout runs a step of its own, and the checkout that never started is kept nowhere.
+#[test]
+fn a_fault_found_reading_the_tree_ends_the_set_before_any_checkout_runs_its_own_steps() {
+  use bmo_testbed_client::TestRunsQuery;
+
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let faulted = dir.join("work/faulted");
+  let building = dir.join("base/building");
+  let data = dir.join("data");
+
+  set_checkout(&faulted, "testbed = 0\nname = \"faulted\"\n\n[check]\nquick = [\"personal-data\"]\n");
+  // The sample is put together from parts, as the quick check's own tests put their samples together.
+  std::fs::write(faulted.join("src/held.txt"), ["/", "home", "/", "somebody", "/work\n"].concat())
+    .expect("the file is written");
+  git(&faulted, &["add", "."]);
+  git(&faulted, &["commit", "-q", "-m", "a line holding a home path"]);
+  set_checkout(
+    &building,
+    "testbed = 0\nname = \"building\"\n\n[[check.step]]\nid = \"slow-step\"\ncommand = \"sh -c 'echo ran'\"\n",
+  );
+
+  let done = ran(
+    testbed(&faulted, &data, &["check", "--checkout", ".", "--checkout", "../../base/building"])
+      .env("BMO_TESTBED_PLACED", "1"),
+  );
+
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert!(done.out.contains("faulted: FAILED quick checks · exit 1"), "{}\n{}", done.out, done.err);
+  assert!(!done.out.contains("building: ok slow-step"), "{}", done.out);
+  assert!(!done.out.contains("building: check: 2 path"), "{}", done.out);
+  assert!(done.out.contains("check FAILED: faulted: quick checks"), "{}", done.out);
+
+  let runs = bmo_testbed_record::Record::open(&data)
+    .unwrap()
+    .test_runs(&TestRunsQuery::default())
+    .unwrap()
+    .items;
+
+  assert_eq!(runs.len(), 1, "{runs:?}");
+  assert_eq!(runs[0].repository_name.as_deref(), Some("faulted"));
+}
+
+// One checkout's step that runs the tree and another's that reads it: the reading is said first, whatever order
+// the checkouts were given in.
+#[test]
+fn every_checkouts_reading_step_is_said_before_any_checkout_runs_a_step_of_its_own() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let building = dir.join("work/building");
+  let reading = dir.join("base/reading");
+  let data = dir.join("data");
+
+  set_checkout(
+    &building,
+    "testbed = 0\nname = \"building\"\n\n[[check.step]]\nid = \"own-step\"\ncommand = \"sh -c 'echo ran'\"\n",
+  );
+  set_checkout(&reading, "testbed = 0\nname = \"reading\"\n\n[check]\nquick = [\"personal-data\"]\n");
+
+  let done = ran(
+    testbed(&building, &data, &["check", "--checkout", ".", "--checkout", "../../base/reading"])
+      .env("BMO_TESTBED_PLACED", "1"),
+  );
+  let lines: Vec<&str> = done.out.lines().collect();
+  let said =
+    |wanted: &str| lines.iter().position(|line| line.starts_with(wanted)).expect("the line was said");
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(said("reading: ok quick checks") < said("building: ok own-step"), "{}", done.out);
+  assert!(said("building: check: ") < said("building: ok own-step"), "{}", done.out);
 }
 
 // "a path naming no checkout, two words naming one checkout, a since naming no commit and a since off HEAD's

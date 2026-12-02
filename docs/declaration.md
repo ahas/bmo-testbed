@@ -153,6 +153,7 @@ with an empty reason, is refused.
 | `lane` | string | none | `wide` or `narrow` to run in the testbed's turn; none runs where it stands |
 | `when` | list of globs | every change | The paths that reach this step; a change touching none of them leaves it out |
 | `retry_out_of_memory` | boolean | `false` | Run again where the kernel killed it for want of memory (`docs/testbed.md`, 「Memory」) |
+| `reads_only` | boolean | `false` | The command reads the tree and runs none of it, so a check over several checkouts may run it before any checkout's build (`docs/checks.md`, 「The change check over several checkouts」). A step naming a `lane` is never one, whatever it says here |
 
 A declaration declares no step that type-checks, formats or lints its Cargo workspace's own crates,
 such as `cargo check`, `cargo clippy` or `cargo fmt`, through `cargo` or the Cargo verb and with

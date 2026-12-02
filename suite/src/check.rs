@@ -6,6 +6,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -73,7 +75,8 @@ pub fn default_since(repo: &Repository) -> String {
     .unwrap_or_else(|| "HEAD".to_owned())
 }
 
-// A step run where it stands, at the root or in `dir`.
+// A step of the change's own, run where it stands at the root or in `dir`: a test file, a crate's tests, a
+// project's or a tool's check. Every one of them runs part of the tree.
 fn plain(dir: &str, command: Vec<String>, env: Vec<(String, String)>) -> CheckStep {
   CheckStep {
     id: String::new(),
@@ -81,6 +84,7 @@ fn plain(dir: &str, command: Vec<String>, env: Vec<(String, String)>) -> CheckSt
     command,
     env,
     lane: None,
+    heavy: true,
     retry_out_of_memory: false,
     watched: false,
     covered_by: None,
@@ -279,25 +283,6 @@ pub struct Checked {
   pub failed: Vec<String>,
 }
 
-// The lines of a call as they are made: kept, and each handed to `say` at once.
-struct Lines<'a> {
-  kept: Vec<String>,
-  say: &'a mut dyn FnMut(&str),
-}
-
-impl Lines<'_> {
-  fn push(&mut self, line: String) {
-    (self.say)(&line);
-    self.kept.push(line);
-  }
-
-  fn extend(&mut self, lines: impl IntoIterator<Item = String>) {
-    for line in lines {
-      self.push(line);
-    }
-  }
-}
-
 /// Every step of the plan run to its end through `run`, each one's output appended to `log`, a step the Cargo
 /// workspace check covers not run and said as passed in one line; then, where the tests ran, the `log` verb's
 /// reading of that log through the same `run`. A failing step stops none after it.
@@ -319,99 +304,169 @@ pub fn run_check_saying(
   run: &dyn Fn(&Path, &Step) -> TimedRun,
   say: &mut dyn FnMut(&str),
 ) -> Checked {
-  let words = &SUITE.check;
-  let mut lines = Lines {
-    kept: Vec::new(),
-    say,
-  };
+  let mut going = CheckGoing::start(root, plan, log, say);
 
-  lines.push(fill_shown(
-    &words.heading,
-    &[
-      ("changed", &plan.changed.len()),
-      ("from", &plan.from),
-      ("tests", &plan.touched.tests.len()),
-      ("tested", &plan.touched.tested_crates.len()),
-      ("checked", &plan.touched.checked_crates.len()),
-      ("projects", &plan.touched.projects.len()),
-      ("tools", &plan.touched.tools.len()),
-    ],
-  ));
-  let mut failed = Vec::new();
-  let mut written = String::new();
-  let mut waited_seconds = 0.0;
+  going.run(&plan.steps, run, say);
+  going.finish(run, say)
+}
 
-  for step in &plan.steps {
-    if let Some(by) = step.step.covered_by {
-      let left_out = fill_shown(&words.left_out, &[("name", &step.name), ("by", &by.name())]);
+/// Whether a step runs some of the tree, so a check over several checkouts leaves it for after every
+/// checkout's steps that read it alone (`docs/checks.md`, 「The change check over several checkouts」). A step
+/// the Cargo workspace check covers runs nothing at all, and says so wherever it falls.
+fn runs_the_tree(step: &Step) -> bool {
+  step.step.covered_by.is_none() && step.step.heavy
+}
 
-      written.push_str(&format!("{left_out}\n"));
-      let _ = std::fs::write(log, &written);
-      lines.push(left_out);
-      continue;
-    }
+/// One checkout's check as it goes: its heading said and its log begun afresh, its steps run in groups, and its
+/// end read. A check of one checkout runs its steps in one group; a set of checkouts runs the steps that read
+/// the tree alone in one group and those that run part of it in another, with its own end in between. A failing
+/// step stops none after it, and every line is said as it is made.
+pub struct CheckGoing<'a> {
+  plan: &'a CheckPlan,
+  root: PathBuf,
+  log: PathBuf,
+  lines: Vec<String>,
+  written: String,
+  failed: Vec<String>,
+  waited_seconds: f64,
+}
 
-    let done = run(root, step);
+impl<'a> CheckGoing<'a> {
+  /// The check begun: its heading said, and its log begun afresh, so what stands in it is this run's own.
+  pub fn start(root: &Path, plan: &'a CheckPlan, log: &Path, say: &mut dyn FnMut(&str)) -> Self {
+    let words = &SUITE.check;
+    let mut going = Self {
+      plan,
+      root: root.to_path_buf(),
+      log: log.to_path_buf(),
+      lines: Vec::new(),
+      written: String::new(),
+      failed: Vec::new(),
+      waited_seconds: 0.0,
+    };
 
-    waited_seconds += done.waited_seconds.max(0.0);
-    let logged = fill_shown(
-      &words.logged,
-      &[("name", &step.name), ("command", &step.step.command.join(" ")), ("code", &done.code)],
+    going.said(
+      say,
+      fill_shown(
+        &words.heading,
+        &[
+          ("changed", &plan.changed.len()),
+          ("from", &plan.from),
+          ("tests", &plan.touched.tests.len()),
+          ("tested", &plan.touched.tested_crates.len()),
+          ("checked", &plan.touched.checked_crates.len()),
+          ("projects", &plan.touched.projects.len()),
+          ("tools", &plan.touched.tools.len()),
+        ],
+      ),
     );
+    let _ = std::fs::write(&going.log, &going.written);
+    going
+  }
 
-    written.push_str(&format!("{logged}\n{}\n", done.output));
-    let _ = std::fs::write(log, &written);
+  /// The steps given, in the order they come, each run to its end through `run` and its output appended to
+  /// the log, a step the Cargo workspace check covers not run and said as passed in one line.
+  pub fn run<'steps>(
+    &mut self,
+    steps: impl IntoIterator<Item = &'steps Step>,
+    run: &dyn Fn(&Path, &Step) -> TimedRun,
+    say: &mut dyn FnMut(&str),
+  ) {
+    let words = &SUITE.check;
 
-    let outcome = if done.code == 0 { &words.ok } else { &words.failed };
+    for step in steps {
+      if let Some(by) = step.step.covered_by {
+        let left_out = fill_shown(&words.left_out, &[("name", &step.name), ("by", &by.name())]);
 
-    lines.push(fill_shown(
-      &words.step,
-      &[
-        ("outcome", outcome),
-        ("name", &step.name),
-        ("code", &done.code),
-        ("ran", &format!("{:.0}", done.ran_seconds.max(0.0))),
-        ("waited", &format!("{:.0}", done.waited_seconds.max(0.0))),
-      ],
-    ));
+        self.written.push_str(&format!("{left_out}\n"));
+        let _ = std::fs::write(&self.log, &self.written);
+        self.said(say, left_out);
+        continue;
+      }
 
-    if done.code != 0 {
-      failed.push(step.name.clone());
+      let done = run(&self.root, step);
 
-      // The test files' failures are the log verb's to name; every other step's are read out of its own output.
-      if !step.tests {
-        lines.extend(what_failed(&done.output));
+      self.waited_seconds += done.waited_seconds.max(0.0);
+
+      let logged = fill_shown(
+        &words.logged,
+        &[("name", &step.name), ("command", &step.step.command.join(" ")), ("code", &done.code)],
+      );
+
+      self.written.push_str(&format!("{logged}\n{}\n", done.output));
+      let _ = std::fs::write(&self.log, &self.written);
+
+      let outcome = if done.code == 0 { &words.ok } else { &words.failed };
+
+      self.said(
+        say,
+        fill_shown(
+          &words.step,
+          &[
+            ("outcome", outcome),
+            ("name", &step.name),
+            ("code", &done.code),
+            ("ran", &format!("{:.0}", done.ran_seconds.max(0.0))),
+            ("waited", &format!("{:.0}", done.waited_seconds.max(0.0))),
+          ],
+        ),
+      );
+
+      if done.code != 0 {
+        self.failed.push(step.name.clone());
+
+        // The test files' failures are the log verb's to name; every other step's are read out of its own output.
+        if !step.tests {
+          for line in what_failed(&done.output) {
+            self.said(say, line);
+          }
+        }
       }
     }
   }
 
-  if plan.steps.iter().any(|step| step.tests) {
-    let reading = Step {
-      name: "log".to_owned(),
-      step: plain(".", testbed_line(&["log", &log.to_string_lossy()]), vec![]),
-      tests: false,
-    };
-    let read = run(root, &reading);
+  /// The check ended: where test files ran the `log` verb's reading of the log, a failing check's log kept
+  /// apart from the next run, and the log's own line, each said; what the check came to.
+  pub fn finish(&mut self, run: &dyn Fn(&Path, &Step) -> TimedRun, say: &mut dyn FnMut(&str)) -> Checked {
+    let words = &SUITE.check;
 
-    lines.extend(read.output.lines().map(str::to_owned));
-  }
+    if self.plan.steps.iter().any(|step| step.tests) {
+      let reading = Step {
+        name: "log".to_owned(),
+        step: plain(".", testbed_line(&["log", &self.log.to_string_lossy()]), vec![]),
+        tests: false,
+      };
+      let read = run(&self.root, &reading);
 
-  // The next run of the checkout writes the log afresh, so a failing one is kept apart until another fails.
-  if !failed.is_empty() {
-    let kept = kept_log(log);
+      for line in read.output.lines().map(str::to_owned) {
+        self.said(say, line);
+      }
+    }
 
-    if std::fs::copy(log, &kept).is_ok() {
-      lines.push(fill_shown(&words.kept, &[("path", &local_path(&kept).display())]));
+    // The next run of the checkout writes the log afresh, so a failing one is kept apart until another fails.
+    if !self.failed.is_empty() {
+      let kept = kept_log(&self.log);
+
+      if std::fs::copy(&self.log, &kept).is_ok() {
+        self.said(say, fill_shown(&words.kept, &[("path", &local_path(&kept).display())]));
+      }
+    }
+
+    let failed = std::mem::take(&mut self.failed);
+
+    self.said(say, fill_shown(&words.log, &[("path", &local_path(&self.log).display())]));
+
+    Checked {
+      lines: std::mem::take(&mut self.lines),
+      waited_seconds: self.waited_seconds,
+      code: u8::from(!failed.is_empty()),
+      failed,
     }
   }
 
-  lines.push(fill_shown(&words.log, &[("path", &local_path(log).display())]));
-
-  Checked {
-    lines: lines.kept,
-    waited_seconds,
-    code: u8::from(!failed.is_empty()),
-    failed,
+  fn said(&mut self, say: &mut dyn FnMut(&str), line: String) {
+    say(&line);
+    self.lines.push(line);
   }
 }
 
@@ -433,28 +488,122 @@ pub struct SetChecked {
   pub lines: Vec<String>,
 }
 
-/// Every checkout's check run in turn through `run`, inside the turn its caller holds (docs/checks.md, 「The
-/// change check over several checkouts」): each checkout's lines handed to `say` as they are made, opened with
-/// its repository's name; each checkout kept as one test run through the witness `witness_of` gives it, its counts
-/// those its own log adds up to; each checkout's log appended to the set's `log` as it ends; then a line for each
-/// failed repository naming its failed steps, the set's log kept apart where any failed, and the set's log.
+/// Every checkout's check run through `run` (docs/checks.md, 「The change check over several checkouts」):
+/// first every checkout's steps that read the tree alone, in the order given, then the steps that run part of
+/// it, one checkout to a worker up to the machine's wide seats, each checkout's lines handed to `say` as they
+/// are made, opened with its repository's name. Each checkout begun is kept as one test run through the witness
+/// `witness_of` gives it, its counts those its own log adds up to, and each checkout's log is appended to the
+/// set's `log` as the checkout ends. A failing step stops the set: no checkout not already under way starts,
+/// and a checkout already under way runs to its end; a checkout that never started is kept nowhere. The last
+/// lines name each failed repository and its failed steps, keep the set's log apart where any failed, and name
+/// the set's log.
 pub fn run_set(
   members: &[SetMember],
   log: &Path,
   env: &Env,
-  run: &dyn Fn(&Path, &Step) -> TimedRun,
-  witness_of: &dyn Fn(&Repository) -> Box<dyn RunWitness>,
-  say: &mut dyn FnMut(&str),
+  run: &(dyn Fn(&Path, &Step) -> TimedRun + Sync),
+  witness_of: &(dyn Fn(&Repository) -> Box<dyn RunWitness + Send> + Sync),
+  say: &mut (dyn FnMut(&str) + Send),
 ) -> SetChecked {
-  let words = &SUITE.check;
-  let mut written = String::new();
-  let mut lines = Vec::new();
-  let mut waited_seconds = 0.0;
-  let mut any_failed = false;
+  let shared = SetShared::new(log, members.len(), say);
 
-  let _ = std::fs::write(log, &written);
+  let _ = std::fs::write(log, "");
 
-  for member in members {
+  // Every checkout's reading comes first: a fault in it ends the set while a build of any of them is still
+  // words in a plan and nothing has run.
+  let mut parked: Vec<SetGoing> = Vec::new();
+
+  for (at, member) in members.iter().enumerate() {
+    if shared.stopped() {
+      break;
+    }
+
+    let mut check = SetGoing::begin(at, member, &shared, witness_of, env, log);
+
+    check
+      .going
+      .run(member.plan.steps.iter().filter(|step| !runs_the_tree(step)), run, &mut |line| {
+        shared.tell(&check.repository, line)
+      });
+
+    if !member.plan.steps.iter().any(runs_the_tree) {
+      check.close_out(&shared, run, false);
+    } else if shared.stopped() {
+      check.close_out(&shared, run, true);
+    } else {
+      parked.push(check);
+    }
+  }
+
+  if parked.is_empty() {
+    return shared.end();
+  }
+
+  if shared.stopped() {
+    for mut check in parked {
+      check.close_out(&shared, run, true);
+    }
+
+    return shared.end();
+  }
+
+  // The checkouts that owe a run of the tree go to workers, as many as the wide lane has seats, each taking the
+  // next checkout in the order given and every heavy command under it waiting for its own seat.
+  let waiting = parked.len();
+  let queue = Mutex::new(parked.into_iter());
+  let workers = Lane::Wide.seats(env).max(1).min(waiting);
+
+  std::thread::scope(|scope| {
+    for _ in 0..workers {
+      scope.spawn(|| {
+        loop {
+          if shared.stopped() {
+            break;
+          }
+
+          let Some(mut check) = held(&queue).next() else { break };
+
+          check.going.run(
+            check.member.plan.steps.iter().filter(|step| runs_the_tree(step)),
+            run,
+            &mut |line| shared.tell(&check.repository, line),
+          );
+          check.close_out(&shared, run, false);
+        }
+      });
+    }
+  });
+
+  // A checkout the stop never let start ends not run, the lines of its reading and its own log standing for
+  // all that came of it.
+  while let Some(mut check) = held(&queue).next() {
+    check.close_out(&shared, run, true);
+  }
+
+  shared.end()
+}
+
+/// One checkout of a set as its check goes: its member, the place it was given, the name every line of its
+/// check opens with, its own check as far as it has gone, and the test run it is kept as.
+struct SetGoing<'a> {
+  member: &'a SetMember,
+  at: usize,
+  repository: String,
+  going: CheckGoing<'a>,
+  witness: Box<dyn RunWitness + Send>,
+  begun: Option<i64>,
+}
+
+impl<'a> SetGoing<'a> {
+  /// The checkout begun: its test run written, and its heading said under its repository's name.
+  fn begin(
+    at: usize,
+    member: &'a SetMember,
+    shared: &SetShared<'_>,
+    witness_of: &(dyn Fn(&Repository) -> Box<dyn RunWitness + Send> + Sync),
+    env: &Env,
+    log: &Path,
+  ) -> Self {
     let repository = member.repo.name();
     let witness = witness_of(&member.repo);
     let begun = witness.began(&RunBegun {
@@ -465,64 +614,156 @@ pub fn run_set(
       env,
       whole: false,
     });
-    let checked = run_check_saying(&member.repo.root, &member.plan, &member.log, run, &mut |line| {
-      say(&fill_shown(&words.set_line, &[("repository", &repository), ("line", &line)]));
+    let named = repository.clone();
+    let going = CheckGoing::start(&member.repo.root, &member.plan, &member.log, &mut |line| {
+      shared.tell(&named, line)
     });
-    let own = std::fs::read_to_string(&member.log).unwrap_or_default();
 
-    waited_seconds += checked.waited_seconds;
-    written.push_str(&format!(
-      "{}\n{own}",
-      fill_shown(
-        &words.set_logged,
-        &[("repository", &repository), ("checkout", &member.repo.root.display())]
-      )
-    ));
-    let _ = std::fs::write(log, &written);
+    SetGoing {
+      member,
+      at,
+      repository,
+      going,
+      witness,
+      begun,
+    }
+  }
 
-    if let Some(id) = begun {
-      let tally = tally_of_log(&LANGUAGES, &own).unwrap_or_default();
+  /// The checkout ended: its last lines said and its log read to its end, its own log appended to the set's,
+  /// and its test run ended with the counts that log adds up to. Where another checkout's step stopped the
+  /// set before its own steps that run the tree came to it, it ends not run; a failed step of its own ends it
+  /// failed, wherever the set came to.
+  fn close_out(
+    &mut self,
+    shared: &SetShared<'_>,
+    run: &dyn Fn(&Path, &Step) -> TimedRun,
+    stopped_short: bool,
+  ) {
+    let checked = self.going.finish(run, &mut |line| shared.tell(&self.repository, line));
+    let own = std::fs::read_to_string(&self.member.log).unwrap_or_default();
 
-      witness.ended(
-        id,
-        &RunEnded {
-          verdict: if checked.code == 0 { RunVerdict::Passed } else { RunVerdict::Failed },
-          passed: tally.pass,
-          failed: tally.fail,
-          skipped: tally.skip,
-          ended_at: now_ms(),
+    shared.ended(self.at, &self.repository, &self.member.repo.root, &own, &checked);
+
+    let Some(id) = self.begun else { return };
+    let tally = tally_of_log(&LANGUAGES, &own).unwrap_or_default();
+
+    self.witness.ended(
+      id,
+      &RunEnded {
+        verdict: match (stopped_short, checked.failed.is_empty()) {
+          (false, true) => RunVerdict::Passed,
+          (true, true) => RunVerdict::NotRun,
+          (_, false) => RunVerdict::Failed,
         },
-      );
-    }
+        passed: tally.pass,
+        failed: tally.fail,
+        skipped: tally.skip,
+        ended_at: now_ms(),
+      },
+    );
+  }
+}
 
-    if !checked.failed.is_empty() {
-      any_failed = true;
-      lines.push(fill_shown(
-        &words.set_failed,
-        &[("repository", &repository), ("steps", &checked.failed.join(&words.set_steps_joiner))],
+/// What a set's checkouts hold in common: where a line goes, the one log every checkout's own is appended to
+/// as it ends, the waits added up, the line each failed repository is named on at the place it was given, and
+/// whether a step has failed.
+struct SetShared<'a> {
+  say: Mutex<&'a mut (dyn FnMut(&str) + Send)>,
+  written: Mutex<String>,
+  log: PathBuf,
+  waited: Mutex<f64>,
+  failed: Mutex<Vec<Option<String>>>,
+  stopped: AtomicBool,
+}
+
+impl<'a> SetShared<'a> {
+  fn new(log: &Path, members: usize, say: &'a mut (dyn FnMut(&str) + Send)) -> Self {
+    Self {
+      say: Mutex::new(say),
+      written: Mutex::new(String::new()),
+      log: log.to_path_buf(),
+      waited: Mutex::new(0.0),
+      failed: Mutex::new((0..members).map(|_| None).collect()),
+      stopped: AtomicBool::new(false),
+    }
+  }
+
+  /// One checkout's line, opened with its repository's name and said as it comes.
+  fn tell(&self, repository: &str, line: &str) {
+    (held(&self.say))(&fill_shown(&SUITE.check.set_line, &[("repository", &repository), ("line", &line)]));
+  }
+
+  /// A checkout ended: its log appended to the set's, its waits added to the set's, and its failed steps named
+  /// at the place it was given, which stops every checkout not yet started.
+  fn ended(&self, at: usize, repository: &str, checkout: &Path, own: &str, checked: &Checked) {
+    {
+      let mut written = held(&self.written);
+
+      written.push_str(&format!(
+        "{}\n{own}",
+        fill_shown(
+          &SUITE.check.set_logged,
+          &[("repository", &repository), ("checkout", &checkout.display())]
+        )
       ));
+      let _ = std::fs::write(&self.log, &*written);
+    }
+
+    *held(&self.waited) += checked.waited_seconds;
+
+    if checked.failed.is_empty() {
+      return;
+    }
+
+    self.stopped.store(true, Ordering::Relaxed);
+    held(&self.failed)[at] = Some(fill_shown(
+      &SUITE.check.set_failed,
+      &[
+        ("repository", &repository),
+        ("steps", &checked.failed.join(&SUITE.check.set_steps_joiner)),
+      ],
+    ));
+  }
+
+  fn stopped(&self) -> bool {
+    self.stopped.load(Ordering::Relaxed)
+  }
+
+  /// The set's own last lines: one for each failed repository, in the order its checkouts were given, then the
+  /// set's log kept apart where any failed, and last the set's log.
+  fn end(self) -> SetChecked {
+    let words = &SUITE.check;
+    let log = self.log;
+    let waited_seconds = *held(&self.waited);
+    let mut lines: Vec<String> = held(&self.failed).drain(..).flatten().collect();
+    let any_failed = !lines.is_empty();
+
+    if any_failed {
+      let kept = kept_log(&log);
+
+      if std::fs::copy(&log, &kept).is_ok() {
+        lines.push(fill_shown(&words.kept, &[("path", &local_path(&kept).display())]));
+      }
+    }
+
+    lines.push(fill_shown(&words.log, &[("path", &local_path(&log).display())]));
+
+    for line in &lines {
+      (held(&self.say))(line);
+    }
+
+    SetChecked {
+      code: u8::from(any_failed),
+      waited_seconds,
+      lines,
     }
   }
+}
 
-  if any_failed {
-    let kept = kept_log(log);
-
-    if std::fs::copy(log, &kept).is_ok() {
-      lines.push(fill_shown(&words.kept, &[("path", &local_path(&kept).display())]));
-    }
-  }
-
-  lines.push(fill_shown(&words.log, &[("path", &local_path(log).display())]));
-
-  for line in &lines {
-    say(line);
-  }
-
-  SetChecked {
-    code: u8::from(any_failed),
-    waited_seconds,
-    lines,
-  }
+// A lock held for as long as one line is said or one log appended: a thread that ends on a fault of its own
+// never leaves the set's lines, its log or its seats behind.
+fn held<T>(lock: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+  lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 // What a failing step's output says failed, as the lines under its step line: its totals where a language

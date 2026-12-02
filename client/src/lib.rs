@@ -13,7 +13,7 @@ pub use client::{ClientFailure, TestbedClient};
 pub use error::{ErrorCode, WireError};
 pub use members::{
   CommandRun, Deployment, DeploymentStage, DeploymentState, DeploymentStep, Event, EventKind, Health,
-  LaneName, LogLine, Page, Queue, QueueEntry, Restart, StageName, StepPart, StepState, StopCode, TestRun,
-  TestRunKind, TestRunState,
+  LaneName, LogLine, Page, Queue, QueueEntry, Restart, SeenCheckout, StageName, StepPart, StepState,
+  StopCode, TestRun, TestRunKind, TestRunState,
 };
 pub use queries::{EventsQuery, PageQuery, RestartsQuery, TestRunsQuery};

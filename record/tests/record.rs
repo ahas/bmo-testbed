@@ -5,8 +5,8 @@
 use std::path::Path;
 
 use bmo_testbed_client::{
-  Deployment, DeploymentState, EventKind, PageQuery, RestartsQuery, TestRun, TestRunKind, TestRunState,
-  TestRunsQuery,
+  Deployment, DeploymentState, EventKind, PageQuery, RestartsQuery, SeenCheckout, TestRun, TestRunKind,
+  TestRunState, TestRunsQuery,
 };
 use bmo_testbed_core::policy::record::RECORD;
 use bmo_testbed_record::{EventsRead, GateGround, GatePass, Record, TestRunEnd, record_path};
@@ -20,6 +20,7 @@ fn test_run(checkout: &str, pid: i64) -> TestRun {
     commit: None,
     whole: None,
     clean: None,
+    set: None,
     command: "cargo test".to_owned(),
     scope: Some("scope-1".to_owned()),
     unit_name: None,
@@ -291,6 +292,101 @@ fn suite_run(
 
   record.end_test_run(begun.id, &end).unwrap();
   begun.id
+}
+
+// A change check over the given checkouts of the repository, begun on the commit from a clean tree as many
+// milliseconds ago as asked and ended as asked; its set holds no other checkout.
+fn check_run(
+  record: &mut Record,
+  commit: &str,
+  clean: Option<bool>,
+  set: Option<Vec<&str>>,
+  ago: i64,
+  state: TestRunState,
+) -> i64 {
+  let begun = record
+    .begin_test_run(&TestRun {
+      kind: TestRunKind::Check,
+      repository_name: Some("repository".to_owned()),
+      commit: Some(commit.to_owned()),
+      whole: Some(false),
+      clean,
+      set: set.map(|seen| {
+        seen
+          .into_iter()
+          .map(|repository| SeenCheckout {
+            repository: repository.to_owned(),
+            head: format!("{repository}-head"),
+            since: format!("{repository}-base"),
+          })
+          .collect()
+      }),
+      started_at: bmo_testbed_core::queue::now_ms() - ago,
+      ..test_run("/checkout", own_pid())
+    })
+    .unwrap();
+
+  record
+    .end_test_run(
+      begun.id,
+      &TestRunEnd {
+        state,
+        passed_count: 1,
+        failed_count: 0,
+        skipped_count: 0,
+        ended_at: begun.started_at + 1,
+      },
+    )
+    .unwrap();
+  begun.id
+}
+
+// "with --check the newest change check of the repository begun on the commit from a clean tree that recorded
+// the checkouts its set saw is answered where it passed; a run written before the record held them is none"
+#[test]
+fn the_passed_check_is_the_newest_clean_run_of_the_kind_that_recorded_its_set() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut record = Record::open(dir.path()).unwrap();
+  let found =
+    |record: &Record, commit: &str| record.passed_check("repository", commit).unwrap().map(|run| run.id);
+
+  let passed = check_run(
+    &mut record,
+    "aaa",
+    Some(true),
+    Some(vec!["repository", "base"]),
+    1_000,
+    TestRunState::Passed,
+  );
+
+  assert_eq!(found(&record, "aaa"), Some(passed));
+  assert_eq!(found(&record, "bbb"), None);
+  assert_eq!(found(&record, "ccc"), None);
+  assert_eq!(record.passed_check("another", "aaa").unwrap(), None);
+
+  let answered = record.passed_check("repository", "aaa").unwrap().expect("the run");
+  let seen: Vec<(String, String, String)> = answered
+    .set
+    .expect("the checkouts its set saw")
+    .into_iter()
+    .map(|one| (one.repository, one.head, one.since))
+    .collect();
+
+  assert_eq!(
+    seen,
+    vec![
+      ("repository".to_owned(), "repository-head".to_owned(), "repository-base".to_owned()),
+      ("base".to_owned(), "base-head".to_owned(), "base-base".to_owned()),
+    ]
+  );
+
+  // A failed check, one from a dirty tree, and one written before the record held the set leave none standing,
+  // and a newer one takes the older out of the answer.
+  check_run(&mut record, "aaa", Some(true), Some(vec!["repository"]), 900, TestRunState::Failed);
+  assert_eq!(found(&record, "aaa"), None);
+  // A check written before the record held the set it saw answers nothing, whatever its state.
+  check_run(&mut record, "ddd", Some(true), None, 800, TestRunState::Passed);
+  assert_eq!(found(&record, "ddd"), None);
 }
 
 // "the passed suite a deployment takes is the newest whole run of the repository on the commit from a clean

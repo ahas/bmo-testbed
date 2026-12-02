@@ -689,6 +689,7 @@ command = "cargo clippy --workspace --all-targets --features x -- -D warnings"
       lane: None,
       when: None,
       retry_out_of_memory: false,
+      reads_only: false,
     }
   }
 

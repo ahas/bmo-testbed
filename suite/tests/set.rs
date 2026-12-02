@@ -1,0 +1,376 @@
+//! The change check over several checkouts (docs/checks.md, 「The change check over several checkouts」):
+//! every checkout's steps that read the tree run before any checkout runs a step of its own, those run
+//! checkout by checkout as far as the wide lane has seats, and a failing step stops every checkout not yet
+//! under way, each checkout kept in the record as far as its own run reached.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::turn::{Env, SEATS_VARIABLE};
+use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
+use bmo_testbed_suite::check::{CheckAsk, SetMember, plan, run_set};
+use bmo_testbed_suite::static_check::TimedRun;
+
+fn run_git(at: &Path, args: &[&str]) -> String {
+  let done = Command::new("git")
+    .args(args)
+    .current_dir(at)
+    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+    .env("GIT_CONFIG_SYSTEM", "/dev/null")
+    .env("GIT_AUTHOR_NAME", "Test")
+    .env("GIT_AUTHOR_EMAIL", "test@example.com")
+    .env("GIT_COMMITTER_NAME", "Test")
+    .env("GIT_COMMITTER_EMAIL", "test@example.com")
+    .stdin(Stdio::null())
+    .output()
+    .expect("git runs");
+
+  assert!(done.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&done.stderr));
+  String::from_utf8_lossy(&done.stdout).trim().to_owned()
+}
+
+// A checkout of `name` on its main branch with the declaration given, holding one new file its change reads.
+fn checkout(dir: &Path, name: &str, declaration: &str) -> Repository {
+  std::fs::create_dir_all(dir).unwrap();
+  std::fs::write(dir.join("testbed.toml"), format!("testbed = 0\nname = \"{name}\"\n{declaration}"))
+    .unwrap();
+  run_git(dir, &["init", "-q", "-b", "main"]);
+  run_git(dir, &["add", "-A"]);
+  run_git(dir, &["commit", "-qm", "base"]);
+  std::fs::write(dir.join("page.md"), "a page\n").unwrap();
+
+  let repo = Repository::read(dir).unwrap();
+  let planned = plan(
+    &repo,
+    &CheckAsk {
+      since: Some(run_git(dir, &["rev-parse", "HEAD"])),
+      files: vec![],
+    },
+  )
+  .expect("the change reads");
+
+  assert!(
+    !planned.steps.is_empty(),
+    "{name}: its plan holds no step: {:?}",
+    planned.steps.iter().map(|step| step.name.clone()).collect::<Vec<_>>()
+  );
+  repo
+}
+
+// The set of the checkouts given, each planned since its own `HEAD` and logging beside it.
+fn members(data: &Path, repos: &[Repository]) -> Vec<SetMember> {
+  repos
+    .iter()
+    .map(|repo| {
+      let plan = plan(
+        repo,
+        &CheckAsk {
+          since: Some(run_git(&repo.root, &["rev-parse", "HEAD"])),
+          files: vec![],
+        },
+      )
+      .expect("the change reads");
+
+      SetMember {
+        command: format!("check --checkout {}", repo.root.display()),
+        log: data.join(format!("own-{}.log", repo.name())),
+        plan,
+        repo: repo.clone(),
+      }
+    })
+    .collect()
+}
+
+fn ran(code: i32, output: &str) -> TimedRun {
+  TimedRun {
+    code,
+    signal: None,
+    output: output.to_owned(),
+    waited_seconds: 0.0,
+    ran_seconds: 0.0,
+  }
+}
+
+fn seats(count: usize) -> Env {
+  let mut env = Env::new();
+
+  env.insert(SEATS_VARIABLE.to_owned(), count.to_string());
+  env
+}
+
+// Every checkout's run in the record: its repository's name, and where it came to.
+#[derive(Clone, Default)]
+struct Kept(Arc<Mutex<Vec<(String, String)>>>);
+
+impl Kept {
+  fn of(&self, repository: &str) -> Vec<String> {
+    self
+      .0
+      .lock()
+      .unwrap()
+      .iter()
+      .filter(|(kept, _)| kept == repository)
+      .map(|(_, said)| said.clone())
+      .collect()
+  }
+}
+
+// One checkout's run, kept under the name its set knows it by.
+struct KeptOf {
+  kept: Kept,
+  name: String,
+}
+
+impl RunWitness for KeptOf {
+  fn began(&self, _: &RunBegun<'_>) -> Option<i64> {
+    self.kept.0.lock().unwrap().push((self.name.clone(), "began".to_owned()));
+    Some(1)
+  }
+
+  fn ended(&self, _: i64, end: &RunEnded) {
+    let verdict = match end.verdict {
+      RunVerdict::Passed => "passed",
+      RunVerdict::Failed => "failed",
+      RunVerdict::NotRun => "not-run",
+    };
+    self.kept.0.lock().unwrap().push((self.name.clone(), verdict.to_owned()));
+  }
+}
+
+// Who asked what of the injected run: the checkout's name, the step's name, and whether it runs the tree.
+type Asked = (String, String, bool);
+
+struct AskedFor {
+  named: Vec<(PathBuf, String)>,
+  asked: Arc<Mutex<Vec<Asked>>>,
+}
+
+impl AskedFor {
+  fn of(&self, root: &Path) -> String {
+    self
+      .named
+      .iter()
+      .find(|(known, _)| known == root)
+      .map(|(_, name)| name.clone())
+      .unwrap_or_default()
+  }
+}
+
+fn names_of(set: &[SetMember]) -> Vec<(PathBuf, String)> {
+  set.iter().map(|member| (member.repo.root.clone(), member.repo.name())).collect()
+}
+
+// "the steps that read the tree come first, over every checkout", and they run "as many checkouts at once as
+// the wide lane has seats": every heavy step waits until a second one stands beside it, so a set run one
+// checkout at a time answers nothing on the join.
+#[test]
+fn every_checkouts_reading_steps_run_first_and_the_checkouts_run_their_own_steps_at_once() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+
+  let declared = "[check]\nquick = [\"layout\"]\n\n[[check.step]]\nid = \"own-step\"\ncommand = \"x\"\n";
+  let alpha = checkout(&dir.path().join("alpha"), "alpha", declared);
+  let beta = checkout(&dir.path().join("beta"), "beta", declared);
+  let set = members(&data, &[alpha, beta]);
+  let named = names_of(&set);
+  let asked = Arc::new(Mutex::new(Vec::<Asked>::new()));
+  let for_whom = AskedFor {
+    named: named.clone(),
+    asked: asked.clone(),
+  };
+  let together = Arc::new((Mutex::new(0_usize), Condvar::new()));
+  let joined = Arc::new(AtomicUsize::new(0));
+  let kept = Kept::default();
+  let mut said: Vec<String> = Vec::new();
+  let checked = run_set(
+    &set,
+    &data.join("set.log"),
+    &seats(2),
+    &|root, step| {
+      let name = for_whom.of(root);
+
+      for_whom.asked.lock().unwrap().push((name.clone(), step.name.clone(), step.step.heavy));
+
+      if !step.step.heavy {
+        return ran(0, "read\n");
+      }
+
+      let (standing, arrived) = &*together;
+      let mut how_many = standing.lock().unwrap();
+      let waiting = Instant::now();
+
+      *how_many += 1;
+
+      if *how_many >= 2 {
+        joined.fetch_add(1, Ordering::Relaxed);
+      }
+
+      while *how_many < 2 && waiting.elapsed() < Duration::from_secs(10) {
+        let (again, _) = arrived.wait_timeout(how_many, Duration::from_millis(200)).unwrap();
+
+        how_many = again;
+      }
+
+      drop(how_many);
+      arrived.notify_all();
+      ran(0, "own\n")
+    },
+    &|repo| {
+      Box::new(KeptOf {
+        kept: kept.clone(),
+        name: named
+          .iter()
+          .find(|(known, _)| *known == repo.root)
+          .map(|(_, name)| name.clone())
+          .unwrap(),
+      })
+    },
+    &mut |line| said.push(line.to_owned()),
+  );
+
+  assert_eq!(checked.code, 0, "{said:?}");
+
+  let asked = asked.lock().unwrap();
+  let first_heavy = asked.iter().position(|(_, _, heavy)| *heavy).expect("a step ran the tree");
+
+  // Both checkouts read the tree, and only then does either run a step of its own.
+  assert_eq!(first_heavy, 2, "{asked:?}");
+  assert!(asked[..2].iter().all(|(_, _, heavy)| !*heavy), "{asked:?}");
+  assert_eq!(joined.load(Ordering::Relaxed), 1, "no two checkouts ran a step at once: {asked:?}");
+  assert!(said.iter().any(|line| line.starts_with("log: ")), "{said:?}");
+  assert_eq!(kept.of("alpha"), ["began".to_owned(), "passed".to_owned()], "{said:?}");
+  assert_eq!(kept.of("beta"), ["began".to_owned(), "passed".to_owned()], "{said:?}");
+}
+
+// "a failing step stops the set" and "a checkout begun but stopped short of the steps that run the tree ends
+// not run": with one seat the failing checkout goes first, and the other never starts.
+#[test]
+fn a_failing_step_stops_the_checkouts_not_yet_under_way_and_ends_them_not_run() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+
+  let declared = "[[check.step]]\nid = \"own-step\"\ncommand = \"x\"\n";
+  let failing = checkout(&dir.path().join("failing"), "failing", declared);
+  let standing = checkout(&dir.path().join("standing"), "standing", declared);
+  let set = members(&data, &[failing, standing]);
+  let named = names_of(&set);
+  let asked = Arc::new(Mutex::new(Vec::<Asked>::new()));
+  let for_whom = AskedFor {
+    named: named.clone(),
+    asked: asked.clone(),
+  };
+  let kept = Kept::default();
+  let mut said: Vec<String> = Vec::new();
+  let checked = run_set(
+    &set,
+    &data.join("set.log"),
+    &seats(1),
+    &|root, step| {
+      let name = for_whom.of(root);
+
+      for_whom.asked.lock().unwrap().push((name.clone(), step.name.clone(), step.step.heavy));
+      ran(if name == "failing" { 3 } else { 0 }, "ran\n")
+    },
+    &|repo| {
+      Box::new(KeptOf {
+        kept: kept.clone(),
+        name: named
+          .iter()
+          .find(|(known, _)| *known == repo.root)
+          .map(|(_, name)| name.clone())
+          .unwrap(),
+      })
+    },
+    &mut |line| said.push(line.to_owned()),
+  );
+
+  assert_eq!(checked.code, 1, "{said:?}");
+  assert_eq!(
+    asked.lock().unwrap().as_slice(),
+    &[("failing".to_owned(), "own-step".to_owned(), true)],
+    "a stopped set ran another checkout's step"
+  );
+  assert!(said.iter().any(|line| line == "check FAILED: failing: own-step"), "{said:?}");
+  assert!(!said.iter().any(|line| line.starts_with("standing: FAILED")), "{said:?}");
+  assert_eq!(kept.of("failing"), ["began".to_owned(), "failed".to_owned()], "{said:?}");
+  assert_eq!(kept.of("standing"), ["began".to_owned(), "not-run".to_owned()], "{said:?}");
+
+  // Each checkout begun wrote its own log, and the set's log holds both.
+  let set_log = std::fs::read_to_string(data.join("set.log")).expect("the set's log");
+
+  assert!(set_log.contains("==== failing ("), "{set_log}");
+  assert!(set_log.contains("==== standing ("), "{set_log}");
+}
+
+// A checkout whose plan runs the tree nowhere ends with its reading alone, and the set's lines come in the
+// order its checkouts were given.
+#[test]
+fn a_checkout_that_only_reads_the_tree_ends_where_its_reading_ends() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+
+  let reading = checkout(&dir.path().join("reading"), "reading", "[check]\nquick = [\"layout\"]\n");
+  let building = checkout(
+    &dir.path().join("building"),
+    "building",
+    "[check]\nquick = [\"layout\"]\n\n[[check.step]]\nid = \"own-step\"\ncommand = \"x\"\n",
+  );
+  let set = members(&data, &[reading, building]);
+  let named = names_of(&set);
+  let asked = Arc::new(Mutex::new(Vec::<Asked>::new()));
+  let for_whom = AskedFor {
+    named: named.clone(),
+    asked: asked.clone(),
+  };
+  let kept = Kept::default();
+  let mut said: Vec<String> = Vec::new();
+  let checked = run_set(
+    &set,
+    &data.join("set.log"),
+    &seats(3),
+    &|root, step| {
+      for_whom
+        .asked
+        .lock()
+        .unwrap()
+        .push((for_whom.of(root), step.name.clone(), step.step.heavy));
+      ran(0, "")
+    },
+    &|repo| {
+      Box::new(KeptOf {
+        kept: kept.clone(),
+        name: named
+          .iter()
+          .find(|(known, _)| *known == repo.root)
+          .map(|(_, name)| name.clone())
+          .unwrap(),
+      })
+    },
+    &mut |line| said.push(line.to_owned()),
+  );
+
+  assert_eq!(checked.code, 0, "{said:?}");
+  assert_eq!(
+    asked
+      .lock()
+      .unwrap()
+      .iter()
+      .map(|(name, step, _)| (name.as_str(), step.as_str()))
+      .collect::<Vec<_>>(),
+    vec![("reading", "quick checks"), ("building", "quick checks"), ("building", "own-step")]
+  );
+  assert_eq!(kept.of("reading"), ["began".to_owned(), "passed".to_owned()], "{said:?}");
+  assert_eq!(kept.of("building"), ["began".to_owned(), "passed".to_owned()], "{said:?}");
+  assert!(!said.iter().any(|line| line.contains("check FAILED")), "{said:?}");
+  assert_eq!(said.last().map(|line| line.starts_with("log: ")), Some(true), "{said:?}");
+}
