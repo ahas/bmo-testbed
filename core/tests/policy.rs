@@ -3,6 +3,7 @@ use std::sync::LazyLock;
 use bmo_testbed_core::policy::answer::ANSWER;
 use bmo_testbed_core::policy::backups::BACKUPS;
 use bmo_testbed_core::policy::close_line::CLOSE_LINE;
+use bmo_testbed_core::policy::console::CONSOLE;
 use bmo_testbed_core::policy::count::COUNT;
 use bmo_testbed_core::policy::daily::DAILY;
 use bmo_testbed_core::policy::declaration::DECLARATION;
@@ -24,6 +25,7 @@ use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::supervise::SUPERVISE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::versions::VERSIONS;
+use bmo_testbed_core::policy::wait::WAIT;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 
 // "every part of the policy reads as its type": each file met once, so one that does not read fails here
@@ -53,6 +55,8 @@ fn every_part_reads_as_its_type() {
   LazyLock::force(&VERSIONS);
   LazyLock::force(&INSTALL);
   LazyLock::force(&SUPERVISE);
+  LazyLock::force(&WAIT);
+  LazyLock::force(&CONSOLE);
 
   assert_eq!(ANSWER.ceiling_chars, 30_000);
   assert_eq!(SUITE.lines.mark, "suite:");

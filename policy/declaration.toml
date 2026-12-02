@@ -70,3 +70,9 @@ duplicate_step = "two steps are named {id}"
 # {name} is the crate an exception to the shared versions is for.
 no_reason = "the exception for {name} gives no reason"
 empty_exception = "the exception for {name} names neither the line written instead nor the versions locked instead"
+# The console's ready read: how the verb is to be told the console answers.
+no_ready = "the console names how it answers ready: ready_url or ready_port"
+two_ready = "the console names one way to answer ready, ready_url or ready_port, not both"
+zero_port = "a ready port is a real port, at least 1"
+half_console = "the console's up and down commands are named together or not at all"
+restart_alone = "a console restart restarts a console this declaration brings up and takes down"

@@ -69,6 +69,9 @@ pub struct Declaration {
   pub build: Build,
   #[serde(default)]
   pub deploy: Deploy,
+  /// `[console]`: the browser console the `test console` verb brings up around the files it runs; none
+  /// has none, and the verb is refused.
+  pub console: Option<Console>,
   #[serde(default)]
   pub runner: Runner,
   #[serde(default)]
@@ -104,6 +107,7 @@ impl Default for Declaration {
       check: Check::default(),
       build: Build::default(),
       deploy: Deploy::default(),
+      console: None,
       runner: Runner::default(),
       events: Events::default(),
       artifact: None,
@@ -538,6 +542,34 @@ pub struct DeployConsole {
   pub reach: String,
 }
 
+/// `[console]`: the repository's browser console the `test console` verb brings up, waits ready, runs the
+/// files it is given through, and takes down again (docs/declaration.md, 「`[console]`」).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Console {
+  /// Brings the console up, run through `sh -c` from the root; none means the console stands elsewhere and
+  /// this testbed never starts or stops it.
+  pub up: Option<String>,
+  /// Takes the console down, run through `sh -c` from the root; named with `up`, or not at all.
+  pub down: Option<String>,
+  /// The URL the verb reads: it answers ready once the console answers it with a status below 400. Named
+  /// instead of `ready_port`.
+  pub ready_url: Option<String>,
+  /// The loopback port the verb dials: it answers ready once a connection to it is accepted. Named instead
+  /// of `ready_url`.
+  pub ready_port: Option<u16>,
+  /// Brings the console down and up again as one command; the default is `down` then `up`.
+  pub restart: Option<String>,
+}
+
+impl Console {
+  /// Whether the console is kept standing outside this testbed: declared with its ready read alone, so
+  /// nobody here starts or stops it.
+  pub fn stands_elsewhere(&self) -> bool {
+    self.up.is_none()
+  }
+}
+
 /// `[deploy.backup]`: the backup a deployment takes.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -731,6 +763,28 @@ impl Declaration {
 
     if self.deploy.root.is_some() && self.deploy.data_root.is_none() {
       return Some(("deploy.root", why.needs_data_root.clone()));
+    }
+
+    if let Some(console) = &self.console {
+      if console.ready_url.is_none() && console.ready_port.is_none() {
+        return Some(("console", why.no_ready.clone()));
+      }
+
+      if console.ready_url.is_some() && console.ready_port.is_some() {
+        return Some(("console", why.two_ready.clone()));
+      }
+
+      if console.ready_port == Some(0) {
+        return Some(("console", why.zero_port.clone()));
+      }
+
+      if console.up.is_some() != console.down.is_some() {
+        return Some(("console", why.half_console.clone()));
+      }
+
+      if console.restart.is_some() && console.up.is_none() {
+        return Some(("console", why.restart_alone.clone()));
+      }
     }
 
     let shared = [

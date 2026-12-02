@@ -16,6 +16,7 @@ use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::silence::Silence;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TurnAsk, process_env, take_turn};
+use bmo_testbed_core::verb::local_path;
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 use sha2::{Digest, Sha256};
 
@@ -400,11 +401,11 @@ pub fn run_check_saying(
     let kept = kept_log(log);
 
     if std::fs::copy(log, &kept).is_ok() {
-      lines.push(fill_shown(&words.kept, &[("path", &kept.display())]));
+      lines.push(fill_shown(&words.kept, &[("path", &local_path(&kept).display())]));
     }
   }
 
-  lines.push(fill_shown(&words.log, &[("path", &log.display())]));
+  lines.push(fill_shown(&words.log, &[("path", &local_path(log).display())]));
 
   Checked {
     lines: lines.kept,
@@ -507,11 +508,11 @@ pub fn run_set(
     let kept = kept_log(log);
 
     if std::fs::copy(log, &kept).is_ok() {
-      lines.push(fill_shown(&words.kept, &[("path", &kept.display())]));
+      lines.push(fill_shown(&words.kept, &[("path", &local_path(&kept).display())]));
     }
   }
 
-  lines.push(fill_shown(&words.log, &[("path", &log.display())]));
+  lines.push(fill_shown(&words.log, &[("path", &local_path(log).display())]));
 
   for line in &lines {
     say(line);

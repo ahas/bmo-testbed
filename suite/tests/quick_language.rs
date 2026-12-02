@@ -218,7 +218,7 @@ fn refuses_a_file_holding_more_foreign_lines_than_the_ledger_allows_a_file_it_do
   let fix = "write it in English, or move it out of the code";
 
   assert_eq!(
-    checkout_language_in_code(dir.path(), &dir.path().join("ledger.json"), "ledger.json").unwrap(),
+    checkout_language_in_code(dir.path(), Some(&dir.path().join("ledger.json")), "ledger.json").unwrap(),
     LanguageInCode {
       files: 3,
       findings: vec![format!("app/grown.ts: 2 {over} 1: {fix}"), format!("app/new.ts: 1 {over} 0: {fix}"),],
@@ -242,7 +242,7 @@ fn passes_a_file_holding_fewer_counts_it_below_and_settling_lowers_it_and_never_
   let at = dir.path().join("ledger.json");
 
   assert_eq!(
-    checkout_language_in_code(dir.path(), &at, "ledger.json").unwrap(),
+    checkout_language_in_code(dir.path(), Some(&at), "ledger.json").unwrap(),
     LanguageInCode {
       files: 2,
       findings: vec![

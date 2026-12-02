@@ -1,0 +1,66 @@
+# `bmo test console` (docs/boundary.md, 「`test console`」): the one browser-console verb's usage, numbers
+# and lines. The lines name the stage that stands or failed, so a caller tells a dead console from a failed
+# test. Each `{name}` is filled with what it names.
+
+[words]
+# Printed by `test console --help`. {verb} is the binary's name, {ready_seconds} the default bound of the
+# wait for ready, {poll_ms} the interval between probes.
+usage = """
+usage: {verb} test console [--checkout <dir>] [--timeout <seconds>] [--restart] [--keep]
+       -- <test files...>
+
+    One browser-console verb: bring the console up, wait until it answers ready, run the
+    files through the same path test suite takes - the machine's queue, the repository's
+    own runners, the browser tally and the run's log - print the tally and every log's
+    absolute local path, and take the console down again.
+
+    The console is the repository's declaration's [console]: up and down commands, and one
+    ready read - a URL that answers HTTP below 400, or a loopback port that accepts a
+    connection. A console declared with its ready read alone stands elsewhere: it is
+    checked, never started or stopped here, and --restart is refused for it.
+
+    --checkout names the checkout (the current one by default); --timeout bounds each wait
+    for ready, default {ready_seconds} seconds, probed every {poll_ms} milliseconds. A
+    console brought up that does not answer within the bound is taken down and brought up
+    once more before the verb fails. --restart goes down and up before the files run even
+    where the console answers already; --keep leaves it standing after them.
+
+    Every failure names the stage that failed - ready, up, restart, down, or run - and
+    prints the console log's absolute path. Ends 0 where the files passed, the run's own
+    code where they did not, 1 where the console would not come, 2 where the words or the
+    declaration do not read.
+    """
+
+[numbers]
+# The default bound of each wait for the console to answer ready, in seconds: five minutes, long
+# enough for a cold development server's first start on a loaded machine.
+ready_seconds = 300
+# The interval between probes of the ready read, in milliseconds.
+poll_ms = 500
+# How long one read of a ready URL may take, in seconds.
+ask_seconds = 5
+
+[lines]
+# The verb's every line opens with this mark.
+mark = "console:"
+# {url} the ready URL, {port} the ready port.
+probing = "console: probing the console at {read}"
+up = "console: bringing the console up"
+ready = "console: the console answers ready"
+waiting = "console: waiting for the console to answer ready, {seconds}s at most"
+# A console that was brought up but did not answer: taken down and brought up once more.
+half_start = "console: the console did not answer within {seconds}s; it is taken down and brought up once more"
+restart = "console: restarting the console"
+down = "console: taking the console down"
+down_done = "console: the console is taken down"
+kept = "console: the console is left standing (--keep)"
+elsewhere = "console: the console stands elsewhere: nobody here starts or stops it"
+no_declaration = "console: the repository declares no [console] for the files to run against"
+restart_elsewhere = "console: --restart restarts nothing: the console stands elsewhere"
+# A stage that failed: {stage} which one, {log} the console log's absolute path.
+failed = "console: {stage} failed; console log: {log}"
+# The tally and the logs, at the end: {passed} {failed} {skipped}, {log} the run's log,
+# {console_log} the console log, both absolute.
+tally = "console: {passed} passed, {failed} failed, {skipped} skipped"
+run_log = "console: run log: {path}"
+console_log = "console: console log: {path}"

@@ -124,16 +124,28 @@ pub fn status_lines(close_line: Option<&Path>) -> Vec<String> {
   lines
 }
 
-/// The data root a run's log goes under: the one `BMO_DATA_DIR` names, or this machine's.
-pub fn data_root() -> PathBuf {
-  data_root_named(std::env::var_os("BMO_DATA_DIR").as_deref(), std::env::var_os("HOME").as_deref())
+/// The path as an absolute one of this machine, so a printed path never leaves the caller to work out the
+/// standing of: a relative path is read from the directory the verb runs in, and what `.` and `..` come to
+/// the filesystem settles. Every log path a verb prints is said this way.
+pub fn local_path(path: &Path) -> PathBuf {
+  std::path::absolute(path).unwrap_or_else(|_| std::env::current_dir().unwrap_or_default().join(path))
 }
 
-/// The data root the environment `env` names: its `BMO_DATA_DIR`, or the one under its `HOME`.
+/// The data root a run's log goes under: the one `BMO_DATA_DIR` names, or this machine's, always as an
+/// absolute path of this machine so a log path printed from it needs no standing to work out.
+pub fn data_root() -> PathBuf {
+  local_path(&data_root_named(
+    std::env::var_os("BMO_DATA_DIR").as_deref(),
+    std::env::var_os("HOME").as_deref(),
+  ))
+}
+
+/// The data root the environment `env` names: its `BMO_DATA_DIR`, or the one under its `HOME`, as an
+/// absolute path of this machine.
 pub fn data_root_of(env: &Env) -> PathBuf {
   let named = |key: &str| env.get(key).map(std::ffi::OsStr::new);
 
-  data_root_named(named("BMO_DATA_DIR"), named("HOME"))
+  local_path(&data_root_named(named("BMO_DATA_DIR"), named("HOME")))
 }
 
 fn data_root_named(named: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> PathBuf {

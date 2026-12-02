@@ -230,6 +230,51 @@ screen declares no such table.
 | `profile` | string | none | The AWS command's profile for the remote |
 | `keep` | integer | 5 | How many backups stand remotely |
 
+## `[console]`: the browser console `test console` runs against
+
+The table's presence says the repository has a browser console to run its browser test files against —
+a development server, or an application standing on this machine. The `test console` verb brings it up,
+waits until it answers ready, runs the files it is given through the suite's own path, and takes it
+down again (`docs/boundary.md`, 「`test console`」). A repository with no such console declares no
+table, and the verb is refused there.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `up` | command | none | Brings the console up, run through `sh` from the root. It ends once the console has begun coming up; the verb waits for readiness after it, as for a deployment's health. Named with `down`, or not at all |
+| `down` | command | none | Takes the console down, run through `sh` from the root |
+| `ready_url` | URL | none | How the console answers ready, first way: the verb reads the URL and the console is ready once it answers HTTP with a status below 400 |
+| `ready_port` | integer | none | How the console answers ready, second way: a port on this machine's loopback, and the console is ready once a connection to it is accepted. Exactly one of the two ready keys stands |
+| `restart` | command | none | Brings the console down and up again as one command, where one command does it better than the two declared ones; default: `down` then `up` |
+
+- **A console declared with its ready read alone — no `up`, no `down` — stands elsewhere:** other hands
+  keep it up, and the verb only reads it. It is never started or stopped there, the taking-down and
+  `--restart` being nobody's; `--keep` changes nothing of it.
+- **Readiness is what the ready key answers, and nothing else.** A `ready_url` answered with a redirect
+  or a page is ready (the status is below 400); a refused connection or a read that times out is not. A
+  `ready_port` is answered by the operating system the moment it admits a connection, whether or not
+  the application behind it has finished coming up — a repository whose tests need a served page rather
+  than a listening socket declares `ready_url`.
+
+### An example: a Nuxt repository whose Playwright tests drive its dev server
+
+The repository declares `bun` and `browser` as its languages, its `[test] browser` globs reach the
+Playwright specs under `tests/e2e/`, and the console table stands so:
+
+| Key | Value |
+|---|---|
+| `up` | `nohup bun run dev >/dev/null 2>&1 &` — the backgrounded dev server, its own output left to the console log the verb keeps |
+| `down` | `pkill -f 'nuxt dev' || true` — the dev server ended, no fault where none was standing |
+| `ready_url` | `http://127.0.0.1:3000/` — the page answers once Nuxt has finished its first build, which is the wait the tests may not skip |
+
+A close then runs the browser specs with
+`bmo test console -- tests/e2e/home.spec.ts tests/e2e/checkout.spec.ts`: the verb probes the declared
+ready read first, brings the dev server up where `127.0.0.1:3000` does not answer, runs the two files one at a
+time as browser files through the machine's queue, prints the tally beside the absolute paths of its
+run log and its console log, and takes the dev server down — every step said on its own line, and a
+console that answers nothing after being brought up once more ending the call on the `ready` stage
+rather than waiting on a dead server. Where the same repository's console is kept standing by a
+service, the declaration keeps the `ready_url` row alone.
+
 ## `[artifact]`: the release an artifact carries
 
 The paths of the release an artifact keeps beside the ones every artifact keeps, the paths under them it leaves out,

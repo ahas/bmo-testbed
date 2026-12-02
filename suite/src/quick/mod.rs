@@ -120,7 +120,7 @@ pub fn language_check(repo: &Repository, env: &Env) -> Checked {
   };
   let named = repo.declaration.check.language_ledger.as_deref().unwrap_or(Path::new(""));
   let (faults, clean) =
-    match language::checkout_language_in_code(&repo.root, &ledger, &named.to_string_lossy()) {
+    match language::checkout_language_in_code(&repo.root, Some(&ledger), &named.to_string_lossy()) {
       Ok(found) => {
         let clean = if found.below == 0 {
           counted(&words.clean, found.files)
@@ -137,6 +137,33 @@ pub fn language_check(repo: &Repository, env: &Env) -> Checked {
     };
 
   Checked::of(&name, &faults, &clean)
+}
+
+/// The language check over the checkout, held to the declared ledger where the declaration names one
+/// and to none where it names none: no ledger allows no line with a letter that is not English in any
+/// file. The close's pre-check runs it so, where the plain part is refused for want of a declared
+/// ledger (docs/checks.md, 「The close's pre-check」).
+pub fn language_check_whole(repo: &Repository, env: &Env) -> Checked {
+  let words = &QUICK_CHECKS.language;
+
+  if repo.declaration.check.language_ledger.is_some() {
+    return language_check(repo, env);
+  }
+
+  let found = match language::checkout_language_in_code(&repo.root, None, "") {
+    Ok(found) => found,
+    Err(why) => return Checked::of(QuickCheck::Language.name(), &[why], ""),
+  };
+  let clean = if found.below == 0 {
+    counted(&words.clean, found.files)
+  } else {
+    fill_marks(
+      &words.below,
+      &[("count", &found.files.to_string()), ("below", &found.below.to_string())],
+    )
+  };
+
+  Checked::of(QuickCheck::Language.name(), &found.findings, &clean)
 }
 
 /// The layout check over the checkout.

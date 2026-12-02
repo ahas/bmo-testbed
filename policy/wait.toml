@@ -1,0 +1,97 @@
+# `bmo wait` (docs/boundary.md, 「`wait`」): the one waiting device's usage, numbers, the road to the
+# agency service, and the lines it ends on. Harnesses and callers read these lines, so they are English.
+# Each `{name}` is filled with what it names.
+
+[words]
+# The single statement of the device, printed by `wait --help`. {verb} is the binary's name,
+# {poll_ms} the fixed interval between reads, {timeout_seconds} the default bound, {timeout_code} the
+# code a wait that ran out ends on, and {env_file} the settings file under the data root.
+usage = """
+usage: {verb} wait run <id> [--timeout <seconds>]
+   or: {verb} wait agent <run-id> [--timeout <seconds>]
+   or: {verb} wait log <file> [--for <text>] [--lines <n>] [--timeout <seconds>]
+   or: {verb} wait process <pid> [--timeout <seconds>]
+
+    One waiting device: it waits one thing out, says what it waited for, and ends.
+    A background job, a delegated run, a log line, a process the job made: every form
+    reads again every {poll_ms} milliseconds and sleeps between reads; that sleeping is
+    the device working, not polling to be replaced by anything else.
+
+    run <id>       a run of this machine's record, the id the run verb's --json testRunId
+                   names: waited out to its end; prints its end, the exit code its state
+                   answers with, and its log's absolute path.
+    agent <run-id> a run the agency service keeps in its ledger: asked over the service's
+                   own road until it leaves a going state. The road is AGENCY_ADDRESS or
+                   BMO_AGENCY_URL, else the loopback port AGENCY_CONTROL_PORT, each from
+                   the environment or {env_file} under the data root; the token is
+                   AGENCY_CONTROL_TOKEN, else the file AGENCY_CONTROL_TOKEN_FILE names.
+                   A run the ledger does not hold yet is waited on as absent.
+    log <file>     waits for a line new since the call to hold the fixed text --for names,
+                   or for --lines <n> new lines to arrive, whichever comes first; prints
+                   what it waited for. A file not written yet is waited for; the text is
+                   a fixed string, never a pattern to match.
+    process <pid>  waits until /proc says no process of that number stands; an ended one
+                   nothing collected is gone already. Prints how long it waited.
+
+    Every form takes --timeout <seconds>, default {timeout_seconds}. Where a wait runs out
+    it prints one line naming what was still waited on and its last state and ends on
+    {timeout_code} - the code this machine's queue already answers a ran-out wait with -
+    so a caller tells still going from done (0) and from failure (any other code).
+    """
+
+[numbers]
+# The default bound of every wait, in seconds: five minutes, a few minutes at which a step that
+# is going ought to have said something.
+timeout_seconds = 300
+# The fixed interval a wait sleeps between its reads, in milliseconds.
+poll_ms = 500
+# How long one ask of another service may take, in seconds.
+ask_seconds = 10
+
+[agency]
+# How the agency service's road is named, each variable read first from the environment, then
+# from the settings file; the first that names anything answers.
+address_variables = ["AGENCY_ADDRESS", "BMO_AGENCY_URL"]
+port_variable = "AGENCY_CONTROL_PORT"
+port_address = "http://127.0.0.1:{port}"
+token_variables = ["AGENCY_CONTROL_TOKEN"]
+# Each variable naming a file whose contents are the token itself.
+token_file_variables = ["AGENCY_CONTROL_TOKEN_FILE"]
+env_file = "env/agency.env"
+# {id} is the run's id.
+run_route = "/runs/{id}"
+# The states the service answers for a run that is going.
+going = ["open", "launched", "stopping"]
+# What a run the ledger does not hold yet is waited on as.
+absent = "absent"
+# Where nothing names the road: {file} the settings file under the data root.
+unnamed = "wait: no agency road is named: name the address (AGENCY_ADDRESS or BMO_AGENCY_URL) or the loopback port (AGENCY_CONTROL_PORT), and the token (AGENCY_CONTROL_TOKEN, or the file AGENCY_CONTROL_TOKEN_FILE names), in the environment or in {file}"
+
+[lines]
+# {id} the run, {state} its end state, {passed} {failed} {skipped} its counts, {code} the exit code
+# the state answers with, {log} the log's absolute path.
+run_ended = "wait: run {id} ended {state}: {passed} passed, {failed} failed, {skipped} skipped; exit code {code}; log: {log}"
+# {id} the run still standing, {state} how the record last said it, {timeout} the bound.
+run_still = "wait: run {id} still {state} after {timeout}s"
+# {id} a number the record holds nothing for.
+run_unknown = "wait: this machine's record holds no run {id}"
+# {id} the run, {state} its end state, {outcome} what it ended as, {ended} when.
+agent_ended = "wait: agency run {id} ended {state}: outcome {outcome}, ended {ended}"
+# {state} the last state heard, or the answer that nothing answered.
+agent_still = "wait: agency run {id} still {state} after {timeout}s"
+# {file} the log, {line} the line it was waited for.
+log_seen = "wait: {file}: {line}"
+# {file} the log, {count} the lines that arrived.
+log_arrived = "wait: {file}: {count} new lines arrived"
+log_still = "wait: {file} saw no new line holding \"{text}\" within {timeout}s"
+log_lines_still = "wait: {file} saw {seen} new lines within {timeout}s, short of {count}"
+# {pid} the process, {seconds} how long the wait lasted.
+process_gone = "wait: process {pid} is gone after {seconds}s"
+# {state} the kernel's last letter for it, or none where the kernel would not say.
+process_still = "wait: process {pid} still runs ({state}) after {timeout}s"
+# Neither text nor a count named: the device has nothing to wait for.
+log_unasked = "wait: log names what to wait for: --for <text>, --lines <n>, or both"
+# The count named nothing to wait for.
+no_lines = "wait: a count of lines is at least one"
+# {given} is the word an id was asked for.
+no_id = "wait: an id is a whole number, and \"{given}\" is none"

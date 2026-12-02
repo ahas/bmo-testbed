@@ -19,6 +19,11 @@ use crate::policy::lanes::LANES;
 // and its work is not.
 const UNCOLLECTED: char = 'Z';
 
+// What `process_state` says of a process of another account, whose record the machine will not let this one
+// read: the number stands, the kernel's letter does not. It is no `proc(5)` letter, so a reader can tell it
+// from one.
+const UNREADABLE: char = '?';
+
 // What the kernel's line for a process says of it.
 struct KernelRecord {
   state: char,
@@ -39,6 +44,21 @@ pub fn process_alive(pid: i64) -> bool {
   match kernel_record(pid) {
     Some(record) => record.state != UNCOLLECTED,
     None => number_stands(pid),
+  }
+}
+
+/// The state the kernel last said for a process of this number, its `proc(5)` letter; none where no
+/// process of the number stands. A process of another account, whose record the machine will not let this
+/// one read, answers with none all the same, since the kernel says nothing of it here. A wait that has to
+/// say what it could not wait out names this letter.
+pub fn process_state(pid: i64) -> Option<char> {
+  if pid <= 0 {
+    return None;
+  }
+
+  match kernel_record(pid) {
+    Some(record) => Some(record.state),
+    None => number_stands(pid).then_some(UNREADABLE),
   }
 }
 

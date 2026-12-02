@@ -99,10 +99,14 @@ pub struct LanguageInCode {
 /// The check over the checkout at `root`, held to the ledger at `ledger` named `named`.
 pub fn checkout_language_in_code(
   root: &Path,
-  ledger: &Path,
+  ledger: Option<&Path>,
   named: &str,
 ) -> Result<LanguageInCode, String> {
-  let ledger = read_ledger(ledger, named)?;
+  // No ledger named is the empty one: no file holds any line with a letter that is not English.
+  let ledger = match ledger {
+    Some(ledger) => read_ledger(ledger, named)?,
+    None => Ledger::new(),
+  };
   let counts = checkout_foreign_counts(root);
   let allowed = |path: &str| ledger.get(path).copied().unwrap_or(0);
   let findings = counts

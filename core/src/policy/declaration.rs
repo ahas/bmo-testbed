@@ -82,6 +82,11 @@ pub struct WhyWords {
   pub duplicate_step: String,
   pub no_reason: String,
   pub empty_exception: String,
+  pub no_ready: String,
+  pub two_ready: String,
+  pub zero_port: String,
+  pub half_console: String,
+  pub restart_alone: String,
 }
 
 #[derive(Debug, Deserialize)]

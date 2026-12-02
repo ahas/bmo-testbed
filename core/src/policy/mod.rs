@@ -7,6 +7,7 @@ pub mod answer;
 pub mod artifacts;
 pub mod backups;
 pub mod close_line;
+pub mod console;
 pub mod count;
 pub mod daily;
 pub mod declaration;
@@ -29,6 +30,7 @@ pub mod suite;
 pub mod supervise;
 pub mod verbs;
 pub mod versions;
+pub mod wait;
 
 /// A line of the policy with each `{name}` it holds filled in, every one at once so a value that itself
 /// holds a mark is left as it is; a mark nothing names stays.
