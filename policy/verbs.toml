@@ -158,6 +158,7 @@ check = """
 usage: {verb} check [--since <commit> | <file…>] [--log <path>] [--json]
        {verb} check --checkout <path>[@<rev>]… [--log <path>] [--json]
        {verb} check quick | wording | layout | dependencies | cargo-profile | personal-data | shared-versions
+       {verb} check quick --all [--since <commit>]
        {verb} check static [--since <commit>]
        {verb} check shared-versions --report
        {verb} check language [--kinds] [--settle] [<prefix>]
@@ -180,7 +181,9 @@ every line of a checkout's check opening with its repository's name, and the las
 failed repository and its failed steps (docs/checks.md). Exits 2 where a checkout could not be
 read, before anything runs, and 75 where the set was not run.
 
-quick         every quick check the declaration enables
+quick         every quick check the declaration enables; with --all the close's pre-check: those
+              checks, the language check, and the workspace's formatting and lints over the whole
+              branch, the changed-paths filter ignored and --since naming its base (docs/checks.md)
 static        the static check a deployment's gate passes, alone: the quick checks, the declared
               steps the change since --since reaches, then the workspace's formatting and lints; no
               test runs
