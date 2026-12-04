@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use bmo_testbed_client::TestRun;
+use bmo_testbed_client::{DeploymentRollback, TestRun};
 use bmo_testbed_core::cargo_lock::align_path_packages;
 use bmo_testbed_core::declaration::{Declaration, DeployStep, Phase, Repository};
 use bmo_testbed_core::events::{Event, Hook};
@@ -47,6 +47,7 @@ use crate::expansion::{
   BuildTree, Reach, TreeStore, bring_submodules, build_target, clear_mirror_folder, committed_trees,
   expansion_folder, expansion_tree, lay_outside_trees, link_releases, put_build_tree,
 };
+use crate::going_back::{held_after, held_from, release_stands, standing_releases, unreadable_migrations};
 use crate::line::{DeployLine, DeployTicket, FirstMark, RootTurn, waiting_tickets};
 use crate::progress::{
   DeployRun, DeployStart, Outcome, Part, Stage, begin_deploy, deploy_progress_at, deploy_progress_path,
@@ -54,6 +55,7 @@ use crate::progress::{
 use crate::release::{
   LiveProcess, Preparing, differing_binaries, flip, link_of, live_processes, live_release, logged_before,
   pinned_detail, place_binaries, prepare, primary_checkout, prune, put_link, release_dir, release_holding,
+  stands_built,
 };
 use crate::remove::{git_tree_above, remove_tree};
 use crate::rollback::{
@@ -175,6 +177,9 @@ pub struct DeployAsk {
   /// (docs/deploy.md, 「A connection that breaks under the placed machine」), one try more than pauses; none
   /// tries once.
   pub retry: Vec<Duration>,
+  /// Who asked to go back to the commit's standing release and why, where the run is `deploy rollback`'s
+  /// (docs/deploy.md, 「Going back: `deploy rollback`」); none is a deployment.
+  pub rollback: Option<DeploymentRollback>,
 }
 
 /// What the gate is asked: the commit, in the checkout it is taken from, over the range from what was live,
@@ -1009,12 +1014,12 @@ impl<'a> Laying<'a> {
     Ok(())
   }
 
-  // The checkout's root with the declaration the picked commit carries, read from the commit among its tracked
-  // files: every default where it carries none, the refusal where it does not read.
-  fn declared_at(&self, tracked: &[String]) -> Result<Repository, String> {
+  // The checkout's root with the declaration a commit carries, read from the commit among its tracked files:
+  // every default where it carries none, the refusal where it does not read.
+  fn declared_at(&self, commit: &str, tracked: &[String]) -> Result<Repository, String> {
     let file = &DECLARATION.file;
     let declaration = if tracked.iter().any(|path| path == file) {
-      let named = format!("{}:{file}", self.commit);
+      let named = format!("{commit}:{file}");
       let shown = self.git(&["show", &named], &self.places.source);
 
       if !shown.ok {
@@ -1033,6 +1038,57 @@ impl<'a> Laying<'a> {
       root: self.repo.root.clone(),
       declaration,
     })
+  }
+
+  // Why going back to the run's commit is refused against what the record read last says is live (docs/deploy.md,
+  // 「Going back: `deploy rollback`」): nothing live, the commit live already, its release gone, or a store
+  // migration the release being left carries that the older release cannot read.
+  fn going_back_refusal(&self, release: &Path) -> Option<String> {
+    let words = &DEPLOY.going_back;
+    let shown = short(&self.commit);
+    let Some(live) = self
+      .previous
+      .as_ref()
+      .map(|previous| previous.commit.clone())
+      .filter(|live| !live.is_empty())
+    else {
+      return Some(words.nothing_live.clone());
+    };
+
+    if live == self.commit {
+      return Some(fill_marks(&words.already_live, &[("commit", &shown)]));
+    }
+
+    let deploy_dir = &self.places.deploy_dir;
+
+    if !release_stands(release) {
+      let standing = standing_releases(deploy_dir, live_release(deploy_dir).as_deref());
+      let standing = if standing.is_empty() { words.none_standing.clone() } else { standing.join(", ") };
+
+      return Some(fill_marks(&words.no_release, &[("commit", &shown), ("standing", &standing)]));
+    }
+
+    let source = &self.places.source;
+    let leaving_files = listed(self.git(&["ls-tree", "-r", "-z", "--name-only", &live], source));
+    let leaving = match self.declared_at(&live, &leaving_files) {
+      Ok(leaving) => leaving.declaration,
+      Err(why) => return Some(why),
+    };
+    let changed =
+      listed(self.git(&["diff", "-z", "--name-only", "--diff-filter=d", &self.commit, &live], source));
+    let files = unreadable_migrations(&changed, leaving.test.database.as_ref());
+
+    (!files.is_empty()).then(|| {
+      fill_marks(
+        &words.migrations,
+        &[("live", &short(&live)), ("commit", &shown), ("files", &files.join(", "))],
+      )
+    })
+  }
+
+  // Whether `later` carries `earlier`, as the repository's primary checkout reads it.
+  fn carries(&self, later: &str, earlier: &str) -> bool {
+    self.git(&["merge-base", "--is-ancestor", earlier, later], &self.places.source).ok
   }
 
   // A release set up the way any checkout of the repository is: its submodules brought to their pins, the
@@ -1570,8 +1626,10 @@ pub async fn deploy(
 fn later_asked(run: &Laying<'_>, lock: &Path, commit: &str) -> Option<String> {
   let source = &run.places.source;
   // Each commit asked for, with the unit of the waiting deployment asking for it where one does.
+  // A rollback waiting goes back to its own release, which no later deployment carries.
   let mut asked: Vec<(String, Option<String>)> = waiting_tickets(lock, &run.repo.name())
     .into_iter()
+    .filter(|ticket| !ticket.rollback)
     .filter_map(|ticket| Some((ticket.commit?, ticket.unit)))
     .collect();
 
@@ -1744,10 +1802,33 @@ async fn laid(
   let commit = run.commit.clone();
   let shown = short(&commit);
 
-  run.say(&fill_marks(&said.deploying, &[("commit", &shown), ("subject", &run.subject)]));
+  // A rollback's dry run is the judgement of its refusals in the caller's own process, which says nothing more.
+  match &ask.rollback {
+    Some(_) if ask.dry_run => {}
+    Some(asked) => {
+      let live = run
+        .previous
+        .as_ref()
+        .map_or_else(|| said.nothing_live.clone(), |previous| short(&previous.commit));
 
-  if run.previous.as_ref().is_some_and(|previous| previous.commit == commit) {
-    run.say(&fill_marks(&said.again, &[("commit", &shown)]));
+      run.say(&fill_marks(
+        &DEPLOY.going_back.going_back,
+        &[
+          ("commit", &shown),
+          ("subject", &run.subject),
+          ("live", &live),
+          ("by", &asked.by),
+          ("why", &asked.why),
+        ],
+      ));
+    }
+    None => {
+      run.say(&fill_marks(&said.deploying, &[("commit", &shown), ("subject", &run.subject)]));
+
+      if run.previous.as_ref().is_some_and(|previous| previous.commit == commit) {
+        run.say(&fill_marks(&said.again, &[("commit", &shown)]));
+      }
+    }
   }
 
   // The unit links, judged against the commit while a refusal still changes nothing.
@@ -1756,7 +1837,7 @@ async fn laid(
 
   // The commit's own declaration, which everything the run does with the commit goes by from here on, the gate
   // among it: the checkout's working tree may stand at an older commit, whose steps the commit no longer holds.
-  let declared = match run.declared_at(&tracked) {
+  let declared = match run.declared_at(&commit, &tracked) {
     Ok(declared) => declared,
     Err(why) => return run.refused(why),
   };
@@ -1794,13 +1875,22 @@ async fn laid(
     ));
   }
 
+  if ask.rollback.is_some()
+    && let Some(refusal) = run.going_back_refusal(&release)
+  {
+    return run.refused(refusal);
+  }
+
   if ask.dry_run {
     let live = run
       .previous
       .as_ref()
       .map_or_else(|| said.nothing_live.clone(), |previous| short(&previous.commit));
 
-    run.say(&fill_marks(&said.dry, &[("commit", &shown), ("live", &live)]));
+    if ask.rollback.is_none() {
+      run.say(&fill_marks(&said.dry, &[("commit", &shown), ("live", &live)]));
+    }
+
     return 0;
   }
 
@@ -1813,6 +1903,7 @@ async fn laid(
     first: ask.first.clone(),
     before_start: ask.before_start.is_some(),
     no_check: ask.no_check,
+    rollback: ask.rollback.is_some(),
     root: Some(places.deploy_root.to_string_lossy().into_owned()),
     ..DeployTicket::asked(&repo.name(), &commit, ask.unit.as_deref())
   };
@@ -1834,7 +1925,7 @@ async fn laid(
   let live_already = || -> Option<bool> {
     let left_later = ask.unit.as_deref().and_then(|unit| crate::line::later_left(&root.lock, unit));
 
-    if left_later.is_some() {
+    if ask.rollback.is_some() || left_later.is_some() {
       return None;
     }
 
@@ -1857,10 +1948,31 @@ async fn laid(
   let cancelled_end = |run: &Laying<'_>, mark: crate::line::CancelMark| -> u8 {
     run.refused(fill_marks(&said.cancelled, &[("by", &mark.by), ("why", &mark.why)]))
   };
-  let gone = || cancelled().is_some() || live_already().is_some();
+  // The hold a rollback left on what this deployment would lay down (docs/deploy.md, 「The deployment line」): the
+  // line refusing it, where the record says the commit, or one carrying it, is the one a rollback took the
+  // repository back from.
+  let held = |run: &Laying<'_>, previous: Option<&DeployRecord>| -> Option<String> {
+    if ask.rollback.is_some() {
+      return None;
+    }
+
+    let previous = previous?;
+    let from = held_from(previous, &commit, &|later, earlier| run.carries(later, earlier))?;
+
+    Some(fill_marks(
+      &DEPLOY.going_back.held,
+      &[("commit", &shown), ("live", &short(&previous.commit)), ("from", &short(from))],
+    ))
+  };
+  let held_now = |run: &Laying<'_>| held(run, read_deploy_record(&places.record).as_ref());
+  let gone = || cancelled().is_some() || live_already().is_some() || held_now(&run).is_some();
   let ended_live = |run: &Laying<'_>| -> u8 {
     if let Some(mark) = cancelled() {
       return cancelled_end(run, mark);
+    }
+
+    if let Some(refusal) = held_now(run) {
+      return run.refused(refusal);
     }
 
     let words = if live_already() == Some(true) { &said.carried_live } else { &said.already_live };
@@ -1978,15 +2090,34 @@ async fn laid(
 
   run.previous = read_deploy_record(&places.record);
 
+  // What was judged before the turn, judged again against what is live now: a rollback's refusals, and the hold a
+  // rollback left on a deployment.
+  let refusal = match &ask.rollback {
+    Some(_) => run.going_back_refusal(&release),
+    None => held(&run, run.previous.as_ref()),
+  };
+
+  if let Some(refusal) = refusal {
+    drop(line);
+
+    return run.refused(refusal);
+  }
+
+  // A rollback lays down an ancestor of what is live, which is its whole purpose.
+  let rolling = ask.rollback.is_some();
   // A commit already live when the turn comes is what this deployment would lay down: it ends there, live.
-  let already_live = run.previous.as_ref().is_some_and(|previous| previous.commit == commit);
+  let already_live = !rolling && run.previous.as_ref().is_some_and(|previous| previous.commit == commit);
   // A commit the live one carries is behind what serves: laying it down would take back what came after it, which
   // only the rollback verb does, so it ends there too.
-  let carried = !already_live
+  let carried = !rolling
+    && !already_live
     && run.previous.as_ref().is_some_and(|previous| {
       !previous.commit.is_empty()
         && run.git(&["merge-base", "--is-ancestor", &commit, &previous.commit], source).ok
     });
+
+  // A rollback to a whole release flips onto it as it stands (docs/deploy.md, 「The releases」).
+  let whole = rolling && stands_built(&release, &commit, &|args, cwd| run.git(args, cwd));
 
   // The deploy root holds the run's own record, log and progress file; the first deployment makes it
   // before the run begins writing there.
@@ -1998,10 +2129,16 @@ async fn laid(
       unit: ask.unit.clone(),
       pid: i64::from(std::process::id()),
       commit: Some(commit.clone()),
-      plan: Stage::PLANNED.to_vec(),
+      plan: Stage::PLANNED
+        .into_iter()
+        .filter(|stage| {
+          !rolling || !(*stage == Stage::Check || whole && matches!(stage, Stage::Tree | Stage::Build))
+        })
+        .collect(),
       now: hands.now_ms(),
       repository: Some(repo.name()),
       record: ask.record.clone(),
+      rollback: ask.rollback.clone(),
     },
     now_ms,
   ));
@@ -2065,8 +2202,10 @@ async fn laid(
 
   let live = live_release(&places.deploy_dir);
 
-  // 3. The gate.
-  run.stage(Stage::Check);
+  // 3. The gate, which a rollback leaves out: its release went live once already.
+  if !rolling {
+    run.stage(Stage::Check);
+  }
 
   // A gate's suite runs in this process, and its fence moves the process into a scope of its own; where it
   // stood before the gate is captured, so it is put back there once the gate answers and everything it says
@@ -2074,7 +2213,8 @@ async fn laid(
   let unit_cgroup = ask.unit.is_some().then(own_cgroup).flatten();
   let mut flaky = Vec::new();
 
-  if ask.no_check || !repo.declaration.deploy.gate {
+  if rolling {
+  } else if ask.no_check || !repo.declaration.deploy.gate {
     run.say(&said.gate_left_out);
   } else {
     // The gate on this machine reads the commit's committed trees, never the checkout's working tree: the
@@ -2190,7 +2330,7 @@ async fn laid(
   // A major change runs the suites of the repositories that build on this one, before anything changes.
   let previous_version = run.previous.as_ref().map(|previous| previous.version.clone()).unwrap_or_default();
 
-  if major_change(&run.version, &previous_version) {
+  if !rolling && major_change(&run.version, &previous_version) {
     run.say(&fill_marks(&said.major, &[("version", &run.version), ("previous", &previous_version)]));
 
     let passed = gate.dependents(&GateAsk {
@@ -2294,9 +2434,7 @@ async fn laid(
     }
   };
 
-  // 5. The release, the releases pruned first.
-  run.stage(Stage::Tree);
-
+  // 5. The release, the releases pruned first; a rollback prunes none, and takes a whole release as it stands.
   let record_path = places.record.clone();
   let log_path = places.log.clone();
   let before = run.previous.as_ref().and_then(|previous| {
@@ -2305,43 +2443,60 @@ async fn laid(
       .and_then(|log| logged_before(&log, &previous.commit))
   });
 
-  run.prune_releases(
-    [
-      Some(release.clone()),
-      live.clone(),
-      before.map(|commit| release_dir(&places.deploy_dir, &commit)),
-    ]
-    .into_iter()
-    .flatten()
-    .collect(),
-  );
+  let changed = if whole {
+    run.say(&fill_marks(
+      &DEPLOY.going_back.whole,
+      &[("commit", &shown), ("release", &release.to_string_lossy())],
+    ));
+    Vec::new()
+  } else {
+    run.stage(Stage::Tree);
 
-  if let Err(why) = prepare(
-    &Preparing {
-      source,
-      deploy_dir: &places.deploy_dir,
-      commit: &commit,
-      data_root: &places.data_root,
-    },
-    &git,
-    &|release| run.set_up(release),
-    &|line| run.say(line),
-  ) {
-    return run.failed(
-      Stage::Tree,
-      fill_marks(&said.prepare_failed, &[("commit", &shown), ("why", &why)]),
-      Outcome::Failed,
-    );
-  }
+    if rolling {
+      run.say(&fill_marks(
+        &DEPLOY.going_back.rebuilt,
+        &[("commit", &shown), ("release", &release.to_string_lossy())],
+      ));
+    } else {
+      run.prune_releases(
+        [
+          Some(release.clone()),
+          live.clone(),
+          before.map(|commit| release_dir(&places.deploy_dir, &commit)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+      );
+    }
 
-  run.say(&fill_marks(&said.prepared, &[("release", &release.to_string_lossy())]));
+    if let Err(why) = prepare(
+      &Preparing {
+        source,
+        deploy_dir: &places.deploy_dir,
+        commit: &commit,
+        data_root: &places.data_root,
+      },
+      &git,
+      &|release| run.set_up(release),
+      &|line| run.say(line),
+    ) {
+      return run.failed(
+        Stage::Tree,
+        fill_marks(&said.prepare_failed, &[("commit", &shown), ("why", &why)]),
+        Outcome::Failed,
+      );
+    }
 
-  // 6. The build.
-  run.stage(Stage::Build);
+    run.say(&fill_marks(&said.prepared, &[("release", &release.to_string_lossy())]));
 
-  let changed = match run.build(&release, live.as_deref()) {
-    Ok(changed) => changed,
-    Err(why) => return run.failed(Stage::Build, why, Outcome::Failed),
+    // 6. The build.
+    run.stage(Stage::Build);
+
+    match run.build(&release, live.as_deref()) {
+      Ok(changed) => changed,
+      Err(why) => return run.failed(Stage::Build, why, Outcome::Failed),
+    }
   };
 
   // The release is built, so the next deployment's gate may begin while this one restarts.
@@ -2433,6 +2588,14 @@ async fn laid(
     version: run.version.clone(),
     at: iso(hands.now_ms()),
     backup: backup.clone(),
+    // A rollback holds what it left from being laid again; the first deployment that goes live after it lifts the
+    // hold by writing none.
+    rolled_back_from: match (&ask.rollback, &run.previous) {
+      (Some(_), Some(previous)) => {
+        held_after(previous, &commit, &|later, earlier| run.carries(later, earlier))
+      }
+      _ => String::new(),
+    },
   };
   let put_back = || match &run.previous {
     Some(previous) => {
@@ -2451,7 +2614,21 @@ async fn laid(
     );
   }
 
-  let line = format!("{} {} {} {}\n", record.at, record.commit, record.backup, record.subject);
+  let logged = match &ask.rollback {
+    Some(asked) => fill_marks(
+      &DEPLOY.going_back.logged,
+      &[
+        (
+          "from",
+          &short(run.previous.as_ref().map(|previous| previous.commit.as_str()).unwrap_or_default()),
+        ),
+        ("by", &asked.by),
+        ("why", &asked.why),
+      ],
+    ),
+    None => record.subject.clone(),
+  };
+  let line = format!("{} {} {} {}\n", record.at, record.commit, record.backup, logged);
   let _ = std::fs::OpenOptions::new()
     .create(true)
     .append(true)
@@ -2594,7 +2771,12 @@ async fn laid(
   }
 
   let bound_units: Vec<(String, String)> = bound.iter().map(|path| (base_name(path), read(path))).collect();
-  let due = binary_restarts(&bound_units, &changed, &linked_now);
+  // A rollback moves every unit of the repository together, so none keeps running from the release left.
+  let due = if rolling {
+    bound_units.iter().map(|(unit, _)| unit.clone()).collect()
+  } else {
+    binary_restarts(&bound_units, &changed, &linked_now)
+  };
 
   for (unit, _) in &bound_units {
     run.systemctl(&["enable", unit]);
@@ -2729,17 +2911,20 @@ async fn laid(
     }
   }
 
-  // 12. The releases pruned again, the one rolled back to kept.
-  run.prune_releases(
-    [
-      Some(release.clone()),
-      live.clone(),
-      run.previous.as_ref().map(|previous| release_dir(deploy_dir, &previous.commit)),
-    ]
-    .into_iter()
-    .flatten()
-    .collect(),
-  );
+  // 12. The releases pruned again, the one rolled back to kept; a rollback prunes none, so the releases it may go
+  // back to next still stand.
+  if !rolling {
+    run.prune_releases(
+      [
+        Some(release.clone()),
+        live.clone(),
+        run.previous.as_ref().map(|previous| release_dir(deploy_dir, &previous.commit)),
+      ]
+      .into_iter()
+      .flatten()
+      .collect(),
+    );
+  }
 
   // The units the release marks for the placed machine, laid there; what fails there is a warning.
   let placed = placed_units(&files, &read);
@@ -2807,10 +2992,14 @@ async fn laid(
 
   let warnings = run.warnings.borrow().clone();
 
-  run.say(&if backup.is_empty() {
-    fill_marks(&said.live_alone, &[("commit", &shown)])
-  } else {
-    fill_marks(&said.live, &[("commit", &shown), ("backup", &backup)])
+  let left = run.previous.as_ref().map(|previous| short(&previous.commit)).unwrap_or_default();
+
+  run.say(&match &ask.rollback {
+    Some(asked) => {
+      fill_marks(&DEPLOY.going_back.live, &[("commit", &shown), ("from", &left), ("by", &asked.by)])
+    }
+    None if backup.is_empty() => fill_marks(&said.live_alone, &[("commit", &shown)]),
+    None => fill_marks(&said.live, &[("commit", &shown), ("backup", &backup)]),
   });
   // The deployment's ending is written before the hook hears of it, so no hook stands between the
   // deployment and its end.
@@ -2821,13 +3010,17 @@ async fn laid(
   hook.send(&Event {
     name: "deployed",
     commit: Some(commit.clone()),
-    summary: fill_marks(&said.deployed_summary, &[("commit", &shown), ("repository", &repo.name())]),
+    summary: fill_marks(
+      if rolling { &DEPLOY.going_back.summary } else { &said.deployed_summary },
+      &[("commit", &shown), ("repository", &repo.name())],
+    ),
     detail: json!({
       "commit": commit,
       "message": run.ask.message.clone().unwrap_or_else(|| run.subject.clone()),
       "previous": run.previous.as_ref().map(|previous| previous.commit.clone()),
       "flaky": flaky.iter().map(|(test, unit)| json!({ "test": test, "unit": unit })).collect::<Vec<_>>(),
       "warnings": warnings,
+      "rollback": ask.rollback.as_ref().map(|asked| json!({ "by": asked.by, "why": asked.why })),
     }),
   });
 

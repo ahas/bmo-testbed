@@ -15,7 +15,7 @@ answers = "Rolled back to the earlier release {to}, and the service answers agai
 silent = "Rolled back to the earlier release {to}, but the service still does not answer; it is down."
 # Why nothing was rolled back, followed by the line after them.
 first = "No release was live before, so nothing was rolled back."
-before_start = "A deployment with --before-start is not rolled back by itself; a rollback by hand is an ordinary deployment of the older commit (docs/deploy.md, 「Rollback」)."
+before_start = "A deployment with --before-start is not rolled back by itself; take it back with deploy rollback (docs/deploy.md, 「Going back: `deploy rollback`」)."
 tree = "The deploy tree could not be rolled back: {detail}"
 # A later deployment has taken the tree and the service: {detail} names the commit the record names now. No
 # line follows it, since the service is that deployment's.
@@ -141,11 +141,11 @@ raise_unwritten = "the first mark of {unit} could not be written: {why}"
 cancelled = "cancelled by {by} while it waited: {why}; nothing was built or written, and its turns are let go"
 cancel_done = "{unit} cancelled by {by}: {why}; it ends at its next look, within the deployment line's pace, before its gate"
 cancel_unit = "{unit} names no deployment unit; name the unit status lists beside the waiting deployment"
-cancel_holding = "{unit} holds the deployment line, so its gate has begun and it is no longer waiting: nobody may cancel it, and it runs to its own end; to take it back once it is live, deploy the commit before it"
-cancel_carried = "{unit} is no longer waiting on its own: its commit is already carried by the running deployment in {by}, which runs to its own end and puts it live, so nobody may cancel it; to take it back once it is live, deploy the commit before it"
+cancel_holding = "{unit} holds the deployment line, so its gate has begun and it is no longer waiting: nobody may cancel it, and it runs to its own end; to take it back once it is live, go back to the release before it with deploy rollback"
+cancel_carried = "{unit} is no longer waiting on its own: its commit is already carried by the running deployment in {by}, which runs to its own end and puts it live, so nobody may cancel it; to take it back once it is live, go back to the release before it with deploy rollback"
 cancel_already = "{unit} is cancelled already; it ends at its next look, so nothing more is needed"
 cancel_not_running = "{unit} is no running deployment unit, so nothing waits under it to cancel; read the waiting deployments with status and name one of their units"
-cancel_past = "{unit} has begun, since the testbed's record holds it: nobody may cancel it, and it runs to its own end; to take it back once it is live, deploy the commit before it"
+cancel_past = "{unit} has begun, since the testbed's record holds it: nobody may cancel it, and it runs to its own end; to take it back once it is live, go back to the release before it with deploy rollback"
 cancel_unread = "whether {unit} has begun could not be read, so it is not cancelled: {why}; run the same cancel again once the testbed's record reads"
 cancel_unwritten = "the cancel mark of {unit} could not be written, so it is not cancelled: {why}; run the same cancel again once the locks folder takes a file"
 cancel_harness = "a harness's shell does not cancel a deployment: CLAUDE_PID names a harness's process; a session cancels a waiting deployment through the hosted tool testbed/deploy_cancel, and the administrator from a shell outside a harness"
@@ -373,6 +373,25 @@ flip_failed = "the deploy tree could not be flipped onto {release}: {why}"
 flipped = "deploy tree flipped back onto {release}"
 unrecorded = "the deployment record could not be written back: {why}"
 unlogged = "the deployment log could not be appended to: {why}"
+
+# What going back says (docs/deploy.md, 「Going back: `deploy rollback`」): {commit}, {live} and {from} short
+# commits, {subject} a commit's subject, {by} who asked, {why} why, {release} a release, {name} a release's
+# name, {standing} the releases that still stand, {files} the migration files.
+[going_back]
+going_back = "going back to {commit} ({subject}) from {live}, asked by {by}: {why}"
+no_release = "{commit} has no release that still stands, so nothing is taken back; the releases that still stand: {standing}"
+none_standing = "none"
+live_mark = "{name} (live)"
+already_live = "{commit} is already live, so there is nothing to go back to"
+nothing_live = "nothing of this repository is live, so there is nothing to go back from"
+migrations = "{live}, the release being left, carries store migrations {commit} cannot read: {files}; nothing is taken back. Name the ones an older release reads all the same under rollback_safe in its [test.database], or put a newer commit live"
+whole = "the release of {commit} stands whole at {release}, so it is flipped onto as it stands, with no build"
+rebuilt = "the release of {commit} stands at {release} but its build did not finish, so it is prepared and built afresh"
+held = "{commit} is not laid down: a rollback took the repository back to {live} from {from}, and only a commit newer than {from} is laid until one goes live"
+# The log line's subject for a rollback.
+logged = "rollback from {from} by {by}: {why}"
+live = "{commit} is live again, taken back from {from} by {by}"
+summary = "{repository} is taken back to {commit}"
 
 # What preparing and pruning the releases says (docs/deploy.md, 「The releases」): {release} a release,
 # {commit} a short commit, {name} a release's name, {said} and {why} what a command or a call came to.

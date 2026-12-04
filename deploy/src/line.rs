@@ -87,6 +87,10 @@ pub struct DeployTicket {
   /// It was asked with its gate left out, which stands on a pass of its own commit alone.
   #[serde(default)]
   pub no_check: bool,
+  /// It takes its repository back to a release that still stands, which no deployment joins and which joins
+  /// none (docs/deploy.md, 「Going back: `deploy rollback`」).
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub rollback: bool,
 }
 
 impl DeployTicket {
@@ -108,6 +112,7 @@ impl DeployTicket {
       first: None,
       before_start: false,
       no_check: false,
+      rollback: false,
     }
   }
 

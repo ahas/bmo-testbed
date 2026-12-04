@@ -297,9 +297,9 @@ pub enum Begun<'a> {
 }
 
 /// What came of a deployment the record followed to its end. Live where it went live: the commit's subject
-/// and reason from the deployment record where that names its commit, and the commit live before the call
-/// where the call started it. Otherwise an error naming its state, the stage it stopped in and why, with
-/// its journal.
+/// and reason from the deployment record where that names its commit, who asked and why where it took its
+/// repository back, and the commit live before the call where the call started it. Otherwise an error naming
+/// its state, the stage it stopped in and why, with its journal.
 pub fn recorded(
   deployment: &Deployment,
   begun: Begun<'_>,
@@ -336,6 +336,10 @@ pub fn recorded(
     || fill_marks(&said.live_bare, &[("commit", &commit)]),
     |record| fill_marks(&said.live, &[("commit", &record.commit), ("subject", &record.subject)]),
   )];
+
+  if let Some(asked) = &deployment.rollback {
+    lines.push(fill_marks(&said.taken_back, &[("by", &asked.by), ("why", &asked.why)]));
+  }
 
   if let Begun::Started(before) = begun {
     lines.push(previous_line(before));
@@ -554,7 +558,6 @@ pub fn deployed_from(repository: &str, ground: &Ground) -> Result<(Repository, D
 /// The deployment a call asks for started, or the one standing for it found, to follow to its end; or what
 /// the call answers instead: a refusal, a dry run, or what the verb said where it named no unit.
 pub fn start(arguments: &Arguments, ground: &Ground) -> Start {
-  let said = &DEPLOY_TOOL.lines;
   let (repo, places) = match deployed_from(&arguments.repository, ground) {
     Ok(found) => found,
     Err(answer) => return Start::Answered(answer),
@@ -592,10 +595,6 @@ pub fn start(arguments: &Arguments, ground: &Ground) -> Start {
     }
   }
 
-  let before = read_deploy_record(&places.record);
-  // The record's last event is taken before the verb runs, so none of its deployment's is missed; a dry run
-  // starts no deployment, and leaves the record alone.
-  let course = (!dry_run).then(|| Course::before_start(&ground.record()));
   let mut verb = ground.command(&ground.testbed);
 
   verb
@@ -609,6 +608,24 @@ pub fn start(arguments: &Arguments, ground: &Ground) -> Start {
     .args(first.and(ground.asker.as_deref()).map(|asker| format!("--by={asker}")))
     .current_dir(&repo.root);
 
+  started(verb, dry_run, commit, &places, ground)
+}
+
+/// A deployment the deploy verb was asked to start, followed from the record's last event before it ran, the
+/// deployment record as it stood then beside it; or what the call answers instead: the verb's refusal, its
+/// failure, a dry run's words, or what it said where it named no unit.
+pub fn started(
+  mut verb: Command,
+  dry_run: bool,
+  commit: &str,
+  places: &DeployPlaces,
+  ground: &Ground,
+) -> Start {
+  let said = &DEPLOY_TOOL.lines;
+  let before = read_deploy_record(&places.record);
+  // The record's last event is taken before the verb runs, so none of its deployment's is missed; a dry run
+  // starts no deployment, and leaves the record alone.
+  let course = (!dry_run).then(|| Course::before_start(&ground.record()));
   let ran = match verb.output() {
     Ok(ran) => ran,
     Err(why) => {
@@ -649,5 +666,5 @@ pub fn start(arguments: &Arguments, ground: &Ground) -> Start {
   };
 
   course.run_in(&unit);
-  following(course, Some(before), commit, &places)
+  following(course, Some(before), commit, places)
 }

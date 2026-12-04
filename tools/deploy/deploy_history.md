@@ -13,4 +13,5 @@ sentence beside its outcome.
 
 The deploy history is the system's record, written by each deployment as it runs. Nobody may change it or take a
 deployment out of it: `testbed/deploy_history_set` and `testbed/deploy_history_remove` refuse every call. To put
-another commit live, deploy it with `testbed/deploy`; to take a deployment back, deploy the commit before it.
+another commit live, deploy it with `testbed/deploy`; to take a deployment back, go back to a release that still
+stands with `testbed/deploy_rollback`. A rollback's line names who asked it and why.

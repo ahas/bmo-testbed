@@ -37,6 +37,10 @@ pub struct DeployRecord {
   /// into this root. Empty where the record was written before this field was kept, which any repository may take.
   #[serde(default)]
   pub repository: String,
+  /// The commit a rollback took the repository back from while it still holds (docs/deploy.md, 「Going back:
+  /// `deploy rollback`」): a deployment of it or of a commit it carries is refused. Empty where nothing is held.
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub rolled_back_from: String,
 }
 
 /// The repository another one's deployment would take a deploy root from: the name the root's record holds, where it

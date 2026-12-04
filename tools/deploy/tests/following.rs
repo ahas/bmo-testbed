@@ -52,6 +52,7 @@ fn deployment(state: DeploymentState, nth: i64) -> Deployment {
     reason: None,
     started_at: *NOW_MS + nth,
     ended_at: None,
+    rollback: None,
   }
 }
 

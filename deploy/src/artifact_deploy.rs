@@ -278,6 +278,7 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
     version: version.clone(),
     at: chrono::Utc::now().to_rfc3339(),
     backup: String::new(),
+    rolled_back_from: String::new(),
   };
 
   write_deploy_record(&places.record, &record).map_err(|why| why.to_string())?;

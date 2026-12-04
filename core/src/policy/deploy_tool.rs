@@ -15,6 +15,7 @@ pub struct Numbers {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lines {
+  pub taken_back: String,
   pub live: String,
   pub previous: String,
   pub no_previous: String,
@@ -57,6 +58,7 @@ pub struct Lines {
   pub waiting_head: String,
   pub waiting_unread: String,
   pub waiting_passed: String,
+  pub waiting_held: String,
   pub waiting_empty: String,
   pub cancel_none: String,
   pub cancel_carried: String,
@@ -81,6 +83,7 @@ pub struct Entries {
   pub deploy: String,
   pub waiting: String,
   pub cancel: String,
+  pub rollback: String,
   pub history: String,
   pub history_set: String,
   pub history_remove: String,
@@ -88,11 +91,12 @@ pub struct Entries {
 
 impl Entries {
   /// Every entry, in the manifest's order.
-  pub fn all(&self) -> [&str; 6] {
+  pub fn all(&self) -> [&str; 7] {
     [
       &self.deploy,
       &self.waiting,
       &self.cancel,
+      &self.rollback,
       &self.history,
       &self.history_set,
       &self.history_remove,

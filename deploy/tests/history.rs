@@ -25,6 +25,7 @@ fn deployment(state: DeploymentState, reason: Option<&str>) -> Deployment {
     reason: reason.map(str::to_owned),
     started_at: 0,
     ended_at: None,
+    rollback: None,
   }
 }
 

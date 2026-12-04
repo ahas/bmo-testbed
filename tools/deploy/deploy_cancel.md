@@ -15,5 +15,5 @@ Cancel one deployment that still waits in the deployment line, before its gate b
 
 - `cancelled: ...` where it ended with nothing built or written.
 - An error where nothing of that commit waits, or where it had already begun: a deployment under way is never
-  cancelled and runs to its own end. To take one back once it is live, put the commit before it live with
-  `testbed/deploy`.
+  cancelled and runs to its own end. To take one back once it is live, go back to the release before it with
+  `testbed/deploy_rollback`.

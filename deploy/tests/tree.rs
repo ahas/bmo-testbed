@@ -31,6 +31,7 @@ fn the_record_is_written_whole_and_read_back_and_none_stands_for_no_record() {
     version: "0.2.0".to_owned(),
     at: "2026-09-21T00:00:00Z".to_owned(),
     backup: "x".to_owned(),
+    rolled_back_from: String::new(),
   };
 
   let path = dir.path().join("deployed.json");
@@ -56,6 +57,7 @@ fn the_record_is_written_whole_and_read_back_and_none_stands_for_no_record() {
       version: String::new(),
       at: "2026-01-01T00:00:00Z".to_owned(),
       backup: "old-backup".to_owned(),
+      rolled_back_from: String::new(),
     })
   );
 }
@@ -604,6 +606,7 @@ fn a_deploy_root_is_held_by_the_repository_its_record_names() {
     version: String::new(),
     at: "2026-11-29T00:00:00Z".to_owned(),
     backup: String::new(),
+    rolled_back_from: String::new(),
   };
 
   // No record, or one written before the repository was kept, holds the root for no one.

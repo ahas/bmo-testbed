@@ -431,6 +431,7 @@ fn running_deployment(root: &Path, target: &Path) -> (Deployments, PathBuf, Path
     now: 0,
     repository: None,
     record: None,
+    rollback: None,
   };
   let run = begin_deploy(&deployments.places[0].progress, &running, || 0);
 
@@ -559,6 +560,7 @@ fn over_its_ceiling_a_prune_keeps_the_release_build_a_running_deployment_has_yet
     now: 0,
     repository: None,
     record: None,
+    rollback: None,
   };
 
   mark_release_target(&build_tree.join("target")).unwrap();

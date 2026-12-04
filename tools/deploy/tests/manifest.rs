@@ -5,7 +5,10 @@
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::policy::deploy_tool::DEPLOY_TOOL;
-use deploy_tool::{read_arguments, read_cancel_arguments, read_history_arguments, read_waiting_arguments};
+use deploy_tool::{
+  read_arguments, read_cancel_arguments, read_history_arguments, read_rollback_arguments,
+  read_waiting_arguments,
+};
 use serde_json::{Value, json};
 
 fn folder() -> PathBuf {
@@ -48,7 +51,7 @@ fn the_manifest_names_the_tool_for_its_folder_and_runs_the_crates_binary() {
   assert!(text(&manifest, &["tool", "build"]).contains(&format!("/release/{binary}\"")));
 }
 
-// "It is one tool, `deploy`, of six entries under the namespace `testbed`, each shown only to a session whose
+// "It is one tool, `deploy`, of seven entries under the namespace `testbed`, each shown only to a session whose
 // record holds the capability `deploy`"; "Each entry has its own input schema and manual beside the manifest"
 #[test]
 fn its_entries_are_the_ones_the_executable_answers_each_asking_for_the_capability_deploy() {
@@ -140,16 +143,20 @@ fn the_other_entries_schemas_state_the_arguments_the_executable_reads() {
   let waiting = schema_of("deploy_waiting");
   let cancel = schema_of("deploy_cancel");
   let history = schema_of("deploy_history");
+  let rollback = schema_of("deploy_rollback");
 
   assert_eq!(properties(&waiting), ["dry_run", "why"]);
   assert_eq!(waiting["required"], json!(["why"]));
   assert_eq!(properties(&cancel), ["commit", "repository", "why"]);
   assert_eq!(cancel["required"], json!(["repository", "commit", "why"]));
   assert_eq!(cancel["properties"]["commit"]["pattern"], schema()["properties"]["commit"]["pattern"]);
+  assert_eq!(properties(&rollback), ["commit", "repository", "why"]);
+  assert_eq!(rollback["required"], json!(["repository", "commit", "why"]));
+  assert_eq!(rollback["properties"]["commit"]["pattern"], schema()["properties"]["commit"]["pattern"]);
   assert_eq!(properties(&history), ["limit", "repository"]);
   assert_eq!(history["properties"]["limit"]["maximum"], json!(200));
 
-  for schema in [&waiting, &cancel, &history] {
+  for schema in [&waiting, &cancel, &rollback, &history] {
     assert_eq!(schema["additionalProperties"], false);
   }
 
@@ -165,6 +172,15 @@ fn the_other_entries_schemas_state_the_arguments_the_executable_reads() {
   assert!(
     read_cancel_arguments(&json!({ "repository": "agency", "commit": "abc", "why": "Held" })).is_err()
   );
+  assert!(
+    read_rollback_arguments(&json!({ "repository": "sample", "commit": "abc1234", "why": "Breaks" }))
+      .is_ok()
+  );
+  assert!(
+    read_rollback_arguments(&json!({ "repository": "sample", "commit": "abc1234", "why": " " }))
+      .unwrap_err()
+      .contains("why must not be empty")
+  );
   assert!(read_history_arguments(&json!({ "repository": "agency", "limit": 5 })).is_ok());
   assert!(read_history_arguments(&Value::Null).is_ok());
 
@@ -172,6 +188,10 @@ fn the_other_entries_schemas_state_the_arguments_the_executable_reads() {
     read_waiting_arguments(&json!({ "why": "Batch", "extra": 1 })).unwrap_err(),
     read_cancel_arguments(&json!({ "repository": "a", "commit": "abc1234", "why": "Held", "extra": 1 }))
       .unwrap_err(),
+    read_rollback_arguments(
+      &json!({ "repository": "a", "commit": "abc1234", "why": "Breaks", "extra": 1 }),
+    )
+    .unwrap_err(),
     read_history_arguments(&json!({ "extra": 1 })).unwrap_err(),
   ] {
     assert!(extra.contains("extra"), "{extra}");

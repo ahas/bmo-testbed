@@ -12,6 +12,7 @@ pub mod boot;
 pub mod console;
 pub mod deployment;
 pub mod expansion;
+pub mod going_back;
 pub mod history;
 pub mod line;
 pub mod pack;

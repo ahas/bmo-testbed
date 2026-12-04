@@ -93,6 +93,18 @@
               "null"
             ]
           },
+          "rollback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeploymentRollback"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Who asked and why, where the deployment took its repository back to a release that still stood; none for\nevery other deployment."
+          },
           "rolledBack": {
             "type": "boolean"
           },
@@ -144,6 +156,7 @@
           "stages",
           "steps",
           "rolledBack",
+          "rollback",
           "stoppedFor",
           "reason",
           "startedAt",
@@ -167,6 +180,22 @@
         "required": [
           "items",
           "more"
+        ],
+        "type": "object"
+      },
+      "DeploymentRollback": {
+        "description": "Who asked a deployment that took a repository back, and why.",
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "by",
+          "why"
         ],
         "type": "object"
       },

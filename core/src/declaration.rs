@@ -201,6 +201,10 @@ pub struct Database {
   pub migrate: Option<String>,
   #[serde(default = "Database::max_files")]
   pub max_files: u64,
+  /// The migration files an older release reads all the same, as globs from the repository's root, which going
+  /// back past them does not refuse (docs/deploy.md, 「Going back: `deploy rollback`」).
+  #[serde(default)]
+  pub rollback_safe: Vec<String>,
 }
 
 impl Database {

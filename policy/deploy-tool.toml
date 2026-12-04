@@ -10,6 +10,7 @@ protocol = 1
 deploy = "testbed/deploy"
 waiting = "testbed/deploy_waiting"
 cancel = "testbed/deploy_cancel"
+rollback = "testbed/deploy_rollback"
 history = "testbed/deploy_history"
 history_set = "testbed/deploy_history_set"
 history_remove = "testbed/deploy_history_remove"
@@ -25,7 +26,9 @@ commit_shortest = 4
 commit_longest = 64
 
 [lines]
-# A deployment that went live: its first line, then the commit before it, the reason and the unit.
+# A deployment that went live: its first line, then the commit before it, the reason and the unit. A
+# rollback's answer says who asked it and why after its first line.
+taken_back = "rollback by {by}: {why}"
 live = "live: {commit} ({subject})"
 previous = "previous: {commit} ({subject})"
 no_previous = "previous: none recorded"
@@ -85,15 +88,17 @@ waiting_never = "{repository}: passed over: nothing of it is live on this machin
 waiting_head = "{repository}: passed over: its main branch's head could not be read: {why}; whoever works on the checkout mends its main branch, then call again"
 waiting_unread = "passed over: the checkouts whose declaration does not read: {checkouts}; whoever works on them mends their testbed.toml, then call again"
 waiting_passed = "passed over: {why}"
+# A head a rollback holds back: {held} the commit the rollback took the repository back from.
+waiting_held = "{repository}: passed over: a rollback took it back to {live} from {held}, and its main branch's head {head} is that commit or one it carries; a commit newer than {held} on the main branch is laid by the next call"
 waiting_empty = "the checkout registry {path} lists no repository deployed on this machine, so nothing waits"
 # What `deploy_cancel` says (docs/deploy.md, 「A waiting deployment cancelled: `deploy_cancel`」): {repository} and
 # {commit} the deployment asked for, {unit} its unit, {by} and {why} who cancelled it and why, {said} what the verb
 # said.
-cancel_none = "no deployment of {repository} at {commit} waits, so nothing is cancelled: one under way has begun and runs to its own end, and once it is live a session with the deploy capability takes it back by putting the commit before it live with testbed/deploy; read the waiting deployments with the testbed's status"
-cancel_carried = "{commit} of {repository} is already carried by the running deployment in {unit}, which runs to its own end and puts it live, so nobody may cancel it; once it is live, a session with the deploy capability takes it back by putting the commit before it live with testbed/deploy"
+cancel_none = "no deployment of {repository} at {commit} waits, so nothing is cancelled: one under way has begun and runs to its own end, and once it is live a session with the deploy capability takes it back to the release before it with testbed/deploy_rollback; read the waiting deployments with the testbed's status"
+cancel_carried = "{commit} of {repository} is already carried by the running deployment in {unit}, which runs to its own end and puts it live, so nobody may cancel it; once it is live, a session with the deploy capability takes it back to the release before it with testbed/deploy_rollback"
 cancel_refused = "{unit} could not be cancelled: {said}"
 cancelled = "cancelled: {repository} {commit} in {unit}, by {by}: {why}; nothing was built or written"
-cancel_begun = "not cancelled: {unit} took its turn before it read the cancel, so it has begun and runs to its own end; read its outcome with testbed/deploy and attach, and once it is live take it back by putting the commit before it live"
+cancel_begun = "not cancelled: {unit} took its turn before it read the cancel, so it has begun and runs to its own end; read its outcome with testbed/deploy and attach, and once it is live take it back to the release before it with testbed/deploy_rollback"
 cancel_unread = "whether {unit} began could not be read from the testbed's record: {why}; read it with testbed/deploy_history"
 # Who cancels where the session's record names no holder.
 nobody = "a session with no holder"

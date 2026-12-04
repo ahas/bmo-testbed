@@ -59,12 +59,16 @@
   checkout of it is: its submodules brought to the commits it pins, then the declared setup steps, then
   the declared env links. Its `bin/` holds the binaries built for that commit, and its
   `bin/built-from` names that same commit.
+- **A release is whole once its build ended.** `bin/built-from` is written last, after every declared
+  build step has placed what it places and the binaries are in, so a release whose worktree stands at its
+  commit and whose `bin/built-from` names that commit is whole; one stopped before that point lacks the
+  mark or names another commit.
 - **A deployment makes its release afresh every time.** It prepares a release only for a commit the
   deployment record does not name, since a commit the record names is already live and lays nothing
-  down. So a release standing under that commit's name was left by a run that never went live, a
-  rollback's or one stopped before its record, and may lack what the declared build steps place into
-  it: nothing in it tells a whole release from a short one. It is taken away and the release built
-  again, so those steps run again.
+  down. A release standing under that commit's name was left by a run that never went live, or one
+  stopped before its record, or went live once and was left behind; the deployment takes it away and
+  builds the release again, so the declared build steps run again. Only going back takes a standing
+  release as it stands, and only a whole one (「Going back: `deploy rollback`」).
 - **A deployment builds committed trees only.** The repository is read at the commit deployed, and
   every tree it names outside itself at the head of the main branch its own repository declares
   (`check.main`), read as `docs/declaration.md`, 「The main branch's head」, says, the remote asked
@@ -500,7 +504,14 @@ flowchart TD
 - **A commit the live commit already carries ends the deployment at its turn the same way.** Where the commit
   asked for is an ancestor of the one the record read again names, laying it down would take back every commit
   after it, so the deployment says so on a line and ends live as below, laying nothing down; taking a deployment
-  back is the rollback verb's (「Rollback」).
+  back is the rollback verb's (「Going back: `deploy rollback`」).
+- **A repository taken back stays where it was taken.** Where the deployment record says a rollback took the
+  repository back from a commit, a deployment of that commit or of one it carries is refused, saying the
+  commit live, the commit it was taken back from and that only a commit newer than that one is laid: at every
+  look while it waits for its deploy root's turn or in the line, and again at its turn. A flush of the waiting
+  main branches and a deployment that waited from before the rollback therefore lay only a newer commit, never
+  the one the rollback left. The first deployment that goes live after the rollback writes its record without
+  the mark, so the hold ends there.
 - **A commit already live when its turn comes ends the deployment there.** Where the record read again
   names the commit asked for, the deployment says so on a line, begins its progress record and ends it
   live at once, lets the line go and exits 0: no gate, no backup, no release, no restart and no event,
@@ -625,7 +636,7 @@ flowchart TD
   tool, which the tool host runs outside every harness (bmo-pocket's `docs/mcp-host.md`, 「Placed
   tools」), and a session calls it through `bmo use`, waiting for its answer, or with `--async` going on
   and woken by it once the deployment has ended.
-- **It is one tool, `deploy`, of six entries under the namespace `testbed`,** each shown only to a session
+- **It is one tool, `deploy`, of seven entries under the namespace `testbed`,** each shown only to a session
   whose record holds the capability `deploy`, so whoever may put a commit live is whoever may use any of
   them, and nobody else:
   - `testbed/deploy` puts one commit live (below);
@@ -633,6 +644,8 @@ flowchart TD
     main put live: `deploy_waiting`」);
   - `testbed/deploy_cancel` cancels one waiting deployment (「A waiting deployment cancelled:
     `deploy_cancel`」);
+  - `testbed/deploy_rollback` takes a repository back to a release that still stands (「A repository taken
+    back: `deploy_rollback`」);
   - `testbed/deploy_history` reads the deploy history, and `testbed/deploy_history_set` and
     `testbed/deploy_history_remove` refuse to change it (「The deploy history: `deploy_history`」).
 
@@ -695,7 +708,7 @@ flowchart TD
   answers what came of it.
 - **What it answers:**
   - **live:** where the record's deployment went live, a first line `live:` with the commit and its
-    subject, then the commit live before the call began where the call started the deployment, the
+    subject, then a line `rollback by` with who asked it and why where the deployment was a rollback, then the commit live before the call began where the call started the deployment, the
     reason and the unit; judged by the deployment record instead, where it names the commit asked for
     and was written after the call began;
   - **not live:** otherwise, an error answer naming the deployment, its unit, its state, the stage it
@@ -724,7 +737,9 @@ flowchart TD
   batches, one call puts every waiting one live: for each checkout of the machine's registry whose
   declaration reads and deploys, whose deploy record names a live commit, and whose main branch's head
   (`docs/declaration.md`, 「The main branch's head」, the remote asked first) is neither that commit nor
-  carried by it, that head waits. A repository the registry lists under one name in more than one
+  carried by it, that head waits. A head a rollback holds back, the commit the rollback left or one it
+  carries (「The deployment line」), does not wait, and is passed over with a line saying so. A repository the
+  registry lists under one name in more than one
   checkout is passed over, said as `testbed/deploy` refuses it. A repository with no live release is
   never put live by it: adding a service to the machine is `install --add`, the owner's alone.
 - **Its arguments:** `why`, a required English string naming the batch, handed to each deployment as
@@ -761,6 +776,18 @@ flowchart TD
   since one under way is no longer waiting and nothing waits otherwise, and whatever `deploy cancel`
   refuses, with what it said.
 
+### A repository taken back: `deploy_rollback`
+
+- **It takes one repository back to a release that still stands,** as `deploy rollback` does (「Going back:
+  `deploy rollback`」): its arguments are `repository`, `commit` and `why`, strings and required, read as
+  `testbed/deploy` reads them, `why` an English sentence written into the record and the history.
+- **It runs `deploy rollback`** in the checkout with the commit, the reason and `--by` naming the session
+  record's `holderName`, in the environment `testbed/deploy` runs the verb in, then follows the deployment it
+  started to its end as `testbed/deploy` follows one.
+- **What it answers** is what `testbed/deploy` answers of a deployment it started, its second line naming
+  who asked the rollback and why; the refusals of the verb, a release that stands no more with the ones that still stand, and a
+  migration the older release cannot read, come back as an error with what the verb said.
+
 ### The deploy history: `deploy_history`
 
 - **The deploy history is the testbed's record of deployments,** written by each deployment as it runs.
@@ -773,7 +800,8 @@ flowchart TD
 - **`testbed/deploy_history_set` and `testbed/deploy_history_remove` refuse whatever they are handed,**
   as `deploy history set` and `deploy history remove` do: an error saying the history is the system's
   record that nobody may change, and that the next step is to put the wanted commit live with
-  `testbed/deploy`, a deployment taken back being the deployment of the commit before it.
+  `testbed/deploy`, or to take the repository back to a release that still stands with
+  `testbed/deploy_rollback`.
 
 ## What the deploy run does, in order
 
@@ -1066,7 +1094,8 @@ flowchart TD
   deploy root, or the file `BMO_DEPLOY_PROGRESS` names, from the moment its turn in the deployment line
   comes (「The deployment line」). A reader needs only the file and the run's process.
 - **It names from its start every stage the run means to pass,** its plan: `check`, `backup`, `tree`,
-  `build`, `before`, `restart`, `stay-up`, `after`; `rollback` is never planned. Each stage is written
+  `build`, `before`, `restart`, `stay-up`, `after`; `rollback` is never planned. A run of `deploy rollback`
+  plans no `check`, and no `tree` or `build` where the release it goes back to is whole. Each stage is written
   with when it began.
 - **Each heavy step is written as it begins and as it ends,** with its exit code, how long it waited
   for its turn and how long it ran, under the stage it ended in. A heavy step that neither writes nor works for
@@ -1144,7 +1173,42 @@ flowchart TD
 - **It sends a `deploy-rolled-back` event** naming the commit that failed, why, the commit rolled back
   to, whether the service answers now and the journal to read, and the deployment still fails with a
   `deploy-failed` event.
-- **A rollback by hand** is an ordinary deployment of the older commit.
+- **Going back by hand** is the rollback verb's (「Going back: `deploy rollback`」).
+
+## Going back: `deploy rollback`
+
+- **`deploy rollback --commit <commit> --why <reason>` takes the repository back to a release that still
+  stands,** run in the repository's checkout like the deployment itself, `--by` naming who asked where the
+  caller is not the process's user. It is a deployment of that release on the deployment's own road: the deploy
+  root's turn and the deployment line, the backup, the steps before the flip, the record, the flip, the units
+  and the health wait, the console probe and the steps after the health, as 「What the deploy run does, in
+  order」 says, and a release that fails its health is rolled back as any deployment's (「Rollback」).
+- **What it leaves out:** the gate and the dependents' suites, since the release went live once already; both
+  prunes of the releases, so the releases it may go back to next still stand; and, where the release is whole
+  (「The releases」), the preparing and the build: the release is flipped onto as it stands. A release that stands
+  but is not whole is prepared and built afresh, as a deployment's.
+- **It moves every unit of the repository together:** every `binary` unit is restarted with the `restart`
+  units and the `bot` service, whether or not its binary differs, so nothing keeps running from the release
+  being left.
+- **A deployment waiting behind it never takes it over, nor it them:** its ticket says it goes back, so no later
+  deployment is joined into it and it is joined into none (「The deployment line」).
+- **It is recorded as a rollback.** The deployment record names the commit gone back to and the commit it was
+  taken back from, the one an earlier rollback still holding left where one does, which holds every later
+  deployment of that commit or one it carries off (「The deployment line」); where the commit gone back to
+  carries that one, nothing is held; the log's line says it was a rollback from that commit, by whom and why; the testbed's record holds
+  the deployment with who asked and why, which `deploy history` prints; and the `deployed` event carries the
+  same in its detail.
+- **What it refuses, before anything changes,** each with exit code 2 and a line saying why:
+  - a release that stands no more, naming the releases that still stand and which one is live;
+  - the commit already live, and a repository with nothing live;
+  - a migration the older release cannot read: a file the release being left declares among its store's
+    migrations (`docs/declaration.md`, `[test.database]`, `migrations`) that it adds or changes against the
+    release gone back to, unless the same declaration names it among the migrations an older release reads all
+    the same (`rollback_safe`). The refusal names each such file;
+  - from a harness's shell, as the deployment is (「What it refuses」); a harness's session goes back through
+    the hosted tool (「A repository taken back: `deploy_rollback`」).
+- **The refusals are judged twice:** in the caller's own process before any unit starts, so the caller reads
+  them at once, and again once the turn comes, against what is live then.
 
 ## Taking a repository off: `deploy remove`
 

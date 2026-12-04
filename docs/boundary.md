@@ -570,6 +570,7 @@ bmo-testbed nightly [--when-due] [--dry-run]
 bmo-testbed deploy [--commit <sha>] [--message <why>] [--dry-run] [--no-check] [--before-start <command>] [--force-live] [--local-commit] [--first <why> [--by <who>]]
 bmo-testbed deploy first <unit> --why <why> [--by <who>]
 bmo-testbed deploy cancel <unit> --why <why> [--by <who>]
+bmo-testbed deploy rollback --commit <sha> --why <why> [--by <who>]
 bmo-testbed deploy history [--repository <name>] [--limit <n>]
 bmo-testbed deploy history set|remove [<anything>…]
 bmo-testbed deploy remove [--yes]
@@ -622,13 +623,24 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   deployment unit, a unit that is not running, the one holding the line, one that has begun, one whose commit
   a running deployment has taken and carries, and one cancelled already, each refusal naming who may act and
   the next step.
+- `deploy rollback` takes the checkout's repository back to the release of `--commit` that still stands, with
+  the English reason `--why` gives and who `--by` names, the account the verb runs as where none is given, as
+  `docs/deploy.md` 「Going back: `deploy rollback`」 states: on the deployment's own road, with no gate, and
+  with no build where the release is whole. Outside a deployment's unit it judges its refusals, then starts one,
+  prints its name and the command that reads its journal, and exits 0; inside it, it exits as a deployment does.
+  It refuses with 2, in the caller's own process and again at its turn: a release that stands no more, naming
+  the releases that still stand; the commit already live, or nothing live; a migration the release being left
+  adds or changes that the older release cannot read, naming each file; and a harness's shell. While a
+  rollback holds, a deployment of the commit it left or of one that commit carries is refused with 2.
 - `deploy history` prints the machine's deployments as the testbed's record keeps them, newest first, one a
   line: when it started, its repository, its commit, how it stands (`running`, `live`, `rolled back`,
-  `failed`, `stopped`, `gone`, `killed` or `lost`) and the sentence beside its outcome. `--repository`
+  `failed`, `stopped`, `gone`, `killed` or `lost`), who asked a rollback and why where it was one, and the
+  sentence beside its outcome. `--repository`
   keeps one repository's, named with or without a leading `bmo-`; `--limit` how many, 20 where none is given and 200 at most. It exits 0, saying so where
   no deployment stands, and 2 where the record cannot be read. `deploy history set` and `deploy history remove`,
   whatever follows them, refuse with 2: the history is the record the testbed's deployments write, which nobody
-  may change or take a deployment out of, and the refusal names the next step, a deployment of the wanted commit.
+  may change or take a deployment out of, and the refusal names the next step, a deployment of the wanted commit
+  or a rollback to a release that still stands.
 - `deploy remove` takes the checkout's repository's deployment off this machine, as `docs/deploy.md`
   「Taking a repository off: `deploy remove`」 states: the live release's `removal` steps, the unit links into
   the deploy tree and the deploy tree, the data root kept. It prints each act `planned` and changes nothing,
@@ -888,8 +900,9 @@ verb's own name, and each noun takes what that verb takes.
 - `testbed`: the major targeted;
 - `upstreams`: the repositories this one builds on, by their declared names;
 - `[test]` with `[test.database]` and `[[test.reads]]`: the languages, files, fence and setup of the
-  suite, the sibling trees its tests read, the paths test files read beyond their imports, and the
-  silence limit of every command run for the repository;
+  suite, the store's migrations and those an older release reads all the same, the sibling trees its tests
+  read, the paths test files read beyond their imports, and the silence limit of every command run for the
+  repository;
 - `[projects]` and `[tools]`: units found by their own files;
 - `[check]` with `[[check.step]]`: the quick checks enabled and their inputs, the toolchain the
   workspace's formatting runs on, and the static steps;
@@ -959,7 +972,7 @@ keep (`docs/deploy.md`, 「The unit links」).
 
   | Event | `detail` |
   |---|---|
-  | `deployed` | `commit`, `message` (the reason, the commit's subject where none was given), `previous`, `flaky` (tests with `test` and `unit`), `warnings` (lines) |
+  | `deployed` | `commit`, `message` (the reason, the commit's subject where none was given), `previous`, `flaky` (tests with `test` and `unit`), `warnings` (lines), `rollback` (with `by` and `why` where the deployment was `deploy rollback`'s, else null) |
   | `deploy-failed` | `commit`, `stage`, `reason`, `rolled_back` (boolean), `journal` |
   | `deploy-rolled-back` | `failed_commit`, `back_to`, `reason`, `answers` (boolean), `journal` |
   | `backup-upload-failed` | `backups`, each with `name`, `step` and `said` |
@@ -1106,8 +1119,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
     one read before the record matches it to the machine is answered `gone`.
 - **Deployment:** `id`, `repositoryName` (string or null), `unitName` (the deployment's unit, or
   null), `pid`, `commit` (string or null), `state`, `plan` (the stages it means to pass), `stages`
-  (each with `stage` and `startedAt`), `steps`, `rolledBack` (boolean), `stoppedFor` (string or null),
-  `reason` (string or null), `startedAt`, `endedAt` (null while it runs).
+  (each with `stage` and `startedAt`), `steps`, `rolledBack` (boolean), `rollback` (with `by` and `why`
+  where `deploy rollback` asked it, else null), `stoppedFor` (string or null), `reason` (string or null),
+  `startedAt`, `endedAt` (null while it runs).
   - Its `state` is `running`, then one of `live`, `rolled-back`, `failed`, `stopped`, `killed` or `lost`. A
     deployment whose process went without ending it is ended `killed` where the machine saw it go, and
     `lost` where the machine has restarted since it was written (`docs/testbed.md`, 「A holder that dies
@@ -1196,13 +1210,16 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **`testbed/deploy_cancel`** cancels a deployment of a repository and commit still waiting, through `deploy
   cancel` (`docs/deploy.md`, 「A waiting deployment cancelled: `deploy_cancel`」). Its arguments are
   `repository`, `commit` and `why`, strings and required.
+- **`testbed/deploy_rollback`** takes a repository back to a release that still stands, through `deploy
+  rollback`, and follows it as `testbed/deploy` follows a deployment (`docs/deploy.md`, 「A repository taken
+  back: `deploy_rollback`」). Its arguments are `repository`, `commit` and `why`, strings and required.
 - **`testbed/deploy_history`** reads the deploy history as `deploy history` prints it. Its arguments are
   `repository`, a string, and `limit`, a whole number. It is read-only, reached by `call`.
 - **`testbed/deploy_history_set` and `testbed/deploy_history_remove`** take any arguments and refuse every
   call: the deploy history is the system's record, which nobody may change (`docs/deploy.md`, 「The deploy
   history: `deploy_history`」). Both are read-only, reached by `call`.
 - **Its answers** are text. A deployment that went live answers a first line beginning `live:`, naming the
-  commit and its subject; `deploy_waiting` answers a line for each repository, `deploy_cancel` a first line
+  commit and its subject, and a rollback's second line begins `rollback by`; `deploy_waiting` answers a line for each repository, `deploy_cancel` a first line
   beginning `cancelled:`. A deployment that did not go live, a refusal and arguments that do not read
   answer text marked as an error, `isError`; the refusals of `deploy_cancel` and of the history's changes
   say who may act and the next step. A dry run answers what would be done.

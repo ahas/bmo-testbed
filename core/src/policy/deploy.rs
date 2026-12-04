@@ -351,6 +351,7 @@ pub struct Deploy {
   pub boot: BootWords,
   pub expansion: ExpansionWords,
   pub rolling: RollingWords,
+  pub going_back: GoingBackWords,
   pub release: ReleaseWords,
   pub tree: TreeWords,
   pub unit: UnitWords,
@@ -358,6 +359,25 @@ pub struct Deploy {
   pub removal: RemovalWords,
   pub restarts: RestartWords,
   pub console: ConsoleWords,
+}
+
+/// What going back says (docs/deploy.md, 「Going back: `deploy rollback`」).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoingBackWords {
+  pub going_back: String,
+  pub no_release: String,
+  pub none_standing: String,
+  pub live_mark: String,
+  pub already_live: String,
+  pub nothing_live: String,
+  pub migrations: String,
+  pub whole: String,
+  pub rebuilt: String,
+  pub held: String,
+  pub logged: String,
+  pub live: String,
+  pub summary: String,
 }
 
 /// The console probe's words and the contract's routes, headers and statuses it asks by (docs/deploy.md,

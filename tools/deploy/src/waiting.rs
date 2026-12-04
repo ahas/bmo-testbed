@@ -7,6 +7,7 @@ use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::policy::deploy_tool::DEPLOY_TOOL;
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_deploy::going_back::held_from;
 use bmo_testbed_deploy::tree::read_deploy_record;
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use serde::Deserialize;
@@ -61,9 +62,10 @@ fn stands(name: &str, ground: &Ground, dry_run: bool) -> Stands {
     }
   };
   let repository = repo.name();
-  let Some(live) = read_deploy_record(&places.record).map(|record| record.commit) else {
+  let Some(record) = read_deploy_record(&places.record) else {
     return Stands::Said(fill_marks(&said.waiting_never, &[("repository", &repository)]));
   };
+  let live = record.commit.clone();
   let main = MainBranch::new(&repo.root, &repo.declaration.check.main);
   // A remote that cannot be asked leaves the head as the machine knows it.
   let _ = main.fetch();
@@ -76,6 +78,15 @@ fn stands(name: &str, ground: &Ground, dry_run: bool) -> Stands {
 
   if head == live || carries(&repo, ground, &live, &head) {
     return Stands::Said(fill_marks(&said.waiting_none, &[("repository", &repository), ("head", &head)]));
+  }
+
+  let carried = |later: &str, earlier: &str| carries(&repo, ground, later, earlier);
+
+  if let Some(held) = held_from(&record, &head, &carried) {
+    return Stands::Said(fill_marks(
+      &said.waiting_held,
+      &[("repository", &repository), ("live", &live), ("held", held), ("head", &head)],
+    ));
   }
 
   if dry_run {

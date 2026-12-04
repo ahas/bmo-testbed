@@ -15,7 +15,8 @@
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_client::{
-  Deployment, DeploymentStage, DeploymentState, DeploymentStep, StageName, StepPart, StepState, StopCode,
+  Deployment, DeploymentRollback, DeploymentStage, DeploymentState, DeploymentStep, StageName, StepPart,
+  StepState, StopCode,
 };
 use bmo_testbed_core::process::{process_mark, process_named};
 use bmo_testbed_record::{Record, say_unwritten};
@@ -170,6 +171,9 @@ pub struct DeployProgress {
   /// The repository's declared name.
   #[serde(default)]
   pub repository: Option<String>,
+  /// Who asked and why, where the run takes its repository back to a release that still stands.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub rollback: Option<DeploymentRollback>,
   /// How it ended, none while it runs.
   #[serde(default)]
   pub ending: Option<Ending>,
@@ -237,6 +241,8 @@ pub struct DeployStart {
   pub repository: Option<String>,
   /// The testbed's data root whose record the run is written into too; none writes into none.
   pub record: Option<PathBuf>,
+  /// Who asked and why, where the run takes its repository back to a release that still stands.
+  pub rollback: Option<DeploymentRollback>,
 }
 
 /// One run's hold on the record. Every change goes to the record the run began or carried on, read afresh,
@@ -464,6 +470,7 @@ pub fn begin_deploy(path: &Path, start: &DeployStart, now: fn() -> i64) -> Deplo
     rolled_back: false,
     refused: false,
     repository: start.repository.clone(),
+    rollback: start.rollback.clone(),
     ending: None,
   };
 
@@ -598,6 +605,7 @@ pub fn deployment_member(progress: &DeployProgress) -> Deployment {
       .collect(),
     steps: ended.chain(running).chain(ahead).collect(),
     rolled_back: progress.rolled_back,
+    rollback: progress.rollback.clone(),
     stopped_for: stopped_for(progress),
     reason: progress.ending.as_ref().and_then(|ending| ending.why.clone()),
     started_at: progress.started_at,

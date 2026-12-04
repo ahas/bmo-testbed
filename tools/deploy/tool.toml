@@ -1,5 +1,5 @@
-# The hosted deploy tool: a session the deploy verb refuses puts commits live, cancels a waiting deployment and
-# reads the deploy history through the tool host, which runs this executable outside every harness
+# The hosted deploy tool: a session the deploy verb refuses puts commits live, cancels a waiting deployment, takes a
+# repository back to a release that still stands and reads the deploy history through the tool host, which runs this executable outside every harness
 # (docs/deploy.md, 「The hosted deploy tool」). Every entry asks for the capability deploy, so whoever may put a
 # commit live may use each of them, and nobody else.
 [tool]
@@ -50,6 +50,21 @@ title = "Cancel a waiting deployment"
 description = "Cancel a deployment of a repository and commit that still waits in the deployment line, before its gate begins."
 manual = "deploy_cancel.md"
 input = "deploy_cancel.json"
+capabilities = ["deploy"]
+ends_at_stop = true
+
+[entry.hints]
+read_only = false
+destructive = true
+open_world = false
+
+[[entry]]
+namespace = "testbed"
+name = "deploy_rollback"
+title = "Take a repository back"
+description = "Take a repository back to the release of an older commit that still stands on this machine, on the deployment's own road with no gate, and answer whether it went live."
+manual = "deploy_rollback.md"
+input = "deploy_rollback.json"
 capabilities = ["deploy"]
 ends_at_stop = true
 

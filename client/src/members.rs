@@ -313,11 +313,22 @@ pub struct Deployment {
   pub stages: Vec<DeploymentStage>,
   pub steps: Vec<DeploymentStep>,
   pub rolled_back: bool,
+  /// Who asked and why, where the deployment took its repository back to a release that still stood; none for
+  /// every other deployment.
+  #[serde(default)]
+  pub rollback: Option<DeploymentRollback>,
   pub stopped_for: Option<StopCode>,
   /// The sentence beside its outcome.
   pub reason: Option<String>,
   pub started_at: i64,
   pub ended_at: Option<i64>,
+}
+
+/// Who asked a deployment that took a repository back, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DeploymentRollback {
+  pub by: String,
+  pub why: String,
 }
 
 /// One line a deployment said.

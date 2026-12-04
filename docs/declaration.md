@@ -55,6 +55,7 @@ make their own databases names neither, and its tests are handed the server alon
 | `migrations` | list of globs | `[]` | The files whose contents name the template; any change makes another template |
 | `migrate` | command | none | Makes the template: run with `BMO_TEST_TEMPLATE_URL` naming the empty template database, ends 0 once it is migrated |
 | `max_files` | integer | 10 | How many files using the database run at once |
+| `rollback_safe` | list of globs | `[]` | The migration files an older release reads all the same, which `deploy rollback` past them does not refuse (`docs/deploy.md`, 「Going back: `deploy rollback`」); every other file `migrations` names that a release adds or changes refuses going back past it |
 
 ### `[[test.reads]]`: the paths a test file reads beyond its imports
 

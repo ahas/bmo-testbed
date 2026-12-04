@@ -160,6 +160,7 @@ pub async fn roll_back(
     version: previous.version.clone(),
     at: services.now_iso(),
     backup: failed.written.backup.clone(),
+    rolled_back_from: previous.rolled_back_from.clone(),
   };
 
   tree.record(&back, &failed.commit);

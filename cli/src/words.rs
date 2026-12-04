@@ -169,6 +169,19 @@ pub struct CancelArgs {
   pub by: Option<String>,
 }
 
+/// `deploy rollback`: the checkout's repository taken back to the release of a commit that still stands.
+#[derive(Debug, Args)]
+pub struct RollbackArgs {
+  #[arg(long, value_parser = named)]
+  pub commit: String,
+  /// Why it is taken back, in English.
+  #[arg(long, value_parser = named)]
+  pub why: String,
+  /// Who asks it; the account the verb runs as where none is named.
+  #[arg(long, value_parser = named)]
+  pub by: Option<String>,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum DeployWord {
   /// The deployment itself, as `deploy` runs it.
@@ -179,6 +192,8 @@ pub enum DeployWord {
   First(FirstArgs),
   /// A waiting deployment cancelled before its gate.
   Cancel(CancelArgs),
+  /// The repository taken back to a release that still stands.
+  Rollback(RollbackArgs),
   /// The machine's deployments as the record keeps them, newest first.
   History(HistoryArgs),
   /// The repository's deployment taken off this machine: its removal steps, its units and its deploy tree.

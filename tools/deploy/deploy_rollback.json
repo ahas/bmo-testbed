@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repository", "commit", "why"],
+  "properties": {
+    "repository": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The repository to take back, by the name its checkout's testbed.toml declares, with or without a leading bmo-."
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{4,64}$",
+      "description": "The commit whose release still stands on this machine to go back to, by its hexadecimal name, whole or shortened."
+    },
+    "why": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Why the repository is taken back, in English. It is written into the deployment record and the history."
+    }
+  }
+}

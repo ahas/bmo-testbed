@@ -39,6 +39,8 @@ shell, and never by hand.
   call with `testbed/deploy_waiting`, reading its `dry_run` first.
 - A deployment still waiting that must not go, its batch held after it was asked: cancel it with
   `testbed/deploy_cancel` before its gate begins.
+- A deployment that went live and must be taken back: go back to a release that still stands with
+  `testbed/deploy_rollback`, never by deploying an older commit, which the deployment lays nothing of.
 - Agency flushes the whole deploy queue every hour by itself, related work open or not. You never deploy for the
   flush and never wait for it; its outcome comes to you as `deploy-live` or `deploy-failed`.
 - Only the owner's own hold on an item keeps you from putting its commit live. Then say that the commit waits and

@@ -63,6 +63,7 @@ fn ended(dir: &Path, stopped_for: StopCode) {
     reason: Some("the suite ended with exit 1".to_owned()),
     started_at: now,
     ended_at: Some(now),
+    rollback: None,
   };
 
   Record::open(dir).unwrap().write_deployment(&deployment).unwrap();

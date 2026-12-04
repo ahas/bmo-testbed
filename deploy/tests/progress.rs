@@ -40,6 +40,7 @@ fn start(unit: Option<&str>, pid: i64, commit: Option<&str>) -> DeployStart {
     now: 1_760_418_000_000,
     repository: None,
     record: None,
+    rollback: None,
   }
 }
 

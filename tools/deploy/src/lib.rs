@@ -1,8 +1,8 @@
 //! The testbed's hosted deploy tool (docs/deploy.md, 「The hosted deploy tool」; docs/boundary.md, 「The
 //! hosted deploy tool」): the tool host hands it one call of one of its entries, and it acts through the deploy
 //! verb from outside the harness the session stands in: a commit put live and waited out, every repository's
-//! waiting main put live, a waiting deployment cancelled, or the deploy history read, and what came of it
-//! answered.
+//! waiting main put live, a waiting deployment cancelled, a repository taken back to a release that still stands,
+//! or the deploy history read, and what came of it answered.
 
 mod call;
 mod cancel;
@@ -10,6 +10,7 @@ mod checkout;
 mod deployment;
 mod following;
 mod history;
+mod rollback;
 mod waiting;
 
 use bmo_testbed_core::policy::deploy_tool::DEPLOY_TOOL;
@@ -21,10 +22,11 @@ pub use cancel::{CancelArguments, cancel, read_cancel_arguments};
 pub use checkout::{find_checkout, same_name};
 pub use deployment::{
   Arguments, Begun, DATA_ROOT_VARIABLE, Followed, Ground, HARNESS_VARIABLE, PLACED, Start, TESTBED, deploy,
-  outcome, read_arguments, recorded, release_testbed, start, unit_of,
+  outcome, read_arguments, recorded, release_testbed, start, started, unit_of,
 };
 pub use following::{Course, newest, of_commit, of_repository};
 pub use history::{HistoryArguments, history, read_history_arguments, unchanged};
+pub use rollback::{RollbackArguments, read_rollback_arguments, rollback};
 pub use waiting::{WaitingArguments, deploy_waiting, read_waiting_arguments};
 
 // One entry's call answered: its arguments read, then acted on, or why they do not read.
@@ -62,6 +64,9 @@ pub fn answer(handed: &Handed, ground: &Ground) -> Result<Value, String> {
         }
         asked if asked == entries.cancel => {
           answered(arguments, read_cancel_arguments, |read| cancel(read, ground))
+        }
+        asked if asked == entries.rollback => {
+          answered(arguments, read_rollback_arguments, |read| rollback(read, ground))
         }
         asked if asked == entries.history => {
           answered(arguments, read_history_arguments, |read| history(read, ground))

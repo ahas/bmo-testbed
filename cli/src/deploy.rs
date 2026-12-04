@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bmo_testbed_client::{CommandRun, PageQuery, TestRun, TestRunState};
+use bmo_testbed_client::{CommandRun, DeploymentRollback, PageQuery, TestRun, TestRunState};
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::main_branch::MainBranch;
@@ -53,7 +53,7 @@ use crate::home_of;
 use crate::placement::{BenchFor, FarEnd, MachinePlacement, Ordered, PLACEMENT_VARIABLE, ReadyBench};
 use crate::recorded::suite_record;
 use crate::suite::repository;
-use crate::words::{BINARY, CancelArgs, DeployFlags, FirstArgs, RemoveArgs};
+use crate::words::{BINARY, CancelArgs, DeployFlags, FirstArgs, RemoveArgs, RollbackArgs};
 
 /// The gate a deployment passes: the declared static check over the range from what was live, then the
 /// suite over the same range, what failed run once more, unless the deployment left the suite out; nothing
@@ -693,27 +693,6 @@ pub fn deploy(args: &DeployFlags) -> u8 {
     return hand_off(&start, env.get("PATH").map_or("", String::as_str), &|line| println!("{line}"));
   }
 
-  // Inside its unit the run's own process stands in the repository's primary checkout, so nothing it starts
-  // without a directory of its own inherits a checkout that may go while it runs (docs/deploy.md, 「The
-  // releases」); every path the run names is absolute.
-  if unit.is_some() {
-    let git = |args: &[&str], cwd: &Path| {
-      let line: Vec<String> =
-        std::iter::once("git").chain(args.iter().copied()).map(str::to_owned).collect();
-
-      run_quiet(&line, Some(cwd))
-    };
-    let _ = std::env::set_current_dir(primary_checkout(&repo.root, &git));
-  }
-
-  let hook = Hook::of(Some(&repo), &env);
-  // The upload runs in a unit of its own, in the repository's primary checkout the run names, aiming at the
-  // backups this run took.
-  let upload: Vec<String> = handed(&places, &env)
-    .into_iter()
-    .map(|(name, value)| format!("--setenv={name}={value}"))
-    .chain([this_again()[0].clone(), "backups".to_owned()])
-    .collect();
   let ask = DeployAsk {
     commit: args.commit.clone(),
     message: args.message.clone(),
@@ -723,25 +702,116 @@ pub fn deploy(args: &DeployFlags) -> u8 {
     force_live: args.force_live,
     local_commit: args.local_commit,
     unit,
+    first: args.first.as_deref().map(|why| FirstMark::now(&who(args.by.as_deref(), &env), why)),
+    ..DeployAsk::default()
+  };
+
+  run_here(&repo, &places, ask, &env)
+}
+
+/// `deploy rollback`: outside a deployment's unit it judges its refusals in the caller's own process, then starts
+/// one and ends; inside it, the run, on the deployment's own road with no gate (docs/deploy.md, 「Going back:
+/// `deploy rollback`」).
+pub fn rollback(args: &RollbackArgs) -> u8 {
+  let env = process_env();
+  let repo = match repository() {
+    Ok(repo) => repo,
+    Err(code) => return code,
+  };
+  let places = match DeployPlaces::of(&repo, &env) {
+    Ok(places) => places,
+    Err(why) => return refused(&why),
+  };
+
+  if harness_pid(&env).is_some() {
+    return refused(&DEPLOY.run.harness);
+  }
+
+  let unit = deploy_unit_of_process();
+  let ask = DeployAsk {
+    commit: Some(args.commit.clone()),
+    message: Some(args.why.clone()),
+    no_check: true,
+    unit: unit.clone(),
+    rollback: Some(DeploymentRollback {
+      by: who(args.by.as_deref(), &env),
+      why: args.why.clone(),
+    }),
+    ..DeployAsk::default()
+  };
+
+  if unit.is_none() {
+    let judged = run_here(
+      &repo,
+      &places,
+      DeployAsk {
+        dry_run: true,
+        ..ask
+      },
+      &env,
+    );
+
+    if judged != 0 {
+      return judged;
+    }
+
+    let start = DeployUnitStart {
+      unit: deploy_unit_name(bmo_testbed_core::queue::now_ms(), std::process::id()),
+      slice: DEPLOY_SLICE.to_owned(),
+      cwd: repo.root.clone(),
+      command: this_again(),
+      env: handed(&places, &env),
+    };
+
+    return hand_off(&start, env.get("PATH").map_or("", String::as_str), &|line| println!("{line}"));
+  }
+
+  run_here(&repo, &places, ask, &env)
+}
+
+// The deploy run in this process, the ask filled with what every run of the machine's binary is handed: the
+// backup upload, the record, the console layer's pin, the deployment line and the pauses between tries; the gate
+// the suite's where the run checks, wrapped in the placed machine's where one is named.
+fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env) -> u8 {
+  // Inside its unit the run's own process stands in the repository's primary checkout, so nothing it starts
+  // without a directory of its own inherits a checkout that may go while it runs (docs/deploy.md, 「The
+  // releases」); every path the run names is absolute.
+  if ask.unit.is_some() {
+    let git = |args: &[&str], cwd: &Path| {
+      let line: Vec<String> =
+        std::iter::once("git").chain(args.iter().copied()).map(str::to_owned).collect();
+
+      run_quiet(&line, Some(cwd))
+    };
+    let _ = std::env::set_current_dir(primary_checkout(&repo.root, &git));
+  }
+
+  let hook = Hook::of(Some(repo), env);
+  // The upload runs in a unit of its own, in the repository's primary checkout the run names, aiming at the
+  // backups this run took.
+  let upload: Vec<String> = handed(places, env)
+    .into_iter()
+    .map(|(name, value)| format!("--setenv={name}={value}"))
+    .chain([this_again()[0].clone(), "backups".to_owned()])
+    .collect();
+  let ask = DeployAsk {
     upload: Some(upload),
     record: Some(data_root()),
     layer_pin: Some(pinned_layer),
     line: Some(DeployLine::under(&data_root())),
-    first: args.first.as_deref().map(|why| FirstMark::now(&who(args.by.as_deref(), &env), why)),
     root_poll: None,
     retry: retry_pauses(),
+    ..ask
   };
-  let suite = SuiteGate {
-    repo: &repo,
-    hook: &hook,
-  };
-  let here: &dyn Gate = if args.no_check { &Passed } else { &suite };
-  let placed = MachinePlacement::named(&data_root(), &home_of(&env)).map(|machine| PlacedGate {
+  let no_check = ask.no_check;
+  let suite = SuiteGate { repo, hook: &hook };
+  let here: &dyn Gate = if no_check { &Passed } else { &suite };
+  let placed = MachinePlacement::named(&data_root(), &home_of(env)).map(|machine| PlacedGate {
     machine,
     repository: repo.name(),
     here,
-    checked: !args.no_check,
-    brings_testbed: brings_testbed(&env),
+    checked: !no_check,
+    brings_testbed: brings_testbed(env),
   });
   let gate: &dyn Gate = placed.as_ref().map_or(here, |placed| placed);
   let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
@@ -749,7 +819,7 @@ pub fn deploy(args: &DeployFlags) -> u8 {
     Err(why) => return refused(&why.to_string()),
   };
 
-  runtime.block_on(deploy_run(&repo, &places, &ask, &env, gate, &Machine, &hook))
+  runtime.block_on(deploy_run(repo, places, &ask, env, gate, &Machine, &hook))
 }
 
 // What a call that would start a deployment finds already standing for its commit (docs/deploy.md, 「The

@@ -51,6 +51,7 @@ fn deployment(pid: i64, started_at: i64, state: DeploymentState) -> Deployment {
     reason: None,
     started_at,
     ended_at: None,
+    rollback: None,
   }
 }
 
