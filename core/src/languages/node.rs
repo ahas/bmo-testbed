@@ -192,4 +192,8 @@ impl Language for Node {
   fn lockfile(&self) -> Option<&'static str> {
     Some("package-lock.json")
   }
+
+  fn install_inputs(&self) -> &'static [&'static str] {
+    &["package.json", "package-lock.json"]
+  }
 }

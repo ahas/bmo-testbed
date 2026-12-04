@@ -197,4 +197,8 @@ impl Language for Bun {
   fn lockfile(&self) -> Option<&'static str> {
     Some("bun.lock")
   }
+
+  fn install_inputs(&self) -> &'static [&'static str] {
+    &["package.json", "bun.lock", "bunfig.toml"]
+  }
 }

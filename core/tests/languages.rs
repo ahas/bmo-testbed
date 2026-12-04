@@ -587,3 +587,14 @@ fn cargo_names_the_failed_tests_of_its_result_and_runs_them_by_exact_name() {
   assert_eq!(Bun.failed_tests(&ended), None);
   assert_eq!(Bun.exact_tests(&words(&["a"])), None);
 }
+
+// "a language that installs packages names the files its installs read; the others name none"
+#[test]
+fn a_language_that_installs_packages_names_the_files_its_installs_read() {
+  assert_eq!(Bun.install_inputs(), ["package.json", "bun.lock", "bunfig.toml"]);
+  assert_eq!(Node.install_inputs(), ["package.json", "package-lock.json"]);
+
+  for language in [&Browser as &dyn Language, &Cargo, PLAIN] {
+    assert!(language.install_inputs().is_empty(), "{}", language.name());
+  }
+}

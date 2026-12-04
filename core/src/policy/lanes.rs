@@ -117,7 +117,6 @@ pub struct PlacedWords {
   pub linger_unenabled: String,
   pub trees_gone: String,
   pub trees_unread: String,
-  pub setup_failed: String,
   pub no_registry: String,
   pub no_dir: String,
   pub stale: String,

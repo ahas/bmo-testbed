@@ -411,7 +411,29 @@
   expanded to an absolute path as the verb reads it (`BMO_DATA_DIR`, else under the home directory), and
   the `failing log kept:` and `log:` lines name the file under it whole, never a path the caller has to
   work out the standing of.
-- **It ends 1 where any step failed, 2 where the change could not be read.**
+- **It ends 1 where any step failed, 2 where the change could not be read,** and 75 where the checkout's
+  setup failed (「The checkout's setup」).
+
+## The checkout's setup
+
+- **A checkout is set up before its first step,** wherever a change check has a step to run in it: the
+  declaration's `[test].setup` lines run at its top in order, each with `sh -c`, as a step that runs where it
+  stands, watched for silence. A fresh worktree made for a job is checked as a checkout long worked in is.
+- **A ready checkout runs nothing.** Once every line passes, a mark kept under the data root's `testbed/`,
+  named by the checkout as its log is, records what the setup was run against: its lines and the content of
+  every tracked file named as one a language's package installs read (`package.json` and its lockfile among
+  them), and the ignored paths the setup made. The next check reads the mark and runs nothing while those
+  are the same and those paths stand; an edited setup line, a changed lockfile or a folder of installed
+  packages taken away sets it up again. A setup reading any other file is run again only by one of those.
+- **Checks started side by side in one checkout set it up once:** the setup runs holding a lock beside the
+  mark, and a check that waited for the lock reads the mark again and finds the checkout ready.
+- **A setup leaves the working tree as git sees it:** git's status, its ignored paths aside, is read before
+  and after, and a setup that changed it fails, naming each path, and is not marked ready.
+- **A failed setup is no failed test:** nothing is tested and no test run is kept, the check ends 75 and its
+  first line opens `setup FAILED, nothing was tested:`, naming the line, how it ended and the checkout, with
+  its output's last lines under it. The next check runs the setup again.
+- **`placed --setup` sets the bench up the same way,** every time it is asked, and marks it ready, so the check
+  it runs there sets up nothing again (`docs/boundary.md`, 「`placed`」).
 
 ## The change check over several checkouts
 

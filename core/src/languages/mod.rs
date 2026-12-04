@@ -126,6 +126,12 @@ pub trait Language: Sync {
   fn lockfile(&self) -> Option<&'static str> {
     None
   }
+  /// The names of the tracked files, in whatever folder they stand, that its package installs read, so a
+  /// change to one calls for a checkout's declared setup to run again (docs/checks.md, 「The checkout's
+  /// setup」); none for a language that installs no packages.
+  fn install_inputs(&self) -> &'static [&'static str] {
+    &[]
+  }
 }
 
 /// Whether the words already name a flag, alone or with its value after `=`.

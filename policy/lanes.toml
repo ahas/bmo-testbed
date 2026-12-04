@@ -183,7 +183,6 @@ linger_unenabled = "testbed: linger could not be turned on for the account on {m
 # {names} the trees that do not stand there; or the guard itself could not ask the machine, {said} what it said.
 trees_gone = "testbed: the deployment's bench on {machine} is missing trees its manifests name by a path: {names}; the bench is at fault, not the commit"
 trees_unread = "testbed: the trees a deployment's bench must hold could not be read on {machine}: {said}"
-setup_failed = "testbed: the setup step {command} failed with code {code}"
 no_registry = "testbed: the run's registry of checkouts could not be written at {file}: {why}"
 # The `placed` verb asked to run its command in {dir}, a folder the bench {bench} does not hold
 # (docs/boundary.md, 「`placed`」).

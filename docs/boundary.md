@@ -48,7 +48,7 @@ release. The version rules at the end are over this document.
 | 1 | Ran and failed: a test, a check, a step, a deployment |
 | 2 | Refused: words that do not read, a declaration that does not read or names another major, a change that cannot be read, a refusal a verb names |
 | 3 | `status --free`: the machine is loaded past its share, so it takes no run (「`status`」); `install`: the install waits for input (`docs/install.md`) |
-| 75 | Not run: the harness it waited for went away before the turn came, or the placement endpoint's stream ended with no result; `wait`: a bound that ran out while its thing was still going, or a run that ended never run. Run the same command again |
+| 75 | Not run: the harness it waited for went away before the turn came, or the placement endpoint's stream ended with no result; `wait`: a bound that ran out while its thing was still going, or a run that ended never run. Run the same command again. `check` and `placed --setup`: the declared setup failed, so nothing was tested; its line names the step and why, and the declaration or the checkout is mended before the command runs again |
 | 124 | Ended as hung: the command holding a lane's turn neither wrote nor worked for the silence limit (`docs/testbed.md`, 「A holder whose command falls silent lets go」) |
 | any other | `run` only: the command's own exit code, passed through |
 
@@ -83,7 +83,10 @@ bmo-testbed placed [--setup] [--checkout <path>…] [--dir <path>] -- <command�
 
 - The far side of a placed run (「Placement」): run in the bench by the placing machine over `ssh`.
   With `--setup` it first runs the declared `[test].setup` steps in the bench, in order, so a fresh
-  bench holds what its check and its run read; a step that fails exits 75 with a line naming it. It then
+  bench holds what its check and its run read, as the change check sets a checkout up (`docs/checks.md`,
+  「The checkout's setup」), every time it is asked and marking the bench ready, so the check run there sets
+  up nothing again; a step that fails, or a setup that changes what git does not ignore, exits 75 with a line
+  naming it. It then
   runs the words as a command of its own, with `BMO_TESTBED_PLACED` set so the run is never placed
   again, and ends with that command's exit code; the command's output is this verb's.
 - **`--dir` names the folder of the bench the command runs in,** from the bench's top with `/` between its
@@ -430,7 +433,11 @@ bmo-testbed check dashes <file…> [--write]
 ```
 
 - With no part named, the change check (`docs/checks.md`, 「The change check」): exits 1 where any step
-  failed, 2 where the change could not be read. **`--json`** prints its lines on standard error
+  failed, 2 where the change could not be read, and 75 where the checkout's declared setup, run first where
+  the checkout is not ready (`docs/checks.md`, 「The checkout's setup」), failed or changed what git does not
+  ignore: nothing is tested, the lines on standard error open `setup FAILED, nothing was tested:` and name the
+  step, how it ended and its last output, and a `--json` command run carries 75 and no log. A setup that ran
+  says so on one line opening `setup:`. **`--json`** prints its lines on standard error
   instead, and on standard output one command run (「Members」) once the check has ended: its log, the
   waits of its steps added up, and its whole time. While a step runs, a line naming it and how long it has
   run is printed on standard error once a minute, with or without `--json`. Started outside a held turn, a deployment's or a whole
@@ -447,8 +454,9 @@ bmo-testbed check dashes <file…> [--write]
   set: no checkout not already under way starts. Every line of a checkout's check, its minute line among them,
   opens with its repository's name and the last lines name each failed repository and its failed steps; a
   since that is not an ancestor of its checkout's `HEAD` is refused, exit 2. It is never given with `--since`
-  or files. It exits 1 where any step failed or the placement refuses the set, 2 where a checkout does not
-  read, and 75 where the placed machine could not be reached or brought to the live release. Started outside a
+  or files. Every checkout is set up as the change check sets one up before any step of the set runs. It exits 1
+  where any step failed or the placement refuses the set, 2 where a checkout does not read, and 75 where the
+  placed machine could not be reached or brought to the live release, or a checkout's setup failed. Started outside a
   held turn, a deployment's or a whole run's unit and a placed machine, it goes where the placed machine's
   `combined_order` sends it (「Placement」) and runs there as that testbed's change check over the same
   checkouts, each named by its place from the first checkout's bench and its since by the commit itself;

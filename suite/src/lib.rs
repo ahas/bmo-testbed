@@ -21,6 +21,7 @@ pub mod quick;
 pub mod run;
 pub mod selection;
 pub mod set;
+pub mod setup;
 pub mod static_check;
 pub mod step_fence;
 pub mod superseded;

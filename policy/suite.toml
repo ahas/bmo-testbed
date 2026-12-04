@@ -262,6 +262,20 @@ set_failed = "check FAILED: {repository}: {steps}"
 set_steps_joiner = ", "
 set_log = "check-set-{hash}.log"
 
+# A checkout's declared setup, run before the change check where the checkout is not ready (docs/checks.md,
+# 「The checkout's setup」): {count} the steps run; a failing step's {command} and {end}, its last output's
+# lines under it; the paths a setup changed that git neither tracks unchanged nor ignores, joined; why the
+# checkout's state could not be read; and the files under the data root's `testbed/` its ready mark and its
+# lock are kept in, by the checkout's {folder} and {hash}.
+[setup]
+made = "setup: {count} declared step(s) run, the checkout is ready"
+failed = "setup FAILED, nothing was tested: `{command}` {end} in {root}"
+dirtied = "setup FAILED, nothing was tested: the declared setup changed what git does not ignore in {root}: {paths}"
+unread = "setup FAILED, nothing was tested: the state of {root} could not be read: {why}"
+joiner = ", "
+mark = "setup-{folder}-{hash}.json"
+lock = "setup-{folder}-{hash}.lock"
+
 # What the cargo verb says of the units a passed build superseded (docs/deploy.md, 「The Cargo build
 # directory」): {why} what a call came to, {code} and {said} Cargo's exit and its last line, {count} units of
 # {target} the target folder, {megabytes} what their removal freed, {command} the program.

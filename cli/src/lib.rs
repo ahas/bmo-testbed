@@ -38,6 +38,7 @@ use std::process::{Command, Stdio};
 use bmo_testbed_core::close_line::close_line_path;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::languages::LANGUAGES;
+use bmo_testbed_core::memory::RunEnd;
 use bmo_testbed_core::placement::{KeptHere, Local, PLACED_VARIABLE, Placement, lane_closed};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -47,6 +48,7 @@ use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{self, REFUSED_EXIT_CODE, RunWords, VerbGround, data_root};
 use bmo_testbed_suite::crate_tests;
 use bmo_testbed_suite::dependents::CHECKOUTS_VARIABLE;
+use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout};
 
 use crate::classify::{TakesTurn, answer, heavy_command};
 use crate::placement::{HttpPlacement, MachinePlacement, MachineSettings, MachineState, Ordered};
@@ -221,22 +223,42 @@ fn placed(args: PlacedArgs) -> u8 {
   let repo = Repository::read(&cwd).ok();
   let silence = repo.as_ref().map_or_else(Silence::default, |repo| repo.declaration.test.silence());
 
+  // The setup runs as the change check runs it, so the check started in the bench finds the bench ready and
+  // runs none again (docs/checks.md, 「The checkout's setup」).
   if args.setup
     && let Some(repo) = &repo
   {
-    for step in &repo.declaration.test.setup {
+    let run_line = |line: &str| {
       let mut command = Command::new("sh");
 
-      command.args(["-c", step]).current_dir(&repo.root).stdin(Stdio::null());
+      command.args(["-c", line]).current_dir(&repo.root).stdin(Stdio::null());
       handed(&mut command);
 
-      let code = watched(&mut command, step, silence).unwrap_or(1);
+      let code = watched(&mut command, line, silence).unwrap_or(1);
 
-      if code != 0 {
-        eprintln!("{}", fill_marks(&said.setup_failed, &[("command", step), ("code", &code.to_string())]));
-
-        return NOT_RUN_EXIT_CODE;
+      LineEnd {
+        ok: code == 0,
+        end: RunEnd {
+          code: Some(code),
+          signal: None,
+        }
+        .words(),
+        said: String::new(),
       }
+    };
+    let readying = Readying {
+      root: &repo.root,
+      lines: &repo.declaration.test.setup,
+      data_root: &data_root(),
+      always: true,
+    };
+
+    if let Err(not_ready) = ready_checkout(&readying, &run_line) {
+      for line in not_ready.lines() {
+        eprintln!("{line}");
+      }
+
+      return NOT_RUN_EXIT_CODE;
     }
   }
 

@@ -905,12 +905,20 @@ pub fn run_step(root: &Path, step: &Step) -> TimedRun {
 /// Where a call's log goes unless it is named: one file per checkout under the data root's `testbed/`, named
 /// by the checkout's folder and its path, so two checkouts of one folder name never share a log.
 pub fn default_log(data_root: &Path, root: &Path) -> PathBuf {
+  let (folder, hash) = checkout_names(root);
+
+  data_root.join("testbed").join(format!("check-{folder}-{hash}.log"))
+}
+
+/// What a file kept for one checkout under the data root is named by: the checkout's folder name and the
+/// first characters of its path's hash, so two checkouts of one folder name never share one.
+pub fn checkout_names(root: &Path) -> (String, String) {
   let folder = root
     .file_name()
     .map_or_else(|| "root".to_owned(), |name| name.to_string_lossy().into_owned());
   let hash = format!("{:x}", Sha256::digest(root.to_string_lossy().as_bytes()));
 
-  data_root.join("testbed").join(format!("check-{folder}-{}.log", &hash[..8]))
+  (folder, hash[..8].to_owned())
 }
 
 /// Where a change check over several checkouts keeps its one log unless it is named: under the data root's

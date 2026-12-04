@@ -12,7 +12,7 @@ use bmo_testbed_core::placement::{PlaceAsk, SetAsk, runs_here};
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
-use bmo_testbed_core::turn::{Env, Lane, process_env};
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_suite::check::{
   CheckAsk, SetMember, default_log, default_set_log, default_since, plan, run_check, run_set, run_standing,
@@ -21,6 +21,7 @@ use bmo_testbed_suite::check::{
 use bmo_testbed_suite::quick::language::{language_report, settle};
 use bmo_testbed_suite::quick::shared_versions::shared_versions_report;
 use bmo_testbed_suite::quick::{Checked, enabled_checks, language_check_whole, quick_check};
+use bmo_testbed_suite::setup::{Ready, Readying, ready_checkout, run_setup_line};
 use bmo_testbed_suite::static_check::{
   OwnPackages, cargo_format, cargo_lint, check_steps, run_static_check, spawn_step,
 };
@@ -249,6 +250,17 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
     });
   }
 
+  for member in members.iter().filter(|member| !member.plan.steps.is_empty()) {
+    let named = |line: &String| {
+      fill_shown(&SUITE.check.set_line, &[("repository", &member.repo.name()), ("line", line)])
+    };
+
+    match made_ready(&member.repo) {
+      Ok(made) => made.iter().for_each(|line| say_line(&named(line), json)),
+      Err(lines) => return not_ready(&lines.iter().map(named).collect::<Vec<_>>(), json, started),
+    }
+  }
+
   if members.iter().any(|member| !member.plan.touched.tested_crates.is_empty())
     && let Err(why) = test_server_settled()
   {
@@ -381,6 +393,13 @@ fn change(
     }
   };
 
+  if !plan.steps.is_empty() {
+    match made_ready(repo) {
+      Ok(made) => made.iter().for_each(|line| say_line(line, json)),
+      Err(lines) => return not_ready(&lines, json, started),
+    }
+  }
+
   // The crates' tests stand on the suite's own database server, which a run that finds it down starts.
   if !plan.touched.tested_crates.is_empty()
     && let Err(why) = test_server_settled()
@@ -400,11 +419,7 @@ fn change(
   });
 
   for line in &checked.lines {
-    if json {
-      eprintln!("{line}");
-    } else {
-      println!("{line}");
-    }
+    say_line(line, json);
   }
 
   if json {
@@ -414,6 +429,47 @@ fn change(
   }
 
   checked.code
+}
+
+// The checkout made ready before its steps run (docs/checks.md, 「The checkout's setup」): the line saying its
+// setup ran, where it ran; the lines saying why it could not be made ready, where it could not.
+fn made_ready(repo: &Repository) -> Result<Option<String>, Vec<String>> {
+  let readying = Readying {
+    root: &repo.root,
+    lines: &repo.declaration.test.setup,
+    data_root: &data_root(),
+    always: false,
+  };
+
+  match ready_checkout(&readying, &|line| run_setup_line(&repo.root, line)) {
+    Ok(Ready::Made(count)) => Ok(Some(fill_shown(&SUITE.setup.made, &[("count", &count)]))),
+    Ok(_) => Ok(None),
+    Err(not_ready) => Err(not_ready.lines()),
+  }
+}
+
+// A check whose checkout could not be made ready: nothing tested, the lines saying why on standard error, and
+// with `--json` the command run on standard output; not run.
+fn not_ready(lines: &[String], json: bool, started: Instant) -> u8 {
+  for line in lines {
+    eprintln!("{line}");
+  }
+
+  if json {
+    println!("{}", command_run(NOT_RUN_EXIT_CODE, None, 0.0, started.elapsed().as_secs_f64(), None));
+  }
+
+  NOT_RUN_EXIT_CODE
+}
+
+// A line of the check: on standard output, on standard error where `--json` keeps standard output for the
+// command run.
+fn say_line(line: &str, json: bool) {
+  if json {
+    eprintln!("{line}");
+  } else {
+    println!("{line}");
+  }
 }
 
 // The checks' lines, and the code they end with: 1 where any found a fault.

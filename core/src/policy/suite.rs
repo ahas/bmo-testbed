@@ -191,6 +191,18 @@ pub struct CheckWords {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct SetupWords {
+  pub made: String,
+  pub failed: String,
+  pub dirtied: String,
+  pub unread: String,
+  pub joiner: String,
+  pub mark: String,
+  pub lock: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CargoWords {
   pub not_removed: String,
   pub unasked: String,
@@ -265,6 +277,7 @@ pub struct Suite {
   pub crate_tests: CrateTestsWords,
   pub ending: EndingWords,
   pub check: CheckWords,
+  pub setup: SetupWords,
   pub cargo: CargoWords,
 }
 
