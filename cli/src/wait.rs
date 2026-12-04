@@ -1,8 +1,10 @@
 //! `wait` (docs/boundary.md, 「`wait`」): the one waiting device. A run of this machine's record, a run of
-//! the agency service's ledger, a line of a log, or a process of the machine's own is waited out; between
-//! reads the verb sleeps on the policy's fixed interval, which is the device working. Where a bound runs
-//! out the verb prints one line naming what was still waited on and its last state and ends on the code
-//! this machine's queue answers a ran-out wait with, so a caller tells still going from done.
+//! the agency service's ledger, a line of a log, or a process of the machine's own is waited out; the
+//! state waited for is checked before the wait, and what stands in its end already — a line the file
+//! holds, a process the kernel has let go — answers at once. Between reads the verb sleeps on the
+//! policy's fixed interval, which is the device working. Where a bound runs out the verb prints one line
+//! naming what was still waited on and its last state and ends on the code this machine's queue answers a
+//! ran-out wait with, so a caller tells still going from done.
 
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::os::unix::fs::MetadataExt as _;
@@ -441,10 +443,12 @@ impl Standing {
 }
 
 /// A file's lines new since the call: a line holding the fixed text, or a number of new lines, whichever
-/// comes first. A file not written yet is waited for; a file written anew under the same name — emptied
-/// where it stood or made again under that name, left shorter, the same length or longer, and however
-/// much of its bytes the new writing leaves as they were — is read again from its top. The text is a
-/// fixed string, never a pattern to match.
+/// comes first. The state waited for is checked before the wait: a line the file already holds answers
+/// at once, in the shape a line that arrives answers, and the bound never comes into it. A file not
+/// written yet is waited for; a file written anew under the same name — emptied where it stood or made
+/// again under that name, left shorter, the same length or longer, and however much of its bytes the new
+/// writing leaves as they were — is read again from its top. The text is a fixed string, never a pattern
+/// to match.
 fn log_file(file: &Path, text: Option<&str>, wanted: Option<u64>, bound: Duration) -> u8 {
   let lines = &WAIT.lines;
 
@@ -458,6 +462,16 @@ fn log_file(file: &Path, text: Option<&str>, wanted: Option<u64>, bound: Duratio
   let mut standing = Standing::at(file);
   let mut seen: u64 = 0;
   let shown = file.display().to_string();
+
+  // The wait's own state, checked before the wait: a line the file already holds answers at once. The
+  // reader stands first, so no line can fall between the two reads.
+  if let Some(asked) = text
+    && let Some(line) = already_holds(file, asked)
+  {
+    println!("{}", fill_marks(&lines.log_seen, &[("file", &shown), ("line", &line)]));
+
+    return 0;
+  }
 
   loop {
     // A file that stands open for no reader yet is a file not written yet: read nothing of it and wait.
@@ -513,6 +527,21 @@ fn read_from(opened: &mut std::fs::File, from: u64) -> std::io::Result<Vec<u8>> 
   opened.read_to_end(&mut read)?;
 
   Ok(read)
+}
+
+/// The first line of the whole file holding the fixed text, none where the file holds no such line or
+/// cannot be read. Its lines are the file's own ended lines, split as the wait's reads split them, so a
+/// line answers the first check as it answers a read.
+fn already_holds(file: &Path, text: &str) -> Option<String> {
+  let mut opened = std::fs::File::open(file).ok()?;
+  let read = read_from(&mut opened, 0).ok()?;
+  let whole = read.iter().rposition(|byte| *byte == b'\n').map_or(0, |at| at + 1);
+
+  read[..whole]
+    .split(|byte| *byte == b'\n')
+    .filter(|line| !line.is_empty())
+    .map(|line| String::from_utf8_lossy(line).into_owned())
+    .find(|line| line.contains(text))
 }
 
 /// The whole lines written since the reader stood there, which is moved past them; a last line the
@@ -576,8 +605,9 @@ fn stands_where_it_stood(opened: &mut std::fs::File, standing: &Standing) -> std
 }
 
 /// A process of the machine's own, read out of `/proc` every interval until the kernel says none of that
-/// number stands; an ended one nothing has collected is gone already. The line names how long the wait
-/// lasted, and where it ran out, the kernel's last letter for the process.
+/// number stands; an ended one nothing has collected is gone already, and one gone when the call begins
+/// answers at once, before any bound is counted. The line names how long the wait lasted, and where it
+/// ran out, the kernel's last letter for the process.
 fn process(pid: u32, bound: Duration) -> u8 {
   let lines = &WAIT.lines;
   let pid = i64::from(pid);

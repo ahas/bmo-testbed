@@ -383,20 +383,22 @@ bmo-testbed wait process <pid> [--timeout <seconds>]
   asked again until it leaves a going state (`open`, `launched`, `stopping`); a run the ledger does
   not hold yet is waited on as absent, and a service not heard is waited through. Its end state is
   printed and the verb ends 0. Where no road is named it is refused, exit 2.
-- **`wait log <file>`** waits for lines new since the call — the file is read only past where it
-  stood when the call began — either a line holding the fixed text `--for` names, which is a fixed
-  string and never a pattern to match, or `--lines <n>` new lines arrived; given both, the first to
-  come answers. A file not there yet is waited for. A file written anew under the same name — emptied
-  where it stood, or made again under that name — is read again from its top whatever the length the new
-  writing leaves it at, shorter, the same or longer, and whatever bytes it leaves as they were: the read
-  knows the file by its device, its number and the moment it was made where the file system gives one, by
-  the bytes it last read, and by a length the last look found under another change stamp, which is told a
-  rewriting only once the next look finds that very length and stamp again, since a writing in progress
-  shows its new stamp before its new length. A file that only grows is read on from where it stood, and no
-  line that stood before the call answers it. What was waited for is printed: the line, or the count. With
-  neither `--for` nor `--lines` it is refused, exit 2.
+- **`wait log <file>`** checks the state it waits for before it waits: a line the file already holds
+  answering the fixed text `--for` names — a fixed string, never a pattern to match — ends the call at
+  once, in the shape a line that answers takes: the line, and 0. Where no line holds it, the verb waits
+  for lines new since the call — the file is read only past where it stood when the call began — either a
+  line holding the text `--for` names, or `--lines <n>` new lines arrived; given both, the first to come
+  answers. A file not there yet is waited for. A file written anew under the same name — emptied where it
+  stood, or made again under that name — is read again from its top whatever the length the new writing
+  leaves it at, shorter, the same or longer, and whatever bytes it leaves as they were: the read knows the
+  file by its device, its number and the moment it was made where the file system gives one, by the bytes
+  it last read, and by a length the last look found under another change stamp, which is told a rewriting
+  only once the next look finds that very length and stamp again, since a writing in progress shows its
+  new stamp before its new length. A file that only grows is read on from where it stood. What was waited
+  for is printed: the line, or the count. With neither `--for` nor `--lines` it is refused, exit 2.
 - **`wait process <pid>`** reads `/proc` directly until no process of that number stands, counting an
-  ended one nothing has collected as gone; how long the wait lasted is printed.
+  ended one nothing has collected as gone; a process gone when the call begins answers at once, in the
+  shape every end takes: the line naming the process and how long the wait lasted, and 0.
 - **Every form takes `--timeout <seconds>`,** the policy's 300 by default. Where a wait runs out the
   verb prints one line naming what was still waited on and its last state and ends 75 — the code this
   machine's queue already answers a ran-out wait with — so a caller tells still going (75) from done

@@ -1,9 +1,10 @@
 //! `wait` (docs/boundary.md, 「`wait`」): the one waiting device, each form run as a caller runs it. A
 //! run of the record is waited out to its end and answered with that end's code; a bound that runs out
-//! says what was still waited on and ends 75; the log form reads only lines new since the call, a file
-//! written anew under the same name being read again from its top at every length; the process form
-//! reads `/proc`; the agency form asks the service's own road, found in the environment or
-//! the settings file the data root holds.
+//! says what was still waited on and ends 75; the log form answers a line the file already holds at
+//! once, and where none holds it reads lines new since the call, a file written anew under the same name
+//! being read again from its top at every length; the process form reads `/proc`, a process gone when
+//! the call begins answering at once; the agency form asks the service's own road, found in the
+//! environment or the settings file the data root holds.
 
 use std::cmp::Ordering;
 use std::path::Path;
@@ -12,6 +13,7 @@ use std::time::Duration;
 
 use bmo_testbed_cli::wait::{Held, Look, Stamp};
 use bmo_testbed_client::TestRunState;
+use bmo_testbed_core::process::process_alive;
 use bmo_testbed_record::Record;
 
 use crate::stand::{Ran, checkout, finished, ran, testbed, until};
@@ -250,67 +252,6 @@ fn relation_of(old: &str, new: &str) -> &'static str {
   }
 }
 
-// "a file written anew with the very bytes it stood at is read again from its top": a rewriting that
-// leaves the length and the bytes where they were is still a file written anew, emptied where it stood or
-// deleted and made again under the same name, and so is one whose content begins with the whole of what
-// stood there. The call begun on the old content answers on the line; that the same content standing there
-// before the call answers nothing is the test beside this one.
-#[test]
-fn a_file_written_anew_with_the_very_same_bytes_is_read_from_its_top() {
-  let dir = tempfile::tempdir().unwrap();
-  let repo = dir.path().join("repo");
-
-  checkout(&repo, "testbed = 0\n");
-
-  // Emptying the file where it stands keeps its number; deleting it and making it again hands the very
-  // number back as often as the file system has nothing else to give, so the number alone tells nothing.
-  for (taking_the_name, old, new) in [
-    (false, "run one passed\n", "run one passed\n"),
-    (true, "run one passed\n", "run one passed\n"),
-    (true, "run one passed\n", "run one passed\nand then it ran again\n"),
-  ] {
-    let folder = tempfile::tempdir().unwrap();
-    let file = folder.path().join("run.log");
-    let staged = folder.path().join("staged.log");
-
-    std::fs::write(&file, old).unwrap();
-    std::fs::write(&staged, new).unwrap();
-
-    let (way, rewriting) = if taking_the_name {
-      (
-        "deleted and made again",
-        format!(
-          "rm -f '{file}'; cat '{staged}' > '{file}'",
-          file = file.display(),
-          staged = staged.display()
-        ),
-      )
-    } else {
-      (
-        "emptied where it stood",
-        format!("cat '{staged}' > '{file}'", file = file.display(), staged = staged.display()),
-      )
-    };
-
-    // The rewriting waits a moment, so the call first takes its stand at the old content.
-    let writer = Command::new("sh").arg("-c").arg(format!("sleep 0.3; {rewriting}")).spawn().unwrap();
-
-    let waited = ran(&mut testbed(
-      &repo,
-      dir.path(),
-      &["wait", "log", &file.display().to_string(), "--for", "run one passed", "--timeout", "15"],
-    ));
-
-    assert_eq!(waited.code, 0, "{old:?} rewritten to {new:?}, {way}: {}", waited.out);
-    assert!(
-      waited.out.contains("run one passed"),
-      "{old:?} rewritten to {new:?}, {way} prints the line it waited for: {}",
-      waited.out
-    );
-    ended_ok(writer);
-  }
-}
-
 // "a file left at the length of the last look under another change stamp is held for one look more": the
 // look that finds that very length and that very stamp again tells a file emptied where it stood and
 // filled again to the same length with the same bytes. One look is not enough, since a writing in
@@ -352,10 +293,40 @@ fn looked(length: u64, seconds: i64) -> Look {
   }
 }
 
-// "no line that stood before the call answers it": a file already rewritten when the call began, at
-// the very length the call first sees it at, holds nothing new for that call.
+// "the state waited for is checked before the wait": a line the file already holds answers at once, in
+// the shape a line that arrives answers, and the bound never comes into it. The bound is set at its
+// shortest: a call that waited would end 75 at once, and one that answers at once ends 0 — the two are
+// told apart without a clock.
 #[test]
-fn a_file_rewritten_before_the_call_began_answers_nothing() {
+fn a_line_the_file_already_holds_answers_at_once() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let file = dir.path().join("run.log");
+
+  std::fs::write(&file, "run one passed\nrun two passed\n").unwrap();
+
+  let waited = ran(&mut testbed(
+    &repo,
+    dir.path(),
+    &["wait", "log", &file.display().to_string(), "--for", "run two", "--timeout", "0"],
+  ));
+
+  assert_eq!(waited.code, 0, "{}", waited.out);
+  assert!(
+    waited.out.contains(&format!("wait: {}: run two passed", file.display())),
+    "{}",
+    waited.out
+  );
+}
+
+// "only where the state is not yet met does it wait as before": a file holding no such line waits, and
+// a bound at its shortest runs out at once, ending 75 with the line naming what was still waited on. A
+// file not written yet is waited for the same.
+#[test]
+fn a_file_holding_no_such_line_waits_and_its_short_bound_runs_out() {
   let dir = tempfile::tempdir().unwrap();
   let repo = dir.path().join("repo");
 
@@ -364,22 +335,58 @@ fn a_file_rewritten_before_the_call_began_answers_nothing() {
   let file = dir.path().join("run.log");
 
   std::fs::write(&file, "run one passed\n").unwrap();
-  std::fs::write(&file, "run two passed\n").unwrap();
 
   let waited = ran(&mut testbed(
     &repo,
     dir.path(),
-    &["wait", "log", &file.display().to_string(), "--for", "run two", "--timeout", "1"],
+    &["wait", "log", &file.display().to_string(), "--for", "run two", "--timeout", "0"],
+  ));
+
+  assert_eq!(waited.code, 75, "{}", waited.out);
+  assert!(waited.out.contains("saw no new line holding"), "{}", waited.out);
+
+  let absent = dir.path().join("absent.log");
+  let waited = ran(&mut testbed(
+    &repo,
+    dir.path(),
+    &["wait", "log", &absent.display().to_string(), "--for", "run two", "--timeout", "0"],
   ));
 
   assert_eq!(waited.code, 75, "{}", waited.out);
   assert!(waited.out.contains("saw no new line holding"), "{}", waited.out);
 }
 
-// "a process waited out of the kernel's own record": a killed process answers gone at once, a living one
-// ran out ends 75 naming the kernel's letter.
+// "the state waited for is checked before the wait": a process gone when the call begins answers gone at
+// once, the bound never counted. The child is left uncollected so the kernel keeps its number, and is
+// collected after the call.
 #[test]
-fn a_process_is_waited_until_the_kernel_says_it_is_gone() {
+fn a_process_gone_when_the_call_begins_answers_at_once() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let ended = Command::new("sleep").arg("0").spawn().unwrap();
+  let pid = ended.id();
+  until("the process has ended", || !process_alive(i64::from(pid)), seconds(10));
+
+  let gone = ran(&mut testbed(
+    &repo,
+    dir.path(),
+    &["wait", "process", &pid.to_string(), "--timeout", "0"],
+  ));
+
+  assert_eq!(gone.code, 0, "{}", gone.out);
+  assert!(gone.out.contains(&format!("wait: process {pid} is gone after")), "{}", gone.out);
+
+  ended.wait_with_output().unwrap();
+}
+
+// "only where the state is not yet met does it wait as before": a living process runs out and ends 75,
+// naming the kernel's letter. The bound is the seam, set at its shortest, so the ran-out end is proved
+// without the clock being waited on; what the test started is taken down with it.
+#[test]
+fn a_living_process_with_a_short_bound_runs_out_at_once() {
   let dir = tempfile::tempdir().unwrap();
   let repo = dir.path().join("repo");
 
@@ -389,24 +396,15 @@ fn a_process_is_waited_until_the_kernel_says_it_is_gone() {
   let waited = ran(&mut testbed(
     &repo,
     dir.path(),
-    &["wait", "process", &standing.id().to_string(), "--timeout", "1"],
+    &["wait", "process", &standing.id().to_string(), "--timeout", "0"],
   ));
 
   assert_eq!(waited.code, 75, "{}", waited.out);
   assert!(waited.out.contains("still runs ("), "{}", waited.out);
 
   let group = standing.id();
-  standing.wait_with_output().ok();
   let _ = unsafe { libc::kill(group as i32, libc::SIGKILL) };
-
-  let gone = ran(&mut testbed(
-    &repo,
-    dir.path(),
-    &["wait", "process", &group.to_string(), "--timeout", "5"],
-  ));
-
-  assert_eq!(gone.code, 0, "{}", gone.out);
-  assert!(gone.out.contains("is gone after"), "{}", gone.out);
+  standing.wait_with_output().unwrap();
 }
 
 // "an agency run asked over the service's own road": the road and token come from the settings file the
