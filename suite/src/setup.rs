@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use bmo_testbed_core::languages::LANGUAGES;
 use bmo_testbed_core::policy::fill_shown;
@@ -14,7 +15,7 @@ use bmo_testbed_core::policy::suite::SUITE;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::check::checkout_names;
+use crate::check::{Step, checkout_names, run_standing};
 use crate::static_check::{CheckStep, spawn_step};
 
 /// A checkout's setup to make ready.
@@ -67,6 +68,9 @@ impl NotReady {
       .collect()
   }
 }
+
+// The name a setup line runs under, in its minute line and its fence.
+const SETUP_STEP: &str = "setup";
 
 // What the mark keeps: what the checkout's setup was run against, and the paths git ignores that it made,
 // which must still stand for the checkout to count as ready.
@@ -166,12 +170,13 @@ pub fn ready_checkout(readying: &Readying<'_>, run: &dyn Fn(&str) -> LineEnd) ->
 }
 
 /// One setup line run at the checkout's top as the change check runs a step where it stands: watched for
-/// silence and ended as hung where it writes nothing for the limit, its output kept.
-pub fn run_setup_line(root: &Path, line: &str) -> LineEnd {
-  let done = spawn_step(
-    root,
-    &CheckStep {
-      id: "setup".to_owned(),
+/// silence and ended as hung where it writes nothing for the limit, its output kept, and `say` handed the
+/// check's minute line while it runs.
+pub fn run_setup_line(root: &Path, line: &str, say: &(dyn Fn(&str) + Sync)) -> LineEnd {
+  let step = Step {
+    name: SETUP_STEP.to_owned(),
+    step: CheckStep {
+      id: SETUP_STEP.to_owned(),
       dir: PathBuf::from("."),
       command: vec!["sh".to_owned(), "-c".to_owned(), line.to_owned()],
       env: vec![],
@@ -181,7 +186,10 @@ pub fn run_setup_line(root: &Path, line: &str) -> LineEnd {
       watched: true,
       covered_by: None,
     },
-  );
+    tests: false,
+  };
+  let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
+  let done = run_standing(&step, every, say, || spawn_step(root, &step.step));
 
   LineEnd {
     ok: done.code == 0 && done.signal.is_none(),
@@ -266,7 +274,8 @@ impl TreeState {
       ignored: BTreeSet::new(),
     };
 
-    for entry in git_entries(root, &["status", "--porcelain=v1", "-z", "--ignored"])? {
+    for entry in git_entries(root, &["--no-optional-locks", "status", "--porcelain=v1", "-z", "--ignored"])?
+    {
       match entry.strip_prefix("!! ") {
         Some(path) => state.ignored.insert(path.to_owned()),
         None => state.seen.insert(entry),

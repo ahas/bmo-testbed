@@ -418,7 +418,7 @@
 
 - **A checkout is set up before its first step,** wherever a change check has a step to run in it: the
   declaration's `[test].setup` lines run at its top in order, each with `sh -c`, as a step that runs where it
-  stands, watched for silence. A fresh worktree made for a job is checked as a checkout long worked in is.
+  stands, watched for silence and said once a minute while it runs. A fresh worktree made for a job is checked as a checkout long worked in is.
 - **A ready checkout runs nothing.** Once every line passes, a mark kept under the data root's `testbed/`,
   named by the checkout as its log is, records what the setup was run against: its lines and the content of
   every tracked file named as one a language's package installs read (`package.json` and its lockfile among
@@ -428,7 +428,8 @@
 - **Checks started side by side in one checkout set it up once:** the setup runs holding a lock beside the
   mark, and a check that waited for the lock reads the mark again and finds the checkout ready.
 - **A setup leaves the working tree as git sees it:** git's status, its ignored paths aside, is read before
-  and after, and a setup that changed it fails, naming each path, and is not marked ready.
+  and after, and a setup that changed it fails, naming each path, and is not marked ready. A path first
+  changed by hand while the setup runs is counted as the setup's.
 - **A failed setup is no failed test:** nothing is tested and no test run is kept, the check ends 75 and its
   first line opens `setup FAILED, nothing was tested:`, naming the line, how it ended and the checkout, with
   its output's last lines under it. The next check runs the setup again.

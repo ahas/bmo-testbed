@@ -224,10 +224,10 @@ fn a_setup_that_leaves_the_working_tree_changed_fails() {
 fn a_setup_line_runs_at_the_checkout_s_top_and_keeps_its_output() {
   let stand = Stand::new();
 
-  let ended = run_setup_line(stand.root(), "cd kit && ls package.json && exit 3");
+  let ended = run_setup_line(stand.root(), "cd kit && ls package.json && exit 3", &|_| {});
 
   assert!(!ended.ok);
   assert!(ended.end.contains('3'), "{}", ended.end);
   assert!(ended.said.contains("package.json"), "{}", ended.said);
-  assert!(run_setup_line(stand.root(), "true").ok);
+  assert!(run_setup_line(stand.root(), "true", &|_| {}).ok);
 }

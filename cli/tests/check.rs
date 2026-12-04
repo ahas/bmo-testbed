@@ -433,3 +433,83 @@ fn the_pre_check_words_read() {
     other => panic!("{other:?}"),
   }
 }
+
+// A checkout of `set_checkout`'s whose declaration runs one step and the setup given, which writes what it makes
+// under `made/`, a folder git ignores.
+fn setup_checkout(dir: &std::path::Path, name: &str, setup: &str) {
+  let declaration = format!(
+    "testbed = 0\nname = \"{name}\"\n\n[test]\nsetup = [{setup:?}]\n\n[[check.step]]\nid = \"{name}-step\"\ncommand = \"sh -c 'echo {name} ran'\"\n"
+  );
+
+  set_checkout(dir, &declaration);
+  std::fs::write(dir.join(".gitignore"), "made/\n").unwrap();
+  git(dir, &["add", "."]);
+  git(dir, &["commit", "-q", "-m", "ignore what the setup makes"]);
+}
+
+// "a checkout is set up before its first step, and a ready one runs nothing", the working tree left clean
+#[test]
+fn the_change_check_sets_a_fresh_checkout_up_once() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("alpha");
+  let data = dir.join("data");
+  let counted = dir.join("setup-count");
+
+  setup_checkout(
+    &alpha,
+    "alpha",
+    &format!("echo run >> '{}' && mkdir -p made && echo made > made/out", counted.display()),
+  );
+
+  let check = || ran(testbed(&alpha, &data, &["check"]).env("BMO_TESTBED_PLACED", "1"));
+  let first = check();
+  let again = check();
+
+  assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+  assert_eq!(first.out.lines().next(), Some("setup: 1 declared step(s) run, the checkout is ready"));
+  assert!(first.out.lines().any(|line| line.starts_with("ok alpha-step")), "{}", first.out);
+  assert_eq!(again.code, 0, "{}\n{}", again.out, again.err);
+  assert!(!again.out.contains("setup:"), "{}", again.out);
+  assert_eq!(std::fs::read_to_string(&counted).unwrap(), "run\n");
+  assert_eq!(git(&alpha, &["status", "--porcelain"]), "");
+}
+
+// "a failed setup is no failed test": nothing runs and no test run is kept, the check ends 75 naming the line
+// and how it ended, under the repository's name in a set, and a `--json` command run carries 75
+#[test]
+fn a_failed_setup_ends_the_check_not_run_naming_the_line() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let beta = dir.join("beta");
+  let data = dir.join("data");
+
+  setup_checkout(&beta, "beta", "echo frozen lockfile changed; exit 4");
+
+  let alone = ran(testbed(&beta, &data, &["check", "--json"]).env("BMO_TESTBED_PLACED", "1"));
+  let answer: serde_json::Value = serde_json::from_str(alone.out.trim()).unwrap();
+
+  assert_eq!(alone.code, 75, "{}\n{}", alone.out, alone.err);
+  assert_eq!(answer["exitCode"], 75, "{}", alone.out);
+  assert!(
+    alone
+      .err
+      .contains("setup FAILED, nothing was tested: `echo frozen lockfile changed; exit 4` exit 4"),
+    "{}",
+    alone.err
+  );
+  assert!(alone.err.contains("\n  frozen lockfile changed"), "{}", alone.err);
+  assert!(!alone.err.contains("beta-step"), "{}", alone.err);
+
+  let set = ran(testbed(&beta, &data, &["check", "--checkout", "."]).env("BMO_TESTBED_PLACED", "1"));
+  let runs = bmo_testbed_record::Record::open(&data)
+    .unwrap()
+    .test_runs(&bmo_testbed_client::TestRunsQuery::default())
+    .unwrap()
+    .items;
+
+  assert_eq!(set.code, 75, "{}\n{}", set.out, set.err);
+  assert!(set.err.contains("beta: setup FAILED, nothing was tested:"), "{}", set.err);
+  assert!(!set.out.contains("beta-step"), "{}", set.out);
+  assert!(runs.is_empty(), "{runs:?}");
+}

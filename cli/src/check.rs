@@ -254,8 +254,9 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
     let named = |line: &String| {
       fill_shown(&SUITE.check.set_line, &[("repository", &member.repo.name()), ("line", line)])
     };
+    let standing = |line: &str| eprintln!("{}", named(&line.to_owned()));
 
-    match made_ready(&member.repo) {
+    match made_ready(&member.repo, &standing) {
       Ok(made) => made.iter().for_each(|line| say_line(&named(line), json)),
       Err(lines) => return not_ready(&lines.iter().map(named).collect::<Vec<_>>(), json, started),
     }
@@ -394,7 +395,7 @@ fn change(
   };
 
   if !plan.steps.is_empty() {
-    match made_ready(repo) {
+    match made_ready(repo, &|line| eprintln!("{line}")) {
       Ok(made) => made.iter().for_each(|line| say_line(line, json)),
       Err(lines) => return not_ready(&lines, json, started),
     }
@@ -433,7 +434,7 @@ fn change(
 
 // The checkout made ready before its steps run (docs/checks.md, 「The checkout's setup」): the line saying its
 // setup ran, where it ran; the lines saying why it could not be made ready, where it could not.
-fn made_ready(repo: &Repository) -> Result<Option<String>, Vec<String>> {
+fn made_ready(repo: &Repository, say: &(dyn Fn(&str) + Sync)) -> Result<Option<String>, Vec<String>> {
   let readying = Readying {
     root: &repo.root,
     lines: &repo.declaration.test.setup,
@@ -441,7 +442,7 @@ fn made_ready(repo: &Repository) -> Result<Option<String>, Vec<String>> {
     always: false,
   };
 
-  match ready_checkout(&readying, &|line| run_setup_line(&repo.root, line)) {
+  match ready_checkout(&readying, &|line| run_setup_line(&repo.root, line, say)) {
     Ok(Ready::Made(count)) => Ok(Some(fill_shown(&SUITE.setup.made, &[("count", &count)]))),
     Ok(_) => Ok(None),
     Err(not_ready) => Err(not_ready.lines()),
