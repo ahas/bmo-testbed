@@ -37,6 +37,7 @@ use serde_json::{Value, json};
 
 use crate::adopt::{Adopting, adopt, prune_retired};
 use crate::again::failed_gate;
+use crate::artifact_deploy::machine_glibc;
 use crate::backup::{BackupPlan, BackupTaken, take_backup};
 use crate::boot::{
   HealthEnd, HealthWatch, StayUp, boot_report, boot_scene, stands_up, stay_report, unit_gave_up,
@@ -53,9 +54,9 @@ use crate::progress::{
   DeployRun, DeployStart, Outcome, Part, Stage, begin_deploy, deploy_progress_at, deploy_progress_path,
 };
 use crate::release::{
-  LiveProcess, Preparing, differing_binaries, flip, link_of, live_processes, live_release, logged_before,
-  pinned_detail, place_binaries, prepare, primary_checkout, prune, put_link, release_dir, release_holding,
-  stands_built,
+  LiveProcess, Preparing, above_c_library, differing_binaries, flip, link_of, live_processes, live_release,
+  logged_before, pinned_detail, place_binaries, prepare, primary_checkout, prune, put_link, release_dir,
+  release_holding, stands_built,
 };
 use crate::remove::{git_tree_above, remove_tree};
 use crate::rollback::{
@@ -180,6 +181,9 @@ pub struct DeployAsk {
   /// Who asked to go back to the commit's standing release and why, where the run is `deploy rollback`'s
   /// (docs/deploy.md, 「Going back: `deploy rollback`」); none is a deployment.
   pub rollback: Option<DeploymentRollback>,
+  /// The GNU C library version of the machine the release runs on, which a binary built on the placed machine
+  /// may ask for no more than (docs/deploy.md, 「Where a deployment runs」); none reads this machine's.
+  pub c_library: Option<String>,
 }
 
 /// What the gate is asked: the commit, in the checkout it is taken from, over the range from what was live,
@@ -1266,8 +1270,8 @@ impl<'a> Laying<'a> {
         },
       );
 
-      match elsewhere {
-        Some(Ok(())) => {}
+      let here = match elsewhere {
+        Some(Ok(())) => self.built_above_c_library(&binaries, &built),
         Some(Err(GateFault::Failed {
           code: Some(code),
           said: why,
@@ -1288,28 +1292,30 @@ impl<'a> Laying<'a> {
 
           return Err(fill_marks(&said.build_unfinished, &[("step", step), ("said", &lost)]));
         }
-        None => {
-          let ask = StepAsk {
-            id: OwnStep::CargoRelease.name().to_owned(),
-            command: release_build(profile, &target),
-            cwd: tree.clone(),
-            lane: Some(Lane::Wide),
-            env: Vec::new(),
-          };
-          let cargo = || crate::run::command(&ask.command[..1], None);
-          let alignment = align_path_packages(&tree, &ask.command[1..], &cargo);
+        None => true,
+      };
 
-          if let Some(said) = alignment.said() {
-            self.say(&said);
-          }
+      if here {
+        let ask = StepAsk {
+          id: OwnStep::CargoRelease.name().to_owned(),
+          command: release_build(profile, &target),
+          cwd: tree.clone(),
+          lane: Some(Lane::Wide),
+          env: Vec::new(),
+        };
+        let cargo = || crate::run::command(&ask.command[..1], None);
+        let alignment = align_path_packages(&tree, &ask.command[1..], &cargo);
 
-          let ran = self.step(&ask);
+        if let Some(said) = alignment.said() {
+          self.say(&said);
+        }
 
-          alignment.put_back();
+        let ran = self.step(&ask);
 
-          if ran.code != 0 {
-            return Err(failed_at(&ask.id, &ran));
-          }
+        alignment.put_back();
+
+        if ran.code != 0 {
+          return Err(failed_at(&ask.id, &ran));
         }
       }
     }
@@ -1341,6 +1347,34 @@ impl<'a> Laying<'a> {
     ));
 
     Ok(changed)
+  }
+
+  // Whether binaries the placed machine built ask the C library for more than the machine the release runs on
+  // has, said on a line and taken out of `built` so the build here makes them afresh rather than reading them as
+  // already built (docs/deploy.md, 「Where a deployment runs」).
+  fn built_above_c_library(&self, binaries: &[String], built: &Path) -> bool {
+    let has = self.ask.c_library.clone().unwrap_or_else(machine_glibc);
+    let above = above_c_library(binaries, built, &has);
+
+    if above.is_empty() {
+      return false;
+    }
+
+    let named = above
+      .iter()
+      .map(|(binary, needed)| format!("{binary} (glibc {needed})"))
+      .collect::<Vec<_>>();
+
+    self.say(&fill_marks(
+      &DEPLOY.run.built_above_c_library,
+      &[("binaries", &named.join(", ")), ("has", &has)],
+    ));
+
+    for (binary, _) in &above {
+      let _ = std::fs::remove_file(built.join(binary));
+    }
+
+    true
   }
 
   // A declared step of a phase run from the release, with its time; what it came to.

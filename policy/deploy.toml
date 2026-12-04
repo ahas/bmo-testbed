@@ -213,6 +213,8 @@ metadata_failed = "the Cargo workspace's binaries could not be read: {why}; ever
 target_unmarked = "the build tree's target directory {target} could not be marked as the release build's own: {why}; every service is untouched"
 place_failed = "the binaries could not be placed into the release: {why}; every service is untouched"
 placed = "placed {count} binaries; changed: {changed}"
+# Binaries built on the placed machine that ask the C library for more than the machine they run on has.
+built_above_c_library = "built on the placed machine, {binaries} ask for a newer C library than this machine's glibc {has}, so the release build runs here"
 before_failed = "the step {step} before the flip failed (exit {code}): {said}; nothing was flipped"
 unrecorded = "the deployment record could not be written: {why}; nothing was flipped"
 recorded = "recorded in {path}"

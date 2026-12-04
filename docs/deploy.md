@@ -330,9 +330,14 @@
   setup steps; the static check (`check static`, no test among it) and the suite then run there, each as
   that machine's own testbed verb in its own turn, and the Cargo release build runs there in that machine's Cargo build root,
   from which the deployment reads the built binaries back over `rsync` into its own build directory
-  before it places them. The declared `[build]` steps, which write into the release and read the data
+  before it places them. **A release binary runs on the machine it is deployed to:** each binary brought
+  back is read for the newest GNU C library symbol version it asks for, and where any asks for one newer than
+  this machine's C library, the deployment names them and that version on a line, takes them out of its build
+  directory and runs the Cargo release build here, the gate's verdict standing as the placed machine gave it.
+  The declared `[build]` steps, which write into the release and read the data
   root, run where the deployment runs, as does everything after the build. **The gate and the build never
-  run on this machine where the settings name a placed machine, unless that machine breaks under them:** a
+  run on this machine where the settings name a placed machine, unless that machine breaks under them or
+  its build asks for a newer C library than this machine's (above):** a
   placed machine that cannot be reached, before the deployment has begun there or after, hands the work to
   this machine where the placement order names it, and is otherwise waited for and the work tried again
   (「A connection that breaks under the placed machine」), the stage failing once the tries are spent; a
@@ -411,7 +416,8 @@ flowchart TD
   data root's `locks/` and `deploy-line-seat2.lock` beside it, the first to ask going first. A deployment on the
   first seat passes its gate and its release build on the placed machine; one on the further seat passes them on
   this machine, while the units and the testbed of the placed machine are still laid there. Each machine so
-  builds one deployment at a time.
+  builds one deployment at a time, but for a release build the placed machine's C library sends here
+  (「Where a deployment runs」).
 - **The verb and the hosted tool take any number of deployments at once.** Each call starts its own unit
   as before; the unit waits its turn in the line and ends with its own outcome, which its caller reads as
   it reads any deployment's.
@@ -925,7 +931,8 @@ flowchart TD
    away and the release made afresh (「The releases」).
 6. **Build:** the build tree's target directory marked as the release build's
    own (「The releases」), then the Cargo release build, on the placed machine where the
-   settings name one, then the declared `[build]` steps in the build tree, then the
+   settings name one and here again where a binary it built asks for a newer C library than this
+   machine's (「Where a deployment runs」), then the declared `[build]` steps in the build tree, then the
    declared binaries placed into the release's `bin/`, hard-linked or copied, the ones that differ
    noted. `bin/built-from` is written last. A
    build that fails stops the deployment with every service untouched, its line naming the step and

@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::boot::{HealthWatch, wait_for_health};
 use crate::deployment::{DeployPlaces, unit_files};
+use crate::pack::version_parts;
 use crate::release::{flip, live_release, put_link, release_dir};
 use crate::tree::{
   DeployRecord, UnitMark, base_name, link_units, marked_units, read_deploy_record, root_held_by_other,
@@ -52,10 +53,6 @@ pub fn machine_glibc() -> String {
   unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) }
     .to_string_lossy()
     .into_owned()
-}
-
-fn parts(version: &str) -> Vec<u64> {
-  version.split('.').filter_map(|part| part.parse().ok()).collect()
 }
 
 /// The manifest beside an archive: `<stem>.json` for `<stem>.tar.zst`.
@@ -117,7 +114,7 @@ pub fn checked(archive: &Path, env: &Env) -> Result<serde_json::Value, String> {
   let needs = field("glibc");
   let has = machine_glibc();
 
-  if parts(&needs) > parts(&has) {
+  if version_parts(&needs) > version_parts(&has) {
     return Err(said(&words.floor_above, &[("name", &field("name")), ("needs", &needs), ("has", &has)]));
   }
 

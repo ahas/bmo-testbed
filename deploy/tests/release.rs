@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 use bmo_testbed_deploy::expansion::{expansion_folder, expansion_tree};
 use bmo_testbed_deploy::release::{
-  LiveProcess, Preparing, Pruned, Standing, differing_binaries, flip, is_deployment_tree, link_of,
-  live_processes, live_release, live_release_real, logged_before, pinned_detail, place_binaries, prepare,
-  prune, put_link, rebuilt_beside, release_dir, release_holding, releases_dir, standing,
+  LiveProcess, Preparing, Pruned, Standing, above_c_library, differing_binaries, flip, is_deployment_tree,
+  link_of, live_processes, live_release, live_release_real, logged_before, pinned_detail, place_binaries,
+  prepare, prune, put_link, rebuilt_beside, release_dir, release_holding, releases_dir, standing,
 };
 use bmo_testbed_deploy::tree::short;
 
@@ -505,4 +505,21 @@ fn an_env_link_takes_the_place_of_a_copied_settings_file_so_the_release_reads_th
   assert_eq!(std::fs::read_link(&link).unwrap(), target);
   std::fs::write(&target, "rotated").unwrap();
   assert_eq!(std::fs::read_to_string(&link).unwrap(), "rotated");
+}
+
+// A binary is above a C library where it asks for a symbol version newer than that library's; a file that is no ELF
+// file, or none at all, asks for none.
+#[test]
+fn a_binary_is_above_a_c_library_older_than_the_newest_version_it_asks_for() {
+  let built = tempfile::tempdir().unwrap();
+
+  std::fs::copy(std::env::current_exe().unwrap(), built.path().join("linked")).unwrap();
+  std::fs::write(built.path().join("script"), "#!/bin/sh\n").unwrap();
+
+  let binaries = ["linked", "script", "missing"].map(str::to_owned);
+  let above = above_c_library(&binaries, built.path(), "2.0");
+
+  assert_eq!(above.iter().map(|(binary, _)| binary.as_str()).collect::<Vec<_>>(), ["linked"]);
+  assert!(above_c_library(&binaries, built.path(), &format!("{}.1", above[0].1)).is_empty());
+  assert!(above_c_library(&binaries, built.path(), "1000.0").is_empty());
 }

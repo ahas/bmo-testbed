@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_shown;
 
+use crate::pack::{glibc_needed, version_parts};
 use crate::remove::remove_tree;
 use crate::run::Ran;
 use crate::tree::{BUILT_FROM, short};
@@ -342,6 +343,22 @@ fn same_bytes(one: &Path, other: &Path) -> bool {
     (Ok(_), Ok(_)) => matches!((std::fs::read(one), std::fs::read(other)), (Ok(a), Ok(b)) if a == b),
     _ => false,
   }
+}
+
+/// The binaries in `built` that ask the GNU C library for a symbol version above `has`, each with the version it
+/// asks for: a binary that would not start on a machine running that library. A binary missing from `built`, or
+/// one that is no ELF file, asks for none.
+pub fn above_c_library(binaries: &[String], built: &Path, has: &str) -> Vec<(String, String)> {
+  let floor = version_parts(has);
+
+  binaries
+    .iter()
+    .filter_map(|binary| {
+      let needed = glibc_needed(&std::fs::read(built.join(binary)).ok()?)?;
+
+      (version_parts(&needed) > floor).then(|| (binary.clone(), needed))
+    })
+    .collect()
 }
 
 /// Each binary built into `built` placed into the release's `bin`: hard-linked to the previous release's

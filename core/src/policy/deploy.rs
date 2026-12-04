@@ -148,6 +148,7 @@ pub struct RunWords {
   pub target_unmarked: String,
   pub place_failed: String,
   pub placed: String,
+  pub built_above_c_library: String,
   pub before_failed: String,
   pub unrecorded: String,
   pub recorded: String,

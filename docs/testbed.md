@@ -480,7 +480,8 @@ flowchart TD
   naming the folder (`docs/boundary.md`, 「`placed`」).
 - **A deployment's gate and its Cargo release build go to the machine of the line's seat it holds:** the
   placed machine for the first seat, this machine for the further one (`docs/deploy.md`, 「The deployment
-  line」), whatever the order says.
+  line」), whatever the order says. A release build whose binaries ask for a newer C library than this
+  machine's runs here again (`docs/deploy.md`, 「Where a deployment runs」).
 - **A caller keeps its place in the line there:** one standing at the front (「The front of the line」) or
   next (「Next after the front」) here stands the same on the placed machine, the line run there carrying
   `BMO_TESTBED_FRONT` or `BMO_TESTBED_NEXT` as it stands here. A deployment's gate and release build

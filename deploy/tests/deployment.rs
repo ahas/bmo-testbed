@@ -32,6 +32,7 @@ use bmo_testbed_deploy::line::{
   CancelMark, DeployLine, DeployTicket, FirstMark, MarkAsk, RootTurn, cancel_left as cancel_left_for,
   cancel_waiting, passed_by,
 };
+use bmo_testbed_deploy::pack::glibc_needed;
 use bmo_testbed_deploy::progress::{Outcome, Stage, read_deploy_progress};
 use bmo_testbed_deploy::release::{LiveProcess, release_dir};
 use bmo_testbed_deploy::run::{Ran, run_quiet};
@@ -226,6 +227,25 @@ impl Gate for BuiltElsewhere {
       .push((ask.commit.to_owned(), ask.profile.to_owned(), ask.binaries.to_vec()));
     std::fs::create_dir_all(ask.built).unwrap();
     std::fs::write(ask.built.join("app"), "built elsewhere").unwrap();
+    Some(Ok(()))
+  }
+}
+
+// A gate whose machine builds elsewhere and brings back a binary asking the C library for some symbol version: this
+// test program itself, an ELF file linked against the C library.
+struct BuiltAgainstACLibrary;
+
+impl Gate for BuiltAgainstACLibrary {
+  fn pass(&self, _: &GateAsk<'_>) -> GateOutcome {
+    GateOutcome {
+      passed: true,
+      ..GateOutcome::default()
+    }
+  }
+
+  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<(), GateFault>> {
+    std::fs::create_dir_all(ask.built).unwrap();
+    std::fs::copy(std::env::current_exe().unwrap(), ask.built.join("app")).unwrap();
     Some(Ok(()))
   }
 }
@@ -790,6 +810,31 @@ fn a_release_build_the_gate_makes_elsewhere_is_placed_from_what_it_brought_back(
     [(head, "release".to_owned(), vec!["app".to_owned()])],
     "the gate is asked the commit, the profile and the workspace's binaries"
   );
+}
+
+// "a binary built there that asks the C library for a newer version than this machine's is built here instead"
+#[test]
+fn a_release_build_from_elsewhere_asking_a_newer_c_library_than_this_machine_has_is_built_here() {
+  let scene = Scene::over_an_outside_tree();
+  let hands = Hands::default();
+  let ask = DeployAsk {
+    record: Some(scene.at("data")),
+    c_library: Some("2.0".to_owned()),
+    ..DeployAsk::default()
+  };
+  let code = scene.run_with(&ask, &BuiltAgainstACLibrary, &hands, &scene.env());
+  let brought = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+  let placed = std::fs::read(scene.at("live/deploy/bin/app")).unwrap();
+
+  assert_eq!(code, 0, "{}", said(&hands));
+  assert!(placed != brought, "the binary brought back is built afresh here\n{}", said(&hands));
+  let needed = glibc_needed(&brought).unwrap();
+  let line = fill_marks(
+    &DEPLOY.run.built_above_c_library,
+    &[("binaries", &format!("app (glibc {needed})")), ("has", "2.0")],
+  );
+
+  assert!(said(&hands).contains(&line), "{line}\n{}", said(&hands));
 }
 
 // "every deployment lays these units there once it is live"; "a unit that cannot be laid or a timer started

@@ -1244,7 +1244,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   turn of its own, and the `placed` verb marks its run with `BMO_TESTBED_PLACED`.
 - **A run inside a held turn, or inside a whole run's unit, is never placed.** A deployment's own heavy
   work — its gate and its Cargo release build — goes to the placed machine the settings name
-  (`docs/deploy.md`, 「Where a deployment runs」) and nowhere else; anything else a deployment's unit
+  (`docs/deploy.md`, 「Where a deployment runs」), the release build coming back here only where a binary
+  built there asks for a newer C library than this machine's; anything else a deployment's unit
   runs stays where it is.
 - **A run whose environment sets a variable its checkout's declaration names in `[runner]
   local_variables` is never placed,** said on a line naming the variable. A placed run carries none of

@@ -126,7 +126,8 @@ pub fn glibc_needed(bytes: &[u8]) -> Option<String> {
   highest.map(|parts| parts.iter().map(u64::to_string).collect::<Vec<_>>().join("."))
 }
 
-fn version_parts(version: &str) -> Vec<u64> {
+/// A dotted version's numbers, as `2.35` is `[2, 35]`, which compare in order.
+pub fn version_parts(version: &str) -> Vec<u64> {
   version.split('.').filter_map(|part| part.parse().ok()).collect()
 }
 
