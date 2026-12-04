@@ -2178,6 +2178,7 @@ fn line_of(scene: &Scene, bound: Duration) -> DeployLine {
     bound,
     say_every: Duration::from_millis(5),
     poll: Some(Duration::from_millis(5)),
+    seats: 1,
   }
 }
 

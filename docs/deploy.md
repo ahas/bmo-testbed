@@ -406,12 +406,12 @@ flowchart TD
   J --> K[lets its deploy root's turn go]
 ```
 
-- **Deployments on one machine pass their gate and their build one after the other.** Every deployment
-  stands in the machine's one deployment line, the lock `deploy-line.lock` under the testbed data root's
-  `locks/`, the first to ask going first. Each one's static check, suite and release build therefore have
-  the placed machine to themselves among deployments, since several side by side there each hold a seat
-  and a suite's fence of their own, and together they can take that machine past the memory and disk it
-  has and cut every run on it at once.
+- **The deployment line has a seat for each machine that builds deployments:** one, and two where the
+  settings name a placed machine. Every deployment stands in it, the lock `deploy-line.lock` under the testbed
+  data root's `locks/` and `deploy-line-seat2.lock` beside it, the first to ask going first. A deployment on the
+  first seat passes its gate and its release build on the placed machine; one on the further seat passes them on
+  this machine, while the units and the testbed of the placed machine are still laid there. Each machine so
+  builds one deployment at a time.
 - **The verb and the hosted tool take any number of deployments at once.** Each call starts its own unit
   as before; the unit waits its turn in the line and ends with its own outcome, which its caller reads as
   it reads any deployment's.

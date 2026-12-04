@@ -225,6 +225,7 @@ fn a_call_marked_first_raises_the_waiting_deployment_of_its_commit_and_follows_i
     bound: Duration::from_secs(3600),
     say_every: Duration::from_millis(5),
     poll: Some(Duration::from_millis(5)),
+    seats: 1,
   };
   let waiting = DeployTicket::asked("bmo-agency", "0123456789ab", Some("bmo-deploy-1793328193818"));
   let holder = line.take(&DeployTicket::asked("bmo-other", "fedcba987654", None), &|_| {}).unwrap();

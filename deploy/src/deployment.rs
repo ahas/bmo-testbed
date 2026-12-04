@@ -398,6 +398,12 @@ pub trait Gate {
     None
   }
 
+  /// The gate that runs this machine's work, for a deployment holding a further seat of the line (docs/deploy.md,
+  /// 「The deployment line」); none where this gate's work is this machine's already.
+  fn here(&self) -> Option<&dyn Gate> {
+    None
+  }
+
   /// The suites of the repositories that build on this one, run where the change is major. A gate that keeps
   /// none passes.
   fn dependents(&self, _: &GateAsk<'_>) -> GateOutcome {
@@ -405,6 +411,35 @@ pub trait Gate {
       passed: true,
       ..GateOutcome::default()
     }
+  }
+}
+
+/// A deployment's gate on a further seat of the line: its check, its build and its dependents' suites run by the
+/// work gate, on this machine; the units and the testbed of the placed machine still laid by the placed gate.
+pub struct HereWork<'a> {
+  pub work: &'a dyn Gate,
+  pub rest: &'a dyn Gate,
+}
+
+impl Gate for HereWork<'_> {
+  fn pass(&self, ask: &GateAsk<'_>) -> GateOutcome {
+    self.work.pass(ask)
+  }
+
+  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<(), GateFault>> {
+    self.work.build(ask)
+  }
+
+  fn lay_units(&self, laid: &LaidUnits<'_>) -> Option<(String, Result<(), String>)> {
+    self.rest.lay_units(laid)
+  }
+
+  fn bring_testbed(&self, release: &Path, commit: &str) -> Option<(String, Result<Vec<String>, String>)> {
+    self.rest.bring_testbed(release, commit)
+  }
+
+  fn dependents(&self, ask: &GateAsk<'_>) -> GateOutcome {
+    self.work.dependents(ask)
   }
 }
 
@@ -1696,7 +1731,7 @@ fn later_asked(run: &Laying<'_>, lock: &Path, commit: &str) -> Option<String> {
 #[derive(Default)]
 struct Turns {
   root: Option<HeldLock>,
-  line: Option<HeldLock>,
+  line: Option<crate::line::LineHeld>,
 }
 
 // The deploy run itself, under the turns handed in: a run that took the commit of a deployment waiting behind it
@@ -2045,6 +2080,17 @@ async fn laid(
   }
 
   let _root_turn = root_turn;
+
+  // A deployment holding a further seat of the line runs its gate's work on this machine.
+  let split;
+  let gate: &dyn Gate = match (line.as_ref().is_some_and(|held| held.here), gate.here()) {
+    (true, Some(work)) => {
+      run.say(&said.line_here);
+      split = HereWork { work, rest: gate };
+      &split
+    }
+    _ => gate,
+  };
 
   // The last look for a cancel, as the turns came and before the gate, under the cancel lock: a cancel read ends the
   // deployment with nothing written; otherwise it is marked as passed, so a cancel asked from here on is refused

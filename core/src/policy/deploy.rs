@@ -77,6 +77,7 @@ pub struct RunWords {
   pub deploying: String,
   pub line_waiting: String,
   pub line_taken: String,
+  pub line_here: String,
   pub line_bound: String,
   pub line_nobody: String,
   pub root_waiting: String,

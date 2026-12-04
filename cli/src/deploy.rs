@@ -471,6 +471,10 @@ impl PlacedGate<'_> {
 }
 
 impl Gate for PlacedGate<'_> {
+  fn here(&self) -> Option<&dyn Gate> {
+    Some(self.here)
+  }
+
   fn pass(&self, ask: &GateAsk<'_>) -> GateOutcome {
     if !self.checked {
       return self.here.pass(ask);
@@ -798,7 +802,10 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
     upload: Some(upload),
     record: Some(data_root()),
     layer_pin: Some(pinned_layer),
-    line: Some(DeployLine::under(&data_root())),
+    line: Some(DeployLine {
+      seats: if MachinePlacement::named(&data_root(), &home_of(env)).is_some() { 2 } else { 1 },
+      ..DeployLine::under(&data_root())
+    }),
     root_poll: None,
     retry: retry_pauses(),
     ..ask

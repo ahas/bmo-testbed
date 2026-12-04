@@ -17,7 +17,10 @@ use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::own_process_mark;
-use bmo_testbed_core::queue::{HeldLock, LockWait, QueueTicket, Rank, now_ms, queue_tickets, take_lock};
+use bmo_testbed_core::queue::{
+  HeldLock, HeldSeats, LockWait, QueueTicket, Rank, SeatWait, now_ms, queue_tickets, take_lock, take_seats,
+};
+use bmo_testbed_core::turn::seat_paths;
 use bmo_testbed_core::verb::age;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -280,10 +283,20 @@ pub fn waiting_ticket(locks: &[&Path], repository: &str, commit: &str) -> Option
 
 /// What a wait for a turn came to: the turn held, given up because what the deployment would lay down went live
 /// while it waited, or none.
-pub enum Waited {
-  Held(HeldLock),
+pub enum Waited<H = HeldLock> {
+  Held(H),
   Gone,
   None,
+}
+
+/// A seat of the deployment line as its deployment holds it, let go when dropped: the first seat, whose gate and
+/// build go where the placement sends a deployment's, or a further one, whose gate and build run on this machine
+/// (docs/deploy.md, 「The deployment line」).
+pub struct LineHeld {
+  _lock: Option<HeldLock>,
+  _seats: Option<HeldSeats>,
+  /// Whether the seat held is a further one, so the deployment's gate and build run on this machine.
+  pub here: bool,
 }
 
 /// Where a waiting deployment waits: in the line, or before it for its deploy root's turn.
@@ -721,6 +734,9 @@ pub struct DeployLine {
   pub say_every: Duration,
   /// How often a waiting deployment looks; none is the lanes' pace. A test sets it short.
   pub poll: Option<Duration>,
+  /// How many deployments pass their gate and build at once: one for each machine that builds them, this one
+  /// and the placed machine where the settings name one.
+  pub seats: usize,
 }
 
 fn millis(duration: Duration) -> i64 {
@@ -770,6 +786,7 @@ impl DeployLine {
       bound: Duration::from_secs(numbers.line_bound_minutes.saturating_mul(60)),
       say_every: Duration::from_secs(numbers.line_say_seconds),
       poll: None,
+      seats: 1,
     }
   }
 
@@ -785,7 +802,7 @@ impl DeployLine {
   /// The line's turn, stood for under the ticket given, each wait said on a line: held until it is dropped, or
   /// none where the bound passed first, said on a line naming the holder the deployment goes on beside. A
   /// ticket marked first stands ahead of every unmarked one, and one a raise marks while it waits moves there.
-  pub fn take(&self, ticket: &DeployTicket, say: &dyn Fn(&str)) -> Option<HeldLock> {
+  pub fn take(&self, ticket: &DeployTicket, say: &dyn Fn(&str)) -> Option<LineHeld> {
     match self.take_unless(ticket, say, &|| false) {
       Waited::Held(held) => Some(held),
       Waited::Gone | Waited::None => None,
@@ -794,7 +811,12 @@ impl DeployLine {
 
   /// The line's turn as `take` stands for it, given up at any look where `gone` says what the deployment would
   /// lay down is live already (docs/deploy.md, 「The deployment line」).
-  pub fn take_unless(&self, ticket: &DeployTicket, say: &dyn Fn(&str), gone: &dyn Fn() -> bool) -> Waited {
+  pub fn take_unless(
+    &self,
+    ticket: &DeployTicket,
+    say: &dyn Fn(&str),
+    gone: &dyn Fn() -> bool,
+  ) -> Waited<LineHeld> {
     let said = &DEPLOY.run;
     let began = now_ms();
     let bound_at = began.saturating_add(millis(self.bound));
@@ -866,21 +888,44 @@ impl DeployLine {
     let first = self.say_every.min(self.bound).as_secs_f64();
     // Read out before the wait, so no borrow of the ticket outlives this line while the raise marks it.
     let holder = stood.borrow().written();
-    let Some(held) = take_lock(
-      &self.lock,
-      first,
-      LockWait {
-        holder,
-        wait_on: Some(&mut wait_on),
-        rank,
-        poll: self.poll,
-        raise: Some(&mut raise),
-      },
-    ) else {
+    let wait = LockWait {
+      holder,
+      wait_on: Some(&mut wait_on),
+      rank,
+      poll: self.poll,
+      raise: Some(&mut raise),
+    };
+    let held = if self.seats > 1 {
+      // Each seat is a machine of its own, so a free one is always taken.
+      take_seats(
+        &seat_paths(&self.lock, self.seats),
+        first,
+        SeatWait {
+          lock: wait,
+          deployment_seat: None,
+          front: false,
+          spare: &|| true,
+        },
+      )
+      .map(|seats| LineHeld {
+        here: seats.seat() != self.lock.as_path(),
+        _lock: None,
+        _seats: Some(seats),
+      })
+    } else {
+      take_lock(&self.lock, first, wait).map(|lock| {
+        lock.mark_seated();
+
+        LineHeld {
+          _lock: Some(lock),
+          _seats: None,
+          here: false,
+        }
+      })
+    };
+    let Some(held) = held else {
       return if given_up.get() { Waited::Gone } else { Waited::None };
     };
-
-    held.mark_seated();
 
     let waited = (now_ms() - began) / 1000;
 

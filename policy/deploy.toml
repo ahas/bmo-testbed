@@ -109,6 +109,7 @@ deploying = "deploying {commit}: {subject}"
 # {ahead} how many deployments stand ahead, {holder} the one holding the line, or `line_nobody`.
 line_waiting = "waiting for the deployment line ({seconds}s so far): {ahead} ahead, held by {holder}"
 line_taken = "the deployment line's turn came after {seconds}s"
+line_here = "a further seat of the line: the gate and the build run on this machine"
 line_bound = "waited {minutes} minutes for the deployment line, its bound; going on beside {holder}"
 line_nobody = "nobody"
 # The deploy root's turn (docs/deploy.md, 「The deployment line」): {seconds} how long it waited, {holder} the

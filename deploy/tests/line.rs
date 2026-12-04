@@ -24,6 +24,7 @@ fn line_in(dir: &Path) -> DeployLine {
     bound: Duration::from_secs(3600),
     say_every: Duration::from_millis(5),
     poll: Some(Duration::from_millis(5)),
+    seats: 1,
   }
 }
 
@@ -560,4 +561,44 @@ fn a_cancel_of_a_deployment_begun_or_carried_by_a_running_one_is_refused_and_one
 
   passed_taken(&line.lock, "bmo-deploy-taken");
   assert!(passed_by(&line.lock, "bmo-deploy-taken").is_none());
+}
+
+/// a line of two seats, one for each machine that builds: two deployments hold it at once, the first on the first
+/// seat, whose gate goes where the placement sends it, the second on the further seat, whose gate runs here; a
+/// third waits until one lets go, and takes the seat let go
+#[test]
+fn a_line_of_two_seats_holds_two_deployments_at_once_and_a_third_takes_the_seat_let_go() {
+  let dir = tempfile::tempdir().unwrap();
+  let line = DeployLine {
+    seats: 2,
+    ..line_in(dir.path())
+  };
+  let first = line.take(&ticket("a1", None), &|_| {}).unwrap();
+  let second = line.take(&ticket("b2", None), &|_| {}).unwrap();
+
+  assert!(!first.here, "the first seat's gate goes where the placement sends it");
+  assert!(second.here, "the further seat's gate runs on this machine");
+
+  let (taken, heard) = channel();
+
+  std::thread::scope(|scope| {
+    let line = &line;
+
+    scope.spawn(move || {
+      let third = line.take(&ticket("c3", None), &|_| {}).unwrap();
+      let _ = taken.send(third.here);
+    });
+
+    assert!(
+      heard.recv_timeout(Duration::from_millis(200)).is_err(),
+      "a third waits while both seats are held"
+    );
+    drop(second);
+    assert_eq!(
+      heard.recv_timeout(Duration::from_secs(5)),
+      Ok(true),
+      "the third takes the further seat let go"
+    );
+  });
+  drop(first);
 }

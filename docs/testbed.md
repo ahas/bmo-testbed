@@ -478,9 +478,9 @@ flowchart TD
   The folder a run is sent from is one the copy carries, since a folder it leaves out keeps the run
   here (above); a bench that holds no such folder all the same runs nothing and says so on a line
   naming the folder (`docs/boundary.md`, 「`placed`」).
-- **A deployment's gate and its Cargo release build go to the placed machine** the settings name,
-  whatever the order says (`docs/deploy.md`, 「Where a deployment runs」), so the machine that serves is
-  not the machine that checks and builds.
+- **A deployment's gate and its Cargo release build go to the machine of the line's seat it holds:** the
+  placed machine for the first seat, this machine for the further one (`docs/deploy.md`, 「The deployment
+  line」), whatever the order says.
 - **A caller keeps its place in the line there:** one standing at the front (「The front of the line」) or
   next (「Next after the front」) here stands the same on the placed machine, the line run there carrying
   `BMO_TESTBED_FRONT` or `BMO_TESTBED_NEXT` as it stands here. A deployment's gate and release build
