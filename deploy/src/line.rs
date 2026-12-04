@@ -176,31 +176,50 @@ impl DeployTicket {
   }
 }
 
-/// A line's tickets as they stand: the one holding it, and those waiting in the order the line serves them.
+/// A line's tickets as they stand: those holding a seat of it, in the order they stood, and those waiting in the
+/// order the line serves them. A deploy root's turn has one seat, so one holder at most.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Standing {
-  pub holder: Option<DeployTicket>,
+  pub holders: Vec<DeployTicket>,
   pub waiting: Vec<DeployTicket>,
 }
 
-/// The tickets under a lock, the line's or a deploy root's turn's, read now. The holder's is the one marked
-/// seated, wherever it sorts; where none is, the first ticket an earlier revision stood, which marks none.
+impl Standing {
+  /// The holder that stood first: a deploy root's turn's only one.
+  pub fn holder(&self) -> Option<&DeployTicket> {
+    self.holders.first()
+  }
+
+  /// Whether a deployment in the unit named holds a seat.
+  pub fn held_by(&self, unit: &str) -> bool {
+    self.holders.iter().any(|holder| holder.unit.as_deref() == Some(unit))
+  }
+}
+
+/// The tickets under a lock, the line's or a deploy root's turn's, read now. A holder's is one marked seated,
+/// wherever it sorts, every seat's holder among them; where none is, the first ticket an earlier revision stood,
+/// which marks none.
 pub fn standing(lock: &Path) -> Standing {
   let tickets = queue_tickets(lock);
-  let held = tickets.iter().position(|ticket| ticket.seated).or_else(|| {
-    tickets
-      .iter()
-      .position(|ticket| DeployTicket::read(&ticket.holder).repository.is_none())
-  });
-  let holder = held.map(|at| DeployTicket::of(&tickets[at]));
+  let mut held: Vec<usize> = (0..tickets.len()).filter(|at| tickets[*at].seated).collect();
+
+  if held.is_empty() {
+    held.extend(
+      tickets
+        .iter()
+        .position(|ticket| DeployTicket::read(&ticket.holder).repository.is_none()),
+    );
+  }
+
+  let holders = held.iter().map(|at| DeployTicket::of(&tickets[*at])).collect();
   let waiting = tickets
     .iter()
     .enumerate()
-    .filter(|(at, _)| Some(*at) != held)
+    .filter(|(at, _)| !held.contains(at))
     .map(|(_, ticket)| DeployTicket::of(ticket))
     .collect();
 
-  Standing { holder, waiting }
+  Standing { holders, waiting }
 }
 
 /// The tickets of the deployments waiting under a lock that ask for a commit of the repository named, in the order
@@ -316,10 +335,13 @@ pub struct Waiting {
   pub waits_for: WaitsFor,
 }
 
-/// The deployments asked of a line in the order it will serve them (docs/deploy.md, 「The deployment line」): the
-/// one holding it, then those waiting in it, then those waiting for their deploy root's turn.
+/// The deployments asked of a line in the order it will serve them (docs/deploy.md, 「The deployment line」): those
+/// holding its seats, then those waiting in it, then those waiting for their deploy root's turn.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Served {
+  /// Every seat's holder, in the order they stood.
+  pub holders: Vec<DeployTicket>,
+  /// The first of `holders`, none where no seat is held.
   pub holder: Option<DeployTicket>,
   pub waiting: Vec<Waiting>,
 }
@@ -387,18 +409,20 @@ impl RootQueue {
 }
 
 /// The deployments asked of the line under a lock, read now in the order it will serve them (docs/deploy.md,
-/// 「The deployment line」), the line followed one turn at a time. A holder lets the line go after its build and its
-/// deploy root's turn only at its end, so the line passes to the next one waiting there before that deploy root's
-/// next waiting deployment reaches it; a deploy root whose deployment stands nowhere in the line is past it, so its
-/// next one reaches the line at once.
+/// 「The deployment line」), the line followed one turn at a time, the seat held longest freed first. A holder
+/// lets its seat go after its build and its deploy root's turn only at its end, so the seat passes to the next
+/// one waiting there before that deploy root's next waiting deployment reaches it; a deploy root whose deployment
+/// stands nowhere in the line is past it, so its next one reaches the line at once.
 pub fn served(lock: &Path) -> Served {
   let line = standing(lock);
-  let in_line =
-    |ticket: &DeployTicket| line.holder.iter().chain(&line.waiting).any(|one| same_deployment(one, ticket));
+  let in_line = |ticket: &DeployTicket| {
+    line.holders.iter().chain(&line.waiting).any(|one| same_deployment(one, ticket))
+  };
   let mut roots: Vec<RootQueue> = enrolled_turns(lock)
     .iter()
     .map(|turn| {
       let root = standing(turn);
+      let holder = root.holder().cloned();
       let waiting = root
         .waiting
         .into_iter()
@@ -409,10 +433,7 @@ pub fn served(lock: &Path) -> Served {
         })
         .collect();
 
-      RootQueue {
-        holder: root.holder,
-        waiting,
-      }
+      RootQueue { holder, waiting }
     })
     .filter(|root| !root.waiting.is_empty())
     .collect();
@@ -432,13 +453,13 @@ pub fn served(lock: &Path) -> Served {
     }
   }
 
-  let mut serving = line.holder.clone();
+  let mut serving: VecDeque<DeployTicket> = line.holders.iter().cloned().collect();
   let mut waiting = Vec::new();
 
   loop {
     let next = queue.pop_front();
 
-    if let Some(ended) = serving.take() {
+    if let Some(ended) = serving.pop_front() {
       for root in &mut roots {
         if root.holder.as_ref().is_some_and(|holder| same_deployment(holder, &ended)) {
           root.reach(&mut queue);
@@ -450,26 +471,33 @@ pub fn served(lock: &Path) -> Served {
       break;
     };
 
-    serving = Some(next.ticket.clone());
+    serving.push_back(next.ticket.clone());
     waiting.push(next);
   }
 
   Served {
-    holder: line.holder,
+    holder: line.holder().cloned(),
+    holders: line.holders,
     waiting,
   }
 }
 
-/// The line as `status` says it (docs/boundary.md, 「`status`」): its heading, the deployment holding it, and
-/// each one waiting in the order the line will serve them, with how long ago it asked, its first mark, and
+/// The line as `status` says it (docs/boundary.md, 「`status`」): its heading, the deployment holding each seat
+/// held, or nobody, and each one waiting in the order the line will serve them, with how long ago it asked, its first mark, and
 /// whether it waits for its deploy root's turn.
 pub fn status_lines(lock: &Path, now: i64) -> Vec<String> {
   let said = &LANES.status;
   let line = served(lock);
   let ticket_line =
     |ticket: &DeployTicket| format!("{}{}", ticket.named(), age(ticket.asked_at.unwrap_or(0), now));
-  let holding = line.holder.as_ref().map_or_else(|| said.nobody.clone(), ticket_line);
-  let mut lines = vec![said.deploy_line.clone(), fill_marks(&said.holding, &[("who", &holding)])];
+  let holding = |who: &str| fill_marks(&said.holding, &[("who", who)]);
+  let mut lines = vec![said.deploy_line.clone()];
+
+  if line.holders.is_empty() {
+    lines.push(holding(&said.nobody));
+  }
+
+  lines.extend(line.holders.iter().map(|holder| holding(&ticket_line(holder))));
 
   lines.extend(line.waiting.iter().enumerate().map(|(at, waiting)| {
     let who = match waiting.waits_for {
@@ -631,7 +659,7 @@ pub fn cancel_waiting(ask: &MarkAsk<'_>) -> Result<String, String> {
     None => {}
   }
 
-  if standing(ask.line).holder.and_then(|holder| holder.unit).as_deref() == Some(unit) {
+  if standing(ask.line).held_by(unit) {
     return Err(named(&said.cancel_holding));
   }
 
@@ -694,7 +722,7 @@ pub fn raise_first(ask: &MarkAsk<'_>) -> Result<String, String> {
   let mark = marks.join(format!("{unit}.json"));
   let waiting = line.waiting.iter().find(|ticket| ticket.unit.as_deref() == Some(unit));
 
-  if line.holder.as_ref().and_then(|holder| holder.unit.as_deref()) == Some(unit) {
+  if line.held_by(unit) {
     return Err(named(&said.raise_holding));
   }
 
@@ -743,14 +771,14 @@ fn millis(duration: Duration) -> i64 {
   i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
-// How many deployments the line serves before the one standing under this process's ticket: the holder, then
+// How many deployments the line serves before the one standing under this process's ticket: the holders, then
 // those waiting ahead of it.
 fn standing_ahead(lock: &Path) -> usize {
   let own = i64::from(std::process::id());
   let line = standing(lock);
-  let holder = line.holder.is_some_and(|holder| holder.pid != own);
+  let holders = line.holders.iter().filter(|holder| holder.pid != own).count();
 
-  usize::from(holder) + line.waiting.iter().take_while(|ticket| ticket.pid != own).count()
+  holders + line.waiting.iter().take_while(|ticket| ticket.pid != own).count()
 }
 
 impl DeployLine {
@@ -847,8 +875,8 @@ impl DeployLine {
 
       let now = now_ms();
       let holding = standing(&self.lock)
-        .holder
-        .map(|holder| holder.named())
+        .holder()
+        .map(DeployTicket::named)
         .or_else(|| ahead.map(|ahead| DeployTicket::read(ahead).named()))
         .unwrap_or_else(|| said.line_nobody.clone());
 

@@ -14,7 +14,7 @@ use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
 use bmo_testbed_deploy::line::{
   CANCEL_MARKS, CancelMark, DeployLine, DeployTicket, FIRST_MARKS, FirstMark, MarkAsk, RootTurn, Standing,
   WaitsFor, cancel_left, cancel_taken, cancel_waiting, mark_passed, passed_by, passed_taken, raise_first,
-  served, standing, status_lines,
+  served, standing, status_lines, waiting_tickets,
 };
 
 // A line under the folder given, looking and saying where it stands every few milliseconds.
@@ -129,7 +129,7 @@ fn deployments_marked_first_go_ahead_of_those_waiting_in_the_order_marked_and_ne
 
     let now = standing(&line.lock);
 
-    assert_eq!(now.holder.as_ref().and_then(|holder| holder.commit.as_deref()), Some("holder"));
+    assert_eq!(now.holder().and_then(|holder| holder.commit.as_deref()), Some("holder"));
     assert_eq!(words(&now.waiting), ["one", "two", "plain"]);
     assert!(taken.try_recv().is_err(), "nobody takes the line while its holder holds it");
 
@@ -281,10 +281,10 @@ fn a_line_held_under_an_earlier_revisions_words_names_that_holder_and_a_first_on
     let now = standing(&line.lock);
 
     assert_eq!(
-      now.holder.as_ref().map(|holder| holder.words.as_str()),
+      now.holder().map(|holder| holder.words.as_str()),
       Some("app 0123456789ab (bmo-deploy-1)")
     );
-    assert_eq!(now.holder.as_ref().and_then(|holder| holder.repository.as_deref()), None);
+    assert_eq!(now.holder().and_then(|holder| holder.repository.as_deref()), None);
     assert_eq!(words(&now.waiting), ["first"]);
     assert!(taken.try_recv().is_err(), "nobody takes the line while the earlier holder holds it");
 
@@ -313,7 +313,7 @@ fn a_ticket_whose_number_the_machine_has_taken_up_again_is_taken_out_of_the_line
 
   let now = standing(&line.lock);
 
-  assert_eq!(now.holder, None, "the line holds nobody it cannot name a standing process for");
+  assert!(now.holders.is_empty(), "the line holds nobody it cannot name a standing process for");
   assert!(now.waiting.is_empty());
   assert!(!queue.join(&name).exists(), "the ticket is taken away as the line is read");
 }
@@ -362,7 +362,7 @@ fn stands(lock: &Path, name: &str) -> bool {
   let now = standing(lock);
 
   now
-    .holder
+    .holders
     .iter()
     .chain(&now.waiting)
     .any(|ticket| ticket.commit.as_deref() == Some(name))
@@ -599,6 +599,63 @@ fn a_line_of_two_seats_holds_two_deployments_at_once_and_a_third_takes_the_seat_
       Ok(true),
       "the third takes the further seat let go"
     );
+  });
+  drop(first);
+}
+
+/// "`status` ... a `holding it:` line for each seat held": a line of two seats held by two deployments at once
+/// names both as its holders, the one that stood first first, and lists only the third as waiting; neither holder
+/// can be cancelled or have its commit taken as a waiting one's
+#[test]
+fn both_holders_of_a_line_of_two_seats_stand_as_holders_and_none_of_them_as_waiting() {
+  let dir = tempfile::tempdir().unwrap();
+  let line = DeployLine {
+    seats: 2,
+    ..line_in(dir.path())
+  };
+  let first = line.take(&ticket("a1", None), &|_| {}).unwrap();
+  let second = line.take(&ticket("b2", None), &|_| {}).unwrap();
+
+  std::thread::scope(|scope| {
+    let line = &line;
+    let third = scope.spawn(move || line.take(&ticket("c3", None), &|_| {}).is_some());
+    let now = standing_until(&line.lock, |now| now.waiting.len() == 1);
+
+    assert_eq!(words(&now.holders), ["a1", "b2"]);
+    assert_eq!(words(&now.waiting), ["c3"]);
+
+    let line_served = served(&line.lock);
+
+    assert_eq!(words(&line_served.holders), ["a1", "b2"]);
+    assert_eq!(line_served.holder.as_ref().and_then(|holder| holder.commit.as_deref()), Some("a1"));
+    assert_eq!(served_names(&line.lock), ["c3"]);
+
+    let said = &LANES.status;
+    let listed = status_lines(&line.lock, now_ms());
+    let heading = said.holding.split('{').next().unwrap_or_default();
+    let holding: Vec<&String> = listed.iter().filter(|said_line| said_line.starts_with(heading)).collect();
+
+    assert_eq!(listed.first(), Some(&said.deploy_line));
+    assert_eq!(holding.len(), 2, "a holding line for each seat held: {listed:?}");
+    assert!(
+      holding[0].contains("bmo-deploy-a1") && holding[1].contains("bmo-deploy-b2"),
+      "{listed:?}"
+    );
+    assert!(!listed.contains(&fill_marks(&said.holding, &[("who", &said.nobody)])));
+
+    let refused = cancel_waiting(&MarkAsk {
+      line: &line.lock,
+      unit: "bmo-deploy-b2",
+      mark: CancelMark::now("ops", "not wanted"),
+      running: &|_| true,
+      recorded: &|_| Ok(false),
+    });
+
+    assert_eq!(refused, Err(fill_marks(&DEPLOY.run.cancel_holding, &[("unit", "bmo-deploy-b2")])));
+    assert_eq!(words(&waiting_tickets(&line.lock, "app")), ["c3"]);
+
+    drop(second);
+    assert!(third.join().unwrap(), "the third takes the seat let go");
   });
   drop(first);
 }

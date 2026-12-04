@@ -564,8 +564,8 @@ flowchart TD
   under the same `locks/`. The deployment reads it as it waits and moves itself ahead at once, its ticket
   moved in one step (`docs/testbed.md`, 「The turn」), marked first in the order of the raise; one still waiting for its deploy root's turn reads it as it reaches
   the line. A raise is refused, with nothing left behind, for a unit that is not a running deployment
-  unit, one the testbed's record already holds, since that one has passed the line, the one holding the
-  line, and one already marked first.
+  unit, one the testbed's record already holds, since that one has passed the line, one holding a seat of
+  the line, and one already marked first.
 - **Every first mark says who marked it and why.** Who is the `--by` given, else the account the verb
   runs as; the hosted tool names the session's holder. Why is the English reason given. The deployment
   says both on a line once it is marked, its waiting lines name them, and `status` shows them beside
@@ -592,22 +592,24 @@ flowchart TD
     taker puts that commit live. A cancel of one of them is refused saying which running deployment carries
     its commit; a passed mark whose taker no longer runs carries nothing and is taken away.
   - **A cancel is refused,** with nothing left behind, for a name that is no deployment unit, a unit that is
-    not running, the one holding the line, one whose passed mark names itself or one the testbed's record
+    not running, one holding a seat of the line, one whose passed mark names itself or one the testbed's record
     already holds, since those have begun and run to their own end, one whose commit a running deployment
     carries, and one cancelled already. Each refusal names who
   may act and what to do next. Who is the `--by` given, else the account the verb runs as; the hosted
   tool names the session's holder. It is refused from a harness's shell, as the deployment is (「What
   it refuses」): a session cancels through the hosted tool.
 - **`status` lists the line as it will serve it,** after the lanes and the close line (`docs/boundary.md`,
-  「`status`」): the deployment holding it, then every deployment waiting, each with its repository, its
-  commit, its unit, how long ago it asked, its first mark where it has one, and whether it waits in the line
-  or for its deploy root's turn. The holder's ticket says it holds the line, so the one holding it is named
-  even where a deployment marked first stands ahead of its ticket.
+  「`status`」): the deployment holding each seat held, in the order their tickets stand, then every deployment
+  waiting, each with its repository, its commit, its unit, how long ago it asked, its first mark where it has
+  one, and whether it waits in the line or for its deploy root's turn. A holder's ticket says it holds a seat,
+  so every deployment building on either machine is named a holder, even where a deployment marked first stands
+  ahead of its ticket, and none of them is read as waiting: none is cancelled, raised or has its commit taken.
   - **Those in the line come first,** in the order the line serves them.
   - **Those waiting for their deploy root's turn stand where they will reach it.** A deployment lets the line go
     at the end of its build and its deploy root's turn only at its own end, so the line passes to the next one
     waiting there before that deploy root's next waiting deployment reaches it. `status` therefore follows the
-    line one turn at a time, reading each deployment as ending once the line has passed on from it: as it ends,
+    line one turn at a time, the seat held longest freed first, reading each deployment as ending once its seat
+    has passed on: as it ends,
     its deploy root's next waiting deployment reaches the line behind every one waiting there, or, marked first,
     by `--first` or by a raise not yet read, ahead of every unmarked one, after those marked before it. A deploy
     root whose deployment stands nowhere in the line, past its build or not yet in it, is read as having ended,

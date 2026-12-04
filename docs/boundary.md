@@ -136,9 +136,9 @@ bmo-testbed status [--json | --free [--narrow]]
   saying nobody, its waiters in order with their age and their front and next marks, and a `placed on`
   line for each run this machine placed elsewhere in that lane (「Placement」, 「A run placed elsewhere
   stands here too」), naming the machine, whether it waits or runs there and since when; then the close
-  line of the repository it is run in; then the deployment line: a `holding it:` line naming the
-  deployment holding it, or one saying nobody, and its waiting deployments in the order the line will
-  serve them, those waiting for their deploy root's turn included where they will reach it
+  line of the repository it is run in; then the deployment line: a `holding it:` line for each seat held,
+  naming the deployment holding it, in the order their tickets stand, or one saying nobody, and its waiting
+  deployments in the order the line will serve them, those waiting for their deploy root's turn included where they will reach it
   (`docs/deploy.md`, 「The deployment line」), each naming its repository, commit and unit, how long ago it
   asked, `first, by <who>: <why>` where it is marked first, and `for its repository's turn` where it waits
   for its deploy root's turn; then a line for the placed machine the settings name, where they
@@ -157,7 +157,9 @@ bmo-testbed status [--json | --free [--narrow]]
     no `destination`, `none` where no settings file stands, and `unread` where it does not read;
   - `closeLine`: the repository's close line, with `holder` (a close entry or null) and `waiting` (a
     list of close entries, in the order they will be served), or null outside a repository.
-  - `deployLine`: the deployment line, with `holder` (a deployment ticket or null) and `waiting` (a
+  - `deployLine`: the deployment line, with `holders` (a list of deployment tickets, one for each seat held,
+    in the order their tickets stand), `holder` (the first of `holders`, or null where no seat is held)
+    and `waiting` (a
     list of deployment tickets, in the order they will be served, those waiting for their deploy root's
     turn included), each waiting ticket with `waitsFor` beside its fields: `line` where it stands in the
     line, `root` where it waits for its deploy root's turn.

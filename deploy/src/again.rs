@@ -27,7 +27,7 @@ pub fn standing_for(
   let of_commit = |named: &str| named == commit || resolve(named).as_deref() == Some(commit);
 
   root
-    .holder
+    .holders
     .into_iter()
     .chain(root.waiting)
     .filter(|ticket| ticket.repository.as_deref() == Some(repository) && ticket.unit.is_some())
@@ -47,12 +47,10 @@ pub fn waiting_behind(
 ) -> Option<DeployTicket> {
   let root = standing(turn);
   let in_line: Vec<String> = standing(line).waiting.into_iter().filter_map(|ticket| ticket.unit).collect();
-  let holder = root
-    .holder
-    .filter(|holder| holder.unit.as_ref().is_some_and(|unit| in_line.contains(unit)));
-
-  holder
+  root
+    .holders
     .into_iter()
+    .filter(|holder| holder.unit.as_ref().is_some_and(|unit| in_line.contains(unit)))
     .chain(root.waiting)
     .filter(|ticket| ticket.repository.as_deref() == Some(repository) && ticket.unit.is_some())
     .filter(|ticket| !ticket.before_start && !ticket.no_check)
