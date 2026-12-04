@@ -64,6 +64,7 @@ fn ended(dir: &Path, stopped_for: StopCode) {
     started_at: now,
     ended_at: Some(now),
     rollback: None,
+    contained_in: None,
   };
 
   Record::open(dir).unwrap().write_deployment(&deployment).unwrap();

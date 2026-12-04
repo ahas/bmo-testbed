@@ -113,6 +113,7 @@ fn nothing_waiting_a_refused_cancel_and_one_begun_answer_errors() {
       started_at: now_ms(),
       ended_at: None,
       rollback: None,
+      contained_in: None,
     })
     .unwrap();
 

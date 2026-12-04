@@ -68,7 +68,8 @@ fn the_releases_own_binary_is_found_beside_the_placed_folder() {
 fn a_record_naming_the_commit_and_written_anew_is_live() {
   let before = recorded("fedcba9876543210fedcba9876543210fedcba98", "Earlier work", "2026-10-29T10:00:00");
   let after = recorded(COMMIT, "Fix the queue", "2026-10-30T10:00:00");
-  let answer = outcome("0123456", "bmo-deploy-7", Some(&before), Some(&after), &|| unreachable!());
+  let answer =
+    outcome("0123456", "bmo-deploy-7", Some(&before), Some(&after), &|| unreachable!(), &|_| false);
   let lines: Vec<String> = answer.plain().lines().map(str::to_owned).collect();
 
   assert!(!answer.is_error);
@@ -77,7 +78,7 @@ fn a_record_naming_the_commit_and_written_anew_is_live() {
   assert_eq!(lines[2], "message: Because");
   assert_eq!(lines[3], "unit: bmo-deploy-7");
   assert_eq!(
-    outcome("0123456", "bmo-deploy-7", None, Some(&after), &String::new)
+    outcome("0123456", "bmo-deploy-7", None, Some(&after), &String::new, &|_| false)
       .plain()
       .lines()
       .nth(1),
@@ -85,17 +86,18 @@ fn a_record_naming_the_commit_and_written_anew_is_live() {
   );
 }
 
-// "a record still the one from before, or naming another commit, is not live and carries the journal"
+// "a record naming another commit that does not carry the one asked, or none, is not live and carries the
+// journal"
 #[test]
-fn a_record_from_before_or_of_another_commit_is_not_live() {
+fn a_record_of_another_commit_is_not_live() {
   let same = recorded(COMMIT, "Fix the queue", "2026-10-29T10:00:00");
   let other = recorded("fedcba9876543210fedcba9876543210fedcba98", "Earlier work", "2026-10-29T10:00:00");
   let journal = || "the journal's tail".to_owned();
-  let unchanged = outcome(COMMIT, "bmo-deploy-7", Some(&same), Some(&same), &journal);
-  let elsewhere = outcome("0123456", "bmo-deploy-7", Some(&other), Some(&other), &journal);
-  let none = outcome("0123456", "bmo-deploy-7", None, None, &journal);
+  let anew = outcome("0123456", "bmo-deploy-7", Some(&same), Some(&other), &journal, &|_| false);
+  let elsewhere = outcome("0123456", "bmo-deploy-7", Some(&other), Some(&other), &journal, &|_| false);
+  let none = outcome("0123456", "bmo-deploy-7", None, None, &journal, &|_| true);
 
-  for answer in [&unchanged, &elsewhere, &none] {
+  for answer in [&anew, &elsewhere, &none] {
     assert!(answer.is_error);
     assert!(answer.plain().starts_with("not live: bmo-deploy-7"), "{}", answer.plain());
     assert!(answer.plain().ends_with("the journal's tail"), "{}", answer.plain());
@@ -103,6 +105,37 @@ fn a_record_from_before_or_of_another_commit_is_not_live() {
 
   assert!(elsewhere.plain().contains("names fedcba98"), "{}", elsewhere.plain());
   assert!(none.plain().contains("names nothing"), "{}", none.plain());
+}
+
+// "a record naming a later commit that carries the one asked, or unchanged since the call began and naming the
+// commit asked itself, answers what is live and that nothing was laid down, never the commit asked as live"
+#[test]
+fn a_record_unchanged_and_containing_the_commit_answers_unchanged() {
+  let same = recorded(COMMIT, "Fix the queue", "2026-10-29T10:00:00");
+  let later = recorded("fedcba9876543210fedcba9876543210fedcba98", "Later work", "2026-10-29T10:00:00");
+  let itself = outcome(COMMIT, "bmo-deploy-7", Some(&same), Some(&same), &|| unreachable!(), &|_| false);
+  let carried = outcome("0123456", "bmo-deploy-7", None, Some(&later), &|| unreachable!(), &|live| {
+    live == later.commit
+  });
+
+  for (answer, live, subject) in
+    [(&itself, COMMIT, "Fix the queue"), (&carried, later.commit.as_str(), "Later work")]
+  {
+    let text = answer.plain();
+    let lines: Vec<&str> = text.lines().collect();
+
+    assert!(!answer.is_error, "{lines:?}");
+    assert!(lines[0].starts_with("unchanged: ") && lines[0].contains(live), "{lines:?}");
+    assert_eq!(lines[1], format!("live: {live} ({subject})"));
+    assert!(lines[2].contains("testbed/deploy_rollback"), "{lines:?}");
+    assert_eq!(lines[3], "unit: bmo-deploy-7");
+  }
+
+  assert!(
+    carried.plain().lines().next().is_some_and(|first| first.contains("0123456")),
+    "{}",
+    carried.plain()
+  );
 }
 
 // "the verb runs in the checkout with the commit and the reason, outside the harness, and its unit is

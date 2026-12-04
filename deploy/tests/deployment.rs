@@ -1783,12 +1783,13 @@ fn a_pass_on_another_toolchain_runs_the_gate_and_its_own_pass_is_written() {
 }
 
 // "A commit already live when its turn comes ends the deployment there ... exits 0: no gate, no backup, no
-// release, no restart"
+// release, no restart"; "A deployment that lays nothing down never answers its own commit as live"
 #[test]
 fn a_commit_already_live_when_its_turn_comes_ends_live_without_a_gate() {
   let scene = Scene::new();
   let hands = Hands::default();
   let gate = Footed::on("cargo: rustc 1.0.0\n");
+  let head = must(&["rev-parse", "HEAD"], &scene.source).trim().to_owned();
 
   assert_eq!(scene.run_asked_of(&gate, &hands), 0, "{}", said(&hands));
 
@@ -1797,13 +1798,36 @@ fn a_commit_already_live_when_its_turn_comes_ends_live_without_a_gate() {
 
   assert_eq!(scene.run_asked_of(&gate, &again), 0, "{}", said(&again));
   assert_eq!(gate.ran.get(), 1, "{}", said(&again));
-  assert!(
-    said(&again).contains("is already live, so nothing is laid down again"),
-    "{}",
-    said(&again)
-  );
   assert!(again.systemctl.borrow().is_empty(), "{:?}", again.systemctl.borrow());
   assert!(restarts > 0);
+  says_nothing_was_laid_down(&scene, &said(&again), &head);
+}
+
+// The line a deployment that laid nothing down says names what is live and the rollback verb, and its
+// progress and the testbed's record keep the live commit that already contains the one asked.
+fn says_nothing_was_laid_down(scene: &Scene, lines: &str, live: &str) {
+  let line = lines
+    .lines()
+    .find(|line| line.contains(words_of(&DEPLOY.run.unchanged)))
+    .unwrap_or_else(|| panic!("{lines}"));
+
+  assert!(line.contains(&live[..7]) && line.contains("deploy rollback"), "{line}");
+
+  let progress =
+    read_deploy_progress(std::fs::read_to_string(scene.at("live/deploy-progress.json")).ok().as_deref())
+      .unwrap();
+  let ending = progress.ending.unwrap();
+
+  assert_eq!((ending.outcome, progress.contained_in.as_deref()), (Outcome::Live, Some(live)));
+  assert_eq!(ending.why.as_deref(), Some(line.trim()));
+
+  let record = Record::open(&scene.at("testbed-data")).unwrap();
+  let deployments = record.deployments(&PageQuery::default()).unwrap().items;
+  let unchanged: Vec<_> = deployments.iter().filter(|one| one.contained_in.is_some()).collect();
+
+  assert_eq!(unchanged.len(), 1, "{deployments:?}");
+  assert_eq!(unchanged[0].contained_in.as_deref(), Some(live));
+  assert_eq!(unchanged[0].state, DeploymentState::Live);
 }
 
 // "A commit the live commit already carries ends the deployment at its turn the same way ... laying nothing down"
@@ -1825,8 +1849,11 @@ fn a_commit_the_live_one_carries_ends_live_without_laying_it_down() {
   };
 
   assert_eq!(scene.run_with(&ask, &gate, &back, &scene.env()), 0, "{}", said(&back));
-  assert!(said(&back).contains("is carried by the commit already live"), "{}", said(&back));
   assert!(back.systemctl.borrow().is_empty(), "{:?}", back.systemctl.borrow());
+
+  let live = must(&["rev-parse", "HEAD"], &scene.source).trim().to_owned();
+
+  says_nothing_was_laid_down(&scene, &said(&back), &live);
 }
 
 impl Scene {
@@ -2388,7 +2415,7 @@ fn a_deployment_whose_turn_comes_lays_down_the_commit_a_waiting_one_asks_for_tha
   assert_eq!(earlier_code, 0, "{earlier_said}");
   assert_eq!(later_code, 0, "{later_said}");
   assert!(earlier_said.contains(words_of(&DEPLOY.run.joined)), "{earlier_said}");
-  assert!(later_said.contains("is already live, so nothing is laid down again"), "{later_said}");
+  assert!(later_said.contains(words_of(&DEPLOY.run.unchanged)), "{later_said}");
   // One release: the later commit alone was laid down after the first deploy.
   assert_eq!(laid.last().copied(), Some(later.as_str()), "{log}");
   assert!(!laid.contains(&earlier.as_str()), "{log}");
@@ -2456,7 +2483,7 @@ fn a_deployment_waiting_in_the_line_lays_down_the_commit_asked_for_behind_it_mea
   assert_eq!(earlier_code, 0, "{earlier_said}");
   assert_eq!(later_code, 0, "{later_said}");
   assert!(earlier_said.contains(words_of(&DEPLOY.run.joined)), "{earlier_said}");
-  assert!(later_said.contains("is already live, so nothing is laid down again"), "{later_said}");
+  assert!(later_said.contains(words_of(&DEPLOY.run.unchanged)), "{later_said}");
   assert_eq!(laid.last().copied(), Some(later.as_str()), "{log}");
   assert!(!laid.contains(&earlier.as_str()), "{log}");
 }
@@ -2579,7 +2606,7 @@ fn a_deployment_whose_commit_the_live_one_carries_ends_while_it_waits() {
     });
 
     // It ends while the turn is still held: nothing is let go for it.
-    heard_until(&heard, &[words_of(&DEPLOY.run.carried_live)], Instant::now() + Duration::from_secs(60));
+    heard_until(&heard, &[words_of(&DEPLOY.run.unchanged)], Instant::now() + Duration::from_secs(60));
 
     let ended = deploying.join().unwrap();
 
@@ -2590,7 +2617,7 @@ fn a_deployment_whose_commit_the_live_one_carries_ends_while_it_waits() {
   let laid: Vec<&str> = log.lines().filter_map(|line| line.split_whitespace().nth(1)).collect();
 
   assert_eq!(code, 0, "{lines}");
-  assert!(lines.contains(words_of(&DEPLOY.run.carried_live)), "{lines}");
+  assert!(lines.contains(words_of(&DEPLOY.run.unchanged)), "{lines}");
   assert!(!laid.contains(&earlier.as_str()), "{log}");
 }
 
@@ -2615,6 +2642,7 @@ impl Scene {
       started_at: now,
       ended_at: Some(now),
       rollback: None,
+      contained_in: None,
     };
 
     Record::open(&self.at("testbed-data")).unwrap().write_deployment(&failed).unwrap();
@@ -2898,6 +2926,7 @@ fn a_release_the_testbeds_record_holds_under_way_outlasts_a_later_deployments_pr
       started_at: Machine.now_ms(),
       ended_at: None,
       rollback: None,
+      contained_in: None,
     })
     .unwrap();
   deploy("v3");

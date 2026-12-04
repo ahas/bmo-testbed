@@ -30,6 +30,11 @@ commit_longest = 64
 # rollback's answer says who asked it and why after its first line.
 taken_back = "rollback by {by}: {why}"
 live = "live: {commit} ({subject})"
+# A deployment that laid nothing down, its commit already contained in the live one: the first line, then the
+# live commit's `live` line, the way back, the unit and the deployment. {commit} the commit asked, {live} the
+# commit live.
+unchanged = "unchanged: {commit} is already contained in {live}, the commit live, so nothing was laid down and nothing was changed"
+going_back = "to take the repository back to an older release: testbed/deploy_rollback"
 previous = "previous: {commit} ({subject})"
 no_previous = "previous: none recorded"
 message = "message: {message}"

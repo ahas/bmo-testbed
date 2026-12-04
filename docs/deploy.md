@@ -499,12 +499,14 @@ flowchart TD
   cancelled」).
 - **A deployment whose commit went live while it waited ends there.** At every look while it waits for its deploy
   root's turn or in the machine's line, a deployment reads the deployment record; where the live commit is its own
-  or carries it, and no later commit was left for it, it says so on a line and ends live at once, its turns let go
-  and nothing laid down, rather than standing in the line until its turn.
+  or carries it, and no later commit was left for it, it ends at once with nothing laid down, its turns let go,
+  rather than standing in the line until its turn. It begins no progress record, since the deploy root's
+  record is the run's that laid the live commit down, and says on its line what any deployment that lays
+  nothing down says (below).
 - **A commit the live commit already carries ends the deployment at its turn the same way.** Where the commit
   asked for is an ancestor of the one the record read again names, laying it down would take back every commit
-  after it, so the deployment says so on a line and ends live as below, laying nothing down; taking a deployment
-  back is the rollback verb's (「Going back: `deploy rollback`」).
+  after it, so the deployment lays nothing down and ends as below; taking a deployment back is the rollback
+  verb's (「Going back: `deploy rollback`」).
 - **A repository taken back stays where it was taken.** Where the deployment record says a rollback took the
   repository back from a commit, a deployment of that commit or of one it carries is refused, saying the
   commit live, the commit it was taken back from and that only a commit newer than that one is laid: at every
@@ -513,11 +515,20 @@ flowchart TD
   the one the rollback left. The first deployment that goes live after the rollback writes its record without
   the mark, so the hold ends there.
 - **A commit already live when its turn comes ends the deployment there.** Where the record read again
-  names the commit asked for, the deployment says so on a line, begins its progress record and ends it
-  live at once, lets the line go and exits 0: no gate, no backup, no release, no restart and no event,
+  names the commit asked for, the deployment begins its progress record and ends it at once with nothing laid
+  down, as below, lets the line go and exits 0: no gate, no backup, no release, no restart and no event,
   since what it would lay down is what serves already. A deployment of the live commit asked while
   another stands ahead of it in the line therefore runs whole only where that other one has put
   something else live by then.
+- **A deployment that lays nothing down never answers its own commit as live.** Its line says what is live
+  now, that the commit asked for is already contained in it (the live commit is that commit or carries it),
+  that nothing was changed, and that `deploy rollback` (a session: `testbed/deploy_rollback`) takes the
+  repository back to an older release. Where it began a progress record, it ends it with the outcome `live`,
+  since the commit asked for is served, and names the live commit as `containedIn` beside it, with that line
+  as the reason; the testbed's record keeps the same as the deployment's `containedIn` and `reason`. Every
+  reader answers from that: `testbed/deploy` (「The hosted deploy tool」), `deploy history` (「The deploy
+  history: `deploy_history`」) and whoever reads the progress record, which tells a deployment that put its
+  commit live from one that laid nothing down by `containedIn` alone.
 - **It holds the line from the gate to the end of the build** (steps 3 to 6), then lets it go. What
   follows waits on services rather than on any machine's threads, and the wait for quiet lasts as long
   as the work it waits on, so the next deployment's gate begins while this one restarts, where the next
@@ -711,6 +722,13 @@ flowchart TD
     subject, then a line `rollback by` with who asked it and why where the deployment was a rollback, then the commit live before the call began where the call started the deployment, the
     reason and the unit; judged by the deployment record instead, where it names the commit asked for
     and was written after the call began;
+  - **unchanged:** where the deployment laid nothing down, never `live:` for the commit asked: a first line
+    `unchanged:` saying the live commit already contains the commit asked and nothing was changed, then
+    `live:` with the live commit and its subject, a line naming `testbed/deploy_rollback` as what takes the
+    repository back to an older release, the unit and the deployment; judged by the record's `containedIn`,
+    or, where the record holds no deployment of the call's because it ended while it waited, by the
+    deployment record naming a later commit that carries the one asked, as git answers in the checkout, or
+    unchanged since the call began and naming the commit asked itself (「The deployment line」);
   - **not live:** otherwise, an error answer naming the deployment, its unit, its state, the stage it
     stopped in and its reason, or, judged by the deployment record, what that record names, with the
     last thirty lines of the unit's journal;
@@ -750,7 +768,8 @@ flowchart TD
   is followed rather than started again. Starting them all before following any means a deployment
   of the tool host itself, which ends the call at its stop, leaves every other one started.
 - **What it answers:** a line for each repository of the registry, in name order: `live:` with the
-  commit where it went live, `not live:` with what `testbed/deploy` answers where it did not, `waits:`
+  commit where it went live, `unchanged:` with what `testbed/deploy` answers where nothing was laid down,
+  `not live:` with what `testbed/deploy` answers where it did not, `waits:`
   with the live commit and the head on a dry run, `nothing waits` where its head is live, and the reason
   where it was passed over. The answer is an error where any deployment it started or followed did not go
   live; a dry run, a repository passed over and a call where nothing waits make it none.
@@ -1106,7 +1125,9 @@ flowchart TD
   English ids. A declared step the static check left out as repeating the Cargo workspace check is
   written as passed, exit 0 with no wait and no run (`docs/checks.md`, 「The static check」).
 - **It ends with an outcome:** `live`, `rolled-back`, `failed`, or `stopped` where nothing went live by
-  the run's own judgement, with the reason beside it.
+  the run's own judgement, with the reason beside it. A run that laid nothing down because the live commit
+  already contains the one asked for ends `live` with `containedIn` naming the live commit (「The deployment
+  line」).
 - **What a failed step said is quoted from its end,** to the length the policy names: a command says why it
   failed last, so the end of a long build output is the part that tells what stopped the run. A step ended as
   hung names that first, ahead of everything it wrote before it fell silent.

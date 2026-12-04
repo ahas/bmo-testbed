@@ -17,8 +17,10 @@ shell, and never by hand.
 - `dry_run: true` says what would happen and changes nothing.
 - A call the tool host's restart ended: the deployment goes on. Call again with `attach: true` to read its
   outcome.
-- The answer's first line begins `live:` for a deployment that went live. Anything else is marked `isError` true
-  and says why.
+- The answer's first line begins `live:` for a deployment that went live. It begins `unchanged:` where nothing
+  was laid down because the live commit already contains the one asked: its `live:` line names that live commit,
+  and an older release is gone back to with `testbed/deploy_rollback`, never by deploying an older commit.
+  Anything else is marked `isError` true and says why.
 
 ## When to deploy
 

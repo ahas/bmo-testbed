@@ -26,6 +26,7 @@ fn deployment(state: DeploymentState, reason: Option<&str>) -> Deployment {
     started_at: 0,
     ended_at: None,
     rollback: None,
+    contained_in: None,
   }
 }
 
@@ -33,7 +34,17 @@ fn deployment(state: DeploymentState, reason: Option<&str>) -> Deployment {
 fn a_deployment_is_one_line_of_its_repository_commit_state_and_reason() {
   let live = line_of(&deployment(DeploymentState::Live, None));
   let failed = line_of(&deployment(DeploymentState::Failed, Some("the suite ended with exit 1")));
+  // A deployment that laid nothing down names that, never live.
+  let unchanged = line_of(&Deployment {
+    contained_in: Some("fedcba9876543210fedcba9876543210fedcba98".to_owned()),
+    ..deployment(DeploymentState::Live, Some("nothing was laid down"))
+  });
 
+  assert!(
+    unchanged
+      .ends_with(&format!(" unit-a 012345678 {} · nothing was laid down", VERBS.history.nothing_laid)),
+    "{unchanged}"
+  );
   assert!(live.ends_with(&format!(" unit-a 012345678 {}", VERBS.history.live)), "{live}");
   assert!(
     failed.ends_with(&format!(" unit-a 012345678 {} · the suite ended with exit 1", VERBS.history.failed)),

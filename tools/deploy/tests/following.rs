@@ -53,6 +53,7 @@ fn deployment(state: DeploymentState, nth: i64) -> Deployment {
     started_at: *NOW_MS + nth,
     ended_at: None,
     rollback: None,
+    contained_in: None,
   }
 }
 
@@ -256,6 +257,38 @@ fn a_live_deployment_answers_its_commit_and_where_it_ran() {
     recorded(&live, Begun::Attached, Some(&other), &journal).plain(),
     format!("live: {COMMIT}\nunit: {UNIT}\ndeployment: 7")
   );
+}
+
+// "a deployment that laid nothing down answers that the commit asked is already contained in the commit live,
+// which it names, and the rollback tool, never the commit asked as live"
+#[test]
+fn a_deployment_that_laid_nothing_down_answers_the_commit_live() {
+  let live = "fedcba9876543210fedcba9876543210fedcba98";
+  let unchanged = Deployment {
+    id: 7,
+    contained_in: Some(live.to_owned()),
+    ..deployment(DeploymentState::Live, 1)
+  };
+  let after: DeployRecord =
+    serde_json::from_str(&record(live, "Later work", "Then", "2026-10-31T10:00:00")).unwrap();
+  let journal = || unreachable!();
+
+  for (after, named) in
+    [(Some(&after), format!("live: {live} (Later work)")), (None, format!("live: {live}"))]
+  {
+    let answer = recorded(&unchanged, Begun::Started(None), after, &journal);
+    let text = answer.plain();
+    let lines: Vec<&str> = text.lines().collect();
+
+    assert!(!answer.is_error, "{lines:?}");
+    assert!(
+      lines[0].starts_with("unchanged: ") && lines[0].contains(COMMIT) && lines[0].contains(live),
+      "{lines:?}"
+    );
+    assert_eq!(lines[1], named);
+    assert!(lines[2].contains("testbed/deploy_rollback"), "{lines:?}");
+    assert_eq!(&lines[3..], [format!("unit: {UNIT}"), "deployment: 7".to_owned()]);
+  }
 }
 
 // "a deployment whose process went without ending it is answered gone, with no stage and no reason"

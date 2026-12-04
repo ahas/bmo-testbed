@@ -84,6 +84,7 @@ pub fn line_of(deployment: &Deployment) -> String {
   let said = &VERBS.history;
   let state = match deployment.state {
     DeploymentState::Running => &said.running,
+    DeploymentState::Live if deployment.contained_in.is_some() => &said.nothing_laid,
     DeploymentState::Live => &said.live,
     DeploymentState::RolledBack => &said.rolled_back,
     DeploymentState::Failed => &said.failed,

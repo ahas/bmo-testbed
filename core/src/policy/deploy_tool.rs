@@ -17,6 +17,8 @@ pub struct Numbers {
 pub struct Lines {
   pub taken_back: String,
   pub live: String,
+  pub unchanged: String,
+  pub going_back: String,
   pub previous: String,
   pub no_previous: String,
   pub message: String,

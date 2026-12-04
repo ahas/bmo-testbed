@@ -174,6 +174,9 @@ pub struct DeployProgress {
   /// Who asked and why, where the run takes its repository back to a release that still stands.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub rollback: Option<DeploymentRollback>,
+  /// The live commit, which already contains the commit asked for, where the run laid nothing down.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub contained_in: Option<String>,
   /// How it ended, none while it runs.
   #[serde(default)]
   pub ending: Option<Ending>,
@@ -399,8 +402,20 @@ impl DeployRun {
     self.end(Outcome::Stopped, Some(why));
   }
 
+  /// Ends the record live with nothing laid down, where this run began it: `live` the commit live, which already
+  /// contains the one asked for, and `why` the line saying so.
+  pub fn end_unchanged(&self, live: &str, why: &str) {
+    self.ended(Outcome::Live, Some(why), Some(live));
+  }
+
   /// Ends the record, where this run began it. A failure after a rollback is told as the rollback.
   pub fn end(&self, outcome: Outcome, why: Option<&str>) {
+    self.ended(outcome, why, None);
+  }
+
+  // The record ended, where this run began it, naming the live commit that contains the one asked for where
+  // nothing was laid down.
+  fn ended(&self, outcome: Outcome, why: Option<&str>, contained_in: Option<&str>) {
     if !self.owner {
       return;
     }
@@ -408,6 +423,7 @@ impl DeployRun {
     let at = (self.now)();
 
     self.change(|record| {
+      record.contained_in = contained_in.map(str::to_owned);
       let outcome = if outcome == Outcome::Failed && record.rolled_back {
         Outcome::RolledBack
       } else {
@@ -471,6 +487,7 @@ pub fn begin_deploy(path: &Path, start: &DeployStart, now: fn() -> i64) -> Deplo
     refused: false,
     repository: start.repository.clone(),
     rollback: start.rollback.clone(),
+    contained_in: None,
     ending: None,
   };
 
@@ -606,6 +623,7 @@ pub fn deployment_member(progress: &DeployProgress) -> Deployment {
     steps: ended.chain(running).chain(ahead).collect(),
     rolled_back: progress.rolled_back,
     rollback: progress.rollback.clone(),
+    contained_in: progress.contained_in.clone(),
     stopped_for: stopped_for(progress),
     reason: progress.ending.as_ref().and_then(|ending| ending.why.clone()),
     started_at: progress.started_at,

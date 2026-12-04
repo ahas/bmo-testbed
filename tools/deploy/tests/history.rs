@@ -29,6 +29,7 @@ fn deployment(repository: &str, nth: i64) -> Deployment {
     started_at: now_ms() + nth,
     ended_at: None,
     rollback: None,
+    contained_in: None,
   }
 }
 

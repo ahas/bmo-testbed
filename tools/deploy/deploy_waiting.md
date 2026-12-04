@@ -18,8 +18,9 @@ hold: never through the shell, and only commits you may put live.
 
 ## The answer
 
-- A line for each repository, in name order: `<repository>: live: ...` where it went live, `<repository>: not
-  live: ...` with why where it did not, `nothing waits` where its head is live, or why it was passed over.
+- A line for each repository, in name order: `<repository>: live: ...` where it went live,
+  `<repository>: unchanged: ...` where nothing was laid down, `<repository>: not live: ...` with why where it
+  did not, `nothing waits` where its head is live, or why it was passed over.
 - The answer is marked `isError` true where any deployment did not go live. Handle each repository as
   `testbed/deploy`'s manual says for a deployment that went live or did not.
 - A call the tool host's restart ended: every deployment was started first and goes on. Read what came of each

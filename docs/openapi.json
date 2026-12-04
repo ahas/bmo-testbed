@@ -58,6 +58,14 @@
               "null"
             ]
           },
+          "containedIn": {
+            "default": null,
+            "description": "The live commit, which already contains the deployment's own, where it laid nothing down; none for every\nother deployment.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "endedAt": {
             "format": "int64",
             "type": [
@@ -157,6 +165,7 @@
           "steps",
           "rolledBack",
           "rollback",
+          "containedIn",
           "stoppedFor",
           "reason",
           "startedAt",

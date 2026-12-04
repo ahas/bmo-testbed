@@ -1922,7 +1922,8 @@ async fn laid(
 
   // What this deployment would lay down went live while it waited, by another deployment of the deploy root, and
   // nothing later was left for it: it ends there rather than at its turn (docs/deploy.md, 「The deployment line」).
-  let live_already = || -> Option<bool> {
+  // The commit live, which is this deployment's own or carries it.
+  let live_already = || -> Option<String> {
     let left_later = ask.unit.as_deref().and_then(|unit| crate::line::later_left(&root.lock, unit));
 
     if ask.rollback.is_some() || left_later.is_some() {
@@ -1930,14 +1931,10 @@ async fn laid(
     }
 
     let live = read_deploy_record(&places.record)?.commit;
+    let contains = live == commit
+      || !live.is_empty() && run.git(&["merge-base", "--is-ancestor", &commit, &live], source).ok;
 
-    if live == commit {
-      Some(false)
-    } else if !live.is_empty() && run.git(&["merge-base", "--is-ancestor", &commit, &live], source).ok {
-      Some(true)
-    } else {
-      None
-    }
+    contains.then_some(live)
   };
   // A cancel left for this deployment's unit while it waits (docs/deploy.md, 「The deployment line」).
   let cancelled = || {
@@ -1975,9 +1972,10 @@ async fn laid(
       return run.refused(refusal);
     }
 
-    let words = if live_already() == Some(true) { &said.carried_live } else { &said.already_live };
+    if let Some(live) = live_already() {
+      run.say(&fill_marks(&said.unchanged, &[("commit", &shown), ("live", &short(&live))]));
+    }
 
-    run.say(&fill_marks(words, &[("commit", &shown)]));
     0
   };
 
@@ -2105,16 +2103,14 @@ async fn laid(
 
   // A rollback lays down an ancestor of what is live, which is its whole purpose.
   let rolling = ask.rollback.is_some();
-  // A commit already live when the turn comes is what this deployment would lay down: it ends there, live.
-  let already_live = !rolling && run.previous.as_ref().is_some_and(|previous| previous.commit == commit);
-  // A commit the live one carries is behind what serves: laying it down would take back what came after it, which
-  // only the rollback verb does, so it ends there too.
-  let carried = !rolling
-    && !already_live
-    && run.previous.as_ref().is_some_and(|previous| {
-      !previous.commit.is_empty()
-        && run.git(&["merge-base", "--is-ancestor", &commit, &previous.commit], source).ok
-    });
+  // The commit live where it already contains this deployment's: the commit itself, which is what this deployment
+  // would lay down, or one carrying it, where laying it down would take back what came after it, which only the
+  // rollback verb does. Either way the deployment ends there with nothing laid down.
+  let contained_in = run.previous.as_ref().map(|previous| previous.commit.clone()).filter(|live| {
+    !rolling
+      && !live.is_empty()
+      && (*live == commit || run.git(&["merge-base", "--is-ancestor", &commit, live], source).ok)
+  });
 
   // A rollback to a whole release flips onto it as it stands (docs/deploy.md, 「The releases」).
   let whole = rolling && stands_built(&release, &commit, &|args, cwd| run.git(args, cwd));
@@ -2143,13 +2139,13 @@ async fn laid(
     now_ms,
   ));
 
-  if already_live || carried {
-    let words = if carried { &said.carried_live } else { &said.already_live };
+  if let Some(live) = &contained_in {
+    let line = fill_marks(&said.unchanged, &[("commit", &shown), ("live", &short(live))]);
 
-    run.say(&fill_marks(words, &[("commit", &shown)]));
+    run.say(&line);
 
     if let Some(progress) = &run.progress {
-      progress.end(Outcome::Live, None);
+      progress.end_unchanged(live, &line);
     }
 
     drop(line);

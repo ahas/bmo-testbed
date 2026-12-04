@@ -1,8 +1,8 @@
 # testbed/deploy_history
 
 Read the deployments this machine's testbed record keeps, newest first, one a line: when each started, its
-repository, its commit, how it stands (`running`, `live`, `rolled back`, `failed`, `stopped` or `gone`) and the
-sentence beside its outcome.
+repository, its commit, how it stands (`running`, `live`, `unchanged` where it laid nothing down, `rolled back`, `failed`, `stopped`,
+`gone`, `killed` or `lost`) and the sentence beside its outcome.
 
 ## The call
 

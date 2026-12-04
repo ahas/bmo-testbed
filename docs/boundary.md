@@ -633,8 +633,8 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   adds or changes that the older release cannot read, naming each file; and a harness's shell. While a
   rollback holds, a deployment of the commit it left or of one that commit carries is refused with 2.
 - `deploy history` prints the machine's deployments as the testbed's record keeps them, newest first, one a
-  line: when it started, its repository, its commit, how it stands (`running`, `live`, `rolled back`,
-  `failed`, `stopped`, `gone`, `killed` or `lost`), who asked a rollback and why where it was one, and the
+  line: when it started, its repository, its commit, how it stands (`running`, `live`, `unchanged` where it
+  laid nothing down, `rolled back`, `failed`, `stopped`, `gone`, `killed` or `lost`), who asked a rollback and why where it was one, and the
   sentence beside its outcome. `--repository`
   keeps one repository's, named with or without a leading `bmo-`; `--limit` how many, 20 where none is given and 200 at most. It exits 0, saying so where
   no deployment stands, and 2 where the record cannot be read. `deploy history set` and `deploy history remove`,
@@ -1120,8 +1120,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **Deployment:** `id`, `repositoryName` (string or null), `unitName` (the deployment's unit, or
   null), `pid`, `commit` (string or null), `state`, `plan` (the stages it means to pass), `stages`
   (each with `stage` and `startedAt`), `steps`, `rolledBack` (boolean), `rollback` (with `by` and `why`
-  where `deploy rollback` asked it, else null), `stoppedFor` (string or null), `reason` (string or null),
-  `startedAt`, `endedAt` (null while it runs).
+  where `deploy rollback` asked it, else null), `containedIn` (the live commit, already containing the commit
+  asked for, where the deployment laid nothing down, else null), `stoppedFor` (string or null), `reason`
+  (string or null), `startedAt`, `endedAt` (null while it runs).
   - Its `state` is `running`, then one of `live`, `rolled-back`, `failed`, `stopped`, `killed` or `lost`. A
     deployment whose process went without ending it is ended `killed` where the machine saw it go, and
     `lost` where the machine has restarted since it was written (`docs/testbed.md`, 「A holder that dies
@@ -1219,7 +1220,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   call: the deploy history is the system's record, which nobody may change (`docs/deploy.md`, 「The deploy
   history: `deploy_history`」). Both are read-only, reached by `call`.
 - **Its answers** are text. A deployment that went live answers a first line beginning `live:`, naming the
-  commit and its subject, and a rollback's second line begins `rollback by`; `deploy_waiting` answers a line for each repository, `deploy_cancel` a first line
+  commit and its subject, and a rollback's second line begins `rollback by`. A deployment that laid nothing
+  down answers a first line beginning `unchanged:`, never `live:` for the commit asked, then `live:` naming the
+  commit live, which already contains it, and a line naming `testbed/deploy_rollback`; `deploy_waiting` answers a line for each repository, `deploy_cancel` a first line
   beginning `cancelled:`. A deployment that did not go live, a refusal and arguments that do not read
   answer text marked as an error, `isError`; the refusals of `deploy_cancel` and of the history's changes
   say who may act and the next step. A dry run answers what would be done.

@@ -317,6 +317,10 @@ pub struct Deployment {
   /// every other deployment.
   #[serde(default)]
   pub rollback: Option<DeploymentRollback>,
+  /// The live commit, which already contains the deployment's own, where it laid nothing down; none for every
+  /// other deployment.
+  #[serde(default)]
+  pub contained_in: Option<String>,
   pub stopped_for: Option<StopCode>,
   /// The sentence beside its outcome.
   pub reason: Option<String>,

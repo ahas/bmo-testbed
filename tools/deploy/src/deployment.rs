@@ -223,6 +223,18 @@ pub fn still_active(ground: &Ground, unit: &str) -> Result<bool, String> {
   Ok(STILL_ACTIVE.contains(&state.trim()))
 }
 
+// Whether the commit live already carries the commit asked, as git answers in the checkout; not where git
+// cannot tell.
+fn contains(ground: &Ground, checkout: &Path, commit: &str, live: &str) -> bool {
+  ground
+    .command("git")
+    .args(["merge-base", "--is-ancestor", commit.trim(), live])
+    .current_dir(checkout)
+    .stderr(Stdio::null())
+    .status()
+    .is_ok_and(|status| status.success())
+}
+
 // The last lines of the unit's journal, or why they could not be read.
 fn journal_tail(ground: &Ground, unit: &str) -> String {
   let lines = DEPLOY_TOOL.numbers.journal_lines.to_string();
@@ -249,11 +261,21 @@ pub fn outcome(
   before: Option<&DeployRecord>,
   after: Option<&DeployRecord>,
   journal: &dyn Fn() -> String,
+  contains: &dyn Fn(&str) -> bool,
 ) -> Answer {
   let said = &DEPLOY_TOOL.lines;
   let asked = commit.trim().to_ascii_lowercase();
+  let named = |record: &DeployRecord| record.commit.to_ascii_lowercase().starts_with(&asked);
 
-  if let Some(record) = after.filter(|record| record.commit.to_ascii_lowercase().starts_with(&asked)) {
+  // The record naming a later commit that carries the one asked, or still as it stood before the call naming the
+  // commit asked: this deployment laid nothing down.
+  if let Some(record) =
+    after.filter(|record| if named(record) { before == Some(*record) } else { contains(&record.commit) })
+  {
+    return unchanged(commit.trim(), Some(record), &record.commit, unit, None);
+  }
+
+  if let Some(record) = after.filter(|record| named(record)) {
     if before != Some(record) {
       return Answer::text(
         [
@@ -276,6 +298,31 @@ pub fn outcome(
     fill_marks(&said.not_live, &[("unit", unit), ("recorded", &recorded), ("commit", commit.trim())]),
     journal()
   ))
+}
+
+// What a deployment that laid nothing down answers (docs/deploy.md, 「The hosted deploy tool」): the commit asked
+// already contained in the one live, which is named with its subject where the deployment record names it, the way
+// back, the unit and the deployment where the record holds one.
+fn unchanged(
+  commit: &str,
+  record: Option<&DeployRecord>,
+  live: &str,
+  unit: &str,
+  id: Option<&str>,
+) -> Answer {
+  let said = &DEPLOY_TOOL.lines;
+  let mut lines = vec![
+    fill_marks(&said.unchanged, &[("commit", commit), ("live", live)]),
+    record.map_or_else(
+      || fill_marks(&said.live_bare, &[("commit", live)]),
+      |record| fill_marks(&said.live, &[("commit", &record.commit), ("subject", &record.subject)]),
+    ),
+    said.going_back.clone(),
+    fill_marks(&said.unit, &[("unit", unit)]),
+  ];
+
+  lines.extend(id.map(|id| fill_marks(&said.deployment, &[("id", id)])));
+  Answer::text(lines.join("\n"))
 }
 
 // The line naming the commit live before the call began, or that none was recorded.
@@ -329,6 +376,12 @@ pub fn recorded(
     );
 
     return Answer::error(format!("{line}\n{}\n{}", said.journal_heading, journal()));
+  }
+
+  if let Some(live) = &deployment.contained_in {
+    let record = after.filter(|record| record.commit.eq_ignore_ascii_case(live));
+
+    return unchanged(&commit, record, live, &unit, Some(&id));
   }
 
   let written = after.filter(|record| record.commit.eq_ignore_ascii_case(&commit));
@@ -396,7 +449,16 @@ fn follow(
           Begun::Attached => None,
         };
 
-        return outcome(commit, &unit, before, read_deploy_record(&places.record).as_ref(), &journal);
+        let contains = |live: &str| contains(ground, &places.source, commit, live);
+
+        return outcome(
+          commit,
+          &unit,
+          before,
+          read_deploy_record(&places.record).as_ref(),
+          &journal,
+          &contains,
+        );
       }
       Err(why) => return Answer::error(fill_marks(&said.unasked, &[("unit", &unit), ("why", &why)])),
     }
