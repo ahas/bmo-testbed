@@ -2,7 +2,8 @@
 //! (docs/deploy.md, 「The Cargo build directory」). A package read from a path carries in the lock the version
 //! its manifest names, and a sibling repository moves that version with commits of its own, so `--locked`
 //! would refuse a lock nothing but a sibling's commit made stale. Cargo resolves the workspace offline,
-//! fetching no package's source, and writes the lock; what it wrote is kept for the command only where the
+//! fetching no package's source, and, where the machine's index cache cannot answer that and the command may
+//! reach the network, resolves it again online; it writes the lock, and what it wrote is kept for the command only where the
 //! path packages alone moved, and the lock is put back byte for byte otherwise, with why said on one line, so
 //! every package from a registry or a git source stays held as it stood. Once the command ends the lock is
 //! put back as it was found, so the checkout's tracked lock never changes under it.
@@ -18,6 +19,9 @@ use crate::policy::{fill_marks, fill_shown};
 
 // The words that make a Cargo command hold its lock as it stands.
 const HOLDING: [&str; 2] = ["--locked", "--frozen"];
+
+// The words that keep a Cargo command off the network.
+const NETLESS: [&str; 2] = ["--offline", "--frozen"];
 
 /// One path package the lock gave another entry: its name, and its version before and after, none where
 /// the package was not in the lock on that side.
@@ -237,39 +241,94 @@ fn cargo_said(stderr: &[u8]) -> String {
     .to_owned()
 }
 
-// Cargo's resolution of the workspace `dir` against its lock with no package freed to move, offline: the path
+// How a resolution reaches the registry's index: from the machine's cache alone, or over the network as well.
+#[derive(Clone, Copy)]
+enum Road {
+  Offline,
+  Online,
+}
+
+impl Road {
+  fn args(self) -> &'static [&'static str] {
+    match self {
+      Self::Offline => &["update", "--workspace", "--offline"],
+      Self::Online => &["update", "--workspace"],
+    }
+  }
+
+  fn named(self) -> &'static str {
+    let words = &SUITE.cargo;
+
+    match self {
+      Self::Offline => &words.path_offline,
+      Self::Online => &words.path_online,
+    }
+  }
+}
+
+// Cargo's resolution of the workspace `dir` against its lock with no package freed to move, by `road`: the path
 // packages are read from their manifests as every resolution reads them, the rest stays as the lock holds it,
-// and the registry's index comes from the machine's cache with no package's source fetched. None where it
-// passed, why otherwise.
-fn resolve(dir: &Path, cargo: &dyn Fn() -> Command) -> Option<String> {
+// and no package's source is fetched; offline the registry's index comes from the machine's cache alone. None
+// where it passed, why otherwise.
+fn resolve(dir: &Path, cargo: &dyn Fn() -> Command, road: Road) -> Option<String> {
   let words = &SUITE.cargo;
   let resolved = cargo()
-    .args(["update", "--workspace", "--offline"])
+    .args(road.args())
     .current_dir(dir)
     .stdin(Stdio::null())
     .stdout(Stdio::null())
     .output();
 
   match resolved {
-    Err(why) => Some(fill_shown(&words.path_unstarted, &[("why", &why)])),
+    Err(why) => Some(fill_shown(&words.path_unstarted, &[("road", &road.named()), ("why", &why)])),
     Ok(resolved) if resolved.status.success() => None,
     Ok(resolved) => {
       let code = resolved.status.code().map_or_else(|| words.no_code.clone(), |code| code.to_string());
 
       Some(fill_marks(
         &words.path_unresolved,
-        &[("code", &code), ("said", &cargo_said(&resolved.stderr))],
+        &[("road", road.named()), ("code", &code), ("said", &cargo_said(&resolved.stderr))],
       ))
     }
   }
 }
 
+// The resolution offline, and where the machine's cache could not answer it and the command `args` may reach
+// the network, the resolution again online, the lock as found put back between the two. None where one passed,
+// why otherwise: the offline failure alone, or both.
+fn resolve_by_road(
+  dir: &Path,
+  args: &[String],
+  lock: &Path,
+  found: &[u8],
+  cargo: &dyn Fn() -> Command,
+) -> Option<String> {
+  let offline = resolve(dir, cargo, Road::Offline)?;
+  let netless = args
+    .iter()
+    .take_while(|word| *word != "--")
+    .any(|word| NETLESS.contains(&word.as_str()));
+
+  if netless {
+    return Some(offline);
+  }
+
+  if std::fs::read(lock).is_ok_and(|now| now != found) {
+    let _ = std::fs::write(lock, found);
+  }
+
+  let online = resolve(dir, cargo, Road::Online)?;
+
+  Some(fill_marks(&SUITE.cargo.path_retried, &[("offline", &offline), ("online", &online)]))
+}
+
 /// Before the Cargo command `args` in `dir`: where it holds its lock, the lock's path packages brought to the
-/// versions their manifests name, offline. `cargo` makes a Cargo command with the caller's program and
+/// versions their manifests name, offline, or online where the machine's cache cannot answer that and the
+/// command may reach the network. `cargo` makes a Cargo command with the caller's program and
 /// environment. Answers what moved where the lock was rewritten, for the caller to say and to put back once
 /// the command has ended; nothing needed where the command does not hold its lock, names its manifest by
 /// `--manifest-path`, or the lock already matches its manifests; and why it was declined where Cargo could not
-/// locate the workspace, read its lock or resolve offline, or its resolution would move more than path
+/// locate the workspace, read its lock or resolve it by either road, or its resolution would move more than path
 /// packages, the lock then standing exactly as it stood.
 pub fn align_path_packages(dir: &Path, args: &[String], cargo: &dyn Fn() -> Command) -> Alignment {
   let named_manifest = args
@@ -296,7 +355,7 @@ pub fn align_path_packages(dir: &Path, args: &[String], cargo: &dyn Fn() -> Comm
     Ok(before) => before,
     Err(why) => return declined(&lock, fill_shown(&words.path_unread, &[("why", &why)])),
   };
-  let unresolved = resolve(dir, cargo);
+  let unresolved = resolve_by_road(dir, args, &lock, &before, cargo);
   let after = std::fs::read(&lock).unwrap_or_default();
 
   if unresolved.is_none() && after == before {

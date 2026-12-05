@@ -304,7 +304,12 @@ path_declined = "cargo: {lock}: path packages left as the lock holds them: {why}
 # {said} Cargo's own line, {why} the system's, {code} Cargo's exit.
 path_unlocated = "Cargo could not locate the workspace offline: {said}"
 path_unread = "the lock could not be read: {why}"
-path_unstarted = "Cargo's offline resolution could not be started: {why}"
-path_unresolved = "Cargo's offline resolution ended with exit {code}: {said}"
-path_beyond = "Cargo's offline resolution would move more than path packages"
+# {road} one of the two roads below.
+path_unstarted = "Cargo's {road} resolution could not be started: {why}"
+path_unresolved = "Cargo's {road} resolution ended with exit {code}: {said}"
+path_offline = "offline"
+path_online = "online"
+# Both resolutions failed: {offline} and {online} each one's reason.
+path_retried = "{offline}; {online}"
+path_beyond = "Cargo's resolution would move more than path packages"
 # The test server's stand lock not had: {dir} the server's folder, {seconds} how long it was waited for.

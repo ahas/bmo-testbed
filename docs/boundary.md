@@ -519,7 +519,8 @@ bmo-testbed cargo <cargo arguments…>
   before the turn came, and 124 where, holding the turn with its standard output and error both files,
   it neither wrote to them nor worked for the silence limit.
 - Given `--locked` or `--frozen`, runs Cargo on a lock whose path packages are brought to the versions
-  their manifests name, offline and fetching no package's source, only where no registry or git package
+  their manifests name, fetching no package's source, offline or, where the machine's index cache cannot
+  answer and the command names neither `--offline` nor `--frozen`, online, only where no registry or git package
   moved, says on its standard error on one line which path packages moved, or why it left them as the lock
   holds them, and puts the lock back as it found it once Cargo ends (`docs/deploy.md`, 「The Cargo build
   directory」).

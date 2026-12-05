@@ -1383,11 +1383,13 @@ flowchart TD
   naming `--locked` or `--frozen`, the Cargo verb lets Cargo resolve the workspace offline and write the
   lock just before the command starts, and keeps what it wrote only where the path packages alone moved:
   every package from a registry or a git source stands in it as it stood, and so does the lock's own
-  format. The resolution is Cargo's update of the workspace with nothing freed to move, which reads the
-  registry's index from the machine's cache and fetches no package's source, so a machine whose cache
-  lacks the source of a package none of its builds compile aligns its lock as every other does. The verb
-  then says on one line which path packages moved, from which version to which. Where anything else
-  moved, or Cargo could not locate the workspace, read its lock or resolve offline, the lock is put back
+  format. The resolution is Cargo's update of the workspace with nothing freed to move, which fetches no
+  package's source, so a machine whose cache lacks the source of a package none of its builds compile
+  aligns its lock as every other does. It reads the registry's index from the machine's cache first, and
+  where that cache names no entry a registry package of the lock needs and the command may reach the
+  network, one naming neither `--offline` nor `--frozen`, it resolves again reading the index online. The
+  verb then says on one line which path packages moved, from which version to which. Where anything else
+  moved, or Cargo could not locate the workspace, read its lock or resolve by either road, the lock is put back
   byte for byte, the verb says on one line why it left the path packages as the lock holds them, and the
   command judges the lock as it stood, so a registry package's lock is held exactly as `--locked` holds it.
   Once the command ends, the lock is put back as it was found, unless something else has written it

@@ -42,6 +42,25 @@ fn cargo_at(home: &Path) -> impl Fn() -> Command + '_ {
   }
 }
 
+// Cargo whose resolutions behave as on a machine whose index cache names no package a resolution reads: an
+// offline `update` fails as Cargo fails there, and an online one, unless `online_fails`, runs Cargo itself.
+fn uncached(online_fails: bool) -> impl Fn() -> Command {
+  move || {
+    let online = if online_fails {
+      "echo 'error: failed to get `sample-unseen` as a dependency' >&2; exit 101"
+    } else {
+      "exec \"$0\" \"$@\""
+    };
+    let script = format!(
+      "case \" $* \" in *' update '*' --offline '*) echo 'error: no matching package named `sample-unseen` found' >&2; exit 101;; *' update '*) {online};; esac; exec \"$0\" \"$@\""
+    );
+    let mut command = Command::new("sh");
+
+    command.args(["-c", &script, &std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned())]);
+    command
+  }
+}
+
 fn into_aligned(alignment: Alignment) -> Aligned {
   match alignment {
     Alignment::Aligned(aligned) => aligned,
@@ -235,5 +254,45 @@ fn a_command_not_holding_its_lock_or_naming_its_manifest_leaves_the_lock_alone()
     align_path_packages(&app, &words(&["check", "--locked", "--manifest-path", "Cargo.toml"]), &cargo),
     Alignment::Unneeded
   );
+  assert_eq!(std::fs::read_to_string(app.join("Cargo.lock")).unwrap(), held);
+}
+
+#[test]
+fn a_resolution_the_cache_cannot_answer_offline_is_aligned_online() {
+  let dir = tempfile::tempdir().unwrap();
+  let app = workspace(dir.path(), "0.2.0", &lock("0.1.0", ""));
+
+  let aligned = into_aligned(align_path_packages(&app, &words(&["clippy", "--locked"]), &uncached(false)));
+
+  assert_eq!(aligned.moves, vec![sample_dep("0.2.0")]);
+  assert_eq!(std::fs::read_to_string(app.join("Cargo.lock")).unwrap(), lock("0.2.0", ""));
+}
+
+#[test]
+fn a_command_kept_off_the_network_is_declined_on_the_offline_failure_alone() {
+  let dir = tempfile::tempdir().unwrap();
+  let held = lock("0.1.0", "");
+  let app = workspace(dir.path(), "0.2.0", &held);
+
+  for netless in ["--offline", "--frozen"] {
+    let declined =
+      into_declined(align_path_packages(&app, &words(&["clippy", "--locked", netless]), &uncached(false)));
+
+    assert!(declined.why.contains("no matching package"), "{}", declined.why);
+    assert!(!declined.why.contains(&SUITE.cargo.path_online), "{}", declined.why);
+    assert_eq!(std::fs::read_to_string(app.join("Cargo.lock")).unwrap(), held);
+  }
+}
+
+#[test]
+fn a_resolution_failing_by_both_roads_says_both_and_leaves_the_lock_as_it_stood() {
+  let dir = tempfile::tempdir().unwrap();
+  let held = lock("0.1.0", "");
+  let app = workspace(dir.path(), "0.2.0", &held);
+
+  let declined = into_declined(align_path_packages(&app, &words(&["clippy", "--locked"]), &uncached(true)));
+
+  assert!(declined.why.contains("no matching package"), "{}", declined.why);
+  assert!(declined.why.contains("failed to get"), "{}", declined.why);
   assert_eq!(std::fs::read_to_string(app.join("Cargo.lock")).unwrap(), held);
 }

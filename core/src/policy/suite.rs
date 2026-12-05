@@ -222,6 +222,9 @@ pub struct CargoWords {
   pub path_unread: String,
   pub path_unstarted: String,
   pub path_unresolved: String,
+  pub path_offline: String,
+  pub path_online: String,
+  pub path_retried: String,
   pub path_beyond: String,
 }
 
