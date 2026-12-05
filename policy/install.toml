@@ -62,6 +62,11 @@ quoted_chars = 400
 [token]
 # What a hexadecimal token's text opens with, so the shared secret shapes find it by its prefix alone.
 prefix = "sk-bmo-"
+# The fewest bytes a hexadecimal token may declare: 20 hexadecimal digits, as many as the shared `sk-key` shape
+# needs after `sk-`, so the random part alone keeps the token in the shape whatever the prefix.
+least_hex_bytes = 10
+# A declaration refused for a hexadecimal token declared shorter than that.
+short_hex = "token {name} declares {bytes} bytes; a hexadecimal token declares at least {least}"
 # The data root's folders whose files a rotation also gives a token's new value where they hold the old one.
 copy_folders = ["env", "secrets"]
 

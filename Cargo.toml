@@ -42,6 +42,8 @@ bmo-app-transport = { path = "../../base/app-sdk/crates/transport" }
 # The base library's console face, whose reading of a console manifest through the layer's own release the
 # console probe runs, and whose constants name the contract's route and headers.
 bmo-console-face = { path = "../../base/chat/console-face" }
+# The shared secret shapes, which the install's tests hold a token it makes to: found whole by its prefix.
+bmo-secret-shapes = { path = "../../base/chat/secret-shapes" }
 # The shell line a heavy-command classification reads, split the way the shell splits it.
 brush-parser = "0.4.0"
 chrono = { version = "0.4.41", default-features = false, features = ["std"] }

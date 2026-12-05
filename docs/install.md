@@ -302,6 +302,8 @@ refused, naming it.
 - **A `hex` token is a bearer a caller presents,** written `sk-bmo-` and then its bytes in lowercase hexadecimal,
   so the shared secret shapes (bmo-chat's `docs/secret-shapes.md`) find it by its prefix wherever it is written.
   The prefix stands in the testbed's policy.
+- **A `hex` token declares at least 10 `bytes`,** 20 hexadecimal digits, as many as the shapes ask after `sk-`,
+  and a declaration declaring fewer is refused as unread.
 - **A `base64` token is key material its reader decodes,** such as a sealing key, written in standard base64
   with nothing before it.
 - **A token made before the prefix stands as it was:** the install never rewrites a token file that stands, and

@@ -23,8 +23,9 @@ people_text = ["policy/*.toml", "*/src/**/*.rs", "tools/*/src/**/*.rs", "testkit
 language_ledger = "docs/language-ledger.json"
 # The base libraries: the one whose verdicts the quick checks take, bmo-chat's console face, whose
 # reading of a console manifest through the layer's own release the console probe runs, the SDK's
-# service skeleton, and its transport, whose road a same-machine call takes by the socket beside a port.
-base_libraries = ["bmo-text", "bmo-console-face", "bmo-app-service", "bmo-app-transport"]
+# service skeleton, its transport, whose road a same-machine call takes by the socket beside a port, and
+# bmo-chat's secret shapes, which the install's tests hold a token it makes to.
+base_libraries = ["bmo-text", "bmo-console-face", "bmo-app-service", "bmo-app-transport", "bmo-secret-shapes"]
 
 # The repository whose root holds the shared versions the manifests and the lock hold to.
 [check.shared_versions]

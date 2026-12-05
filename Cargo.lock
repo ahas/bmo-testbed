@@ -369,6 +369,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bmo-secret-shapes"
+version = "0.0.0"
+dependencies = [
+ "regex",
+ "serde",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "bmo-testbed-backup"
 version = "0.0.0"
 dependencies = [
@@ -480,6 +489,7 @@ name = "bmo-testbed-install"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "bmo-secret-shapes",
  "bmo-testbed-core",
  "bmo-testbed-suite",
  "serde",

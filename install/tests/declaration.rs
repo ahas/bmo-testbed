@@ -1,5 +1,6 @@
 //! The install declaration (docs/install.md, 「The install declaration」).
 
+use bmo_testbed_core::policy::install::INSTALL;
 use bmo_testbed_install::declaration::{Encoding, InstallDeclaration, Read};
 
 #[test]
@@ -79,6 +80,30 @@ fn a_key_the_schema_does_not_name_is_refused() {
 #[test]
 fn another_major_is_refused() {
   assert!(InstallDeclaration::parse("install = 2\n").unwrap_err().contains("major"));
+}
+
+fn token_of(bytes: usize, encoding: &str) -> String {
+  format!(
+    "install = 1\n[[token]]\nname = \"a\"\nfile = \"env/a\"\nbytes = {bytes}\nencoding = \"{encoding}\"\n"
+  )
+}
+
+#[test]
+fn a_hexadecimal_token_declared_too_short_for_the_secret_shapes_is_refused() {
+  let least = INSTALL.token.least_hex_bytes;
+  let refused = InstallDeclaration::parse(&token_of(least - 1, "hex")).unwrap_err();
+
+  assert!(refused.contains(&format!("at least {least}")), "{refused}");
+  assert!(InstallDeclaration::parse(&token_of(least, "hex")).is_ok());
+  assert!(InstallDeclaration::parse(&token_of(least - 1, "base64")).is_ok());
+}
+
+#[test]
+fn the_shortest_hexadecimal_token_is_still_found_whole_by_the_secret_shapes() {
+  let token = Encoding::Hex.text(&INSTALL.token.prefix, &vec![0; INSTALL.token.least_hex_bytes]);
+  let redacted = bmo_secret_shapes::redact(&token, bmo_secret_shapes::MARKER);
+
+  assert_eq!(redacted.text, bmo_secret_shapes::MARKER, "{token}");
 }
 
 #[test]

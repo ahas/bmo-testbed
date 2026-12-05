@@ -20,6 +20,7 @@ toml.workspace = true
 toml_edit.workspace = true
 
 [dev-dependencies]
+bmo-secret-shapes.workspace = true
 tempfile.workspace = true
 
 [[test]]

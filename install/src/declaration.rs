@@ -5,6 +5,8 @@
 use std::path::Path;
 
 use base64::Engine;
+use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::install::INSTALL;
 use serde::Deserialize;
 
 /// The file's name at a repository's root.
@@ -217,6 +219,21 @@ impl InstallDeclaration {
       return Err(format!(
         "install = {} is not the major this testbed reads, {MAJOR}",
         declaration.install
+      ));
+    }
+
+    let least = INSTALL.token.least_hex_bytes;
+    let short = declaration.token.iter().find_map(|token| {
+      token
+        .bytes
+        .filter(|&bytes| token.encoding == Encoding::Hex && bytes < least)
+        .map(|bytes| (token, bytes))
+    });
+
+    if let Some((token, bytes)) = short {
+      return Err(fill_marks(
+        &INSTALL.token.short_hex,
+        &[("name", &token.name), ("bytes", &bytes.to_string()), ("least", &least.to_string())],
       ));
     }
 

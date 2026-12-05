@@ -26,6 +26,10 @@ pub struct TokenWords {
   /// The data root's folders whose files a rotation also carries a token's new value into, where they hold the old
   /// one: copies a deploy step or an earlier install wrote outside the declared files.
   pub copy_folders: Vec<String>,
+  /// The fewest random bytes a hexadecimal token may declare, so the shared secret shapes find it whole.
+  pub least_hex_bytes: usize,
+  /// The declaration's refusal of a hexadecimal token declared below `least_hex_bytes`.
+  pub short_hex: String,
 }
 
 /// What the install says of the machine it runs on (docs/install.md, 「The machine's CPU」).

@@ -783,6 +783,17 @@ fn a_hexadecimal_token_opens_with_the_platform_prefix_and_a_base64_key_stands_ba
   assert_eq!(digits.len(), 64);
   assert!(digits.chars().all(|digit| digit.is_ascii_hexdigit()), "{token}");
   assert!(!key.starts_with("sk-"), "{key}");
+
+  let redacted = bmo_secret_shapes::redact(token.trim_end(), bmo_secret_shapes::MARKER);
+
+  assert_eq!(
+    redacted.found,
+    [bmo_secret_shapes::Found {
+      shape: "sk-key",
+      runs: 1
+    }]
+  );
+  assert_eq!(redacted.text, bmo_secret_shapes::MARKER, "the shape takes the whole token");
 }
 
 // An install laid before tokens carried the prefix: the token and the settings copying it hold a bare value.
