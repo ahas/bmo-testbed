@@ -43,6 +43,9 @@ pub struct OwnProject {
   pub members: Vec<String>,
   /// The globs of its browser test files, from its own folder, as its manifest's `bmo` section names them.
   pub browser: Vec<String>,
+  /// Globs of paths outside it, from the repository's root, that its check reads, as its manifest's `bmo`
+  /// section names them: a change to one runs its check as a change inside it does.
+  pub reads: Vec<String>,
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -205,15 +208,18 @@ pub fn own_projects(repo: &Repository) -> Vec<OwnProject> {
 
       members.sort();
 
-      let browser = own["bmo"]["browser"]
-        .as_array()
-        .map(|globs| globs.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-        .unwrap_or_default();
+      let globs = |key: &str| -> Vec<String> {
+        own["bmo"][key]
+          .as_array()
+          .map(|globs| globs.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+          .unwrap_or_default()
+      };
 
       Some(OwnProject {
         check: own["scripts"][&declared.check_script].is_string(),
         members,
-        browser,
+        browser: globs("browser"),
+        reads: globs("reads"),
         dir,
       })
     })
@@ -287,6 +293,19 @@ pub fn own_project_of<'a>(projects: &'a [OwnProject], path: &str) -> Option<&'a 
     .filter(|one| inside(&one.dir))
     .max_by_key(|one| one.dir.len())
     .filter(|one| !one.members.iter().any(|member| inside(member)))
+}
+
+/// The projects of their own a changed path marks: the one it lies in, and every one whose `reads` match it.
+pub fn projects_marked_by<'a>(projects: &'a [OwnProject], path: &str) -> Vec<&'a OwnProject> {
+  let holder = own_project_of(projects, path);
+
+  projects
+    .iter()
+    .filter(|one| {
+      holder.is_some_and(|holder| holder.dir == one.dir)
+        || one.reads.iter().any(|glob| glob_matches(glob, path))
+    })
+    .collect()
 }
 
 /// The package a path belongs to: the deepest one whose directory holds it, or none.

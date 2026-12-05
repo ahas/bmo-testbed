@@ -22,6 +22,8 @@
   manifest, as `browser`: globs from the project's folder, reaching none of a project standing inside it.
   Where the suite marks the project, each file they reach is a unit of its own in the suite's browser
   lane, started once the project's check has ended (`docs/suite.md`, 「Browser files run in a lane of one」).
+  It declares there too, as `reads`, globs from the repository's root of the paths outside it that its check
+  reads, such as a document its types are generated from.
 - **A project of its own** is a directory carrying its own package manifest and the lockfile a declared
   language names (`docs/testbed.md`, 「Languages」) that the root workspace does not list; a
   repository declaring no such language has none to find. Projects nest: a directory carrying the two
@@ -46,8 +48,8 @@
      configuration, such as the workspace manifest, the lockfile and the runner's and compiler's
      configuration, marks every package.
   3. **Reads:** a path matching a package's `reads` marks that package. A path outside every package,
-     project and tool that no `reads` matches marks every package, so a file nobody claims is never
-     skipped.
+     project and tool that no package's or project's `reads` matches marks every package, so a file nobody
+     claims is never skipped.
   4. **Runs:** a changed path that is a file a package's `runs` names, or a file that file imports at
      any depth, marks that package.
   5. **Dependents:** a package whose dependencies name a package marked by the rules above is marked in
@@ -65,6 +67,8 @@
     stands: outside every crate, or inside another crate beside that crate's own mark. A crate marked so
     has its tests run whole, and its dependents are not marked for it;
   - a crate whose dependencies name a marked crate is marked in turn, read from `cargo metadata`.
+- **A path matching a project's `reads` marks that project** for its own check, beside whatever else marks
+  the path, and claims the path as a package's `reads` does.
 - **A path inside a project of its own marks that project** for its own check and no package; so does
   the project's own path where a range moved a submodule's pin. Where projects nest, a path belongs to
   the innermost project whose directory holds it, as a path belongs to the deepest package: a path
@@ -370,7 +374,8 @@
 - **What it touches is one function's answer:** a crate a changed path belongs to or declares it reads
   is tested, and it and every crate depending on it are checked; a test file runs where it changed
   itself, loads a changed file through its imports, or is one a `[[test.reads]]` table names whose
-  paths a changed path matches (`docs/declaration.md`). A test that reads files by listing a folder or
+  paths a changed path matches (`docs/declaration.md`); a project's check runs where a changed path lies
+  in it or matches its `reads`. A test that reads files by listing a folder or
   opening a path names no import, so only that table reaches it.
 - **A crate whose only changed paths are its test files runs those tests alone,** a step of its own for
   each test target they reach, read from `cargo metadata`; any other path of the crate, or one its `reads`

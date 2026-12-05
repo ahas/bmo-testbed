@@ -47,6 +47,7 @@ pub struct SelectionWords {
   pub more: String,
   pub project_unmarked: String,
   pub project_marked: String,
+  pub project_reads: String,
   pub tool_unmarked: String,
   pub tool_marked: String,
   pub crate_unmarked: String,

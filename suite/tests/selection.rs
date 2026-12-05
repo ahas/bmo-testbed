@@ -822,6 +822,7 @@ mod a_project_of_its_own {
         check: true,
         members: vec![],
         browser: vec![],
+        reads: vec![],
       }]
     );
     assert_eq!(fixture.layout.owner_of("lab/src/thing.ts"), None);
@@ -847,6 +848,7 @@ mod a_project_of_its_own {
         check: true,
         members: vec![],
         browser: vec![],
+        reads: vec![],
       }]
     );
   }
@@ -942,6 +944,38 @@ mod a_project_of_its_own {
       &SUITE.selection.project_marked,
       &[("dir", "lab"), ("path", "lab/src/thing.ts")]
     )));
+  }
+
+  // "a path outside it that its manifest declares it reads marks it, and that path marks no package"
+  #[test]
+  fn a_path_outside_it_that_its_manifest_declares_it_reads_marks_it_and_that_path_marks_no_package() {
+    let dir = scratch(&[
+      ("testbed.toml", BUN),
+      ("package.json", r#"{ "name": "fixture", "workspaces": ["packages/*"] }"#),
+      ("packages/util/package.json", r#"{ "name": "@sample/util" }"#),
+      (
+        "client/package.json",
+        r#"{ "name": "client", "scripts": { "check": "bun test" }, "bmo": { "reads": ["docs/api.json"] } }"#,
+      ),
+      ("client/bun.lock", "{}"),
+      ("docs/api.json", "{}"),
+      ("docs/notes.md", "notes\n"),
+    ]);
+    let layout = Layout::of_checkout(&repo(dir.path())).unwrap();
+    let read = select_packages(dir.path(), &layout, &strings(&["docs/api.json"]));
+
+    assert_eq!(layout.projects[0].reads, ["docs/api.json"]);
+    assert_eq!(read.projects, BTreeMap::from([("client".to_owned(), "docs/api.json".to_owned())]));
+    assert!(read.marked.is_empty());
+    assert!(selection_lines(&layout, &read).contains(&fill_marks(
+      &SUITE.selection.project_reads,
+      &[("dir", "client"), ("path", "docs/api.json")]
+    )));
+
+    let other = select_packages(dir.path(), &layout, &strings(&["docs/notes.md"]));
+
+    assert!(other.projects.is_empty());
+    assert_eq!(names(&other.marked), ["@sample/util"]);
   }
 
   // "its tests are its check's, never a selected run's"

@@ -67,7 +67,7 @@ inside one directory and `**` crosses them.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `files` | list of globs | required | The test files that read the paths, each a test file the suite gathers (`[test] files`); a glob reaching no such file runs nothing |
+| `files` | list of globs | required | The test files that read the paths, each a test file the suite gathers (`[test] files`); a glob reaching no such file runs nothing. A project of its own's test files are its check's, and the project declares the paths its check reads in its own manifest (`docs/checks.md`, 「Which tests a change runs」) |
 | `paths` | list of globs | required | The paths they read, from the repository's root |
 
 ## `[projects]`: projects of their own

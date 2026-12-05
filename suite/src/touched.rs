@@ -12,7 +12,7 @@ use crate::run::test_files;
 use crate::selection::{Layout, MarkReason, glob_matches, import_closure, select_crates};
 use crate::test_targets::{TargetTests, owed_tests};
 use crate::tool_checks::{CheckedTool, package_check};
-use crate::workspace::{OwnProject, own_project_of};
+use crate::workspace::{OwnProject, projects_marked_by};
 
 /// What a change touches.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -27,7 +27,7 @@ pub struct Touched {
   /// The TypeScript test files it owes: each changed itself, loading a changed file, or declared in a
   /// `[[test.reads]]` table to read a changed path.
   pub tests: Vec<String>,
-  /// The projects of their own whose check it owes, each holding a changed path.
+  /// The projects of their own whose check it owes, each holding a changed path or declaring it reads one.
   pub projects: Vec<OwnProject>,
   /// The tools checked by their manifest whose check it owes, each holding a changed path, and the check of each
   /// package declaring one that a changed path belongs to or matches a `reads` glob of.
@@ -76,7 +76,7 @@ pub fn touched(repo: &Repository, changed: &[String]) -> Touched {
     .filter(|one| {
       changed
         .iter()
-        .any(|path| own_project_of(&layout.projects, path).is_some_and(|owner| owner.dir == one.dir))
+        .any(|path| projects_marked_by(&layout.projects, path).iter().any(|marked| marked.dir == one.dir))
     })
     .cloned()
     .collect();

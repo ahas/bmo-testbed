@@ -729,6 +729,25 @@ fn a_change_inside_a_project_of_its_own_runs_its_check_script_there_and_only_tha
 }
 
 #[test]
+fn a_change_to_a_path_a_project_declares_it_reads_runs_its_check_and_no_other_project_s() {
+  let (dir, _) = checkout();
+  let root = dir.path();
+
+  with_projects(root);
+  write(
+    root,
+    "site/package.json",
+    r#"{ "name": "site", "scripts": { "check": "tsc && bun test" }, "bmo": { "reads": ["docs/*.json"] } }"#,
+  );
+  write(root, "docs/api.json", "{}\n");
+  git(root, &["add", "-A"]);
+
+  let planned = plan(&repo(root), &files(&["docs/api.json"])).unwrap();
+
+  assert_eq!(project_steps(&planned), [("site/ check".to_owned(), "site".to_owned())]);
+}
+
+#[test]
 fn a_project_whose_manifest_names_no_check_script_fails_its_step_with_why() {
   let (dir, _) = checkout();
   let root = dir.path();

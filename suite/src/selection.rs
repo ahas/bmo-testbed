@@ -16,7 +16,7 @@ use crate::run::file_languages;
 use crate::tool_checks::{CheckedTool, checked_tool_of, checked_tools};
 use crate::workspace::{
   OwnProject, PackageDeclaration, git_lines, own_project_of, own_projects, owning_package,
-  workspace_declarations,
+  projects_marked_by, workspace_declarations,
 };
 
 /// The packages a run chooses among, the projects of their own beside them, the workspace's crates and the
@@ -407,7 +407,7 @@ pub fn select_packages(root: &Path, layout: &Layout, changed: &[String]) -> Sele
     .collect();
 
   for path in changed {
-    if let Some(project) = own_project_of(&layout.projects, path) {
+    for project in projects_marked_by(&layout.projects, path) {
       selection.projects.entry(project.dir.clone()).or_insert_with(|| path.clone());
     }
 
@@ -449,8 +449,12 @@ pub fn select_packages(root: &Path, layout: &Layout, changed: &[String]) -> Sele
       .filter_map(|one| one.reads.iter().find(|glob| glob_matches(glob, path)).map(|glob| (one, glob)))
       .collect();
 
-    // A path a tool checked by its manifest holds is claimed by that tool's check.
-    if readers.is_empty() && checked_tool_of(&layout.tools, path).is_some() {
+    // A path a tool checked by its manifest holds is claimed by that tool's check, and one a project of its
+    // own declares it reads by that project's.
+    if readers.is_empty()
+      && (checked_tool_of(&layout.tools, path).is_some()
+        || layout.projects.iter().any(|one| one.reads.iter().any(|glob| glob_matches(glob, path))))
+    {
       continue;
     }
 
@@ -560,7 +564,10 @@ pub fn selection_lines(layout: &Layout, selection: &Selection) -> Vec<String> {
   for one in &layout.projects {
     lines.push(match selection.projects.get(&one.dir) {
       None => fill_marks(&said.project_unmarked, &[("dir", &one.dir)]),
-      Some(path) => fill_marks(&said.project_marked, &[("dir", &one.dir), ("path", path)]),
+      Some(path) if own_project_of(&layout.projects, path).is_some_and(|holder| holder.dir == one.dir) => {
+        fill_marks(&said.project_marked, &[("dir", &one.dir), ("path", path)])
+      }
+      Some(path) => fill_marks(&said.project_reads, &[("dir", &one.dir), ("path", path)]),
     });
   }
 
