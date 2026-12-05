@@ -1369,6 +1369,14 @@ flowchart TD
   runs in, a scratch clone as much as a repository of the umbrella. A build typed outside the verb,
   plain `cargo`, lands in the checkout's own `target/` and shares nothing; such a `target/` is a
   stray the prune takes away.
+- **A sibling that resolves elsewhere is compiled again.** Cargo knows a path package by the path its
+  manifest names and judges it fresh by its files' times, so a link on that path pointed at another
+  checkout of the sibling, as a job tree is linked to a checkout its job holds, would leave the build on
+  what it compiled before. The Cargo verb records in the checkout's directory, as `outside-sources`, where
+  each path the checkout's manifests lead outside it resolves, and where one resolves elsewhere than at
+  the last build, it drops Cargo's record of every package of that sibling's repository, in every
+  profile, before Cargo runs, so those packages and what stands on them are compiled again. A directory
+  with no record yet only gets one.
 - **A lock's path packages follow their manifests.** A package Cargo reads from a path, a sibling
   repository's crate or a base library, stands in the lock at the version its manifest names, and the
   sibling moves that version with commits of its own. So before a command that holds the lock, one

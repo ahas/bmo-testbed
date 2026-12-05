@@ -14,6 +14,7 @@ pub mod files;
 pub mod imports;
 pub mod log;
 pub mod moved_imports;
+pub mod moved_siblings;
 pub mod once_more;
 pub mod own_binary;
 pub mod prune;

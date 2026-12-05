@@ -9,6 +9,7 @@ mod crates;
 mod dependents;
 mod log;
 mod moved_imports;
+mod moved_siblings;
 mod once_more;
 mod prune;
 mod quick;

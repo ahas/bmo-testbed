@@ -236,7 +236,8 @@ fn compiler_wrapper(root: &Path, target: &Path) -> PathBuf {
 
 /// The environment Cargo builds in for the checkout at `root`: the checkout's own directory under the build root
 /// as its build and target directory at once, its workspace wrapper, and the toolchain's homes. The checkout's
-/// path is written into its directory, which the prune reads.
+/// path is written into its directory, which the prune reads, and the packages of a sibling it builds on that now
+/// resolves elsewhere are compiled again (`moved_siblings`).
 pub fn cargo_environment(root: &Path) -> Vec<(String, String)> {
   let target = checkout_target_dir(root);
   let checkout = resolved(root).to_string_lossy().into_owned();
@@ -247,6 +248,8 @@ pub fn cargo_environment(root: &Path) -> Vec<(String, String)> {
   }
 
   mark_deployment_checkout(&target, &process_env());
+  // A sibling it builds on that resolves elsewhere since the last build is compiled again.
+  crate::moved_siblings::forget_moved_siblings(root, &target);
 
   let wrapper = compiler_wrapper(root, &target);
 
