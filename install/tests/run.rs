@@ -804,6 +804,13 @@ fn rotating_a_token_writes_it_anew_carries_it_into_every_copy_and_restarts_its_r
   let ground = ground();
   let machine = Stand::default();
   let old = installed_before_the_prefix(&ground, &machine);
+  let deployed_copy = ground.data_root.join("env/one.env");
+  let earlier_copy = ground.data_root.join("secrets/ONE_TOKEN");
+
+  std::fs::create_dir_all(ground.data_root.join("secrets")).unwrap();
+  std::fs::write(&deployed_copy, format!("ONE_TOKEN={old}\nPORT=1\n")).unwrap();
+  std::fs::write(&earlier_copy, format!("{old}\n")).unwrap();
+
   let (outcome, lines) = run(&ground, &machine, Mode::Rotate("one.service".to_owned()), false);
   let printed: Vec<String> = lines.iter().map(Line::json).collect();
   let new = format!("sk-bmo-{}", "07".repeat(32));
@@ -817,6 +824,8 @@ fn rotating_a_token_writes_it_anew_carries_it_into_every_copy_and_restarts_its_r
   assert!(settings.contains(&format!("token = \"{new}\"")), "{settings}");
   assert!(!settings.contains(&old), "{settings}");
   assert!(settings.contains("language = \"en\""), "{settings}");
+  assert_eq!(std::fs::read_to_string(&deployed_copy).unwrap(), format!("ONE_TOKEN={new}\nPORT=1\n"));
+  assert_eq!(std::fs::read_to_string(&earlier_copy).unwrap(), format!("{new}\n"));
   assert_eq!(status_of(&lines, "rotate:one.service").unwrap().status, Status::Ok);
   assert_eq!(status_of(&lines, "restart:one").unwrap().status, Status::Ok, "{printed:#?}");
   assert!(ground.index.join("services/one/restarted").exists());

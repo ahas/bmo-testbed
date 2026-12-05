@@ -317,7 +317,10 @@ refused, naming it.
 - **Each live repository reading the token is restarted** by its declared `restart`: the one declaring it, the
   ones whose files took the new value, and the ones whose settings name its file.
 - **A `--dry-run` writes nothing:** it says the token would be made anew and names each file holding the old value.
-- **A copy outside the declared files is not reached,** such as a value a person put into a file of their own.
+- **A copy written outside the declared files is carried too where it stands directly in a folder of the data root
+  the install's policy names (`[token] copy_folders`, `env` and `secrets`),** such as an environment file a deploy
+  step writes or a copy an earlier install left; such a file names no repository to restart.
+- **A copy anywhere else is not reached,** such as a value a person put into a file of their own.
 
 ### Values
 

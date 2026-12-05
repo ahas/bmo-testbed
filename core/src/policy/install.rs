@@ -23,6 +23,9 @@ pub struct Install {
 pub struct TokenWords {
   /// What a hexadecimal token's text opens with.
   pub prefix: String,
+  /// The data root's folders whose files a rotation also carries a token's new value into, where they hold the old
+  /// one: copies a deploy step or an earlier install wrote outside the declared files.
+  pub copy_folders: Vec<String>,
 }
 
 /// What the install says of the machine it runs on (docs/install.md, 「The machine's CPU」).

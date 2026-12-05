@@ -2368,19 +2368,32 @@ impl<'a> Install<'a> {
     Ok(token.encoding.text(&INSTALL.token.prefix, &bytes))
   }
 
-  // Each declared settings file and line file of the install that stands and holds the value, with its owner.
-  fn holding(values: &Values, units: &[Unit], value: &str) -> Vec<(usize, PathBuf)> {
-    let mut files: BTreeMap<PathBuf, usize> = BTreeMap::new();
+  // Each declared settings file and line file of the install that stands and holds the value, with its owner, then
+  // each file directly in the data root's copy folders that holds it, which has no owner to restart.
+  fn holding(values: &Values, units: &[Unit], value: &str) -> Vec<(Option<usize>, PathBuf)> {
+    let mut files: BTreeMap<PathBuf, Option<usize>> = BTreeMap::new();
 
     for (at, unit) in units.iter().enumerate() {
       for settings in &unit.declaration.settings {
-        files.insert(values.path(&settings.file), at);
+        files.insert(values.path(&settings.file), Some(at));
       }
     }
 
     for (at, unit) in units.iter().enumerate() {
       for line in &unit.declaration.line {
-        files.entry(values.path(&line.file)).or_insert(at);
+        files.entry(values.path(&line.file)).or_insert(Some(at));
+      }
+    }
+
+    for folder in &INSTALL.token.copy_folders {
+      let Ok(entries) = std::fs::read_dir(values.data_root.join(folder)) else {
+        continue;
+      };
+
+      for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+          files.entry(entry.path()).or_insert(None);
+        }
       }
     }
 
@@ -2423,7 +2436,9 @@ impl<'a> Install<'a> {
             mark(&said.copy_done, &[("name", &token.name), ("file", &shown)]),
             "",
           );
-          restart.insert(owner, file);
+          if let Some(owner) = owner {
+            restart.insert(owner, file);
+          }
         }
         Err(why) => self.line(
           step,

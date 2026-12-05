@@ -62,6 +62,8 @@ quoted_chars = 400
 [token]
 # What a hexadecimal token's text opens with, so the shared secret shapes find it by its prefix alone.
 prefix = "sk-bmo-"
+# The data root's folders whose files a rotation also gives a token's new value where they hold the old one.
+copy_folders = ["env", "secrets"]
 
 [machine]
 # The CPU features the `machine:cpu` line names, in the order it names them. A program built for a feature this
