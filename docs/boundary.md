@@ -1447,8 +1447,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   itself one of the repository holding the shared versions, its declaration giving that repository's name:
   the run knows that repository once, by the copy of the checkout found through this machine's registry,
   and the bench is among its checkouts only where it is that copy. A tree laid beside the bench that is
-  another checkout of that repository, as a workbench's link to a worker's copy is, is laid where the build
-  reads it and is not among the checkouts either. A worker's copy of that repository
+  another checkout of that repository, as a workbench's link to a worker's copy is, or the registry's copy
+  itself reached by another path, as a borrowed work tree's link into its base checkout is, is laid where the
+  build reads it and is not among the checkouts either. A worker's copy of that repository
   therefore reads the file as the primary checkout's main branch holds it, as it does here, and is never a
   second checkout declaring the name. A step that fails ends the run as
   not run, exit code 75, with a line naming the step and what it said.
