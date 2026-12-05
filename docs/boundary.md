@@ -418,6 +418,21 @@ bmo-testbed template make|drop|sweep <name>
   or sweeps every other template made more than a day ago that no living process holds
   (`docs/suite.md`, 「The test database」). Exits 1 where the server or the migrator fails.
 
+### `setup`
+
+```
+bmo-testbed setup [--always]
+```
+
+- Makes the checkout it is run in ready by the declaration's `[test].setup` lines, exactly as a change check
+  makes it ready before its first step (`docs/checks.md`, 「The checkout's setup」): the same mark, the same
+  lock, the same refusal of a setup that changes what git tracks. A checkout whose mark matches runs nothing,
+  and `--always` runs the lines regardless.
+- It is how a worktree made for a job is installed before the job's first turn, so the job's dependency
+  installs are the repository's own declaration and the first check after them runs no setup again.
+- Says one line, `setup: ...`, of what it came to, and exits 0 ready, 75 where the checkout could not be made
+  ready, the failing line and its output's last lines on standard error.
+
 ### `check`
 
 ```

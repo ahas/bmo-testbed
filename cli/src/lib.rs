@@ -485,6 +485,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
     Verb::Log(args) => run_log(args),
     Verb::Wait(args) => wait::wait(args),
     Verb::Template(args) => suite::template(&args),
+    Verb::Setup(args) => check::setup(&args),
     Verb::Check(args) => check::check(args),
     Verb::Imports(args) => match suite::repository() {
       Ok(repo) => imports::imports_in(&args.files, args.fix, &repo, &own::called_from()).print(),

@@ -1510,6 +1510,7 @@
     "log",
     "wait",
     "template",
+    "setup",
     "check",
     "imports",
     "cargo",

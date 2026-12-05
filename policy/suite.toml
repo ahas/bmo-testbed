@@ -269,6 +269,8 @@ set_log = "check-set-{hash}.log"
 # lock are kept in, by the checkout's {folder} and {hash}.
 [setup]
 made = "setup: {count} declared step(s) run, the checkout is ready"
+ready = "setup: the checkout is ready, nothing ran"
+none = "setup: the declaration names no setup"
 failed = "setup FAILED, nothing was tested: `{command}` {end} in {root}"
 dirtied = "setup FAILED, nothing was tested: the declared setup changed what git does not ignore in {root}: {paths}"
 unread = "setup FAILED, nothing was tested: the state of {root} could not be read: {why}"

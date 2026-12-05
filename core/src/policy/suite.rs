@@ -193,6 +193,8 @@ pub struct CheckWords {
 #[serde(deny_unknown_fields)]
 pub struct SetupWords {
   pub made: String,
+  pub ready: String,
+  pub none: String,
   pub failed: String,
   pub dirtied: String,
   pub unread: String,

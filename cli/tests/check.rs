@@ -513,3 +513,48 @@ fn a_failed_setup_ends_the_check_not_run_naming_the_line() {
   assert!(!set.out.contains("beta-step"), "{}", set.out);
   assert!(runs.is_empty(), "{runs:?}");
 }
+
+// "`setup` makes the checkout it stands in ready by its declared setup, as a change check would, and runs nothing
+// while the mark matches": a worktree made for a job is installed before its first turn
+#[test]
+fn the_setup_verb_readies_a_checkout_once_and_shares_the_check_s_mark() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let gamma = dir.join("gamma");
+  let data = dir.join("data");
+  let counted = dir.join("setup-count");
+
+  setup_checkout(
+    &gamma,
+    "gamma",
+    &format!("echo run >> '{}' && mkdir -p made && echo made > made/out", counted.display()),
+  );
+
+  let first = ran(&mut testbed(&gamma, &data, &["setup"]));
+  let again = ran(&mut testbed(&gamma, &data, &["setup"]));
+  let check = ran(testbed(&gamma, &data, &["check"]).env("BMO_TESTBED_PLACED", "1"));
+
+  assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+  assert_eq!(first.out.lines().last(), Some("setup: 1 declared step(s) run, the checkout is ready"));
+  assert_eq!(again.code, 0, "{}\n{}", again.out, again.err);
+  assert_eq!(again.out.trim(), "setup: the checkout is ready, nothing ran");
+  assert_eq!(check.code, 0, "{}\n{}", check.out, check.err);
+  assert!(!check.out.contains("setup:"), "{}", check.out);
+  assert_eq!(std::fs::read_to_string(&counted).unwrap(), "run\n");
+}
+
+// "a setup that fails ends 75 with the line and how it ended"
+#[test]
+fn the_setup_verb_ends_not_run_on_a_failing_line() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let delta = dir.join("delta");
+  let data = dir.join("data");
+
+  setup_checkout(&delta, "delta", "echo no lockfile; exit 3");
+
+  let failed = ran(&mut testbed(&delta, &data, &["setup"]));
+
+  assert_eq!(failed.code, 75, "{}\n{}", failed.out, failed.err);
+  assert!(failed.err.contains("`echo no lockfile; exit 3` exit 3"), "{}", failed.err);
+}

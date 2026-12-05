@@ -32,7 +32,7 @@ use crate::own::{called_from, run_own};
 use crate::recorded::{Recorded, command_run};
 use crate::said::Said;
 use crate::suite::repository;
-use crate::words::{BINARY, CheckArgs, CheckPart};
+use crate::words::{BINARY, CheckArgs, CheckPart, SetupArgs};
 use crate::{placement_of, set_placement_of};
 
 /// `check`: the code the call ends with.
@@ -430,6 +430,38 @@ fn change(
   }
 
   checked.code
+}
+
+/// `setup`: the checkout the call stands in made ready by its declared setup, as a change check makes it ready
+/// (docs/boundary.md, 「`setup`」): 0 ready, 75 where it could not be made ready.
+pub fn setup(args: &SetupArgs) -> u8 {
+  let repo = match repository() {
+    Ok(repo) => repo,
+    Err(code) => return code,
+  };
+  let words = &SUITE.setup;
+  let readying = Readying {
+    root: &repo.root,
+    lines: &repo.declaration.test.setup,
+    data_root: &data_root(),
+    always: args.always,
+  };
+  let say = |line: &str| println!("{line}");
+
+  match ready_checkout(&readying, &|line| run_setup_line(&repo.root, line, &say)) {
+    Ok(Ready::Made(count)) => println!("{}", fill_shown(&words.made, &[("count", &count)])),
+    Ok(Ready::Already) => println!("{}", words.ready),
+    Ok(Ready::Nothing) => println!("{}", words.none),
+    Err(not_ready) => {
+      for line in not_ready.lines() {
+        eprintln!("{line}");
+      }
+
+      return NOT_RUN_EXIT_CODE;
+    }
+  }
+
+  0
 }
 
 // The checkout made ready before its steps run (docs/checks.md, 「The checkout's setup」): the line saying its

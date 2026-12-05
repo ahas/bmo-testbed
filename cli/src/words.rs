@@ -46,6 +46,8 @@ pub enum Verb {
   /// 「`wait`」).
   Wait(WaitArgs),
   Template(TemplateArgs),
+  /// The checkout's declared setup run where its ready mark does not match it (docs/boundary.md, 「`setup`」).
+  Setup(SetupArgs),
   Check(CheckArgs),
   Imports(ImportsArgs),
   Cargo(CargoArgs),
@@ -501,6 +503,13 @@ pub struct TemplateArgs {
   pub verb: TemplateWord,
   #[arg(value_parser = database_name)]
   pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupArgs {
+  /// Run the steps even where the ready mark matches the checkout.
+  #[arg(long)]
+  pub always: bool,
 }
 
 #[derive(Debug, Args)]
