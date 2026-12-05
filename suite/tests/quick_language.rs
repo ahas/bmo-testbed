@@ -56,6 +56,53 @@ fn a_translation_pack_is_passed_over() {
   );
 }
 
+// "a submodule's code is passed over: it is another repository's, held to that repository's own ledger,
+// while the code around it is still counted"
+#[test]
+fn a_submodules_code_is_passed_over() {
+  let dir = tempfile::tempdir().unwrap();
+  let (top, sub) = (dir.path().join("top"), dir.path().join("sub"));
+  let git = |cwd: &std::path::Path, args: &[&str]| {
+    let done = std::process::Command::new("git")
+      .args([
+        "-c",
+        "user.name=tester",
+        "-c",
+        "user.email=tester@example.com",
+        "-c",
+        "protocol.file.allow=always",
+      ])
+      .args(args)
+      .current_dir(cwd)
+      .env("GIT_CONFIG_GLOBAL", "/dev/null")
+      .env("GIT_CONFIG_SYSTEM", "/dev/null")
+      .stdin(std::process::Stdio::null())
+      .output()
+      .unwrap();
+
+    assert!(done.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&done.stderr));
+  };
+
+  write(&sub, "lib.ts", &format!("const a = \"{WORD}\";\n"));
+  git(&sub, &["init", "-q", "-b", "main"]);
+  git(&sub, &["add", "-A"]);
+  git(&sub, &["commit", "-qm", "the library"]);
+  write(&top, "app.ts", &format!("const b = \"{WORD}\";\n"));
+  git(&top, &["init", "-q", "-b", "main"]);
+  git(&top, &["submodule", "add", "-q", &sub.to_string_lossy(), "vendor/lib"]);
+
+  assert_eq!(
+    checkout_language_in_code(&top, None, "").unwrap(),
+    LanguageInCode {
+      files: 1,
+      findings: vec![
+        "app.ts: 1 lines hold letters that are not English where the ledger allows 0: write it in English, or move it out of the code".to_owned()
+      ],
+      below: 0,
+    }
+  );
+}
+
 // "a language pack, a policy file, a document, a prompt and a data file are not code"
 #[test]
 fn a_language_pack_a_policy_file_a_document_a_prompt_and_a_data_file_are_not_code() {

@@ -3,9 +3,10 @@
 //! ledger: the check refuses a file holding more such lines than the ledger allows it, a file the ledger
 //! does not name being allowed none, and the ledger is only ever lowered, so the debt only shrinks. A
 //! translation pack — a screen's language pack, translations by its nature in any repository — is passed
-//! over, so no repository carries a ledger line for one. Whether a line holds a letter that is not English,
-//! written as itself or named by an escape, is bmo-text's verdict; sweeping the files, matching them to the
-//! ledger and telling what holds each line are the testbed's.
+//! over, so no repository carries a ledger line for one, and so is a submodule's code, held to its own
+//! repository's ledger. Whether a line holds a letter that is not English, written as itself or named by
+//! an escape, is bmo-text's verdict; sweeping the files, matching them to the ledger and telling what holds
+//! each line are the testbed's.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -17,6 +18,7 @@ use bmo_text::english::{CodeStretches, holds_non_english, non_english_letters};
 
 use super::files::{checkout_files_where, is_test_file, read_text};
 use super::source::{Language, Reading, within};
+use crate::files::submodule_paths;
 use crate::selection::glob_matches;
 
 /// Whether a path of the checkout is code, by its extension. A document, a data file and a settings file
@@ -37,6 +39,19 @@ fn is_translation_pack(path: &str) -> bool {
 /// Whether a path is code the check counts: a code file that is not a translation pack.
 fn is_counted_code(path: &str) -> bool {
   is_code(path) && !is_translation_pack(path)
+}
+
+/// The code files of the checkout the check counts that `wanted` takes. A submodule's files are passed
+/// over: they are another repository's code, held to that repository's own ledger.
+fn counted_code_files(root: &Path, wanted: impl Fn(&str) -> bool) -> Vec<String> {
+  let submodules = submodule_paths(root);
+  let in_submodule = |path: &str| {
+    submodules
+      .iter()
+      .any(|sub| path.strip_prefix(sub.as_str()).is_some_and(|rest| rest.starts_with('/')))
+  };
+
+  checkout_files_where(root, |path| is_counted_code(path) && !in_submodule(path) && wanted(path))
 }
 
 // Where a text holds a letter that is not English, by byte offset: each such letter, or the backslash of
@@ -90,7 +105,7 @@ pub fn ledger_text(ledger: &Ledger) -> String {
 /// How many lines holding letters that are not English each code file of the checkout holds, the files
 /// holding none and the translation packs left out.
 pub fn checkout_foreign_counts(root: &Path) -> Ledger {
-  checkout_files_where(root, is_counted_code)
+  counted_code_files(root, |_| true)
     .into_iter()
     .filter_map(|path| {
       let count = foreign_line_count(&read_text(root, &path));
@@ -286,9 +301,7 @@ pub fn language_report(root: &Path, prefix: Option<&str>, people: &[String]) -> 
     }
   };
 
-  for path in checkout_files_where(root, |path| {
-    is_counted_code(path) && prefix.is_none_or(|prefix| path.starts_with(prefix))
-  }) {
+  for path in counted_code_files(root, |path| prefix.is_none_or(|prefix| path.starts_with(prefix))) {
     for (_, kind) in foreign_lines(&path, &read_text(root, &path), people) {
       let at = LineKind::ALL.iter().position(|one| *one == kind).unwrap_or_default();
       let row = row_of(&path);

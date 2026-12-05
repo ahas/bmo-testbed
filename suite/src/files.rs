@@ -27,15 +27,20 @@ fn listed(root: &Path, options: &[&str]) -> Vec<String> {
     .unwrap_or_default()
 }
 
-/// Every file the checkout at `root` tracks or would track, each submodule's own among them; paths from
-/// `root`.
-pub fn checkout_files(root: &Path) -> Vec<String> {
-  // A submodule is a gitlink's entry in the index.
-  let submodules: Vec<String> = listed(root, &["--stage"])
+/// The paths of the submodules the checkout at `root` holds, each a gitlink's entry in its index; paths
+/// from `root`.
+pub fn submodule_paths(root: &Path) -> Vec<String> {
+  listed(root, &["--stage"])
     .into_iter()
     .filter(|entry| entry.starts_with("160000 "))
     .filter_map(|entry| entry.split_once('\t').map(|(_, path)| path.to_owned()))
-    .collect();
+    .collect()
+}
+
+/// Every file the checkout at `root` tracks or would track, each submodule's own among them; paths from
+/// `root`.
+pub fn checkout_files(root: &Path) -> Vec<String> {
+  let submodules = submodule_paths(root);
   let mut files: Vec<String> = listed(root, &["--cached", "--others", "--exclude-standard"])
     .into_iter()
     .filter(|path| !submodules.contains(path))

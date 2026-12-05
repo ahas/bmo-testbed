@@ -199,7 +199,9 @@
   standing between them holds it all the same. A language a file cannot do without, the letters of a
   check that reads them or the input of its tests, is written as itself and stands in the ledger. A
   screen's language pack, inherently a translation in any repository, is passed over, so no repository
-  carries a ledger line for one. The ledger is a JSON object from each file's path to its count.
+  carries a ledger line for one. A submodule's files are passed over too: they are another
+  repository's code, held to that repository's own ledger. The ledger is a JSON object from each file's
+  path to its count.
   `--settle` lowers the ledger to what each file holds now and never raises it; `--kinds` reads each
   area's such lines by what holds them: a
   comment, test input, people's text, another literal, or a line of a language no parser here reads.
