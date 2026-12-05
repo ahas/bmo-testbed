@@ -138,7 +138,7 @@ One JSON object beside the artifact:
   that meets a declaration its testbed cannot read stops there, naming it, rather than leaving that repository behind.
 - **`bmo install` before BMO stands is the guided install;** once the account holds BMO, `/usr/bin/bmo` hands every
   word to the account's own `bmo`, which the install links into `~/.local/bin`, and the testbed's `install` named
-  with no mode, `--preset`, `--add`, `--status` or `--set`, hands itself to the package's guided install where one
+  with no mode, `--preset`, `--add`, `--status`, `--set` or `--rotate`, hands itself to the package's guided install where one
   stands, so `bmo install` stays the guided install either way.
 
 ## The guided install

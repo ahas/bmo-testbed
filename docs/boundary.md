@@ -682,6 +682,7 @@ bmo-testbed install --preset <name> [--with <repository>]… [<places>] [--dry-r
 bmo-testbed install --add <repository> [<places>] [--dry-run]
 bmo-testbed install --status [<places>]
 bmo-testbed install --set <input> [<places>]
+bmo-testbed install --rotate <token> [<places>] [--dry-run]
 bmo-testbed install
 
 <places>: [--from <channel>] [--index <dir>] [--data-root <dir>] [--prefix <dir>] [--postgres-host <host>] [--postgres-port <port>]
@@ -700,6 +701,9 @@ bmo-testbed install
   hands that first deployment on without the harness's mark (`docs/install.md`, 「Deploying」).
 - A program a declaration needs and the machine lacks is built from the source its need names, where it names one,
   cloned under the data root's `install/sources/` (`docs/install.md`, 「A program built from its source」).
+- `--rotate` makes one declared token anew where its file stands, carries the new value into every declared
+  settings file holding the old one, and restarts each live repository reading it (`docs/install.md`, 「Rotating
+  a token」).
 - `--add` on a machine already serving people is the supervising agent's alone, on the owner's approval for that
   repository (`docs/install.md`, 「The words」).
 

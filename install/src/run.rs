@@ -6,7 +6,6 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use base64::Engine;
 use bmo_testbed_core::declaration::{Declaration, Repository};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::install::INSTALL;
@@ -15,7 +14,7 @@ use bmo_testbed_suite::dependents::read_registry;
 use bmo_testbed_suite::quick::dependencies::{Origin, checkout_outside_paths};
 use serde::{Deserialize, Serialize};
 
-use crate::declaration::{Encoding, InstallDeclaration, NeedSource, Read};
+use crate::declaration::{InstallDeclaration, NeedSource, Read, Token};
 use crate::line::{Line, Status};
 use crate::machine::{Machine, Ran};
 use crate::presets::{FILE as PRESETS_FILE, PresetsFile, Refused, Resolved};
@@ -52,6 +51,8 @@ pub enum Mode {
   Add(String),
   Status,
   Set(String),
+  /// A token made anew, and every settings file and line holding its old value given the new one.
+  Rotate(String),
   /// The install moved to the newest release tag, or with `nightly` to the head of every main branch.
   Upgrade {
     nightly: bool,
@@ -403,6 +404,7 @@ impl<'a> Install<'a> {
 
     match self.ask.mode.clone() {
       Mode::Set(name) => self.set(&index, &presets, &name),
+      Mode::Rotate(name) => self.rotate(&index, &presets, &name),
       Mode::Status => self.status(&index, &presets),
       Mode::Upgrade { nightly } => self.upgrade(&index, &presets, nightly),
       Mode::Preset { name, with } => {
@@ -867,10 +869,7 @@ impl<'a> Install<'a> {
               .machine
               .random(token.bytes.unwrap_or(INSTALL.numbers.token_bytes))
               .and_then(|bytes| {
-                let text = match token.encoding {
-                  Encoding::Hex => bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
-                  Encoding::Base64 => base64::engine::general_purpose::STANDARD.encode(&bytes),
-                };
+                let text = token.encoding.text(&INSTALL.token.prefix, &bytes);
 
                 write_whole(&path, &format!("{text}\n"), 0o600)
               });
@@ -2261,6 +2260,195 @@ impl<'a> Install<'a> {
       "",
     );
     Outcome::Done
+  }
+
+  // Every repository of the index whose checkout stands with an install declaration, read without a line of its own.
+  fn standing_units(index: &Path, presets: &PresetsFile) -> Vec<Unit> {
+    presets
+      .repository
+      .iter()
+      .filter_map(|entry| {
+        let checkout = index.join(&entry.folder);
+
+        if !stands(&checkout) {
+          return None;
+        }
+
+        let Read::Declared(declaration) = InstallDeclaration::read(&checkout) else {
+          return None;
+        };
+        let testbed = Repository::read(&checkout).ok().map(|repository| repository.declaration);
+
+        Some(Unit {
+          name: entry.name.clone(),
+          checkout,
+          declaration: *declaration,
+          testbed,
+        })
+      })
+      .collect()
+  }
+
+  // A token made anew where its file stands (docs/install.md, 「Rotating a token」): the new value written over the
+  // file, every settings file and line of the install holding the old value given the new one, and every live
+  // repository that reads it restarted: the one declaring it, the ones whose files took the new value, and the ones
+  // whose settings name its file.
+  fn rotate(&mut self, index: &Path, presets: &PresetsFile, name: &str) -> Outcome {
+    let said = &INSTALL.detail;
+    let units = Self::standing_units(index, presets);
+    let found = units.iter().enumerate().find_map(|(at, unit)| {
+      unit.declaration.token.iter().find(|token| token.name == name).map(|token| (at, token))
+    });
+    let Some((declaring, token)) = found else {
+      return Self::refused(&mark(
+        &INSTALL.refusal.no_token,
+        &[("index", &index.display().to_string()), ("name", name)],
+      ));
+    };
+    let values = Values {
+      data_root: self.ask.data_root.clone(),
+      home: self.ask.home.clone(),
+      prefix: self.ask.prefix.clone(),
+      ..Values::default()
+    };
+    let path = values.path(&token.file);
+    let file = path.display().to_string();
+    let shown = [("name", name), ("file", file.as_str())];
+    let Some(old) = crate::template::read_value(&path) else {
+      return Self::refused(&mark(&INSTALL.refusal.token_absent, &shown));
+    };
+    let step = format!("rotate:{name}");
+
+    if self.ask.dry_run {
+      self.line(step, Status::Planned, mark(&said.rotate_planned, &shown), "");
+    } else {
+      match self.fresh_value(token) {
+        Ok(new) => match write_whole(&path, &format!("{new}\n"), 0o600) {
+          Ok(()) => {
+            self.line(step, Status::Ok, mark(&said.rotate_done, &shown), "");
+            self.carry(&values, &units, declaring, token, &old, &new);
+          }
+          Err(why) => self.line(
+            step,
+            Status::Failed,
+            mark(&said.token_failed, &[("name", name), ("file", &file), ("said", &why)]),
+            &INSTALL.next.mend_and_rerun,
+          ),
+        },
+        Err(why) => self.line(
+          step,
+          Status::Failed,
+          mark(&said.token_failed, &[("name", name), ("file", &file), ("said", &why)]),
+          &INSTALL.next.mend_and_rerun,
+        ),
+      }
+
+      return self.outcome();
+    }
+
+    // A dry run names the files that hold the old value and would take the new one.
+    for held in Self::holding(&values, &units, &old) {
+      let held = held.1.display().to_string();
+
+      self.line(
+        format!("copy:{held}"),
+        Status::Planned,
+        mark(&said.copy_planned, &[("name", name), ("file", &held)]),
+        "",
+      );
+    }
+
+    self.outcome()
+  }
+
+  // A token's new value: random bytes of its length, written as its encoding says.
+  fn fresh_value(&self, token: &Token) -> Result<String, String> {
+    let bytes = self.machine.random(token.bytes.unwrap_or(INSTALL.numbers.token_bytes))?;
+
+    Ok(token.encoding.text(&INSTALL.token.prefix, &bytes))
+  }
+
+  // Each declared settings file and line file of the install that stands and holds the value, with its owner.
+  fn holding(values: &Values, units: &[Unit], value: &str) -> Vec<(usize, PathBuf)> {
+    let mut files: BTreeMap<PathBuf, usize> = BTreeMap::new();
+
+    for (at, unit) in units.iter().enumerate() {
+      for settings in &unit.declaration.settings {
+        files.insert(values.path(&settings.file), at);
+      }
+    }
+
+    for (at, unit) in units.iter().enumerate() {
+      for line in &unit.declaration.line {
+        files.entry(values.path(&line.file)).or_insert(at);
+      }
+    }
+
+    files
+      .into_iter()
+      .filter(|(file, _)| std::fs::read_to_string(file).is_ok_and(|text| text.contains(value)))
+      .map(|(file, owner)| (owner, file))
+      .collect()
+  }
+
+  // The new value carried into every file holding the old one, then each live repository reading it restarted.
+  fn carry(
+    &mut self,
+    values: &Values,
+    units: &[Unit],
+    declaring: usize,
+    token: &Token,
+    old: &str,
+    new: &str,
+  ) {
+    let said = &INSTALL.detail;
+    let mut restart: BTreeMap<usize, PathBuf> = BTreeMap::new();
+
+    restart.insert(declaring, values.path(&token.file));
+
+    for (owner, file) in Self::holding(values, units, old) {
+      let shown = file.display().to_string();
+      let step = format!("copy:{shown}");
+      let carried = std::fs::read_to_string(&file).map_err(|why| why.to_string()).and_then(|text| {
+        let mode = std::fs::metadata(&file).map_or(0o600, |meta| meta.permissions().mode() & 0o777);
+
+        write_whole(&file, &text.replace(old, new), mode)
+      });
+
+      match carried {
+        Ok(()) => {
+          self.line(
+            step,
+            Status::Ok,
+            mark(&said.copy_done, &[("name", &token.name), ("file", &shown)]),
+            "",
+          );
+          restart.insert(owner, file);
+        }
+        Err(why) => self.line(
+          step,
+          Status::Failed,
+          mark(&said.copy_failed, &[("name", &token.name), ("file", &shown), ("said", &why)]),
+          &INSTALL.next.mend_and_rerun,
+        ),
+      }
+    }
+
+    // A repository whose settings name the token's file reads it there, and takes the new value once restarted.
+    for (at, unit) in units.iter().enumerate() {
+      let names_file = unit.declaration.settings.iter().any(|settings| settings.text.contains(&token.file))
+        || unit.declaration.line.iter().any(|line| line.value.contains(&token.file));
+
+      if names_file {
+        restart.entry(at).or_insert_with(|| values.path(&token.file));
+      }
+    }
+
+    for (owner, file) in restart {
+      if units[owner].deployed(&self.ask) {
+        self.restart(&units[owner], &file);
+      }
+    }
   }
 }
 

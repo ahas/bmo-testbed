@@ -15,7 +15,12 @@ const GUIDED: &str = "/usr/lib/bmo/bmo-install";
 
 pub fn install(args: &InstallArgs) -> u8 {
   // Named with no mode, the install is a person's: the package's guided install where one stands.
-  if args.preset.is_none() && args.add.is_none() && args.set.is_none() && !args.status {
+  if args.preset.is_none()
+    && args.add.is_none()
+    && args.set.is_none()
+    && args.rotate.is_none()
+    && !args.status
+  {
     if !std::path::Path::new(GUIDED).is_file() {
       eprintln!("{}", bmo_testbed_core::policy::install::INSTALL.refusal.words);
       return 2;
@@ -43,7 +48,10 @@ pub fn install(args: &InstallArgs) -> u8 {
     },
     (None, Some(repository), _) => Mode::Add(repository.clone()),
     (None, None, Some(input)) => Mode::Set(input.clone()),
-    (None, None, None) => Mode::Status,
+    (None, None, None) => match &args.rotate {
+      Some(token) => Mode::Rotate(token.clone()),
+      None => Mode::Status,
+    },
   };
   let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
   let prefix = args.prefix.clone().unwrap_or_else(|| home.join(".local/share"));

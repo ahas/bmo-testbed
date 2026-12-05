@@ -28,6 +28,7 @@ bmo-testbed install --preset <name> [--with <repository>]… [<places>] [--dry-r
 bmo-testbed install --add <repository> [<places>] [--dry-run]
 bmo-testbed install --status [<places>]
 bmo-testbed install --set <input> [<places>]
+bmo-testbed install --rotate <token> [<places>] [--dry-run]
 
 <places>: [--index <dir>] [--data-root <dir>] [--prefix <dir>] [--postgres-host <host>] [--postgres-port <port>]
           [--valkey <address>]
@@ -47,6 +48,7 @@ bmo-testbed install --set <input> [<places>]
   the declaration of the input says (「Inputs」), found among the declarations of every repository the index holds a
   checkout of, and prints one line naming where it went. The value is never an argument, so it stands in no
   process listing and no shell history.
+- **`--rotate`** makes one declared token anew where its file stands (「Rotating a token」).
 - **`--index`** names the index checkout. Where it is not given, `BMO_INDEX` names it, else the git top level of
   the directory the verb runs in, where that holds the presets file. An index that cannot be found is a refusal.
 - **`--data-root`** names the data root the install writes its settings, tokens and inputs into and keeps its
@@ -115,7 +117,8 @@ bmo-testbed install --set <input> [<places>]
 6. **`input:<name>`:** every input the installed repositories declare, read where it is kept. A required input not
    given is `needs-input`; an optional one not given stands empty. The run stops after this stage where any is
    missing, before anything is written, so the agent can gather every value at once.
-7. **`token:<name>`:** each declared token made, random, where its file does not stand.
+7. **`token:<name>`:** each declared token made, random, where its file does not stand, written as its encoding
+   says (「Tokens」).
 8. **`database:<name>`:** each declared PostgreSQL database made where it does not stand.
 9. **`settings:<file>` and `line:<file>:<key>`:** each declared settings file written whole where it does not
    stand, and each declared line added to its file where the file holds no line of that key, in the order the
@@ -230,7 +233,7 @@ refused, naming it.
 | `[[needs]]` | table | A program the machine must hold: `program`, asked with `command -v`, or `check`, a command answering 0 where it stands; `build`, true where only building the repository from source needs it, so an install from an artifact channel (docs/artifacts.md) passes it over; `what`, what it is for and where it comes from, in English; `source`, where the install builds it from where it is missing (「A program built from its source」) |
 | `[[cpu]]` | table | A CPU feature the repository needs (「A CPU feature the machine must hold」): `feature`, the flag as the machine names it; `build`, true where only building from source needs it, so an install from an artifact channel passes it over; `what`, what it is for, in English |
 | `[[port]]` | table | A port the repository listens on: `name`, `number` |
-| `[[token]]` | table | A random token: `name`; `file`, where it is kept under the data root; `bytes`, its length before encoding, 32 by default; `encoding`, `hex` or `base64`, `hex` by default |
+| `[[token]]` | table | A random token: `name`; `file`, where it is kept under the data root; `bytes`, its length before encoding, 32 by default; `encoding`, `hex` or `base64`, `hex` by default (「Tokens」) |
 | `[[input]]` | table | A value only a person has (「Inputs」): `name`, `what`, `file`, `secret`, `optional`, `default` |
 | `[[value]]` | table | A value of the install's own: `name`, `value`, a template |
 | `[[database]]` | table | A PostgreSQL database the settings name: `name` |
@@ -293,6 +296,28 @@ refused, naming it.
 - **A preset's `clone` list is what checks out the repositories a build reads,** and only a repository this run
   means to deploy is asked, so one already live on this machine is not asked again. An install from an artifact
   channel builds nothing and asks nothing here.
+
+### Tokens
+
+- **A `hex` token is a bearer a caller presents,** written `sk-bmo-` and then its bytes in lowercase hexadecimal,
+  so the shared secret shapes (bmo-chat's `docs/secret-shapes.md`) find it by its prefix wherever it is written.
+  The prefix stands in the testbed's policy.
+- **A `base64` token is key material its reader decodes,** such as a sealing key, written in standard base64
+  with nothing before it.
+- **A token made before the prefix stands as it was:** the install never rewrites a token file that stands, and
+  every reader compares the whole value, so an old token goes on working until it is rotated.
+
+### Rotating a token
+
+- **`--rotate <token>` makes one declared token anew,** found among the declarations of every repository the index
+  holds a checkout of, and refuses where none declares it or its file does not stand.
+- **The new value is written over the file,** as the token step writes one, so a token made before the prefix
+  takes it. Every declared settings file and line file of the index that stands and holds the old value takes the
+  new one in its place, each said on a `copy:<file>` line.
+- **Each live repository reading the token is restarted** by its declared `restart`: the one declaring it, the
+  ones whose files took the new value, and the ones whose settings name its file.
+- **A `--dry-run` writes nothing:** it says the token would be made anew and names each file holding the old value.
+- **A copy outside the declared files is not reached,** such as a value a person put into a file of their own.
 
 ### Values
 

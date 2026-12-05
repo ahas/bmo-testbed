@@ -649,7 +649,7 @@ pub struct McpArgs {
 
 /// `install`: a preset installed, a repository added, the install's status, or an input kept (docs/install.md).
 #[derive(Debug, Args)]
-#[command(group(clap::ArgGroup::new("mode").args(["preset", "add", "status", "set"])))]
+#[command(group(clap::ArgGroup::new("mode").args(["preset", "add", "status", "set", "rotate"])))]
 pub struct InstallArgs {
   /// With no mode, the package's guided install takes the nightly channel (docs/artifacts.md, 「The guided install」).
   #[arg(long, conflicts_with = "mode")]
@@ -664,6 +664,9 @@ pub struct InstallArgs {
   pub status: bool,
   #[arg(long, value_parser = named)]
   pub set: Option<String>,
+  /// A token made anew where its file stands (docs/install.md, 「Rotating a token」).
+  #[arg(long, value_parser = named)]
+  pub rotate: Option<String>,
   #[arg(long)]
   pub index: Option<PathBuf>,
   #[arg(long)]

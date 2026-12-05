@@ -470,7 +470,7 @@ fn a_whole_run_makes_writes_deploys_and_continues_where_it_stopped() {
   assert_eq!(outcome, Outcome::Failed, "{printed:#?}");
   assert_eq!(
     std::fs::read_to_string(ground.data_root.join("env/one.token")).unwrap(),
-    format!("{}\n", "07".repeat(32))
+    format!("sk-bmo-{}\n", "07".repeat(32))
   );
   assert_eq!(
     std::fs::read_to_string(ground.data_root.join("env/two-console.token"))
@@ -767,6 +767,89 @@ fn an_input_is_set_from_standard_input_where_its_declaration_keeps_it() {
   let (outcome, _) = run(&ground, &Stand::default(), Mode::Set("ghost".to_owned()), false);
 
   assert!(matches!(outcome, Outcome::Refused(why) if why.contains("ghost")));
+}
+
+#[test]
+fn a_hexadecimal_token_opens_with_the_platform_prefix_and_a_base64_key_stands_bare() {
+  let ground = ground();
+  let machine = Stand::default();
+
+  installed(&ground, &machine);
+
+  let token = std::fs::read_to_string(ground.data_root.join("env/one.token")).unwrap();
+  let digits = token.trim_end().strip_prefix("sk-bmo-").unwrap();
+  let key = std::fs::read_to_string(ground.data_root.join("env/two-console.token")).unwrap();
+
+  assert_eq!(digits.len(), 64);
+  assert!(digits.chars().all(|digit| digit.is_ascii_hexdigit()), "{token}");
+  assert!(!key.starts_with("sk-"), "{key}");
+}
+
+// An install laid before tokens carried the prefix: the token and the settings copying it hold a bare value.
+fn installed_before_the_prefix(ground: &Ground, machine: &Stand) -> String {
+  installed(ground, machine);
+
+  let old = "ab".repeat(32);
+  let settings = ground.data_root.join("env/one.toml");
+  let text = std::fs::read_to_string(&settings).unwrap();
+
+  std::fs::write(ground.data_root.join("env/one.token"), format!("{old}\n")).unwrap();
+  std::fs::write(&settings, text.replace(&format!("sk-bmo-{}", "07".repeat(32)), &old)).unwrap();
+  std::fs::remove_file(ground.index.join("services/one/restarted")).ok();
+  old
+}
+
+#[test]
+fn rotating_a_token_writes_it_anew_carries_it_into_every_copy_and_restarts_its_reader() {
+  let ground = ground();
+  let machine = Stand::default();
+  let old = installed_before_the_prefix(&ground, &machine);
+  let (outcome, lines) = run(&ground, &machine, Mode::Rotate("one.service".to_owned()), false);
+  let printed: Vec<String> = lines.iter().map(Line::json).collect();
+  let new = format!("sk-bmo-{}", "07".repeat(32));
+  let settings = std::fs::read_to_string(ground.data_root.join("env/one.toml")).unwrap();
+
+  assert_eq!(outcome, Outcome::Done, "{printed:#?}");
+  assert_eq!(
+    std::fs::read_to_string(ground.data_root.join("env/one.token")).unwrap(),
+    format!("{new}\n")
+  );
+  assert!(settings.contains(&format!("token = \"{new}\"")), "{settings}");
+  assert!(!settings.contains(&old), "{settings}");
+  assert!(settings.contains("language = \"en\""), "{settings}");
+  assert_eq!(status_of(&lines, "rotate:one.service").unwrap().status, Status::Ok);
+  assert_eq!(status_of(&lines, "restart:one").unwrap().status, Status::Ok, "{printed:#?}");
+  assert!(ground.index.join("services/one/restarted").exists());
+}
+
+#[test]
+fn a_dry_rotation_names_the_copies_and_changes_nothing() {
+  let ground = ground();
+  let machine = Stand::default();
+  let old = installed_before_the_prefix(&ground, &machine);
+  let settings = ground.data_root.join("env/one.toml").display().to_string();
+  let (outcome, lines) = run(&ground, &machine, Mode::Rotate("one.service".to_owned()), true);
+
+  assert_eq!(outcome, Outcome::Done);
+  assert_eq!(status_of(&lines, "rotate:one.service").unwrap().status, Status::Planned);
+  assert_eq!(status_of(&lines, &format!("copy:{settings}")).unwrap().status, Status::Planned);
+  assert_eq!(
+    std::fs::read_to_string(ground.data_root.join("env/one.token")).unwrap(),
+    format!("{old}\n")
+  );
+  assert!(!ground.index.join("services/one/restarted").exists());
+}
+
+#[test]
+fn rotating_needs_a_declared_token_whose_file_stands() {
+  let ground = ground();
+  let (outcome, _) = run(&ground, &Stand::default(), Mode::Rotate("ghost".to_owned()), false);
+
+  assert!(matches!(outcome, Outcome::Refused(why) if why.contains("ghost")));
+
+  let (outcome, _) = run(&ground, &Stand::default(), Mode::Rotate("one.service".to_owned()), false);
+
+  assert!(matches!(outcome, Outcome::Refused(why) if why.contains("no file")));
 }
 
 #[test]

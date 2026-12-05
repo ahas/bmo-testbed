@@ -6,6 +6,7 @@ usage: {verb} install --preset <name> [--with <repository>]… [<places>] [--dry
        {verb} install --add <repository> [<places>] [--dry-run]
        {verb} install --status [<places>]
        {verb} install --set <input> [<places>]
+       {verb} install --rotate <token> [<places>] [--dry-run]
 
 <places>: [--index <dir>] [--data-root <dir>] [--prefix <dir>] [--postgres-host <host>]
           [--postgres-port <port>] [--valkey <address>]
@@ -22,6 +23,8 @@ naming the command that gives it.
 --add        one more repository, into the install the data root holds
 --status     each installed repository's checkout, deployed commit and health; changes nothing
 --set        an input's value, read whole from standard input, kept where its declaration says
+--rotate     a token made anew where its file stands: every settings file and line holding the old value takes
+             the new one, and each live repository reading it is restarted
 --index      the index checkout; BMO_INDEX, else the checkout the verb runs in, where neither is given
 --data-root  where settings, tokens, inputs and the install's own state are kept, over BMO_DATA_DIR
 --prefix     where every repository's deploy root and data root stand; .local/share under the home
@@ -55,6 +58,10 @@ deployment_poll_seconds = 5
 token_bytes = 32
 # The characters of what a command said that a line quotes.
 quoted_chars = 400
+
+[token]
+# What a hexadecimal token's text opens with, so the shared secret shapes find it by its prefix alone.
+prefix = "sk-bmo-"
 
 [machine]
 # The CPU features the `machine:cpu` line names, in the order it names them. A program built for a feature this
@@ -115,6 +122,11 @@ token_made = "{name} made at {file}"
 token_stands = "{name} stands at {file}"
 token_planned = "{name} would be made at {file}"
 token_failed = "{name} could not be made at {file}: {said}"
+rotate_done = "{name} made anew at {file}"
+rotate_planned = "{name} would be made anew at {file}"
+copy_done = "{file} holds {name}'s new value"
+copy_planned = "{file} holds {name}'s value and would take its new one"
+copy_failed = "{file} could not take {name}'s new value: {said}"
 database_made = "database {name} made"
 database_stands = "database {name} stands"
 database_planned = "database {name} would be made"
@@ -204,4 +216,6 @@ choice_many = "--with names more than one repository of the choice of {what}: {u
 no_install = "the data root {dir} holds no install to add to or read; install a preset first"
 no_input = "no install declaration in {index} declares an input named {name}"
 set_failed = "{file} could not be written: {said}"
-words = "one of --preset, --add, --status or --set is named"
+no_token = "no install declaration in {index} declares a token named {name}"
+token_absent = "{name} has no file at {file} to make anew; the install makes it where it does not stand"
+words = "one of --preset, --add, --status, --set or --rotate is named"

@@ -9,11 +9,20 @@ pub struct Install {
   pub usage: String,
   pub upgrade_usage: String,
   pub numbers: Numbers,
+  pub token: TokenWords,
   pub machine: Machine,
   pub next: Next,
   pub detail: Detail,
   pub upgrade: Upgrade,
   pub refusal: Refusal,
+}
+
+/// How the install writes a token it makes (docs/install.md, 「Tokens」).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TokenWords {
+  /// What a hexadecimal token's text opens with.
+  pub prefix: String,
 }
 
 /// What the install says of the machine it runs on (docs/install.md, 「The machine's CPU」).
@@ -124,6 +133,11 @@ pub struct Detail {
   pub token_stands: String,
   pub token_planned: String,
   pub token_failed: String,
+  pub rotate_done: String,
+  pub rotate_planned: String,
+  pub copy_done: String,
+  pub copy_planned: String,
+  pub copy_failed: String,
   pub database_made: String,
   pub database_stands: String,
   pub database_planned: String,
@@ -187,6 +201,8 @@ pub struct Refusal {
   pub no_install: String,
   pub no_input: String,
   pub set_failed: String,
+  pub no_token: String,
+  pub token_absent: String,
   pub words: String,
 }
 

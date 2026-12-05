@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use base64::Engine;
 use serde::Deserialize;
 
 /// The file's name at a repository's root.
@@ -95,12 +96,29 @@ pub struct Port {
   pub number: u16,
 }
 
+/// How a token's random bytes are written (docs/install.md, 「Tokens」).
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Encoding {
+  /// A bearer token a caller presents: the platform's token prefix, then the bytes in lowercase hexadecimal.
   #[default]
   Hex,
+  /// Key material its reader decodes, such as a sealing key: the bytes in standard base64 and nothing else.
   Base64,
+}
+
+impl Encoding {
+  /// The token's text for its random bytes, `prefix` standing before a hexadecimal one.
+  pub fn text(self, prefix: &str, bytes: &[u8]) -> String {
+    match self {
+      Self::Hex => {
+        let digits = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+
+        format!("{prefix}{digits}")
+      }
+      Self::Base64 => base64::engine::general_purpose::STANDARD.encode(bytes),
+    }
+  }
 }
 
 #[derive(Debug, Deserialize)]
