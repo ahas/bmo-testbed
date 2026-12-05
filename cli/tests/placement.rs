@@ -758,6 +758,58 @@ fn a_placed_check_from_a_copy_of_the_shared_repository_reads_the_primary_checkou
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
 }
 
+// "the run knows that repository once, by the copy of the checkout found through this machine's registry": a
+// checkout whose sibling tree is a worker's copy of the shared repository, as a workbench links its own, lays that
+// copy and still finds the shared versions in the one copy.
+#[test]
+fn a_worker_copy_of_the_shared_repository_laid_as_a_sibling_is_no_second_checkout_of_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let shared = dir.join("shared");
+  let copy = dir.join("shared-w2");
+  let repo = dir.join("repo");
+  let ssh = dir.join("ssh");
+
+  install(SSH, &ssh);
+  settle(&dir, &ssh, "stand");
+  checkout(&shared, "testbed = 0\nname = \"shared-base\"\n");
+  std::fs::write(shared.join("shared-versions.toml"), "[snapshot]\nrt = \"1.0.0\"\n").unwrap();
+  git(&shared, &["add", "."]);
+  git(&shared, &["commit", "-q", "-m", "pin"]);
+  git(&shared, &["worktree", "add", "-q", "--detach", &copy.to_string_lossy()]);
+  checkout(
+    &repo,
+    "testbed = 0\n\n[test]\nsibling_trees = [\"../shared-w2\"]\n\n[check]\nquick = [\"shared-versions\"]\n\n\
+     [check.shared_versions]\nrepository = \"shared-base\"\n",
+  );
+  std::fs::create_dir_all(dir.join("testbed")).unwrap();
+  std::fs::write(
+    dir.join("testbed/checkouts.toml"),
+    format!("checkouts = [{:?}, {:?}]\n", repo.to_string_lossy(), shared.to_string_lossy()),
+  )
+  .unwrap();
+
+  let done = on_machine(
+    &repo,
+    &dir,
+    &[
+      "run",
+      "--adapter",
+      "plain",
+      "--",
+      env!("CARGO_BIN_EXE_bmo-testbed"),
+      "check",
+      "shared-versions",
+    ],
+  );
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(
+    dir.join("bench/shared-w2/testbed.toml").is_file(),
+    "the worker's copy is laid where the build reads it"
+  );
+}
+
 // "a bench whose checkout's remote the machine there cannot read is made empty and handed the commit"
 #[test]
 fn a_bench_whose_remote_the_machine_there_cannot_read_is_made_empty_and_handed_the_commit() {

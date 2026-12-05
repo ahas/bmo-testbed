@@ -226,6 +226,16 @@ pub struct BenchSource<'a> {
   pub laid: Vec<(String, String)>,
 }
 
+// Whether `tree` is a checkout of the shared repository other than the copy `shared` names the run finds it by.
+fn another_shared_copy(tree: &Path, shared: Option<&(String, PathBuf)>) -> bool {
+  let Some((repository, root)) = shared else {
+    return false;
+  };
+  let canonical = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+
+  canonical(tree) != canonical(root) && Repository::read(tree).is_ok_and(|read| read.name() == *repository)
+}
+
 /// A tree laid beside the bench at its place under the bench root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BenchTree {
@@ -1451,6 +1461,8 @@ impl MachinePlacement {
     // the checkout the registry finds: the bench is listed only where it is that copy, so a worker's copy is
     // never a second checkout giving the name (docs/boundary.md, 「The placed machine」).
     let mut known_by_its_shared_copy = false;
+    // The repository holding the shared versions and the checkout the registry finds it by.
+    let mut shared_copy: Option<(String, PathBuf)> = None;
     // The declaration naming the sibling trees and the shared versions is the commit's for a deployment, so an
     // edit standing in the checkout lays nothing a deployment's gate reads (docs/boundary.md, 「The placed
     // machine」).
@@ -1478,6 +1490,7 @@ impl MachinePlacement {
     {
       let there = shared_checkout(&shared.repository, &process_env())?;
       known_by_its_shared_copy = repo.name() == shared.repository;
+      shared_copy = Some((shared.repository.clone(), there.root.clone()));
       let file = &QUICK_CHECKS.shared_versions.file;
 
       laid.push((
@@ -1490,6 +1503,14 @@ impl MachinePlacement {
     trees.sort();
     trees.dedup();
 
+    // Another copy of the shared repository among the trees, a worker's checkout a sibling link reaches, is laid
+    // where the build reads it and left out of the run's registry, so the run knows that repository by the one copy
+    // the registry here finds. A deployment lays a copy as its repository's committed tree, which is that copy.
+    let unlisted: Vec<String> = trees
+      .iter()
+      .filter(|tree| purpose == BenchFor::Run && another_shared_copy(tree, shared_copy.as_ref()))
+      .map(|tree| self.settings.place_of(purpose, tree, &self.home))
+      .collect();
     let mut trees = trees
       .iter()
       .map(|tree| purpose.tree(tree, checkout, &self.settings, &self.home))
@@ -1510,6 +1531,7 @@ impl MachinePlacement {
       .then(|| path.clone())
       .into_iter()
       .chain(trees.iter().chain(&beside).map(|tree| tree.place().to_owned()))
+      .filter(|place| !unlisted.contains(place))
       .collect();
     let heads = trees
       .iter()
