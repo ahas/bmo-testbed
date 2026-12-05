@@ -42,6 +42,10 @@ kind = "{kind} {count}"
 cut = "cut at {shown} of {rows} rows; name a narrower prefix for the rest"
 # The extensions of a code file.
 code = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "vue", "rs", "py", "sh", "kt", "cs"]
+# Files that are translations by nature — a screen's language pack — which the check passes over
+# instead of holding them to the ledger, so no repository carries a ledger line for one. A `*` stays
+# inside one directory and `**` crosses them.
+translation_files = ["**/i18n/**", "**/locales/**", "**/i18n.*"]
 
 [cargo_profile]
 # The workspace manifest the check reads at the repository's root.

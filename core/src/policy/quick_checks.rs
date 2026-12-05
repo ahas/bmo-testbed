@@ -82,6 +82,9 @@ pub struct LanguageWords {
   pub kind: String,
   pub cut: String,
   pub code: Vec<String>,
+  /// Files that are translations by nature (a screen's language pack), which the check passes over.
+  #[serde(default)]
+  pub translation_files: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,10 +1,11 @@
 //! Letters that are not English in the code (docs/checks.md, 「The quick checks」). The code is written in
 //! English, and what it still holds of another language is a debt recorded file by file in the repository's
 //! ledger: the check refuses a file holding more such lines than the ledger allows it, a file the ledger
-//! does not name being allowed none, and the ledger is only ever lowered, so the debt only shrinks. Whether
-//! a line holds a letter that is not English, written as itself or named by an escape, is bmo-text's
-//! verdict; sweeping the files, matching them to the ledger and telling what holds each line are the
-//! testbed's.
+//! does not name being allowed none, and the ledger is only ever lowered, so the debt only shrinks. A
+//! translation pack — a screen's language pack, translations by its nature in any repository — is passed
+//! over, so no repository carries a ledger line for one. Whether a line holds a letter that is not English,
+//! written as itself or named by an escape, is bmo-text's verdict; sweeping the files, matching them to the
+//! ledger and telling what holds each line are the testbed's.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -24,6 +25,18 @@ pub fn is_code(path: &str) -> bool {
   path
     .rsplit_once('.')
     .is_some_and(|(_, extension)| QUICK_CHECKS.language.code.iter().any(|code| code == extension))
+}
+
+/// Whether a path is a translation pack — a screen's language pack, translations by its nature in any
+/// repository — which the check passes over instead of holding it to the ledger (docs/checks.md,
+/// 「The quick checks」).
+fn is_translation_pack(path: &str) -> bool {
+  QUICK_CHECKS.language.translation_files.iter().any(|glob| glob_matches(glob, path))
+}
+
+/// Whether a path is code the check counts: a code file that is not a translation pack.
+fn is_counted_code(path: &str) -> bool {
+  is_code(path) && !is_translation_pack(path)
 }
 
 // Where a text holds a letter that is not English, by byte offset: each such letter, or the backslash of
@@ -75,9 +88,9 @@ pub fn ledger_text(ledger: &Ledger) -> String {
 }
 
 /// How many lines holding letters that are not English each code file of the checkout holds, the files
-/// holding none left out.
+/// holding none and the translation packs left out.
 pub fn checkout_foreign_counts(root: &Path) -> Ledger {
-  checkout_files_where(root, is_code)
+  checkout_files_where(root, is_counted_code)
     .into_iter()
     .filter_map(|path| {
       let count = foreign_line_count(&read_text(root, &path));
@@ -273,9 +286,9 @@ pub fn language_report(root: &Path, prefix: Option<&str>, people: &[String]) -> 
     }
   };
 
-  for path in
-    checkout_files_where(root, |path| is_code(path) && prefix.is_none_or(|prefix| path.starts_with(prefix)))
-  {
+  for path in checkout_files_where(root, |path| {
+    is_counted_code(path) && prefix.is_none_or(|prefix| path.starts_with(prefix))
+  }) {
     for (_, kind) in foreign_lines(&path, &read_text(root, &path), people) {
       let at = LineKind::ALL.iter().position(|one| *one == kind).unwrap_or_default();
       let row = row_of(&path);

@@ -32,6 +32,30 @@ fn ledger(counts: &[(&str, u64)]) -> String {
   ledger_text(&ledger)
 }
 
+// "a translation pack is passed over: a screen's language pack holds no line the check counts, under an
+// i18n or locales folder or named i18n, while a code file beside it is still counted"
+#[test]
+fn a_translation_pack_is_passed_over() {
+  let dir = checkout(&[
+    ("app/i18n/ko.ts", &format!("export const ko = {{ label: \"{WORD}\" }};\n")),
+    ("app/plugins/i18n.ts", &format!("const a = \"{WORD}\";\n")),
+    ("app/locales/en.ts", &format!("const b = \"{WORD}\";\n")),
+    ("app/other.ts", &format!("const c = \"{WORD}\";\n")),
+  ]);
+  let over = "lines hold letters that are not English where the ledger allows";
+  let fix = "write it in English, or move it out of the code";
+
+  // Only app/other.ts is counted; the three translation packs are passed over.
+  assert_eq!(
+    checkout_language_in_code(dir.path(), None, "").unwrap(),
+    LanguageInCode {
+      files: 1,
+      findings: vec![format!("app/other.ts: 1 {over} 0: {fix}")],
+      below: 0,
+    }
+  );
+}
+
 // "a language pack, a policy file, a document, a prompt and a data file are not code"
 #[test]
 fn a_language_pack_a_policy_file_a_document_a_prompt_and_a_data_file_are_not_code() {
