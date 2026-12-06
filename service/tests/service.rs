@@ -85,7 +85,13 @@ impl Served {
   }
 }
 
-fn test_run(checkout: &str) -> TestRun {
+/// A running suite run over `checkout`, its log a file standing in `dir`, as a real run writes its log before
+/// the record holds the run.
+fn test_run(dir: &std::path::Path, checkout: &str) -> TestRun {
+  let log = dir.join(format!("{}.log", checkout.trim_start_matches('/')));
+
+  std::fs::write(&log, "").unwrap();
+
   TestRun {
     id: 0,
     kind: TestRunKind::Suite,
@@ -103,7 +109,7 @@ fn test_run(checkout: &str) -> TestRun {
     passed_count: 0,
     failed_count: 0,
     skipped_count: 0,
-    log_path: "/logs/suite.log".to_owned(),
+    log_path: log.display().to_string(),
     started_at: now_ms(),
     ended_at: None,
   }
@@ -195,8 +201,8 @@ async fn failures_answer_in_the_error_shape_with_their_codes() {
 async fn the_test_runs_are_the_records() {
   let served = Served::start().await;
   let mut record = served.record();
-  let first = record.begin_test_run(&test_run("/a")).unwrap();
-  let second = record.begin_test_run(&test_run("/b")).unwrap();
+  let first = record.begin_test_run(&test_run(served.dir.path(), "/a")).unwrap();
+  let second = record.begin_test_run(&test_run(served.dir.path(), "/b")).unwrap();
   let client = served.client();
   let all = client.test_runs(&TestRunsQuery::default()).await.unwrap();
   let narrowed = client
@@ -310,7 +316,7 @@ async fn lane_at(served: &Served, at: usize) -> Queue {
 async fn the_stream_carries_each_event_written_after_the_resume() {
   let served = Served::start().await;
   let mut record = served.record();
-  record.begin_test_run(&test_run("/a")).unwrap();
+  record.begin_test_run(&test_run(served.dir.path(), "/a")).unwrap();
   let answer = reqwest::Client::new()
     .get(format!("{}/events?kinds=test-run.created", served.base))
     .bearer_auth(TOKEN)
@@ -322,7 +328,7 @@ async fn the_stream_carries_each_event_written_after_the_resume() {
   assert_eq!(answer.status().as_u16(), 200);
   assert!(answer.headers()["content-type"].to_str().unwrap().starts_with("text/event-stream"));
 
-  record.begin_test_run(&test_run("/b")).unwrap();
+  record.begin_test_run(&test_run(served.dir.path(), "/b")).unwrap();
   let mut answer = answer;
   let mut heard = String::new();
   let began = Instant::now();
