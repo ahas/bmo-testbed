@@ -1531,6 +1531,7 @@ impl Scene {
   fn seed(&self, seeded: &Seeded<'_>) -> i64 {
     let mut record = Record::open(&self.at("testbed-data")).unwrap();
     let started_at = Machine.now_ms() - seeded.hours_ago * 60 * 60 * 1000;
+    let log = self.suite_log();
     let begun = record
       .begin_test_run(&TestRun {
         id: 0,
@@ -1549,7 +1550,7 @@ impl Scene {
         passed_count: 0,
         failed_count: 0,
         skipped_count: 0,
-        log_path: "/logs/suite.log".to_owned(),
+        log_path: log.display().to_string(),
         started_at,
         ended_at: None,
       })
@@ -1564,6 +1565,15 @@ impl Scene {
 
     record.end_test_run(begun.id, &end).unwrap();
     begun.id
+  }
+
+  // The log the seeded run names, written under the scene's data root so its reading still names it.
+  fn suite_log(&self) -> std::path::PathBuf {
+    let log = self.at("testbed-data").join("testbed").join("suite.log");
+
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(&log, "3 passed\n").unwrap();
+    log
   }
 
   // The deployment run against the scene's record with a gate keeping whether it was asked for its suite.
@@ -1605,7 +1615,7 @@ fn a_passed_whole_suite_on_the_commit_from_a_clean_tree_leaves_the_gate_suite_ou
     said(&hands)
   );
   assert!(
-    said(&hands).contains("in /elsewhere/checkout; its log is /logs/suite.log"),
+    said(&hands).contains(&format!("in /elsewhere/checkout; its log is {}", scene.suite_log().display())),
     "{}",
     said(&hands)
   );

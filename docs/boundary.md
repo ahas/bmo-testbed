@@ -300,7 +300,8 @@ bmo-testbed passed [--commit <sha>] [--check] [--json]
   (「Members」), to tell whether a checkout still owes a check or was checked as it stands. A run written
   before the record held the checkouts its set saw is none, whatever its state. It runs nothing and takes no
   turn.
-- Prints one line naming the run: its id, the commit, when it began, its checkout and its log, and for
+- Prints one line naming the run: its id, the commit, when it began, its checkout and its log, or
+  `removed since the run` where the log no longer stands, and for
   `--check` how many checkouts the set saw. **`--json`** prints the test run (「Members」) instead, whose
   `set` names each checkout the set saw, its repository, its head and its since.
 - Exits 0 where such a run stands, 1 where none does, the line saying so, and 2 where its words or the
@@ -357,6 +358,23 @@ bmo-testbed log <log file> [--json]
   each failing test with the unit it stands in. **`--json`:** `passed`, `failed`, `skipped`,
   `verdict`, `failed_units`, `unstarted_units`, and `failures`, each with `test` and `unit`, the unit
   null where the log names none for it. Exits 1 where the log holds a failure.
+
+### `delete-log`
+
+```
+bmo-testbed delete-log <log>… [--json]
+```
+
+- Removes past testbed logs by name: a bare file name read from the data root's `testbed/`, a path read
+  from the directory the verb runs in. **Only a plain `.log` file under the data root's `testbed/`,** its
+  folders among it, is removed: never a link, a repository's file, another service's log, the record or a
+  mark. It runs nothing and takes no turn.
+- **Every name or none:** where any name names no file, a file outside `testbed/` or one that is no log,
+  nothing is removed and each such name is said on standard error with why. Otherwise it prints `removed:`
+  and the absolute path, one line for each log removed. **`--json`:** `removed`, the paths removed, and
+  `refused`, each name with `why`: `missing`, `outside` or `not_log`.
+- A run whose log is removed keeps its row in the record, naming no log (「Members」).
+- Exits 0 once every log named is removed, 1 where a name was refused, and 2 where its words do not read.
 
 ### `wait`
 
@@ -458,7 +476,8 @@ bmo-testbed check dashes <file…> [--write]
   run is printed on standard error once a minute, with or without `--json`. Started outside a held turn, a deployment's or a whole
   run's unit and a placed machine, it is placed first where the machine's placement sends it elsewhere
   (「Placement」) and runs there as that testbed's change check with the same `--since`, `--json` and
-  files; `--log` then names nothing here, and the log is that machine's. Under a failing step it prints
+  files; `--log` then names nothing here, and the log written there is brought here once the check ended,
+  its `log:` line naming the copy (「The placed machine」). Under a failing step it prints
   what failed in that step's output, and a failing check's log is kept apart beside the log, its path on a
   line opening `failing log kept:` before the last line, `log:` (`docs/checks.md`, 「The change check」).
 - **`--checkout`**, given once or more, is the change check over several checkouts (`docs/checks.md`,
@@ -847,6 +866,7 @@ verb's own name, and each noun takes what that verb takes.
 | `test console` | the words `test console` takes | `test console` |
 | `test count` | the words `count` takes | `count` |
 | `test log` | the words `log` takes | `log` |
+| `test delete-log` | the words `delete-log` takes | `delete-log` |
 | `test template` | the words `template` takes | `template` |
 | `test full` | the words `full` takes | `full` |
 | `check` | the words `check` takes | `check` |
@@ -1142,7 +1162,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   its declaration gives, `head`, the commit its `HEAD` stood on, and `since`, the commit its change was read
   from; null for a run of any other kind and for a check written before the record held it), `command` (the words
   run, as one line), `scope` (string or null), `unitName` (the unit it runs in, from `BMO_DEPLOY_UNIT`,
-  or null), `pid`, `state`, `passedCount`, `failedCount`, `skippedCount`, `logPath`, `startedAt`,
+  or null), `pid`, `state`, `passedCount`, `failedCount`, `skippedCount`, `logPath` (empty once
+  the log no longer stands, removed by the prune or by `delete-log`), `startedAt`,
   `endedAt` (null while it runs). `whole` and `clean` are null for a run written before the record held
   them.
   - Its `state` is `running`, then one of `passed`, `failed`, `not-run`, `killed` or `lost`. A run whose
@@ -1169,7 +1190,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **Log line:** `id`, `at`, `text`.
 - **Restart:** `id`, `unitName`, `deploymentId`, `reason`, `at`.
 - **Command run,** what `run`, `check` and `suite` print with `--json` and the running tools answer:
-  `exitCode`, `logPath` (empty for a run placed elsewhere, whose log stands on that machine),
+  `exitCode`, `logPath` (the absolute path of the log here: for a run placed elsewhere the copy brought
+  here, and empty where it could not be brought),
   `waitedMs`, `spentMs`, and `testRunId` (the test run it wrote, or null for a check or a run placed
   elsewhere).
 
@@ -1513,6 +1535,11 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   ended with there. A deployment's gate brings the log of a suite that failed there the same way: it asks
   the suite `--json`, takes the log its last line of standard output names, and names the copy here in its
   reason (`docs/deploy.md`, 「What the deploy run does, in order」).
+- **The run's own log there comes back too.** A line of either stream naming the run's log there — a run's
+  result line, a change check's `log:` line, or the `logPath` of a `--json` command run — is held back until
+  the run has ended; the caller then brings that file as it brings a kept one and passes the line on naming
+  the copy here. A log that cannot be brought is said on standard error with what was answered, and its line
+  names it as `<path> on <machine>, not brought here`, a command run's `logPath` empty.
 - **A machine that cannot be reached passes the run on:** where the machine does not answer, or its
   testbed cannot be brought to the live release, or the machine stops answering while the bench there is
   made ready, the caller says so on a line naming the machine and what it said, and the run goes on down

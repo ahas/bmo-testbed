@@ -253,7 +253,7 @@ standing = "check: {name} still running ({seconds}s so far)"
 # A change check over several checkouts (docs/checks.md, 「The change check over several checkouts」): every line
 # of one checkout's check opened with {repository}, the name its declaration gives; the heading of its part in
 # the set's log; the line naming a failed repository and its failed {steps}, joined; and the set's log file
-# named by `set_log` with {hash} the set's own.
+# named by `set_log` with {hash} the set's own and {stamp} when the run started and its process.
 set_line = "{repository}: {line}"
 # Said on standard error as the set begins: {count} the checkouts it was given, {seats} the wide seats its
 # checkouts share.
@@ -261,7 +261,7 @@ set_open = "check: {count} checkout(s): their reading steps first, then their he
 set_logged = "==== {repository} ({checkout})"
 set_failed = "check FAILED: {repository}: {steps}"
 set_steps_joiner = ", "
-set_log = "check-set-{hash}.log"
+set_log = "check-set-{hash}-{stamp}.log"
 
 # A checkout's declared setup, run before the change check where the checkout is not ready (docs/checks.md,
 # 「The checkout's setup」): {count} the steps run; a failing step's {command} and {end}, its last output's

@@ -338,7 +338,8 @@ flowchart TD
   failing tests, each with the lines its panic left under it where the language reads them, or a
   compiler's errors, at most sixty of them.
 - **The whole output goes to the log,** under `testbed/` in the data root, one file per run, never to
-  the caller's screen. Logs older than a week go when the next run starts.
+  the caller's screen. Logs older than a week go when the next run starts, and `delete-log` removes one
+  by name. A line that names a run's log names one that stands: a run whose log went names none.
 - **Every heavy command says how long it waited and how long it ran.**
 - **A caller that wants them written down names a file in `BMO_TESTBED_TIMES`:** every turn taken
   under it adds one line there: the command, its lane, its wait and its run. A static check reads its
@@ -377,9 +378,9 @@ flowchart TD
   package script or a browser test among them; a whole run of the suite; `test`, `check` and `clippy`
   through `bmo-testbed cargo`, which run there as the same verb of that machine's testbed; and the change
   check, `bmo-testbed check` with no part named, which is placed whole and runs there as that machine's
-  own change check over the same commit and open files, its steps in that machine's turn, its log staying
-  on that machine and named in the lines that come back, and a failing log it keeps there brought here
-  (below). The commit its `--since` names is resolved here and handed over as the commit itself, since a name such as `origin/main` names a commit only in this
+  own change check over the same commit and open files, its steps in that machine's turn, its log brought
+  here once it ended and named in the lines that come back as the copy here, and a failing log it keeps
+  there brought here (below). The commit its `--since` names is resolved here and handed over as the commit itself, since a name such as `origin/main` names a commit only in this
   checkout and the bench there holds none of its references.
 - **A change check over several checkouts is placed whole as one set** (`docs/checks.md`, 「The change
   check over several checkouts」): every checkout laid in one bench there at the place it has under this
@@ -450,6 +451,9 @@ flowchart TD
   copy here, that it was brought. A caller, or a close that runs the check, reads what failed in full
   without reaching that machine. A copy that cannot be made is said on a line naming what `ssh` answered,
   and changes nothing of the run's result.
+- **Every log path a placed run prints is one of this machine.** The run's own log there is brought the
+  same way once the run has ended, and the line that names it, held back until then, names the copy; a log
+  that cannot be brought is named as that machine's, never as a path here.
 - **An outage is told once, and its end once.** The first run that gives up on a machine sends
   `placed-unreachable`, and the runs that give up after it in the same outage send nothing more; the first
   process that finds the machine answering again sends `placed-recovered`. Both go to the machine's own

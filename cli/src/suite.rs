@@ -7,6 +7,7 @@ use std::path::Path;
 use bmo_testbed_core::answer::{Cut, cap_items};
 use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::events::Hook;
+use bmo_testbed_core::logs::shown_log;
 use bmo_testbed_core::placement::{PlaceAsk, runs_here};
 use bmo_testbed_core::policy::count::COUNT;
 use bmo_testbed_core::policy::fill_marks;
@@ -153,7 +154,7 @@ pub fn passed(args: &PassedArgs) -> u8 {
           ("when", &iso(run.started_at)),
           ("checkout", &run.checkout),
           ("count", &run.set.as_ref().map_or(0, Vec::len).to_string()),
-          ("log", &run.log_path),
+          ("log", &shown_log(&run.log_path)),
         ],
       )
     );
@@ -167,7 +168,7 @@ pub fn passed(args: &PassedArgs) -> u8 {
           ("commit", &short(&commit)),
           ("when", &iso(run.started_at)),
           ("checkout", &run.checkout),
-          ("log", &run.log_path),
+          ("log", &shown_log(&run.log_path)),
         ],
       )
     );

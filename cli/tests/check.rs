@@ -475,6 +475,41 @@ fn the_change_check_sets_a_fresh_checkout_up_once() {
   assert_eq!(git(&alpha, &["status", "--porcelain"]), "");
 }
 
+// "the log a check names stands once it ended, and a later run of the checkout writes a log of its own, so it never
+// writes over the log an earlier run named"
+#[test]
+fn the_log_a_check_names_stands_after_it_and_a_later_run_leaves_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("alpha");
+  let data = dir.join("data");
+
+  set_checkout(
+    &alpha,
+    "testbed = 0\nname = \"alpha\"\n\n[[check.step]]\nid = \"alpha-step\"\ncommand = \"sh -c 'echo alpha ran'\"\n",
+  );
+
+  let check = || ran(testbed(&alpha, &data, &["check"]).env("BMO_TESTBED_PLACED", "1"));
+  let named = |done: &crate::stand::Ran| {
+    let last = done.out.lines().last().unwrap_or_default();
+
+    std::path::PathBuf::from(
+      last.strip_prefix("log: ").unwrap_or_else(|| panic!("{}\n{}", done.out, done.err)),
+    )
+  };
+  let first = check();
+  let first_log = named(&first);
+  let first_text = std::fs::read_to_string(&first_log).unwrap();
+  let again = check();
+  let again_log = named(&again);
+
+  assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+  assert!(first_log.starts_with(data.join("testbed")), "{first_log:?}");
+  assert!(again_log.is_file(), "{again_log:?}");
+  assert_ne!(first_log, again_log);
+  assert_eq!(std::fs::read_to_string(&first_log).unwrap(), first_text);
+}
+
 // "a failed setup is no failed test": nothing runs and no test run is kept, the check ends 75 naming the line
 // and how it ended, under the repository's name in a set, and a `--json` command run carries 75
 #[test]

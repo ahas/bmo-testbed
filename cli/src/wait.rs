@@ -12,11 +12,12 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use bmo_testbed_client::TestRunState;
+use bmo_testbed_core::logs::shown_log;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::wait::WAIT;
 use bmo_testbed_core::process::{process_alive, process_state};
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
-use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root, local_path};
+use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_record::Record;
 use serde_json::Value;
 
@@ -117,7 +118,7 @@ fn run(id: i64, bound: Duration) -> u8 {
                 ("failed", &one.failed_count.to_string()),
                 ("skipped", &one.skipped_count.to_string()),
                 ("code", &code.to_string()),
-                ("log", &local_path(Path::new(&one.log_path)).to_string_lossy()),
+                ("log", &shown_log(&one.log_path)),
               ],
             )
           );

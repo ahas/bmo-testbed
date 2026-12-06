@@ -17,6 +17,7 @@ pub struct UsageWords {
   pub toolchain: String,
   pub count: String,
   pub log: String,
+  pub delete_log: String,
   pub template: String,
   pub check: String,
   pub imports: String,
@@ -104,6 +105,16 @@ pub struct LogWords {
   pub joiner: String,
   pub unit: String,
   pub how: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteLogWords {
+  pub removed: String,
+  pub missing: String,
+  pub outside: String,
+  pub not_log: String,
+  pub nothing: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -227,6 +238,7 @@ pub struct Verbs {
   pub classify: ClassifyWords,
   pub own: OwnWords,
   pub log: LogWords,
+  pub delete_log: DeleteLogWords,
   pub check: CheckWords,
   pub dashes: DashesWords,
   pub imports: ImportsWords,

@@ -351,7 +351,7 @@ fn output_of(
   let said = times.with_extension("out");
   let failed = times.with_extension("err");
   let watched = if silence.is_some() { vec![said.clone(), failed.clone()] } else { Vec::new() };
-  let watch = Watch::new(Output::Files(watched), silence.unwrap_or_default());
+  let watch = Watch::new(Output::Taken(watched), silence.unwrap_or_default());
   let done = std::fs::File::create(&said)
     .and_then(|out| Ok((out, std::fs::File::create(&failed)?)))
     .and_then(|(out, errors)| {

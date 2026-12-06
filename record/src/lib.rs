@@ -146,10 +146,14 @@ fn text_of(member: &impl Serialize) -> Result<String, String> {
 }
 
 /// A test run as it reads now: one still running whose process is gone is gone, until the next writing
-/// matches it to the machine and ends it.
+/// matches it to the machine and ends it; one whose log no longer stands names no log.
 fn test_run_now(mut run: TestRun, process_start: Option<&str>) -> TestRun {
   if run.state == TestRunState::Running && !process_named(run.pid, process_start, run.started_at) {
     run.state = TestRunState::Gone;
+  }
+  // A log removed since the run, by the prune or by `delete-log`, is named by no reader.
+  if !run.log_path.is_empty() && !Path::new(&run.log_path).is_file() {
+    run.log_path.clear();
   }
   run
 }

@@ -133,7 +133,7 @@ data_root = "{runtime}"
         passed_count: 0,
         failed_count: 0,
         skipped_count: 0,
-        log_path: "/logs/close-suite.log".to_owned(),
+        log_path: self.suite_log().display().to_string(),
         started_at,
         ended_at: None,
       })
@@ -148,6 +148,15 @@ data_root = "{runtime}"
 
     record.end_test_run(begun.id, &end).unwrap();
     begun.id
+  }
+
+  // The log the suite run written before kept, which stands under the scene's data root.
+  fn suite_log(&self) -> PathBuf {
+    let log = self.data.join("testbed/close-suite.log");
+
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(&log, "ok\n").unwrap();
+    log
   }
 
   // How many runs of the suite the record holds.
@@ -241,7 +250,11 @@ fn a_passed_whole_suite_on_the_commit_leaves_the_gate_suite_out() {
     "{}",
     done.out
   );
-  assert!(done.out.contains("its log is /logs/close-suite.log"), "{}", done.out);
+  assert!(
+    done.out.contains(&format!("its log is {}", scene.suite_log().display())),
+    "{}",
+    done.out
+  );
   assert_eq!(scene.suite_runs(), 1, "{}", done.err);
   assert!(scene.deployed(), "{}", done.err);
 }

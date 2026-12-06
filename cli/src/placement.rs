@@ -543,7 +543,9 @@ fn passed_on(from: impl Read, placed: Option<&PlacedRun>, kept: Option<&KeptTher
         kept.hear(&line);
       }
 
-      let _ = to.write_all(&line).and_then(|()| to.flush());
+      if !kept.is_some_and(|kept| kept.hold(&line, false)) {
+        let _ = to.write_all(&line).and_then(|()| to.flush());
+      }
     }
 
     line.clear();
@@ -563,7 +565,7 @@ fn passed_out(from: impl Read, kept: &KeptThere) {
     kept.hear(&line);
     kept.last_said(&line);
 
-    if writing {
+    if writing && !kept.hold(&line, true) {
       writing = to.write_all(&line).and_then(|()| to.flush()).is_ok();
     }
 
@@ -571,12 +573,47 @@ fn passed_out(from: impl Read, kept: &KeptThere) {
   }
 }
 
-// The failing logs a far run's output named as kept there, gathered as its lines pass, each once, and the last
-// line its standard output gave that was not blank, which a verb asked `--json` answers on.
+// The failing logs a far run's output named as kept there, gathered as its lines pass, each once; the last
+// line its standard output gave that was not blank, which a verb asked `--json` answers on; and the lines naming
+// the run's own log there, held back until the log is brought here and the line can name the copy.
 #[derive(Debug, Default)]
 struct KeptThere {
   paths: Mutex<Vec<String>>,
   last: Mutex<Option<String>>,
+  held: Mutex<Vec<HeldLine>>,
+}
+
+// A line of the far run's output naming its log there: the stream it came on, the line, and the file there.
+#[derive(Debug, Clone)]
+struct HeldLine {
+  out: bool,
+  line: String,
+  far: String,
+}
+
+impl HeldLine {
+  // The line naming the copy here where the log was brought, and the file there, said as standing on that
+  // machine, where it was not; a `--json` command run names no log for one not brought, as for any run placed
+  // elsewhere.
+  fn rewritten(&self, here: Option<&Path>, machine: &str) -> String {
+    if let Ok(serde_json::Value::Object(mut run)) = serde_json::from_str(self.line.trim()) {
+      let path = here.map_or_else(String::new, |here| here.display().to_string());
+
+      run.insert("logPath".to_owned(), serde_json::Value::String(path));
+      return serde_json::Value::Object(run).to_string();
+    }
+
+    let named = here.map_or_else(
+      || fill_marks(&LANES.placed.run_log_there, &[("far", &self.far), ("machine", machine)]),
+      |here| here.display().to_string(),
+    );
+    let line = self.line.trim_end();
+
+    match line.rfind(&self.far) {
+      Some(at) => format!("{}{named}{}", &line[..at], &line[at + self.far.len()..]),
+      None => line.to_owned(),
+    }
+  }
 }
 
 impl KeptThere {
@@ -588,6 +625,24 @@ impl KeptThere {
     if !paths.contains(&path) {
       paths.push(path);
     }
+  }
+
+  // Holds back a line naming the run's own log there, `out` where it came on standard output; whether it was.
+  fn hold(&self, line: &[u8], out: bool) -> bool {
+    let line = String::from_utf8_lossy(line).into_owned();
+    let Some(far) = run_log_named(&line) else { return false };
+
+    self
+      .held
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .push(HeldLine { out, line, far });
+    true
+  }
+
+  // The lines held back, in the order they came.
+  fn held(&self) -> Vec<HeldLine> {
+    self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
   }
 
   // Notes a line of standard output as the last one, where it is not blank.
@@ -619,6 +674,33 @@ fn kept_named(line: &str) -> Option<String> {
   let path = line[at + before.len()..].strip_suffix(after)?;
 
   (!path.is_empty()).then(|| path.to_owned())
+}
+
+// The run's own log a line of a far run's output names: a run's result line, a change check's `log:` line, or
+// the `logPath` of a `--json` command run; none for any other line, or one naming no absolute path.
+fn run_log_named(line: &str) -> Option<String> {
+  let trimmed = line.trim();
+
+  if trimmed.starts_with('{') {
+    let run: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    let path = run.get("logPath")?.as_str()?;
+
+    return path.starts_with('/').then(|| path.to_owned());
+  }
+
+  named_after(&LANES.run.line, "{log}", trimmed)
+    .or_else(|| named_after(&SUITE.check.log, "{path}", trimmed))
+}
+
+// The absolute path a line gives where the policy's `template` puts `mark`, read after the words that stand
+// right before the mark in it; none where the line holds no such path.
+fn named_after(template: &str, mark: &str, line: &str) -> Option<String> {
+  let (before, after) = template.split_once(mark)?;
+  let before = before.rsplit('}').next().unwrap_or(before);
+  let at = line.rfind(before)?;
+  let path = line[at + before.len()..].strip_suffix(after)?;
+
+  path.starts_with('/').then(|| path.to_owned())
 }
 
 // A run the placed machine dropped: the line saying so, and the code of a run not run.
@@ -1966,6 +2048,21 @@ impl MachinePlacement {
       FarEnd::Broken => Vec::new(),
     };
 
+    // Each line naming the run's own log there names the copy brought here instead, once the run ended.
+    for held in kept.held() {
+      let here = match end {
+        FarEnd::Ended(_) => self.bring_run_log(&held.far),
+        FarEnd::Broken => None,
+      };
+      let line = held.rewritten(here.as_deref(), self.settings.label());
+
+      if held.out {
+        println!("{line}");
+      } else {
+        eprintln!("{line}");
+      }
+    }
+
     FarRun {
       end,
       last_line: kept.last(),
@@ -1996,6 +2093,26 @@ impl MachinePlacement {
         None
       }
     }
+  }
+
+  // A run's own log read from the machine and written under this machine's data root as `bring` writes a kept
+  // one: the copy here, or none, said on standard error, where it could not be read there or written here.
+  fn bring_run_log(&self, far: &str) -> Option<PathBuf> {
+    let machine = self.settings.label();
+    let dir = self.data_root.join("testbed").join("placed").join(machine);
+
+    self
+      .brought(far, &dir)
+      .inspect_err(|said| {
+        eprintln!(
+          "{}",
+          fill_marks(
+            &LANES.placed.run_log_unbrought,
+            &[("machine", machine), ("far", far), ("said", said)]
+          )
+        );
+      })
+      .ok()
   }
 
   // One failing log read from the machine and written into `dir` by its own name: the copy's path, or what was

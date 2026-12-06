@@ -30,6 +30,7 @@ fn the_nouns_are_printed_one_a_line() {
       "test console",
       "test count",
       "test log",
+      "test delete-log",
       "test template",
       "test full",
       "check",

@@ -6,9 +6,10 @@ use std::fs::File;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Instant, SystemTime};
 
 use crate::languages::{Language, PLAIN, Tally, failures_of_log, tally_of_log};
+use crate::logs::{prune_logs, run_stamp};
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::queue::now_ms;
@@ -110,25 +111,6 @@ pub struct RunAsk<'a> {
   pub silence: Silence,
 }
 
-// The logs older than the days the policy keeps them, taken away as the next run starts.
-fn prune_logs(dir: &Path, now: SystemTime) {
-  let keep = Duration::from_secs(LANES.numbers.log_keep_days * 24 * 60 * 60);
-
-  for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-    let old = entry
-      .metadata()
-      .and_then(|meta| meta.modified())
-      .ok()
-      .and_then(|modified| now.duration_since(modified).ok())
-      .is_some_and(|age| age > keep);
-
-    // Taken by another run's prune between the listing and the look, where it fails.
-    if old {
-      let _ = std::fs::remove_file(entry.path());
-    }
-  }
-}
-
 // A line added at the end of a run's log. A log that cannot be written to keeps what it has, and the line
 // still stands under the result.
 fn append_line(log: &Path, line: &str) {
@@ -142,10 +124,7 @@ fn append_line(log: &Path, line: &str) {
 
 /// A run's log, named by when it started, what runs it and this process.
 pub fn log_name(started_ms: i64, language: &str) -> String {
-  let at = chrono::DateTime::from_timestamp_millis(started_ms)
-    .map_or_else(|| started_ms.to_string(), |at| at.format("%Y-%m-%dT%H-%M-%S-%3fZ").to_string());
-
-  format!("{at}-{language}-{}.log", std::process::id())
+  format!("{}-{language}-{}.log", run_stamp(started_ms), std::process::id())
 }
 
 /// The command run in its turn, wide, until it ends or falls silent, its output into a log of its own; or the

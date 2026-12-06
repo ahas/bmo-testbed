@@ -20,6 +20,7 @@ passed    the passed run of the whole suite on a commit this machine's record ho
 toolchain the toolchains the checkout is built and tested with, each language's own answer
 count     the tests a range removed, each accounted for or not, and the tests the tree holds
 log       what a suite's or a single run's log came to
+delete-log  past testbed logs under the data root removed by name, every name or none
 template  the suite's template database made, dropped or swept
 check     the check of a change, or one of the quick checks
 imports   the relative imports a move left broken, and where they go
@@ -149,6 +150,15 @@ anything failed or never started, or where the log holds no summary.
 
 --json  passed, failed, skipped, verdict, failed_units, unstarted_units and failures, each with its
         test and unit (docs/boundary.md)"""
+delete_log = """
+usage: {verb} delete-log <log>… [--json]
+
+Removes each testbed log named, a bare file name read from the data root's testbed/ and a path read
+from the directory the verb runs in, and touches nothing else: only a plain .log file under the
+data root's testbed/ is removed, never a repository's file or another service's. Where any name
+names no such log, nothing is removed. Exits 1 then, and 0 once every log named is removed.
+
+--json  removed, the paths removed, and refused, each name with why: missing, outside or not_log"""
 template = """
 usage: {verb} template make|drop|sweep <name>
 
@@ -426,6 +436,14 @@ count = "{name} {count}"
 joiner = " · "
 unit = "names"
 how = "read the log itself for the rest."
+
+# What `delete-log` says: {path} a log removed, {name} a name given, {dir} the folder logs stand under.
+[delete_log]
+removed = "removed: {path}"
+missing = "{name}: no file stands there"
+outside = "{name}: stands outside {dir}, which holds the testbed's logs"
+not_log = "{name}: not a plain .log file"
+nothing = "nothing removed"
 
 # What `check` and its parts say: {why} what a change or a part came to, {part} a quick check the
 # declaration does not enable, {ledger} the ledger settled, {lowered} and {kept} its files.

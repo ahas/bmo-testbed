@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use bmo_testbed_core::declaration::{Repository, Test};
 use bmo_testbed_core::languages::{LANGUAGES, failures_of_log, tally_of_log};
+use bmo_testbed_core::logs::{logs_dir, run_stamp};
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
@@ -902,12 +903,17 @@ pub fn run_step(root: &Path, step: &Step) -> TimedRun {
   done
 }
 
-/// Where a call's log goes unless it is named: one file per checkout under the data root's `testbed/`, named
-/// by the checkout's folder and its path, so two checkouts of one folder name never share a log.
-pub fn default_log(data_root: &Path, root: &Path) -> PathBuf {
+/// Where a call's log goes unless it is named: one file per run under the data root's `testbed/`, named by the
+/// checkout's folder and its path, so two checkouts of one folder name never share a log, and by when the run
+/// started and its process, so a later run never writes over the log an earlier one named.
+pub fn default_log(data_root: &Path, root: &Path, started_ms: i64) -> PathBuf {
   let (folder, hash) = checkout_names(root);
 
-  data_root.join("testbed").join(format!("check-{folder}-{hash}.log"))
+  logs_dir(data_root).join(format!(
+    "check-{folder}-{hash}-{}-{}.log",
+    run_stamp(started_ms),
+    std::process::id()
+  ))
 }
 
 /// What a file kept for one checkout under the data root is named by: the checkout's folder name and the
@@ -922,8 +928,9 @@ pub fn checkout_names(root: &Path) -> (String, String) {
 }
 
 /// Where a change check over several checkouts keeps its one log unless it is named: under the data root's
-/// `testbed/`, named by the set's checkouts in their order, so another set never shares it.
-pub fn default_set_log(data_root: &Path, roots: &[PathBuf]) -> PathBuf {
+/// `testbed/`, named by the set's checkouts in their order, so another set never shares it, and by when the
+/// run started and its process, so a later run never writes over it.
+pub fn default_set_log(data_root: &Path, roots: &[PathBuf], started_ms: i64) -> PathBuf {
   let joined = roots
     .iter()
     .map(|root| root.to_string_lossy().into_owned())
@@ -931,7 +938,7 @@ pub fn default_set_log(data_root: &Path, roots: &[PathBuf]) -> PathBuf {
     .join("\n");
   let hash = format!("{:x}", Sha256::digest(joined.as_bytes()));
 
-  data_root
-    .join("testbed")
-    .join(fill_shown(&SUITE.check.set_log, &[("hash", &&hash[..8])]))
+  let stamp = format!("{}-{}", run_stamp(started_ms), std::process::id());
+
+  logs_dir(data_root).join(fill_shown(&SUITE.check.set_log, &[("hash", &&hash[..8]), ("stamp", &stamp)]))
 }

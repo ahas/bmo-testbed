@@ -67,12 +67,44 @@ fn own_pid() -> i64 {
   i64::from(std::process::id())
 }
 
+// "a log removed since its run is named by no reader": the run read back names no log once its file is gone
+#[test]
+fn a_test_run_whose_log_was_removed_reads_back_naming_no_log() {
+  let dir = tempfile::tempdir().unwrap();
+  let log = dir.path().join("one.log");
+  let mut record = Record::open(dir.path()).unwrap();
+
+  std::fs::write(&log, "done\n").unwrap();
+
+  let begun = record
+    .begin_test_run(&TestRun {
+      log_path: log.display().to_string(),
+      ..test_run("/checkout", own_pid())
+    })
+    .unwrap();
+
+  assert_eq!(record.test_run(begun.id).unwrap().unwrap().log_path, log.display().to_string());
+
+  std::fs::remove_file(&log).unwrap();
+
+  assert_eq!(record.test_run(begun.id).unwrap().unwrap().log_path, "");
+}
+
 // "a test run is written running with its own id, and ended with its counts, an event for each"
 #[test]
 fn a_test_run_is_written_running_then_ended_with_an_event_for_each() {
   let dir = tempfile::tempdir().unwrap();
+  let log = dir.path().join("one.log");
   let mut record = Record::open(dir.path()).unwrap();
-  let begun = record.begin_test_run(&test_run("/checkout", own_pid())).unwrap();
+
+  std::fs::write(&log, "done\n").unwrap();
+
+  let begun = record
+    .begin_test_run(&TestRun {
+      log_path: log.display().to_string(),
+      ..test_run("/checkout", own_pid())
+    })
+    .unwrap();
 
   assert!(record_path(dir.path()).is_file());
   assert!(begun.id > 0);

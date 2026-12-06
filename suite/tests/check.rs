@@ -1056,15 +1056,15 @@ fn a_change_to_test_files_alone_runs_their_targets_and_modules_and_any_other_pat
 }
 
 #[test]
-fn a_log_left_unnamed_is_one_file_per_checkout_under_the_data_root() {
+fn a_log_left_unnamed_is_one_file_per_run_of_a_checkout_under_the_data_root() {
   let data = Path::new("/data");
-  let one = default_log(data, Path::new("/repos/a/sample"));
-  let other = default_log(data, Path::new("/repos/b/sample"));
+  let one = default_log(data, Path::new("/repos/a/sample"), 1_000);
+  let other = default_log(data, Path::new("/repos/b/sample"), 1_000);
 
   assert_ne!(one, other);
   assert_eq!(one.parent(), Some(data.join("testbed").as_path()));
   assert!(one.file_name().unwrap().to_string_lossy().starts_with("check-sample-"));
-  assert_eq!(default_log(data, Path::new("/repos/a/sample")), one);
+  assert_ne!(default_log(data, Path::new("/repos/a/sample"), 2_000), one);
 }
 
 // "a test file runs where it ... is one a `[[test.reads]]` table names whose paths a changed path matches"

@@ -13,6 +13,7 @@ pub mod close_line;
 pub mod declaration;
 pub mod events;
 pub mod languages;
+pub mod logs;
 pub mod main_branch;
 pub mod memory;
 pub mod open_files;

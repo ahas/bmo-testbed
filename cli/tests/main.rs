@@ -3,6 +3,7 @@ mod check;
 mod classify;
 mod close_line;
 mod console;
+mod delete_log;
 mod dependents;
 mod deploy_gate;
 mod deploy_history;

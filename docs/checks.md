@@ -401,8 +401,9 @@
   as the step lasts, and a caller watching its output could not tell it from a hung one. The line says
   nothing of the step's health, which is why every step is watched for silence: a silent step is ended by
   the check itself, never left to a watcher above it, which hears the check speak all the while.
-- **All the output goes to one log,** one per checkout under the data root's `testbed/` unless `--log`
-  names another, written afresh by every run. What it prints is a line per step with its outcome and times,
+- **All the output goes to one log,** one per run under the data root's `testbed/` unless `--log` names
+  another, named by the checkout and by when the run started, so a later run never writes over the log an
+  earlier one named. What it prints is a line per step with its outcome and times,
   and the tests' totals and failures as the `log` verb reads them where test files ran.
 - **Under a failing step stands what failed,** read out of the step's own output by every language at once,
   for a crate's tests, a project's or a tool's check and a static step alike: its totals where a language
@@ -411,15 +412,14 @@
   the policy names, and those left to the log are counted in a line of their own. The failing test files'
   own step is the `log` verb's to name.
 - **A failing check's log is kept apart** beside the log, named as the log is with `failed` before its
-  extension, so the next run of the checkout, which writes the log afresh, leaves it; only the next failing
-  run replaces it. The check says where it is kept on a line before the log's own last line. A placed change
+  extension. The check says where it is kept on a line before the log's own last line. A placed change
   check keeps it on the machine it ran on, and its lines, which come back, carry what failed and that path;
   the machine that placed it then brings the file here and names the copy on a line of its own
   (`docs/testbed.md`, 「A run on another machine」).
 - **Every log path a check prints is an absolute path of the machine that prints it:** the data root is
   expanded to an absolute path as the verb reads it (`BMO_DATA_DIR`, else under the home directory), and
   the `failing log kept:` and `log:` lines name the file under it whole, never a path the caller has to
-  work out the standing of.
+  work out the standing of. A placed check's `log:` line names the copy of its log brought here.
 - **It ends 1 where any step failed, 2 where the change could not be read,** and 75 where the checkout's
   setup failed (「The checkout's setup」).
 
@@ -499,7 +499,7 @@
   says. It opens with one line naming how many checkouts it was given and how many of them may be under way
   at once. Each checkout writes its own log as the check of one checkout does, and the set writes one log
   holding every checkout's log, each added as that checkout ends, under the data root's `testbed/` named for
-  the set unless `--log` names another.
+  the set and by when the run started unless `--log` names another.
 - **The last lines name what failed:** a line for each repository with a failed step, in the order the
   checkouts were given, naming the repository and every step of it that failed; then, where any failed, the
   set's log kept apart as one checkout's is, on its `failing log kept:` line; and last the set's `log:` line.

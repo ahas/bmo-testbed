@@ -62,6 +62,9 @@ pub enum Output {
   /// Regular files, each read through its path: a link under `/proc/self/fd` reads as the file it stands
   /// for, even one taken away since. None of them means nothing is watched.
   Files(Vec<PathBuf>),
+  /// Files of the command's own, watched as `Files` are, whose content is taken elsewhere and which are
+  /// removed once it ends: named as its output, never by paths that will not stand.
+  Taken(Vec<PathBuf>),
   /// Pipes, counted as their readers take from them.
   Read(Arc<AtomicU64>),
 }
@@ -84,14 +87,14 @@ impl Output {
   /// Whether there is anything to watch.
   pub fn watched(&self) -> bool {
     match self {
-      Self::Files(paths) => !paths.is_empty(),
+      Self::Files(paths) | Self::Taken(paths) => !paths.is_empty(),
       Self::Read(_) => true,
     }
   }
 
   fn size(&self) -> u64 {
     match self {
-      Self::Files(paths) => paths
+      Self::Files(paths) | Self::Taken(paths) => paths
         .iter()
         .filter_map(|path| std::fs::metadata(path).ok())
         .map(|meta| meta.len())
@@ -119,7 +122,7 @@ impl Output {
 
         named.join(", ")
       }
-      Self::Read(_) => LANES.silence.piped.clone(),
+      Self::Taken(_) | Self::Read(_) => LANES.silence.piped.clone(),
     }
   }
 }

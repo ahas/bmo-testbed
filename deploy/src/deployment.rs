@@ -19,6 +19,7 @@ use bmo_testbed_client::{DeploymentRollback, TestRun};
 use bmo_testbed_core::cargo_lock::align_path_packages;
 use bmo_testbed_core::declaration::{Declaration, DeployStep, Phase, Repository};
 use bmo_testbed_core::events::{Event, Hook};
+use bmo_testbed_core::logs::shown_log;
 use bmo_testbed_core::policy::declaration::DECLARATION;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
@@ -342,7 +343,7 @@ pub fn suite_left_out(passed: &SuitePassed) -> String {
       ("when", &iso(run.started_at)),
       ("checkout", &run.checkout),
       ("on", &on),
-      ("log", &run.log_path),
+      ("log", &shown_log(&run.log_path)),
     ],
   )
 }

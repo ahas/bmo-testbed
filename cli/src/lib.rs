@@ -9,6 +9,7 @@ pub mod check;
 pub mod classify;
 pub mod close_line;
 pub mod console;
+pub mod delete_log;
 pub mod dependents;
 pub mod deploy;
 pub mod deploy_history;
@@ -54,8 +55,8 @@ use crate::classify::{TakesTurn, answer, heavy_command};
 use crate::placement::{HttpPlacement, MachinePlacement, MachineSettings, MachineState, Ordered};
 use crate::recorded::{Recorded, command_run};
 use crate::words::{
-  CargoArgs, CargoWord, ClassifyArgs, CountArgs, CrateTestsWord, DeployArgs, DeployWord, LogArgs,
-  PlacedArgs, RunArgs, TestArgs, TestWord, Verb,
+  CargoArgs, CargoWord, ClassifyArgs, CountArgs, CrateTestsWord, DeleteLogArgs, DeployArgs, DeployWord,
+  LogArgs, PlacedArgs, RunArgs, TestArgs, TestWord, Verb,
 };
 
 /// The placement a run started in a directory asks: kept here where its environment sets a variable the
@@ -391,12 +392,17 @@ fn run_log(args: LogArgs) -> u8 {
   suite::log(&args, &own::called_from()).print()
 }
 
+fn run_delete_log(args: &DeleteLogArgs) -> u8 {
+  delete_log::delete_log(args, &data_root(), &own::called_from()).print()
+}
+
 fn run_test(args: TestArgs) -> u8 {
   match args.word {
     TestWord::Suite(args) => suite::suite(args),
     TestWord::Console(args) => console::console(args),
     TestWord::Count(args) => run_count(args),
     TestWord::Log(args) => run_log(args),
+    TestWord::DeleteLog(args) => run_delete_log(&args),
     TestWord::Template(args) => suite::template(&args),
     TestWord::Full(args) => full::full(&args),
   }
@@ -483,6 +489,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
     Verb::Toolchain(args) => suite::toolchain(&args),
     Verb::Count(args) => run_count(args),
     Verb::Log(args) => run_log(args),
+    Verb::DeleteLog(args) => run_delete_log(&args),
     Verb::Wait(args) => wait::wait(args),
     Verb::Template(args) => suite::template(&args),
     Verb::Setup(args) => check::setup(&args),

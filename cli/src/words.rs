@@ -42,6 +42,9 @@ pub enum Verb {
   Toolchain(ToolchainArgs),
   Count(CountArgs),
   Log(LogArgs),
+  /// Past testbed logs under the data root removed by name, every name or none (docs/boundary.md,
+  /// 「`delete-log`」).
+  DeleteLog(DeleteLogArgs),
   /// The one waiting device: a run, an agency run, a log line, or a process, waited out (docs/boundary.md,
   /// 「`wait`」).
   Wait(WaitArgs),
@@ -414,6 +417,14 @@ pub struct LogArgs {
   pub json: bool,
 }
 
+#[derive(Debug, Args)]
+pub struct DeleteLogArgs {
+  #[arg(required = true, value_parser = named)]
+  pub names: Vec<String>,
+  #[arg(long)]
+  pub json: bool,
+}
+
 /// `wait`: the one waiting device, one of four things waited out (docs/boundary.md, 「`wait`」).
 #[derive(Debug, Args)]
 #[command(disable_help_subcommand = true)]
@@ -613,6 +624,7 @@ pub enum TestWord {
   Console(ConsoleArgs),
   Count(CountArgs),
   Log(LogArgs),
+  DeleteLog(DeleteLogArgs),
   Template(TemplateArgs),
   Full(FullArgs),
 }
@@ -817,6 +829,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     .mut_subcommand("toolchain", |verb| verb.override_help(usage(&said.toolchain)))
     .mut_subcommand("count", |verb| verb.override_help(usage(&said.count)))
     .mut_subcommand("log", |verb| verb.override_help(usage(&said.log)))
+    .mut_subcommand("delete-log", |verb| verb.override_help(usage(&said.delete_log)))
     .mut_subcommand("wait", |verb| {
       ["run", "agent", "log", "process"]
         .iter()
@@ -875,6 +888,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
         .mut_subcommand("console", |word| word.override_help(usage(&CONSOLE.words.usage)))
         .mut_subcommand("count", |word| word.override_help(usage(&said.count)))
         .mut_subcommand("log", |word| word.override_help(usage(&said.log)))
+        .mut_subcommand("delete-log", |word| word.override_help(usage(&said.delete_log)))
         .mut_subcommand("template", |word| word.override_help(usage(&said.template)))
         .mut_subcommand("full", |word| word.override_help(usage(&said.full)))
     });

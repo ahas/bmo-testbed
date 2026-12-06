@@ -3,15 +3,17 @@
 //! the suite crate's; this is the verb's side of them.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use bmo_testbed_client::{SeenCheckout, TestRunKind};
 use bmo_testbed_core::answer::{Cut, cap_items};
 use bmo_testbed_core::declaration::{QuickCheck, Repository, root_of};
+use bmo_testbed_core::logs::{logs_dir, prune_logs};
 use bmo_testbed_core::placement::{PlaceAsk, SetAsk, runs_here};
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
+use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_suite::check::{
@@ -213,7 +215,10 @@ fn set_change(words: &[String], log: Option<PathBuf>, json: bool, env: &Env) -> 
 fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, env: &Env) -> u8 {
   let said = &VERBS.check;
   let started = Instant::now();
+  let started_ms = now_ms();
   let data = data_root();
+
+  prune_logs(&logs_dir(&data), SystemTime::now());
   let mut members = Vec::with_capacity(read.len());
   // What the set saw, by repository name and the commits it stood on: every checkout's run is kept with it, so
   // a later close can tell what a pass was read against (docs/checks.md, 「The change check over several
@@ -244,7 +249,7 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
     });
     members.push(SetMember {
       command: checkout_words([(repo.root.display().to_string(), &since)], false).join(" "),
-      log: default_log(&data, &repo.root),
+      log: default_log(&data, &repo.root, started_ms),
       repo,
       plan,
     });
@@ -269,7 +274,7 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
   }
 
   let roots: Vec<PathBuf> = members.iter().map(|member| member.repo.root.clone()).collect();
-  let log = log.map_or_else(|| default_set_log(&data, &roots), |log| called_from().join(log));
+  let log = log.map_or_else(|| default_set_log(&data, &roots, started_ms), |log| called_from().join(log));
 
   if let Some(dir) = log.parent() {
     let _ = std::fs::create_dir_all(dir);
@@ -408,7 +413,11 @@ fn change(
     eprintln!("{}", fill_marks(&said.server_down, &[("why", &why)]));
   }
 
-  let log = log.map_or_else(|| default_log(&data_root(), &repo.root), |log| called_from().join(log));
+  let data = data_root();
+
+  prune_logs(&logs_dir(&data), SystemTime::now());
+
+  let log = log.map_or_else(|| default_log(&data, &repo.root, now_ms()), |log| called_from().join(log));
 
   if let Some(dir) = log.parent() {
     let _ = std::fs::create_dir_all(dir);

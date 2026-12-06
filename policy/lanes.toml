@@ -145,6 +145,10 @@ loaded = "loaded: {load} on {threads} threads, at or above {percent}%"
 # machine, {path} the copy here; or not, {far} the file there and {said} what was answered.
 log_brought = "testbed: the failing log kept on {machine} is brought here: {path}"
 log_unbrought = "testbed: the failing log kept on {machine} at {far} could not be brought here: {said}"
+# A placed run's own log, brought here once the run ended so the line naming it names the copy: or not, said
+# with {far} the file there and {said} what was answered; the line then names the file as `run_log_there`.
+run_log_unbrought = "testbed: the log of the run on {machine} at {far} could not be brought here: {said}"
+run_log_there = "{far} on {machine}, not brought here"
 tree_uncopied = "the tree {tree} could not be copied: {said}"
 # A tree the declaration's [test] sibling_trees names that does not stand here: {tree} the path as written and
 # {why} what reading it said.
@@ -279,6 +283,8 @@ failures_first = "failed (the first {count}):"
 failure = "  {line}"
 # A command that could not be started at all.
 unstarted = "testbed: {program} could not be started: {why}"
+# What stands for a log a line would name once the log was removed since its run.
+log_gone = "removed since the run"
 # A run's log that could not be written.
 no_log = "testbed: the log could not be written in {dir}: {why}"
 # A run a placed machine dropped, {machine} the machine and {said} the last line it gave.

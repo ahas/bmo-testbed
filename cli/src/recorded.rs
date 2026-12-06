@@ -9,6 +9,7 @@ use bmo_testbed_client::{CommandRun, SeenCheckout, TestRun, TestRunKind, TestRun
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::placement::DEPLOY_UNIT_VARIABLE;
 use bmo_testbed_core::turn::scope_of;
+use bmo_testbed_core::verb::local_path;
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 use bmo_testbed_record::{Record, TestRunEnd, say_unwritten};
 use bmo_testbed_suite::run::SuiteRecord;
@@ -123,7 +124,7 @@ pub fn command_run(
 ) -> String {
   let run = CommandRun {
     exit_code: i64::from(code),
-    log_path: log.map(|log| log.to_string_lossy().into_owned()).unwrap_or_default(),
+    log_path: log.map(|log| local_path(log).to_string_lossy().into_owned()).unwrap_or_default(),
     waited_ms: (waited_seconds * 1000.0).round() as i64,
     spent_ms: (seconds * 1000.0).round() as i64,
     test_run_id: test_run,

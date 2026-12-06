@@ -2492,6 +2492,58 @@ fn a_failing_log_kept_on_the_placed_machine_is_brought_here_and_named() {
   assert!(done.err.contains(&unbrought_head), "{}", done.err);
 }
 
+// "every log path a placed run prints is one of this machine": the run's own log there is brought here once the
+// run ended and its line names the copy; one that does not stand there is said not brought, and its line names it
+// as the placed machine's, never as a path of this machine
+#[test]
+fn a_placed_run_s_own_log_is_brought_here_and_its_line_names_the_copy() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let ssh = dir.join("ssh");
+  let far = dir.join("far/2026-01-01T00-00-00-000Z-plain-1.log");
+  let missing = dir.join("far/check-alpha-5678.log");
+
+  std::fs::create_dir_all(far.parent().unwrap()).unwrap();
+  std::fs::write(&far, "the whole of the run\n").unwrap();
+  install(
+    &SSH.replacen(
+      "shift\nexec",
+      &format!(
+        "shift\ncase \"$*\" in *\" placed \"*) echo 'testbed: FAILED in 0.1s (waited 0s), plain: exit 1; log: {}'; echo 'log: {}' >&2; exit 1 ;; esac\nexec",
+        far.display(),
+        missing.display()
+      ),
+      1,
+    ),
+    &ssh,
+  );
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", "exit 1"]);
+  let copy = dir.join("testbed/placed/machine-2/2026-01-01T00-00-00-000Z-plain-1.log");
+  let unbrought_head = fill_marks(
+    LANES.placed.run_log_unbrought.split("{said}").next().unwrap(),
+    &[("machine", "machine-2"), ("far", &missing.to_string_lossy())],
+  );
+  let there = fill_marks(
+    &LANES.placed.run_log_there,
+    &[("machine", "machine-2"), ("far", &missing.to_string_lossy())],
+  );
+
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert!(
+    done.out.contains(&format!("plain: exit 1; log: {}", copy.display())),
+    "the line names the copy: {}",
+    done.out
+  );
+  assert!(!done.out.contains(&far.to_string_lossy().into_owned()), "{}", done.out);
+  assert_eq!(std::fs::read_to_string(&copy).unwrap(), "the whole of the run\n");
+  assert!(done.err.contains(&unbrought_head), "{}", done.err);
+  assert!(done.err.contains(&format!("log: {there}")), "{}", done.err);
+}
+
 // A hook that writes down the name and the payload of each event it is handed.
 fn writing_hook(dir: &Path) -> Hook {
   let script = dir.join("hook");

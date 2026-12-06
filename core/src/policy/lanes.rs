@@ -98,6 +98,8 @@ pub struct PlacedWords {
   pub loaded: String,
   pub log_brought: String,
   pub log_unbrought: String,
+  pub run_log_unbrought: String,
+  pub run_log_there: String,
   pub tree_uncopied: String,
   pub sibling_absent: String,
   pub file_unlaid: String,
@@ -174,6 +176,7 @@ pub struct RunWords {
   pub failures_first: String,
   pub failure: String,
   pub unstarted: String,
+  pub log_gone: String,
   pub no_log: String,
   pub dropped: String,
 }
