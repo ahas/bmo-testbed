@@ -1262,14 +1262,28 @@ impl<'a> Laying<'a> {
         built: &built,
         version: &self.version,
       };
-      let (elsewhere, tries) = self.tried(
-        step,
-        || self.gate.build(&ask),
-        |built| match built {
-          Some(Err(GateFault::Broken(said))) => Some(said.clone()),
-          _ => None,
-        },
-      );
+      // A repository whose last build on the placed machine asked for a newer C library than this machine's,
+      // which this machine still has, is built here from the start rather than built there to be thrown away.
+      let has = self.ask.c_library.clone().unwrap_or_else(machine_glibc);
+      let kept_here = built_here(&self.places.deploy_root, &has);
+      let (elsewhere, tries) = match &kept_here {
+        Some(_) => (None, 0),
+        None => self.tried(
+          step,
+          || self.gate.build(&ask),
+          |built| match built {
+            Some(Err(GateFault::Broken(said))) => Some(said.clone()),
+            _ => None,
+          },
+        ),
+      };
+
+      if let Some(named) = &kept_here {
+        self.say(&fill_marks(
+          &DEPLOY.run.built_here_again,
+          &[("binaries", &named.join(", ")), ("has", &has)],
+        ));
+      }
 
       let here = match elsewhere {
         Some(Ok(())) => self.built_above_c_library(&binaries, &built),
@@ -1358,6 +1372,8 @@ impl<'a> Laying<'a> {
     let above = above_c_library(binaries, built, &has);
 
     if above.is_empty() {
+      forget_built_here(&self.places.deploy_root);
+
       return false;
     }
 
@@ -1370,6 +1386,7 @@ impl<'a> Laying<'a> {
       &DEPLOY.run.built_above_c_library,
       &[("binaries", &named.join(", ")), ("has", &has)],
     ));
+    keep_built_here(&self.places.deploy_root, &has, &named);
 
     for (binary, _) in &above {
       let _ = std::fs::remove_file(built.join(binary));
@@ -3102,4 +3119,42 @@ async fn laid(
   });
 
   0
+}
+
+// Where a deploy root keeps that its repository's last release build on the placed machine asked for a newer C
+// library than this machine's, with this machine's library then and the binaries that asked (docs/deploy.md,
+// 「Where a deployment runs」).
+const BUILT_HERE_FILE: &str = "deploy-built-here.json";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BuiltHere {
+  c_library: String,
+  binaries: Vec<String>,
+}
+
+// The binaries that asked, where the deploy root keeps that the last build on the placed machine asked for a newer
+// C library than `has`, the library this machine still has; none where it keeps nothing, or kept it under another.
+fn built_here(deploy_root: &Path, has: &str) -> Option<Vec<String>> {
+  let text = std::fs::read_to_string(deploy_root.join(BUILT_HERE_FILE)).ok()?;
+  let kept: BuiltHere = serde_json::from_str(&text).ok()?;
+
+  (kept.c_library == has).then_some(kept.binaries)
+}
+
+// Kept, so the next deployment builds here from the start; a write that fails costs only the next build's trip.
+fn keep_built_here(deploy_root: &Path, has: &str, binaries: &[String]) {
+  let kept = BuiltHere {
+    c_library: has.to_owned(),
+    binaries: binaries.to_vec(),
+  };
+
+  if let Ok(text) = serde_json::to_string(&kept) {
+    let _ = std::fs::write(deploy_root.join(BUILT_HERE_FILE), text);
+  }
+}
+
+// Forgotten once a build on the placed machine was used as it came.
+fn forget_built_here(deploy_root: &Path) {
+  let _ = std::fs::remove_file(deploy_root.join(BUILT_HERE_FILE));
 }

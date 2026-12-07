@@ -334,6 +334,10 @@
   back is read for the newest GNU C library symbol version it asks for, and where any asks for one newer than
   this machine's C library, the deployment names them and that version on a line, takes them out of its build
   directory and runs the Cargo release build here, the gate's verdict standing as the placed machine gave it.
+  The deploy root keeps that it did, in `deploy-built-here.json`, with this machine's C library and the binaries
+  named; while this machine has that library still, the repository's next deployment runs its release build here
+  from the start and asks the placed machine for none, saying so on a line, and a build the placed machine makes
+  that runs here as it came lets the mark go.
   The declared `[build]` steps, which write into the release and read the data
   root, run where the deployment runs, as does everything after the build. **The gate and the build never
   run on this machine where the settings name a placed machine, unless that machine breaks under them or

@@ -233,7 +233,8 @@ impl Gate for BuiltElsewhere {
 
 // A gate whose machine builds elsewhere and brings back a binary asking the C library for some symbol version: this
 // test program itself, an ELF file linked against the C library.
-struct BuiltAgainstACLibrary;
+#[derive(Default)]
+struct BuiltAgainstACLibrary(std::cell::Cell<usize>);
 
 impl Gate for BuiltAgainstACLibrary {
   fn pass(&self, _: &GateAsk<'_>) -> GateOutcome {
@@ -244,6 +245,7 @@ impl Gate for BuiltAgainstACLibrary {
   }
 
   fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<(), GateFault>> {
+    self.0.set(self.0.get() + 1);
     std::fs::create_dir_all(ask.built).unwrap();
     std::fs::copy(std::env::current_exe().unwrap(), ask.built.join("app")).unwrap();
     Some(Ok(()))
@@ -822,7 +824,7 @@ fn a_release_build_from_elsewhere_asking_a_newer_c_library_than_this_machine_has
     c_library: Some("2.0".to_owned()),
     ..DeployAsk::default()
   };
-  let code = scene.run_with(&ask, &BuiltAgainstACLibrary, &hands, &scene.env());
+  let code = scene.run_with(&ask, &BuiltAgainstACLibrary::default(), &hands, &scene.env());
   let brought = std::fs::read(std::env::current_exe().unwrap()).unwrap();
   let placed = std::fs::read(scene.at("live/deploy/bin/app")).unwrap();
 
@@ -835,6 +837,55 @@ fn a_release_build_from_elsewhere_asking_a_newer_c_library_than_this_machine_has
   );
 
   assert!(said(&hands).contains(&line), "{line}\n{}", said(&hands));
+}
+
+// "a repository whose last build there asked for a newer C library than this machine's, which it still has, is
+// built here from the start"
+#[test]
+fn a_repository_whose_build_elsewhere_asked_a_newer_c_library_is_built_here_from_the_start_while_this_machine_has_its_library()
+ {
+  let scene = Scene::over_an_outside_tree();
+  let gate = BuiltAgainstACLibrary::default();
+  let ask = |library: &str| DeployAsk {
+    record: Some(scene.at("data")),
+    c_library: Some(library.to_owned()),
+    ..DeployAsk::default()
+  };
+  let again = |hands: &Hands| {
+    said(hands)
+      .lines()
+      .any(|line| line.contains("so the release build runs here from the start"))
+  };
+
+  let first = Hands::default();
+
+  assert_eq!(scene.run_with(&ask("2.0"), &gate, &first, &scene.env()), 0, "{}", said(&first));
+  assert_eq!(gate.0.get(), 1, "the first build is asked of the placed machine");
+  assert!(!again(&first), "{}", said(&first));
+
+  // The next deployment of the repository asks the placed machine for no build while this machine's library stands.
+  scene.write("app/src/main.rs", "fn main() { println!(); }\n");
+  scene.push("second");
+
+  let second = Hands::default();
+
+  assert_eq!(scene.run_with(&ask("2.0"), &gate, &second, &scene.env()), 0, "{}", said(&second));
+  assert_eq!(gate.0.get(), 1, "no build is asked of the placed machine\n{}", said(&second));
+  assert!(again(&second), "{}", said(&second));
+
+  // Another library on this machine asks the placed machine again.
+  scene.write("app/src/main.rs", "fn main() { println!(\"x\"); }\n");
+  scene.push("third");
+
+  let third = Hands::default();
+
+  assert_eq!(scene.run_with(&ask("3.0"), &gate, &third, &scene.env()), 0, "{}", said(&third));
+  assert_eq!(
+    gate.0.get(),
+    2,
+    "a machine whose library moved asks the placed machine again\n{}",
+    said(&third)
+  );
 }
 
 // "every deployment lays these units there once it is live"; "a unit that cannot be laid or a timer started

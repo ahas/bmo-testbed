@@ -215,6 +215,8 @@ place_failed = "the binaries could not be placed into the release: {why}; every 
 placed = "placed {count} binaries; changed: {changed}"
 # Binaries built on the placed machine that ask the C library for more than the machine they run on has.
 built_above_c_library = "built on the placed machine, {binaries} ask for a newer C library than this machine's glibc {has}, so the release build runs here"
+# A repository whose last build there asked for a newer C library than this machine's, which it still has.
+built_here_again = "the placed machine's last release build of this repository, {binaries}, asked for a newer C library than this machine's glibc {has}, so the release build runs here from the start"
 before_failed = "the step {step} before the flip failed (exit {code}): {said}; nothing was flipped"
 unrecorded = "the deployment record could not be written: {why}; nothing was flipped"
 recorded = "recorded in {path}"
