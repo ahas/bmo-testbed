@@ -166,8 +166,6 @@ impl Drop for TakenAway {
   }
 }
 
-
-
 // A step of a placed run, its output passed on and watched for the bench's silence (docs/testbed.md, 「A holder
 // whose command falls silent lets go」): the code it ended with, the hung code with its line said where it was
 // ended as hung; none where it did not start, said.
@@ -355,7 +353,10 @@ fn status(json: bool) -> u8 {
   let placement = placement::PlacementState::of(&data_root());
 
   if json {
-    println!("{}", serve::status_json(&env, &data_root(), close_line.as_deref(), machines, placement.word()));
+    println!(
+      "{}",
+      serve::status_json(&env, &data_root(), close_line.as_deref(), machines, placement.word())
+    );
   } else {
     for line in verb::status_lines(close_line.as_deref()) {
       println!("{line}");

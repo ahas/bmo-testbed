@@ -37,9 +37,9 @@ use bmo_testbed_suite::prune::{
 use serde_json::json;
 
 use crate::placement::{FarDisk, MachinePlacement};
+use crate::placement_of;
 use crate::said::Said;
 use crate::words::{BINARY, PruneArgs};
-use crate::placement_of;
 
 /// `cargo`: Cargo's own code, 75 where the turn did not come. A command that tests, checks or lints is placed
 /// first where the machine's placement sends it elsewhere (docs/testbed.md, 「A run on another machine」), and

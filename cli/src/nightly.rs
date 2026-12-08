@@ -58,8 +58,9 @@ pub fn round_folder(data_root: &Path) -> PathBuf {
 /// machine's testbed environment file, else the policy's; a value that is no `HH:MM` means the policy's, and
 /// the line saying so comes with it.
 pub fn due_at(env: &Env, data_root: &Path) -> (NaiveTime, Option<String>) {
-  let policy = NaiveTime::parse_from_str(&NIGHTLY.at, "%H:%M")
-    .unwrap_or_else(|why| panic!("the testbed's policy nightly.toml names `at` {} as no HH:MM: {why}", NIGHTLY.at));
+  let policy = NaiveTime::parse_from_str(&NIGHTLY.at, "%H:%M").unwrap_or_else(|why| {
+    panic!("the testbed's policy nightly.toml names `at` {} as no HH:MM: {why}", NIGHTLY.at)
+  });
   let named = env
     .get(AT_VARIABLE)
     .filter(|value| !value.trim().is_empty())

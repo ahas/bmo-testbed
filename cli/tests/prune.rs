@@ -120,6 +120,11 @@ fn a_span_of_a_day_or_less_and_no_incremental_span_are_refused_before_anything_i
   assert!(gone.out[0].contains("nothing to remove"), "{:?}", gone.out);
 }
 
+// An environment naming `root` as the account's home, which a deployment's places are read under.
+fn home_env(root: &Path) -> HashMap<String, String> {
+  HashMap::from([("HOME".to_owned(), root.display().to_string())])
+}
+
 fn write(path: &Path, text: &str) {
   std::fs::create_dir_all(path.parent().unwrap()).unwrap();
   std::fs::write(path, text).unwrap();
@@ -155,7 +160,7 @@ fn deployed_checkout(root: &Path, name: &str, at: &str) {
 fn the_build_trees_of_the_registry_s_deployments_go_once_their_last_deployment_is_old_enough() {
   let dir = tempfile::tempdir().unwrap();
   let root = dir.path();
-  let env = HashMap::new();
+  let env = home_env(root);
 
   deployed_checkout(root, "old", "2020-01-01T00:00:00.000Z");
   deployed_checkout(root, "fresh", &chrono::Utc::now().to_rfc3339());
@@ -420,7 +425,7 @@ fn running_deployment(root: &Path, target: &Path) -> (Deployments, PathBuf, Path
   deployed_checkout(root, "app", &chrono::Utc::now().to_rfc3339());
   write(&root.join("checkouts.toml"), "checkouts = [\"app\"]\n");
 
-  let deployments = Deployments::of_registry(&root.join("checkouts.toml"), &HashMap::new());
+  let deployments = Deployments::of_registry(&root.join("checkouts.toml"), &home_env(root));
   let building = target.join("checkouts").join(checkout_target_name(&root.join("app")));
   let deploying = built_unit(&building.join("debug"), "app");
   let running = DeployStart {
@@ -542,7 +547,7 @@ fn over_its_ceiling_a_prune_keeps_the_release_build_a_running_deployment_has_yet
   let dir = tempfile::tempdir().unwrap();
   let root = dir.path();
   let target = root.join("target");
-  let env = HashMap::new();
+  let env = home_env(root);
 
   deployed_checkout(root, "app", &chrono::Utc::now().to_rfc3339());
   write(&root.join("checkouts.toml"), "checkouts = [\"app\"]\n");

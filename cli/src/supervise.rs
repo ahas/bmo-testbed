@@ -85,9 +85,9 @@ pub fn supervise(word: SuperviseWord) -> u8 {
     SuperviseWord::Env { data_root } => {
       let places = places(data_root);
       let path = std::env::var("PATH").unwrap_or_default();
-      let runtime = match Specifiers::of_this_process().and_then(|specifiers| {
-        places.runtime(&specifiers.runtime).map_err(|why| why.to_string())
-      }) {
+      let runtime = match Specifiers::of_this_process()
+        .and_then(|specifiers| places.runtime(&specifiers.runtime).map_err(|why| why.to_string()))
+      {
         Ok(runtime) => runtime,
         Err(why) => {
           eprintln!("{why}");
