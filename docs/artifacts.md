@@ -151,7 +151,9 @@ One JSON object beside the artifact:
   English otherwise.
 - **Over an install that stands it asks no preset:** where the data root holds `install/preset.json`, it goes on with
   the preset and the choices named there, and the install keeps the repositories added and held, so running it
-  again, or running it on a machine first installed from source checkouts, changes no preset.
+  again, or running it on a machine first installed from source checkouts, changes no preset. The extensions picked
+  on the first run are kept in `install/extras` under the data root until each is added, so a run that stopped at a
+  value adds them once it is run again.
 - **It asks for sudo once, for what only root makes:** the account's PostgreSQL role that may make databases, and
   lingering, so the account's services run while nobody is logged in.
 - **It brings Redis to 6.2 or later,** whose commands the console's sessions are written with: a machine whose Redis

@@ -184,13 +184,16 @@ if [ ! -x /usr/bin/google-chrome ] && [ ! -x /snap/bin/firefox ]; then
 fi
 
 # 3. The preset, and the chat service. An install that already stands goes on with the preset and the choices it
-# was made with, so a person moving onto the package, or running the guided install again, keeps what they run.
+# was made with, and with the extensions a stopped run had not added yet, kept in `install/extras` until each is
+# added, so a person moving onto the package, or running the guided install again, keeps what they run.
 state="$data/install/preset.json"
+pending="$data/install/extras"
 preset=
 extras=""
 withs=""
 if [ -f "$state" ] && preset="$(jq -r '.preset // empty' "$state" 2> /dev/null)" && [ -n "$preset" ]; then
   for choice in $(jq -r '.with[]? // empty' "$state"); do withs="$withs --with $choice"; done
+  extras="$(cat "$pending" 2> /dev/null || true)"
   echo
   say "BMO already stands here with the $preset preset; it goes on with it, keeping every setting and all data." \
     "이 머신엔 이미 $preset 프리셋으로 BMO가 있어요. 그 프리셋 그대로, 설정과 데이터도 그대로 이어서 설치해요."
@@ -258,6 +261,8 @@ fi
 
 echo
 mkdir -p "$data/install" && printf '%s\n' "$channel" > "$kept"
+# shellcheck disable=SC2086
+[ -n "$(echo $extras)" ] && printf '%s\n' $extras > "$pending"
 # The first chat agent answers only once Claude Code is signed in, a step only the person can take: where the run
 # stops there, the person signs in now and the run goes on.
 failed_step=
@@ -282,6 +287,8 @@ for extra in $extras; do
   echo
   say "Adding $extra" "$extra 를 더해요"
   run --add "$extra" || exit 1
+  left="$(grep -vx "$extra" "$pending" 2> /dev/null || true)"
+  if [ -n "$left" ]; then printf '%s\n' "$left" > "$pending"; else rm -f "$pending"; fi
 done
 
 echo
