@@ -20,6 +20,7 @@ use crate::machine::{Machine, Ran};
 use crate::presets::{FILE as PRESETS_FILE, PresetsFile, Refused, Resolved};
 use crate::template::{Absent, Source, Unfilled, Values, resolve};
 
+mod hold;
 mod upgrade;
 
 /// The variable naming the index checkout where `--index` is not given.
@@ -56,6 +57,11 @@ pub enum Mode {
   /// The install moved to the newest release tag, or with `nightly` to the head of every main branch.
   Upgrade {
     nightly: bool,
+  },
+  /// A repository of the install held, its live release left as it stands, or with `held` false let go again.
+  Hold {
+    repository: String,
+    held: bool,
   },
 }
 
@@ -136,7 +142,7 @@ pub fn exit_code(outcome: &Outcome) -> u8 {
   }
 }
 
-/// The state the install keeps: the preset, the repositories chosen and those added.
+/// The state the install keeps: the preset, the repositories chosen, those added and those held.
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
@@ -145,6 +151,10 @@ pub struct State {
   pub with: Vec<String>,
   #[serde(default)]
   pub added: Vec<String>,
+  /// The repositories whose live release the install and the upgrade leave as it stands (docs/install.md,
+  /// 「Holding a repository」).
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub held: Vec<String>,
 }
 
 // One repository the install installs.
@@ -203,6 +213,8 @@ pub struct Install<'a> {
   say: &'a mut dyn FnMut(&Line),
   failed: Option<String>,
   waiting: usize,
+  /// The repositories the install holds, read from its state once the run reads it.
+  held: Vec<String>,
 }
 
 fn mark(line: &str, values: &[(&str, &str)]) -> String {
@@ -299,6 +311,7 @@ impl<'a> Install<'a> {
       say,
       failed: None,
       waiting: 0,
+      held: Vec::new(),
     }
   }
 
@@ -407,11 +420,16 @@ impl<'a> Install<'a> {
       Mode::Rotate(name) => self.rotate(&index, &presets, &name),
       Mode::Status => self.status(&index, &presets),
       Mode::Upgrade { nightly } => self.upgrade(&index, &presets, nightly),
+      Mode::Hold { repository, held } => self.hold(&index, &presets, &repository, held),
       Mode::Preset { name, with } => {
+        // A preset named again keeps what the install added and holds: an install continued, or one moved onto
+        // a channel, loses none of its repositories.
+        let kept = self.read_state().unwrap_or_default();
         let state = State {
           preset: name,
           with,
-          added: Vec::new(),
+          added: kept.added,
+          held: kept.held,
         };
 
         self.install(&index, &presets, state)
@@ -530,6 +548,7 @@ impl<'a> Install<'a> {
   fn install(&mut self, index: &Path, presets: &PresetsFile, state: State) -> Outcome {
     let said = &INSTALL.detail;
     let next = &INSTALL.next;
+    self.held.clone_from(&state.held);
     let resolved = match Self::resolved(presets, &state) {
       Ok(resolved) => resolved,
       Err(why) => return Self::refusal(why, &index.join(PRESETS_FILE)),
@@ -1807,6 +1826,19 @@ impl<'a> Install<'a> {
       return true;
     }
 
+    // A held repository's live release stands as it is, whatever the run would put live in its place.
+    if self.held.contains(&unit.name) && unit.deployed(&self.ask) {
+      let live = unit.live_commit(&self.ask).unwrap_or_default();
+
+      self.line(
+        step,
+        Status::Ok,
+        mark(&said.deploy_held, &[("name", &unit.name), ("commit", &live)]),
+        "",
+      );
+      return true;
+    }
+
     // An install from a channel puts the artifact it fetched live: a tree left by a release that did not come
     // up, or by an older artifact, is deployed over.
     let fetched = artifact_of(&unit.checkout).map(|(_, commit)| commit);
@@ -2167,7 +2199,7 @@ impl<'a> Install<'a> {
         (Some(commit), true) => format!("{} {commit}", said.status_deployed),
         _ => said.status_undeployed.clone(),
       };
-      let detail = mark(
+      let mut detail = mark(
         &said.status,
         &[
           ("name", name),
@@ -2175,6 +2207,10 @@ impl<'a> Install<'a> {
           ("deployed", &shown_deployed),
         ],
       );
+
+      if state.held.contains(name) {
+        detail.push_str(&said.status_held);
+      }
       let status = if cloned && (deployed || unit.deploy_tree(&self.ask).is_none()) {
         Status::Ok
       } else {

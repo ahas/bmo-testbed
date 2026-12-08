@@ -1228,6 +1228,140 @@ fn an_install_from_a_channel_deploys_over_a_tree_whose_record_is_not_the_fetched
   assert_eq!(*machine.deployments.borrow(), vec![("one".to_owned(), "c0ffeeone".to_owned(), true)]);
 }
 
+fn hold(repository: &str, held: bool) -> Mode {
+  Mode::Hold {
+    repository: repository.to_owned(),
+    held,
+  }
+}
+
+fn kept_state(ground: &Ground) -> serde_json::Value {
+  serde_json::from_str(&std::fs::read_to_string(ground.data_root.join(STATE_FILE)).unwrap()).unwrap()
+}
+
+#[test]
+fn a_held_repository_stays_as_it_is_through_the_upgrade_until_it_is_let_go() {
+  let ground = ground();
+  let machine = Stand::default();
+
+  installed(&ground, &machine);
+
+  let (outcome, lines) = run(&ground, &machine, hold("one", true), false);
+
+  assert_eq!(outcome, Outcome::Done);
+  assert!(status_of(&lines, "hold:one").unwrap().detail.contains("is held"));
+  assert_eq!(kept_state(&ground)["held"], serde_json::json!(["one"]));
+
+  *machine.origin_main.borrow_mut() = "fedcba9876543210".to_owned();
+
+  let (outcome, lines) = run(&ground, &machine, nightly(), false);
+  let printed: Vec<String> = lines.iter().map(Line::json).collect();
+
+  assert_eq!(outcome, Outcome::Done, "{printed:#?}");
+  assert!(status_of(&lines, "checkout:one").unwrap().detail.contains("held"));
+  assert!(status_of(&lines, "deploy:one").is_none());
+  assert_eq!(
+    *machine.deployments.borrow(),
+    vec![("two".to_owned(), "fedcba9876543210".to_owned(), false)],
+    "only the repository not held moves"
+  );
+
+  // The status says which is held.
+  let (_, lines) = run(&ground, &machine, Mode::Status, false);
+
+  assert!(status_of(&lines, "status:one").unwrap().detail.ends_with(", held"));
+  assert!(!status_of(&lines, "status:two").unwrap().detail.contains("held"));
+
+  // Let go, it moves with the rest again.
+  assert_eq!(run(&ground, &machine, hold("one", false), false).0, Outcome::Done);
+  assert!(kept_state(&ground).get("held").is_none());
+  assert_eq!(run(&ground, &machine, nightly(), false).0, Outcome::Done);
+  assert_eq!(machine.deployments.borrow().last().unwrap().0, "one");
+}
+
+#[test]
+fn holding_needs_a_repository_the_install_deploys() {
+  let ground = ground();
+  let machine = Stand::default();
+
+  assert!(matches!(run(&ground, &machine, hold("one", true), false).0, Outcome::Refused(_)));
+
+  installed(&ground, &machine);
+
+  assert!(matches!(run(&ground, &machine, hold("nothing", true), false).0, Outcome::Refused(_)));
+  assert!(kept_state(&ground).get("held").is_none());
+
+  // A dry hold says what it would do and keeps nothing.
+  let (outcome, lines) = run(&ground, &machine, hold("one", true), true);
+
+  assert_eq!(outcome, Outcome::Done);
+  assert_eq!(status_of(&lines, "hold:one").unwrap().status, Status::Planned);
+  assert!(kept_state(&ground).get("held").is_none());
+}
+
+#[test]
+fn naming_the_preset_again_keeps_what_the_install_holds() {
+  let ground = ground();
+  let machine = Stand::default();
+
+  installed(&ground, &machine);
+  assert_eq!(run(&ground, &machine, hold("two", true), false).0, Outcome::Done);
+  assert_eq!(run(&ground, &machine, solo(), false).0, Outcome::Done);
+  assert_eq!(kept_state(&ground)["held"], serde_json::json!(["two"]));
+}
+
+#[test]
+fn an_install_from_a_channel_leaves_a_held_repository_s_live_release_as_it_stands() {
+  let ground = ground();
+  let machine = Stand::default();
+  let channel = channel(&ground);
+
+  std::fs::remove_dir_all(ground.index.join("services")).unwrap();
+  std::fs::create_dir_all(ground.data_root.join("env")).unwrap();
+  std::fs::write(ground.data_root.join("env/one-owner"), "owner\n").unwrap();
+  std::fs::write(ground.data_root.join("env/two.minted"), "minted\n").unwrap();
+
+  let ran = |mode: Mode| {
+    let mut asked = ask(&ground, mode, false);
+
+    asked.index = None;
+    asked.prefix = ground.data_root.join("install/index");
+    asked.artifacts = Some(channel.display().to_string());
+
+    let mut lines = Vec::new();
+    let mut say = |line: &Line| lines.push(line.clone());
+    let outcome = Install::new(asked, &machine, &mut say).run();
+
+    (outcome, lines)
+  };
+
+  assert_eq!(ran(solo()).0, Outcome::Done);
+
+  // One is live from a build of the person's own, and held.
+  let record = ground.data_root.join("install/index/services/one/deploy-root/deployed.json");
+  std::fs::write(&record, serde_json::json!({ "commit": "0wnbu1ld" }).to_string()).unwrap();
+  assert_eq!(ran(hold("one", true)).0, Outcome::Done);
+  machine.deployments.borrow_mut().clear();
+
+  let (outcome, lines) = ran(solo());
+  let printed: Vec<String> = lines.iter().map(Line::json).collect();
+
+  assert_eq!(outcome, Outcome::Done, "{printed:#?}");
+  assert!(status_of(&lines, "deploy:one").unwrap().detail.contains("0wnbu1ld"));
+  assert!(machine.deployments.borrow().is_empty(), "the held build is not deployed over");
+
+  // The channel moves on: the upgrade leaves the held one where it stands.
+  let manifest = channel.join("one.json");
+  let mut read: serde_json::Value =
+    serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+
+  read["commit"] = serde_json::json!("c0ffeenew");
+  std::fs::write(&manifest, read.to_string()).unwrap();
+
+  assert_eq!(ran(Mode::Upgrade { nightly: false }).0, Outcome::Done);
+  assert!(machine.deployments.borrow().is_empty());
+}
+
 #[test]
 fn an_input_whose_file_holds_only_a_line_end_is_asked_again() {
   let ground = ground();

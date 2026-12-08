@@ -20,10 +20,12 @@ if [ "${1:-}" = "upgrade" ]; then
   testbed="$HOME/.local/bin/bmo-testbed"
   [ -x "$testbed" ] || testbed=/usr/lib/bmo/bmo-testbed
   # The testbed moves first, deployed by the binary its new artifact carries, since an older testbed cannot read a
-  # declaration a newer one writes; the rest then moves through it.
+  # declaration a newer one writes; the rest then moves through it. A testbed the install holds (docs/install.md,
+  # 「Holding a repository」) stays as it stands.
   fetch() { case "$channel" in *://*) curl -fsSL "$channel/$1" -o "$2" ;; *) cp "$channel/$1" "$2" ;; esac; }
+  held="$(jq -r '.held[]? // empty' "$data/install/preset.json" 2> /dev/null | grep -cx bmo-testbed || true)"
   work="$(mktemp -d)"
-  if fetch bmo-testbed.json "$work/manifest.json" 2> /dev/null; then
+  if [ "$held" = 0 ] && fetch bmo-testbed.json "$work/manifest.json" 2> /dev/null; then
     target="$(jq -r .commit "$work/manifest.json")"
     live="$(jq -r .commit "$HOME/.local/share/bmo-testbed/deployed.json" 2> /dev/null || true)"
     if [ "$target" != "$live" ]; then

@@ -19,6 +19,8 @@ pub fn install(args: &InstallArgs) -> u8 {
     && args.add.is_none()
     && args.set.is_none()
     && args.rotate.is_none()
+    && args.hold.is_none()
+    && args.unhold.is_none()
     && !args.status
   {
     if !std::path::Path::new(GUIDED).is_file() {
@@ -48,9 +50,17 @@ pub fn install(args: &InstallArgs) -> u8 {
     },
     (None, Some(repository), _) => Mode::Add(repository.clone()),
     (None, None, Some(input)) => Mode::Set(input.clone()),
-    (None, None, None) => match &args.rotate {
-      Some(token) => Mode::Rotate(token.clone()),
-      None => Mode::Status,
+    (None, None, None) => match (&args.rotate, &args.hold, &args.unhold) {
+      (Some(token), _, _) => Mode::Rotate(token.clone()),
+      (None, Some(repository), _) => Mode::Hold {
+        repository: repository.clone(),
+        held: true,
+      },
+      (None, None, Some(repository)) => Mode::Hold {
+        repository: repository.clone(),
+        held: false,
+      },
+      (None, None, None) => Mode::Status,
     },
   };
   let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));

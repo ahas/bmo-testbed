@@ -7,6 +7,8 @@ usage: {verb} install --preset <name> [--with <repository>]… [<places>] [--dry
        {verb} install --status [<places>]
        {verb} install --set <input> [<places>]
        {verb} install --rotate <token> [<places>] [--dry-run]
+       {verb} install --hold <repository> [<places>] [--dry-run]
+       {verb} install --unhold <repository> [<places>] [--dry-run]
 
 <places>: [--index <dir>] [--data-root <dir>] [--prefix <dir>] [--postgres-host <host>]
           [--postgres-port <port>] [--valkey <address>]
@@ -25,6 +27,9 @@ naming the command that gives it.
 --set        an input's value, read whole from standard input, kept where its declaration says
 --rotate     a token made anew where its file stands: every settings file and line holding the old value takes
              the new one, and each live repository reading it is restarted
+--hold       a repository the install deploys, held: the install and the upgrade leave its live release, such as
+             one built from a checkout of the person's own, as it stands
+--unhold     a held repository let go, so the install and the upgrade move it with the rest again
 --index      the index checkout; BMO_INDEX, else the checkout the verb runs in, where neither is given
 --data-root  where settings, tokens, inputs and the install's own state are kept, over BMO_DATA_DIR
 --prefix     where every repository's deploy root and data root stand; .local/share under the home
@@ -153,6 +158,7 @@ features_stands = "{file} stands as the install has it"
 features_planned = "{file} would be written: {features}"
 deploy_none = "{name} deploys nothing"
 deploy_live = "{name} is live already"
+deploy_held = "{name} is held, so its live release {commit} stands as it is"
 deploy_done = "{name}'s first release is live at {commit}"
 deploy_planned = "{name}'s first release would be put live at the head of {main}"
 deploy_failed = "{name}'s first release did not go live: {said}"
@@ -178,6 +184,9 @@ status_cloned = "checked out"
 status_absent = "not checked out"
 status_deployed = "live"
 status_undeployed = "not deployed"
+status_held = ", held"
+hold_done = "{name} is held: the install and the upgrade leave its live release as it stands until install --unhold {name}"
+hold_released = "{name} is not held: the install and the upgrade move it with the rest of the install"
 done = "repositories installed: {count}"
 done_planned = "a dry run: repositories that would be installed: {count}"
 done_waiting = "the install waits for answers a person gives: {count}"
@@ -186,6 +195,7 @@ set = "{name} kept at {file}"
 
 [upgrade]
 not_live_yet = "{name} is not live yet, so the upgrade leaves it to the install that adds it"
+held = "{name} is held, so its checkout and its live release stay as they are"
 target_release = "every checkout of the install moves to its newest release tag"
 target_nightly = "every checkout of the install moves to the head of its main branch, the day's nightly"
 release = "its newest release tag {tag}"
@@ -221,6 +231,7 @@ no_repository = "{name} is not a repository of {file}"
 extends_ring = "preset {preset} extends a preset that extends it"
 choice_many = "--with names more than one repository of the choice of {what}: {units}"
 no_install = "the data root {dir} holds no install to add to or read; install a preset first"
+not_installed = "{name} is not a unit of the install, so it has no live release to hold"
 no_input = "no install declaration in {index} declares an input named {name}"
 set_failed = "{file} could not be written: {said}"
 no_token = "no install declaration in {index} declares a token named {name}"

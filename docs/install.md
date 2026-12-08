@@ -29,6 +29,8 @@ bmo-testbed install --add <repository> [<places>] [--dry-run]
 bmo-testbed install --status [<places>]
 bmo-testbed install --set <input> [<places>]
 bmo-testbed install --rotate <token> [<places>] [--dry-run]
+bmo-testbed install --hold <repository> [<places>] [--dry-run]
+bmo-testbed install --unhold <repository> [<places>] [--dry-run]
 
 <places>: [--index <dir>] [--data-root <dir>] [--prefix <dir>] [--postgres-host <host>] [--postgres-port <port>]
           [--valkey <address>]
@@ -36,6 +38,7 @@ bmo-testbed install --rotate <token> [<places>] [--dry-run]
 
 - **`--preset`** installs the named preset whole. `--with` names the repository chosen for each of the
   preset's choices (「The presets file」); a choice left unnamed is a `needs-input` step naming its repositories.
+  Named again over an install that stands, it keeps the repositories that install added and those it holds.
 - **`--add`** installs one more repository into the install the data root holds, with the console features it
   turns on (「The console features」). A repository already installed is a step that says so. On a machine already
   serving people it puts a new service live beside the running ones, so it is the supervising agent's alone, run
@@ -49,6 +52,8 @@ bmo-testbed install --rotate <token> [<places>] [--dry-run]
   checkout of, and prints one line naming where it went. The value is never an argument, so it stands in no
   process listing and no shell history.
 - **`--rotate`** makes one declared token anew where its file stands (「Rotating a token」).
+- **`--hold` and `--unhold`** keep one installed repository's live release out of the install and the upgrade, and
+  let it go again (「Holding a repository」).
 - **`--index`** names the index checkout. Where it is not given, `BMO_INDEX` names it, else the git top level of
   the directory the verb runs in, where that holds the presets file. An index that cannot be found is a refusal.
 - **`--data-root`** names the data root the install writes its settings, tokens and inputs into and keeps its
@@ -142,7 +147,8 @@ bmo-testbed install --rotate <token> [<places>] [--dry-run]
   is `ok` with the commit its record names; its later releases go by the deployment road (`docs/deploy.md`).
   An install from an artifact channel (`--from`, `docs/artifacts.md`) counts a repository deployed only where its record names the commit
   of the artifact it fetched: a deploy tree a release left that never came up, or an older artifact's, is deployed
-  over with the fetched one.
+  over with the fetched one. A repository the install holds and that is deployed is `ok` with its live commit,
+  whatever that commit is (「Holding a repository」).
 - **The commit is the head of the main branch the declaration names,** fetched from the remote, and it is deployed
   with `--no-check`, since every commit on a main branch passed its close's suite and a fresh machine holds no record
   of it to take instead, and with `--force-live`, since nothing of the repository is live for a quiet to count, and
@@ -177,6 +183,8 @@ bmo-testbed upgrade [--nightly] [--index <dir>] [--data-root <dir>] [--prefix <d
   repository the install does not hold stays out, and one more is `install --add`'s.
 - **A repository added but not live yet,** one whose install waits for its values, is left to that install: the
   upgrade says so and goes on.
+- **A repository the install holds is left as it stands:** its checkout is not moved and its live release is not
+  deployed over, and its `checkout:<repository>` line says it is held (「Holding a repository」).
 - **An install from an artifact channel moves to the channel's newest,** with `--from <channel>`, or with none where
   the guided install kept the channel it came from under the data root's `install/channel`, `--nightly` then
   taking the nightly channel beside it: each repository's
@@ -206,6 +214,22 @@ bmo-testbed upgrade [--nightly] [--index <dir>] [--data-root <dir>] [--prefix <d
   an agent working inside the install never runs it; a person runs it, or an agent in a terminal of its own. Asked
   so, it hands its deployments on without a harness's mark, as an install hands its first ones (「Deploying」): the
   restart is what was asked for.
+
+## Holding a repository
+
+- **`--hold <repository>` keeps an installed repository's live release as it stands** through every later
+  `install` and `upgrade`, until `--unhold <repository>` lets it go. It is how a person runs a build of their own in
+  place of the one the install deploys: deployed by hand with `deploy --commit <sha> --local-commit` from a checkout
+  of their own, which an install from a channel and an upgrade would otherwise deploy over with the channel's
+  artifact, since such a build's commit is never the artifact's.
+- **Only a unit of the install is held:** a repository the install only checks out, such as a base library, or one
+  it does not hold, is a refusal, as is a data root with no install.
+- **Holding and letting go change only the install's state** (「The install's own state」), each one `hold:<repository>`
+  line, `ok` where the repository already stood so. Letting go deploys nothing: the next `install` or `upgrade`
+  moves the repository with the rest, and `deploy --artifact <archive>` from the artifacts the install keeps puts a
+  release of the channel back at once.
+- **`--status` marks each held repository** in its line. `bmo upgrade` from the package leaves a held testbed as
+  it stands rather than moving it first (`docs/artifacts.md`, 「The package」).
 
 ## The presets file
 
@@ -427,7 +451,9 @@ runs this verb unchanged:
 
 ## The install's own state
 
-- **`install/preset.json` under the data root** names the preset installed, the repositories chosen and those
-  added, written once the `preset` step resolves. `--add` and `--status` read it; a data root that holds none has no install to add to.
+- **`install/preset.json` under the data root** names the preset installed, the repositories chosen, those
+  added and those held, written once the `preset` step resolves. `--add`, `--hold`, `--unhold`, `--status` and
+  `upgrade` read it, and the package's guided install goes on with the preset it names; a data root that holds none
+  has no install to add to.
 - **`install/ports.json`** keeps the ports chosen (「Ports」).
 - **Nothing else is kept:** whether a step is done is read from the machine each time.

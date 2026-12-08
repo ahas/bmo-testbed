@@ -661,7 +661,7 @@ pub struct McpArgs {
 
 /// `install`: a preset installed, a repository added, the install's status, or an input kept (docs/install.md).
 #[derive(Debug, Args)]
-#[command(group(clap::ArgGroup::new("mode").args(["preset", "add", "status", "set", "rotate"])))]
+#[command(group(clap::ArgGroup::new("mode").args(["preset", "add", "status", "set", "rotate", "hold", "unhold"])))]
 pub struct InstallArgs {
   /// With no mode, the package's guided install takes the nightly channel (docs/artifacts.md, 「The guided install」).
   #[arg(long, conflicts_with = "mode")]
@@ -679,6 +679,13 @@ pub struct InstallArgs {
   /// A token made anew where its file stands (docs/install.md, 「Rotating a token」).
   #[arg(long, value_parser = named)]
   pub rotate: Option<String>,
+  /// A repository whose live release the install and the upgrade leave as it stands (docs/install.md, 「Holding a
+  /// repository」).
+  #[arg(long, value_parser = named)]
+  pub hold: Option<String>,
+  /// A held repository let go again.
+  #[arg(long, value_parser = named)]
+  pub unhold: Option<String>,
   #[arg(long)]
   pub index: Option<PathBuf>,
   #[arg(long)]

@@ -71,6 +71,12 @@ impl Install<'_> {
     for name in resolved.clone.iter().chain(&resolved.units) {
       let unit = resolved.units.contains(name);
 
+      // A held repository's checkout and live release stay as they are: the person's own build stands in its place.
+      if unit && state.held.contains(name) {
+        self.line(format!("checkout:{name}"), Status::Ok, mark(&said.held, &[("name", name)]), "");
+        continue;
+      }
+
       if let Some(target) = self.move_checkout(index, presets, name, unit, nightly, &rerun) {
         targets.insert(name.clone(), target);
       }

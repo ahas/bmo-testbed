@@ -703,6 +703,8 @@ bmo-testbed install --add <repository> [<places>] [--dry-run]
 bmo-testbed install --status [<places>]
 bmo-testbed install --set <input> [<places>]
 bmo-testbed install --rotate <token> [<places>] [--dry-run]
+bmo-testbed install --hold <repository> [<places>] [--dry-run]
+bmo-testbed install --unhold <repository> [<places>] [--dry-run]
 bmo-testbed install
 
 <places>: [--from <channel>] [--index <dir>] [--data-root <dir>] [--prefix <dir>] [--postgres-host <host>] [--postgres-port <port>]
@@ -724,6 +726,9 @@ bmo-testbed install
 - `--rotate` makes one declared token anew where its file stands, carries the new value into every declared
   settings file holding the old one, and restarts each live repository reading it (`docs/install.md`, 「Rotating
   a token」).
+- `--hold` keeps an installed repository's live release out of every later `install` and `upgrade` until
+  `--unhold` lets it go; it refuses with 2 a repository that is not a unit of the install (`docs/install.md`, 「Holding a
+  repository」). `--preset` named again keeps the repositories added and held.
 - `--add` on a machine already serving people is the supervising agent's alone, on the owner's approval for that
   repository (`docs/install.md`, 「The words」).
 

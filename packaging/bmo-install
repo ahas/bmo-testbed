@@ -183,14 +183,27 @@ if [ ! -x /usr/bin/google-chrome ] && [ ! -x /snap/bin/firefox ]; then
   rm -f "$chrome"
 fi
 
-# 3. The preset, and the chat service.
-echo
-say "Which install?" "무엇을 설치할까요?"
-say "  1) Basic: the console, the agents, memory, jobs, web reading, reports and vision" \
-  "  1) 기본: 콘솔, 에이전트, 기억, 잡, 웹 읽기, 보고서, 비전"
-# All-in-one is offered once the channel carries an artifact of every unit it names, its extended presets' among them.
-py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
-whole="$({ curl -fsSL "$channel/presets.toml" 2> /dev/null || cat "$channel/presets.toml"; } | "$py" -I -c '
+# 3. The preset, and the chat service. An install that already stands goes on with the preset and the choices it
+# was made with, so a person moving onto the package, or running the guided install again, keeps what they run.
+state="$data/install/preset.json"
+preset=
+extras=""
+withs=""
+if [ -f "$state" ] && preset="$(jq -r '.preset // empty' "$state" 2> /dev/null)" && [ -n "$preset" ]; then
+  for choice in $(jq -r '.with[]? // empty' "$state"); do withs="$withs --with $choice"; done
+  echo
+  say "BMO already stands here with the $preset preset; it goes on with it, keeping every setting and all data." \
+    "이 머신엔 이미 $preset 프리셋으로 BMO가 있어요. 그 프리셋 그대로, 설정과 데이터도 그대로 이어서 설치해요."
+fi
+
+if [ -z "$preset" ]; then
+  echo
+  say "Which install?" "무엇을 설치할까요?"
+  say "  1) Basic: the console, the agents, memory, jobs, web reading, reports and vision" \
+    "  1) 기본: 콘솔, 에이전트, 기억, 잡, 웹 읽기, 보고서, 비전"
+  # All-in-one is offered once the channel carries an artifact of every unit it names, its extended presets' among them.
+  py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
+  whole="$({ curl -fsSL "$channel/presets.toml" 2> /dev/null || cat "$channel/presets.toml"; } | "$py" -I -c '
 import sys, tomllib, urllib.request, os
 presets, channel = tomllib.loads(sys.stdin.read())["preset"], sys.argv[1]
 def units(name):
@@ -206,40 +219,41 @@ def carried(name):
         return False
 print("yes" if all(carried(unit) for unit in units("all-in-one")) else "no")
 ' "$channel" 2> /dev/null || echo no)"
-if [ "$whole" = yes ]; then
-  say "  2) All-in-one: every unit the set ships" "  2) 올인원: 모든 유닛"
-else
-  say "  2) All-in-one: not in this channel yet" "  2) 올인원: 이 채널엔 아직 없어요"
-fi
-say "  3) Custom: basic, then the extensions you pick" "  3) 커스텀: 기본에 고른 익스텐션을 더해요"
-ask "[1]:" "[1]:"
-read -r pick
-preset=basic
-extras=""
-case "${pick:-1}" in
-  2)
-    if [ "$whole" = yes ]; then
-      preset=all-in-one
-    else
-      say "All-in-one is not in this channel yet; the basic install goes on." "올인원은 아직 이 채널에 없어서 기본으로 설치해요."
-    fi
-    ;;
-  3)
-    say "Extensions, separated by spaces (e.g. bmo-research bmo-note bmo-calendar):" \
-      "익스텐션을 띄어 써서 적어 주세요(예: bmo-research bmo-note bmo-calendar):"
-    read -r extras
-    ;;
-esac
-
-if [ "$preset" = basic ]; then
-  say "Talk to BMO through: 1) the console only  2) Telegram  3) Discord" \
-    "BMO와 어디서 대화할까요: 1) 콘솔만  2) 텔레그램  3) 디스코드"
+  if [ "$whole" = yes ]; then
+    say "  2) All-in-one: every unit the set ships" "  2) 올인원: 모든 유닛"
+  else
+    say "  2) All-in-one: not in this channel yet" "  2) 올인원: 이 채널엔 아직 없어요"
+  fi
+  say "  3) Custom: basic, then the extensions you pick" "  3) 커스텀: 기본에 고른 익스텐션을 더해요"
   ask "[1]:" "[1]:"
-  read -r chat
-  case "${chat:-1}" in
-    2) extras="$extras bmo-telegram" ;;
-    3) extras="$extras bmo-discord" ;;
+  read -r pick
+  preset=basic
+  extras=""
+  case "${pick:-1}" in
+    2)
+      if [ "$whole" = yes ]; then
+        preset=all-in-one
+      else
+        say "All-in-one is not in this channel yet; the basic install goes on." "올인원은 아직 이 채널에 없어서 기본으로 설치해요."
+      fi
+      ;;
+    3)
+      say "Extensions, separated by spaces (e.g. bmo-research bmo-note bmo-calendar):" \
+        "익스텐션을 띄어 써서 적어 주세요(예: bmo-research bmo-note bmo-calendar):"
+      read -r extras
+      ;;
   esac
+
+  if [ "$preset" = basic ]; then
+    say "Talk to BMO through: 1) the console only  2) Telegram  3) Discord" \
+      "BMO와 어디서 대화할까요: 1) 콘솔만  2) 텔레그램  3) 디스코드"
+    ask "[1]:" "[1]:"
+    read -r chat
+    case "${chat:-1}" in
+      2) extras="$extras bmo-telegram" ;;
+      3) extras="$extras bmo-discord" ;;
+    esac
+  fi
 fi
 
 echo
@@ -247,7 +261,9 @@ mkdir -p "$data/install" && printf '%s\n' "$channel" > "$kept"
 # The first chat agent answers only once Claude Code is signed in, a step only the person can take: where the run
 # stops there, the person signs in now and the run goes on.
 failed_step=
-until run --preset "$preset"; do
+# $withs is a list of words, split on purpose.
+# shellcheck disable=SC2086
+until run --preset "$preset" $withs; do
   case "$failed_step" in
     *chat-agent-road*) ;;
     *) exit 1 ;;

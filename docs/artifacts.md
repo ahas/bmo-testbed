@@ -136,9 +136,11 @@ One JSON object beside the artifact:
   the guided install says it, a check or a cross and the next thing to do. The testbed moves first, deployed by the
   binary its new artifact carries, since an older testbed cannot read a declaration a newer one writes; an upgrade
   that meets a declaration its testbed cannot read stops there, naming it, rather than leaving that repository behind.
+  A testbed the install holds (`docs/install.md`, 「Holding a repository」) is not moved first, and the upgrade runs
+  through it.
 - **`bmo install` before BMO stands is the guided install;** once the account holds BMO, `/usr/bin/bmo` hands every
   word to the account's own `bmo`, which the install links into `~/.local/bin`, and the testbed's `install` named
-  with no mode, `--preset`, `--add`, `--status`, `--set` or `--rotate`, hands itself to the package's guided install where one
+  with no mode, `--preset`, `--add`, `--status`, `--set`, `--rotate`, `--hold` or `--unhold`, hands itself to the package's guided install where one
   stands, so `bmo install` stays the guided install either way.
 
 ## The guided install
@@ -147,6 +149,9 @@ One JSON object beside the artifact:
   extensions named), all-in-one offered only once the channel carries an artifact of every unit it names, the chat service for the basic one, the console, Telegram or Discord, and each value the
   install verb waits for, a secret asked without being shown. It speaks Korean where the locale is Korean and
   English otherwise.
+- **Over an install that stands it asks no preset:** where the data root holds `install/preset.json`, it goes on with
+  the preset and the choices named there, and the install keeps the repositories added and held, so running it
+  again, or running it on a machine first installed from source checkouts, changes no preset.
 - **It asks for sudo once, for what only root makes:** the account's PostgreSQL role that may make databases, and
   lingering, so the account's services run while nobody is logged in.
 - **It brings Redis to 6.2 or later,** whose commands the console's sessions are written with: a machine whose Redis
