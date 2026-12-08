@@ -4,7 +4,6 @@
 
 use std::os::fd::AsFd as _;
 use std::os::unix::fs::MetadataExt as _;
-use std::path::PathBuf;
 
 use bmo_testbed_backup::drill::drill;
 use bmo_testbed_backup::media::media;
@@ -18,7 +17,7 @@ use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::{LockWait, take_lock};
 use bmo_testbed_core::turn::{NOT_RUN_EXIT_CODE, process_env};
-use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
+use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root, home_of};
 
 use crate::words::BackupWord;
 
@@ -40,7 +39,13 @@ pub fn backup(word: &BackupWord) -> u8 {
     return 0;
   }
 
-  let home = env.get("HOME").map(PathBuf::from).unwrap_or_default();
+  let home = match home_of(&env) {
+    Ok(home) => home,
+    Err(why) => {
+      eprintln!("{why}");
+      return REFUSED_EXIT_CODE;
+    }
+  };
   let plan = match Plan::read(&path, &home) {
     Ok(plan) => plan,
     Err(why) => {

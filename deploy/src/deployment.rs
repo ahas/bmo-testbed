@@ -31,7 +31,7 @@ use bmo_testbed_core::silence::{Output, Silence, Watch};
 use bmo_testbed_core::turn::{
   Env, FRONT_VARIABLE, Lane, NOT_RUN_EXIT_CODE, TurnAsk, harness_pid, process_env, take_turn,
 };
-use bmo_testbed_core::verb::REFUSED_EXIT_CODE;
+use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, home_of};
 use bmo_testbed_core::version::{deployed_version, platform_day};
 use bmo_testbed_record::{GateGround, GatePass, Record, say_unwritten};
 use serde_json::{Value, json};
@@ -112,20 +112,23 @@ impl DeployPlaces {
     let (Some(root), Some(data)) = (&deploy.root, &deploy.data_root) else {
       return Err(said.no_deploy.clone());
     };
-    let deploy_root = repo.path(root, env);
+    let deploy_root = repo.path(root, env)?;
     let deploy_dir = deploy_root.join(&deploy.link);
-    let data_root = repo.path(data, env);
-    let home = PathBuf::from(env.get("HOME").map_or("/", String::as_str));
+    let data_root = repo.path(data, env)?;
+    let home = home_of(env)?;
+    let backup_dir = match named(BACKUP_DIR_VARIABLE) {
+      Some(dir) => Some(dir),
+      None => match deploy.backup.as_ref().map(|backup| &backup.dir) {
+        Some(Some(dir)) => Some(repo.path(dir, env)?),
+        Some(None) => Some(deploy_root.join(BACKUP_DIR)),
+        None => None,
+      },
+    };
 
     Ok(Self {
       source: repo.root.clone(),
       deploy_dir: link_of(&deploy_dir),
-      backup_dir: named(BACKUP_DIR_VARIABLE).or_else(|| {
-        deploy.backup.as_ref().map(|backup| match &backup.dir {
-          Some(dir) => repo.path(dir, env),
-          None => deploy_root.join(BACKUP_DIR),
-        })
-      }),
+      backup_dir,
       unit_dir: user_unit_dir_from(env.get("XDG_CONFIG_HOME").map(String::as_str), &home),
       record: deploy_root.join(DEPLOY_RECORD),
       log: deploy_root.join(DEPLOY_LOG),

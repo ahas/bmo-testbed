@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::policy::supervise::SUPERVISE;
+use bmo_testbed_core::turn::process_env;
+use bmo_testbed_core::verb::standing_home;
 
 /// The targets whose wants folders say a unit is enabled, a service's and a timer's.
 pub const SERVICE_TARGET: &str = "default.target";
@@ -33,7 +35,7 @@ impl Places {
 
   /// The places of this process's environment and the data root it names.
   pub fn of_this_process(data_root: &Path) -> Self {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+    let home = standing_home(&process_env());
 
     Self::new(data_root, std::env::var("XDG_CONFIG_HOME").ok().as_deref(), &home)
   }

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bmo_testbed_core::policy::supervise::SUPERVISE;
+use bmo_testbed_core::verb::home;
 use oncalendar::CalendarEvent;
 use systemd_unit_edit::{Section, SpecifierContext, SystemdUnit, parse_timespan};
 
@@ -37,21 +38,22 @@ pub struct Specifiers {
 }
 
 impl Specifiers {
-  /// The specifiers of the account this process runs as.
-  pub fn of_this_process() -> Self {
+  /// The specifiers of the account this process runs as; the line saying what names none of its home or its
+  /// name where nothing does.
+  pub fn of_this_process() -> Result<Self, String> {
     // SAFETY: getuid only reads the calling process's real user id.
     let uid = unsafe { libc::getuid() };
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+    let home = home()?;
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")
       .map(PathBuf::from)
       .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
 
-    Self {
+    Ok(Self {
       home,
-      user: bmo_testbed_core::account::account_name(),
+      user: bmo_testbed_core::account::account_name()?,
       uid,
       runtime,
-    }
+    })
   }
 
   fn context(&self, unit: &str) -> SpecifierContext {

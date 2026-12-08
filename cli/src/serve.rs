@@ -15,7 +15,6 @@ use bmo_testbed_record::Record;
 use bmo_testbed_service::{Ground, queue_page, router, watch_queues};
 use serde::Serialize;
 
-use bmo_testbed_core::verb::data_root_of;
 use bmo_testbed_deploy::line::{DeployLine, Served, served};
 
 use crate::placement::MachineState;
@@ -61,9 +60,10 @@ struct StatusAnswer {
 
 /// Both lanes as `GET /queues` answers them, the placed machines as given, how the placement settings stand, the
 /// close line where the caller
-/// names one, then the deployment line under the environment's data root as it will serve its deployments.
+/// names one, then the deployment line under the data root as it will serve its deployments.
 pub fn status_json(
   env: &Env,
+  data_root: &Path,
   close_line: Option<&Path>,
   machines: Vec<MachineState>,
   placement: &'static str,
@@ -76,7 +76,7 @@ pub fn status_json(
       holder: line.holder.as_ref().map(CloseLineEntry::from),
       waiting: line.waiting.iter().map(CloseLineEntry::from).collect(),
     }),
-    deploy_line: served(&DeployLine::under(&data_root_of(env)).lock),
+    deploy_line: served(&DeployLine::under(data_root).lock),
   };
 
   serde_json::to_string_pretty(&answer).unwrap_or_default()
@@ -169,7 +169,7 @@ async fn stopped() {
 /// Serves the harness plugin's MCP server on standard input and output; the code it ends with.
 pub fn mcp(args: &McpArgs) -> u8 {
   let service = args.service.clone().unwrap_or_else(|| format!("http://{}", SERVICE.listen));
-  let binary = std::env::current_exe().unwrap_or_else(|_| crate::words::BINARY.into());
+  let binary = bmo_testbed_suite::own_binary::running_testbed();
 
   match runtime() {
     Ok(runtime) => runtime.block_on(bmo_testbed_plugin::serve_stdio(&service, &args.token, binary)),

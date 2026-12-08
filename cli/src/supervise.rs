@@ -21,7 +21,7 @@ pub fn supervise(word: SuperviseWord) -> u8 {
   match word {
     SuperviseWord::Serve { data_root, anyway } => {
       let places = places(data_root);
-      let binary = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("bmo-testbed"));
+      let binary = bmo_testbed_suite::own_binary::running_testbed();
       let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(why) => {
@@ -29,10 +29,16 @@ pub fn supervise(word: SuperviseWord) -> u8 {
           return 1;
         }
       };
-      let served =
-        runtime.block_on(serve(places, Specifiers::of_this_process(), &binary, anyway, None, &|line| {
-          eprintln!("{line}");
-        }));
+      let specifiers = match Specifiers::of_this_process() {
+        Ok(specifiers) => specifiers,
+        Err(why) => {
+          eprintln!("{why}");
+          return 1;
+        }
+      };
+      let served = runtime.block_on(serve(places, specifiers, &binary, anyway, None, &|line| {
+        eprintln!("{line}");
+      }));
 
       match served {
         Ok(()) => 0,
@@ -79,7 +85,9 @@ pub fn supervise(word: SuperviseWord) -> u8 {
     SuperviseWord::Env { data_root } => {
       let places = places(data_root);
       let path = std::env::var("PATH").unwrap_or_default();
-      let runtime = match places.runtime(&Specifiers::of_this_process().runtime) {
+      let runtime = match Specifiers::of_this_process().and_then(|specifiers| {
+        places.runtime(&specifiers.runtime).map_err(|why| why.to_string())
+      }) {
         Ok(runtime) => runtime,
         Err(why) => {
           eprintln!("{why}");

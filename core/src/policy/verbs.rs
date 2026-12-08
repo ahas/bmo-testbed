@@ -86,6 +86,14 @@ pub struct ClassifyWords {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AccountWords {
+  pub home_unset: String,
+  pub data_root_unset: String,
+  pub name_unknown: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OwnWords {
   pub unchecked: String,
   pub untouched: String,
@@ -236,6 +244,7 @@ pub struct PruneWords {
 pub struct Verbs {
   pub usage: UsageWords,
   pub classify: ClassifyWords,
+  pub account: AccountWords,
   pub own: OwnWords,
   pub log: LogWords,
   pub delete_log: DeleteLogWords,

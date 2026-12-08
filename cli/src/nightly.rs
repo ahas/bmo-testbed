@@ -18,7 +18,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::nightly::NIGHTLY;
 use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
-use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
+use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root, standing_home};
 use bmo_testbed_deploy::deployment::passed_suite;
 use bmo_testbed_deploy::run::stamp_for_name;
 use bmo_testbed_deploy::unit::{DeployUnitStart, deploy_unit_of_process, start_deploy_unit, this_again};
@@ -58,7 +58,8 @@ pub fn round_folder(data_root: &Path) -> PathBuf {
 /// machine's testbed environment file, else the policy's; a value that is no `HH:MM` means the policy's, and
 /// the line saying so comes with it.
 pub fn due_at(env: &Env, data_root: &Path) -> (NaiveTime, Option<String>) {
-  let policy = NaiveTime::parse_from_str(&NIGHTLY.at, "%H:%M").unwrap_or_default();
+  let policy = NaiveTime::parse_from_str(&NIGHTLY.at, "%H:%M")
+    .unwrap_or_else(|why| panic!("the testbed's policy nightly.toml names `at` {} as no HH:MM: {why}", NIGHTLY.at));
   let named = env
     .get(AT_VARIABLE)
     .filter(|value| !value.trim().is_empty())
@@ -508,7 +509,7 @@ impl Here {
   // A path as a setting writes it: under `HOME` where it begins with `~/`, as written otherwise.
   fn expanded(&self, path: &Path) -> PathBuf {
     match path.strip_prefix("~") {
-      Ok(under_home) => PathBuf::from(self.env.get("HOME").map_or("/", String::as_str)).join(under_home),
+      Ok(under_home) => standing_home(&self.env).join(under_home),
       Err(_) => path.to_path_buf(),
     }
   }
@@ -663,10 +664,19 @@ impl NightlyHands for Here {
       &[("name", &member.name), ("commit", short(commit)), ("log", &log.to_string_lossy())],
     ));
 
+    let tree = match own_tree(&repo, &self.env, &self.data_root) {
+      Ok(tree) => tree,
+      Err(why) => {
+        return Came::Failed(Failure {
+          verdict: why,
+          ..Failure::default()
+        });
+      }
+    };
     let pinned = Pinned {
       machine: Machine {
         source: repo.root.clone(),
-        tree: own_tree(&repo, &self.env, &self.data_root),
+        tree,
         log: log.clone(),
         main: repo.declaration.check.main.clone(),
         hook: Hook::of(None, &self.env),
@@ -743,11 +753,18 @@ pub fn nightly(args: &NightlyArgs) -> u8 {
       }
     }
 
+    let cwd = match std::env::current_dir() {
+      Ok(cwd) => cwd,
+      Err(why) => {
+        eprintln!("{}", fill_marks(&said.unit_failed, &[("unit", &unit), ("said", &why.to_string())]));
+        return REFUSED_EXIT_CODE;
+      }
+    };
     let started = start_deploy_unit(
       &DeployUnitStart {
         unit: unit.clone(),
         slice: SUITE_SLICE.to_owned(),
-        cwd: std::env::current_dir().unwrap_or_else(|_| root.clone()),
+        cwd,
         // The unit runs the round itself, whatever `--when-due` it was started with.
         command: vec![this_again()[0].clone(), "nightly".to_owned()],
         env: handed,

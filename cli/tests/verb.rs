@@ -261,3 +261,14 @@ fn words_that_do_not_read_are_refused_and_the_usage_is_printed_on_asking() {
     assert!(usage.out.starts_with("usage: bmo-testbed"), "{words:?}: {}", usage.out);
   }
 }
+
+// "the binary refuses to start, naming HOME, where its environment names no home"
+#[test]
+fn the_binary_refuses_to_start_without_a_home() {
+  let dir = tempfile::tempdir().unwrap();
+  let refused = ran(testbed(dir.path(), dir.path(), &["status"]).env_remove("HOME"));
+
+  assert_eq!(refused.code, i32::from(bmo_testbed_core::verb::REFUSED_EXIT_CODE));
+  assert!(refused.err.contains("HOME is not set"), "{}", refused.err);
+  assert!(refused.out.is_empty(), "{}", refused.out);
+}

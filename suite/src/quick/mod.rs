@@ -72,7 +72,9 @@ fn declared_input(check: QuickCheck, repo: &Repository, env: &Env) -> Result<(Pa
       let named = declared.to_string_lossy();
       let name = fill_marks(&QUICK_CHECKS.named, &[("name", check.name()), ("input", &named)]);
 
-      Ok((repo.path(declared, env), name))
+      let input = repo.path(declared, env).map_err(|why| Checked::of(check.name(), &[why], ""))?;
+
+      Ok((input, name))
     }
     Some((input, None)) => {
       let fault = fill_marks(&QUICK_CHECKS.no_input, &[("input", input)]);

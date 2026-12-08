@@ -10,6 +10,7 @@ use crate::languages::{LANGUAGES, language_for};
 use crate::placement::{PlaceAsk, PlacedEntry, Placement, read_placed, runs_here};
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
+use crate::policy::verbs::VERBS;
 use crate::queue::now_ms;
 use crate::run::{RunAsk, run_in_testbed};
 use crate::silence::Silence;
@@ -131,27 +132,73 @@ pub fn local_path(path: &Path) -> PathBuf {
   std::path::absolute(path).unwrap_or_else(|_| std::env::current_dir().unwrap_or_default().join(path))
 }
 
-/// The data root a run's log goes under: the one `BMO_DATA_DIR` names, or this machine's, always as an
-/// absolute path of this machine so a log path printed from it needs no standing to work out.
+/// The variable naming the account's home.
+pub const HOME_VARIABLE: &str = "HOME";
+
+/// The variable naming the data root over the one under the account's home.
+pub const DATA_ROOT_VARIABLE: &str = "BMO_DATA_DIR";
+
+/// What the binary refuses to start on, before any verb runs: the line naming `HOME` where this process's
+/// environment names no home, since every place the testbed keeps outside the data root, and the data root
+/// itself where `BMO_DATA_DIR` names none, stands under it. None where it names one.
+pub fn start_refused() -> Option<String> {
+  home().err()
+}
+
+/// The account's home this process's `HOME` names; the line naming the variable where it names none.
+pub fn home() -> Result<PathBuf, String> {
+  home_named(std::env::var_os(HOME_VARIABLE).as_deref())
+}
+
+/// The account's home the environment `env` names in `HOME`; the line naming the variable where it names none.
+pub fn home_of(env: &Env) -> Result<PathBuf, String> {
+  home_named(env.get(HOME_VARIABLE).map(std::ffi::OsStr::new))
+}
+
+/// The account's home `env` names, for a reading that has no refusal to give back. The binary refuses to start
+/// where its environment names no home (`start_refused`), and every environment it reads is its own, so a reading
+/// here of one naming none stops on the line naming the variable.
+pub fn standing_home(env: &Env) -> PathBuf {
+  home_of(env).unwrap_or_else(|why| panic!("{why}"))
+}
+
+fn home_named(home: Option<&std::ffi::OsStr>) -> Result<PathBuf, String> {
+  home
+    .filter(|home| !home.is_empty())
+    .map(PathBuf::from)
+    .ok_or_else(|| VERBS.account.home_unset.clone())
+}
+
+/// The data root a run's log goes under: the one `BMO_DATA_DIR` names, or the one under `HOME`, always as an
+/// absolute path of this machine so a log path printed from it needs no standing to work out. The binary
+/// refuses to start where this process's environment names no home (`start_refused`), so a process that
+/// reaches here names one; a caller that skipped that start stops here on the line naming both variables.
 pub fn data_root() -> PathBuf {
-  local_path(&data_root_named(
-    std::env::var_os("BMO_DATA_DIR").as_deref(),
-    std::env::var_os("HOME").as_deref(),
-  ))
+  data_root_named(
+    std::env::var_os(DATA_ROOT_VARIABLE).as_deref(),
+    std::env::var_os(HOME_VARIABLE).as_deref(),
+  )
+  .map(|root| local_path(&root))
+  .unwrap_or_else(|why| panic!("{why}"))
 }
 
 /// The data root the environment `env` names: its `BMO_DATA_DIR`, or the one under its `HOME`, as an
-/// absolute path of this machine.
-pub fn data_root_of(env: &Env) -> PathBuf {
+/// absolute path of this machine; the line naming both variables where it names neither.
+pub fn data_root_of(env: &Env) -> Result<PathBuf, String> {
   let named = |key: &str| env.get(key).map(std::ffi::OsStr::new);
 
-  local_path(&data_root_named(named("BMO_DATA_DIR"), named("HOME")))
+  data_root_named(named(DATA_ROOT_VARIABLE), named(HOME_VARIABLE)).map(|root| local_path(&root))
 }
 
-fn data_root_named(named: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> PathBuf {
+fn data_root_named(
+  named: Option<&std::ffi::OsStr>,
+  home: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf, String> {
   match named {
-    Some(named) if !named.is_empty() => PathBuf::from(named),
-    _ => PathBuf::from(home.unwrap_or("/".as_ref())).join(".local/share/bmo/data"),
+    Some(named) if !named.is_empty() => Ok(PathBuf::from(named)),
+    _ => home_named(home)
+      .map(|home| home.join(".local/share/bmo/data"))
+      .map_err(|_| VERBS.account.data_root_unset.clone()),
   }
 }
 

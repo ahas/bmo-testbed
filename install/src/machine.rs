@@ -74,7 +74,7 @@ pub struct Host {
 
 impl Host {
   pub fn new(postgres_host: &str, postgres_port: &str) -> Self {
-    let testbed = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("bmo-testbed"));
+    let testbed = bmo_testbed_suite::own_binary::running_testbed();
 
     Self {
       testbed,
@@ -308,18 +308,18 @@ impl Machine for Host {
   }
 
   fn deploy_artifact(&self, archive: &Path, message: &str) -> Ran {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let mut paths = vec![home.join(".local/bin")];
+    let path = match deployment_path() {
+      Ok(path) => path,
+      Err(said) => return Ran { code: -1, said },
+    };
 
-    paths.extend(std::env::split_paths(&path));
     ran(
       Command::new(&self.testbed)
         .arg("deploy")
         .arg("--artifact")
         .arg(archive)
         .args(["--message", message])
-        .env("PATH", std::env::join_paths(paths).unwrap_or(path))
+        .env("PATH", path)
         .env_remove("CLAUDE_PID"),
     )
   }
@@ -327,14 +327,10 @@ impl Machine for Host {
   fn deploy(&self, checkout: &Path, commit: &str, message: &str) -> (Ran, Option<String>) {
     // An install's or an upgrade's deployment is not a harness's deployment (docs/install.md, 「Deploying」 and
     // 「Upgrading: `upgrade`」): the harness's mark is not handed on, so the deploy verb takes it.
-    // The commands a deployment's steps call, `bmo` and each unit's own, are linked into `.local/bin` under the home
-    // directory, which a fresh machine's shell may not hold on its PATH yet.
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let mut paths = vec![home.join(".local/bin")];
-
-    paths.extend(std::env::split_paths(&path));
-
+    let path = match deployment_path() {
+      Ok(path) => path,
+      Err(said) => return (Ran { code: -1, said }, None),
+    };
     let mut words = vec!["deploy", "--no-check"];
 
     words.extend(["--commit", commit, "--message", message]);
@@ -343,7 +339,7 @@ impl Machine for Host {
       Command::new(&self.testbed)
         .args(&words)
         .current_dir(checkout)
-        .env("PATH", std::env::join_paths(paths).unwrap_or(path))
+        .env("PATH", path)
         .env_remove("CLAUDE_PID"),
     );
     let unit = started
@@ -382,4 +378,16 @@ impl Machine for Host {
       Some(unit),
     )
   }
+}
+
+// The PATH a deployment the install starts runs on: `.local/bin` under the home directory first, where the commands
+// a deployment's steps call, `bmo` and each unit's own, are linked and which a fresh machine's shell may not hold on
+// its PATH yet, then this process's PATH. The line naming `HOME` where none is set, or saying why the two do not join.
+fn deployment_path() -> Result<std::ffi::OsString, String> {
+  let home = bmo_testbed_core::verb::home()?;
+  let path = std::env::var_os("PATH").unwrap_or_default();
+  let mut paths = vec![home.join(".local/bin")];
+
+  paths.extend(std::env::split_paths(&path));
+  std::env::join_paths(paths).map_err(|why| why.to_string())
 }

@@ -3,8 +3,9 @@
 
 use std::path::PathBuf;
 
+use bmo_testbed_core::account::account_name;
 use bmo_testbed_core::turn::process_env;
-use bmo_testbed_core::verb::data_root;
+use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root, home};
 use bmo_testbed_install::{Ask, Host, Install, Line, Mode, Services, exit_code};
 use bmo_testbed_suite::dependents::registry_path;
 
@@ -63,7 +64,13 @@ pub fn install(args: &InstallArgs) -> u8 {
       (None, None, None) => Mode::Status,
     },
   };
-  let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+  let (home, user, cwd) = match standing() {
+    Ok(standing) => standing,
+    Err(why) => {
+      eprintln!("{why}");
+      return REFUSED_EXIT_CODE;
+    }
+  };
   let prefix = args.prefix.clone().unwrap_or_else(|| home.join(".local/share"));
   let named = |given: &Option<String>, variable: &str, default: String| {
     given
@@ -84,9 +91,9 @@ pub fn install(args: &InstallArgs) -> u8 {
     index: args.index.clone(),
     data_root,
     home,
-    user: bmo_testbed_core::account::account_name(),
+    user,
     dry_run: args.dry_run,
-    cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    cwd,
     prefix,
     services: services.clone(),
     checkouts,
@@ -106,7 +113,13 @@ pub fn install(args: &InstallArgs) -> u8 {
 /// `upgrade` (docs/install.md, 「Upgrading: `upgrade`」): the install the data root holds moved forward, on the
 /// install's own places, where the services reach their servers as the install left them.
 pub fn upgrade(args: &UpgradeArgs) -> u8 {
-  let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+  let (home, user, cwd) = match standing() {
+    Ok(standing) => standing,
+    Err(why) => {
+      eprintln!("{why}");
+      return REFUSED_EXIT_CODE;
+    }
+  };
   let prefix = args.prefix.clone().unwrap_or_else(|| home.join(".local/share"));
   let services = Services::default();
   let data_root = args.data_root.clone().unwrap_or_else(data_root);
@@ -119,9 +132,9 @@ pub fn upgrade(args: &UpgradeArgs) -> u8 {
     index: args.index.clone(),
     data_root,
     home,
-    user: bmo_testbed_core::account::account_name(),
+    user,
     dry_run: args.dry_run,
-    cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    cwd,
     prefix,
     services: services.clone(),
     checkouts,
@@ -151,4 +164,14 @@ fn kept_channel(data_root: &std::path::Path, nightly: bool) -> Option<String> {
   let base = kept.rsplit_once('/').map_or(kept, |(base, _)| base);
 
   Some(format!("{base}/nightly"))
+}
+
+// Where an install stands: the account's home and name, and the directory the verb runs in; the line saying which
+// of them nothing names.
+fn standing() -> Result<(PathBuf, String, PathBuf), String> {
+  let home = home()?;
+  let user = account_name()?;
+  let cwd = std::env::current_dir().map_err(|why| why.to_string())?;
+
+  Ok((home, user, cwd))
 }

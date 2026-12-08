@@ -8,7 +8,7 @@ use std::process::Command;
 use bmo_testbed_core::close_line::{close_line_path, lock_file_name};
 use bmo_testbed_core::placement::{DEPLOY_UNIT_VARIABLE, Local, PlaceAsk, Placement, runs_here};
 use bmo_testbed_core::turn::{Env, HELD_VARIABLE, Lane};
-use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, RunWords, VerbGround, run};
+use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, RunWords, VerbGround, data_root_of, run};
 use bmo_testbed_core::witness::Unwitnessed;
 
 fn words(line: &[&str]) -> Vec<String> {
@@ -195,4 +195,26 @@ fn the_run_usage_names_the_binary_by_its_mark_and_no_span() {
   for mark in ["{guard}", "{harness_wait}", "{unit_wait}", "{kept}"] {
     assert!(!usage.contains(mark), "{mark}");
   }
+}
+
+fn env_of(pairs: &[(&str, &str)]) -> Env {
+  pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect()
+}
+
+// "the data root is BMO_DATA_DIR, else the one under HOME"
+#[test]
+fn the_data_root_is_the_named_one_else_the_one_under_home() {
+  let named = env_of(&[("BMO_DATA_DIR", "/data"), ("HOME", "/test-home")]);
+  let home = env_of(&[("HOME", "/test-home")]);
+
+  assert_eq!(data_root_of(&named), Ok(std::path::PathBuf::from("/data")));
+  assert_eq!(data_root_of(&home), Ok(std::path::PathBuf::from("/test-home/.local/share/bmo/data")));
+}
+
+// "an environment naming neither BMO_DATA_DIR nor HOME names no data root, and says both"
+#[test]
+fn an_environment_naming_neither_variable_names_no_data_root() {
+  let refusal = data_root_of(&env_of(&[("BMO_DATA_DIR", "")])).unwrap_err();
+
+  assert!(refusal.contains("BMO_DATA_DIR") && refusal.contains("HOME"), "{refusal}");
 }

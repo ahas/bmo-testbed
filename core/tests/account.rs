@@ -11,8 +11,8 @@ fn id_name() -> String {
 #[test]
 fn the_name_is_the_one_the_environment_gives() {
   match std::env::var("USER") {
-    Ok(user) if !user.is_empty() => assert_eq!(account_name(), user),
-    _ => assert_eq!(account_name(), id_name()),
+    Ok(user) if !user.is_empty() => assert_eq!(account_name().unwrap(), user),
+    _ => assert_eq!(account_name().unwrap(), id_name()),
   }
 }
 
@@ -24,7 +24,7 @@ fn where_the_environment_names_none_the_password_database_does_inner() {
   }
 
   assert!(std::env::var_os("USER").is_none());
-  assert_eq!(account_name(), id_name());
+  assert_eq!(account_name().unwrap(), id_name());
 }
 
 #[test]

@@ -477,11 +477,26 @@ fn a_path_stands_under_the_root_under_home_or_as_written() {
 
   assert_eq!(
     repository.path(Path::new("docs/ledger.json"), &env),
-    PathBuf::from("/checkout/docs/ledger.json")
+    Ok(PathBuf::from("/checkout/docs/ledger.json"))
   );
-  assert_eq!(repository.path(Path::new("~/deploys"), &env), PathBuf::from("/test-home/deploys"));
-  assert_eq!(repository.path(Path::new("/srv/data"), &env), PathBuf::from("/srv/data"));
-  assert_eq!(repository.path(Path::new("~name/x"), &env), PathBuf::from("/checkout/~name/x"));
+  assert_eq!(repository.path(Path::new("~/deploys"), &env), Ok(PathBuf::from("/test-home/deploys")));
+  assert_eq!(repository.path(Path::new("/srv/data"), &env), Ok(PathBuf::from("/srv/data")));
+  assert_eq!(repository.path(Path::new("~name/x"), &env), Ok(PathBuf::from("/checkout/~name/x")));
+}
+
+// "a path under home is refused, naming HOME, where the environment names no home"
+#[test]
+fn a_path_under_home_is_refused_where_no_home_is_named() {
+  let repository = Repository {
+    root: PathBuf::from("/checkout"),
+    declaration: Declaration::default(),
+  };
+  let env = Env::new();
+
+  let refusal = repository.path(Path::new("~/deploys"), &env).unwrap_err();
+
+  assert!(refusal.contains("HOME is not set"), "{refusal}");
+  assert_eq!(repository.path(Path::new("/srv/data"), &env), Ok(PathBuf::from("/srv/data")));
 }
 
 // "this repository's own declaration reads"

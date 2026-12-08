@@ -358,17 +358,15 @@ pub fn sibling_store(tree: &Path) -> PathBuf {
 
 /// The tree a repository's daily whole run stands in where `BMO_FULL_CHECK_DIR` names none: at the checkout's
 /// own path inside `full-check` beside its deploy tree, or inside `tree` in its own folder of runs where it
-/// declares no deploy root, so the trees laid for it stand at their own paths as a build tree's do.
-pub fn own_tree(repo: &Repository, env: &Env, data_root: &Path) -> PathBuf {
-  let folder = repo
-    .declaration
-    .deploy
-    .root
-    .as_ref()
-    .map(|root| repo.path(root, env).join("full-check"))
-    .unwrap_or_else(|| runs_folder(data_root, &repo.name()).join("tree"));
+/// declares no deploy root, so the trees laid for it stand at their own paths as a build tree's do. The line
+/// naming `HOME` where its deploy root stands under a home `env` does not name.
+pub fn own_tree(repo: &Repository, env: &Env, data_root: &Path) -> Result<PathBuf, String> {
+  let folder = match &repo.declaration.deploy.root {
+    Some(root) => repo.path(root, env)?.join("full-check"),
+    None => runs_folder(data_root, &repo.name()).join("tree"),
+  };
 
-  mirrored(&folder, &repo.root)
+  Ok(mirrored(&folder, &repo.root))
 }
 
 /// The run's hands on this machine: the main branch read in the repository, its own tree, the log, and the hook.
@@ -512,10 +510,16 @@ pub fn full(args: &FullArgs) -> u8 {
   };
   let name = repo.name();
   let folder = runs_folder(&data_root(), &name);
-  let tree = env
-    .get(FULL_CHECK_VARIABLE)
-    .filter(|named| !named.is_empty())
-    .map_or_else(|| own_tree(&repo, &env, &data_root()), PathBuf::from);
+  let tree = match env.get(FULL_CHECK_VARIABLE).filter(|named| !named.is_empty()) {
+    Some(named) => PathBuf::from(named),
+    None => match own_tree(&repo, &env, &data_root()) {
+      Ok(tree) => tree,
+      Err(why) => {
+        eprintln!("{why}");
+        return REFUSED_EXIT_CODE;
+      }
+    },
+  };
   let now = now_ms();
 
   if deploy_unit_of_process().is_none() {

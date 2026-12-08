@@ -595,11 +595,23 @@ fn reported(repo: &Repository, env: &Env) -> Said {
   }
 }
 
-// The language ledger lowered to what each file holds now.
+// The language ledger lowered to what each file holds now; refused where the declaration names none.
 fn settled(repo: &Repository, env: &Env) -> Said {
   let said = &VERBS.check;
-  let named = repo.declaration.check.language_ledger.clone().unwrap_or_default();
-  let ledger = repo.path(&named, env);
+  let refused = |why: String| Said {
+    err: vec![why],
+    code: REFUSED_EXIT_CODE,
+    ..Said::default()
+  };
+  let Some(named) = repo.declaration.check.language_ledger.clone() else {
+    let no_input = &bmo_testbed_core::policy::quick_checks::QUICK_CHECKS.no_input;
+
+    return refused(fill_marks(no_input, &[("input", "language_ledger")]));
+  };
+  let ledger = match repo.path(&named, env) {
+    Ok(ledger) => ledger,
+    Err(why) => return refused(why),
+  };
 
   match settle(&repo.root, &ledger, &named.to_string_lossy()) {
     Ok(settled) => Said {

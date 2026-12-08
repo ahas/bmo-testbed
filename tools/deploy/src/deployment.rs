@@ -32,8 +32,8 @@ pub const TESTBED: &str = "bmo-testbed";
 /// The folder the tool host runs a placed tool from, under the tool's folder in the release.
 pub const PLACED: &str = ".placed";
 
-/// The variable naming the data root the registry stands under.
-pub const DATA_ROOT_VARIABLE: &str = "BMO_DATA_DIR";
+// The variable naming the data root the registry stands under.
+pub use bmo_testbed_core::verb::DATA_ROOT_VARIABLE;
 
 /// The variable naming a harness's process, which the verb refuses and which is taken out of its
 /// environment.

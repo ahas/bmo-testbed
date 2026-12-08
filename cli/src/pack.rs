@@ -10,7 +10,13 @@ use crate::words::PackArgs;
 
 pub fn pack(args: &PackArgs) -> u8 {
   let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-  let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+  let home = match bmo_testbed_core::verb::home() {
+    Ok(home) => home,
+    Err(why) => {
+      eprintln!("{why}");
+      return bmo_testbed_core::verb::REFUSED_EXIT_CODE;
+    }
+  };
   let ask = PackAsk {
     target_dir: checkout_target_dir(&cwd).join("pack"),
     checkout: cwd.clone(),

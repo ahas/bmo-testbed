@@ -16,6 +16,7 @@ use crate::policy::declaration::DECLARATION;
 use crate::policy::fill_marks;
 use crate::silence::Silence;
 use crate::turn::{Env, Lane};
+use crate::verb::home_of;
 
 /// The major of the declaration's schema this build reads, the one a declaration names; the set's version
 /// moves it not at all.
@@ -894,11 +895,12 @@ impl Repository {
   }
 
   /// A declared path where it stands: under `HOME` when it begins with `~/`, as written when it begins
-  /// with `/`, and under the root otherwise.
-  pub fn path(&self, declared: &Path, env: &Env) -> PathBuf {
+  /// with `/`, and under the root otherwise; the line naming `HOME` where it begins with `~/` and `env`
+  /// names no home.
+  pub fn path(&self, declared: &Path, env: &Env) -> Result<PathBuf, String> {
     match declared.strip_prefix("~") {
-      Ok(under_home) => PathBuf::from(env.get("HOME").map_or("/", String::as_str)).join(under_home),
-      Err(_) => self.root.join(declared),
+      Ok(under_home) => home_of(env).map(|home| home.join(under_home)),
+      Err(_) => Ok(self.root.join(declared)),
     }
   }
 }

@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::turn::{Env, process_env, stands_at_front};
+use bmo_testbed_core::verb::standing_home;
 use serde_json::Value;
 
 use crate::prune::{DAY_MS, mark, marked_at};
@@ -53,7 +54,8 @@ pub fn is_workspace_path(crates: &[CrateDeclaration], path: &str) -> bool {
   is_cargo_path(path) || owning_crate(crates, path).is_some()
 }
 
-/// The account's own home, which a test's `HOME` does not move: the toolchain stands there.
+/// The account's own home, which a test's `HOME` does not move: the toolchain stands there. The password
+/// database's for this process's user, and `HOME` where it holds none.
 pub fn account_home() -> PathBuf {
   // The reentrant lookup, into a record and a buffer of this call's own: the plain one answers a record every
   // other thread's lookup writes over.
@@ -70,9 +72,7 @@ pub fn account_home() -> PathBuf {
     // SAFETY: a record found points its home into the buffer, which still stands.
     .then(|| unsafe { std::ffi::CStr::from_ptr(record.pw_dir) }.to_string_lossy().into_owned());
 
-  from_passwd
-    .or_else(|| std::env::var("HOME").ok())
-    .map_or_else(|| PathBuf::from("/"), PathBuf::from)
+  from_passwd.map_or_else(|| standing_home(&process_env()), PathBuf::from)
 }
 
 /// Whether a variable is one Cargo sets for a process it runs for a package, as its documentation lists them

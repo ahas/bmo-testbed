@@ -1,12 +1,14 @@
 //! The account this process runs as, named as a login names it.
 
+use crate::policy::verbs::VERBS;
+
 /// The account's name: `USER` where the environment names one, else the password database's name for this
 /// process's user id. A container's command or a process started with a bare environment has no `USER`, where a
-/// login and a user manager always give one; empty where neither says.
-pub fn account_name() -> String {
+/// login and a user manager always give one; the line saying neither names it where neither does.
+pub fn account_name() -> Result<String, String> {
   match std::env::var("USER") {
-    Ok(name) if !name.is_empty() => name,
-    _ => password_name().unwrap_or_default(),
+    Ok(name) if !name.is_empty() => Ok(name),
+    _ => password_name().ok_or_else(|| VERBS.account.name_unknown.clone()),
   }
 }
 

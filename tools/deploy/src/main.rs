@@ -6,6 +6,11 @@ use std::process::ExitCode;
 use deploy_tool::{Ground, answer, read_handed};
 
 fn main() -> ExitCode {
+  if let Some(refused) = bmo_testbed_core::verb::start_refused() {
+    eprintln!("{refused}");
+    return ExitCode::FAILURE;
+  }
+
   let said = read_handed(std::io::stdin().lock()).and_then(|handed| answer(&handed, &Ground::of_process()));
   let written = said
     .and_then(|said| serde_json::to_writer(std::io::stdout().lock(), &said).map_err(|why| why.to_string()));

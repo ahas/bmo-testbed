@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::turn::Env;
+use bmo_testbed_core::verb::standing_home;
 use serde::Deserialize;
 
 /// The variable naming the registry file over its place under the data root.
@@ -80,7 +81,7 @@ fn normalized(path: PathBuf) -> PathBuf {
 // and as written where it is absolute.
 fn expand(path: &Path, base: &Path, env: &Env) -> PathBuf {
   let whole = match path.strip_prefix("~") {
-    Ok(under_home) => PathBuf::from(env.get("HOME").map_or("/", String::as_str)).join(under_home),
+    Ok(under_home) => standing_home(env).join(under_home),
     Err(_) if path.is_absolute() => path.to_path_buf(),
     Err(_) => base.join(path),
   };

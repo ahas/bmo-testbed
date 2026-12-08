@@ -2521,14 +2521,22 @@ impl Placement for MachinePlacement {
       return None;
     }
 
+    // The settings were held to both orders as they were read, so a placement stands only on an order that reads.
+    let order = match self.settings.order() {
+      Ok(order) => order,
+      Err(why) => {
+        eprintln!("{why}");
+        return Some(bmo_testbed_core::verb::REFUSED_EXIT_CODE);
+      }
+    };
+
     if self.settings.even() {
-      return match self.least_full(&self.settings.order().unwrap_or_default(), ask.env, ask.lane) {
+      return match self.least_full(&order, ask.env, ask.lane) {
         Some(Ordered::Placed) => self.placed(ask, true),
         Some(Ordered::Here) | None => None,
       };
     }
 
-    let order = self.settings.order().unwrap_or_default();
     let last = order.len().saturating_sub(1);
 
     for (at, ordered) in order.into_iter().enumerate() {
@@ -2554,7 +2562,14 @@ impl Placement for MachinePlacement {
   /// The set walks `combined_order` as a run walks `order`: by default the placed machine alone, so the set
   /// waits in that machine's line, which only a machine loaded past its share turns away.
   fn place_set(&self, ask: &SetAsk<'_>) -> Option<u8> {
-    let order = self.settings.combined_order().unwrap_or_else(|_| vec![Ordered::Placed]);
+    // The settings were held to both orders as they were read, so a placement stands only on an order that reads.
+    let order = match self.settings.combined_order() {
+      Ok(order) => order,
+      Err(why) => {
+        eprintln!("{why}");
+        return Some(bmo_testbed_core::verb::REFUSED_EXIT_CODE);
+      }
+    };
 
     if self.settings.even() {
       return match self.least_full(&order, ask.run.env, ask.run.lane) {

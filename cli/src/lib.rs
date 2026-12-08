@@ -48,7 +48,7 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::silence::{Silence, run_passed_on};
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
-use bmo_testbed_core::verb::{self, REFUSED_EXIT_CODE, RunWords, VerbGround, data_root};
+use bmo_testbed_core::verb::{self, REFUSED_EXIT_CODE, RunWords, VerbGround, data_root, standing_home};
 use bmo_testbed_suite::crate_tests;
 use bmo_testbed_suite::dependents::CHECKOUTS_VARIABLE;
 use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout};
@@ -78,7 +78,7 @@ pub fn placement_of(env: &Env, dir: &Path) -> Box<dyn Placement> {
     return Box::new(HttpPlacement { endpoint });
   }
 
-  if let Some(machine) = MachinePlacement::named(&data_root(), &home_of(env)) {
+  if let Some(machine) = MachinePlacement::named(&data_root(), &standing_home(env)) {
     return Box::new(machine);
   }
 
@@ -96,7 +96,8 @@ fn kept_here(env: &Env, repo: Option<&Repository>) -> Option<KeptHere> {
   let runner = &repo.declaration.runner;
 
   KeptHere::of(env, &runner.local_variables)
-    .or_else(|| KeptHere::holding(&runner.local_files, |file| repo.path(file, env)))
+    // The environment is the verb's own, which names a home once the binary has started (`start_refused`).
+    .or_else(|| KeptHere::holding(&runner.local_files, |file| repo.path(file, env).unwrap_or_else(|why| panic!("{why}"))))
 }
 
 /// The placement of a change check over several checkouts (docs/boundary.md, 「Placement」), chosen as one run's
@@ -165,10 +166,7 @@ impl Drop for TakenAway {
   }
 }
 
-/// The account's home the environment names.
-pub fn home_of(env: &Env) -> PathBuf {
-  env.get("HOME").map(PathBuf::from).unwrap_or_default()
-}
+
 
 // A step of a placed run, its output passed on and watched for the bench's silence (docs/testbed.md, 「A holder
 // whose command falls silent lets go」): the code it ended with, the hung code with its line said where it was
@@ -350,14 +348,14 @@ fn status(json: bool) -> u8 {
 
   let env = process_env();
   // The placed machine the settings name, read over `ssh` (docs/boundary.md, 「`status`」).
-  let machines: Vec<MachineState> = MachinePlacement::named(&data_root(), &home_of(&env))
+  let machines: Vec<MachineState> = MachinePlacement::named(&data_root(), &standing_home(&env))
     .map(|machine| machine.state())
     .into_iter()
     .collect();
   let placement = placement::PlacementState::of(&data_root());
 
   if json {
-    println!("{}", serve::status_json(&env, close_line.as_deref(), machines, placement.word()));
+    println!("{}", serve::status_json(&env, &data_root(), close_line.as_deref(), machines, placement.word()));
   } else {
     for line in verb::status_lines(close_line.as_deref()) {
       println!("{line}");
@@ -471,6 +469,11 @@ fn print_nouns() -> u8 {
 /// The binary over its words; the code it ends with.
 pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
   bmo_testbed_core::open_files::raise_open_files();
+
+  if let Some(refused) = bmo_testbed_core::verb::start_refused() {
+    eprintln!("{refused}");
+    return REFUSED_EXIT_CODE;
+  }
 
   // Called by a stand-in's name from the supervisor's folder, the binary answers as that program
   // (docs/supervise.md, 「The stand-ins」).

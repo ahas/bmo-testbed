@@ -18,7 +18,7 @@ use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::versions::VERSIONS;
 use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
 use bmo_testbed_core::turn::{Env, FRONT_VARIABLE, NOT_RUN_EXIT_CODE, harness_pid, process_env};
-use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
+use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root, standing_home};
 use bmo_testbed_deploy::again::{AskAgain, Asked, judged};
 use bmo_testbed_deploy::console::{LayerPin, LayerRelease, PinnedLayer};
 use bmo_testbed_deploy::deployment::{
@@ -49,7 +49,6 @@ use bmo_testbed_suite::run::{SuiteAsk, SuiteWords, ask_of};
 use bmo_testbed_suite::static_check::{check_steps, run_static_check, spawn_step};
 use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 
-use crate::home_of;
 use crate::placement::{BenchFor, FarEnd, MachinePlacement, Ordered, PLACEMENT_VARIABLE, ReadyBench};
 use crate::recorded::suite_record;
 use crate::suite::repository;
@@ -802,7 +801,7 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
     record: Some(data_root()),
     layer_pin: Some(pinned_layer),
     line: Some(DeployLine {
-      seats: if MachinePlacement::named(&data_root(), &home_of(env)).is_some() { 2 } else { 1 },
+      seats: if MachinePlacement::named(&data_root(), &standing_home(env)).is_some() { 2 } else { 1 },
       ..DeployLine::under(&data_root())
     }),
     root_poll: None,
@@ -812,7 +811,7 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
   let no_check = ask.no_check;
   let suite = SuiteGate { repo, hook: &hook };
   let here: &dyn Gate = if no_check { &Passed } else { &suite };
-  let placed = MachinePlacement::named(&data_root(), &home_of(env)).map(|machine| PlacedGate {
+  let placed = MachinePlacement::named(&data_root(), &standing_home(env)).map(|machine| PlacedGate {
     machine,
     repository: repo.name(),
     here,

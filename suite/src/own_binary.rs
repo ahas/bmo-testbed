@@ -7,14 +7,16 @@ use std::path::PathBuf;
 // The binary's name, as a person reads a line it starts.
 pub(crate) const BINARY: &str = "bmo-testbed";
 
-/// The running `bmo-testbed`, or the one on the path where it cannot be told. A binary a deployment replaced
-/// while it ran has no path left, and is still started through the process's own link to it.
+// The process's own link to the binary it runs.
+const PROCESS_LINK: &str = "/proc/self/exe";
+
+/// The running `bmo-testbed`: its path, or the process's own link to it where that path cannot be told or no
+/// longer stands, as for a binary a deployment replaced while it ran. Never another binary of the same name.
 pub fn running_testbed() -> PathBuf {
-  match std::env::current_exe() {
-    Ok(path) if path.exists() => path,
-    Ok(_) => PathBuf::from("/proc/self/exe"),
-    Err(_) => PathBuf::from(BINARY),
-  }
+  std::env::current_exe()
+    .ok()
+    .filter(|path| path.exists())
+    .unwrap_or_else(|| PathBuf::from(PROCESS_LINK))
 }
 
 /// A line as a person reads it, the running `bmo-testbed` written by its name rather than its path.

@@ -46,7 +46,7 @@ release. The version rules at the end are over this document.
 |---|---|
 | 0 | Done, or passed |
 | 1 | Ran and failed: a test, a check, a step, a deployment |
-| 2 | Refused: words that do not read, a declaration that does not read or names another major, a change that cannot be read, a refusal a verb names |
+| 2 | Refused: words that do not read, a declaration that does not read or names another major, a change that cannot be read, an environment naming no `HOME` (「The environment」), a refusal a verb names |
 | 3 | `status --free`: the machine is loaded past its share, so it takes no run (「`status`」); `install`: the install waits for input (`docs/install.md`) |
 | 75 | Not run: the harness it waited for went away before the turn came, or the placement endpoint's stream ended with no result; `wait`: a bound that ran out while its thing was still going, or a run that ended never run. Run the same command again. `check` and `placed --setup`: the declared setup failed, so nothing was tested; its line names the step and why, and the declaration or the checkout is mended before the command runs again |
 | 124 | Ended as hung: the command holding a lane's turn neither wrote nor worked for the silence limit (`docs/testbed.md`, 「A holder whose command falls silent lets go」) |
@@ -909,6 +909,7 @@ verb's own name, and each noun takes what that verb takes.
 | `AGENCY_CONTROL_TOKEN` | `wait agent` | The agency service's bearer token, from the environment or `<data root>/env/agency.env`; else the contents of the file `AGENCY_CONTROL_TOKEN_FILE` names |
 | `AGENCY_CONTROL_TOKEN_FILE` | `wait agent` | A file whose contents are the agency service's bearer token |
 | `BMO_ALLOW_UNSIGNED_ARTIFACTS` | `deploy --artifact` | Set to `1`, an artifact whose manifest carries no signature is deployed; any other value or none refuses it |
+| `HOME` | every verb, the hosted deploy tool | The account's home, which every place the testbed keeps outside the data root stands under. Required: the binary and the hosted deploy tool refuse to start where it is unset or empty, on a line naming it |
 | `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs and the record under `testbed/`, locks under `locks/`, the data backup's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
 | `TMPDIR` | the turn | Where the lane locks stand. Default `/tmp` |
 | `BMO_TESTBED_LOCK` | the turn | Another first wide seat's lock, the further seats and the narrow lane's beside it |
