@@ -76,6 +76,25 @@ impl Placement for Local {
   }
 }
 
+/// The placement of a run whose placement could not be read for want of what it needs, such as the home a
+/// placed machine's benches stand under: every run and every set is refused on the line saying what is missing,
+/// and none runs here instead.
+pub struct Refused {
+  pub why: String,
+}
+
+impl Placement for Refused {
+  fn place(&self, _: &PlaceAsk<'_>) -> Option<u8> {
+    eprintln!("{}", self.why);
+    Some(crate::verb::REFUSED_EXIT_CODE)
+  }
+
+  fn place_set(&self, _: &SetAsk<'_>) -> Option<u8> {
+    eprintln!("{}", self.why);
+    Some(crate::verb::REFUSED_EXIT_CODE)
+  }
+}
+
 /// The placement of a run that reads what only this machine reaches: a variable its checkout's declaration
 /// names, set in its environment, or a file it names, which the checkout holds. Asked, it says which variable or
 /// file keeps the run here, and keeps it here.
@@ -102,11 +121,21 @@ impl KeptHere {
 
   /// The placement of a run whose checkout holds one of the files named, each found where `resolved` puts it,
   /// the first of them it holds, a link to a file counting as the file; none where it holds none.
-  pub fn holding(files: &[PathBuf], resolved: impl Fn(&Path) -> PathBuf) -> Option<Self> {
-    files.iter().find(|file| resolved(file).is_file()).map(|file| Self {
-      named: file.to_string_lossy().into_owned(),
-      set_here: false,
-    })
+  /// The line `resolved` gives where a file cannot be put anywhere, such as one under a home no variable names.
+  pub fn holding(
+    files: &[PathBuf],
+    resolved: impl Fn(&Path) -> Result<PathBuf, String>,
+  ) -> Result<Option<Self>, String> {
+    for file in files {
+      if resolved(file)?.is_file() {
+        return Ok(Some(Self {
+          named: file.to_string_lossy().into_owned(),
+          set_here: false,
+        }));
+      }
+    }
+
+    Ok(None)
   }
 }
 

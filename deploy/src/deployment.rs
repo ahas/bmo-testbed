@@ -69,7 +69,7 @@ use crate::tree::{
   DEPLOY_LOG, DEPLOY_RECORD, DeployRecord, UnitMark, backup_name, backup_stamp, base_name, binary_restarts,
   bot_unit, link_units, mark_built_from, marked_units, outside_relinks, placed_units, read_deploy_record,
   relink_units, retired_units, root_held_by_other, set_aside_plain_units, short, timer_service, tree_fault,
-  unit_link_plan, unit_links, units_to_link, user_unit_dir_from, write_deploy_record,
+  unit_dir_under, unit_link_plan, unit_links, units_to_link, write_deploy_record,
 };
 use crate::unit::{BACKUP_SLICE, first_chars, last_chars, move_to_cgroup, own_cgroup, upload_unit_name};
 
@@ -115,7 +115,11 @@ impl DeployPlaces {
     let deploy_root = repo.path(root, env)?;
     let deploy_dir = deploy_root.join(&deploy.link);
     let data_root = repo.path(data, env)?;
-    let home = home_of(env)?;
+    // The unit directory stands under the home only where `XDG_CONFIG_HOME` names no configuration directory.
+    let unit_dir = match env.get("XDG_CONFIG_HOME").filter(|dir| !dir.is_empty()) {
+      Some(config) => unit_dir_under(Path::new(config)),
+      None => unit_dir_under(&home_of(env)?.join(".config")),
+    };
     let backup_dir = match named(BACKUP_DIR_VARIABLE) {
       Some(dir) => Some(dir),
       None => match deploy.backup.as_ref().map(|backup| &backup.dir) {
@@ -129,7 +133,7 @@ impl DeployPlaces {
       source: repo.root.clone(),
       deploy_dir: link_of(&deploy_dir),
       backup_dir,
-      unit_dir: user_unit_dir_from(env.get("XDG_CONFIG_HOME").map(String::as_str), &home),
+      unit_dir,
       record: deploy_root.join(DEPLOY_RECORD),
       log: deploy_root.join(DEPLOY_LOG),
       progress: named(crate::progress::DEPLOY_PROGRESS_VARIABLE)

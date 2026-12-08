@@ -18,7 +18,7 @@ use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::versions::VERSIONS;
 use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
 use bmo_testbed_core::turn::{Env, FRONT_VARIABLE, NOT_RUN_EXIT_CODE, harness_pid, process_env};
-use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root, standing_home};
+use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::again::{AskAgain, Asked, judged};
 use bmo_testbed_deploy::console::{LayerPin, LayerRelease, PinnedLayer};
 use bmo_testbed_deploy::deployment::{
@@ -801,7 +801,7 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
     record: Some(data_root()),
     layer_pin: Some(pinned_layer),
     line: Some(DeployLine {
-      seats: if MachinePlacement::named(&data_root(), &standing_home(env)).is_some() { 2 } else { 1 },
+      seats: if MachinePlacement::named(&data_root(), env).is_some() { 2 } else { 1 },
       ..DeployLine::under(&data_root())
     }),
     root_poll: None,
@@ -811,13 +811,16 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
   let no_check = ask.no_check;
   let suite = SuiteGate { repo, hook: &hook };
   let here: &dyn Gate = if no_check { &Passed } else { &suite };
-  let placed = MachinePlacement::named(&data_root(), &standing_home(env)).map(|machine| PlacedGate {
-    machine,
-    repository: repo.name(),
-    here,
-    checked: !no_check,
-    brings_testbed: brings_testbed(env),
-  });
+  let placed = match MachinePlacement::named(&data_root(), env).transpose() {
+    Ok(machine) => machine.map(|machine| PlacedGate {
+      machine,
+      repository: repo.name(),
+      here,
+      checked: !no_check,
+      brings_testbed: brings_testbed(env),
+    }),
+    Err(why) => return refused(&why),
+  };
   let gate: &dyn Gate = placed.as_ref().map_or(here, |placed| placed);
   let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
     Ok(runtime) => runtime,

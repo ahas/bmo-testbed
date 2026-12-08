@@ -605,7 +605,7 @@ pub fn deploy(arguments: &Arguments, ground: &Ground) -> Answer {
 /// The checkout the registry names for the repository and the places its declaration deploys into, or the
 /// refusal saying why there are none.
 pub fn deployed_from(repository: &str, ground: &Ground) -> Result<(Repository, DeployPlaces), Answer> {
-  let registry = registry_path(&ground.data_root(), &ground.env);
+  let registry = registry_path(&ground.data_root(), &ground.env).map_err(Answer::error)?;
   let repo = find_checkout(repository, &registry, &ground.env).map_err(Answer::error)?;
   let places = DeployPlaces::of(&repo, &ground.env).map_err(|why| {
     Answer::error(fill_marks(

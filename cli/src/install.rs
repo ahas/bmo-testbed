@@ -85,7 +85,13 @@ pub fn install(args: &InstallArgs) -> u8 {
     valkey: named(&args.valkey, "BMO_INSTALL_VALKEY", defaults.valkey),
   };
   let data_root = args.data_root.clone().unwrap_or_else(data_root);
-  let checkouts = registry_path(&data_root, &process_env());
+  let checkouts = match registry_path(&data_root, &process_env()) {
+    Ok(checkouts) => checkouts,
+    Err(why) => {
+      eprintln!("{why}");
+      return REFUSED_EXIT_CODE;
+    }
+  };
   let ask = Ask {
     mode,
     index: args.index.clone(),
@@ -124,7 +130,13 @@ pub fn upgrade(args: &UpgradeArgs) -> u8 {
   let services = Services::default();
   let data_root = args.data_root.clone().unwrap_or_else(data_root);
   let kept_root = data_root.clone();
-  let checkouts = registry_path(&data_root, &process_env());
+  let checkouts = match registry_path(&data_root, &process_env()) {
+    Ok(checkouts) => checkouts,
+    Err(why) => {
+      eprintln!("{why}");
+      return REFUSED_EXIT_CODE;
+    }
+  };
   let ask = Ask {
     mode: Mode::Upgrade {
       nightly: args.nightly,

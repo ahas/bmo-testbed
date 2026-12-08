@@ -32,12 +32,16 @@ fn the_registry_is_the_data_roots_file_unless_the_variable_names_another() {
   let root = dir.path().join("data");
   let named = dir.path().join("elsewhere.toml");
 
-  assert_eq!(registry_path(&root, &env(dir.path())), root.join("testbed").join("checkouts.toml"));
+  assert_eq!(
+    registry_path(&root, &env(dir.path())).unwrap(),
+    root.join("testbed").join("checkouts.toml")
+  );
   assert_eq!(
     registry_path(
       &root,
       &HashMap::from([(CHECKOUTS_VARIABLE.to_owned(), named.to_string_lossy().into_owned())]),
-    ),
+    )
+    .unwrap(),
     named
   );
 }

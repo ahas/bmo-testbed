@@ -43,17 +43,23 @@ impl Specifiers {
   pub fn of_this_process() -> Result<Self, String> {
     // SAFETY: getuid only reads the calling process's real user id.
     let uid = unsafe { libc::getuid() };
-    let home = home()?;
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-      .map(PathBuf::from)
-      .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
 
     Ok(Self {
-      home,
+      home: home()?,
       user: bmo_testbed_core::account::account_name()?,
       uid,
-      runtime,
+      runtime: Self::runtime_of_this_process(),
     })
+  }
+
+  /// `%t` for this process: the runtime directory `XDG_RUNTIME_DIR` names, or `/run/user/<uid>`.
+  pub fn runtime_of_this_process() -> PathBuf {
+    // SAFETY: getuid only reads the calling process's real user id.
+    let uid = unsafe { libc::getuid() };
+
+    std::env::var_os("XDG_RUNTIME_DIR")
+      .map(PathBuf::from)
+      .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")))
   }
 
   fn context(&self, unit: &str) -> SpecifierContext {

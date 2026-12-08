@@ -18,7 +18,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::nightly::NIGHTLY;
 use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
-use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root, standing_home};
+use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root, home_of};
 use bmo_testbed_deploy::deployment::passed_suite;
 use bmo_testbed_deploy::run::stamp_for_name;
 use bmo_testbed_deploy::unit::{DeployUnitStart, deploy_unit_of_process, start_deploy_unit, this_again};
@@ -146,7 +146,8 @@ pub enum Came {
 /// Everything a round reaches, so a test holds each path.
 pub trait NightlyHands {
   /// The repositories of the set the settings name and the checkouts the machine's registry names; why where
-  /// the registry does not read, with its path.
+  /// the registry does not read, with its path, or where the set's folder stands under a home no variable names,
+  /// with the setting naming it.
   fn checkouts(&self) -> Result<Roster, (String, String)>;
   /// The main branch's head of a repository, the remote asked first; why where it does not read.
   fn head(&self, member: &Member) -> Result<String, String>;
@@ -507,30 +508,29 @@ impl Here {
       .or_else(|| assigned(&self.data_root.join(MACHINE_ENV_FILE), variable))
   }
 
-  // A path as a setting writes it: under `HOME` where it begins with `~/`, as written otherwise.
-  fn expanded(&self, path: &Path) -> PathBuf {
+  // A path as a setting writes it: under `HOME` where it begins with `~/`, as written otherwise; the line naming
+  // `HOME` where it begins with `~/` and the environment names no home.
+  fn expanded(&self, path: &Path) -> Result<PathBuf, String> {
     match path.strip_prefix("~") {
-      Ok(under_home) => standing_home(&self.env).join(under_home),
-      Err(_) => path.to_path_buf(),
+      Ok(under_home) => home_of(&self.env).map(|home| home.join(under_home)),
+      Err(_) => Ok(path.to_path_buf()),
     }
   }
 
   // The set the settings name, read as the release reads it; an empty one where they name no folder.
-  fn set(&self) -> SetRead {
+  fn set(&self) -> Result<SetRead, String> {
     let Some(folder) = self.setting(SET_VARIABLE) else {
-      return SetRead::default();
+      return Ok(SetRead::default());
     };
-    let with: Vec<PathBuf> = self
-      .setting(SET_WITH_VARIABLE)
-      .map(|list| {
-        std::env::split_paths(&list)
-          .filter(|path| !path.as_os_str().is_empty())
-          .map(|path| self.expanded(&path))
-          .collect()
-      })
-      .unwrap_or_default();
+    let with: Vec<PathBuf> = match self.setting(SET_WITH_VARIABLE) {
+      Some(list) => std::env::split_paths(&list)
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(|path| self.expanded(&path))
+        .collect::<Result<_, _>>()?,
+      None => Vec::new(),
+    };
 
-    read_set(&self.expanded(Path::new(folder.trim())), &with, &origin_of)
+    Ok(read_set(&self.expanded(Path::new(folder.trim()))?, &with, &origin_of))
   }
 }
 
@@ -574,7 +574,7 @@ impl NightlyHands for Here {
   fn checkouts(&self) -> Result<Roster, (String, String)> {
     let paths = read_registry(&self.registry, &self.env)
       .map_err(|fault| (fault.path.to_string_lossy().into_owned(), fault.why))?;
-    let set = self.set();
+    let set = self.set().map_err(|why| (SET_VARIABLE.to_owned(), why))?;
     let mut roster = Roster {
       passed_over: set.passed_over,
       ..Roster::default()
@@ -711,8 +711,15 @@ pub fn nightly(args: &NightlyArgs) -> u8 {
   let said = &NIGHTLY.run;
   let env = process_env();
   let root = data_root();
+  let registry = match registry_path(&root, &env) {
+    Ok(registry) => registry,
+    Err(why) => {
+      eprintln!("{why}");
+      return REFUSED_EXIT_CODE;
+    }
+  };
   let here = Here {
-    registry: registry_path(&root, &env),
+    registry,
     hook: machine_hook(&root, &env),
     data_root: root.clone(),
     env: env.clone(),

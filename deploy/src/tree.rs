@@ -136,6 +136,11 @@ pub fn user_unit_dir_from(config_home: Option<&str>, home: &Path) -> PathBuf {
     .filter(|dir| !dir.is_empty())
     .map_or_else(|| home.join(".config"), PathBuf::from);
 
+  unit_dir_under(&config)
+}
+
+/// The user unit directory under a configuration directory.
+pub fn unit_dir_under(config: &Path) -> PathBuf {
   config.join("systemd").join("user")
 }
 

@@ -262,13 +262,32 @@ fn words_that_do_not_read_are_refused_and_the_usage_is_printed_on_asking() {
   }
 }
 
-// "the binary refuses to start, naming HOME, where its environment names no home"
+// "`HOME` ... read only by the acts that keep a place under it"; "the binary refuses to start where neither
+// `BMO_DATA_DIR` nor `HOME` names a data root": a run and the status, reading the data root alone, need no home.
 #[test]
-fn the_binary_refuses_to_start_without_a_home() {
+fn a_verb_reading_the_data_root_alone_runs_without_a_home_and_none_runs_without_a_data_root() {
   let dir = tempfile::tempdir().unwrap();
-  let refused = ran(testbed(dir.path(), dir.path(), &["status"]).env_remove("HOME"));
+  let status = ran(
+    testbed(dir.path(), dir.path(), &["status"])
+      .env_remove("HOME")
+      .env_remove("XDG_CONFIG_HOME"),
+  );
+  let run = ran(
+    testbed(dir.path(), dir.path(), &["run", "--", "sh", "-c", "echo ' 1 pass'"])
+      .env_remove("HOME")
+      .env_remove("XDG_CONFIG_HOME"),
+  );
+
+  assert_eq!(status.code, 0, "{}", status.err);
+  assert_eq!(run.code, 0, "{}", run.err);
+
+  let refused = ran(
+    testbed(dir.path(), dir.path(), &["status"])
+      .env_remove("HOME")
+      .env_remove("BMO_DATA_DIR"),
+  );
 
   assert_eq!(refused.code, i32::from(bmo_testbed_core::verb::REFUSED_EXIT_CODE));
-  assert!(refused.err.contains("HOME is not set"), "{}", refused.err);
+  assert!(refused.err.contains("BMO_DATA_DIR") && refused.err.contains("HOME"), "{}", refused.err);
   assert!(refused.out.is_empty(), "{}", refused.out);
 }

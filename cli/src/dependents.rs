@@ -50,7 +50,14 @@ pub fn ended(repo: &Repository, run_suites: bool) -> DependentsEnded {
   let said = &DEPENDENTS.lines;
   let root = data_root();
   let env = bmo_testbed_core::turn::process_env();
-  let registry = registry_path(&root, &env);
+  let registry = match registry_path(&root, &env) {
+    Ok(registry) => registry,
+    Err(why) => {
+      eprintln!("{why}");
+
+      return DependentsEnded::refused(why);
+    }
+  };
   let found = match consumers(repo, &registry, &env) {
     Ok(found) => found,
     Err(fault) => {

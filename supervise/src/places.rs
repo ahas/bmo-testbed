@@ -4,8 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::policy::supervise::SUPERVISE;
-use bmo_testbed_core::turn::process_env;
-use bmo_testbed_core::verb::standing_home;
+use bmo_testbed_core::verb::home;
 
 /// The targets whose wants folders say a unit is enabled, a service's and a timer's.
 pub const SERVICE_TARGET: &str = "default.target";
@@ -27,17 +26,36 @@ impl Places {
       .map(PathBuf::from)
       .unwrap_or_else(|| home.join(".config"));
 
+    Self::with_config(data_root, &config)
+  }
+
+  // The places for a data root, with the unit directory under the configuration directory given.
+  fn with_config(data_root: &Path, config: &Path) -> Self {
     Self {
       unit_dir: config.join("systemd/user"),
       folder: data_root.join(&SUPERVISE.places.folder),
     }
   }
 
-  /// The places of this process's environment and the data root it names.
-  pub fn of_this_process(data_root: &Path) -> Self {
-    let home = standing_home(&process_env());
+  /// The places of this process's environment and the data root it names; the line naming `HOME` where the unit
+  /// directory stands under a home, `XDG_CONFIG_HOME` naming none, and the environment names no home.
+  pub fn of_this_process(data_root: &Path) -> Result<Self, String> {
+    let config = match std::env::var("XDG_CONFIG_HOME").ok().filter(|dir| !dir.is_empty()) {
+      Some(dir) => PathBuf::from(dir),
+      None => home()?.join(".config"),
+    };
 
-    Self::new(data_root, std::env::var("XDG_CONFIG_HOME").ok().as_deref(), &home)
+    Ok(Self::with_config(data_root, &config))
+  }
+
+  /// The supervisor's own folder under a data root, which names no home.
+  pub fn folder_under(data_root: &Path) -> PathBuf {
+    data_root.join(&SUPERVISE.places.folder)
+  }
+
+  /// The control socket under a data root.
+  pub fn socket_under(data_root: &Path) -> PathBuf {
+    Self::folder_under(data_root).join(&SUPERVISE.places.socket)
   }
 
   pub fn socket(&self) -> PathBuf {
@@ -66,11 +84,16 @@ impl Places {
   /// a program that falls back to one of its own where the variable is unset would otherwise disagree with a unit
   /// that falls back to another.
   pub fn runtime(&self, named: &Path) -> std::io::Result<PathBuf> {
+    Self::runtime_in(&self.folder, named)
+  }
+
+  /// The runtime directory as `runtime` gives it, for the supervisor's own folder `folder`.
+  pub fn runtime_in(folder: &Path, named: &Path) -> std::io::Result<PathBuf> {
     if named.is_dir() {
       return Ok(named.to_path_buf());
     }
 
-    let own = self.folder.join(&SUPERVISE.places.runtime);
+    let own = folder.join(&SUPERVISE.places.runtime);
 
     std::fs::create_dir_all(&own)?;
     std::fs::set_permissions(&own, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
@@ -79,7 +102,12 @@ impl Places {
 
   /// The folder the stand-ins stand in, first on every PATH the supervisor hands on.
   pub fn stand_ins(&self) -> PathBuf {
-    self.folder.join(&SUPERVISE.places.stand_ins)
+    Self::stand_ins_in(&self.folder)
+  }
+
+  /// The stand-ins' folder in the supervisor's own folder `folder`.
+  pub fn stand_ins_in(folder: &Path) -> PathBuf {
+    folder.join(&SUPERVISE.places.stand_ins)
   }
 
   /// The wants folder of the target a unit of this name is enabled under.

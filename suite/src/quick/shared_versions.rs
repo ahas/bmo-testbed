@@ -112,7 +112,7 @@ pub fn read_shared(text: &str) -> Result<Shared, String> {
 /// The checkout the registry lists under `repository`'s declared name, its root made canonical, or why none
 /// is found.
 pub fn shared_checkout(repository: &str, env: &Env) -> Result<Repository, String> {
-  let registry = registry_path(&data_root_of(env)?, env);
+  let registry = registry_path(&data_root_of(env)?, env)?;
   let shown = registry.to_string_lossy();
   let checkouts = read_registry(&registry, env)
     .map_err(|fault| fill_marks(&words().unread_registry, &[("registry", &shown), ("why", &fault.why)]))?;
@@ -693,7 +693,7 @@ pub fn shared_versions_report(repo: &Repository, env: &Env) -> Result<Report, St
     return Ok(Report::default());
   };
   let shared = find_shared(&declared.repository, env)?;
-  let registry = registry_path(&data_root_of(env)?, env);
+  let registry = registry_path(&data_root_of(env)?, env)?;
   let checkouts = read_registry(&registry, env).map_err(|fault| {
     fill_marks(
       &words.unread_registry,

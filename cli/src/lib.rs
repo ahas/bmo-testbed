@@ -42,13 +42,13 @@ use bmo_testbed_core::close_line::close_line_path;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::languages::LANGUAGES;
 use bmo_testbed_core::memory::RunEnd;
-use bmo_testbed_core::placement::{KeptHere, Local, PLACED_VARIABLE, Placement, lane_closed};
+use bmo_testbed_core::placement::{KeptHere, Local, PLACED_VARIABLE, Placement, Refused, lane_closed};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::silence::{Silence, run_passed_on};
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
-use bmo_testbed_core::verb::{self, REFUSED_EXIT_CODE, RunWords, VerbGround, data_root, standing_home};
+use bmo_testbed_core::verb::{self, REFUSED_EXIT_CODE, RunWords, VerbGround, data_root};
 use bmo_testbed_suite::crate_tests;
 use bmo_testbed_suite::dependents::CHECKOUTS_VARIABLE;
 use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout};
@@ -68,8 +68,10 @@ use crate::words::{
 pub fn placement_of(env: &Env, dir: &Path) -> Box<dyn Placement> {
   let repo = Repository::read(dir).ok();
 
-  if let Some(kept) = kept_here(env, repo.as_ref()) {
-    return Box::new(kept);
+  match kept_here(env, repo.as_ref()) {
+    Ok(Some(kept)) => return Box::new(kept),
+    Ok(None) => {}
+    Err(why) => return Box::new(Refused { why }),
   }
 
   let endpoint = env.get(placement::PLACEMENT_VARIABLE).filter(|named| !named.is_empty()).cloned();
@@ -78,8 +80,10 @@ pub fn placement_of(env: &Env, dir: &Path) -> Box<dyn Placement> {
     return Box::new(HttpPlacement { endpoint });
   }
 
-  if let Some(machine) = MachinePlacement::named(&data_root(), &standing_home(env)) {
-    return Box::new(machine);
+  match MachinePlacement::named(&data_root(), env) {
+    Some(Ok(machine)) => return Box::new(machine),
+    Some(Err(why)) => return Box::new(Refused { why }),
+    None => {}
   }
 
   match repo.and_then(|repo| repo.declaration.runner.placement) {
@@ -90,14 +94,17 @@ pub fn placement_of(env: &Env, dir: &Path) -> Box<dyn Placement> {
 
 // What keeps a run of the repository here: a variable its declaration names as this machine's, set in the
 // environment, else a file it names so, which its checkout holds. A declaration that does not read names
-// nothing.
-fn kept_here(env: &Env, repo: Option<&Repository>) -> Option<KeptHere> {
-  let repo = repo?;
+// nothing; a file under a home the environment does not name is the line saying so.
+fn kept_here(env: &Env, repo: Option<&Repository>) -> Result<Option<KeptHere>, String> {
+  let Some(repo) = repo else {
+    return Ok(None);
+  };
   let runner = &repo.declaration.runner;
 
-  KeptHere::of(env, &runner.local_variables)
-    // The environment is the verb's own, which names a home once the binary has started (`start_refused`).
-    .or_else(|| KeptHere::holding(&runner.local_files, |file| repo.path(file, env).unwrap_or_else(|why| panic!("{why}"))))
+  match KeptHere::of(env, &runner.local_variables) {
+    Some(kept) => Ok(Some(kept)),
+    None => KeptHere::holding(&runner.local_files, |file| repo.path(file, env)),
+  }
 }
 
 /// The placement of a change check over several checkouts (docs/boundary.md, 「Placement」), chosen as one run's
@@ -110,7 +117,20 @@ pub fn set_placement_of(env: &Env, checkouts: &[PathBuf]) -> Box<dyn Placement> 
   let repos: Vec<Option<Repository>> =
     checkouts.iter().map(|checkout| Repository::read(checkout).ok()).collect();
 
-  if let Some(kept) = repos.iter().find_map(|repo| kept_here(env, repo.as_ref())) {
+  let mut kept = None;
+
+  for repo in &repos {
+    match kept_here(env, repo.as_ref()) {
+      Ok(Some(found)) => {
+        kept = Some(found);
+        break;
+      }
+      Ok(None) => {}
+      Err(why) => return Box::new(Refused { why }),
+    }
+  }
+
+  if let Some(kept) = kept {
     let set_here = match MachineSettings::read(&data_root()) {
       None => true,
       Some(settings) => settings
@@ -346,10 +366,13 @@ fn status(json: bool) -> u8 {
 
   let env = process_env();
   // The placed machine the settings name, read over `ssh` (docs/boundary.md, 「`status`」).
-  let machines: Vec<MachineState> = MachinePlacement::named(&data_root(), &standing_home(&env))
-    .map(|machine| machine.state())
-    .into_iter()
-    .collect();
+  let machines: Vec<MachineState> = match MachinePlacement::named(&data_root(), &env).transpose() {
+    Ok(machine) => machine.map(|machine| machine.state()).into_iter().collect(),
+    Err(why) => {
+      eprintln!("{why}");
+      return REFUSED_EXIT_CODE;
+    }
+  };
   let placement = placement::PlacementState::of(&data_root());
 
   if json {

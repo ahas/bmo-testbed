@@ -29,6 +29,7 @@ use bmo_testbed_core::silence::{Heard, Silence, said_while_quiet};
 use bmo_testbed_core::turn::{
   Env, FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, process_env, stands_at_front, stands_next,
 };
+use bmo_testbed_core::verb::home_of;
 use bmo_testbed_deploy::expansion::{Reach, committed_tree, outside_roots, outside_roots_at};
 use bmo_testbed_suite::cargo::CACHE_PROGRAM;
 use bmo_testbed_suite::crates::checkout_target_name;
@@ -1271,18 +1272,19 @@ pub struct FarRun {
 }
 
 impl MachinePlacement {
-  /// The placement under a data root for an account's home, its events going to the machine's own hook: none where
-  /// the settings name no machine or do not read, the reason said on a line.
-  pub fn named(data_root: &Path, home: &Path) -> Option<Self> {
+  /// The placement under a data root, its benches standing under the home `env` names and its events going to the
+  /// machine's own hook: none where the settings name no machine or do not read, the reason said on a line; the
+  /// line naming `HOME` where they name one and `env` names no home.
+  pub fn named(data_root: &Path, env: &Env) -> Option<Result<Self, String>> {
     match MachineSettings::read(data_root)? {
       Ok(settings) if settings.paused() => None,
-      Ok(settings) => Some(Self {
+      Ok(settings) => Some(home_of(env).map(|home| Self {
         settings,
-        home: home.to_path_buf(),
+        home,
         deploy_tree: running_deploy_tree(),
         data_root: data_root.to_path_buf(),
         hook: machine_hook(data_root, &process_env()),
-      }),
+      })),
       Err(why) => {
         eprintln!("{why}");
         None

@@ -32,7 +32,7 @@ pub fn socket_of_environment() -> PathBuf {
   std::env::var_os(&SUPERVISE.places.variable)
     .filter(|named| !named.is_empty())
     .map(PathBuf::from)
-    .unwrap_or_else(|| Places::of_this_process(&data_root()).socket())
+    .unwrap_or_else(|| Places::socket_under(&data_root()))
 }
 
 /// Runs the stand-in `name` over its words; the code it ends with.

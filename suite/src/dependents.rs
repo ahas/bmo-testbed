@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::turn::Env;
-use bmo_testbed_core::verb::standing_home;
+use bmo_testbed_core::verb::home_of;
 use serde::Deserialize;
 
 /// The variable naming the registry file over its place under the data root.
@@ -78,23 +78,23 @@ fn normalized(path: PathBuf) -> PathBuf {
 }
 
 // A path as the registry holds it: under `HOME` where it begins with `~/`, under `base` where it is relative,
-// and as written where it is absolute.
-fn expand(path: &Path, base: &Path, env: &Env) -> PathBuf {
+// and as written where it is absolute; the line naming `HOME` where it begins with `~/` and `env` names no home.
+fn expand(path: &Path, base: &Path, env: &Env) -> Result<PathBuf, String> {
   let whole = match path.strip_prefix("~") {
-    Ok(under_home) => standing_home(env).join(under_home),
+    Ok(under_home) => home_of(env)?.join(under_home),
     Err(_) if path.is_absolute() => path.to_path_buf(),
     Err(_) => base.join(path),
   };
 
-  normalized(whole)
+  Ok(normalized(whole))
 }
 
 /// The registry's path: the one `BMO_TESTBED_CHECKOUTS` names, or `checkouts.toml` under the data root's
-/// `testbed/`.
-pub fn registry_path(data_root: &Path, env: &Env) -> PathBuf {
+/// `testbed/`; the line naming `HOME` where the variable names one under a home `env` does not name.
+pub fn registry_path(data_root: &Path, env: &Env) -> Result<PathBuf, String> {
   match env.get(CHECKOUTS_VARIABLE).filter(|path| !path.is_empty()) {
     Some(path) => expand(Path::new(path), Path::new("."), env),
-    None => data_root.join("testbed").join(&DEPENDENTS.registry),
+    None => Ok(data_root.join("testbed").join(&DEPENDENTS.registry)),
   }
 }
 
@@ -120,7 +120,14 @@ pub fn read_registry(path: &Path, env: &Env) -> Result<Vec<PathBuf>, Fault> {
   let base = path.parent().unwrap_or(Path::new("."));
   let paths = registry.checkouts.into_iter().chain(registry.checkout);
 
-  Ok(paths.map(|checkout| expand(&checkout.into_path(), base, env)).collect())
+  paths
+    .map(|checkout| expand(&checkout.into_path(), base, env))
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(|why| Fault {
+      kind: FaultKind::Registry,
+      path: path.to_path_buf(),
+      why,
+    })
 }
 
 /// Every checkout in the registry that names `upstream`'s repository in its own `upstreams`, by its declared

@@ -2324,6 +2324,28 @@ fn the_order_reads_by_name_and_refuses_an_empty_a_repeated_or_an_unknown_machine
   )));
 }
 
+// The placed machine's benches stand under the account's home: settings naming a machine where no `HOME` is named
+// are the line naming it, and settings naming none ask for no home.
+#[test]
+fn a_placed_machine_with_no_home_named_is_refused_naming_home() {
+  let dir = tempfile::tempdir().unwrap();
+
+  std::fs::create_dir_all(dir.path().join("env")).unwrap();
+  std::fs::write(
+    dir.path().join("env/placement.toml"),
+    "machine = \"machine-2\"\ndestination = \"stand\"\n",
+  )
+  .unwrap();
+
+  let refused = MachinePlacement::named(dir.path(), &Env::new()).unwrap().err().unwrap();
+
+  assert!(refused.contains("HOME"), "{refused}");
+
+  let home = Env::from([("HOME".to_owned(), dir.path().display().to_string())]);
+
+  assert_eq!(MachinePlacement::named(dir.path(), &home).unwrap().unwrap().home, dir.path());
+}
+
 // "A file that names no `destination` pauses placement. It reads as no placed machine ... The rest of the file is
 // read all the same ... `order` and `combined_order` may name `local` alone"; "`placement` ... `paused`": a machine
 // taken out with its lines commented out, as the settings file keeps it.
@@ -2346,7 +2368,7 @@ fn a_file_naming_no_destination_pauses_placement_and_reads_the_rest() {
   assert_eq!(paused.disk_paths(), ["~/.local/share/bmo/cargo-target", "/mnt/c"]);
   assert_eq!(paused.order().unwrap(), [Ordered::Here]);
   assert_eq!(paused.combined_order().unwrap(), [Ordered::Here], "none named is this machine alone");
-  assert!(MachinePlacement::named(dir.path(), dir.path()).is_none(), "no machine is placed");
+  assert!(MachinePlacement::named(dir.path(), &Env::new()).is_none(), "no machine is placed");
   assert_eq!(PlacementState::of(dir.path()), PlacementState::Paused);
   assert!(
     PlacementState::of(dir.path())

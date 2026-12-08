@@ -422,11 +422,11 @@ unread = "classify: --takes-turn {command} holds no command the shell reads"
 depth_most = 3
 
 # The account's home, its name and the data root, read off the environment (docs/boundary.md, 「The environment」).
-# None is guessed where nothing names it: the binary refuses to start without `HOME`, a data root asked of an
-# environment naming neither variable is refused, and so is an account neither `USER` nor the password database
-# names.
+# None is guessed where nothing names it: the binary refuses to start where neither `BMO_DATA_DIR` nor `HOME`
+# names a data root, an act that reads a place under the home refuses where `HOME` names none, and an act that
+# needs the account's name refuses where neither `USER` nor the password database names it.
 [account]
-home_unset = "bmo-testbed: HOME is not set, and the account's places, the data root among them where BMO_DATA_DIR names none, stand under it; set HOME"
+home_unset = "bmo-testbed: HOME is not set, and this reads a place under the account's home; set HOME"
 data_root_unset = "bmo-testbed: neither BMO_DATA_DIR nor HOME is set, so the data root is unknown; set BMO_DATA_DIR, or HOME for $HOME/.local/share/bmo/data"
 name_unknown = "bmo-testbed: neither USER nor the password database names the account this process runs as; set USER"
 

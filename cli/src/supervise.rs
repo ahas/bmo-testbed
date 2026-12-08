@@ -1,8 +1,6 @@
 //! `supervise` (docs/supervise.md): the supervisor served in the foreground, its units' states read, the lines
 //! that put a command under it, and its stop.
 
-use std::path::PathBuf;
-
 use bmo_testbed_core::policy::supervise::SUPERVISE;
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_supervise::control::{Request, ask_blocking};
@@ -13,14 +11,19 @@ use bmo_testbed_supervise::unit::Specifiers;
 
 use crate::words::SuperviseWord;
 
-fn places(given: Option<PathBuf>) -> Places {
-  Places::of_this_process(&given.unwrap_or_else(data_root))
-}
-
 pub fn supervise(word: SuperviseWord) -> u8 {
   match word {
-    SuperviseWord::Serve { data_root, anyway } => {
-      let places = places(data_root);
+    SuperviseWord::Serve {
+      data_root: given,
+      anyway,
+    } => {
+      let places = match Places::of_this_process(&given.unwrap_or_else(data_root)) {
+        Ok(places) => places,
+        Err(why) => {
+          eprintln!("{why}");
+          return 1;
+        }
+      };
       let binary = bmo_testbed_suite::own_binary::running_testbed();
       let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => runtime,
@@ -52,8 +55,12 @@ pub fn supervise(word: SuperviseWord) -> u8 {
         }
       }
     }
-    SuperviseWord::Status { json, data_root } => {
-      let answer = match ask_blocking(&places(data_root).socket(), &Request::Show { units: Vec::new() }) {
+    SuperviseWord::Status {
+      json,
+      data_root: given,
+    } => {
+      let socket = Places::socket_under(&given.unwrap_or_else(data_root));
+      let answer = match ask_blocking(&socket, &Request::Show { units: Vec::new() }) {
         Ok(answer) => answer,
         Err(why) => {
           eprintln!("{why}");
@@ -82,12 +89,11 @@ pub fn supervise(word: SuperviseWord) -> u8 {
 
       0
     }
-    SuperviseWord::Env { data_root } => {
-      let places = places(data_root);
+    SuperviseWord::Env { data_root: given } => {
+      let root = given.unwrap_or_else(data_root);
+      let folder = Places::folder_under(&root);
       let path = std::env::var("PATH").unwrap_or_default();
-      let runtime = match Specifiers::of_this_process()
-        .and_then(|specifiers| places.runtime(&specifiers.runtime).map_err(|why| why.to_string()))
-      {
+      let runtime = match Places::runtime_in(&folder, &Specifiers::runtime_of_this_process()) {
         Ok(runtime) => runtime,
         Err(why) => {
           eprintln!("{why}");
@@ -95,15 +101,15 @@ pub fn supervise(word: SuperviseWord) -> u8 {
         }
       };
 
-      println!("PATH={}", with_stand_ins(&places.stand_ins(), &path));
-      println!("{}={}", SUPERVISE.places.variable, places.socket().display());
+      println!("PATH={}", with_stand_ins(&Places::stand_ins_in(&folder), &path));
+      println!("{}={}", SUPERVISE.places.variable, Places::socket_under(&root).display());
       println!("{RUNTIME_VARIABLE}={}", runtime.display());
       0
     }
-    SuperviseWord::StopAll { data_root } => {
+    SuperviseWord::StopAll { data_root: given } => {
       eprintln!("{}", SUPERVISE.said.stopping);
 
-      match ask_blocking(&places(data_root).socket(), &Request::Shutdown) {
+      match ask_blocking(&Places::socket_under(&given.unwrap_or_else(data_root)), &Request::Shutdown) {
         Ok(answer) => {
           eprintln!("{}", answer.out);
           0

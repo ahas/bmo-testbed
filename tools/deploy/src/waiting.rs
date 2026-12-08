@@ -103,7 +103,10 @@ fn stands(name: &str, ground: &Ground, dry_run: bool) -> Stands {
 /// repository of the registry in name order.
 pub fn deploy_waiting(arguments: &WaitingArguments, ground: &Ground) -> Answer {
   let said = &DEPLOY_TOOL.lines;
-  let registry = registry_path(&ground.data_root(), &ground.env);
+  let registry = match registry_path(&ground.data_root(), &ground.env) {
+    Ok(registry) => registry,
+    Err(why) => return Answer::error(why),
+  };
   let path = registry.to_string_lossy();
 
   if !registry.exists() {

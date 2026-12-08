@@ -138,11 +138,15 @@ pub const HOME_VARIABLE: &str = "HOME";
 /// The variable naming the data root over the one under the account's home.
 pub const DATA_ROOT_VARIABLE: &str = "BMO_DATA_DIR";
 
-/// What the binary refuses to start on, before any verb runs: the line naming `HOME` where this process's
-/// environment names no home, since every place the testbed keeps outside the data root, and the data root
-/// itself where `BMO_DATA_DIR` names none, stands under it. None where it names one.
+/// What the binary refuses to start on, before any verb runs: the line naming `BMO_DATA_DIR` and `HOME` where
+/// this process's environment names neither, since every verb keeps its logs, locks and record under the data
+/// root. None where either names it; a place under the home is refused where it is read, not here.
 pub fn start_refused() -> Option<String> {
-  home().err()
+  data_root_named(
+    std::env::var_os(DATA_ROOT_VARIABLE).as_deref(),
+    std::env::var_os(HOME_VARIABLE).as_deref(),
+  )
+  .err()
 }
 
 /// The account's home this process's `HOME` names; the line naming the variable where it names none.
@@ -155,13 +159,6 @@ pub fn home_of(env: &Env) -> Result<PathBuf, String> {
   home_named(env.get(HOME_VARIABLE).map(std::ffi::OsStr::new))
 }
 
-/// The account's home `env` names, for a reading that has no refusal to give back. The binary refuses to start
-/// where its environment names no home (`start_refused`), and every environment it reads is its own, so a reading
-/// here of one naming none stops on the line naming the variable.
-pub fn standing_home(env: &Env) -> PathBuf {
-  home_of(env).unwrap_or_else(|why| panic!("{why}"))
-}
-
 fn home_named(home: Option<&std::ffi::OsStr>) -> Result<PathBuf, String> {
   home
     .filter(|home| !home.is_empty())
@@ -171,7 +168,7 @@ fn home_named(home: Option<&std::ffi::OsStr>) -> Result<PathBuf, String> {
 
 /// The data root a run's log goes under: the one `BMO_DATA_DIR` names, or the one under `HOME`, always as an
 /// absolute path of this machine so a log path printed from it needs no standing to work out. The binary
-/// refuses to start where this process's environment names no home (`start_refused`), so a process that
+/// refuses to start where this process's environment names neither (`start_refused`), so a process that
 /// reaches here names one; a caller that skipped that start stops here on the line naming both variables.
 pub fn data_root() -> PathBuf {
   data_root_named(

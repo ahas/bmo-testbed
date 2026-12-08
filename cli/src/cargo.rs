@@ -20,7 +20,7 @@ use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::turn::{Env, Lane, process_env};
-use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root, standing_home};
+use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::deployment::DeployPlaces;
 use bmo_testbed_deploy::expansion::{
   deployment_running, expansion_tree, idle_build_target, remove_build_target,
@@ -745,14 +745,32 @@ pub fn prune(args: &PruneArgs) -> u8 {
     .print();
   }
 
+  // The placed machine's disk is pruned too where the settings name one, under the home `HOME` names there;
+  // a prune that cannot name it refuses before it removes anything.
+  let machine = if args.all {
+    None
+  } else {
+    match MachinePlacement::named(&data_root(), &env).transpose() {
+      Ok(machine) => machine,
+      Err(why) => {
+        eprintln!("{why}");
+        return REFUSED_EXIT_CODE;
+      }
+    }
+  };
   let repo = Repository::read(&std::env::current_dir().unwrap_or_default()).ok();
-  let deployments = Deployments::of_registry(&registry_path(&data_root(), &env), &env);
+  let registry = match registry_path(&data_root(), &env) {
+    Ok(registry) => registry,
+    Err(why) => {
+      eprintln!("{why}");
+      return REFUSED_EXIT_CODE;
+    }
+  };
+  let deployments = Deployments::of_registry(&registry, &env);
   let hook = Hook::of(repo.as_ref(), &env);
   let mut answer = prune_in(args, &root, &deployments, &PRUNE.trim_command, ceiling, &hook);
 
-  if !args.all
-    && let Some(machine) = MachinePlacement::named(&data_root(), &standing_home(&env))
-  {
+  if let Some(machine) = machine {
     answer.out.extend(placed_disk(&machine, &root, !args.dry_run, &hook));
   }
 
