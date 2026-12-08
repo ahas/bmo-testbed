@@ -391,8 +391,8 @@ runs. A name nothing declares fails the step naming it.
   never stands on its command line. Every command, a need's check and a source's build, a restart's and a
   verification's among them, is handed `BMO_DATA_DIR` and `BMO_INSTALL_PREFIX`, the install prefix, and `USER` and
   `LOGNAME` naming the account the install runs as: `USER` where the install's environment names one, else the
-  password database's name for its user id, since a container's command carries none and a database client takes
-  it for its role.
+  password database's name for its user id, the install refusing where neither names it, since a container's
+  command carries none and a database client takes it for its role.
 - **`done` is a command answering 0 where the step's work already stands,** asked first, so a rerun skips it.
   A step whose `run` ends with any other code than 0 is `failed`, and the run stops there.
 
