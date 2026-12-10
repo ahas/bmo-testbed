@@ -53,9 +53,8 @@ pub trait Machine {
   fn cpu_features(&self) -> Vec<String>;
   fn random(&self, bytes: usize) -> Result<Vec<u8>, String>;
   /// A repository's commit put live from its checkout, waited for until its deployment unit ends; the unit's name
-  /// where one was started. A first release goes live at once, since nothing of it is live to wait quiet for; a
-  /// later one waits for quiet (docs/install.md, 「Deploying」 and 「Upgrading: `upgrade`」).
-  fn deploy(&self, checkout: &Path, commit: &str, message: &str, first: bool) -> (Ran, Option<String>);
+  /// where one was started (docs/install.md, 「Deploying」 and 「Upgrading: `upgrade`」).
+  fn deploy(&self, checkout: &Path, commit: &str, message: &str) -> (Ran, Option<String>);
   /// One file of an artifact channel, a folder or an address, read whole (docs/artifacts.md).
   fn channel_file(&self, channel: &str, file: &str) -> Result<Vec<u8>, String>;
   /// An artifact archive unpacked into a folder made afresh.
@@ -325,7 +324,7 @@ impl Machine for Host {
     )
   }
 
-  fn deploy(&self, checkout: &Path, commit: &str, message: &str, first: bool) -> (Ran, Option<String>) {
+  fn deploy(&self, checkout: &Path, commit: &str, message: &str) -> (Ran, Option<String>) {
     // An install's or an upgrade's deployment is not a harness's deployment (docs/install.md, 「Deploying」 and
     // 「Upgrading: `upgrade`」): the harness's mark is not handed on, so the deploy verb takes it.
     // The commands a deployment's steps call, `bmo` and each unit's own, are linked into `.local/bin` under the home
@@ -337,10 +336,6 @@ impl Machine for Host {
     paths.extend(std::env::split_paths(&path));
 
     let mut words = vec!["deploy", "--no-check"];
-
-    if first {
-      words.push("--force-live");
-    }
 
     words.extend(["--commit", commit, "--message", message]);
 

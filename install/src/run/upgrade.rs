@@ -449,7 +449,7 @@ impl Install<'_> {
 
     let (ran, deployment) = match super::artifact_of(&unit.checkout) {
       Some((archive, _)) => (self.machine.deploy_artifact(&archive, message), None),
-      None => self.machine.deploy(&unit.checkout, commit, message, false),
+      None => self.machine.deploy(&unit.checkout, commit, message),
     };
 
     if ran.ok() && unit.live_commit(&self.ask).as_deref() == Some(commit) && unit.deployed(&self.ask) {

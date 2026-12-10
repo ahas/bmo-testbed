@@ -1898,7 +1898,7 @@ impl<'a> Install<'a> {
     let message = format!("The first install of {}", unit.name);
     let (ran, deployment) = match &from_artifact {
       Some((archive, _)) => (self.machine.deploy_artifact(archive, &message), None),
-      None => self.machine.deploy(&unit.checkout, &commit, &message, true),
+      None => self.machine.deploy(&unit.checkout, &commit, &message),
     };
     let recorded = unit
       .deploy_root(&self.ask)

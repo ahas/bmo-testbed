@@ -703,7 +703,6 @@ pub fn deploy(args: &DeployFlags) -> u8 {
     dry_run: args.dry_run,
     no_check: args.no_check,
     before_start: args.before_start.clone(),
-    force_live: args.force_live,
     local_commit: args.local_commit,
     unit,
     first: args.first.as_deref().map(|why| FirstMark::now(&who(args.by.as_deref(), &env), why)),
@@ -859,7 +858,7 @@ fn asked_again(args: &DeployFlags, repo: &Repository, places: &DeployPlaces, env
     commit: &commit,
     turn: &RootTurn::under(&places.deploy_root).lock,
     data_root: &data_root(),
-    own_run: args.before_start.is_some() || args.no_check || args.force_live,
+    own_run: args.before_start.is_some() || args.no_check,
     no_check: args.no_check,
     first: args.first.is_some(),
     resolve: &resolve,
@@ -868,11 +867,7 @@ fn asked_again(args: &DeployFlags, repo: &Repository, places: &DeployPlaces, env
 
   // A deployment of the repository still waiting takes this later commit in place of its own, so the line keeps one
   // deployment of the repository rather than one more (docs/deploy.md, 「The deployment line」).
-  if matches!(judged, Asked::Start)
-    && args.before_start.is_none()
-    && !args.no_check
-    && !args.force_live
-    && args.first.is_none()
+  if matches!(judged, Asked::Start) && args.before_start.is_none() && !args.no_check && args.first.is_none()
   {
     let turn = RootTurn::under(&places.deploy_root).lock;
     let line = bmo_testbed_deploy::line::DeployLine::under(&data_root()).lock;

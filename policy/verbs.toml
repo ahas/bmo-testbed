@@ -280,8 +280,8 @@ deployment's unit it starts one, prints its name and how to read its journal, an
 --dry-run       say what would be done, here, and change nothing
 --no-check      leave the gate out, where the caller already ran it
 --before-start  a command run between the bot service's stop and its start
---force-live    go on at once past the declared quiet command where work stands under way, cutting it,
-                or where it could not tell
+--force-live    read and given no effect: a deployment proceeds at once, and every unit drains what
+                it holds at its stop
 --local-commit  put the commit live all the same though no branch of the remote holds it, said on a
                 warning; the commit then stands only on this machine
 --first         go ahead of every deployment waiting in the deployment line, never ahead of the one

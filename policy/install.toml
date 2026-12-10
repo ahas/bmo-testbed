@@ -45,7 +45,7 @@ usage: {verb} upgrade [--nightly] [--index <dir>] [--data-root <dir>] [--prefix 
 Moves the install the data root holds to a newer state of the set (docs/install.md, 「Upgrading: `upgrade`」):
 every checkout of the install fetched and moved forward to the newest release tag, or with --nightly to the head of
 its main branch, never over changes or a diverged branch; then every installed repository deployed in the install's
-order, waiting for quiet, and the run stopped at the first that does not go live. Each step prints one JSON line, as
+order, at once, and the run stopped at the first that does not go live. Each step prints one JSON line, as
 install does. Run it outside the services it restarts: by a person, or an agent in a terminal of its own.
 
 --nightly    the head of every main branch, the day's nightly, over the newest release tag

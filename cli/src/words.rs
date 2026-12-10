@@ -129,6 +129,7 @@ pub struct DeployFlags {
   pub no_check: bool,
   #[arg(long, value_parser = named)]
   pub before_start: Option<String>,
+  /// Read and given no effect: a deployment proceeds at once, and every unit drains what it holds at its stop.
   #[arg(long)]
   pub force_live: bool,
   /// Put the commit live all the same where no branch of the remote holds it, said on a warning.

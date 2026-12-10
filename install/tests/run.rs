@@ -28,8 +28,8 @@ struct Stand {
   dirty: BTreeSet<PathBuf>,
   /// The tags every checkout holds, each standing for `c-<tag>`.
   tags: Vec<String>,
-  /// Every deployment asked: the checkout's folder, the commit and whether it was a first release.
-  deployments: RefCell<Vec<(String, String, bool)>>,
+  /// Every deployment asked: the checkout's folder and the commit.
+  deployments: RefCell<Vec<(String, String)>>,
   /// Every artifact put live, by its archive.
   artifact_deploys: RefCell<Vec<String>>,
   /// Where each archive was unpacked, and the commit it holds, as the test lays them.
@@ -157,7 +157,7 @@ impl Machine for Stand {
       serde_json::from_str(&std::fs::read_to_string(checkout.join(ARTIFACT_MARK)).unwrap()).unwrap();
     let commit = mark["commit"].as_str().unwrap().to_owned();
 
-    self.deploy(&checkout, &commit, message, true).0
+    self.deploy(&checkout, &commit, message).0
   }
 
   fn fast_forward(&self, checkout: &Path, _main: &str) -> Ran {
@@ -194,7 +194,7 @@ impl Machine for Stand {
 
   // A deployment lays the deploy tree's link and the record naming the commit, as the deploy verb does, and refuses
   // a data root that does not stand, as it does too.
-  fn deploy(&self, checkout: &Path, commit: &str, _message: &str, first: bool) -> (Ran, Option<String>) {
+  fn deploy(&self, checkout: &Path, commit: &str, _message: &str) -> (Ran, Option<String>) {
     let root = checkout.join("deploy-root");
 
     if !checkout.join("data").is_dir() {
@@ -211,11 +211,10 @@ impl Machine for Stand {
 
     // A deployment that failed after its build: the tree is made ready, and nothing is recorded live.
     if self.failed_deploy {
-      self.deployments.borrow_mut().push((
-        checkout.file_name().unwrap().to_string_lossy().into_owned(),
-        commit.to_owned(),
-        first,
-      ));
+      self
+        .deployments
+        .borrow_mut()
+        .push((checkout.file_name().unwrap().to_string_lossy().into_owned(), commit.to_owned()));
 
       return (
         Ran {
@@ -227,11 +226,10 @@ impl Machine for Stand {
     }
     let _ = std::fs::remove_file(root.join("deploy"));
     std::os::unix::fs::symlink(root.join("deploy-releases/one"), root.join("deploy")).unwrap();
-    self.deployments.borrow_mut().push((
-      checkout.file_name().unwrap().to_string_lossy().into_owned(),
-      commit.to_owned(),
-      first,
-    ));
+    self
+      .deployments
+      .borrow_mut()
+      .push((checkout.file_name().unwrap().to_string_lossy().into_owned(), commit.to_owned()));
     std::fs::write(root.join("deployed.json"), format!("{{\"commit\":\"{commit}\"}}")).unwrap();
     self
       .deployed
@@ -914,7 +912,7 @@ fn nightly() -> Mode {
 }
 
 #[test]
-fn the_nightly_upgrade_moves_every_checkout_forward_and_deploys_each_repository_waiting_for_quiet() {
+fn the_nightly_upgrade_moves_every_checkout_forward_and_deploys_each_repository() {
   let ground = ground();
   let machine = Stand::default();
 
@@ -931,10 +929,10 @@ fn the_nightly_upgrade_moves_every_checkout_forward_and_deploys_each_repository_
   assert_eq!(
     *machine.deployments.borrow(),
     vec![
-      ("one".to_owned(), "fedcba9876543210".to_owned(), false),
-      ("two".to_owned(), "fedcba9876543210".to_owned(), false),
+      ("one".to_owned(), "fedcba9876543210".to_owned()),
+      ("two".to_owned(), "fedcba9876543210".to_owned()),
     ],
-    "each repository deployed once, in the install's order, never cutting work short"
+    "each repository deployed once, in the install's order"
   );
   assert_eq!(lines.last().unwrap().detail, "repositories upgraded: 2");
 
@@ -985,7 +983,7 @@ fn the_release_upgrade_checks_out_the_newest_release_tag() {
   assert_eq!(outcome, Outcome::Done, "{printed:#?}");
   assert!(status_of(&lines, "checkout:one").unwrap().detail.contains("v1.0.0-beta.1"));
   assert!(machine.checked_out.borrow().contains(&"c-v1.0.0-beta.1".to_owned()));
-  assert_eq!(machine.deployments.borrow()[0], ("one".to_owned(), "c-v1.0.0-beta.1".to_owned(), false));
+  assert_eq!(machine.deployments.borrow()[0], ("one".to_owned(), "c-v1.0.0-beta.1".to_owned()));
 
   // From the release, the nightly brings the checkout back onto its main branch first.
   *machine.origin_main.borrow_mut() = "fedcba9876543210".to_owned();
@@ -1078,10 +1076,7 @@ fn an_install_from_a_channel_unpacks_each_artifact_and_deploys_it_with_nothing_c
   assert_eq!(machine.artifact_deploys.borrow().len(), 2, "each repository deployed from its artifact");
   assert_eq!(
     *machine.deployments.borrow(),
-    vec![
-      ("one".to_owned(), "c0ffeeone".to_owned(), true),
-      ("two".to_owned(), "c0ffeetwo".to_owned(), true),
-    ]
+    vec![("one".to_owned(), "c0ffeeone".to_owned()), ("two".to_owned(), "c0ffeetwo".to_owned()),]
   );
 }
 
@@ -1185,7 +1180,7 @@ fn an_upgrade_from_a_channel_moves_each_artifact_to_the_channel_s_commit_and_dep
 
   assert_eq!(outcome, Outcome::Done, "{printed:#?}");
   assert!(status_of(&lines, "checkout:one").unwrap().detail.contains("moved"));
-  assert_eq!(*machine.deployments.borrow(), vec![("one".to_owned(), "c0ffeenew".to_owned(), true)]);
+  assert_eq!(*machine.deployments.borrow(), vec![("one".to_owned(), "c0ffeenew".to_owned())]);
 }
 
 #[test]
@@ -1225,7 +1220,7 @@ fn an_install_from_a_channel_deploys_over_a_tree_whose_record_is_not_the_fetched
   let printed: Vec<String> = lines.iter().map(Line::json).collect();
 
   assert_eq!(outcome, Outcome::Done, "{printed:#?}");
-  assert_eq!(*machine.deployments.borrow(), vec![("one".to_owned(), "c0ffeeone".to_owned(), true)]);
+  assert_eq!(*machine.deployments.borrow(), vec![("one".to_owned(), "c0ffeeone".to_owned())]);
 }
 
 fn hold(repository: &str, held: bool) -> Mode {
@@ -1262,7 +1257,7 @@ fn a_held_repository_stays_as_it_is_through_the_upgrade_until_it_is_let_go() {
   assert!(status_of(&lines, "deploy:one").is_none());
   assert_eq!(
     *machine.deployments.borrow(),
-    vec![("two".to_owned(), "fedcba9876543210".to_owned(), false)],
+    vec![("two".to_owned(), "fedcba9876543210".to_owned())],
     "only the repository not held moves"
   );
 

@@ -84,8 +84,7 @@ pub struct AskAgain<'a> {
   pub turn: &'a Path,
   /// The testbed's data root, whose record holds the deployments that ended.
   pub data_root: &'a Path,
-  /// It brings what a standing deployment lacks: a command to run before its start, no gate, or going on past a
-  /// `quiet` at once.
+  /// It brings what a standing deployment lacks: a command to run before its start, or no gate.
   pub own_run: bool,
   /// It runs no gate.
   pub no_check: bool,

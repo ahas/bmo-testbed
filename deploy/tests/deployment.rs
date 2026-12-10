@@ -537,7 +537,7 @@ health = "true"
     self.run_with(&DeployAsk::default(), &Told(true), hands, &self.env())
   }
 
-  // A deployment on a clock that moves only while it waits, so the wait for quiet costs no time.
+  // A deployment on a clock that moves only while it waits, so its waits cost no time.
   fn run_paused(&self, ask: &DeployAsk, hands: &Hands) -> u8 {
     let repo = Repository::read(&self.source).unwrap();
     let places = DeployPlaces::of(&repo, &self.env()).unwrap();
@@ -548,30 +548,6 @@ health = "true"
       .unwrap();
 
     runtime.block_on(deploy(&repo, &places, ask, &self.env(), &Told(true), hands, &self.hook()))
-  }
-
-  // The declaration's `quiet`, a script that answers each ask with the next of the codes given, one a line, and 0
-  // once they run out: 1 naming a turn under way, any other code saying it cannot read its store. The asks are
-  // counted under `quiet-asks`.
-  fn declare_quiet(&self, codes: &[i32]) {
-    let codes_at = self.at("quiet-codes");
-    let asks = self.at("quiet-asks");
-
-    std::fs::write(&codes_at, codes.iter().map(|code| format!("{code}\n")).collect::<String>()).unwrap();
-    self.declare_quiet_script(&format!(
-      "n=$(( $(cat {asks} 2>/dev/null || echo 0) + 1 ))\necho $n > {asks}\ncode=$(sed -n \"${{n}}p\" {codes})\ncase \"$code\" in\n  1) echo 'a turn under way' ;;\n  ''|0) ;;\n  *) echo 'relation \"slots\" does not exist' >&2 ;;\nesac\nexit \"${{code:-0}}\"\n",
-      asks = asks.display(),
-      codes = codes_at.display(),
-    ));
-  }
-
-  // The declaration's `quiet`, a script that names a turn under way while the file given stands, and 0 once it
-  // is gone.
-  fn declare_quiet_while(&self, held: &Path) {
-    self.declare_quiet_script(&format!(
-      "if [ -e {held} ]; then echo 'a turn under way'; exit 1; fi\n",
-      held = held.display()
-    ));
   }
 
   // The declaration's `quiet`, the script given, run from the release it is asked in.
@@ -593,11 +569,6 @@ health = "true"
         &format!("quiet = \"sh {}\"\n\n[[deploy.step]]\nid = \"before\"", script.display()),
       ),
     );
-  }
-
-  // How many times the declared `quiet` was asked.
-  fn quiet_asks(&self) -> usize {
-    std::fs::read_to_string(self.at("quiet-asks")).map_or(0, |asks| asks.trim().parse().unwrap())
   }
 
   fn deploy_dir(&self) -> PathBuf {
@@ -1427,106 +1398,21 @@ fn a_first_deployment_whose_service_will_not_restart_fails_unrolled() {
   assert_eq!(scene.events()[0]["detail"]["rolled_back"], false);
 }
 
-// "the deployment waits for quiet just before the record, however long the work takes, unless it was asked to go
-// on past it at once"
+// "a declared `quiet` is read and given no effect: a deployment proceeds at once, and every unit drains what it
+// holds at its stop"
 #[test]
-fn work_under_way_is_waited_out_before_the_flip_unless_asked_to_go_on_at_once() {
+fn a_declared_quiet_is_read_and_given_no_effect() {
   let scene = Scene::new();
-  let bound = usize::try_from(DEPLOY.numbers.quiet_unanswered_asks).unwrap();
+  let marker = scene.at("quiet-ran");
 
-  scene.declare_quiet(&[1, 9]);
-  scene.push("a quiet check");
-
-  let forced = Hands::default();
-  let asked = DeployAsk {
-    force_live: true,
-    ..DeployAsk::default()
-  };
-
-  assert_eq!(scene.run_paused(&asked, &forced), 0, "{}", said(&forced));
-  assert!(said(&forced).contains("--force-live goes on"), "{}", said(&forced));
-  assert!(scene.deploy_dir().exists(), "it went live past the work");
-  assert_eq!(scene.quiet_asks(), 1, "a forced deployment asks once");
-
-  // Work under way for more asks than a quiet that could not tell is given, with such answers short of the bound
-  // on either side of it: each answer of work starts the count again, and the deployment waits it all out.
-  let mut codes = vec![9; bound - 1];
-
-  codes.extend(vec![1; bound + 1]);
-  codes.extend(vec![9; bound - 1]);
-  std::fs::remove_file(scene.at("quiet-asks")).unwrap();
-  scene.declare_quiet(&codes);
-  scene.write("note", "second");
-
-  let head = scene.push("a second quiet check");
-  let waited = Hands::default();
-
-  assert_eq!(scene.run_paused(&DeployAsk::default(), &waited), 0, "{}", said(&waited));
-  assert_eq!(scene.quiet_asks(), codes.len() + 1, "asked until it answered 0");
-  assert_eq!(
-    said(&waited).matches("waiting: a turn under way").count(),
-    bound + 1,
-    "each line names the work: {}",
-    said(&waited)
-  );
-  assert!(said(&waited).contains("could not tell"), "{}", said(&waited));
-  assert_eq!(read_deploy_record(&scene.at("live/deployed.json")).unwrap().commit, head);
-
-  std::fs::remove_file(scene.at("quiet-asks")).unwrap();
-  scene.declare_quiet(&[]);
-  scene.write("note", "third");
-  scene.push("a third quiet check");
-
-  let quiet = Hands::default();
-
-  assert_eq!(scene.run_paused(&DeployAsk::default(), &quiet), 0, "{}", said(&quiet));
-  assert!(!said(&quiet).contains("waiting:"), "a quiet answer waits for nothing: {}", said(&quiet));
-}
-
-// "any other answer is a quiet that could not tell ... Once it has answered so a number of asks running, the
-// deployment fails with nothing changed, its reason the quiet's last code and its own words"
-#[test]
-fn a_quiet_that_cannot_tell_fails_the_deployment_with_its_words_and_nothing_goes_live() {
-  let scene = Scene::new();
-
-  scene.write("note", "live");
-
-  let live = scene.push("live");
-
-  assert_eq!(scene.run(&Hands::default()), 0);
-
-  let release = std::fs::read_link(scene.deploy_dir()).unwrap();
-  let bound = usize::try_from(DEPLOY.numbers.quiet_unanswered_asks).unwrap();
-
-  scene.declare_quiet(&vec![2; bound + 5]);
-  scene.push("a quiet that cannot read its store");
+  scene.declare_quiet_script(&format!("touch {}\n", marker.display()));
+  scene.push("a quiet that would have waited");
 
   let hands = Hands::default();
 
-  assert_eq!(scene.run_paused(&DeployAsk::default(), &hands), 1, "{}", said(&hands));
-  assert_eq!(scene.quiet_asks(), bound, "it stops asking at the bound");
-  assert_eq!(scene.names(), ["deployed", "deploy-failed"]);
-
-  let reason = scene.events()[1]["detail"]["reason"].as_str().unwrap().to_owned();
-
-  assert!(reason.contains("relation \"slots\" does not exist"), "the quiet's own words: {reason}");
-  assert!(reason.contains("exit 2"), "its code: {reason}");
-  assert_eq!(
-    std::fs::read_link(scene.deploy_dir()).unwrap(),
-    release,
-    "the deploy tree was not flipped"
-  );
-  assert_eq!(read_deploy_record(&scene.at("live/deployed.json")).unwrap().commit, live);
-  assert!(
-    !hands.systemctl.borrow().iter().any(|asked| asked.starts_with("restart ")),
-    "no service restarted: {:?}",
-    hands.systemctl.borrow()
-  );
-
-  let progress =
-    read_deploy_progress(std::fs::read_to_string(scene.at("live/deploy-progress.json")).ok().as_deref());
-
-  assert_eq!(progress.unwrap().ending.unwrap().outcome, Outcome::Failed);
+  assert_eq!(scene.run(&hands), 0, "{}", said(&hands));
+  assert!(!marker.exists(), "the quiet command was not run");
+  assert!(scene.deploy_dir().exists(), "it went live at once");
 }
 
 // "a change is major where the version's major differs from the release before it"
@@ -2387,39 +2273,34 @@ fn words_of(line: &str) -> &str {
 // "One deployment of a deploy root runs at a time ... waits there until that one has ended, however long that
 // takes"; "While it waits it says so, at once ... naming the deployment it waits behind"
 #[test]
-fn a_deployment_asked_while_one_of_its_repository_waits_for_quiet_waits_for_it_and_both_go_live() {
+fn a_deployment_asked_while_one_of_its_repository_stands_under_way_waits_for_it_and_both_go_live() {
   let scene = Scene::new();
 
   assert_eq!(scene.run(&Hands::default()), 0);
 
-  let held = scene.at("work-under-way");
-
-  std::fs::write(&held, "").unwrap();
-  scene.declare_quiet_while(&held);
-
+  scene.write("note", "second");
   let earlier = scene.push("second");
   let ask = DeployAsk {
     root_poll: Some(Duration::from_millis(5)),
     ..DeployAsk::default()
   };
-  let (told_earlier, heard_earlier) = std::sync::mpsc::channel();
+  let (gate, has_begun, let_go) = held_gate();
   let (told_later, heard_later) = std::sync::mpsc::channel();
   let given_up = Instant::now() + Duration::from_secs(60);
   let (scene, ask) = (&scene, &ask);
 
   let (later, (earlier_code, earlier_said), (later_code, later_said)) = std::thread::scope(|scope| {
     let deploying_earlier = scope.spawn(move || {
-      let hands = Hands {
-        told: Some(told_earlier),
-        ..Hands::default()
-      };
+      let hands = Hands::default();
 
-      (scene.run_paused(ask, &hands), said(&hands))
+      (scene.run_paused_through(ask, &gate, &hands), said(&hands))
     });
 
-    heard_until(&heard_earlier, &[words_of(&DEPLOY.run.quiet_live)], given_up);
+    // The earlier deployment holds its deploy root's turn from its gate until its build ends.
+    has_begun
+      .recv_timeout(Duration::from_secs(60))
+      .expect("the earlier deployment's gate began");
     scene.declare("v3", "true");
-    scene.declare_quiet_while(&held);
 
     let later = scene.push("third");
     let deploying_later = scope.spawn(move || {
@@ -2428,17 +2309,12 @@ fn a_deployment_asked_while_one_of_its_repository_waits_for_quiet_waits_for_it_a
         ..Hands::default()
       };
 
-      (scene.run_paused(ask, &hands), said(&hands))
+      (scene.run_paused_through(ask, &Told(true), &hands), said(&hands))
     });
 
-    // The work under way ends once the later deployment waits behind the earlier one, or has pruned the
-    // releases beside it, or a minute has gone without either.
-    heard_until(
-      &heard_later,
-      &[words_of(&DEPLOY.run.root_waiting), words_of(&DEPLOY.run.pruned)],
-      given_up,
-    );
-    std::fs::remove_file(&held).unwrap();
+    // The later waits behind the earlier until the earlier's gate is let go.
+    heard_until(&heard_later, &[words_of(&DEPLOY.run.root_waiting)], given_up);
+    let_go.send(()).unwrap();
 
     (later, deploying_earlier.join().unwrap(), deploying_later.join().unwrap())
   });

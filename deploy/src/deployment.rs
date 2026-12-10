@@ -150,8 +150,6 @@ pub struct DeployAsk {
   pub no_check: bool,
   /// A command run between the `bot` service's stop and its start.
   pub before_start: Option<String>,
-  /// Go on past the declared `quiet` command where work still stands under way once its wait is over.
-  pub force_live: bool,
   /// Put the commit live all the same where the remote holds it on no branch and only this machine does,
   /// which the run says as a warning (docs/deploy.md, 「What it refuses」).
   pub local_commit: bool,
@@ -480,28 +478,6 @@ pub struct StepRan {
   pub waited_seconds: f64,
   pub ran_seconds: f64,
   pub said: String,
-}
-
-/// What one ask of a declared `quiet` command answered, by its exit code (docs/deploy.md, 「What the deploy run
-/// does, in order」): 0 is no work under way, 1 is work under way, and anything else is a quiet that could not
-/// tell, carrying how it ended.
-enum QuietAnswer {
-  Quiet,
-  Busy,
-  Unanswered(String),
-}
-
-impl QuietAnswer {
-  fn of(asked: &Ran) -> Self {
-    let said = &DEPLOY.run;
-
-    match asked.code {
-      Some(0) => Self::Quiet,
-      Some(1) => Self::Busy,
-      Some(code) => Self::Unanswered(fill_marks(&said.quiet_exit, &[("code", &code.to_string())])),
-      None => Self::Unanswered(said.quiet_no_exit.clone()),
-    }
-  }
 }
 
 /// What the run does outside its own trees: commands run to their end, the service manager's among them;
@@ -2614,65 +2590,8 @@ async fn laid(
     }
   }
 
-  // 8. The wait for quiet, the last step before the record, so its answer stands seconds before the stop. It
-  // waits until no work stands under way, however long that takes, and fails once the quiet could not tell for
-  // the policy's asks running; `--force-live` goes on at once.
-  if let Some(quiet) = &repo.declaration.deploy.quiet {
-    let line = shell_words(quiet);
-    let asks = DEPLOY.numbers.quiet_unanswered_asks;
-    let mut unanswered = 0;
-
-    run.say(&fill_marks(&said.quiet_asking, &[("quiet", quiet)]));
-
-    loop {
-      let asked = hands.run(&line, &release);
-      let named = first_chars(asked.out.trim(), DEPLOY.numbers.quoted_chars);
-
-      match QuietAnswer::of(&asked) {
-        QuietAnswer::Quiet => break,
-        QuietAnswer::Busy if run.ask.force_live => {
-          run.warn(fill_marks(&said.quiet_forced, &[("said", &named)]));
-          break;
-        }
-        QuietAnswer::Busy => {
-          unanswered = 0;
-          run.say(&fill_marks(&said.quiet_live, &[("said", &named)]));
-        }
-        QuietAnswer::Unanswered(ended) if run.ask.force_live => {
-          run.warn(fill_marks(&said.quiet_forced_unanswered, &[("ended", &ended), ("said", &named)]));
-          break;
-        }
-        QuietAnswer::Unanswered(ended) => {
-          unanswered += 1;
-
-          if unanswered >= asks {
-            return run.failed(
-              Stage::Before,
-              fill_marks(
-                &said.quiet_failed,
-                &[("asks", &asks.to_string()), ("ended", &ended), ("said", &named)],
-              ),
-              Outcome::Failed,
-            );
-          }
-
-          run.say(&fill_marks(
-            &said.quiet_unanswered,
-            &[
-              ("ended", &ended),
-              ("ask", &unanswered.to_string()),
-              ("asks", &asks.to_string()),
-              ("said", &named),
-            ],
-          ));
-        }
-      }
-
-      tokio::time::sleep(Duration::from_millis(DEPLOY.numbers.quiet_poll_ms)).await;
-    }
-  }
-
-  // 9. The record, written just before the flip.
+  // 8. The record, written just before the flip, and nothing between the build and it: a deployment waits no
+  // longer for work to stop, since every unit drains what it holds at its stop.
   let message = run.ask.message.clone().unwrap_or_else(|| run.subject.clone());
   let record = DeployRecord {
     repository: run.repo.name(),
@@ -2731,7 +2650,7 @@ async fn laid(
 
   run.say(&fill_marks(&said.recorded, &[("path", &record_path.to_string_lossy())]));
 
-  // 10. The flip, every link into the deploy tree first confirmed to resolve in the release.
+  // 9. The flip, every link into the deploy tree first confirmed to resolve in the release.
   let relinked: Vec<&str> = relinks.iter().map(|one| one.name.as_str()).collect();
   let unresolved: Vec<String> = links
     .iter()
@@ -2777,7 +2696,7 @@ async fn laid(
     );
   }
 
-  // 11. The units linked, and the services restarted.
+  // 10. The units linked, and the services restarted.
   run.stage(Stage::Restart);
 
   let deploy_dir = &places.deploy_dir;

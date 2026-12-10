@@ -474,7 +474,7 @@ pub struct Deploy {
   /// Read and given no effect: nothing the testbed runs has a span it must end within.
   #[serde(default)]
   pub stay_up_seconds: Option<u64>,
-  /// Answers 0 where no work stands under way that a restart would cut; asked just before the record and the flip.
+  /// Read and given no effect: a deployment proceeds at once, and every unit drains what it holds at its stop.
   pub quiet: Option<String>,
   /// Read and given no effect: nothing the testbed runs has a span it must end within.
   #[serde(default)]

@@ -151,8 +151,7 @@ bmo-testbed install --unhold <repository> [<places>] [--dry-run]
   whatever that commit is (「Holding a repository」).
 - **The commit is the head of the main branch the declaration names,** fetched from the remote, and it is deployed
   with `--no-check`, since every commit on a main branch passed its close's suite and a fresh machine holds no record
-  of it to take instead, and with `--force-live`, since nothing of the repository is live for a quiet to count, and
-  a quiet that reads another repository not deployed yet could never tell.
+  of it to take instead.
 - **The repository's declared data root is made before its first deployment** where it does not stand, since the
   deployment refuses a data root that does not exist (`docs/deploy.md`) and on a fresh machine nothing has made it.
 - **A first deployment is not a harness's deployment.** `deploy` refuses a process a harness started, so its
@@ -201,11 +200,11 @@ bmo-testbed upgrade [--nightly] [--index <dir>] [--data-root <dir>] [--prefix <d
   changes not committed, standing on a branch other than its main branch, or whose main branch cannot move to its
   remote's head without a merge, is a `failed` step that names which, and the run stops after the checkouts, since a
   service builds against the base libraries checked out beside it and one left behind would build a mixed set.
-- **Each repository is deployed as a later release is,** waiting for quiet: without `--no-check`'s gate, since every
-  commit on a main branch and every release tag passed its suite, and without `--force-live`, so a service at work
-  is not cut short; a repository whose live commit is the target already is `ok` and is not deployed again, and one
-  that deploys nothing is `ok`. A deployment is waited for until its unit ends, and one that does not go live stops
-  the run there, its line naming the deployment's journal, so no later repository goes live on a set that broke.
+- **Each repository is deployed as a later release is,** at once: without `--no-check`'s gate, since every
+  commit on a main branch and every release tag passed its suite; a repository whose live commit is the target
+  already is `ok` and is not deployed again, and one that deploys nothing is `ok`. A deployment is waited for
+  until its unit ends, and one that does not go live stops the run there, its line naming the deployment's
+  journal, so no later repository goes live on a set that broke.
 - **It prints as `install` does** (「What it prints」): a `target` line naming what it moves to, a
   `checkout:<repository>` line for every checkout of the install, cloned and installed alike, a `deploy:<repository>`
   line for every installed repository, and the step `done`. `--dry-run` fetches nothing and moves nothing: it reads

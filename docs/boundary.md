@@ -630,7 +630,7 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   and the command that reads its journal, and exits 0; where a deployment of the same repository and commit,
   read as commits, already stands for the deploy root, waiting or under way, it starts none, prints that
   deployment's unit, how long ago it asked and the command that reads its journal, and exits 0, unless it
-  is asked with `--before-start`, `--no-check` or `--force-live`; inside it, it runs and exits 0 where the commit
+  is asked with `--before-start` or `--no-check`; inside it, it runs and exits 0 where the commit
   went live, or was live already when its turn came, 1 where it failed or was rolled back, 2 where a
   deployment of its commit failed in its gate while it waited or where it was cancelled while it waited.
   Its refusals exit 2 in the caller's own process, among them a commit whose newest ended deployment failed in its gate while the main branch still
@@ -642,10 +642,9 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   still under way waits, before the line, until that one has ended, so one deployment of a deploy root
   runs at a time.
   `--dry-run` says in the caller's own process what it would do, changes nothing and starts no unit.
-  `--force-live` goes on at once past a declared `quiet` command that names work under way or could not
-  tell, instead of waiting for it to answer 0 (`docs/deploy.md`, 「What the deploy run does, in order」),
-  saying what it answered. A `quiet` that could not tell, left unforced, fails the deployment once it
-  repeats the policy's number of asks running.
+  `--force-live` is read and given no effect: a deployment proceeds at once past a declared `quiet`,
+  and every unit drains what it holds at its stop (`docs/deploy.md`, 「What the deploy run does, in
+  order」).
   `--local-commit` puts the commit live all the same where no branch of the remote holds it and only this
   machine does, saying one warning line naming the commit and that fact; a commit the remote does not hold
   is refused without the word, and a release laid from one cannot be fetched back from the remote
@@ -719,7 +718,7 @@ bmo-testbed install
   a clone, and deploys each from its artifact (`docs/artifacts.md`, 「The channel」).
 - `install` named with no mode hands itself to the package's guided install where one stands, and refuses with 2
   where none does (`docs/artifacts.md`, 「The package」).
-- It deploys a repository only where its deploy tree does not stand yet, through `deploy` with `--no-check` and `--force-live`, and
+- It deploys a repository only where its deploy tree does not stand yet, through `deploy` with `--no-check`, and
   hands that first deployment on without the harness's mark (`docs/install.md`, 「Deploying」).
 - A program a declaration needs and the machine lacks is built from the source its need names, where it names one,
   cloned under the data root's `install/sources/` (`docs/install.md`, 「A program built from its source」).
@@ -741,7 +740,7 @@ bmo-testbed upgrade [--nightly] [--from <channel>] [--index <dir>] [--data-root 
 - Moves the install the data root holds to the newest release tag, or with `--nightly` to the head of each main
   branch, as `docs/install.md` 「Upgrading: `upgrade`」 states whole: every checkout of the install fetched and
   moved forward, never over changes or a diverged branch, then every installed repository deployed in the install's
-  order, waiting for quiet, without the gate, and stopping at the first that does not go live. It prints as
+  order, at once, without the gate, and stopping at the first that does not go live. It prints as
   `install` does and exits 0 where every step is done or planned, 1 where one failed and 2 where it refuses.
   `--from` moves an install from an artifact channel to the channel's newest artifacts, an artifact whose commit
   and digest stand already left as it stands.
@@ -1285,9 +1284,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   beginning `cancelled:`. A deployment that did not go live, a refusal and arguments that do not read
   answer text marked as an error, `isError`; the refusals of `deploy_cancel` and of the history's changes
   say who may act and the next step. A dry run answers what would be done.
-- **Its entries declare `ends_at_stop`,** so a call of one holds neither the tool host's stop nor its
-  `quiet`. A call the host's stop ends is answered by the host as failed; a deployment goes on, and a
-  call of `testbed/deploy` with `attach` answers its outcome.
+- **Its entries declare `ends_at_stop`,** so a call of one does not hold the tool host's stop. A call the
+  host's stop ends is answered by the host as failed; a deployment goes on, and a call of
+  `testbed/deploy` with `attach` answers its outcome.
 - **The testbed's own deployment places it** from the release's `tools/deploy/.placed/` into the tool
   host's registry, for the service `testbed`.
 
@@ -1423,7 +1422,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   and the units laid there, a deployment whose release's `bin/` holds a file of the name the settings'
   `testbed` ends in copies that binary onto `testbed` there and runs it there once, asking its help, then
   copies the release's `bin/built-from` beside it, reads that `built-from` back and checks it names the
-  commit put live, all under the same lock (`docs/deploy.md`, 「Where a deployment runs」, and step 16 of
+  commit put live, all under the same lock (`docs/deploy.md`, 「Where a deployment runs」, and step 15 of
   「What the deploy run does, in order」). It reads `destination`, `ssh`, `machine` and
   `testbed`. Its failure is a warning, never a failed deployment: a machine that cannot be reached, a copy
   or a read that fails, another commit read back, or a testbed that does not run there is said on a line

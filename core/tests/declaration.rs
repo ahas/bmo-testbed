@@ -205,6 +205,8 @@ units = ["units/*.service"]
 health = "example health"
 health_wait_seconds = 60
 stay_up_seconds = 5
+quiet = "bin/example quiet"
+quiet_wait_seconds = 30
 gate = false
 
 [[deploy.step]]
@@ -286,6 +288,8 @@ timeout_seconds = 5
   assert_eq!(declaration.deploy.env_links[0].target, PathBuf::from("env/.env"));
   assert!(!declaration.deploy.gate);
   assert_eq!(declaration.deploy.health_wait_seconds, 60);
+  assert_eq!(declaration.deploy.quiet.as_deref(), Some("bin/example quiet"));
+  assert_eq!(declaration.deploy.quiet_wait_seconds, Some(30));
   assert_eq!(
     declaration
       .deploy

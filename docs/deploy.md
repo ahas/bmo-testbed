@@ -10,7 +10,7 @@
   commit itself and never from the checkout's work tree, is the one its deployment runs by: whether the
   gate runs, the setup of the tree the gate reads and the gate's static check and suite on this machine,
   the release's setup and env links, the build, the deploy steps, the units it marks, the backup it takes
-  and its directory, quiet, the health, the console probe and whether the backup upload starts. A commit
+  and its directory, the health, the console probe and whether the backup upload starts. A commit
   that changes its own steps is therefore judged and built by the steps it changes them to. A commit
   carrying none runs by every default. The checkout's own declaration answers only what the deployment
   needs before it has picked a commit, and what reads the checkout as it stands: the repository's name,
@@ -203,8 +203,7 @@
   - **A deployment is under way** where the progress record holds its run without an ending, or the
     testbed's record holds it for the repository without an end, and its process lives. Its release is
     the one its commit names. The deploy root's turn keeps a second deployment from starting beside it,
-    and the prune keeps its release all the same, so a deployment waiting for quiet, which no process
-    stands in between its asks, keeps the release its quiet runs from whatever else prunes.
+    and the prune keeps its release all the same.
   - **A testbed's record that cannot be read prunes no release,** said on a line as a warning, as
     where the live processes cannot be read.
   - **A process stands in a release** where its working directory or executable lies inside it, or its
@@ -361,7 +360,7 @@
   away at that moment, is so brought to the live release by the next deployment of any repository, and by
   the next run placed there before it (`docs/testbed.md`, 「A run on another machine」).
 - **A deployment of the testbed brings the placed machine's testbed to its release** once it is live
-  (「What the deploy run does, in order」, step 16). A deployment is the testbed's where its release's
+  (「What the deploy run does, in order」, step 15). A deployment is the testbed's where its release's
   `bin/` holds a file of the name the settings' `testbed` binary ends in. It reads the settings'
   `destination`, `ssh`, `machine` and `testbed`: over that `ssh` it copies the live release's binary
   of that name onto the settings' `testbed` and the release's `bin/built-from` beside it, the
@@ -428,8 +427,8 @@ flowchart TD
 - **One deployment of a deploy root runs at a time.** Before it stands in the line, a deployment takes
   its deploy root's turn, the lock `deploy-run.lock` under the deploy root, the first to ask going
   first, and holds it to its end, whatever its outcome; one whose process dies lets go with it. A
-  deployment whose deploy root has a deployment under way, past its build and waiting for quiet or
-  restarting, waits there until that one has ended, however long that takes, with no bound. Two
+  deployment whose deploy root has a deployment under way waits there until that one has ended, however
+  long that takes, with no bound. Two
   deployments of one deploy root side by side would each read the live release before the other's
   flip, write over each other's progress record, prune each other's release and flip over each
   other, so the later one waits and goes on from what the earlier one left live.
@@ -460,8 +459,8 @@ flowchart TD
     follows the unit it is told follows that deployment as it would its own. Asked with `--first`, the call
     raises that deployment to first as `deploy first` does before it attaches; one that holds the line or
     is marked first already is attached to as it stands.
-  - **An ask that brings what the standing one lacks stands on its own:** one asked with `--before-start`,
-    `--no-check` or `--force-live`, since each is a promise of its own run.
+  - **An ask that brings what the standing one lacks stands on its own:** one asked with `--before-start`
+    or `--no-check`, since each is a promise of its own run.
   - **The judgement is made of the tickets standing when the call is asked.** A unit started but still
     reading its commit holds no ticket for a few seconds, so two calls in that moment each start one; the
     later of the two then ends at its turn on the commit already live, or on the failure below.
@@ -475,7 +474,7 @@ flowchart TD
   are asked. That deployment reads the commit left for it with the ones waiting deployments ask for, at its root's
   turn and again at its line's, and lays the furthest down in place of its own as below; what was left for it is
   taken away as it ends. A deployment asked with `--before-start` or `--no-check` is joined by none, nor does an ask
-  with `--before-start`, `--no-check`, `--force-live` or `--first` join one, since each is a promise of its own run.
+  with `--before-start`, `--no-check` or `--first` join one, since each is a promise of its own run.
 - **A commit whose gate failed and that main still stands on is refused.** Before the verb starts a unit, it
   reads the testbed's record for the newest ended deployment of the repository and the commit. Where that one
   failed in its gate (the `check` stage) and the repository's main branch, its remote's as the declaration
@@ -540,10 +539,10 @@ flowchart TD
   history: `deploy_history`」) and whoever reads the progress record, which tells a deployment that put its
   commit live from one that laid nothing down by `containedIn` alone.
 - **It holds the line from the gate to the end of the build** (steps 3 to 6), then lets it go. What
-  follows waits on services rather than on any machine's threads, and the wait for quiet lasts as long
-  as the work it waits on, so the next deployment's gate begins while this one restarts, where the next
-  deployment is of another deploy root; one of the same deploy root still waits its root's turn. A deployment that
-  ends sooner, failed or stopped, lets the line go as it ends, and one whose process dies lets go with it.
+  follows waits on services rather than on any machine's threads, so the next deployment's gate begins
+  while this one restarts, where the next deployment is of another deploy root; one of the same deploy
+  root still waits its root's turn. A deployment that ends sooner, failed or stopped, lets the line go as
+  it ends, and one whose process dies lets go with it.
 - **While it waits it says so,** every policy's seconds, sixty: how long it has waited, how many
   deployments stand ahead and which one holds the line. Once its turn comes it says how long it waited.
 - **A ticket stands for its taker's process alone:** its words name the machine's mark for that process
@@ -724,8 +723,8 @@ flowchart TD
   where it still runs, and refuses where the record holds none.
 - **When its host stops,** the call is ended with it. The entry declares `ends_at_stop` (bmo-pocket's
   `docs/mcp-host.md`, 「The host's stop」), since a deployment of the tool host itself stops the host
-  while the call waits on that deployment: the call holds neither the host's stop nor its `quiet`, so
-  the deployment never waits on its own caller. At the stop the host ends the call's process and
+  while the call waits on that deployment: the call does not hold the host's stop, so the deployment never
+  waits on its own caller. At the stop the host ends the call's process and
   answers the call as failed, saying the host stopped. The deployment runs on in its own unit,
   untouched, and a call of the same repository and commit with `attach`, once the host is back,
   answers what came of it.
@@ -945,42 +944,21 @@ flowchart TD
    the exit code it ended on, or the connection where that broke (「A connection that breaks under the
    placed machine」). The deployment line is let go here.
 7. **The steps before the flip,** declared under `[deploy]` with that phase: each runs in the release;
-   one that fails stops the deployment with nothing flipped.
-8. **Wait for quiet,** where the declaration names a `quiet` command: run from the release, it answers 0
-   where no work stands under way that a restart would cut. Quiet is each unit's own count of its work
-   that cannot be resumed: work the unit holds and would lose at its stop, such as a call answered over
-   a connection its caller cannot ask again. Work that outlives the restart is not counted: a turn or a
-   job kept in a store that a caller re-attaches to, a notice still owed and sent again once the unit is
-   back, a deployment running in its own unit. Nor is work that waits on the unit's own stop, such as a
-   call waiting on this very deployment, since counting it would leave the deployment waiting on itself;
-   such work is ended at the stop and says so to its caller. Its exit code says which answer it gives:
-   - **1 names work under way.** The line says so with what the command named, and it is asked again
-     every few seconds (the testbed's policy) until it answers 0, however long the work takes.
-   - **Any other answer is a quiet that could not tell:** another code, an end by a signal, or a command
-     that did not start. A quiet that cannot read its own state, such as a release's quiet reading a
-     table only that release's migration makes, would answer the same way for ever, so it is asked again
-     at the same pace and the line says what it said. Once it has answered so a number of asks running
-     (the testbed's policy), the deployment fails with nothing changed, its reason the quiet's last code
-     and its own words, and it is neither recorded nor flipped. An answer of 0 or 1 between them starts
-     the count again.
-   - A deployment asked with `--force-live` does not wait: it says what the quiet answered, the work it
-     cuts or the failure it could not tell past, and goes on at once.
-
-   This is the last step before the record, so the moment it answers 0 is seconds before the services
-   stop.
-9. **Record it** in `deployed.json` and `deployed.log` under the deploy root. The record names the repository by its
+   one that fails stops the deployment with nothing flipped. A declaration's `quiet` command is read
+   and given no effect: the deployment goes on at once.
+8. **Record it** in `deployed.json` and `deployed.log` under the deploy root. The record names the repository by its
    declared name and, beside the commit, its subject, when it was laid down and the backup, the reason the deploy was made and
    the deployed version: the reason is `--message` where the caller gave one, else the commit's
    subject; the version is the one 「The deployed version」 names, read when the commit was picked. A
    relaunched session reads the reason and the version to say which unit was deployed and why.
-10. **Flip the deploy tree:** confirm every unit link will resolve in the release, write a new link
+9. **Flip the deploy tree:** confirm every unit link will resolve in the release, write a new link
    beside the deploy tree and rename it over the old one.
-11. **Restart:** relink the dangling unit links, link the marked units, reload, restart the `restart`
+10. **Restart:** relink the dangling unit links, link the marked units, reload, restart the `restart`
     units and the `binary` units whose binaries changed, then the `bot` service.
     - **Every unit drains on its stop.** Asked to stop by `SIGTERM`, a unit takes no new work, ends or
-      hands over what it holds, keeping what a caller re-attaches to, and then exits; work begun between
-      quiet's 0 and the stop is drained like any other. A unit's drain is its own repository's; the
-      deployment sends the stop through the service manager and waits for the unit to end.
+      hands over what it holds, keeping what a caller re-attaches to, and then exits; work under way when
+      the stop comes is drained like any other. A unit's drain is its own repository's; the deployment
+      sends the stop through the service manager and waits for the unit to end.
     - With `--before-start <command>`, stop the `bot` service, run the command, then start it.
     - Wait until the declared health answers 0, until the `bot` service gives up starting, or until the
       wait's bound passes, whichever comes first. The service gives up starting where systemd holds it
@@ -996,23 +974,23 @@ flowchart TD
       (「Rollback」). The deploy output says which of them it was, how long it waited and what the last
       ask heard.
     - Then the `retire` units go.
-12. **Probe the console face,** where the declaration brings a console screen (`docs/declaration.md`,
+11. **Probe the console face,** where the declaration brings a console screen (`docs/declaration.md`,
     `[deploy.console]`): the probe asks the service as a console would, point by point, and the first
     point it refuses fails the deployment, which says the point and rolls back as a service that did not
     come up does (「The console probe」, 「Rollback」).
-13. **The steps after the health,** declared with that phase, in order, each run until it ends. One that
+12. **The steps after the health,** declared with that phase, in order, each run until it ends. One that
     fails fails the deployment: the deploy output says the step, its exit and what it said, the steps after
     it are not run, and the deployment rolls back as a service that did not come up does (「Rollback」),
     since what the release declares it needs once it is up did not happen. A step is written to do only
     what is due, so the next deployment runs it again from where it stands.
-14. **Prune the releases.** A release that cannot be removed is a warning.
-15. **Lay the placed machine's units,** where the settings name a placed machine and the release marks
+13. **Prune the releases.** A release that cannot be removed is a warning.
+14. **Lay the placed machine's units,** where the settings name a placed machine and the release marks
     units for it (「The unit links」). What fails there is a warning.
-16. **Bring the placed machine's testbed to the release,** where the deployment is the testbed's and
+15. **Bring the placed machine's testbed to the release,** where the deployment is the testbed's and
     the settings name a placed machine (「Where a deployment runs」). This stands after every step that
     could still roll the deployment back, so that machine never runs a release this one has left. What
     fails there is a warning.
-17. **Start the backup upload,** where the declaration names a remote, as a transient user unit of its
+16. **Start the backup upload,** where the declaration names a remote, as a transient user unit of its
     own, `bmo-backup-upload-<stamp>-<call>`, its two parts as a deployment unit's (「Where a deployment
     runs」), in `bmo-backup.slice`, running the `backups` verb in the primary checkout (「The releases」),
     and end without waiting for it.
