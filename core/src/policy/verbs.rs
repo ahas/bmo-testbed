@@ -37,6 +37,7 @@ pub struct UsageWords {
   pub serve: String,
   pub mcp: String,
   pub notice: String,
+  pub identity: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,6 +45,7 @@ pub struct UsageWords {
 pub struct ValueWords {
   pub not_named: String,
   pub not_a_time: String,
+  pub not_namespace: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -123,6 +125,14 @@ pub struct DeleteLogWords {
   pub outside: String,
   pub not_log: String,
   pub nothing: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdentityWords {
+  pub made: String,
+  pub stands: String,
+  pub unreadable: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -248,6 +258,7 @@ pub struct Verbs {
   pub own: OwnWords,
   pub log: LogWords,
   pub delete_log: DeleteLogWords,
+  pub identity: IdentityWords,
   pub check: CheckWords,
   pub dashes: DashesWords,
   pub imports: ImportsWords,

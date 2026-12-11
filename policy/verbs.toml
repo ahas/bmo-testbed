@@ -39,6 +39,7 @@ backup    the machine's databases and data folders backed up to its destinations
 serve     the HTTP service: the record and the lanes, read-only behind a token
 mcp       the harness plugin's MCP server, on standard input and output
 notice    an event a hook is handed, told to the owner's supervisor through the receiver
+identity  a unit's identity key made in the data root's env/identity, left as it is where it stands
 upgrade   the install moved to the newest release tag, or with --nightly to the head of every
           main branch, each installed repository deployed again in the install's order
 supervise the set's services run on a machine with no systemd user manager, and the stand-ins
@@ -397,6 +398,17 @@ checkout named.
 
 --service  the HTTP service's address (default BMO_TESTBED_SERVICE, else http://{listen})
 --token    the service's bearer token (default BMO_TESTBED_TOKEN)"""
+identity = """
+usage: {verb} identity <namespace> [--json]
+
+Makes the identity key of the unit that keeps objects under <namespace>: a bearer token the
+account service reads from the data root's env/identity/<namespace>.token to know which service
+calls with it. A key already standing there is left as it is, never rewritten, so every run after
+the first answers the same. The key is the platform's token form, written as the install writes
+a token, and readable by its owner alone. A deploy step of each repository calls it for its own
+namespace. A namespace is lowercase letters, digits and hyphens, starting with a letter.
+
+--json  made, true where this run made the key, and the path"""
 notice = """
 usage: {verb} notice <event>
 
@@ -460,6 +472,12 @@ outside = "{name}: stands outside {dir}, which holds the testbed's logs"
 not_log = "{name}: not a plain .log file"
 nothing = "nothing removed"
 
+# What `identity` says: {namespace} the namespace given, {path} the key's file, {why} what went wrong.
+[identity]
+made = "identity {namespace} made at {path}"
+stands = "identity {namespace} stands at {path}"
+unreadable = "identity {namespace}: {path} could not be written: {why}"
+
 # What `check` and its parts say: {why} what a change or a part came to, {part} a quick check the
 # declaration does not enable, {ledger} the ledger settled, {lowered} and {kept} its files.
 [check]
@@ -509,6 +527,7 @@ how = "ask again over fewer files."
 [words]
 not_named = "it names nothing: give a value that is neither empty nor a flag"
 not_a_time = "it is no time of day: give it as HH:MM"
+not_namespace = "it is no namespace: give lowercase letters, digits and hyphens, starting with a letter"
 
 # What `backups` says: {dir} the backup directory.
 [backups]
