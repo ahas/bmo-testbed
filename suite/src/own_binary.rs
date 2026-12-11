@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 // The binary's name, as a person reads a line it starts.
-const BINARY: &str = "bmo-testbed";
+pub(crate) const BINARY: &str = "bmo-testbed";
 
 /// The running `bmo-testbed`, or the one on the path where it cannot be told. A binary a deployment replaced
 /// while it ran has no path left, and is still started through the process's own link to it.

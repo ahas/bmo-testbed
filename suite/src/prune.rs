@@ -22,6 +22,7 @@ use crate::crates::{
   CHECKOUT_RECORD_NAME, checkout_target_name, deployment_built_at, is_deployment_checkout, put_in_place,
   resolved,
 };
+use crate::own_binary::BINARY;
 use crate::superseded::{
   BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME, UNIT_DIRS, read_record, recorded_units, unit_hash,
 };
@@ -89,7 +90,7 @@ pub struct PrunePlan {
   pub cleared: Vec<PathBuf>,
   /// The whole `target/` directory of a live checkout, which every build belongs to the shared directory
   /// rather than: a build typed outside the Cargo verb left it, and no build reads it any more. Never the
-  /// shared directory itself, never one a Cargo process is working in, and never a deployment's build tree's,
+  /// shared directory itself, never one a Cargo process or a testbed run is working in, and never a deployment's build tree's,
   /// which carries the release build's mark.
   pub stray_targets: Vec<PathBuf>,
   /// About how much disk they hold: each file's allocated size, counted once however many links it has.
@@ -321,7 +322,7 @@ fn checkout_gone(dir: &Path, cutoff: i64) -> bool {
 /// A live checkout's own `target/` where it stands apart from the shared build directory at `shared`, or none:
 /// every build belongs to the shared directory, so a checkout's own `target/` is a stray a build typed outside
 /// the Cargo verb left. Never the shared directory itself, nor one containing or contained by it, nor one a
-/// Cargo process is working in, nor a deployment's build tree's, the release build's own target directory.
+/// Cargo process or a testbed run is working in, nor a deployment's build tree's, the release build's own target directory.
 fn stray_target(checkout_root: &Path, shared: &Path) -> Option<PathBuf> {
   let target = checkout_root.join("target");
   let resolved_target = resolved(&target);
@@ -341,9 +342,9 @@ fn stray_target(checkout_root: &Path, shared: &Path) -> Option<PathBuf> {
 }
 
 // Whether the checkout's `target/` at `target` is still a stray as it stands now: it carries no release build's
-// mark and no Cargo process is working in its checkout.
+// mark and no Cargo process and no testbed run is working in its checkout.
 fn still_stray(target: &Path) -> bool {
-  !is_release_target(target) && target.parent().is_some_and(|checkout| !cargo_running_in(checkout))
+  !is_release_target(target) && target.parent().is_some_and(|checkout| !build_or_run_in(checkout))
 }
 
 /// A process as `/proc` shows it to this account: the name of the program it was started as, its working
@@ -384,13 +385,15 @@ pub(crate) fn processes() -> Vec<Process> {
     .collect()
 }
 
-/// Whether a Cargo process is working in the checkout at `root`, so its `target/` is left alone: a process
-/// the program `cargo` runs whose working directory is at or under the checkout, as `/proc` says of it.
-fn cargo_running_in(root: &Path) -> bool {
+/// Whether a Cargo process or a testbed run is working in the checkout at `root`, so its `target/` is left
+/// alone: a process of the program `cargo` or `bmo-testbed` whose working directory is at or under the
+/// checkout, as `/proc` says of it.
+fn build_or_run_in(root: &Path) -> bool {
   let root = resolved(root);
 
   processes().iter().any(|process| {
-    process.program == "cargo" && process.cwd.as_ref().is_some_and(|cwd| cwd.starts_with(&root))
+    (process.program == "cargo" || process.program == BINARY)
+      && process.cwd.as_ref().is_some_and(|cwd| cwd.starts_with(&root))
   })
 }
 

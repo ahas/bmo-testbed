@@ -372,6 +372,51 @@ fn a_target_marked_as_a_deployment_s_release_build_is_no_stray_even_when_marked_
   assert!(binary.exists());
 }
 
+// "no Cargo process and no testbed run is working in its checkout": a testbed run whose working directory is under
+// the checkout keeps its target/, whether the run began before or after the plan, and it is a stray again once the
+// run is over.
+#[test]
+fn a_target_is_no_stray_while_a_testbed_run_works_in_its_checkout() {
+  use std::os::unix::process::CommandExt as _;
+
+  let scratch = tempfile::tempdir().unwrap();
+  let now = now();
+  let root = scratch.path().join("shared");
+  let checkout = scratch.path().join("live");
+  let own_target = checkout.join("target");
+  let binary = own_target.join("debug").join("app");
+
+  std::fs::create_dir_all(root.join("debug").join(".fingerprint")).unwrap();
+  std::fs::create_dir_all(checkout.join("client")).unwrap();
+  write(
+    &root.join("checkouts").join(checkout_target_name(&checkout)).join(CHECKOUT_RECORD_NAME),
+    &checkout.to_string_lossy(),
+    now,
+  );
+  write(&binary, "built", now);
+
+  let found = plan_prune(&root, now);
+
+  assert_eq!(found.stray_targets, vec![own_target.clone()]);
+
+  let mut run = std::process::Command::new("sleep")
+    .arg("600")
+    .arg0("bmo-testbed")
+    .current_dir(checkout.join("client"))
+    .spawn()
+    .unwrap();
+
+  found.apply();
+
+  assert!(binary.exists());
+  assert!(plan_prune(&root, now).stray_targets.is_empty());
+
+  run.kill().unwrap();
+  run.wait().unwrap();
+
+  assert_eq!(plan_prune(&root, now).stray_targets, vec![own_target]);
+}
+
 #[test]
 fn reading_a_fingerprint_leaves_its_access_time_where_it_was() {
   let scratch = tempfile::tempdir().unwrap();

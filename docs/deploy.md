@@ -1408,11 +1408,11 @@ flowchart TD
   - the directory of a checkout that no longer exists, a deployment's bench removed among them, since no
     deployment builds there again;
   - the whole `target/` directory of a live checkout, a stray a build typed outside the Cargo verb
-    left, where it stands apart from the build root, no Cargo process is working in it and it carries no
-    release build's mark, each asked again just before it is removed, since the prune's other reading may
-    have taken minutes since it was found;
+    left, where it stands apart from the build root, no Cargo process and no testbed run is working in its
+    checkout and it carries no release build's mark, each asked again just before it is removed, since the
+    prune's other reading may have taken minutes since it was found;
   - never a unit a live checkout's current outputs or record stand on, nor anything Cargo does not name
-    by a unit hash, nor a `target/` a Cargo process is working in or that is the build root
+    by a unit hash, nor a `target/` a Cargo process or a testbed run is working in or that is the build root
     itself, nor a deployment's build tree's `target/`, which carries the release build's mark and goes only
     by its own span (「The releases」), nor anything in the directory a running deployment builds in.
 - **A deployment's checkout keeps what its last deployment built there.** A deployment's checkout is one a
