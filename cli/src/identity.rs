@@ -2,8 +2,9 @@
 //! and left as it is where it stands.
 
 use std::io::Read as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use bmo_testbed_core::identity::key_file;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::install::INSTALL;
 use bmo_testbed_core::policy::verbs::VERBS;
@@ -13,14 +14,6 @@ use serde_json::json;
 
 use crate::said::Said;
 use crate::words::IdentityArgs;
-
-/// The folder under the data root whose files are the identity keys, one for each namespace.
-const FOLDER: &str = "env/identity";
-
-/// The file the key of `namespace` stands in under `data_root`.
-pub fn key_file(data_root: &Path, namespace: &str) -> PathBuf {
-  data_root.join(FOLDER).join(format!("{namespace}.token"))
-}
 
 fn random(bytes: usize) -> Result<Vec<u8>, String> {
   let mut out = vec![0; bytes];

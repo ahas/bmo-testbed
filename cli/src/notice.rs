@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use bmo_testbed_core::events::unhooked_line;
+use bmo_testbed_core::identity::own_key;
 use bmo_testbed_core::policy::events::{EVENTS, Notice};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::turn::{Env, process_env};
@@ -18,16 +19,17 @@ fn policy() -> &'static Notice {
   &EVENTS.notice
 }
 
-/// Where the receiver is reached: its base address and the bearer token it takes. The token is handed to the
-/// request alone, so the type shows nothing of itself.
+/// Where the receiver is reached: its base address and the testbed's own identity key, which it takes as its bearer.
+/// The key is handed to the request alone, so the type shows nothing of itself.
 pub struct Receiver {
   pub address: String,
   token: String,
 }
 
 impl Receiver {
-  /// The receiver as its own tools find it: its address and its token each from the environment, else out of the
-  /// receiver's env file under the data root; the line naming the first of the two neither names.
+  /// The receiver as its own tools find it: its address from the environment, else out of the receiver's env file
+  /// under the data root, and the testbed's own key from the data root's identity folder; the line naming the first
+  /// of the two that is not found.
   pub fn found(env: &Env, data_root: &Path, event: &str) -> Result<Self, String> {
     let said = policy();
     let file = data_root.join(&said.env_file);
@@ -45,10 +47,11 @@ impl Receiver {
         })
     };
 
-    Ok(Self {
-      address: named(&said.address_variable)?,
-      token: named(&said.token_variable)?,
-    })
+    let address = named(&said.address_variable)?;
+    let token = own_key(data_root)
+      .map_err(|why| fill_marks(&said.lines.no_key, &[("event", event), ("why", &why)]))?;
+
+    Ok(Self { address, token })
   }
 
   /// The event queued as an instruction in the owner's private room, `fact` what it is said as; the id of the row it

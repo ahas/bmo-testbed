@@ -16,6 +16,7 @@ pub struct EventLines {
 pub struct NoticeLines {
   pub queued: String,
   pub unfound: String,
+  pub no_key: String,
   pub unread: String,
   pub unreached: String,
   pub refused: String,
@@ -33,7 +34,6 @@ pub struct Notice {
   pub route: String,
   pub env_file: String,
   pub address_variable: String,
-  pub token_variable: String,
   pub seconds: u64,
   pub quoted_chars: usize,
   pub lines: NoticeLines,

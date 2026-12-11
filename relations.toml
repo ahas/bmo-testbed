@@ -1,0 +1,37 @@
+# The accesses the testbed's design allows, as the account service reads them (the account service's
+# docs/accounts.md, 「Relations」). The testbed keeps no objects of its own that another unit reads
+# through the account service, so it declares no relation line: the lines for what it calls stand in the files
+# of the units it calls, with the testbed as `service:testbed`, and every other access here is not one
+# between two principals of the platform, which each `# no relation:` comment says.
+
+# no relation: the testbed calls the receiver's `/owner` and `/instructions` under its own identity key
+# (`notice`); the receiver declares `(service:testbed, editor, receiver/instruction:*)` and
+# `(service:testbed, viewer, receiver/owner:*)` in its own file, since an object stands in its unit's namespace.
+
+# no relation: `wait agent` reads a run of the agency ledger under the testbed's own identity key; the agency
+# declares `(service:testbed, viewer, agency/run:*)` in its own file.
+
+# no relation: the console probe plays the console against a unit's console face with the unit's own console
+# credential, the reach command's answer, and an owner key that is the testbed's own subject, naming no person;
+# the face reads that the header stands and no more, and the probe acts for no one, so no `act_for` is held.
+
+# no relation: a unit that sits behind a token is health-checked as `(service:testbed, viewer, <ns>/health:root)`,
+# a line in that unit's file.
+
+# no relation: `holder declare` and `holder withdraw` (the `holder-declare` and `holder-withdraw` deploy steps) are
+# the operator's command on this machine; the brain's own file names who may hold a line.
+
+# no relation: `BMO_ALLOW_UNSIGNED_ARTIFACTS` is the machine's own setting for `deploy --artifact`, an integrity
+# opt-in by environment, between no two principals.
+
+# no relation: the stdio MCP plugin starts this machine's verbs (`run --`, `check`, `suite`) for the harness that
+# runs it, an operator's local tool in a checkout the caller names.
+
+# no relation: `install` mints each unit's declared bearer token into a settings file; the issuance of a token is
+# the operator's act, not an access.
+
+# no relation: the placement endpoint is asked with no credential and the command runs on the machine it names;
+# that road is the operator's own (a machine's address and the ssh keys of the account), not a unit's.
+
+# no relation: a placed machine is reached over ssh with whatever the account's keys allow, which the operating
+# system answers.

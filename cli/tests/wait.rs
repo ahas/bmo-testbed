@@ -407,8 +407,8 @@ fn a_living_process_with_a_short_bound_runs_out_at_once() {
   standing.wait_with_output().unwrap();
 }
 
-// "an agency run asked over the service's own road": the road and token come from the settings file the
-// data root holds; going states are waited through, the end state prints, a road nobody named is
+// "an agency run asked over the service's own road": the road comes from the settings file the data root
+// holds and the testbed's own identity key is the bearer; going states are waited through, the end state prints, a road nobody named is
 // refused, and a run the ledger does not hold is waited on as absent.
 #[test]
 fn an_agency_run_is_asked_until_it_leaves_its_going_state() {
@@ -430,6 +430,7 @@ fn an_agency_run_is_asked_until_it_leaves_its_going_state() {
   ending.stop();
 
   let going = AgencyStand::serving(usize::MAX);
+  let address_gone = going.address.clone();
   write_road(dir.path(), &going.address);
   let waited = ran(&mut testbed(&repo, dir.path(), &["wait", "agent", "7", "--timeout", "1"]));
 
@@ -450,6 +451,16 @@ fn an_agency_run_is_asked_until_it_leaves_its_going_state() {
 
   assert_eq!(refused.code, 2, "{}", refused.err);
   assert!(refused.err.contains("no agency road is named"), "{}", refused.err);
+
+  let keyless = tempfile::tempdir().unwrap();
+
+  write_road(keyless.path(), &address_gone);
+  std::fs::remove_file(bmo_testbed_core::identity::key_file(keyless.path(), "testbed")).unwrap();
+
+  let unkeyed = ran(&mut testbed(&repo, keyless.path(), &["wait", "agent", "7", "--timeout", "1"]));
+
+  assert_eq!(unkeyed.code, 2, "{}", unkeyed.err);
+  assert!(unkeyed.err.contains("identity key of testbed is not at"), "{}", unkeyed.err);
 }
 
 // The road written the way the receiver's is: an env file under the data root, the port left unnamed so
@@ -458,7 +469,8 @@ fn write_road(data: &Path, address: &str) {
   let file = data.join("env/agency.env");
 
   std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-  std::fs::write(&file, format!("AGENCY_ADDRESS={address}\nAGENCY_CONTROL_TOKEN=test-token\n")).unwrap();
+  std::fs::write(&file, format!("AGENCY_ADDRESS={address}\nAGENCY_CONTROL_TOKEN=other-token\n")).unwrap();
+  crate::stand::written_key(data, "test-token");
 }
 
 fn seconds(of: u64) -> Duration {

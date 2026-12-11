@@ -41,7 +41,8 @@ fn payload() -> Value {
 // "The room is the one the receiver's `GET /owner` names ... said as a fact: `code`, `testbed:` and the event's name,
 // with the payload's fields standing beside it. Its `sort` is `notice`, its `kind` and `summary` the code, and its
 // `publisher` `testbed`"; the receiver found out of `<data root>/env/receiver.env`, and the environment's
-// `RECEIVER_ADDRESS` and `RECEIVER_TOKEN` over it; the token in the requests' authorization alone
+// `RECEIVER_ADDRESS` over it; the testbed's own identity key, never a token the receiver's env file holds, in the
+// requests' authorization alone
 #[test]
 fn an_event_is_queued_in_the_owner_s_room_at_the_receiver_its_env_file_or_the_environment_names() {
   let dir = tempfile::tempdir().unwrap();
@@ -89,7 +90,11 @@ fn an_event_is_queued_in_the_owner_s_room_at_the_receiver_its_env_file_or_the_en
 
   let [one] = named.noticed().try_into().unwrap();
 
-  assert_eq!(one.authorization, "Bearer other-token");
+  assert_eq!(
+    one.authorization,
+    format!("Bearer {TOKEN}"),
+    "a token the environment names is not the bearer"
+  );
   assert_eq!(one.body["kind"], "testbed:placed-recovered");
 }
 
@@ -123,6 +128,17 @@ fn a_notice_not_queued_says_why_and_leaves_the_event_on_standard_error() {
       event_line.clone(),
     ]
   );
+
+  let keyless = ReceiverStand::answering(201);
+
+  keyless.written_under(&data, TOKEN);
+  std::fs::remove_file(bmo_testbed_core::identity::key_file(&data, "testbed")).unwrap();
+
+  let unkeyed = noticed(&dir, "placed-unreachable", &payload().to_string(), &[]);
+
+  assert_eq!(unkeyed.code, 1, "{}", unkeyed.err);
+  assert!(unkeyed.err.contains("identity key of testbed is not at"), "{}", unkeyed.err);
+  assert!(keyless.noticed().is_empty(), "nothing is sent without the testbed's key");
 
   let roomless = ReceiverStand::roomless();
 

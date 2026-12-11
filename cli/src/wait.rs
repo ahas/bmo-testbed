@@ -12,6 +12,7 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use bmo_testbed_client::TestRunState;
+use bmo_testbed_core::identity::own_key;
 use bmo_testbed_core::logs::shown_log;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::wait::WAIT;
@@ -156,9 +157,10 @@ fn whole_seconds(span: Duration) -> u64 {
   span.as_secs_f64().round() as u64
 }
 
-/// Where the agency service is reached: its base address and the bearer token it takes, each named first
-/// by the environment and then by the settings file under the data root; the port variable names the
-/// service on this machine's loopback. The line naming the refusal says every way the road is named.
+/// Where the agency service is reached: its base address, named first by the environment and then by the
+/// settings file under the data root, the port variable naming the service on this machine's loopback; and
+/// the testbed's own identity key, which it takes as its bearer. The line naming the refusal says every way
+/// the road is named.
 struct Agency {
   address: String,
   token: String,
@@ -178,16 +180,12 @@ impl Agency {
     let address = said.address_variables.iter().find_map(|variable| named(variable)).or_else(|| {
       named(&said.port_variable).map(|port| fill_marks(&said.port_address, &[("port", &port)]))
     });
-    let token = said.token_variables.iter().find_map(|variable| named(variable)).or_else(|| {
-      let holding = said.token_file_variables.iter().find_map(|variable| named(variable))?;
+    let Some(address) = address else {
+      return Err(fill_marks(&said.unnamed, &[("file", &file.to_string_lossy())]));
+    };
+    let token = own_key(data_root).map_err(|why| fill_marks(&said.no_key, &[("why", &why)]))?;
 
-      std::fs::read_to_string(holding).ok().map(|token| token.trim().to_owned())
-    });
-
-    match (address, token) {
-      (Some(address), Some(token)) if !token.trim().is_empty() => Ok(Self { address, token }),
-      _ => Err(fill_marks(&said.unnamed, &[("file", &file.to_string_lossy())])),
-    }
+    Ok(Self { address, token })
   }
 
   fn at(&self, id: i64) -> String {

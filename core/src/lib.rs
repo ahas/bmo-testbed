@@ -12,6 +12,7 @@ pub mod cargo_lock;
 pub mod close_line;
 pub mod declaration;
 pub mod events;
+pub mod identity;
 pub mod lane_settings;
 pub mod languages;
 pub mod logs;
