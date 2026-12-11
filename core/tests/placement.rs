@@ -146,9 +146,14 @@ fn seats_turn_a_run_away_only_before_the_last_machine_and_load_turns_it_away_eve
 // that is not a whole number of 0 or more means the policy's
 #[test]
 fn the_loaded_share_is_the_policys_unless_the_variable_names_a_whole_number() {
-  let named = |given: &str| loaded_percent(&Env::from([(LOADED_VARIABLE.to_owned(), given.to_owned())]));
+  // A data root holding no settings file, where the policy's numbers stand.
+  let data = tempfile::tempdir().unwrap();
+  let root = ("BMO_DATA_DIR".to_owned(), data.path().to_string_lossy().into_owned());
+  let named = |given: &str| {
+    loaded_percent(&Env::from([root.clone(), (LOADED_VARIABLE.to_owned(), given.to_owned())]))
+  };
 
-  assert_eq!(loaded_percent(&Env::new()), LANES.numbers.loaded_percent);
+  assert_eq!(loaded_percent(&Env::from([root.clone()])), LANES.numbers.loaded_percent);
   assert_eq!(named("0"), 0);
   assert_eq!(named("150"), 150);
   assert_eq!(named("-1"), LANES.numbers.loaded_percent);

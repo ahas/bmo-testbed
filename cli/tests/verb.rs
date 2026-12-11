@@ -117,6 +117,7 @@ fn the_status_names_the_holder_of_each_seat_held() {
       env: Env::from([
         (SEATS_VARIABLE.to_owned(), "2".to_owned()),
         (SEAT_FREE_VARIABLE.to_owned(), "0".to_owned()),
+        ("BMO_DATA_DIR".to_owned(), dir.path().to_string_lossy().into_owned()),
       ]),
       checkout: "/repo".to_owned(),
       poll: None,
@@ -186,6 +187,7 @@ fn the_status_says_by_its_code_whether_the_machine_takes_a_wide_run_and_why_not(
     env: Env::from([
       (SEATS_VARIABLE.to_owned(), "2".to_owned()),
       (SEAT_FREE_VARIABLE.to_owned(), "0".to_owned()),
+      ("BMO_DATA_DIR".to_owned(), dir.path().to_string_lossy().into_owned()),
     ]),
     checkout: "/repo".to_owned(),
     poll: None,

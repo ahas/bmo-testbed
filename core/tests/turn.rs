@@ -119,7 +119,12 @@ fn a_waiter_waits_until_the_holder_lets_go_however_long_that_takes() {
   assert!(waiter.join().unwrap());
 }
 
-fn ask(lock: &Path, env: Env) -> TurnAsk<'static> {
+// A turn asked at `lock` in `env`, its data root the lock's folder where `env` names none.
+fn ask(lock: &Path, mut env: Env) -> TurnAsk<'static> {
+  env
+    .entry("BMO_DATA_DIR".to_owned())
+    .or_insert_with(|| lock.parent().unwrap().to_string_lossy().into_owned());
+
   TurnAsk {
     command: "a check".to_owned(),
     lane: Lane::Wide,

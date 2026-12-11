@@ -28,7 +28,7 @@ fn ask<'a>(dir: &Path, command: &[&str], languages: &'a [&'static dyn Language])
       lane: Lane::Wide,
       say: &quiet,
       path: Some(dir.join("testbed.lock")),
-      env: Env::new(),
+      env: Env::from([("BMO_DATA_DIR".to_owned(), dir.to_string_lossy().into_owned())]),
       checkout: dir.to_string_lossy().into_owned(),
       poll: None,
       notice_seconds: None,
@@ -182,7 +182,7 @@ fn nothing_runs_where_the_turn_does_not_come_and_it_says_so() {
     take_lock(&dir.path().join("testbed.lock"), 5.0, LockWait::default()).expect("a free lock is had");
   let mut asked = ask(dir.path(), &["sh", "-c", "exit 0"], &[]);
 
-  asked.turn.env = Env::from([("CLAUDE_PID".to_owned(), gone_harness())]);
+  asked.turn.env.insert("CLAUDE_PID".to_owned(), gone_harness());
   asked.turn.notice_seconds = Some(0.05);
 
   let result = run(&asked);

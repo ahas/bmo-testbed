@@ -74,7 +74,7 @@ impl Lane {
       Self::Wide => match env.get(SEATS_VARIABLE).and_then(|given| leading_number(given)) {
         Some(given) if given > 0 => given as usize,
         _ => {
-          let settings = crate::lane_settings::LaneSettings::of(env);
+          let settings = crate::lane_settings::LaneSettings::named(env);
           let calm = settings.calm_seats() > 0
             && crate::lane_settings::calm(
               crate::placement::machine_load(),
@@ -630,7 +630,7 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
   // The wait goes on until the turn comes; only a gone harness ends it, since nobody is left to run what it
   // waits for. The notice says where the waiter stands now and again, and each time it is said a holder that has
   // kept its seat past what this machine's lane settings allow is ended, so no run long gone keeps the line.
-  let hold = crate::lane_settings::LaneSettings::of(env).hold_ms();
+  let hold = crate::lane_settings::LaneSettings::named(env).hold_ms();
   let mut wait_on = |_: Option<&str>| -> Option<i64> {
     let now = now_ms();
 

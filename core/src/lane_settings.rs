@@ -31,9 +31,17 @@ pub struct LaneSettings {
 
 impl LaneSettings {
   /// The settings the environment's data root holds; the policy's alone where the file does not stand, and where
-  /// it does not read, said on the error stream.
-  pub fn of(env: &Env) -> Self {
-    Self::at(&data_root_of(env).join("env").join(LANE_SETTINGS))
+  /// it does not read, said on the error stream. An environment naming no data root is refused on the line naming
+  /// both variables.
+  pub fn of(env: &Env) -> Result<Self, String> {
+    data_root_of(env).map(|root| Self::at(&root.join("env").join(LANE_SETTINGS)))
+  }
+
+  /// The settings a run's environment holds, as `of` reads them. The binary refuses to start where no data root
+  /// is named (`start_refused`), so a run reaching here names one; an environment naming none stops here on the
+  /// line naming both variables.
+  pub fn named(env: &Env) -> Self {
+    Self::of(env).unwrap_or_else(|why| panic!("{why}"))
   }
 
   /// The settings the file at `path` holds, as `of` reads them.

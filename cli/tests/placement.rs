@@ -1555,7 +1555,7 @@ fn a_run_whose_machine_cannot_be_brought_to_the_live_release_passes_on_and_sends
   checkout(&repo, "testbed = 0\n");
 
   let command = vec!["touch".to_owned(), marker.to_string_lossy().into_owned()];
-  let env = Env::new();
+  let env = data_env(&dir);
   let ask = PlaceAsk {
     command: &command,
     adapter: Some("plain"),
@@ -1589,7 +1589,7 @@ fn a_release_failure_is_told_once_for_each_live_release_and_again_once_a_run_fou
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let built_from = dir.join("far/bin/built-from");
   let command = vec!["true".to_owned()];
-  let env = Env::new();
+  let env = data_env(&dir);
   let ask = PlaceAsk {
     command: &command,
     adapter: Some("plain"),
@@ -1644,7 +1644,7 @@ fn an_outage_and_its_end_reach_the_owner_s_supervisor_as_one_notice_each_through
   machine.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
 
   let command = vec!["true".to_owned()];
-  let env = Env::new();
+  let env = data_env(&dir);
   let ask = PlaceAsk {
     command: &command,
     adapter: Some("plain"),
@@ -1696,7 +1696,7 @@ fn an_outage_is_told_once_however_many_runs_pass_on_and_its_end_once_to_the_mach
   machine.hook = machine_hook(&machine.data_root, &Env::new());
 
   let command = vec!["touch".to_owned(), marker.to_string_lossy().into_owned()];
-  let env = Env::new();
+  let env = data_env(&dir);
   let ask = PlaceAsk {
     command: &command,
     adapter: Some("plain"),
@@ -1811,7 +1811,7 @@ fn a_run_passes_on_at_once_from_a_machine_out_of_reach() {
   checkout(&dir.join("repo"), "testbed = 0\n");
 
   let command = vec!["sh".to_owned(), "-c".to_owned(), "exit 7".to_owned()];
-  let env = Env::new();
+  let env = data_env(&dir);
   let ask = PlaceAsk {
     command: &command,
     adapter: Some("plain"),
@@ -1843,7 +1843,7 @@ fn a_run_whose_connection_breaks_under_it_passes_on() {
   checkout(&dir.join("repo"), "testbed = 0\n");
 
   let command = vec!["sh".to_owned(), "-c".to_owned(), "exit 7".to_owned()];
-  let env = Env::new();
+  let env = data_env(&dir);
   let ask = PlaceAsk {
     command: &command,
     adapter: Some("plain"),
@@ -2390,6 +2390,11 @@ fn a_file_naming_no_destination_pauses_placement_and_reads_the_rest() {
 }
 
 // A turn held in one lane of the seats a lock names, in a machine of one wide seat.
+// A run's environment naming `dir` as its data root, which a run reads its lane settings under.
+fn data_env(dir: &Path) -> Env {
+  Env::from([("BMO_DATA_DIR".to_owned(), dir.to_string_lossy().into_owned())])
+}
+
 fn holding(lock: &Path, lane: Lane) -> TestbedTurn {
   take_turn(&TurnAsk {
     command: "a holder".to_owned(),
@@ -2399,6 +2404,7 @@ fn holding(lock: &Path, lane: Lane) -> TestbedTurn {
     env: Env::from([
       ("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into_owned()),
       ("BMO_TESTBED_SEATS".to_owned(), "1".to_owned()),
+      ("BMO_DATA_DIR".to_owned(), lock.parent().unwrap().to_string_lossy().into_owned()),
     ]),
     checkout: "/checkout".to_owned(),
     poll: None,

@@ -181,6 +181,7 @@ fn a_run_whose_turn_does_not_come_runs_nothing() {
       ("BMO_TESTBED_SCOPE".to_owned(), "place-3".to_owned()),
       // A lane of one seat, which the holder fills.
       ("BMO_TESTBED_SEATS".to_owned(), "1".to_owned()),
+      ("BMO_DATA_DIR".to_owned(), dir.path().to_string_lossy().into_owned()),
     ]),
     checkout: "/checkout".to_owned(),
     poll: None,

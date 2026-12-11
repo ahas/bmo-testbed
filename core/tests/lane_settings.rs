@@ -21,14 +21,33 @@ fn env_with(data: &Path, text: Option<&str>) -> Env {
   HashMap::from([("BMO_DATA_DIR".to_owned(), data.to_string_lossy().into_owned())])
 }
 
+// "a run's environment naming no data root, neither `BMO_DATA_DIR` nor `HOME`, is refused on the line naming
+// both": no settings are read anywhere in its place, and a lane asked for its seats stops on that line
+#[test]
+fn an_environment_naming_no_data_root_is_refused() {
+  let why = LaneSettings::of(&Env::new()).expect_err("no data root is named");
+
+  assert!(why.contains("BMO_DATA_DIR") && why.contains("HOME"), "{why}");
+  assert!(
+    LaneSettings::of(&Env::from([("BMO_DATA_DIR".to_owned(), String::new())])).is_err(),
+    "an empty data root names none"
+  );
+}
+
+#[test]
+#[should_panic(expected = "BMO_DATA_DIR")]
+fn a_lane_s_seats_are_not_read_where_no_data_root_is_named() {
+  Lane::Wide.seats(&Env::new());
+}
+
 #[test]
 fn the_settings_stand_over_the_policy_and_a_missing_or_unreadable_file_is_the_policy() {
   let data = tempfile::tempdir().unwrap();
 
-  assert_eq!(LaneSettings::of(&env_with(data.path(), None)), LaneSettings::default());
-  assert_eq!(LaneSettings::of(&env_with(data.path(), None)).seats(), LANES.numbers.seats.max(1));
+  assert_eq!(LaneSettings::named(&env_with(data.path(), None)), LaneSettings::default());
+  assert_eq!(LaneSettings::named(&env_with(data.path(), None)).seats(), LANES.numbers.seats.max(1));
 
-  let named = LaneSettings::of(&env_with(
+  let named = LaneSettings::named(&env_with(
     data.path(),
     Some("seats = 5\ncalm_percent = 20\ncalm_seats = 2\nloaded_percent = 80\nhold_minutes = 90\n"),
   ));
@@ -39,7 +58,7 @@ fn the_settings_stand_over_the_policy_and_a_missing_or_unreadable_file_is_the_po
   assert_eq!(named.loaded_percent(), 80);
   assert_eq!(named.hold_ms(), Some(90 * 60_000));
 
-  let unreadable = LaneSettings::of(&env_with(data.path(), Some("seats = \"many\"\n")));
+  let unreadable = LaneSettings::named(&env_with(data.path(), Some("seats = \"many\"\n")));
 
   assert_eq!(unreadable, LaneSettings::default(), "a file that does not read is the policy's");
   assert_eq!(LaneSettings::default().hold_ms(), None, "no hold limit by default");

@@ -37,11 +37,21 @@ impl Drop for Served {
   }
 }
 
+// A run's environment: `more`, with `data` as its data root.
+fn rooted<const N: usize>(data: &std::path::Path, more: [(String, String); N]) -> Env {
+  let mut env = Env::from(more);
+
+  env.insert("BMO_DATA_DIR".to_owned(), data.to_string_lossy().into_owned());
+  env
+}
+
 impl Served {
   async fn start() -> Self {
     let dir = tempfile::tempdir().unwrap();
-    let env =
-      Env::from([("BMO_TESTBED_LOCK".to_owned(), dir.path().join("wide.lock").to_string_lossy().into())]);
+    let env = rooted(
+      dir.path(),
+      [("BMO_TESTBED_LOCK".to_owned(), dir.path().join("wide.lock").to_string_lossy().into())],
+    );
     let ground = Arc::new(Ground {
       data_root: dir.path().to_path_buf(),
       token: TOKEN.to_owned(),
@@ -65,10 +75,13 @@ impl Served {
     let ground = Arc::new(Ground {
       data_root: self.dir.path().to_path_buf(),
       token: TOKEN.to_owned(),
-      env: Env::from([(
-        "BMO_TESTBED_LOCK".to_owned(),
-        self.dir.path().join("wide.lock").to_string_lossy().into(),
-      )]),
+      env: rooted(
+        self.dir.path(),
+        [(
+          "BMO_TESTBED_LOCK".to_owned(),
+          self.dir.path().join("wide.lock").to_string_lossy().into(),
+        )],
+      ),
       event_poll: every,
     });
 
@@ -232,7 +245,7 @@ async fn the_lanes_answer_as_they_stand_and_a_change_is_an_event() {
   assert!(lanes.items[0].holder.is_none() && lanes.items[0].width > 0);
 
   let lock = served.dir.path().join("wide.lock");
-  let env = Env::from([("BMO_TESTBED_SCOPE".to_owned(), "scope-9".to_owned())]);
+  let env = rooted(served.dir.path(), [("BMO_TESTBED_SCOPE".to_owned(), "scope-9".to_owned())]);
   let turn = take_turn(&TurnAsk {
     command: "a check".to_owned(),
     lane: Lane::Wide,
@@ -364,7 +377,7 @@ async fn a_lane_change_the_record_could_not_take_is_written_by_the_next_look() {
   let ground = Arc::new(Ground {
     data_root: dir.path().to_path_buf(),
     token: TOKEN.to_owned(),
-    env: Env::from([("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into())]),
+    env: rooted(dir.path(), [("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into())]),
     event_poll: Duration::from_millis(10),
   });
   let mut watch = QueueWatch::new(ground);
@@ -378,7 +391,7 @@ async fn a_lane_change_the_record_could_not_take_is_written_by_the_next_look() {
     lane: Lane::Wide,
     say: &|_| {},
     path: Some(lock),
-    env: Env::new(),
+    env: rooted(dir.path(), []),
     checkout: "/checkout".to_owned(),
     poll: Some(Duration::from_millis(5)),
     notice_seconds: None,

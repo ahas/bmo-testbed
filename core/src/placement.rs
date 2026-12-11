@@ -257,7 +257,7 @@ fn loaded_line(load: f64, threads: usize, percent: u64) -> String {
 pub fn loaded_percent(env: &Env) -> u64 {
   match env.get(LOADED_VARIABLE).and_then(|given| leading_number(given)) {
     Some(given) if given >= 0 => given.unsigned_abs(),
-    _ => crate::lane_settings::LaneSettings::of(env).loaded_percent(),
+    _ => crate::lane_settings::LaneSettings::named(env).loaded_percent(),
   }
 }
 

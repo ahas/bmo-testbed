@@ -39,13 +39,22 @@ fn until(condition: impl Fn() -> bool) {
   }
 }
 
+// A stand-in's environment: `more`, with the data root the folder the test's line stands in.
+fn rooted<const N: usize>(setting: &Value, more: [(String, String); N]) -> Env {
+  let line = PathBuf::from(setting["line"].as_str().unwrap());
+  let mut env = Env::from(more);
+
+  env.insert("BMO_DATA_DIR".to_owned(), line.parent().unwrap().to_string_lossy().into_owned());
+  env
+}
+
 // One close: it stands in the line, reads main, holds the wide lane through each part of its check standing
 // next, reads main again and moves it one on, and prints what it saw as one line.
 fn close(setting: &Value) -> Value {
   let asked = now_ms();
   let turn = take_close_line(&CloseLineAsk {
     path: PathBuf::from(setting["line"].as_str().unwrap()),
-    env: Env::new(),
+    env: rooted(setting, []),
     checkout: String::new(),
     say: &quiet,
     notice_seconds: None,
@@ -57,10 +66,13 @@ fn close(setting: &Value) -> Value {
   let main = PathBuf::from(setting["main"].as_str().unwrap());
   let read_main = || std::fs::read_to_string(&main).unwrap().trim().parse::<i64>().unwrap();
   let base = read_main();
-  let next = Env::from([
-    ("BMO_TESTBED_LOCK".to_owned(), setting["testbed"].as_str().unwrap().to_owned()),
-    (NEXT_VARIABLE.to_owned(), "1".to_owned()),
-  ]);
+  let next = rooted(
+    setting,
+    [
+      ("BMO_TESTBED_LOCK".to_owned(), setting["testbed"].as_str().unwrap().to_owned()),
+      (NEXT_VARIABLE.to_owned(), "1".to_owned()),
+    ],
+  );
   let mut stretch = WideStretch::new(next, String::new(), &quiet);
   let mut steps = Vec::new();
 
@@ -87,7 +99,10 @@ fn close(setting: &Value) -> Value {
 // One job running heavy commands by hand: ordinary turns one after another until the stop file stands.
 fn hand(setting: &Value) -> Value {
   let stop = PathBuf::from(setting["stop"].as_str().unwrap());
-  let env = Env::from([("BMO_TESTBED_LOCK".to_owned(), setting["testbed"].as_str().unwrap().to_owned())]);
+  let env = rooted(
+    setting,
+    [("BMO_TESTBED_LOCK".to_owned(), setting["testbed"].as_str().unwrap().to_owned())],
+  );
   let mut began = Vec::new();
 
   while !stop.exists() {
@@ -250,6 +265,7 @@ fn holds_the_wide_lane_and_lets_a_deployment_at_the_front_in_before_the_next() {
     ("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into_owned()),
     (SEATS_VARIABLE.to_owned(), "1".to_owned()),
     (NEXT_VARIABLE.to_owned(), "1".to_owned()),
+    ("BMO_DATA_DIR".to_owned(), dir.path().to_string_lossy().into_owned()),
   ]);
   let said = std::sync::Mutex::new(Vec::<String>::new());
   let keep = |line: &str| said.lock().unwrap().push(line.to_owned());
@@ -266,6 +282,7 @@ fn holds_the_wide_lane_and_lets_a_deployment_at_the_front_in_before_the_next() {
     ("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into_owned()),
     (SEATS_VARIABLE.to_owned(), "1".to_owned()),
     (FRONT_VARIABLE.to_owned(), "1".to_owned()),
+    ("BMO_DATA_DIR".to_owned(), dir.path().to_string_lossy().into_owned()),
   ]);
   let in_its_seat = take_turn(&TurnAsk {
     command: "another deployment's check".to_owned(),

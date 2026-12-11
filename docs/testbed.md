@@ -107,7 +107,8 @@ flowchart TD
 
 - **Each machine keeps its own numbers for its lanes** in `<data root>/env/lanes.toml`, every key optional: a key
   left out, or a file that does not read, is the lane policy's, and a variable of the run's environment stands
-  over both.
+  over both. A run's environment naming no data root, neither `BMO_DATA_DIR` nor `HOME`, is refused on the line
+  naming both, as the binary refuses to start without one.
   - `seats`: the wide lane's own seats.
   - `calm_percent` and `calm_seats`: while the machine's load figure stands below that share of its threads it is
     calm, and its wide lane opens that many seats beside its own, so a machine with room takes more runs at once.
