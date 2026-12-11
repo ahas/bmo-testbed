@@ -1351,9 +1351,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   its order is read for how full its lane stands — its seats held and the runs waiting for one, beside its seats,
   the calm seats among them while it is calm (`docs/testbed.md`, 「This machine's lane settings」) — this machine
   from its own lanes and the placed machine from its `status --fill`, each weighed as its share of its own seats,
-  so the machines share the runs whatever their sizes. A loaded machine, or one that does not answer, is passed
-  over; two that stand alike go to the first of the order; and the run waits in the line of the machine it goes
-  to. A placed machine whose testbed does not answer `--fill` yet is read from its `status --free`, a free seat as
+  so the machines share the runs whatever their sizes. A placed machine that is loaded, or does not answer, is
+  passed over; this machine, loaded, only for a placed machine with a seat free, since a run waiting in another
+  machine's line starts no sooner than one waiting here; two that stand alike go to the first of the order; and
+  the run waits in the line of the machine it goes to. A placed machine whose testbed does not answer `--fill` yet is read from its `status --free`, a free seat as
   an empty lane and a full one as a full lane, until it is brought to the live release. Where every machine is
   passed over, the run runs where it was started. A set chooses among `combined_order` the same way.
 - **A change check over several checkouts is placed as one set** wherever the settings name a placed

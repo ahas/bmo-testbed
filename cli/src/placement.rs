@@ -16,8 +16,8 @@ use std::time::Duration;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::placement::{
-  Closed, Fill, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, Placement, SetAsk, lane_closed, lane_fill,
-  lane_takes,
+  Closed, Fill, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, Placement, SetAsk, lane_closed, lane_taken,
+  lane_takes, machine_loaded,
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -1506,25 +1506,30 @@ impl MachinePlacement {
   }
 
   /// The machine of `order` whose lane stands least full, each read as its share of its own seats and the first
-  /// of the order taken where two stand alike; a loaded machine, or one that does not answer, passed over. None
-  /// where every machine is passed over, and then the run runs here (docs/boundary.md, 「Placement」).
+  /// of the order taken where two stand alike. A placed machine that is loaded, or does not answer, is passed
+  /// over; this machine, loaded, only for a placed machine with a seat free, since a run waiting in another
+  /// machine's line starts no sooner than one waiting here. None where every machine is passed over, and then
+  /// the run runs here (docs/boundary.md, 「Placement」).
   pub fn least_full(&self, order: &[Ordered], env: &Env, lane: Lane) -> Option<Ordered> {
-    let mut least: Option<(Fill, Ordered)> = None;
+    let read: Vec<(Fill, Ordered)> = order
+      .iter()
+      .filter_map(|ordered| {
+        let fill = match ordered {
+          Ordered::Here => lane_taken(env, lane),
+          Ordered::Placed => self.far_fill(lane)?,
+        };
 
-    for ordered in order {
-      let fill = match ordered {
-        Ordered::Here => lane_fill(env, lane),
-        Ordered::Placed => self.far_fill(lane),
-      };
+        Some((fill, *ordered))
+      })
+      .collect();
+    let free_there = read.iter().any(|(fill, ordered)| *ordered == Ordered::Placed && fill.free());
+    let here_passed = free_there && machine_loaded(env).is_some();
 
-      if let Some(fill) = fill
-        && least.as_ref().is_none_or(|(held, _)| fill.less_than(held))
-      {
-        least = Some((fill, *ordered));
-      }
-    }
-
-    least.map(|(_, ordered)| ordered)
+    read
+      .into_iter()
+      .filter(|(_, ordered)| !(here_passed && *ordered == Ordered::Here))
+      .reduce(|least, next| if next.0.less_than(&least.0) { next } else { least })
+      .map(|(_, ordered)| ordered)
   }
 
   /// How full the placed machine's lane stands, as its `status --fill` answers; a machine whose testbed does not

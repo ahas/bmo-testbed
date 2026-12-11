@@ -245,12 +245,17 @@ pub fn lane_fill(env: &Env, lane: Lane) -> Option<Fill> {
     return None;
   }
 
+  Some(lane_taken(env, lane))
+}
+
+/// How full a lane of this machine stands, loaded or not: its seats held and its waiters, beside its seats.
+pub fn lane_taken(env: &Env, lane: Lane) -> Fill {
   let lock = lock_path(env, lane);
 
-  Some(Fill {
+  Fill {
     taken: lane_seats_held(&lock) + read_queue(&lock).waiting.len(),
     seats: lane.seats(env),
-  })
+  }
 }
 
 /// How full a lane stands: the seats held and the runs waiting for one, and its seats.
@@ -261,6 +266,11 @@ pub struct Fill {
 }
 
 impl Fill {
+  /// Whether a seat stands free, one a run taking it would start in now.
+  pub fn free(&self) -> bool {
+    self.taken < self.seats
+  }
+
   /// The line `status --fill` answers: the two numbers, taken first.
   pub fn said(&self) -> String {
     format!("{} {}", self.taken, self.seats)

@@ -3554,8 +3554,8 @@ fn here_env(dir: &Path, loaded: bool) -> Env {
 }
 
 // "a run that chooses evenly goes to the machine of its order whose lane stands least full, each read as its share
-// of its own seats, a loaded machine or one that does not answer passed over, and the first of the order where two
-// stand alike"
+// of its own seats, a placed machine that is loaded or does not answer passed over, this machine loaded only for a
+// placed machine with a seat free, and the first of the order where two stand alike"
 #[test]
 fn an_even_placement_goes_to_the_least_full_machine_of_its_order() {
   let dir = tempfile::tempdir().unwrap();
@@ -3571,16 +3571,27 @@ fn an_even_placement_goes_to_the_least_full_machine_of_its_order() {
     Some(Ordered::Here)
   );
 
-  // This one loaded: the placed machine, however full.
+  // This one loaded and the placed machine with no seat free: still here, whose line is the shorter.
   assert_eq!(
     placement.least_full(&order, &here_env(dir.path(), true), Lane::Wide),
+    Some(Ordered::Here)
+  );
+
+  // This one loaded and the placed machine with a seat free: the placed machine, even fuller in its share.
+  let seat_free = even_placement(dir.path(), &fill_ssh(dir.path(), "echo '2 3'; exit 0", "exit 0"));
+
+  assert_eq!(
+    seat_free.least_full(&order, &here_env(dir.path(), true), Lane::Wide),
     Some(Ordered::Placed)
   );
 
-  // The placed machine loaded, and this one too: nowhere, so the run runs here.
+  // The placed machine loaded, and this one too: here, the one machine read.
   let loaded = even_placement(dir.path(), &fill_ssh(dir.path(), "echo 'loaded'; exit 3", "exit 3"));
 
-  assert_eq!(loaded.least_full(&order, &here_env(dir.path(), true), Lane::Wide), None);
+  assert_eq!(loaded.least_full(&order, &here_env(dir.path(), true), Lane::Wide), Some(Ordered::Here));
+
+  // The placed machine loaded and passed over where the order names no place here: nowhere.
+  assert_eq!(loaded.least_full(&[Ordered::Placed], &here_env(dir.path(), true), Lane::Wide), None);
 
   // Both empty: the first of the order.
   let empty = even_placement(dir.path(), &fill_ssh(dir.path(), "echo '0 3'; exit 0", "exit 0"));
