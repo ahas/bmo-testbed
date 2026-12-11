@@ -463,14 +463,137 @@ fn an_agency_run_is_asked_until_it_leaves_its_going_state() {
   assert!(unkeyed.err.contains("identity key of testbed is not at"), "{}", unkeyed.err);
 }
 
+// "the testbed's own identity key is the bearer": an agency of a release that takes keys answers the first ask, and an
+// old token the settings name is never sent
+#[test]
+fn an_agency_that_takes_the_key_is_asked_under_it_alone() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let agency = AgencyStand::admitting(1, Some("test-token"));
+
+  write_road(dir.path(), &agency.address);
+  write_old_token(dir.path(), "AGENCY_CONTROL_TOKEN=test-old-token");
+
+  let waited = ran(&mut testbed(&repo, dir.path(), &["wait", "agent", "7", "--timeout", "15"]));
+
+  assert_eq!(waited.code, 0, "{}\n{}", waited.out, waited.err);
+  assert_eq!(agency.authorizations(), ["Bearer test-token"]);
+  assert!(
+    !waited.out.contains("test-token") && !waited.err.contains("test-token"),
+    "{}",
+    waited.out
+  );
+  agency.stop();
+}
+
+// An agency of a release that takes the old token only refuses the key with 401, and the old token the environment,
+// the settings or the file they name holds is asked with once more, each ask
+#[test]
+fn an_agency_that_refuses_the_key_is_asked_once_more_under_the_old_token() {
+  let repo_dir = tempfile::tempdir().unwrap();
+  let repo = repo_dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let held = tempfile::tempdir().unwrap();
+  let token_file = held.path().join("old.token");
+
+  std::fs::write(&token_file, "test-old-token\n").unwrap();
+
+  for naming in [
+    "AGENCY_CONTROL_TOKEN=test-old-token".to_owned(),
+    format!("AGENCY_CONTROL_TOKEN_FILE={}", token_file.display()),
+  ] {
+    let data = tempfile::tempdir().unwrap();
+    let agency = AgencyStand::admitting(1, Some("test-old-token"));
+
+    write_road(data.path(), &agency.address);
+    write_old_token(data.path(), &naming);
+
+    let waited = ran(&mut testbed(&repo, data.path(), &["wait", "agent", "7", "--timeout", "15"]));
+
+    assert_eq!(waited.code, 0, "{naming}: {}\n{}", waited.out, waited.err);
+    assert!(waited.out.contains("ended closed"), "{}", waited.out);
+    assert_eq!(agency.authorizations(), ["Bearer test-token", "Bearer test-old-token"], "{naming}");
+    assert!(
+      !waited.out.contains("test-token") && !waited.err.contains("test-token"),
+      "{}",
+      waited.out
+    );
+    assert!(
+      !waited.out.contains("test-old-token") && !waited.err.contains("test-old-token"),
+      "{}",
+      waited.out
+    );
+    agency.stop();
+  }
+}
+
+// With no old token named the refusal of the key stands: the run is waited on as not heard, the refusal is on the
+// line, and nothing but the key is sent; the old token the agency does not take is refused as well
+#[test]
+fn a_refused_key_stands_where_no_old_token_is_named_or_the_agency_refuses_it_too() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let unnamed = AgencyStand::admitting(1, Some("test-old-token"));
+  let data = tempfile::tempdir().unwrap();
+
+  write_road(data.path(), &unnamed.address);
+
+  let waited = ran(&mut testbed(&repo, data.path(), &["wait", "agent", "7", "--timeout", "0"]));
+
+  assert_eq!(waited.code, 75, "{}\n{}", waited.out, waited.err);
+  assert!(waited.out.contains("not heard") && waited.out.contains("401"), "{}", waited.out);
+  assert_eq!(unnamed.authorizations(), ["Bearer test-token"]);
+  assert!(
+    !waited.out.contains("test-token") && !waited.err.contains("test-token"),
+    "{}",
+    waited.out
+  );
+  unnamed.stop();
+
+  let wrong = AgencyStand::admitting(1, Some("test-old-token"));
+  let other = tempfile::tempdir().unwrap();
+
+  write_road(other.path(), &wrong.address);
+  write_old_token(other.path(), "AGENCY_CONTROL_TOKEN=test-wrong-token");
+
+  let waited = ran(&mut testbed(&repo, other.path(), &["wait", "agent", "7", "--timeout", "0"]));
+
+  assert_eq!(waited.code, 75, "{}\n{}", waited.out, waited.err);
+  assert!(waited.out.contains("401"), "{}", waited.out);
+  assert_eq!(wrong.authorizations(), ["Bearer test-token", "Bearer test-wrong-token"]);
+  assert!(
+    !waited.out.contains("test-wrong-token") && !waited.err.contains("test-wrong-token"),
+    "{}",
+    waited.out
+  );
+  wrong.stop();
+}
+
 // The road written the way the receiver's is: an env file under the data root, the port left unnamed so
 // the address row is what answers.
 fn write_road(data: &Path, address: &str) {
   let file = data.join("env/agency.env");
 
   std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-  std::fs::write(&file, format!("AGENCY_ADDRESS={address}\nAGENCY_CONTROL_TOKEN=other-token\n")).unwrap();
+  std::fs::write(&file, format!("AGENCY_ADDRESS={address}\n")).unwrap();
   crate::stand::written_key(data, "test-token");
+}
+
+// The old token the settings file names beside the address.
+fn write_old_token(data: &Path, line: &str) {
+  use std::io::Write as _;
+
+  let mut file = std::fs::OpenOptions::new().append(true).open(data.join("env/agency.env")).unwrap();
+
+  writeln!(file, "{line}").unwrap();
 }
 
 fn seconds(of: u64) -> Duration {
@@ -488,6 +611,12 @@ struct AgencyStand {
 
 impl AgencyStand {
   fn serving(closed_at: usize) -> Self {
+    Self::admitting(closed_at, None)
+  }
+
+  /// A stand that answers 401 to every credential but the bearer given, as an agency of a release that knows one
+  /// token only does; every authorization it was asked with is kept, the refused ones among them.
+  fn admitting(closed_at: usize, admits: Option<&str>) -> Self {
     use axum::extract::Request;
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
@@ -506,11 +635,13 @@ impl AgencyStand {
     let keeping = Arc::clone(&asked);
     let counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counting = Arc::clone(&counter);
+    let admits = admits.map(|bearer| format!("Bearer {bearer}"));
     let app = axum::Router::new().route(
       "/runs/{id}",
       get(move |request: Request| {
         let keeping = Arc::clone(&keeping);
         let counting = Arc::clone(&counting);
+        let admits = admits.clone();
 
         async move {
           let authorization = request
@@ -519,7 +650,11 @@ impl AgencyStand {
             .and_then(|one| one.to_str().ok())
             .unwrap_or_default()
             .to_owned();
-          keeping.lock().unwrap().push(authorization);
+          keeping.lock().unwrap().push(authorization.clone());
+
+          if admits.is_some_and(|admitted| admitted != authorization) {
+            return StatusCode::UNAUTHORIZED.into_response();
+          }
 
           let number = counting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 

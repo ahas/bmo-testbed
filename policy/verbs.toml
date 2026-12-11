@@ -415,7 +415,8 @@ usage: {verb} notice <event>
 Tells the owner's supervisor of an event, taken as a hook takes it (docs/boundary.md): the event's
 name the word, its payload as one JSON object on standard input. The event is queued at the
 receiver as an instruction in the owner's private room, the receiver found through RECEIVER_ADDRESS,
-else the data root's env/receiver.env, and called under the testbed's own identity key. It is the
+else the data root's env/receiver.env, and called under the testbed's own identity key, then once under
+RECEIVER_TOKEN where the receiver refuses the key and that token is named. It is the
 placed machine's event hook where none is named.
 
 Exits 0 once the instruction is queued, 1 where the receiver is not found, does not answer, refuses
@@ -476,6 +477,9 @@ nothing = "nothing removed"
 [identity]
 # The namespace the testbed keeps its own objects under, whose key it calls other units under.
 own_namespace = "testbed"
+# The statuses with which a unit refuses a credential it does not take; a call that holds the unit's old token asks
+# once more with it after one of them.
+credential_refusals = [401, 403]
 # A call under a key finds none standing at {path} for {namespace}.
 missing = "bmo-testbed: the identity key of {namespace} is not at {path}; make it with bmo-testbed identity {namespace}"
 made = "identity {namespace} made at {path}"

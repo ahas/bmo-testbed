@@ -135,6 +135,7 @@ pub struct IdentityWords {
   pub unreadable: String,
   pub missing: String,
   pub own_namespace: String,
+  pub credential_refusals: Vec<u16>,
 }
 
 #[derive(Debug, Deserialize)]

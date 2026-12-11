@@ -135,6 +135,7 @@ pub struct ReceiverStand {
   _runtime: tokio::runtime::Runtime,
   pub address: String,
   noticed: std::sync::Arc<std::sync::Mutex<Vec<Noticed>>>,
+  turned_away: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl ReceiverStand {
@@ -142,16 +143,32 @@ impl ReceiverStand {
   pub const OWNER_ROOM: i64 = 7;
 
   pub fn answering(status: u16) -> Self {
-    Self::serving(status, serde_json::json!({ "senderId": 1, "room": Self::OWNER_ROOM }))
+    Self::serving(status, serde_json::json!({ "senderId": 1, "room": Self::OWNER_ROOM }), None)
+  }
+
+  /// A stand that takes the one bearer given and answers every other credential 401, as a receiver of a release
+  /// that knows one token only does; the authorizations it turned away are kept.
+  pub fn admitting(bearer: &str) -> Self {
+    Self::admitting_or(bearer, 401)
+  }
+
+  /// The same, answering `refusal` to a credential it does not take.
+  pub fn admitting_or(bearer: &str, refusal: u16) -> Self {
+    Self::serving(
+      201,
+      serde_json::json!({ "senderId": 1, "room": Self::OWNER_ROOM }),
+      Some((format!("Bearer {bearer}"), refusal)),
+    )
   }
 
   /// A stand whose answer for the owner names no private room.
   pub fn roomless() -> Self {
-    Self::serving(201, serde_json::json!({ "senderId": 1, "room": null }))
+    Self::serving(201, serde_json::json!({ "senderId": 1, "room": null }), None)
   }
 
-  fn serving(status: u16, owner: serde_json::Value) -> Self {
+  fn serving(status: u16, owner: serde_json::Value, admits: Option<(String, u16)>) -> Self {
     use axum::http::{HeaderMap, StatusCode};
+    use axum::response::IntoResponse;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
       .worker_threads(1)
@@ -162,25 +179,42 @@ impl ReceiverStand {
     let address = format!("http://{}", listener.local_addr().unwrap());
     let noticed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let keeping = std::sync::Arc::clone(&noticed);
+    let turned_away = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let turning = std::sync::Arc::clone(&turned_away);
+    let turning_owner = std::sync::Arc::clone(&turned_away);
+    let admits_owner = admits.clone();
     let status = StatusCode::from_u16(status).unwrap();
     let app = axum::Router::new()
       .route(
         "/owner",
-        axum::routing::get(move || {
+        axum::routing::get(move |headers: HeaderMap| {
           let owner = owner.clone();
+          let turning = std::sync::Arc::clone(&turning_owner);
+          let admits = admits_owner.clone();
 
-          async move { axum::Json(owner) }
+          async move {
+            if let Some(admitted) = turns_away(&headers, admits.as_ref(), &turning) {
+              return admitted;
+            }
+
+            axum::Json(owner).into_response()
+          }
         }),
       )
       .route(
         "/instructions",
         axum::routing::post(move |headers: HeaderMap, axum::Json(body): axum::Json<serde_json::Value>| {
+          let refusal = turns_away(&headers, admits.as_ref(), &turning);
           let authorization = headers
             .get("authorization")
             .and_then(|value| value.to_str().ok())
             .unwrap_or_default()
             .to_owned();
           let mut kept = keeping.lock().unwrap();
+
+          if let Some(refusal) = refusal {
+            return std::future::ready(refusal);
+          }
 
           kept.push(Noticed {
             authorization,
@@ -189,7 +223,7 @@ impl ReceiverStand {
 
           let id = kept.len();
 
-          async move { (status, axum::Json(serde_json::json!({ "id": id }))) }
+          std::future::ready((status, axum::Json(serde_json::json!({ "id": id }))).into_response())
         }),
       );
 
@@ -198,7 +232,13 @@ impl ReceiverStand {
       _runtime: runtime,
       address,
       noticed,
+      turned_away,
     }
+  }
+
+  /// The authorizations the stand turned away with 401, in order.
+  pub fn turned_away(&self) -> Vec<String> {
+    self.turned_away.lock().unwrap().clone()
   }
 
   /// The instructions handed so far, in order.
@@ -215,6 +255,39 @@ impl ReceiverStand {
     std::fs::write(file, format!("RECEIVER_ADDRESS={}\n", self.address)).unwrap();
     written_key(data_root, key);
   }
+}
+
+// The refusal a stand that admits one bearer answers any other with, its authorization kept; none where the request is
+// admitted.
+fn turns_away(
+  headers: &axum::http::HeaderMap,
+  admits: Option<&(String, u16)>,
+  turned_away: &std::sync::Mutex<Vec<String>>,
+) -> Option<axum::response::Response> {
+  use axum::response::IntoResponse;
+
+  let (admits, refusal) = admits?;
+  let carried = headers.get("authorization").and_then(|value| value.to_str().ok()).unwrap_or_default();
+
+  if carried == admits {
+    return None;
+  }
+
+  turned_away.lock().unwrap().push(carried.to_owned());
+
+  Some(axum::http::StatusCode::from_u16(*refusal).unwrap().into_response())
+}
+
+/// The old token the receiver's env file names, beside its address.
+pub fn written_old_token(data_root: &Path, token: &str) {
+  use std::io::Write as _;
+
+  let mut file = std::fs::OpenOptions::new()
+    .append(true)
+    .open(data_root.join("env/receiver.env"))
+    .unwrap();
+
+  writeln!(file, "RECEIVER_TOKEN={token}").unwrap();
 }
 
 /// The testbed's own identity key written under a data root, where the verbs that call other units find it.

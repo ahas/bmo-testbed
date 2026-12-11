@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use bmo_testbed_core::events::unhooked_line;
-use bmo_testbed_core::identity::own_key;
+use bmo_testbed_core::identity::{own_key, refuses_credential};
 use bmo_testbed_core::policy::events::{EVENTS, Notice};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::turn::{Env, process_env};
@@ -19,39 +19,48 @@ fn policy() -> &'static Notice {
   &EVENTS.notice
 }
 
-/// Where the receiver is reached: its base address and the testbed's own identity key, which it takes as its bearer.
-/// The key is handed to the request alone, so the type shows nothing of itself.
+/// Where the receiver is reached: its base address, the testbed's own identity key, which it takes as its bearer, and
+/// the old token a receiver not yet taking keys still answers, where one is named. Both are handed to the request
+/// alone, so the type shows nothing of itself.
 pub struct Receiver {
   pub address: String,
-  token: String,
+  key: String,
+  old_token: Option<String>,
 }
 
 impl Receiver {
   /// The receiver as its own tools find it: its address from the environment, else out of the receiver's env file
   /// under the data root, and the testbed's own key from the data root's identity folder; the line naming the first
-  /// of the two that is not found.
+  /// of the two that is not found. The old token is read the same way and is not required.
   pub fn found(env: &Env, data_root: &Path, event: &str) -> Result<Self, String> {
     let said = policy();
     let file = data_root.join(&said.env_file);
-    let named = |variable: &str| {
+    let read = |variable: &str| {
       env
         .get(variable)
         .filter(|value| !value.trim().is_empty())
         .map(|value| value.trim().to_owned())
         .or_else(|| assigned(&file, variable))
-        .ok_or_else(|| {
-          fill_marks(
-            &said.lines.unfound,
-            &[("event", event), ("file", &file.to_string_lossy()), ("variable", variable)],
-          )
-        })
     };
 
-    let address = named(&said.address_variable)?;
-    let token = own_key(data_root)
+    let address = read(&said.address_variable).ok_or_else(|| {
+      fill_marks(
+        &said.lines.unfound,
+        &[
+          ("event", event),
+          ("file", &file.to_string_lossy()),
+          ("variable", &said.address_variable),
+        ],
+      )
+    })?;
+    let key = own_key(data_root)
       .map_err(|why| fill_marks(&said.lines.no_key, &[("event", event), ("why", &why)]))?;
 
-    Ok(Self { address, token })
+    Ok(Self {
+      address,
+      key,
+      old_token: read(&said.token_variable),
+    })
   }
 
   /// The event queued as an instruction in the owner's private room, `fact` what it is said as; the id of the row it
@@ -91,14 +100,25 @@ impl Receiver {
     )
   }
 
-  /// The receiver's answer to one request behind its token, read as JSON (`null` where its body is none); the line
-  /// saying why where it was not reached or refused.
+  /// One request sent under the testbed's key; where the receiver refuses the key and an old token is named, the same
+  /// request once more under the old token, whose answer then stands.
+  async fn sent(&self, event: &str, request: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
+    let again = request.try_clone();
+    let unreached = |why: reqwest::Error| self.unreached(event, why.without_url().to_string());
+    let answer = request.bearer_auth(&self.key).send().await.map_err(unreached)?;
+
+    match (again, &self.old_token) {
+      (Some(again), Some(old)) if refuses_credential(answer.status().as_u16()) => {
+        again.bearer_auth(old).send().await.map_err(unreached)
+      }
+      _ => Ok(answer),
+    }
+  }
+
+  /// The receiver's answer to one request behind its credential, read as JSON (`null` where its body is none); the
+  /// line saying why where it was not reached or refused.
   async fn answered(&self, event: &str, request: reqwest::RequestBuilder) -> Result<Value, String> {
-    let answer = request
-      .bearer_auth(&self.token)
-      .send()
-      .await
-      .map_err(|why| self.unreached(event, why.without_url().to_string()))?;
+    let answer = self.sent(event, request).await?;
     let status = answer.status();
     let text = answer
       .text()

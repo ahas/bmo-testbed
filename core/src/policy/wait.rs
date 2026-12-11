@@ -35,6 +35,10 @@ pub struct Agency {
   pub port_variable: String,
   /// {port} is the named port, on this machine's loopback.
   pub port_address: String,
+  /// Each variable naming the old token itself, optional.
+  pub token_variables: Vec<String>,
+  /// Each variable naming a file whose contents are the old token itself.
+  pub token_file_variables: Vec<String>,
   pub env_file: String,
   /// {id} is the run's id.
   pub run_route: String,
