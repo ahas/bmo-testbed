@@ -840,6 +840,22 @@ bmo-testbed mcp [--service <url>] [--token <token>]
   where `--token` names none; the running tools start this same binary's verbs.
 - Exits 0 when the harness closes the session, and 1 where it ends in a failure.
 
+### `identity`
+
+```
+bmo-testbed identity <namespace> [--json]
+```
+
+- Makes the identity key of the unit that keeps its objects under `<namespace>`: a bearer token written in
+  the platform's token form (`sk-bmo-` and its bytes in lowercase hexadecimal, docs/install.md, 「Tokens」), at
+  `env/identity/<namespace>.token` under the data root, readable by its owner alone. The account service reads
+  that folder to know which service a key calls as.
+- **A key that stands is left as it is:** it is neither read nor rewritten, so a deploy step of a repository
+  calls the verb on every deployment and only the first makes the key. It runs nothing and takes no turn.
+- A namespace is lowercase letters, digits and hyphens, starting with a letter, so it names one file in that
+  folder and nothing outside it. **`--json`:** `made`, true where this run made the key, and `path`.
+- Exits 0 once the key stands, 1 where it could not be written, and 2 where its words do not read.
+
 ### `notice`
 
 ```

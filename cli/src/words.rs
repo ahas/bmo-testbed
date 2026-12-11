@@ -63,6 +63,9 @@ pub enum Verb {
   Serve(ServeArgs),
   Mcp(McpArgs),
   Notice(NoticeArgs),
+  /// A unit's identity key made where the account service reads it, and left as it is where it stands
+  /// (docs/boundary.md, 「`identity`」).
+  Identity(IdentityArgs),
   Install(InstallArgs),
   Upgrade(UpgradeArgs),
   /// The repository's deployment taken off this machine, as `deploy remove` takes it: its removal steps, its units
@@ -83,6 +86,19 @@ fn named(word: &str) -> Result<String, String> {
     Err(VERBS.words.not_named.clone())
   } else {
     Ok(word.to_owned())
+  }
+}
+
+// A namespace: lowercase letters, digits and hyphens, starting with a letter, so it names one file under the
+// identity folder and nothing outside it.
+fn namespace(word: &str) -> Result<String, String> {
+  let mut letters = word.chars();
+  let starts = letters.next().is_some_and(|first| first.is_ascii_lowercase());
+
+  if starts && letters.all(|next| next.is_ascii_lowercase() || next.is_ascii_digit() || next == '-') {
+    Ok(word.to_owned())
+  } else {
+    Err(VERBS.words.not_namespace.clone())
   }
 }
 
@@ -421,6 +437,14 @@ pub struct CountArgs {
 #[derive(Debug, Args)]
 pub struct LogArgs {
   pub log: PathBuf,
+  #[arg(long)]
+  pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct IdentityArgs {
+  #[arg(value_parser = namespace)]
+  pub namespace: String,
   #[arg(long)]
   pub json: bool,
 }
@@ -887,6 +911,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     .mut_subcommand("serve", |verb| verb.override_help(usage(&said.serve)))
     .mut_subcommand("mcp", |verb| verb.override_help(usage(&said.mcp)))
     .mut_subcommand("notice", |verb| verb.override_help(usage(&said.notice)))
+    .mut_subcommand("identity", |verb| verb.override_help(usage(&said.identity)))
     .mut_subcommand("install", |verb| verb.override_help(usage(&INSTALL.usage)))
     .mut_subcommand("upgrade", |verb| verb.override_help(usage(&INSTALL.upgrade_usage)))
     .mut_subcommand("remove", |verb| verb.override_help(usage(&said.remove)))

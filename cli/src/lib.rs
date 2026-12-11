@@ -15,6 +15,7 @@ pub mod deploy;
 pub mod deploy_history;
 pub mod env_file;
 pub mod full;
+pub mod identity;
 pub mod imports;
 pub mod install;
 pub mod nightly;
@@ -584,6 +585,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
     Verb::Serve(args) => serve::serve(&args, &data_root(), process_env()),
     Verb::Mcp(args) => serve::mcp(&args),
     Verb::Notice(args) => notice::notice(&args.event),
+    Verb::Identity(args) => identity::identity(&args, &data_root()).print(),
     Verb::Install(args) => install::install(&args),
     Verb::Upgrade(args) => install::upgrade(&args),
     Verb::Remove(args) => deploy::remove(&args),
