@@ -35,6 +35,8 @@ pub mod words;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bmo_testbed_core::close_line::close_line_path;
 use bmo_testbed_core::declaration::Repository;
@@ -171,6 +173,27 @@ pub fn home_of(env: &Env) -> PathBuf {
 // A step of a placed run, its output passed on and watched for the bench's silence (docs/testbed.md, 「A holder
 // whose command falls silent lets go」): the code it ended with, the hung code with its line said where it was
 // ended as hung; none where it did not start, said.
+// Set once standard input ends: every process below this one is ended then, and again each second after, so
+// nothing started in the meantime outlives the caller either.
+fn tie_to_caller() -> Arc<AtomicBool> {
+  let gone = Arc::new(AtomicBool::new(false));
+  let set = Arc::clone(&gone);
+
+  std::thread::spawn(move || {
+    // An input that cannot be read is one the caller no longer holds, as an ended one is.
+    let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+
+    set.store(true, Ordering::SeqCst);
+
+    loop {
+      bmo_testbed_core::process::end_below(i64::from(std::process::id()));
+      std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+  });
+
+  gone
+}
+
 fn watched(command: &mut Command, what: &str, silence: Silence) -> Option<i32> {
   match run_passed_on(command, silence, what, placement::standing_every()) {
     Ok(waited) => {
@@ -191,6 +214,10 @@ fn watched(command: &mut Command, what: &str, silence: Silence) -> Option<i32> {
 /// words run as a command of their own in the folder `--dir` names, marked so the run is never placed again,
 /// each watched for the bench's silence; its code, or the refusal said where the bench holds no such folder.
 fn placed(args: PlacedArgs) -> u8 {
+  // A tied run ends what it runs here once its caller is gone, whatever ended the caller: the standard input the
+  // caller holds open while it waits ends with it.
+  let gone = args.tied.then(tie_to_caller);
+  let caller_gone = || gone.as_ref().is_some_and(|gone| gone.load(Ordering::SeqCst));
   let said = &LANES.placed;
   let cwd = std::env::current_dir().unwrap_or_default();
   let within = match &args.dir {
@@ -266,6 +293,11 @@ fn placed(args: PlacedArgs) -> u8 {
   let Some((program, rest)) = args.command.split_first() else {
     return REFUSED_EXIT_CODE;
   };
+
+  if caller_gone() {
+    return NOT_RUN_EXIT_CODE;
+  }
+
   let mut command = Command::new(program);
 
   command.args(rest).current_dir(&within).stdin(Stdio::null());

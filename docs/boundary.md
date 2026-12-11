@@ -78,7 +78,7 @@ bmo-testbed run [--narrow] [--adapter <name>] [--json] -- <command…>
 ### `placed`
 
 ```
-bmo-testbed placed [--setup] [--checkout <path>…] [--dir <path>] -- <command…>
+bmo-testbed placed [--setup] [--tied] [--checkout <path>…] [--dir <path>] -- <command…>
 ```
 
 - The far side of a placed run (「Placement」): run in the bench by the placing machine over `ssh`.
@@ -100,6 +100,13 @@ bmo-testbed placed [--setup] [--checkout <path>…] [--dir <path>] -- <command�
   exit 75. While the command works or touches that file with none of its own output passing for a
   minute, the verb writes one line on standard error saying it still works, so the placing machine hears
   it over the connection.
+- **`--tied` ties the run to its caller:** once its standard input ends, it ends what it runs, the setup step or
+  the command, with every process below it, sent TERM and then KILL past the silence grace, and again each
+  second after, and exits with the code the ended command gives, or 75 where the caller was gone before the
+  command started. The placing machine always ties its
+  runs and holds the input open, never writing to it, until the run ends; so whatever ends the caller there,
+  even a KILL that leaves its `ssh` standing, the input ends with it and nothing it started stays running
+  here holding a seat.
 - **The checkouts the run knows are the ones `--checkout` names:** the bench and the trees copied beside
   it, as 「The placed machine」 names them. They stand in a registry written for this run alone under the
   data root's `testbed/`, handed to the setup and the command as `BMO_TESTBED_CHECKOUTS`, and taken away

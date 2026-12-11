@@ -296,6 +296,9 @@ pub struct PlacedArgs {
   /// The declared setup steps first.
   #[arg(long)]
   pub setup: bool,
+  /// Everything it runs ended once its standard input ends, which the caller holds open while it waits.
+  #[arg(long)]
+  pub tied: bool,
   /// A checkout the run knows on this machine: the bench and the trees copied beside it.
   #[arg(long = "checkout", value_name = "PATH")]
   pub checkouts: Vec<String>,

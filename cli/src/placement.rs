@@ -2007,8 +2007,13 @@ impl MachinePlacement {
       .filter(|(_, stands)| *stands)
       .map(|(name, _)| format!("{name}=1 "))
       .collect::<String>();
-    let mut line =
-      format!("cd {} && {place}{} placed", far_path(&bench.path), far_path(&self.settings.testbed));
+    // Tied: the standard input this side holds open while it waits ends with this process, and whatever runs
+    // there with it, so a caller ended here leaves nothing running there.
+    let mut line = format!(
+      "cd {} && {place}{} placed --tied",
+      far_path(&bench.path),
+      far_path(&self.settings.testbed)
+    );
 
     if setup {
       line.push_str(" --setup");
@@ -2087,8 +2092,16 @@ impl MachinePlacement {
     // tells its own holder while it comes.
     let look = Silence::default().look;
     let kept = KeptThere::default();
-    let started = self.ssh().arg(line).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let started = self
+      .ssh()
+      .arg(line)
+      .stdin(Stdio::piped())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::piped())
+      .spawn();
     let status = started.and_then(|mut child| {
+      // Held, never written, until the run there ends: the tie of its `placed` verb.
+      let _tie = child.stdin.take();
       let far_output = child.stdout.take().map(|out| Heard::new(out, Arc::clone(heard), look));
       let far_errors = child.stderr.take().map(|errors| Heard::new(errors, Arc::clone(heard), look));
 
@@ -2213,10 +2226,13 @@ impl MachinePlacement {
     let mut child = self
       .ssh()
       .arg(self.placed_line(bench, words, false))
+      .stdin(Stdio::piped())
       .stdout(Stdio::piped())
       .stderr(Stdio::piped())
       .spawn()
       .ok()?;
+    // Held, never written, until the run there ends: the tie of its `placed` verb.
+    let _tie = child.stdin.take();
     let far_errors = child.stderr.take();
     let done = std::thread::scope(|scope| {
       if let Some(far_errors) = far_errors {

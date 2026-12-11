@@ -2075,6 +2075,69 @@ fn the_placed_verb_ends_a_command_silent_for_the_declared_limit_whole() {
   assert!(!process_alive(pid));
 }
 
+// "a run tied to its caller ends there once the caller is gone": the `placed` verb, tied, keeps running what it runs
+// while its standard input stays open, and ends it, with every process below it, once that input ends.
+#[test]
+fn a_tied_placed_run_ends_what_it_runs_once_its_standard_input_ends() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let left = dir.join("left");
+  let line = format!("sleep 60 & echo $! > {}.part && mv {0}.part {0}; wait", left.display());
+
+  checkout(&repo, "testbed = 0\n");
+
+  let mut child = testbed(&repo, &dir, &["placed", "--tied", "--", "sh", "-c", &line])
+    .stdin(std::process::Stdio::piped())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    .spawn()
+    .expect("the binary starts");
+  let ended = |child: &mut std::process::Child, seconds: u64| {
+    let until = std::time::Instant::now() + Duration::from_secs(seconds);
+
+    loop {
+      if let Some(status) = child.try_wait().unwrap() {
+        return Some(status);
+      }
+
+      if std::time::Instant::now() >= until {
+        return None;
+      }
+
+      std::thread::sleep(Duration::from_millis(50));
+    }
+  };
+  let started = std::time::Instant::now() + Duration::from_secs(30);
+
+  while !left.exists() && std::time::Instant::now() < started {
+    std::thread::sleep(Duration::from_millis(50));
+  }
+
+  let pid: i64 = std::fs::read_to_string(&left).map_or(0, |said| said.trim().parse().unwrap_or(0));
+  let held_open = ended(&mut child, 1);
+
+  drop(child.stdin.take());
+
+  let after_input = ended(&mut child, 30);
+
+  if after_input.is_none() {
+    let _ = child.kill();
+    let _ = child.wait();
+  }
+
+  let below_left = process_alive(pid);
+
+  if below_left {
+    let _ = std::process::Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+  }
+
+  assert!(pid > 0, "the command started under the run");
+  assert!(held_open.is_none(), "the run went on while its input stayed open");
+  assert!(after_input.is_some_and(|status| !status.success()), "{after_input:?}");
+  assert!(!below_left, "the process below the run was ended with it");
+}
+
 // "a command that computes without a word is working", and "what the `placed` verb hears without a byte passing
 // it says over the connection": a command writing nothing, whose process under it spins past the declared limit of
 // a second until the test lets it end, ends on its own code, and the line saying it still works came meanwhile.

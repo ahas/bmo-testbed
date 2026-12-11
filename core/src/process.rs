@@ -39,6 +39,16 @@ struct KernelRecord {
 /// The process `pid` and every process below it ended: each sent TERM, and whatever still stands once the silence
 /// grace has passed sent KILL. A number that is no process is passed over.
 pub fn end_tree(pid: i64) {
+  end_all(&tree_of(pid));
+}
+
+/// Every process below `pid` ended as `end_tree` ends them, `pid` itself left standing.
+pub fn end_below(pid: i64) {
+  end_all(tree_of(pid).get(1..).unwrap_or_default());
+}
+
+// The process `pid` and every process below it, `pid` first.
+fn tree_of(pid: i64) -> Vec<i64> {
   let mut tree = vec![pid];
   let mut at = 0;
 
@@ -47,8 +57,17 @@ pub fn end_tree(pid: i64) {
     at += 1;
   }
 
+  tree
+}
+
+// The processes each sent TERM, and whatever still stands once the silence grace has passed sent KILL.
+fn end_all(tree: &[i64]) {
+  if tree.is_empty() {
+    return;
+  }
+
   let send = |sent: i32| {
-    for pid in &tree {
+    for pid in tree {
       if let Ok(pid) = i32::try_from(*pid) {
         // SAFETY: a signal to one process this machine's kernel named as the holder or below it.
         unsafe { libc::kill(pid, sent) };
