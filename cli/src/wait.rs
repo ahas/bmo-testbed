@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use bmo_testbed_client::TestRunState;
-use bmo_testbed_core::identity::own_key;
+use bmo_testbed_core::identity::{own_key, refuses_credential};
 use bmo_testbed_core::logs::shown_log;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::wait::WAIT;
@@ -159,11 +159,12 @@ fn whole_seconds(span: Duration) -> u64 {
 
 /// Where the agency service is reached: its base address, named first by the environment and then by the
 /// settings file under the data root, the port variable naming the service on this machine's loopback; and
-/// the testbed's own identity key, which it takes as its bearer. The line naming the refusal says every way
-/// the road is named.
+/// the testbed's own identity key, which it takes as its bearer, and the old token a service not yet taking keys
+/// still answers, where one is named. The line naming the refusal says every way the road is named.
 struct Agency {
   address: String,
-  token: String,
+  key: String,
+  old_token: Option<String>,
 }
 
 impl Agency {
@@ -183,9 +184,23 @@ impl Agency {
     let Some(address) = address else {
       return Err(fill_marks(&said.unnamed, &[("file", &file.to_string_lossy())]));
     };
-    let token = own_key(data_root).map_err(|why| fill_marks(&said.no_key, &[("why", &why)]))?;
+    let key = own_key(data_root).map_err(|why| fill_marks(&said.no_key, &[("why", &why)]))?;
+    let old_token = said
+      .token_variables
+      .iter()
+      .find_map(|variable| named(variable))
+      .or_else(|| {
+        let holding = said.token_file_variables.iter().find_map(|variable| named(variable))?;
 
-    Ok(Self { address, token })
+        std::fs::read_to_string(holding).ok().map(|token| token.trim().to_owned())
+      })
+      .filter(|token| !token.is_empty());
+
+    Ok(Self {
+      address,
+      key,
+      old_token,
+    })
   }
 
   fn at(&self, id: i64) -> String {
@@ -211,12 +226,18 @@ impl Agency {
       .map_err(|why| why.to_string())?;
 
     runtime.block_on(async {
-      let answer = client
+      let mut answer = client
         .get(self.at(id))
-        .bearer_auth(&self.token)
+        .bearer_auth(&self.key)
         .send()
         .await
         .map_err(|why| why.to_string())?;
+
+      // A service that refuses the key is asked once more under the old token, where one is named; its answer
+      // then stands.
+      if let (true, Some(old)) = (refuses_credential(answer.status().as_u16()), &self.old_token) {
+        answer = client.get(self.at(id)).bearer_auth(old).send().await.map_err(|why| why.to_string())?;
+      }
 
       if answer.status().as_u16() == 404 {
         return Ok(None);

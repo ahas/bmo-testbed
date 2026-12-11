@@ -27,6 +27,12 @@ pub fn key(data_root: &Path, namespace: &str) -> Result<String, String> {
   }
 }
 
+/// Whether an answer of `status` refuses the credential it was asked with: the answer of a unit that does not take
+/// the testbed's key, which the verbs that still hold the old token ask again with.
+pub fn refuses_credential(status: u16) -> bool {
+  VERBS.identity.credential_refusals.contains(&status)
+}
+
 /// The key the testbed calls other units under: the key of the namespace it keeps its own objects under.
 pub fn own_key(data_root: &Path) -> Result<String, String> {
   key(data_root, &VERBS.identity.own_namespace)

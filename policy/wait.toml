@@ -65,6 +65,11 @@ window_bytes = 65536
 address_variables = ["AGENCY_ADDRESS", "BMO_AGENCY_URL"]
 port_variable = "AGENCY_CONTROL_PORT"
 port_address = "http://127.0.0.1:{port}"
+# The old token the service still takes beside the testbed's key, optional: the request carries the key as its bearer,
+# and where the service refuses it and an old token stands, it is asked once more with it.
+token_variables = ["AGENCY_CONTROL_TOKEN"]
+# Each variable naming a file whose contents are the old token itself.
+token_file_variables = ["AGENCY_CONTROL_TOKEN_FILE"]
 env_file = "env/agency.env"
 # {id} is the run's id.
 run_route = "/runs/{id}"

@@ -34,6 +34,7 @@ pub struct Notice {
   pub route: String,
   pub env_file: String,
   pub address_variable: String,
+  pub token_variable: String,
   pub seconds: u64,
   pub quoted_chars: usize,
   pub lines: NoticeLines,

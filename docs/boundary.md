@@ -411,7 +411,10 @@ bmo-testbed wait process <pid> [--timeout <seconds>]
   `GET /runs/{id}` behind bearer authorization, at the address `AGENCY_ADDRESS` or `BMO_AGENCY_URL`
   names, or where neither is named at the loopback port `AGENCY_CONTROL_PORT` names, each read first
   from the environment and then from `<data root>/env/agency.env`; the bearer is the testbed's own
-  identity key (「`identity`」), the agency answering it as the service `testbed`. The run is
+  identity key (「`identity`」), the agency answering it as the service `testbed`. An agency that refuses
+  the key with 401 or 403 is asked once more in that ask under the old token, `AGENCY_CONTROL_TOKEN` or the
+  contents of the file `AGENCY_CONTROL_TOKEN_FILE` names, read from the same two places, where one is
+  named; where none is, the refusal stands and the run is waited on as a service not heard. The run is
   asked again until it leaves a going state (`open`, `launched`, `stopping`); a run the ledger does
   not hold yet is waited on as absent, and a service not heard is waited through. Its end state is
   printed and the verb ends 0. Where no road is named or the testbed's key does not stand it is refused,
@@ -851,7 +854,7 @@ bmo-testbed identity <namespace> [--json]
   the platform's token form (`sk-bmo-` and its bytes in lowercase hexadecimal, docs/install.md, 「Tokens」), at
   `env/identity/<namespace>.token` under the data root, readable by its owner alone. The account service reads
   that folder to know which service a key calls as. The testbed's own key, namespace `testbed`, is made by
-  its own deploy step; `notice` and `wait agent` call the receiver and the agency under it, and the
+  its own deploy step; `notice` and `wait agent` call the receiver and the agency under it first, and the
   console probe's owner key names the testbed's subject, `service:testbed`, never a person.
 - **A key that stands is left as it is:** it is neither read nor rewritten, so a deploy step of a repository
   calls the verb on every deployment and only the first makes the key. It runs nothing and takes no turn.
@@ -880,7 +883,10 @@ bmo-testbed notice <event>
   from `<data root>/env/receiver.env`, which the receiver writes as it is deployed. It is read out of
   that file as the machine's hook is read out of its own (「Events」), and nothing else of the file. The
   bearer is the testbed's own identity key (「`identity`」), which the receiver answers as the service
-  `testbed`; it goes into the requests' authorization and nowhere else.
+  `testbed`. A receiver that refuses the key with 401 or 403 is asked the same request once more under
+  its old token, `RECEIVER_TOKEN`, read from the environment else from the same file, where one is
+  named; where none is, the refusal stands and is reported as any other. Each credential goes into the
+  requests' authorization and nowhere else.
 - The receiver is given the policy's twenty seconds to answer each request.
 - Exits 0 once the receiver answers that the instruction is queued. Exits 1 where the receiver is not
   found, does not answer, refuses, or names no private room for the owner: the reason goes on a line,
@@ -926,6 +932,8 @@ verb's own name, and each noun takes what that verb takes.
 |---|---|---|
 | `AGENCY_ADDRESS`, `BMO_AGENCY_URL` | `wait agent` | The agency service's base address, from the environment or `<data root>/env/agency.env`; where neither names one, `AGENCY_CONTROL_PORT` does |
 | `AGENCY_CONTROL_PORT` | `wait agent` | The agency service's port on this machine's loopback, from the environment or `<data root>/env/agency.env`, where no address is named |
+| `AGENCY_CONTROL_TOKEN` | `wait agent` | The agency service's old bearer token, optional, from the environment or `<data root>/env/agency.env`; else the contents of the file `AGENCY_CONTROL_TOKEN_FILE` names. Asked with only after the agency refuses the testbed's key |
+| `AGENCY_CONTROL_TOKEN_FILE` | `wait agent` | A file whose contents are the agency service's old bearer token |
 | `BMO_ALLOW_UNSIGNED_ARTIFACTS` | `deploy --artifact` | Set to `1`, an artifact whose manifest carries no signature is deployed; any other value or none refuses it |
 | `HOME` | the acts that read a place under the home | The account's home. Read only where a place stands under it, each refusing on a line naming it where it is unset or empty: a declared, registry or nightly set path beginning `~/`, the data root where `BMO_DATA_DIR` names none, a placed machine's benches, the supervisor's unit directory where `XDG_CONFIG_HOME` names none and its units' `%h`, a deployment's unit directory likewise, the data backup, `pack`'s cache, `install` and `upgrade`. The toolchain's home is the password database's, and `HOME`'s where it names none; a process that finds neither stops on the line naming `HOME`. Where neither it nor `BMO_DATA_DIR` names a data root, the binary and the hosted deploy tool refuse to start, naming both |
 | `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs and the record under `testbed/`, locks under `locks/`, the data backup's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
@@ -957,6 +965,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_CHECKOUTS` | `dependents`, `deploy`, `prune`, `check shared-versions`, `nightly`, the hosted deploy tool | The machine's registry of checkouts, over the data root's `testbed/checkouts.toml` |
 | `BMO_TESTBED_EVENT_HOOK` | every verb that sends events | The event hook, over the declaration's, and the hook for a verb run outside a repository |
 | `RECEIVER_ADDRESS` | `notice` | The receiver's base address, over the one `<data root>/env/receiver.env` names |
+| `RECEIVER_TOKEN` | `notice` | The receiver's old bearer token, optional, over the one `<data root>/env/receiver.env` names; asked with only after the receiver refuses the testbed's key |
 | `BMO_SUITE_MEMORY_GB` | the suite | The fence's memory ceiling |
 | `BMO_TEST_POSTGRES` | the suite, `template`, `scratch-database` | The test database server's address; set by the suite for every process it starts |
 | `BMO_TEST_TEMPLATE` | a consumer's code under test | Set by the suite where migrations are declared: the template whose pool a file claims its slot from |
@@ -1029,9 +1038,9 @@ keep (`docs/deploy.md`, 「The unit links」).
   route that tells him is the receiver's instruction queue, the platform's one road for a system notice
   to the owner: it holds the instruction until his supervisor's session can take it, rather than
   handing it to a session that may be at rest, and the supervisor says it in his private room (the
-  receiver's `docs/voiced-notices.md`, 「Delivery」). It needs only the receiver's own token, which the
-  receiver writes for every process of the machine, so no secret stands in the testbed's code, policy
-  or settings. The receiver is named here only as the platform's queue of instructions, by its fixed
+  receiver's `docs/voiced-notices.md`, 「Delivery」). It calls under the testbed's own identity key, and
+  under the receiver's own token, which the receiver writes for every process of the machine, where the
+  receiver refuses the key, so no secret stands in the testbed's code, policy or settings. The receiver is named here only as the platform's queue of instructions, by its fixed
   API, and nothing of any repository stands with it.
 - **The hook never changes a verb's outcome.** It is waited for up to the policy's time, sixty seconds;
   one still running then has its process group ended, and one that fails or overruns is said on a line

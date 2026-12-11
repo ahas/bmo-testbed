@@ -25,10 +25,12 @@ publisher = "testbed"
 # The receiver's route naming the owner's private room, and its route for an instruction.
 owner_route = "/owner"
 route = "/instructions"
-# The receiver's own env file under the data root, and the variable naming its address, read from the environment or
-# out of it. The request carries the testbed's own identity key as its bearer.
+# The receiver's own env file under the data root, and the variables read from the environment or out of it: the
+# receiver's address, and its old token, which is optional. The request carries the testbed's own identity key as its
+# bearer; where the receiver refuses the key and the old token stands, the request is asked once more with it.
 env_file = "env/receiver.env"
 address_variable = "RECEIVER_ADDRESS"
+token_variable = "RECEIVER_TOKEN"
 # How long the receiver is given to answer each request, in seconds.
 seconds = 20
 # How many characters of a refusal's body are quoted.
