@@ -460,9 +460,10 @@ share_reads_field = "shareReads"
 # The header a credential goes in, and how it is written there: {token} the credential.
 credential_header = "Authorization"
 credential = "Bearer {token}"
-# The owner key the probe sends where a manifest asks for one: a module carries no reader's data, so any key
-# opens it.
-owner_key = "1"
+# The owner key the probe sends where a manifest asks for one: the testbed's own subject, which names no
+# person. A module carries no reader's data and the console face reads only that the header stands, so the
+# probe acts for no one.
+owner_key = "service:testbed"
 # How long each ask waits for its answer, in seconds.
 wait_seconds = 30
 # What the contract answers: a read, a call with no role allowing the screen's, a call lacking the console's

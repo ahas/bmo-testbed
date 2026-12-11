@@ -54,6 +54,14 @@ mkdir -p "$HOME/.local/bin"
 ln -sfn "$HOME/.local/share/bmo-testbed/deploy/bin/bmo-testbed" "$HOME/.local/bin/bmo-testbed"
 '''
 
+# The testbed's own identity key, made once where the account service reads it and left as it stands on every
+# deployment after (docs/boundary.md, 「`identity`」): the key the testbed calls the receiver and the agency under.
+# The release's own binary makes it, since the link above may not stand yet on a first deployment.
+[[deploy.step]]
+id = "identity"
+phase = "before-flip"
+command = "bin/bmo-testbed identity testbed"
+
 # The hosted deploy tool is placed in its folder's .placed/, the folder the tool host reads (docs/deploy.md,
 # 「The hosted deploy tool」): the executable the release's bin/ holds, its manifest and its entries' input
 # schemas and manuals, put into the tool host's registry for this service with the capability its entries ask

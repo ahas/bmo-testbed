@@ -65,9 +65,6 @@ window_bytes = 65536
 address_variables = ["AGENCY_ADDRESS", "BMO_AGENCY_URL"]
 port_variable = "AGENCY_CONTROL_PORT"
 port_address = "http://127.0.0.1:{port}"
-token_variables = ["AGENCY_CONTROL_TOKEN"]
-# Each variable naming a file whose contents are the token itself.
-token_file_variables = ["AGENCY_CONTROL_TOKEN_FILE"]
 env_file = "env/agency.env"
 # {id} is the run's id.
 run_route = "/runs/{id}"
@@ -76,7 +73,9 @@ going = ["open", "launched", "stopping"]
 # What a run the ledger does not hold yet is waited on as.
 absent = "absent"
 # Where nothing names the road: {file} the settings file under the data root.
-unnamed = "wait: no agency road is named: name the address (AGENCY_ADDRESS or BMO_AGENCY_URL) or the loopback port (AGENCY_CONTROL_PORT), and the token (AGENCY_CONTROL_TOKEN, or the file AGENCY_CONTROL_TOKEN_FILE names), in the environment or in {file}"
+unnamed = "wait: no agency road is named: name the address (AGENCY_ADDRESS or BMO_AGENCY_URL) or the loopback port (AGENCY_CONTROL_PORT), in the environment or in {file}"
+# The testbed's own key, which the request carries as its bearer, is not standing: {why} the line saying where it is not.
+no_key = "wait: {why}"
 
 [lines]
 # {id} the run, {state} its end state, {passed} {failed} {skipped} its counts, {code} the exit code

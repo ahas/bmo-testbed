@@ -37,6 +37,8 @@ pub struct Face {
   pub vendors: Option<&'static str>,
   pub refused_reading: Option<String>,
   pub asked: RefCell<Vec<String>>,
+  /// The owner keys the asks carried, in order.
+  pub keys: RefCell<Vec<String>>,
 }
 
 impl Default for Face {
@@ -62,6 +64,7 @@ impl Default for Face {
       vendors: Some(PINNED),
       refused_reading: None,
       asked: RefCell::new(Vec::new()),
+      keys: RefCell::new(Vec::new()),
     }
   }
 }
@@ -76,6 +79,11 @@ impl Face {
     let token = header("Authorization").and_then(|value| value.strip_prefix("Bearer "));
     let role = header("Owner-Role");
     let key = header("Owner-Key");
+
+    if let Some(key) = key {
+      self.keys.borrow_mut().push(key.to_owned());
+    }
+
     let status = |status: u16, body: &str| Answer {
       status,
       body: body.to_owned(),
@@ -192,6 +200,20 @@ fn a_face_keeping_the_contract_holds_every_point_and_no_credential_is_said() {
   );
   assert_eq!(face.asked.borrow().len(), 10);
   assert!(said.iter().all(|line| !line.contains(CONSOLE) && !line.contains(OWN)));
+}
+
+// The owner key a manifest asks for is the testbed's own subject, which names no person: the probe acts for no one.
+#[test]
+fn the_owner_key_the_probe_sends_names_no_person() {
+  let face = Face::default();
+  let (outcome, _) = probed(&face, &pinned());
+
+  assert_eq!(outcome, Ok(13));
+
+  let keys = face.keys.borrow();
+
+  assert!(!keys.is_empty(), "the manifest asks for an owner key");
+  assert!(keys.iter().all(|key| key == "service:testbed"), "{keys:?}");
 }
 
 // "a module and stylesheet answered with no role are refused at that point; with share reads they are owed"

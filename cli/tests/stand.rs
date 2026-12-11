@@ -45,13 +45,10 @@ pub fn testbed(dir: &Path, data: &Path, args: &[&str]) -> Command {
     // An event the binary under test sends reaches no hook and no receiver but one its test names.
     .env_remove("BMO_TESTBED_EVENT_HOOK")
     .env_remove("RECEIVER_ADDRESS")
-    .env_remove("RECEIVER_TOKEN")
     // A testbed run under test finds no agency road but the one its test names.
     .env_remove("AGENCY_ADDRESS")
     .env_remove("BMO_AGENCY_URL")
     .env_remove("AGENCY_CONTROL_PORT")
-    .env_remove("AGENCY_CONTROL_TOKEN")
-    .env_remove("AGENCY_CONTROL_TOKEN_FILE")
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
@@ -209,11 +206,21 @@ impl ReceiverStand {
     self.noticed.lock().unwrap().clone()
   }
 
-  /// The receiver's own env file written under a data root, naming this stand and the token.
-  pub fn written_under(&self, data_root: &Path, token: &str) {
+  /// The receiver's own env file written under a data root, naming this stand, and the testbed's identity key
+  /// beside it.
+  pub fn written_under(&self, data_root: &Path, key: &str) {
     let file = data_root.join("env/receiver.env");
 
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(file, format!("RECEIVER_ADDRESS={}\nRECEIVER_TOKEN={token}\n", self.address)).unwrap();
+    std::fs::write(file, format!("RECEIVER_ADDRESS={}\n", self.address)).unwrap();
+    written_key(data_root, key);
   }
+}
+
+/// The testbed's own identity key written under a data root, where the verbs that call other units find it.
+pub fn written_key(data_root: &Path, key: &str) {
+  let file = bmo_testbed_core::identity::key_file(data_root, "testbed");
+
+  std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+  std::fs::write(file, format!("{key}\n")).unwrap();
 }

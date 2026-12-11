@@ -1087,7 +1087,8 @@ flowchart TD
     answer 403; where the manifest names share reads they answer 200, since a reader with no sign-in
     loads them;
   - the same, asked with the manifest's role as `Owner-Role`, and an owner key as `Owner-Key` where the
-    manifest asks for one, answer 200;
+    manifest asks for one, answer 200; the owner key is the testbed's own subject, `service:testbed`, which
+    names no person;
   - the manifest, the words, the module and the stylesheet, asked with the service's own token and the
     manifest's role, answer 401, and so do they asked with the probe's own credential where the service
     holds no token. Only these four paths are asked so: a service whose API prefix is its root still

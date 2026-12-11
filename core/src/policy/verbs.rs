@@ -133,6 +133,8 @@ pub struct IdentityWords {
   pub made: String,
   pub stands: String,
   pub unreadable: String,
+  pub missing: String,
+  pub own_namespace: String,
 }
 
 #[derive(Debug, Deserialize)]

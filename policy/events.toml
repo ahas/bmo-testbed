@@ -25,10 +25,10 @@ publisher = "testbed"
 # The receiver's route naming the owner's private room, and its route for an instruction.
 owner_route = "/owner"
 route = "/instructions"
-# The receiver's own env file under the data root, and the two variables read from the environment or out of it.
+# The receiver's own env file under the data root, and the variable naming its address, read from the environment or
+# out of it. The request carries the testbed's own identity key as its bearer.
 env_file = "env/receiver.env"
 address_variable = "RECEIVER_ADDRESS"
-token_variable = "RECEIVER_TOKEN"
 # How long the receiver is given to answer each request, in seconds.
 seconds = 20
 # How many characters of a refusal's body are quoted.
@@ -39,6 +39,8 @@ quoted_chars = 300
 queued = "notice: {event} queued for the owner's supervisor as instruction {id}"
 # Neither the environment nor {file} names {variable}.
 unfound = "notice: {event} not sent: neither the environment nor {file} names {variable}"
+# The testbed's own key is not standing, {why} the line saying where it is not.
+no_key = "notice: {event} not sent: {why}"
 # The payload on standard input is not one JSON object.
 unread = "notice: {event} not sent: the payload on standard input is not one JSON object: {why}"
 # The receiver could not be asked, {address} where it was asked.

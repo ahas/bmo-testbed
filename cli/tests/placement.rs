@@ -1637,7 +1637,7 @@ fn an_outage_and_its_end_reach_the_owner_s_supervisor_as_one_notice_each_through
   receiver.written_under(&machine.data_root, "stand-token");
   // The binary's own `notice`, on the test's data root and on no receiver the test's environment names.
   machine.hook.command = Some(format!(
-    "env -u RECEIVER_ADDRESS -u RECEIVER_TOKEN BMO_DATA_DIR='{}' '{}' notice",
+    "env -u RECEIVER_ADDRESS BMO_DATA_DIR='{}' '{}' notice",
     machine.data_root.display(),
     env!("CARGO_BIN_EXE_bmo-testbed")
   ));

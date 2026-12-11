@@ -35,9 +35,6 @@ pub struct Agency {
   pub port_variable: String,
   /// {port} is the named port, on this machine's loopback.
   pub port_address: String,
-  pub token_variables: Vec<String>,
-  /// Each variable naming a file whose contents are the token itself.
-  pub token_file_variables: Vec<String>,
   pub env_file: String,
   /// {id} is the run's id.
   pub run_route: String,
@@ -45,6 +42,7 @@ pub struct Agency {
   pub going: Vec<String>,
   pub absent: String,
   pub unnamed: String,
+  pub no_key: String,
 }
 
 #[derive(Debug, Deserialize)]
