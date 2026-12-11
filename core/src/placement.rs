@@ -223,17 +223,68 @@ fn loaded_line(load: f64, threads: usize, percent: u64) -> String {
   )
 }
 
-/// The share of the machine's threads, in percent, at or above which its load makes it loaded: the lane
-/// policy's, or the whole number of 0 or more `BMO_TESTBED_LOADED_PERCENT` names.
+/// The share of the machine's threads, in percent, at or above which its load makes it loaded: the whole number
+/// of 0 or more `BMO_TESTBED_LOADED_PERCENT` names, else this machine's lane settings', else the lane policy's.
 pub fn loaded_percent(env: &Env) -> u64 {
   match env.get(LOADED_VARIABLE).and_then(|given| leading_number(given)) {
     Some(given) if given >= 0 => given.unsigned_abs(),
-    _ => LANES.numbers.loaded_percent,
+    _ => crate::lane_settings::LaneSettings::of(env).loaded_percent(),
   }
 }
 
-// The machine's load figure; none where it does not read, which counts as no load.
-fn machine_load() -> Option<f64> {
+/// Why this machine takes no run for its load, where it is loaded: the line naming its figures.
+pub fn machine_loaded(env: &Env) -> Option<Closed> {
+  loaded(machine_load()?, machine_threads(), loaded_percent(env))
+}
+
+/// How full a lane of this machine stands for a run choosing between machines (docs/boundary.md,
+/// 「Placement」): its seats held and its waiters, beside its seats, the calm seats among them while the machine
+/// is calm; none where the machine is loaded, which takes no run wherever it stands.
+pub fn lane_fill(env: &Env, lane: Lane) -> Option<Fill> {
+  if machine_loaded(env).is_some() {
+    return None;
+  }
+
+  let lock = lock_path(env, lane);
+
+  Some(Fill {
+    taken: lane_seats_held(&lock) + read_queue(&lock).waiting.len(),
+    seats: lane.seats(env),
+  })
+}
+
+/// How full a lane stands: the seats held and the runs waiting for one, and its seats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fill {
+  pub taken: usize,
+  pub seats: usize,
+}
+
+impl Fill {
+  /// The line `status --fill` answers: the two numbers, taken first.
+  pub fn said(&self) -> String {
+    format!("{} {}", self.taken, self.seats)
+  }
+
+  /// A fill read back off that line; none where it does not read.
+  pub fn read(line: &str) -> Option<Self> {
+    let mut numbers = line.split_whitespace().map(str::parse::<usize>);
+
+    match (numbers.next(), numbers.next()) {
+      (Some(Ok(taken)), Some(Ok(seats))) if seats > 0 => Some(Self { taken, seats }),
+      _ => None,
+    }
+  }
+
+  /// Whether this lane stands less full than `other`, each read as its share of its own seats: the share
+  /// compared as whole numbers, so two machines of different seats are weighed evenly.
+  pub fn less_than(&self, other: &Self) -> bool {
+    self.taken * other.seats < other.taken * self.seats
+  }
+}
+
+/// The machine's load figure; none where it does not read, which counts as no load.
+pub fn machine_load() -> Option<f64> {
   load_figure(&std::fs::read_to_string("/proc/loadavg").ok()?)
 }
 

@@ -469,6 +469,23 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
       } => crate_tests::record(&record, executable, args),
       CrateTestsWord::Run { record, package } => crate_tests::run(&record, &package),
     },
+    Verb::Status(args) if args.fill => {
+      let lane = if args.narrow { Lane::Narrow } else { Lane::Wide };
+      let env = process_env();
+
+      match bmo_testbed_core::placement::lane_fill(&env, lane) {
+        Some(fill) => {
+          println!("{}", fill.said());
+          0
+        }
+        None => {
+          let closed = bmo_testbed_core::placement::machine_loaded(&env);
+
+          println!("{}", closed.as_ref().map_or("", |closed| closed.said()));
+          bmo_testbed_core::placement::LOADED_EXIT_CODE
+        }
+      }
+    }
     Verb::Status(args) if args.free => {
       let lane = if args.narrow { Lane::Narrow } else { Lane::Wide };
 

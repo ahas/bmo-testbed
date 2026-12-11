@@ -36,6 +36,56 @@ struct KernelRecord {
 /// Whether a process of this number stands: the machine has it, and it has not ended and gone uncollected.
 /// A process of another account, whose record the machine will not let this one read, answers that it
 /// stands.
+/// The process `pid` and every process below it ended: each sent TERM, and whatever still stands once the silence
+/// grace has passed sent KILL. A number that is no process is passed over.
+pub fn end_tree(pid: i64) {
+  let mut tree = vec![pid];
+  let mut at = 0;
+
+  while at < tree.len() {
+    tree.extend(children_of(tree[at]));
+    at += 1;
+  }
+
+  let send = |sent: i32| {
+    for pid in &tree {
+      if let Ok(pid) = i32::try_from(*pid) {
+        // SAFETY: a signal to one process this machine's kernel named as the holder or below it.
+        unsafe { libc::kill(pid, sent) };
+      }
+    }
+  };
+
+  send(libc::SIGTERM);
+
+  let grace = std::time::Instant::now()
+    + std::time::Duration::from_secs(crate::policy::lanes::LANES.numbers.silence_grace_seconds);
+
+  while tree.iter().any(|pid| process_alive(*pid)) {
+    if std::time::Instant::now() >= grace {
+      send(libc::SIGKILL);
+      break;
+    }
+
+    std::thread::sleep(std::time::Duration::from_millis(100));
+  }
+}
+
+// The processes the kernel names as the children of `pid`, across its threads.
+fn children_of(pid: i64) -> Vec<i64> {
+  let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+    return Vec::new();
+  };
+
+  tasks
+    .flatten()
+    .filter_map(|task| std::fs::read_to_string(task.path().join("children")).ok())
+    .flat_map(|children| {
+      children.split_whitespace().filter_map(|child| child.parse().ok()).collect::<Vec<i64>>()
+    })
+    .collect()
+}
+
 pub fn process_alive(pid: i64) -> bool {
   if pid <= 0 {
     return false;

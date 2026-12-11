@@ -132,9 +132,13 @@ bmo-testbed crate-tests run <record> <package>
 ### `status`
 
 ```
-bmo-testbed status [--json | --free [--narrow]]
+bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
 ```
 
+- **`--fill`** prints how full the wide lane stands, its seats held and its waiters together, then its seats, the
+  calm seats among them while the machine is calm, as two numbers, and exits 0; where the machine is loaded it
+  prints the line saying so and exits 3. With `--narrow`, the narrow lane's. A run choosing evenly reads the
+  placed machine through it (「Placement」).
 - Prints each lane, its width, a `holding it:` line for each seat held, naming its holder, or one
   saying nobody, its waiters in order with their age and their front and next marks, and a `placed on`
   line for each run this machine placed elsewhere in that lane (「Placement」, 「A run placed elsewhere
@@ -1343,6 +1347,15 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   connection breaks under the run passes the run on down the order, and the
   first run that finds it not answering sends an event (「Events」). The placement endpoint chooses
   for itself and is told nothing of the order.
+- **With `balance` set to `even` in the settings, a run goes to the least full machine instead:** each machine of
+  its order is read for how full its lane stands — its seats held and the runs waiting for one, beside its seats,
+  the calm seats among them while it is calm (`docs/testbed.md`, 「This machine's lane settings」) — this machine
+  from its own lanes and the placed machine from its `status --fill`, each weighed as its share of its own seats,
+  so the machines share the runs whatever their sizes. A loaded machine, or one that does not answer, is passed
+  over; two that stand alike go to the first of the order; and the run waits in the line of the machine it goes
+  to. A placed machine whose testbed does not answer `--fill` yet is read from its `status --free`, a free seat as
+  an empty lane and a full one as a full lane, until it is brought to the live release. Where every machine is
+  passed over, the run runs where it was started. A set chooses among `combined_order` the same way.
 - **A change check over several checkouts is placed as one set** wherever the settings name a placed
   machine that takes it. It walks the placed machine's `combined_order` (「The placed machine」), whose default
   is the placed machine alone, so while that machine is calm it waits in its line however long that takes, and
@@ -1393,6 +1406,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   | `disk_paths` | list of strings | none | Paths on that machine whose disks' free space the prune reads beside `cargo_target`'s. A machine on a virtual disk names the mount of the host drive the disk file stands on, `/mnt/c` for a WSL machine whose disk file is on `C:`, since the virtual disk's own free space says nothing of that drive |
   | `order` | list of strings | the placed machine, then `local`; `local` alone where placement is paused | The machines a run that can be placed goes to, first choice first (「Placement」): the placed machine by its label, `machine` or else `destination`, and this machine as `local`. Each at most once and none other; an empty list does not read. A deployment's gate and release build go to the placed machine whatever it says |
   | `combined_order` | list of strings | the placed machine alone; `local` alone where placement is paused | The machines a change check over several checkouts goes to, first choice first, read as `order` is (「Placement」). Left at its default the set never runs on this machine and waits in the placed machine's line; naming `local` lets the set fall to this machine as `order` lets a run |
+  | `balance` | string | `order` | How a run, or a set, chooses among the machines of its order (「Placement」): `order`, the first that takes it; or `even`, the one whose lane stands least full |
 
   A `~` opening a path there is that machine's home. A file that does not read is no placement, said
   on a line.

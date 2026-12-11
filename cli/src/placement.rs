@@ -16,7 +16,8 @@ use std::time::Duration;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::placement::{
-  Closed, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, Placement, SetAsk, lane_closed, lane_takes,
+  Closed, Fill, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, Placement, SetAsk, lane_closed, lane_fill,
+  lane_takes,
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -26,7 +27,7 @@ use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::silence::{Heard, Silence, said_while_quiet};
 use bmo_testbed_core::turn::{
-  FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, process_env, stands_at_front, stands_next,
+  Env, FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, process_env, stands_at_front, stands_next,
 };
 use bmo_testbed_deploy::expansion::{Reach, committed_tree, outside_roots, outside_roots_at};
 use bmo_testbed_suite::cargo::CACHE_PROGRAM;
@@ -869,6 +870,11 @@ pub struct MachineSettings {
   /// machine alone where none is named (docs/boundary.md, 「Placement」).
   #[serde(default)]
   pub combined_order: Option<Vec<String>>,
+  /// How a run chooses among the machines of its order: `order`, the first that takes it, where none is named;
+  /// or `even`, the one whose lane stands least full, so the machines share the runs (docs/boundary.md,
+  /// 「Placement」).
+  #[serde(default)]
+  pub balance: Option<String>,
 }
 
 /// A machine of the placement order: this one, or the placed machine the settings name.
@@ -983,6 +989,11 @@ impl MachineSettings {
 
   fn cargo_target() -> String {
     "~/.local/share/bmo/cargo-target".to_owned()
+  }
+
+  /// Whether a run chooses the least full machine of its order rather than the first that takes it.
+  pub fn even(&self) -> bool {
+    self.balance.as_deref().map(str::trim) == Some("even")
   }
 
   /// The settings under a data root: none where no file stands there, the reason where one does not read.
@@ -1491,6 +1502,57 @@ impl MachinePlacement {
         Some(_) | None => Some(Closed::Seats),
       },
       said,
+    }
+  }
+
+  /// The machine of `order` whose lane stands least full, each read as its share of its own seats and the first
+  /// of the order taken where two stand alike; a loaded machine, or one that does not answer, passed over. None
+  /// where every machine is passed over, and then the run runs here (docs/boundary.md, 「Placement」).
+  pub fn least_full(&self, order: &[Ordered], env: &Env, lane: Lane) -> Option<Ordered> {
+    let mut least: Option<(Fill, Ordered)> = None;
+
+    for ordered in order {
+      let fill = match ordered {
+        Ordered::Here => lane_fill(env, lane),
+        Ordered::Placed => self.far_fill(lane),
+      };
+
+      if let Some(fill) = fill
+        && least.as_ref().is_none_or(|(held, _)| fill.less_than(held))
+      {
+        least = Some((fill, *ordered));
+      }
+    }
+
+    least.map(|(_, ordered)| ordered)
+  }
+
+  /// How full the placed machine's lane stands, as its `status --fill` answers; a machine whose testbed does not
+  /// answer that yet is read from its `status --free`, a free seat counted as an empty lane and a full one as a
+  /// full lane, so it still takes runs until it is brought to the live release. None where it is loaded or does
+  /// not answer.
+  fn far_fill(&self, lane: Lane) -> Option<Fill> {
+    let narrow = if lane == Lane::Narrow { " --narrow" } else { "" };
+    let asked = self
+      .ssh()
+      .arg(format!("{} status --fill{narrow}", self.settings.testbed))
+      .output()
+      .ok()?;
+
+    if asked.status.code() == Some(i32::from(LOADED_EXIT_CODE)) {
+      return None;
+    }
+
+    if asked.status.success()
+      && let Some(fill) = Fill::read(&String::from_utf8_lossy(&asked.stdout))
+    {
+      return Some(fill);
+    }
+
+    match self.asked_lane(lane).closed {
+      None => Some(Fill { taken: 0, seats: 1 }),
+      Some(Closed::Seats) => Some(Fill { taken: 1, seats: 1 }),
+      Some(Closed::Loaded(..)) => None,
     }
   }
 
@@ -2438,6 +2500,13 @@ impl Placement for MachinePlacement {
       return None;
     }
 
+    if self.settings.even() {
+      return match self.least_full(&self.settings.order().unwrap_or_default(), ask.env, ask.lane) {
+        Some(Ordered::Placed) => self.placed(ask, true),
+        Some(Ordered::Here) | None => None,
+      };
+    }
+
     let order = self.settings.order().unwrap_or_default();
     let last = order.len().saturating_sub(1);
 
@@ -2465,6 +2534,14 @@ impl Placement for MachinePlacement {
   /// waits in that machine's line, which only a machine loaded past its share turns away.
   fn place_set(&self, ask: &SetAsk<'_>) -> Option<u8> {
     let order = self.settings.combined_order().unwrap_or_else(|_| vec![Ordered::Placed]);
+
+    if self.settings.even() {
+      return match self.least_full(&order, ask.run.env, ask.run.lane) {
+        Some(Ordered::Placed) => self.placed_set(ask, true),
+        Some(Ordered::Here) | None => None,
+      };
+    }
+
     let last = order.len().saturating_sub(1);
 
     for (at, ordered) in order.into_iter().enumerate() {

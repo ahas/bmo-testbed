@@ -35,6 +35,9 @@ pub struct Numbers {
   pub alive_misses: u64,
   pub placed_standing_seconds: u64,
   pub loaded_percent: u64,
+  pub calm_percent: u64,
+  pub calm_seats: usize,
+  pub hold_minutes: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +57,7 @@ pub struct WaitingWords {
   pub nobody: String,
   pub held_by: String,
   pub between: String,
+  pub overdue: String,
 }
 
 #[derive(Debug, Deserialize)]

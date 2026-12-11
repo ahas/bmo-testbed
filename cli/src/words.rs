@@ -333,8 +333,12 @@ pub struct StatusArgs {
   /// Print nothing and exit 0 where a seat of the wide lane is free now with nobody waiting for one, else 1.
   #[arg(long, conflicts_with = "json")]
   pub free: bool,
-  /// With `--free`, ask the narrow lane instead.
-  #[arg(long, requires = "free")]
+  /// Print how full the wide lane stands, its seats held and waited for beside its seats, and exit 0; where the
+  /// machine is loaded, say so and exit 3.
+  #[arg(long, conflicts_with_all = ["json", "free"])]
+  pub fill: bool,
+  /// With `--free` or `--fill`, ask the narrow lane instead.
+  #[arg(long)]
   pub narrow: bool,
 }
 

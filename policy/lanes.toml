@@ -59,6 +59,14 @@ placed_standing_seconds = 60
 # wide lane expects a seat's share of the threads, one third of them with the three seats here, so a machine
 # standing loaded has less than that left free: two thirds of its threads already at work.
 loaded_percent = 67
+# The share of the machine's threads, in percent, below which its load figure makes it calm, and the seats a calm
+# machine's wide lane opens beside its own, so a machine with room takes more runs at once; none by default, each
+# machine naming its own in its lane settings (docs/testbed.md, 「This machine's lane settings」).
+calm_percent = 34
+calm_seats = 0
+# How long a run may hold a seat of a lane before a run waiting for one ends it, in minutes: a run whose caller is
+# long gone, or whose command hangs past what silence notices, never keeps a seat from the line; none by default.
+hold_minutes = 0
 
 # How a command killed for want of memory is run again (docs/testbed.md, 「Memory」): how long it waits
 # before it looks at the memory at all, how many gigabytes have to be available, how often it looks, and
@@ -80,6 +88,9 @@ nobody = "nobody holding it yet"
 # joined by `between`.
 held_by = "held by {who}"
 between = "; "
+# Said where a waiting run ends a holder that has kept its seat past what this machine's lane settings allow:
+# {holder} as `entry` names it, {minutes} it has held, and {allowed} the minutes allowed.
+overdue = "testbed: {holder} has held a seat for {minutes} minutes, past the {allowed} this machine allows, so it is ended"
 
 # Where an entry stands: its harness's place, its checkout and its command joined by `joiner`, or `pid` where
 # it names none of them.

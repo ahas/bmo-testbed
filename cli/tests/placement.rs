@@ -1019,6 +1019,7 @@ fn released(dir: &Path, far: Option<&str>, live: Option<&str>) -> MachinePlaceme
       disk_paths: Vec::new(),
       order: None,
       combined_order: None,
+      balance: None,
     },
     home: dir.to_path_buf(),
     deploy_tree: live.map(|_| dir.join("deploy")),
@@ -3495,4 +3496,117 @@ fn every_command_there_asks_the_connection_to_keep_answering() {
       numbers.alive_seconds, numbers.alive_misses
     )
   );
+}
+
+// A stand-in `ssh` whose placed machine answers `status --fill` with `fill` and `status --free` with `free`, each
+// a shell line ending in its code, and nothing else.
+fn fill_ssh(dir: &Path, fill: &str, free: &str) -> PathBuf {
+  let ssh = dir.join("ssh-fill");
+
+  install(
+    &format!(
+      "#!/bin/sh\ncase \"$*\" in *\"status --fill\"*) {fill} ;; *\"status --free\"*) {free} ;; esac\nexit 255\n"
+    ),
+    &ssh,
+  );
+  ssh
+}
+
+// The placed machine reached through `ssh`, choosing evenly.
+fn even_placement(dir: &Path, ssh: &Path) -> MachinePlacement {
+  MachinePlacement {
+    settings: MachineSettings {
+      destination: Some("stand".to_owned()),
+      machine: Some("machine-2".to_owned()),
+      bench: dir.join("bench").to_string_lossy().into_owned(),
+      deploy_bench: dir.join("deploy-bench").to_string_lossy().into_owned(),
+      ssh: vec![ssh.to_string_lossy().into_owned()],
+      testbed: "bmo-testbed".to_owned(),
+      cargo_target: dir.join("cargo-target").to_string_lossy().into_owned(),
+      disk_free_gigabytes: None,
+      disk_paths: Vec::new(),
+      order: None,
+      combined_order: None,
+      balance: Some("even".to_owned()),
+    },
+    home: dir.to_path_buf(),
+    deploy_tree: None,
+    data_root: dir.join("data"),
+    hook: Hook {
+      command: None,
+      time: Duration::from_secs(60),
+      repository: None,
+      root: None,
+    },
+  }
+}
+
+// This machine's lane, empty, under the directory, loaded where `loaded` says so.
+fn here_env(dir: &Path, loaded: bool) -> Env {
+  Env::from([
+    ("BMO_DATA_DIR".to_owned(), dir.join("data").to_string_lossy().into_owned()),
+    (
+      "BMO_TESTBED_LOCK".to_owned(),
+      dir.join("lanes/wide.lock").to_string_lossy().into_owned(),
+    ),
+    (LOADED_VARIABLE.to_owned(), if loaded { "0" } else { "100000000" }.to_owned()),
+  ])
+}
+
+// "a run that chooses evenly goes to the machine of its order whose lane stands least full, each read as its share
+// of its own seats, a loaded machine or one that does not answer passed over, and the first of the order where two
+// stand alike"
+#[test]
+fn an_even_placement_goes_to_the_least_full_machine_of_its_order() {
+  let dir = tempfile::tempdir().unwrap();
+  let order = [Ordered::Here, Ordered::Placed];
+
+  std::fs::create_dir_all(dir.path().join("lanes")).unwrap();
+
+  // The placed machine full, this one empty: here.
+  let placement = even_placement(dir.path(), &fill_ssh(dir.path(), "echo '3 3'; exit 0", "exit 1"));
+
+  assert_eq!(
+    placement.least_full(&order, &here_env(dir.path(), false), Lane::Wide),
+    Some(Ordered::Here)
+  );
+
+  // This one loaded: the placed machine, however full.
+  assert_eq!(
+    placement.least_full(&order, &here_env(dir.path(), true), Lane::Wide),
+    Some(Ordered::Placed)
+  );
+
+  // The placed machine loaded, and this one too: nowhere, so the run runs here.
+  let loaded = even_placement(dir.path(), &fill_ssh(dir.path(), "echo 'loaded'; exit 3", "exit 3"));
+
+  assert_eq!(loaded.least_full(&order, &here_env(dir.path(), true), Lane::Wide), None);
+
+  // Both empty: the first of the order.
+  let empty = even_placement(dir.path(), &fill_ssh(dir.path(), "echo '0 3'; exit 0", "exit 0"));
+
+  assert_eq!(empty.least_full(&order, &here_env(dir.path(), false), Lane::Wide), Some(Ordered::Here));
+  assert_eq!(
+    empty.least_full(&[Ordered::Placed, Ordered::Here], &here_env(dir.path(), false), Lane::Wide),
+    Some(Ordered::Placed)
+  );
+}
+
+// "a placed machine whose testbed does not answer `status --fill` yet is read from its `status --free`, a free seat
+// counted as an empty lane and a full one as a full lane, so it still takes runs until it is brought to the live
+// release"
+#[test]
+fn a_placed_machine_that_answers_no_fill_is_read_from_its_free_answer() {
+  let dir = tempfile::tempdir().unwrap();
+  let order = [Ordered::Placed, Ordered::Here];
+
+  std::fs::create_dir_all(dir.path().join("lanes")).unwrap();
+
+  let free = even_placement(dir.path(), &fill_ssh(dir.path(), "echo 'unknown flag' >&2; exit 2", "exit 0"));
+
+  assert_eq!(free.least_full(&order, &here_env(dir.path(), false), Lane::Wide), Some(Ordered::Placed));
+
+  let full = even_placement(dir.path(), &fill_ssh(dir.path(), "echo 'unknown flag' >&2; exit 2", "exit 1"));
+
+  assert_eq!(full.least_full(&order, &here_env(dir.path(), false), Lane::Wide), Some(Ordered::Here));
 }

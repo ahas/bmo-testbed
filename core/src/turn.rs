@@ -66,13 +66,24 @@ impl Lane {
     }
   }
 
-  /// How many seats the lane has: the policy's for the wide lane, `BMO_TESTBED_SEATS` naming another, and
-  /// one for the narrow lane.
+  /// How many seats the lane has: for the wide lane, `BMO_TESTBED_SEATS` where it names some, else this
+  /// machine's lane settings', else the policy's, with the calm seats beside them while the machine is calm
+  /// (docs/testbed.md, 「This machine's lane settings」); one for the narrow lane.
   pub fn seats(self, env: &Env) -> usize {
     match self {
       Self::Wide => match env.get(SEATS_VARIABLE).and_then(|given| leading_number(given)) {
         Some(given) if given > 0 => given as usize,
-        _ => LANES.numbers.seats.max(1),
+        _ => {
+          let settings = crate::lane_settings::LaneSettings::of(env);
+          let calm = settings.calm_seats() > 0
+            && crate::lane_settings::calm(
+              crate::placement::machine_load(),
+              machine_threads(),
+              settings.calm_percent(),
+            );
+
+          settings.seats() + if calm { settings.calm_seats() } else { 0 }
+        }
       },
       Self::Narrow => 1,
     }
@@ -554,6 +565,31 @@ fn waiting_line(ask: &TurnAsk<'_>, queue: &TestbedQueue, waited: f64) -> String 
   )
 }
 
+/// Each holder of `seats` that has held its seat `hold_ms` or longer ended, the processes below it with it
+/// (docs/testbed.md, 「This machine's lane settings」): a run whose caller is long gone, or whose command hangs where
+/// silence does not reach it, lets the line go on. The ending is said on the error stream, naming the holder.
+pub fn end_overdue_holders(seats: &[PathBuf], hold_ms: i64) {
+  let now = now_ms();
+
+  for seat in seats {
+    let Some(entry) = read_holder_record(seat) else { continue };
+    let Some(since) = entry.since.filter(|since| now - since >= hold_ms) else { continue };
+
+    eprintln!(
+      "{}",
+      fill_marks(
+        &LANES.waiting.overdue,
+        &[
+          ("holder", &entry.words()),
+          ("minutes", &((now - since) / 60_000).to_string()),
+          ("allowed", &(hold_ms / 60_000).to_string()),
+        ],
+      )
+    );
+    crate::process::end_tree(entry.pid);
+  }
+}
+
 /// A lane's turn: at once inside a caller's, in line otherwise for as long as the line takes, and not had only
 /// where the harness the caller runs for is gone while it waits. Every caller takes one seat; one at the front
 /// takes the lane's deployment's seat first, and else the next of the lane's seats that frees, ahead of
@@ -592,12 +628,18 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
     next,
   };
   // The wait goes on until the turn comes; only a gone harness ends it, since nobody is left to run what it
-  // waits for. The notice says where the waiter stands now and again.
+  // waits for. The notice says where the waiter stands now and again, and each time it is said a holder that has
+  // kept its seat past what this machine's lane settings allow is ended, so no run long gone keeps the line.
+  let hold = crate::lane_settings::LaneSettings::of(env).hold_ms();
   let mut wait_on = |_: Option<&str>| -> Option<i64> {
     let now = now_ms();
 
     if job.is_some_and(|job| !process_alive(job)) {
       return None;
+    }
+
+    if let Some(hold) = hold {
+      end_overdue_holders(&seats, hold);
     }
 
     (ask.say)(&waiting_line(ask, &read_queue(&path), (now - asked) as f64 / 1000.0));

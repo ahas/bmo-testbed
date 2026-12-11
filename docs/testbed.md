@@ -86,9 +86,10 @@ flowchart TD
 
 ## The lanes
 
-- **The wide lane** is the machine's whole width, shared by its seats: `seats` in the lane policy,
-  three, and `BMO_TESTBED_SEATS` names another number for a machine or a test. A command takes one
-  seat.
+- **The wide lane** is the machine's whole width, shared by its seats: this machine's lane settings'
+  `seats`, else `seats` in the lane policy, three, and `BMO_TESTBED_SEATS` names another number for a
+  machine or a test. A calm machine opens its calm seats beside them (「This machine's lane settings」). A
+  command takes one seat.
 - **The narrow lane** runs beside it on a quarter of the width, one seat, one command at a time.
 - **Each lane has a deployment's seat besides,** which only a caller at the front takes (「The front of
   the line」). It is not counted among the lane's seats: not in the share of the width a holder runs
@@ -101,6 +102,23 @@ flowchart TD
   takes three to six gigabytes, so it stands apart, one at a time, out of the wide lane's line.
 - **Each lane has one queue,** in the order asked, with its own front; each seat is a lock of its own
   with its own holder.
+
+## This machine's lane settings
+
+- **Each machine keeps its own numbers for its lanes** in `<data root>/env/lanes.toml`, every key optional: a key
+  left out, or a file that does not read, is the lane policy's, and a variable of the run's environment stands
+  over both.
+  - `seats`: the wide lane's own seats.
+  - `calm_percent` and `calm_seats`: while the machine's load figure stands below that share of its threads it is
+    calm, and its wide lane opens that many seats beside its own, so a machine with room takes more runs at once.
+    A load that does not read is not calm. None are opened by default.
+  - `loaded_percent`: the share of its threads at or above which the machine is loaded and takes no placed run
+    (「A run on another machine」).
+  - `hold_minutes`: how long a run may hold a seat. A run waiting for one, each time it says where it stands, ends
+    a holder that has held its seat that long, with every process below it, sent TERM and then KILL past the
+    silence grace, and says so naming it: a run whose caller is long gone, or whose command hangs where silence
+    does not reach it, never keeps the line waiting. None by default.
+- **A placed machine reads its own,** so each machine's seats and limits are set where it stands.
 
 ## The turn
 
