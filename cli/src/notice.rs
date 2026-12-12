@@ -1,5 +1,5 @@
 //! `notice` (docs/boundary.md, 「`notice`」): an event, taken as a hook takes it, queued for the owner's supervisor as
-//! a quiet instruction in the owner's private room, the receiver found as its own tools find it.
+//! a quiet instruction naming no room, the receiver found as its own tools find it.
 
 use std::io::Read as _;
 use std::path::Path;
@@ -63,8 +63,8 @@ impl Receiver {
     })
   }
 
-  /// The event queued as an instruction in the owner's private room, `fact` what it is said as; the id of the row it
-  /// was queued as, or the line saying why it was not.
+  /// The event queued as an instruction, `fact` what it is said as; the id of the row it was queued as, or the line
+  /// saying why it was not.
   pub async fn queued(&self, event: &str, fact: Value) -> Result<String, String> {
     let said = policy();
     // The road is the base's: the receiver's socket where one answers beside the port of its
@@ -75,15 +75,8 @@ impl Receiver {
     )
     .build()
     .map_err(|why| self.unreached(event, why.to_string()))?;
-    let owner = self.answered(event, client.get(self.at(&said.owner_route))).await?;
-    let Some(room) = owner.get("room").and_then(Value::as_i64) else {
-      return Err(fill_marks(
-        &said.lines.roomless,
-        &[("event", event), ("said", &quoted(&owner.to_string()))],
-      ));
-    };
     let queued = self
-      .answered(event, client.post(self.at(&said.route)).json(&instruction(event, room, fact)))
+      .answered(event, client.post(self.at(&said.route)).json(&instruction(event, fact)))
       .await?;
 
     Ok(queued.get("id").map(Value::to_string).unwrap_or_default())
@@ -152,13 +145,13 @@ fn code(event: &str) -> String {
   fill_marks(&policy().code, &[("event", event)])
 }
 
-/// The instruction the receiver queues for an event in `room`: said as `fact`, under the event's code as its kind
-/// and summary, and published by the testbed.
-fn instruction(event: &str, room: i64, fact: Value) -> Value {
+/// The instruction the receiver queues for an event: said as `fact`, under the event's code as its kind and summary,
+/// and published by the testbed. It names no room and no agent, so the receiver puts it in the private room of the
+/// default answerer's account.
+fn instruction(event: &str, fact: Value) -> Value {
   let said = policy();
 
   json!({
-    "room": room,
     "said": { "fact": fact },
     "sort": said.sort,
     "kind": code(event),

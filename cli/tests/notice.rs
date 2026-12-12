@@ -1,5 +1,5 @@
 //! `notice` (docs/boundary.md, 「`notice`」): an event, taken as a hook takes it, queued for the owner's supervisor as
-//! a quiet instruction in the owner's private room, the receiver found as its own tools find it.
+//! a quiet instruction naming no room, the receiver found as its own tools find it.
 
 use std::io::Write as _;
 use std::path::Path;
@@ -38,13 +38,12 @@ fn payload() -> Value {
   })
 }
 
-// "The room is the one the receiver's `GET /owner` names ... said as a fact: `code`, `testbed:` and the event's name,
-// with the payload's fields standing beside it. Its `sort` is `notice`, its `kind` and `summary` the code, and its
+// "Queued as a quiet instruction naming no room ... said as a fact: `code`, `testbed:` and the event's name, with the payload's fields standing beside it. Its `sort` is `notice`, its `kind` and `summary` the code, and its
 // `publisher` `testbed`"; the receiver found out of `<data root>/env/receiver.env`, and the environment's
 // `RECEIVER_ADDRESS` over it; the testbed's own identity key, never a token the receiver's env file holds, in the
-// requests' authorization alone
+// request's authorization alone
 #[test]
-fn an_event_is_queued_in_the_owner_s_room_at_the_receiver_its_env_file_or_the_environment_names() {
+fn an_event_is_queued_naming_no_room_at_the_receiver_its_env_file_or_the_environment_names() {
   let dir = tempfile::tempdir().unwrap();
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let filed = ReceiverStand::answering(201);
@@ -69,7 +68,6 @@ fn an_event_is_queued_in_the_owner_s_room_at_the_receiver_its_env_file_or_the_en
   assert_eq!(
     one.body,
     json!({
-      "room": ReceiverStand::OWNER_ROOM,
       "said": { "fact": fact },
       "sort": "notice",
       "kind": "testbed:placed-unreachable",
@@ -98,8 +96,8 @@ fn an_event_is_queued_in_the_owner_s_room_at_the_receiver_its_env_file_or_the_en
   assert_eq!(one.body["kind"], "testbed:placed-recovered");
 }
 
-// "Exits 1 where the receiver is not found, does not answer, refuses, or names no private room for the owner: the
-// reason goes on a line, then the event's line as an event with no hook writes it ... Exits 2 where the payload is
+// "Exits 1 where the receiver is not found, does not answer or refuses, as it does where that account has no private
+// room: the reason goes on a line, then the event's line as an event with no hook writes it ... Exits 2 where the payload is
 // not one JSON object"
 #[test]
 fn a_notice_not_queued_says_why_and_leaves_the_event_on_standard_error() {
@@ -139,17 +137,6 @@ fn a_notice_not_queued_says_why_and_leaves_the_event_on_standard_error() {
   assert_eq!(unkeyed.code, 1, "{}", unkeyed.err);
   assert!(unkeyed.err.contains("identity key of testbed is not at"), "{}", unkeyed.err);
   assert!(keyless.noticed().is_empty(), "nothing is sent without the testbed's key");
-
-  let roomless = ReceiverStand::roomless();
-
-  roomless.written_under(&data, TOKEN);
-
-  let unroomed = noticed(&dir, "placed-unreachable", &payload().to_string(), &[]);
-
-  assert_eq!(unroomed.code, 1, "{}", unroomed.err);
-  assert!(unroomed.err.contains("names no private room for the owner"), "{}", unroomed.err);
-  assert!(unroomed.err.contains(&event_line), "{}", unroomed.err);
-  assert!(roomless.noticed().is_empty(), "no instruction is queued without the owner's room");
 
   let refusing = ReceiverStand::answering(403);
 
@@ -207,7 +194,7 @@ fn a_receiver_that_takes_the_key_is_asked_once_under_it_and_never_under_the_old_
 }
 
 // A receiver of a release that takes the old token only refuses the key with 401, and the old token the receiver's
-// env file or the environment names is asked with once more, for each request
+// env file or the environment names is asked with once more
 #[test]
 fn a_receiver_that_refuses_the_key_is_asked_once_more_under_the_old_token() {
   let dir = tempfile::tempdir().unwrap();
@@ -229,11 +216,7 @@ fn a_receiver_that_refuses_the_key_is_asked_once_more_under_the_old_token() {
   let [one] = filed.noticed().try_into().unwrap();
 
   assert_eq!(one.authorization, format!("Bearer {OLD}"));
-  assert_eq!(
-    filed.turned_away(),
-    [format!("Bearer {KEY}"), format!("Bearer {KEY}")],
-    "the key is asked first by each of the two requests, and refused"
-  );
+  assert_eq!(filed.turned_away(), [format!("Bearer {KEY}")], "the key is asked first, and refused");
   assert!(!run.out.contains(KEY) && !run.err.contains(KEY), "{}\n{}", run.out, run.err);
   assert!(!run.out.contains(OLD) && !run.err.contains(OLD), "{}\n{}", run.out, run.err);
 

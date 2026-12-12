@@ -129,8 +129,8 @@ pub struct Noticed {
   pub body: serde_json::Value,
 }
 
-/// A stand-in receiver: `GET /owner` answers `owner`, and `POST /instructions` answers `status` with the row it would
-/// have queued. What it was handed, and the address it serves on, which ends with the runtime.
+/// A stand-in receiver: `POST /instructions` answers `status` with the row it would have queued, and it has no other
+/// route. What it was handed, and the address it serves on, which ends with the runtime.
 pub struct ReceiverStand {
   _runtime: tokio::runtime::Runtime,
   pub address: String,
@@ -139,11 +139,8 @@ pub struct ReceiverStand {
 }
 
 impl ReceiverStand {
-  /// The owner's private room the stand names.
-  pub const OWNER_ROOM: i64 = 7;
-
   pub fn answering(status: u16) -> Self {
-    Self::serving(status, serde_json::json!({ "senderId": 1, "room": Self::OWNER_ROOM }), None)
+    Self::serving(status, None)
   }
 
   /// A stand that takes the one bearer given and answers every other credential 401, as a receiver of a release
@@ -154,19 +151,10 @@ impl ReceiverStand {
 
   /// The same, answering `refusal` to a credential it does not take.
   pub fn admitting_or(bearer: &str, refusal: u16) -> Self {
-    Self::serving(
-      201,
-      serde_json::json!({ "senderId": 1, "room": Self::OWNER_ROOM }),
-      Some((format!("Bearer {bearer}"), refusal)),
-    )
+    Self::serving(201, Some((format!("Bearer {bearer}"), refusal)))
   }
 
-  /// A stand whose answer for the owner names no private room.
-  pub fn roomless() -> Self {
-    Self::serving(201, serde_json::json!({ "senderId": 1, "room": null }), None)
-  }
-
-  fn serving(status: u16, owner: serde_json::Value, admits: Option<(String, u16)>) -> Self {
+  fn serving(status: u16, admits: Option<(String, u16)>) -> Self {
     use axum::http::{HeaderMap, StatusCode};
     use axum::response::IntoResponse;
 
@@ -181,51 +169,32 @@ impl ReceiverStand {
     let keeping = std::sync::Arc::clone(&noticed);
     let turned_away = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let turning = std::sync::Arc::clone(&turned_away);
-    let turning_owner = std::sync::Arc::clone(&turned_away);
-    let admits_owner = admits.clone();
     let status = StatusCode::from_u16(status).unwrap();
-    let app = axum::Router::new()
-      .route(
-        "/owner",
-        axum::routing::get(move |headers: HeaderMap| {
-          let owner = owner.clone();
-          let turning = std::sync::Arc::clone(&turning_owner);
-          let admits = admits_owner.clone();
+    let app = axum::Router::new().route(
+      "/instructions",
+      axum::routing::post(move |headers: HeaderMap, axum::Json(body): axum::Json<serde_json::Value>| {
+        let refusal = turns_away(&headers, admits.as_ref(), &turning);
+        let authorization = headers
+          .get("authorization")
+          .and_then(|value| value.to_str().ok())
+          .unwrap_or_default()
+          .to_owned();
+        let mut kept = keeping.lock().unwrap();
 
-          async move {
-            if let Some(admitted) = turns_away(&headers, admits.as_ref(), &turning) {
-              return admitted;
-            }
+        if let Some(refusal) = refusal {
+          return std::future::ready(refusal);
+        }
 
-            axum::Json(owner).into_response()
-          }
-        }),
-      )
-      .route(
-        "/instructions",
-        axum::routing::post(move |headers: HeaderMap, axum::Json(body): axum::Json<serde_json::Value>| {
-          let refusal = turns_away(&headers, admits.as_ref(), &turning);
-          let authorization = headers
-            .get("authorization")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_owned();
-          let mut kept = keeping.lock().unwrap();
+        kept.push(Noticed {
+          authorization,
+          body,
+        });
 
-          if let Some(refusal) = refusal {
-            return std::future::ready(refusal);
-          }
+        let id = kept.len();
 
-          kept.push(Noticed {
-            authorization,
-            body,
-          });
-
-          let id = kept.len();
-
-          std::future::ready((status, axum::Json(serde_json::json!({ "id": id }))).into_response())
-        }),
-      );
+        std::future::ready((status, axum::Json(serde_json::json!({ "id": id }))).into_response())
+      }),
+    );
 
     runtime.spawn(async move { axum::serve(listener, app).await });
     Self {
