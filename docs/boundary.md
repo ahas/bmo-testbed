@@ -871,10 +871,10 @@ bmo-testbed notice <event>
 - Tells the owner's supervisor of an event, taken as a hook takes it (「Events」): the event's name the
   word, its payload on standard input. It is the placed machine's hook where none is named, and any hook
   setting may name it.
-- **The event goes to the owner's private room as a quiet instruction,** `POST /instructions` (the
-  receiver's `docs/api.md`, 「Instructions」), which queues it for the agent that answers that room. The
-  room is the one the receiver's `GET /owner` names as the owner's private room, asked first. The
-  instruction is said as a fact: `code`, `testbed:` and the event's name, with the payload's fields
+- **The event is queued as a quiet instruction naming no room,** `POST /instructions` (the
+  receiver's `docs/api.md`, 「Instructions」). It names no agent either, so the receiver puts it in the
+  private room of the default answerer's account and queues it for the agent that answers that room.
+  The instruction is said as a fact: `code`, `testbed:` and the event's name, with the payload's fields
   standing beside it. Its `sort` is `notice`, its `kind` and `summary` the code, and its `publisher`
   `testbed`. It names no `cause`, so it is a room reply that opens the supervisor's turn as soon as it
   is queued. The receiver keeps one pending instruction of a kind in a room, so a newer notice of the
@@ -889,8 +889,8 @@ bmo-testbed notice <event>
   requests' authorization and nowhere else.
 - The receiver is given the policy's twenty seconds to answer each request.
 - Exits 0 once the receiver answers that the instruction is queued. Exits 1 where the receiver is not
-  found, does not answer, refuses, or names no private room for the owner: the reason goes on a line,
-  then the event's line as an event with no hook writes it, so the event still stands wherever the
+  found, does not answer or refuses, as it does where that account has no private room: the reason
+  goes on a line, then the event's line as an event with no hook writes it, so the event still stands wherever the
   verb's standard error goes. Exits 2 where the payload is not one JSON object.
 
 ### The nouns `bmo` serves

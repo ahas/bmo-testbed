@@ -4,12 +4,12 @@
 # of the units it calls, with the testbed as `service:testbed`, and every other access here is not one
 # between two principals of the platform, which each `# no relation:` comment says.
 
-# no relation: the testbed calls the receiver's `/owner` and `/instructions` under its own identity key
-# (`notice`); the receiver declares `(service:testbed, editor, receiver/instruction:*)` and
-# `(service:testbed, viewer, receiver/owner:*)` in its own file, since an object stands in its unit's namespace.
+# no relation: the testbed calls the receiver's `/instructions` under its own identity key (`notice`); the receiver
+# declares `(service:testbed, editor, receiver/instruction:*)` in its own file, since an object stands in its
+# unit's namespace.
 
 # no relation: `wait agent` reads a run of the agency ledger under the testbed's own identity key; the agency
-# declares `(service:testbed, viewer, agency/run:*)` in its own file.
+# declares `(service:testbed, viewer, agency/route:runs)` in its own file.
 
 # no relation: the console probe plays the console against a unit's console face with the unit's own console
 # credential, the reach command's answer, and an owner key that is the testbed's own subject, naming no person;

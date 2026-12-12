@@ -15,15 +15,14 @@ failed = "event: the hook for {event} failed: {why}"
 overran = "event: the hook for {event} ran past {seconds} seconds and was ended"
 
 # What `notice` sends and says (docs/boundary.md, 「`notice`」): an event queued for the owner's supervisor as a quiet
-# instruction in the owner's private room, the receiver found as its own tools find it.
+# instruction naming no room, the receiver found as its own tools find it.
 [notice]
 # The fact's code, and the instruction's kind and summary, {event} the event's name.
 code = "testbed:{event}"
 # The instruction's sort and the publisher it names.
 sort = "notice"
 publisher = "testbed"
-# The receiver's route naming the owner's private room, and its route for an instruction.
-owner_route = "/owner"
+# The receiver's route for an instruction.
 route = "/instructions"
 # The receiver's own env file under the data root, and the variables read from the environment or out of it: the
 # receiver's address, and its old token, which is optional. The request carries the testbed's own identity key as its
@@ -49,5 +48,3 @@ unread = "notice: {event} not sent: the payload on standard input is not one JSO
 unreached = "notice: {event} not sent: the receiver at {address} did not answer: {why}"
 # The receiver answered with a refusal, {status} its status and {said} the start of its body.
 refused = "notice: {event} not sent: the receiver answered {status}: {said}"
-# The receiver's answer for the owner names no private room, {said} the start of its body.
-roomless = "notice: {event} not sent: the receiver names no private room for the owner: {said}"
