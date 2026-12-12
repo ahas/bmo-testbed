@@ -132,27 +132,6 @@ pub fn module_specifiers(file: &str, text: &str) -> Vec<String> {
   found.found
 }
 
-/// The modules a file loads when it runs, in the order it names them, none twice: what `module_specifiers`
-/// finds less the imports and re-exports of types alone, which the runtime strips before it loads anything.
-/// None where the file does not parse, since what it would load is then unknown.
-pub fn loaded_specifiers(file: &str, text: &str) -> Option<Vec<String>> {
-  let kind = SourceType::from_path(file).ok()?;
-  let allocator = Allocator::default();
-  let parsed = Parser::new(&allocator, text, kind).parse();
-
-  if parsed.fatal_error || parsed.diagnostics.has_errors() {
-    return None;
-  }
-
-  let mut found = Specifiers {
-    values_only: true,
-    ..Specifiers::default()
-  };
-
-  found.visit_program(&parsed.program);
-
-  Some(found.found)
-}
 /// A workspace package as an import names it: its directory from the root, and its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspacePackage {

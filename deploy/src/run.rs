@@ -54,15 +54,6 @@ pub fn run_quiet(words: &[String], cwd: Option<&Path>) -> Ran {
   }
 }
 
-/// A command run to its end with its output shown as it comes, answering whether it ended well.
-pub fn run_loud(words: &[String], cwd: Option<&Path>) -> bool {
-  command(words, cwd)
-    .stdout(Stdio::inherit())
-    .stderr(Stdio::inherit())
-    .status()
-    .is_ok_and(|status| status.success())
-}
-
 /// Words of a command line, from what a call writes as literals.
 pub fn words<const N: usize>(words: [&str; N]) -> Vec<String> {
   words.iter().map(|word| (*word).to_owned()).collect()
