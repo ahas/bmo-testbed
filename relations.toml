@@ -15,11 +15,19 @@
 # credential, the reach command's answer, and an owner key that is the testbed's own subject, naming no person;
 # the face reads that the header stands and no more, and the probe acts for no one, so no `act_for` is held.
 
-# no relation: a unit that sits behind a token is health-checked as `(service:testbed, viewer, <ns>/health:root)`,
-# a line in that unit's file.
+# no relation: the testbed calls no health route itself. It runs the unit's declared `health` command, which presents
+# the credential that unit's own program holds; the testbed hands it none.
 
-# no relation: `holder declare` and `holder withdraw` (the `holder-declare` and `holder-withdraw` deploy steps) are
-# the operator's command on this machine; the brain's own file names who may hold a line.
+# no relation: `holder declare` and `holder withdraw` (the `holder-declare` and `holder-withdraw` deploy steps) run the
+# brain's verb, which calls under the testbed's identity key and then, where the brain refuses it, under the token
+# of the brain's env file; the brain declares `(service:testbed, editor, brain/declaration:*)` in its own file.
+
+# no relation: the `place-deploy-tool` deploy step runs the tool host's `put`, the operator's command, under the tool
+# host's own credential; who may call the tool placed is its `deploy` capability, which the tool host keeps.
+
+# no relation: the HTTP service (`serve`) answers this machine's record and lanes, read-only, behind the one token its
+# starter names, which the MCP plugin presents (`mcp`). It tells no caller apart and no row it answers is owned by
+# a person or a unit.
 
 # no relation: `BMO_ALLOW_UNSIGNED_ARTIFACTS` is the machine's own setting for `deploy --artifact`, an integrity
 # opt-in by environment, between no two principals.

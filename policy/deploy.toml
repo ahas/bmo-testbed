@@ -466,8 +466,8 @@ credential = "Bearer {token}"
 owner_key = "service:testbed"
 # How long each ask waits for its answer, in seconds.
 wait_seconds = 30
-# What the contract answers: a read, a call with no role allowing the screen's, a call lacking the console's
-# credential.
+# What the contract answers: a read, a call with no role allowing the screen's, a call carrying neither the
+# console's credential nor its key.
 answered = 200
 no_role = 403
 not_console = 401

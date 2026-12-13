@@ -854,7 +854,8 @@ bmo-testbed identity <namespace> [--json]
   the platform's token form (`sk-bmo-` and its bytes in lowercase hexadecimal, docs/install.md, 「Tokens」), at
   `env/identity/<namespace>.token` under the data root, readable by its owner alone. The account service reads
   that folder to know which service a key calls as. The testbed's own key, namespace `testbed`, is made by
-  its own deploy step; `notice` and `wait agent` call the receiver and the agency under it first, and the
+  its own deploy step; `notice` and `wait agent` call the receiver and the agency under it first, the brain's
+  `holder` verb, run by the testbed's deploy steps, presents it for the testbed's standing line, and the
   console probe's owner key names the testbed's subject, `service:testbed`, never a person.
 - **A key that stands is left as it is:** it is neither read nor rewritten, so a deploy step of a repository
   calls the verb on every deployment and only the first makes the key. It runs nothing and takes no turn.

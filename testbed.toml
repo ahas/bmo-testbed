@@ -55,7 +55,8 @@ ln -sfn "$HOME/.local/share/bmo-testbed/deploy/bin/bmo-testbed" "$HOME/.local/bi
 '''
 
 # The testbed's own identity key, made once where the account service reads it and left as it stands on every
-# deployment after (docs/boundary.md, 「`identity`」): the key the testbed calls the receiver and the agency under.
+# deployment after (docs/boundary.md, 「`identity`」): the key the testbed calls the receiver and the agency under,
+# and the brain's verb declares the testbed's standing line under.
 # The release's own binary makes it, since the link above may not stand yet on a first deployment.
 [[deploy.step]]
 id = "identity"

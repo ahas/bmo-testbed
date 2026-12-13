@@ -405,7 +405,7 @@ Makes the identity key of the unit that keeps objects under <namespace>: a beare
 account service reads from the data root's env/identity/<namespace>.token to know which service
 calls with it. A key already standing there is left as it is, never rewritten, so every run after
 the first answers the same. The key is the platform's token form, written as the install writes
-a token, and readable by its owner alone. A deploy step of each repository calls it for its own
+a token, and readable by its owner alone. A repository's deploy step may call it for its own
 namespace. A namespace is lowercase letters, digits and hyphens, starting with a letter.
 
 --json  made, true where this run made the key, and the path"""
