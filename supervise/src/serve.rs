@@ -3,6 +3,7 @@
 //! until a SIGTERM, a SIGINT or `stop-all` has stopped every unit.
 
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::policy::fill_marks;
@@ -72,7 +73,10 @@ pub fn lay_stand_ins(places: &Places, binary: &Path) -> std::io::Result<()> {
 
 // The data root held for this supervisor alone, for as long as the file stays open.
 fn hold(places: &Places) -> Result<std::fs::File, Refused> {
-  std::fs::create_dir_all(&places.folder).map_err(|why| Refused::Unready(why.to_string()))?;
+  // Whoever reaches the control socket has the supervisor run what they ask, so its folder is the account's alone.
+  std::fs::create_dir_all(&places.folder)
+    .and_then(|()| std::fs::set_permissions(&places.folder, std::fs::Permissions::from_mode(0o700)))
+    .map_err(|why| Refused::Unready(why.to_string()))?;
 
   let file = std::fs::OpenOptions::new()
     .create(true)
