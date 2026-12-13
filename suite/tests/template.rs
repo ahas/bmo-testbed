@@ -2,17 +2,37 @@
 //! statement, a sweep takes only what no run still stands on, and a template is made once by the declared
 //! migrate command, with its functions and its note, and dropped with its pool.
 
+use std::os::unix::fs::PermissionsExt as _;
+
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::{SUITE, ServerSetting};
 use bmo_testbed_suite::template::{
   connect, drop_set, execute, is_database_name, is_made_note, make_once, orphaned, pool_held, standing,
   superseded,
 };
-use bmo_testbed_suite::test_server::{StandWait, pool_prefix, settings_query, test_server_up};
+use bmo_testbed_suite::test_server::{
+  StandWait, keep_private, pool_prefix, settings_query, test_server_up,
+};
 use sqlx::Connection as _;
 
 fn words(given: &[&str]) -> Vec<String> {
   given.iter().map(|word| (*word).to_owned()).collect()
+}
+
+// The server's socket stands in a folder no other account enters, one made wider before among them.
+#[test]
+fn the_server_s_folder_is_the_account_s_alone() {
+  let home = tempfile::tempdir().unwrap();
+  let standing = home.path().join("standing");
+  let missing = home.path().join("state").join("missing");
+
+  std::fs::create_dir(&standing).unwrap();
+  std::fs::set_permissions(&standing, std::fs::Permissions::from_mode(0o775)).unwrap();
+
+  for folder in [standing, missing] {
+    keep_private(&folder).unwrap();
+    assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+  }
 }
 
 #[test]

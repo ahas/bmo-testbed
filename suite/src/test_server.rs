@@ -3,7 +3,8 @@
 //! before the first unit starts and kept on the settings `policy/suite.toml` lists; and the template a
 //! checkout's declared migrations make, named by what those migrations are.
 
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::fill_marks;
@@ -350,6 +351,14 @@ impl OwnServer {
   }
 }
 
+/// `folder` made where it is missing and left the account's alone. The suite's own server trusts whoever reaches
+/// its socket, so the folder over that socket is what keeps every other account out.
+pub fn keep_private(folder: &Path) -> Result<(), String> {
+  std::fs::create_dir_all(folder)
+    .and_then(|()| std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)))
+    .map_err(|why| format!("{}: {why}", folder.display()))
+}
+
 /// The server the suite tests on, answering: where it is the suite's own and does not answer, made where it
 /// was never made and started as a transient user unit that outlives the run. Another server the
 /// environment names is taken as it stands.
@@ -359,6 +368,9 @@ pub fn test_server_up() -> Result<(), String> {
   }
 
   let own = OwnServer::here()?;
+
+  // Before the answer is read, so a server already standing is closed to other accounts as well.
+  keep_private(&own.dir)?;
 
   if own.answers() {
     return Ok(());

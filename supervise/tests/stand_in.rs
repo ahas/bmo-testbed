@@ -1,5 +1,7 @@
 //! The stand-ins: a call's words read into a request, and the answer printed in systemd's own forms.
 
+use std::os::unix::fs::PermissionsExt as _;
+
 use bmo_testbed_supervise::control::{Answer, Request};
 use bmo_testbed_supervise::serve::{lay_stand_ins, serve};
 use bmo_testbed_supervise::stand_in::{
@@ -98,7 +100,8 @@ fn journalctl_prints_the_last_lines() {
   );
 }
 
-// "the supervisor serves its socket, refuses a second one on its data root and lays its stand-ins"
+// "the supervisor serves its socket, refuses a second one on its data root and lays its stand-ins"; the folder
+// the socket stands in is left the account's alone, one that stood wider before among them.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_supervisor_serves_its_socket_alone() {
   let bench = Bench::new();
@@ -111,12 +114,18 @@ async fn the_supervisor_serves_its_socket_alone() {
     assert_eq!(std::fs::read_link(bench.places.stand_ins().join(name)).unwrap(), binary);
   }
 
+  let folder = bench.places.socket().parent().unwrap().to_path_buf();
+
+  std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o775)).unwrap();
+
   let (ready, readied) = tokio::sync::oneshot::channel();
   let (places, specifiers, at) = (bench.places.clone(), bench.specifiers(), binary.clone());
   let served =
     tokio::spawn(async move { serve(places, specifiers, &at, true, Some(ready), &|_| {}).await.is_ok() });
 
   readied.await.unwrap();
+
+  assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
 
   let second = serve(bench.places.clone(), bench.specifiers(), &binary, true, None, &|_| {}).await;
 
