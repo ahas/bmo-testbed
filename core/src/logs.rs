@@ -1,6 +1,7 @@
 //! The testbed's own logs under the data root (docs/boundary.md, 「`delete-log`」): where they stand, how a
 //! line names one, the prune of old ones, and the removal of past logs by name, which touches nothing else.
 
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -28,22 +29,29 @@ pub fn run_stamp(started_ms: i64) -> String {
     .map_or_else(|| started_ms.to_string(), |at| at.format("%Y-%m-%dT%H-%M-%S-%3fZ").to_string())
 }
 
-/// The files standing directly in `dir` older than the days the policy keeps logs, taken away as the next
-/// run starts.
+/// Whether what stands at `path`, described by `meta` without following a link, is a log: a plain `.log` file.
+fn is_log(path: &Path, meta: &Metadata) -> bool {
+  meta.file_type().is_file() && path.extension().is_some_and(|extension| extension == "log")
+}
+
+/// The logs standing directly in `dir` older than the days the policy keeps them, taken away as the next
+/// run starts. No other file is touched.
 pub fn prune_logs(dir: &Path, now: SystemTime) {
   let keep = Duration::from_secs(LANES.numbers.log_keep_days * 24 * 60 * 60);
 
   for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+    let path = entry.path();
     let old = entry
       .metadata()
-      .and_then(|meta| meta.modified())
       .ok()
+      .filter(|meta| is_log(&path, meta))
+      .and_then(|meta| meta.modified().ok())
       .and_then(|modified| now.duration_since(modified).ok())
       .is_some_and(|age| age > keep);
 
     // Taken by another run's prune between the listing and the look, where it fails.
     if old {
-      let _ = std::fs::remove_file(entry.path());
+      let _ = std::fs::remove_file(path);
     }
   }
 }
@@ -78,9 +86,7 @@ pub fn removable_log(data_root: &Path, base: &Path, name: &str) -> Result<PathBu
     return Err(NotRemovable::Outside);
   }
 
-  if !meta.file_type().is_file()
-    || Path::new(file_name).extension().is_none_or(|extension| extension != "log")
-  {
+  if !is_log(&path, &meta) {
     return Err(NotRemovable::NotLog);
   }
 

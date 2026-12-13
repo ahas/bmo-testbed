@@ -2,8 +2,9 @@
 //! `.log` file under the data root's `testbed/`, and a removal of several names removes all or none.
 
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
-use bmo_testbed_core::logs::{NotRemovable, removable_log, remove_logs};
+use bmo_testbed_core::logs::{NotRemovable, prune_logs, removable_log, remove_logs};
 
 fn names(given: &[&str]) -> Vec<String> {
   given.iter().map(|one| (*one).to_owned()).collect()
@@ -91,4 +92,21 @@ fn a_removal_holding_one_name_it_may_not_remove_removes_nothing() {
   assert_eq!(removed, Ok(vec![data.join("testbed/one.log")]));
   assert!(!data.join("testbed/one.log").exists());
   assert!(data.join("testbed/suite-full/sample/nightly.log").is_file());
+}
+
+// "Logs older than a week go", and no other file of the folder goes with them, however old
+#[test]
+fn the_prune_takes_old_logs_and_no_other_file() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = data_root(dir.path());
+  let logs = data.join("testbed");
+
+  std::fs::write(logs.join("setup-sample.json"), "{}\n").unwrap();
+
+  prune_logs(&logs, SystemTime::now() + Duration::from_secs(8 * 24 * 60 * 60));
+
+  assert!(!logs.join("one.log").exists());
+  assert!(logs.join("checkouts.toml").is_file());
+  assert!(logs.join("setup-sample.json").is_file());
+  assert!(logs.join("record/record.sqlite").is_file());
 }
