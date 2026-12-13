@@ -126,6 +126,7 @@ pub struct FileWords {
   pub test_overran: String,
   pub no_check: String,
   pub no_runner: String,
+  pub unread_narrowing: String,
   pub tests_step: String,
   pub browser_step: String,
   pub no_tool_check: String,

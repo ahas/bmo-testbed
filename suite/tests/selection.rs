@@ -17,6 +17,7 @@ use bmo_testbed_suite::selection::{
   select_packages, selected_tests, selection_lines, tracked_paths,
 };
 use bmo_testbed_suite::tool_checks::CheckedTool;
+use bmo_testbed_suite::touched::touched;
 use bmo_testbed_suite::workspace::{OwnProject, git_lines, own_projects};
 
 fn write(root: &Path, file: &str, text: &str) {
@@ -1003,6 +1004,7 @@ mod a_project_of_its_own {
         members: vec![],
         browser: vec![],
         reads: vec![],
+        narrowing: None,
       }]
     );
     assert_eq!(fixture.layout.owner_of("lab/src/thing.ts"), None);
@@ -1029,6 +1031,7 @@ mod a_project_of_its_own {
         members: vec![],
         browser: vec![],
         reads: vec![],
+        narrowing: None,
       }]
     );
   }
@@ -1187,6 +1190,77 @@ mod a_project_of_its_own {
 
     assert_eq!(dirs(&format!("{BUN}\n[projects]\npaths = [\"site\"]\n")), ["lab", "site"]);
     assert_eq!(dirs(&format!("{BUN}\n[projects]\ndiscover = false\npaths = [\"site\"]\n")), ["site"]);
+  }
+}
+
+mod a_project_narrowed_to_its_touched_tests {
+  use super::*;
+
+  const EVERY: [&str; 3] = ["app/tests/a.test.ts", "app/tests/b.test.ts", "app/tests/pages/list.test.ts"];
+
+  // The project `app`: two modules each loaded by a test of its own, a test that reads by a path of its own
+  // making, declared to read the source folder and a folder outside, and a preloaded file with what it loads.
+  fn own() -> tempfile::TempDir {
+    scratch(&[
+      ("testbed.toml", BUN),
+      (
+        "app/package.json",
+        r#"{ "name": "app", "scripts": { "check": "tsc && bun test", "typecheck": "tsc" }, "bmo": {
+          "tests": ["tests/**/*.test.ts"], "static": "typecheck",
+          "test_reads": [{ "files": ["tests/pages/**"], "paths": ["app/source/**", "lang/*.yaml"] }] } }"#,
+      ),
+      ("app/bun.lock", "{}\n"),
+      ("app/bunfig.toml", "[test]\npreload = [\"./tests/support/setup.ts\"]\n"),
+      ("app/tsconfig.json", r#"{ "compilerOptions": { "paths": { "~/*": ["./source/*"] } } }"#),
+      ("app/source/tsconfig.json", "{}\n"),
+      ("app/source/a.ts", "export const a = 1;\n"),
+      ("app/source/b.ts", "export const b = 1;\n"),
+      ("app/notes.ts", "export const note = 1;\n"),
+      ("app/tests/a.test.ts", "import { a } from \"~/a\";\n"),
+      ("app/tests/b.test.ts", "import { b } from \"../source/b\";\n"),
+      ("app/tests/pages/list.test.ts", "console.log(0);\n"),
+      ("app/tests/support/setup.ts", "import \"./words\";\n"),
+      ("app/tests/support/words.ts", "export const word = 1;\n"),
+      ("lang/en.yaml", "a: b\n"),
+    ])
+  }
+
+  // The tests a change of these paths owes the project, and whether its check is owed at all.
+  fn owed(root: &Path, changed: &[&str]) -> (bool, Vec<String>) {
+    let read = touched(&repo(root), &strings(changed));
+
+    (!read.projects.is_empty(), read.project_tests.get("app").cloned().unwrap_or_default())
+  }
+
+  #[test]
+  fn a_change_owes_the_tests_that_load_it_or_are_declared_to_read_it() {
+    let dir = own();
+    let some = |changed: &str, tests: &[&str]| {
+      assert_eq!(owed(dir.path(), &[changed]), (true, strings(tests)), "{changed}");
+    };
+
+    some("app/source/a.ts", &["app/tests/a.test.ts", "app/tests/pages/list.test.ts"]);
+    some("app/tests/b.test.ts", &["app/tests/b.test.ts"]);
+    some("lang/en.yaml", &["app/tests/pages/list.test.ts"]);
+    // A path of the project no test reaches owes its static check alone.
+    some("app/notes.ts", &[]);
+  }
+
+  #[test]
+  fn a_change_to_what_every_test_stands_on_owes_them_all() {
+    let dir = own();
+
+    for changed in [
+      "app/bunfig.toml",
+      "app/tests/support/setup.ts",
+      "app/tests/support/words.ts",
+      "app/package.json",
+      "app/bun.lock",
+      "app/tsconfig.json",
+      "app/source/tsconfig.json",
+    ] {
+      assert_eq!(owed(dir.path(), &[changed]), (true, strings(&EVERY)), "{changed}");
+    }
   }
 }
 

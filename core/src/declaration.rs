@@ -216,7 +216,7 @@ impl Database {
 
 /// `[[test.reads]]`: test files reading paths no import of theirs names, which a change to one of those paths
 /// runs in the change check.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct TestReads {
   /// The test files, as globs from the repository's root.

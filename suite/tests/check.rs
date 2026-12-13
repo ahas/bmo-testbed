@@ -762,6 +762,85 @@ fn a_project_whose_manifest_names_no_check_script_fails_its_step_with_why() {
   assert_eq!(done.output.trim(), fill_marks(&SUITE.file.no_check, &[("script", "check")]));
 }
 
+#[test]
+fn a_narrowed_project_runs_its_static_script_and_then_the_tests_the_change_touches_there() {
+  let (dir, _) = checkout();
+  let root = dir.path();
+
+  with_projects(root);
+  write(
+    root,
+    "site/package.json",
+    r#"{ "name": "site", "scripts": { "check": "tsc && bun test", "types": "tsc" }, "bmo": {
+      "tests": ["tests/**/*.test.ts"], "static": "types", "browser": ["tests/screen/*.test.ts"] } }"#,
+  );
+  write(root, "site/tests/page.test.ts", "import \"../page\";\n");
+  write(root, "site/tests/screen/page.test.ts", "import \"../../page\";\n");
+  write(root, "site/tests/other.test.ts", "console.log(0);\n");
+  git(root, &["add", "-A"]);
+
+  let planned = plan(&repo(root), &files(&["site/page.ts"])).unwrap();
+  let own: Vec<(String, Vec<String>, bool)> = planned
+    .steps
+    .iter()
+    .filter(|step| step.step.dir == Path::new("site"))
+    .map(|step| (step.name.clone(), step.step.command.clone(), step.tests))
+    .collect();
+  let words = |all: &[&str]| all.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+  let inside =
+    |name: String| format!("{name}{}", fill_shown(&SUITE.check.where_it_runs, &[("dir", &"site")]));
+  let browser = [("language", "bun"), ("file", "tests/screen/page.test.ts")];
+
+  assert_eq!(
+    own,
+    [
+      ("site/ types".to_owned(), words(&["bun", "run", "types"]), false),
+      (
+        inside(fill_marks(&SUITE.file.tests_step, &[("language", "bun")])),
+        words(&["bun", "test", "--timeout=120000", "./tests/page.test.ts"]),
+        true
+      ),
+      (
+        inside(fill_marks(&SUITE.file.browser_step, &browser)),
+        words(&["bun", "test", "--timeout", "0", "./tests/screen/page.test.ts"]),
+        true
+      ),
+    ]
+  );
+}
+
+#[test]
+fn a_narrowing_that_cannot_be_followed_fails_the_project_s_step_with_why() {
+  let (dir, _) = checkout();
+  let root = dir.path();
+
+  with_projects(root);
+
+  let why = |declared: &str| {
+    write(
+      root,
+      "site/package.json",
+      &format!(r#"{{ "name": "site", "scripts": {{ "check": "bun test" }}, "bmo": {declared} }}"#),
+    );
+
+    let planned = plan(&repo(root), &files(&["site/page.ts"])).unwrap();
+    let step = planned.steps.iter().find(|step| step.name == "site/ check").unwrap();
+    let done = run_step(root, step);
+
+    assert_ne!(done.code, 0);
+    done.output.trim().to_owned()
+  };
+
+  assert_eq!(
+    why(r#"{ "tests": ["*.test.ts"], "static": "types" }"#),
+    fill_marks(&SUITE.file.no_check, &[("script", "types")])
+  );
+
+  let unread = fill_marks(&SUITE.file.unread_narrowing, &[("why", "")]);
+
+  assert!(why(r#"{ "tests": ["*.test.ts"] }"#).starts_with(&unread));
+}
+
 // The `site` project with a project of its own standing inside it, `site/client`, whose manifest names a
 // check script of its own.
 fn with_nested_project(root: &Path) {

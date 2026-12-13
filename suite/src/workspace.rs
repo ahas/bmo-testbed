@@ -7,7 +7,10 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::declaration::{Repository, TestReads};
+use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::suite::SUITE;
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::files::checkout_files;
@@ -46,6 +49,37 @@ pub struct OwnProject {
   /// Globs of paths outside it, from the repository's root, that its check reads, as its manifest's `bmo`
   /// section names them: a change to one runs its check as a change inside it does.
   pub reads: Vec<String>,
+  /// What narrows its part of the change check to the test files a change touches, where its manifest's `bmo`
+  /// section declares `tests`; why nothing of it can be checked where that declaration cannot be followed.
+  pub narrowing: Option<Result<Narrowing, String>>,
+}
+
+/// What a project of its own declares so the change check runs its static check and its touched tests alone.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Narrowing {
+  /// Globs of its test files, from its own folder.
+  pub tests: Vec<String>,
+  /// The manifest script that is its static check.
+  #[serde(rename = "static")]
+  pub static_script: String,
+  /// Its test files, as globs from its own folder, and the paths from the repository's root they read.
+  #[serde(default)]
+  pub test_reads: Vec<TestReads>,
+}
+
+// The narrowing a project's manifest declares, held to a static script the manifest names.
+fn narrowing(own: &Value) -> Option<Result<Narrowing, String>> {
+  let bmo = &own["bmo"];
+
+  bmo.get("tests")?;
+
+  Some(match Narrowing::deserialize(bmo) {
+    Err(why) => Err(fill_marks(&SUITE.file.unread_narrowing, &[("why", &why.to_string())])),
+    Ok(read) if !own["scripts"][&read.static_script].is_string() => {
+      Err(fill_marks(&SUITE.file.no_check, &[("script", &read.static_script)]))
+    }
+    Ok(read) => Ok(read),
+  })
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -220,6 +254,7 @@ pub fn own_projects(repo: &Repository) -> Vec<OwnProject> {
         members,
         browser: globs("browser"),
         reads: globs("reads"),
+        narrowing: narrowing(&own),
         dir,
       })
     })
@@ -230,11 +265,36 @@ pub fn own_projects(repo: &Repository) -> Vec<OwnProject> {
 /// git tracks or holds new and not ignored inside the project that one of its globs reaches from its folder,
 /// none of a project of `projects` standing inside it among them.
 pub fn project_browser_files(root: &Path, project: &OwnProject, projects: &[OwnProject]) -> Vec<String> {
-  if project.browser.is_empty() {
+  project_files(root, project, projects, &project.browser)
+}
+
+/// The test files a narrowed project's globs reach that stand in the checkout, each a path from the
+/// repository's root, none of a project or a workspace package standing inside it among them.
+pub fn project_test_files(
+  root: &Path,
+  project: &OwnProject,
+  projects: &[OwnProject],
+  narrowing: &Narrowing,
+) -> Vec<String> {
+  project_files(root, project, projects, &narrowing.tests)
+    .into_iter()
+    .filter(|file| own_project_of(projects, file).is_some_and(|holder| holder.dir == project.dir))
+    .filter(|file| root.join(file).is_file())
+    .collect()
+}
+
+// Every file git tracks or holds new and not ignored that one of the globs reaches from the project's folder.
+fn project_files(
+  root: &Path,
+  project: &OwnProject,
+  projects: &[OwnProject],
+  own: &[String],
+) -> Vec<String> {
+  if own.is_empty() {
     return Vec::new();
   }
 
-  let globs: Vec<String> = project.browser.iter().map(|glob| format!("{}/{glob}", project.dir)).collect();
+  let globs: Vec<String> = own.iter().map(|glob| format!("{}/{glob}", project.dir)).collect();
   let mut files: Vec<String> =
     git_lines(root, &["ls-files", "--cached", "--others", "--exclude-standard", "--", &project.dir])
       .unwrap_or_default()

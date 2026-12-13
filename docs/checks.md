@@ -24,6 +24,17 @@
   lane, started once the project's check has ended (`docs/suite.md`, 「Browser files run in a lane of one」).
   It declares there too, as `reads`, globs from the repository's root of the paths outside it that its check
   reads, such as a document its types are generated from.
+- **A project of its own may have the change check narrowed to its touched tests,** by three more keys of
+  that section; the suite runs its check whole all the same.
+  - `tests`: globs from the project's folder naming its test files, and what turns the narrowing on;
+  - `static`: the manifest script that is its static check. It runs ahead of the tests, so it installs what
+    the project needs installed;
+  - `test_reads`: tables of `files`, globs of its test files from the project's folder, and `paths`, globs
+    from the repository's root of what those files read beyond their imports. A test that lists a folder or
+    opens a path named any other way is reached only by such a table.
+
+  A section that does not read, or whose `static` names no script of the manifest, fails the project's step
+  with why.
 - **A project of its own** is a directory carrying its own package manifest and the lockfile a declared
   language names (`docs/testbed.md`, 「Languages」) that the root workspace does not list; a
   repository declaring no such language has none to find. Projects nest: a directory carrying the two
@@ -37,8 +48,8 @@
   failed stands for the whole check (`docs/suite.md`, 「What failed runs once more」). A project whose
   manifest gives none fails every run that selects it. The project's
   test files are run by that script and by nothing else of the testbed's, apart from the browser files
-  it declares: a script that stops at the static check leaves them run nowhere (`docs/suite.md`, 「Which
-  files run」).
+  it declares and the change check of a narrowed project: a script that stops at the static check leaves
+  them run nowhere in the suite (`docs/suite.md`, 「Which files run」).
 - **A tool checked by its manifest** is a folder under the declared tools directory that no crate,
   package or project holds, declared by its own manifest, whose check command runs inside the folder.
   A manifest that does not read, or names no check, fails the unit.
@@ -69,6 +80,7 @@
   - a crate whose dependencies name a marked crate is marked in turn, read from `cargo metadata`.
 - **A path matching a project's `reads` marks that project** for its own check, beside whatever else marks
   the path, and claims the path as a package's `reads` does.
+- **A narrowed project is marked also where it owes a test,** wherever the changed path stands.
 - **A path inside a project of its own marks that project** for its own check and no package; so does
   the project's own path where a range moved a submodule's pin. Where projects nest, a path belongs to
   the innermost project whose directory holds it, as a path belongs to the deepest package: a path
@@ -362,7 +374,11 @@
 - **One call for a change's writing check and its first verification:** the `check` verb. In order:
   the static check's own steps for the change, then the test files the change touches, `cargo test` on
   the crates it touches itself, and the check of every tool, project and package the change reaches, a
-  step each. The test files are one step for each declared language and folder they run from
+  step each.
+- **A narrowed project the change marks runs no check script:** its `static` script is one step, and the
+  test files it owes, none where no test reaches the change, are further steps run from inside it, as the
+  repository's test files run, apart from the browser files being those its `browser` globs reach too.
+- **The test files are one step for each declared language and folder they run from**
   (`docs/suite.md`, 「Which files run」), each file handed by its path from that folder, apart from the files
   the declaration names as browser files: each of those is a step of its own, after the step of the other
   files of its language and folder, so a change's browser files run one at a time as the suite runs them
@@ -393,6 +409,11 @@
   one a `[[test.reads]]` table names whose paths a changed path matches (`docs/declaration.md`); a
   project's check runs where a changed path lies in it or matches its `reads`. A test that lists a folder
   or opens a path named any other way is reached only by that table.
+- **A narrowed project's test file runs** where it changed itself, reaches a changed file by what it imports
+  or reads by URL, or is one a `test_reads` table of the project names whose paths a changed path matches.
+  All of them run where the change touches what they all stand on: the project's `package.json`, lockfile or
+  runner's configuration, a file that configuration preloads or anything it loads, any `tsconfig*.json` or
+  `jsconfig*.json` inside the project, or the project's own path where a submodule's pin moved.
 - **A crate whose only changed paths are its test files runs those tests alone,** a step of its own for
   each test target they reach, read from `cargo metadata`; any other path of the crate, or one its `reads`
   match, runs the crate's tests whole. Both layouts of a crate's tests are read the same way:

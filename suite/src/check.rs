@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 use crate::cargo::cargo_verb_line;
 use crate::own_binary::testbed_line;
 use crate::run::{browser_file, file_groups, limit_words, script_runner};
-use crate::selection::{ChangedPaths, changed_paths, tracked_paths};
+use crate::selection::{ChangedPaths, changed_paths, glob_matches, tracked_paths};
 use crate::static_check::{CheckStep, TimedRun, run_fenced, spawn_step, static_steps};
 use crate::test_server::test_postgres;
 use crate::test_targets::TargetTests;
@@ -163,11 +163,11 @@ fn tool_step(tool: &CheckedTool) -> Step {
   }
 }
 
-// A project's own check in its folder, through the declared script run by the declared language that runs
-// scripts; where it names none, or no language runs it, a step failing with the reason.
-fn project_step(project: &OwnProject, script: &str, test: &Test) -> Step {
+// A script of a project's manifest run in its folder by the declared language that runs scripts, or the
+// reason it cannot be, as a step named by the script.
+fn script_step(project: &OwnProject, script: &str, named: bool, test: &Test) -> Step {
   let command = match script_runner(test).and_then(|runner| runner.script_command(script)) {
-    _ if !project.check => refusal(fill_marks(&SUITE.file.no_check, &[("script", script)])),
+    _ if !named => refusal(fill_marks(&SUITE.file.no_check, &[("script", script)])),
     Some(command) => command,
     None => refusal(fill_marks(&SUITE.file.no_runner, &[("script", script)])),
   };
@@ -177,6 +177,94 @@ fn project_step(project: &OwnProject, script: &str, test: &Test) -> Step {
     step: plain(&project.dir, command, vec![]),
     tests: false,
   }
+}
+
+// The steps a marked project owes: its own check whole, or where it is narrowed its static check and then the
+// test files of its the change touches; where its narrowing cannot be followed, a step failing with why.
+fn project_steps(
+  repo: &Repository,
+  project: &OwnProject,
+  tests: &[String],
+  env: &[(String, String)],
+) -> Vec<Step> {
+  let test = &repo.declaration.test;
+  let script = &repo.declaration.projects.check_script;
+
+  match &project.narrowing {
+    None => vec![script_step(project, script, project.check, test)],
+    Some(Err(why)) => vec![Step {
+      name: format!("{}/ {script}", project.dir),
+      step: plain(&project.dir, refusal(why.clone()), vec![]),
+      tests: false,
+    }],
+    Some(Ok(narrowing)) => {
+      let inside = format!("{}/", project.dir);
+      let files: Vec<String> =
+        tests.iter().filter_map(|file| file.strip_prefix(&inside)).map(str::to_owned).collect();
+      let browser: Vec<String> = project.browser.iter().map(|glob| format!("{inside}{glob}")).collect();
+      let drives =
+        |file: &str| browser_file(test, file) || browser.iter().any(|glob| glob_matches(glob, file));
+      let mut steps = vec![script_step(project, &narrowing.static_script, true, test)];
+
+      steps.extend(file_steps(repo, &project.dir, &files, &drives, env));
+      steps
+    }
+  }
+}
+
+// The steps running these test files, each a path from `base`, a folder of the checkout: one to each declared
+// language that runs some of them and folder it runs them from, and one to each browser file among them after
+// it, `drives` saying by its path from the root which those are.
+fn file_steps(
+  repo: &Repository,
+  base: &str,
+  files: &[String],
+  drives: &dyn Fn(&str) -> bool,
+  env: &[(String, String)],
+) -> Vec<Step> {
+  let test = &repo.declaration.test;
+  let mut steps = Vec::new();
+
+  for group in file_groups(&repo.root.join(base), test, files) {
+    let dir = match (base, group.dir.as_os_str().is_empty()) {
+      ("", true) => PathBuf::from("."),
+      (_, true) => PathBuf::from(base),
+      (_, false) => Path::new(base).join(&group.dir),
+    };
+    let (browser, other): (Vec<String>, Vec<String>) = group
+      .files
+      .iter()
+      .cloned()
+      .partition(|file| drives(&Path::new(base).join(&group.dir).join(file).to_string_lossy()));
+    let language = group.language;
+    let mut push = |files: &[String], name: String, browser: bool| {
+      // A browser file's runner is handed no limit of its own: a runner that ends one test of such a file takes
+      // down the browser every later test of it shares (docs/suite.md, 「How long a unit and a test may run」).
+      let limit = limit_words(language, &[], test.per_test_seconds(), browser);
+
+      if let Some(command) = language.test_command(files, &limit) {
+        let step = plain(&dir.to_string_lossy(), command, env.to_vec());
+
+        steps.push(Step {
+          name: format!("{name}{}", where_it_runs(&step.dir)),
+          step,
+          tests: true,
+        });
+      }
+    };
+
+    if !other.is_empty() {
+      push(&other, fill_marks(&SUITE.file.tests_step, &[("language", language.name())]), false);
+    }
+
+    for file in &browser {
+      let name = fill_marks(&SUITE.file.browser_step, &[("language", language.name()), ("file", file)]);
+
+      push(std::slice::from_ref(file), name, true);
+    }
+  }
+
+  steps
 }
 
 /// The steps a change owes, in the order they run: what it changes is the files `ask` names, or every path
@@ -206,40 +294,7 @@ pub fn plan(repo: &Repository, ask: &CheckAsk) -> Result<CheckPlan, String> {
   // from, and one to each browser file among them after it (docs/checks.md, 「The change check」).
   let test = &repo.declaration.test;
 
-  for group in file_groups(&repo.root, test, &touched.tests) {
-    let dir = if group.dir.as_os_str().is_empty() { Path::new(".") } else { group.dir.as_path() };
-    let (browser, other): (Vec<String>, Vec<String>) = group
-      .files
-      .iter()
-      .cloned()
-      .partition(|file| browser_file(test, &group.dir.join(file).to_string_lossy()));
-    let language = group.language;
-    let mut push = |files: &[String], name: String, browser: bool| {
-      // A browser file's runner is handed no limit of its own: a runner that ends one test of such a file takes
-      // down the browser every later test of it shares (docs/suite.md, 「How long a unit and a test may run」).
-      let limit = limit_words(language, &[], test.per_test_seconds(), browser);
-
-      if let Some(command) = language.test_command(files, &limit) {
-        let step = plain(&dir.to_string_lossy(), command, database.clone());
-
-        steps.push(Step {
-          name: format!("{name}{}", where_it_runs(&step.dir)),
-          step,
-          tests: true,
-        });
-      }
-    };
-
-    if !other.is_empty() {
-      push(&other, fill_marks(&SUITE.file.tests_step, &[("language", language.name())]), false);
-    }
-
-    for file in &browser {
-      let name = fill_marks(&SUITE.file.browser_step, &[("language", language.name()), ("file", file)]);
-
-      push(std::slice::from_ref(file), name, true);
-    }
-  }
+  steps.extend(file_steps(repo, "", &touched.tests, &|file| browser_file(test, file), &database));
 
   // The crates owing their tests whole run in one step; a crate whose only changed paths are its test files runs
   // those tests alone, a step for each target they reach.
@@ -259,7 +314,9 @@ pub fn plan(repo: &Repository, ask: &CheckAsk) -> Result<CheckPlan, String> {
   }
 
   for project in &touched.projects {
-    steps.push(project_step(project, &repo.declaration.projects.check_script, test));
+    let tests = touched.project_tests.get(&project.dir).map_or(&[][..], Vec::as_slice);
+
+    steps.extend(project_steps(repo, project, tests, &database));
   }
 
   for tool in &touched.tools {
@@ -336,6 +393,7 @@ impl<'a> CheckGoing<'a> {
   /// The check begun: its heading said, and its log begun afresh, so what stands in it is this run's own.
   pub fn start(root: &Path, plan: &'a CheckPlan, log: &Path, say: &mut dyn FnMut(&str)) -> Self {
     let words = &SUITE.check;
+    let tests = plan.touched.tests.len() + plan.touched.project_tests.values().map(Vec::len).sum::<usize>();
     let mut going = Self {
       plan,
       root: root.to_path_buf(),
@@ -353,7 +411,7 @@ impl<'a> CheckGoing<'a> {
         &[
           ("changed", &plan.changed.len()),
           ("from", &plan.from),
-          ("tests", &plan.touched.tests.len()),
+          ("tests", &tests),
           ("tested", &plan.touched.tested_crates.len()),
           ("checked", &plan.touched.checked_crates.len()),
           ("projects", &plan.touched.projects.len()),

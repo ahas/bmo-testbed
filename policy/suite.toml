@@ -178,6 +178,9 @@ test_overran = "the test {test} ran past the per-test limit of {seconds} s, so i
 # tool whose {manifest} names no {key}.
 no_check = "its manifest names no {script} script, so nothing of it could be checked"
 no_runner = "no declared language runs its {script} script, so nothing of it could be checked"
+# A project whose manifest declares the tests the change check narrows it to in a form that does not read, by
+# {why}.
+unread_narrowing = "its manifest's bmo section does not read, so nothing of it could be checked: {why}"
 # The change check's step running the touched test files of one {language}.
 tests_step = "{language} test"
 # The change check's step running one touched browser file, {file} its path from the folder it runs from.

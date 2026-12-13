@@ -3,16 +3,18 @@
 //! and the packages declaring a check it reaches.
 //! The rule is stated here once; a finer selection by a change's impact replaces this one function.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 
 use bmo_testbed_core::declaration::{Repository, TestReads};
 
 use crate::crates::workspace_crates;
+use crate::resolution::ImportGraph;
 use crate::run::test_files;
 use crate::selection::{Layout, MarkReason, glob_matches, import_graph, select_crates};
 use crate::test_targets::{TargetTests, owed_tests};
 use crate::tool_checks::{CheckedTool, package_check};
-use crate::workspace::{OwnProject, projects_marked_by};
+use crate::workspace::{Narrowing, OwnProject, project_test_files, projects_marked_by};
 
 /// What a change touches.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -27,8 +29,11 @@ pub struct Touched {
   /// The TypeScript test files it owes: each changed itself, loading a changed file, or declared in a
   /// `[[test.reads]]` table to read a changed path.
   pub tests: Vec<String>,
-  /// The projects of their own whose check it owes, each holding a changed path or declaring it reads one.
+  /// The projects of their own whose check it owes, each holding a changed path, declaring it reads one, or
+  /// narrowed and owing some of its tests.
   pub projects: Vec<OwnProject>,
+  /// The test files each narrowed project owes, by its directory, each a path from the repository's root.
+  pub project_tests: BTreeMap<String, Vec<String>>,
   /// The tools checked by their manifest whose check it owes, each holding a changed path, and the check of each
   /// package declaring one that a changed path belongs to or matches a `reads` glob of.
   pub tools: Vec<CheckedTool>,
@@ -37,6 +42,105 @@ pub struct Touched {
 // Whether any of the globs matches the path.
 fn matches_any(globs: &[String], path: &str) -> bool {
   globs.iter().any(|glob| glob_matches(glob, path))
+}
+
+// Whether a changed path is one every test of a narrowed project stands on: its manifest, a declared
+// language's lockfile, its runner's configuration, any compiler configuration inside it, its own path where a
+// submodule's pin moved, or anything a file its runner preloads reaches.
+fn moves_every_test(repo: &Repository, graph: &mut ImportGraph, dir: &str, changed: &[String]) -> bool {
+  let languages = repo.declaration.test.languages();
+  let own: Vec<String> = languages
+    .iter()
+    .flat_map(|language| language.lockfile().into_iter().chain(language.configuration_file()))
+    .chain(["package.json"])
+    .map(|name| format!("{dir}/{name}"))
+    .collect();
+  let compiler = |path: &String| {
+    let name = path.rsplit('/').next().unwrap_or_default();
+
+    path.starts_with(&format!("{dir}/"))
+      && (name.starts_with("tsconfig") || name.starts_with("jsconfig"))
+      && name.ends_with(".json")
+  };
+
+  if changed.iter().any(|path| path == dir || own.contains(path) || compiler(path)) {
+    return true;
+  }
+
+  languages.iter().filter_map(|language| language.configuration_file()).any(|name| {
+    let configuration = format!("{dir}/{name}");
+
+    preloads(&repo.root.join(&configuration)).iter().any(|named| {
+      // A path written bare names the file standing there, not a package.
+      let spelled = if repo.root.join(dir).join(named).is_file() && !named.starts_with('.') {
+        format!("./{named}")
+      } else {
+        named.clone()
+      };
+
+      graph.resolve(&configuration, &spelled).iter().any(|file| {
+        let closure = graph.closure(file);
+
+        changed.iter().any(|path| closure.reaches(path))
+      })
+    })
+  })
+}
+
+// What a runner's configuration preloads ahead of its tests, for every run and for a test run alone.
+fn preloads(configuration: &Path) -> Vec<String> {
+  let Some(read) = std::fs::read_to_string(configuration)
+    .ok()
+    .and_then(|text| toml::from_str::<toml::Table>(&text).ok())
+  else {
+    return Vec::new();
+  };
+  let named = |value: Option<&toml::Value>| match value {
+    Some(toml::Value::String(one)) => vec![one.clone()],
+    Some(toml::Value::Array(many)) => {
+      many.iter().filter_map(|one| one.as_str().map(str::to_owned)).collect()
+    }
+    _ => Vec::new(),
+  };
+  let mut all = named(read.get("preload"));
+
+  all.extend(named(read.get("test").and_then(|test| test.get("preload"))));
+  all
+}
+
+// The test files a narrowed project owes: all of them where the change moves what they all stand on, or else
+// each changed itself, declared to read a changed path, or loading a changed file.
+fn narrowed_tests(
+  repo: &Repository,
+  layout: &Layout,
+  graph: &mut ImportGraph,
+  project: &OwnProject,
+  narrowing: &Narrowing,
+  changed: &[String],
+) -> Vec<String> {
+  let files = project_test_files(&repo.root, project, &layout.projects, narrowing);
+
+  if moves_every_test(repo, graph, &project.dir, changed) {
+    return files;
+  }
+
+  let reaching: Vec<Vec<String>> = narrowing
+    .test_reads
+    .iter()
+    .filter(|one| changed.iter().any(|path| matches_any(&one.paths, path)))
+    .map(|one| one.files.iter().map(|glob| format!("{}/{glob}", project.dir)).collect())
+    .collect();
+
+  files
+    .into_iter()
+    .filter(|file| {
+      changed.contains(file) || reaching.iter().any(|globs| matches_any(globs, file)) || {
+        let closure = graph.closure(file);
+
+        changed.iter().any(|path| closure.reaches(path))
+      }
+    })
+    .collect()
 }
 
 // Whether a crate was marked for a path of its own rather than through another crate or the workspace's
@@ -70,18 +174,29 @@ pub fn touched(repo: &Repository, changed: &[String]) -> Touched {
         .filter_map(package_check),
     )
     .collect();
+  let changed_set: HashSet<&String> = changed.iter().collect();
+  let mut graph = import_graph(root, &layout);
+  let project_tests: BTreeMap<String, Vec<String>> = layout
+    .projects
+    .iter()
+    .filter_map(|one| {
+      let narrowing = one.narrowing.as_ref()?.as_ref().ok()?;
+      let tests = narrowed_tests(repo, &layout, &mut graph, one, narrowing, changed);
+
+      (!tests.is_empty()).then(|| (one.dir.clone(), tests))
+    })
+    .collect();
   let projects = layout
     .projects
     .iter()
     .filter(|one| {
-      changed
-        .iter()
-        .any(|path| projects_marked_by(&layout.projects, path).iter().any(|marked| marked.dir == one.dir))
+      project_tests.contains_key(&one.dir)
+        || changed
+          .iter()
+          .any(|path| projects_marked_by(&layout.projects, path).iter().any(|marked| marked.dir == one.dir))
     })
     .cloned()
     .collect();
-  let changed_set: HashSet<&String> = changed.iter().collect();
-  let mut graph = import_graph(root, &layout);
   let reaching_reads: Vec<&TestReads> = repo
     .declaration
     .test
@@ -127,6 +242,7 @@ pub fn touched(repo: &Repository, changed: &[String]) -> Touched {
     targets,
     tests,
     projects,
+    project_tests,
     tools,
   }
 }

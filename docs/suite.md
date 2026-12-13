@@ -213,7 +213,8 @@
   caller's words, with no per-test limit of the runner's own standing. A repository declaring no language that runs
   test files has none; a project's check script is run by the first declared language that runs
   package scripts.
-- **A project of its own runs its own tests,** through its check script and in no other way: the files
+- **A project of its own runs its own tests,** in a suite run through its check script and in no other way
+  (a change check may narrow them, `docs/checks.md`, 「Which tests a change runs」): the files
   inside it are none of the run's files, apart from the browser files it declares. A project whose check
   script runs no tests has its tests run nowhere, so a project holding tests runs its runner in that
   script, after its static check (`docs/checks.md`, 「Which tests a change runs」).
