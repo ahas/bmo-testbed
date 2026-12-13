@@ -1478,11 +1478,13 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   deployment the declaration the deployed commit holds and never the checkout's working tree's, found
   through this machine's registry, each at its own place under the bench root, so a path a manifest names
   resolves there as it does here, the quick checks find what they read, and a test opening a file in a
-  neighbouring checkout reads what it reads here rather than whatever an earlier run left at that place. A
-  sibling tree that does not stand here fails the step, naming it. For a run it copies
-  each tree as it stands, the same way as the open files but for what the copy there keeps, which is
-  what git ignores in the tree here, since the copy holds no repository; a tree no git repository holds
-  fails the step, since no ignore rules say what to leave out of it. For a deployment it lays no working tree: the
+  neighbouring checkout reads what it reads here rather than whatever an earlier run left at that
+  place. A sibling tree that is a link is laid at the place of the path it is named by, not the link's
+  target, as a tree a manifest names is. A sibling tree that does not stand here fails the step,
+  naming it. For a run it copies each tree as it stands, the same way as the open files but for what
+  the copy there keeps, which is what git ignores in the tree here, since the copy holds no
+  repository; a tree no git repository holds fails the step, since no ignore rules say what to leave
+  out of it. For a deployment it lays no working tree: the
   repository holding each tree is made ready at its place as the bench is, from its own reachable
   remote, pushed the head of the main branch its declaration names (`docs/declaration.md`, 「The main branch's
   head」) as `bmo-bench`, checked out detached

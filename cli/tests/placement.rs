@@ -711,6 +711,32 @@ fn a_sibling_tree_the_tests_read_is_laid_over_what_an_earlier_run_left_and_one_a
   assert_eq!(std::fs::read_to_string(copy.join("releases/pinned.tgz")).unwrap(), "the release");
 }
 
+// "a sibling tree that is a link is laid at the place of the path it is named by": a test reading through the
+// link reads there what it reads here.
+#[test]
+fn a_sibling_tree_that_is_a_link_is_laid_at_the_links_place() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let target = dir.join("elsewhere/sibling");
+  let ssh = dir.join("ssh");
+  let reads = "cmp ../sibling/releases/pinned.tgz ../sibling/releases/expected.tgz";
+
+  install(SSH, &ssh);
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n\n[test]\nsibling_trees = [\"../sibling\"]\n");
+  checkout(&target, "testbed = 0\nname = \"sibling-base\"\n");
+  std::fs::create_dir_all(target.join("releases")).unwrap();
+  std::fs::write(target.join("releases/pinned.tgz"), "the release").unwrap();
+  std::fs::write(target.join("releases/expected.tgz"), "the release").unwrap();
+  std::os::unix::fs::symlink(&target, dir.join("sibling")).unwrap();
+
+  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", reads]);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(dir.join("bench/sibling/releases/pinned.tgz").is_file());
+}
+
 // "the run knows that repository once, by the copy of the checkout found through this machine's registry ...
 // A worker's copy of that repository therefore reads the file as the primary checkout's main branch holds it":
 // a placed check run from a worktree of the shared repository, its own file changed and not reading, passes.

@@ -30,7 +30,7 @@ use bmo_testbed_core::turn::{
   Env, FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, process_env, stands_at_front, stands_next,
 };
 use bmo_testbed_core::verb::home_of;
-use bmo_testbed_deploy::expansion::{Reach, committed_tree, outside_roots, outside_roots_at};
+use bmo_testbed_deploy::expansion::{Reach, committed_tree, normalize, outside_roots, outside_roots_at};
 use bmo_testbed_suite::cargo::CACHE_PROGRAM;
 use bmo_testbed_suite::crates::checkout_target_name;
 use bmo_testbed_suite::quick::shared_versions::{main_shared_text, shared_checkout};
@@ -1625,16 +1625,19 @@ impl MachinePlacement {
       BenchFor::Run => Repository::read(checkout).ok(),
     };
 
-    // The trees its tests read by a path no manifest names, laid as a tree a manifest names is.
+    // The trees its tests read by a path no manifest names, laid as a tree a manifest names is: at the path
+    // named, a link among them, since the tests there read that path.
     for sibling in repo.iter().flat_map(|repo| &repo.declaration.test.sibling_trees) {
-      let tree = std::fs::canonicalize(checkout.join(sibling)).map_err(|why| {
+      let named = checkout.join(sibling);
+
+      std::fs::canonicalize(&named).map_err(|why| {
         fill_marks(
           &LANES.placed.sibling_absent,
           &[("tree", &sibling.to_string_lossy()), ("why", &why.to_string())],
         )
       })?;
 
-      trees.push(tree);
+      trees.push(normalize(&named));
     }
 
     if let Some(repo) = &repo

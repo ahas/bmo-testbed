@@ -900,8 +900,8 @@ fn upward(from: &Path, to: &Path) -> Option<PathBuf> {
   Some(relative)
 }
 
-// A path with its `.` and `..` taken out, an absolute path keeping its root.
-fn normalize(path: &Path) -> PathBuf {
+/// A path with its `.` and `..` taken out, no link resolved, an absolute path keeping its root.
+pub fn normalize(path: &Path) -> PathBuf {
   let mut out = PathBuf::new();
 
   for part in path.components() {
