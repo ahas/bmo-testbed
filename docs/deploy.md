@@ -1042,8 +1042,8 @@ meets first, as a console asks them.
   neither is written into the deployment's output, its record or its events. A service holding no token
   of its own answers none (`docs/declaration.md`, `[deploy.console]`): the probe then makes a credential of
   its own, one no service holds, asks with it where it would ask with the service's token, and says so on
-  one line. The contract refuses every call lacking the console's credential with a 401, so the point
-  holds a face to the same answer either way.
+  one line. A console face refuses with a 401 every call carrying neither the console's credential nor the
+  console's own key, so the point holds a face to the same answer either way.
 - **The release the manifest is held to.** The shared versions the declaration names
   (`[check.shared_versions]`) pin the release of the console layer every console and bundle builds on, by
   its version, its packed file and the file's sha256, and list the earlier releases it stays compatible
