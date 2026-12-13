@@ -19,6 +19,7 @@ pub mod once_more;
 pub mod own_binary;
 pub mod prune;
 pub mod quick;
+pub mod resolution;
 pub mod run;
 pub mod selection;
 pub mod set;

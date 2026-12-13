@@ -78,11 +78,27 @@
 - **The changed paths** are the commits of the range the caller names, with every file in the working
   tree that is modified or not yet tracked. With no range the run takes everything.
 - **The run says why.** Its first lines name every marked unit and the rule that marked it.
-- **An import is followed** where it names a file by a relative path, or by the name of a workspace
-  package and a module inside it: a package the root's workspaces list, or one a project of its own lists
-  in its own manifest. An alias a configuration defines names nothing followed.
-- **What it cannot see:** a launch whose path is assembled from pieces, and an import no static reading
-  finds. The daily whole run catches both (`docs/suite.md`).
+- **An import is followed** to the checkout's files, however deep, where it names one by:
+  - a relative path;
+  - the name of a workspace package, alone or with a subpath, read through the package's `exports` under
+    every condition, or its entry or the path inside it where it has none: a package the root's workspaces
+    list, or one a project of its own lists in its own manifest;
+  - an alias of a `tsconfig.json` or `jsconfig.json`: `paths` and `baseUrl`, with what `extends` reads in,
+    from the configuration nearest the importing file, and where that one names no standing file, from every
+    `tsconfig*.json` and `jsconfig*.json` of the checkout, so an alias holds though the configuration a
+    framework generates is not yet made.
+- **An import of types alone is not followed,** since the runtime strips it, except in a single-file
+  component, whose compiler may read such a type to build the component's properties.
+- **A URL built against a module's own address,** `new URL(…, import.meta.url)`, names what it reads:
+  - a file, which is followed as an import is;
+  - a folder, or a template's folder before the first thing put into it: a change to any path under it
+    reaches the module, and what stands in it is not followed;
+  - where the path is not spelled there, every relative path the module spells.
+- **A name no file stands for still reaches** every path it would have been found at, so taking a file away
+  reaches what names it.
+- **What it cannot see:** a launch whose path is assembled from pieces, an import whose name or a path no
+  static reading finds, such as one joined from a folder's path, and a module a framework loads with no
+  import. The daily whole run catches them (`docs/suite.md`).
 
 ## The static check
 
@@ -373,10 +389,10 @@
   counts as changed.
 - **What it touches is one function's answer:** a crate a changed path belongs to or declares it reads
   is tested, and it and every crate depending on it are checked; a test file runs where it changed
-  itself, loads a changed file through its imports, or is one a `[[test.reads]]` table names whose
-  paths a changed path matches (`docs/declaration.md`); a project's check runs where a changed path lies
-  in it or matches its `reads`. A test that reads files by listing a folder or
-  opening a path names no import, so only that table reaches it.
+  itself, reaches a changed file by what it imports or reads by URL (「Which tests a change runs」), or is
+  one a `[[test.reads]]` table names whose paths a changed path matches (`docs/declaration.md`); a
+  project's check runs where a changed path lies in it or matches its `reads`. A test that lists a folder
+  or opens a path named any other way is reached only by that table.
 - **A crate whose only changed paths are its test files runs those tests alone,** a step of its own for
   each test target they reach, read from `cargo metadata`; any other path of the crate, or one its `reads`
   match, runs the crate's tests whole. Both layouts of a crate's tests are read the same way:

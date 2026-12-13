@@ -2,7 +2,7 @@
 //! change runs」). The packages and what each declares are read from the checkout's own package files and its
 //! declaration; this module holds the rule and no list of packages.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use bmo_testbed_core::declaration::Repository;
@@ -11,7 +11,7 @@ use bmo_testbed_core::policy::suite::SUITE;
 
 use crate::crates::{CrateDeclaration, is_cargo_path, is_workspace_path, owning_crate, workspace_crates};
 use crate::files::checkout_files;
-use crate::imports::{CODE_EXTENSIONS, WorkspacePackage, module_specifiers, resolve_import};
+use crate::resolution::{ImportGraph, WorkspacePackage};
 use crate::run::file_languages;
 use crate::tool_checks::{CheckedTool, checked_tool_of, checked_tools};
 use crate::workspace::{
@@ -243,16 +243,10 @@ pub fn glob_matches(pattern: &str, path: &str) -> bool {
   })
 }
 
-/// The files one file loads, itself included, followed through every import this reading can resolve: a
-/// relative path, or the name and module of a workspace package, the root's or one a project of its own
-/// lists. `cache` is shared across the launched files of one selection.
-pub fn import_closure(
-  root: &Path,
-  file: &str,
-  layout: &Layout,
-  cache: &mut HashMap<String, Vec<String>>,
-) -> Vec<String> {
-  let packages: Vec<WorkspacePackage> = layout
+/// The graph of the checkout's imports, over the workspace packages the root lists and those a project of
+/// its own does.
+pub fn import_graph<'a>(root: &'a Path, layout: &Layout) -> ImportGraph<'a> {
+  let packages = layout
     .packages
     .iter()
     .map(|one| WorkspacePackage {
@@ -261,33 +255,8 @@ pub fn import_closure(
     })
     .chain(layout.project_packages.iter().cloned())
     .collect();
-  let mut seen: Vec<String> = Vec::new();
-  let mut waiting = vec![file.to_owned()];
 
-  while let Some(next) = waiting.pop() {
-    if seen.contains(&next) {
-      continue;
-    }
-    seen.push(next.clone());
-
-    let named = cache.entry(next.clone()).or_insert_with(|| {
-      let read = CODE_EXTENSIONS
-        .iter()
-        .any(|extension| next.ends_with(extension))
-        .then(|| std::fs::read_to_string(root.join(&next)).ok())
-        .flatten()
-        .unwrap_or_default();
-
-      module_specifiers(&next, &read)
-        .into_iter()
-        .filter_map(|spec| resolve_import(root, &next, &spec, &packages))
-        .collect()
-    });
-
-    waiting.extend(named.iter().cloned());
-  }
-
-  seen
+  ImportGraph::new(root, packages)
 }
 
 // A mark set down: the reason kept, and the name passed on to dependents where the mark passes.
@@ -483,8 +452,7 @@ pub fn select_packages(root: &Path, layout: &Layout, changed: &[String]) -> Sele
 
   // A launched file is reached by a change to itself or to anything it loads, and a launched crate by a
   // change anywhere inside its directory.
-  let mut cache = HashMap::new();
-  let touched: HashSet<&String> = in_repository.iter().collect();
+  let mut graph = import_graph(root, layout);
 
   for one in &layout.packages {
     for launched in &one.runs {
@@ -493,9 +461,11 @@ pub fn select_packages(root: &Path, layout: &Layout, changed: &[String]) -> Sele
         Some(found) => {
           in_repository.iter().find(|path| path.starts_with(&format!("{}/", found.dir))).cloned()
         }
-        None => import_closure(root, launched, layout, &mut cache)
-          .into_iter()
-          .find(|path| touched.contains(path)),
+        None => {
+          let closure = graph.closure(launched);
+
+          in_repository.iter().find(|path| closure.reaches(path)).cloned()
+        }
       };
 
       if let Some(path) = reached {

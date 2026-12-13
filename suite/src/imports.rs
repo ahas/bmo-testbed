@@ -1,14 +1,13 @@
-//! What a module of the checkout loads, read off its source by oxc (docs/checks.md, 「Which tests a change
+//! What a module of the checkout names, read off its source by oxc (docs/checks.md, 「Which tests a change
 //! runs」): every module it names by a quoted path — an `import` or `export … from`, a dynamic `import()`, a
-//! `require()` and a test's `mock.module()` — and the checkout file each one names. A single-file component's
-//! scripts are read out of it by an HTML reader first.
-
-use std::path::Path;
+//! `require()` and a test's `mock.module()` — and every path it builds a URL to against its own address. A
+//! single-file component's scripts are read out of it by an HTML reader first. What those names stand for in
+//! the checkout is the resolution module's.
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
   Argument, CallExpression, ExportAllDeclaration, ExportFromDeclaration, Expression, ImportDeclaration,
-  ImportExpression,
+  ImportExpression, NewExpression, StringLiteral,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
@@ -16,9 +15,6 @@ use oxc_span::SourceType;
 
 /// The extensions a code file of the checkout is read under.
 pub const CODE_EXTENSIONS: [&str; 6] = [".ts", ".tsx", ".mts", ".js", ".mjs", ".vue"];
-
-// The extensions an import may leave off, in the order a bare path is tried against them.
-const LEFT_OFF: [&str; 5] = [".ts", ".tsx", ".mts", ".js", ".mjs"];
 
 /// A string a source spells out whole: a literal, or a template with nothing put into it.
 pub fn spelled<'a>(expression: &Expression<'a>) -> Option<String> {
@@ -33,43 +29,89 @@ pub fn spelled<'a>(expression: &Expression<'a>) -> Option<String> {
   }
 }
 
-#[derive(Default)]
-struct Specifiers {
-  found: Vec<String>,
-  // Imports and re-exports of types alone left out, as the runtime strips them before it loads anything.
-  values_only: bool,
+/// What a module's code names, each name once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Loads {
+  /// The modules it loads, as it names them.
+  pub modules: Vec<String>,
+  /// The paths, from the module's own folder, of the files and folders it builds a URL to against its own
+  /// address. One ending in `/` names a folder.
+  pub paths: Vec<String>,
 }
 
-impl Specifiers {
-  fn add(&mut self, spec: String) {
-    if !self.found.contains(&spec) {
-      self.found.push(spec);
+fn add(found: &mut Vec<String>, name: &str) {
+  if !found.iter().any(|one| one == name) {
+    found.push(name.to_owned());
+  }
+}
+
+#[derive(Default)]
+struct Reading {
+  loads: Loads,
+  // Imports and re-exports of types alone left out, as the runtime strips them before it loads anything.
+  values_only: bool,
+  // Every relative path the source spells anywhere, and whether it builds a URL from one it does not.
+  relative: Vec<String>,
+  computed: bool,
+}
+
+// Whether an expression is `import.meta.url`.
+fn own_address(expression: &Expression<'_>) -> bool {
+  matches!(expression, Expression::StaticMemberExpression(member)
+    if member.property.name == "url" && matches!(member.object, Expression::ImportMeta(_)))
+}
+
+impl Reading {
+  // The path a URL built against the module's own address names: the one spelled, or the folder a template
+  // spells before the first thing put into it. A URL from anything else may name any path the module spells.
+  fn url(&mut self, to: &Expression<'_>) {
+    if let Some(path) = spelled(to) {
+      // A path with a scheme, or from the filesystem's root, is none of the module's folder.
+      if !path.starts_with('/') && !path.contains(':') {
+        add(&mut self.loads.paths, &path);
+      }
+
+      return;
+    }
+
+    let folder = match to {
+      Expression::TemplateLiteral(template) => template
+        .quasis
+        .first()
+        .and_then(|quasi| quasi.value.cooked.as_ref())
+        .and_then(|start| start.rfind('/').map(|at| start[..=at].to_owned())),
+      _ => None,
+    };
+
+    match folder {
+      Some(folder) => add(&mut self.loads.paths, &folder),
+      None => self.computed = true,
     }
   }
 }
 
-impl<'a> Visit<'a> for Specifiers {
+impl<'a> Visit<'a> for Reading {
   fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
     if !(self.values_only && it.import_kind.is_type()) {
-      self.add(it.source.value.to_string());
+      add(&mut self.loads.modules, &it.source.value);
     }
   }
 
   fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
     if !(self.values_only && it.export_kind.is_type()) {
-      self.add(it.source.value.to_string());
+      add(&mut self.loads.modules, &it.source.value);
     }
   }
 
   fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
     if !(self.values_only && it.export_kind.is_type()) {
-      self.add(it.source.value.to_string());
+      add(&mut self.loads.modules, &it.source.value);
     }
   }
 
   fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
     if let Some(spec) = spelled(&it.source) {
-      self.add(spec);
+      add(&mut self.loads.modules, &spec);
     }
 
     walk::walk_import_expression(self, it);
@@ -86,14 +128,33 @@ impl<'a> Visit<'a> for Specifiers {
     };
 
     if loads && let Some(spec) = it.arguments.first().and_then(Argument::as_expression).and_then(spelled) {
-      self.add(spec);
+      add(&mut self.loads.modules, &spec);
     }
 
     walk::walk_call_expression(self, it);
   }
+
+  fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+    let mut arguments = it.arguments.iter().map(Argument::as_expression);
+
+    if matches!(&it.callee, Expression::Identifier(name) if name.name == "URL")
+      && let (Some(Some(to)), Some(Some(against))) = (arguments.next(), arguments.next())
+      && own_address(against)
+    {
+      self.url(to);
+    }
+
+    walk::walk_new_expression(self, it);
+  }
+
+  fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
+    if it.value.starts_with("./") || it.value.starts_with("../") {
+      add(&mut self.relative, &it.value);
+    }
+  }
 }
 
-fn script_specifiers(name: &str, text: &str, found: &mut Specifiers) {
+fn read_script(name: &str, text: &str, found: &mut Reading) {
   let Ok(kind) = SourceType::from_path(name) else { return };
   let allocator = Allocator::default();
   let parsed = Parser::new(&allocator, text, kind).parse();
@@ -116,82 +177,29 @@ pub(crate) fn component_scripts(text: &str) -> Vec<(String, String)> {
     .collect()
 }
 
-/// Every module a file's code names, relative or not, in the order it names them; none twice. A file that
-/// does not parse names what its parsed part names.
-pub fn module_specifiers(file: &str, text: &str) -> Vec<String> {
-  let mut found = Specifiers::default();
+/// What a file's code loads and reads by path, in the order it names them. A file that does not parse names
+/// what its parsed part names. An import of types alone loads nothing, except in a single-file component,
+/// whose compiler may read such a type to build the component's properties.
+pub fn module_loads(file: &str, text: &str) -> Loads {
+  let component = file.ends_with(".vue");
+  let mut found = Reading {
+    values_only: !component,
+    ..Reading::default()
+  };
 
-  if file.ends_with(".vue") {
+  if component {
     for (name, script) in component_scripts(text) {
-      script_specifiers(&name, &script, &mut found);
+      read_script(&name, &script, &mut found);
     }
   } else {
-    script_specifiers(file, text, &mut found);
+    read_script(file, text, &mut found);
   }
 
-  found.found
-}
-
-/// A workspace package as an import names it: its directory from the root, and its name.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorkspacePackage {
-  pub dir: String,
-  pub name: String,
-}
-
-// A path with `.` and `..` read off, as a POSIX join leaves it.
-fn normalized(path: &str) -> String {
-  let mut parts: Vec<&str> = Vec::new();
-
-  for part in path.split('/') {
-    match part {
-      "" | "." => {}
-      ".." => {
-        parts.pop();
-      }
-      part => parts.push(part),
+  if found.computed {
+    for path in &found.relative {
+      add(&mut found.loads.paths, path);
     }
   }
 
-  parts.join("/")
-}
-
-fn parent_of(file: &str) -> &str {
-  file.rfind('/').map_or("", |at| &file[..at])
-}
-
-// The file a path names the way the runtime finds it: itself, with an extension it left off, as a
-// directory's index, or a `.js` spelling of a TypeScript file.
-fn on_disk(root: &Path, path: &str) -> Option<String> {
-  let mut tries = vec![path.to_owned()];
-
-  tries.extend(LEFT_OFF.iter().map(|extension| format!("{path}{extension}")));
-  tries.extend(LEFT_OFF.iter().map(|extension| normalized(&format!("{path}/index{extension}"))));
-
-  if let Some(stem) = path.strip_suffix(".js") {
-    tries.extend([format!("{stem}.ts"), format!("{stem}.tsx")]);
-  }
-
-  tries.into_iter().find(|one| root.join(one).is_file())
-}
-
-/// The checkout file an import names, from the checkout's root, or none where it names none this reading
-/// can find: a relative path, or a workspace package's name followed by the module's path inside it. A
-/// package on the registry and an alias a configuration defines name nothing here.
-pub fn resolve_import(
-  root: &Path,
-  file: &str,
-  spec: &str,
-  packages: &[WorkspacePackage],
-) -> Option<String> {
-  if spec.starts_with("./") || spec.starts_with("../") {
-    return on_disk(root, &normalized(&format!("{}/{spec}", parent_of(file))));
-  }
-
-  let named = packages
-    .iter()
-    .filter(|one| spec.starts_with(&format!("{}/", one.name)))
-    .max_by_key(|one| one.name.len())?;
-
-  on_disk(root, &normalized(&format!("{}/{}", named.dir, &spec[named.name.len() + 1..])))
+  found.loads
 }

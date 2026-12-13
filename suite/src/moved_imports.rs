@@ -18,7 +18,8 @@ use oxc_span::SourceType;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::verbs::VERBS;
 
-use crate::imports::{component_scripts, resolve_import};
+use crate::imports::component_scripts;
+use crate::resolution::resolve_relative;
 use crate::workspace::{PackageDeclaration, git_lines, owning_package, repository_paths};
 
 // The extensions an import may leave off, which is what a file is called by where an import spells none.
@@ -318,7 +319,7 @@ pub fn import_repairs(
     let text = std::fs::read_to_string(root.join(file)).unwrap_or_default();
 
     for site in relative_imports(file, &text) {
-      if resolve_import(root, file, &site.spec, &[]).is_some() {
+      if resolve_relative(root, file, &site.spec).is_some() {
         continue;
       }
 

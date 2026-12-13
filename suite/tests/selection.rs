@@ -1,7 +1,7 @@
 //! Which units a change reaches (docs/checks.md, 「Which tests a change runs」): a module's imports read
 //! off its source by oxc, followed to the checkout's own files, and the rule over a scratch workspace.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -9,10 +9,11 @@ use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_suite::crates::{CrateDeclaration, workspace_crates};
-use bmo_testbed_suite::imports::{WorkspacePackage, module_specifiers, resolve_import};
+use bmo_testbed_suite::imports::{Loads, module_loads};
 use bmo_testbed_suite::log::failed_files_of;
+use bmo_testbed_suite::resolution::{Closure, ImportGraph, WorkspacePackage};
 use bmo_testbed_suite::selection::{
-  ChangedPaths, Layout, MarkReason, Selection, changed_paths, glob_matches, import_closure, select_crates,
+  ChangedPaths, Layout, MarkReason, Selection, changed_paths, glob_matches, import_graph, select_crates,
   select_packages, selected_tests, selection_lines, tracked_paths,
 };
 use bmo_testbed_suite::tool_checks::CheckedTool;
@@ -59,7 +60,7 @@ fn a_module_names_what_it_imports_exports_from_loads_requires_and_mocks_and_noth
   let source = r#"
     import { a } from "./a";
     import "./side";
-    import type { T } from "@sample/types/t";
+    import { type U, u } from "./mixed";
     export { b } from "../b";
     export * from "./all";
     const late = await import("./late");
@@ -71,9 +72,22 @@ fn a_module_names_what_it_imports_exports_from_loads_requires_and_mocks_and_noth
   "#;
 
   assert_eq!(
-    module_specifiers("x.ts", source),
-    ["./a", "./side", "@sample/types/t", "../b", "./all", "./late", "./old", "./mocked"]
+    module_loads("x.ts", source).modules,
+    ["./a", "./side", "./mixed", "../b", "./all", "./late", "./old", "./mocked"]
   );
+}
+
+#[test]
+fn an_import_of_types_alone_loads_nothing_except_in_a_single_file_component() {
+  let source = r#"
+    import type { T } from "./types";
+    export type { U } from "./more";
+    export type * from "./all";
+  "#;
+  let component = format!("<script setup lang=\"ts\">{source}</script>\n");
+
+  assert_eq!(module_loads("x.ts", source), Loads::default());
+  assert_eq!(module_loads("Page.vue", &component).modules, ["./types", "./more", "./all"]);
 }
 
 #[test]
@@ -86,29 +100,192 @@ const two: number = 2;
 <template><div>{{ two }}</div></template>
 "#;
 
-  assert_eq!(module_specifiers("Page.vue", source), ["./One.vue"]);
+  assert_eq!(module_loads("Page.vue", source).modules, ["./One.vue"]);
+}
+
+#[test]
+fn a_url_built_against_a_modules_own_address_names_the_path_it_spells_or_the_folder_it_starts_with() {
+  let source = r#"
+    const page = new URL("../app/page.vue", import.meta.url);
+    const beside = new URL("badge.svg", import.meta.url);
+    const app = new URL(`../app/`, import.meta.url);
+    const one = (name) => new URL(`../app/components/${name}`, import.meta.url);
+    const part = new URL(`../app/pages/part-${number}.ts`, import.meta.url);
+    const site = new URL("http://example.com/x", import.meta.url);
+    const other = new URL("../not/this", "http://example.com");
+    const unrelated = "./spelled";
+  "#;
+
+  assert_eq!(
+    module_loads("x.ts", source).paths,
+    ["../app/page.vue", "badge.svg", "../app/", "../app/components/", "../app/pages/"]
+  );
+}
+
+#[test]
+fn a_url_built_from_a_path_the_module_does_not_spell_there_may_name_any_relative_path_it_spells() {
+  let source = r#"
+    const read = (path) => new URL(path, import.meta.url);
+    await read("../app/one.ts");
+    await read("./two.vue");
+  "#;
+
+  assert_eq!(module_loads("x.ts", source).paths, ["../app/one.ts", "./two.vue"]);
+}
+
+fn package(dir: &str, name: &str) -> WorkspacePackage {
+  WorkspacePackage {
+    dir: dir.to_owned(),
+    name: name.to_owned(),
+  }
 }
 
 #[test]
 fn an_import_resolves_to_the_checkout_file_the_runtime_would_load() {
-  let root = tempfile::tempdir().unwrap();
-  let packages = [WorkspacePackage {
-    dir: "packages/util".to_owned(),
-    name: "@sample/util".to_owned(),
-  }];
+  let root = scratch(&[
+    ("scripts/run.ts", ""),
+    ("scripts/lib/index.ts", ""),
+    ("packages/util/numbers.ts", ""),
+    ("packages/util/old.ts", ""),
+  ]);
+  let mut graph = ImportGraph::new(root.path(), vec![package("packages/util", "@sample/util")]);
+  let mut found = |spec: &str| graph.resolve("scripts/run.ts", spec);
 
-  write(root.path(), "scripts/run.ts", "");
-  write(root.path(), "scripts/lib/index.ts", "");
-  write(root.path(), "packages/util/numbers.ts", "");
-  write(root.path(), "packages/util/old.ts", "");
+  assert_eq!(found("./lib"), ["scripts/lib/index.ts"]);
+  assert_eq!(found("@sample/util/numbers"), ["packages/util/numbers.ts"]);
+  assert_eq!(found("../packages/util/old.js"), ["packages/util/old.ts"]);
+  assert_eq!(found("@sample/other/thing"), Vec::<String>::new());
+  assert_eq!(found("zod"), Vec::<String>::new());
+  // A name no file stands for keeps the paths it would be found at, so taking that file away reaches it.
+  assert!(found("./gone").contains(&"scripts/gone.ts".to_owned()));
+  assert!(found("./gone").contains(&"scripts/gone/index.ts".to_owned()));
+}
 
-  let found = |spec: &str| resolve_import(root.path(), "scripts/run.ts", spec, &packages);
+#[test]
+fn a_workspace_package_is_entered_where_its_exports_say_under_every_condition() {
+  let root = scratch(&[
+    (
+      "packages/client/package.json",
+      r#"{ "name": "@sample/client", "exports": {
+        ".": { "types": "./src/types.d.ts", "default": "./src/index.ts" },
+        "./schema": "./src/schema.ts",
+        "./parts/*": "./src/parts/*.ts"
+      } }"#,
+    ),
+    ("packages/client/src/types.d.ts", ""),
+    ("packages/client/src/index.ts", ""),
+    ("packages/client/src/schema.ts", ""),
+    ("packages/client/src/parts/one.ts", ""),
+    ("packages/plain/package.json", r#"{ "name": "@sample/plain", "main": "start.ts" }"#),
+    ("packages/plain/start.ts", ""),
+  ]);
+  let packages =
+    vec![package("packages/client", "@sample/client"), package("packages/plain", "@sample/plain")];
+  let mut graph = ImportGraph::new(root.path(), packages);
+  let mut found = |spec: &str| graph.resolve("scripts/run.ts", spec);
 
-  assert_eq!(found("./lib").as_deref(), Some("scripts/lib/index.ts"));
-  assert_eq!(found("@sample/util/numbers").as_deref(), Some("packages/util/numbers.ts"));
-  assert_eq!(found("../packages/util/old.js").as_deref(), Some("packages/util/old.ts"));
-  assert_eq!(found("@sample/other/thing"), None);
-  assert_eq!(found("zod"), None);
+  assert_eq!(
+    found("@sample/client"),
+    ["packages/client/src/index.ts", "packages/client/src/types.d.ts"]
+  );
+  assert_eq!(found("@sample/client/schema"), ["packages/client/src/schema.ts"]);
+  assert_eq!(found("@sample/client/parts/one"), ["packages/client/src/parts/one.ts"]);
+  assert_eq!(found("@sample/plain"), ["packages/plain/start.ts"]);
+}
+
+// An app whose own configuration aliases its folders, and tests whose configuration extends one generated
+// into the app, which may not be made yet.
+const ALIASED: [(&str, &str); 6] = [
+  (
+    "app/tsconfig.json",
+    r##"{
+      // Comments and trailing commas are a configuration's own.
+      "compilerOptions": { "paths": { "~/*": ["./src/*"], "#shared/*": ["./shared/*"], } },
+    }"##,
+  ),
+  ("tests/tsconfig.json", r#"{ "extends": "../app/.generated/tsconfig" }"#),
+  ("app/src/page.ts", "import { one } from \"#shared/one\";\n"),
+  ("app/shared/one.ts", ""),
+  ("app/src/only.ts", ""),
+  ("tests/page.test.ts", "import \"~/page\";\n"),
+];
+
+#[test]
+fn an_alias_is_read_from_the_nearest_configuration_and_what_it_extends() {
+  let root = scratch(&ALIASED);
+
+  write(
+    root.path(),
+    "app/.generated/tsconfig.json",
+    r##"{ "compilerOptions": { "paths": {
+      "~/*": ["../src/*"],
+      "#kit/*": ["../node_modules/kit/*"],
+      "#made": ["./made"]
+    } } }"##,
+  );
+  write(root.path(), "app/.generated/made.ts", "");
+
+  let mut graph = ImportGraph::new(root.path(), Vec::new());
+
+  assert_eq!(graph.resolve("tests/page.test.ts", "~/only"), ["app/src/only.ts"]);
+  assert_eq!(graph.resolve("tests/page.test.ts", "#made"), ["app/.generated/made.ts"]);
+  assert_eq!(graph.resolve("tests/page.test.ts", "#kit/thing"), Vec::<String>::new());
+}
+
+#[test]
+fn an_alias_its_own_configuration_cannot_answer_is_asked_of_every_configuration_of_the_checkout() {
+  let root = scratch(&ALIASED);
+  let mut graph = ImportGraph::new(root.path(), Vec::new());
+
+  assert_eq!(graph.resolve("tests/page.test.ts", "~/page"), ["app/src/page.ts"]);
+  assert!(graph.resolve("tests/page.test.ts", "~/gone").contains(&"app/src/gone.ts".to_owned()));
+
+  let closure = graph.closure("tests/page.test.ts");
+
+  assert!(closure.reaches("app/src/page.ts"));
+  assert!(closure.reaches("app/shared/one.ts"));
+  assert!(!closure.reaches("app/src/only.ts"));
+}
+
+#[test]
+fn a_base_url_names_a_bare_import_and_the_folder_paths_are_read_against() {
+  let root = scratch(&[
+    (
+      "tsconfig.json",
+      r#"{ "compilerOptions": { "baseUrl": "./src", "paths": { "@/*": ["parts/*"] } } }"#,
+    ),
+    ("src/parts/one.ts", ""),
+    ("src/two.ts", ""),
+  ]);
+  let mut graph = ImportGraph::new(root.path(), Vec::new());
+
+  assert_eq!(graph.resolve("run.ts", "@/one"), ["src/parts/one.ts"]);
+  assert_eq!(graph.resolve("run.ts", "two"), ["src/two.ts"]);
+}
+
+#[test]
+fn a_file_reaches_what_it_reads_by_url_and_every_path_under_a_folder_it_reads() {
+  let root = scratch(&[
+    (
+      "tests/read.test.ts",
+      r#"
+        const page = new URL("../app/page.ts", import.meta.url);
+        const icons = new URL("../app/icons/", import.meta.url);
+        const views = new URL("../app/views", import.meta.url);
+        const removed = new URL("../app/removed", import.meta.url);
+      "#,
+    ),
+    ("app/page.ts", "import \"./part\";\n"),
+    ("app/part.ts", ""),
+    ("app/views/one.vue", ""),
+  ]);
+  let closure = ImportGraph::new(root.path(), Vec::new()).closure("tests/read.test.ts");
+  let reached = |path: &str| closure.reaches(path);
+
+  assert!(reached("app/page.ts") && reached("app/part.ts"));
+  assert!(reached("app/views/one.vue") && reached("app/views/deep/gone.vue"));
+  assert!(reached("app/icons/gone.svg") && reached("app/removed/gone.ts") && reached("app/removed.ts"));
+  assert!(!reached("app/viewsmore.ts") && !reached("app/other.ts"));
 }
 
 #[test]
@@ -488,8 +665,11 @@ mod the_rule {
     let fixture = Fixture::new();
 
     assert_eq!(
-      import_closure(fixture.root(), "client/browser/touch.ts", &fixture.layout, &mut HashMap::new()),
-      ["client/browser/touch.ts", "client/browser/page.ts"]
+      import_graph(fixture.root(), &fixture.layout).closure("client/browser/touch.ts"),
+      Closure {
+        files: ["client/browser/page.ts", "client/browser/touch.ts"].map(str::to_owned).into(),
+        folders: Default::default(),
+      }
     );
     assert_eq!(
       fixture.marked(&["scripts/edit.ts"]),

@@ -3,13 +3,13 @@
 //! and the packages declaring a check it reaches.
 //! The rule is stated here once; a finer selection by a change's impact replaces this one function.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use bmo_testbed_core::declaration::{Repository, TestReads};
 
 use crate::crates::workspace_crates;
 use crate::run::test_files;
-use crate::selection::{Layout, MarkReason, glob_matches, import_closure, select_crates};
+use crate::selection::{Layout, MarkReason, glob_matches, import_graph, select_crates};
 use crate::test_targets::{TargetTests, owed_tests};
 use crate::tool_checks::{CheckedTool, package_check};
 use crate::workspace::{OwnProject, projects_marked_by};
@@ -81,7 +81,7 @@ pub fn touched(repo: &Repository, changed: &[String]) -> Touched {
     .cloned()
     .collect();
   let changed_set: HashSet<&String> = changed.iter().collect();
-  let mut cache = HashMap::new();
+  let mut graph = import_graph(root, &layout);
   let reaching_reads: Vec<&TestReads> = repo
     .declaration
     .test
@@ -92,11 +92,11 @@ pub fn touched(repo: &Repository, changed: &[String]) -> Touched {
   let tests = test_files(repo)
     .into_iter()
     .filter(|file| {
-      changed_set.contains(file)
-        || reaching_reads.iter().any(|one| matches_any(&one.files, file))
-        || import_closure(root, file, &layout, &mut cache)
-          .iter()
-          .any(|loaded| changed_set.contains(loaded))
+      changed_set.contains(file) || reaching_reads.iter().any(|one| matches_any(&one.files, file)) || {
+        let closure = graph.closure(file);
+
+        changed.iter().any(|path| closure.reaches(path))
+      }
     })
     .collect();
 
