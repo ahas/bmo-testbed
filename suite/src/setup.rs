@@ -1,7 +1,7 @@
-//! A checkout made ready for its checks (docs/checks.md, 「The checkout's setup」): the declared
-//! `[test].setup` steps run in it where its ready mark does not match it, once however many checks start in
-//! it at a time, and judged by what they left in the working tree. The mark stands under the data root, never
-//! in the checkout.
+//! A checkout made ready for its checks (docs/checks.md, 「The checkout's setup」): the locked-package
+//! install of each project of its own and the declared `[test].setup` steps, run in it where its ready mark
+//! does not match it, once however many checks start in it at a time, and judged by what they left in the
+//! working tree. The mark stands under the data root, never in the checkout.
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -9,19 +9,45 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::languages::LANGUAGES;
-use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::suite::SUITE;
+use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::check::{Step, checkout_names, run_standing};
 use crate::static_check::{CheckStep, spawn_step};
+use crate::workspace::own_projects;
+
+/// The lines that make a checkout ready, in the order they run: for each project of its own, the install of
+/// each declared language whose lockfile stands in the project's folder, then the declared `[test].setup`
+/// lines.
+pub fn setup_lines(repo: &Repository) -> Vec<String> {
+  let languages = repo.declaration.test.languages();
+  let mut lines = Vec::new();
+
+  for project in own_projects(repo) {
+    for language in &languages {
+      if let (Some(command), Some(lockfile)) = (language.install_command(), language.lockfile())
+        && repo.root.join(&project.dir).join(lockfile).is_file()
+      {
+        let dir = shlex::try_quote(&project.dir).expect("a folder that was read holds no NUL");
+        let command = shlex::try_join(command.iter().copied()).expect("a language's own words hold no NUL");
+
+        lines.push(fill_marks(&SUITE.setup.install, &[("dir", &dir), ("command", &command)]));
+      }
+    }
+  }
+
+  lines.extend(repo.declaration.test.setup.iter().cloned());
+  lines
+}
 
 /// A checkout's setup to make ready.
 pub struct Readying<'a> {
   pub root: &'a Path,
-  /// The declared setup lines, each run with `sh -c` at the checkout's top, in order.
+  /// The setup lines, each run with `sh -c` at the checkout's top, in order.
   pub lines: &'a [String],
   pub data_root: &'a Path,
   /// Whether the steps run even where the mark says the checkout is ready, as `placed --setup` asks.
@@ -40,7 +66,7 @@ pub struct LineEnd {
 /// What making the checkout ready came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ready {
-  /// The declaration names no setup.
+  /// There is no setup line to run.
   Nothing,
   /// The checkout's mark matched it: nothing ran.
   Already,

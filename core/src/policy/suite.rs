@@ -194,6 +194,7 @@ pub struct CheckWords {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetupWords {
+  pub install: String,
   pub made: String,
   pub ready: String,
   pub none: String,

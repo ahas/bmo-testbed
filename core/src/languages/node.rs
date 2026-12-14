@@ -196,4 +196,8 @@ impl Language for Node {
   fn install_inputs(&self) -> &'static [&'static str] {
     &["package.json", "package-lock.json"]
   }
+
+  fn install_command(&self) -> Option<&'static [&'static str]> {
+    Some(&["npm", "ci"])
+  }
 }

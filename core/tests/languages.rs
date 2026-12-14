@@ -472,6 +472,17 @@ fn a_package_workspace_s_language_names_its_root_configuration_and_its_lockfile(
   }
 }
 
+// "a language that installs packages names the command installing exactly the locked ones; the others none"
+#[test]
+fn a_language_that_installs_packages_names_its_frozen_install() {
+  assert_eq!(Bun.install_command(), Some(&["bun", "install", "--frozen-lockfile"][..]));
+  assert_eq!(Node.install_command(), Some(&["npm", "ci"][..]));
+
+  for language in [&Browser as &dyn Language, &Cargo, PLAIN] {
+    assert_eq!(language.install_command(), None, "{}", language.name());
+  }
+}
+
 // "a test file runs from the nearest folder at or above it inside the repository holding its language's
 // configuration, else from the root"
 #[test]

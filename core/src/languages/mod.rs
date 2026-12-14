@@ -132,10 +132,15 @@ pub trait Language: Sync {
     None
   }
   /// The names of the tracked files, in whatever folder they stand, that its package installs read, so a
-  /// change to one calls for a checkout's declared setup to run again (docs/checks.md, 「The checkout's
-  /// setup」); none for a language that installs no packages.
+  /// change to one calls for a checkout's setup to run again (docs/checks.md, 「The checkout's setup」); none
+  /// for a language that installs no packages.
   fn install_inputs(&self) -> &'static [&'static str] {
     &[]
+  }
+  /// The command that installs a project's packages exactly as its lockfile holds them, run in the project's
+  /// folder; none for a language that installs no packages.
+  fn install_command(&self) -> Option<&'static [&'static str]> {
+    None
   }
 }
 

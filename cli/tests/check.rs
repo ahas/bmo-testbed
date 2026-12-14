@@ -467,7 +467,7 @@ fn the_change_check_sets_a_fresh_checkout_up_once() {
   let again = check();
 
   assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
-  assert_eq!(first.out.lines().next(), Some("setup: 1 declared step(s) run, the checkout is ready"));
+  assert_eq!(first.out.lines().next(), Some("setup: 1 step(s) run, the checkout is ready"));
   assert!(first.out.lines().any(|line| line.starts_with("ok alpha-step")), "{}", first.out);
   assert_eq!(again.code, 0, "{}\n{}", again.out, again.err);
   assert!(!again.out.contains("setup:"), "{}", again.out);
@@ -570,7 +570,7 @@ fn the_setup_verb_readies_a_checkout_once_and_shares_the_check_s_mark() {
   let check = ran(testbed(&gamma, &data, &["check"]).env("BMO_TESTBED_PLACED", "1"));
 
   assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
-  assert_eq!(first.out.lines().last(), Some("setup: 1 declared step(s) run, the checkout is ready"));
+  assert_eq!(first.out.lines().last(), Some("setup: 1 step(s) run, the checkout is ready"));
   assert_eq!(again.code, 0, "{}\n{}", again.out, again.err);
   assert_eq!(again.out.trim(), "setup: the checkout is ready, nothing ran");
   assert_eq!(check.code, 0, "{}\n{}", check.out, check.err);

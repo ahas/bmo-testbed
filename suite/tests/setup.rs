@@ -1,13 +1,16 @@
-//! A checkout made ready for its checks (docs/checks.md, 「The checkout's setup」): its declared setup run
-//! where its mark does not match it, once for checks started side by side, a failing or tree-changing setup
-//! said as not ready, and the mark kept outside the checkout.
+//! A checkout made ready for its checks (docs/checks.md, 「The checkout's setup」): the lines that make it
+//! ready, run where its mark does not match it, once for checks started side by side, a failing or
+//! tree-changing setup said as not ready, and the mark kept outside the checkout.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use bmo_testbed_suite::setup::{LineEnd, Ready, Readying, kept_files, ready_checkout, run_setup_line};
+use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_suite::setup::{
+  LineEnd, Ready, Readying, kept_files, ready_checkout, run_setup_line, setup_lines,
+};
 
 const INSTALL: &str = "cd kit && install";
 
@@ -100,6 +103,40 @@ impl Stand {
   fn runs(&self) -> usize {
     self.runs.load(Ordering::SeqCst)
   }
+}
+
+// The setup lines of a checkout declaring these languages, one setup step and the project `client/`.
+fn lines_of(languages: &str, project_files: &[&str]) -> Vec<String> {
+  let checkout = tempfile::tempdir().unwrap();
+  let root = checkout.path();
+  let declaration = format!(
+    "testbed = 0\n\n[test]\nlanguages = [{languages}]\nsetup = [\"{INSTALL}\"]\n\n[projects]\npaths = [\"client\"]\n"
+  );
+
+  write(root, "testbed.toml", &declaration);
+
+  for file in project_files {
+    write(root, &format!("client/{file}"), "{}\n");
+  }
+
+  git(root, &["init", "-q", "-b", "main"]);
+  setup_lines(&Repository::read(root).unwrap())
+}
+
+// "a project of its own with its language's lockfile is installed before the declared steps run"
+#[test]
+fn a_project_s_locked_packages_are_installed_before_the_declared_steps() {
+  assert_eq!(
+    lines_of("\"bun\"", &["package.json", "bun.lock"]),
+    ["cd client && bun install --frozen-lockfile", INSTALL]
+  );
+}
+
+// "no lockfile, or a lockfile of a language the declaration does not name, installs nothing"
+#[test]
+fn a_project_with_no_declared_language_s_lockfile_is_not_installed() {
+  assert_eq!(lines_of("\"bun\"", &["package.json"]), [INSTALL]);
+  assert_eq!(lines_of("\"cargo\"", &["package.json", "bun.lock"]), [INSTALL]);
 }
 
 // "a fresh checkout runs its declared setup once; one already ready runs nothing, and the mark stands under
