@@ -775,6 +775,7 @@ fn a_narrowed_project_runs_its_static_script_and_then_the_tests_the_change_touch
       "tests": ["tests/**/*.test.ts"], "static": "types", "browser": ["tests/screen/*.test.ts"] } }"#,
   );
   write(root, "site/tests/page.test.ts", "import \"../page\";\n");
+  write(root, "site/tests/more.test.ts", "import \"../page\";\n");
   write(root, "site/tests/screen/page.test.ts", "import \"../../page\";\n");
   write(root, "site/tests/other.test.ts", "console.log(0);\n");
   git(root, &["add", "-A"]);
@@ -797,7 +798,7 @@ fn a_narrowed_project_runs_its_static_script_and_then_the_tests_the_change_touch
       ("site/ types".to_owned(), words(&["bun", "run", "types"]), false),
       (
         inside(fill_marks(&SUITE.file.tests_step, &[("language", "bun")])),
-        words(&["bun", "test", "--timeout=120000", "./tests/page.test.ts"]),
+        words(&["bun", "test", "--timeout=120000", "./tests/more.test.ts", "./tests/page.test.ts"]),
         true
       ),
       (

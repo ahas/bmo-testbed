@@ -75,6 +75,11 @@ pub trait Language: Sync {
   fn test_command(&self, _files: &[String], _words: &[String]) -> Option<Vec<String>> {
     None
   }
+  /// The command that runs these test files as a package's own script runs them, the runner left to order them as
+  /// it does unasked.
+  fn own_test_command(&self, files: &[String], words: &[String]) -> Option<Vec<String>> {
+    self.test_command(files, words)
+  }
   /// The words that hand its runner a per-test limit of `seconds`, laid after the caller's `words`; none where
   /// the runner takes no such limit or the caller's words already name one.
   fn per_test_limit(&self, _words: &[String], _seconds: u64) -> Vec<String> {

@@ -169,6 +169,14 @@ impl Language for Bun {
     Some(command)
   }
 
+  // Unasked, bun runs its files one after another in one process.
+  fn own_test_command(&self, files: &[String], words: &[String]) -> Option<Vec<String>> {
+    let mut command = self.test_command(files, words)?;
+
+    command.retain(|word| word != "--parallel");
+    Some(command)
+  }
+
   // Bun takes its per-test limit in milliseconds.
   fn per_test_limit(&self, words: &[String], seconds: u64) -> Vec<String> {
     if names_flag(words, "--timeout") {

@@ -206,7 +206,7 @@ fn project_steps(
         |file: &str| browser_file(test, file) || browser.iter().any(|glob| glob_matches(glob, file));
       let mut steps = vec![script_step(project, &narrowing.static_script, true, test)];
 
-      steps.extend(file_steps(repo, &project.dir, &files, &drives, env));
+      steps.extend(file_steps(repo, &project.dir, &files, &drives, env, true));
       steps
     }
   }
@@ -214,13 +214,15 @@ fn project_steps(
 
 // The steps running these test files, each a path from `base`, a folder of the checkout: one to each declared
 // language that runs some of them and folder it runs them from, and one to each browser file among them after
-// it, `drives` saying by its path from the root which those are.
+// it, `drives` saying by its path from the root which those are. `own` runs them as their package's own script
+// does, where otherwise the runner is asked to run them side by side.
 fn file_steps(
   repo: &Repository,
   base: &str,
   files: &[String],
   drives: &dyn Fn(&str) -> bool,
   env: &[(String, String)],
+  own: bool,
 ) -> Vec<Step> {
   let test = &repo.declaration.test;
   let mut steps = Vec::new();
@@ -242,7 +244,13 @@ fn file_steps(
       // down the browser every later test of it shares (docs/suite.md, 「How long a unit and a test may run」).
       let limit = limit_words(language, &[], test.per_test_seconds(), browser);
 
-      if let Some(command) = language.test_command(files, &limit) {
+      let command = if own {
+        language.own_test_command(files, &limit)
+      } else {
+        language.test_command(files, &limit)
+      };
+
+      if let Some(command) = command {
         let step = plain(&dir.to_string_lossy(), command, env.to_vec());
 
         steps.push(Step {
@@ -294,7 +302,7 @@ pub fn plan(repo: &Repository, ask: &CheckAsk) -> Result<CheckPlan, String> {
   // from, and one to each browser file among them after it (docs/checks.md, 「The change check」).
   let test = &repo.declaration.test;
 
-  steps.extend(file_steps(repo, "", &touched.tests, &|file| browser_file(test, file), &database));
+  steps.extend(file_steps(repo, "", &touched.tests, &|file| browser_file(test, file), &database, false));
 
   // The crates owing their tests whole run in one step; a crate whose only changed paths are its test files runs
   // those tests alone, a step for each target they reach.

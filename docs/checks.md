@@ -376,8 +376,10 @@
   the crates it touches itself, and the check of every tool, project and package the change reaches, a
   step each.
 - **A narrowed project the change marks runs no check script:** its `static` script is one step, and the
-  test files it owes, none where no test reaches the change, are further steps run from inside it, as the
-  repository's test files run, apart from the browser files being those its `browser` globs reach too.
+  test files it owes, none where no test reaches the change, are further steps run from inside it as its own
+  check runs them, the runner ordering them as it does unasked, apart from the browser files being those its
+  `browser` globs reach too. Bun so runs them one after another in one process, which the project's tests are
+  written for: side by side they would share a database server's connections and the machine's processor.
 - **The test files are one step for each declared language and folder they run from**
   (`docs/suite.md`, 「Which files run」), each file handed by its path from that folder, apart from the files
   the declaration names as browser files: each of those is a step of its own, after the step of the other

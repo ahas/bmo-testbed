@@ -389,6 +389,10 @@ fn a_file_language_names_runs_and_checks_its_own() {
     Bun.test_command(&two, &[]),
     Some(words(&["bun", "test", "--parallel", "--timeout", "0", "./a.test.ts", "./b.test.ts"]))
   );
+  assert_eq!(
+    Bun.own_test_command(&two, &[]),
+    Some(words(&["bun", "test", "--timeout", "0", "./a.test.ts", "./b.test.ts"]))
+  );
   assert_eq!(Bun.script_command("check"), Some(words(&["bun", "run", "check"])));
 
   let js = words(&["a.test.mjs"]);
