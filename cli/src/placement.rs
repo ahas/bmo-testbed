@@ -34,6 +34,7 @@ use bmo_testbed_deploy::expansion::{Reach, committed_tree, normalize, outside_ro
 use bmo_testbed_suite::cargo::CACHE_PROGRAM;
 use bmo_testbed_suite::crates::checkout_target_name;
 use bmo_testbed_suite::quick::shared_versions::{main_shared_text, shared_checkout};
+use bmo_testbed_suite::setup::setup_lines;
 use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -2393,7 +2394,7 @@ impl MachinePlacement {
   /// A change check over several checkouts placed on the machine as one run (docs/boundary.md, 「Placement」):
   /// the machine waited for and its testbed brought to the live release once, every checkout made ready at its
   /// own place under the bench root at its `HEAD` with its open files, the trees they read laid beside them once,
-  /// each checkout's declared setup run in its own bench, and the set run in the first checkout's bench as the
+  /// each checkout's setup run in its own bench, and the set run in the first checkout's bench as the
   /// testbed's change check there. None where it did not go, as for one run. It says it still runs as one run
   /// does.
   fn placed_set(&self, ask: &SetAsk<'_>, last: bool) -> Option<u8> {
@@ -2450,10 +2451,9 @@ impl MachinePlacement {
 
     // The first checkout's setup runs with the set; every other one's in its own bench before it.
     for (checkout, bench) in ask.checkouts.iter().zip(&benches).skip(1) {
-      let declares_setup =
-        Repository::read(checkout).is_ok_and(|repo| !repo.declaration.test.setup.is_empty());
+      let has_setup = Repository::read(checkout).is_ok_and(|repo| !setup_lines(&repo).is_empty());
 
-      if declares_setup {
+      if has_setup {
         let code = self.ended_there(&knowing(bench), &[SETUP_ALONE.to_owned()], None, heard)?;
 
         if code != 0 {

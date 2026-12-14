@@ -396,8 +396,8 @@
   path assembled from pieces, or an import no static reading finds, is a dependency no declaration
   names. Once a day every test runs regardless, so such a gap costs at most a day.
 - **What it is:** the `full` verb puts a detached worktree of its own on the main branch's head, sets
-  it up with the repository's declared setup, runs the static check, and runs every unit through the
-  suite, waiting its turn like any other run.
+  it up with the checkout's setup (`docs/checks.md`, 「The checkout's setup」), runs the static check, and
+  runs every unit through the suite, waiting its turn like any other run.
   - **Its setup lays the trees outside the repository first.** Every tree the workspace at the head
     names by a path outside the repository, and every tree those name in turn, is laid as a deployment
     lays them beside its build tree (`docs/deploy.md`, 「The releases」), as a link into a detached
@@ -411,7 +411,7 @@
     worktrees stand in the tree's own folder of committed trees, its name with `-trees` after it, apart
     from a deployment's. A tree already standing at that path that is neither a link nor a folder of
     links is left as it is. A sibling tree that does not stand beside the checkout, that no repository
-    holds, or whose main branch does not stand fails the setup, naming it. The declared setup commands
+    holds, or whose main branch does not stand fails the setup, naming it. The checkout's setup lines
     run after, in the tree.
   - The tree stands at the checkout's own absolute path inside `full-check` beside the repository's
     deploy tree, as the build tree stands inside `deploy-expand`, so every tree laid for it stands inside
@@ -466,13 +466,13 @@
     --commit` answers, the repository is skipped: nothing of it runs.
   - **Otherwise it runs the repository's whole suite at that commit** in the repository's own tree of the
     daily whole run, never the person's working checkout: the tree is put on the commit, cleared of
-    whatever an earlier run left untracked and set up by the declared setup, exactly as 「The daily whole
+    whatever an earlier run left untracked and set up by the checkout's setup, exactly as 「The daily whole
     run」 puts it, its sibling trees laid beside it, and every unit runs through that tree's suite, units a
     round never started run again by name. No static check runs: the round is there for the suite. So a
-    repository's suite stands on its tracked files, its sibling trees, its declared setup and what each
+    repository's suite stands on its tracked files, its sibling trees, its setup and what each
     project's own check readies, and on nothing a check step makes: a built output its tests read or a
-    package install they need is a setup command (`docs/declaration.md`, `setup`). Each suite takes the machine's turn like
-    any run, so the round waits behind whatever holds the wide lane and runs one repository at a time.
+    package install they need beyond a project's locked packages is a setup command
+    (`docs/declaration.md`, `setup`). Each suite takes the machine's turn like any run, so the round waits behind whatever holds the wide lane and runs one repository at a time.
   - The suite writes its test run into the record as every run does, whole and from a clean tree, so a
     whole run that passed is the one `passed --commit` answers from then on, and the next round skips it.
   - It holds the repository's lock of the daily whole run while it uses that tree, so the two never stand

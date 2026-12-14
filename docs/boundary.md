@@ -48,7 +48,7 @@ release. The version rules at the end are over this document.
 | 1 | Ran and failed: a test, a check, a step, a deployment |
 | 2 | Refused: words that do not read, a declaration that does not read or names another major, a change that cannot be read, an environment naming neither `BMO_DATA_DIR` nor `HOME`, or no `HOME` where the act reads a place under it (「The environment」), a refusal a verb names |
 | 3 | `status --free`: the machine is loaded past its share, so it takes no run (「`status`」); `install`: the install waits for input (`docs/install.md`) |
-| 75 | Not run: the harness it waited for went away before the turn came, or the placement endpoint's stream ended with no result; `wait`: a bound that ran out while its thing was still going, or a run that ended never run. Run the same command again. `check` and `placed --setup`: the declared setup failed, so nothing was tested; its line names the step and why, and the declaration or the checkout is mended before the command runs again |
+| 75 | Not run: the harness it waited for went away before the turn came, or the placement endpoint's stream ended with no result; `wait`: a bound that ran out while its thing was still going, or a run that ended never run. Run the same command again. `check` and `placed --setup`: the checkout's setup failed, so nothing was tested; its line names the step and why, and the declaration or the checkout is mended before the command runs again |
 | 124 | Ended as hung: the command holding a lane's turn neither wrote nor worked for the silence limit (`docs/testbed.md`, 「A holder whose command falls silent lets go」) |
 | any other | `run` only: the command's own exit code, passed through |
 
@@ -82,8 +82,8 @@ bmo-testbed placed [--setup] [--tied] [--checkout <path>…] [--dir <path>] -- <
 ```
 
 - The far side of a placed run (「Placement」): run in the bench by the placing machine over `ssh`.
-  With `--setup` it first runs the declared `[test].setup` steps in the bench, in order, so a fresh
-  bench holds what its check and its run read, as the change check sets a checkout up (`docs/checks.md`,
+  With `--setup` it first runs the checkout's setup in the bench, each project's locked-package install and
+  then the declared `[test].setup` steps, in order, so a fresh bench holds what its check and its run read, as the change check sets a checkout up (`docs/checks.md`,
   「The checkout's setup」), every time it is asked and marking the bench ready, so the check run there sets
   up nothing again; a step that fails, or a setup that changes what git does not ignore, exits 75 with a line
   naming it. It then
@@ -457,12 +457,13 @@ bmo-testbed template make|drop|sweep <name>
 bmo-testbed setup [--always]
 ```
 
-- Makes the checkout it is run in ready by the declaration's `[test].setup` lines, exactly as a change check
-  makes it ready before its first step (`docs/checks.md`, 「The checkout's setup」): the same mark, the same
-  lock, the same refusal of a setup that changes what git tracks. A checkout whose mark matches runs nothing,
+- Makes the checkout it is run in ready by its setup lines, each project's locked-package install and then
+  the declaration's `[test].setup` lines, exactly as a change check makes it ready before its first step
+  (`docs/checks.md`, 「The checkout's setup」): the same mark, the same lock, the same refusal of a setup that changes what git tracks. A checkout whose mark matches runs nothing,
   and `--always` runs the lines regardless.
 - It is how a worktree made for a job is installed before the job's first turn, so the job's dependency
-  installs are the repository's own declaration and the first check after them runs no setup again.
+  installs are its projects' lockfiles and the repository's own declaration, and the first check after them
+  runs no setup again.
 - Says one line, `setup: ...`, of what it came to, and exits 0 ready, 75 where the checkout could not be made
   ready, the failing line and its output's last lines on standard error.
 
@@ -481,7 +482,7 @@ bmo-testbed check dashes <file…> [--write]
 ```
 
 - With no part named, the change check (`docs/checks.md`, 「The change check」): exits 1 where any step
-  failed, 2 where the change could not be read, and 75 where the checkout's declared setup, run first where
+  failed, 2 where the change could not be read, and 75 where the checkout's setup, run first where
   the checkout is not ready (`docs/checks.md`, 「The checkout's setup」), failed or changed what git does not
   ignore: nothing is tested, the lines on standard error open `setup FAILED, nothing was tested:` and name the
   step, how it ended and its last output, and a `--json` command run carries 75 and no log. A setup that ran
@@ -1412,8 +1413,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **The set is laid in one bench and run there by one `ssh` command:** every checkout made ready at its own
   place under the bench root, its commit with its open files over it, and every tree any of them reads by a
   path laid beside them once; a tree whose place is one of the set's checkouts is that checkout and is not
-  copied over it. A checkout whose declaration names `[test].setup` steps has them run in its own bench
-  through the `placed` verb's `--setup`; the set then runs through the `placed` verb in the first
+  copied over it. A checkout with a setup line, a project to install or a `[test].setup` step, has its setup
+  run in its own bench through the `placed` verb's `--setup`; the set then runs through the `placed` verb in the first
   checkout's bench, as the testbed's change check there over every checkout by its path from that bench,
   knowing every bench and tree laid. It stands here as one placed run, under the first checkout.
 - **In the crates the placement is a trait** in `core` with two methods. The first is asked with the run's
@@ -1651,7 +1652,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **The caller makes the bench ready** the way it does for a placed machine, at the path the answer
   names, its open files copied over.
 - **The run address is an event stream,** asked once the bench is ready, which runs the bench's
-  declared setup at the bench's top and the command in the folder `directory` names, in that machine's
+  setup at the bench's top and the command in the folder `directory` names, in that machine's
   own turn. Each `output` event's data is one line of the run's output, which the caller writes to its
   standard error; one `result` event's data is one JSON object with `line`, the testbed's result line,
   which the caller writes to its standard output, and `code`, the exit code it ends with.

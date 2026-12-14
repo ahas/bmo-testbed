@@ -364,10 +364,11 @@ placed = """
 usage: {verb} placed [--setup] [--tied] [--checkout <path>…] [--dir <path>] -- <command…>
 
 The far side of a run another machine placed here (docs/boundary.md): run in the bench by that
-machine over ssh. With --setup the declared setup steps run first, in order; the words then run as
-a command of their own, marked so they are never placed again, and this verb ends with their code.
+machine over ssh. With --setup the checkout's setup runs first: each project's locked-package install,
+then the declared [test].setup steps. The words then run as a command of their own, marked so they
+are never placed again, and this verb ends with their code.
 
---setup     the declared [test].setup steps first, in the bench
+--setup     the checkout's setup first, in the bench
 --tied      everything it runs ended once its standard input ends, which the caller holds open
 --checkout  a checkout the run knows here, the bench and each tree copied beside it; named once each
 --dir       the folder of the bench the command runs in, from its top; exits 2 where the bench holds none"""

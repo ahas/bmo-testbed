@@ -6,7 +6,7 @@ use bmo_testbed_cli::words::CheckPart;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::turn::Env;
 
-use crate::stand::{checkout, git, ran, testbed};
+use crate::stand::{checkout, git, install, ran, testbed};
 
 fn words(given: &[&str]) -> Vec<String> {
   given.iter().map(|one| (*one).to_owned()).collect()
@@ -576,6 +576,57 @@ fn the_setup_verb_readies_a_checkout_once_and_shares_the_check_s_mark() {
   assert_eq!(check.code, 0, "{}\n{}", check.out, check.err);
   assert!(!check.out.contains("setup:"), "{}", check.out);
   assert_eq!(std::fs::read_to_string(&counted).unwrap(), "run\n");
+}
+
+// "a project's locked packages are installed by the checkout's setup, with no step declared": the change check,
+// `setup` and `placed --setup` make the same list, so one's mark readies the others
+#[test]
+fn a_project_s_locked_packages_are_installed_wherever_a_checkout_is_set_up() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let epsilon = dir.join("epsilon");
+  let data = dir.join("data");
+  let installed = dir.join("installed");
+  let bin = dir.join("bin");
+
+  std::fs::create_dir_all(&bin).unwrap();
+  install(
+    &format!(
+      "#!/bin/sh\n[ \"$1\" = install ] || exit 0\necho \"$PWD $*\" >> '{}'\nmkdir -p node_modules\n",
+      installed.display()
+    ),
+    &bin.join("bun"),
+  );
+  set_checkout(
+    &epsilon,
+    "testbed = 0\n\n[test]\nlanguages = [\"bun\"]\n\n[projects]\npaths = [\"client\"]\n",
+  );
+  std::fs::create_dir_all(epsilon.join("client")).unwrap();
+  std::fs::write(epsilon.join("client/package.json"), "{\"scripts\": {\"check\": \"true\"}}\n").unwrap();
+  std::fs::write(epsilon.join("client/bun.lock"), "{}\n").unwrap();
+  std::fs::write(epsilon.join(".gitignore"), "node_modules/\n").unwrap();
+  git(&epsilon, &["add", "."]);
+  git(&epsilon, &["commit", "-q", "-m", "a project"]);
+
+  let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+  let run =
+    |args: &[&str]| ran(testbed(&epsilon, &data, args).env("PATH", &path).env("BMO_TESTBED_PLACED", "1"));
+  let line = format!("{} install --frozen-lockfile\n", epsilon.join("client").display());
+
+  let checked = run(&["check"]);
+
+  assert_eq!(checked.code, 0, "{}\n{}", checked.out, checked.err);
+  assert_eq!(checked.out.lines().next(), Some("setup: 1 step(s) run, the checkout is ready"));
+  assert_eq!(std::fs::read_to_string(&installed).unwrap(), line);
+
+  let ready = run(&["setup"]);
+
+  assert_eq!(ready.out.trim(), "setup: the checkout is ready, nothing ran", "{}", ready.err);
+
+  let placed = run(&["placed", "--setup", "--", "true"]);
+
+  assert_eq!(placed.code, 0, "{}\n{}", placed.out, placed.err);
+  assert_eq!(std::fs::read_to_string(&installed).unwrap(), line.repeat(2));
 }
 
 // "a setup that fails ends 75 with the line and how it ended"

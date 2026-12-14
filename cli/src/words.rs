@@ -49,7 +49,7 @@ pub enum Verb {
   /// 「`wait`」).
   Wait(WaitArgs),
   Template(TemplateArgs),
-  /// The checkout's declared setup run where its ready mark does not match it (docs/boundary.md, 「`setup`」).
+  /// The checkout's setup run where its ready mark does not match it (docs/boundary.md, 「`setup`」).
   Setup(SetupArgs),
   Check(CheckArgs),
   Imports(ImportsArgs),
@@ -309,7 +309,7 @@ pub enum CrateTestsWord {
 
 #[derive(Debug, Args)]
 pub struct PlacedArgs {
-  /// The declared setup steps first.
+  /// The checkout's setup first.
   #[arg(long)]
   pub setup: bool,
   /// Everything it runs ended once its standard input ends, which the caller holds open while it waits.

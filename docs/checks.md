@@ -42,9 +42,8 @@
   declares itself by its two files, unless the declaration
   turns discovery off or names its projects (`docs/declaration.md`). It names its own check: the
   `check` script of its manifest, run inside it, its static check and its tests together, readying the
-  project first: the testbed itself installs nothing in a project, so the check installs the project's
-  locked packages. Its tests are the script's last step, and every step ends the script where it fails,
-  so a check whose tests ran passed every step before them and a run once more of the files that
+  project first, its locked packages among that. Its tests are the script's last step, and every step
+  ends the script where it fails, so a check whose tests ran passed every step before them and a run once more of the files that
   failed stands for the whole check (`docs/suite.md`, 「What failed runs once more」). A project whose
   manifest gives none fails every run that selects it. The project's
   test files are run by that script and by nothing else of the testbed's, apart from the browser files
@@ -464,9 +463,14 @@
 
 ## The checkout's setup
 
-- **A checkout is set up before its first step,** wherever a change check has a step to run in it: the
-  declaration's `[test].setup` lines run at its top in order, each with `sh -c`, as a step that runs where it
-  stands, watched for silence and said once a minute while it runs. A fresh worktree made for a job is checked as a checkout long worked in is.
+- **A checkout is set up before its first step,** wherever a change check has a step to run in it: its setup
+  lines run at its top in order, each with `sh -c`, as a step that runs where it stands, watched for silence
+  and said once a minute while it runs. A fresh worktree made for a job is checked as a checkout long worked
+  in is.
+- **The setup lines are the projects' installs, then the declared steps.** For each project of its own, each
+  declared language whose lockfile stands in the project's folder installs exactly the locked packages there
+  (Bun by `bun install --frozen-lockfile`, Node by `npm ci`), so no declaration names them; the
+  declaration's `[test].setup` lines follow. The root workspace's packages are a declared step's.
 - **A ready checkout runs nothing.** Once every line passes, a mark kept under the data root's `testbed/`,
   named by the checkout as its log is, records what the setup was run against: its lines and the content of
   every tracked file named as one a language's package installs read (`package.json` and its lockfile among

@@ -52,7 +52,7 @@ use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{self, REFUSED_EXIT_CODE, RunWords, VerbGround, data_root};
 use bmo_testbed_suite::crate_tests;
 use bmo_testbed_suite::dependents::CHECKOUTS_VARIABLE;
-use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout};
+use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout, setup_lines};
 
 use crate::classify::{TakesTurn, answer, heavy_command};
 use crate::placement::{HttpPlacement, MachinePlacement, MachineSettings, MachineState, Ordered};
@@ -227,7 +227,7 @@ fn watched(command: &mut Command, what: &str, silence: Silence) -> Option<i32> {
   }
 }
 
-/// The far side of a placed run (docs/boundary.md, 「`placed`」): the declared setup where asked, then the
+/// The far side of a placed run (docs/boundary.md, 「`placed`」): the checkout's setup where asked, then the
 /// words run as a command of their own in the folder `--dir` names, marked so the run is never placed again,
 /// each watched for the bench's silence; its code, or the refusal said where the bench holds no such folder.
 fn placed(args: PlacedArgs) -> u8 {
@@ -293,7 +293,7 @@ fn placed(args: PlacedArgs) -> u8 {
     };
     let readying = Readying {
       root: &repo.root,
-      lines: &repo.declaration.test.setup,
+      lines: &setup_lines(repo),
       data_root: &data_root(),
       always: true,
     };

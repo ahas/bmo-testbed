@@ -29,6 +29,7 @@ use bmo_testbed_deploy::unit::{DeployUnitStart, deploy_unit_of_process, start_de
 use bmo_testbed_suite::crates::{owning_crate, workspace_crates};
 use bmo_testbed_suite::fence::SUITE_SLICE;
 use bmo_testbed_suite::log::{failed_files_of, unstarted_of, verdict_of};
+use bmo_testbed_suite::setup::setup_lines;
 use bmo_testbed_suite::static_check::{check_steps, run_static_check, spawn_step};
 use bmo_testbed_suite::workspace::{owning_package, workspace_declarations};
 use chrono::{DateTime, Days, NaiveTime, TimeZone};
@@ -423,7 +424,7 @@ impl FullHands for Machine {
       // checkout, at their main heads, before the setup, which may read them too.
       lay_sibling_trees(tree, &self.source, &repo.declaration.test.sibling_trees, &store, &run)?;
 
-      for line in &repo.declaration.test.setup {
+      for line in &setup_lines(&repo) {
         let ran = run_quiet(&words(["sh", "-c", line]), Some(tree));
 
         if !ran.ok {

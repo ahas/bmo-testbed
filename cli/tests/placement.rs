@@ -3442,7 +3442,8 @@ fn set_ssh(dir: &Path, free: &str) -> (PathBuf, PathBuf) {
 // "a change check over several checkouts is placed as one set: every checkout laid in one bench at the place it
 // has under this machine's home, the set run there by one `ssh` command naming each checkout by its path from
 // the first's bench and its since by the commit, and by default waiting in the placed machine's line however
-// many of its seats are held"
+// many of its seats are held"; a checkout past the first with a project to install and no declared setup has
+// its own bench set up first
 #[test]
 fn a_set_of_checkouts_is_placed_as_one_run_laid_as_here_and_waits_in_a_full_placed_machine() {
   let dir = tempfile::tempdir().unwrap();
@@ -3453,7 +3454,15 @@ fn a_set_of_checkouts_is_placed_as_one_run_laid_as_here_and_waits_in_a_full_plac
 
   settle(&dir, &ssh, "stand");
   checkout(&alpha, "testbed = 0\n");
-  checkout(&beta, "testbed = 0\n");
+  checkout(
+    &beta,
+    "testbed = 0\n\n[test]\nlanguages = [\"bun\"]\n\n[projects]\npaths = [\"client\"]\n",
+  );
+  std::fs::create_dir_all(beta.join("client")).unwrap();
+  std::fs::write(beta.join("client/package.json"), "{}\n").unwrap();
+  std::fs::write(beta.join("client/bun.lock"), "{}\n").unwrap();
+  git(&beta, &["add", "."]);
+  git(&beta, &["commit", "-q", "-m", "a project"]);
   std::fs::write(alpha.join("open.txt"), "not yet committed").unwrap();
   git(&beta, &["branch", "base"]);
 
@@ -3464,7 +3473,17 @@ fn a_set_of_checkouts_is_placed_as_one_run_laid_as_here_and_waits_in_a_full_plac
   let handed: Vec<&str> = handed.lines().collect();
 
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
-  assert_eq!(handed.len(), 1, "{handed:?}");
+  assert_eq!(handed.len(), 2, "{handed:?}");
+  assert!(
+    handed[0].contains(&format!("cd {}", dir.join("bench/base/beta").display()))
+      && handed[0].contains("--setup")
+      && handed[0].ends_with("-- true"),
+    "{}",
+    handed[0]
+  );
+
+  let handed = &handed[1..];
+
   assert!(
     handed[0].contains(&format!("cd {}", dir.join("bench/work/alpha").display())),
     "{}",

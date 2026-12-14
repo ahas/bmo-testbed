@@ -278,7 +278,7 @@ flowchart TD
   own, counts every byte as the command writing, reads its command's processor time as every holder does,
   and hands the command `BMO_TESTBED_HEARD`; so a placed command whose own output is that pipe, such as the
   Cargo verb's, is ended as hung on that machine at the limit, its seats there pass on, and the line and
-  code 124 come back over the connection. The declared setup a placed run starts with is watched the same
+  code 124 come back over the connection. The setup a placed run starts with is watched the same
   way.
 - **What the `placed` verb hears without a byte passing it says over the connection:** while its command
   works or the file it handed it is touched, and nothing of the command's own output has come through for
@@ -483,7 +483,8 @@ flowchart TD
   caller pushes its commit into a clone of the checkout's remote in the bench, the remote a support
   checkout's main checkout names where the support checkout's own is a path on this machine, copies its
   open files over, and copies every tree the checkout's workspace names outside the repository to its
-  own place under the bench root; the checkout's setup then runs there, and the command in that
+  own place under the bench root; the checkout's setup then runs there, installing each project's locked
+  packages ahead of the declared steps, and the command in that
   machine's own turn, on its own seats and its own memory gate. Its output and its one result line come
   back to the caller.
 - **The copy carries what git itself sees in the tree:** git names the paths it ignores there, by its

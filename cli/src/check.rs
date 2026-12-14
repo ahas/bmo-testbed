@@ -23,7 +23,7 @@ use bmo_testbed_suite::check::{
 use bmo_testbed_suite::quick::language::{language_report, settle};
 use bmo_testbed_suite::quick::shared_versions::shared_versions_report;
 use bmo_testbed_suite::quick::{Checked, enabled_checks, language_check_whole, quick_check};
-use bmo_testbed_suite::setup::{Ready, Readying, ready_checkout, run_setup_line};
+use bmo_testbed_suite::setup::{Ready, Readying, ready_checkout, run_setup_line, setup_lines};
 use bmo_testbed_suite::static_check::{
   OwnPackages, cargo_format, cargo_lint, check_steps, run_static_check, spawn_step,
 };
@@ -441,7 +441,7 @@ fn change(
   checked.code
 }
 
-/// `setup`: the checkout the call stands in made ready by its declared setup, as a change check makes it ready
+/// `setup`: the checkout the call stands in made ready by its setup, as a change check makes it ready
 /// (docs/boundary.md, 「`setup`」): 0 ready, 75 where it could not be made ready.
 pub fn setup(args: &SetupArgs) -> u8 {
   let repo = match repository() {
@@ -451,7 +451,7 @@ pub fn setup(args: &SetupArgs) -> u8 {
   let words = &SUITE.setup;
   let readying = Readying {
     root: &repo.root,
-    lines: &repo.declaration.test.setup,
+    lines: &setup_lines(&repo),
     data_root: &data_root(),
     always: args.always,
   };
@@ -478,7 +478,7 @@ pub fn setup(args: &SetupArgs) -> u8 {
 fn made_ready(repo: &Repository, say: &(dyn Fn(&str) + Sync)) -> Result<Option<String>, Vec<String>> {
   let readying = Readying {
     root: &repo.root,
-    lines: &repo.declaration.test.setup,
+    lines: &setup_lines(repo),
     data_root: &data_root(),
     always: false,
   };
