@@ -40,22 +40,35 @@ fn the_history_answers_the_records_deployments_one_a_line() {
   let env = env(dir.path(), &dir.path().join("bin"), &registry(dir.path(), &[]));
   let mut record = Record::open_file(&record_path(&dir.path().join("data"))).unwrap();
 
-  for (nth, repository) in [(1, "bmo-agency"), (2, "bmo-job")] {
+  for (nth, repository) in [(1, "bmo-agency"), (2, "bmo-job"), (3, "mail")] {
     record.write_deployment(&deployment(repository, nth)).unwrap();
   }
 
   let every = tool(&call_of("testbed/deploy_history", json!({})).to_string(), &env).answer();
   let one =
     tool(&call_of("testbed/deploy_history", json!({ "repository": "agency" })).to_string(), &env).answer();
-  let none =
+  let old =
     tool(&call_of("testbed/deploy_history", json!({ "repository": "mail" })).to_string(), &env).answer();
+  let old_prefixed = tool(
+    &call_of("testbed/deploy_history", json!({ "repository": "bmo-mail" })).to_string(),
+    &env,
+  )
+  .answer();
+  let none =
+    tool(&call_of("testbed/deploy_history", json!({ "repository": "post" })).to_string(), &env).answer();
 
   assert_eq!(every["isError"], false);
-  assert_eq!(text(&every).lines().count(), 2, "{}", text(&every));
-  assert!(text(&every).lines().next().unwrap().contains(" job 012345678 live"), "{}", text(&every));
+  assert_eq!(text(&every).lines().count(), 3, "{}", text(&every));
+  assert!(text(&every).contains(" bmo-job 012345678 live"), "{}", text(&every));
+  assert!(text(&every).contains(" bmo-agency 012345678 live"), "{}", text(&every));
   assert_eq!(text(&one).lines().count(), 1, "{}", text(&one));
-  assert!(text(&one).contains(" agency 012345678 live"), "{}", text(&one));
-  assert!(text(&none).contains("no deployment stands in the record for mail"), "{}", text(&none));
+  assert!(text(&one).contains(" bmo-agency 012345678 live"), "{}", text(&one));
+  // A deployment recorded under the name without the prefix is kept by an ask naming either, and printed as
+  // the record names it.
+  assert_eq!(text(&old).lines().count(), 1, "{}", text(&old));
+  assert!(text(&old).contains(" mail 012345678 live"), "{}", text(&old));
+  assert_eq!(text(&old_prefixed), text(&old));
+  assert!(text(&none).contains("no deployment stands in the record for post"), "{}", text(&none));
 }
 
 // "`testbed/deploy_history_set` and `testbed/deploy_history_remove` refuse whatever they are handed ... the

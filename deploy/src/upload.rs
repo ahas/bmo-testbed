@@ -8,6 +8,7 @@ use std::io::Read as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use bmo_testbed_core::declaration::name_forms;
 use bmo_testbed_core::policy::backups::BACKUPS;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
@@ -23,19 +24,26 @@ pub fn receipt_name(backup: &str) -> String {
   format!("{backup}.sent")
 }
 
-/// The names a repository's backups go by: its declared name, the local second the backup was taken, and
-/// an ordinal where a second holds two (`crate::tree::backup_name`).
+/// The names a repository's backups go by: its declared name or the same without a leading `bmo-` — the
+/// names it has gone by — the local second the backup was taken, and an ordinal where a second holds two
+/// (`crate::tree::backup_name`).
 #[derive(Debug, Clone)]
 pub struct BackupNames {
   pattern: Regex,
+  forms: (String, String),
 }
 
 impl BackupNames {
   pub fn new(name: &str) -> Self {
-    let pattern = Regex::new(&format!(r"^{}-\d{{8}}-\d{{6}}(?:-\d{{2}})?\.tar\.zst$", regex::escape(name)))
-      .expect("an escaped name makes a pattern that reads");
+    let forms = name_forms(name);
+    let pattern = Regex::new(&format!(
+      r"^(?:{}|{})-\d{{8}}-\d{{6}}(?:-\d{{2}})?\.tar\.zst$",
+      regex::escape(&forms.0),
+      regex::escape(&forms.1),
+    ))
+    .expect("an escaped name makes a pattern that reads");
 
-    Self { pattern }
+    Self { pattern, forms }
   }
 
   /// Whether a file name is one of the backups.
@@ -44,7 +52,7 @@ impl BackupNames {
   }
 
   /// The backups among the names, newest first; anything that is not a backup name is left out. Every
-  /// name shares the declared name ahead of its time, so the names sort as their times do.
+  /// name carries one of the repository's two names ahead of its time, so the names sort as their times do.
   pub fn newest_first<S: AsRef<str>>(&self, names: &[S]) -> Vec<String> {
     let mut backups: Vec<String> = names
       .iter()
@@ -53,13 +61,20 @@ impl BackupNames {
       .map(str::to_owned)
       .collect();
 
-    backups.sort_by(|one, other| stamp_of(other).cmp(stamp_of(one)));
+    backups.sort_by(|one, other| self.stamp_of(other).cmp(self.stamp_of(one)));
     backups
   }
-}
 
-fn stamp_of(backup: &str) -> &str {
-  backup.strip_suffix(".tar.zst").unwrap_or(backup)
+  // The part of a backup's name that says its second: the name with its repository's name and extension
+  // taken off, whichever of its two names the file carries.
+  fn stamp_of<'a>(&self, backup: &'a str) -> &'a str {
+    let stem = backup.strip_suffix(".tar.zst").unwrap_or(backup);
+
+    [self.forms.0.as_str(), self.forms.1.as_str()]
+      .into_iter()
+      .find_map(|name| stem.strip_prefix(name).and_then(|rest| rest.strip_prefix('-')))
+      .unwrap_or(stem)
+  }
 }
 
 /// A file's length and SHA-256, as read whole.
@@ -209,7 +224,7 @@ pub fn send_backups(hands: &mut impl UploadHands, names: &BackupNames, keep: usi
   };
   let mut present: BTreeSet<String> = listed.iter().flatten().cloned().collect();
   let newer_remotely = |present: &BTreeSet<String>, backup: &str| {
-    present.iter().filter(|other| stamp_of(other) > stamp_of(backup)).count()
+    present.iter().filter(|other| names.stamp_of(other) > names.stamp_of(backup)).count()
   };
 
   if listed.is_some() {

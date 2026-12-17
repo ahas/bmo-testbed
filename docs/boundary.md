@@ -695,10 +695,11 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   adds or changes that the older release cannot read, naming each file; and a harness's shell. While a
   rollback holds, a deployment of the commit it left or of one that commit carries is refused with 2.
 - `deploy history` prints the machine's deployments as the testbed's record keeps them, newest first, one a
-  line: when it started, its repository, its commit, how it stands (`running`, `live`, `unchanged` where it
+  line: when it started, its repository as the record names it, its commit, how it stands (`running`, `live`, `unchanged` where it
   laid nothing down, `rolled back`, `failed`, `stopped`, `gone`, `killed` or `lost`), who asked a rollback and why where it was one, and the
   sentence beside its outcome. `--repository`
-  keeps one repository's, named with or without a leading `bmo-`; `--limit` how many, 20 where none is given and 200 at most. It exits 0, saying so where
+  keeps one repository's, named with or without a leading `bmo-` — the two names are one repository's, whichever
+  one the record holds its rows under; `--limit` how many, 20 where none is given and 200 at most. It exits 0, saying so where
   no deployment stands, and 2 where the record cannot be read. `deploy history set` and `deploy history remove`,
   whatever follows them, refuse with 2: the history is the record the testbed's deployments write, which nobody
   may change or take a deployment out of, and the refusal names the next step, a deployment of the wanted commit

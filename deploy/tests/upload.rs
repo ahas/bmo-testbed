@@ -324,6 +324,24 @@ fn backup_names_are_the_declared_name_a_second_and_an_ordinal() {
   );
 }
 
+// "the two names of one repository, with and without a leading `bmo-`, are one repository's backups"
+#[test]
+fn backups_under_the_other_name_of_the_repository_are_its_own() {
+  let names = BackupNames::new("bmo-app");
+
+  assert!(names.is_backup("bmo-app-20261006-100000.tar.zst"));
+  assert!(names.is_backup("app-20261006-100000.tar.zst"));
+  assert!(names.is_backup("app-20261006-100000-02.tar.zst"));
+  assert!(!names.is_backup("bmo-appx-20261006-100000.tar.zst"));
+  assert!(!names.is_backup("other-20261006-100000.tar.zst"));
+  assert!(!names.is_backup("app-20261006-100000.tar.zst.part"));
+  // The two names sort by their times, not by the name standing ahead of them.
+  assert_eq!(
+    names.newest_first(&["app-20261007-090000.tar.zst", "bmo-app-20261006-100000.tar.zst", "notes.txt",]),
+    ["app-20261007-090000.tar.zst", "bmo-app-20261006-100000.tar.zst"]
+  );
+}
+
 #[test]
 fn the_event_carries_each_failure_with_its_backup_and_step() {
   let outcome = UploadOutcome {

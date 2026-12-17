@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use bmo_testbed_core::declaration::{Declaration, Phase, QuickCheck, Repository, own_major};
+use bmo_testbed_core::declaration::{
+  Declaration, Phase, QuickCheck, Repository, name_forms, own_major, same_name,
+};
 use bmo_testbed_core::policy::declaration::DECLARATION;
 use bmo_testbed_core::silence::Silence;
 use bmo_testbed_core::turn::{Env, Lane};
@@ -113,6 +115,18 @@ fn the_declaration_at_the_root_is_read_from_a_directory_inside_the_checkout() {
   std::fs::create_dir(&inner).unwrap();
 
   assert_eq!(Repository::read(&inner).unwrap().name(), "declared");
+}
+
+// "two names are one repository's once their ends are trimmed and a leading `bmo-` is taken off each"
+#[test]
+fn two_names_are_one_repositorys_with_or_without_a_leading_bmo() {
+  assert!(same_name("bmo-gate", "gate"));
+  assert!(same_name("agency", "bmo-agency"));
+  assert!(same_name("receiver", " receiver "));
+  assert!(!same_name("bmo-gate", "gate-harvest"));
+  assert!(!same_name("agency", "agency-w2"));
+  assert_eq!(name_forms(" bmo-gate "), ("bmo-gate".to_owned(), "gate".to_owned()));
+  assert_eq!(name_forms("gate"), ("bmo-gate".to_owned(), "gate".to_owned()));
 }
 
 // "a declaration that does not read is refused, naming its file"

@@ -618,4 +618,10 @@ fn a_deploy_root_is_held_by_the_repository_its_record_names() {
   write_deploy_record(&path, &record("one")).unwrap();
   assert_eq!(root_held_by_other(&path, "one"), None);
   assert_eq!(root_held_by_other(&path, "two"), Some("one".to_owned()));
+
+  // The two names of one repository, with and without a leading `bmo-`, hold the root for the same one.
+  assert_eq!(root_held_by_other(&path, "bmo-one"), None);
+  write_deploy_record(&path, &record("bmo-one")).unwrap();
+  assert_eq!(root_held_by_other(&path, "one"), None);
+  assert_eq!(root_held_by_other(&path, "two"), Some("bmo-one".to_owned()));
 }

@@ -539,6 +539,114 @@ fn the_newest_ended_deployment_of_a_commit_passes_over_one_still_running() {
   assert_eq!(record.newest_ended_deployment("another", "abc123").unwrap(), None);
 }
 
+// "the two names of one repository, with and without a leading `bmo-`, are one repository's": a run, a gate's
+// pass and a deployment written under either name are read by the other.
+#[test]
+fn a_lookup_finds_rows_written_under_either_name_of_the_repository() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut record = Record::open(dir.path()).unwrap();
+  let at = bmo_testbed_core::queue::now_ms();
+  let ended = |state: TestRunState, ended_at: i64| TestRunEnd {
+    state,
+    passed_count: 1,
+    failed_count: 0,
+    skipped_count: 0,
+    ended_at,
+  };
+
+  // A suite run written under the bare name is found under the prefixed one.
+  let suite = record
+    .begin_test_run(&TestRun {
+      kind: TestRunKind::Suite,
+      repository_name: Some("repository".to_owned()),
+      commit: Some("aaa".to_owned()),
+      whole: Some(true),
+      clean: Some(true),
+      started_at: at,
+      ..test_run("/checkout", own_pid())
+    })
+    .unwrap();
+  record.end_test_run(suite.id, &ended(TestRunState::Passed, at + 1)).unwrap();
+
+  assert_eq!(record.passed_suite("bmo-repository", "aaa").unwrap().map(|run| run.id), Some(suite.id));
+
+  // A change check written under the prefixed name is found under the bare one.
+  let check = record
+    .begin_test_run(&TestRun {
+      kind: TestRunKind::Check,
+      repository_name: Some("bmo-repository".to_owned()),
+      commit: Some("bbb".to_owned()),
+      whole: Some(false),
+      clean: Some(true),
+      set: Some(vec![SeenCheckout {
+        repository: "bmo-repository".to_owned(),
+        head: "head".to_owned(),
+        since: "base".to_owned(),
+      }]),
+      started_at: at,
+      ..test_run("/checkout", own_pid())
+    })
+    .unwrap();
+  record.end_test_run(check.id, &ended(TestRunState::Passed, at + 1)).unwrap();
+
+  assert_eq!(record.passed_check("repository", "bbb").unwrap().map(|run| run.id), Some(check.id));
+
+  // A gate's pass written under the prefixed name is found on the bare ground.
+  let ground = GateGround {
+    repository: "bmo-repository".to_owned(),
+    commit: "c".repeat(40),
+    since: None,
+    heads: vec![],
+    toolchains: String::new(),
+  };
+  record
+    .write_gate_pass(&GatePass {
+      ground: ground.clone(),
+      machine: None,
+      at,
+    })
+    .unwrap();
+  let asked = GateGround {
+    repository: "repository".to_owned(),
+    ..ground.clone()
+  };
+
+  assert_eq!(record.gate_passed(&asked, at).unwrap().map(|pass| pass.at), Some(at));
+
+  // A deployment running under the bare name is under way for the prefixed one, and one ended under the
+  // prefixed name is the newest ended for the bare one.
+  record
+    .write_deployment(&Deployment {
+      repository_name: Some("repository".to_owned()),
+      ..deployment(own_pid(), at + 2, DeploymentState::Running)
+    })
+    .unwrap();
+  record
+    .write_deployment(&Deployment {
+      repository_name: Some("bmo-repository".to_owned()),
+      ended_at: Some(at + 3),
+      ..deployment(own_pid(), at + 3, DeploymentState::Live)
+    })
+    .unwrap();
+
+  assert_eq!(
+    record
+      .deployments_under_way("bmo-repository")
+      .unwrap()
+      .iter()
+      .map(|one| one.started_at)
+      .collect::<Vec<_>>(),
+    vec![at + 2]
+  );
+  assert_eq!(
+    record
+      .newest_ended_deployment("repository", "abc123")
+      .unwrap()
+      .map(|one| one.started_at),
+    Some(at + 3)
+  );
+}
+
 // "whoever opens the record sets it up holding an exclusive lock on the file `record.sqlite.lock` beside it, one
 // opener after another, and every write takes the record's write lock as its transaction begins": a fresh record
 // opened by several at once, each writing or reading at once, refuses none of them.

@@ -157,3 +157,38 @@ fn a_commit_that_failed_past_its_gate_is_not_refused() {
 
   assert_eq!(judged(&asking(dir.path(), &turn)), Asked::Start);
 }
+
+// "the repository named is its own whichever of its two names, with and without a leading `bmo-`, either
+// side carries": a standing ticket and a gate's failure written under one name are found by a call naming
+// the other
+#[test]
+fn a_call_naming_the_other_name_of_its_repository_finds_the_standing_one_and_the_failed_gate() {
+  let dir = tempfile::tempdir().unwrap();
+  let turn = turn_in(dir.path());
+  let holder = turn.take(&DeployTicket::asked("app", WHOLE, Some("bmo-deploy-1")), &|_| {}).unwrap();
+
+  let attached = judged(&AskAgain {
+    repository: "bmo-app",
+    ..asking(dir.path(), &turn.lock)
+  });
+
+  drop(holder);
+
+  match attached {
+    Asked::Standing(ticket) => assert_eq!(ticket.unit.as_deref(), Some("bmo-deploy-1")),
+    other => panic!("attached to the standing deployment, not {other:?}"),
+  }
+
+  let dir = tempfile::tempdir().unwrap();
+  let turn = dir.path().join("root/deploy-run.lock");
+
+  ended(dir.path(), StopCode::Check);
+
+  match judged(&AskAgain {
+    repository: "bmo-app",
+    ..asking(dir.path(), &turn)
+  }) {
+    Asked::FailedUnmoved(failed) => assert_eq!(failed.unit_name.as_deref(), Some("bmo-deploy-1")),
+    other => panic!("refused for the failed gate, not {other:?}"),
+  }
+}

@@ -8,6 +8,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
+use bmo_testbed_core::declaration::same_name;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_shown;
 use serde::{Deserialize, Serialize};
@@ -44,11 +45,12 @@ pub struct DeployRecord {
 }
 
 /// The repository another one's deployment would take a deploy root from: the name the root's record holds, where it
-/// names one other than `name`. None where the root has no record, its record names no repository, or names `name`.
+/// names one other than `name`. None where the root has no record, its record names no repository, or names `name`
+/// — one repository whichever of its two names, with and without a leading `bmo-`, each side carries.
 pub fn root_held_by_other(record: &Path, name: &str) -> Option<String> {
   read_deploy_record(record)
     .map(|kept| kept.repository)
-    .filter(|held| !held.is_empty() && held != name)
+    .filter(|held| !held.is_empty() && !same_name(held, name))
 }
 
 /// Where the running deployment is written down, under the deploy root.

@@ -14,7 +14,7 @@ use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
 use bmo_testbed_deploy::line::{
   CANCEL_MARKS, CancelMark, DeployLine, DeployTicket, FIRST_MARKS, FirstMark, MarkAsk, RootTurn, Standing,
   WaitsFor, cancel_left, cancel_taken, cancel_waiting, mark_passed, passed_by, passed_taken, raise_first,
-  served, standing, status_lines, waiting_tickets,
+  served, standing, status_lines, waiting_ticket, waiting_tickets,
 };
 
 // A line under the folder given, looking and saying where it stands every few milliseconds.
@@ -658,4 +658,29 @@ fn both_holders_of_a_line_of_two_seats_stand_as_holders_and_none_of_them_as_wait
     assert!(third.join().unwrap(), "the third takes the seat let go");
   });
   drop(first);
+}
+
+// "the repository named is its own whichever of its two names, with and without a leading `bmo-`, either
+// side carries": a waiting ticket stood under one name is found by a lookup naming the other
+#[test]
+fn a_waiting_ticket_is_found_under_either_name_of_its_repository() {
+  let dir = tempfile::tempdir().unwrap();
+  let line = line_in(dir.path());
+  let holder = line.take(&ticket("holder", None), &|_| {}).unwrap();
+  let (taken_by, taken) = channel();
+
+  std::thread::scope(|scope| {
+    waiter(scope, &line, ticket("c1", None), taken_by);
+    standing_until(&line.lock, |now| now.waiting.len() == 1);
+
+    assert_eq!(words(&waiting_tickets(&line.lock, "bmo-app")), ["c1"]);
+    assert_eq!(words(&waiting_tickets(&line.lock, "app")), ["c1"]);
+    assert!(waiting_tickets(&line.lock, "other").is_empty(), "another repository's ticket is none");
+    assert!(waiting_ticket(&[&line.lock], "bmo-app", "c1").is_some());
+    assert!(waiting_ticket(&[&line.lock], "app", "c1").is_some());
+    assert!(waiting_ticket(&[&line.lock], "other", "c1").is_none());
+
+    drop(holder);
+    assert_eq!(turns(&taken, 1), ["c1"], "the waiting one goes on once the line is free");
+  });
 }

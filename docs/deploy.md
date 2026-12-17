@@ -824,9 +824,11 @@ flowchart TD
   It is made by the system, so nobody changes it or takes a deployment out of it: not a session, not a
   job, not the supervisor and not the administrator through any verb or entry.
 - **`testbed/deploy_history` reads it** as `deploy history` prints it (`docs/boundary.md`, `deploy`):
-  the deployments newest first, one a line. Its arguments are `repository`, a string, one repository's,
-  named with or without a leading `bmo-`, and `limit`, a whole number, 20 where none is given and 200 at
-  most. A record that cannot be read answers an error naming why.
+  the deployments newest first, one a line, each naming its repository as the record keeps it. Its
+  arguments are `repository`, a string, one repository's, named with or without a leading `bmo-`, and
+  `limit`, a whole number, 20 where none is given and 200 at most. The two names of one repository are
+  one repository's: a repository asked by either name keeps its deployments whichever name the record
+  holds them under. A record that cannot be read answers an error naming why.
 - **`testbed/deploy_history_set` and `testbed/deploy_history_remove` refuse whatever they are handed,**
   as `deploy history set` and `deploy history remove` do: an error saying the history is the system's
   record that nobody may change, and that the next step is to put the wanted commit live with
@@ -1270,11 +1272,14 @@ flowchart TD
 - **A unit link the commit would leave dangling** with no single file of its name to relink to.
 - **A data root inside a git work tree,** and **a missing env file** the commit's declaration links.
 - **A commit whose declaration does not read,** names the repository otherwise than the checkout's,
-  places the deployment elsewhere than the checkout's does, or deploys nothing.
+  places the deployment elsewhere than the checkout's does, or deploys nothing. The two names of one
+  repository, with and without a leading `bmo-`, are one repository's: a commit that only adds or takes
+  off the prefix names the checkout's own repository.
 - **A deploy root another repository holds.** One deploy root is one repository's: its record names the repository
   whose release it stands on, and a repository of another name whose declaration names the same root is refused
   before anything changes, from a checkout and from an artifact alike, so it never lays its tree over the live one.
-  A record that names no repository holds the root for none.
+  The two names of one repository, with and without a leading `bmo-`, hold the root for the same one. A record
+  that names no repository holds the root for none.
 - **A backup directory inside the data root or inside a git work tree.** Every file the backup writes
   and takes away again, its staging, its scratch, a part file and a backup that failed, goes through
   the guarded removal, which nothing inside the data root passes.
@@ -1285,7 +1290,8 @@ flowchart TD
 
 - **The backup is taken by the deployment, before anything changes,** into the backup directory:
   `<name>-<date>-<time>.tar.zst`, the name declared, a two-digit ordinal added where two are taken in
-  one second.
+  one second. A backup named for the repository's name without a leading `bmo-` is that repository's
+  backup still, and the upload and its rotation read the two names as one.
 - **What goes in:** the declared snapshot command's output first, the copy and its manifest the command
   writes into a scratch directory, held in the archive as `.backup-snapshot/`; then the data root packed
   as it is, the declared exclusions left out.

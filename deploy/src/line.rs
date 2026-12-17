@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use bmo_testbed_core::declaration::same_name;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -156,11 +157,12 @@ impl DeployTicket {
     }
   }
 
-  /// Whether it is a deployment of the repository and commit named, either commit the other's start.
+  /// Whether it is a deployment of the repository and commit named, either commit the other's start, the
+  /// repository one whichever of its two names, with and without a leading `bmo-`, either side carries.
   pub fn is_of(&self, repository: &str, commit: &str) -> bool {
     let asked = commit.to_ascii_lowercase();
 
-    self.repository.as_deref() == Some(repository)
+    self.repository.as_deref().is_some_and(|own| same_name(own, repository))
       && self.commit.as_deref().is_some_and(|own| {
         let own = own.to_ascii_lowercase();
 
@@ -225,12 +227,15 @@ pub fn standing(lock: &Path) -> Standing {
 /// The tickets of the deployments waiting under a lock that ask for a commit of the repository named, in the order
 /// the lock serves them: those a deployment whose turn came may take the commit of in place of its own
 /// (docs/deploy.md, 「The deployment line」). One asked with a command to run before its start is none of them.
+/// The repository is its own whichever of its two names, with and without a leading `bmo-`, either side carries.
 pub fn waiting_tickets(lock: &Path, repository: &str) -> Vec<DeployTicket> {
   standing(lock)
     .waiting
     .into_iter()
     .filter(|ticket| {
-      ticket.repository.as_deref() == Some(repository) && !ticket.before_start && ticket.commit.is_some()
+      ticket.repository.as_deref().is_some_and(|own| same_name(own, repository))
+        && !ticket.before_start
+        && ticket.commit.is_some()
     })
     .collect()
 }

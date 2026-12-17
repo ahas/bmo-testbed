@@ -9,15 +9,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::turn::Env;
 use bmo_testbed_suite::dependents::read_registry;
 
-/// What a repository's name may begin with and be named without.
-const NAME_PREFIX: &str = "bmo-";
-
-/// Whether two repository names are one: the same once a leading `bmo-` is taken off each.
-pub fn same_name(declared: &str, asked: &str) -> bool {
-  let bare = |name: &str| name.trim().strip_prefix(NAME_PREFIX).unwrap_or(name.trim()).to_owned();
-
-  bare(declared) == bare(asked)
-}
+pub use bmo_testbed_core::declaration::same_name;
 
 /// The one checkout in the registry at `registry` whose declaration names `repository`, or why there is
 /// none: a registry that does not stand or does not read, no checkout of that name, or more than one.

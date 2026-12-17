@@ -905,6 +905,27 @@ impl Repository {
   }
 }
 
+/// What a repository's name may begin with and be named without.
+const NAME_PREFIX: &str = "bmo-";
+
+/// Whether two repository names are one: the same once their ends are trimmed and a leading `bmo-` is
+/// taken off each.
+pub fn same_name(declared: &str, asked: &str) -> bool {
+  bare(declared) == bare(asked)
+}
+
+/// The two names one repository may be written under: `name` with a leading `bmo-` and without it.
+pub fn name_forms(name: &str) -> (String, String) {
+  let bare = bare(name);
+  (format!("{NAME_PREFIX}{bare}"), bare)
+}
+
+// A name with its ends trimmed and a leading `bmo-` taken off.
+fn bare(name: &str) -> String {
+  let name = name.trim();
+  name.strip_prefix(NAME_PREFIX).unwrap_or(name).to_owned()
+}
+
 /// The top level of the checkout `dir` stands in, as git names it; none outside any checkout.
 pub fn root_of(dir: &Path) -> Option<PathBuf> {
   let output = Command::new("git")

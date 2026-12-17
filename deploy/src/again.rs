@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use bmo_testbed_client::{Deployment, DeploymentState, StopCode};
+use bmo_testbed_core::declaration::same_name;
 use bmo_testbed_record::Record;
 
 use crate::line::{DeployTicket, standing};
@@ -16,7 +17,8 @@ pub fn failed_in_gate(deployment: &Deployment) -> bool {
 
 /// The deployment of the repository's whole commit standing for its deploy root's turn under the lock given,
 /// holding it or waiting for it, in a unit a caller can follow; the commit each ticket names is read as a commit
-/// by `resolve`, which answers a name's whole commit. None where no such deployment stands.
+/// by `resolve`, which answers a name's whole commit, and the repository is its own whichever of its two names,
+/// with and without a leading `bmo-`, either side carries. None where no such deployment stands.
 pub fn standing_for(
   turn: &Path,
   repository: &str,
@@ -30,7 +32,9 @@ pub fn standing_for(
     .holders
     .into_iter()
     .chain(root.waiting)
-    .filter(|ticket| ticket.repository.as_deref() == Some(repository) && ticket.unit.is_some())
+    .filter(|ticket| {
+      ticket.repository.as_deref().is_some_and(|own| same_name(own, repository)) && ticket.unit.is_some()
+    })
     .find(|ticket| ticket.commit.as_deref().is_some_and(of_commit))
 }
 
@@ -52,7 +56,9 @@ pub fn waiting_behind(
     .into_iter()
     .filter(|holder| holder.unit.as_ref().is_some_and(|unit| in_line.contains(unit)))
     .chain(root.waiting)
-    .filter(|ticket| ticket.repository.as_deref() == Some(repository) && ticket.unit.is_some())
+    .filter(|ticket| {
+      ticket.repository.as_deref().is_some_and(|own| same_name(own, repository)) && ticket.unit.is_some()
+    })
     .filter(|ticket| !ticket.before_start && !ticket.no_check)
     .find(|ticket| {
       ticket

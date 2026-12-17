@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use bmo_testbed_client::{DeploymentRollback, TestRun};
 use bmo_testbed_core::cargo_lock::align_path_packages;
-use bmo_testbed_core::declaration::{Declaration, DeployStep, Phase, Repository};
+use bmo_testbed_core::declaration::{Declaration, DeployStep, Phase, Repository, same_name};
 use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::logs::shown_log;
 use bmo_testbed_core::policy::declaration::DECLARATION;
@@ -1584,8 +1584,9 @@ fn place_refusal(places: &DeployPlaces, env: &Env) -> Option<String> {
 }
 
 // The places the declaration a commit carries gives its deployment, where the deployment can run by it in the
-// places the checkout's declaration gave: a refusal where it names the repository otherwise, stands the
-// deployment elsewhere, deploys nothing, puts its backup directory where it may not stand, or links an env
+// places the checkout's declaration gave: a refusal where it names the repository otherwise than the checkout's
+// — one repository whichever of its two names, with and without a leading `bmo-`, either side carries — stands
+// the deployment elsewhere, deploys nothing, puts its backup directory where it may not stand, or links an env
 // file that is missing.
 fn declared_places(
   checkout: &Repository,
@@ -1598,7 +1599,7 @@ fn declared_places(
   let shown = |path: &Path| path.to_string_lossy().into_owned();
   let at_commit = DeployPlaces::of(declared, env)
     .map_err(|_| fill_marks(&said.commit_no_deploy, &[("commit", &short(commit))]))?;
-  let elsewhere = declared.name() != checkout.name()
+  let elsewhere = !same_name(&declared.name(), &checkout.name())
     || at_commit.deploy_root != places.deploy_root
     || at_commit.deploy_dir != places.deploy_dir
     || at_commit.data_root != places.data_root;

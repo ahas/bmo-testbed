@@ -16,6 +16,7 @@ use bmo_testbed_client::{
   Deployment, DeploymentState, Event, EventKind, LogLine, Page, PageQuery, Restart, RestartsQuery, TestRun,
   TestRunState, TestRunsQuery,
 };
+use bmo_testbed_core::declaration::name_forms;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::record::RECORD;
 use bmo_testbed_core::process::{
@@ -327,19 +328,21 @@ impl Record {
   /// 「What the deploy run does, in order」): the newest test run of kind `suite` of the repository, whole,
   /// begun on the commit from a clean tree however long ago, as it reads now, where it passed; none where
   /// that run did not pass or none stands. A run whose commit, wholeness or tree the record does not hold
-  /// is none of them.
+  /// is none of them. The repository is its own whichever of its two names, with and without a leading
+  /// `bmo-`, its rows were written under.
   pub fn passed_suite(&self, repository: &str, commit: &str) -> Result<Option<TestRun>, String> {
+    let (prefixed, bare) = name_forms(repository);
     let member: Option<(String, Option<String>)> = self
       .connection
       .query_row(
         "SELECT member, process_start FROM test_runs
           WHERE json_extract(member, '$.kind') = 'suite'
-            AND json_extract(member, '$.repositoryName') = ?1
-            AND json_extract(member, '$.commit') = ?2
+            AND json_extract(member, '$.repositoryName') IN (?1, ?2)
+            AND json_extract(member, '$.commit') = ?3
             AND json_extract(member, '$.whole') = 1
             AND json_extract(member, '$.clean') = 1
           ORDER BY id DESC LIMIT 1",
-        params![repository, commit],
+        params![prefixed, bare, commit],
         |row| Ok((row.get(0)?, row.get(1)?)),
       )
       .optional()
@@ -355,19 +358,20 @@ impl Record {
   /// The newest run of a change check over several checkouts of one repository begun on the commit from a
   /// clean tree, as it reads now: only one that recorded the checkouts its set saw, since a reader tells a
   /// pass by what the set stood on (docs/boundary.md, 「`passed`」). None where no such run stands, or where
-  /// that run did not pass.
+  /// that run did not pass. The repository is its own whichever of its two names its rows were written under.
   pub fn passed_check(&self, repository: &str, commit: &str) -> Result<Option<TestRun>, String> {
+    let (prefixed, bare) = name_forms(repository);
     let member: Option<(String, Option<String>)> = self
       .connection
       .query_row(
         "SELECT member, process_start FROM test_runs
           WHERE json_extract(member, '$.kind') = 'check'
-            AND json_extract(member, '$.repositoryName') = ?1
-            AND json_extract(member, '$.commit') = ?2
+            AND json_extract(member, '$.repositoryName') IN (?1, ?2)
+            AND json_extract(member, '$.commit') = ?3
             AND json_extract(member, '$.clean') = 1
             AND json_type(member, '$.set') = 'array'
           ORDER BY id DESC LIMIT 1",
-        params![repository, commit],
+        params![prefixed, bare, commit],
         |row| Ok((row.get(0)?, row.get(1)?)),
       )
       .optional()
@@ -403,17 +407,20 @@ impl Record {
   }
 
   /// The newest gate's pass on exactly the ground given, written no earlier than the moment given; none where
-  /// none stands (docs/deploy.md, 「What the deploy run does, in order」, step 3).
+  /// none stands (docs/deploy.md, 「What the deploy run does, in order」, step 3). The ground's repository is
+  /// its own whichever of its two names, with and without a leading `bmo-`, the pass was written under.
   pub fn gate_passed(&self, ground: &GateGround, since: i64) -> Result<Option<GatePass>, String> {
+    let (prefixed, bare) = name_forms(&ground.repository);
     self
       .connection
       .query_row(
         "SELECT machine, at FROM gate_passes
-          WHERE repository = ?1 AND git_commit = ?2 AND range_from = ?3 AND heads = ?4 AND toolchains = ?5
-            AND at >= ?6
+          WHERE repository IN (?1, ?2) AND git_commit = ?3 AND range_from = ?4 AND heads = ?5
+            AND toolchains = ?6 AND at >= ?7
           ORDER BY id DESC LIMIT 1",
         params![
-          ground.repository,
+          prefixed,
+          bare,
           ground.commit,
           ground.since.as_deref().unwrap_or_default(),
           ground.heads.join("\n"),
@@ -516,19 +523,21 @@ impl Record {
   }
 
   /// The deployments of the repository named still under way: written running, their process standing
-  /// behind the mark written with them.
+  /// behind the mark written with them. The repository is its own whichever of its two names, with and
+  /// without a leading `bmo-`, its rows were written under.
   pub fn deployments_under_way(&self, repository: &str) -> Result<Vec<Deployment>, String> {
+    let (prefixed, bare) = name_forms(repository);
     let mut statement = self
       .connection
       .prepare(
         "SELECT member, process_start FROM deployments
-          WHERE json_extract(member, '$.repositoryName') = ?1
+          WHERE json_extract(member, '$.repositoryName') IN (?1, ?2)
             AND json_extract(member, '$.state') = 'running'
           ORDER BY id",
       )
       .map_err(failed)?;
     let rows = statement
-      .query_map(params![repository], |row| {
+      .query_map(params![prefixed, bare], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
       })
       .map_err(failed)?;
@@ -547,23 +556,25 @@ impl Record {
   }
 
   /// The newest deployment of the repository and the whole commit given that has ended, as it stands now; none
-  /// where every one of them still runs or there is none.
+  /// where every one of them still runs or there is none. The repository is its own whichever of its two
+  /// names, with and without a leading `bmo-`, its rows were written under.
   pub fn newest_ended_deployment(
     &self,
     repository: &str,
     commit: &str,
   ) -> Result<Option<Deployment>, String> {
+    let (prefixed, bare) = name_forms(repository);
     let mut statement = self
       .connection
       .prepare(
         "SELECT member, process_start FROM deployments
-          WHERE json_extract(member, '$.repositoryName') = ?1
-            AND json_extract(member, '$.commit') = ?2
+          WHERE json_extract(member, '$.repositoryName') IN (?1, ?2)
+            AND json_extract(member, '$.commit') = ?3
           ORDER BY id DESC",
       )
       .map_err(failed)?;
     let rows = statement
-      .query_map(params![repository, commit], |row| {
+      .query_map(params![prefixed, bare, commit], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
       })
       .map_err(failed)?;

@@ -1059,6 +1059,30 @@ fn a_commit_whose_declaration_moves_the_deploy_root_is_refused() {
   assert!(scene.events().is_empty());
 }
 
+// "a commit that only adds the `bmo-` prefix to the repository's name names the same repository and deploys"
+#[test]
+fn a_commit_that_renames_the_repository_with_the_bmo_prefix_still_deploys_from_the_checkout() {
+  let scene = Scene::new();
+  let first = must(&["rev-parse", "HEAD"], &scene.source);
+  let declared = std::fs::read_to_string(scene.source.join("testbed.toml")).unwrap();
+
+  scene.write("testbed.toml", &declared.replace("name = \"sample\"", "name = \"bmo-sample\""));
+
+  let second = scene.push("renamed");
+
+  // The checkout stands on the first commit, whose declaration names the repository without the prefix.
+  must(&["checkout", "--quiet", &first], &scene.source);
+
+  let hands = Hands::default();
+  let ask = DeployAsk {
+    commit: Some(second),
+    ..DeployAsk::default()
+  };
+
+  assert_eq!(scene.run_with(&ask, &Told(true), &hands, &scene.env()), 0, "{}", said(&hands));
+  assert_eq!(std::fs::read_to_string(scene.deploy_dir().join("bin/app")).unwrap(), "echo v1\n");
+}
+
 // "what may not be deployed is refused before anything changes"
 #[test]
 fn an_open_change_an_unpushed_commit_and_a_backup_inside_the_data_root_are_refused() {
