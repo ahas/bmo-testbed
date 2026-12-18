@@ -14,7 +14,7 @@ use rmcp::service::RequestContext;
 use rmcp::transport::stdio;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use schemars::Schema;
-use schemars::generate::SchemaSettings;
+use schemars::generate::{SchemaGenerator, SchemaSettings};
 use serde_json::{Map, Value};
 
 use crate::tools::{Hands, TestbedTool, ToolFailure, tools};
@@ -33,23 +33,29 @@ impl TestbedServer {
     }
   }
 
-  /// The tools as MCP lists them, each input and output a schema of its own with its definitions inside.
+  /// The tools as MCP lists them, each input and output a schema of its own with the definitions it uses inside.
   pub fn listed(&self) -> Vec<Tool> {
     self.tools.iter().map(listed).collect()
   }
 }
 
-fn listed(tool: &TestbedTool) -> Tool {
-  let mut generator = SchemaSettings::draft2020_12()
+fn generator() -> SchemaGenerator {
+  SchemaSettings::draft2020_12()
     .for_serialize()
     .with(|settings| settings.meta_schema = None)
-    .into_generator();
-  let input = tool.input(&mut generator);
-  let output = tool.output(&mut generator);
-  let definitions = generator.take_definitions(true);
-  let mut listed = Tool::new(tool.name, tool.description, standing_alone(input, &definitions));
+    .into_generator()
+}
 
-  listed.output_schema = Some(Arc::new(standing_alone(output, &definitions)));
+fn listed(tool: &TestbedTool) -> Tool {
+  let mut input_generator = generator();
+  let input = tool.input(&mut input_generator);
+  let input_definitions = input_generator.take_definitions(true);
+  let mut output_generator = generator();
+  let output = tool.output(&mut output_generator);
+  let output_definitions = output_generator.take_definitions(true);
+  let mut listed = Tool::new(tool.name, tool.description, standing_alone(input, &input_definitions));
+
+  listed.output_schema = Some(Arc::new(standing_alone(output, &output_definitions)));
   listed
 }
 
