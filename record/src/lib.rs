@@ -710,19 +710,29 @@ impl Record {
     Ok(last.unwrap_or(0))
   }
 
-  /// The number the window starts after: every event past it is still held, and none before it.
+  /// The number the window starts after: every event past it is still held, and none before it. The first
+  /// event held and the last one ever written are read in one statement, so a first event committed between
+  /// two readings cannot leave a held event answered as gone.
   pub fn window_start(&self) -> Result<i64, String> {
-    let first_kept: Option<i64> = self
+    let start: i64 = self
       .connection
-      .query_row("SELECT MIN(id) FROM events", [], |row| row.get(0))
+      .query_row(
+        "SELECT COALESCE((SELECT MIN(id) - 1 FROM events), (SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0)",
+        [],
+        |row| row.get(0),
+      )
       .map_err(failed)?;
 
-    first_kept.map_or_else(|| self.last_event_id(), |first| Ok(first - 1))
+    Ok(start)
   }
 
   /// The events after a number, oldest first, of the kinds named, every kind where none is; or the last
   /// number past the window, where events after the one asked from have gone.
   pub fn events(&self, after: i64, kinds: &[EventKind], limit: Option<i64>) -> Result<EventsRead, String> {
+    // The window's start and the events after it are read in one transaction, so a prune committed between
+    // the two readings cannot skip away events the answer never tells of.
+    let read = self.connection.unchecked_transaction().map_err(failed)?;
+
     let past = self.window_start()?;
 
     if after < past {
@@ -732,8 +742,7 @@ impl Record {
     let limit = limit_of(limit);
     let names: Vec<&str> = kinds.iter().map(|kind| kind.name()).collect();
     let wanted = serde_json::to_string(&names).map_err(failed)?;
-    let mut statement = self
-      .connection
+    let mut statement = read
       .prepare(
         "SELECT id, kind, at, data FROM events
           WHERE id > ?1 AND (?2 = '[]' OR kind IN (SELECT value FROM json_each(?2))) ORDER BY id LIMIT ?3",

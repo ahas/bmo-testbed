@@ -292,6 +292,107 @@ fn events_narrow_by_kind_and_a_resume_past_the_window_is_gone() {
   );
 }
 
+// A thread that opens its own connection to the record and posts one event there; its handle.
+fn posting(dir: &Path) -> std::thread::JoinHandle<()> {
+  let path = record_path(dir);
+
+  std::thread::spawn(move || {
+    let mut writer = Record::open_file(&path).unwrap();
+
+    writer.post_event(EventKind::QueueChanged, &serde_json::json!({})).unwrap();
+  })
+}
+
+// "the first event of an empty record is never answered as gone": while one connection posts the first event
+// after each clearing, another reads the page and the window's start without pause, and no reading may call a
+// held event gone.
+#[test]
+fn the_first_event_written_to_an_empty_record_is_never_answered_as_gone() {
+  let dir = tempfile::tempdir().unwrap();
+  let reader = Record::open(dir.path()).unwrap();
+  let cleaner = rusqlite::Connection::open(record_path(dir.path())).unwrap();
+
+  for _ in 0..200 {
+    cleaner.execute("DELETE FROM events", []).unwrap();
+
+    let last = reader.last_event_id().unwrap();
+    let writer = posting(dir.path());
+
+    loop {
+      match reader.events(last, &[], None).unwrap() {
+        EventsRead::Page(page) => {
+          for event in &page.items {
+            assert_eq!(event.id, last + 1, "the page holds nothing but the event being written");
+          }
+        }
+        EventsRead::Gone(through) => panic!("the event after {last} answered as gone through {through}"),
+      }
+
+      if writer.is_finished() {
+        break;
+      }
+    }
+
+    writer.join().unwrap();
+
+    cleaner.execute("DELETE FROM events", []).unwrap();
+
+    let last = reader.last_event_id().unwrap();
+    let writer = posting(dir.path());
+
+    loop {
+      assert_eq!(
+        reader.window_start().unwrap(),
+        last,
+        "the window starts after the last event ever written"
+      );
+
+      if writer.is_finished() {
+        break;
+      }
+    }
+
+    writer.join().unwrap();
+  }
+}
+
+// "an event pruned while its page is read is never skipped without notice": while one connection posts the
+// event whose write prunes the held one, another reads from before it without pause; the answer is the page
+// starting at the held event, or the window past it, never a page that has skipped the held event away.
+#[test]
+fn an_event_pruned_while_its_page_is_read_is_never_skipped_without_notice() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut holder = Record::open(dir.path()).unwrap();
+  let reader = Record::open(dir.path()).unwrap();
+
+  for _ in 0..200 {
+    let held = holder.post_event(EventKind::QueueChanged, &serde_json::json!({})).unwrap();
+
+    age_events(dir.path());
+
+    let writer = posting(dir.path());
+
+    loop {
+      match reader.events(held.id - 1, &[], None).unwrap() {
+        EventsRead::Page(page) => {
+          assert_eq!(
+            page.items.first().map(|event| event.id),
+            Some(held.id),
+            "the page starts at the held event"
+          );
+        }
+        EventsRead::Gone(_) => {}
+      }
+
+      if writer.is_finished() {
+        break;
+      }
+    }
+
+    writer.join().unwrap();
+  }
+}
+
 // An hour in milliseconds.
 const HOUR: i64 = 60 * 60 * 1000;
 
