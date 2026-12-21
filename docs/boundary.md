@@ -310,7 +310,7 @@ bmo-testbed passed [--commit <sha>] [--check] [--json]
   over several checkouts a close already made. A close of several checkouts reads it, with the run's `set`
   (「Members」), to tell whether a checkout still owes a check or was checked as it stands. A run written
   before the record held the checkouts its set saw is none, whatever its state. It runs nothing and takes no
-  turn.
+  turn. It answers the run a placed set left on this machine as it does one run here.
 - Prints one line naming the run: its id, the commit, when it began, its checkout and its log, or
   `removed since the run` where the log no longer stands, and for
   `--check` how many checkouts the set saw. **`--json`** prints the test run (「Members」) instead, whose
@@ -1100,8 +1100,9 @@ keep (`docs/deploy.md`, 「The unit links」).
   checkout the set never started is written nowhere, and one it stopped short of the steps that run the tree
   ends `not-run`. A run placed elsewhere is written by the
   machine it runs on, a change check over several checkouts among them: its test runs stand in the record of
-  the machine that ran its steps, each naming its checkout as it stands there, and none is copied to the
-  machine that placed it.
+  the machine that ran its steps, each naming its checkout as it stands there. A change check over several
+  checkouts placed elsewhere is also written on the machine that placed it, one kind-`check` run per
+  checkout, as it ended there.
 - **A test run carries what it ran on, read as its turn comes:** the checkout's `HEAD`, whether the
   checkout's tracked files stood unchanged against it (`git status --porcelain --untracked-files=no`
   answering nothing), and whether it was a run of the whole suite. A deployment's gate reads them to

@@ -2813,7 +2813,7 @@ fn a_run_passes_a_machine_whose_disk_stands_below_the_floor_and_runs_where_it_wa
   let dir = tempfile::tempdir().unwrap();
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let repo = dir.join("repo");
-  let (ssh, lines) = set_ssh(&dir, "exit 0");
+  let (ssh, lines) = set_ssh(&dir, "exit 0", 0);
 
   settle(&dir, &ssh, "stand");
 
@@ -2984,7 +2984,7 @@ fn a_machine_turned_away_for_its_seats_sweeps_nothing() {
   let dir = tempfile::tempdir().unwrap();
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let repo = dir.join("repo");
-  let (ssh, lines) = set_ssh(&dir, "exit 1");
+  let (ssh, lines) = set_ssh(&dir, "exit 1", 0);
 
   settle(&dir, &ssh, "stand");
   checkout(&repo, "testbed = 0\n");
@@ -3421,7 +3421,7 @@ fn a_machine_out_of_reach_answers_broken_whether_or_not_begun_there_and_nothing_
 
 // The stand-in `ssh` with every `placed` line written down, one a line, and ended there; `status --free`
 // answers with `free`, the code for a reason the machine gives, so a run that may fall to this machine would.
-fn set_ssh(dir: &Path, free: &str) -> (PathBuf, PathBuf) {
+fn set_ssh(dir: &Path, free: &str, placed_end: u8) -> (PathBuf, PathBuf) {
   let ssh = dir.join("ssh");
   let lines = dir.join("placed-lines");
 
@@ -3429,7 +3429,7 @@ fn set_ssh(dir: &Path, free: &str) -> (PathBuf, PathBuf) {
     &SSH.replacen(
       "shift\nexec",
       &format!(
-        "shift\ncase \"$*\" in *\" placed \"*) echo \"$*\" >> {}; exit 0 ;; *\"status --free\"*) {free} ;; esac\nexec",
+        "shift\ncase \"$*\" in *\" placed \"*) echo \"$*\" >> {}; exit {placed_end} ;; *\"status --free\"*) {free} ;; esac\nexec",
         lines.display()
       ),
       1,
@@ -3450,7 +3450,7 @@ fn a_set_of_checkouts_is_placed_as_one_run_laid_as_here_and_waits_in_a_full_plac
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let alpha = dir.join("work/alpha");
   let beta = dir.join("base/beta");
-  let (ssh, lines) = set_ssh(&dir, "exit 1");
+  let (ssh, lines) = set_ssh(&dir, "exit 1", 0);
 
   settle(&dir, &ssh, "stand");
   checkout(&alpha, "testbed = 0\n");
@@ -3514,6 +3514,38 @@ fn a_set_of_checkouts_is_placed_as_one_run_laid_as_here_and_waits_in_a_full_plac
   );
 }
 
+// "a change check over several checkouts placed elsewhere is also written on the machine that placed it, one
+// kind-`check` run per checkout, as it ended there"
+#[test]
+fn a_placed_set_is_answered_by_passed_on_the_machine_that_placed_it_as_it_ended_there() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("alpha");
+  let beta = dir.join("beta");
+  let set = ["check", "--checkout", ".", "--checkout", "../beta"];
+
+  checkout(&alpha, "testbed = 0\n");
+  checkout(&beta, "testbed = 0\n");
+
+  // The newest run on the commit answers, so the failed set takes the earlier pass back.
+  for (end, answered) in [(0, 0), (1, 1)] {
+    let (ssh, lines) = set_ssh(&dir, "exit 1", end);
+
+    settle(&dir, &ssh, "stand");
+
+    let done = on_machine(&alpha, &dir, &set);
+
+    assert_eq!(done.code, i32::from(end), "{}\n{}", done.out, done.err);
+    assert!(lines.exists(), "the set was not placed");
+
+    for repo in [&alpha, &beta] {
+      let passed = on_machine(repo, &dir, &["passed", "--check"]);
+
+      assert_eq!(passed.code, answered, "{}\n{}", passed.out, passed.err);
+    }
+  }
+}
+
 // "a loaded machine takes no run wherever it stands in the order, and a run no machine of the order takes runs
 // where it was started": the set whose placed machine answers loaded is checked here, though the settings name
 // no other machine for it
@@ -3524,7 +3556,7 @@ fn a_set_turns_away_a_loaded_placed_machine_and_is_checked_where_it_was_started(
   let alpha = dir.join("alpha");
   let beta = dir.join("beta");
   let loaded = i32::from(LOADED_EXIT_CODE).to_string();
-  let (ssh, lines) = set_ssh(&dir, &format!("exit {loaded}"));
+  let (ssh, lines) = set_ssh(&dir, &format!("exit {loaded}"), 0);
 
   settle(&dir, &ssh, "stand");
   checkout(&alpha, "testbed = 0\n");
@@ -3553,7 +3585,7 @@ fn a_set_runs_here_where_no_placed_machine_is_named_and_is_refused_where_one_wou
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let alpha = dir.join("alpha");
   let beta = dir.join("beta");
-  let (ssh, lines) = set_ssh(&dir, "exit 1");
+  let (ssh, lines) = set_ssh(&dir, "exit 1", 0);
   let set = ["check", "--checkout", ".", "--checkout", "../beta"];
 
   checkout(&alpha, "testbed = 0\n\n[runner]\nlocal_variables = [\"STAND_LOCAL\"]\n");

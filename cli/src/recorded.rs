@@ -8,7 +8,8 @@ use std::sync::Arc;
 use bmo_testbed_client::{CommandRun, SeenCheckout, TestRun, TestRunKind, TestRunState};
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::placement::DEPLOY_UNIT_VARIABLE;
-use bmo_testbed_core::turn::scope_of;
+use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_core::turn::{NOT_RUN_EXIT_CODE, scope_of};
 use bmo_testbed_core::verb::local_path;
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 use bmo_testbed_record::{Record, TestRunEnd, say_unwritten};
@@ -47,24 +48,60 @@ impl Recorded {
   }
 }
 
-impl RunWitness for Recorded {
-  fn began(&self, run: &RunBegun<'_>) -> Option<i64> {
-    // What the run stands on as its turn comes: the checkout's commit, and whether its tracked files stand
-    // unchanged against it, each none where git cannot tell.
-    let commit = git_lines(run.checkout, &["rev-parse", "HEAD"])
-      .ok()
-      .and_then(|lines| lines.into_iter().next());
-    let clean = git_lines(run.checkout, &["status", "--porcelain", "--untracked-files=no"])
-      .ok()
-      .map(|changed| changed.is_empty());
+/// What a checkout stands on: its commit, and whether its tracked files stand unchanged against it, each none
+/// where git cannot tell.
+pub struct Standing {
+  commit: Option<String>,
+  clean: Option<bool>,
+}
+
+impl Standing {
+  pub fn read(checkout: &Path) -> Self {
+    Self {
+      commit: git_lines(checkout, &["rev-parse", "HEAD"])
+        .ok()
+        .and_then(|lines| lines.into_iter().next()),
+      clean: git_lines(checkout, &["status", "--porcelain", "--untracked-files=no"])
+        .ok()
+        .map(|changed| changed.is_empty()),
+    }
+  }
+}
+
+impl Recorded {
+  /// A run that has already ended on another machine with the code given, written with what its checkout
+  /// stood on as it was placed; it keeps no log and counts nothing.
+  pub fn ended_elsewhere(&self, run: &RunBegun<'_>, stood: Standing, code: u8) {
+    let Some(id) = self.begin(run, stood) else {
+      return;
+    };
+    let verdict = match code {
+      0 => RunVerdict::Passed,
+      NOT_RUN_EXIT_CODE => RunVerdict::NotRun,
+      _ => RunVerdict::Failed,
+    };
+
+    self.ended(
+      id,
+      &RunEnded {
+        verdict,
+        passed: 0,
+        failed: 0,
+        skipped: 0,
+        ended_at: now_ms(),
+      },
+    );
+  }
+
+  fn begin(&self, run: &RunBegun<'_>, stood: Standing) -> Option<i64> {
     let begun = TestRun {
       id: 0,
       kind: self.kind,
       checkout: run.checkout.to_string_lossy().into_owned(),
       repository_name: self.repository_name.clone(),
-      commit,
+      commit: stood.commit,
       whole: Some(run.whole),
-      clean,
+      clean: stood.clean,
       set: self.set.clone(),
       command: run.command.to_owned(),
       scope: scope_of(run.env),
@@ -80,6 +117,13 @@ impl RunWitness for Recorded {
     };
 
     self.written(|record| record.begin_test_run(&begun)).map(|run| run.id)
+  }
+}
+
+impl RunWitness for Recorded {
+  fn began(&self, run: &RunBegun<'_>) -> Option<i64> {
+    // Read as the run's turn comes.
+    self.begin(run, Standing::read(run.checkout))
   }
 
   fn ended(&self, id: i64, run: &RunEnded) {

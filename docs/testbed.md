@@ -409,7 +409,8 @@ flowchart TD
   every seat of the lane held or waited for is waited for in its line all the same; a loaded placed machine
   turns the set away and it is checked here, where it was started. It runs here too where that order names
   this machine or the settings name no placed machine at all, and the placement endpoint refuses it rather
-  than running it here (`docs/boundary.md`, 「Placement」).
+  than running it here (`docs/boundary.md`, 「Placement」). Once it ends there, this machine's record holds
+  each checkout's run too, so `passed --check` here answers it.
 - **What stays here, whatever the order says:**
   - a run started inside a turn already held, since its holder's seat is here and it stands in it;
   - a run inside a deployment's or a whole run's unit, since those hold their own place in this

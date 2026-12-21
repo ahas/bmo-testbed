@@ -16,6 +16,7 @@ use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
+use bmo_testbed_core::witness::RunBegun;
 use bmo_testbed_suite::check::{
   CheckAsk, SetMember, default_log, default_set_log, default_since, plan, run_check, run_set, run_standing,
   run_step,
@@ -31,7 +32,7 @@ use bmo_testbed_suite::test_server::test_server_settled;
 use bmo_testbed_suite::workspace::git_lines;
 
 use crate::own::{called_from, run_own};
-use crate::recorded::{Recorded, command_run};
+use crate::recorded::{Recorded, Standing, command_run};
 use crate::said::Said;
 use crate::suite::repository;
 use crate::words::{BINARY, CheckArgs, CheckPart, SetupArgs};
@@ -200,13 +201,56 @@ fn set_change(words: &[String], log: Option<PathBuf>, json: bool, env: &Env) -> 
       checkouts: &roots,
       words: &far,
     };
+    // What the set is placed on, read before it goes: the bench there is laid as these checkouts stand now.
+    let stood: Vec<Standing> = roots.iter().map(|root| Standing::read(root)).collect();
+    let seen = seen_checkouts(&read);
+    let started_at = now_ms();
 
     if let Some(code) = set_placement_of(env, &roots).place_set(&ask) {
+      // The run there is recorded there alone, and a reader here asks this machine's record.
+      let command = command.join(" ");
+
+      for ((repo, _), stood) in read.iter().zip(stood) {
+        let record = Recorded {
+          data_root: data_root(),
+          kind: TestRunKind::Check,
+          repository_name: Some(repo.name()),
+          set: Some(seen.clone()),
+        };
+
+        record.ended_elsewhere(
+          &RunBegun {
+            command: &command,
+            checkout: &repo.root,
+            log: Path::new(""),
+            started_at,
+            env,
+            whole: true,
+          },
+          stood,
+          code,
+        );
+      }
+
       return code;
     }
   }
 
   set_here(read, log, json, env)
+}
+
+// What a set sees, by repository name and the commits it stands on: every checkout's run is kept with it, so a
+// later close can tell what a pass was read against (docs/checks.md, 「The change check over several
+// checkouts」).
+fn seen_checkouts(read: &[(Repository, String)]) -> Vec<SeenCheckout> {
+  read
+    .iter()
+    .map(|(repo, since)| SeenCheckout {
+      head: commit_named(&repo.root, "HEAD").unwrap_or_default(),
+      repository: repo.name(),
+      since: since.clone(),
+    })
+    .collect()
 }
 
 // The set run here: every checkout planned by its own declaration, every checkout's steps that read the tree
@@ -220,10 +264,7 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
 
   prune_logs(&logs_dir(&data), SystemTime::now());
   let mut members = Vec::with_capacity(read.len());
-  // What the set saw, by repository name and the commits it stood on: every checkout's run is kept with it, so
-  // a later close can tell what a pass was read against (docs/checks.md, 「The change check over several
-  // checkouts」).
-  let mut seen: Vec<SeenCheckout> = Vec::with_capacity(read.len());
+  let seen = seen_checkouts(&read);
 
   for (repo, since) in read {
     let plan = match plan(
@@ -242,11 +283,6 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
       }
     };
 
-    seen.push(SeenCheckout {
-      head: commit_named(&repo.root, "HEAD").unwrap_or_default(),
-      repository: repo.name(),
-      since: since.clone(),
-    });
     members.push(SetMember {
       command: checkout_words([(repo.root.display().to_string(), &since)], false).join(" "),
       log: default_log(&data, &repo.root, started_ms),
