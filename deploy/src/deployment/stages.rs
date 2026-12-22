@@ -35,7 +35,7 @@ use crate::tree::{
 };
 use crate::unit::{BACKUP_SLICE, first_chars, move_to_cgroup, own_cgroup, upload_unit_name};
 
-/// What was judged of the commit before the run took its turns.
+/// What was judged of the commit before the stages run.
 pub(super) struct Judged<'a> {
   pub(super) release: &'a Path,
   pub(super) links: &'a [UnitLink],
@@ -80,7 +80,14 @@ impl Laying<'_> {
     self.adopt_stage()?;
 
     let live = live_release(&self.places.deploy_dir);
-    let flaky = self.gate_stage(gate)?;
+    // A gate's suite runs in this process, and its fence moves the process into a scope of its own; where it
+    // stood before the gate is captured, so it is put back there once the gate answers and everything it says
+    // afterwards, a failed stage's line with it, is read from the deployment unit's journal.
+    let unit_cgroup = self.ask.unit.is_some().then(own_cgroup).flatten();
+    let flaky = self.gate_stage(gate, unit_cgroup.as_deref())?;
+
+    self.dependents_stage(gate, unit_cgroup.as_deref())?;
+
     let backup = self.backup_stage()?;
     let changed = self.release_stage(release, live.as_deref(), whole)?;
 
@@ -159,11 +166,10 @@ impl Laying<'_> {
   }
 
   // 3. The gate, which a rollback leaves out: its release went live once already.
-  fn gate_stage(&self, gate: &dyn Gate) -> Result<Vec<(String, String)>, u8> {
+  fn gate_stage(&self, gate: &dyn Gate, unit_cgroup: Option<&str>) -> Result<Vec<(String, String)>, u8> {
     let said = &DEPLOY.run;
     let ask = self.ask;
     let repo = &self.repo;
-    let places = &self.places;
     let source = &self.places.source;
     let commit = self.commit.clone();
     let shown = short(&self.commit);
@@ -173,10 +179,6 @@ impl Laying<'_> {
       self.stage(Stage::Check);
     }
 
-    // A gate's suite runs in this process, and its fence moves the process into a scope of its own; where it
-    // stood before the gate is captured, so it is put back there once the gate answers and everything it says
-    // afterwards, a failed stage's line with it, is read from the deployment unit's journal.
-    let unit_cgroup = ask.unit.is_some().then(own_cgroup).flatten();
     let mut flaky = Vec::new();
 
     if rolling {
@@ -241,7 +243,7 @@ impl Laying<'_> {
             earlier: &earlier,
           });
 
-          if let Some(cgroup) = &unit_cgroup {
+          if let Some(cgroup) = unit_cgroup {
             let _ = move_to_cgroup(cgroup);
           }
 
@@ -293,6 +295,19 @@ impl Laying<'_> {
       flaky = passed.flaky;
     }
 
+    Ok(flaky)
+  }
+
+  // The repositories that build on this one, at a major change.
+  fn dependents_stage(&self, gate: &dyn Gate, unit_cgroup: Option<&str>) -> Result<(), u8> {
+    let said = &DEPLOY.run;
+    let repo = &self.repo;
+    let places = &self.places;
+    let source = &self.places.source;
+    let commit = self.commit.clone();
+    let shown = short(&self.commit);
+    let rolling = self.ask.rollback.is_some();
+
     // A major change runs the suites of the repositories that build on this one, before anything changes.
     let previous_version =
       self.previous.as_ref().map(|previous| previous.version.clone()).unwrap_or_default();
@@ -311,7 +326,7 @@ impl Laying<'_> {
         earlier: &none_earlier,
       });
 
-      if let Some(cgroup) = &unit_cgroup {
+      if let Some(cgroup) = unit_cgroup {
         let _ = move_to_cgroup(cgroup);
       }
 
@@ -328,7 +343,7 @@ impl Laying<'_> {
       }
     }
 
-    Ok(flaky)
+    Ok(())
   }
 
   // 4. The backup, before anything changes.
@@ -648,7 +663,7 @@ impl Laying<'_> {
     Ok(())
   }
 
-  // 10. The units linked, and the services restarted.
+  // 10. The units linked, and the service manager reloaded.
   fn link_stage(&self) -> Result<Linked, u8> {
     let said = &DEPLOY.run;
     let repo = &self.repo;
@@ -1019,7 +1034,8 @@ impl Laying<'_> {
     }
   }
 
-  // 13. The backup upload, in a unit of its own, not waited on.
+  // 13. The backup upload, in a unit of its own, not waited on; then the run's ending, said, written and sent
+  // as `deployed`.
   fn finish_stage(&self, backup: &str, flaky: &[(String, String)]) {
     let said = &DEPLOY.run;
     let ask = self.ask;
