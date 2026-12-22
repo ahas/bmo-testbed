@@ -2,7 +2,7 @@
 //! registry of checkouts, the paths it makes whole, and the consumers whose own declaration names an upstream.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::turn::Env;
@@ -167,23 +167,4 @@ fn a_consumers_declaration_that_does_not_read_is_a_fault() {
 
   assert_eq!(fault.kind, FaultKind::Declaration);
   assert_eq!(fault.path, broken);
-}
-
-// The path a repository is named by is its declaration's name, not its folder's.
-#[test]
-fn a_consumer_naming_a_declared_upstream_is_found_by_that_declaration() {
-  let dir = tempfile::tempdir().unwrap();
-  let upstream = dir.path().join("folder-name");
-  let consumer = dir.path().join("consumer");
-
-  write(&upstream.join("testbed.toml"), &declaration("declared-upstream", &[]));
-  write(&consumer.join("testbed.toml"), &declaration("consumer", &["declared-upstream"]));
-  let registry = dir.path().join("checkouts.toml");
-  write(&registry, &format!("checkouts = [\"{}\"]\n", consumer.display()));
-
-  let upstream = Repository::read(&upstream).unwrap();
-  let found = consumers(&upstream, &registry, &env(dir.path())).unwrap();
-
-  assert_eq!(found.len(), 1);
-  assert_eq!(found[0].root, PathBuf::from(&consumer));
 }

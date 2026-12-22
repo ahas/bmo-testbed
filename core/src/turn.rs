@@ -644,9 +644,11 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
   // cannot be read keeps nobody out.
   let needed = seat_free_bytes(env);
   let spare = || machine_available_bytes().is_none_or(|available| available >= needed);
+  // A harness already gone when the turn is asked for is seen at once, not a notice later.
+  let first_wait = if job.is_some_and(|job| !process_alive(job)) { 0.0 } else { notice };
   let held = take_seats(
     &seats,
-    notice,
+    first_wait,
     SeatWait {
       lock: LockWait {
         holder: serde_json::to_string(&entry).unwrap_or_default(),

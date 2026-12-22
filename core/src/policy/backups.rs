@@ -51,8 +51,6 @@ pub struct UploadWords {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Backups {
-  pub upload_heading: String,
-  pub upload_usage: Vec<String>,
   pub upload_failed_note: String,
   pub upload_failed: String,
   pub numbers: Numbers,

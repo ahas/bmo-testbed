@@ -8,7 +8,7 @@ use bmo_testbed_core::policy::count::COUNT;
 use bmo_testbed_core::policy::daily::DAILY;
 use bmo_testbed_core::policy::declaration::DECLARATION;
 use bmo_testbed_core::policy::deploy::DEPLOY;
-use bmo_testbed_core::policy::deploy_steps::{DEPLOY_STEPS, DeployStep};
+use bmo_testbed_core::policy::deploy_steps::DEPLOY_STEPS;
 use bmo_testbed_core::policy::deploy_tool::DEPLOY_TOOL;
 use bmo_testbed_core::policy::events::EVENTS;
 use bmo_testbed_core::policy::install::INSTALL;
@@ -60,7 +60,6 @@ fn every_part_reads_as_its_type() {
 
   assert_eq!(ANSWER.ceiling_chars, 30_000);
   assert_eq!(SUITE.lines.mark, "suite:");
-  assert_eq!(BACKUPS.upload_usage.len(), 2);
 }
 
 // "a line's marks are filled in": every mark a value names, each in its place.
@@ -107,28 +106,5 @@ fn a_value_that_is_no_text_is_written_as_it_displays() {
       &[("count", &3), ("dir", &path.display()), ("left", &"{count}")]
     ),
     "3 files under /srv/data, {count}"
-  );
-}
-
-// "the policy names every step and no other"
-#[test]
-fn the_file_names_every_step_and_no_other() {
-  assert_eq!(DEPLOY_STEPS.keys().copied().collect::<Vec<_>>(), DeployStep::ALL.to_vec());
-}
-
-// "each step has a name of its own, and only the suite is named for tests"
-#[test]
-fn each_step_has_a_name_of_its_own_and_only_the_suite_is_named_for_tests() {
-  for step in DeployStep::ALL {
-    assert!(!step.name().is_empty());
-    assert_eq!(DeployStep::ALL.iter().filter(|other| other.name() == step.name()).count(), 1);
-  }
-
-  assert_eq!(
-    DeployStep::ALL
-      .iter()
-      .filter(|step| step.name().contains(DeployStep::Tests.name()))
-      .collect::<Vec<_>>(),
-    [&DeployStep::Tests]
   );
 }

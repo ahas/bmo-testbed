@@ -338,11 +338,6 @@ fn the_time_of_day_is_the_environments_the_files_or_the_policys() {
   assert!(said.unwrap().contains("late"));
 }
 
-#[test]
-fn a_round_started_by_hand_has_a_unit_of_its_own() {
-  assert_eq!(unit_name(7), "bmo-nightly-suites-7");
-}
-
 // The binary over a registry of real checkouts.
 
 // A hook that writes each event's name and payload into a file beside it.

@@ -64,14 +64,14 @@ fn a_taker_gets_the_lock_only_once_nobody_holds_it_and_lets_it_go_with_its_ticke
 fn a_ticket_at_the_front_stands_ahead_of_every_ordinary_one_and_a_next_one_between_them() {
   let dir = tempfile::tempdir().unwrap();
   let lock = lock_in(dir.path());
+  // Read before the holder stands its own ticket, so every ticket stood by hand sorts ahead of that one.
+  let asked = now_ms();
   let held = take_lock(&lock, 1.0, waiting(Rank::Ordinary, "holder")).unwrap();
   let queue = lock.with_extension("lock.queue");
 
   // Tickets stood by hand for processes that live as long as this one, in the order the ranks put them.
   // Each name carries a moment of its own, a few milliseconds apart, as the takers asked in turn: a
   // ticket stood before its process began is read as one whose process has gone.
-  let asked = now_ms();
-
   for (mark, holder, moment) in
     [("", "ordinary", asked - 1), ("0.", "next", asked - 2), ("0-", "front", asked - 3)]
   {
@@ -179,7 +179,11 @@ fn a_turn_not_had_because_its_harness_went_away_says_who_holds_it() {
     &lock,
     Env::from([("BMO_TESTBED_SCOPE".to_owned(), "place-3".to_owned()), one_seat.clone()]),
   ));
-  let second = take_turn(&ask(&lock, Env::from([("CLAUDE_PID".to_owned(), gone_harness()), one_seat])));
+  // With the policy's own notice, a harness gone at the asking is not waited a notice for.
+  let second = take_turn(&TurnAsk {
+    notice_seconds: None,
+    ..ask(&lock, Env::from([("CLAUDE_PID".to_owned(), gone_harness()), one_seat]))
+  });
   let holder = TurnEntry {
     scope: Some("place-3".to_owned()),
     checkout: "/checkout".to_owned(),

@@ -7,7 +7,7 @@ use bmo_testbed_core::policy::backups::BACKUPS;
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_deploy::upload::{
   BackupNames, Digest, Remote, UploadFailure, UploadHands, UploadOutcome, UploadStep, receipt_name,
-  send_backups, upload_failed_detail, upload_failed_summary, upload_usage,
+  send_backups, upload_failed_detail, upload_failed_summary,
 };
 
 const KEEP: usize = 5;
@@ -362,16 +362,6 @@ fn the_event_carries_each_failure_with_its_backup_and_step() {
 
   assert!(summary.starts_with("1 step(s) of the backup upload failed. "), "{summary}");
   assert!(summary.contains("stays on the local disk"), "{summary}");
-}
-
-#[test]
-fn the_usage_names_the_remote_and_the_number_kept() {
-  let usage = upload_usage("s3://backups/app/", 5);
-
-  assert_eq!(usage[0], BACKUPS.upload_heading);
-  assert_eq!(usage[1], "");
-  assert!(usage[2].contains("s3://backups/app/"), "{usage:?}");
-  assert!(usage[3].contains("the newest 5 remotely"), "{usage:?}");
 }
 
 #[test]

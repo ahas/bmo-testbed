@@ -576,18 +576,17 @@ mod endings {
   }
 
   // "passes only where every file passed"
+  // "is a failure wherever a file failed"
+  // "a run that passed with tests skipped says so on its last line": the skip stands beside the files passed
+  // and beside the files failed alike.
   #[test]
-  fn passes_only_where_every_file_passed() {
+  fn passes_only_where_every_file_passed_and_names_the_tests_skipped_either_way() {
     let (ok, note, code) = sweep_ending(counted(10, 0));
 
     assert!(ok);
     assert_eq!(note, fill_marks(&SUITE.ending.all_passed, &[("files", "10")]));
     assert_eq!(code, 0);
-  }
 
-  // "is a failure wherever a file failed"
-  #[test]
-  fn is_a_failure_wherever_a_file_failed() {
     let said = &SUITE.ending;
     let note = [
       fill_marks(&said.passed, &[("passed", "9"), ("files", "10")]),
@@ -596,13 +595,7 @@ mod endings {
     .join(&said.joiner);
 
     assert_eq!(sweep_ending(counted(9, 1)), (false, note, 1));
-  }
 
-  // "a run that passed with tests skipped says so on its last line": the skip stands beside the files passed
-  // and beside the files failed alike.
-  #[test]
-  fn names_the_tests_skipped_on_a_pass_and_a_failure_alike() {
-    let said = &SUITE.ending;
     let skipped = fill_marks(&said.skipped_count, &[("count", "6")]);
     let passed = [fill_marks(&said.all_passed, &[("files", "10")]), skipped.clone()].join(&said.joiner);
     let failed = [

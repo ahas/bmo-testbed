@@ -15,7 +15,7 @@ use bmo_testbed_core::queue::{LockWait, take_lock};
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, SEATS_VARIABLE, TurnAsk, take_turn};
 use bmo_testbed_record::Record;
 
-use crate::stand::{Ran, checkout, finished, git, testbed, until};
+use crate::stand::{Ran, checkout, finished, git, gone_harness, testbed, until};
 
 // A test file that holds its run open until the test lets it go: it says it began, waits for the release
 // file in the probe directory its environment names, and says it ended.
@@ -166,7 +166,7 @@ fn a_run_of_the_suite_waits_for_the_turn_another_run_holds() {
 }
 
 // "a run whose harness goes away before its turn comes runs nothing and says it was not run": one command
-// holds every seat of the machine, and the run waits behind it until its harness is gone.
+// holds every seat of the machine, and the run stands behind it for a harness already gone.
 #[test]
 fn a_run_whose_turn_does_not_come_runs_nothing() {
   let dir = tempfile::tempdir().unwrap();
@@ -187,17 +187,12 @@ fn a_run_whose_turn_does_not_come_runs_nothing() {
     poll: None,
     notice_seconds: None,
   });
-  let mut harness = std::process::Command::new("sleep").arg("300").spawn().unwrap();
   let mut command = testbed(&repo, dir.path(), &["suite", "no-such-test-file-791.ts"]);
 
-  command.env("CLAUDE_PID", harness.id().to_string()).env("BMO_TESTBED_SEATS", "1");
+  command.env("CLAUDE_PID", gone_harness()).env("BMO_TESTBED_SEATS", "1");
   std::os::unix::process::CommandExt::process_group(&mut command, 0);
 
   let run = command.spawn().unwrap();
-
-  until("the run's ticket", || queued(&lock, run.id()), Duration::from_secs(20));
-  harness.kill().unwrap();
-  harness.wait().unwrap();
 
   let done = ended(run);
 

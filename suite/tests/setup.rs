@@ -124,17 +124,13 @@ fn lines_of(languages: &str, project_files: &[&str]) -> Vec<String> {
 }
 
 // "a project of its own with its language's lockfile is installed before the declared steps run"
+// "no lockfile, or a lockfile of a language the declaration does not name, installs nothing"
 #[test]
-fn a_project_s_locked_packages_are_installed_before_the_declared_steps() {
+fn only_a_declared_language_s_lockfile_is_installed_and_before_the_declared_steps() {
   assert_eq!(
     lines_of("\"bun\"", &["package.json", "bun.lock"]),
     ["cd client && bun install --frozen-lockfile", INSTALL]
   );
-}
-
-// "no lockfile, or a lockfile of a language the declaration does not name, installs nothing"
-#[test]
-fn a_project_with_no_declared_language_s_lockfile_is_not_installed() {
   assert_eq!(lines_of("\"bun\"", &["package.json"]), [INSTALL]);
   assert_eq!(lines_of("\"cargo\"", &["package.json", "bun.lock"]), [INSTALL]);
 }

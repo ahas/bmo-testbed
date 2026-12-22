@@ -3,13 +3,6 @@
 # caller and the event's reader read the lines, so they are English. Each `{name}` is filled in with what it
 # names.
 
-# The usage of the `backups` verb: its heading, then a blank line, then one line to an entry, {remote}
-# where the backups stand remotely, and {keep} how many are kept there.
-upload_heading = "usage: bmo-testbed backups"
-upload_usage = [
-  "Uploads every backup not yet confirmed to {remote}, reads each back to match its size and checksum,",
-  "then keeps the newest {keep} remotely and the newest one locally (docs/deploy.md, 「Sending backups away」).",
-]
 # The note a failed upload's event carries.
 upload_failed_note = "The deployment had already ended and was not held up. A backup not confirmed stays on the local disk, and the next run of the upload sends it again."
 # The summary line of the `backup-upload-failed` event, ahead of the note: {count} is how many steps

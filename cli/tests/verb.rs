@@ -12,7 +12,7 @@ use bmo_testbed_core::turn::{
   process_env, take_turn,
 };
 
-use crate::stand::{Ran, checkout, ran, testbed};
+use crate::stand::{Ran, checkout, gone_harness, ran, testbed};
 
 fn run_in(dir: &Path, args: &[&str]) -> Ran {
   ran(&mut testbed(dir, dir, args))
@@ -82,14 +82,10 @@ fn the_status_says_who_holds_the_turn_and_nothing_runs_where_the_turn_does_not_c
     },
   )
   .expect("a free lock is had");
-  // The run waits for its turn until the harness it runs for has gone, reaped as it ends so it is gone.
-  let mut harness = std::process::Command::new("sleep").arg("1").spawn().unwrap();
-  let pid = harness.id().to_string();
-  let reaped = std::thread::spawn(move || harness.wait().unwrap());
-  let queued =
-    ran(testbed(dir.path(), dir.path(), &["run", "--", "sh", "-c", "exit 0"]).env("CLAUDE_PID", pid));
+  let queued = ran(
+    testbed(dir.path(), dir.path(), &["run", "--", "sh", "-c", "exit 0"]).env("CLAUDE_PID", gone_harness()),
+  );
 
-  reaped.join().unwrap();
   let not_run = fill_marks(&LANES.run.not_run, &[("turn", &LANES.settled.queued)]);
 
   assert_eq!(queued.code, i32::from(NOT_RUN_EXIT_CODE));

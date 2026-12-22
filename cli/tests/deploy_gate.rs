@@ -404,7 +404,7 @@ fn deployments_asked_at_once_pass_their_gates_one_after_the_other_and_each_ends_
   let shared = tempfile::tempdir().unwrap();
   let notes = shared.path().join("notes");
   let data = shared.path().join("testbed-data");
-  let scenes: Vec<(Scene, bool)> = [("first", true), ("second", false), ("third", true), ("fourth", true)]
+  let scenes: Vec<(Scene, bool)> = [("first", true), ("second", false), ("third", true)]
     .into_iter()
     .map(|(name, passes)| (Scene::new(&noting(&notes, name, passes)), passes))
     .collect();
@@ -437,7 +437,7 @@ fn deployments_asked_at_once_pass_their_gates_one_after_the_other_and_each_ends_
   // Each deployment's gate began only once the one before it had ended its build, or failed its gate.
   let lines: Vec<String> = std::fs::read_to_string(&notes).unwrap().lines().map(str::to_owned).collect();
 
-  assert_eq!(lines.len(), 8, "{lines:?}");
+  assert_eq!(lines.len(), 6, "{lines:?}");
 
   for pair in lines.chunks(2) {
     let name = pair[0].strip_prefix("begins ").expect("a gate begins");

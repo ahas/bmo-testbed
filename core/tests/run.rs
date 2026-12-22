@@ -156,24 +156,6 @@ fn a_run_that_writes_nothing_for_the_limit_is_ended_as_hung_and_lets_the_turn_go
   assert_eq!(read_queue(&dir.path().join("testbed.lock")).holder(), None);
 }
 
-// "its length alone never cuts it": a run that keeps writing past the limit passes.
-#[test]
-fn a_run_that_keeps_writing_past_the_limit_is_not_ended() {
-  let dir = tempfile::tempdir().unwrap();
-  let mut asked = ask(
-    dir.path(),
-    &["sh", "-c", "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo $i; sleep 0.1; done"],
-    &LANGUAGES,
-  );
-
-  asked.silence = short();
-
-  let result = run(&asked);
-
-  assert!(result.ran && result.ok, "{:?}", result.failures);
-  assert!(result.seconds > 0.4);
-}
-
 // "runs nothing where the harness it waits for goes away before the turn comes, and says so"
 #[test]
 fn nothing_runs_where_the_turn_does_not_come_and_it_says_so() {

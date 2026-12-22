@@ -1065,36 +1065,18 @@ const NEWER: &str = "3333333333333333333333333333333333333333";
 // A testbed that runs: it answers its help, as the copied one is asked there.
 const RUNS: &str = "#!/bin/sh\nexit 0\n";
 
-// "where they differ, the run is not run and the deployment's stage fails, on a line naming the machine and
-// both commits"
+// "where they differ, the run is not run and the deployment's stage fails, on a line naming the machine and both
+// commits"; "Where they differ, or no such file reads there, it first brings the testbed there to the live
+// release ... with the live release as the source"; "Where that does not take ... naming both commits and what
+// the machine answered"; the copied testbed "run there once, so a copy that does not run there is found at once"
 #[test]
-fn a_testbed_there_of_another_release_is_refused_naming_both_commits_and_no_bench_is_made() {
+fn a_testbed_there_of_another_release_is_brought_to_the_live_one_and_a_copy_that_does_not_run_is_refused() {
   let dir = tempfile::tempdir().unwrap();
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let repo = dir.join("repo");
 
   checkout(&repo, "testbed = 0\n");
 
-  let machine = released(&dir, Some(FAR), Some(LIVE));
-  let commit = git(&repo, &["rev-parse", "HEAD"]);
-  let refused = machine.ready(&repo, &commit, BenchFor::Deployment("repo")).map(|bench| bench.path);
-  let stale = fill_marks(
-    &LANES.placed.stale,
-    &[("machine", "machine-2"), ("far", &FAR[..12]), ("live", &LIVE[..12])],
-  );
-
-  assert_eq!(refused, Err(stale));
-  assert!(!dir.join("bench").exists());
-  assert!(!dir.join("deploy-bench").exists());
-}
-
-// "Where they differ, or no such file reads there, it first brings the testbed there to the live release ... with
-// the live release as the source"; "Where that does not take ... naming both commits and what the machine answered";
-// the copied testbed "run there once, so a copy that does not run there is found at once"
-#[test]
-fn a_testbed_there_of_another_release_is_brought_to_the_live_one_and_a_copy_that_does_not_run_is_refused() {
-  let dir = tempfile::tempdir().unwrap();
-  let dir = std::fs::canonicalize(dir.path()).unwrap();
   let machine = released(&dir, Some(FAR), Some(LIVE));
   let far_bin = dir.join("far/bin");
   let live_bin = release_of(&dir, LIVE).join("bin");
@@ -1110,6 +1092,14 @@ fn a_testbed_there_of_another_release_is_brought_to_the_live_one_and_a_copy_that
       ("binary", "bin/bmo-testbed"),
     ],
   );
+
+  // A bench asked for while the two differ is refused, and none is made.
+  let commit = git(&repo, &["rev-parse", "HEAD"]);
+  let refused = machine.ready(&repo, &commit, BenchFor::Deployment("repo")).map(|bench| bench.path);
+
+  assert_eq!(refused, Err(stale.clone()));
+  assert!(!dir.join("bench").exists());
+  assert!(!dir.join("deploy-bench").exists());
 
   assert_eq!(machine.brought_live(), Err(unbrought(&uncarried)));
   assert_eq!(std::fs::read_to_string(far_bin.join("built-from")).unwrap().trim(), FAR);
@@ -1952,9 +1942,10 @@ fn status_reads_the_machine_s_release_against_the_live_one_and_says_one_out_of_r
 }
 
 // "a run whose environment sets a variable its checkout's declaration names in `[runner] local_variables` is
-// never placed, said on a line naming the variable"
+// never placed, said on a line naming the variable"; "a run started in a checkout holding a file its declaration
+// names in `[runner] local_files` is never placed, said on a line naming the file"
 #[test]
-fn a_run_setting_a_variable_its_declaration_names_as_this_machines_stays_here() {
+fn a_run_holding_what_its_declaration_names_as_this_machines_stays_here() {
   let dir = tempfile::tempdir().unwrap();
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let repo = dir.join("repo");
@@ -1962,41 +1953,27 @@ fn a_run_setting_a_variable_its_declaration_names_as_this_machines_stays_here() 
 
   install(SSH, &ssh);
   settle(&dir, &ssh, "stand");
-  checkout(&repo, "testbed = 0\n\n[runner]\nlocal_variables = [\"CONSOLE_URL\"]\n");
-
-  let here = ran(
-    testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", "exit 6"])
-      .env("HOME", &dir)
-      .env("CONSOLE_URL", "http://127.0.0.1:1"),
+  checkout(
+    &repo,
+    "testbed = 0\n\n[runner]\nlocal_variables = [\"CONSOLE_URL\"]\nlocal_files = [\".env.local\"]\n",
   );
-  let kept = fill_marks(&LANES.placed.kept, &[("named", "CONSOLE_URL")]);
 
-  assert_eq!(here.code, 6, "{}\n{}", here.out, here.err);
-  assert!(here.err.contains(&kept), "{}", here.err);
-  assert!(!dir.join("bench").exists());
-}
+  let run = || {
+    let mut command = testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", "exit 6"]);
 
-// "a run started in a checkout holding a file its declaration names in `[runner] local_files` is never placed,
-// said on a line naming the file"
-#[test]
-fn a_run_in_a_checkout_holding_a_file_its_declaration_names_as_this_machines_stays_here() {
-  let dir = tempfile::tempdir().unwrap();
-  let dir = std::fs::canonicalize(dir.path()).unwrap();
-  let repo = dir.join("repo");
-  let ssh = dir.join("ssh");
+    command.env("HOME", &dir);
+    command
+  };
+  let kept_here = |here: Ran, named: &str| {
+    assert_eq!(here.code, 6, "{}\n{}", here.out, here.err);
+    assert!(here.err.contains(&fill_marks(&LANES.placed.kept, &[("named", named)])), "{}", here.err);
+    assert!(!dir.join("bench").exists());
+  };
 
-  install(SSH, &ssh);
-  settle(&dir, &ssh, "stand");
-  checkout(&repo, "testbed = 0\n\n[runner]\nlocal_files = [\".env.local\"]\n");
+  kept_here(ran(run().env("CONSOLE_URL", "http://127.0.0.1:1")), "CONSOLE_URL");
+
   std::fs::write(repo.join(".env.local"), "SERVICE_URL=http://127.0.0.1:1\n").unwrap();
-
-  let here =
-    ran(testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", "exit 6"]).env("HOME", &dir));
-  let kept = fill_marks(&LANES.placed.kept, &[("named", ".env.local")]);
-
-  assert_eq!(here.code, 6, "{}\n{}", here.out, here.err);
-  assert!(here.err.contains(&kept), "{}", here.err);
-  assert!(!dir.join("bench").exists());
+  kept_here(ran(&mut run()), ".env.local");
 }
 
 // "while a run placed on the machine lasts it stands in its lane here, and the line saying its turn there came is
@@ -2804,38 +2781,6 @@ fn a_machine_whose_disk_stands_below_the_free_floor_takes_no_run_wherever_it_sta
   );
 }
 
-// "neither does one whose disk stands below the settings' free floor: ... one reading below the floor passes
-// the run on, the line saying why naming the disk, its source and its free space ... Where no machine of the
-// order takes the run, it runs where it was started": the run whose placed machine takes its lane but whose
-// disk reads below the floor is not benched there, is passed on naming the disk, and runs here.
-#[test]
-fn a_run_passes_a_machine_whose_disk_stands_below_the_floor_and_runs_where_it_was_started() {
-  let dir = tempfile::tempdir().unwrap();
-  let dir = std::fs::canonicalize(dir.path()).unwrap();
-  let repo = dir.join("repo");
-  let (ssh, lines) = set_ssh(&dir, "exit 0", 0);
-
-  settle(&dir, &ssh, "stand");
-
-  let settings = dir.join("env/placement.toml");
-  let named = std::fs::read_to_string(&settings).unwrap()
-    + &format!("disk_free_gigabytes = 1000000000.0\ndisk_paths = [\"{}\"]\n", dir.to_string_lossy());
-
-  std::fs::write(&settings, named).unwrap();
-  checkout(&repo, "testbed = 0\n");
-
-  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "true"]);
-
-  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
-  assert!(!lines.exists(), "a machine below its floor was handed the run");
-  assert!(
-    done.err.contains(&format!("takes no run now (disk {}", dir.to_string_lossy())),
-    "{}",
-    done.err
-  );
-  assert!(done.err.contains(", below the "), "{}", done.err);
-}
-
 // "A placed run's superseded benches go when the run ends: every tree under the runs' bench root, or under
 // one repository's folder of the deployments', standing at a place this machine lays trees at whose
 // counterpart no longer stands here is taken away ... A tree a run there could still be reading stands at a
@@ -2907,12 +2852,14 @@ fn a_placed_run_takes_the_benches_whose_places_stand_nowhere_here_with_it() {
   assert!(!dir.join("events").exists(), "the run sent an event: {}", done.err);
 }
 
-// "one reading below the floor first sweeps the benches there ... and then passes the run on" and "Once a
-// run the caller placed there has ended ... and once before the caller passes a run on for a disk there
-// reading below the settings' free floor ... the caller sweeps the bench roots there": the machine that took
-// a run while its disk had room refuses the next one below the floor, and the refusal itself sweeps: the
-// bench of a place that vanished goes while the one whose place still stands here, and the run's own bench
-// made by that first run, stay.
+// "neither does one whose disk stands below the settings' free floor: ... one reading below the floor passes the
+// run on, the line saying why naming the disk, its source and its free space ... Where no machine of the order
+// takes the run, it runs where it was started"; "one reading below the floor first sweeps the benches there ...
+// and then passes the run on" and "Once a run the caller placed there has ended ... and once before the caller
+// passes a run on for a disk there reading below the settings' free floor ... the caller sweeps the bench roots
+// there": the machine that took a run while its disk had room refuses the next one below the floor, and the
+// refusal itself sweeps: the bench of a place that vanished goes while the one whose place still stands here,
+// and the run's own bench made by that first run, stay.
 #[test]
 fn a_machine_turned_away_for_a_disk_below_its_floor_sweeps_its_benches_before_passing_the_run_on() {
   let dir = tempfile::tempdir().unwrap();
@@ -2956,7 +2903,10 @@ fn a_machine_turned_away_for_a_disk_below_its_floor_sweeps_its_benches_before_pa
 
   std::fs::write(&settings, below).unwrap();
 
-  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "true"]);
+  // The run says where it ran: a bench's folder had the machine been handed it.
+  let ran_in = dir.join("ran-in");
+  let says_where = format!("pwd > '{}'", ran_in.display());
+  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", &says_where]);
 
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert!(
@@ -2964,6 +2914,8 @@ fn a_machine_turned_away_for_a_disk_below_its_floor_sweeps_its_benches_before_pa
     "{}",
     done.err
   );
+  assert!(done.err.contains(", below the "), "{}", done.err);
+  assert_eq!(std::fs::read_to_string(&ran_in).unwrap().trim(), repo.to_string_lossy());
   assert!(!dir.join("bench/gone").exists(), "the disk refusal swept nothing");
   assert!(dir.join("bench/kept").exists(), "a standing place's bench was taken");
   assert!(dir.join("bench/repo").exists(), "the run's own bench was taken");
@@ -3723,7 +3675,9 @@ fn here_env(dir: &Path, loaded: bool) -> Env {
 
 // "a run that chooses evenly goes to the machine of its order whose lane stands least full, each read as its share
 // of its own seats, a placed machine that is loaded or does not answer passed over, this machine loaded only for a
-// placed machine with a seat free, and the first of the order where two stand alike"
+// placed machine with a seat free, and the first of the order where two stand alike"; "a placed machine whose
+// testbed does not answer `status --fill` yet is read from its `status --free`, a free seat counted as an empty
+// lane and a full one as a full lane, so it still takes runs until it is brought to the live release"
 #[test]
 fn an_even_placement_goes_to_the_least_full_machine_of_its_order() {
   let dir = tempfile::tempdir().unwrap();
@@ -3769,23 +3723,20 @@ fn an_even_placement_goes_to_the_least_full_machine_of_its_order() {
     empty.least_full(&[Ordered::Placed, Ordered::Here], &here_env(dir.path(), false), Lane::Wide),
     Some(Ordered::Placed)
   );
-}
 
-// "a placed machine whose testbed does not answer `status --fill` yet is read from its `status --free`, a free seat
-// counted as an empty lane and a full one as a full lane, so it still takes runs until it is brought to the live
-// release"
-#[test]
-fn a_placed_machine_that_answers_no_fill_is_read_from_its_free_answer() {
-  let dir = tempfile::tempdir().unwrap();
-  let order = [Ordered::Placed, Ordered::Here];
-
-  std::fs::create_dir_all(dir.path().join("lanes")).unwrap();
-
+  // A placed testbed that answers no fill: its free seat reads as an empty lane, its full one as a full lane.
+  let placed_first = [Ordered::Placed, Ordered::Here];
   let free = even_placement(dir.path(), &fill_ssh(dir.path(), "echo 'unknown flag' >&2; exit 2", "exit 0"));
 
-  assert_eq!(free.least_full(&order, &here_env(dir.path(), false), Lane::Wide), Some(Ordered::Placed));
+  assert_eq!(
+    free.least_full(&placed_first, &here_env(dir.path(), false), Lane::Wide),
+    Some(Ordered::Placed)
+  );
 
   let full = even_placement(dir.path(), &fill_ssh(dir.path(), "echo 'unknown flag' >&2; exit 2", "exit 1"));
 
-  assert_eq!(full.least_full(&order, &here_env(dir.path(), false), Lane::Wide), Some(Ordered::Here));
+  assert_eq!(
+    full.least_full(&placed_first, &here_env(dir.path(), false), Lane::Wide),
+    Some(Ordered::Here)
+  );
 }

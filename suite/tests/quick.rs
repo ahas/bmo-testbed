@@ -6,8 +6,8 @@ use std::process::{Command, Stdio};
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::turn::Env;
+use bmo_testbed_suite::quick::enabled_checks;
 use bmo_testbed_suite::quick::files::{checkout_files_where, is_recorded, is_test_file};
-use bmo_testbed_suite::quick::{enabled_checks, report};
 
 /// A scratch checkout holding the files given, each written at its path, with git's own settings kept
 /// out.
@@ -47,19 +47,6 @@ pub fn repository(dir: &tempfile::TempDir) -> Repository {
 /// The environment a check is run under, a home named and nothing else.
 pub fn env() -> Env {
   Env::from([("HOME".to_owned(), "/nonexistent".to_owned())])
-}
-
-// "a check says what it read where it is clean and counts its faults where it is not"
-#[test]
-fn a_check_says_what_it_read_where_it_is_clean_and_counts_its_faults_where_it_is_not() {
-  assert_eq!(
-    report("wording", &[], "clean over 3 files"),
-    ["quick check: wording: clean over 3 files"]
-  );
-  assert_eq!(
-    report("wording", &["a.md:1: x".to_owned(), "b.md:2: y".to_owned()], "clean"),
-    ["quick check: wording: 2 to fix", "  a.md:1: x", "  b.md:2: y"]
-  );
 }
 
 // "the enabled checks run in the order the declaration names them, each naming the input it read"

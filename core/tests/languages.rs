@@ -416,18 +416,6 @@ fn a_file_language_names_runs_and_checks_its_own() {
   }
 }
 
-// "the directory under the account's home where its runner stands, which a unit that runs its suites puts on
-// PATH": bun's and cargo's; the system's own for node, and browser and the plain language run others'.
-#[test]
-fn a_language_names_the_directory_under_the_home_where_its_runner_stands() {
-  assert_eq!(Bun.home_tool_directory(), Some(".bun/bin"));
-  assert_eq!(Cargo.home_tool_directory(), Some(".cargo/bin"));
-
-  for language in [&Browser as &dyn Language, &Node, PLAIN] {
-    assert_eq!(language.home_tool_directory(), None, "{}", language.name());
-  }
-}
-
 // "bun hands each file as a path, since any other word is a filter it matches within every file's path"
 #[test]
 fn bun_hands_each_file_as_a_path_and_leaves_one_already_written_as_one() {
@@ -445,42 +433,6 @@ fn bun_hands_each_file_as_a_path_and_leaves_one_already_written_as_one() {
       "/abs/d.test.ts"
     ]))
   );
-}
-
-// "bun reads bunfig.toml, a browser file reads bun's, and the others read none"
-#[test]
-fn bun_and_the_browser_name_bun_s_configuration_and_the_others_none() {
-  assert_eq!(Bun.configuration_file(), Some("bunfig.toml"));
-  assert_eq!(Browser.configuration_file(), Some("bunfig.toml"));
-
-  for language in [&Cargo as &dyn Language, &Node, PLAIN] {
-    assert_eq!(language.configuration_file(), None, "{}", language.name());
-  }
-}
-
-// "a language of a package workspace names its root configuration and its lockfile; the others name none"
-#[test]
-fn a_package_workspace_s_language_names_its_root_configuration_and_its_lockfile() {
-  assert_eq!(Bun.root_configuration(), ["package.json", "bun.lock", "bunfig.toml", "tsconfig.json"]);
-  assert_eq!(Bun.lockfile(), Some("bun.lock"));
-  assert_eq!(Node.root_configuration(), ["package.json", "package-lock.json", "tsconfig.json"]);
-  assert_eq!(Node.lockfile(), Some("package-lock.json"));
-
-  for language in [&Browser as &dyn Language, &Cargo, PLAIN] {
-    assert!(language.root_configuration().is_empty(), "{}", language.name());
-    assert_eq!(language.lockfile(), None, "{}", language.name());
-  }
-}
-
-// "a language that installs packages names the command installing exactly the locked ones; the others none"
-#[test]
-fn a_language_that_installs_packages_names_its_frozen_install() {
-  assert_eq!(Bun.install_command(), Some(&["bun", "install", "--frozen-lockfile"][..]));
-  assert_eq!(Node.install_command(), Some(&["npm", "ci"][..]));
-
-  for language in [&Browser as &dyn Language, &Cargo, PLAIN] {
-    assert_eq!(language.install_command(), None, "{}", language.name());
-  }
 }
 
 // "a test file runs from the nearest folder at or above it inside the repository holding its language's
@@ -601,15 +553,4 @@ fn cargo_names_the_failed_tests_of_its_result_and_runs_them_by_exact_name() {
   );
   assert_eq!(Bun.failed_tests(&ended), None);
   assert_eq!(Bun.exact_tests(&words(&["a"])), None);
-}
-
-// "a language that installs packages names the files its installs read; the others name none"
-#[test]
-fn a_language_that_installs_packages_names_the_files_its_installs_read() {
-  assert_eq!(Bun.install_inputs(), ["package.json", "bun.lock", "bunfig.toml"]);
-  assert_eq!(Node.install_inputs(), ["package.json", "package-lock.json"]);
-
-  for language in [&Browser as &dyn Language, &Cargo, PLAIN] {
-    assert!(language.install_inputs().is_empty(), "{}", language.name());
-  }
 }

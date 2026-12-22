@@ -330,8 +330,10 @@ fn a_mark_is_the_one_line_of_the_key_and_its_word() {
 }
 
 // "are the unit files that carry the restart mark, and no other file"
+// "timers that carry the timer mark are kept with the service of their own name"
+// "a unit something else starts carries the link mark, and only it is listed for linking alone"
 #[test]
-fn the_units_kept_standing_are_the_unit_files_that_carry_the_restart_mark() {
+fn each_mark_lists_the_unit_files_that_carry_it_and_no_other() {
   let (tracked, files) = reading(&[
     (
       "app.service",
@@ -353,11 +355,7 @@ fn the_units_kept_standing_are_the_unit_files_that_carry_the_restart_mark() {
     marked_units(&tracked, &|path| files[path].clone(), ".service", UnitMark::Restart),
     ["helper.service", "units/sidecar.service"]
   );
-}
 
-// "timers that carry the timer mark are kept with the service of their own name"
-#[test]
-fn timers_that_carry_the_timer_mark_are_kept_with_the_service_of_their_own_name() {
   let (tracked, files) = reading(&[
     ("snapshot.timer", "[Install]\nWantedBy=timers.target\nX-BMO-Deploy=timer\n"),
     ("cleanup.timer", "[Install]\nWantedBy=timers.target\n"),
@@ -369,11 +367,7 @@ fn timers_that_carry_the_timer_mark_are_kept_with_the_service_of_their_own_name(
     ["snapshot.timer"]
   );
   assert_eq!(timer_service("units/snapshot.timer"), "units/snapshot.service");
-}
 
-// "a unit something else starts carries the link mark, and only it is listed for linking alone"
-#[test]
-fn a_unit_something_else_starts_carries_the_link_mark_and_only_it_is_linked_alone() {
   let (tracked, files) = reading(&[
     ("down-alert.service", "[Service]\nType=oneshot\n\n[Install]\nX-BMO-Deploy=link\n"),
     ("helper.service", "[Install]\nX-BMO-Deploy=restart\n"),

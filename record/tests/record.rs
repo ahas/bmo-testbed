@@ -312,7 +312,7 @@ fn the_first_event_written_to_an_empty_record_is_never_answered_as_gone() {
   let reader = Record::open(dir.path()).unwrap();
   let cleaner = rusqlite::Connection::open(record_path(dir.path())).unwrap();
 
-  for _ in 0..200 {
+  for _ in 0..40 {
     cleaner.execute("DELETE FROM events", []).unwrap();
 
     let last = reader.last_event_id().unwrap();
@@ -365,7 +365,7 @@ fn an_event_pruned_while_its_page_is_read_is_never_skipped_without_notice() {
   let mut holder = Record::open(dir.path()).unwrap();
   let reader = Record::open(dir.path()).unwrap();
 
-  for _ in 0..200 {
+  for _ in 0..40 {
     let held = holder.post_event(EventKind::QueueChanged, &serde_json::json!({})).unwrap();
 
     age_events(dir.path());

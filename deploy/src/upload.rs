@@ -310,16 +310,6 @@ pub fn upload_failed_summary(outcome: &UploadOutcome) -> String {
   )
 }
 
-/// The usage of the `backups` verb, for the remote and the number kept there.
-pub fn upload_usage(remote: &str, keep: u64) -> Vec<String> {
-  let lines = BACKUPS
-    .upload_usage
-    .iter()
-    .map(|line| fill_marks(line, &[("remote", remote), ("keep", &keep.to_string())]));
-
-  [BACKUPS.upload_heading.clone(), String::new()].into_iter().chain(lines).collect()
-}
-
 // A stream read whole into its length and SHA-256.
 fn digest_of(mut stream: impl std::io::Read) -> std::io::Result<Digest> {
   let mut hasher = Sha256::new();

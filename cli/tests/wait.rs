@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use bmo_testbed_cli::wait::{Held, Look, Stamp};
 use bmo_testbed_client::TestRunState;
-use bmo_testbed_core::process::process_alive;
+use bmo_testbed_core::process::{end_tree, process_alive};
 use bmo_testbed_record::Record;
 
 use crate::stand::{Ran, checkout, finished, ran, testbed, until};
@@ -113,6 +113,8 @@ fn a_wait_that_ran_out_says_still_going_and_ends_75() {
   assert_eq!(waited.code, 75, "{}", waited.out);
   assert!(waited.out.contains("still running after 1s"), "{}", waited.out);
 
+  // The holder's command stands in a group of its own, so the whole tree is ended.
+  end_tree(i64::from(holder.id()));
   drop(ended(holder));
 }
 
@@ -297,8 +299,11 @@ fn looked(length: u64, seconds: i64) -> Look {
 // the shape a line that arrives answers, and the bound never comes into it. The bound is set at its
 // shortest: a call that waited would end 75 at once, and one that answers at once ends 0 — the two are
 // told apart without a clock.
+// "only where the state is not yet met does it wait as before": a file holding no such line waits, and
+// a bound at its shortest runs out at once, ending 75 with the line naming what was still waited on. A
+// file not written yet is waited for the same.
 #[test]
-fn a_line_the_file_already_holds_answers_at_once() {
+fn a_line_already_held_answers_at_once_and_one_not_held_runs_its_bound_out() {
   let dir = tempfile::tempdir().unwrap();
   let repo = dir.path().join("repo");
 
@@ -320,19 +325,6 @@ fn a_line_the_file_already_holds_answers_at_once() {
     "{}",
     waited.out
   );
-}
-
-// "only where the state is not yet met does it wait as before": a file holding no such line waits, and
-// a bound at its shortest runs out at once, ending 75 with the line naming what was still waited on. A
-// file not written yet is waited for the same.
-#[test]
-fn a_file_holding_no_such_line_waits_and_its_short_bound_runs_out() {
-  let dir = tempfile::tempdir().unwrap();
-  let repo = dir.path().join("repo");
-
-  checkout(&repo, "testbed = 0\n");
-
-  let file = dir.path().join("run.log");
 
   std::fs::write(&file, "run one passed\n").unwrap();
 
@@ -359,8 +351,11 @@ fn a_file_holding_no_such_line_waits_and_its_short_bound_runs_out() {
 // "the state waited for is checked before the wait": a process gone when the call begins answers gone at
 // once, the bound never counted. The child is left uncollected so the kernel keeps its number, and is
 // collected after the call.
+// "only where the state is not yet met does it wait as before": a living process runs out and ends 75,
+// naming the kernel's letter. The bound is the seam, set at its shortest, so the ran-out end is proved
+// without the clock being waited on; what the test started is taken down with it.
 #[test]
-fn a_process_gone_when_the_call_begins_answers_at_once() {
+fn a_process_already_gone_answers_at_once_and_a_living_one_runs_its_bound_out() {
   let dir = tempfile::tempdir().unwrap();
   let repo = dir.path().join("repo");
 
@@ -380,17 +375,6 @@ fn a_process_gone_when_the_call_begins_answers_at_once() {
   assert!(gone.out.contains(&format!("wait: process {pid} is gone after")), "{}", gone.out);
 
   ended.wait_with_output().unwrap();
-}
-
-// "only where the state is not yet met does it wait as before": a living process runs out and ends 75,
-// naming the kernel's letter. The bound is the seam, set at its shortest, so the ran-out end is proved
-// without the clock being waited on; what the test started is taken down with it.
-#[test]
-fn a_living_process_with_a_short_bound_runs_out_at_once() {
-  let dir = tempfile::tempdir().unwrap();
-  let repo = dir.path().join("repo");
-
-  checkout(&repo, "testbed = 0\n");
 
   let standing = Command::new("sleep").arg("30").spawn().unwrap();
   let waited = ran(&mut testbed(

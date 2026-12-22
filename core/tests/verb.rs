@@ -185,18 +185,6 @@ fn a_lock_file_name_is_safe_short_and_apart() {
   assert!(lock_file_name("::").starts_with("root-"));
 }
 
-// The usage names the binary by its mark, and no span of the turn's or the run's.
-#[test]
-fn the_run_usage_names_the_binary_by_its_mark_and_no_span() {
-  let usage = &bmo_testbed_core::policy::verbs::VERBS.usage.run;
-
-  assert!(usage.contains("{verb}"));
-
-  for mark in ["{guard}", "{harness_wait}", "{unit_wait}", "{kept}"] {
-    assert!(!usage.contains(mark), "{mark}");
-  }
-}
-
 fn env_of(pairs: &[(&str, &str)]) -> Env {
   pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect()
 }

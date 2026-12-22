@@ -69,6 +69,15 @@ pub fn finished(run: Child) -> Ran {
   }
 }
 
+/// The number of a process that has ended, as a harness that has gone.
+pub fn gone_harness() -> String {
+  let mut ended = Command::new("true").spawn().unwrap();
+  let pid = ended.id();
+
+  ended.wait().unwrap();
+  pid.to_string()
+}
+
 /// The binary run to its end.
 pub fn ran(command: &mut Command) -> Ran {
   finished(command.spawn().expect("the binary starts"))
