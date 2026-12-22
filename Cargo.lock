@@ -305,7 +305,6 @@ dependencies = [
  "bmo-chain",
  "reqwest",
  "serde",
- "serde_json",
  "tokio",
 ]
 
@@ -600,7 +599,6 @@ dependencies = [
  "percent-encoding",
  "regex",
  "unicode-normalization",
- "unicode-segmentation",
  "url",
 ]
 
