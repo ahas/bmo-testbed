@@ -593,7 +593,122 @@ impl<'a> Install<'a> {
       }
     }
 
-    // 2. The checkouts.
+    let standing = self.checkouts(index, presets, &resolved);
+
+    self.register(index, presets, &standing);
+
+    if self.stops() {
+      return self.finish(index, None, &[]);
+    }
+
+    let units = self.declarations(index, presets, &resolved, &standing);
+
+    let values = self.values(index, presets, &units);
+
+    if self.stops() {
+      return self.finish(index, Some(&values), &units);
+    }
+
+    self.programs(index, &units);
+
+    // What the machine's CPU is able of, said before anything is built: a program built for a feature the CPU
+    // lacks ends on an illegal instruction, and the line tells that from a fault of the code.
+    self.cpu(&units);
+
+    // The repositories each unit builds against, asked in the same stage: an install that means to build a
+    // repository finds out here, not an hour into its first release. One that takes every release as an artifact
+    // builds nothing, so it has nothing to read.
+    if !self.stops() && self.ask.artifacts.is_none() {
+      for unit in &units {
+        if unit.deploy_tree(&self.ask).is_none() || unit.deployed(&self.ask) {
+          continue;
+        }
+
+        self.builds_against(unit);
+      }
+    }
+
+    if self.stops() {
+      return self.finish(index, Some(&values), &units);
+    }
+
+    // 5. The places and the ports.
+    self.places(&units);
+
+    let mut values = values;
+    let chosen = self.ports(&units);
+
+    for (name, number) in &chosen {
+      values.named.insert(format!("port.{name}"), Source::Text(number.to_string()));
+    }
+
+    self.inputs(&values, &units);
+
+    if self.stops() {
+      return self.finish(index, Some(&values), &units);
+    }
+
+    self.tokens(&values, &units);
+
+    self.databases(&units);
+
+    if self.stops() {
+      return self.finish(index, Some(&values), &units);
+    }
+
+    let (mut deferred, owners) = self.settings(&values, &units);
+
+    // 10. The console features.
+    self.features(presets, &resolved);
+
+    if self.stops() {
+      return self.finish(index, Some(&values), &units);
+    }
+
+    // 11. Each repository's first release and its after-steps.
+    for at_unit in 0..units.len() {
+      deferred = self.settle(&values, &units, &owners, deferred);
+
+      let unit = &units[at_unit];
+
+      if !self.deploy(unit) {
+        return self.finish(index, Some(&values), &units);
+      }
+
+      if !self.after(&values, index, unit) {
+        return self.finish(index, Some(&values), &units);
+      }
+    }
+
+    deferred = self.settle(&values, &units, &owners, deferred);
+
+    if !self.ask.dry_run {
+      for left in &deferred {
+        let (unit, file) = match left {
+          Deferred::Settings { unit, at } => (unit, &units[*unit].declaration.settings[*at].file),
+          Deferred::Line { unit, at } => (unit, &units[*unit].declaration.line[*at].file),
+        };
+        let shown = values.path(file).display().to_string();
+
+        self.line(
+          format!("settings:{shown}"),
+          Status::Failed,
+          mark(&said.settings_waiting, &[("file", &shown), ("waiting", &units[*unit].name)]),
+          &next.mend_and_rerun,
+        );
+      }
+    }
+
+    // 12. The verifications.
+    self.verify(&units);
+    self.finish(index, Some(&values), &units)
+  }
+
+  // 2. The checkouts.
+  fn checkouts(&mut self, index: &Path, presets: &PresetsFile, resolved: &Resolved) -> BTreeSet<String> {
+    let said = &INSTALL.detail;
+    let next = &INSTALL.next;
+
     let mut standing: BTreeSet<String> = BTreeSet::new();
 
     for name in resolved.clone.iter().chain(&resolved.units) {
@@ -657,13 +772,20 @@ impl<'a> Install<'a> {
       }
     }
 
-    self.register(index, presets, &standing);
+    standing
+  }
 
-    if self.stops() {
-      return self.finish(index, None, &[]);
-    }
+  // 3. The declarations.
+  fn declarations(
+    &mut self,
+    index: &Path,
+    presets: &PresetsFile,
+    resolved: &Resolved,
+    standing: &BTreeSet<String>,
+  ) -> Vec<Unit> {
+    let said = &INSTALL.detail;
+    let next = &INSTALL.next;
 
-    // 3. The declarations.
     let mut units: Vec<Unit> = Vec::new();
 
     for name in &resolved.units {
@@ -738,16 +860,17 @@ impl<'a> Install<'a> {
       });
     }
 
-    let values = self.values(index, presets, &units);
+    units
+  }
 
-    if self.stops() {
-      return self.finish(index, Some(&values), &units);
-    }
+  // 4. The programs.
+  fn programs(&mut self, index: &Path, units: &[Unit]) {
+    let said = &INSTALL.detail;
+    let next = &INSTALL.next;
 
-    // 4. The programs.
     let mut asked: BTreeSet<String> = BTreeSet::new();
 
-    for unit in &units {
+    for unit in units {
       for need in &unit.declaration.needs {
         let name = need.name();
 
@@ -809,40 +932,14 @@ impl<'a> Install<'a> {
         }
       }
     }
+  }
 
-    // What the machine's CPU is able of, said before anything is built: a program built for a feature the CPU
-    // lacks ends on an illegal instruction, and the line tells that from a fault of the code.
-    self.cpu(&units);
+  // 6. The inputs.
+  fn inputs(&mut self, values: &Values, units: &[Unit]) {
+    let said = &INSTALL.detail;
+    let next = &INSTALL.next;
 
-    // The repositories each unit builds against, asked in the same stage: an install that means to build a
-    // repository finds out here, not an hour into its first release. One that takes every release as an artifact
-    // builds nothing, so it has nothing to read.
-    if !self.stops() && self.ask.artifacts.is_none() {
-      for unit in &units {
-        if unit.deploy_tree(&self.ask).is_none() || unit.deployed(&self.ask) {
-          continue;
-        }
-
-        self.builds_against(unit);
-      }
-    }
-
-    if self.stops() {
-      return self.finish(index, Some(&values), &units);
-    }
-
-    // 5. The places and the ports.
-    self.places(&units);
-
-    let mut values = values;
-    let chosen = self.ports(&units);
-
-    for (name, number) in &chosen {
-      values.named.insert(format!("port.{name}"), Source::Text(number.to_string()));
-    }
-
-    // 6. The inputs.
-    for unit in &units {
+    for unit in units {
       for input in &unit.declaration.input {
         let path = values.path(&input.file);
         let step = format!("input:{}", input.name);
@@ -865,13 +962,14 @@ impl<'a> Install<'a> {
         }
       }
     }
+  }
 
-    if self.stops() {
-      return self.finish(index, Some(&values), &units);
-    }
+  // 7. The tokens.
+  fn tokens(&mut self, values: &Values, units: &[Unit]) {
+    let said = &INSTALL.detail;
+    let next = &INSTALL.next;
 
-    // 7. The tokens.
-    for unit in &units {
+    for unit in units {
       for token in &unit.declaration.token {
         let path = values.path(&token.file);
         let file = path.display().to_string();
@@ -905,11 +1003,16 @@ impl<'a> Install<'a> {
         }
       }
     }
+  }
 
-    // 8. The databases.
+  // 8. The databases.
+  fn databases(&mut self, units: &[Unit]) {
+    let said = &INSTALL.detail;
+    let next = &INSTALL.next;
+
     let mut made: BTreeSet<String> = BTreeSet::new();
 
-    for unit in &units {
+    for unit in units {
       for database in &unit.declaration.database {
         if !made.insert(database.name.clone()) {
           continue;
@@ -952,12 +1055,10 @@ impl<'a> Install<'a> {
         }
       }
     }
+  }
 
-    if self.stops() {
-      return self.finish(index, Some(&values), &units);
-    }
-
-    // 9. The settings and the lines.
+  // 9. The settings and the lines.
+  fn settings(&mut self, values: &Values, units: &[Unit]) -> (Vec<Deferred>, BTreeMap<PathBuf, usize>) {
     let mut deferred: Vec<Deferred> = Vec::new();
     let mut owners: BTreeMap<PathBuf, usize> = BTreeMap::new();
 
@@ -971,7 +1072,7 @@ impl<'a> Install<'a> {
 
     for (at_unit, unit) in units.iter().enumerate() {
       for at in 0..unit.declaration.settings.len() {
-        match self.write_settings(&values, unit, at) {
+        match self.write_settings(values, unit, at) {
           Wrote::Waiting => deferred.push(Deferred::Settings { unit: at_unit, at }),
           Wrote::Now => {
             changed.insert(at_unit, values.path(&unit.declaration.settings[at].file));
@@ -983,7 +1084,7 @@ impl<'a> Install<'a> {
 
     for (at_unit, unit) in units.iter().enumerate() {
       for at in 0..unit.declaration.line.len() {
-        match self.write_line(&values, unit, at) {
+        match self.write_line(values, unit, at) {
           Wrote::Waiting => deferred.push(Deferred::Line { unit: at_unit, at }),
           Wrote::Now => {
             let file = values.path(&unit.declaration.line[at].file);
@@ -1002,50 +1103,7 @@ impl<'a> Install<'a> {
       }
     }
 
-    // 10. The console features.
-    self.features(presets, &resolved);
-
-    if self.stops() {
-      return self.finish(index, Some(&values), &units);
-    }
-
-    // 11. Each repository's first release and its after-steps.
-    for at_unit in 0..units.len() {
-      deferred = self.settle(&values, &units, &owners, deferred);
-
-      let unit = &units[at_unit];
-
-      if !self.deploy(unit) {
-        return self.finish(index, Some(&values), &units);
-      }
-
-      if !self.after(&values, index, unit) {
-        return self.finish(index, Some(&values), &units);
-      }
-    }
-
-    deferred = self.settle(&values, &units, &owners, deferred);
-
-    if !self.ask.dry_run {
-      for left in &deferred {
-        let (unit, file) = match left {
-          Deferred::Settings { unit, at } => (unit, &units[*unit].declaration.settings[*at].file),
-          Deferred::Line { unit, at } => (unit, &units[*unit].declaration.line[*at].file),
-        };
-        let shown = values.path(file).display().to_string();
-
-        self.line(
-          format!("settings:{shown}"),
-          Status::Failed,
-          mark(&said.settings_waiting, &[("file", &shown), ("waiting", &units[*unit].name)]),
-          &next.mend_and_rerun,
-        );
-      }
-    }
-
-    // 12. The verifications.
-    self.verify(&units);
-    self.finish(index, Some(&values), &units)
+    (deferred, owners)
   }
 
   // Every checkout the install holds named in the machine's registry of checkouts (docs/suite.md, 「The dependents

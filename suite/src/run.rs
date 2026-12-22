@@ -585,84 +585,22 @@ fn run_held(
       (&whole, None)
     }
   };
-  let reached_crates: Vec<CrateDeclaration> = layout
-    .crates
-    .iter()
-    .filter(|one| marked.is_none_or(|chosen| chosen.crates.contains_key(&one.name)))
-    .cloned()
-    .collect();
-  let crates: Vec<CrateDeclaration> = picked_units(&reached_crates, |one| one.dir.as_str(), &ask.picked);
-  // Every project of its own the checkout holds, which keeps a nested project's files out of the one holding
-  // it; and the ones the run checks.
-  let every_project: Vec<OwnProject> = match &selected {
-    Some((layout, _)) => layout.projects.clone(),
-    None => own_projects(repo),
-  };
-  let projects: Vec<OwnProject> = match &selected {
-    Some((layout, chosen)) => picked_units(
-      &layout
-        .projects
-        .iter()
-        .filter(|one| chosen.projects.contains_key(&one.dir))
-        .cloned()
-        .collect::<Vec<_>>(),
-      |one| one.dir.as_str(),
-      &ask.picked,
-    ),
-    None => picked_units(&every_project, |one| one.dir.as_str(), &ask.picked),
-  };
-  // A package declaring a check of its own is checked as a tool is, wherever the package is marked.
-  let tools: Vec<CheckedTool> = match &selected {
-    Some((layout, chosen)) => picked_units(
-      &layout
-        .tools
-        .iter()
-        .filter(|one| chosen.tools.contains_key(&one.dir))
-        .cloned()
-        .chain(
-          layout
-            .packages
-            .iter()
-            .filter(|one| chosen.marked.contains_key(&one.name))
-            .filter_map(package_check),
-        )
-        .collect::<Vec<_>>(),
-      |one| one.dir.as_str(),
-      &ask.picked,
-    ),
-    None => picked_units(
-      &layout
-        .tools
-        .iter()
-        .cloned()
-        .chain(layout.packages.iter().filter_map(package_check))
-        .collect::<Vec<_>>(),
-      |one| one.dir.as_str(),
-      &ask.picked,
-    ),
-  };
-  let unit_of = |dir: &str| format!("{dir}/");
-  let crate_units: HashMap<String, CrateDeclaration> =
-    crates.iter().map(|one| (unit_of(&one.dir), one.clone())).collect();
-  let project_units: HashMap<String, OwnProject> =
-    projects.iter().map(|one| (unit_of(&one.dir), one.clone())).collect();
-  let tool_units: HashMap<String, CheckedTool> =
-    tools.iter().map(|one| (unit_of(&one.dir), one.clone())).collect();
+  let units = chosen_units(repo, ask, layout, marked);
   // The words naming test files by a part of their path: every picked word but one naming a unit.
   let file_words: Vec<&String> = ask
     .picked
     .iter()
     .filter(|word| {
-      !crate_units.contains_key(*word)
-        && !project_units.contains_key(*word)
-        && !tool_units.contains_key(*word)
+      !units.crate_units.contains_key(*word)
+        && !units.project_units.contains_key(*word)
+        && !units.tool_units.contains_key(*word)
     })
     .collect();
 
   // The crates' tests are built over every crate the run reaches, the runner Cargo hands each test binary
   // writing it down into the run's own record, which each crate's unit runs from (docs/suite.md, 「Heavy units
   // run in a lane of one」).
-  let reached: Vec<String> = reached_crates.iter().map(|one| one.name.clone()).collect();
+  let reached: Vec<String> = units.reached_crates.iter().map(|one| one.name.clone()).collect();
   let record = RunRecord::fresh();
   let tests_build = tests_build_args(&reached, &runner_config(&running_testbed(), record.path()));
 
@@ -670,7 +608,7 @@ fn run_held(
   // before the first build to the run's end: the crates' tests run outside the Cargo verb, which aligns the lock
   // around its own command alone, and may run Cargo themselves (docs/deploy.md, 「The Cargo build directory」).
   // It is put back as it was found once the run ends.
-  let held_lock = (!crates.is_empty()).then(|| HeldLock::aligned(root, &tests_build)).flatten();
+  let held_lock = (!units.crates.is_empty()).then(|| HeldLock::aligned(root, &tests_build)).flatten();
 
   if let Some(said) = held_lock.as_ref().and_then(HeldLock::said) {
     say(&said);
@@ -703,8 +641,8 @@ fn run_held(
 
   // A library and its own tests compile the same source twice, a crate's two heaviest compiles, which Cargo
   // would start side by side; the libraries' tests go first and alone, so the two never meet in the fence.
-  let tests_built: Option<i32> = (!crates.is_empty()).then(|| {
-    if reached_crates.iter().any(|one| one.library) {
+  let tests_built: Option<i32> = (!units.crates.is_empty()).then(|| {
+    if units.reached_crates.iter().any(|one| one.library) {
       prebuild(&building_tests(&SUITE.lines.library_tests), library_tests_build_args(&reached));
     }
 
@@ -714,20 +652,15 @@ fn run_held(
   // The browser test files each project of its own the run checks declares for itself, each with the unit of
   // its project: they run in the browser lane once the project's own check, which readies the project, has
   // ended.
-  let project_browser: Vec<(String, String)> = projects
+  let project_browser: Vec<(String, String)> = units
+    .projects
     .iter()
     .flat_map(|project| {
-      project_browser_files(root, project, &every_project)
+      project_browser_files(root, project, &units.every_project)
         .into_iter()
         .map(|file| (file, unit_of(&project.dir)))
     })
     .collect();
-  // Whether this run drives a browser for a file, as a path from the repository's root: one the declaration
-  // names as a browser file, or one of the projects it checks declares for itself. Such a file runs in the
-  // browser lane, and its runner is handed no per-test limit of its own.
-  let drives_browser =
-    |file: &str| browser_file(test, file) || project_browser.iter().any(|(one, _)| one == file);
-
   // The TypeScript test files the run starts. A file git names that is already gone stays in.
   let tests = test_files(repo);
   let in_scope: Vec<String> = match &selected {
@@ -781,11 +714,11 @@ fn run_held(
   } else {
     test.browser.join(", ")
   };
-  let mut files: Vec<String> = project_units.keys().chain(tool_units.keys()).cloned().collect();
+  let mut files: Vec<String> = units.project_units.keys().chain(units.tool_units.keys()).cloned().collect();
 
   files.sort();
 
-  let mut crate_files: Vec<String> = crates.iter().map(|one| unit_of(&one.dir)).collect();
+  let mut crate_files: Vec<String> = units.crates.iter().map(|one| unit_of(&one.dir)).collect();
 
   files.append(&mut crate_files);
   files.extend(project_browser.iter().map(|(file, _)| file.clone()));
@@ -802,174 +735,24 @@ fn run_held(
     ],
   ));
 
-  let cargo_env = cargo_environment(root);
+  let commands = UnitCommands {
+    repo,
+    ask,
+    root,
+    handed: &handed,
+    cargo_env: cargo_environment(root),
+    per_test_seconds: test.per_test_seconds(),
+    units: &units,
+    record: &record,
+    project_browser: &project_browser,
+  };
   let silence = test.silence();
-  let per_test_seconds = test.per_test_seconds();
-  // No unit inherits what a Cargo running this suite set for its own package: a unit that runs Cargo would
-  // build as though for that package (docs/deploy.md, 「The Cargo build directory」). Nor does it inherit the
-  // deployment's own variables, which name the live data rather than the test's (docs/suite.md, 「What a test
-  // unit is handed」); what the suite names for the unit itself is handed after them.
-  let unit_env = || -> Vec<(String, String)> {
-    std::env::vars()
-      .filter(|(name, _)| !set_by_cargo(name) && !SUITE.environment.stripped.contains(name))
-      .chain(handed.iter().cloned())
-      .collect()
-  };
-  // A crate's unit running the test binaries a record holds for it: Cargo itself, in the checkout's own build
-  // environment, with a home of its own as every test file has. Rust's test harness keeps no per-test limit,
-  // so the run keeps it over the crate's tests.
-  let crate_command = |one: &CrateDeclaration, binaries: &Path| -> UnitCommand {
-    let home =
-      std::env::temp_dir().join(format!("bmo-testbed-crate-home-{}-{}", std::process::id(), one.name));
-    let _ = std::fs::create_dir_all(&home);
-    let mut env = unit_env();
-
-    env.extend(cargo_env.iter().cloned());
-    env.push(("HOME".to_owned(), home.to_string_lossy().into_owned()));
-
-    UnitCommand {
-      program: running_testbed().to_string_lossy().into_owned(),
-      args: vec![
-        "crate-tests".to_owned(),
-        "run".to_owned(),
-        binaries.to_string_lossy().into_owned(),
-        one.name.clone(),
-      ],
-      cwd: root.to_path_buf(),
-      env,
-      home: Some(home),
-      silence: Silence::default(),
-      per_test: Some(PerTest {
-        language: &Cargo,
-        limit: Duration::from_secs(per_test_seconds),
-      }),
-    }
-  };
-  // Test files run from the folder of their runner's configuration under `under`, a folder of the repository,
-  // with the run's words and its per-test limit, save where a browser runs among the files; none where one
-  // command cannot run them all.
-  let files_command = |under: &Path, files: &[String]| -> Option<UnitCommand> {
-    let mut groups = file_groups(under, test, files).into_iter();
-    let group = groups.next()?;
-
-    if groups.next().is_some() || group.files.len() != files.len() {
-      return None;
-    }
-
-    let within = under.strip_prefix(root).unwrap_or(Path::new(""));
-    let browser = holds_browser(within, files, &drives_browser);
-    let mut words = ask.extra.clone();
-
-    words.extend(limit_words(group.language, &ask.extra, per_test_seconds, browser));
-
-    let line = group.language.test_command(&group.files, &words)?;
-
-    Some(UnitCommand::of(line, under.join(group.dir), unit_env(), None))
-  };
-  let unit_command = |file: &String| -> UnitCommand {
-    let base = unit_env();
-
-    if let Some(project) = project_units.get(file) {
-      // A project with no runner of its script is said before its run is asked for.
-      let line = script_runner(test)
-        .and_then(|runner| runner.script_command(&repo.declaration.projects.check_script))
-        .unwrap_or_default();
-
-      return UnitCommand::of(line, root.join(&project.dir), base, None);
-    }
-
-    if let Some(tool) = tool_units.get(file)
-      && let Ok((command, handed_to_it)) = tool.command()
-      && let Some((program, args)) = command.split_first()
-    {
-      let mut env = base;
-
-      env.extend(handed_to_it);
-
-      return UnitCommand {
-        program: program.clone(),
-        args: args.to_vec(),
-        cwd: root.join(&tool.dir),
-        env,
-        home: None,
-        silence: Silence::default(),
-        per_test: None,
-      };
-    }
-
-    if let Some(one) = crate_units.get(file) {
-      return crate_command(one, record.path());
-    }
-
-    // A test file listed has a runner, since a repository with none lists no test file; it runs from the
-    // folder of its runner's configuration.
-    files_command(root, std::slice::from_ref(file))
-      .unwrap_or_else(|| UnitCommand::of(Vec::new(), root.to_path_buf(), base, None))
-  };
-  // What a unit that failed runs once more, read from its first run, and what the line before it says runs
-  // (docs/suite.md, 「What failed runs once more」): a crate's failed binaries narrowed to their failed tests,
-  // standing in a record of their own, a project's failed test files, or else the whole unit.
-  let again_said = &SUITE.again;
-  let once_more_of = |file: &String, first: &UnitRun| -> (UnitCommand, String, Option<RunRecord>) {
-    let whole = || (unit_command(file), again_said.whole.clone(), None);
-
-    if let Some(one) = crate_units.get(file) {
-      let narrowed = read_record(record.path())
-        .map(|binaries| binaries_once_more(&binaries, &one.name, &first.output))
-        .unwrap_or_default();
-      let own = record.beside(&one.name);
-
-      if narrowed.is_empty() || narrowed.iter().any(|again| write_down(own.path(), &again.binary).is_err())
-      {
-        return whole();
-      }
-
-      let what: Vec<String> = narrowed
-        .iter()
-        .map(|again| {
-          if again.tests.is_empty() {
-            let executable = &again.binary.executable;
-            let shown = Path::new(executable)
-              .file_name()
-              .map_or_else(|| executable.clone(), |name| name.to_string_lossy().into_owned());
-
-            fill_marks(&again_said.binary, &[("binary", &shown)])
-          } else {
-            fill_marks(&again_said.tests, &[("names", &again.tests.join(&again_said.joiner))])
-          }
-        })
-        .collect();
-
-      return (crate_command(one, own.path()), what.join(&again_said.joiner), Some(own));
-    }
-
-    if let Some(project) = project_units.get(file) {
-      let under = root.join(&project.dir);
-      let mut failed: Vec<String> = Vec::new();
-
-      for named in file_languages(test).iter().flat_map(|language| language.failed_files(&first.output)) {
-        if !failed.contains(&named) {
-          failed.push(named);
-        }
-      }
-
-      let held = !failed.is_empty() && failed.iter().all(|one| under.join(one).is_file());
-
-      if let Some(command) = held.then(|| files_command(&under, &failed)).flatten() {
-        let what = fill_marks(&again_said.files, &[("names", &failed.join(&again_said.joiner))]);
-
-        return (command, what, None);
-      }
-    }
-
-    whole()
-  };
   // Each unit that failed and ran once more.
   let ran_once_more: Mutex<Vec<UnitOnceMore>> = Mutex::new(Vec::new());
   // The tests the units skipped, by the counts their own output gives.
   let skipped = AtomicU64::new(0);
   let file_run = |file: &String| -> i32 {
-    let no_check = match (project_units.get(file), tool_units.get(file)) {
+    let no_check = match (units.project_units.get(file), units.tool_units.get(file)) {
       (Some(project), _) if !project.check => {
         Some(fill_marks(&SUITE.file.no_check, &[("script", &repo.declaration.projects.check_script)]))
       }
@@ -979,7 +762,7 @@ fn run_held(
       )),
       (_, Some(tool)) => tool.check.clone().err(),
       _ => tests_built
-        .filter(|code| *code != 0 && crate_units.contains_key(file))
+        .filter(|code| *code != 0 && units.crate_units.contains_key(file))
         .map(|code| fill_marks(&SUITE.file.unbuilt_crate, &[("code", &code.to_string())])),
     };
 
@@ -994,7 +777,7 @@ fn run_held(
 
     let ran = run_unit(&UnitCommand {
       silence,
-      ..unit_command(file)
+      ..commands.unit_command(file)
     });
 
     if ran.code == 0 || !ask.again {
@@ -1005,12 +788,12 @@ fn run_held(
     }
 
     // A unit that failed runs once more at once, in its own place of the sweep, and stands on that run.
-    let (command, what, _own_record) = once_more_of(file, &ran);
+    let (command, what, _own_record) = commands.once_more_of(file, &ran);
 
     say(&format!(
       "{}\n{}",
       redo_account(file, &ran).trim_end(),
-      fill_marks(&again_said.once_more, &[("mark", &SUITE.lines.mark), ("unit", file), ("what", &what)])
+      fill_marks(&SUITE.again.once_more, &[("mark", &SUITE.lines.mark), ("unit", file), ("what", &what)])
     ));
 
     let second = run_unit(&UnitCommand { silence, ..command });
@@ -1029,11 +812,11 @@ fn run_held(
     second.code
   };
   let lane = |file: &String| -> Option<String> {
-    if drives_browser(file) {
+    if commands.drives_browser(file) {
       Some("browser".to_owned())
-    } else if project_units.contains_key(file)
-      || tool_units.contains_key(file)
-      || crate_units.contains_key(file)
+    } else if units.project_units.contains_key(file)
+      || units.tool_units.contains_key(file)
+      || units.crate_units.contains_key(file)
     {
       Some("heavy".to_owned())
     } else {
@@ -1097,6 +880,282 @@ fn run_held(
   turn::record_turn_times(env, turn_command, Lane::Wide, turn.waited_seconds(), took());
 
   (code, ran_once_more.into_inner().unwrap_or_default())
+}
+
+// The crates, the projects of their own and the tools a run checks, each also by the unit name it runs under.
+struct Units {
+  reached_crates: Vec<CrateDeclaration>,
+  crates: Vec<CrateDeclaration>,
+  every_project: Vec<OwnProject>,
+  projects: Vec<OwnProject>,
+  crate_units: HashMap<String, CrateDeclaration>,
+  project_units: HashMap<String, OwnProject>,
+  tool_units: HashMap<String, CheckedTool>,
+}
+
+// A unit is named by its directory and a slash.
+fn unit_of(dir: &str) -> String {
+  format!("{dir}/")
+}
+
+fn chosen_units(repo: &Repository, ask: &SuiteAsk, layout: &Layout, marked: Option<&Selection>) -> Units {
+  let reached_crates: Vec<CrateDeclaration> = layout
+    .crates
+    .iter()
+    .filter(|one| marked.is_none_or(|chosen| chosen.crates.contains_key(&one.name)))
+    .cloned()
+    .collect();
+  let crates: Vec<CrateDeclaration> = picked_units(&reached_crates, |one| one.dir.as_str(), &ask.picked);
+  // Every project of its own the checkout holds, which keeps a nested project's files out of the one holding
+  // it; and the ones the run checks.
+  let every_project: Vec<OwnProject> = match marked {
+    Some(_) => layout.projects.clone(),
+    None => own_projects(repo),
+  };
+  let projects: Vec<OwnProject> = match marked {
+    Some(chosen) => picked_units(
+      &layout
+        .projects
+        .iter()
+        .filter(|one| chosen.projects.contains_key(&one.dir))
+        .cloned()
+        .collect::<Vec<_>>(),
+      |one| one.dir.as_str(),
+      &ask.picked,
+    ),
+    None => picked_units(&every_project, |one| one.dir.as_str(), &ask.picked),
+  };
+  // A package declaring a check of its own is checked as a tool is, wherever the package is marked.
+  let tools: Vec<CheckedTool> = match marked {
+    Some(chosen) => picked_units(
+      &layout
+        .tools
+        .iter()
+        .filter(|one| chosen.tools.contains_key(&one.dir))
+        .cloned()
+        .chain(
+          layout
+            .packages
+            .iter()
+            .filter(|one| chosen.marked.contains_key(&one.name))
+            .filter_map(package_check),
+        )
+        .collect::<Vec<_>>(),
+      |one| one.dir.as_str(),
+      &ask.picked,
+    ),
+    None => picked_units(
+      &layout
+        .tools
+        .iter()
+        .cloned()
+        .chain(layout.packages.iter().filter_map(package_check))
+        .collect::<Vec<_>>(),
+      |one| one.dir.as_str(),
+      &ask.picked,
+    ),
+  };
+  let crate_units = crates.iter().map(|one| (unit_of(&one.dir), one.clone())).collect();
+  let project_units = projects.iter().map(|one| (unit_of(&one.dir), one.clone())).collect();
+  let tool_units = tools.iter().map(|one| (unit_of(&one.dir), one.clone())).collect();
+
+  Units {
+    reached_crates,
+    crates,
+    every_project,
+    projects,
+    crate_units,
+    project_units,
+    tool_units,
+  }
+}
+
+// What each unit of a run is started with.
+struct UnitCommands<'a> {
+  repo: &'a Repository,
+  ask: &'a SuiteAsk,
+  root: &'a Path,
+  handed: &'a [(String, String)],
+  cargo_env: Vec<(String, String)>,
+  per_test_seconds: u64,
+  units: &'a Units,
+  record: &'a RunRecord,
+  project_browser: &'a [(String, String)],
+}
+
+impl UnitCommands<'_> {
+  // Whether this run drives a browser for a file, as a path from the repository's root: one the declaration
+  // names as a browser file, or one of the projects it checks declares for itself. Such a file runs in the
+  // browser lane, and its runner is handed no per-test limit of its own.
+  fn drives_browser(&self, file: &str) -> bool {
+    browser_file(&self.repo.declaration.test, file)
+      || self.project_browser.iter().any(|(one, _)| one == file)
+  }
+
+  // No unit inherits what a Cargo running this suite set for its own package: a unit that runs Cargo would
+  // build as though for that package (docs/deploy.md, 「The Cargo build directory」). Nor does it inherit the
+  // deployment's own variables, which name the live data rather than the test's (docs/suite.md, 「What a test
+  // unit is handed」); what the suite names for the unit itself is handed after them.
+  fn unit_env(&self) -> Vec<(String, String)> {
+    std::env::vars()
+      .filter(|(name, _)| !set_by_cargo(name) && !SUITE.environment.stripped.contains(name))
+      .chain(self.handed.iter().cloned())
+      .collect()
+  }
+
+  // A crate's unit running the test binaries a record holds for it: Cargo itself, in the checkout's own build
+  // environment, with a home of its own as every test file has. Rust's test harness keeps no per-test limit,
+  // so the run keeps it over the crate's tests.
+  fn crate_command(&self, one: &CrateDeclaration, binaries: &Path) -> UnitCommand {
+    let home =
+      std::env::temp_dir().join(format!("bmo-testbed-crate-home-{}-{}", std::process::id(), one.name));
+    let _ = std::fs::create_dir_all(&home);
+    let mut env = self.unit_env();
+
+    env.extend(self.cargo_env.iter().cloned());
+    env.push(("HOME".to_owned(), home.to_string_lossy().into_owned()));
+
+    UnitCommand {
+      program: running_testbed().to_string_lossy().into_owned(),
+      args: vec![
+        "crate-tests".to_owned(),
+        "run".to_owned(),
+        binaries.to_string_lossy().into_owned(),
+        one.name.clone(),
+      ],
+      cwd: self.root.to_path_buf(),
+      env,
+      home: Some(home),
+      silence: Silence::default(),
+      per_test: Some(PerTest {
+        language: &Cargo,
+        limit: Duration::from_secs(self.per_test_seconds),
+      }),
+    }
+  }
+
+  // Test files run from the folder of their runner's configuration under `under`, a folder of the repository,
+  // with the run's words and its per-test limit, save where a browser runs among the files; none where one
+  // command cannot run them all.
+  fn files_command(&self, under: &Path, files: &[String]) -> Option<UnitCommand> {
+    let mut groups = file_groups(under, &self.repo.declaration.test, files).into_iter();
+    let group = groups.next()?;
+
+    if groups.next().is_some() || group.files.len() != files.len() {
+      return None;
+    }
+
+    let within = under.strip_prefix(self.root).unwrap_or(Path::new(""));
+    let browser = holds_browser(within, files, &|file| self.drives_browser(file));
+    let mut words = self.ask.extra.clone();
+
+    words.extend(limit_words(group.language, &self.ask.extra, self.per_test_seconds, browser));
+
+    let line = group.language.test_command(&group.files, &words)?;
+
+    Some(UnitCommand::of(line, under.join(group.dir), self.unit_env(), None))
+  }
+
+  fn unit_command(&self, file: &String) -> UnitCommand {
+    let base = self.unit_env();
+
+    if let Some(project) = self.units.project_units.get(file) {
+      // A project with no runner of its script is said before its run is asked for.
+      let line = script_runner(&self.repo.declaration.test)
+        .and_then(|runner| runner.script_command(&self.repo.declaration.projects.check_script))
+        .unwrap_or_default();
+
+      return UnitCommand::of(line, self.root.join(&project.dir), base, None);
+    }
+
+    if let Some(tool) = self.units.tool_units.get(file)
+      && let Ok((command, handed_to_it)) = tool.command()
+      && let Some((program, args)) = command.split_first()
+    {
+      let mut env = base;
+
+      env.extend(handed_to_it);
+
+      return UnitCommand {
+        program: program.clone(),
+        args: args.to_vec(),
+        cwd: self.root.join(&tool.dir),
+        env,
+        home: None,
+        silence: Silence::default(),
+        per_test: None,
+      };
+    }
+
+    if let Some(one) = self.units.crate_units.get(file) {
+      return self.crate_command(one, self.record.path());
+    }
+
+    // A test file listed has a runner, since a repository with none lists no test file; it runs from the
+    // folder of its runner's configuration.
+    self
+      .files_command(self.root, std::slice::from_ref(file))
+      .unwrap_or_else(|| UnitCommand::of(Vec::new(), self.root.to_path_buf(), base, None))
+  }
+
+  fn once_more_of(&self, file: &String, first: &UnitRun) -> (UnitCommand, String, Option<RunRecord>) {
+    let again_said = &SUITE.again;
+    let whole = || (self.unit_command(file), again_said.whole.clone(), None);
+
+    if let Some(one) = self.units.crate_units.get(file) {
+      let narrowed = read_record(self.record.path())
+        .map(|binaries| binaries_once_more(&binaries, &one.name, &first.output))
+        .unwrap_or_default();
+      let own = self.record.beside(&one.name);
+
+      if narrowed.is_empty() || narrowed.iter().any(|again| write_down(own.path(), &again.binary).is_err())
+      {
+        return whole();
+      }
+
+      let what: Vec<String> = narrowed
+        .iter()
+        .map(|again| {
+          if again.tests.is_empty() {
+            let executable = &again.binary.executable;
+            let shown = Path::new(executable)
+              .file_name()
+              .map_or_else(|| executable.clone(), |name| name.to_string_lossy().into_owned());
+
+            fill_marks(&again_said.binary, &[("binary", &shown)])
+          } else {
+            fill_marks(&again_said.tests, &[("names", &again.tests.join(&again_said.joiner))])
+          }
+        })
+        .collect();
+
+      return (self.crate_command(one, own.path()), what.join(&again_said.joiner), Some(own));
+    }
+
+    if let Some(project) = self.units.project_units.get(file) {
+      let under = self.root.join(&project.dir);
+      let mut failed: Vec<String> = Vec::new();
+
+      for named in file_languages(&self.repo.declaration.test)
+        .iter()
+        .flat_map(|language| language.failed_files(&first.output))
+      {
+        if !failed.contains(&named) {
+          failed.push(named);
+        }
+      }
+
+      let held = !failed.is_empty() && failed.iter().all(|one| under.join(one).is_file());
+
+      if let Some(command) = held.then(|| self.files_command(&under, &failed)).flatten() {
+        let what = fill_marks(&again_said.files, &[("names", &failed.join(&again_said.joiner))]);
+
+        return (command, what, None);
+      }
+    }
+
+    whole()
+  }
 }
 
 // The crates whose binaries the run's test files start: the ones a package's `runs` names, every package's on a
