@@ -446,8 +446,8 @@ fn a_unit_in_a_profile_directory_whose_lock_the_prune_does_not_hold_stays_and_is
   let scratch = tempfile::tempdir().unwrap();
   let built = built(scratch.path());
   let held_profile = built.root.join("checkouts").join("b-0123456789ab").join("debug");
-  let locks = take_prune_locks(&built.root, 0.01, &|_| {});
-  let mut keepers = Keepers::read(&built.root, Some(&locks), &[]);
+  let locks = take_prune_locks(&built.root);
+  let mut keepers = Keepers::read(&built.root, Some(&locks.held), &[]);
 
   // A build holds checkout `b`'s lock: the prune took every other.
   assert!(keepers.locked.as_mut().unwrap().remove(&held_profile));

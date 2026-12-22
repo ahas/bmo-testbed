@@ -15,7 +15,6 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::declaration::root_of;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
-use bmo_testbed_core::queue::HeldLock;
 use bmo_testbed_core::turn::{Env, Lane, leading_number, lock_path, process_env, read_queue};
 
 use crate::crates::is_deployment_checkout;
@@ -150,7 +149,7 @@ pub struct Holder {
 #[derive(Clone, Debug, Default)]
 pub struct Keepers {
   /// The profile directories whose build lock the prune holds; none where it plans as though it held every
-  /// lock it would wait for, as a dry run does.
+  /// lock, as a dry run does.
   pub locked: Option<HashSet<PathBuf>>,
   /// The directories under the build root's `checkouts/` that a running deployment builds in.
   pub deploying: HashSet<PathBuf>,
@@ -162,10 +161,10 @@ pub struct Keepers {
 }
 
 impl Keepers {
-  /// What keeps output in the build directory at `root`: the profile directories whose lock `locks` holds, or
-  /// every one where none are given; the directories of the checkouts and build trees `deploying` names;
+  /// What keeps output in the build directory at `root`: the profile directories outside `locked`, none where
+  /// none is given; the directories of the checkouts and build trees `deploying` names;
   /// every program running; and the checkouts of every command holding a seat of the machine's turn.
-  pub fn read(root: &Path, locks: Option<&[HeldLock]>, deploying: &[PathBuf]) -> Self {
+  pub fn read(root: &Path, locked: Option<&HashSet<PathBuf>>, deploying: &[PathBuf]) -> Self {
     let env = process_env();
     let turns: Vec<PathBuf> = Lane::ALL
       .iter()
@@ -175,8 +174,7 @@ impl Keepers {
       .collect();
 
     Self {
-      locked: locks
-        .map(|locks| locks.iter().filter_map(|lock| lock.path().parent().map(Path::to_path_buf)).collect()),
+      locked: locked.cloned(),
       deploying: checkout_dirs(root, deploying),
       running: processes().into_iter().filter_map(|process| process.exe).collect(),
       turns: checkout_dirs(root, &turns),

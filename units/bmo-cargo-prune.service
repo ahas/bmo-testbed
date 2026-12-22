@@ -3,9 +3,9 @@ Description=Prune of the shared Cargo build directory: what no live checkout's b
 # docs/deploy.md, 「The Cargo build directory」. Started by its timer every five minutes, which every
 # deployment of this repository links with this unit and starts, here and on the placed machine
 # (docs/deploy.md, 「The unit links」). It prunes only where the directory stands over its ceiling or its last
-# prune ended two hours ago or more, and otherwise says what the directory holds and ends. It waits at the
-# front of Cargo's own build locks, never in the testbed's line, so it never removes anything under a build
-# and never waits out a queue of heavy commands while the disk fills. While the directory stands over its
+# prune ended two hours ago or more, and otherwise says what the directory holds and ends. It takes Cargo's
+# own build locks without waiting and never stands in the testbed's line, so it never removes anything under a
+# build and never waits out a queue of heavy commands while the disk fills. While the directory stands over its
 # ceiling, `BMO_CARGO_TARGET_CEILING_GB` from the environment file below, it then removes rebuildable output
 # by least recent read until it is under. It then trims the filesystem holding the directory where its last
 # trim began two hours ago or more, so a virtual disk gives the freed blocks back to its host drive. Where the

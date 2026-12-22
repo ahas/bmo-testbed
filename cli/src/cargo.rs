@@ -1,12 +1,13 @@
 //! `cargo` and `prune` (docs/deploy.md, 「The Cargo build directory」): Cargo run over the shared build
 //! directory the way every verb of the testbed runs it, and what no build reads any more removed from that
-//! directory, holding Cargo's own build lock in every profile directory, at the front of each lock's line and
-//! never in the testbed's, and its ceiling enforced; then the target directories of the deployments' build trees
+//! directory, holding Cargo's own build lock in every profile directory no build holds, waiting for none and
+//! standing in no line, and its ceiling enforced; then the target directories of the deployments' build trees
 //! that outlived their span; then the filesystem holding the build directory trimmed where its trim is due, so its
 //! freed blocks go back to the drive it stands on. Its timer runs it every few minutes, and it prunes only where
 //! the directory stands over its ceiling or its last prune is old enough. The invocation, the plan, the removal,
 //! the enforcement and the locks are the suite crate's; this is the verbs' side of them.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -15,7 +16,6 @@ use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::languages::cargo_placeable;
 use bmo_testbed_core::placement::{PlaceAsk, runs_here};
 use bmo_testbed_core::policy::fill_marks;
-use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::queue::now_ms;
@@ -332,13 +332,15 @@ fn prune_shared(
     };
   }
 
-  // What the prune removes at `now` while the deployments `building` names run, which are read once the prune
-  // holds the build locks, so a deployment that began while it waited on them is among them.
-  let plan_at = |now: i64, building: &[PathBuf]| {
+  // What the prune removes at `now` from the profile directories `held` while the deployments `building` names run,
+  // which are read once the prune holds the build locks.
+  let plan_at = |now: i64, building: &[PathBuf], held: Option<&HashSet<PathBuf>>| {
     if args.all {
-      plan_clear(root)
+      plan_clear(root, held)
     } else {
-      plan_prune(root, (days * DAY_MS as f64) as i64, now, (hours * HOUR_MS as f64) as i64, building)
+      let older = (days * DAY_MS as f64) as i64;
+
+      plan_prune(root, older, now, (hours * HOUR_MS as f64) as i64, building, held)
     }
   };
 
@@ -355,10 +357,10 @@ fn prune_shared(
   if args.dry_run {
     let now = now_ms();
     let building = deployments.building();
-    let planned = plan_at(now, &building);
+    let planned = plan_at(now, &building, None);
     let mut out = said_of(root, args, days, hours, &planned, &said.dry);
 
-    // The enforcement plans as though it held every build lock the prune would wait for.
+    // The enforcement plans as though the prune held every build lock.
     if !args.all {
       let keepers = Keepers::read(root, None, &building);
 
@@ -371,19 +373,22 @@ fn prune_shared(
     };
   }
 
-  let locks = take_prune_locks(root, LANES.numbers.notice_seconds as f64, &|profile| {
+  let locks = take_prune_locks(root);
+
+  for profile in &locks.left {
     eprintln!("{}", fill_marks(&said.locked, &[("profile", &profile.to_string_lossy())]));
-  });
+  }
+
   let before = free_of(root);
   let now = now_ms();
   let building = deployments.building();
-  let planned = plan_at(now, &building);
+  let planned = plan_at(now, &building, Some(&locks.held));
   let enforcing = (!args.all).then(|| ceiling_plan(&planned, now));
 
   planned.apply();
 
   let enforcement =
-    enforcing.map(|enforcing| enforcing.enforce(&Keepers::read(root, Some(&locks), &building), true));
+    enforcing.map(|enforcing| enforcing.enforce(&Keepers::read(root, Some(&locks.held), &building), true));
 
   drop(locks);
 

@@ -3,8 +3,8 @@
 //! its build script's directory. A unit of a checkout's own crates goes once no live checkout's record names it
 //! and it was built more than the grace ago; any other once none of its files has been read or changed for the
 //! span. A unit that stays keeps every unit it was built from, and a unit a live checkout's target directory
-//! holds a hard link to stays. The build locks are taken at the front of each lock's line by
-//! [`take_prune_locks`], which the caller holds while it plans and removes.
+//! holds a hard link to stays. The caller takes the build locks with [`take_prune_locks`], which waits for none, and
+//! holds them while it plans and removes; nothing goes from a profile directory whose lock a build holds.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{DirEntry, Metadata};
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use bmo_testbed_core::policy::prune::PRUNE;
-use bmo_testbed_core::queue::{HeldLock, LockWait, Rank, now_ms, take_lock};
+use bmo_testbed_core::queue::try_flock;
 use bmo_testbed_core::release_target::is_release_target;
 use serde_json::Value;
 
@@ -24,7 +24,7 @@ use crate::crates::{
 };
 use crate::own_binary::BINARY;
 use crate::superseded::{
-  BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME, UNIT_DIRS, read_record, recorded_units, unit_hash,
+  BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME, HeldBuildLock, UNIT_DIRS, read_record, recorded_units, unit_hash,
 };
 
 pub const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -639,13 +639,15 @@ fn plan_profile(profile: &Path, cutoffs: Cutoffs, standing: &Standing, plan: &mu
 /// What a prune of the build directory at `root` removes, leaving alone what was read or changed within
 /// `older_than_ms` of `now`, and incremental state changed within `incremental_older_than_ms`; a deployment's
 /// checkout counted back from its last deployment's build instead, and nothing of the directories the running
-/// deployments' checkouts and build trees `deploying` build in.
+/// deployments' checkouts and build trees `deploying` build in. Nothing goes from a profile directory outside
+/// `held`, nor whole from a checkout's directory holding one; none plans as though the prune held every lock.
 pub fn plan_prune(
   root: &Path,
   older_than_ms: i64,
   now: i64,
   incremental_older_than_ms: i64,
   deploying: &[PathBuf],
+  held: Option<&HashSet<PathBuf>>,
 ) -> PrunePlan {
   let cutoff = now - older_than_ms;
   let mut plan = PrunePlan::default();
@@ -668,7 +670,9 @@ pub fn plan_prune(
     let dir = entry.path();
 
     if checkout_gone(&dir, cutoff) {
-      plan.checkouts.push(dir);
+      if holds_every_profile(held, &dir) {
+        plan.checkouts.push(dir);
+      }
     } else {
       hold_links(&dir);
       live_checkouts.push(dir.clone());
@@ -687,8 +691,8 @@ pub fn plan_prune(
   };
   let cutoffs = |at: i64| Cutoffs::back_from(at, older_than_ms, incremental_older_than_ms);
 
-  for profile in profile_dirs(root) {
-    plan_profile(&profile, cutoffs(now), &standing, &mut plan);
+  for profile in profile_dirs(root).iter().filter(|profile| holds(held, profile)) {
+    plan_profile(profile, cutoffs(now), &standing, &mut plan);
   }
 
   // A live checkout builds in its own directory, so its files' standing there keeps none of them: what stays is
@@ -708,8 +712,8 @@ pub fn plan_prune(
       now
     };
 
-    for profile in profile_dirs(checkout) {
-      plan_profile(&profile, cutoffs(counted_from), &within, &mut plan);
+    for profile in profile_dirs(checkout).iter().filter(|profile| holds(held, profile)) {
+      plan_profile(profile, cutoffs(counted_from), &within, &mut plan);
     }
   }
 
@@ -727,6 +731,16 @@ pub(crate) fn checkout_dirs(root: &Path, checkouts: &[PathBuf]) -> HashSet<PathB
     .collect()
 }
 
+// Whether the prune may remove from the profile directory: none for `held` stands for every lock.
+fn holds(held: Option<&HashSet<PathBuf>>, profile: &Path) -> bool {
+  held.is_none_or(|held| held.contains(profile))
+}
+
+// Whether the prune may remove the checkout's directory whole.
+fn holds_every_profile(held: Option<&HashSet<PathBuf>>, checkout: &Path) -> bool {
+  profile_dirs(checkout).iter().all(|profile| holds(held, profile))
+}
+
 /// The lock files Cargo keeps in a profile directory and their queues, which a clear and the ceiling's
 /// enforcement leave standing so a build waiting on one meets the same file once the prune lets it go.
 pub(crate) fn is_cargo_lock(name: &str) -> bool {
@@ -735,8 +749,8 @@ pub(crate) fn is_cargo_lock(name: &str) -> bool {
 
 /// Everything in the build directory at `root` but the locks of its profile directories: every compiled unit,
 /// every checkout's target directory and whatever else stands there. Every checkout builds afresh after it, so
-/// it is run only when asked.
-pub fn plan_clear(root: &Path) -> PrunePlan {
+/// it is run only when asked. What stands outside `held` stays, as in [`plan_prune`].
+pub fn plan_clear(root: &Path, held: Option<&HashSet<PathBuf>>) -> PrunePlan {
   let mut plan = PrunePlan::default();
 
   // Read before the checkouts' target directories, whose records name them, are planned away.
@@ -748,14 +762,18 @@ pub fn plan_clear(root: &Path) -> PrunePlan {
     let path = entry.path();
 
     if name_of(&entry) == "checkouts" {
-      plan.checkouts.extend(entries_of(&path).iter().map(DirEntry::path));
+      let checkouts = entries_of(&path).into_iter().map(|checkout| checkout.path());
+
+      plan.checkouts.extend(checkouts.filter(|checkout| holds_every_profile(held, checkout)));
     } else if profiles.contains(&path) {
-      plan.cleared.extend(
-        entries_of(&path)
-          .iter()
-          .filter(|inside| !is_cargo_lock(&name_of(inside)))
-          .map(DirEntry::path),
-      );
+      if holds(held, &path) {
+        plan.cleared.extend(
+          entries_of(&path)
+            .iter()
+            .filter(|inside| !is_cargo_lock(&name_of(inside)))
+            .map(DirEntry::path),
+        );
+      }
     } else {
       plan.cleared.push(path);
     }
@@ -797,35 +815,38 @@ pub fn directory_bytes(root: &Path) -> u64 {
   bytes
 }
 
-/// Cargo's build lock in each profile directory of the build directory at `root`, each taken at the front of
-/// its line and waited for until the build holding it lets go, however long that takes. While a lock is
-/// held, `waiting` is told the profile directory once every `notice_seconds`.
-pub fn take_prune_locks(root: &Path, notice_seconds: f64, waiting: &dyn Fn(&Path)) -> Vec<HeldLock> {
-  let mut held = Vec::new();
+/// Cargo's build locks as one prune holds them, let go when this is dropped.
+pub struct PruneLocks {
+  /// The profile directories whose lock the prune holds.
+  pub held: HashSet<PathBuf>,
+  /// The profile directories to be left as they stand, a build holding their lock.
+  pub left: Vec<PathBuf>,
+  _locks: Vec<HeldBuildLock>,
+}
+
+/// Cargo's build lock in each profile directory of the build directory at `root`, each asked for once: a prune
+/// waiting on one while it holds others would stall every build that needs those.
+pub fn take_prune_locks(root: &Path) -> PruneLocks {
+  let mut taken = PruneLocks {
+    held: HashSet::new(),
+    left: Vec::new(),
+    _locks: Vec::new(),
+  };
   // Each checkout builds in a directory of its own, so its profile directories carry locks of their own.
   let checkouts = entries_of(&root.join("checkouts")).into_iter().filter(is_dir).map(|entry| entry.path());
   let profiles = profile_dirs(root).into_iter().chain(checkouts.flat_map(|dir| profile_dirs(&dir)));
 
   for profile in profiles {
-    let path = profile.join(CARGO_BUILD_LOCK_NAME);
-    let mut wait_on = |_: Option<&str>| -> Option<i64> {
-      waiting(&profile);
-
-      Some(now_ms() + (notice_seconds * 1000.0) as i64)
-    };
-    let wait = LockWait {
-      holder: "cargo prune".to_owned(),
-      rank: Rank::Front,
-      wait_on: Some(&mut wait_on),
-      ..LockWait::default()
-    };
-
-    if let Some(lock) = take_lock(&path, notice_seconds, wait) {
-      held.push(lock);
+    match try_flock(&profile.join(CARGO_BUILD_LOCK_NAME)) {
+      Some(lock) => {
+        taken._locks.push(HeldBuildLock(lock));
+        taken.held.insert(profile);
+      }
+      None => taken.left.push(profile),
     }
   }
 
-  held
+  taken
 }
 
 /// What the disk a path stands on has free for this account, in bytes; nought where it cannot be read.

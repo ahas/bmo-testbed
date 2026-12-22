@@ -1401,7 +1401,7 @@ flowchart TD
 - **The prune,** the `prune` verb, run every five minutes by `bmo-cargo-prune.timer` in `bmo-upkeep.slice`
   where one is due (below),
   holding Cargo's own build lock in every profile directory of the build root and of each checkout's
-  directory, and standing at the front of each lock's line, never in the testbed's, removes:
+  directory that no build holds (below), never standing in the testbed's line, removes:
   - from a profile directory standing at the build root itself, a unit of a checkout's own crates no live
     checkout's record names, built more than half a day ago, and any other unit no build has read for
     two days, or `--older-than` days, never a day or less;
@@ -1484,12 +1484,13 @@ flowchart TD
     the build root (`docs/boundary.md`, 「Events」); the prune's outcome does not change.
   - **A disk that has gone long untrimmed can take minutes,** and the prune waits for the trim to end.
   - A dry run, a refused prune and a build root that does not exist trim nothing.
-- **A lock a build holds is waited for** until that build lets go, however long it takes, the prune saying
-  every thirty seconds which profile directory it waits on.
+- **A lock a build holds is not waited for.** The prune asks for each lock once, says on a line which profile
+  directory a build holds, and leaves it, and a checkout's directory holding it, to a later prune. A prune
+  waiting on one lock while it held others would stall every build that needs those.
 - **`--dry-run`** says what it would remove, the build trees' target directories and what enforcing the
-  ceiling would take with it, and trims nothing; it plans as though it held every build lock it would wait
-  for; **`--all`** clears the whole directory but Cargo's lock files, run by hand only, and trims after
-  it.
+  ceiling would take with it, and trims nothing; it plans as though it held every build lock;
+  **`--all`** clears the whole directory but Cargo's lock files and what a build holds the lock over, run by
+  hand only, and trims after it.
 - **Its ceiling is a setting of the machine:** `BMO_CARGO_TARGET_CEILING_GB`, in gigabytes of a thousand
   million bytes, and 200 where the environment names no positive whole number (the prune policy's). The
   timed prune reads it from `env/testbed.env` as it reads the hook (below).
@@ -1535,7 +1536,7 @@ flowchart TD
   - **A removal that frees nothing is passed over,** such as a shared unit whose every file a live
     checkout's directory still links: its disk goes only with that link, and the unit on a later prune.
   - **It never removes** Cargo's lock files and their queues; anything in a profile directory whose build
-    lock the prune does not hold, such as one a build began in after the prune took its locks; the
+    lock the prune does not hold, such as one a build was running in as the prune took its locks; the
     directory of the checkout or the build tree of a deployment of the machine's registry that is running,
     whose release build's own target directory stands outside the build root under its own span;
     the directory of a checkout a program built there is running from; the directory of a checkout whose

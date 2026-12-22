@@ -501,7 +501,7 @@ fn bytes_of(paths: &[PathBuf]) -> u64 {
 }
 
 // One lock file held by flock on this process's own descriptor, let go when dropped.
-struct HeldBuildLock(File);
+pub(crate) struct HeldBuildLock(pub(crate) File);
 
 impl Drop for HeldBuildLock {
   fn drop(&mut self) {

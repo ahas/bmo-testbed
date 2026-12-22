@@ -574,8 +574,8 @@ bmo-testbed prune [--when-due] [--dry-run] [--older-than <days>] [--incremental-
 bmo-testbed prune --all
 ```
 
-- Prunes the shared Cargo build directory (`docs/deploy.md`, 「The Cargo build directory」), waiting for
-  each of Cargo's build locks until the build holding it lets go, and removes the target directory of
+- Prunes the shared Cargo build directory (`docs/deploy.md`, 「The Cargo build directory」), leaving every
+  profile directory whose build lock a build holds and waiting for none, and removes the target directory of
   every deployment's build tree whose last deployment is three days old (`docs/deploy.md`, 「The
   releases」). Exits 2 for a unit span of a day or less or a disk that keeps no access times.
 - Then, while the directory holds more than its ceiling, `BMO_CARGO_TARGET_CEILING_GB` held to what its

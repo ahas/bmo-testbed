@@ -260,16 +260,10 @@ pub struct LockWait<'a> {
 /// away.
 pub struct HeldLock {
   _file: File,
-  path: PathBuf,
   ticket: PathBuf,
 }
 
 impl HeldLock {
-  /// The lock file held.
-  pub fn path(&self) -> &Path {
-    &self.path
-  }
-
   /// The holder's ticket marked seated, so a listing of the queue tells the ticket holding the lock from those
   /// waiting, wherever the holder's ticket sorts among them.
   pub fn mark_seated(&self) {
@@ -336,7 +330,6 @@ pub fn take_lock(path: &Path, wait_seconds: f64, mut wait: LockWait<'_>) -> Opti
     {
       return Some(HeldLock {
         _file: file,
-        path: path.to_path_buf(),
         ticket: ticket_path,
       });
     }
