@@ -17,6 +17,7 @@ mod nightly;
 mod notice;
 mod nouns;
 mod own;
+mod pack;
 mod passed;
 mod placement;
 mod plugin;

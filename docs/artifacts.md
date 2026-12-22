@@ -55,9 +55,10 @@ A repository's `testbed.toml` names what its release runs on in an `[artifact]` 
 
 - **An artifact runs on every machine at or above the policy's floor:** Linux on the architecture it names,
   with the GNU C library at the policy's version or above, `2.35` (Ubuntu 22.04). `pack` builds Rust for that
-  floor with `cargo zigbuild --target <arch>-unknown-linux-gnu.<floor>`, and reads every ELF file it keeps
-  before it writes the artifact: one that asks for a newer symbol version of the C library refuses the pack,
-  naming the file and the version.
+  floor with `cargo zigbuild --target <arch>-unknown-linux-gnu.<floor>`, holding the lock with its path packages
+  brought to their manifests as a release build does (`docs/deploy.md`, 「The Cargo build directory」), and reads
+  every ELF file it keeps before it writes the artifact: one that asks for a newer symbol version of the C library
+  refuses the pack, naming the file and the version.
 - **A runtime the release names is packed at the policy's version,** its binary fetched from its own release
   and checked against the checksum the policy holds, so every artifact of a set carries the same one.
 

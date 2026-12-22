@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use base64::Engine;
+use bmo_testbed_core::cargo_lock::align_path_packages;
 use bmo_testbed_core::declaration::{Artifact, Declaration, Repository};
 use bmo_testbed_core::policy::artifacts::ARTIFACTS;
 use bmo_testbed_core::policy::fill_marks;
@@ -217,6 +218,7 @@ struct Stage {
   release: PathBuf,
   pack: PathBuf,
   checkout: PathBuf,
+  commit: String,
 }
 
 impl Stage {
@@ -229,6 +231,7 @@ impl Stage {
       release: parent.join("deploy-releases").join(short),
       pack: parent.join(format!(".pack-{name}-kept")),
       checkout: checkout.to_path_buf(),
+      commit: commit.to_owned(),
     }
   }
 
@@ -313,7 +316,7 @@ pub fn pack(ask: &PackAsk, say: &dyn Fn(&str)) -> Result<Packed, String> {
     )))?;
 
     say(&format!("{name} at {}: building for glibc {floor} on {arch}", &commit[..12]));
-    build(declaration, &stage, &ask.target_dir, &arch, &floor, &version, &commit)
+    build(declaration, &stage, &ask.target_dir, &arch, &floor, &version, say)
       .map_err(|why| why.replace("{name}", &name))?;
 
     for runtime in &artifact.runtimes {
@@ -448,7 +451,7 @@ fn build(
   arch: &str,
   floor: &str,
   version: &str,
-  commit: &str,
+  say: &dyn Fn(&str),
 ) -> Result<(), String> {
   let failed =
     |step: &str, why: String| said(&ARTIFACTS.said.build_failed, &[("step", step), ("said", &why)]);
@@ -458,16 +461,30 @@ fn build(
     let triple = format!("{arch}-unknown-linux-gnu");
     let profile = &build.cargo_profile;
 
-    ran(
-      Command::new("cargo")
-        .args(["zigbuild", "--workspace", "--locked", "--profile", profile, "--target"])
-        .arg(format!("{triple}.{floor}"))
-        .arg("--target-dir")
-        .arg(target_dir)
-        .current_dir(&stage.build)
-        .env("BMO_VERSION", version),
-    )
-    .map_err(|why| failed("cargo zigbuild", why))?;
+    let args = [
+      "zigbuild",
+      "--workspace",
+      "--locked",
+      "--profile",
+      profile,
+      "--target",
+      &format!("{triple}.{floor}"),
+      "--target-dir",
+      &target_dir.to_string_lossy(),
+    ]
+    .map(str::to_owned);
+    // A sibling read by a path moves its version with commits of its own, so the lock follows it for this build.
+    let alignment = align_path_packages(&stage.build, &args, &|| Command::new("cargo"));
+
+    if let Some(line) = alignment.said() {
+      say(&line);
+    }
+
+    let built =
+      ran(Command::new("cargo").args(&args).current_dir(&stage.build).env("BMO_VERSION", version));
+
+    alignment.put_back();
+    built.map_err(|why| failed("cargo zigbuild", why))?;
 
     let binaries = match &build.binaries {
       Some(declared) => declared.clone(),
@@ -492,7 +509,7 @@ fn build(
         .map_err(|why| failed("place", format!("{binary}: {why}")))?;
     }
 
-    std::fs::write(bin.join("built-from"), format!("{commit}\n")).map_err(|why| why.to_string())?;
+    std::fs::write(bin.join("built-from"), format!("{}\n", stage.commit)).map_err(|why| why.to_string())?;
   }
 
   for step in &build.steps {
