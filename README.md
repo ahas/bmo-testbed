@@ -17,8 +17,8 @@ and a release-based deployment of a repository onto the machine it runs on.
   `docs/openapi.json`.
 - **It is an upstream:** a harness takes it as its first entry point through its MCP server and the
   `bmo-testbed` skill, with nothing else running.
-- **It depends on no other repository** but the base libraries `bmo-chat`, `bmo-chat-client`,
-  `bmo-app-service`, `bmo-console-face`, `bmo-text` and `bmo-ui`.
+- **It depends on no other repository** but the base libraries `bmo-text`, `bmo-console-face`,
+  `bmo-app-service`, `bmo-app-transport` and `bmo-secret-shapes`.
 
 ## Documents
 
@@ -28,6 +28,7 @@ and a release-based deployment of a repository onto the machine it runs on.
 | `docs/suite.md` | The whole-suite run: sweep, lanes, fence, the test database, what failed runs once more, the daily whole run, the nightly round over the machine's repositories |
 | `docs/checks.md` | Which tests a change runs, the static check, the quick checks, the change check, imports, the test count |
 | `docs/deploy.md` | Releases, adoption, unit marks, the deploy run, progress, the hosted deploy tool, rollback, refusals, backups, the Cargo build directory |
+| `docs/artifacts.md` | Unit artifacts: one repository's release packed with its manifest and signature, and a deployment from that file |
 | `docs/install.md` | The install: a preset of an index's presets file laid onto a fresh machine, each repository's `install.toml`, the steps in order, each printed as one JSON line |
 | `docs/supervise.md` | The supervisor: the set's services run on a machine with no systemd user manager, from the same unit files, with stand-ins for `systemctl`, `systemd-run` and `journalctl` |
 | `docs/backup.md` | The data backup: what is backed up, where, how often, the rotation, the restore drill, restoring by hand, the settings |

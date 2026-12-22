@@ -27,19 +27,6 @@ static REDO_HEADING: LazyLock<Regex> =
   LazyLock::new(|| pattern(&format!(r"^{}\s+[\d.]+s\s+\S+$", regex::escape(&SUITE.file.redo))));
 static CARGO_FAILED: LazyLock<Regex> = LazyLock::new(|| pattern(r"^test (\S+) \.\.\. FAILED$"));
 
-// A warning as each tool the check runs prints one. A log holds the output of many tools one after another,
-// and no reader of any one tool's output reads that mix, so each tool's line is read by its own shape: the
-// console build's badge, Python's warnings module behind whatever dots unittest printed before it, Node's
-// process warning, and Cargo's, less its count of what a crate generated.
-static BADGE_WARNING: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*WARN\s+(.*)$"));
-static PYTHON_WARNING: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\.*(\S+:\d+: \w*Warning: .*)$"));
-static NODE_WARNING: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\(node:\d+\) (\w*Warning: .*)$"));
-static CARGO_WARNING: LazyLock<Regex> = LazyLock::new(|| pattern(r"^warning: (.*)$"));
-static CARGO_COUNT: LazyLock<Regex> = LazyLock::new(|| pattern(r"generated \d+ warnings?\b"));
-// A badge whose words are only the bracketed names of where it came from says what it warns of on the line
-// below.
-static ONLY_SOURCES: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:\[[^\]]*\]\s*)*$"));
-
 /// The lines of a log that stand: every line but those of an account under the redo mark, from its heading to
 /// the next unit's heading or the next line of the run's own (docs/suite.md, 「What failed runs once more」).
 fn standing(log: &str) -> impl Iterator<Item = &str> {
@@ -241,38 +228,4 @@ pub fn failed_tests_of(log: &str) -> Vec<FailedTest> {
   }
 
   tests
-}
-
-/// The warnings the tools the run started printed, each on a line of its own with the terminal's colours
-/// taken off, in the order they were written; a badge naming only its source takes the next line that says
-/// something as its words.
-pub fn warnings_of(log: &str) -> Vec<String> {
-  let plain = console::strip_ansi_codes(log);
-  let lines: Vec<&str> = plain.lines().collect();
-  let mut warnings = Vec::new();
-
-  for (at, line) in lines.iter().enumerate() {
-    if let Some(badge) = BADGE_WARNING.captures(line) {
-      let said = badge[1].trim();
-      let below = ONLY_SOURCES
-        .is_match(said)
-        .then(|| lines[at + 1..].iter().map(|next| next.trim()).find(|next| !next.is_empty()))
-        .flatten();
-
-      warnings.push(match below {
-        Some(words) => format!("WARN {said} {words}"),
-        None => format!("WARN {said}"),
-      });
-    } else if let Some(python) = PYTHON_WARNING.captures(line) {
-      warnings.push(python[1].trim_end().to_owned());
-    } else if let Some(node) = NODE_WARNING.captures(line) {
-      warnings.push(node[1].trim_end().to_owned());
-    } else if let Some(cargo) = CARGO_WARNING.captures(line)
-      && !CARGO_COUNT.is_match(&cargo[1])
-    {
-      warnings.push(line.trim_end().to_owned());
-    }
-  }
-
-  warnings
 }

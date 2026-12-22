@@ -14,11 +14,6 @@ pub const VERSION: &str = match option_env!("BMO_VERSION") {
   None => env!("CARGO_PKG_VERSION"),
 };
 
-/// The tag that names a release: the version after the policy's prefix, as `v1.0.0` or `v1.1.0-beta.2`.
-pub fn release_tag(version: &str) -> String {
-  format!("{}{version}", VERSIONS.tag_prefix)
-}
-
 /// The day a moment in epoch milliseconds falls on in the platform's time zone, the policy's distance from
 /// UTC.
 pub fn platform_day(at_ms: i64) -> NaiveDate {

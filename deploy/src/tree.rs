@@ -126,16 +126,6 @@ pub fn short(commit: &str) -> String {
   commit.chars().take(12).collect()
 }
 
-/// Where systemd reads the user's own units from, given XDG_CONFIG_HOME as the environment holds it; an
-/// empty one counts as unset.
-pub fn user_unit_dir_from(config_home: Option<&str>, home: &Path) -> PathBuf {
-  let config = config_home
-    .filter(|dir| !dir.is_empty())
-    .map_or_else(|| home.join(".config"), PathBuf::from);
-
-  unit_dir_under(&config)
-}
-
 /// The user unit directory under a configuration directory.
 pub fn unit_dir_under(config: &Path) -> PathBuf {
   config.join("systemd").join("user")

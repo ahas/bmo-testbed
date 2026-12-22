@@ -66,7 +66,6 @@ pub struct Words {
   pub snapshot_holder: String,
   pub media_holder: String,
   pub drill_holder: String,
-  pub prune_holder: String,
   pub dumped: String,
   pub packed: String,
   pub packed_media: String,

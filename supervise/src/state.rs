@@ -1,4 +1,4 @@
-//! A unit's state as the supervisor keeps it and the stand-ins show it (docs/supervise.md, 「What it keeps」),
+//! A unit's state as the supervisor keeps it and the stand-ins show it (docs/supervise.md, 「Where it stands」),
 //! in systemd's own words, so a reader of `systemctl show` reads the supervisor as it reads systemd.
 
 use serde::{Deserialize, Serialize};

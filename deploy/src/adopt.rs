@@ -9,8 +9,7 @@ use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_shown;
 
 use crate::release::{
-  GitRun, Pruned, RETIRED, Standing, beside, built_from, hard_link_tree, live_processes, release_dir,
-  same_place, standing,
+  GitRun, Pruned, RETIRED, Standing, beside, built_from, hard_link_tree, release_dir, same_place, standing,
 };
 use crate::remove::remove_tree;
 use crate::tree::short;
@@ -277,13 +276,6 @@ fn retire(adopting: &Adopting<'_>, exchanged: &Path, git: GitRun<'_>) -> Result<
   }
 
   Ok(retired)
-}
-
-/// Whether a live process of this account stands in a tree, as the release module reads it; every tree
-/// counts as stood in where `/proc` could not be listed.
-pub fn stood_in(tree: &Path) -> bool {
-  live_processes(Path::new("/proc"))
-    .is_none_or(|processes| processes.iter().any(|process| process.stands_in(tree)))
 }
 
 /// Every retired tree beside the deploy tree that nothing stands in taken away, through the guarded

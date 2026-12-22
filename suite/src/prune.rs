@@ -64,10 +64,6 @@ pub fn mark(path: &Path) {
   put_in_place(path, |made| std::fs::write(made, ""));
 }
 
-/// The lock a Cargo run holds in a profile directory of its target directory for its whole build, where it has
-/// no build directory apart from it.
-pub const CARGO_LOCK_NAME: &str = ".cargo-lock";
-
 /// One unit a prune removes: its hash and every path in the build directory that carries it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrunedUnit {

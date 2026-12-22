@@ -7,7 +7,7 @@ use std::path::Path;
 use bmo_testbed_client::{DeploymentState, PageQuery, RestartsQuery, StageName, StepState, StopCode};
 use bmo_testbed_core::process::process_mark;
 use bmo_testbed_deploy::progress::{
-  DeployProgress, DeployStart, Outcome, Part, Stage, StepAhead, begin_deploy, read_deploy_progress,
+  DeployProgress, DeployStart, Outcome, Part, Stage, begin_deploy, read_deploy_progress,
 };
 use bmo_testbed_record::Record;
 
@@ -58,11 +58,6 @@ fn a_run_writes_its_plan_its_stages_and_its_steps_and_ends() {
   run.stage(Stage::Check);
   run.passes_over(&[Stage::Build]);
   run.stage(Stage::Backup);
-  run.steps_ahead(&[
-    ("snapshot", Some(Part::Snapshot)),
-    ("pack", Some(Part::Pack)),
-    ("check", Some(Part::Check)),
-  ]);
   run.began("snapshot", Some(Part::Snapshot));
 
   let record = read(&path);
@@ -75,26 +70,13 @@ fn a_run_writes_its_plan_its_stages_and_its_steps_and_ends() {
   assert!(!record.plan.contains(&Stage::Build));
   assert_eq!(record.running.as_ref().map(|step| step.name.as_str()), Some("snapshot"));
   assert_eq!(record.running.as_ref().and_then(|step| step.stage), Some(Stage::Backup));
-  assert_eq!(
-    record.ahead,
-    [
-      StepAhead {
-        name: "pack".to_owned(),
-        part: Some(Part::Pack),
-      },
-      StepAhead {
-        name: "check".to_owned(),
-        part: Some(Part::Check),
-      },
-    ]
-  );
 
   run.step("snapshot", Some(Part::Snapshot), 0, 0.0, 1.5);
   run.stage(Stage::Tree);
 
   let record = read(&path);
 
-  assert!(record.running.is_none() && record.ahead.is_empty());
+  assert!(record.running.is_none());
   assert_eq!(record.steps.len(), 1);
   assert_eq!(record.steps[0].stage, Some(Stage::Backup));
   assert_eq!(record.steps[0].ran_seconds, 1.5);
@@ -259,7 +241,6 @@ fn a_run_handed_a_record_is_written_there_with_its_lines_and_restarts() {
   let id = run.deployment_id().expect("the deployment is written as the run begins");
 
   run.stage(Stage::Check);
-  run.steps_ahead(&[("types", None), ("tests", None)]);
   run.step("types", None, 0, 1.5, 2.0);
   run.said("the gate passed");
   run.stage(Stage::Restart);

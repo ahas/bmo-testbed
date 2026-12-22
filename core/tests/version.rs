@@ -4,9 +4,7 @@
 use chrono::NaiveDate;
 use semver::Version;
 
-use bmo_testbed_core::version::{
-  deployed_version, leads_to, nightly, platform_day, release_of_tag, release_tag,
-};
+use bmo_testbed_core::version::{deployed_version, leads_to, nightly, platform_day, release_of_tag};
 
 fn day(year: i32, month: u32, date: u32) -> NaiveDate {
   NaiveDate::from_ymd_opt(year, month, date).unwrap()
@@ -24,8 +22,6 @@ fn a_commit_a_release_tag_names_is_that_release() {
   assert_eq!(deployed_version(&tags(&["v1.0.0"]), &reached, day(2026, 11, 24)), "1.0.0");
   assert_eq!(deployed_version(&tags(&["other", "v1.0.0"]), &[], day(2026, 11, 24)), "1.0.0");
   assert_eq!(deployed_version(&tags(&["v1.1.0-beta.2"]), &[], day(2026, 11, 24)), "1.1.0-beta.2");
-  assert_eq!(release_tag("2.3.0"), "v2.3.0");
-  assert_eq!(release_tag("1.1.0-rc.1"), "v1.1.0-rc.1");
 }
 
 // "Any other commit is the day's nightly" of the version main leads to from the newest release tag it reaches:

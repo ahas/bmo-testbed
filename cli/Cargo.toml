@@ -20,7 +20,6 @@ path = "src/main.rs"
 [dependencies]
 # The road this service answers on beside its port, and the road its calls take.
 bmo-app-transport = { workspace = true, features = ["serve"] }
-axum.workspace = true
 bmo-testbed-backup = { path = "../backup" }
 bmo-testbed-client = { path = "../client" }
 bmo-testbed-core = { path = "../core" }
@@ -48,6 +47,7 @@ toml_edit.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
 libc.workspace = true
 tempfile.workspace = true
 

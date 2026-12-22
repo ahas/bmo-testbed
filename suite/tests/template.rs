@@ -7,8 +7,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::{SUITE, ServerSetting};
 use bmo_testbed_suite::template::{
-  connect, drop_set, execute, is_database_name, is_made_note, make_once, orphaned, pool_held, standing,
-  superseded,
+  connect, drop_set, execute, is_database_name, make_once, orphaned, pool_held, standing, superseded,
 };
 use bmo_testbed_suite::test_server::{
   StandWait, keep_private, pool_prefix, settings_query, test_server_up,
@@ -123,7 +122,9 @@ async fn a_template_is_made_once_by_the_migrate_command_and_dropped_with_its_poo
       .await
       .unwrap();
 
-  assert!(note.as_deref().is_some_and(is_made_note), "{note:?}");
+  let noted = [(name.clone(), note.clone())];
+
+  assert_eq!(superseded(&noted, "", u64::MAX, |_| false), [name.as_str()], "{note:?}");
 
   let mut template = connect(&name).await.unwrap();
   let made: Vec<String> = sqlx::query_scalar(

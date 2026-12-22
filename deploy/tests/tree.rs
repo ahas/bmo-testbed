@@ -12,7 +12,7 @@ use bmo_testbed_deploy::tree::{
   backup_stamp, base_name, binary_restarts, bot_unit, link_units, mark_built_from, marked_units,
   outside_relinks, placed_units, read_deploy_record, relink_units, retired_units, root_held_by_other,
   set_aside_plain_units, timer_service, tree_fault, unit_link_plan, unit_links, unit_program,
-  units_to_link, user_unit_dir_from, write_deploy_record,
+  units_to_link, write_deploy_record,
 };
 use chrono::TimeZone as _;
 
@@ -137,16 +137,6 @@ fn a_backup_takes_an_ordinal_when_that_second_already_has_one() {
     .as_deref(),
     Some("app-20260907-090405-03.tar.zst")
   );
-}
-
-// "is under the home's .config, or under XDG_CONFIG_HOME where it is set"
-#[test]
-fn the_user_units_are_under_the_homes_config_or_under_xdg_config_home() {
-  let home = Path::new("/account");
-
-  assert_eq!(user_unit_dir_from(None, home), Path::new("/account/.config/systemd/user"));
-  assert_eq!(user_unit_dir_from(Some(""), home), Path::new("/account/.config/systemd/user"));
-  assert_eq!(user_unit_dir_from(Some("/x/conf"), home), Path::new("/x/conf/systemd/user"));
 }
 
 fn link(name: &str, target: &str) -> UnitLink {

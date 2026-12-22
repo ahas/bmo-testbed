@@ -2299,10 +2299,10 @@ impl MachinePlacement {
     Ok(())
   }
 
-  /// A run placed on the machine: the machine waited for and its testbed brought to the live release, the bench
-  /// made ready at the checkout's `HEAD` with its open files, and the words run there as the testbed's own `run`;
-  /// the code it ended with there, or the code of a run not run where the machine did not answer within the wait
-  /// or its testbed could not be brought to the live release. None where it did not go, said on a line: every
+  /// A run placed on the machine: its testbed brought to the live release, the bench made ready at the
+  /// checkout's `HEAD` with its open files, and the words run there as the testbed's own `run`; the code it ended
+  /// with there, or the code of a run not run where the bench could not be made ready on an answering machine.
+  /// None where it did not go, said on a line: the machine cannot be reached or brought to the live release, every
   /// seat of the lane there is held or waited for while another machine follows this one in the order, or the
   /// machine is loaded. From the moment it goes there it says it still runs every minute none of its output came
   /// back.

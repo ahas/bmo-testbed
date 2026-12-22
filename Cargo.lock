@@ -542,7 +542,6 @@ dependencies = [
  "bmo-testbed-core",
  "bmo-text",
  "chrono",
- "console",
  "glob",
  "jsonc-parser",
  "libc",

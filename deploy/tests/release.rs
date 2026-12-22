@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 use bmo_testbed_deploy::expansion::{expansion_folder, expansion_tree};
 use bmo_testbed_deploy::release::{
-  LiveProcess, Preparing, Pruned, Standing, above_c_library, differing_binaries, flip, is_deployment_tree,
-  link_of, live_processes, live_release, live_release_real, logged_before, pinned_detail, place_binaries,
-  prepare, prune, put_link, rebuilt_beside, release_dir, release_holding, releases_dir, standing,
+  LiveProcess, Preparing, Pruned, Standing, above_c_library, differing_binaries, flip, link_of,
+  live_processes, live_release, live_release_real, logged_before, pinned_detail, place_binaries, prepare,
+  prune, put_link, release_dir, release_holding, releases_dir, standing,
 };
 use bmo_testbed_deploy::tree::short;
 
@@ -23,28 +23,6 @@ fn the_releases_stand_beside_the_deploy_tree() {
     release_dir(deploy, &"0123456789abcdef".repeat(2)),
     Path::new("/srv/app/deploy-releases/0123456789ab")
   );
-}
-
-#[test]
-fn the_releases_and_the_build_tree_are_the_deployments_and_a_checkout_beside_them_is_not() {
-  let root = tempfile::tempdir().unwrap();
-  let deploy = root.path().join("deploy");
-  let release = root.path().join("deploy-releases").join("0123456789ab");
-  let other = root.path().join("deploy-releases").join("ba9876543210");
-  let checkout = root.path().join("app-w1");
-
-  for dir in [&release, &other, &root.path().join("deploy-expand"), &checkout] {
-    std::fs::create_dir_all(dir).unwrap();
-  }
-
-  std::os::unix::fs::symlink("deploy-releases/0123456789ab", &deploy).unwrap();
-
-  assert!(is_deployment_tree(&deploy, &deploy));
-  assert!(is_deployment_tree(&deploy, &release));
-  assert!(is_deployment_tree(&deploy, &other));
-  assert!(is_deployment_tree(&deploy, &root.path().join("deploy-expand")));
-  assert!(!is_deployment_tree(&deploy, &checkout));
-  assert!(!is_deployment_tree(&deploy, &release.join("app")));
 }
 
 #[test]
@@ -87,58 +65,6 @@ fn the_release_a_path_lies_in_is_read_by_its_real_path_through_the_link() {
   assert_eq!(release_holding(&deploy, &checkout), None);
   assert_eq!(live_release_real(&deploy), Some(real));
   assert_eq!(live_release_real(&checkout), None);
-}
-
-// A deploy tree's link onto one release among three, with the build tree and a retired tree beside it.
-fn release_layout() -> (tempfile::TempDir, PathBuf) {
-  let root = tempfile::tempdir().unwrap();
-  let app = root.path().join("app");
-
-  for name in [
-    "deploy-releases/0123456789ab",
-    "deploy-releases/111111111111",
-    "deploy-releases/222222222222",
-    "deploy-releases/.incoming",
-    "deploy-expand",
-    "deploy.retired-20261014-070000",
-    "other",
-  ] {
-    std::fs::create_dir_all(app.join(name)).unwrap();
-  }
-
-  std::os::unix::fs::symlink("deploy-releases/0123456789ab", app.join("deploy")).unwrap();
-
-  (root, app.join("deploy"))
-}
-
-#[test]
-fn what_a_deployment_makes_again_beside_the_link_is_left_out_and_the_live_release_is_not() {
-  let (root, deploy) = release_layout();
-  let app = root.path().join("app");
-
-  assert_eq!(
-    rebuilt_beside(&deploy),
-    [
-      "deploy-expand",
-      "deploy-releases/111111111111",
-      "deploy-releases/222222222222",
-      "deploy.retired-20261014-070000",
-    ]
-    .map(|name| app.join(name))
-    .to_vec(),
-  );
-  // A reader pinned to a release asks where the link is and gets the same list.
-  assert_eq!(rebuilt_beside(&app.join("deploy-releases/0123456789ab")), rebuilt_beside(&deploy));
-}
-
-#[test]
-fn a_deploy_tree_that_is_still_a_directory_leaves_nothing_new_out() {
-  let root = tempfile::tempdir().unwrap();
-  let deploy = root.path().join("deploy");
-
-  std::fs::create_dir_all(deploy.join("bin")).unwrap();
-
-  assert!(rebuilt_beside(&deploy).is_empty());
 }
 
 #[test]

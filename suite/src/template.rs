@@ -85,11 +85,6 @@ pub fn is_database_name(name: &str) -> bool {
   NAME.is_match(name)
 }
 
-/// Whether a template's note says when it was made, as the sweep reads it.
-pub fn is_made_note(note: &str) -> bool {
-  MADE.is_match(note)
-}
-
 /// The templates a sweep drops, each with its pool: every one but the one named, made more than the kept
 /// span before `now`, whose pool `held` does not say a living process holds. A template whose note names no
 /// time it was made is kept.

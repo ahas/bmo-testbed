@@ -10,9 +10,9 @@
 //! shares the deployed repository's root commits while the bench another checkout left goes and the making of
 //! the bench blaming itself naming the tree where a laid sibling does not stand, a testbed there that is not the
 //! live testbed release refused before any bench is made, brought to the live release read at each asking, and a
-//! run meeting one that cannot be brought ending as not run with its event, a machine out of reach waited for and a
-//! run ending as not run with its event once the wait is spent, never running here, one event for each outage and one
-//! for the machine's return, sent to the hook the machine's testbed environment file names, the deployment's gate and build
+//! run meeting one that cannot be brought passing on with its event, a machine out of reach passing the run on at once,
+//! to the next machine or here, one event for each outage and one for the machine's return, sent to the hook the
+//! machine's testbed environment file names, the deployment's gate and build
 //! answering broken for it whether or not they began there, `status` reading the machine's release against the live
 //! one, a run whose environment sets a variable its declaration names as this machine's kept here, a run from a
 //! folder below the checkout's top running in that folder there and one from a folder the bench copy leaves out

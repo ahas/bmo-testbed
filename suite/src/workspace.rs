@@ -308,30 +308,6 @@ fn project_files(
   files
 }
 
-/// Every directory a project of its own installs in, from the root: each one inside it that holds the
-/// lockfile a declared language names and no project standing inside it holds, the project's own directory
-/// first (docs/checks.md, 「Which tests a change runs」).
-pub fn own_project_install_dirs(repo: &Repository) -> Vec<String> {
-  let lockfiles = lockfile_dirs(repo);
-  let projects = own_projects(repo);
-
-  projects
-    .iter()
-    .flat_map(|one| {
-      let mut dirs = vec![one.dir.clone()];
-      let below = lockfiles.iter().filter(|dir| dir.starts_with(&format!("{}/", one.dir)));
-
-      for nested in below.filter(|dir| !nested_project_holds(&projects, one, dir)) {
-        if !dirs.contains(nested) {
-          dirs.push(nested.clone());
-        }
-      }
-
-      dirs
-    })
-    .collect()
-}
-
 // Whether a project of `projects` standing inside `project` holds `path`, its own directory counting: such a
 // path is that project's, not the one holding it.
 fn nested_project_holds(projects: &[OwnProject], project: &OwnProject, path: &str) -> bool {

@@ -335,25 +335,11 @@ impl DeployRun {
     self.change(|record| record.plan.retain(|stage| !stages.contains(stage)));
   }
 
-  /// The steps the stage under way will run, in order, by name and part.
-  pub fn steps_ahead(&self, steps: &[(&str, Option<Part>)]) {
-    self.change(|record| {
-      record.ahead = steps
-        .iter()
-        .map(|(name, part)| StepAhead {
-          name: (*name).to_owned(),
-          part: *part,
-        })
-        .collect();
-    });
-  }
-
-  /// A heavy step, or a part of a stage, has begun: the step under way, and no longer one ahead.
+  /// A heavy step, or a part of a stage, has begun: the step under way.
   pub fn began(&self, name: &str, part: Option<Part>) {
     let at = (self.now)();
 
     self.change(|record| {
-      take_ahead(record, name, part);
       record.running = Some(StepUnderWay {
         name: name.to_owned(),
         part,
@@ -370,7 +356,6 @@ impl DeployRun {
     self.change(|record| {
       let stage = record.stages.last().map(|last| last.stage);
 
-      take_ahead(record, name, part);
       record.running = None;
       record.steps.push(StepDone {
         name: name.to_owned(),
@@ -438,13 +423,6 @@ impl DeployRun {
         why: why.map(str::to_owned),
       });
     });
-  }
-}
-
-// A step that begins or ends leaves the steps ahead, the first written under its name and part.
-fn take_ahead(record: &mut DeployProgress, name: &str, part: Option<Part>) {
-  if let Some(index) = record.ahead.iter().position(|one| one.name == name && one.part == part) {
-    record.ahead.remove(index);
   }
 }
 

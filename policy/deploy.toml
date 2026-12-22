@@ -31,16 +31,6 @@ step_reason = "rolled back after a failed deployment: the step {step} after the 
 console_refused = "deployment failed: the console probe refused {commit} at {point}."
 console_reason = "rolled back after a failed deployment: the console probe refused {commit} at {point}, so it is back on the earlier release {back}"
 
-# A deployment that put nothing live, {main} the main branch with its short commit.
-[refusal]
-check_failed = "the deployment of {main} did not pass the static check, so nothing went live."
-# {files} is `files`, or nothing.
-suite_failed = "the deployment of {main} did not pass the suite, so nothing went live.{files}"
-files = " Failing files: {files}."
-failed = "the deployment of {main} did not finish (exit {code}), so nothing went live; what stopped where is in the deploy unit's journal."
-# A deployment refused while another holds the lock.
-locked = "the deployment was refused, so nothing went live: another deployment is running; start it again once that one ends."
-
 # The deployment's fixed counts and limits.
 [numbers]
 # How many dirty files a refusal of an unclean tree names before it says how many more there are.

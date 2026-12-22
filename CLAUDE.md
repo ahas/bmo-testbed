@@ -29,9 +29,9 @@ These rules hold every change to this repository.
 - **No lookup table standing in for polymorphism.** A language is a member of the language type and
   answers for itself; a deploy step is a declared step; a unit says its own deploy mark.
 - **Dependencies:** crates from the registry pinned in the workspace manifest, and among other
-  repositories only the base libraries `bmo-chat`, `bmo-chat-client`, `bmo-app-service`,
-  `bmo-app-transport`, `bmo-console-face`, `bmo-text` and `bmo-ui`: a call to a unit standing on this
-  machine travels the road that transport gives it. The quick checks' dependency check holds this.
+  repositories only the base libraries `bmo-text`, `bmo-console-face`, `bmo-app-service`,
+  `bmo-app-transport` and `bmo-secret-shapes`: a call to a unit standing on this machine travels the road
+  that transport gives it. The quick checks' dependency check holds this.
 - **No hand-written parser for a general format.** TOML, JSON, YAML, markdown, shell lines and command
   lines are read by a maintained library; where none fits, the reason is written beside the code.
 

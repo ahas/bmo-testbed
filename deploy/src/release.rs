@@ -50,18 +50,6 @@ pub fn release_dir(deploy_dir: &Path, commit: &str) -> PathBuf {
   releases_dir(deploy_dir).join(short(commit))
 }
 
-/// Whether a working tree is one of the deployment's own — the release the link names or any other, or
-/// the build tree — and so nobody's checkout to work in. Compared by real path, since a process started
-/// through the link stands in the release it names.
-pub fn is_deployment_tree(deploy_dir: &Path, tree: &Path) -> bool {
-  let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-  let tree = real(tree);
-
-  tree == real(deploy_dir)
-    || tree.starts_with(real(&crate::expansion::expansion_folder(deploy_dir)))
-    || tree.parent() == Some(real(&releases_dir(deploy_dir)).as_path())
-}
-
 /// The deploy tree's link a path names: a release under `<name>-releases` read back to the `<name>` it
 /// stands beside, any other path as it is. A process pinned to its release names the release where the
 /// link is asked for, and what stands beside the tree is found from the link alone.
@@ -93,51 +81,6 @@ pub fn release_holding(deploy_dir: &Path, path: &Path) -> Option<PathBuf> {
 /// release.
 pub fn live_release_real(deploy_dir: &Path) -> Option<PathBuf> {
   live_release(deploy_dir).and_then(|release| release_holding(deploy_dir, &release))
-}
-
-// The directories standing directly under a place, in name order; none where the place does not stand.
-fn standing_dirs(dir: &Path) -> Vec<PathBuf> {
-  let Ok(entries) = std::fs::read_dir(dir) else {
-    return vec![];
-  };
-  let mut dirs: Vec<PathBuf> = entries
-    .flatten()
-    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-    .map(|entry| entry.path())
-    .collect::<Vec<PathBuf>>();
-
-  dirs.sort();
-  dirs
-}
-
-/// What stands beside the deploy tree that a deployment makes again from a checkout: every release but the
-/// one the link names, the build tree, and every retired tree. The link and the release it names are what a
-/// restore needs, so they are not among them; neither is a tree that does not stand. A release named in
-/// the link's place is read back to the link first, so a pinned reader gets the same list.
-pub fn rebuilt_beside(deploy_dir: &Path) -> Vec<PathBuf> {
-  let link = link_of(deploy_dir);
-  let name =
-    |path: &Path| path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-  let live = live_release(&link).map(|release| name(&release)).unwrap_or_default();
-  let retired = format!("{}{RETIRED}", name(&link));
-
-  let mut left_out: Vec<PathBuf> = [crate::expansion::expansion_folder(&link)]
-    .into_iter()
-    .filter(|tree| tree.is_dir())
-    .chain(standing_dirs(&releases_dir(&link)).into_iter().filter(|release| {
-      let entry = name(release);
-
-      is_release_name(&entry) && live != entry
-    }))
-    .chain(
-      standing_dirs(link.parent().unwrap_or(Path::new("/")))
-        .into_iter()
-        .filter(|tree| name(tree).starts_with(&retired)),
-    )
-    .collect();
-
-  left_out.sort();
-  left_out
 }
 
 /// Whether a name is one a release is made under: twelve lower-case hex digits.

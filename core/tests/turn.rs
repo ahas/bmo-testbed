@@ -17,7 +17,7 @@ use bmo_testbed_core::queue::{
 };
 use bmo_testbed_core::turn::{
   Env, FRONT_VARIABLE, HELD_VARIABLE, Lane, SEAT_FREE_VARIABLE, SEATS_VARIABLE, Seats, TestbedTurn,
-  TurnAsk, TurnEntry, inside_held_turn, lane_width, lock_path, read_queue, seat_paths, take_turn,
+  TurnAsk, TurnEntry, lane_width, lock_path, read_queue, seat_paths, take_turn,
 };
 
 fn lock_in(dir: &Path) -> PathBuf {
@@ -151,7 +151,6 @@ fn a_turn_held_writes_its_record_and_a_command_under_it_runs_inside() {
     (holder.scope.as_deref(), holder.command.as_str()),
     (Some("/scopes/scope-3/"), "a check")
   );
-  assert!(inside_held_turn(&lock, &Env::from([(HELD_VARIABLE.to_owned(), pid.clone())])));
   assert!(matches!(
     take_turn(&ask(&lock, Env::from([(HELD_VARIABLE.to_owned(), pid)]))),
     TestbedTurn::Inside { .. }
@@ -579,13 +578,19 @@ fn a_number_taken_up_by_a_later_process_does_not_hand_its_held_turn_to_it() {
   // this process began, and carries no mark to tell them apart.
   stand_holder(&lock, &entry_on(me, now_ms() - HOUR_MS, None));
 
-  assert!(!inside_held_turn(&lock, &env), "a stranger to the turn runs as one standing inside it");
+  let own = take_turn(&ask(&lock, env.clone()));
+
+  assert!(
+    !matches!(own, TestbedTurn::Inside { .. }),
+    "a stranger to the turn runs as one standing inside it"
+  );
+  drop(own);
   assert!(read_queue(&lock).holders.is_empty());
 
   // The seat's own holder, told by its mark, is the turn this process stands in.
   stand_holder(&lock, &entry_on(me, now_ms(), own_process_mark()));
 
-  assert!(inside_held_turn(&lock, &env));
+  assert!(matches!(take_turn(&ask(&lock, env)), TestbedTurn::Inside { .. }));
 }
 
 // "whoever reads a lane takes the tickets of gone processes away as it reads them"

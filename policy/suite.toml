@@ -11,7 +11,7 @@
 # compiled, or one of a crate's test binaries linked with every dependency whole. The fence's memory over
 # it is how many Cargo jobs a run builds at.
 build_job_tenths_gb = 15
-# The fence's ceilings beside its memory (docs/suite.md, 「The fence」): the swap beyond it and the tasks.
+# The fence's ceilings beside its memory (docs/suite.md, 「A fence of its own」): the swap beyond it and the tasks.
 fence_swap_gb = 1
 fence_tasks = 8192
 # How the run waits for its own control group to name the scope it was moved into, since the manager

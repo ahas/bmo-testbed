@@ -12,7 +12,7 @@
   HTTP 服务、`mcp` 启动的 harness 插件、托管部署工具以及它们查询的放置端点，构成了它的全部边界
   （`docs/boundary.md`），路由和工具列于 `docs/openapi.json`。
 - **它是上游：** harness 在不运行任何其他东西的情况下，通过它的 MCP 服务器和 `bmo-testbed` 技能把它作为第一个入口。
-- **它不依赖任何其他仓库，** 只有基础库 `bmo-chat`、`bmo-chat-client`、`bmo-app-service`、`bmo-console-face`、`bmo-text` 和 `bmo-ui`
+- **它不依赖任何其他仓库，** 只有基础库 `bmo-text`、`bmo-console-face`、`bmo-app-service`、`bmo-app-transport` 和 `bmo-secret-shapes`
   除外。
 
 ## 文档
@@ -23,6 +23,9 @@
 | `docs/suite.md` | 全量套件运行：扫描、通道、隔离栅、测试数据库、失败的运行再跑一次、每日全量运行、遍历本机仓库的夜间轮次 |
 | `docs/checks.md` | 一次变更会运行哪些测试、静态检查、快速检查、变更检查、导入、测试数量 |
 | `docs/deploy.md` | 发布版本、采用、单元标记、部署运行、进度、托管部署工具、回滚、拒绝、备份、Cargo 构建目录 |
+| `docs/artifacts.md` | 单元制品：把一个仓库的发布版本连同清单和签名打包，以及从该文件进行部署 |
+| `docs/install.md` | 安装：把索引的预设文件中的一个预设装到一台新机器上、每个仓库的 `install.toml`、按顺序执行并各以一行 JSON 输出的步骤 |
+| `docs/supervise.md` | 监管器：在没有 systemd 用户管理器的机器上，用同样的单元文件运行整套服务，并提供 `systemctl`、`systemd-run` 和 `journalctl` 的替身 |
 | `docs/backup.md` | 数据备份：备份什么、备份到哪里、多久一次、轮换、恢复演练、手动恢复、设置 |
 | `docs/declaration.md` | `testbed.toml` 的 schema |
 | `docs/boundary.md` | 所有命令、退出码、状态字段、环境变量、事件、记录、HTTP 服务、harness 插件、托管部署工具、放置端点以及版本规则 |
@@ -36,7 +39,10 @@
 | `core/` | 队列、通道、轮次、运行及其结果、语言、内存限制、声明读取器和策略加载器 |
 | `suite/` | 全量套件运行器、变更选择、静态检查、快速检查、Cargo 命令以及构建目录清理 |
 | `deploy/` | 发布版本、部署树链接、单元链接、部署运行、进度、回滚和备份 |
+| `install/` | 安装：预设文件、安装声明、模板标记，以及针对机器的各运行阶段 |
+| `supervise/` | 监管器：读取单元文件，运行、重启和停止其进程，控制套接字和替身 |
 | `backup/` | 数据备份：将机器上的数据库和数据目录导出、打包、发送到目的地、轮换，并通过演练进行恢复 |
+| `packaging/` | `bmo` 软件包及其渠道：软件包构建、发布到软件包主机、`bmo` 命令和引导式安装 |
 | `cli/` | `bmo-testbed` 二进制：读取每个命令的参数并交给各个 crate |
 | `client/` | 对外发布的客户端：HTTP 服务的成员、查询和错误码，以及调用每个路由的客户端 |
 | `record/` | 每个命令写入、服务读取的记录：测试运行、部署、日志行、重启和事件 |

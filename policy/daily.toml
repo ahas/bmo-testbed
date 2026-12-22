@@ -47,6 +47,5 @@ no_head = "with {main} unread"
 files = " Failing files: {files}."
 file = "{file} ({unit})"
 joiner = ", "
-# The unit of a file standing in none: as a file names it, and among the units.
+# The unit of a file standing in none.
 outside = "outside every unit"
-outside_listed = "(outside every unit)"

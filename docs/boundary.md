@@ -1736,11 +1736,11 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   through the tree's and the services' hands, backups, the deployment line with its first and cancel
   marks, and the deploy history's lines. The run asks its gate through a trait of its
   own, which the binary answers with the suite crate's static check and suite, so `deploy` depends on
-  no other crate of the testbed but `core` and `record`.
+  no other crate of the testbed but `core`, `record` and the types of `client`.
 - **`install`:** the install (`docs/install.md`): the presets file read and a preset resolved, a repository's
   install declaration read, a template's marks filled, and the run's stages against a machine of its trait, which
   the binary answers with this machine and a test with one of its own; it depends on no crate of the testbed but
-  `core`.
+  `core` and `suite`.
 - **`supervise`:** the supervisor (`docs/supervise.md`): a unit file read, its processes started, watched,
   restarted and stopped, timers and transient runs, the health of a bot unit, the control socket and its
   requests, and the stand-ins' words and answers; it depends on no crate of the testbed but `core`.

@@ -12,8 +12,7 @@ use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::release_target::mark_release_target;
 use bmo_testbed_suite::crates::{CHECKOUT_RECORD_NAME, DEPLOYMENT_MARK_NAME, checkout_target_name};
 use bmo_testbed_suite::prune::{
-  CARGO_LOCK_NAME, DAY_MS, HOUR_MS, PrunePlan, UnitFingerprint, plan_clear, read_fingerprint,
-  take_prune_locks,
+  DAY_MS, HOUR_MS, PrunePlan, UnitFingerprint, plan_clear, read_fingerprint, take_prune_locks,
 };
 use bmo_testbed_suite::superseded::{BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME};
 
@@ -282,7 +281,7 @@ fn a_clear_removes_everything_but_the_profile_directories_locks_live_checkouts_a
   let recent_top = unit(&profile, 11, "recent_top", recent, &[]);
 
   write(&profile.join(CARGO_BUILD_LOCK_NAME), "", recent);
-  write(&profile.join(CARGO_LOCK_NAME), "", recent);
+  write(&profile.join(".cargo-lock"), "", recent);
   std::fs::create_dir_all(profile.join(".cargo-build-lock.queue")).unwrap();
   write(&profile.join("service-core"), "", recent);
   write(&root.join(".rustc_info.json"), "{}", recent);
@@ -295,7 +294,7 @@ fn a_clear_removes_everything_but_the_profile_directories_locks_live_checkouts_a
   assert!(plan.bytes > 0);
   assert_eq!(names_in(&root), ["checkouts", "debug"]);
   assert!(names_in(&root.join("checkouts")).is_empty());
-  assert_eq!(names_in(&profile), [CARGO_BUILD_LOCK_NAME, ".cargo-build-lock.queue", CARGO_LOCK_NAME]);
+  assert_eq!(names_in(&profile), [CARGO_BUILD_LOCK_NAME, ".cargo-build-lock.queue", ".cargo-lock"]);
 }
 
 #[test]

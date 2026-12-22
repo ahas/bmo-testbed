@@ -362,12 +362,6 @@ fn seats_held_by_caller(seats: &[PathBuf], env: &Env) -> usize {
     .count()
 }
 
-/// Whether this process runs inside a lane's turn a caller of its own holds: in any seat of the lane whose
-/// first seat's lock this is.
-pub fn inside_held_turn(path: &Path, env: &Env) -> bool {
-  seats_held_by_caller(&standing_seats(path), env) > 0
-}
-
 /// The variable naming the caller's opaque scope.
 pub const SCOPE_VARIABLE: &str = "BMO_TESTBED_SCOPE";
 

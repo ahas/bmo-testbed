@@ -8,7 +8,7 @@ description: How the bmo-testbed tools run heavy test and build commands through
 The testbed holds one machine's heavy commands in line. It has two lanes: the wide one, a few seats sharing
 the machine's threads, and the narrow one, one seat on a quarter of them. A command started through it waits
 for a seat, runs on its share of the threads, and leaves a test run in the testbed's record with its counts,
-its log and its state. A deployment holds every seat while it runs. The `bmo-testbed` MCP server runs
+its log and its state. A deployment holds a seat of its own while it runs. The `bmo-testbed` MCP server runs
 commands through that queue and reads the record back.
 
 ## Running a heavy command

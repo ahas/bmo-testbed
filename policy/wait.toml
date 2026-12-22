@@ -88,8 +88,6 @@ no_key = "wait: {why}"
 run_ended = "wait: run {id} ended {state}: {passed} passed, {failed} failed, {skipped} skipped; exit code {code}; log: {log}"
 # {id} the run still standing, {state} how the record last said it, {timeout} the bound.
 run_still = "wait: run {id} still {state} after {timeout}s"
-# {id} a number the record holds nothing for.
-run_unknown = "wait: this machine's record holds no run {id}"
 # {id} the run, {state} its end state, {outcome} what it ended as, {ended} when.
 agent_ended = "wait: agency run {id} ended {state}: outcome {outcome}, ended {ended}"
 # {state} the last state heard, or the answer that nothing answered.

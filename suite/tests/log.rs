@@ -3,9 +3,7 @@
 
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
-use bmo_testbed_suite::log::{
-  Tally, failed_files_of, failures_of, tally_of, unstarted_of, verdict_of, warnings_of,
-};
+use bmo_testbed_suite::log::{Tally, failed_files_of, failures_of, tally_of, unstarted_of, verdict_of};
 use bmo_testbed_suite::run::verdict_line;
 
 // A sweep's closing lines over a failing test under its file's header, with the lines of a cut file and of
@@ -109,31 +107,4 @@ fn the_totals_are_the_sum_of_every_block_bun_and_cargo_alike_with_commas_read_an
   );
   // A word about passing in the middle of a line is not a count.
   assert_eq!(tally_of("bun test v1.3.14\n(pass) one [0.1ms]\nerror: it broke"), Tally::default());
-}
-#[test]
-fn the_deployment_reads_each_tools_warnings_by_their_shape_and_nothing_else_that_names_one() {
-  let log = [
-    " \u{1b}[33mWARN\u{1b}[39m  \u{1b}[33m[PLUGIN_TIMINGS]\u{1b}[0m Plugin hooks ran for 6.7s of this 7.2s build (93%).",
-    " WARN  [plugin builtin:vite-reporter] ",
-    "",
-    "(!) Some chunks are larger than 500 kB after minification.",
-    "...pkg/case.py:669: ResourceWarning: unclosed <socket.socket fd=3>",
-    "(node:4242) DeprecationWarning: an old call",
-    "warning: unused variable: `spare`",
-    "warning: `sample` (lib test) generated 1 warning",
-    "(pass) a warning that could not be sent is said again [0.1ms]",
-    "test keepalive::the_warning_names_the_account ... ok",
-  ]
-  .join("\n");
-
-  assert_eq!(
-    warnings_of(&log),
-    [
-      "WARN [PLUGIN_TIMINGS] Plugin hooks ran for 6.7s of this 7.2s build (93%).",
-      "WARN [plugin builtin:vite-reporter] (!) Some chunks are larger than 500 kB after minification.",
-      "pkg/case.py:669: ResourceWarning: unclosed <socket.socket fd=3>",
-      "DeprecationWarning: an old call",
-      "warning: unused variable: `spare`",
-    ]
-  );
 }

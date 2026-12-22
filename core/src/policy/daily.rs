@@ -39,7 +39,6 @@ pub struct AccountWords {
   pub file: String,
   pub joiner: String,
   pub outside: String,
-  pub outside_listed: String,
 }
 
 #[derive(Debug, Deserialize)]

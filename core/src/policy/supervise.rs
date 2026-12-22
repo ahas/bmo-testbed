@@ -60,7 +60,6 @@ pub struct Said {
   pub transient_exists: String,
   pub enable_link: String,
   pub disable_link: String,
-  pub words_refused: String,
 }
 
 super::part!(pub SUPERVISE: Supervise = "supervise.toml");

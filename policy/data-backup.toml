@@ -66,7 +66,6 @@ locked = "backup: another {holder} run holds the lock, so this one did nothing; 
 snapshot_holder = "backup snapshot"
 media_holder = "backup media"
 drill_holder = "backup drill"
-prune_holder = "backup prune"
 dumped = "dumped {database}: {bytes} bytes, {tables} tables, {rows} rows, {seconds}s"
 packed = "packed the data folders: {entries} entries, {bytes} bytes, {seconds}s"
 packed_media = "packed {name}: {bytes} bytes, {seconds}s"

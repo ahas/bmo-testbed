@@ -16,8 +16,8 @@ use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, TURN_TIMES_VARIABLE, times
 use bmo_testbed_suite::cargo::cargo_invocation;
 use bmo_testbed_suite::crates::CrateDeclaration;
 use bmo_testbed_suite::static_check::{
-  CheckStep, OwnPackages, StepDone, TimedRun, cargo_format, cargo_lint, check_steps, newest_vetted,
-  quick_check, run_static_check, run_timed, step_words,
+  CheckStep, OwnPackages, StepDone, TimedRun, cargo_format, cargo_lint, check_steps, quick_check,
+  run_static_check, run_timed, step_words,
 };
 
 fn write(root: &Path, file: &str, text: &str) {
@@ -456,35 +456,6 @@ mod a_run_with_its_waits_read_back {
 
     assert_eq!(run.code, 0, "{}", run.output);
     assert!(run.ran_seconds > 0.4);
-  }
-}
-
-mod where_a_selected_run_begins {
-  use super::*;
-
-  // "the newest commit HEAD descends from among the vetted ones, passing over what it does not carry"
-  #[test]
-  fn the_newest_commit_head_descends_from_among_the_vetted_ones_passing_over_what_it_does_not_carry() {
-    let space = Space::new();
-    let first = space.head();
-    let second = space.commit("server/conversation.ts", "export const round = 2;\n");
-
-    space.commit("server/conversation.ts", "export const round = 3;\n");
-
-    assert_eq!(
-      newest_vetted(space.root(), &[Some(first.clone()), Some(second.clone()), Some("f".repeat(40)), None]),
-      Some(second)
-    );
-    assert_eq!(newest_vetted(space.root(), &[Some(first.clone())]), Some(first));
-  }
-
-  // "none it carries is a whole run"
-  #[test]
-  fn none_it_carries_is_a_whole_run() {
-    let space = Space::new();
-
-    assert_eq!(newest_vetted(space.root(), &[Some("f".repeat(40)), None]), None);
-    assert_eq!(newest_vetted(space.root(), &[]), None);
   }
 }
 

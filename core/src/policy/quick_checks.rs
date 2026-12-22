@@ -55,10 +55,6 @@ pub struct Wording {
   pub stale: String,
   pub not_markdown: String,
   pub unknown_language: String,
-  pub own_sense: String,
-  pub banned_section: String,
-  pub own_sense_section: String,
-  pub allowed_section: String,
 }
 
 #[derive(Debug, Deserialize)]

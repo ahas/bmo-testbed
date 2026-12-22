@@ -17,11 +17,6 @@ hit = "{path}:{line}: \"{term}\" → {instead}"
 stale = "{path}: allowed \"{term}\" matches nothing"
 not_markdown = "{document} does not read as markdown: {why}"
 unknown_language = "{document}: unknown language code \"{lang}\" in: {item}"
-own_sense = "{document}: a phrase of a word's own sense must hold a banned term listed above it: {item}"
-# The document's sections, by their level-two headings.
-banned_section = "Banned terms"
-own_sense_section = "Uses in the word's own sense"
-allowed_section = "Allowed uses"
 
 [dashes]
 clean = "none over {count} files"

@@ -27,16 +27,6 @@ pub struct RollbackWords {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RefusalWords {
-  pub check_failed: String,
-  pub suite_failed: String,
-  pub files: String,
-  pub failed: String,
-  pub locked: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Numbers {
   pub dirty_shown: usize,
   pub failed_tests_shown: usize,
@@ -336,7 +326,6 @@ pub struct RemovalWords {
 #[serde(deny_unknown_fields)]
 pub struct Deploy {
   pub rollback: RollbackWords,
-  pub refusal: RefusalWords,
   pub numbers: Numbers,
   pub run: RunWords,
   pub adopt: AdoptWords,

@@ -54,7 +54,6 @@ pub struct Agency {
 pub struct Lines {
   pub run_ended: String,
   pub run_still: String,
-  pub run_unknown: String,
   pub agent_ended: String,
   pub agent_still: String,
   pub log_seen: String,

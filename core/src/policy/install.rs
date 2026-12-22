@@ -32,7 +32,7 @@ pub struct TokenWords {
   pub short_hex: String,
 }
 
-/// What the install says of the machine it runs on (docs/install.md, 「The machine's CPU」).
+/// What the install says of the machine it runs on (docs/install.md, 「A CPU feature the machine must hold」).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Machine {

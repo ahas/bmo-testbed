@@ -1,4 +1,4 @@
-//! `supervise serve` (docs/supervise.md, 「Serving」): the refusals first — a systemd user manager that answers,
+//! `supervise serve` (docs/supervise.md, 「The words」): the refusals first — a systemd user manager that answers,
 //! another supervisor on the same data root — then the stand-ins laid, the socket bound, and the supervisor run
 //! until a SIGTERM, a SIGINT or `stop-all` has stopped every unit.
 

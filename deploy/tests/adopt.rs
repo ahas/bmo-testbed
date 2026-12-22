@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_shown;
-use bmo_testbed_deploy::adopt::{Adopted, Adopting, adopt, exchange, prune_retired, stood_in};
+use bmo_testbed_deploy::adopt::{Adopted, Adopting, adopt, exchange, prune_retired};
 use bmo_testbed_deploy::release::{
-  DEPLOY_VARIABLE, Preparing, Standing, built_from, live_release, prepare, release_dir, standing,
+  DEPLOY_VARIABLE, Preparing, Standing, built_from, live_processes, live_release, prepare, release_dir,
+  standing,
 };
 use bmo_testbed_deploy::tree::short;
 
@@ -59,6 +60,11 @@ fn adopted(at: &Stand, stamp: &str) -> Result<Option<Adopted>, String> {
     &preparing,
     &|_| {},
   )
+}
+
+fn stood_in(tree: &Path) -> bool {
+  live_processes(Path::new("/proc"))
+    .is_none_or(|processes| processes.iter().any(|process| process.stands_in(tree)))
 }
 
 fn inode(path: &Path) -> u64 {
@@ -359,13 +365,4 @@ fn an_adoption_in_a_deep_tree_keeps_the_submodule_whole_and_the_deploy_tree_neve
   assert_eq!(pruned.removed, ["deploy.retired-20261014-051500"]);
   assert!(git(&["status", "--short"], &release_module).ok);
   assert!(!worktrees(&source).contains(&retired.to_string_lossy().into_owned()));
-}
-
-#[test]
-fn a_process_standing_in_a_tree_is_seen() {
-  let here = std::env::current_dir().unwrap();
-  let elsewhere = tempfile::tempdir().unwrap();
-
-  assert!(stood_in(&here));
-  assert!(!stood_in(elsewhere.path()));
 }
