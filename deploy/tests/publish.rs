@@ -1,6 +1,6 @@
 //! A channel's publishing (docs/artifacts.md, 「The channel」): which old nightly builds and `bmo` packages it
-//! removes, and what its APT index lists. The real `packaging/publish.sh` runs over a package host of the test's own, with `gpg` and
-//! `apt-ftparchive` stood in for.
+//! removes, and what its APT index lists. The real `packaging/publish.sh` runs over a package host of the test's own, with `gpg`,
+//! `apt-ftparchive` and `dpkg` stood in for, so it runs on a machine without the Debian tools.
 
 use std::fs;
 use std::io::Write;
@@ -21,6 +21,13 @@ while [ $# -gt 0 ]; do
   [ "$1" != -o ] || : > "$2"
   shift
 done
+"#;
+
+/// `dpkg --compare-versions <one> <gt|lt> <other>`, ordered by `sort -V`, which agrees on the versions used here.
+const DPKG: &str = r#"#!/bin/sh
+[ "$2" != "$4" ] || exit 1
+first="$(printf '%s\n' "$2" "$4" | sort -V | head -n 1)"
+case "$3" in gt) [ "$first" = "$4" ] ;; lt) [ "$first" = "$2" ] ;; *) exit 2 ;; esac
 "#;
 
 struct Host {
@@ -55,6 +62,7 @@ impl Host {
     }
     program(&root.path().join("bin/apt-ftparchive"), APT);
     program(&root.path().join("bin/gpg"), GPG);
+    program(&root.path().join("bin/dpkg"), DPKG);
     fs::write(root.path().join("presets.toml"), "[[repository]]\nname = \"app\"\n").unwrap();
     Self { root }
   }
