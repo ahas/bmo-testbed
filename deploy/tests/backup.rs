@@ -15,6 +15,8 @@ use bmo_testbed_deploy::backup::{
 use bmo_testbed_deploy::progress::Part;
 use bmo_testbed_deploy::remove::remove_tree;
 
+use crate::stand::names_in;
+
 // A staged snapshot beside a data root with a status log large enough to be read over many records.
 struct LiveRoot {
   _dir: tempfile::TempDir,
@@ -83,16 +85,6 @@ fn listing(archive: &Path) -> Vec<String> {
     .unwrap();
 
   String::from_utf8_lossy(&listed.stdout).lines().map(str::to_owned).collect()
-}
-
-fn names_in(folder: &Path) -> Vec<String> {
-  let mut names: Vec<String> = std::fs::read_dir(folder)
-    .unwrap()
-    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-    .collect();
-
-  names.sort();
-  names
 }
 
 #[test]

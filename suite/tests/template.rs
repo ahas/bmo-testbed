@@ -14,9 +14,7 @@ use bmo_testbed_suite::test_server::{
 };
 use sqlx::Connection as _;
 
-fn words(given: &[&str]) -> Vec<String> {
-  given.iter().map(|word| (*word).to_owned()).collect()
-}
+use crate::stand::words;
 
 // The server's socket stands in a folder no other account enters, one made wider before among them.
 #[test]

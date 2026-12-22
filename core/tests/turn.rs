@@ -20,6 +20,8 @@ use bmo_testbed_core::turn::{
   TurnAsk, TurnEntry, lane_width, lock_path, read_queue, seat_paths, take_turn,
 };
 
+use crate::stand::gone_harness;
+
 fn lock_in(dir: &Path) -> PathBuf {
   dir.join("testbed.lock")
 }
@@ -159,15 +161,6 @@ fn a_turn_held_writes_its_record_and_a_command_under_it_runs_inside() {
   drop(turn);
 
   assert!(read_queue(&lock).holder().is_none());
-}
-
-// A harness's process that has ended, so a waiter running for it leaves the line.
-fn gone_harness() -> String {
-  let mut ended = std::process::Command::new("true").spawn().unwrap();
-  let pid = ended.id();
-
-  ended.wait().unwrap();
-  pid.to_string()
 }
 
 #[test]

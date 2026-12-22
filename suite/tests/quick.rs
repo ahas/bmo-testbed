@@ -1,13 +1,14 @@
 //! The quick checks over a checkout (docs/checks.md, 「The quick checks」): the lines they print, the checks
 //! a declaration enables, and the files they read. What each check finds is its own module's test.
 
-use std::path::Path;
 use std::process::{Command, Stdio};
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::turn::Env;
 use bmo_testbed_suite::quick::enabled_checks;
 use bmo_testbed_suite::quick::files::{checkout_files_where, is_recorded, is_test_file};
+
+use crate::stand::write;
 
 /// A scratch checkout holding the files given, each written at its path, with git's own settings kept
 /// out.
@@ -29,14 +30,6 @@ pub fn checkout(files: &[(&str, &str)]) -> tempfile::TempDir {
 
   assert!(done.status.success());
   dir
-}
-
-/// A file of a scratch checkout written at its path.
-pub fn write(root: &Path, path: &str, text: &str) {
-  let full = root.join(path);
-
-  std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-  std::fs::write(full, text).unwrap();
 }
 
 /// The repository a scratch checkout stands for, as its declaration reads.

@@ -11,15 +11,9 @@ use std::time::{Duration, Instant};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::process_alive;
-use bmo_testbed_core::silence::{HUNG_EXIT_CODE, Output, Silence, Watch, said_while_quiet};
+use bmo_testbed_core::silence::{HUNG_EXIT_CODE, Output, Watch, said_while_quiet};
 
-fn short() -> Silence {
-  Silence {
-    limit: Duration::from_millis(400),
-    grace: Duration::from_millis(300),
-    look: Duration::from_millis(50),
-  }
-}
+use crate::stand::short;
 
 // A shell line started with its output into `out`, heading a process group of its own where `grouped`, handed
 // the watch's variable.

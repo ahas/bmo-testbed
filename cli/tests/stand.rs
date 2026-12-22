@@ -78,6 +78,16 @@ pub fn gone_harness() -> String {
   pid.to_string()
 }
 
+/// A run started in a group of its own ended, and what it left in that group taken with it.
+pub fn ended(run: Child) -> Ran {
+  let group = run.id();
+  let done = finished(run);
+
+  // SAFETY: what the run left in its own group goes with it.
+  unsafe { libc::kill(-(group as i32), libc::SIGKILL) };
+  done
+}
+
 /// The binary run to its end.
 pub fn ran(command: &mut Command) -> Ran {
   finished(command.spawn().expect("the binary starts"))

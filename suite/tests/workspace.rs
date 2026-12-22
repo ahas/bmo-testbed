@@ -2,11 +2,12 @@
 //! which of its paths a workspace package standing inside it keeps, and which browser files are its own where
 //! another project stands inside it.
 
-use std::path::Path;
 use std::process::{Command, Stdio};
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_suite::workspace::{own_project_of, own_projects, project_browser_files};
+
+use crate::stand::write;
 
 // A checkout with one workspace package; one project of its own declaring browser files, whose screen is a
 // project of its own inside it with a browser file of its own; and a tool folder holding a workspace package
@@ -53,13 +54,6 @@ fn checkout() -> tempfile::TempDir {
 
   assert!(done.status.success());
   dir
-}
-
-fn write(root: &Path, file: &str, text: &str) {
-  let path = root.join(file);
-
-  std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-  std::fs::write(path, text).unwrap();
 }
 
 #[test]

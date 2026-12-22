@@ -14,7 +14,8 @@ use bmo_testbed_suite::quick::shared_versions::{
   Shared, checkout_shared_versions, find_shared, hold, read_shared, shared_versions_report,
 };
 
-use crate::quick::{checkout, repository, write};
+use crate::quick::{checkout, repository};
+use crate::stand::write;
 
 const SHARED: &str = "[dependencies]\nrt = { version = \"1.4.0\", features = [\"net\", \"time\"] }\nweb = { version = \"0.8.0\", features = [\"json\"] }\n\n[snapshot]\nrt = \"1.4.0\"\nsys = \"0.2.9\"\nrand = [\"0.8.5\", \"0.9.2\"]\n";
 

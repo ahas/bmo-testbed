@@ -16,6 +16,8 @@ use bmo_testbed_suite::prune::{
 };
 use bmo_testbed_suite::superseded::{BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME};
 
+use crate::stand::now;
+
 fn entries_of(dir: &Path) -> Vec<DirEntry> {
   std::fs::read_dir(dir).map(|read| read.flatten().collect()).unwrap_or_default()
 }
@@ -34,10 +36,6 @@ fn modified_ms(held: &Metadata) -> i64 {
 
 fn accessed_ms(held: &Metadata) -> i64 {
   held.atime() * 1000 + held.atime_nsec() / 1_000_000
-}
-
-fn now() -> i64 {
-  SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64
 }
 
 fn time_of(at: i64) -> SystemTime {

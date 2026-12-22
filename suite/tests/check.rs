@@ -4,7 +4,6 @@
 //! project of its own, whose steps are run as they stand.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
@@ -15,36 +14,7 @@ use bmo_testbed_suite::check::{
 };
 use bmo_testbed_suite::static_check::{CheckStep, OwnPackages, TimedRun, cargo_format, cargo_lint};
 
-fn write(root: &Path, file: &str, text: &str) {
-  let path = root.join(file);
-
-  std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-  std::fs::write(path, text).unwrap();
-}
-
-// A git command in the scratch repository, with no configuration of the account's and an author of its own.
-fn git(at: &Path, args: &[&str]) -> String {
-  let done = Command::new("git")
-    .args(args)
-    .current_dir(at)
-    .env("GIT_CONFIG_GLOBAL", "/dev/null")
-    .env("GIT_CONFIG_SYSTEM", "/dev/null")
-    .env("GIT_AUTHOR_NAME", "tester")
-    .env("GIT_AUTHOR_EMAIL", "tester@example.com")
-    .env("GIT_COMMITTER_NAME", "tester")
-    .env("GIT_COMMITTER_EMAIL", "tester@example.com")
-    .stdin(Stdio::null())
-    .output()
-    .unwrap();
-
-  assert!(
-    done.status.success(),
-    "git {}: {}",
-    args.join(" "),
-    String::from_utf8_lossy(&done.stderr)
-  );
-  String::from_utf8_lossy(&done.stdout).trim().to_owned()
-}
+use crate::stand::{git, write};
 
 // The declaration of the scratch checkout: the quick checks on, one file named as a browser file, a type
 // check every change owes, the web front end's own type check only a change under it reaches, and a tools

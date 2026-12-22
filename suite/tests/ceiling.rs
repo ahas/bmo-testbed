@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::fs::{File, FileTimes};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
@@ -18,11 +18,9 @@ use bmo_testbed_suite::crates::{CHECKOUT_RECORD_NAME, DEPLOYMENT_MARK_NAME};
 use bmo_testbed_suite::prune::{HOUR_MS, directory_bytes, disk_free_bytes, take_prune_locks};
 use bmo_testbed_suite::superseded::CARGO_BUILD_LOCK_NAME;
 
-const GIGABYTE: u64 = 1_000_000_000;
+use crate::stand::now;
 
-fn now() -> i64 {
-  SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64
-}
+const GIGABYTE: u64 = 1_000_000_000;
 
 // The file or directory at `path` read and changed at `at`.
 fn date(path: &Path, at: i64) {

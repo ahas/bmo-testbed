@@ -2,17 +2,10 @@
 //! source its target, a harness's module its filter, and a shared module, a fixture or any other path the
 //! crate's tests whole; a Rust test file read for its tests, the module paths it walks and its `#[path]` files.
 
-use std::path::Path;
-
 use bmo_testbed_suite::crates::{CrateDeclaration, TestTarget};
 use bmo_testbed_suite::test_targets::{TargetTests, owed_tests, read_test_file};
 
-fn write(root: &Path, file: &str, text: &str) {
-  let path = root.join(file);
-
-  std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-  std::fs::write(path, text).unwrap();
-}
+use crate::stand::write;
 
 fn target(name: &str, path: &str) -> TestTarget {
   TestTarget {

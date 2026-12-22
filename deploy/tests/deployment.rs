@@ -41,7 +41,7 @@ use bmo_testbed_record::{GatePass, Record, TestRunEnd};
 use serde_json::Value;
 
 use crate::console::Face;
-use crate::stand::must;
+use crate::stand::{must, symlink};
 
 // The service manager's stand-in, which says every unit runs, and the machine's own hands for the rest.
 #[derive(Default)]
@@ -582,13 +582,6 @@ health = "true"
 
 fn said(hands: &Hands) -> String {
   hands.said.borrow().join("\n")
-}
-
-fn symlink(at: &Path) -> Option<PathBuf> {
-  std::fs::symlink_metadata(at)
-    .ok()
-    .filter(|meta| meta.file_type().is_symlink())
-    .and_then(|_| std::fs::read_link(at).ok())
 }
 
 // "a commit goes live: built into a release of its own, flipped onto, its bot restarted and watched"

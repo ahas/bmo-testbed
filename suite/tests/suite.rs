@@ -23,9 +23,7 @@ use bmo_testbed_suite::run::{
 use bmo_testbed_suite::sweep::{SweepPlan, largest_first, sweep};
 use bmo_testbed_suite::unit::UnitRun;
 
-fn words(given: &[&str]) -> Vec<String> {
-  given.iter().map(|word| (*word).to_owned()).collect()
-}
+use crate::stand::words;
 
 mod guards {
   use super::*;
@@ -104,19 +102,13 @@ mod folders {
   use std::process::{Command, Stdio};
 
   use super::*;
+  use crate::stand::write;
 
   fn bun() -> Test {
     Test {
       languages: words(&["bun"]),
       ..Test::default()
     }
-  }
-
-  fn write(root: &Path, file: &str, text: &str) {
-    let path = root.join(file);
-
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
   }
 
   // What each group runs, read as plain values.

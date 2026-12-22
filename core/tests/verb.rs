@@ -11,9 +11,7 @@ use bmo_testbed_core::turn::{Env, HELD_VARIABLE, Lane};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, RunWords, VerbGround, data_root_of, run};
 use bmo_testbed_core::witness::Unwitnessed;
 
-fn words(line: &[&str]) -> Vec<String> {
-  line.iter().map(|word| (*word).to_owned()).collect()
-}
+use crate::stand::words;
 
 // A placement that answers with a code of its own, and says what it was asked.
 struct Elsewhere {

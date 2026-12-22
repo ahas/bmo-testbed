@@ -16,7 +16,7 @@ use bmo_testbed_client::TestRunState;
 use bmo_testbed_core::process::{end_tree, process_alive};
 use bmo_testbed_record::Record;
 
-use crate::stand::{Ran, checkout, finished, ran, testbed, until};
+use crate::stand::{Ran, checkout, ended, ran, testbed, until};
 
 // The wide seat of one, so a second run stands in the line while the first holds it, and a wait can see
 // a run that is standing.
@@ -26,16 +26,6 @@ fn occupied_seat(repo: &Path, data: &Path, seconds: &str) -> Child {
   command.env("BMO_TESTBED_SEATS", "1");
   std::os::unix::process::CommandExt::process_group(&mut command, 0);
   command.spawn().unwrap()
-}
-
-// A run ended, and what it left in its own group taken with it.
-fn ended(run: Child) -> Ran {
-  let group = run.id();
-  let done = finished(run);
-
-  // SAFETY: what the run left in its own group goes with it.
-  unsafe { libc::kill(-(group as i32), libc::SIGKILL) };
-  done
 }
 
 // The id of the newest run of this checkout that stands running, none where none stands.

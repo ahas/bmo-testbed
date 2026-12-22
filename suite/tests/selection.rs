@@ -21,40 +21,7 @@ use bmo_testbed_suite::tool_checks::CheckedTool;
 use bmo_testbed_suite::touched::touched;
 use bmo_testbed_suite::workspace::{OwnProject, git_lines, own_projects};
 
-fn write(root: &Path, file: &str, text: &str) {
-  let path = root.join(file);
-
-  std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-  std::fs::write(path, text).unwrap();
-}
-
-fn strings(given: &[&str]) -> Vec<String> {
-  given.iter().map(|one| (*one).to_owned()).collect()
-}
-
-// A git command in a scratch repository, with no configuration of the account's and an author of its own.
-fn git(at: &Path, args: &[&str]) -> String {
-  let done = Command::new("git")
-    .args(args)
-    .current_dir(at)
-    .env("GIT_CONFIG_GLOBAL", "/dev/null")
-    .env("GIT_CONFIG_SYSTEM", "/dev/null")
-    .env("GIT_AUTHOR_NAME", "tester")
-    .env("GIT_AUTHOR_EMAIL", "tester@example.com")
-    .env("GIT_COMMITTER_NAME", "tester")
-    .env("GIT_COMMITTER_EMAIL", "tester@example.com")
-    .stdin(Stdio::null())
-    .output()
-    .unwrap();
-
-  assert!(
-    done.status.success(),
-    "git {}: {}",
-    args.join(" "),
-    String::from_utf8_lossy(&done.stderr)
-  );
-  String::from_utf8_lossy(&done.stdout).trim().to_owned()
-}
+use crate::stand::{git, words, write};
 
 #[test]
 fn a_module_names_what_it_imports_exports_from_loads_requires_and_mocks_and_nothing_its_text_merely_mentions()
@@ -439,7 +406,7 @@ impl Fixture {
   }
 
   fn select(&self, changed: &[&str]) -> Selection {
-    select_packages(self.root(), &self.layout, &strings(changed))
+    select_packages(self.root(), &self.layout, &words(changed))
   }
 
   // Every marked package with the first reason it was marked for.
@@ -527,23 +494,17 @@ mod the_packages {
       [
         (
           "@sample/bot",
-          strings(&["@sample/chat", "@sample/repo", "@sample/agent"]),
-          strings(&["prompts/**"]),
-          strings(&["client/browser/touch.ts", "scripts/task-runner.ts"]),
+          words(&["@sample/chat", "@sample/repo", "@sample/agent"]),
+          words(&["prompts/**"]),
+          words(&["client/browser/touch.ts", "scripts/task-runner.ts"]),
           false
         ),
-        ("@sample/scripts", strings(&["@sample/bot"]), vec![], vec![], false),
-        ("web", strings(&["@sample/bot", "@sample/chat"]), vec![], vec![], false),
-        (
-          "@sample/agent",
-          strings(&["@sample/util"]),
-          vec![],
-          strings(&["scripts/task.ts"]),
-          false
-        ),
-        ("@sample/chat", strings(&["@sample/agent"]), vec![], vec![], false),
-        ("@sample/checks", vec![], strings(&["docs/**", "*.md", "graph/**"]), vec![], true),
-        ("@sample/repo", strings(&["@sample/agent"]), strings(&["graph/**"]), vec![], false),
+        ("@sample/scripts", words(&["@sample/bot"]), vec![], vec![], false),
+        ("web", words(&["@sample/bot", "@sample/chat"]), vec![], vec![], false),
+        ("@sample/agent", words(&["@sample/util"]), vec![], words(&["scripts/task.ts"]), false),
+        ("@sample/chat", words(&["@sample/agent"]), vec![], vec![], false),
+        ("@sample/checks", vec![], words(&["docs/**", "*.md", "graph/**"]), vec![], true),
+        ("@sample/repo", words(&["@sample/agent"]), words(&["graph/**"]), vec![], false),
         ("@sample/util", vec![], vec![], vec![], false),
       ]
     );
@@ -597,7 +558,7 @@ mod the_rule {
 
     let node_layout = Layout::of_checkout(&node.repo()).unwrap();
     let by_node =
-      |path: &str| first_reasons(select_packages(node.root(), &node_layout, &strings(&[path])).marked);
+      |path: &str| first_reasons(select_packages(node.root(), &node_layout, &words(&[path])).marked);
     let unclaimed = |path: &str| MarkReason::Unclaimed {
       path: path.to_owned(),
     };
@@ -711,8 +672,8 @@ mod the_crates {
     let one = |name: &str, dependencies: &[&str], reads: &[&str]| CrateDeclaration {
       dir: format!("crates/{name}"),
       name: name.to_owned(),
-      dependencies: strings(dependencies),
-      reads: strings(reads),
+      dependencies: words(dependencies),
+      reads: words(reads),
       binaries: Vec::new(),
       library: true,
       tests: Vec::new(),
@@ -743,7 +704,7 @@ mod the_crates {
       ..Layout::default()
     };
 
-    first_reasons(select_crates(&layout, &strings(changed)))
+    first_reasons(select_crates(&layout, &words(changed)))
   }
 
   // "a path inside a crate marks that crate, and the crates that depend on it after"
@@ -793,8 +754,8 @@ mod the_crates {
     let one = |name: &str, dependencies: &[&str], reads: &[&str]| CrateDeclaration {
       dir: format!("crates/{name}"),
       name: name.to_owned(),
-      dependencies: strings(dependencies),
-      reads: strings(reads),
+      dependencies: words(dependencies),
+      reads: words(reads),
       binaries: Vec::new(),
       library: true,
       tests: Vec::new(),
@@ -807,7 +768,7 @@ mod the_crates {
       ],
       ..Layout::default()
     };
-    let marked = select_crates(&layout, &strings(&["crates/client/src/routes.rs"]));
+    let marked = select_crates(&layout, &words(&["crates/client/src/routes.rs"]));
 
     assert_eq!(
       marked,
@@ -823,7 +784,7 @@ mod the_crates {
   fn a_crate_s_path_marks_no_package_as_unclaimed_only_the_one_whose_runs_name_that_crate() {
     let fixture = Fixture::new();
     let layout = with_crates(&fixture);
-    let selection = select_packages(fixture.root(), &layout, &strings(&["crates/alpha/src/lib.rs"]));
+    let selection = select_packages(fixture.root(), &layout, &words(&["crates/alpha/src/lib.rs"]));
 
     assert_eq!(names(&selection.crates), ["alpha", "beta"]);
     assert_eq!(
@@ -836,7 +797,7 @@ mod the_crates {
       ])
     );
     assert!(
-      !select_packages(fixture.root(), &layout, &strings(&["crates/gamma/src/lib.rs"]))
+      !select_packages(fixture.root(), &layout, &words(&["crates/gamma/src/lib.rs"]))
         .marked
         .contains_key("@sample/bot")
     );
@@ -851,9 +812,9 @@ mod the_crates {
     layout.crates.push(CrateDeclaration {
       dir: "tools/delta".to_owned(),
       name: "delta-tool".to_owned(),
-      dependencies: strings(&["alpha"]),
+      dependencies: words(&["alpha"]),
       reads: Vec::new(),
-      binaries: strings(&["delta-tool"]),
+      binaries: words(&["delta-tool"]),
       library: true,
       tests: Vec::new(),
     });
@@ -861,7 +822,7 @@ mod the_crates {
     let selection = select_packages(
       fixture.root(),
       &layout,
-      &strings(&["tools/delta/src/lib.rs", "tools/delta/tool.toml"]),
+      &words(&["tools/delta/src/lib.rs", "tools/delta/tool.toml"]),
     );
 
     assert_eq!(
@@ -878,7 +839,7 @@ mod the_crates {
     let layout = with_crates(&fixture);
     let lines = selection_lines(
       &layout,
-      &select_packages(fixture.root(), &layout, &strings(&["crates/beta/src/lib.rs"])),
+      &select_packages(fixture.root(), &layout, &words(&["crates/beta/src/lib.rs"])),
     );
     let said = &SUITE.selection;
 
@@ -924,7 +885,7 @@ mod the_crates {
           dir: "crates/alpha".to_owned(),
           name: "alpha".to_owned(),
           dependencies: vec![],
-          reads: strings(&["docs/alpha.md"]),
+          reads: words(&["docs/alpha.md"]),
           binaries: vec![],
           library: true,
           tests: Vec::new(),
@@ -932,9 +893,9 @@ mod the_crates {
         CrateDeclaration {
           dir: "crates/beta".to_owned(),
           name: "beta".to_owned(),
-          dependencies: strings(&["alpha"]),
+          dependencies: words(&["alpha"]),
           reads: vec![],
-          binaries: strings(&["beta"]),
+          binaries: words(&["beta"]),
           library: false,
           tests: Vec::new(),
         },
@@ -954,7 +915,7 @@ mod a_selected_run {
     let selection = fixture.select(&["packages/chat/tellbot.ts"]);
 
     assert_eq!(
-      selected_tests(&fixture.layout, &selection, &strings(&TESTS)),
+      selected_tests(&fixture.layout, &selection, &words(&TESTS)),
       [
         "packages/chat/tellbot.test.ts",
         "packages/checks/wording.test.ts",
@@ -1094,7 +1055,7 @@ mod a_project_of_its_own {
 
     assert_eq!(layout.projects[0].members, ["tools/bench/verbs"]);
 
-    let inside = select_packages(dir.path(), &layout, &strings(&["tools/bench/verbs/verb.ts"]));
+    let inside = select_packages(dir.path(), &layout, &words(&["tools/bench/verbs/verb.ts"]));
 
     assert!(inside.projects.is_empty(), "{:?}", inside.projects);
     assert_eq!(names(&inside.marked), ["@sample/bench", "@sample/checks"]);
@@ -1102,12 +1063,12 @@ mod a_project_of_its_own {
       selected_tests(
         &layout,
         &inside,
-        &strings(&["tools/bench/verbs/verb.test.ts", "tools/bench/src/bench.test.ts"])
+        &words(&["tools/bench/verbs/verb.test.ts", "tools/bench/src/bench.test.ts"])
       ),
       ["tools/bench/verbs/verb.test.ts"]
     );
 
-    let beside = select_packages(dir.path(), &layout, &strings(&["tools/bench/src/bench.ts"]));
+    let beside = select_packages(dir.path(), &layout, &words(&["tools/bench/src/bench.ts"]));
 
     assert_eq!(
       beside.projects,
@@ -1146,7 +1107,7 @@ mod a_project_of_its_own {
       ("docs/notes.md", "notes\n"),
     ]);
     let layout = Layout::of_checkout(&repo(dir.path())).unwrap();
-    let read = select_packages(dir.path(), &layout, &strings(&["docs/api.json"]));
+    let read = select_packages(dir.path(), &layout, &words(&["docs/api.json"]));
 
     assert_eq!(layout.projects[0].reads, ["docs/api.json"]);
     assert_eq!(read.projects, BTreeMap::from([("client".to_owned(), "docs/api.json".to_owned())]));
@@ -1156,7 +1117,7 @@ mod a_project_of_its_own {
       &[("dir", "client"), ("path", "docs/api.json")]
     )));
 
-    let other = select_packages(dir.path(), &layout, &strings(&["docs/notes.md"]));
+    let other = select_packages(dir.path(), &layout, &words(&["docs/notes.md"]));
 
     assert!(other.projects.is_empty());
     assert_eq!(names(&other.marked), ["@sample/util"]);
@@ -1169,7 +1130,7 @@ mod a_project_of_its_own {
     let selection = fixture.select(&["lab/src/thing.ts"]);
 
     assert!(
-      !selected_tests(&fixture.layout, &selection, &strings(&TESTS))
+      !selected_tests(&fixture.layout, &selection, &words(&TESTS))
         .contains(&"lab/src/thing.test.ts".to_owned())
     );
     assert!(
@@ -1228,7 +1189,7 @@ mod a_project_narrowed_to_its_touched_tests {
 
   // The tests a change of these paths owes the project, and whether its check is owed at all.
   fn owed(root: &Path, changed: &[&str]) -> (bool, Vec<String>) {
-    let read = touched(&repo(root), &strings(changed));
+    let read = touched(&repo(root), &words(changed));
 
     (!read.projects.is_empty(), read.project_tests.get("app").cloned().unwrap_or_default())
   }
@@ -1237,7 +1198,7 @@ mod a_project_narrowed_to_its_touched_tests {
   fn a_change_owes_the_tests_that_load_it_or_are_declared_to_read_it() {
     let dir = own();
     let some = |changed: &str, tests: &[&str]| {
-      assert_eq!(owed(dir.path(), &[changed]), (true, strings(tests)), "{changed}");
+      assert_eq!(owed(dir.path(), &[changed]), (true, words(tests)), "{changed}");
     };
 
     some("app/source/a.ts", &["app/tests/a.test.ts", "app/tests/pages/list.test.ts"]);
@@ -1260,7 +1221,7 @@ mod a_project_narrowed_to_its_touched_tests {
       "app/tsconfig.json",
       "app/source/tsconfig.json",
     ] {
-      assert_eq!(owed(dir.path(), &[changed]), (true, strings(&EVERY)), "{changed}");
+      assert_eq!(owed(dir.path(), &[changed]), (true, words(&EVERY)), "{changed}");
     }
   }
 }
@@ -1332,7 +1293,7 @@ mod a_tool_checked_by_its_manifest {
   fn a_change_inside_it_marks_it_for_its_own_check_and_no_package_but_the_one_always_marked() {
     let (fixture, layout) = own();
     let selection =
-      select_packages(fixture.root(), &layout, &strings(&["tools/scan/scan.py", "tools/scan/tool.toml"]));
+      select_packages(fixture.root(), &layout, &words(&["tools/scan/scan.py", "tools/scan/tool.toml"]));
 
     assert_eq!(
       selection.tools,
@@ -1353,7 +1314,7 @@ mod a_tool_checked_by_its_manifest {
   #[test]
   fn a_path_in_a_tool_folder_that_is_neither_one_still_marks_every_package_as_unclaimed() {
     let (fixture, layout) = own();
-    let selection = select_packages(fixture.root(), &layout, &strings(&["tools/loose/notes.txt"]));
+    let selection = select_packages(fixture.root(), &layout, &words(&["tools/loose/notes.txt"]));
 
     assert!(selection.tools.is_empty());
     assert_eq!(names(&selection.marked), PACKAGES);
@@ -1396,7 +1357,7 @@ mod a_change_spanning_the_console {
 
     assert_eq!(names(&selection.marked), ["@sample/checks", "@sample/repo", "web"]);
     assert!(
-      !selected_tests(&fixture.layout, &selection, &strings(&TESTS))
+      !selected_tests(&fixture.layout, &selection, &words(&TESTS))
         .contains(&"server/rounds.test.ts".to_owned())
     );
   }
@@ -1413,7 +1374,7 @@ mod a_change_spanning_the_console {
     );
     assert!(selection.marked["@sample/chat"].contains(&owner("packages/chat/tellbot.ts")));
     assert!(
-      selected_tests(&fixture.layout, &selection, &strings(&TESTS))
+      selected_tests(&fixture.layout, &selection, &words(&TESTS))
         .contains(&"server/rounds.test.ts".to_owned())
     );
   }

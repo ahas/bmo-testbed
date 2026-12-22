@@ -9,7 +9,7 @@ use bmo_testbed_suite::moved_siblings::{
   OUTSIDE_RECORD_NAME, forget, forget_moved_siblings, of_package, outside_sources, package_names,
 };
 
-use crate::quick::write;
+use crate::stand::write;
 
 fn git(at: &Path, words: &[&str]) {
   let done = Command::new("git")

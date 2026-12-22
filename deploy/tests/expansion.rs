@@ -12,6 +12,8 @@ use bmo_testbed_deploy::expansion::{
   lay_outside_trees, lay_sibling_trees, mirrored, remove_build_target,
 };
 
+use crate::stand::{names_in, symlink};
+
 // A package standing in a folder, its library empty.
 fn package(dir: &Path, name: &str) {
   std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -52,13 +54,6 @@ fn workspace_with(dir: &Path, dependency: &str) {
   )
   .unwrap();
   std::fs::write(dir.join("app/src/main.rs"), "fn main() {}\n").unwrap();
-}
-
-fn symlink(at: &Path) -> Option<std::path::PathBuf> {
-  std::fs::symlink_metadata(at)
-    .ok()
-    .filter(|meta| meta.file_type().is_symlink())
-    .and_then(|_| std::fs::read_link(at).ok())
 }
 
 // Git run in a folder as the deployment runs it, its output trimmed; the run must pass.
@@ -350,7 +345,7 @@ fn a_dependency_the_commit_adds_is_laid_where_the_checkout_stands_behind_it() {
     "the tree the commit names stands beside the build tree, though the checkout's working tree names none"
   );
   assert!(reads(&tree));
-  assert_eq!(names(&root.path().join("workspace/services")), ["app"], "the reading is taken away");
+  assert_eq!(names_in(&root.path().join("workspace/services")), ["app"], "the reading is taken away");
   assert!(!git_in(&checkout, &["worktree", "list"]).contains(".app.at-"));
 }
 
@@ -413,17 +408,6 @@ fn reads(tree: &Path) -> bool {
     .success()
 }
 
-// The names standing in a folder, in order.
-fn names(folder: &Path) -> Vec<String> {
-  let mut names: Vec<String> = std::fs::read_dir(folder)
-    .unwrap()
-    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-    .collect();
-
-  names.sort();
-  names
-}
-
 // "a tree that is a member of another Cargo workspace is laid at that workspace's root"
 #[test]
 fn a_member_crate_of_a_sibling_workspace_lays_the_siblings_root() {
@@ -463,8 +447,8 @@ fn two_members_of_one_sibling_workspace_lay_one_link() {
 
   laid.lay(&tree, &checkout).unwrap();
 
-  assert_eq!(names(&root.path().join("run")), ["deploy-expand", "deploy-trees", "sibling"]);
-  assert_eq!(names(&laid.store).len(), 1, "one repository, one committed tree");
+  assert_eq!(names_in(&root.path().join("run")), ["deploy-expand", "deploy-trees", "sibling"]);
+  assert_eq!(names_in(&laid.store).len(), 1, "one repository, one committed tree");
   assert!(symlink(&root.path().join("run/sibling")).is_some());
   assert!(reads(&tree));
 }
@@ -589,7 +573,7 @@ fn a_chained_tree_two_manifests_name_is_one_path_inside_the_mirrored_folder() {
   assert_eq!(symlink(&mirrored(&folder, &base)), Some(laid.committed_for(&base, &checkout)));
   assert_eq!(symlink(&mirrored(&folder, &lib)), Some(laid.committed_for(&lib, &checkout)));
   assert_eq!(
-    names(&root.path().join("run")),
+    names_in(&root.path().join("run")),
     ["deploy-expand", "deploy-trees"],
     "nothing laid outside the folder"
   );

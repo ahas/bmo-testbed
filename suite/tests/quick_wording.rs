@@ -5,7 +5,8 @@
 use bmo_testbed_suite::quick::Findings;
 use bmo_testbed_suite::quick::wording::checkout_wording;
 
-use crate::quick::{checkout, write};
+use crate::quick::checkout;
+use crate::stand::write;
 
 const SAMPLE: &str = "# Wording\n\n## Banned terms\n\n- Each line is `<language code> \u{b7} <banned term> \u{2192} <what to write>`.\n- en \u{b7} tool strip \u{2192} toolbar\n- en \u{b7} fixing \u{2192} editing \u{2014} when it means editing\n- en \u{b7} slot \u{2192} position\n\n## Uses in the word's own sense\n\n- Each line is `<language code> \u{b7} <banned term> \u{b7} <a phrase holding the term>`.\n- en \u{b7} slot \u{b7} slot machine \u{2014} a machine\n- en \u{b7} slot \u{b7} coin slot \u{2014} an opening\n\n## Allowed uses\n\n- en \u{b7} fixing \u{b7} docs/a.md \u{b7} bike fixing \u{2014} a repair\n";
 

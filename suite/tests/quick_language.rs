@@ -8,7 +8,8 @@ use bmo_testbed_suite::quick::language::{
 };
 use bmo_testbed_suite::quick::language_check;
 
-use crate::quick::{checkout, env, repository, write};
+use crate::quick::{checkout, env, repository};
+use crate::stand::write;
 
 // A Korean word, which the check reads as a line that is not English and the ledger counts.
 const WORD: &str = "보류";

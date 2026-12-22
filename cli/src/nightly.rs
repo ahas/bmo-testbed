@@ -332,7 +332,7 @@ pub fn run_nightly(hands: &impl NightlyHands, dry_run: bool) -> u8 {
         continue;
       }
     };
-    let at = &short(&head).to_owned();
+    let at = short(&head);
 
     // A repository that gathers no suite has none to pass, as the release's suite gate reads it.
     if !hands.gathers(&member, &head) {

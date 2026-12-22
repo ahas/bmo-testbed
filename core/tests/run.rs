@@ -13,6 +13,8 @@ use bmo_testbed_core::silence::{HUNG_EXIT_CODE, Silence};
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TurnAsk, read_queue};
 use bmo_testbed_core::witness::Unwitnessed;
 
+use crate::stand::{gone_harness, short};
+
 fn quiet(_: &str) {}
 
 fn ask<'a>(dir: &Path, command: &[&str], languages: &'a [&'static dyn Language]) -> RunAsk<'a> {
@@ -37,24 +39,6 @@ fn ask<'a>(dir: &Path, command: &[&str], languages: &'a [&'static dyn Language])
     witness: &Unwitnessed,
     silence: Silence::default(),
   }
-}
-
-// A silence of a fraction of a second, so a test of it ends in seconds.
-fn short() -> Silence {
-  Silence {
-    limit: Duration::from_millis(400),
-    grace: Duration::from_millis(300),
-    look: Duration::from_millis(50),
-  }
-}
-
-// A harness's process that has ended.
-fn gone_harness() -> String {
-  let mut ended = std::process::Command::new("true").spawn().unwrap();
-  let pid = ended.id();
-
-  ended.wait().unwrap();
-  pid.to_string()
 }
 
 fn run(ask: &RunAsk<'_>) -> TestbedResult {

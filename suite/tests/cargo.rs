@@ -2,9 +2,7 @@ use bmo_testbed_core::languages::cargo_compiles as compiles;
 use bmo_testbed_suite::cargo::{CargoInvocation, cargo_invocation};
 use bmo_testbed_suite::crates::checkout_target_dir;
 
-fn words(given: &[&str]) -> Vec<String> {
-  given.iter().map(|one| (*one).to_owned()).collect()
-}
+use crate::stand::words;
 
 fn named<'a>(invocation: &'a CargoInvocation, variable: &str) -> &'a str {
   invocation.named(variable).unwrap_or_default()

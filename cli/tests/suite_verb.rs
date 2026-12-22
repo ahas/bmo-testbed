@@ -15,7 +15,7 @@ use bmo_testbed_core::queue::{LockWait, take_lock};
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, SEATS_VARIABLE, TurnAsk, take_turn};
 use bmo_testbed_record::Record;
 
-use crate::stand::{Ran, checkout, finished, git, gone_harness, testbed, until};
+use crate::stand::{Ran, checkout, ended, git, gone_harness, testbed, until};
 
 // A test file that holds its run open until the test lets it go: it says it began, waits for the release
 // file in the probe directory its environment names, and says it ended.
@@ -52,16 +52,6 @@ fn suite_run(repo: &Path, data: &Path, args: &[&str], probe: Option<&Path>) -> C
 
   std::os::unix::process::CommandExt::process_group(&mut command, 0);
   command.spawn().unwrap()
-}
-
-// A run ended, and what it left in its own group taken with it.
-fn ended(run: Child) -> Ran {
-  let group = run.id();
-  let done = finished(run);
-
-  // SAFETY: what the run left in its own group goes with it.
-  unsafe { libc::kill(-(group as i32), libc::SIGKILL) };
-  done
 }
 
 fn queued(lock: &Path, pid: u32) -> bool {

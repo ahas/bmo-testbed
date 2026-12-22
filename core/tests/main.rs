@@ -16,6 +16,7 @@ mod process;
 mod relations;
 mod run;
 mod silence;
+mod stand;
 mod turn;
 mod verb;
 mod version;

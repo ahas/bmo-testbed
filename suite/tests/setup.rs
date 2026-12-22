@@ -3,7 +3,6 @@
 //! tree-changing setup said as not ready, and the mark kept outside the checkout.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -12,33 +11,9 @@ use bmo_testbed_suite::setup::{
   LineEnd, Ready, Readying, kept_files, ready_checkout, run_setup_line, setup_lines,
 };
 
+use crate::stand::{git, write};
+
 const INSTALL: &str = "cd kit && install";
-
-fn write(root: &Path, file: &str, text: &str) {
-  let path = root.join(file);
-
-  std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-  std::fs::write(path, text).unwrap();
-}
-
-// A git command in the scratch repository, with no configuration of the account's and an author of its own.
-fn git(at: &Path, args: &[&str]) -> String {
-  let done = Command::new("git")
-    .args(args)
-    .current_dir(at)
-    .env("GIT_CONFIG_GLOBAL", "/dev/null")
-    .env("GIT_CONFIG_SYSTEM", "/dev/null")
-    .env("GIT_AUTHOR_NAME", "tester")
-    .env("GIT_AUTHOR_EMAIL", "tester@example.com")
-    .env("GIT_COMMITTER_NAME", "tester")
-    .env("GIT_COMMITTER_EMAIL", "tester@example.com")
-    .stdin(Stdio::null())
-    .output()
-    .unwrap();
-
-  assert!(done.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&done.stderr));
-  String::from_utf8_lossy(&done.stdout).trim().to_owned()
-}
 
 // A checkout whose kit installs its packages into a folder git ignores, and a data root apart from it.
 struct Stand {

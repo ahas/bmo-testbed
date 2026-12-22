@@ -25,6 +25,7 @@ mod quick_wording;
 mod selection;
 mod set;
 mod setup;
+mod stand;
 mod static_check;
 mod step_fence;
 mod suite;

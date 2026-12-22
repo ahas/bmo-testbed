@@ -10,9 +10,7 @@ use bmo_testbed_core::languages::{
 };
 use bmo_testbed_core::policy::lanes::LANES;
 
-fn words(line: &[&str]) -> Vec<String> {
-  line.iter().map(|word| (*word).to_owned()).collect()
-}
+use crate::stand::words;
 
 fn claims(language: &dyn Language, program: &str, args: &[&str]) -> bool {
   language.claims(program, &words(args))

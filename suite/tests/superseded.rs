@@ -9,13 +9,7 @@ use bmo_testbed_suite::superseded::{
 };
 use serde_json::{Value, json};
 
-fn now() -> i64 {
-  std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
-}
-
-fn words(given: &[&str]) -> Vec<String> {
-  given.iter().map(|one| (*one).to_owned()).collect()
-}
+use crate::stand::{now, words};
 
 // Whether a line is the policy's removal line for `count` units, whatever target and size it names.
 fn removed_line(line: &str, count: usize) -> bool {

@@ -123,3 +123,22 @@ pub fn sleeper(cwd: &Path, named: Option<&Path>) -> Sleeper {
 
   Sleeper(command.spawn().unwrap())
 }
+
+/// What a link names, none where no link stands there.
+pub fn symlink(at: &Path) -> Option<PathBuf> {
+  std::fs::symlink_metadata(at)
+    .ok()
+    .filter(|meta| meta.file_type().is_symlink())
+    .and_then(|_| std::fs::read_link(at).ok())
+}
+
+/// The names standing in a folder, in order.
+pub fn names_in(folder: &Path) -> Vec<String> {
+  let mut names: Vec<String> = std::fs::read_dir(folder)
+    .unwrap()
+    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+    .collect();
+
+  names.sort();
+  names
+}
