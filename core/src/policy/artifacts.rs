@@ -9,6 +9,7 @@ use serde::Deserialize;
 pub struct Artifacts {
   pub floor: Floor,
   pub keep: Keep,
+  pub channel: Channel,
   pub refused: Refused,
   pub runtimes: BTreeMap<String, Runtime>,
   pub signing: Signing,
@@ -34,6 +35,12 @@ pub struct Floor {
 pub struct Keep {
   pub always: Vec<String>,
   pub never: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Channel {
+  pub nightly_kept_days: u64,
 }
 
 #[derive(Debug, Deserialize)]

@@ -9,6 +9,9 @@ license.workspace = true
 # docs/conventions.md, 「Rust builds」).
 autotests = false
 
+[package.metadata.bmo]
+reads = ["packaging/publish.sh", "policy/artifacts.toml", "policy/versions.toml"]
+
 [dependencies]
 bmo-console-face.workspace = true
 bmo-testbed-client = { path = "../client", default-features = false }

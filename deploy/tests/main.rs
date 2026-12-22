@@ -13,6 +13,7 @@ mod history;
 mod line;
 mod own_units;
 mod progress;
+mod publish;
 mod release;
 mod removal;
 mod rollback;
