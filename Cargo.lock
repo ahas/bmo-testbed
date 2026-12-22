@@ -410,6 +410,7 @@ dependencies = [
  "bmo-testbed-backup",
  "bmo-testbed-client",
  "bmo-testbed-core",
+ "bmo-testbed-dedupe",
  "bmo-testbed-deploy",
  "bmo-testbed-install",
  "bmo-testbed-plugin",

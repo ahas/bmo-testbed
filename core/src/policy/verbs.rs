@@ -32,6 +32,7 @@ pub struct UsageWords {
   pub deploy_history: String,
   pub backups: String,
   pub backup: String,
+  pub dedupe: String,
   pub placed: String,
   pub crate_tests: String,
   pub serve: String,

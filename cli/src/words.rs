@@ -60,6 +60,8 @@ pub enum Verb {
   Deploy(DeployArgs),
   Backups,
   Backup(BackupArgs),
+  /// Identical files under a data root merged into one (docs/dedupe.md).
+  Dedupe(DedupeArgs),
   Serve(ServeArgs),
   Mcp(McpArgs),
   Notice(NoticeArgs),
@@ -278,6 +280,13 @@ pub enum BackupWord {
 
 #[derive(Debug, Args)]
 pub struct BackupPruneArgs {
+  #[arg(long)]
+  pub dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct DedupeArgs {
+  /// Count what a run would save and change no file.
   #[arg(long)]
   pub dry_run: bool,
 }
@@ -908,6 +917,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
           verb.mut_subcommand(word, |word| word.override_help(usage(&said.backup)))
         })
     })
+    .mut_subcommand("dedupe", |verb| verb.override_help(usage(&said.dedupe)))
     .mut_subcommand("serve", |verb| verb.override_help(usage(&said.serve)))
     .mut_subcommand("mcp", |verb| verb.override_help(usage(&said.mcp)))
     .mut_subcommand("notice", |verb| verb.override_help(usage(&said.notice)))

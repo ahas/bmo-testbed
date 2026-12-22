@@ -123,6 +123,8 @@
    with the database's services stopped where it replaces a live one.
 4. **The data folders:** `tar -I zstd -xf <dir>/data.tar.zst -C <root>`, into an empty directory first
    where only part of it is wanted; media the same way from `media/<name>.tar.zst`.
+   - Files the dedupe merged (`docs/dedupe.md`) stand in an archive once, their other names as link entries,
+     so extract the whole archive into an empty directory first even where one file is wanted.
 
 ## The settings
 

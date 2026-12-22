@@ -11,6 +11,7 @@ pub struct Numbers {
   pub rewritten_after_seconds: u64,
   pub read_bytes_per_second: u64,
   pub chunk_bytes: usize,
+  pub failures_said: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -20,6 +21,7 @@ pub struct Names {
   pub index_dir: String,
   pub index_file: String,
   pub temporary_prefix: String,
+  pub lock: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -30,6 +32,15 @@ pub struct Words {
   pub index_failed: String,
   pub file_failed: String,
   pub left_aside: String,
+  pub no_settings: String,
+  pub holder: String,
+  pub locked: String,
+  pub set_line: String,
+  pub total: String,
+  pub dry_total: String,
+  pub more_failures: String,
+  pub failed_summary: String,
+  pub failed_event: String,
 }
 
 #[derive(Debug, Deserialize)]

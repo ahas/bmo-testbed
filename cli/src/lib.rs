@@ -9,6 +9,7 @@ pub mod check;
 pub mod classify;
 pub mod close_line;
 pub mod console;
+pub mod dedupe;
 pub mod delete_log;
 pub mod dependents;
 pub mod deploy;
@@ -582,6 +583,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
     Verb::Deploy(args) => run_deploy(args),
     Verb::Backups => deploy::backups(),
     Verb::Backup(args) => backup::backup(&args.word),
+    Verb::Dedupe(args) => dedupe::dedupe(&args),
     Verb::Serve(args) => serve::serve(&args, &data_root(), process_env()),
     Verb::Mcp(args) => serve::mcp(&args),
     Verb::Notice(args) => notice::notice(&args.event),

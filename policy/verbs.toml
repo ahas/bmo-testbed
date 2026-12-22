@@ -36,6 +36,7 @@ backups   the backups a deployment took, sent away and rotated; `deploy backups`
           platform names it
 backup    the machine's databases and data folders backed up to its destinations, and the
           restore drill: backup snapshot, backup media, backup drill and backup prune
+dedupe    identical files under the data root merged into one file under several names
 serve     the HTTP service: the record and the lanes, read-only behind a token
 mcp       the harness plugin's MCP server, on standard input and output
 notice    an event a hook is handed, told to the owner's supervisor through the receiver
@@ -360,6 +361,16 @@ prune      the rotation alone; --dry-run says what it would remove
 
 Exits 1 where any step failed, the rest done all the same, 2 where the settings do not read, and 75
 where another run of the same word holds the lock."""
+dedupe = """
+usage: {verb} dedupe [--dry-run]
+
+Merges the files of identical bytes that the settings file names (docs/dedupe.md), the file being
+dedupe.toml under the data root's env folder, and prints each set's files and bytes before and after.
+
+--dry-run  count what a run would save and change no file, as dry_run = true in the settings does
+
+Exits 0 where every file was handled and where no settings file stands, 1 where any failed, 2 where the
+settings do not read, and 75 where another run holds the lock."""
 placed = """
 usage: {verb} placed [--setup] [--tied] [--checkout <path>…] [--dir <path>] -- <command…>
 

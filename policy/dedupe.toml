@@ -1,5 +1,5 @@
-# The fixed numbers, names and words of the merging of identical files. Each `{name}` is filled in with what
-# it names.
+# The fixed numbers, names and words of the merging of identical files (docs/dedupe.md). Each `{name}` is
+# filled in with what it names.
 
 [numbers]
 # A smaller file is left alone.
@@ -10,6 +10,8 @@ rewritten_after_seconds = 600
 read_bytes_per_second = 60000000
 # How much is read between two looks at the leases.
 chunk_bytes = 1048576
+# How many failures a run says one by one, in its answer and its event.
+failures_said = 50
 
 [names]
 settings_file = "dedupe.toml"
@@ -18,6 +20,7 @@ index_dir = "dedupe"
 index_file = "dedupe.sqlite"
 # What a name made beside a file while merging begins with.
 temporary_prefix = ".dedupe-"
+lock = "dedupe.lock"
 
 [words]
 settings_unread = "the settings {path} do not read: {why}"
@@ -25,3 +28,12 @@ settings_wrong = "the settings are wrong: {why}"
 index_failed = "the index {path}: {why}"
 file_failed = "{path}: {why}"
 left_aside = "{temporary} holds a file that was at {path} and is neither side of the merge: left for a person"
+no_settings = "dedupe: nothing is merged: no settings file stands at {path}"
+holder = "dedupe"
+locked = "dedupe: another run holds the lock"
+set_line = "{name}: {files} file(s), {before} bytes before, {after} after"
+total = "dedupe: {files} file(s), {before} bytes before, {after} after, {saved} saved, {hashed} read, {seconds}s"
+dry_total = "dedupe (dry run, no file changed): {files} file(s), {before} bytes now, {after} expected, {saved} to save, {hashed} read, {seconds}s"
+more_failures = "and {count} more failure(s)"
+failed_summary = "Merging identical files failed: {count} failure(s)."
+failed_event = "{event}: {summary}"

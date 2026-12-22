@@ -298,7 +298,7 @@
 | `bmo-check.slice` | Every check step's fence, `bmo-check-<pid>-<n>.scope` (`docs/checks.md`, 「The static check」) |
 | `bmo-deploy.slice` | Every deployment's unit, `bmo-deploy-<stamp>-<call>` (「Where a deployment runs」) |
 | `bmo-suite.slice` | A suite run's fence, `bmo-suite-<pid>.scope`, the daily whole run's unit, `bmo-full-suite-<stamp>`, the nightly round's, `bmo-nightly-suites` started by its timer and `bmo-nightly-suites-<stamp>` started by hand, the nightly channel's publishing, `bmo-nightly-publish` started by its timer (`docs/artifacts.md`, 「The channel」), and the test server, `bmo-test-postgres` (`docs/suite.md`) |
-| `bmo-upkeep.slice` | The prune of the Cargo build directory, `bmo-cargo-prune` (「The Cargo build directory」) |
+| `bmo-upkeep.slice` | The prune of the Cargo build directory, `bmo-cargo-prune` (「The Cargo build directory」), and the merging of identical files, `bmo-dedupe` (`docs/dedupe.md`) |
 
 - **A slice whose file is not installed yet still takes its units:** the user service manager makes a
   slice that is named but has no file, so a unit started before the deployment that links the file runs

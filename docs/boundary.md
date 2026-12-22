@@ -822,6 +822,23 @@ bmo-testbed backup prune [--dry-run]
   where the settings file does not read; and 75 where another run of the same word holds its lock; `prune`
   shares the snapshot's.
 
+### `dedupe`
+
+```
+bmo-testbed dedupe [--dry-run]
+```
+
+- Merges the files of identical bytes that the settings file under the data root names into one file under
+  several names (`docs/dedupe.md`). `--dry-run`, or `dry_run = true` in the settings, counts what a run
+  would save and changes no file.
+- Thin: a line for each set with its files and its bytes before and after, and one total line. A file that
+  failed is said on a line of its own, the lines past the policy's count folded into one, and a run that
+  failed ends with a line naming `dedupe-failed`; where the output goes to the journal, those lines are
+  written at its error priority.
+- Exits 0 where every file was handled, and where no settings file stands at all, which the run says in one
+  line; 1 where any failed, the rest done all the same; 2 where the settings file does not read; and 75
+  where another run holds the lock.
+
 ### `serve`
 
 ```
@@ -925,6 +942,7 @@ verb's own name, and each noun takes what that verb takes.
 | `backup media` | nothing | `backup media` |
 | `backup drill` | nothing | `backup drill` |
 | `backup prune` | the words `backup prune` takes | `backup prune` |
+| `dedupe` | the words `dedupe` takes | `dedupe` |
 | `install` | the words `install` takes | `install` |
 | `upgrade` | the words `upgrade` takes | `upgrade` |
 | `remove` | the words `deploy remove` takes | `remove`, the same as `deploy remove` |
@@ -939,7 +957,7 @@ verb's own name, and each noun takes what that verb takes.
 | `AGENCY_CONTROL_TOKEN_FILE` | `wait agent` | A file whose contents are the agency service's old bearer token |
 | `BMO_ALLOW_UNSIGNED_ARTIFACTS` | `deploy --artifact` | Set to `1`, an artifact whose manifest carries no signature is deployed; any other value or none refuses it |
 | `HOME` | the acts that read a place under the home | The account's home. Read only where a place stands under it, each refusing on a line naming it where it is unset or empty: a declared, registry or nightly set path beginning `~/`, the data root where `BMO_DATA_DIR` names none, a placed machine's benches, the supervisor's unit directory where `XDG_CONFIG_HOME` names none and its units' `%h`, a deployment's unit directory likewise, the data backup, `pack`'s cache, `install` and `upgrade`. The toolchain's home is the password database's, and `HOME`'s where it names none; a process that finds neither stops on the line naming `HOME`. Where neither it nor `BMO_DATA_DIR` names a data root, the binary and the hosted deploy tool refuse to start, naming both |
-| `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs and the record under `testbed/`, locks under `locks/`, the data backup's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
+| `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs and the record under `testbed/`, locks under `locks/`, the data backup's, the dedupe's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
 | `TMPDIR` | the turn | Where the lane locks stand. Default `/tmp` |
 | `BMO_TESTBED_LOCK` | the turn | Another first wide seat's lock, the further seats and the narrow lane's beside it |
 | `BMO_TESTBED_SEATS` | the turn | The wide lane's seats, over the lane policy's; anything that is not a positive whole number means the policy's |
@@ -1075,6 +1093,7 @@ keep (`docs/deploy.md`, 「The unit links」).
   | `backup-upload-failed` | `backups`, each with `name`, `step` and `said` |
 | `data-backup-failed` | `verb` (`snapshot`, `media` or `prune`), `failures`, each with `step`, `target` and `said` |
 | `restore-drill-failed` | `verb` (`drill`), `failures`, each with `step`, `target` and `said`, a count mismatch naming its database, table and both counts |
+  | `dedupe-failed` | `failures`, one line each naming a file or the index and what it said, the lines past the policy's count folded into one |
   | `releases-pinned` | `releases`, each with `release` and `processes`, each with `pid`, `unit` and `command` |
   | `cargo-target-over-ceiling` | `bytes` (what the directory holds once the prune's enforcement is done), `ceiling_bytes`, `holders`, each with `path`, `by` (`build-lock` for a profile directory whose build lock a build holds, `deployment` for the directory of a running deployment's checkout or build tree, `program` for a checkout's directory a program built there runs from, or `turn` for the directory of a checkout whose command holds a seat of the machine's turn) and `bytes`. Sent only where the enforcement could not bring the directory under its ceiling: once as it comes to stand over, and again only every two hours it stays over |
   | `placed-unreachable` | `machine` (the placed machine's label), `since` (when the outage began, RFC 3339), `command` (the words of the run that told it), `said` (what `ssh` said). Sent once for each outage, by the first run that found the placed machine not answering and passed on (「The placed machine」) |
@@ -1728,6 +1747,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **`backup`:** the data backup (`docs/backup.md`): the settings read into a plan, the stores a
   destination is reached through, the dumps and their counts, the archives, the snapshot, the media,
   the rotation and the drill.
+- **`dedupe`:** the merging of identical files (`docs/dedupe.md`): the settings, the survey and its index,
+  the merge of one pair and the whole pass.
 - **`scratch-database`:** per-test databases copied from a template the migrator a test hands in
   makes (`docs/suite.md`, 「The test database」): a scratch database, migrated or blank, dropped with
   its guard and failing its test where it cannot be, its address and connection, and the test server's

@@ -1,5 +1,5 @@
 [Unit]
-Description=Machine upkeep: the prune of the shared Cargo build directory
+Description=Machine upkeep: the prune of the shared Cargo build directory and the merging of identical files
 # docs/deploy.md, 「The slices」. Every line its units write carries this slice in the journal.
 
 [Install]

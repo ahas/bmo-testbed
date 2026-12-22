@@ -1521,6 +1521,7 @@
     "deploy",
     "backups",
     "backup",
+    "dedupe",
     "serve",
     "mcp",
     "notice",

@@ -1,0 +1,17 @@
+[Unit]
+Description=Dedupe: files of identical bytes under the data root merged into one
+# docs/dedupe.md. Started by its timer, which every deployment of this repository links with this unit and
+# starts (docs/deploy.md, 「The unit links」). What it merges is the settings file's under the data root. A
+# run that finds another going ends with 75 and changes nothing.
+
+[Service]
+Type=oneshot
+# docs/deploy.md, 「The slices」.
+Slice=bmo-upkeep.slice
+# The deploy tree, whose binary it runs and whose declaration names the hook.
+WorkingDirectory=%h/.local/share/bmo-testbed/deploy
+ExecStart=%h/.local/share/bmo-testbed/deploy/bin/bmo-testbed dedupe
+Environment=PATH=%h/.local/bin:%h/.bun/bin:%h/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+SuccessExitStatus=75
+Nice=10
+CPUSchedulingPolicy=idle

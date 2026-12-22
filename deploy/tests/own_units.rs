@@ -1,6 +1,6 @@
 //! This repository's own units (docs/deploy.md, 「The Cargo build directory」, 「The unit links」 and 「The
-//! slices」; docs/backup.md; docs/suite.md, 「The nightly round」): its declaration reaches them, its deployment
-//! keeps the prune's, the data backup's and the nightly round's timers with their services by their marks, each service runs its verb of the binary its own
+//! slices」; docs/backup.md; docs/dedupe.md; docs/suite.md, 「The nightly round」): its declaration reaches them, its deployment
+//! keeps the prune's, the data backup's, the dedupe's and the nightly round's timers with their services by their marks, each service runs its verb of the binary its own
 //! deploy tree holds, every slice a unit runs in is one it ships, linked by its mark, and the placed machine
 //! is laid the prune's timer, its service and its slice and nothing else.
 
@@ -31,8 +31,7 @@ fn unit_files() -> Vec<String> {
 }
 
 #[test]
-fn the_repositorys_deployment_keeps_the_prune_the_data_backup_the_nightly_round_the_nightly_publish_and_their_timers()
- {
+fn the_repositorys_deployment_keeps_its_timed_services_and_their_timers() {
   let repo = Repository::read(&root()).unwrap();
   let files = unit_files();
   let read = |path: &str| std::fs::read_to_string(root().join(path)).unwrap_or_default();
@@ -50,6 +49,7 @@ fn the_repositorys_deployment_keeps_the_prune_the_data_backup_the_nightly_round_
     ("units/bmo-data-backup-drill.timer", "bmo-data-backup-drill.service", " backup drill"),
     ("units/bmo-data-backup-media.timer", "bmo-data-backup-media.service", " backup media"),
     ("units/bmo-data-backup.timer", "bmo-data-backup.service", " backup snapshot"),
+    ("units/bmo-dedupe.timer", "bmo-dedupe.service", " dedupe"),
     ("units/bmo-nightly-suites.timer", "bmo-nightly-suites.service", " nightly --when-due"),
   ];
 
@@ -66,6 +66,8 @@ fn the_repositorys_deployment_keeps_the_prune_the_data_backup_the_nightly_round_
       "units/bmo-data-backup-media.timer",
       "units/bmo-data-backup.service",
       "units/bmo-data-backup.timer",
+      "units/bmo-dedupe.service",
+      "units/bmo-dedupe.timer",
       "units/bmo-deploy.slice",
       "units/bmo-nightly-publish.service",
       "units/bmo-nightly-publish.timer",
@@ -127,6 +129,7 @@ fn every_slice_a_unit_runs_in_is_one_the_repository_ships_and_links() {
     ("bmo-data-backup-drill.service", BACKUP_SLICE),
     ("bmo-data-backup-media.service", BACKUP_SLICE),
     ("bmo-data-backup.service", BACKUP_SLICE),
+    ("bmo-dedupe.service", "bmo-upkeep.slice"),
     ("bmo-nightly-suites.service", "bmo-suite.slice"),
   ] {
     let unit = read(&format!("units/{service}"));
