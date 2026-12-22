@@ -8,6 +8,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
+use bmo_testbed_core::declaration::glob_matches;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::quick_checks::QUICK_CHECKS;
 use regex::Regex;
@@ -16,7 +17,6 @@ use serde_json::Value;
 use super::Findings;
 use super::files::{checkout_files_where, is_test_file, read_text};
 use super::source::{Language, Piece, holds_dash, is_placeholder};
-use bmo_testbed_core::declaration::glob_matches;
 
 static DASH: LazyLock<Regex> =
   LazyLock::new(|| Regex::new("[\u{2014}\u{2015}]| \u{2013} ").expect("a dash"));

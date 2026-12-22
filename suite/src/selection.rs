@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
-use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::declaration::{Repository, glob_matches};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 
@@ -18,7 +18,6 @@ use crate::workspace::{
   OwnProject, PackageDeclaration, git_lines, own_project_of, own_projects, owning_package,
   projects_marked_by, workspace_declarations,
 };
-use bmo_testbed_core::declaration::glob_matches;
 
 /// The packages a run chooses among, the projects of their own beside them, the workspace's crates and the
 /// tools checked by their manifest.

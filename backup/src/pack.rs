@@ -6,12 +6,12 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use bmo_testbed_core::digest::digest_of;
 use bmo_testbed_core::policy::fill_shown;
 use glob::{MatchOptions, Pattern};
 
 use crate::destination::quoted;
 use crate::policy::BACKUP;
-use bmo_testbed_core::digest::digest_of;
 
 /// What one walk leaves out, and the size over which a file is large.
 pub struct Walk<'a> {

@@ -3,26 +3,12 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use bmo_testbed_suite::moved_siblings::{
   OUTSIDE_RECORD_NAME, forget, forget_moved_siblings, of_package, outside_sources, package_names,
 };
 
-use crate::stand::write;
-
-fn git(at: &Path, words: &[&str]) {
-  let done = Command::new("git")
-    .args(words)
-    .current_dir(at)
-    .env("GIT_CONFIG_GLOBAL", "/dev/null")
-    .env("GIT_CONFIG_SYSTEM", "/dev/null")
-    .stdin(Stdio::null())
-    .output()
-    .unwrap();
-
-  assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
-}
+use crate::stand::{git, write};
 
 // A repository of a library workspace of two packages, its manifests tracked.
 fn library(at: &Path) {

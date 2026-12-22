@@ -25,6 +25,7 @@ use bmo_testbed_deploy::expansion::{
 };
 use bmo_testbed_deploy::release::beside;
 use bmo_testbed_deploy::run::{run_quiet, stamp_for_name, words};
+use bmo_testbed_deploy::tree::short;
 use bmo_testbed_deploy::unit::{DeployUnitStart, deploy_unit_of_process, start_deploy_unit, this_again};
 use bmo_testbed_suite::crates::{owning_crate, workspace_crates};
 use bmo_testbed_suite::fence::SUITE_SLICE;
@@ -37,7 +38,6 @@ use serde_json::json;
 
 use crate::suite::repository;
 use crate::words::FullArgs;
-use bmo_testbed_deploy::tree::short;
 
 /// What a run's unit is called by. It is not a deployment's, so it does not carry a deployment's prefix.
 pub const UNIT_PREFIX: &str = "bmo-full-suite-";

@@ -7,14 +7,13 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use bmo_testbed_core::declaration::{Repository, TestReads};
+use bmo_testbed_core::declaration::{Repository, TestReads, glob_matches};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::files::checkout_files;
-use bmo_testbed_core::declaration::glob_matches;
 
 /// A workspace package as its own `package.json` declares it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -12,6 +12,7 @@ use std::time::Duration;
 use bmo_testbed_core::declaration::Declaration;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::supervise::SUPERVISE;
+use bmo_testbed_core::queue::now_ms;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use tokio::sync::{mpsc, oneshot};
@@ -22,7 +23,6 @@ use crate::env_file;
 use crate::places::Places;
 use crate::state::{Health, Snapshot, UnitState};
 use crate::unit::{self, Ending, KillMode, Kind, Line, Service, ServiceType, Specifiers, Unit};
-use bmo_testbed_core::queue::now_ms;
 
 /// The code systemctl ends with where a unit is not found.
 pub const NOT_FOUND_CODE: i32 = 5;

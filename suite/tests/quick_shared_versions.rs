@@ -6,7 +6,6 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use bmo_testbed_core::declaration::SharedException;
 use bmo_testbed_core::turn::Env;
@@ -15,7 +14,7 @@ use bmo_testbed_suite::quick::shared_versions::{
 };
 
 use crate::quick::{checkout, repository};
-use crate::stand::write;
+use crate::stand::{git, write};
 
 const SHARED: &str = "[dependencies]\nrt = { version = \"1.4.0\", features = [\"net\", \"time\"] }\nweb = { version = \"0.8.0\", features = [\"json\"] }\n\n[snapshot]\nrt = \"1.4.0\"\nsys = \"0.2.9\"\nrand = [\"0.8.5\", \"0.9.2\"]\n";
 
@@ -208,21 +207,6 @@ fn the_files_an_exclude_glob_reaches_are_left_unread_and_the_rest_held() {
     ]
   );
   assert_eq!(held.entries, 2);
-}
-
-// A git command run in a scratch checkout, git's own settings kept out and a neutral author named.
-fn git(root: &Path, args: &[&str]) {
-  let done = Command::new("git")
-    .args(["-c", "user.name=tester", "-c", "user.email=tester@example.com"])
-    .args(args)
-    .current_dir(root)
-    .env("GIT_CONFIG_GLOBAL", "/dev/null")
-    .env("GIT_CONFIG_SYSTEM", "/dev/null")
-    .stdin(Stdio::null())
-    .output()
-    .unwrap();
-
-  assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
 }
 
 // Every file of a scratch checkout committed on the branch it stands on.

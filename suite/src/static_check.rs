@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use bmo_testbed_core::declaration::{self, Repository};
+use bmo_testbed_core::declaration::{self, Repository, glob_matches};
 use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, gigabytes, run_in_turn};
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::fill_marks;
@@ -22,7 +22,6 @@ use crate::crates::{CrateDeclaration, workspace_crates};
 use crate::own_binary::testbed_line;
 use crate::selection::{ChangedPaths, Layout, changed_paths, select_crates};
 use crate::step_fence::{StepFence, say_none};
-use bmo_testbed_core::declaration::glob_matches;
 
 /// One command of the check, run in a directory of the tree being checked, with `env` over the caller's: in
 /// the lane it names, run again after an out-of-memory kill where it asks to be, or at once where it names

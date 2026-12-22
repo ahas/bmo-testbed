@@ -15,13 +15,13 @@ use std::sync::LazyLock;
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::suite::SUITE;
+use bmo_testbed_core::queue::{now_ms, try_flock};
 use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::crates::{checkout_target_dir, resolved, workspace_crates};
 use crate::prune::entries_of;
-use bmo_testbed_core::queue::{now_ms, try_flock};
 
 /// The message format a build that is swept asks Cargo for: its JSON on standard output, its diagnostics on
 /// standard error as a person reads them.

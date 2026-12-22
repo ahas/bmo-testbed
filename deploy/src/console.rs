@@ -13,13 +13,13 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use bmo_console_face::{CONSOLE_MANIFEST_ROUTE, OWNER_KEY_HEADER, OWNER_ROLE_HEADER, read_manifest};
+use bmo_testbed_core::digest::file_sha256;
 use bmo_testbed_core::policy::deploy::{ConsoleWords, DEPLOY};
 use bmo_testbed_core::policy::fill_marks;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::unit::first_chars;
-use bmo_testbed_core::digest::file_sha256;
 
 fn words() -> &'static ConsoleWords {
   &DEPLOY.console

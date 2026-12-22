@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use bmo_testbed_core::declaration::name_forms;
+use bmo_testbed_core::digest::{Digest, digest_of};
 use bmo_testbed_core::policy::backups::BACKUPS;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
@@ -17,7 +18,6 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::unit::first_chars;
-use bmo_testbed_core::digest::{Digest, digest_of};
 
 /// What a confirmed backup's receipt is called beside it.
 pub fn receipt_name(backup: &str) -> String {

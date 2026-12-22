@@ -17,8 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::declaration::Repository;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
-use crate::process::command_line;
-use crate::process::{process_alive, processor_ticks, ticks_per_second};
+use crate::process::{command_line, process_alive, processor_ticks, ticks_per_second};
 use crate::turn::{descendants_of, signal};
 
 /// The exit code of a command ended as hung, the one `timeout` ends a command on.

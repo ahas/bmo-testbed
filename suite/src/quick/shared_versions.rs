@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use bmo_testbed_core::declaration::{Repository, SharedException};
+use bmo_testbed_core::declaration::{Repository, SharedException, glob_matches};
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::placement::PLACED_VARIABLE;
 use bmo_testbed_core::policy::fill_marks;
@@ -30,7 +30,6 @@ use super::Findings;
 use super::files::{checkout_files_where, read_text};
 use super::shared_packages::{PackagePin, hold_packages, read_pins};
 use crate::dependents::{CHECKOUTS_VARIABLE, read_registry, registry_path};
-use bmo_testbed_core::declaration::glob_matches;
 
 // The tables of a crate's manifest naming what it depends on, at its top and under each `[target.…]`.
 const CARGO_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];

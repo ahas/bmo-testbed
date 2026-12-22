@@ -21,6 +21,7 @@ use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root, home_of};
 use bmo_testbed_deploy::deployment::passed_suite;
 use bmo_testbed_deploy::run::stamp_for_name;
+use bmo_testbed_deploy::tree::short;
 use bmo_testbed_deploy::unit::{DeployUnitStart, deploy_unit_of_process, start_deploy_unit, this_again};
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use bmo_testbed_suite::fence::SUITE_SLICE;
@@ -32,7 +33,6 @@ use crate::env_file::assigned;
 use crate::full::{FullHands, Machine, Round, own_tree, read_start, run_full, runs_folder, write_start};
 use crate::placement::{MACHINE_ENV_FILE, machine_hook};
 use crate::words::NightlyArgs;
-use bmo_testbed_deploy::tree::short;
 
 /// What a round's unit is called by where it is started by hand; the timer's service is `bmo-nightly-suites`.
 pub const UNIT_PREFIX: &str = "bmo-nightly-suites-";

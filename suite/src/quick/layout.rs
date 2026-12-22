@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::declaration::{Repository, glob_matches};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::quick_checks::QUICK_CHECKS;
 use markdown::mdast::Node;
@@ -15,7 +15,6 @@ use markdown::{ParseOptions, to_mdast};
 use super::Findings;
 use super::files::{checkout_files_where, read_text};
 use crate::workspace::{own_projects, workspace_declarations};
-use bmo_testbed_core::declaration::glob_matches;
 
 fn inside(path: &str, folder: &str) -> bool {
   path == folder || path.starts_with(&format!("{folder}/"))

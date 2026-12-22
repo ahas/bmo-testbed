@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bmo_testbed_core::declaration::{Repository, Test};
+use bmo_testbed_core::declaration::{Repository, Test, glob_matches};
 use bmo_testbed_core::languages::{Cargo, Language, run_folder};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
@@ -39,7 +39,6 @@ use crate::test_server::{template_name, test_postgres, test_server_settled};
 use crate::tool_checks::{CheckedTool, package_check};
 use crate::unit::{PerTest, UnitCommand, UnitRun, run_unit};
 use crate::workspace::{OwnProject, git_lines, own_projects, project_browser_files, repository_paths};
-use bmo_testbed_core::declaration::glob_matches;
 
 fn stderr(line: &str) {
   eprintln!("{line}");

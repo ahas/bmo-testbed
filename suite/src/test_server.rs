@@ -6,14 +6,13 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::declaration::{Repository, glob_matches};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::{SUITE, ServerSetting};
 use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
 
 use crate::fence::{fence_units, other_fence_listed};
 use crate::files::checkout_files;
-use bmo_testbed_core::declaration::glob_matches;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 

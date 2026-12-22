@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use bmo_testbed_core::digest::file_sha256;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::quick_checks::{QUICK_CHECKS, SharedVersionsWords};
 use semver::Version;
@@ -16,7 +17,6 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::files::{checkout_files_where, read_text};
-use bmo_testbed_core::digest::file_sha256;
 
 fn words() -> &'static SharedVersionsWords {
   &QUICK_CHECKS.shared_versions

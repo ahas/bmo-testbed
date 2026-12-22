@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use bmo_testbed_core::declaration::{Repository, Test};
+use bmo_testbed_core::declaration::{Repository, Test, glob_matches};
 use bmo_testbed_core::languages::{LANGUAGES, failures_of_log, tally_of_log};
 use bmo_testbed_core::logs::{logs_dir, run_stamp};
 use bmo_testbed_core::policy::suite::SUITE;
@@ -33,7 +33,6 @@ use crate::test_targets::TargetTests;
 use crate::tool_checks::CheckedTool;
 use crate::touched::{Touched, touched};
 use crate::workspace::OwnProject;
-use bmo_testbed_core::declaration::glob_matches;
 
 /// What one call is asked for: a change named by its files, or read from a commit to the working tree.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

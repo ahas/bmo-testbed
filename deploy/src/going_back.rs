@@ -4,13 +4,12 @@
 
 use std::path::Path;
 
-use bmo_testbed_core::declaration::Database;
+use bmo_testbed_core::declaration::{Database, glob_matches};
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
 
 use crate::release::{is_release_name, releases_dir, same_place};
 use crate::tree::DeployRecord;
-use bmo_testbed_core::declaration::glob_matches;
 
 /// The releases standing beside the deploy tree, by name in order, the live one marked.
 pub fn standing_releases(deploy_dir: &Path, live: Option<&Path>) -> Vec<String> {
