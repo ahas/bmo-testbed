@@ -109,6 +109,12 @@ One JSON object beside the artifact:
 - **`packaging/publish.sh` lays a channel,** from a folder of packed artifacts, the presets file and the `bmo`
   package, into the host's folder, and the package into the APT repository's suite of the channel's name,
   `apt/dists/<channel>/`, its index signed with the set's APT key, whose public half stands at `apt/bmo.gpg`.
+- **A `nightly` publishing removes old nightlies,** unit builds and `bmo` packages alike, once they have lain on the
+  host longer than the days the policy keeps them. It always keeps each build a `<name>.json` names, or named
+  just before the publishing, the highest package before and after it, and the package it lays. Releases and betas
+  stay. Removal comes after the index is signed, so a publishing that fails removes nothing.
+- **The `stable` suite lists no nightly package,** though both suites share one pool, and a `stable` publishing
+  removes nothing.
 - **`packaging/nightly.sh` lays the `nightly` channel whole:** every repository of the set's presets file whose
   declaration holds an `[artifact]` table, its checkout in the set's folder or, kept outside it, among the ones
   `BMO_TESTBED_SET_WITH` names, found by its remote, is packed at its main branch's head, read from its remote,
