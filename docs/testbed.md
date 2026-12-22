@@ -51,10 +51,10 @@ flowchart TD
 - **Taken by the testbed's own verbs with no word from the caller:** a run of the suite
   (`docs/suite.md`), the Cargo verb where its Cargo command compiles, and a deployment's build steps
   (`docs/deploy.md`). Formatting and Cargo's reading verbs run where they stand.
-- **Never through it: the prune of the shared Cargo build directory.** It holds Cargo's own build
-  lock, standing at the front of that lock's line, and does no work the machine's threads are wanted
-  for; behind the wide lane's queue it would wait out every heavy command while the disk fills
-  (`docs/deploy.md`, 「The Cargo build directory」).
+- **Never through it: the prune of the shared Cargo build directory.** It takes Cargo's own build
+  lock only where no build holds it, leaving the rest and waiting for none, and does no work the
+  machine's threads are wanted for; behind the wide lane's queue it would wait out every heavy command
+  while the disk fills (`docs/deploy.md`, 「The Cargo build directory」).
 - **The narrow lane** is for a heavy command that takes gigabytes but only a few threads: a front-end
   type check or production build. A declared check step names the narrow lane for itself
   (`docs/declaration.md`).

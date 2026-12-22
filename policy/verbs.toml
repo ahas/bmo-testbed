@@ -239,8 +239,9 @@ usage: {verb} prune [--when-due] [--dry-run] [--older-than <days>] [--incrementa
 Removes from the shared Cargo build directory what no build stands on any more: a checkout's own
 units no live checkout's record names, other units no build read for the span, incremental state
 unchanged for its span, and the target directories of checkouts that are gone, holding Cargo's
-build lock in every profile directory at the front of its line; then the target directory of every
-deployment's build tree last deployed more than {build_days} days ago (docs/deploy.md).
+build lock in every profile directory no build holds and leaving the others, without waiting; then
+the target directory of every deployment's build tree last deployed more than {build_days} days
+ago (docs/deploy.md).
 
 --when-due                prunes only where the directory stands over its ceiling or its last
                           prune ended {due_hours} hours ago or more, as its timer runs it
