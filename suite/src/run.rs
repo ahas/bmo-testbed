@@ -1098,6 +1098,9 @@ impl UnitCommands<'_> {
       .unwrap_or_else(|| UnitCommand::of(Vec::new(), self.root.to_path_buf(), base, None))
   }
 
+  // What a unit that failed runs once more, read from its first run, and what the line before it says runs
+  // (docs/suite.md, 「What failed runs once more」): a crate's failed binaries narrowed to their failed tests,
+  // standing in a record of their own, a project's failed test files, or else the whole unit.
   fn once_more_of(&self, file: &String, first: &UnitRun) -> (UnitCommand, String, Option<RunRecord>) {
     let again_said = &SUITE.again;
     let whole = || (self.unit_command(file), again_said.whole.clone(), None);
