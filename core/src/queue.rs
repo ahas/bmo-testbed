@@ -38,6 +38,14 @@ pub fn now_ms() -> i64 {
   SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as i64)
 }
 
+/// The record a holder writes beside the lock it holds.
+pub(crate) fn holder_record_path(path: &Path) -> PathBuf {
+  let mut record = path.as_os_str().to_owned();
+
+  record.push(".holder");
+  PathBuf::from(record)
+}
+
 fn queue_dir_of(path: &Path) -> PathBuf {
   let mut dir = path.as_os_str().to_owned();
 
@@ -275,7 +283,8 @@ impl Drop for HeldLock {
   }
 }
 
-fn try_flock(path: &Path) -> Option<File> {
+/// The lock on the file at `path`, made where it does not stand, or none where another holds it.
+pub fn try_flock(path: &Path) -> Option<File> {
   let file = OpenOptions::new().append(true).create(true).open(path).ok()?;
 
   // SAFETY: the descriptor is the open file's own, and flock reads nothing else.

@@ -1,10 +1,9 @@
 //! `identity`: a unit's identity key made where the account service reads it (docs/boundary.md, 「`identity`」),
 //! and left as it is where it stands.
 
-use std::io::Read as _;
 use std::path::Path;
 
-use bmo_testbed_core::identity::key_file;
+use bmo_testbed_core::identity::{key_file, random};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::install::INSTALL;
 use bmo_testbed_core::policy::verbs::VERBS;
@@ -14,15 +13,6 @@ use serde_json::json;
 
 use crate::said::Said;
 use crate::words::IdentityArgs;
-
-fn random(bytes: usize) -> Result<Vec<u8>, String> {
-  let mut out = vec![0; bytes];
-
-  std::fs::File::open("/dev/urandom")
-    .and_then(|mut source| source.read_exact(&mut out))
-    .map_err(|why| why.to_string())?;
-  Ok(out)
-}
 
 /// The key of the namespace `args` names made under `data_root`: 0 where it was made or already stands, and
 /// then a key that stands is not read or rewritten; 1 where it could not be written.

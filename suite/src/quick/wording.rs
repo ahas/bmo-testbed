@@ -12,7 +12,7 @@ use bmo_text::wording::{check_wording, parse_wording};
 
 use super::Findings;
 use super::files::{checkout_files_where, is_test_file};
-use crate::selection::glob_matches;
+use bmo_testbed_core::declaration::glob_matches;
 
 /// The check over the checkout at `root`, held to the document at `document`, named `named` in what it
 /// says: every file it tracks, or holds new and not ignored, that `files` reach, every file where none

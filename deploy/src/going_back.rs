@@ -10,6 +10,7 @@ use bmo_testbed_core::policy::fill_marks;
 
 use crate::release::{is_release_name, releases_dir, same_place};
 use crate::tree::DeployRecord;
+use bmo_testbed_core::declaration::glob_matches;
 
 /// The releases standing beside the deploy tree, by name in order, the live one marked.
 pub fn standing_releases(deploy_dir: &Path, live: Option<&Path>) -> Vec<String> {
@@ -56,21 +57,6 @@ pub fn unreadable_migrations(changed: &[String], store: Option<&Database>) -> Ve
     .filter(|path| named(&store.migrations, path) && !named(&store.rollback_safe, path))
     .cloned()
     .collect()
-}
-
-// A glob from the repository's root against a path from it, read the way the suite reads the declaration's
-// globs: case counts, and `*` stops at a separator.
-fn glob_matches(pattern: &str, path: &str) -> bool {
-  glob::Pattern::new(pattern).is_ok_and(|glob| {
-    glob.matches_with(
-      path,
-      glob::MatchOptions {
-        case_sensitive: true,
-        require_literal_separator: true,
-        require_literal_leading_dot: false,
-      },
-    )
-  })
 }
 
 /// The commit a rollback holds that a deployment of `commit` would lay again: the record's held commit, where

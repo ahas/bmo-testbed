@@ -14,9 +14,9 @@ use bmo_testbed_core::policy::quick_checks::{QUICK_CHECKS, SharedVersionsWords};
 use semver::Version;
 use serde::Deserialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use super::files::{checkout_files_where, read_text};
+use bmo_testbed_core::digest::file_sha256;
 
 fn words() -> &'static SharedVersionsWords {
   &QUICK_CHECKS.shared_versions
@@ -155,12 +155,6 @@ impl PackageEntry {
   }
 }
 
-fn sha256_of(path: &Path) -> Option<String> {
-  std::fs::read(path)
-    .ok()
-    .map(|bytes| Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
 // How one entry differs from its pin, read from the manifest's folder.
 fn off(folder: &Path, folder_shown: &str, value: &Value, pin: &PackagePin) -> Option<Off> {
   let Some(written) = value.as_str() else {
@@ -177,7 +171,7 @@ fn off(folder: &Path, folder_shown: &str, value: &Value, pin: &PackagePin) -> Op
 
   let shown = Path::new(folder_shown).join(named).to_string_lossy().into_owned();
 
-  match sha256_of(&folder.join(named)) {
+  match file_sha256(&folder.join(named)) {
     None => Some(Off::Missing(shown, release)),
     Some(found) if found != release.sha256 => Some(Off::OtherBytes(shown, found, release)),
     Some(_) => None,

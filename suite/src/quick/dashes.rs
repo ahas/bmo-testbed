@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::Findings;
 use super::files::{checkout_files_where, is_test_file, read_text};
 use super::source::{Language, Piece, holds_dash, is_placeholder};
-use crate::selection::glob_matches;
+use bmo_testbed_core::declaration::glob_matches;
 
 static DASH: LazyLock<Regex> =
   LazyLock::new(|| Regex::new("[\u{2014}\u{2015}]| \u{2013} ").expect("a dash"));

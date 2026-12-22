@@ -292,3 +292,16 @@ fn number_stands(pid: i64) -> bool {
 
   answered == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
+
+/// A process's command line as the kernel keeps it, its words joined by spaces; none where it has gone or holds
+/// none. The kernel keeps the words one after another, each ended by a NUL byte.
+pub fn command_line(pid: i64) -> Option<String> {
+  let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+  let words: Vec<String> = bytes
+    .split(|byte| *byte == 0)
+    .filter(|word| !word.is_empty())
+    .map(|word| String::from_utf8_lossy(word).into_owned())
+    .collect();
+
+  (!words.is_empty()).then(|| words.join(" "))
+}

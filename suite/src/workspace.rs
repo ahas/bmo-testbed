@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::files::checkout_files;
-use crate::selection::glob_matches;
+use bmo_testbed_core::declaration::glob_matches;
 
 /// A workspace package as its own `package.json` declares it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

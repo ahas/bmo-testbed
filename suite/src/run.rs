@@ -32,14 +32,14 @@ use crate::fence::{LiveClear, LiveFence, clear_fence, fence_limits, fence_suite,
 use crate::log::{FailedTest, failed_tests_of, tally_of};
 use crate::own_binary::{running_testbed, testbed_line};
 use crate::selection::{
-  ChangedPaths, Layout, Selection, changed_paths, glob_matches, select_packages, selected_tests,
-  selection_lines,
+  ChangedPaths, Layout, Selection, changed_paths, select_packages, selected_tests, selection_lines,
 };
 use crate::sweep::{SweepPlan, largest_first, sweep};
 use crate::test_server::{template_name, test_postgres, test_server_settled};
 use crate::tool_checks::{CheckedTool, package_check};
 use crate::unit::{PerTest, UnitCommand, UnitRun, run_unit};
 use crate::workspace::{OwnProject, git_lines, own_projects, project_browser_files, repository_paths};
+use bmo_testbed_core::declaration::glob_matches;
 
 fn stderr(line: &str) {
   eprintln!("{line}");

@@ -3,11 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use bmo_testbed_core::digest::Digest;
 use bmo_testbed_core::policy::backups::BACKUPS;
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_deploy::upload::{
-  BackupNames, Digest, Remote, UploadFailure, UploadHands, UploadOutcome, UploadStep, receipt_name,
-  send_backups, upload_failed_detail, upload_failed_summary,
+  BackupNames, Remote, UploadFailure, UploadHands, UploadOutcome, UploadStep, receipt_name, send_backups,
+  upload_failed_detail, upload_failed_summary,
 };
 
 const KEEP: usize = 5;

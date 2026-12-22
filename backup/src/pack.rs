@@ -8,10 +8,10 @@ use std::process::{Command, Stdio};
 
 use bmo_testbed_core::policy::fill_shown;
 use glob::{MatchOptions, Pattern};
-use sha2::{Digest as _, Sha256};
 
 use crate::destination::quoted;
 use crate::policy::BACKUP;
+use bmo_testbed_core::digest::digest_of;
 
 /// What one walk leaves out, and the size over which a file is large.
 pub struct Walk<'a> {
@@ -186,21 +186,8 @@ pub fn entries(archive: &Path) -> Result<u64, String> {
 
 /// A file's size and SHA-256, read whole.
 pub fn digest(path: &Path) -> Result<(u64, String), String> {
-  let mut file = std::fs::File::open(path).map_err(|why| format!("{}: {why}", path.display()))?;
-  let mut hasher = Sha256::new();
-  let mut size = 0u64;
-  let mut chunk = vec![0u8; 1 << 20];
-
-  loop {
-    let read = file.read(&mut chunk).map_err(|why| format!("{}: {why}", path.display()))?;
-
-    if read == 0 {
-      break;
-    }
-
-    hasher.update(&chunk[..read]);
-    size += read as u64;
-  }
-
-  Ok((size, format!("{:x}", hasher.finalize())))
+  std::fs::File::open(path)
+    .and_then(digest_of)
+    .map(|digest| (digest.size, digest.sha256))
+    .map_err(|why| format!("{}: {why}", path.display()))
 }

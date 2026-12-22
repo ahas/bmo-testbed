@@ -19,7 +19,7 @@ use bmo_text::english::{CodeStretches, holds_non_english, non_english_letters};
 use super::files::{checkout_files_where, is_test_file, read_text};
 use super::source::{Language, Reading, within};
 use crate::files::submodule_paths;
-use crate::selection::glob_matches;
+use bmo_testbed_core::declaration::glob_matches;
 
 /// Whether a path of the checkout is code, by its extension. A document, a data file and a settings file
 /// are where another language may stand, and none of them is code.

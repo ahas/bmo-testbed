@@ -37,6 +37,7 @@ use serde_json::json;
 
 use crate::suite::repository;
 use crate::words::FullArgs;
+use bmo_testbed_deploy::tree::short;
 
 /// What a run's unit is called by. It is not a deployment's, so it does not carry a deployment's prefix.
 pub const UNIT_PREFIX: &str = "bmo-full-suite-";
@@ -111,10 +112,6 @@ pub trait FullHands {
   fn say(&self, line: &str);
 }
 
-fn short(commit: &str) -> &str {
-  &commit[..commit.len().min(12)]
-}
-
 // The `full-suite-failed` event: where it ran, what failed, each failing unit with its package, and the log.
 fn failed_event(
   main: &str,
@@ -133,7 +130,7 @@ fn failed_event(
     .collect();
   let at = head.map_or_else(
     || fill_marks(&said.no_head, &[("main", main)]),
-    |head| fill_marks(&said.at_head, &[("main", main), ("head", short(head))]),
+    |head| fill_marks(&said.at_head, &[("main", main), ("head", &short(head))]),
   );
   let summary = fill_marks(
     &said.summary,
@@ -195,7 +192,7 @@ pub fn run_full(hands: &impl FullHands, main: &str, log: &str) -> (u8, FullOutco
     return (1, FullOutcome::NoHead);
   };
 
-  hands.say(&fill_marks(&said.begins, &[("head", short(&head)), ("log", log)]));
+  hands.say(&fill_marks(&said.begins, &[("head", &short(&head)), ("log", log)]));
 
   if let Err(why) = hands.prepare(&head) {
     let line = fill_marks(&said.failed, &[("why", &why)]);
@@ -305,7 +302,7 @@ pub fn prepare_tree(
     if !moved.ok {
       return Err(fill_marks(
         &said.not_moved,
-        &[("tree", &at), ("commit", short(commit)), ("said", &moved.out)],
+        &[("tree", &at), ("commit", &short(commit)), ("said", &moved.out)],
       ));
     }
 
@@ -319,7 +316,7 @@ pub fn prepare_tree(
     if !made.ok {
       return Err(fill_marks(
         &said.not_made,
-        &[("tree", &at), ("commit", short(commit)), ("said", &made.out)],
+        &[("tree", &at), ("commit", &short(commit)), ("said", &made.out)],
       ));
     }
   }
@@ -327,7 +324,7 @@ pub fn prepare_tree(
   let run = |line: &[String], cwd: &Path| run_quiet(line, Some(cwd));
 
   bring_submodules(tree, data_root, &run).map_err(|why| {
-    fill_marks(&said.not_moved, &[("tree", &at), ("commit", short(commit)), ("said", &why)])
+    fill_marks(&said.not_moved, &[("tree", &at), ("commit", &short(commit)), ("said", &why)])
   })?;
 
   setup(tree)

@@ -941,3 +941,18 @@ pub fn root_of(dir: &Path) -> Option<PathBuf> {
 
   (output.status.success() && !top.is_empty()).then(|| PathBuf::from(top))
 }
+
+/// Whether a glob a package or a crate declares matches a path: a `*` stays inside one directory and
+/// `**` crosses them.
+pub fn glob_matches(pattern: &str, path: &str) -> bool {
+  glob::Pattern::new(pattern).is_ok_and(|glob| {
+    glob.matches_with(
+      path,
+      glob::MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: true,
+        require_literal_leading_dot: false,
+      },
+    )
+  })
+}

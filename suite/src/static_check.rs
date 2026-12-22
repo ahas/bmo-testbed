@@ -20,8 +20,9 @@ use bmo_testbed_core::turn::{
 use crate::cargo::cargo_verb_line;
 use crate::crates::{CrateDeclaration, workspace_crates};
 use crate::own_binary::testbed_line;
-use crate::selection::{ChangedPaths, Layout, changed_paths, glob_matches, select_crates};
+use crate::selection::{ChangedPaths, Layout, changed_paths, select_crates};
 use crate::step_fence::{StepFence, say_none};
+use bmo_testbed_core::declaration::glob_matches;
 
 /// One command of the check, run in a directory of the tree being checked, with `env` over the caller's: in
 /// the lane it names, run again after an out-of-memory kill where it asks to be, or at once where it names

@@ -17,7 +17,7 @@ use crate::declaration::Repository;
 use crate::policy::close_line::CLOSE_LINE;
 use crate::policy::fill_marks;
 use crate::process::{own_process_mark, process_alive, process_named};
-use crate::queue::{HeldLock, LockWait, Rank, now_ms, queue_tickets, take_lock};
+use crate::queue::{HeldLock, LockWait, Rank, holder_record_path, now_ms, queue_tickets, take_lock};
 use crate::turn::{self, Env, Lane, TestbedTurn, TurnAsk, harness_pid, scope_of, watch_harness};
 
 /// Who stands in the line, or holds it.
@@ -59,13 +59,6 @@ impl CloseEntry {
 pub struct CloseLine {
   pub holder: Option<CloseEntry>,
   pub waiting: Vec<CloseEntry>,
-}
-
-fn holder_record_path(path: &Path) -> PathBuf {
-  let mut record = path.as_os_str().to_owned();
-
-  record.push(".holder");
-  PathBuf::from(record)
 }
 
 // The record a close wrote beside its line: its holder, where the process it names still stands. One

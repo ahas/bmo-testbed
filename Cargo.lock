@@ -364,7 +364,6 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
- "sha2",
  "sqlx",
  "tempfile",
  "tokio",
@@ -424,6 +423,7 @@ name = "bmo-testbed-core"
 version = "0.0.0"
 dependencies = [
  "chrono",
+ "glob",
  "libc",
  "regex",
  "semver",

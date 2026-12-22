@@ -18,7 +18,9 @@ use crate::placement::PLACED_VARIABLE;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::process::{own_process_mark, process_alive, process_named};
-use crate::queue::{HeldSeats, LockWait, Rank, SeatWait, now_ms, queue_tickets, take_seats};
+use crate::queue::{
+  HeldSeats, LockWait, Rank, SeatWait, holder_record_path, now_ms, queue_tickets, take_seats,
+};
 
 /// The exit code of a command that did not run because its turn did not come.
 pub const NOT_RUN_EXIT_CODE: u8 = 75;
@@ -302,13 +304,6 @@ fn holders_words(holders: &[TurnEntry], nobody: &str) -> String {
   }
 
   fill_marks(&LANES.waiting.held_by, &[("who", &who.join(&LANES.waiting.between))])
-}
-
-fn holder_record_path(path: &Path) -> PathBuf {
-  let mut record = path.as_os_str().to_owned();
-
-  record.push(".holder");
-  PathBuf::from(record)
 }
 
 // The record a holder wrote beside its seat: its holder, where the process it names still stands. One

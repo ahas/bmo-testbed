@@ -30,7 +30,7 @@ use super::Findings;
 use super::files::{checkout_files_where, read_text};
 use super::shared_packages::{PackagePin, hold_packages, read_pins};
 use crate::dependents::{CHECKOUTS_VARIABLE, read_registry, registry_path};
-use crate::selection::glob_matches;
+use bmo_testbed_core::declaration::glob_matches;
 
 // The tables of a crate's manifest naming what it depends on, at its top and under each `[target.…]`.
 const CARGO_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];

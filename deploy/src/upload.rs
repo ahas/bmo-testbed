@@ -15,9 +15,9 @@ use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
 
 use crate::unit::first_chars;
+use bmo_testbed_core::digest::{Digest, digest_of};
 
 /// What a confirmed backup's receipt is called beside it.
 pub fn receipt_name(backup: &str) -> String {
@@ -75,13 +75,6 @@ impl BackupNames {
       .find_map(|name| stem.strip_prefix(name).and_then(|rest| rest.strip_prefix('-')))
       .unwrap_or(stem)
   }
-}
-
-/// A file's length and SHA-256, as read whole.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Digest {
-  pub size: u64,
-  pub sha256: String,
 }
 
 /// What the upload works through: the backup directory, the remote storage, and what is said.
@@ -308,29 +301,6 @@ pub fn upload_failed_summary(outcome: &UploadOutcome) -> String {
     fill_marks(&BACKUPS.upload_failed, &[("count", &outcome.failed.len().to_string())]),
     BACKUPS.upload_failed_note
   )
-}
-
-// A stream read whole into its length and SHA-256.
-fn digest_of(mut stream: impl std::io::Read) -> std::io::Result<Digest> {
-  let mut hasher = Sha256::new();
-  let mut size = 0u64;
-  let mut chunk = vec![0u8; 1 << 20];
-
-  loop {
-    let read = stream.read(&mut chunk)?;
-
-    if read == 0 {
-      break;
-    }
-
-    hasher.update(&chunk[..read]);
-    size += read as u64;
-  }
-
-  Ok(Digest {
-    size,
-    sha256: format!("{:x}", hasher.finalize()),
-  })
 }
 
 /// Where the backups stand remotely: an S3 bucket and the prefix under it, read off the declared address.

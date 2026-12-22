@@ -22,6 +22,7 @@ use crate::env_file;
 use crate::places::Places;
 use crate::state::{Health, Snapshot, UnitState};
 use crate::unit::{self, Ending, KillMode, Kind, Line, Service, ServiceType, Specifiers, Unit};
+use bmo_testbed_core::queue::now_ms;
 
 /// The code systemctl ends with where a unit is not found.
 pub const NOT_FOUND_CODE: i32 = 5;
@@ -1354,10 +1355,6 @@ fn spread(span: Duration) -> Duration {
   let seed = u64::from(chrono::Utc::now().timestamp_subsec_nanos()) ^ u64::from(std::process::id());
 
   Duration::from_millis(seed % (span.as_millis().max(1) as u64))
-}
-
-fn now_ms() -> i64 {
-  chrono::Utc::now().timestamp_millis()
 }
 
 /// The state file as the supervisor last wrote it, where it reads.

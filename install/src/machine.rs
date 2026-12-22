@@ -2,7 +2,6 @@
 //! a deployment waited out. The run reads and writes its files itself; everything else goes through this, so a
 //! test stands a machine of its own in its place.
 
-use std::io::Read;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -265,12 +264,7 @@ impl Machine for Host {
   }
 
   fn random(&self, bytes: usize) -> Result<Vec<u8>, String> {
-    let mut out = vec![0; bytes];
-
-    std::fs::File::open("/dev/urandom")
-      .and_then(|mut source| source.read_exact(&mut out))
-      .map_err(|why| why.to_string())?;
-    Ok(out)
+    bmo_testbed_core::identity::random(bytes)
   }
 
   fn channel_file(&self, channel: &str, file: &str) -> Result<Vec<u8>, String> {

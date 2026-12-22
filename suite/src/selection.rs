@@ -18,6 +18,7 @@ use crate::workspace::{
   OwnProject, PackageDeclaration, git_lines, own_project_of, own_projects, owning_package,
   projects_marked_by, workspace_declarations,
 };
+use bmo_testbed_core::declaration::glob_matches;
 
 /// The packages a run chooses among, the projects of their own beside them, the workspace's crates and the
 /// tools checked by their manifest.
@@ -226,21 +227,6 @@ pub fn tracked_paths(root: &Path) -> Result<Vec<String>, String> {
 
   paths.sort();
   Ok(paths)
-}
-
-/// Whether a glob a package or a crate declares matches a path: a `*` stays inside one directory and
-/// `**` crosses them.
-pub fn glob_matches(pattern: &str, path: &str) -> bool {
-  glob::Pattern::new(pattern).is_ok_and(|glob| {
-    glob.matches_with(
-      path,
-      glob::MatchOptions {
-        case_sensitive: true,
-        require_literal_separator: true,
-        require_literal_leading_dot: false,
-      },
-    )
-  })
 }
 
 /// The graph of the checkout's imports, over the workspace packages the root lists and those a project of

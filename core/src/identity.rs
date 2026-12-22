@@ -1,6 +1,7 @@
 //! The identity keys of the units, as the account service reads them (docs/boundary.md, 「`identity`」), and the
 //! testbed's own key, which it calls other units under.
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use crate::policy::fill_marks;
@@ -36,4 +37,14 @@ pub fn refuses_credential(status: u16) -> bool {
 /// The key the testbed calls other units under: the key of the namespace it keeps its own objects under.
 pub fn own_key(data_root: &Path) -> Result<String, String> {
   key(data_root, &VERBS.identity.own_namespace)
+}
+
+/// `bytes` bytes of the kernel's randomness.
+pub fn random(bytes: usize) -> Result<Vec<u8>, String> {
+  let mut out = vec![0; bytes];
+
+  std::fs::File::open("/dev/urandom")
+    .and_then(|mut source| source.read_exact(&mut out))
+    .map_err(|why| why.to_string())?;
+  Ok(out)
 }

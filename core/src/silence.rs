@@ -17,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::declaration::Repository;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
+use crate::process::command_line;
 use crate::process::{process_alive, processor_ticks, ticks_per_second};
 use crate::turn::{descendants_of, signal};
 
@@ -431,19 +432,6 @@ fn waiting_under(leader: u32) -> Vec<String> {
     .take(numbers.hung_named_processes)
     .map(|line| line.chars().take(numbers.hung_process_chars).collect())
     .collect()
-}
-
-// A process's command line as the kernel keeps it, its words joined by spaces; none where it has gone or holds
-// none. The kernel keeps the words one after another, each ended by a NUL byte.
-fn command_line(pid: i64) -> Option<String> {
-  let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-  let words: Vec<String> = bytes
-    .split(|byte| *byte == 0)
-    .filter(|word| !word.is_empty())
-    .map(|word| String::from_utf8_lossy(word).into_owned())
-    .collect();
-
-  (!words.is_empty()).then(|| words.join(" "))
 }
 
 /// A command's output read through this process: every byte read counted into `count`, and the holder above

@@ -19,6 +19,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::unit::first_chars;
+use bmo_testbed_core::digest::file_sha256;
 
 fn words() -> &'static ConsoleWords {
   &DEPLOY.console
@@ -159,10 +160,6 @@ fn hex_sha256(bytes: &[u8]) -> String {
   Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn sha256_of(path: &Path) -> Option<String> {
-  std::fs::read(path).ok().map(|bytes| hex_sha256(&bytes))
-}
-
 // A credential no service holds, made for one probe from the moment and the process: what it asks with in
 // place of the service's own token where the service holds none.
 fn made_credential() -> String {
@@ -201,7 +198,7 @@ pub fn vendored_layer(tree: &Path, pin: &LayerPin) -> Result<VendoredLayer, Stri
       .split('\0')
       .filter(|path| path.rsplit('/').next() == Some(release.file.as_str()))
       .map(|path| tree.join(path))
-      .find(|path| sha256_of(path).as_deref() == Some(release.sha256.as_str()))
+      .find(|path| file_sha256(path).as_deref() == Some(release.sha256.as_str()))
   };
 
   pin

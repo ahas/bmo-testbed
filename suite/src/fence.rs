@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
+use bmo_testbed_core::process::command_line;
 use bmo_testbed_core::turn::leading_number;
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -340,16 +341,7 @@ impl ClearSeams for LiveClear {
   }
 
   fn command(&mut self, pid: u32) -> String {
-    std::fs::read(format!("/proc/{pid}/cmdline"))
-      .map(|bytes| {
-        bytes
-          .split(|byte| *byte == 0)
-          .filter(|part| !part.is_empty())
-          .map(String::from_utf8_lossy)
-          .collect::<Vec<_>>()
-          .join(" ")
-      })
-      .unwrap_or_default()
+    command_line(i64::from(pid)).unwrap_or_default()
   }
 
   fn kill(&mut self, pid: u32) {

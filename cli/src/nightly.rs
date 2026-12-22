@@ -32,6 +32,7 @@ use crate::env_file::assigned;
 use crate::full::{FullHands, Machine, Round, own_tree, read_start, run_full, runs_folder, write_start};
 use crate::placement::{MACHINE_ENV_FILE, machine_hook};
 use crate::words::NightlyArgs;
+use bmo_testbed_deploy::tree::short;
 
 /// What a round's unit is called by where it is started by hand; the timer's service is `bmo-nightly-suites`.
 pub const UNIT_PREFIX: &str = "bmo-nightly-suites-";
@@ -162,10 +163,6 @@ pub trait NightlyHands {
   fn say(&self, line: &str);
 }
 
-fn short(commit: &str) -> &str {
-  &commit[..commit.len().min(12)]
-}
-
 // One repository in the event: who, where, at what, how it came out and what failed.
 struct Account {
   repository: String,
@@ -206,7 +203,7 @@ fn account_entry(account: &Account) -> String {
         &account
           .commit
           .as_deref()
-          .map_or_else(String::new, |commit| fill_marks(&said.at, &[("commit", short(commit))])),
+          .map_or_else(String::new, |commit| fill_marks(&said.at, &[("commit", &short(commit))])),
       ),
       ("verdict", account.failure.verdict.trim_end_matches('.')),
       ("files", &files),
@@ -335,7 +332,7 @@ pub fn run_nightly(hands: &impl NightlyHands, dry_run: bool) -> u8 {
         continue;
       }
     };
-    let at = short(&head).to_owned();
+    let at = &short(&head).to_owned();
 
     // A repository that gathers no suite has none to pass, as the release's suite gate reads it.
     if !hands.gathers(&member, &head) {
@@ -662,7 +659,7 @@ impl NightlyHands for Here {
     let _ = std::fs::write(&log, "");
     self.say(&fill_marks(
       &NIGHTLY.run.running,
-      &[("name", &member.name), ("commit", short(commit)), ("log", &log.to_string_lossy())],
+      &[("name", &member.name), ("commit", &short(commit)), ("log", &log.to_string_lossy())],
     ));
 
     let tree = match own_tree(&repo, &self.env, &self.data_root) {

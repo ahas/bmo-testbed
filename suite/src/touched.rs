@@ -11,10 +11,11 @@ use bmo_testbed_core::declaration::{Repository, TestReads};
 use crate::crates::workspace_crates;
 use crate::resolution::ImportGraph;
 use crate::run::test_files;
-use crate::selection::{Layout, MarkReason, glob_matches, import_graph, select_crates};
+use crate::selection::{Layout, MarkReason, import_graph, select_crates};
 use crate::test_targets::{TargetTests, owed_tests};
 use crate::tool_checks::{CheckedTool, package_check};
 use crate::workspace::{Narrowing, OwnProject, project_test_files, projects_marked_by};
+use bmo_testbed_core::declaration::glob_matches;
 
 /// What a change touches.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

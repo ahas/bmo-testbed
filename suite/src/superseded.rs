@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::crates::{checkout_target_dir, resolved, workspace_crates};
+use crate::prune::entries_of;
+use bmo_testbed_core::queue::{now_ms, try_flock};
 
 /// The message format a build that is swept asks Cargo for: its JSON on standard output, its diagnostics on
 /// standard error as a person reads them.
@@ -164,10 +166,6 @@ fn own_package(root: &Path, package_id: &str) -> Option<String> {
     under.components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
 
   Some(format!("{}{named}", parts.join("/")))
-}
-
-fn entries_of(dir: &Path) -> Vec<std::fs::DirEntry> {
-  std::fs::read_dir(dir).map(|read| read.flatten().collect()).unwrap_or_default()
 }
 
 fn joined(parts: &[String]) -> String {
@@ -514,16 +512,6 @@ impl Drop for HeldBuildLock {
   }
 }
 
-fn try_flock(path: &Path) -> Option<HeldBuildLock> {
-  use std::os::fd::AsRawFd as _;
-
-  let file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
-  // SAFETY: the descriptor is the open file's own, and flock reads nothing else.
-  let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-
-  taken.then_some(HeldBuildLock(file))
-}
-
 // Cargo's build lock of every profile directory the units stand in, and of the host's profile directory a
 // cross build's stands beside, taken in one order; none where a build holds one now, the removal then leaving
 // what it found to the next one.
@@ -541,16 +529,10 @@ fn take_build_locks(build_root: &Path, units: &[String]) -> Option<Vec<HeldBuild
   for profile in profiles {
     let path = build_root.join(profile).join(CARGO_BUILD_LOCK_NAME);
 
-    held.push(try_flock(&path)?);
+    held.push(try_flock(&path).map(HeldBuildLock)?);
   }
 
   Some(held)
-}
-
-fn now_ms() -> i64 {
-  std::time::SystemTime::now()
-    .duration_since(std::time::UNIX_EPOCH)
-    .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
 }
 
 fn target_name(builds: &Builds) -> String {

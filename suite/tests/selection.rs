@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::declaration::glob_matches;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_suite::crates::{CrateDeclaration, workspace_crates};
@@ -13,8 +14,8 @@ use bmo_testbed_suite::imports::{Loads, module_loads};
 use bmo_testbed_suite::log::failed_files_of;
 use bmo_testbed_suite::resolution::{Closure, ImportGraph, WorkspacePackage};
 use bmo_testbed_suite::selection::{
-  ChangedPaths, Layout, MarkReason, Selection, changed_paths, glob_matches, import_graph, select_crates,
-  select_packages, selected_tests, selection_lines, tracked_paths,
+  ChangedPaths, Layout, MarkReason, Selection, changed_paths, import_graph, select_crates, select_packages,
+  selected_tests, selection_lines, tracked_paths,
 };
 use bmo_testbed_suite::tool_checks::CheckedTool;
 use bmo_testbed_suite::touched::touched;

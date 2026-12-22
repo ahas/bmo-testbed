@@ -14,8 +14,8 @@ use markdown::{ParseOptions, to_mdast};
 
 use super::Findings;
 use super::files::{checkout_files_where, read_text};
-use crate::selection::glob_matches;
 use crate::workspace::{own_projects, workspace_declarations};
+use bmo_testbed_core::declaration::glob_matches;
 
 fn inside(path: &str, folder: &str) -> bool {
   path == folder || path.starts_with(&format!("{folder}/"))

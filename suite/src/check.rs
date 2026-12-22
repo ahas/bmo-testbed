@@ -26,13 +26,14 @@ use sha2::{Digest, Sha256};
 use crate::cargo::cargo_verb_line;
 use crate::own_binary::testbed_line;
 use crate::run::{browser_file, file_groups, limit_words, script_runner};
-use crate::selection::{ChangedPaths, changed_paths, glob_matches, tracked_paths};
+use crate::selection::{ChangedPaths, changed_paths, tracked_paths};
 use crate::static_check::{CheckStep, TimedRun, run_fenced, spawn_step, static_steps};
 use crate::test_server::test_postgres;
 use crate::test_targets::TargetTests;
 use crate::tool_checks::CheckedTool;
 use crate::touched::{Touched, touched};
 use crate::workspace::OwnProject;
+use bmo_testbed_core::declaration::glob_matches;
 
 /// What one call is asked for: a change named by its files, or read from a commit to the working tree.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
