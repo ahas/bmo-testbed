@@ -464,6 +464,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bmo-testbed-dedupe"
+version = "0.0.0"
+dependencies = [
+ "bmo-testbed-core",
+ "glob",
+ "libc",
+ "rusqlite",
+ "serde",
+ "sha2",
+ "tempfile",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "bmo-testbed-deploy"
 version = "0.0.0"
 dependencies = [

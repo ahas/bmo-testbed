@@ -1,0 +1,29 @@
+[package]
+name = "bmo-testbed-dedupe"
+description = "Files of identical bytes under a data root, merged into one inode that no program can rewrite in place."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+# One test target, the harness at tests/main.rs, with a module per file of tests (bmo-chat's
+# docs/conventions.md, 「Rust builds」).
+autotests = false
+
+[dependencies]
+# The policy loader.
+bmo-testbed-core = { path = "../core" }
+glob.workspace = true
+# Leases, the exchange of two names and the cache hints.
+libc.workspace = true
+# The index of hashes and the journal of what a run has changed.
+rusqlite.workspace = true
+serde.workspace = true
+sha2.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[[test]]
+name = "main"
+path = "tests/main.rs"

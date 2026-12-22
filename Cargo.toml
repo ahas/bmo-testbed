@@ -8,6 +8,7 @@ members = [
   "cli",
   "client",
   "core",
+  "dedupe",
   "deploy",
   "install",
   "plugin",
