@@ -124,7 +124,9 @@ One JSON object beside the artifact:
   repository whose head has no passed run of its whole suite (`passed --commit`, 「The nightly round」 in
   `docs/suite.md`) is left at the artifact the channel already holds, so the channel only moves to a head its
   suite passed on; `--ungated` packs every head as it stands, for a channel laid by hand, and repository names after it pack those alone. A repository whose
-  pack fails is left the same way and named, and the run goes on.
+  pack fails is left the same way and named, and the run goes on. The repositories it could not pack, for a failed
+  pack or a missing checkout, fetch or main branch, are told in one `nightly-packs-failed` event before anything is
+  published (`docs/boundary.md`, 「Events」).
 - **It runs each morning, after the nightly round,** through `bmo-nightly-publish.timer`, which every deployment of
   this repository links and starts on the machine that builds the set; an artifact leaves both units out, since a
   person's machine publishes nothing. Its settings stand in the machine's testbed environment file:

@@ -11,6 +11,7 @@ mod expansion;
 mod going_back;
 mod history;
 mod line;
+mod nightly_publish;
 mod own_units;
 mod progress;
 mod publish;

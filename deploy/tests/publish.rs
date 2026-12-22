@@ -35,7 +35,7 @@ struct Host {
 }
 
 /// A program written by a child of its own, so no process another test forks holds it open for writing.
-fn program(at: &Path, script: &str) {
+pub fn program(at: &Path, script: &str) {
   let mut child = Command::new("sh")
     .args(["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh"])
     .arg(at)

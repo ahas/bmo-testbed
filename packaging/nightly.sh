@@ -70,6 +70,10 @@ for entry in tomllib.load(open(sys.argv[1], "rb"))["repository"]:
 
 packed=0
 left=""
+: > "$work/packed"
+: > "$work/failed"
+# A repository this run could not pack, for the event: <name> <why> [<commit> <log>].
+unpacked() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "${3:-}" "${4:-}" >> "$work/failed"; }
 # A repository the set keeps outside its folder (BMO_TESTBED_SET_WITH, as the nightly round reads it), found by its
 # remote.
 outside() {
@@ -83,10 +87,12 @@ while read -r name folder url; do
   [ "$only" = "  " ] || case "$only" in *" $name "*) ;; *) continue ;; esac
   checkout="$set_dir/$folder"
   [ -e "$checkout/.git" ] || [ -z "$url" ] || checkout="$(outside "$url")"
-  [ -n "$checkout" ] || { left="$left $name(no checkout)"; continue; }
-  [ -d "$checkout/.git" ] || [ -f "$checkout/.git" ] || { left="$left $name(no checkout)"; continue; }
-  git -C "$checkout" fetch -q origin 2> /dev/null || { left="$left $name(fetch failed)"; continue; }
-  head="$(git -C "$checkout" rev-parse -q --verify origin/main 2> /dev/null)" || { left="$left $name(no main)"; continue; }
+  [ -n "$checkout" ] || { left="$left $name(no checkout)"; unpacked "$name" "no checkout"; continue; }
+  [ -d "$checkout/.git" ] || [ -f "$checkout/.git" ] || { left="$left $name(no checkout)"; unpacked "$name" "no checkout"; continue; }
+  git -C "$checkout" fetch -q origin 2> /dev/null ||
+    { left="$left $name(fetch failed)"; unpacked "$name" "fetch failed"; continue; }
+  head="$(git -C "$checkout" rev-parse -q --verify origin/main 2> /dev/null)" ||
+    { left="$left $name(no main)"; unpacked "$name" "no main"; continue; }
   # A repository that declares no artifact is no unit of a channel.
   git -C "$checkout" show "$head:testbed.toml" 2> /dev/null |
     "$py" -I -c 'import sys, tomllib; sys.exit(0 if "artifact" in tomllib.loads(sys.stdin.read()) else 1)' 2> /dev/null ||
@@ -97,11 +103,50 @@ while read -r name folder url; do
   fi
   if (cd "$checkout" && "$testbed" pack --commit "$head" --key "$signing" --out "$work/artifacts") > "$work/pack-$name.log" 2>&1; then
     packed=$((packed + 1))
+    echo "$name" >> "$work/packed"
     echo "packed $name at $(printf '%.12s' "$head")"
   else
     left="$left $name(pack failed: $work/pack-$name.log)"
+    unpacked "$name" "pack failed" "$head" "$work/pack-$name.log"
   fi
 done < "$work/repositories"
+
+# One `nightly-packs-failed` event naming every repository this run could not pack (docs/boundary.md, 「Events」),
+# to the machine's hook: the environment's as it stands, else the environment file's with its quotes taken off,
+# else the testbed's `notice`.
+tell() {
+  hook="${BMO_TESTBED_EVENT_HOOK:-}"
+  [ -n "$hook" ] || hook="$("$py" -I -c '
+import shlex, sys
+value = sys.argv[1].strip()
+if value.startswith(("\"", "\x27")):
+    try:
+        words = shlex.split(value)
+    except ValueError:
+        words = []
+    value = words[0] if len(words) == 1 else ""
+print(value or shlex.quote(sys.argv[2]) + " notice")
+' "$(setting BMO_TESTBED_EVENT_HOOK)" "$testbed")" &&
+    "$py" -I -c '
+import datetime, json, sys
+packed = open(sys.argv[1]).read().splitlines()
+fields = ("repository", "why", "commit", "log")
+failed = [dict(zip(fields, (value or None for value in line.split("\t")))) for line in open(sys.argv[2]).read().splitlines()]
+names = ", ".join(one["repository"] for one in failed)
+print(json.dumps({
+    "version": 1,
+    "event": "nightly-packs-failed",
+    "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds"),
+    "repository": None,
+    "root": None,
+    "commit": None,
+    "summary": "the nightly publishing could not pack: " + names,
+    "detail": {"packed": packed, "failed": failed},
+}))
+' "$work/packed" "$work/failed" > "$work/packs-failed.json" &&
+    timeout -s KILL 60 sh -c "$hook \"\$@\"" sh nightly-packs-failed < "$work/packs-failed.json" > /dev/null 9>&-
+}
+[ ! -s "$work/failed" ] || tell || echo "nightly publish: the nightly-packs-failed event was not sent" >&2
 
 # The package from the testbed's artifact: the one packed now, else the one the channel holds.
 testbed_artifact="$(ls "$work"/artifacts/bmo-testbed-*-x86_64.tar.zst 2> /dev/null | head -n 1)"
