@@ -13,7 +13,7 @@
   （`docs/boundary.md`），路由和工具列于 `docs/openapi.json`。
 - **它是上游：** harness 在不运行任何其他东西的情况下，通过它的 MCP 服务器和 `bmo-testbed` 技能把它作为第一个入口。
 - **它不依赖任何其他仓库，** 只有基础库 `bmo-chat`、`bmo-chat-client`、`bmo-app-service`、`bmo-console-face`、`bmo-text` 和 `bmo-ui`
-  除外；使用方可以把它的测试工具包作为 dev-dependency 引入。
+  除外。
 
 ## 文档
 
@@ -43,9 +43,6 @@
 | `service/` | 建立在记录和通道之上的 HTTP 服务及其事件流 |
 | `plugin/` | harness 插件：MCP 服务器的工具、OpenAPI 文档和 `bmo-testbed` 技能 |
 | `tools/` | 工具主机运行的工具，每个都是附带清单和输入 schema 的 crate：`deploy` 为 harness 的会话把一次提交上线 |
-| `test-support/` | Rust 测试用来指代人员、房间和单元的固定 id，与测试工具包中的相同 |
-| `scratch-database/` | 每个测试专用的 PostgreSQL 数据库，从使用方迁移器创建的模板克隆而来 |
-| `testkit/` | 使用方预加载的 TypeScript 测试工具包：测试主目录和替身 |
 | `units/` | 本仓库的部署所维护的用户单元：Cargo 构建目录清理，数据备份的快照、介质和演练，它们的定时器，以及测试台启动或分发的每个单元所运行的 slice |
 | `policy/` | 测试台自身的固定数值和文字，由 `core` 的策略加载器读取 |
 | `docs/` | 上述文档 |

@@ -207,9 +207,6 @@ languages = [
 [dependencies]
 clean = "{count} dependencies, each allowed"
 foreign = "{manifest}: {name} comes from another repository ({source}) and is no declared base library"
-foreign_dev = "{manifest}: {name} comes from another repository ({source}) and is neither a declared base library nor the test kit"
-# The testbed's test kit, which a consumer may take as a dev-dependency (docs/boundary.md, 「The crates」).
-test_kit = ["@bmo-testbed/testkit", "bmo-testbed-test-support", "bmo-testbed-scratch-database"]
 
 # The personal-data check (docs/checks.md, 「The quick checks」). A finding names the file, the line and the kind,
 # never the value.

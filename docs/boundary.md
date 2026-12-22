@@ -988,10 +988,10 @@ verb's own name, and each noun takes what that verb takes.
 | `RECEIVER_ADDRESS` | `notice` | The receiver's base address, over the one `<data root>/env/receiver.env` names |
 | `RECEIVER_TOKEN` | `notice` | The receiver's old bearer token, optional, over the one `<data root>/env/receiver.env` names; asked with only after the receiver refuses the testbed's key |
 | `BMO_SUITE_MEMORY_GB` | the suite | The fence's memory ceiling |
-| `BMO_TEST_POSTGRES` | the suite, `template`, `scratch-database` | The test database server's address; set by the suite for every process it starts |
+| `BMO_TEST_POSTGRES` | the suite, `template` | The test database server's address; set by the suite for every process it starts |
 | `BMO_TEST_TEMPLATE` | a consumer's code under test | Set by the suite where migrations are declared: the template whose pool a file claims its slot from |
 | `BMO_TEST_TEMPLATE_URL` | the declared migrate command | Set by `template make`: the database to migrate |
-| `BMO_TEST_HOME` | a consumer's code under test | Set by the test kit's test home: the file's home. A process that carries it is a test |
+| `BMO_TEST_HOME` | a consumer's code under test | Set by a consumer's own tests where they stand in a home of their own: that home. A process that carries it is a test |
 | `BMO_FULL_CHECK_DIR` | `full` | The daily whole run's tree |
 | `BMO_TESTBED_SET` | `nightly` | The set's folder, the index's, whose repositories directly in its group folders the nightly round reads as a release does, over the one the machine's testbed environment file names; none names no set |
 | `BMO_TESTBED_SET_WITH` | `nightly` | The set's checkouts kept outside its folder, paths joined by `:`, over the one the machine's testbed environment file names |
@@ -1711,7 +1711,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 ## The crates
 
 - **Each crate's package is named for its folder** after `bmo-testbed-`: `bmo-testbed-core`,
-  `bmo-testbed-scratch-database` and so on. A hosted tool's crate stands under `tools/` and is named
+  `bmo-testbed-client` and so on. A hosted tool's crate stands under `tools/` and is named
   for its tool with `-tool` after it, as its executable is: `deploy-tool`.
 - **`core`:** the lanes, the turn, the queue, the close line, the run and its result, the languages,
   memory limits, the placement, the declaration reader, the set's version names (a tree's declared
@@ -1749,25 +1749,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   the rotation and the drill.
 - **`dedupe`:** the merging of identical files (`docs/dedupe.md`): the settings, the survey and its index,
   the merge of one pair and the whole pass.
-- **`scratch-database`:** per-test databases copied from a template the migrator a test hands in
-  makes (`docs/suite.md`, 「The test database」): a scratch database, migrated or blank, dropped with
-  its guard and failing its test where it cannot be, its address and connection, and the test server's
-  address; a consumer's crate may take it as a
-  dev-dependency.
-- **`testkit`:** the TypeScript package `@bmo-testbed/testkit`, which a consumer may take as a
-  dev-dependency (`docs/suite.md`, 「The test home」):
-  - `test-stand-ins` answers the colours question on loading, and stands in for a module the consumer
-    names, refusing whatever is asked of it; it is preloaded first.
-  - `test-home` sets up the file's home from the consumer's ask, the variables to empty and remove, the
-    programs to stand in for and the directories to name, and answers the home and its `bin`;
-    the consumer's own preload calls it once.
-  - `scratch` hands a test a directory taken away as its file ends; `ids` holds the fixed ids.
 - **`tools/deploy`:** `deploy-tool`, the hosted deploy tool (「The hosted deploy tool」): each call
   read and answered by its entry: the checkout found in the registry, the verb run and its unit waited out,
   and the outcome answered.
-- **`test-support`:** the fixed ids a test names a user, a room, a message, an account, a worker and a
-  unit by, the same values as the test kit's `ids`; a consumer's crate may take it as a
-  dev-dependency.
 
 ## Versions
 

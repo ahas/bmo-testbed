@@ -1,10 +1,86 @@
 //! What the backup's tests stand on: an S3 bucket and an rclone remote stood in for by programs that keep
-//! their objects in a folder, and a plan over a root of the test's own.
+//! their objects in a folder, a plan over a root of the test's own, and a database of the test server.
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
+use bmo_testbed_backup::dump::{address_in, drop_scratch};
 use bmo_testbed_backup::settings::{Plan, Settings};
+use sqlx::postgres::PgConnection;
+use sqlx::{Connection as _, Executor as _};
+
+// The test server where BMO_TEST_POSTGRES names none: the machine's own socket.
+const SERVER: &str = "postgres:///bmo_test?host=/var/run/postgresql";
+
+/// The address of the test server's administration database.
+pub fn server() -> String {
+  let named = std::env::var("BMO_TEST_POSTGRES").ok().filter(|named| !named.is_empty());
+
+  address_in(named.as_deref().unwrap_or(SERVER), "postgres").unwrap()
+}
+
+/// Statements run as written on a connection of their own.
+pub async fn statements(address: &str, sql: &[&str]) {
+  let mut connection = PgConnection::connect(address).await.unwrap();
+
+  for one in sql {
+    connection.execute(*one).await.unwrap();
+  }
+
+  connection.close().await.unwrap();
+}
+
+fn block_on<T>(work: impl Future<Output = T>) -> T {
+  tokio::runtime::Builder::new_current_thread()
+    .enable_all()
+    .build()
+    .unwrap()
+    .block_on(work)
+}
+
+/// A blank database of the test's own, dropped when the guard goes. Its name is one the suite's sweep
+/// takes once the process in it is gone, and none the drill's.
+pub struct Database {
+  name: String,
+}
+
+impl Database {
+  pub fn blank() -> Self {
+    static MADE: AtomicU32 = AtomicU32::new(0);
+
+    let name = format!(
+      "bmo_test_{}_{}_backup{}",
+      chrono::Utc::now().timestamp(),
+      std::process::id(),
+      MADE.fetch_add(1, Ordering::SeqCst)
+    );
+
+    block_on(statements(&server(), &[&format!("CREATE DATABASE \"{name}\" TEMPLATE template0")]));
+    Self { name }
+  }
+
+  pub fn name(&self) -> &str {
+    &self.name
+  }
+
+  pub fn run(&self, sql: &[&str]) {
+    block_on(statements(&address_in(&server(), &self.name).unwrap(), sql));
+  }
+}
+
+impl Drop for Database {
+  // A database that still stands fails its test; a second panic in a failing one would abort the binary.
+  fn drop(&mut self) {
+    if let Err(why) = block_on(drop_scratch(&server(), &self.name)) {
+      if std::thread::panicking() {
+        eprintln!("{why}");
+      } else {
+        panic!("{why}");
+      }
+    }
+  }
+}
 
 // The AWS command's words the store uses, answered over a folder: one folder per bucket, a key its path.
 const AWS: &str = r#"#!/bin/sh

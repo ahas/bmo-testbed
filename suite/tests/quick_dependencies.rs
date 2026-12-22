@@ -8,15 +8,14 @@ use bmo_testbed_suite::quick::dependencies::{
 
 use crate::quick::checkout;
 
-fn origins(found: &[Dependency]) -> Vec<(&str, bool, Origin)> {
-  found.iter().map(|one| (one.name.as_str(), one.dev, one.origin.clone())).collect()
+fn origins(found: &[Dependency]) -> Vec<(&str, Origin)> {
+  found.iter().map(|one| (one.name.as_str(), one.origin.clone())).collect()
 }
 
-fn dependency(name: &str, dev: bool, origin: Origin) -> Dependency {
+fn dependency(name: &str, origin: Origin) -> Dependency {
   Dependency {
     manifest: "app/Cargo.toml".to_owned(),
     name: name.to_owned(),
-    dev,
     origin,
   }
 }
@@ -62,12 +61,12 @@ built = { path = "../../../built" }
   assert_eq!(
     found,
     [
-      ("built", false, outside("../../../built")),
-      ("far", false, outside("../../../far")),
-      ("kit", true, outside("/opt/kit")),
-      ("near", false, Origin::Inside),
-      ("real-name", false, foreign("https://example.com/other.git")),
-      ("serde", false, Origin::Registry),
+      ("built", outside("../../../built")),
+      ("far", outside("../../../far")),
+      ("kit", outside("/opt/kit")),
+      ("near", Origin::Inside),
+      ("real-name", foreign("https://example.com/other.git")),
+      ("serde", Origin::Registry),
     ]
   );
 }
@@ -89,10 +88,10 @@ fn an_entry_taken_from_the_workspace_is_read_where_the_workspace_names_it_from_i
   assert_eq!(
     found,
     [
-      ("lib", false, outside("../lib")),
-      ("real-lib", false, outside("../real")),
-      ("serde", false, Origin::Registry),
-      ("shared", false, Origin::Inside),
+      ("lib", outside("../lib")),
+      ("real-lib", outside("../real")),
+      ("serde", Origin::Registry),
+      ("shared", Origin::Inside),
     ]
   );
 }
@@ -125,45 +124,33 @@ fn a_packages_spec_is_a_registrys_a_workspaces_a_paths_or_another_repositorys() 
   assert_eq!(
     found,
     [
-      ("alias", false, Origin::Registry),
-      ("far", false, outside("../../far")),
-      ("hosted", false, foreign("owner/name")),
-      ("kit", true, outside("../../kit")),
-      ("linked", false, outside("../../linked")),
-      ("near", false, Origin::Inside),
-      ("peer", false, Origin::Registry),
-      ("plain", false, Origin::Registry),
-      ("relative", false, outside("../../relative")),
-      ("remote", false, foreign("git+https://example.com/remote.git")),
-      ("sibling", false, Origin::Inside),
+      ("alias", Origin::Registry),
+      ("far", outside("../../far")),
+      ("hosted", foreign("owner/name")),
+      ("kit", outside("../../kit")),
+      ("linked", outside("../../linked")),
+      ("near", Origin::Inside),
+      ("peer", Origin::Registry),
+      ("plain", Origin::Registry),
+      ("relative", outside("../../relative")),
+      ("remote", foreign("git+https://example.com/remote.git")),
+      ("sibling", Origin::Inside),
     ]
   );
 }
 
-// "a foreign dependency passes as a declared base library, or as a dev-dependency on the test kit"
+// "a foreign dependency passes only as a declared base library"
 #[test]
-fn a_foreign_dependency_passes_as_a_declared_base_library_or_as_a_dev_dependency_on_the_test_kit() {
+fn a_foreign_dependency_passes_only_as_a_declared_base_library() {
   let base = ["bmo-chat".to_owned()];
 
-  assert_eq!(dependency_fault(&dependency("serde", false, Origin::Registry), &base), None);
-  assert_eq!(dependency_fault(&dependency("near", false, Origin::Inside), &base), None);
-  assert_eq!(dependency_fault(&dependency("bmo-chat", false, outside("../chat")), &base), None);
+  assert_eq!(dependency_fault(&dependency("serde", Origin::Registry), &base), None);
+  assert_eq!(dependency_fault(&dependency("near", Origin::Inside), &base), None);
+  assert_eq!(dependency_fault(&dependency("bmo-chat", outside("../chat")), &base), None);
   assert_eq!(
-    dependency_fault(&dependency("bmo-testbed-test-support", true, outside("../testbed")), &base),
-    None
-  );
-  assert_eq!(
-    dependency_fault(&dependency("bmo-testbed-test-support", false, outside("../testbed")), &base)
-      .as_deref(),
+    dependency_fault(&dependency("stray", foreign("https://example.com/stray.git")), &base).as_deref(),
     Some(
-      "app/Cargo.toml: bmo-testbed-test-support comes from another repository (../testbed) and is no declared base library"
-    )
-  );
-  assert_eq!(
-    dependency_fault(&dependency("stray", true, foreign("https://example.com/stray.git")), &base)
-      .as_deref(),
-    Some(
-      "app/Cargo.toml: stray comes from another repository (https://example.com/stray.git) and is neither a declared base library nor the test kit"
+      "app/Cargo.toml: stray comes from another repository (https://example.com/stray.git) and is no declared base library"
     )
   );
 }
@@ -180,19 +167,13 @@ fn the_check_reads_every_manifest_of_a_checkout_crates_taking_shared_entries_fro
       "crates/a/Cargo.toml",
       "[package]\nname = \"a\"\n[dependencies]\nbmo-chat.workspace = true\nstray.workspace = true\nb = { path = \"../b\" }\n",
     ),
-    (
-      "crates/b/Cargo.toml",
-      "[package]\nname = \"b\"\n[dev-dependencies]\nbmo-testbed-scratch-database = { path = \"../../../testbed/scratch-database\" }\n",
-    ),
-    (
-      "web/package.json",
-      "{ \"devDependencies\": { \"@bmo-testbed/testkit\": \"file:../../testbed/testkit\" }, \"dependencies\": { \"left\": \"^1\" } }\n",
-    ),
+    ("crates/b/Cargo.toml", "[package]\nname = \"b\"\n"),
+    ("web/package.json", "{ \"dependencies\": { \"left\": \"^1\" } }\n"),
     ("broken/package.json", "{ not json"),
   ]);
   let found = checkout_dependencies(dir.path(), &["bmo-chat".to_owned()]);
 
-  assert_eq!(found.dependencies, 6);
+  assert_eq!(found.dependencies, 4);
   assert_eq!(found.findings.len(), 2);
   assert!(found.findings[0].starts_with("broken/package.json: "));
   // The `stray` path is written in the workspace manifest, which the member only takes, so it is

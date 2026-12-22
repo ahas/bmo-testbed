@@ -513,44 +513,6 @@ fn a_path_under_home_is_refused_where_no_home_is_named() {
   assert_eq!(repository.path(Path::new("/srv/data"), &env), Ok(PathBuf::from("/srv/data")));
 }
 
-// "this repository's own declaration reads"
-#[test]
-fn this_repositorys_own_declaration_reads() {
-  let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-
-  let repository = Repository::read(here).unwrap();
-  let declaration = &repository.declaration;
-
-  assert_eq!(canonical(&repository.root), canonical(&here.join("..")));
-  assert_eq!(repository.name(), "bmo-testbed");
-  assert_eq!(
-    declaration.test.languages().iter().map(|language| language.name()).collect::<Vec<_>>(),
-    ["cargo", "bun"]
-  );
-  assert!(declaration.test.database.is_some());
-  assert_eq!(
-    declaration.check.quick,
-    [
-      QuickCheck::Dashes,
-      QuickCheck::Language,
-      QuickCheck::Layout,
-      QuickCheck::Dependencies,
-      QuickCheck::CargoProfile,
-      QuickCheck::SharedVersions,
-      QuickCheck::PersonalData
-    ]
-  );
-  assert_eq!(
-    declaration.check.shared_versions.as_ref().map(|shared| shared.repository.as_str()),
-    Some("bmo-chat")
-  );
-  assert_eq!(
-    declaration.build.binaries.as_deref(),
-    Some(&["bmo-testbed".to_owned(), "deploy-tool".to_owned()][..])
-  );
-  assert!(declaration.deploy.root.is_some());
-}
-
 // "the language check and its ledger are read under their earlier names too, and both ledger keys at once
 // are refused"
 #[test]

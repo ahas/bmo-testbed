@@ -247,9 +247,7 @@
   dependency list. A registry crate or package passes, and so does one inside the repository. One
   from another repository, named by a path outside the root, by git, or by a package spec naming no
   registry, passes only where the crate or package it names, a renamed one by its own name, is among
-  the declared base libraries, or where it is a dev-dependency on the testbed's test kit: the
-  package `@bmo-testbed/testkit`, or the crates `bmo-testbed-test-support` and
-  `bmo-testbed-scratch-database` (`docs/boundary.md`, 「The crates」).
+  the declared base libraries.
 - **What `base_libraries` is not:** the declaration's `upstreams` name the repositories whose major
   changes run this repository's suite (`docs/suite.md`, 「The dependents of a major change」); the
   `dependencies` check reads `base_libraries` alone.

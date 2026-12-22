@@ -28,8 +28,6 @@ toml.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-# The test server's address.
-bmo-testbed-scratch-database = { path = "../scratch-database" }
 tempfile.workspace = true
 
 [[test]]

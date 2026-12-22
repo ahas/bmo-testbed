@@ -18,7 +18,7 @@ and a release-based deployment of a repository onto the machine it runs on.
 - **It is an upstream:** a harness takes it as its first entry point through its MCP server and the
   `bmo-testbed` skill, with nothing else running.
 - **It depends on no other repository** but the base libraries `bmo-chat`, `bmo-chat-client`,
-  `bmo-app-service`, `bmo-console-face`, `bmo-text` and `bmo-ui`, and a consumer may take its test kit as a dev-dependency.
+  `bmo-app-service`, `bmo-console-face`, `bmo-text` and `bmo-ui`.
 
 ## Documents
 
@@ -55,9 +55,6 @@ and a release-based deployment of a repository onto the machine it runs on.
 | `service/` | The HTTP service over the record and the lanes, with its event stream |
 | `plugin/` | The harness plugin: the MCP server's tools, the OpenAPI document and the `bmo-testbed` skill |
 | `tools/` | The tools the tool host runs, each a crate beside its manifest and input schema: `deploy`, which puts a commit live for a harness's session |
-| `test-support/` | The fixed ids a Rust test names its people, rooms and units by, the same as the test kit's |
-| `scratch-database/` | Per-test PostgreSQL databases cloned from a template a consumer's migrator makes |
-| `testkit/` | The TypeScript test kit a consumer preloads: the test home and the stand-ins |
 | `units/` | The user units this repository's deployment keeps: the Cargo build directory's prune, the data backup's snapshot, media and drill, the merging of identical files, their timers, and the slices every unit the testbed starts or ships runs in |
 | `policy/` | The testbed's own fixed numbers and words, read by `core`'s policy loader |
 | `docs/` | The documents above |

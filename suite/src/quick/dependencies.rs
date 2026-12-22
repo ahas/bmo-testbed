@@ -1,7 +1,6 @@
 //! The dependency check (docs/checks.md, 「The quick checks」): every dependency a manifest of the checkout
 //! names is one the declaration allows. A registry crate or package passes, and so does one inside the
-//! repository; one from another repository passes only where it is a declared base library, or a
-//! dev-dependency on the testbed's test kit.
+//! repository; one from another repository passes only where it is a declared base library.
 //!
 //! A crate's manifest is read by the TOML reader and a package's by the JSON reader. A package's version
 //! spec is npm's own short syntax, told apart here by its leading word alone: a protocol, a path or a
@@ -16,19 +15,12 @@ use serde_json::Value;
 
 use super::files::{checkout_files_where, read_text};
 
-// The tables of a crate's manifest naming what it depends on, at its top and under each `[target.…]`,
-// each with whether it names dev-dependencies.
-const CARGO_TABLES: [(&str, bool); 3] =
-  [("dependencies", false), ("dev-dependencies", true), ("build-dependencies", false)];
+// The tables of a crate's manifest naming what it depends on, at its top and under each `[target.…]`.
+const CARGO_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
-// The lists of a package's manifest naming what it depends on, each with whether it names
-// dev-dependencies.
-const PACKAGE_LISTS: [(&str, bool); 4] = [
-  ("dependencies", false),
-  ("devDependencies", true),
-  ("optionalDependencies", false),
-  ("peerDependencies", false),
-];
+// The lists of a package's manifest naming what it depends on.
+const PACKAGE_LISTS: [&str; 4] =
+  ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
 
 /// Where a dependency comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,13 +35,11 @@ pub enum Origin {
   Foreign(String),
 }
 
-/// One dependency a manifest names: the manifest, the name it is known by, whether it is a
-/// dev-dependency, and where it comes from.
+/// One dependency a manifest names: the manifest, the name it is known by and where it comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dependency {
   pub manifest: String,
   pub name: String,
-  pub dev: bool,
   pub origin: Origin,
 }
 
@@ -123,22 +113,18 @@ pub fn cargo_dependencies(
   table: &toml::Table,
   shared: Option<(&str, &toml::Table)>,
 ) -> Vec<Dependency> {
-  let at_top = CARGO_TABLES.iter().filter_map(|(name, dev)| table.get(*name).map(|one| (one, *dev)));
+  let at_top = CARGO_TABLES.iter().filter_map(|name| table.get(*name));
   let per_target = table
     .get("target")
     .and_then(toml::Value::as_table)
     .into_iter()
     .flat_map(|targets| targets.values())
-    .flat_map(|target| {
-      CARGO_TABLES
-        .iter()
-        .filter_map(move |(name, dev)| target.get(*name).map(|one| (one, *dev)))
-    });
+    .flat_map(|target| CARGO_TABLES.iter().filter_map(move |name| target.get(*name)));
 
   at_top
     .chain(per_target)
-    .filter_map(|(listed, dev)| listed.as_table().map(|listed| (listed, dev)))
-    .flat_map(|(listed, dev)| {
+    .filter_map(toml::Value::as_table)
+    .flat_map(|listed| {
       listed.iter().map(move |(key, entry)| {
         // A dependency renamed, in the manifest or in the workspace entry it takes, is known by the
         // package it names.
@@ -162,7 +148,6 @@ pub fn cargo_dependencies(
         Dependency {
           manifest: written,
           name: name.to_owned(),
-          dev,
           origin: cargo_origin(folder, key, entry, shared),
         }
       })
@@ -201,12 +186,11 @@ fn package_origin(folder: &str, spec: &str) -> Origin {
 pub fn package_dependencies(manifest: &str, folder: &str, package: &Value) -> Vec<Dependency> {
   PACKAGE_LISTS
     .iter()
-    .filter_map(|(list, dev)| package[*list].as_object().map(|listed| (listed, *dev)))
-    .flat_map(|(listed, dev)| {
+    .filter_map(|list| package[*list].as_object())
+    .flat_map(|listed| {
       listed.iter().map(move |(name, spec)| Dependency {
         manifest: manifest.to_owned(),
         name: name.clone(),
-        dev,
         origin: package_origin(folder, spec.as_str().unwrap_or_default()),
       })
     })
@@ -214,22 +198,19 @@ pub fn package_dependencies(manifest: &str, folder: &str, package: &Value) -> Ve
 }
 
 /// The fault in one dependency, where the declaration does not allow it: one from another repository
-/// that is no declared base library, nor a dev-dependency on the test kit.
+/// that is no declared base library.
 pub fn dependency_fault(dependency: &Dependency, base_libraries: &[String]) -> Option<String> {
   let words = &QUICK_CHECKS.dependencies;
   let (Origin::Foreign(source) | Origin::Outside(source)) = &dependency.origin else {
     return None;
   };
-  let known = |names: &[String]| names.contains(&dependency.name);
 
-  if known(base_libraries) || (dependency.dev && known(&words.test_kit)) {
+  if base_libraries.contains(&dependency.name) {
     return None;
   }
 
-  let line = if dependency.dev { &words.foreign_dev } else { &words.foreign };
-
   Some(fill_marks(
-    line,
+    &words.foreign,
     &[("manifest", &dependency.manifest), ("name", &dependency.name), ("source", source)],
   ))
 }

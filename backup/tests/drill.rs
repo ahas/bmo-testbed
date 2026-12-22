@@ -3,47 +3,29 @@
 //! restoring it and matching every count, and a count that differs failing the drill.
 
 use bmo_testbed_backup::drill::drill;
-use bmo_testbed_backup::dump::address_in;
 use bmo_testbed_backup::manifest::Manifest;
 use bmo_testbed_backup::outcome::Voice;
 use bmo_testbed_backup::policy::BACKUP;
 use bmo_testbed_backup::snapshot::{slot_of, snapshot};
-use bmo_testbed_scratch_database::{SCRATCH, Scratch, test_address};
+use sqlx::Connection as _;
 use sqlx::postgres::PgConnection;
-use sqlx::{Connection as _, Executor as _};
 
-use crate::stand::Ground;
+use crate::stand::{Database, Ground, server, statements};
 
-fn server() -> String {
-  address_in(&test_address(), &SCRATCH.server.admin_database).unwrap()
-}
+// A database of the test's own, with rows in two schemas; dropped when the guard goes.
+fn source() -> Database {
+  let database = Database::blank();
 
-async fn statements(address: &str, sql: &[&str]) {
-  let mut connection = PgConnection::connect(address).await.unwrap();
-
-  for one in sql {
-    connection.execute(*one).await.unwrap();
-  }
-
-  connection.close().await.unwrap();
-}
-
-// A blank database of the test's own, with rows in two schemas; dropped when the guard goes.
-async fn source() -> Scratch {
-  let scratch = Scratch::blank().await;
-
-  for sql in [
+  database.run(&[
     "CREATE TABLE notes (id serial PRIMARY KEY, body text)",
     "INSERT INTO notes (body) SELECT 'line ' || n FROM generate_series(1, 25) n",
     "CREATE SCHEMA side",
     "CREATE TABLE side.\"Mixed Case\" (id int)",
     "INSERT INTO side.\"Mixed Case\" VALUES (1), (2), (3)",
     "CREATE TABLE empty (id int)",
-  ] {
-    scratch.run(sql, vec![]).await;
-  }
+  ]);
 
-  scratch
+  database
 }
 
 fn manifest_at(path: std::path::PathBuf) -> Manifest {
@@ -52,9 +34,7 @@ fn manifest_at(path: std::path::PathBuf) -> Manifest {
 
 #[test]
 fn a_snapshot_is_sent_whole_and_the_drill_restores_every_count() {
-  // The source's connections stay on the runtime that opened them until it is dropped, at the test's end.
-  let opened = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-  let source = opened.block_on(source());
+  let source = source();
 
   let ground = Ground::new();
 

@@ -17,7 +17,7 @@
 - **업스트림입니다.** 하네스는 다른 것을 아무것도 띄우지 않은 상태에서 MCP 서버와 `bmo-testbed` 스킬을 통해 이를
   첫 진입점으로 삼습니다.
 - **다른 저장소에는 의존하지 않습니다.** 예외는 기반 라이브러리인 `bmo-chat`, `bmo-chat-client`,
-  `bmo-app-service`, `bmo-console-face`, `bmo-text`, `bmo-ui`뿐이며, 소비하는 쪽은 테스트 키트를 dev-dependency로 가져갈 수 있습니다.
+  `bmo-app-service`, `bmo-console-face`, `bmo-text`, `bmo-ui`뿐입니다.
 
 ## 문서
 
@@ -47,9 +47,6 @@
 | `service/` | 기록과 레인 위의 HTTP 서비스와 그 이벤트 스트림 |
 | `plugin/` | 하네스 플러그인: MCP 서버의 도구, OpenAPI 문서, `bmo-testbed` 스킬 |
 | `tools/` | 도구 호스트가 실행하는 도구. 각각 매니페스트와 입력 스키마를 곁들인 크레이트이며, `deploy`는 하네스 세션을 위해 커밋을 라이브에 올립니다 |
-| `test-support/` | Rust 테스트가 사람, 방, 유닛을 가리킬 때 쓰는 고정 id. 테스트 키트의 것과 같습니다 |
-| `scratch-database/` | 소비자의 마이그레이터가 만든 템플릿에서 복제하는 테스트별 PostgreSQL 데이터베이스 |
-| `testkit/` | 소비자가 미리 불러오는 TypeScript 테스트 키트: 테스트 홈과 대역들 |
 | `units/` | 이 저장소의 배포가 관리하는 사용자 유닛: Cargo 빌드 디렉터리 정리, 데이터 백업의 스냅샷·미디어·훈련, 각 타이머, 그리고 테스트베드가 시작하거나 배포하는 모든 유닛이 도는 slice |
 | `policy/` | `core`의 정책 로더가 읽는 테스트베드 자체의 고정 수치와 문구 |
 | `docs/` | 위의 문서들 |

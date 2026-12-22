@@ -109,8 +109,6 @@ pub struct Layout {
 pub struct Dependencies {
   pub clean: String,
   pub foreign: String,
-  pub foreign_dev: String,
-  pub test_kit: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
