@@ -548,14 +548,16 @@
       pass's counts as moved whole.
     - In the root lock, the lines of a path package count for nothing but a dependency resolved to another
       version.
-    - Where that cannot be told (a commit or a lock that does not read, a lock differing outside its packages),
-      the change is checked whole.
+    - Where a root lock does not read, or differs outside its packages, the change is checked whole.
+    - Where a repository outside cannot be told (a commit or a manifest that does not read), every crate of the
+      change counts as reached.
     - A declared sibling tree that moved, or a repository read that came or went, leaves no pass to stand on. A
       pass that recorded no repositories tells only whether a tree moved, and counts every crate as reached.
   - Where the declaration, a test language's root configuration or the Cargo workspace's own (its root
     manifest, its toolchain, format and lint files, anything under `.cargo/`) differs, the change is
-    checked whole. A root lock the declaration or a manifest names as read, or that the passed run's change
-    never covered, counts as a differing path of that kind.
+    checked whole. A root lock the declaration or a manifest names as read, one the passed run's change
+    never covered, or one judged against a pass that recorded no repositories counts as a differing path of that
+    kind.
   - The heading names the passed commit. `--whole` checks every change whole.
   - A set placed on another machine is narrowed by what the placing machine read, handed on with it; a placed
     machine handed nothing, or too much to hand on, checks whole.
