@@ -1447,6 +1447,14 @@ fn a_failed_crate_test_runs_once_more_by_name_and_no_other_failure_does() {
   let edited = FAILED_ONCE.replace("-p part --lib", "-p service --test service");
 
   assert_eq!(run_twice("tests/service.rs", &[(101, edited.as_str()), (0, PASSED)]).1, 1);
+
+  // A target's own root file, `main.rs`, is that target's test file.
+  for (file, target) in [("tests/sign_in/main.rs", "sign_in"), ("part/tests/main.rs", "main")] {
+    let failed = FAILED_ONCE.replace("--lib", &format!("--test {target}"));
+
+    assert_eq!(run_twice(file, &[(101, failed.as_str()), (0, PASSED)]).1, 1, "{file}");
+    assert_eq!(run_twice("part/src/lib.rs", &[(101, failed.as_str()), (0, PASSED)]).1, 2, "{file}");
+  }
 }
 
 // The check's test file steps alone over the two-package checkout, their runs answered in turn.

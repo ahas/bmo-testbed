@@ -154,9 +154,11 @@ fn edits_a_failed_test(path: &str, names: &[String], failed_binaries: &[&str]) -
     return false;
   }
 
+  let folder = path.parent().and_then(Path::file_name).and_then(|name| name.to_str());
   let stem = match path.file_stem().and_then(|stem| stem.to_str()) {
-    Some("main") | None => return false,
-    Some("mod") => path.parent().and_then(Path::file_name).and_then(|name| name.to_str()),
+    // `tests/<dir>/main.rs` is the root of the target `<dir>`, `tests/main.rs` of the target `main`.
+    Some("main") => folder.filter(|name| *name != "tests").or(Some("main")),
+    Some("mod") => folder,
     stem => stem,
   };
   let Some(stem) = stem else { return false };
