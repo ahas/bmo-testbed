@@ -2,7 +2,8 @@ use std::path::Path;
 use std::process::Command;
 
 use bmo_testbed_core::cargo_lock::{
-  Aligned, Alignment, Declined, PathMove, align_path_packages, holds_lock, path_moves,
+  Aligned, Alignment, Declined, Mend, PathMove, align_path_packages, holds_lock, mend_lock,
+  moved_externals, path_moves,
 };
 use bmo_testbed_core::policy::suite::SUITE;
 
@@ -293,4 +294,102 @@ fn a_resolution_failing_by_both_roads_says_both_and_leaves_the_lock_as_it_stood(
   assert!(declined.why.contains("no matching package"), "{}", declined.why);
   assert!(declined.why.contains("failed to get"), "{}", declined.why);
   assert_eq!(std::fs::read_to_string(app.join("Cargo.lock")).unwrap(), held);
+}
+
+// The line of a lock entry for a package of the fixture registry.
+fn registered(name: &str, version: &str) -> String {
+  format!(
+    "\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{UNFETCHED_SUM}\"\n"
+  )
+}
+
+// The workspace of `unfetched_workspace`, its registry also naming `sample-new` at 1.0.0 and 1.1.0, its dependency
+// now asking for `requirement` of it, and its lock holding `held` of it where given.
+fn growing_workspace(
+  root: &Path,
+  requirement: &str,
+  held: Option<&str>,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+  let (app, home) = unfetched_workspace(root);
+  let index = ["1.0.0", "1.1.0"]
+    .map(|version| {
+      format!(
+        "{{\"name\":\"sample-new\",\"vers\":\"{version}\",\"deps\":[],\"cksum\":\"{UNFETCHED_SUM}\",\"features\":{{}},\"yanked\":false}}\n"
+      )
+    })
+    .concat();
+  let manifest = root.join("dep/Cargo.toml");
+  let text = std::fs::read_to_string(&manifest).unwrap();
+
+  std::fs::write(root.join("registry/index/sa/mp/sample-new"), index).unwrap();
+  std::fs::write(manifest, format!("{text}\n[dependencies]\nsample-new = \"{requirement}\"\n")).unwrap();
+
+  if let Some(held) = held {
+    let lock = std::fs::read_to_string(app.join("Cargo.lock")).unwrap();
+    let lock = lock.replace(
+      "name = \"sample-dep\"\nversion = \"0.1.0\"\n",
+      "name = \"sample-dep\"\nversion = \"0.1.0\"\ndependencies = [\n \"sample-new\",\n]\n",
+    );
+
+    std::fs::write(app.join("Cargo.lock"), lock + &registered("sample-new", held)).unwrap();
+  }
+
+  (app, home)
+}
+
+#[test]
+fn a_mended_lock_stays_and_a_new_package_enters_at_the_changed_repositorys_version() {
+  let dir = tempfile::tempdir().unwrap();
+  let (app, home) = growing_workspace(dir.path(), "1", None);
+  let reference = format!("{HEADER}{}", registered("sample-new", "1.0.0"));
+
+  let mend = mend_lock(&app, &cargo_at(&home), &[&reference]);
+  let Mend::Mended(mended) = &mend else { panic!("not mended: {mend:?}") };
+
+  assert_eq!(mended.packages, ["sample-new 1.0.0 added"]);
+
+  let lock = std::fs::read_to_string(app.join("Cargo.lock")).unwrap();
+
+  assert!(lock.contains("name = \"sample-new\"\nversion = \"1.0.0\""), "{lock}");
+  assert_eq!(mend_lock(&app, &cargo_at(&home), &[&reference]), Mend::Unneeded);
+}
+
+#[test]
+fn a_lock_missing_a_dependency_entry_alone_gains_that_line() {
+  let dir = tempfile::tempdir().unwrap();
+  let app = workspace(dir.path(), "0.1.0", &lock("0.1.0", ""));
+  let whole = std::fs::read_to_string(app.join("Cargo.lock")).unwrap();
+
+  std::fs::write(app.join("Cargo.lock"), whole.replace("dependencies = [\n \"sample-dep\",\n]\n", ""))
+    .unwrap();
+
+  let mend = mend_lock(&app, &cargo, &[]);
+
+  assert!(matches!(&mend, Mend::Mended(mended) if mended.packages.is_empty()), "{mend:?}");
+  assert_eq!(std::fs::read_to_string(app.join("Cargo.lock")).unwrap(), whole);
+}
+
+#[test]
+fn a_lock_that_would_move_a_locked_package_is_left_byte_for_byte() {
+  let dir = tempfile::tempdir().unwrap();
+  let (app, home) = growing_workspace(dir.path(), "1.1", Some("1.0.0"));
+  let held = std::fs::read_to_string(app.join("Cargo.lock")).unwrap();
+  let reference = format!("{HEADER}{}", registered("sample-new", "1.1.0"));
+
+  let mend = mend_lock(&app, &cargo_at(&home), &[&reference]);
+
+  assert!(matches!(&mend, Mend::Unmendable(left) if left.why.contains("sample-new")), "{mend:?}");
+  assert_eq!(std::fs::read_to_string(app.join("Cargo.lock")).unwrap(), held);
+}
+
+#[test]
+fn a_package_that_left_or_entered_has_not_moved_and_one_replaced_has() {
+  let before = lock("0.1.0", REGISTRY);
+  let moved = |after: &str| moved_externals(&before, after).unwrap();
+
+  assert!(moved(&lock("0.2.0", "")).is_empty());
+  assert!(
+    moved(&lock("0.1.0", &(REGISTRY.to_owned() + &registered("sample-registry", "2.0.0")))).is_empty()
+  );
+  assert_eq!(moved(&lock("0.1.0", &REGISTRY.replace("1.0.0", "1.0.1"))), ["sample-registry"]);
 }

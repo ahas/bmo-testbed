@@ -17,11 +17,16 @@ fn dependency(name: &str, origin: Origin) -> Dependency {
     manifest: "app/Cargo.toml".to_owned(),
     name: name.to_owned(),
     origin,
+    dev: false,
   }
 }
 
 fn foreign(source: &str) -> Origin {
   Origin::Foreign(source.to_owned())
+}
+
+fn inside(folder: &str) -> Origin {
+  Origin::Inside(Some(folder.to_owned()))
 }
 
 fn outside(path: &str) -> Origin {
@@ -64,7 +69,7 @@ built = { path = "../../../built" }
       ("built", outside("../../../built")),
       ("far", outside("../../../far")),
       ("kit", outside("/opt/kit")),
-      ("near", Origin::Inside),
+      ("near", inside("crates/near")),
       ("real-name", foreign("https://example.com/other.git")),
       ("serde", Origin::Registry),
     ]
@@ -91,7 +96,7 @@ fn an_entry_taken_from_the_workspace_is_read_where_the_workspace_names_it_from_i
       ("lib", outside("../lib")),
       ("real-lib", outside("../real")),
       ("serde", Origin::Registry),
-      ("shared", Origin::Inside),
+      ("shared", inside("crates/shared")),
     ]
   );
 }
@@ -129,12 +134,12 @@ fn a_packages_spec_is_a_registrys_a_workspaces_a_paths_or_another_repositorys() 
       ("hosted", foreign("owner/name")),
       ("kit", outside("../../kit")),
       ("linked", outside("../../linked")),
-      ("near", Origin::Inside),
+      ("near", inside("near")),
       ("peer", Origin::Registry),
       ("plain", Origin::Registry),
       ("relative", outside("../../relative")),
       ("remote", foreign("git+https://example.com/remote.git")),
-      ("sibling", Origin::Inside),
+      ("sibling", Origin::Inside(None)),
     ]
   );
 }
@@ -145,7 +150,7 @@ fn a_foreign_dependency_passes_only_as_a_declared_base_library() {
   let base = ["bmo-chat".to_owned()];
 
   assert_eq!(dependency_fault(&dependency("serde", Origin::Registry), &base), None);
-  assert_eq!(dependency_fault(&dependency("near", Origin::Inside), &base), None);
+  assert_eq!(dependency_fault(&dependency("near", Origin::Inside(None)), &base), None);
   assert_eq!(dependency_fault(&dependency("bmo-chat", outside("../chat")), &base), None);
   assert_eq!(
     dependency_fault(&dependency("stray", foreign("https://example.com/stray.git")), &base).as_deref(),

@@ -27,8 +27,9 @@ const PACKAGE_LISTS: [&str; 4] =
 pub enum Origin {
   /// A registry's crate or package.
   Registry,
-  /// A folder of this repository, or another package of its workspace.
-  Inside,
+  /// A folder of this repository, by its path from the root, or none for another package of its
+  /// workspace named by no path.
+  Inside(Option<String>),
   /// Another repository, by a path leading outside this root: a sibling checkout a build reads.
   Outside(String),
   /// Another repository, by what names it: a git address, a package spec naming no registry.
@@ -41,6 +42,8 @@ pub struct Dependency {
   pub manifest: String,
   pub name: String,
   pub origin: Origin,
+  /// Whether a development list alone names it here.
+  pub dev: bool,
 }
 
 fn joined(folder: &str, path: &str) -> String {
@@ -75,7 +78,7 @@ fn path_origin(folder: &str, path: &str) -> Origin {
   let from_root = if path.starts_with(['/', '~']) { None } else { normal(&joined(folder, path)) };
 
   match from_root {
-    Some(_) => Origin::Inside,
+    Some(folder) => Origin::Inside(Some(folder)),
     None => Origin::Outside(path.to_owned()),
   }
 }
@@ -113,18 +116,18 @@ pub fn cargo_dependencies(
   table: &toml::Table,
   shared: Option<(&str, &toml::Table)>,
 ) -> Vec<Dependency> {
-  let at_top = CARGO_TABLES.iter().filter_map(|name| table.get(*name));
+  let at_top = CARGO_TABLES.iter().filter_map(|name| Some((*name, table.get(*name)?)));
   let per_target = table
     .get("target")
     .and_then(toml::Value::as_table)
     .into_iter()
     .flat_map(|targets| targets.values())
-    .flat_map(|target| CARGO_TABLES.iter().filter_map(move |name| target.get(*name)));
+    .flat_map(|target| CARGO_TABLES.iter().filter_map(move |name| Some((*name, target.get(*name)?))));
 
   at_top
     .chain(per_target)
-    .filter_map(toml::Value::as_table)
-    .flat_map(|listed| {
+    .filter_map(|(list, listed)| Some((list == "dev-dependencies", listed.as_table()?)))
+    .flat_map(|(dev, listed)| {
       listed.iter().map(move |(key, entry)| {
         // A dependency renamed, in the manifest or in the workspace entry it takes, is known by the
         // package it names.
@@ -149,6 +152,7 @@ pub fn cargo_dependencies(
           manifest: written,
           name: name.to_owned(),
           origin: cargo_origin(folder, key, entry, shared),
+          dev,
         }
       })
     })
@@ -158,7 +162,7 @@ pub fn cargo_dependencies(
 // Where a package's version spec, written in a manifest in `folder`, comes from.
 fn package_origin(folder: &str, spec: &str) -> Origin {
   if spec.starts_with("workspace:") {
-    return Origin::Inside;
+    return Origin::Inside(None);
   }
 
   for protocol in ["file:", "link:", "portal:"] {
@@ -186,12 +190,13 @@ fn package_origin(folder: &str, spec: &str) -> Origin {
 pub fn package_dependencies(manifest: &str, folder: &str, package: &Value) -> Vec<Dependency> {
   PACKAGE_LISTS
     .iter()
-    .filter_map(|list| package[*list].as_object())
-    .flat_map(|listed| {
+    .filter_map(|list| Some((*list == "devDependencies", package[*list].as_object()?)))
+    .flat_map(|(dev, listed)| {
       listed.iter().map(move |(name, spec)| Dependency {
         manifest: manifest.to_owned(),
         name: name.clone(),
         origin: package_origin(folder, spec.as_str().unwrap_or_default()),
+        dev,
       })
     })
     .collect()
@@ -283,28 +288,34 @@ fn checkout_manifests(root: &Path) -> (Vec<Dependency>, DependencyFindings) {
     }
   }
 
-  for (folder, table) in &crates {
-    // The workspace a crate takes shared entries from: the nearest folder at or above its own whose
-    // manifest declares one.
-    let mut above = Some(folder.as_str());
-    let mut shared = None;
-
-    while let Some(at) = above {
-      if let Some(table) = crates
-        .get(at)
-        .and_then(|manifest| manifest.get("workspace"))
-        .and_then(|workspace| workspace.get("dependencies"))
-        .and_then(toml::Value::as_table)
-      {
-        shared = Some((at, table));
-        break;
-      }
-
-      above = (!at.is_empty()).then(|| folder_of(at));
-    }
-
-    dependencies.extend(cargo_dependencies(&joined(folder, "Cargo.toml"), folder, table, shared));
+  for folder in crates.keys() {
+    dependencies.extend(crate_dependencies(&crates, folder));
   }
 
   (dependencies, found)
+}
+
+/// Every dependency the crate in `folder` names, among the manifests of one repository by their folders.
+pub(crate) fn crate_dependencies(crates: &BTreeMap<String, toml::Table>, folder: &str) -> Vec<Dependency> {
+  let Some(table) = crates.get(folder) else {
+    return Vec::new();
+  };
+  // The workspace a crate takes shared entries from: the nearest folder at or above its own whose
+  // manifest declares one.
+  let mut above = Some(folder);
+  let mut shared = None;
+
+  while let Some(at) = above {
+    if let Some((at, table)) = crates
+      .get_key_value(at)
+      .and_then(|(at, manifest)| Some((at, manifest.get("workspace")?.get("dependencies")?.as_table()?)))
+    {
+      shared = Some((at.as_str(), table));
+      break;
+    }
+
+    above = (!at.is_empty()).then(|| folder_of(at));
+  }
+
+  cargo_dependencies(&joined(folder, "Cargo.toml"), folder, table, shared)
 }

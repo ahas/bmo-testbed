@@ -19,3 +19,18 @@ unstarted = "  not run  {name} (exit {code})"
 passed_all = "dependents: every consumer passed ({count})"
 failed_some = "dependents: {failed} of {count} consumers failed"
 unstarted_some = "dependents: {unstarted} of {count} consumers did not run, and none failed"
+
+# The consumer check: the repositories whose builds read a changed crate by a path.
+[consumers]
+no_repository = "{manifest} names {name} by a path that stands in no git repository"
+
+# A consumer's lock brought to what it builds against.
+[mend]
+mended = "cargo: {lock}: lock mended: {packages}"
+mended_entries = "cargo: {lock}: lock mended, its dependency entries alone"
+added = "{name} {version} added"
+removed = "{name} {version} removed"
+unmendable = "cargo: {lock}: lock cannot be mended: {why}"
+unread = "the lock could not be read: {why}"
+moved = "it would move locked packages: {names}"
+off_reference = "{name} {version} would enter it, and the changed repositories' locks hold no version to take in its place"

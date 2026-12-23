@@ -22,9 +22,30 @@ pub struct LineWords {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ConsumerWords {
+  pub no_repository: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MendWords {
+  pub mended: String,
+  pub mended_entries: String,
+  pub added: String,
+  pub removed: String,
+  pub unmendable: String,
+  pub unread: String,
+  pub moved: String,
+  pub off_reference: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Dependents {
   pub registry: String,
   pub lines: LineWords,
+  pub consumers: ConsumerWords,
+  pub mend: MendWords,
 }
 
 super::part!(pub DEPENDENTS: Dependents = "dependents.toml");

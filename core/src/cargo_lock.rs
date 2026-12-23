@@ -7,13 +7,17 @@
 //! path packages alone moved, and the lock is put back byte for byte otherwise, with why said on one line, so
 //! every package from a registry or a git source stays held as it stood. Once the command ends the lock is
 //! put back as it was found, so the checkout's tracked lock never changes under it.
+//!
+//! A consumer's lock is mended and kept instead (`mend_lock`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use semver::Version;
 use toml::{Table, Value};
 
+use crate::policy::dependents::DEPENDENTS;
 use crate::policy::suite::SUITE;
 use crate::policy::{fill_marks, fill_shown};
 
@@ -251,8 +255,8 @@ enum Road {
 impl Road {
   fn args(self) -> &'static [&'static str] {
     match self {
-      Self::Offline => &["update", "--workspace", "--offline"],
-      Self::Online => &["update", "--workspace"],
+      Self::Offline => &["--offline"],
+      Self::Online => &[],
     }
   }
 
@@ -266,13 +270,17 @@ impl Road {
   }
 }
 
-// Cargo's resolution of the workspace `dir` against its lock with no package freed to move, by `road`: the path
+// The resolution that frees no package to move.
+const WORKSPACE: [&str; 2] = ["update", "--workspace"];
+
+// Cargo's resolution of the workspace `dir` against its lock, `update` its words, by `road`: the path
 // packages are read from their manifests as every resolution reads them, the rest stays as the lock holds it,
 // and no package's source is fetched; offline the registry's index comes from the machine's cache alone. None
 // where it passed, why otherwise.
-fn resolve(dir: &Path, cargo: &dyn Fn() -> Command, road: Road) -> Option<String> {
+fn resolve(dir: &Path, cargo: &dyn Fn() -> Command, update: &[&str], road: Road) -> Option<String> {
   let words = &SUITE.cargo;
   let resolved = cargo()
+    .args(update)
     .args(road.args())
     .current_dir(dir)
     .stdin(Stdio::null())
@@ -302,8 +310,9 @@ fn resolve_by_road(
   lock: &Path,
   found: &[u8],
   cargo: &dyn Fn() -> Command,
+  update: &[&str],
 ) -> Option<String> {
-  let offline = resolve(dir, cargo, Road::Offline)?;
+  let offline = resolve(dir, cargo, update, Road::Offline)?;
   let netless = args
     .iter()
     .take_while(|word| *word != "--")
@@ -317,7 +326,7 @@ fn resolve_by_road(
     let _ = std::fs::write(lock, found);
   }
 
-  let online = resolve(dir, cargo, Road::Online)?;
+  let online = resolve(dir, cargo, update, Road::Online)?;
 
   Some(fill_marks(&SUITE.cargo.path_retried, &[("offline", &offline), ("online", &online)]))
 }
@@ -355,7 +364,7 @@ pub fn align_path_packages(dir: &Path, args: &[String], cargo: &dyn Fn() -> Comm
     Ok(before) => before,
     Err(why) => return declined(&lock, fill_shown(&words.path_unread, &[("why", &why)])),
   };
-  let unresolved = resolve_by_road(dir, args, &lock, &before, cargo);
+  let unresolved = resolve_by_road(dir, args, &lock, &before, cargo, &WORKSPACE);
   let after = std::fs::read(&lock).unwrap_or_default();
 
   if unresolved.is_none() && after == before {
@@ -380,6 +389,254 @@ pub fn align_path_packages(dir: &Path, args: &[String], cargo: &dyn Fn() -> Comm
       }
 
       declined(&lock, unresolved.unwrap_or_else(|| words.path_beyond.clone()))
+    }
+  }
+}
+
+// The packages a lock holds from a registry or a git source: by name, each version with its source.
+type Externals = BTreeMap<String, BTreeSet<(String, String)>>;
+
+fn externals(lock: &str) -> Option<Externals> {
+  let lock: Table = lock.parse().ok()?;
+  let mut found = Externals::new();
+
+  for package in split_packages(&lock)?.0 {
+    let field = |key: &str| package.get(key)?.as_str().map(str::to_owned);
+
+    found.entry(field("name")?).or_default().insert((field("version")?, field("source")?));
+  }
+
+  Some(found)
+}
+
+// The entries of `of` that `without` does not hold, each as its name, version and source.
+fn beyond<'a>(of: &'a Externals, without: &Externals) -> Vec<(&'a str, &'a str, &'a str)> {
+  of.iter()
+    .flat_map(|(name, held)| {
+      let other = without.get(name);
+
+      held
+        .iter()
+        .filter(move |one| !other.is_some_and(|other| other.contains(one)))
+        .map(move |(version, source)| (name.as_str(), version.as_str(), source.as_str()))
+    })
+    .collect()
+}
+
+/// The names of the packages from a registry or a git source that moved between two texts of one lock: one
+/// that lost an entry and gained another. A package that only entered or only left has not moved. None where
+/// either text does not read as a lock.
+pub fn moved_externals(before: &str, after: &str) -> Option<Vec<String>> {
+  let before = externals(before)?;
+  let after = externals(after)?;
+  let entered: BTreeSet<&str> = beyond(&after, &before).into_iter().map(|(name, ..)| name).collect();
+  let left: BTreeSet<&str> = beyond(&before, &after).into_iter().map(|(name, ..)| name).collect();
+
+  Some(entered.intersection(&left).map(|name| (*name).to_owned()).collect())
+}
+
+// Whether Cargo holds the two versions to one line: the same up to the first number that is not zero.
+fn same_line(one: &str, other: &str) -> bool {
+  let (Ok(one), Ok(other)) = (Version::parse(one), Version::parse(other)) else {
+    return false;
+  };
+  let line = |version: &Version| match (version.major, version.minor) {
+    (0, 0) => (0, 0, version.patch),
+    (0, minor) => (0, minor, 0),
+    (major, _) => (major, 0, 0),
+  };
+
+  line(&one) == line(&other)
+}
+
+// A package that entered the lock at a version no reference lock holds, and the version of its line one does.
+struct Stray {
+  name: String,
+  version: String,
+  wanted: Option<String>,
+}
+
+fn strays(before: &Externals, after: &Externals, references: &[Externals]) -> Vec<Stray> {
+  beyond(after, before)
+    .into_iter()
+    .filter_map(|(name, version, source)| {
+      let held: BTreeSet<&str> = references
+        .iter()
+        .filter_map(|reference| reference.get(name))
+        .flatten()
+        .filter(|(_, from)| from == source)
+        .map(|(version, _)| version.as_str())
+        .collect();
+
+      (!held.contains(version)).then(|| Stray {
+        name: name.to_owned(),
+        version: version.to_owned(),
+        wanted: held.into_iter().find(|held| same_line(held, version)).map(str::to_owned),
+      })
+    })
+    .collect()
+}
+
+/// A lock brought to what its workspace builds against, and the packages that entered or left it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mended {
+  pub lock: PathBuf,
+  pub packages: Vec<String>,
+}
+
+/// A lock left byte for byte as it was found, and why it cannot be mended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unmendable {
+  pub lock: PathBuf,
+  pub why: String,
+}
+
+/// What mending a lock came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mend {
+  /// The lock already matches its manifests.
+  Unneeded,
+  /// The lock was rewritten, and stands rewritten.
+  Mended(Mended),
+  Unmendable(Unmendable),
+}
+
+impl Mend {
+  /// The one line that says what the mending came to; none where nothing needed it.
+  pub fn said(&self) -> Option<String> {
+    let words = &DEPENDENTS.mend;
+    let shown = |lock: &Path| lock.to_string_lossy().into_owned();
+
+    match self {
+      Self::Unneeded => None,
+      Self::Mended(mended) if mended.packages.is_empty() => {
+        Some(fill_marks(&words.mended_entries, &[("lock", &shown(&mended.lock))]))
+      }
+      Self::Mended(mended) => Some(fill_marks(
+        &words.mended,
+        &[("lock", &shown(&mended.lock)), ("packages", &mended.packages.join(", "))],
+      )),
+      Self::Unmendable(left) => {
+        Some(fill_marks(&words.unmendable, &[("lock", &shown(&left.lock)), ("why", &left.why)]))
+      }
+    }
+  }
+}
+
+// The lock at `lock`, found as `found`, resolved against its manifests and its new packages taken to the
+// versions the reference locks hold; the packages that entered or left it, or why it cannot be.
+fn mend(
+  dir: &Path,
+  lock: &Path,
+  found: &[u8],
+  cargo: &dyn Fn() -> Command,
+  references: &[&str],
+) -> Result<Vec<String>, String> {
+  let words = &DEPENDENTS.mend;
+  let unread = |why: &str| fill_marks(&words.unread, &[("why", why)]);
+  let read = || std::fs::read_to_string(lock).map_err(|why| unread(&why.to_string()));
+  let parsed = |text: &str| externals(text).ok_or_else(|| unread(&SUITE.cargo.path_beyond));
+  let references = references.iter().map(|text| parsed(text)).collect::<Result<Vec<_>, _>>()?;
+  let before_text = String::from_utf8_lossy(found);
+  let before = parsed(&before_text)?;
+
+  if let Some(why) = resolve_by_road(dir, &[], lock, found, cargo, &WORKSPACE) {
+    return Err(why);
+  }
+
+  // Each pin can move the packages under it, so the strays are read again after every one that took.
+  let mut seen = BTreeSet::new();
+
+  loop {
+    let held = read()?;
+    let strays = strays(&before, &parsed(&held)?, &references);
+
+    if strays.is_empty() {
+      break;
+    }
+
+    let off = |stray: &Stray| {
+      fill_marks(&words.off_reference, &[("name", &stray.name), ("version", &stray.version)])
+    };
+
+    if let Some(stray) = strays.iter().find(|stray| stray.wanted.is_none()) {
+      return Err(off(stray));
+    }
+
+    if !seen.insert(held.clone()) {
+      return Err(off(&strays[0]));
+    }
+
+    // One pin may have to wait for another, so a failed one passes the turn to the next.
+    let mut failed = None;
+    let pinned = strays.iter().any(|stray| {
+      let spec = format!("{}@{}", stray.name, stray.version);
+      let wanted = stray.wanted.as_deref().unwrap_or_default();
+      let update = ["update", "-p", &spec, "--precise", wanted];
+
+      failed = resolve_by_road(dir, &[], lock, held.as_bytes(), cargo, &update);
+
+      if failed.is_some() {
+        let _ = std::fs::write(lock, &held);
+      }
+
+      failed.is_none()
+    });
+
+    if !pinned {
+      return Err(failed.unwrap_or_else(|| off(&strays[0])));
+    }
+  }
+
+  let after_text = read()?;
+  let moved = moved_externals(&before_text, &after_text).unwrap_or_default();
+
+  if !moved.is_empty() {
+    return Err(fill_marks(&words.moved, &[("names", &moved.join(", "))]));
+  }
+
+  let after = parsed(&after_text)?;
+  let named = |line: &str, entries: Vec<(&str, &str, &str)>| {
+    entries
+      .into_iter()
+      .map(|(name, version, _)| fill_marks(line, &[("name", name), ("version", version)]))
+      .collect::<Vec<_>>()
+  };
+  let mut packages = named(&words.added, beyond(&after, &before));
+
+  packages.extend(named(&words.removed, beyond(&before, &after)));
+  Ok(packages)
+}
+
+/// The lock of the workspace `dir` stands in brought to its manifests and left so: path packages and
+/// dependency entries follow, a package may enter or leave, and no locked package from a registry or a git
+/// source moves to another version. One that enters takes a version the `references`, the texts of the changed
+/// repositories' locks, hold. Offline, or online where the machine's cache cannot answer. Where it cannot be
+/// done, the lock stands byte for byte as it was found.
+pub fn mend_lock(dir: &Path, cargo: &dyn Fn() -> Command, references: &[&str]) -> Mend {
+  let unmendable = |lock: &Path, why: String| {
+    Mend::Unmendable(Unmendable {
+      lock: lock.to_path_buf(),
+      why,
+    })
+  };
+  let lock = match lock_of(dir, cargo) {
+    Ok(lock) => lock,
+    Err(why) => return unmendable(dir, why),
+  };
+  let found = match std::fs::read(&lock) {
+    Ok(found) => found,
+    Err(why) => {
+      return unmendable(&lock, fill_shown(&DEPENDENTS.mend.unread, &[("why", &why)]));
+    }
+  };
+
+  match mend(dir, &lock, &found, cargo, references) {
+    Ok(_) if std::fs::read(&lock).is_ok_and(|now| now == found) => Mend::Unneeded,
+    Ok(packages) => Mend::Mended(Mended { lock, packages }),
+    Err(why) => {
+      let _ = std::fs::write(&lock, &found);
+      unmendable(&lock, why)
     }
   }
 }

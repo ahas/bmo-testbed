@@ -3,6 +3,7 @@
 mod cargo;
 mod ceiling;
 mod check;
+mod consumers;
 mod count;
 mod crate_tests;
 mod crates;

@@ -61,7 +61,7 @@ impl std::fmt::Display for Fault {
 }
 
 // A path made whole by its words alone: `.` and `..` resolved as a reader would resolve them.
-fn normalized(path: PathBuf) -> PathBuf {
+pub(crate) fn normalized(path: PathBuf) -> PathBuf {
   let mut out = PathBuf::new();
 
   for part in path.components() {
