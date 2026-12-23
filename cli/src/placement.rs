@@ -18,7 +18,7 @@ use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::missing::MACHINE_VARIABLE;
 use bmo_testbed_core::placement::{
   Closed, Fill, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, Placement, SetAsk, lane_closed, lane_taken,
-  lane_takes, machine_loaded,
+  lane_takes, machine_loaded, takes_short_run,
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -1444,9 +1444,10 @@ impl Placement for MachinePlacement {
   /// The run walks the order: it goes to the first machine that takes a run of its lane now, where a machine
   /// whose every seat is held or waited for takes one only from the last of the order, and a loaded machine
   /// takes none wherever it stands. A machine that does not take it passes the run on, and a run no machine
-  /// took runs where it was started, in this machine's line.
+  /// took runs where it was started, in this machine's line. A short run a short command's seat here takes now
+  /// stays, whatever the order says.
   fn place(&self, ask: &PlaceAsk<'_>) -> Option<u8> {
-    if kept_outside_copy(ask) {
+    if kept_outside_copy(ask) || takes_short_run(ask) {
       return None;
     }
 

@@ -276,6 +276,8 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
   };
   let begun: Option<&(dyn Fn(&Path) + Sync)> = if tell_out || tell_err { Some(&tell) } else { None };
 
+  let turn_command = words.command.join(" ");
+
   if !runs_here(&env) {
     let ask = PlaceAsk {
       command: &words.command,
@@ -283,6 +285,7 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
       lane: words.lane(),
       cwd: cwd.clone(),
       env: &env,
+      turn: Some(&turn_command),
       begun,
     };
 
@@ -299,7 +302,7 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
     log_dir: ground.data_root.join("testbed"),
     cwd: cwd.clone(),
     turn: TurnAsk {
-      command: words.command.join(" "),
+      command: turn_command.clone(),
       lane: words.lane(),
       say: &say,
       path: None,

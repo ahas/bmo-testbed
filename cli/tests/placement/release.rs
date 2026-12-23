@@ -198,6 +198,7 @@ fn a_run_whose_machine_cannot_be_brought_to_the_live_release_passes_on_and_sends
     lane: Lane::Wide,
     cwd: repo.clone(),
     env: &env,
+    turn: None,
     begun: None,
   };
   let mut machine = released(&dir, Some(FAR), Some(LIVE));
@@ -233,6 +234,7 @@ fn a_release_failure_is_told_once_for_each_live_release_and_again_once_a_run_fou
     lane: Lane::Wide,
     cwd: dir.clone(),
     env: &env,
+    turn: None,
     begun: None,
   };
   let mut machine = released(&dir, Some(FAR), Some(LIVE));

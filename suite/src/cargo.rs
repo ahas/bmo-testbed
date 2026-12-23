@@ -294,6 +294,11 @@ pub fn remove_superseded_after(root: &Path, args: &[String], say: &mut dyn FnMut
   remove_superseded(&Builds::of(root), wrapper, &String::from_utf8_lossy(&asked.stdout), say);
 }
 
+/// The name the turn of a Cargo command with `args` is taken under.
+pub fn turn_name(args: &[String]) -> String {
+  format!("cargo {}", args[0])
+}
+
 /// Cargo with `args` in the checkout at `root`, answering the exit code the caller ends on: a command that
 /// compiles nothing at once, one that compiles in the machine's turn, watched for silence and run again after
 /// an out-of-memory kill, each start of one holding its lock run on the lock's path packages brought to their
@@ -357,7 +362,7 @@ pub fn run_cargo(root: &Path, args: &[String]) -> u8 {
 
   let mut start_in = |turn: &TestbedTurn| start(Some(turn));
   let mut hands = MachineHands::new(
-    format!("cargo {}", args[0]),
+    turn_name(args),
     Lane::Wide,
     root.to_string_lossy().into_owned(),
     env.clone(),

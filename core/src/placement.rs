@@ -9,14 +9,17 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use crate::command_record::CommandKey;
+use crate::memory_gate::PeakRecord;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::process::{own_process_mark, process_named};
 use crate::queue::now_ms;
 use crate::turn::{
   Env, HELD_VARIABLE, Lane, TurnEntry, lane_seats_held, leading_number, lock_path, machine_threads,
-  read_queue, scope_of, stands_at_front, stands_next,
+  read_queue, scope_of, short_command, short_lock_path, stands_at_front, stands_next,
 };
+use crate::turn_runs::TurnRuns;
 
 /// The variable a deployment's or a whole run's unit is named by inside it.
 pub const DEPLOY_UNIT_VARIABLE: &str = "BMO_DEPLOY_UNIT";
@@ -32,6 +35,8 @@ pub struct PlaceAsk<'a> {
   /// The directory the run was started in.
   pub cwd: PathBuf,
   pub env: &'a Env,
+  /// The name the run's turn here is taken under, where its kept runs may show it to be short.
+  pub turn: Option<&'a str>,
   /// Told the log of this machine that fills with what the run placed elsewhere writes, as it starts.
   pub begun: Option<&'a (dyn Fn(&Path) + Sync)>,
 }
@@ -220,6 +225,23 @@ pub fn lane_closed(env: &Env, lane: Lane) -> Option<Closed> {
   }
 
   loaded(machine_load()?, machine_threads(), loaded_percent(env))
+}
+
+/// Whether a run would start at once in a short command's seat here: its turn is one kept runs show to be
+/// short, a short command's seat is free with nobody waiting for one, and the machine is not loaded. A
+/// deployment's run takes no short command's seat.
+pub fn takes_short_run(ask: &PlaceAsk<'_>) -> bool {
+  let env = ask.env;
+  let Some(command) = ask.turn.filter(|_| !stands_at_front(env)) else { return false };
+  let Some(key) = CommandKey::of(env, &ask.cwd.to_string_lossy(), command) else {
+    return false;
+  };
+  let lock = short_lock_path(env);
+
+  short_command(&TurnRuns::keyed(&key), &PeakRecord::keyed(&key))
+    && lane_seats_held(&lock) < LANES.short_runs.seats
+    && read_queue(&lock).waiting.is_empty()
+    && machine_loaded(env).is_none()
 }
 
 /// Whether a lane takes a run from a machine standing `last` in a placement order: seats and waiters turn a

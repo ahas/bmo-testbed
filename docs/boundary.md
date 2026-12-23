@@ -1442,6 +1442,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   (「The placed machine」) does not carry, so the bench would not hold the folder the command runs in. A
   run placed from any other folder runs in the same folder of the bench (`docs/testbed.md`, 「A run on another
   machine」), the `placed` verb's `--dir` and the endpoint's `directory` naming it.
+- **A short `run` or Cargo command stays here under a placed machine's settings** while a short command's seat
+  here takes it now: its kept runs on this machine show it to be short (`docs/testbed.md`, 「The lanes」), a
+  seat is free with nobody waiting for one, this machine is not loaded and the run is no deployment's. The
+  order is not asked. A `suite` and a change check follow the order whatever their records say.
 - **The runs that can be placed** are a `run`, a `suite`, the change check and the Cargo verb's `test`,
   `check` and `clippy` (`docs/testbed.md`, 「A run on another machine」, which also names the runs that
   stay here and why).

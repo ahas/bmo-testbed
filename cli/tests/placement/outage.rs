@@ -33,6 +33,7 @@ fn an_outage_and_its_end_reach_the_owner_s_supervisor_as_one_notice_each_through
     lane: Lane::Wide,
     cwd: dir.clone(),
     env: &env,
+    turn: None,
     begun: None,
   };
   let codes = || receiver.noticed().iter().map(|one| one.body["kind"].clone()).collect::<Vec<_>>();
@@ -86,6 +87,7 @@ fn an_outage_is_told_once_however_many_runs_pass_on_and_its_end_once_to_the_mach
     lane: Lane::Wide,
     cwd: repo.clone(),
     env: &env,
+    turn: None,
     begun: None,
   };
 
@@ -202,6 +204,7 @@ fn a_run_passes_on_at_once_from_a_machine_out_of_reach() {
     lane: Lane::Wide,
     cwd: dir.join("repo"),
     env: &env,
+    turn: None,
     begun: None,
   };
 
@@ -235,6 +238,7 @@ fn a_run_whose_connection_breaks_under_it_passes_on() {
     lane: Lane::Wide,
     cwd: dir.join("repo"),
     env: &env,
+    turn: None,
     begun: None,
   };
 

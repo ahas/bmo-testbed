@@ -193,6 +193,7 @@ fn the_placed_run_is_running_once_the_far_side_says_its_turn_came() {
       lane: Lane::Wide,
       cwd: dir.clone(),
       env: &env,
+      turn: None,
       begun: None,
     },
     &dir,

@@ -43,7 +43,9 @@ use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::run::begun_log;
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn, TurnAsk, lock_path, take_lane_turn};
+use bmo_testbed_core::turn::{
+  Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn, TurnAsk, lock_path, take_lane_turn,
+};
 use bmo_testbed_deploy::deployment::{BuildAsk, Gate, GateAsk, GateFault, Passed, none_earlier};
 use bmo_testbed_suite::prune::{HOUR_MS, PLACED_LOW_SENT_MARK_NAME};
 use futures_util::StreamExt as _;
@@ -95,8 +97,11 @@ fn settle(dir: &Path, ssh: &Path, destination: &str) {
   .unwrap();
 }
 
-// A run of the binary in a checkout under the directory as the account's home, placed by the settings.
+// A run of the binary in a checkout under the directory as the account's home, placed by the settings. The
+// stand-in machine shares this data root, so the kept turns go first: no run is short for one before it.
 fn on_machine(repo: &Path, dir: &Path, args: &[&str]) -> Ran {
+  let _ = std::fs::remove_dir_all(dir.join("testbed/turn-runs"));
+
   ran(testbed(repo, dir, args).env("HOME", dir).env_remove("BMO_TESTBED_PLACEMENT"))
 }
 

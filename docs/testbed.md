@@ -419,6 +419,8 @@ flowchart TD
   machine takes none, and a run no machine of the order takes runs where it was started, in this machine's
   line. So the order says whose seats are used first, where a run waits behind a machine that is merely full,
   and where a loaded machine sends it back instead.
+- **A short command whose seat here is free does not walk the order** (「The lanes」): sending it away costs
+  more than the seconds it runs.
 - **A loaded machine takes no run wherever it stands in the order.** A machine is loaded where its load
   figure, the larger of the last-minute and last-five-minute averages as the kernel counts them, stands at or
   above a share of its threads: `loaded_percent` in the lane policy, sixty-seven, and

@@ -39,14 +39,16 @@ fn a_run_goes_to_the_first_machine_in_the_order_with_a_seat_free_and_falls_to_th
 
     std::fs::write(&file, format!("{text}order = {names}\n")).unwrap();
   };
-  let run = |narrow: bool| {
+  // Each command exits with its own code, so none counts as short for the runs of another.
+  let run = |narrow: bool, code: u8| {
     let mut args = vec!["run"];
+    let script = format!("exit {code}");
 
     if narrow {
       args.push("--narrow");
     }
 
-    args.extend(["--adapter", "plain", "--", "sh", "-c", "exit 7"]);
+    args.extend(["--adapter", "plain", "--", "sh", "-c", &script]);
     ran(testbed(&repo, &dir, &args).env("HOME", &dir).env("BMO_TESTBED_SEATS", "1"))
   };
   let bench = dir.join("bench/repo");
@@ -66,26 +68,30 @@ fn a_run_goes_to_the_first_machine_in_the_order_with_a_seat_free_and_falls_to_th
 
   let far_narrow: Vec<TestbedTurn> =
     (0..LANES.numbers.narrow_seats).map(|_| holding(&far_lock, Lane::Narrow)).collect();
-  let there = run(false);
-  let fell = run(true);
+  let there = run(false, 7);
+  let fell = run(true, 8);
 
   drop(far_narrow);
   assert_eq!(there.code, 7, "{}\n{}", there.out, there.err);
   assert!(there.err.contains(&running), "{}", there.err);
-  assert_eq!(fell.code, 7, "{}\n{}", fell.out, fell.err);
+  assert_eq!(fell.code, 8, "{}\n{}", fell.out, fell.err);
   assert!(fell.err.contains(&full), "{}", fell.err);
   assert!(!fell.err.contains(&running), "{}", fell.err);
 
   order(&format!("[\"{}\", \"machine-2\"]", LANES.placed.here));
 
-  let here = run(false);
+  let here = run(false, 9);
   let local_wide = holding(&dir.join("testbed.lock"), Lane::Wide);
-  let placed = run(false);
+  // The command that has run here is short, so it stays; one never run follows the order.
+  let short = run(false, 9);
+  let placed = run(false, 10);
 
   drop(local_wide);
-  assert_eq!(here.code, 7, "{}\n{}", here.out, here.err);
+  assert_eq!(here.code, 9, "{}\n{}", here.out, here.err);
   assert!(!here.err.contains(&running), "{}", here.err);
-  assert_eq!(placed.code, 7, "{}\n{}", placed.out, placed.err);
+  assert_eq!(short.code, 9, "{}\n{}", short.out, short.err);
+  assert!(!short.err.contains(&running), "{}", short.err);
+  assert_eq!(placed.code, 10, "{}\n{}", placed.out, placed.err);
   assert!(placed.err.contains(&running), "{}", placed.err);
 }
 
