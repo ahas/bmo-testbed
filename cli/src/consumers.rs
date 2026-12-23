@@ -375,12 +375,13 @@ impl<'a> Laid<'a> {
     let mend = mend_lock(&tree, &cargo, &references);
 
     if let Some(said) = mend.said() {
-      let said = self.real(&said);
-
-      (self.ask.say)(&said);
+      // The progress line names the laid lock, which alone was written; a failure names the checkout's.
+      if at == At::Head {
+        (self.ask.say)(&said);
+      }
 
       match mend {
-        Mend::Unmendable(_) => return Err(Broke::of(said)),
+        Mend::Unmendable(_) => return Err(Broke::of(self.real(&said))),
         Mend::Mended(_) => self.shared_versions(&tree)?,
         Mend::Unneeded => {}
       }
