@@ -71,6 +71,8 @@ use serde_json::{Value, json};
 
 use crate::stand::{Ran, ReceiverStand, checkout, git, install, ran, testbed, until};
 
+mod connection;
+
 // A stand-in endpoint: what it was asked, and the address it serves on, which ends with the runtime.
 struct Endpoint {
   _runtime: tokio::runtime::Runtime,
@@ -1058,6 +1060,7 @@ fn released(dir: &Path, far: Option<&str>, live: Option<&str>) -> MachinePlaceme
       repository: None,
       root: None,
     },
+    pauses: Vec::new(),
   }
 }
 
@@ -3770,8 +3773,8 @@ fn every_command_there_asks_the_connection_to_keep_answering() {
   assert_eq!(
     asked.trim(),
     format!(
-      "-o BatchMode=yes -o ServerAliveInterval={} -o ServerAliveCountMax={} stand true",
-      numbers.alive_seconds, numbers.alive_misses
+      "-o BatchMode=yes -o ServerAliveInterval={} -o ServerAliveCountMax={} -o ConnectTimeout={} stand true",
+      numbers.alive_seconds, numbers.alive_misses, LANES.connection.connect_seconds
     )
   );
 }
@@ -3816,6 +3819,7 @@ fn even_placement(dir: &Path, ssh: &Path) -> MachinePlacement {
       repository: None,
       root: None,
     },
+    pauses: Vec::new(),
   }
 }
 

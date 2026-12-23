@@ -31,7 +31,6 @@ pub struct Numbers {
   pub hung_named_processes: usize,
   pub hung_process_chars: usize,
   pub placed_lock_seconds: u64,
-  pub status_connect_seconds: u64,
   pub alive_seconds: u64,
   pub alive_misses: u64,
   pub placed_standing_seconds: u64,
@@ -39,6 +38,15 @@ pub struct Numbers {
   pub calm_percent: u64,
   pub calm_seats: usize,
   pub hold_minutes: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionNumbers {
+  pub pauses_seconds: Vec<u64>,
+  pub connect_seconds: u64,
+  pub ask_seconds: u64,
+  pub share_seconds: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -150,6 +158,7 @@ pub struct PlacedWords {
   pub set_one_checkout: String,
   pub set_kept: String,
   pub turn_came: String,
+  pub reached_there: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -242,6 +251,7 @@ pub struct MemoryWords {
 pub struct Lanes {
   pub lanes: LaneWords,
   pub numbers: Numbers,
+  pub connection: ConnectionNumbers,
   pub memory_limits: MemoryLimitNumbers,
   pub waiting: WaitingWords,
   pub entry: EntryWords,

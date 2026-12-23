@@ -45,11 +45,10 @@ process_start_slack_seconds = 120
 # one's command line.
 hung_named_processes = 4
 hung_process_chars = 200
-# How long a process waits for the lock every bringing of the placed machine's testbed to the live release holds;
-# how long `status` gives the placed machine to answer before it says it does not; and how often a placed run
-# whose output has not come back says it still runs there (docs/testbed.md, 「A run on another machine」).
+# How long a process waits for the lock every bringing of the placed machine's testbed to the live release holds,
+# and how often a placed run whose output has not come back says it still runs there (docs/testbed.md, 「A run on
+# another machine」).
 placed_lock_seconds = 300
-status_connect_seconds = 10
 # How often a command run on the placed machine over `ssh` asks the connection to answer, and how many asks in a
 # row may go unanswered before `ssh` ends it as broken: a connection that died under a silent command is found
 # within two minutes and the run passes on (docs/boundary.md, 「The placed machine」).
@@ -69,6 +68,16 @@ calm_seats = 0
 # How long a run may hold a seat of a lane before a run waiting for one ends it, in minutes: a run whose caller is
 # long gone, or whose command hangs past what silence notices, never keeps a seat from the line; none by default.
 hold_minutes = 0
+
+# A command on the placed machine whose connection is refused or breaks is tried again after each of these
+# pauses, six tries in all; one connection is given `connect_seconds` to come up; the whole question whether the
+# machine answers is given `ask_seconds`; and an answer to `status` is shared for `share_seconds`
+# (docs/boundary.md, 「The placed machine」).
+[connection]
+pauses_seconds = [1, 2, 4, 8, 15]
+connect_seconds = 10
+ask_seconds = 10
+share_seconds = 15
 
 # How a command killed for want of memory is run again (docs/testbed.md, 「Memory」): how long it waits
 # before it looks at the memory at all, how many gigabytes have to be available, how often it looks, and
@@ -262,6 +271,10 @@ set_kept = "testbed: {named} names what only this machine reaches, and the place
 # (docs/boundary.md, 「A run placed elsewhere stands here too」). Both machines run one release, so they read it
 # alike.
 turn_came = "testbed: placed run's turn came"
+# Written by the placed machine's shell before anything of a run's line, so a connection broken before this
+# line was read back broke before the run began there and the run is started again. The placing machine does
+# not pass it on.
+reached_there = "testbed: the run reached the machine"
 
 # A command's wait and run, as every step of a check says them.
 [times]

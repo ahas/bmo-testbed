@@ -1,0 +1,290 @@
+//! A connection to the placed machine refused or dropped, tried again: the codes that are tried again and for
+//! how long, the question whether the machine answers, the copies making a bench ready, a run whose line never
+//! reached the machine, and the read-back of the built binaries, which ends a broken connection and never a
+//! failed build.
+
+use std::os::unix::process::ExitStatusExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Output};
+use std::sync::Arc;
+use std::time::Duration;
+
+use bmo_testbed_cli::placement::connection::{SSH_BROKE, tried};
+use bmo_testbed_cli::placement::{Bench, BenchFor, BenchSource, FarEnd, ReadyBench, ready_bench};
+use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_deploy::deployment::{BuildAsk, Gate, GateFault};
+use bmo_testbed_suite::crates::checkout_target_name;
+
+use super::{bringing, dropping_ssh, on_machine, released, settle};
+use crate::stand::{checkout, git, install};
+
+const REFUSED: &str = "Connection closed by stand";
+
+// A stand-in `ssh` running its line on this machine, but for the lines holding the words of a rule: each is
+// counted, and the first `times` of them are refused as `ssh` refuses a connection.
+fn refusing_ssh(dir: &Path, rules: &[(&str, usize)]) -> PathBuf {
+  let ssh = dir.join("ssh");
+  let cases: String = rules
+    .iter()
+    .enumerate()
+    .map(|(at, (words, times))| {
+      let count = dir.join(format!("count-{at}")).display().to_string();
+
+      format!(
+        "case \"$*\" in *'{words}'*) n=$(( $(cat '{count}' 2>/dev/null || echo 0) + 1 )); echo $n > '{count}'\n\
+         if [ $n -le {times} ]; then echo '{REFUSED}' >&2; exit 255; fi ;; esac\n"
+      )
+    })
+    .collect();
+
+  install(
+    &format!(
+      "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) shift 2 ;; -*) shift ;; *) break ;; esac; done\n\
+       shift\n{cases}exec sh -c \"$*\"\n"
+    ),
+    &ssh,
+  );
+  ssh
+}
+
+fn counted(dir: &Path, rule: usize) -> usize {
+  std::fs::read_to_string(dir.join(format!("count-{rule}")))
+    .map_or(0, |count| count.trim().parse().unwrap())
+}
+
+fn scene() -> (tempfile::TempDir, PathBuf) {
+  let held = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(held.path()).unwrap();
+
+  (held, dir)
+}
+
+fn ended(code: i32, said: &str) -> std::io::Result<Output> {
+  Ok(Output {
+    status: ExitStatus::from_raw(code << 8),
+    stdout: Vec::new(),
+    stderr: said.as_bytes().to_vec(),
+  })
+}
+
+#[test]
+fn a_broken_connection_is_tried_again_within_its_tries_and_time_and_any_other_end_is_not() {
+  let pauses = [Duration::ZERO; 3];
+  let run = |within, codes: &[i32]| {
+    let mut asked = 0;
+    let done = tried(&pauses, within, SSH_BROKE, || {
+      asked += 1;
+      ended(codes[(asked - 1).min(codes.len() - 1)], &format!("try {asked}"))
+    })
+    .unwrap();
+
+    (asked, done.status.code(), String::from_utf8(done.stderr).unwrap())
+  };
+
+  assert_eq!(run(None, &[255, 255, 0]), (3, Some(0), "try 3".to_owned()));
+  assert_eq!(run(None, &[1, 0]), (1, Some(1), "try 1".to_owned()));
+  assert_eq!(run(None, &[255]), (4, Some(255), "try 4".to_owned()));
+
+  let mut asked = 0;
+  let _ = tried(&[Duration::from_secs(600)], Some(Duration::from_secs(1)), SSH_BROKE, || {
+    asked += 1;
+    ended(255, "")
+  });
+
+  assert_eq!(asked, 1, "a pause ending past the time given is not taken");
+}
+
+#[test]
+fn a_machine_refusing_one_connection_answers_and_begins_no_outage() {
+  let (_held, dir) = scene();
+  let mut machine = released(&dir, None, None);
+
+  refusing_ssh(&dir, &[("true", 1)]);
+  machine.pauses = vec![Duration::ZERO];
+
+  assert_eq!(machine.answers(), Ok(()));
+  assert_eq!(counted(&dir, 0), 2);
+  assert_eq!(machine.state().outage_since, None);
+}
+
+#[test]
+fn a_bench_is_made_ready_over_a_push_and_a_copy_each_refused_once() {
+  let (_held, dir) = scene();
+  let repo = dir.join("repo");
+  let mut machine = released(&dir, None, None);
+
+  refusing_ssh(&dir, &[("git-receive-pack", 1), ("rsync --server", 1)]);
+  machine.pauses = vec![Duration::ZERO];
+  checkout(&repo, "testbed = 0\n");
+  std::fs::write(repo.join("open.txt"), "open\n").unwrap();
+
+  let commit = git(&repo, &["rev-parse", "HEAD"]);
+  let bench = machine
+    .ready(&repo, &commit, BenchFor::Run)
+    .map(|bench| PathBuf::from(bench.path))
+    .unwrap();
+
+  assert_eq!((counted(&dir, 0), counted(&dir, 1)), (2, 2));
+  assert_eq!(std::fs::read_to_string(bench.join("open.txt")).unwrap(), "open\n");
+}
+
+#[test]
+fn a_file_refused_while_it_is_written_says_what_ssh_said() {
+  let (_held, dir) = scene();
+  let repo = dir.join("repo");
+  let ssh = refusing_ssh(&dir, &[("cat > ", usize::from(u8::MAX))]);
+
+  checkout(&repo, "testbed = 0\n");
+
+  let bench = Bench {
+    destination: "stand".to_owned(),
+    path: dir.join("bench").to_string_lossy().into_owned(),
+    ssh: vec![ssh.to_string_lossy().into_owned()],
+  };
+  let source = BenchSource {
+    checkout: &repo,
+    remote: "",
+    commit: &git(&repo, &["rev-parse", "HEAD"]),
+    open_files: false,
+    trees: Vec::new(),
+    laid: vec![(dir.join("laid").to_string_lossy().into_owned(), "x".repeat(4 << 20))],
+    pauses: &[],
+  };
+  let said = ready_bench(&bench, &source).unwrap_err();
+
+  assert!(said.contains(REFUSED), "{said}");
+}
+
+// A testbed there that runs the words handed to its `placed` verb.
+const PLACED: &str = "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n";
+
+#[test]
+fn a_run_is_started_again_only_where_its_line_never_reached_the_machine() {
+  let (_held, dir) = scene();
+  let testbed = dir.join("placed-testbed");
+  let mut machine = released(&dir, None, None);
+  let bench = ReadyBench {
+    path: dir.to_string_lossy().into_owned(),
+    checkouts: Vec::new(),
+    heads: Vec::new(),
+    within: String::new(),
+  };
+  let words = ["sh", "-c", "exit 7"].map(str::to_owned);
+
+  install(PLACED, &testbed);
+  machine.settings.testbed = testbed.to_string_lossy().into_owned();
+  machine.pauses = vec![Duration::ZERO; 2];
+  refusing_ssh(&dir, &[(" placed ", 1)]);
+
+  let ran = machine.run_there(&bench, &words, false, None, &Arc::default());
+
+  assert_eq!((ran, counted(&dir, 0)), (FarEnd::Ended(7), 2));
+
+  // The line runs there and the connection breaks after it.
+  let asked = dir.join("asked");
+
+  install(
+    &format!(
+      "#!/bin/sh\nwhile [ $1 = -o ]; do shift 2; done\nshift\necho >> '{}'\nsh -c \"$*\"\nexit 255\n",
+      asked.display()
+    ),
+    &dir.join("ssh"),
+  );
+
+  let ran = machine.run_there(&bench, &words, false, None, &Arc::default());
+
+  assert_eq!(ran, FarEnd::Broken);
+  assert_eq!(std::fs::read_to_string(&asked).unwrap().lines().count(), 1);
+}
+
+#[test]
+fn the_line_saying_the_machine_was_reached_is_not_passed_on() {
+  let (_held, dir) = scene();
+  let repo = dir.join("repo");
+  let ssh = dir.join("ssh");
+
+  install(&dropping_ssh(&dir, 1), &ssh);
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", "exit 7"]);
+
+  assert_eq!(done.code, 7, "{}\n{}", done.out, done.err);
+  assert!(!done.err.contains(&LANES.placed.reached_there), "{}", done.err);
+}
+
+#[test]
+fn the_binaries_are_read_back_past_a_refused_connection_and_a_missing_one_is_asked_once() {
+  let (_held, dir) = scene();
+  let bench_dir = dir.join("bench");
+  let mut machine = released(&dir, None, None);
+  let built = dir
+    .join("cargo-target/checkouts")
+    .join(checkout_target_name(&bench_dir))
+    .join("release");
+  let bench = ReadyBench {
+    path: bench_dir.to_string_lossy().into_owned(),
+    checkouts: Vec::new(),
+    heads: Vec::new(),
+    within: String::new(),
+  };
+  let binaries = ["one", "two"].map(str::to_owned);
+  let into = dir.join("fetched");
+
+  std::fs::create_dir_all(&bench_dir).unwrap();
+  std::fs::create_dir_all(&built).unwrap();
+
+  for binary in &binaries {
+    std::fs::write(built.join(binary), binary).unwrap();
+  }
+
+  machine.pauses = vec![Duration::ZERO; 2];
+  refusing_ssh(&dir, &[("rsync --server", 2)]);
+
+  assert_eq!(machine.fetch_binaries(&bench, "release", &binaries, &into), Ok(()));
+  assert_eq!(std::fs::read_to_string(into.join("one")).unwrap(), "one");
+  assert_eq!(std::fs::read_to_string(into.join("two")).unwrap(), "two");
+
+  std::fs::remove_file(dir.join("count-0")).unwrap();
+  refusing_ssh(&dir, &[("rsync --server", 0)]);
+
+  let missing = machine.fetch_binaries(&bench, "release", &["absent".to_owned()], &into).unwrap_err();
+
+  assert_eq!((missing.broken, counted(&dir, 0)), (false, 1), "{}", missing.said);
+
+  refusing_ssh(&dir, &[("rsync --server", usize::from(u8::MAX))]);
+
+  let refused = machine.fetch_binaries(&bench, "release", &binaries, &into).unwrap_err();
+
+  assert!(refused.broken && refused.said.contains(REFUSED), "{}", refused.said);
+}
+
+#[test]
+fn a_read_back_the_connection_breaks_is_no_failed_build_though_the_machine_answers_again() {
+  let (_held, dir) = scene();
+  let repo = dir.join("repo");
+  let mut machine = released(&dir, None, None);
+
+  // The build there ends well, and only the read-back is refused.
+  let ssh = refusing_ssh(&dir, &[("rsync --server", usize::from(u8::MAX))]);
+  let script = std::fs::read_to_string(&ssh).unwrap();
+
+  install(
+    &script.replace("exec sh -c", "case \"$*\" in *' placed '*) exit 0 ;; esac\nexec sh -c"),
+    &ssh,
+  );
+  machine.settings.order = Some(vec!["machine-2".to_owned()]);
+  checkout(&repo, "testbed = 0\n");
+
+  let built = bringing(machine, false).build(&BuildAsk {
+    root: &repo,
+    commit: &git(&repo, &["rev-parse", "HEAD"]),
+    tree: &repo,
+    profile: "release",
+    binaries: &["tool".to_owned()],
+    built: &dir.join("built"),
+    version: "1.0.0-0.nightly.20261125",
+  });
+
+  assert!(matches!(built, Some(Err(GateFault::Broken(_)))), "{built:?}");
+}

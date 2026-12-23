@@ -1006,6 +1006,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_SERVICE` | `mcp` | The HTTP service's address the reading tools call |
 | `BMO_TESTBED_PLACEMENT` | `run`, `suite`, `deploy` | The placement endpoint, over the settings and the declaration. Set empty for `deploy`, the testbed's deployment leaves the placed machine's testbed as it stands (`docs/deploy.md`, 「Where a deployment runs」) |
 | `BMO_TESTBED_PLACED_STANDING_MS` | every placed run, `placed` | How often a placed run whose output has not come back says it still runs there, and how often the `placed` verb says its command still works while none of its output passes, in milliseconds, over the lane policy's; anything that is not a positive whole number means the policy's |
+| `BMO_TESTBED_PLACED_PAUSE_MS` | every command a run or a deployment runs on the placed machine | The pause between the tries of a command whose connection is refused or breaks, in milliseconds, over each of the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`. A run finding it is never placed again |
 | `BMO_TESTBED_MACHINE` | every run of a command | Set by the placing machine on the `placed` it runs there: the name it knows that machine by, which a missing command is said with (`docs/testbed.md`, 「The result」). Where unset, the machine's host name |
 | `BMO_TESTBED_CHECKOUTS` | `dependents`, `deploy`, `prune`, `check shared-versions`, `nightly`, the hosted deploy tool | The machine's registry of checkouts, over the data root's `testbed/checkouts.toml` |
@@ -1673,6 +1674,16 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   connection to answer every `alive_seconds` of the lanes policy (30), after the settings' own `ssh`
   options, and `ssh` ends it as broken once `alive_misses` (4) asks in a row go unanswered, so a machine
   that went away under a command writing nothing never holds the run.
+- **A connection refused or broken is tried again:** every command run there, the copies making a bench
+  ready and the read-back of a build among them, is run again after each of the pauses of the lanes policy's
+  `[connection]` (1, 2, 4, 8 and 15 seconds, six tries) where it ends with its connection's code: 255 for
+  `ssh`, 255 or 12 for `rsync`, 128 for `git push`. Any other code is the machine's answer. Each connection
+  is given `connect_seconds` (10) to come up, after the settings' own `ssh` options, and the question whether
+  the machine answers is tried again only within `ask_seconds` (10). Once the tries are spent, what the last
+  one said is the reason. The follower of a log still being written is not tried again.
+- **A run whose line never reached the machine is started again there:** the line writes a mark there before
+  anything else, which the caller does not pass on, and a connection that broke with no mark read back is
+  tried again as above.
 - **A connection that breaks once the run has begun passes the run on too:** the caller says on a line
   that the connection to the machine broke under the run, and the run starts again from its beginning on
   the next machine in the order that takes it, or here. What the broken run had done there is not counted:

@@ -137,7 +137,7 @@ impl MachinePlacement {
 
   // The commit the `built-from` there names; what reading it said where it names none.
   fn far_built_from(&self) -> Result<String, String> {
-    let read = self.ssh().arg(format!("cat {}", far_path(&self.far_built_from_file()))).output();
+    let read = self.ran_there(&format!("cat {}", far_path(&self.far_built_from_file())));
 
     read
       .as_ref()
@@ -195,7 +195,7 @@ impl MachinePlacement {
   // The testbed there brought to a release's, the lock taken already.
   fn copied(&self, binary: &Path, commit: &str) -> Result<Vec<String>, String> {
     let words = &LANES.placed;
-    let probed = self.ssh().arg("true").output();
+    let probed = self.probed();
 
     if !succeeded(&probed) {
       return Err(fill_marks(&words.testbed_unreached, &[("said", &said(&probed))]));
@@ -211,17 +211,16 @@ impl MachinePlacement {
       .unwrap_or_default();
 
     if !far_bin.is_empty() {
-      let made = self.ssh().arg(format!("mkdir -p {}", far_path(&far_bin))).output();
+      let made = self.ran_there(&format!("mkdir -p {}", far_path(&far_bin)));
 
       if !succeeded(&made) {
         return Err(unwritten(&far_bin, &said(&made)));
       }
     }
 
-    let (program, options) = self.ssh_program();
     let lay = |from: &Path, to: &str, mode: Option<&str>| {
       let bytes = std::fs::read(from).map_err(|why| unwritten(to, &why.to_string()))?;
-      let laid = laid_over(program, options, self.settings.destination(), to, &bytes, mode);
+      let laid = laid_over(&self.pauses, &self.settings.ssh, self.settings.destination(), to, &bytes, mode);
 
       if succeeded(&laid) { Ok(()) } else { Err(unwritten(to, &said(&laid))) }
     };
@@ -230,7 +229,7 @@ impl MachinePlacement {
 
     // The copied binary asked its help there before the `built-from` beside it names the commit, so one that does
     // not run on that machine is found now and the machine never reads as brought.
-    let ran = self.ssh().arg(format!("{} --help > /dev/null", far_path(&far_testbed))).output();
+    let ran = self.ran_there(&format!("{} --help > /dev/null", far_path(&far_testbed)));
 
     if !succeeded(&ran) {
       return Err(fill_marks(&words.testbed_unrun, &[("said", &said(&ran))]));
@@ -290,7 +289,7 @@ impl MachinePlacement {
   /// unless one stands; where it does, an outage standing ends, and the one process that ends an outage that was
   /// told sends `placed-recovered`.
   pub fn answers(&self) -> Result<(), String> {
-    let probed = self.ssh().arg("true").output();
+    let probed = self.probed();
     let outage = Outage::of(&self.data_root, self.settings.label());
 
     if !succeeded(&probed) {
@@ -397,7 +396,7 @@ impl MachinePlacement {
     let (program, options) = self.ssh_program();
     let read = std::process::Command::new(program)
       .args(options)
-      .args(["-o", &format!("ConnectTimeout={}", LANES.numbers.status_connect_seconds)])
+      .args(["-o", &format!("ConnectTimeout={}", LANES.connection.connect_seconds)])
       .arg(self.settings.destination())
       .arg(format!("cat {}", far_path(&self.far_built_from_file())))
       .stdin(std::process::Stdio::null())

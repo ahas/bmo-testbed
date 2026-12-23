@@ -555,13 +555,17 @@ impl Gate for PlacedGate<'_> {
       }));
     }
 
-    match self
-      .machine
-      .fetch_binaries(&bench, ask.profile, ask.binaries, ask.built)
-      .map_err(|why| self.failed(why))
-    {
-      Err(GateFault::Broken(_)) => self.broken_build(),
-      fetched => Some(fetched),
+    match self.machine.fetch_binaries(&bench, ask.profile, ask.binaries, ask.built) {
+      Ok(()) => Some(Ok(())),
+      // A connection that broke is no failed build, whether or not the machine answers by now.
+      Err(unfetched) if unfetched.broken => {
+        eprintln!("{}", unfetched.said);
+        self.broken_build()
+      }
+      Err(unfetched) => match self.failed(unfetched.said) {
+        GateFault::Broken(_) => self.broken_build(),
+        fault => Some(Err(fault)),
+      },
     }
   }
 

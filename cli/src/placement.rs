@@ -9,7 +9,7 @@
 use std::io::{BufRead as _, BufReader, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -45,10 +45,15 @@ use sse_stream::SseStream;
 use crate::cargo::{forget_sent, gigabytes, sent_due};
 use crate::words::BINARY;
 
+pub mod connection;
 mod far_release;
 pub mod git_ignored;
 mod machine_hook;
 mod outage;
+
+use connection::{
+  PUSH_BROKE, RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connect_pauses, connecting, tried,
+};
 
 pub use far_release::{LiveRelease, MachineState, PLACED_TESTBED_LOCK, running_deploy_tree};
 pub use machine_hook::{MACHINE_ENV_FILE, machine_hook, notice_hook};
@@ -206,6 +211,11 @@ fn quoted(word: &str) -> String {
   shlex::try_quote(word).map_or_else(|_| word.to_owned(), |word| word.into_owned())
 }
 
+// The words as one command line a shell reads back into them, as `rsync -e` and `GIT_SSH_COMMAND` take one.
+fn shell_line(words: &[String]) -> String {
+  words.iter().map(|word| quoted(word)).collect::<Vec<_>>().join(" ")
+}
+
 fn said(output: &std::io::Result<Output>) -> String {
   match output {
     Ok(done) => String::from_utf8_lossy(&done.stderr).trim().to_owned(),
@@ -229,6 +239,8 @@ pub struct BenchSource<'a> {
   pub trees: Vec<BenchTree>,
   /// Each file written over a laid tree once every tree is laid: its place there, and its text.
   pub laid: Vec<(String, String)>,
+  /// The pauses between the tries of a copy whose connection is refused or breaks.
+  pub pauses: &'a [Duration],
 }
 
 /// A repository holding shared versions, and the place there of the checkout the registry finds it by.
@@ -285,8 +297,8 @@ fn far_path(path: &str) -> String {
 // it, so a run there reading the file reads the whole of one content or the other, and a process running the
 // file there goes on with the one it started.
 fn laid_over(
-  program: &str,
-  options: &[String],
+  pauses: &[Duration],
+  ssh: &[String],
   destination: &str,
   file: &str,
   bytes: &[u8],
@@ -294,21 +306,28 @@ fn laid_over(
 ) -> std::io::Result<Output> {
   let far = far_path(file);
   let moded = mode.map_or_else(String::new, |mode| format!("chmod {mode} {far}.$$ && "));
-  let mut child = Command::new(program)
-    .args(options)
-    .arg(destination)
-    .arg(format!("cat > {far}.$$ && {moded}mv -f {far}.$$ {far}"))
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()?;
+  let line = format!("cat > {far}.$$ && {moded}mv -f {far}.$$ {far}");
+  let words = connecting(ssh);
+  let (program, options) = words.split_at(1);
 
-  // The input is closed before the wait, which ends `cat`, and the command is waited on whether or not the
-  // writing went through.
-  let written = child.stdin.take().map_or(Ok(()), |mut input| input.write_all(bytes));
-  let done = child.wait_with_output();
+  tried(pauses, None, SSH_BROKE, || {
+    fed(Command::new(&program[0]).args(options).arg(destination).arg(&line), bytes)
+  })
+}
 
-  written.and(done)
+// The command run with the bytes on its input. The input is closed before the wait, which ends the command's
+// reading, and the command is waited on whether or not the writing went through; a command that failed is
+// answered as it ended, since a refused connection also breaks the pipe it was being written through.
+fn fed(command: &mut Command, input: &[u8]) -> std::io::Result<Output> {
+  let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+  let written = child.stdin.take().map_or(Ok(()), |mut pipe| pipe.write_all(input));
+  let done = child.wait_with_output()?;
+
+  if done.status.success() {
+    written?;
+  }
+
+  Ok(done)
 }
 
 // A tree copied over with `rsync`, the `.git` directory, each path git ignores in it here and each pattern
@@ -320,6 +339,7 @@ fn laid_over(
 // may be older than that build, and carried over it would make the build count the file as built already, or
 // set back a file the bench's checkout has just written.
 fn rsync_over(
+  pauses: &[Duration],
   ssh_command: &str,
   from: &Path,
   to: &str,
@@ -336,20 +356,16 @@ fn rsync_over(
     .collect::<Vec<Vec<u8>>>()
     .concat();
 
-  let mut child = Command::new("rsync")
-    .args(["-a", "--no-times", "--checksum", "--delete"])
-    .args(["--exclude", ".git", "--from0", "--filter=. -", "-e", ssh_command])
-    .arg(format!("{}/", from.display()))
-    .arg(format!("{to}/"))
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .map_err(|why| why.to_string())?;
-  // The input is closed before the wait, which ends `rsync`'s reading of the rules, and the command is waited
-  // on whether or not the writing went through.
-  let written = child.stdin.take().map_or(Ok(()), |mut input| input.write_all(&rules));
-  let done = written.and(child.wait_with_output());
+  let done = tried(pauses, None, RSYNC_BROKE, || {
+    fed(
+      Command::new("rsync")
+        .args(["-a", "--no-times", "--checksum", "--delete"])
+        .args(["--exclude", ".git", "--from0", "--filter=. -", "-e", ssh_command])
+        .arg(format!("{}/", from.display()))
+        .arg(format!("{to}/")),
+      &rules,
+    )
+  });
 
   if succeeded(&done) { Ok(()) } else { Err(said(&done)) }
 }
@@ -372,6 +388,7 @@ fn put_at_commit(
   bench: &Bench,
   ssh: &dyn Fn(String) -> std::io::Result<Output>,
   ssh_command: &str,
+  pauses: &[Duration],
   at: &AtCommit<'_>,
 ) -> Result<(), String> {
   let said_of = &LANES.placed;
@@ -393,14 +410,16 @@ fn put_at_commit(
     return Err(failed(&said_of.failed, &made));
   }
 
-  let pushed = Command::new("git")
-    .args(["push", "-q", "--force"])
-    .arg(format!("{}:{}", bench.destination, at.place))
-    .arg(format!("{}:refs/heads/{BENCH_BRANCH}", at.commit))
-    .current_dir(at.repository)
-    .env("GIT_SSH_COMMAND", ssh_command)
-    .stdin(Stdio::null())
-    .output();
+  let pushed = tried(pauses, None, PUSH_BROKE, || {
+    Command::new("git")
+      .args(["push", "-q", "--force"])
+      .arg(format!("{}:{}", bench.destination, at.place))
+      .arg(format!("{}:refs/heads/{BENCH_BRANCH}", at.commit))
+      .current_dir(at.repository)
+      .env("GIT_SSH_COMMAND", ssh_command)
+      .stdin(Stdio::null())
+      .output()
+  });
 
   if !succeeded(&pushed) {
     return Err(failed(&said_of.unpushed, &pushed));
@@ -423,17 +442,23 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
   let checkout = source.checkout;
   let said_of = &LANES.placed;
   let failed = |line: &str, output: &std::io::Result<Output>| fill_marks(line, &[("said", &said(output))]);
-  let Some((program, options)) = bench.ssh.split_first() else {
+  if bench.ssh.is_empty() {
     return Err(fill_marks(&said_of.failed, &[("said", "")]));
-  };
-  let ssh_command = bench.ssh.iter().map(|word| quoted(word)).collect::<Vec<_>>().join(" ");
+  }
+
+  let words = connecting(&bench.ssh);
+  let ssh_command = shell_line(&words);
+  let (program, options) = words.split_at(1);
+  let pauses = source.pauses;
   let ssh = |line: String| {
-    Command::new(program)
-      .args(options)
-      .arg(&bench.destination)
-      .arg(line)
-      .stdin(Stdio::null())
-      .output()
+    tried(pauses, None, SSH_BROKE, || {
+      Command::new(&program[0])
+        .args(options)
+        .arg(&bench.destination)
+        .arg(&line)
+        .stdin(Stdio::null())
+        .output()
+    })
   };
 
   // A bench for a deployment is the commit alone: whatever an earlier run's open files, its setup or its build
@@ -442,6 +467,7 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
     bench,
     &ssh,
     &ssh_command,
+    pauses,
     &AtCommit {
       repository: checkout,
       remote: source.remote,
@@ -464,6 +490,7 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
     let protected = listed.map(|done| git_ignored::listed(&done.stdout)).unwrap_or_default();
 
     rsync_over(
+      pauses,
       &ssh_command,
       checkout,
       &format!("{}:{}", bench.destination, bench.path),
@@ -486,6 +513,7 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
           bench,
           &ssh,
           &ssh_command,
+          pauses,
           &AtCommit {
             repository,
             remote,
@@ -512,13 +540,14 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
       .map(|relative| format!("/{relative}*"))
       .collect();
     // The copy of a tree there holds no repository, so what it keeps is what git ignores in the tree here.
-    rsync_over(&ssh_command, tree, &format!("{}:{}", bench.destination, place), &kept, &[]).map_err(
-      |said| fill_marks(&said_of.tree_uncopied, &[("tree", &tree.to_string_lossy()), ("said", &said)]),
-    )?;
+    rsync_over(pauses, &ssh_command, tree, &format!("{}:{}", bench.destination, place), &kept, &[])
+      .map_err(|said| {
+        fill_marks(&said_of.tree_uncopied, &[("tree", &tree.to_string_lossy()), ("said", &said)])
+      })?;
   }
 
   for (file, text) in &source.laid {
-    let laid = laid_over(program, options, &bench.destination, file, text.as_bytes(), None);
+    let laid = laid_over(pauses, &bench.ssh, &bench.destination, file, text.as_bytes(), None);
 
     if !succeeded(&laid) {
       return Err(fill_marks(&said_of.file_unlaid, &[("file", file), ("said", &said(&laid))]));
@@ -530,9 +559,14 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
 
 // Whether a line of the far run's output is the one saying its turn there came.
 fn says_turn_came(line: &[u8]) -> bool {
+  says(line, &LANES.placed.turn_came)
+}
+
+// Whether a line of the far run's output is these words and no more.
+fn says(line: &[u8], words: &str) -> bool {
   let line = line.strip_suffix(b"\n").unwrap_or(line);
 
-  line.strip_suffix(b"\r").unwrap_or(line) == LANES.placed.turn_came.as_bytes()
+  line.strip_suffix(b"\r").unwrap_or(line) == words.as_bytes()
 }
 
 // The log a line of the far run's output says its command writes there, where it is that start line.
@@ -542,9 +576,10 @@ fn says_begun(line: &[u8]) -> Option<PathBuf> {
   begun_log(line.trim_end_matches(['\n', '\r']))
 }
 
-// The far run's standard error passed on to this process's as it comes, line by line, but for two lines that go
-// no further: the one saying its turn there came, which marks the placed run running here, where one stands,
-// and the one naming its log there, handed to `begun`. Each failing log a line names as kept there is noted in
+// The far run's standard error passed on to this process's as it comes, line by line, but for three lines that
+// go no further: the one saying the run's line reached the machine, noted in `kept`, where one is handed; the
+// one saying its turn there came, which marks the placed run running here, where one stands; and the one naming
+// its log there, handed to `begun`. Each failing log a line names as kept there is noted in
 // `kept`, where one is handed.
 fn passed_on(
   from: impl Read,
@@ -557,7 +592,11 @@ fn passed_on(
   let mut to = std::io::stderr();
 
   while from.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
-    if says_turn_came(&line) {
+    if says(&line, &LANES.placed.reached_there) {
+      if let Some(kept) = kept {
+        kept.reached.store(true, Ordering::Relaxed);
+      }
+    } else if says_turn_came(&line) {
       if let Some(placed) = placed {
         placed.turn_came();
       }
@@ -603,6 +642,7 @@ fn passed_out(from: impl Read, kept: &KeptThere) {
 // the run's own log there, held back until the log is brought here and the line can name the copy.
 #[derive(Debug, Default)]
 struct KeptThere {
+  reached: AtomicBool,
   paths: Mutex<Vec<String>>,
   last: Mutex<Option<String>>,
   held: Mutex<Vec<HeldLine>>,
@@ -843,6 +883,7 @@ impl HttpPlacement {
         run,
       }) => {
         let placed = PlacedRun::stand(ask, &checkout, &machine);
+        let pauses = connect_pauses();
         let source = BenchSource {
           checkout: &checkout,
           remote: &remote,
@@ -850,6 +891,7 @@ impl HttpPlacement {
           open_files: true,
           trees: Vec::new(),
           laid: Vec::new(),
+          pauses: &pauses,
         };
 
         if let Err(said) = ready_bench(&bench, &source) {
@@ -1300,6 +1342,15 @@ pub struct MachinePlacement {
   /// Where the machine's own events go: its outage, its return and a testbed there that could not be brought to the
   /// live release (docs/boundary.md, 「Events」).
   pub hook: Hook,
+  /// The pauses between the tries of a command there whose connection is refused or breaks.
+  pub pauses: Vec<Duration>,
+}
+
+/// Why the binaries were not read back: the line saying so, and whether the connection broke under it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unfetched {
+  pub said: String,
+  pub broken: bool,
 }
 
 /// What words run on the placed machine came to: the code they ended with there, or the connection broken
@@ -1333,6 +1384,7 @@ impl MachinePlacement {
         deploy_tree: running_deploy_tree(),
         data_root: data_root.to_path_buf(),
         hook: machine_hook(data_root, &process_env()),
+        pauses: connect_pauses(),
       })),
       Err(why) => {
         eprintln!("{why}");
@@ -1354,17 +1406,22 @@ impl MachinePlacement {
   // settings' own options, so one that dies under a silent command ends as broken instead of standing for ever
   // (docs/boundary.md, 「The placed machine」).
   fn ssh(&self) -> Command {
-    let (program, options) = self.ssh_program();
-    let numbers = &LANES.numbers;
-    let mut command = Command::new(program);
+    let words = connecting(&self.settings.ssh);
+    let (program, options) = words.split_at(1);
+    let mut command = Command::new(&program[0]);
 
+    command.args(options).arg(self.settings.destination()).stdin(Stdio::null());
     command
-      .args(options)
-      .args(["-o", &format!("ServerAliveInterval={}", numbers.alive_seconds)])
-      .args(["-o", &format!("ServerAliveCountMax={}", numbers.alive_misses)])
-      .arg(self.settings.destination())
-      .stdin(Stdio::null());
-    command
+  }
+
+  // The line run there and read back, tried again where the connection is refused or breaks.
+  fn ran_there(&self, line: &str) -> std::io::Result<Output> {
+    tried(&self.pauses, None, SSH_BROKE, || self.ssh().arg(line).output())
+  }
+
+  // Whether the machine takes a command at all, tried again only for as long as that question is given.
+  fn probed(&self) -> std::io::Result<Output> {
+    tried(&self.pauses, Some(ask_within()), SSH_BROKE, || self.ssh().arg("true").output())
   }
 
   /// The units a release marks for this machine laid there (docs/deploy.md, 「The unit links」): each written
@@ -1373,8 +1430,7 @@ impl MachinePlacement {
   /// (its failure said on a line, the units laid all the same), then its service manager reloaded and each
   /// timer enabled and started; what that machine or `ssh` said where a step failed.
   pub fn lay_units(&self, units: &[(String, String)], timers: &[String]) -> Result<(), String> {
-    let (program, options) = self.ssh_program();
-    let made = self.ssh().arg(format!("mkdir -p {}", far_path(FAR_UNIT_DIR))).output();
+    let made = self.ran_there(&format!("mkdir -p {}", far_path(FAR_UNIT_DIR)));
 
     if !succeeded(&made) {
       return Err(said(&made));
@@ -1382,14 +1438,15 @@ impl MachinePlacement {
 
     for (name, text) in units {
       let file = format!("{FAR_UNIT_DIR}/{name}");
-      let laid = laid_over(program, options, self.settings.destination(), &file, text.as_bytes(), None);
+      let destination = self.settings.destination();
+      let laid = laid_over(&self.pauses, &self.settings.ssh, destination, &file, text.as_bytes(), None);
 
       if !succeeded(&laid) {
         return Err(said(&laid));
       }
     }
 
-    let linger = self.ssh().arg("loginctl enable-linger").output();
+    let linger = self.ran_there("loginctl enable-linger");
 
     if !succeeded(&linger) {
       eprintln!(
@@ -1405,7 +1462,7 @@ impl MachinePlacement {
       .chain(timers.iter().map(|timer| format!("systemctl --user enable --now {}", quoted(timer))))
       .collect::<Vec<_>>()
       .join(" && ");
-    let done = self.ssh().arg(started).output();
+    let done = self.ran_there(&started);
 
     if succeeded(&done) { Ok(()) } else { Err(said(&done)) }
   }
@@ -1427,7 +1484,7 @@ impl MachinePlacement {
       })
       .collect::<Vec<_>>()
       .join("; ");
-    let read = self.ssh().arg(line).output();
+    let read = self.ran_there(&line);
 
     if !succeeded(&read) {
       return Err(said(&read));
@@ -1538,7 +1595,7 @@ impl MachinePlacement {
   /// has always been.
   fn asked_lane(&self, lane: Lane) -> FarLane {
     let narrow = if lane == Lane::Narrow { " --narrow" } else { "" };
-    let asked = self.ssh().arg(format!("{} status --free{narrow}", self.settings.testbed)).output();
+    let asked = self.ran_there(&format!("{} status --free{narrow}", self.settings.testbed));
     let (code, line) = match asked.as_ref() {
       Ok(done) => (done.status.code(), String::from_utf8_lossy(&done.stdout).trim().to_owned()),
       Err(_) => (None, String::new()),
@@ -1589,11 +1646,7 @@ impl MachinePlacement {
   /// not answer.
   fn far_fill(&self, lane: Lane) -> Option<Fill> {
     let narrow = if lane == Lane::Narrow { " --narrow" } else { "" };
-    let asked = self
-      .ssh()
-      .arg(format!("{} status --fill{narrow}", self.settings.testbed))
-      .output()
-      .ok()?;
+    let asked = self.ran_there(&format!("{} status --fill{narrow}", self.settings.testbed)).ok()?;
 
     if asked.status.code() == Some(i32::from(LOADED_EXIT_CODE)) {
       return None;
@@ -1772,6 +1825,7 @@ impl MachinePlacement {
       open_files: purpose.open_files(),
       trees,
       laid,
+      pauses: &self.pauses,
     };
 
     ready_bench(&self.settings.as_bench(path.clone()), &source)?;
@@ -1844,7 +1898,7 @@ impl MachinePlacement {
       far_path(folder),
       quoted(&roots),
     );
-    let done = self.ssh().arg(line).output();
+    let done = self.ran_there(&line);
     let machine = self.settings.label();
 
     match done {
@@ -1889,7 +1943,7 @@ impl MachinePlacement {
       deploys = quoted(DEPLOY_SECTION),
       deploy = far_path(self.settings.deploy_bench.trim_end_matches('/')),
     );
-    let read = self.ssh().arg(listing).output();
+    let read = self.ran_there(&listing);
 
     if !succeeded(&read) {
       eprintln!(
@@ -1974,7 +2028,7 @@ impl MachinePlacement {
         root = far_path(root),
         trees = chunk.iter().map(|tree| quoted(tree)).collect::<Vec<_>>().join(" ")
       );
-      let done = self.ssh().arg(removal).output();
+      let done = self.ran_there(&removal);
 
       if succeeded(&done) {
         taken.extend(chunk.iter().map(String::as_str));
@@ -2048,7 +2102,7 @@ impl MachinePlacement {
        done; exit 0"
     );
 
-    match self.ssh().arg(line).output() {
+    match self.ran_there(&line) {
       Ok(done) if done.status.success() => {
         let missing: Vec<String> =
           String::from_utf8_lossy(&done.stdout).lines().map(str::to_owned).collect();
@@ -2081,7 +2135,8 @@ impl MachinePlacement {
     // Tied: the standard input this side holds open while it waits ends with this process, and whatever runs
     // there with it, so a caller ended here leaves nothing running there.
     let mut line = format!(
-      "cd {} && {place}{MACHINE_VARIABLE}={} {} placed --tied",
+      "echo {} >&2; cd {} && {place}{MACHINE_VARIABLE}={} {} placed --tied",
+      quoted(&LANES.placed.reached_there),
       far_path(&bench.path),
       quoted(self.settings.label()),
       far_path(&self.settings.testbed)
@@ -2164,44 +2219,55 @@ impl MachinePlacement {
     // The far side's `placed` verb ends a command there that falls silent; this side passes the output on, and
     // tells its own holder while it comes.
     let look = Silence::default().look;
-    let kept = KeptThere::default();
     let begun = placed.and_then(PlacedRun::begun);
     let mut copying = Vec::new();
-    let started = self
-      .ssh()
-      .arg(line)
-      .stdin(Stdio::piped())
-      .stdout(Stdio::piped())
-      .stderr(Stdio::piped())
-      .spawn();
-    let status = started.and_then(|mut child| {
-      // Held, never written, until the run there ends: the tie of its `placed` verb.
-      let _tie = child.stdin.take();
-      let far_output = child.stdout.take().map(|out| Heard::new(out, Arc::clone(heard), look));
-      let far_errors = child.stderr.take().map(|errors| Heard::new(errors, Arc::clone(heard), look));
+    // A connection that broke before the line reached the machine started nothing there, so the run is started
+    // again; one that broke after it is the run's own end.
+    let (code, kept) = again(
+      &self.pauses,
+      None,
+      || {
+        let kept = KeptThere::default();
+        let started = self
+          .ssh()
+          .arg(&line)
+          .stdin(Stdio::piped())
+          .stdout(Stdio::piped())
+          .stderr(Stdio::piped())
+          .spawn();
+        let status = started.and_then(|mut child| {
+          // Held, never written, until the run there ends: the tie of its `placed` verb.
+          let _tie = child.stdin.take();
+          let far_output = child.stdout.take().map(|out| Heard::new(out, Arc::clone(heard), look));
+          let far_errors = child.stderr.take().map(|errors| Heard::new(errors, Arc::clone(heard), look));
 
-      std::thread::scope(|scope| {
-        if let Some(far_output) = far_output {
-          scope.spawn(|| passed_out(far_output, &kept));
-        }
+          std::thread::scope(|scope| {
+            if let Some(far_output) = far_output {
+              scope.spawn(|| passed_out(far_output, &kept));
+            }
 
-        if let Some(far_errors) = far_errors {
-          scope.spawn(|| {
-            passed_on(far_errors, placed, Some(&kept), |far| {
-              if let Some(begun) = begun
-                && let Some(one) = self.copying(far)
-              {
-                begun(&one.copy);
-                copying.push(one);
-              }
-            });
-          });
-        }
+            if let Some(far_errors) = far_errors {
+              scope.spawn(|| {
+                passed_on(far_errors, placed, Some(&kept), |far| {
+                  if let Some(begun) = begun
+                    && let Some(one) = self.copying(far)
+                  {
+                    begun(&one.copy);
+                    copying.push(one);
+                  }
+                });
+              });
+            }
 
-        child.wait()
-      })
-    });
-    let end = match status.ok().and_then(|status| status.code()) {
+            child.wait()
+          })
+        });
+
+        (status.ok().and_then(|status| status.code()), kept)
+      },
+      |(code, kept)| *code == Some(255) && !kept.reached.load(Ordering::Relaxed),
+    );
+    let end = match code {
       // 255 is `ssh`'s own: the connection broke or was never made.
       Some(255) | None => FarEnd::Broken,
       Some(code) => FarEnd::Ended(u8::try_from(code).unwrap_or(1)),
@@ -2318,7 +2384,7 @@ impl MachinePlacement {
   // or what was answered where it could not be read there or written here.
   fn brought(&self, far: &str) -> Result<PathBuf, String> {
     let path = self.copy_of(Path::new(far)).ok_or_else(|| far.to_owned())?;
-    let read = self.ssh().arg(format!("cat -- {}", quoted(far))).output();
+    let read = self.ran_there(&format!("cat -- {}", quoted(far)));
 
     if !succeeded(&read) {
       return Err(said(&read));
@@ -2343,23 +2409,26 @@ impl MachinePlacement {
   /// The words run in the bench through the `placed` verb with no setup, what they say on standard error this
   /// process's; what they printed on standard output where they ended 0, none otherwise.
   pub fn read(&self, bench: &ReadyBench, words: &[String]) -> Option<String> {
-    let mut child = self
-      .ssh()
-      .arg(self.placed_line(bench, words, false))
-      .stdin(Stdio::piped())
-      .stdout(Stdio::piped())
-      .stderr(Stdio::piped())
-      .spawn()
-      .ok()?;
-    // Held, never written, until the run there ends: the tie of its `placed` verb.
-    let _tie = child.stdin.take();
-    let far_errors = child.stderr.take();
-    let done = std::thread::scope(|scope| {
-      if let Some(far_errors) = far_errors {
-        scope.spawn(|| passed_on(far_errors, None, None, |_| {}));
-      }
+    let line = self.placed_line(bench, words, false);
+    let done = tried(&self.pauses, None, SSH_BROKE, || {
+      let mut child = self
+        .ssh()
+        .arg(&line)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+      // Held, never written, until the run there ends: the tie of its `placed` verb.
+      let _tie = child.stdin.take();
+      let far_errors = child.stderr.take();
 
-      child.wait_with_output()
+      std::thread::scope(|scope| {
+        if let Some(far_errors) = far_errors {
+          scope.spawn(|| passed_on(far_errors, None, None, |_| {}));
+        }
+
+        child.wait_with_output()
+      })
     })
     .ok()?;
 
@@ -2374,16 +2443,17 @@ impl MachinePlacement {
     profile: &str,
     binaries: &[String],
     into: &Path,
-  ) -> Result<(), String> {
+  ) -> Result<(), Unfetched> {
     let words = &LANES.placed;
-    let ssh_command = self.settings.ssh.iter().map(|word| quoted(word)).collect::<Vec<_>>().join(" ");
-    let unfetched =
-      |what: &str| fill_marks(&words.unfetched, &[("machine", self.settings.label()), ("said", what)]);
+    let unfetched = |what: &str, broken: bool| Unfetched {
+      said: fill_marks(&words.unfetched, &[("machine", self.settings.label()), ("said", what)]),
+      broken,
+    };
     // The bench's whole path there, which that machine's testbed names its build directory by.
-    let there = self.ssh().arg(format!("cd {} && pwd", far_path(&bench.path))).output();
+    let there = self.ran_there(&format!("cd {} && pwd", far_path(&bench.path)));
 
     if !succeeded(&there) {
-      return Err(unfetched(&said(&there)));
+      return Err(unfetched(&said(&there), broke_on(&there, SSH_BROKE)));
     }
 
     let whole = there
@@ -2395,22 +2465,32 @@ impl MachinePlacement {
       checkout_target_name(Path::new(&whole))
     );
 
-    std::fs::create_dir_all(into).map_err(|why| unfetched(&why.to_string()))?;
+    std::fs::create_dir_all(into).map_err(|why| unfetched(&why.to_string(), false))?;
 
-    for binary in binaries {
-      let fetched = Command::new("rsync")
-        .args(["-a", "-e", &ssh_command])
-        .arg(format!("{}:{built}/{binary}", self.settings.destination()))
-        .arg(format!("{}/", into.display()))
-        .stdin(Stdio::null())
-        .output();
-
-      if !succeeded(&fetched) {
-        return Err(unfetched(&said(&fetched)));
-      }
+    if binaries.is_empty() {
+      return Ok(());
     }
 
-    Ok(())
+    // Every binary over one connection.
+    let ssh_command = shell_line(&connecting(&self.settings.ssh));
+    let fetched = tried(&self.pauses, None, RSYNC_BROKE, || {
+      Command::new("rsync")
+        .args(["-a", "-e", &ssh_command])
+        .args(
+          binaries
+            .iter()
+            .map(|binary| format!("{}:{built}/{binary}", self.settings.destination())),
+        )
+        .arg(format!("{}/", into.display()))
+        .stdin(Stdio::null())
+        .output()
+    });
+
+    if succeeded(&fetched) {
+      Ok(())
+    } else {
+      Err(unfetched(&said(&fetched), broke_on(&fetched, RSYNC_BROKE)))
+    }
   }
 
   /// A run placed on the machine: its testbed brought to the live release, the bench made ready at the

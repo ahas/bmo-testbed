@@ -439,6 +439,8 @@ flowchart TD
   - a change check with a part named: the quick checks are light, and the static check alone is the part
     a deployment's gate runs in its own bench;
   - the light commands no lane takes, which cost less where they stand than the copy a placed run makes.
+- **A connection refused or dropped is tried again a few times** before the machine counts as out of reach
+  (`docs/boundary.md`, 「The placed machine」).
 - **The testbed there is brought to this machine's live testbed release before anything runs there.**
   The live release is the one the testbed's deploy tree names now, read at the moment of asking, never
   the release of the process that asks: a process started from an older release, such as a deployment

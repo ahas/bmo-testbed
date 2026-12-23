@@ -24,6 +24,8 @@ pub fn testbed(dir: &Path, data: &Path, args: &[&str]) -> Command {
     // A share of the threads no machine's load reaches, so the load of the machine running the tests never
     // makes it loaded; a test of the load names its own.
     .env("BMO_TESTBED_LOADED_PERCENT", "1000000")
+    // A stand-in `ssh` refusing for good is tried again without the policy's pauses.
+    .env("BMO_TESTBED_PLACED_PAUSE_MS", "1")
     .env("BMO_DATA_DIR", data)
     // A runtime directory holding no socket of the service manager's, as a test home's is.
     .env("XDG_RUNTIME_DIR", data)

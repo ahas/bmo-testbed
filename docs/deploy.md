@@ -624,10 +624,13 @@ flowchart TD
 
 ## A connection that breaks under the placed machine
 
+- **Each command there is first tried again by itself** where its connection is refused or breaks
+  (`docs/boundary.md`, 「The placed machine」); what follows is for a connection those tries did not get back.
 - **A deployment's work on the placed machine is tried again where the connection breaks under it.** The
   gate and the release build there run over that machine's `ssh`. The connection counts as broken where
-  `ssh` ends with its own code, 255, or where a bench that could not be made ready or binaries that could
-  not be read back leave the machine not answering. The deployment then says so on a line naming the
+  `ssh` ends with its own code, 255, where the read-back of the built binaries ends with its connection's
+  code, whether or not the machine answers by then, or where a bench that could not be made ready or
+  binaries that could not be read back leave the machine not answering. The deployment then says so on a line naming the
   machine, the work and the pause, waits the pause, and runs that work again from its bench: the whole
   gate, or the build with its read-back.
 - **The pause and the tries are the policy's:** a pause of sixty seconds between tries, and as many tries
