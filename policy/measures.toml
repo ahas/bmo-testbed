@@ -16,5 +16,5 @@ generated_marks = ["auto-generated", "@generated", "do not edit", "code generate
 vendored_folders = ["vendor", "vendored", "third_party"]
 
 [words]
-grown_file = "notice: {path} holds {lines} lines, {before} before this change; past {limit} lines is worth splitting, and nothing fails for it"
+grown_file = "notice: {path} holds {lines} lines, {before} before this change; the measure is {limit} lines, a guide and no cap"
 more_files = "notice: {count} more file(s) past {limit} lines grew in this change"
