@@ -526,9 +526,10 @@ fn the_passed_check_is_the_newest_clean_run_of_the_kind_that_recorded_its_set() 
   assert_eq!(found(&record, "ddd"), None);
 }
 
-// A check that left browser files out is no passed check of its commit.
+// A check that left browser files out is a passed check of its commit, and the checkout's next check reads what
+// it left.
 #[test]
-fn a_check_that_left_browser_files_out_is_no_passed_check() {
+fn a_check_that_left_browser_files_out_passes_its_commit_and_still_owes_them() {
   let dir = tempfile::tempdir().unwrap();
   let mut record = Record::open(dir.path()).unwrap();
   let begun = record
@@ -557,8 +558,11 @@ fn a_check_that_left_browser_files_out_is_no_passed_check() {
 
   record.end_test_run(begun.id, &end).unwrap();
 
-  assert_eq!(record.passed_check("repository", "aaa").unwrap(), None);
-  assert!(record.last_passed_check("repository", "/checkout").unwrap().is_some());
+  assert_eq!(record.passed_check("repository", "aaa").unwrap().map(|run| run.id), Some(begun.id));
+
+  let owed = record.last_passed_check("repository", "/checkout").unwrap().expect("the pass");
+
+  assert_eq!(owed.left, Some(vec!["screen.test.ts".to_owned()]));
 }
 
 // A later check of a checkout stands on its last clean pass that recorded the trees it read: a failure since

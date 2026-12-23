@@ -313,10 +313,10 @@ bmo-testbed passed [--commit <sha>] [--check] [--json]
   begun on the commit, the checkout's `HEAD` by default, with `clean` true, however long ago it began
   while the record keeps it (「The record」), where that run passed. It runs nothing and takes no turn.
 - **With `--check`** it answers instead the newest test run of kind `check` of the repository begun on the
-  commit with `clean` true that recorded the checkouts its set saw, where that run passed and left no browser
-  file out: the change check
-  over several checkouts a close already made. A close of several checkouts reads it, with the run's `set`
-  (「Members」), to tell whether a checkout still owes a check or was checked as it stands. A run written
+  commit with `clean` true that recorded the checkouts its set saw, where that run passed: the change check
+  over several checkouts. A caller reads it, with the run's `set` (「Members」), to tell whether a commit was
+  checked; browser files the run left out stand in the set and are owed by the checkout's next check. A run
+  written
   before the record held the checkouts its set saw is none, whatever its state. It runs nothing and takes no
   turn. It answers the run a placed set left on this machine as it does one run here.
 - Prints one line naming the run: its id, the commit, when it began, its checkout and its log, or

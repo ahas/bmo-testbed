@@ -544,7 +544,7 @@
 - **`--leave-browser` leaves the browser test files owed for later:** they get no step, a line after the
   heading names them, and the run keeps them. The next check of the checkout owes them whatever differs. A
   project's own check script and a tool's check run whole, whatever browser tests they drive. A run that left
-  any out is no passed check to `passed --check`.
+  some out still answers `passed --check`.
 - **The language check runs beside the quick checks** whether or not the declaration enables it.
 - **The steps that read the tree alone come first, over every checkout.** Each plan holds steps that read
   the tree and steps that run part of it: the quick checks, the Cargo workspace's formatting, and a declared

@@ -368,7 +368,7 @@ impl Record {
   /// The newest run of a change check over several checkouts of one repository begun on the commit from a
   /// clean tree, as it reads now: only one that recorded the checkouts its set saw, since a reader tells a
   /// pass by what the set stood on (docs/boundary.md, 「`passed`」). None where no such run stands, or where
-  /// that run did not pass. The repository is its own whichever of its two names its rows were written under.
+  /// that run did not pass. Browser files the run left out stay owed by the checkout's next check. The repository is its own whichever of its two names its rows were written under.
   pub fn passed_check(&self, repository: &str, commit: &str) -> Result<Option<TestRun>, String> {
     let (prefixed, bare) = name_forms(repository);
     let member: Option<(String, Option<String>)> = self
@@ -391,13 +391,7 @@ impl Record {
     };
     let run = run_row(&member, process_start.as_deref())?.now();
 
-    // A check that left browser files out is no pass of what it owed.
-    let left = run.set.iter().flatten().any(|seen| {
-      [&prefixed, &bare].contains(&&seen.repository)
-        && seen.left.as_ref().is_some_and(|left| !left.is_empty())
-    });
-
-    Ok((run.state == TestRunState::Passed && !left).then_some(run))
+    Ok((run.state == TestRunState::Passed).then_some(run))
   }
 
   /// The newest clean run of kind `check` of one checkout of the repository that passed, as the commit it
