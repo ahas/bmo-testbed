@@ -1541,7 +1541,8 @@ flowchart TD
      check passed within the prune policy's span, 6 hours, as the record holds it, since such a checkout may
      be waiting to land; rules 2 and 3 leave them alone;
   5. **target directories of the same:** as rule 3;
-  6. **close benches' own units:** as rule 2, for the close benches' directories;
+  6. **close benches' own units:** as rule 2, for the close benches' directories, which rules 2 to 5 leave
+     alone;
   7. **close benches' target directories:** as rule 3, for the same;
   8. **deployments' checkouts' own units:** as rule 2, for the deployments' checkouts;
   9. **deployments' checkouts' target directories:** as rule 3, for the same.

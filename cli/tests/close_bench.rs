@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bmo_testbed_core::queue::try_flock;
+use bmo_testbed_suite::crates::{CLOSE_MARK_NAME, checkout_target_name};
 
 use crate::stand::{Ran, checkout, git, ran, testbed};
 
@@ -157,11 +158,25 @@ fn a_linked_sibling_and_the_tree_its_manifest_names_are_laid_where_the_build_rea
     std::os::unix::fs::symlink(home.join("repos").join(name), home.join("jobs/a").join(name)).unwrap();
   }
 
-  passed(&ran(&mut closing(&home, &at, &base)));
+  let builds = home.join("builds");
+  let built = |checkout: &Path| builds.join("checkouts").join(checkout_target_name(checkout));
+
+  passed(&ran(closing(&home, &at, &base).env("BMO_CARGO_TARGET_DIR", &builds)));
 
   for name in ["lib", "third"] {
     assert!(slots(&home).join("app/1/repos").join(name).join("Cargo.toml").is_file(), "{name}");
   }
+
+  // The bench's builds are marked for the prune as a close bench's, and an ordinary check's are not.
+  assert!(built(&slots(&home).join("app/1/repos/app")).join(CLOSE_MARK_NAME).is_file());
+
+  write(&at, "src/lib.rs", "//! A changed package.\n");
+
+  let mut ordinary = testbed(&at, &home, &["check", "--checkout", "."]);
+
+  passed(&ran(ordinary.env("HOME", &home).env("BMO_CARGO_TARGET_DIR", &builds)));
+  assert!(built(&at).is_dir(), "the ordinary check built");
+  assert!(!built(&at).join(CLOSE_MARK_NAME).exists());
 }
 
 #[test]
