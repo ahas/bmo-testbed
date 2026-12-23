@@ -586,6 +586,13 @@ impl Stood {
     }
   }
 
+  fn at(tree: &Path, commit: &str) -> Self {
+    Self {
+      commit: Some(commit.to_owned()),
+      ..Self::of(tree)
+    }
+  }
+
   fn still(&self) -> bool {
     Self::of(&self.tree) == *self
   }
@@ -1791,7 +1798,8 @@ impl MachinePlacement {
     benches: &[String],
     set_copies: &[SharedCopy],
   ) -> Result<ReadyBench, String> {
-    let remote = reachable_remote(checkout);
+    // A bench of this machine takes its history from the push alone, with no remote to reach.
+    let remote = if self.on_this_machine() { String::new() } else { reachable_remote(checkout) };
     // A deployment's bench lays the trees its commit's workspace names, never the checkout's working tree's
     // (docs/deploy.md, 「The releases」); a run's lays what the checkout names as it stands.
     let mut trees = match purpose {
@@ -1919,7 +1927,13 @@ impl MachinePlacement {
 
     // Read before the copy, so a tree moving under it shows as moved afterwards.
     let stood = match purpose {
-      BenchFor::Close(_) => stood(&source.trees),
+      BenchFor::Close(_) => {
+        let mut stood = stood(&source.trees);
+
+        // The checkout itself too, at the commit its bench is put at.
+        stood.push(Stood::at(checkout, commit));
+        stood
+      }
       BenchFor::Run | BenchFor::Deployment(_) => Vec::new(),
     };
 

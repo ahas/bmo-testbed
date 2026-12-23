@@ -1749,7 +1749,7 @@ here. Every other run keeps its own place.
   refused and that checkout's bench is not laid. The copy of the checkout holding the shared versions stands apart, in the first
   slot's `shared/`, and the run knows that repository once, by that copy.
 - **What the check is narrowed by, and what is recorded of it, are read once the benches are laid,** after
-  the wait for a slot. Where a tree copied has moved by then, in its commit or its open files, the set is
+  the wait for a slot. Where the checkout or a tree copied has moved by then, in its commit or its open files, the set is
   laid and read once more, and where it moves again the set ends not run. The run is recorded under each
   closing checkout.
 - **On this machine** the bench is made and the run started by this machine's shell, the binary asking running

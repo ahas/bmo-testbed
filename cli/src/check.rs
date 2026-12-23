@@ -327,8 +327,6 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       checkouts: &roots,
       words: &far,
     };
-    // What the set is placed on, read before it goes: the bench there is laid as these checkouts stand now.
-    let stood: Vec<Standing> = roots.iter().map(|root| Standing::read(root)).collect();
     let started_at = now_ms();
     let elsewhere = set_placement_of(env, &roots).place_set(&ask).or_else(|| {
       // A checkout kept here by a file of its own may hold what a bench would not, so its set stays in place.
@@ -345,7 +343,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       });
       // The run there is recorded there alone, and a reader here asks this machine's record.
       let command = command.join(" ");
-      let seen = looked.into_inner().seen;
+      let Looked { seen, stood, .. } = looked.into_inner();
 
       for ((repo, _), stood) in read.iter().zip(stood) {
         let record = Recorded {
@@ -450,6 +448,8 @@ struct Looked {
   seen: Vec<SeenCheckout>,
   grounds: Vec<Option<PassedGround>>,
   plans: Vec<CheckPlan>,
+  // What each checkout stood on as it was read, which a run placed elsewhere is recorded with.
+  stood: Vec<Standing>,
 }
 
 impl Looked {
@@ -466,6 +466,7 @@ impl Looked {
 
 fn look(read: &[(Repository, String)], scope: &SetScope, env: &Env) -> Result<Looked, String> {
   let outside: Vec<Option<Vec<Located>>> = read.iter().map(|(repo, _)| located(repo)).collect();
+  let stood = read.iter().map(|(repo, _)| Standing::read(&repo.root)).collect();
   let mut seen = seen_checkouts(read, &outside);
   let grounds = grounds(read, &seen, &outside, scope, env);
   // Planned here even where the run is placed: what a check leaves out is this machine's record to keep.
@@ -479,6 +480,7 @@ fn look(read: &[(Repository, String)], scope: &SetScope, env: &Env) -> Result<Lo
     seen,
     grounds,
     plans,
+    stood,
   })
 }
 

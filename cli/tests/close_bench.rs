@@ -165,6 +165,50 @@ fn a_linked_sibling_and_the_tree_its_manifest_names_are_laid_where_the_build_rea
 }
 
 #[test]
+fn a_close_of_two_repositories_checks_each_in_its_own_slot_beside_the_job_s_copies() {
+  let (_dir, home) = home();
+  let declared = |name: &str, siblings: &str, more: &str| {
+    format!(
+      "testbed = 0\nname = \"{name}\"\n\n[test]\nsibling_trees = [{siblings}]\n\n\
+       [[check.step]]\nid = \"at\"\ncommand = \"sh -c 'pwd > $HOME/pwd-{name}{more}'\"\n"
+    )
+  };
+  let other = repository(&home, "other", &declared("other", "\"../lib\"", ""));
+  let app = repository(
+    &home,
+    "app",
+    &declared("app", "\"../lib\", \"../other\"", " && cp ../other/work.txt $HOME/seen"),
+  );
+  let at = job(&home, "a", "app");
+  let beside = job(&home, "a", "other");
+
+  write(&home, "jobs/a/lib/word", "lib\n");
+  git(&home.join("jobs/a/lib"), &["init", "-q"]);
+  write(&beside, "work.txt", "only the job's\n");
+  commit(&beside);
+
+  let mut command = testbed(
+    &at,
+    &home,
+    &["check", "--checkout", &format!(".@{app}"), "--checkout", &format!("../other@{other}")],
+  );
+
+  passed(&ran(command.env("HOME", &home).env("BMO_TESTBED_NEXT", "1")));
+
+  for name in ["app", "other"] {
+    let bench = slots(&home).join(name).join("1/repos").join(name);
+
+    assert_eq!(read(&home.join(format!("pwd-{name}"))), format!("{}\n", bench.display()));
+  }
+
+  assert_eq!(read(&home.join("seen")), "only the job's\n");
+
+  for checkout in [&at, &beside] {
+    passed(&ran(testbed(checkout, &home, &["passed", "--check"]).env("HOME", &home)));
+  }
+}
+
+#[test]
 fn an_edit_of_a_sibling_during_a_close_changes_nothing_and_the_pass_is_the_checkouts() {
   let (_dir, home) = home();
   let base = repository(
