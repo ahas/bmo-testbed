@@ -16,7 +16,9 @@ use bmo_testbed_suite::ceiling::{
   CEILING_VARIABLE, Ceiling, CeilingPlan, CeilingSetting, DEPLOYMENT_CEILING_VARIABLE, Enforcement, HeldBy,
   Holder, Keepers,
 };
-use bmo_testbed_suite::crates::{CHECKOUT_RECORD_NAME, DEPLOYMENT_MARK_NAME, checkout_target_name};
+use bmo_testbed_suite::crates::{
+  CHECKOUT_RECORD_NAME, CLOSE_MARK_NAME, DEPLOYMENT_MARK_NAME, checkout_target_name,
+};
 use bmo_testbed_suite::prune::{HOUR_MS, directory_bytes, disk_free_bytes, take_prune_locks};
 use bmo_testbed_suite::superseded::CARGO_BUILD_LOCK_NAME;
 
@@ -291,8 +293,8 @@ fn then_the_checkouts_profile_directories_are_emptied_oldest_first_but_their_loc
   let enforcement = enforce(&built.root, 0, &Keepers::default(), true);
   let third = &enforcement.rules[2];
 
-  // No checkout here is a deployment's, so the deployments' two rules after it find nothing to take.
-  assert_eq!(enforcement.rules.len(), 7);
+  // No checkout here is a close bench or a deployment's, so their rules after it find nothing to take.
+  assert_eq!(enforcement.rules.len(), 9);
   assert!(enforcement.rules[3..].iter().all(|rule| rule.count == 0));
   assert_eq!(third.names, ["a-0123456789ab", "b-0123456789ab"]);
   assert!(none_exist(&built.a_unit) && none_exist(&built.b_unit));
@@ -356,12 +358,14 @@ fn the_deployments_checkouts_go_after_the_working_ones_and_a_running_one_stays_n
       said.checkout_dirs.as_str(),
       said.passed_units.as_str(),
       said.passed_dirs.as_str(),
+      said.close_units.as_str(),
+      said.close_dirs.as_str(),
       said.deployment_units.as_str(),
       said.deployment_dirs.as_str(),
     ]
   );
   assert_eq!(enforcement.rules[1].count, 2);
-  assert_eq!(enforcement.rules[5].count, 2);
+  assert_eq!(enforcement.rules[7].count, 2);
   assert_eq!(
     enforcement
       .holders
@@ -370,6 +374,28 @@ fn the_deployments_checkouts_go_after_the_working_ones_and_a_running_one_stays_n
       .collect::<Vec<_>>(),
     [(running_dir, HeldBy::Deployment)]
   );
+}
+
+// A close bench goes after a checkout that passed lately: one unit over its ceiling, the bench read longest ago
+// keeps its units and the passed checkout loses one; with more over, the bench's go too.
+#[test]
+fn a_close_bench_is_emptied_only_after_the_checkouts_that_passed_lately() {
+  let scratch = tempfile::tempdir().unwrap();
+  let root = scratch.path().join("build");
+  let now = now();
+  let passed_checkout = scratch.path().join("passed");
+  let name = checkout_target_name(&passed_checkout);
+  let passed = checkout_of(&root, &name, 1, 1, now - HOUR_MS, false);
+  let bench = checkout_of(&root, "bench-0123456789ab", 2, 1, now - 60 * HOUR_MS, false);
+
+  write(&root.join("checkouts/bench-0123456789ab").join(CLOSE_MARK_NAME), 0, now - HOUR_MS);
+
+  let held = directory_bytes(&root);
+  let plan = CeilingPlan::of(&root, &[], ceiling_of(held - 1, None, held), held, now, &[passed_checkout]);
+  let enforcement = plan.enforce(&Keepers::default(), true);
+
+  assert!(!enforcement.over(), "{enforcement:?}");
+  assert!(all_exist(&bench[0]) && none_exist(&passed[0]), "{enforcement:?}");
 }
 
 // "the working checkouts that passed a check lately go after every other working one": one unit over its ceiling,

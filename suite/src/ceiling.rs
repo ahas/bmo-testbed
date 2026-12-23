@@ -1,9 +1,9 @@
 //! The shared Cargo build directory's ceiling and its enforcement (docs/deploy.md, 「The Cargo build
 //! directory」). The ceiling is one size the environment sets, never more than the filesystem holding the
 //! directory leaves it with the policy's room free. Once the prune's rules have run, the enforcement removes
-//! rebuildable output by seven rules in order, each taking its own by least recent read, until the directory
+//! rebuildable output by nine rules in order, each taking its own by least recent read, until the directory
 //! holds no more than its ceiling: the shared units and the working checkouts' first, then those of the working
-//! checkouts that passed a check lately, the deployments' checkouts' last, never in a profile directory whose build lock the prune does not hold, never a lock file, and never what a
+//! checkouts that passed a check lately, then the close benches', the deployments' checkouts' last, never in a profile directory whose build lock the prune does not hold, never a lock file, and never what a
 //! running deployment builds in or a running program was built in. Where the machine sets the deployments'
 //! checkouts a ceiling of their own, the last two rules also run on until they hold no more than it. What it may
 //! remove is read before the prune removes anything, so a dry run orders it as the run does.
@@ -18,7 +18,7 @@ use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::turn::{Env, Lane, leading_number, lock_path, read_queue};
 
-use crate::crates::is_deployment_checkout;
+use crate::crates::{close_built_at, is_deployment_checkout};
 use crate::prune::{
   checkout_dirs, entries_of, is_cargo_lock, is_dir, name_of, processes, profile_dirs, remove_path,
   unit_entries, used_at, walk_where,
@@ -395,6 +395,8 @@ enum Kind {
   Working,
   /// A working checkout that passed a check lately, so it may be waiting to land.
   Passed,
+  /// A close bench, whose build the next close of its repository goes on from.
+  Close,
   Deployment,
 }
 
@@ -409,6 +411,8 @@ impl Kinds {
   fn of(&self, dir: &Path) -> Kind {
     if is_deployment_checkout(dir, self.now) {
       Kind::Deployment
+    } else if close_built_at(dir, self.now).is_some() {
+      Kind::Close
     } else if self.passed.contains(dir) {
       Kind::Passed
     } else {
@@ -434,6 +438,7 @@ impl Rule for CheckoutUnits<'_> {
     match self.kind {
       Kind::Working => &VERBS.prune.checkout_units,
       Kind::Passed => &VERBS.prune.passed_units,
+      Kind::Close => &VERBS.prune.close_units,
       Kind::Deployment => &VERBS.prune.deployment_units,
     }
   }
@@ -464,6 +469,7 @@ impl Rule for CheckoutDirectories<'_> {
     match self.kind {
       Kind::Working => &VERBS.prune.checkout_dirs,
       Kind::Passed => &VERBS.prune.passed_dirs,
+      Kind::Close => &VERBS.prune.close_dirs,
       Kind::Deployment => &VERBS.prune.deployment_dirs,
     }
   }
@@ -606,6 +612,7 @@ impl CeilingPlan {
       rules.push((Box::new(SharedUnits), false));
       rules.extend(of_kind(Kind::Working));
       rules.extend(of_kind(Kind::Passed));
+      rules.extend(of_kind(Kind::Close));
     }
 
     // The deployments' checkouts come last, for the directory's ceiling as much as for their own.

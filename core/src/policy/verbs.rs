@@ -231,6 +231,8 @@ pub struct PruneWords {
   pub checkout_dirs: String,
   pub passed_units: String,
   pub passed_dirs: String,
+  pub close_units: String,
+  pub close_dirs: String,
   pub deployment_units: String,
   pub deployment_dirs: String,
   pub by_build_lock: String,

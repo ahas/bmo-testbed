@@ -63,6 +63,22 @@ fn checkout(dir: &Path, name: &str, declaration: &str) -> Repository {
   repo
 }
 
+// A checkout with a Rust workspace whose one crate its change reaches, and one declared step of its own.
+fn cargo_checkout(dir: &Path) -> Repository {
+  std::fs::create_dir_all(dir.join("src")).unwrap();
+  std::fs::write(
+    dir.join("Cargo.toml"),
+    "[package]\nname = \"one\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+  )
+  .unwrap();
+  std::fs::write(dir.join("src/lib.rs"), "//! A package.\n").unwrap();
+
+  let repo = checkout(dir, "one", "[[check.step]]\nid = \"beside\"\ncommand = \"x\"\n");
+
+  std::fs::write(dir.join("src/lib.rs"), "//! A changed package.\n").unwrap();
+  repo
+}
+
 // The set of the checkouts given, each planned since its own `HEAD` and logging beside it.
 fn members(data: &Path, repos: &[Repository]) -> Vec<SetMember> {
   repos
@@ -491,4 +507,103 @@ fn a_set_of_one_checkout_runs_every_step_past_a_failing_one() {
 
   assert!(said.iter().any(|line| line == "check FAILED: one: first, second"), "{said:?}");
   assert_eq!(checked.code, 1, "{said:?}");
+}
+
+// The workspace's lints and crates' tests run beside a checkout's other steps: each side's step waits until the
+// other's stands, so one run after the other answers nothing on the wait.
+#[test]
+fn a_checkout_s_cargo_steps_run_beside_its_other_steps_and_each_is_logged_whole() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+
+  let set = members(&data, &[cargo_checkout(&dir.path().join("one"))]);
+  let asked: Arc<(Mutex<Vec<bool>>, Condvar)> = Arc::default();
+  let run = {
+    let asked = asked.clone();
+
+    move |_: &Path, step: &Step, _: &Stop| {
+      if step.step.heavy && step.step.covered_by.is_none() {
+        let cargo = step.name.starts_with("cargo ");
+        let (seen, came) = &*asked;
+        let mut seen = seen.lock().unwrap();
+
+        seen.push(cargo);
+        came.notify_all();
+
+        let (_seen, waited) = came
+          .wait_timeout_while(seen, Duration::from_secs(10), |seen| !seen.contains(&!cargo))
+          .unwrap();
+
+        if waited.timed_out() {
+          return ran(3, "ran alone");
+        }
+      }
+
+      ran(0, &format!("output of {}", step.name))
+    }
+  };
+  let kept = Kept::default();
+  let mut said: Vec<String> = Vec::new();
+  let checked = checked_with(&data, &set, &Stop::default(), &run, &kept, &mut said);
+  let log = std::fs::read_to_string(data.join("set.log")).unwrap();
+
+  assert_eq!(checked.code, 0, "{said:?}");
+
+  for step in &set[0].plan.steps {
+    if step.step.covered_by.is_none() {
+      assert!(log.contains(&format!("output of {}", step.name)), "{}: {log}", step.name);
+    }
+  }
+}
+
+// A failure on one side ends what runs on the other, where the set ends at its first failure.
+#[test]
+fn a_failing_step_ends_the_step_running_beside_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+
+  let declared = "[[check.step]]\nid = \"own-step\"\ncommand = \"x\"\n";
+  let one = cargo_checkout(&dir.path().join("one"));
+  let other = checkout(&dir.path().join("other"), "other", declared);
+  let set = members(&data, &[one, other]);
+  let standing = AtomicUsize::new(0);
+  let run = |_: &Path, step: &Step, stop: &Stop| {
+    if step.name.starts_with("cargo lint") {
+      let until = Instant::now() + Duration::from_secs(10);
+
+      // Failing only once the other side's step stands, so there is one under way to end.
+      while standing.load(Ordering::SeqCst) == 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+      }
+
+      return ran(3, "lint failed");
+    }
+
+    if step.name == "beside" {
+      standing.store(1, Ordering::SeqCst);
+
+      let until = Instant::now() + Duration::from_secs(10);
+
+      while !stop.raised() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+      }
+
+      return TimedRun {
+        stopped: stop.raised(),
+        ..ran(0, "")
+      };
+    }
+
+    ran(0, "")
+  };
+  let kept = Kept::default();
+  let mut said: Vec<String> = Vec::new();
+  let checked = checked_with(&data, &set, &Stop::default(), &run, &kept, &mut said);
+
+  assert_eq!(checked.code, 1, "{said:?}");
+  assert!(said.iter().any(|line| line.starts_with("one: stopped beside")), "{said:?}");
 }

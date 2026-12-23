@@ -577,8 +577,10 @@
   still words in a plan. Within a checkout each kind keeps the order its plan gave it, and a step left out
   because the workspace's check covers it says so wherever it falls.
 - **The steps that run the tree go checkout by checkout, as many checkouts at once as the wide lane has
-  seats.** A checkout's own steps never run beside one another: their order is its plan's, and what the seats
-  bound is how many checkouts are under way. The set takes no seat of its own, so every heavy command under a
+  seats.** A checkout's steps that run the tree go in two strands beside one another, the workspace's lints and
+  crates' tests in one and every other such step in the other, each in its plan's order, and what the seats
+  bound is how many checkouts are under way. A step's lines and its part of the log are written whole as it
+  ends. The set takes no seat of its own, so every heavy command under a
   step waits for its seat in the machine's line as it does in the check of one checkout, and a command beside a
   running one takes its seat only while the machine has the memory for it (`docs/testbed.md`, 「The turn」). A caller
   standing next, a close among them, is handed `BMO_TESTBED_NEXT` and comes ahead of

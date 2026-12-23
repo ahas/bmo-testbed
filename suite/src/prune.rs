@@ -19,8 +19,8 @@ use bmo_testbed_core::release_target::is_release_target;
 use serde_json::Value;
 
 use crate::crates::{
-  CHECKOUT_RECORD_NAME, checkout_target_name, deployment_built_at, is_deployment_checkout, put_in_place,
-  resolved,
+  CHECKOUT_RECORD_NAME, checkout_target_name, close_built_at, deployment_built_at, is_deployment_checkout,
+  put_in_place, resolved,
 };
 use crate::own_binary::BINARY;
 use crate::superseded::{
@@ -638,7 +638,7 @@ fn plan_profile(profile: &Path, cutoffs: Cutoffs, standing: &Standing, plan: &mu
 
 /// What a prune of the build directory at `root` removes, leaving alone what was read or changed within
 /// `older_than_ms` of `now`, and incremental state changed within `incremental_older_than_ms`; a deployment's
-/// checkout counted back from its last deployment's build instead, and nothing of the directories the running
+/// checkout counted back from its last deployment's build instead, a close bench's from its last close's, and nothing of the directories the running
 /// deployments' checkouts and build trees `deploying` build in. Nothing goes from a profile directory outside
 /// `held`, nor whole from a checkout's directory holding one; none plans as though the prune held every lock.
 pub fn plan_prune(
@@ -706,11 +706,8 @@ pub fn plan_prune(
   let deploying = checkout_dirs(root, deploying);
 
   for checkout in live_checkouts.iter().filter(|checkout| !deploying.contains(*checkout)) {
-    let counted_from = if is_deployment_checkout(checkout, now) {
-      deployment_built_at(checkout).map_or(now, |at| at.min(now))
-    } else {
-      now
-    };
+    let deployed = deployment_built_at(checkout).filter(|_| is_deployment_checkout(checkout, now));
+    let counted_from = deployed.max(close_built_at(checkout, now)).map_or(now, |at| at.min(now));
 
     for profile in profile_dirs(checkout).iter().filter(|profile| holds(held, profile)) {
       plan_profile(profile, cutoffs(counted_from), &within, &mut plan);

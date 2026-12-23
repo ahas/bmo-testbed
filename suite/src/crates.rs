@@ -159,6 +159,13 @@ pub const CHECKOUT_RECORD_NAME: &str = "checkout-root";
 /// directory」).
 pub const DEPLOYMENT_MARK_NAME: &str = "deployment-checkout";
 
+/// The variable saying a command runs in a close bench, which the placement sets on the run there.
+pub const CLOSE_BENCH_VARIABLE: &str = "BMO_TESTBED_CLOSE_BENCH";
+
+/// The mark in a checkout's directory under the build root saying a close's check has built there in a close
+/// bench, written again at each of its builds.
+pub const CLOSE_MARK_NAME: &str = "close-checkout";
+
 /// The name of the checkout's own target directory: the checkout's directory and a hash of its whole path,
 /// so two checkouts with one directory name stay apart.
 pub fn checkout_target_name(root: &Path) -> String {
@@ -220,6 +227,20 @@ pub fn is_deployment_checkout(target: &Path, now: i64) -> bool {
   deployment_built_at(target).is_some_and(|at| at >= now - PRUNE.deploy_build_days * DAY_MS)
 }
 
+/// The close bench's mark written afresh into a checkout's directory under the build root, where `env` says its
+/// caller runs in one.
+pub fn mark_close_checkout(target: &Path, env: &Env) {
+  if env.get(CLOSE_BENCH_VARIABLE).is_some_and(|value| value == "1") {
+    mark(&target.join(CLOSE_MARK_NAME));
+  }
+}
+
+/// When a close's check last began a build in a checkout's directory under the build root, none where it is no
+/// close bench's at `now`: none marked it within the span.
+pub fn close_built_at(target: &Path, now: i64) -> Option<i64> {
+  marked_at(&target.join(CLOSE_MARK_NAME)).filter(|at| *at >= now - PRUNE.close_build_days * DAY_MS)
+}
+
 /// The checkout's workspace wrapper: a link to `env`, which Cargo mixes into the workspace crates' output
 /// names so each checkout's crates stay apart while the dependencies are shared. It is the link committed
 /// beside the checkout's Cargo configuration, by the path Cargo reads it by in a build typed by hand —
@@ -258,6 +279,7 @@ pub fn cargo_environment(root: &Path) -> Vec<(String, String)> {
   }
 
   mark_deployment_checkout(&target, &process_env());
+  mark_close_checkout(&target, &process_env());
   // A sibling it builds on that resolves elsewhere since the last build is compiled again.
   crate::moved_siblings::forget_moved_siblings(root, &target);
 

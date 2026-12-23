@@ -34,7 +34,7 @@ use bmo_testbed_core::turn::{
 use bmo_testbed_core::verb::home_of;
 use bmo_testbed_deploy::expansion::{Reach, committed_tree, normalize, outside_roots, outside_roots_at};
 use bmo_testbed_suite::cargo::CACHE_PROGRAM;
-use bmo_testbed_suite::crates::checkout_target_name;
+use bmo_testbed_suite::crates::{CLOSE_BENCH_VARIABLE, checkout_target_name};
 use bmo_testbed_suite::quick::shared_versions::{main_shared_text, shared_checkout};
 use bmo_testbed_suite::setup::setup_lines;
 use futures_util::StreamExt as _;
@@ -1400,6 +1400,8 @@ pub struct ReadyBench {
   pub within: String,
   /// What each tree copied for a close held as its copy began; none for any other bench.
   pub stood: Vec<Stood>,
+  /// Whether it is a close bench, whose build directory the run there marks.
+  pub close: bool,
 }
 
 /// A machine's own answer about a lane: why it takes no run, with the line it said, where it takes none.
@@ -1950,6 +1952,7 @@ impl MachinePlacement {
       heads,
       within: String::new(),
       stood,
+      close: matches!(purpose, BenchFor::Close(_)),
     })
   }
 
@@ -2315,8 +2318,9 @@ impl MachinePlacement {
     } else {
       format!("echo {} >&2; ", quoted(&LANES.placed.reached_there))
     };
+    let close = if bench.close { format!("{CLOSE_BENCH_VARIABLE}=1 ") } else { String::new() };
     let mut line = format!(
-      "{reached}cd {} && {place}{named}{} placed --tied",
+      "{reached}cd {} && {place}{named}{close}{} placed --tied",
       far_path(&bench.path),
       far_path(&self.settings.testbed)
     );
@@ -2809,6 +2813,7 @@ impl MachinePlacement {
       heads: vec![],
       within: String::new(),
       stood: vec![],
+      close: bench.close,
     };
 
     // The first checkout's setup runs with the set; every other one's in its own bench before it.

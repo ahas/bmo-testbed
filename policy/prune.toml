@@ -23,10 +23,14 @@ own_grace_hours = 12
 # in days (docs/deploy.md, 「The releases」, 「The Cargo build directory」).
 deploy_build_days = 3
 
+# How long a checkout's directory under the build root stays a close bench's after a close's check last built
+# there, in days (docs/deploy.md, 「The Cargo build directory」).
+close_build_days = 3
+
 # The build directory's ceiling where `BMO_CARGO_TARGET_CEILING_GB` names none, in gigabytes of a thousand
 # million bytes: one size whatever the number of checkouts, since a checkout is made for each piece of open
 # work and a ceiling growing with them bounds nothing on a disk of fixed size.
-ceiling_gigabytes = 200
+ceiling_gigabytes = 240
 
 # How long a checkout whose check passed is taken by the enforcement only after every other working
 # checkout, in hours: it may be waiting to land, and its close checks over that build again.

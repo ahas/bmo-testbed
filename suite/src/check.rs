@@ -167,6 +167,13 @@ pub struct Step {
   pub again: Again,
 }
 
+impl Step {
+  // Whether it is the workspace's lints or a crate's tests, which a checkout of a set runs beside its other steps.
+  fn builds_the_workspace(&self) -> bool {
+    self.again == Again::Cargo || self.step.id == DeployStep::CargoLint.name()
+  }
+}
+
 /// What a call will run, and the change it was read from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckPlan {
@@ -608,64 +615,75 @@ pub struct Checked {
   pub times: Vec<StepTime>,
 }
 
-impl CheckGoing<'_> {
-  // A failed test step run once more where its failures can be named (docs/suite.md, 「What failed runs once
-  // more」): the first account set apart from what the log's readers count, the second run's after it. What the
-  // step stands on; a pass is written down as flaky.
-  fn once_more(
-    &mut self,
-    step: &Step,
-    first: TimedRun,
-    run: &dyn Fn(&Path, &Step) -> TimedRun,
-    say: &mut dyn FnMut(&str),
-  ) -> TimedRun {
-    if first.stopped || first.code == 0 || first.code == i32::from(NOT_RUN_EXIT_CODE) {
-      return first;
-    }
+// What a step's runs came to before it is written down: the run it stands on, the account of a first run kept
+// apart where it was run once more, and what that second run passed.
+struct Attempt {
+  done: TimedRun,
+  first: Option<String>,
+  flaky: Option<(String, SecondRun)>,
+}
 
-    let Some(second) = second_run(&step.again, &step.step.command, &first.output, &self.plan.changed)
-    else {
-      return first;
-    };
-    let named = if second.tests.is_empty() { &second.files } else { &second.tests };
-    let what = named.join(&SUITE.again.joiner);
-    let what = match second.tests.is_empty() {
-      true => fill_marks(&SUITE.again.files, &[("names", &what)]),
-      false => fill_marks(&SUITE.again.tests, &[("names", &what)]),
-    };
+// A step run, and a failed test step run once more where its failures can be named (docs/suite.md, 「What
+// failed runs once more」): the first account set apart from what the log's readers count, the second run's after
+// it.
+fn attempt(
+  root: &Path,
+  changed: &[String],
+  step: &Step,
+  run: &dyn Fn(&Path, &Step) -> TimedRun,
+) -> Attempt {
+  let first = run(root, step);
+  let once = |done| Attempt {
+    done,
+    first: None,
+    flaky: None,
+  };
 
-    self.written.push_str(&format!(
-      "{} {:.0}s  {}\n{}\n{}\n",
-      SUITE.file.redo,
-      first.ran_seconds.max(0.0),
-      step.name.replace(' ', "-"),
-      first.output.trim_end(),
-      fill_marks(
-        &SUITE.again.once_more,
-        &[("mark", &SUITE.lines.mark), ("unit", &step.name), ("what", &what)]
-      ),
-    ));
-
-    let mut again = step.clone();
-
-    again.step.command = second.command.clone();
-
-    let mut done = run(&self.root, &again);
-
-    if done.code == 0 && !ran_them(&second, &done.output) {
-      done.code = 1;
-    }
-
-    if done.code == 0 {
-      self.said(say, fill_shown(&SUITE.check.flaky, &[("name", &step.name), ("what", &what)]));
-      self.record_flaky(step, &second);
-    }
-
-    done.waited_seconds += first.waited_seconds;
-    done.ran_seconds += first.ran_seconds;
-    done
+  if first.stopped || first.code == 0 || first.code == i32::from(NOT_RUN_EXIT_CODE) {
+    return once(first);
   }
 
+  let Some(second) = second_run(&step.again, &step.step.command, &first.output, changed) else {
+    return once(first);
+  };
+  let named = if second.tests.is_empty() { &second.files } else { &second.tests };
+  let what = named.join(&SUITE.again.joiner);
+  let what = match second.tests.is_empty() {
+    true => fill_marks(&SUITE.again.files, &[("names", &what)]),
+    false => fill_marks(&SUITE.again.tests, &[("names", &what)]),
+  };
+  let account = format!(
+    "{} {:.0}s  {}\n{}\n{}\n",
+    SUITE.file.redo,
+    first.ran_seconds.max(0.0),
+    step.name.replace(' ', "-"),
+    first.output.trim_end(),
+    fill_marks(
+      &SUITE.again.once_more,
+      &[("mark", &SUITE.lines.mark), ("unit", &step.name), ("what", &what)]
+    ),
+  );
+  let mut again = step.clone();
+
+  again.step.command = second.command.clone();
+
+  let mut done = run(root, &again);
+
+  if done.code == 0 && !ran_them(&second, &done.output) {
+    done.code = 1;
+  }
+
+  done.waited_seconds += first.waited_seconds;
+  done.ran_seconds += first.ran_seconds;
+
+  Attempt {
+    flaky: (done.code == 0).then_some((what, second)),
+    first: Some(account),
+    done,
+  }
+}
+
+impl CheckGoing<'_> {
   fn record_flaky(&self, step: &Step, second: &SecondRun) {
     let Some(data_root) = &self.plan.flaky_record else { return };
     let flaky = Flaky {
@@ -731,7 +749,8 @@ fn runs_the_tree(step: &Step) -> bool {
 
 /// One checkout's check as it goes: its heading said and its log begun afresh, its steps run in groups, and its
 /// end read. A check of one checkout runs its steps in one group; a set of checkouts runs the steps that read
-/// the tree alone in one group and those that run part of it in another, with its own end in between. A failing
+/// the tree alone in one group and those that run part of it in another, its Cargo steps beside the rest, with
+/// its own end in between. A failing
 /// step stops none after it unless it raises the stop of its set, and every line is said as it is made.
 pub struct CheckGoing<'a> {
   plan: &'a CheckPlan,
@@ -809,79 +828,149 @@ impl<'a> CheckGoing<'a> {
     run: &dyn Fn(&Path, &Step) -> TimedRun,
     say: &mut dyn FnMut(&str),
   ) {
-    let words = &SUITE.check;
-
     for step in steps {
-      if self.set_stop.as_ref().is_some_and(Stop::raised) {
-        self.cut = true;
-      }
-
-      if self.cut {
+      if self.over() {
         break;
       }
 
-      self.gone += 1;
-
-      if let Some(by) = step.step.covered_by {
-        let left_out = fill_shown(&words.left_out, &[("name", &step.name), ("by", &by.name())]);
-
-        self.written.push_str(&format!("{left_out}\n"));
-        let _ = std::fs::write(&self.log, &self.written);
-        self.said(say, left_out);
+      if !self.opens(step, say) {
         continue;
       }
 
-      let first = run(&self.root, step);
-      let done = self.once_more(step, first, run, say);
+      let ran = attempt(&self.root, &self.plan.changed, step, run);
 
-      self.waited_seconds += done.waited_seconds.max(0.0);
+      self.record(step, ran, say);
+    }
+  }
 
-      let logged = fill_shown(
-        &words.logged,
-        &[("name", &step.name), ("command", &step.step.command.join(" ")), ("code", &done.code)],
-      );
+  /// The steps given as `run` runs them, but the workspace's lints and crates' tests beside every other step,
+  /// each of the two in the order given; each step is written down and said whole as it ends.
+  pub fn run_beside<'steps>(
+    &mut self,
+    steps: impl IntoIterator<Item = &'steps Step>,
+    run: &(dyn Fn(&Path, &Step) -> TimedRun + Sync),
+    say: &mut (dyn FnMut(&str) + Send),
+  ) {
+    let (cargo, rest): (Vec<&Step>, Vec<&Step>) =
+      steps.into_iter().partition(|step| step.builds_the_workspace());
 
-      self.written.push_str(&format!("{logged}\n{}\n", done.output));
-      let _ = std::fs::write(&self.log, &self.written);
+    if cargo.is_empty() || rest.is_empty() {
+      self.run(cargo.into_iter().chain(rest), &|root, step| run(root, step), &mut |line| say(line));
+      return;
+    }
 
-      if done.stopped {
-        self.cut = true;
-        self.said(say, fill_shown(&words.stopped, &[("name", &step.name)]));
-        break;
-      }
+    let (root, changed) = (self.root.clone(), &self.plan.changed);
+    let going = Mutex::new((self, say));
+    let strand = |steps: Vec<&Step>| {
+      for step in steps {
+        {
+          let (check, say) = &mut *held(&going);
 
-      let outcome = if done.code == 0 { &words.ok } else { &words.failed };
+          if check.over() {
+            break;
+          }
 
-      self.said(
-        say,
-        fill_shown(
-          &words.step,
-          &[
-            ("outcome", outcome),
-            ("name", &step.name),
-            ("code", &done.code),
-            ("ran", &format!("{:.0}", done.ran_seconds.max(0.0))),
-            ("waited", &format!("{:.0}", done.waited_seconds.max(0.0))),
-          ],
-        ),
-      );
-
-      if done.code == 0 {
-        self.timed(step, &done);
-      }
-
-      if done.code != 0 {
-        self.failed.push(step.name.clone());
-
-        if let Some(stop) = &self.raises {
-          stop.raise();
+          if !check.opens(step, &mut |line| say(line)) {
+            continue;
+          }
         }
 
-        // The test files' failures are the log verb's to name; every other step's are read out of its own output.
-        if !step.tests {
-          for line in what_failed(&done.output) {
-            self.said(say, line);
-          }
+        let ran = attempt(&root, changed, step, run);
+        let (check, say) = &mut *held(&going);
+
+        check.record(step, ran, &mut |line| say(line));
+      }
+    };
+
+    std::thread::scope(|scope| {
+      scope.spawn(|| strand(cargo));
+      strand(rest);
+    });
+  }
+
+  // Whether no further step starts: the set's stop is raised, or a step was ended by it.
+  fn over(&mut self) -> bool {
+    if self.set_stop.as_ref().is_some_and(Stop::raised) {
+      self.cut = true;
+    }
+
+    self.cut
+  }
+
+  // A step come to: whether it is to be run, one the Cargo workspace check covers said as passed instead.
+  fn opens(&mut self, step: &Step, say: &mut dyn FnMut(&str)) -> bool {
+    self.gone += 1;
+
+    let Some(by) = step.step.covered_by else { return true };
+    let left_out = fill_shown(&SUITE.check.left_out, &[("name", &step.name), ("by", &by.name())]);
+
+    self.written.push_str(&format!("{left_out}\n"));
+    let _ = std::fs::write(&self.log, &self.written);
+    self.said(say, left_out);
+    false
+  }
+
+  // What a step came to, written to the log and said.
+  fn record(&mut self, step: &Step, ran: Attempt, say: &mut dyn FnMut(&str)) {
+    let words = &SUITE.check;
+    let Attempt { done, first, flaky } = ran;
+
+    if let Some(first) = first {
+      self.written.push_str(&first);
+    }
+
+    if let Some((what, second)) = flaky {
+      self.said(say, fill_shown(&words.flaky, &[("name", &step.name), ("what", &what)]));
+      self.record_flaky(step, &second);
+    }
+
+    self.waited_seconds += done.waited_seconds.max(0.0);
+
+    let logged = fill_shown(
+      &words.logged,
+      &[("name", &step.name), ("command", &step.step.command.join(" ")), ("code", &done.code)],
+    );
+
+    self.written.push_str(&format!("{logged}\n{}\n", done.output));
+    let _ = std::fs::write(&self.log, &self.written);
+
+    if done.stopped {
+      self.cut = true;
+      self.said(say, fill_shown(&words.stopped, &[("name", &step.name)]));
+      return;
+    }
+
+    let outcome = if done.code == 0 { &words.ok } else { &words.failed };
+
+    self.said(
+      say,
+      fill_shown(
+        &words.step,
+        &[
+          ("outcome", outcome),
+          ("name", &step.name),
+          ("code", &done.code),
+          ("ran", &format!("{:.0}", done.ran_seconds.max(0.0))),
+          ("waited", &format!("{:.0}", done.waited_seconds.max(0.0))),
+        ],
+      ),
+    );
+
+    if done.code == 0 {
+      self.timed(step, &done);
+    }
+
+    if done.code != 0 {
+      self.failed.push(step.name.clone());
+
+      if let Some(stop) = &self.raises {
+        stop.raise();
+      }
+
+      // The test files' failures are the log verb's to name; every other step's are read out of its own output.
+      if !step.tests {
+        for line in what_failed(&done.output) {
+          self.said(say, line);
         }
       }
     }
@@ -921,7 +1010,10 @@ impl<'a> CheckGoing<'a> {
       }
     }
 
-    let failed = std::mem::take(&mut self.failed);
+    let mut failed = std::mem::take(&mut self.failed);
+
+    // Steps beside one another end in any order; they are named in the plan's.
+    failed.sort_by_key(|name| self.plan.steps.iter().position(|step| step.name == *name));
 
     self.said(say, fill_shown(&words.log, &[("path", &local_path(&self.log).display())]));
 
@@ -1161,7 +1253,7 @@ pub fn run_set(
 
           let Some(mut check) = held(&queue).next() else { break };
 
-          check.going.run(
+          check.going.run_beside(
             check.member.plan.steps.iter().filter(|step| runs_the_tree(step)),
             &stoppable,
             &mut |line| shared.tell(&check.repository, line),

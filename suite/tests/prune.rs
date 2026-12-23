@@ -12,7 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::queue::try_flock;
 use bmo_testbed_core::release_target::mark_release_target;
-use bmo_testbed_suite::crates::{CHECKOUT_RECORD_NAME, DEPLOYMENT_MARK_NAME, checkout_target_name};
+use bmo_testbed_suite::crates::{
+  CHECKOUT_RECORD_NAME, CLOSE_MARK_NAME, DEPLOYMENT_MARK_NAME, checkout_target_name,
+};
 use bmo_testbed_suite::prune::{
   DAY_MS, HOUR_MS, PrunePlan, UnitFingerprint, plan_clear, read_fingerprint, take_prune_locks,
 };
@@ -730,12 +732,18 @@ fn a_deployment_s_checkout_counts_its_spans_back_from_its_last_build_and_a_runni
   let (_, kept_current, kept_moved) = checkout("deployed-lately", Some(lately));
   let (_, released_current, released_moved) = checkout("deployed-long-ago", Some(long_ago));
   let (running, running_current, running_moved) = checkout("deploying", Some(lately));
+  // A close bench rested for days keeps what its last close built.
+  let (bench, bench_current, bench_moved) = checkout("bench", None);
+  let bench_dir = root.join("checkouts").join(checkout_target_name(&bench));
+
+  write(&bench_dir.join(CLOSE_MARK_NAME), "", lately);
   let plan = plan_prune_deploying(&root, now, &[running]);
   let goes = |path: &PathBuf| plan.incremental.contains(path);
 
   assert!(goes(&working_current) && goes(&working_moved), "{:?}", plan.incremental);
   assert!(!goes(&kept_current) && goes(&kept_moved), "{:?}", plan.incremental);
   assert!(goes(&released_current) && goes(&released_moved), "{:?}", plan.incremental);
+  assert!(!goes(&bench_current) && goes(&bench_moved), "{:?}", plan.incremental);
   assert!(
     !plan
       .paths()

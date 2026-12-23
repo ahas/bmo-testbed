@@ -1451,6 +1451,10 @@ flowchart TD
     source checkout or the build tree of a deployment of the machine's registry whose progress record holds
     a run without an ending whose process is alive.
   - `--all`, run by hand, still clears it.
+- **A close bench keeps what its last close built there.** A run in a close bench (`docs/boundary.md`, 「The
+  close's benches」) writes a mark of its own into the checkout's directory under the build root at every Cargo
+  command, and for the prune policy's span, three days, the rules judge that directory by their spans counted
+  back from the mark's time.
 - **The same prune takes the deployments' build trees' target directories** that have outlived their
   span (「The releases」). It finds the deploy roots through the machine's registry of checkouts
   (`docs/suite.md`, 「The dependents of a major change」): each checkout's declaration names its deploy
@@ -1501,7 +1505,7 @@ flowchart TD
   **`--all`** clears the whole directory but Cargo's lock files and what a build holds the lock over, run by
   hand only, and trims after it.
 - **Its ceiling is a setting of the machine:** `BMO_CARGO_TARGET_CEILING_GB`, in gigabytes of a thousand
-  million bytes, and 200 where the environment names no positive whole number (the prune policy's). The
+  million bytes, and 240 where the environment names no positive whole number (the prune policy's). The
   timed prune reads it from `env/testbed.env` as it reads the hook (below).
   - **It is one size, not a share per checkout.** What fills the disk is every checkout's builds at once,
     and a checkout is made for each piece of open work, so a ceiling that grows with the checkouts grows
@@ -1522,11 +1526,11 @@ flowchart TD
   `BMO_CARGO_TARGET_DEPLOYMENT_CEILING_GB`, in gigabytes of a thousand million bytes, read as the ceiling
   is, and the prune policy's where the environment names no positive whole number. The policy's is 0, which
   sets none: by default the deployments' checkouts answer to the directory's ceiling alone. Where it names
-  one, the enforcement holds them to it as well: rules 6 and 7 below run on while they hold more, even with
+  one, the enforcement holds them to it as well: rules 8 and 9 below run on while they hold more, even with
   the directory under its own ceiling, each removal freeing what it frees from both.
 - **The ceiling is enforced as the prune's last stage.** Once the rules above have removed what they
   remove, while the directory still holds more than its ceiling, the prune removes build output Cargo
-  rebuilds when it is next wanted, by seven rules in this order, each taking its own in order of least
+  rebuilds when it is next wanted, by nine rules in this order, each taking its own in order of least
   recent read and the next rule beginning only where the one before it leaves the directory over:
   1. **shared units:** a unit in a profile directory standing at the build root itself;
   2. **live checkouts' own units:** a unit in a profile directory of a working checkout's directory, its
@@ -1537,8 +1541,10 @@ flowchart TD
      check passed within the prune policy's span, 6 hours, as the record holds it, since such a checkout may
      be waiting to land; rules 2 and 3 leave them alone;
   5. **target directories of the same:** as rule 3;
-  6. **deployments' checkouts' own units:** as rule 2, for the deployments' checkouts;
-  7. **deployments' checkouts' target directories:** as rule 3, for the same.
+  6. **close benches' own units:** as rule 2, for the close benches' directories;
+  7. **close benches' target directories:** as rule 3, for the same;
+  8. **deployments' checkouts' own units:** as rule 2, for the deployments' checkouts;
+  9. **deployments' checkouts' target directories:** as rule 3, for the same.
   - **It stops as soon as the directory holds no more than its ceiling,** counting the disk each removal
     frees: a file's allocated size once its last link goes.
   - **Read is measured by the one reading the rules above judge "unread" by:** the newest access or
