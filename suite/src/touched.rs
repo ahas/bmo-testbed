@@ -151,6 +151,101 @@ fn touched_itself(reasons: &[MarkReason]) -> bool {
     .any(|reason| matches!(reason, MarkReason::Owner { .. } | MarkReason::Reads { .. }))
 }
 
+// The targets owing both changes: one whole in either takes the other's filters, and two filtered sets that
+// share none drop the target.
+fn shared_targets(owed: &[&TargetTests], within: &[&TargetTests]) -> Vec<TargetTests> {
+  owed
+    .iter()
+    .filter_map(|one| {
+      let other = within.iter().find(|other| other.target == one.target)?;
+      let filters = match (one.filters.is_empty(), other.filters.is_empty()) {
+        (true, _) => other.filters.clone(),
+        (_, true) => one.filters.clone(),
+        _ => {
+          let shared: Vec<String> =
+            one.filters.iter().filter(|filter| other.filters.contains(filter)).cloned().collect();
+
+          if shared.is_empty() {
+            return None;
+          }
+
+          shared
+        }
+      };
+
+      Some(TargetTests {
+        filters,
+        ..(*one).clone()
+      })
+    })
+    .collect()
+}
+
+/// What a change owes of `owed`, its own reading, where `since` are the paths changed since a pass of the
+/// checkout: only what both reach. With `cargo_whole` the crates are the change's own.
+pub fn narrowed(repo: &Repository, owed: Touched, since: &[String], cargo_whole: bool) -> Touched {
+  let layout = Layout::of_parts(repo, workspace_crates(&repo.root).unwrap_or_default());
+  let reasons = select_crates(&layout, since);
+  let within = touched(repo, since);
+  let mut kept = owed.clone();
+
+  if !cargo_whole {
+    kept.checked_crates.retain(|name| within.checked_crates.contains(name));
+    kept.tested_crates.clear();
+    kept.targets.clear();
+
+    for name in &owed.tested_crates {
+      if !within.checked_crates.contains(name) {
+        continue;
+      }
+
+      let mine: Vec<&TargetTests> = owed.targets.iter().filter(|one| one.krate == *name).collect();
+      // Targets narrow only where nothing but the crate's own paths reached it: a changed dependency or root
+      // file owes the crate whole, whatever test files changed beside it.
+      // A crate marked for its own path is not marked again as a dependent, so its dependencies are asked too.
+      let passes = |name: &String| {
+        reasons
+          .get(name)
+          .is_some_and(|all| all.iter().any(|reason| !matches!(reason, MarkReason::Reads { .. })))
+      };
+      let own_paths_alone = reasons
+        .get(name)
+        .is_some_and(|all| all.iter().all(|reason| matches!(reason, MarkReason::Owner { .. })))
+        && !layout.crates.iter().any(|one| one.name == *name && one.dependencies.iter().any(passes));
+      let theirs: Vec<&TargetTests> =
+        within.targets.iter().filter(|one| own_paths_alone && one.krate == *name).collect();
+      let targets = match (mine.is_empty(), theirs.is_empty()) {
+        (true, true) => Vec::new(),
+        (true, false) => theirs.into_iter().cloned().collect(),
+        (false, true) => mine.into_iter().cloned().collect(),
+        (false, false) => {
+          let shared = shared_targets(&mine, &theirs);
+
+          if shared.is_empty() {
+            continue;
+          }
+
+          shared
+        }
+      };
+
+      kept.tested_crates.push(name.clone());
+      kept.targets.extend(targets);
+    }
+  }
+
+  kept.tests.retain(|file| within.tests.contains(file));
+  kept.projects.retain(|one| within.projects.iter().any(|other| other.dir == one.dir));
+  kept.project_tests.retain(|dir, files| {
+    let theirs = within.project_tests.get(dir);
+
+    files.retain(|file| theirs.is_some_and(|theirs| theirs.contains(file)));
+    !files.is_empty()
+  });
+  kept.tools.retain(|one| within.tools.iter().any(|other| other.dir == one.dir));
+  kept
+}
+
 /// What a change of these paths touches in the repository's checkout.
 pub fn touched(repo: &Repository, changed: &[String]) -> Touched {
   let root = repo.root.as_path();

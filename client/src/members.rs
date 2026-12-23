@@ -172,6 +172,11 @@ pub struct SeenCheckout {
   pub repository: String,
   pub head: String,
   pub since: String,
+  /// The browser test files its check owed and left out; none for a run written before the record held them.
+  pub left: Option<Vec<String>>,
+  /// The commits of the trees outside the checkout its build read by a path; none where they could not be told,
+  /// or where the checkout held untracked files, so that no later check stands on the run.
+  pub trees: Option<Vec<String>>,
 }
 
 /// One test run and its counts.

@@ -447,6 +447,52 @@ fn setup_checkout(dir: &std::path::Path, name: &str, setup: &str) {
   git(dir, &["commit", "-q", "-m", "ignore what the setup makes"]);
 }
 
+// A second check of a checkout stands on the pass of the first and names it, `--whole` stands on none, and a
+// placed machine narrows only by the ground handed to it.
+#[test]
+fn a_later_check_stands_on_the_checkout_s_pass_unless_asked_whole_or_placed() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("alpha");
+  let data = dir.join("data");
+
+  set_checkout(
+    &alpha,
+    "testbed = 0\nname = \"alpha\"\n\n[[check.step]]\nid = \"alpha-step\"\ncommand = \"sh -c 'echo alpha ran'\"\n",
+  );
+
+  let head = git(&alpha, &["rev-parse", "HEAD"]);
+  let check = |more: &[&str], placed: bool| {
+    let mut command = testbed(&alpha, &data, &[&["check", "--checkout", "."][..], more].concat());
+
+    if placed {
+      command.env("BMO_TESTBED_PLACED", "1");
+    }
+
+    let done = ran(&mut command);
+
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    done.out
+  };
+  let stepped = |out: &str| out.contains("ok alpha-step");
+  let over = format!("over the pass on {head}");
+
+  assert!(stepped(&check(&[], false)));
+
+  let second = check(&[], false);
+
+  assert!(second.contains(&over) && !stepped(&second), "{second}");
+
+  for out in [check(&["--whole"], false), check(&[], true)] {
+    assert!(!out.contains(&over) && stepped(&out), "{out}");
+  }
+
+  let handed = r#"[{"commit":"handed","paths":[],"left":[],"trees_moved":false}]"#;
+  let placed = check(&["--ground", handed], true);
+
+  assert!(placed.contains("over the pass on handed") && !stepped(&placed), "{placed}");
+}
+
 // "a checkout is set up before its first step, and a ready one runs nothing", the working tree left clean
 #[test]
 fn the_change_check_sets_a_fresh_checkout_up_once() {

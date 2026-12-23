@@ -482,7 +482,7 @@ bmo-testbed setup [--always]
 
 ```
 bmo-testbed check [--since <commit>] [--log <path>] [--json] [<file…>]
-bmo-testbed check --checkout <path>[@<rev>]… [--log <path>] [--json]
+bmo-testbed check --checkout <path>[@<rev>]… [--whole] [--log <path>] [--json]
 bmo-testbed check quick
 bmo-testbed check quick --all [--since <commit>]
 bmo-testbed check static [--since <commit>]
@@ -526,6 +526,9 @@ bmo-testbed check dashes <file…> [--write]
   checkouts, each named by its place from the first checkout's bench and its since by the commit itself;
   `--json` then prints that machine's command run, and the log is that machine's. A `--json` command run of
   the set names its log and carries no test run.
+- A checkout of a set that passed before is checked over that pass (`docs/checks.md`, 「The change check over
+  several checkouts」); **`--whole`**, given with `--checkout` alone, checks every change whole. A set placed
+  elsewhere is handed what the placing machine read in `--ground <json>`, a word that is the testbed's own.
 - **`static`** is the static check a deployment's gate passes, alone (`docs/checks.md`, 「The static check」):
   the quick checks, the declared steps the change since the commit reaches, then the workspace's formatting
   and lints, and no test; a declared step that only repeats those formatting and lints is left out, said in
@@ -1246,8 +1249,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   runner; false for any other run), `clean` (boolean or null: whether the checkout's tracked files stood
   unchanged against its `HEAD` as the run began, null where git could not tell), `set` (a list or null: for a
   run of kind `check`, every checkout its set saw in the order it was given, each with `repository`, the name
-  its declaration gives, `head`, the commit its `HEAD` stood on, and `since`, the commit its change was read
-  from; null for a run of any other kind and for a check written before the record held it), `command` (the words
+  its declaration gives, `head`, the commit its `HEAD` stood on, `since`, the commit its change was read
+  from, `left` (a list or null: the browser test files its check left out) and `trees` (a list or null: the
+  commits of the trees outside the checkout its build reads by a path, null where they could not be told or
+  the checkout held untracked files); null for a run of any other kind and for a check written before the record held it), `command` (the words
   run, as one line), `scope` (string or null), `unitName` (the unit it runs in, from `BMO_DEPLOY_UNIT`,
   or null), `pid`, `state`, `passedCount`, `failedCount`, `skippedCount`, `logPath` (empty once
   the log no longer stands, removed by the prune or by `delete-log`), `startedAt`,

@@ -575,6 +575,12 @@ pub struct CheckArgs {
   /// for each.
   #[arg(long = "checkout", value_name = "PATH[@REV]", conflicts_with_all = ["since", "files"])]
   pub checkouts: Vec<String>,
+  /// Check every checkout's change whole, standing on no earlier pass.
+  #[arg(long, requires = "checkouts")]
+  pub whole: bool,
+  /// What each checkout's last pass leaves to check, as the machine that placed the run read it.
+  #[arg(long, hide = true, requires = "checkouts")]
+  pub ground: Option<String>,
   #[arg(long)]
   pub log: Option<PathBuf>,
   #[arg(long)]

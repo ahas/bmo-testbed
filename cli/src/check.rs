@@ -9,7 +9,7 @@ use bmo_testbed_client::{SeenCheckout, TestRunKind};
 use bmo_testbed_core::answer::{Cut, cap_items};
 use bmo_testbed_core::declaration::{QuickCheck, Repository, root_of};
 use bmo_testbed_core::logs::{logs_dir, prune_logs};
-use bmo_testbed_core::placement::{PlaceAsk, SetAsk, runs_here};
+use bmo_testbed_core::placement::{PLACED_VARIABLE, PlaceAsk, SetAsk, runs_here};
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
@@ -17,9 +17,11 @@ use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_core::witness::RunBegun;
+use bmo_testbed_deploy::expansion::{Reach, outside_roots};
+use bmo_testbed_record::{Record, say_unwritten};
 use bmo_testbed_suite::check::{
-  CheckAsk, SetMember, default_log, default_set_log, default_since, plan, run_check, run_set, run_standing,
-  run_step,
+  CheckAsk, PassedGround, SetMember, default_log, default_set_log, default_since, passed_ground, plan,
+  plan_over, run_check, run_set, run_standing, run_step,
 };
 use bmo_testbed_suite::quick::language::{language_report, settle};
 use bmo_testbed_suite::quick::shared_versions::shared_versions_report;
@@ -50,7 +52,14 @@ pub fn check(args: CheckArgs) -> u8 {
 
   match args.part {
     Some(part) => checked_part(part, &repo, &env, &called_from()).print(),
-    None if !args.checkouts.is_empty() => set_change(&args.checkouts, args.log, args.json, &env),
+    None if !args.checkouts.is_empty() => {
+      let scope = SetScope {
+        whole: args.whole,
+        handed: args.ground,
+      };
+
+      set_change(&args.checkouts, &scope, args.log, args.json, &env)
+    }
     None => placed_change(args.since.as_deref(), &args.files, args.json, &repo, &env)
       .unwrap_or_else(|| change(args.since, args.files, args.log, args.json, &repo)),
   }
@@ -153,6 +162,103 @@ fn read_checkouts(words: &[String], base: &Path) -> Result<Vec<(Repository, Stri
   Ok(read)
 }
 
+/// How far a set may narrow: not at all where it is asked whole, and by the ground handed to it where the
+/// machine that placed it read one.
+pub struct SetScope {
+  pub whole: bool,
+  pub handed: Option<String>,
+}
+
+// The longest ground handed on as one word, under the system's bound on one argument with room to quote it.
+const HANDED_BYTES: usize = 64 * 1024;
+
+// The commits of the trees outside the checkout its build reads by a path, in order; none where one cannot be
+// told by its commit alone, or where the checkout holds untracked files, which its own commit does not hold.
+fn seen_trees(root: &Path) -> Option<Vec<String>> {
+  let untracked = git_lines(root, &["ls-files", "--others", "--exclude-standard"]).ok()?;
+
+  if !untracked.is_empty() {
+    return None;
+  }
+
+  let outside = if root.join("Cargo.toml").is_file() {
+    outside_roots(root, root, Reach::Chained).ok()?
+  } else {
+    Vec::new()
+  };
+  let mut commits = Vec::with_capacity(outside.len());
+
+  for tree in outside {
+    if !git_lines(&tree, &["status", "--porcelain", "--", "."]).ok()?.is_empty() {
+      return None;
+    }
+
+    commits.push(commit_named(&tree, "HEAD")?);
+  }
+
+  commits.sort();
+  commits.dedup();
+  Some(commits)
+}
+
+// What each checkout's last pass in this machine's record leaves to check, in the order of the set; none for a
+// checkout with no pass to stand on, which is checked whole.
+fn recorded_grounds(read: &[(Repository, String)], seen: &[SeenCheckout]) -> Vec<Option<PassedGround>> {
+  let record = Record::open(&data_root()).map_err(|why| say_unwritten(&why)).ok();
+
+  read
+    .iter()
+    .zip(seen)
+    .map(|((repo, since), now)| {
+      let checkout = repo.root.to_string_lossy();
+      let pass = record
+        .as_ref()?
+        .last_passed_check(&repo.name(), &checkout)
+        .map_err(|why| say_unwritten(&why))
+        .ok()??;
+      let trees_moved = now.trees.is_none() || now.trees != pass.trees;
+      let left = pass.left.unwrap_or_default();
+
+      passed_ground(&repo.root, since, &pass.head, &pass.since, left, trees_moved)
+    })
+    .collect()
+}
+
+// The ground of each checkout of the set: none asked whole; the one handed where the run was placed, and none
+// on a placed machine handed none, whose record is not the one that knows this checkout; else the record's.
+fn grounds(
+  read: &[(Repository, String)],
+  seen: &[SeenCheckout],
+  scope: &SetScope,
+  env: &Env,
+) -> Vec<Option<PassedGround>> {
+  let none = || vec![None; read.len()];
+  let placed = env.get(PLACED_VARIABLE).is_some_and(|value| !value.is_empty());
+
+  match &scope.handed {
+    _ if scope.whole => none(),
+    Some(word) => serde_json::from_str::<Vec<Option<PassedGround>>>(word)
+      .ok()
+      .filter(|grounds| grounds.len() == read.len())
+      .unwrap_or_else(none),
+    None if placed => none(),
+    None => recorded_grounds(read, seen),
+  }
+}
+
+// The words handing each checkout's ground on to the machine a set is placed on; none where no checkout has
+// one, or where they are too long to hand on, and the set is then checked whole there.
+fn ground_words(grounds: &[Option<PassedGround>]) -> Vec<String> {
+  if grounds.iter().all(Option::is_none) {
+    return Vec::new();
+  }
+
+  match serde_json::to_string(grounds) {
+    Ok(word) if word.len() <= HANDED_BYTES => vec!["--ground".to_owned(), word],
+    _ => Vec::new(),
+  }
+}
+
 // The words naming each checkout with its since, as a `--checkout` of the change check over several checkouts.
 fn checkout_words<'a>(paths: impl IntoIterator<Item = (String, &'a String)>, json: bool) -> Vec<String> {
   let mut words = vec!["check".to_owned()];
@@ -171,7 +277,7 @@ fn checkout_words<'a>(paths: impl IntoIterator<Item = (String, &'a String)>, jso
 // The change check over several checkouts (docs/checks.md, 「The change check over several checkouts」): every
 // checkout read first, the set placed as one run where the machine's placement sends it elsewhere or refuses
 // it, and otherwise run here in one wide turn.
-fn set_change(words: &[String], log: Option<PathBuf>, json: bool, env: &Env) -> u8 {
+fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bool, env: &Env) -> u8 {
   let base = called_from();
   let read = match read_checkouts(words, &base) {
     Ok(read) => read,
@@ -181,7 +287,11 @@ fn set_change(words: &[String], log: Option<PathBuf>, json: bool, env: &Env) -> 
     }
   };
 
+  let seen = seen_checkouts(&read);
+  let grounds = grounds(&read, &seen, scope, env);
+
   if !runs_here(env) {
+    let handed = ground_words(&grounds);
     let roots: Vec<PathBuf> = read.iter().map(|(repo, _)| repo.root.clone()).collect();
     let sinces: Vec<&String> = read.iter().map(|(_, since)| since).collect();
     let command: Vec<String> = std::iter::once(BINARY.to_owned())
@@ -189,8 +299,14 @@ fn set_change(words: &[String], log: Option<PathBuf>, json: bool, env: &Env) -> 
         read.iter().map(|(repo, since)| (repo.root.display().to_string(), since)),
         json,
       ))
+      .chain(handed.iter().cloned())
       .collect();
-    let far = |paths: &[String]| checkout_words(paths.iter().cloned().zip(sinces.iter().copied()), json);
+    let far = |paths: &[String]| {
+      let mut words = checkout_words(paths.iter().cloned().zip(sinces.iter().copied()), json);
+
+      words.extend(handed.iter().cloned());
+      words
+    };
     let ask = SetAsk {
       run: PlaceAsk {
         command: &command,
@@ -205,7 +321,6 @@ fn set_change(words: &[String], log: Option<PathBuf>, json: bool, env: &Env) -> 
     };
     // What the set is placed on, read before it goes: the bench there is laid as these checkouts stand now.
     let stood: Vec<Standing> = roots.iter().map(|root| Standing::read(root)).collect();
-    let seen = seen_checkouts(&read);
     let started_at = now_ms();
 
     if let Some(code) = set_placement_of(env, &roots).place_set(&ask) {
@@ -238,7 +353,7 @@ fn set_change(words: &[String], log: Option<PathBuf>, json: bool, env: &Env) -> 
     }
   }
 
-  set_here(read, log, json, env)
+  set_here(read, seen, &grounds, log, json, env)
 }
 
 // What a set sees, by repository name and the commits it stands on: every checkout's run is kept with it, so a
@@ -251,6 +366,8 @@ fn seen_checkouts(read: &[(Repository, String)]) -> Vec<SeenCheckout> {
       head: commit_named(&repo.root, "HEAD").unwrap_or_default(),
       repository: repo.name(),
       since: since.clone(),
+      left: None,
+      trees: seen_trees(&repo.root),
     })
     .collect()
 }
@@ -258,7 +375,14 @@ fn seen_checkouts(read: &[(Repository, String)]) -> Vec<SeenCheckout> {
 // The set run here: every checkout planned by its own declaration, every checkout's steps that read the tree
 // alone run first, then their steps that run part of it one checkout to a worker up to the machine's wide
 // seats, and each checkout kept as one test run of kind `check`.
-fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, env: &Env) -> u8 {
+fn set_here(
+  read: Vec<(Repository, String)>,
+  seen: Vec<SeenCheckout>,
+  grounds: &[Option<PassedGround>],
+  log: Option<PathBuf>,
+  json: bool,
+  env: &Env,
+) -> u8 {
   let said = &VERBS.check;
   let started = Instant::now();
   let started_ms = now_ms();
@@ -266,16 +390,13 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
 
   prune_logs(&logs_dir(&data), SystemTime::now());
   let mut members = Vec::with_capacity(read.len());
-  let seen = seen_checkouts(&read);
 
-  for (repo, since) in read {
-    let mut plan = match plan(
-      &repo,
-      &CheckAsk {
-        since: Some(since.clone()),
-        files: vec![],
-      },
-    ) {
+  for ((repo, since), ground) in read.into_iter().zip(grounds) {
+    let ask = CheckAsk {
+      since: Some(since.clone()),
+      files: vec![],
+    };
+    let mut plan = match plan_over(&repo, &ask, ground.as_ref()) {
       Ok(plan) => plan,
       Err(why) => {
         let why = fill_shown(&SUITE.check.set_line, &[("repository", &repo.name()), ("line", &why)]);

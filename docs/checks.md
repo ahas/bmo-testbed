@@ -523,6 +523,20 @@
   workspace, the test files, crates, projects and tools its change touches. Nothing is planned across them:
   what one checkout's change touches in another is that other checkout's change only where it is changed
   there too.
+- **A checkout that passed before is checked over that pass.** Its pass is its newest run of kind `check`
+  in this machine's record that passed from a clean tree with no untracked file and told the trees outside
+  it that its build reads by a path. A step runs only where both the change since the checkout's since and
+  the paths that differ from the passed commit, the working tree's own with them, reach it; a path of the
+  change that the passed run did not read counts as differing.
+  - A crate of the change is tested where what differs reaches it, through a dependency as much as by its
+    own paths; test targets narrow what differs only where nothing but the crate's own paths reached it.
+  - The quick checks run wherever anything does, and nothing runs where nothing differs and the pass left no
+    browser file out. A browser file it left out runs whatever differs.
+  - Where a tree outside moved, or cannot be told, the change's Cargo steps run whole.
+  - Where the declaration or a test language's root configuration differs, the change is checked whole.
+  - The heading names the passed commit. `--whole` checks every change whole.
+  - A set placed on another machine is narrowed by what the placing machine read, handed on with it; a placed
+    machine handed nothing, or too much to hand on, checks whole.
 - **The steps that read the tree alone come first, over every checkout.** Each plan holds steps that read
   the tree and steps that run part of it: the quick checks, the Cargo workspace's formatting, and a declared
   step the declaration says reads the tree alone are the first kind; every other step, the workspace's lints,

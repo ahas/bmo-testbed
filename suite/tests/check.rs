@@ -12,8 +12,8 @@ use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_suite::check::{
-  CheckAsk, CheckPlan, Step, StepTime, default_log, default_since, kept_log, plan, run_check, run_standing,
-  run_step,
+  CheckAsk, CheckPlan, PassedGround, Step, StepTime, default_log, default_since, kept_log, passed_ground,
+  plan, plan_over, run_check, run_standing, run_step,
 };
 use bmo_testbed_suite::static_check::{CheckStep, OwnPackages, TimedRun, cargo_format, cargo_lint};
 
@@ -1238,4 +1238,82 @@ fn a_test_run_grown_past_the_measure_is_told_and_fails_nothing() {
   assert!(grown.lines.contains(&slowest), "{:?}", grown.lines);
   assert!(std::fs::read_to_string(&log).unwrap().contains(&slowest));
   assert_eq!(told(&checked(&planned, 1)), 0);
+}
+
+fn ground(paths: &[&str]) -> PassedGround {
+  PassedGround {
+    commit: "passed".to_owned(),
+    paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+    ..PassedGround::default()
+  }
+}
+
+fn cargo_tests(planned: &CheckPlan) -> Vec<String> {
+  names(planned).into_iter().filter(|name| name.starts_with("cargo test")).collect()
+}
+
+// A change checked over a pass runs only what both the change and what moved since the pass reach, and a
+// changed dependency owes a crate of the change whole.
+#[test]
+fn a_check_over_a_pass_runs_what_the_change_and_what_moved_since_both_reach() {
+  let dir = service_checkout();
+  let repo = repo(dir.path());
+  let over =
+    |changed: &[&str], moved: &PassedGround| plan_over(&repo, &files(changed), Some(moved)).unwrap();
+  let change = ["src/lib.rs"];
+
+  // What the change's crate stands on moved, its test file beside it: the crate is tested whole.
+  let below = over(&change, &ground(&["part/src/lib.rs", "tests/service.rs"]));
+
+  assert_eq!(cargo_tests(&below), ["cargo test"]);
+  assert_eq!(below.touched.tested_crates, ["service"]);
+
+  // Only its test file moved: that target alone. Nothing of its moved: no crate test.
+  assert_eq!(
+    cargo_tests(&over(&change, &ground(&["tests/service.rs"]))),
+    ["cargo test -p service --test service"]
+  );
+  assert!(cargo_tests(&over(&change, &ground(&["ts/agent/pane.ts"]))).is_empty());
+
+  // Nothing moved runs nothing; a moved tree outside owes the change's Cargo steps, and a moved declaration
+  // the whole change.
+  assert!(over(&change, &ground(&[])).steps.is_empty());
+
+  let trees = PassedGround {
+    trees_moved: true,
+    ..ground(&[])
+  };
+
+  assert_eq!(cargo_tests(&over(&change, &trees)), ["cargo test"]);
+  assert_eq!(over(&change, &trees).touched.tested_crates, ["service"]);
+
+  let declared = over(&change, &ground(&["testbed.toml"]));
+
+  assert_eq!(declared.steps, plan(&repo, &files(&change)).unwrap().steps);
+
+  // A browser file the pass left out is owed though nothing moved.
+  let left = PassedGround {
+    left: vec!["tests/ts/harness.test.ts".to_owned()],
+    ..ground(&[])
+  };
+
+  assert_eq!(over(&change, &left).touched.tests, ["tests/ts/harness.test.ts"]);
+}
+
+// The ground holds what differs from the passed commit, the working tree's own with it, and every path of the
+// change the passed check did not read.
+#[test]
+fn a_pass_s_ground_holds_what_moved_since_it_and_what_it_never_read() {
+  let (dir, base) = checkout();
+  let root = dir.path();
+  let passed = git(root, &["rev-parse", "HEAD"]);
+  let paths =
+    |pass_since: &str| passed_ground(root, &base, &passed, pass_since, vec![], false).unwrap().paths;
+
+  assert!(paths(&base).is_empty());
+  assert_eq!(paths(&passed), ["packages/util/numbers.ts"]);
+
+  write(root, "packages/other/other.ts", "export const two = 3;\n");
+
+  assert_eq!(paths(&base), ["packages/other/other.ts"]);
 }

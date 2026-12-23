@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bmo_testbed_client::{
-  Deployment, DeploymentState, Event, EventKind, LogLine, Page, PageQuery, Restart, RestartsQuery, TestRun,
-  TestRunState, TestRunsQuery,
+  Deployment, DeploymentState, Event, EventKind, LogLine, Page, PageQuery, Restart, RestartsQuery,
+  SeenCheckout, TestRun, TestRunState, TestRunsQuery,
 };
 use bmo_testbed_core::declaration::name_forms;
 use bmo_testbed_core::policy::fill_marks;
@@ -392,6 +392,44 @@ impl Record {
     let run = run_row(&member, process_start.as_deref())?.now();
 
     Ok((run.state == TestRunState::Passed).then_some(run))
+  }
+
+  /// The newest clean run of kind `check` of one checkout of the repository that passed, as the commit it
+  /// stood on and what its set saw of it: what a later check of the checkout stands on
+  /// (docs/checks.md, 「The change check over several checkouts」). None where no such run stands, or where the
+  /// newest one did not record the trees it read.
+  pub fn last_passed_check(
+    &self,
+    repository: &str,
+    checkout: &str,
+  ) -> Result<Option<SeenCheckout>, String> {
+    let (prefixed, bare) = name_forms(repository);
+    let member: Option<String> = self
+      .connection
+      .query_row(
+        "SELECT member FROM test_runs
+          WHERE checkout = ?3
+            AND json_extract(member, '$.kind') = 'check'
+            AND json_extract(member, '$.repositoryName') IN (?1, ?2)
+            AND json_extract(member, '$.state') = 'passed'
+            AND json_extract(member, '$.clean') = 1
+            AND json_type(member, '$.set') = 'array'
+          ORDER BY id DESC LIMIT 1",
+        params![prefixed, bare, checkout],
+        |row| row.get(0),
+      )
+      .optional()
+      .map_err(failed)?;
+    let Some(member) = member else {
+      return Ok(None);
+    };
+    let run: TestRun = member_of(&member)?;
+
+    Ok(run.set.into_iter().flatten().find(|seen| {
+      [&prefixed, &bare].contains(&&seen.repository)
+        && Some(&seen.head) == run.commit.as_ref()
+        && seen.trees.is_some()
+    }))
   }
 
   /// A gate's pass written as it stands (docs/boundary.md, 「The record」); no event tells of it.

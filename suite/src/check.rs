@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use bmo_testbed_core::declaration::{Repository, Test, glob_matches};
 use bmo_testbed_core::languages::{LANGUAGES, TestProgress, failures_of_log, tally_of_log};
 use bmo_testbed_core::logs::{logs_dir, run_stamp};
+use bmo_testbed_core::policy::declaration::DECLARATION;
 use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
@@ -23,25 +24,110 @@ use bmo_testbed_core::silence::Silence;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TurnAsk, process_env, take_turn};
 use bmo_testbed_core::verb::local_path;
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::cargo::cargo_verb_line;
 use crate::measures::{GrownFile, grown_files};
 use crate::own_binary::testbed_line;
 use crate::run::{browser_file, file_groups, limit_words, script_runner};
-use crate::selection::{ChangedPaths, changed_paths, tracked_paths};
-use crate::static_check::{CheckStep, TimedRun, run_fenced, spawn_step, static_steps};
+use crate::selection::{ChangedPaths, Layout, changed_paths, tracked_paths};
+use crate::static_check::{CheckStep, TimedRun, run_fenced, spawn_step, static_steps_within};
 use crate::test_server::test_postgres;
 use crate::test_targets::TargetTests;
 use crate::tool_checks::CheckedTool;
-use crate::touched::{Touched, touched};
-use crate::workspace::OwnProject;
+use crate::touched::{Touched, narrowed, touched};
+use crate::workspace::{OwnProject, git_lines, own_project_of};
 
 /// What one call is asked for: a change named by its files, or read from a commit to the working tree.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CheckAsk {
   pub since: Option<String>,
   pub files: Vec<String>,
+}
+
+/// What a checkout's last pass leaves for a check of it to owe.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassedGround {
+  /// The commit that passed.
+  pub commit: String,
+  /// The paths whose content differs from that commit's, and those of the change its check did not cover.
+  pub paths: Vec<String>,
+  /// The browser test files that pass left out, which this check owes whatever changed.
+  pub left: Vec<String>,
+  /// Whether a tree outside the checkout its build reads moved, which owes the change's Cargo steps whole.
+  pub trees_moved: bool,
+}
+
+/// The ground a pass of `commit`, read since `pass_since`, gives a check of the change since `since`; none where
+/// the history cannot tell what changed, and the change is then checked whole.
+pub fn passed_ground(
+  root: &Path,
+  since: &str,
+  commit: &str,
+  pass_since: &str,
+  left: Vec<String>,
+  trees_moved: bool,
+) -> Option<PassedGround> {
+  let read = |from: &str| match changed_paths(root, from) {
+    Ok(ChangedPaths::Paths(paths)) => Some(paths),
+    _ => None,
+  };
+  let covered = git_lines(root, &["diff", "--name-only", "--no-renames", pass_since, commit]).ok()?;
+  let mut paths = read(commit)?;
+
+  for path in read(since)? {
+    if !covered.contains(&path) && !paths.contains(&path) {
+      paths.push(path);
+    }
+  }
+
+  paths.sort();
+  Some(PassedGround {
+    commit: commit.to_owned(),
+    paths,
+    left,
+    trees_moved,
+  })
+}
+
+// Whether the paths hold what every step is chosen or run by, which leaves nothing of an earlier pass to stand on.
+fn moves_the_ground(repo: &Repository, paths: &[String]) -> bool {
+  let configuration: Vec<&str> = repo
+    .declaration
+    .test
+    .languages()
+    .into_iter()
+    .flat_map(|language| language.root_configuration().iter().copied())
+    .collect();
+
+  paths
+    .iter()
+    .any(|path| path == &DECLARATION.file || configuration.contains(&path.as_str()))
+}
+
+// The browser files a pass left out, added to what is owed where they still stand.
+fn owe_left(repo: &Repository, owed: &mut Touched, left: &[String]) {
+  let projects = Layout::of_parts(repo, Vec::new()).projects;
+
+  for file in left.iter().filter(|file| repo.root.join(file).is_file()) {
+    let Some(project) = own_project_of(&projects, file) else {
+      if !owed.tests.contains(file) {
+        owed.tests.push(file.clone());
+      }
+
+      continue;
+    };
+    let files = owed.project_tests.entry(project.dir.clone()).or_default();
+
+    if !files.contains(file) {
+      files.push(file.clone());
+    }
+
+    if !owed.projects.iter().any(|one| one.dir == project.dir) {
+      owed.projects.push(project.clone());
+    }
+  }
 }
 
 /// One step of the check: what it runs and where, as a person reads it by `name`.
@@ -298,8 +384,17 @@ fn file_steps(
 /// The steps a change owes, in the order they run: what it changes is the files `ask` names, or every path
 /// changed since its commit.
 pub fn plan(repo: &Repository, ask: &CheckAsk) -> Result<CheckPlan, String> {
+  plan_over(repo, ask, None)
+}
+
+/// The steps of `plan`, narrowed to what changed since a pass where its ground is given.
+pub fn plan_over(
+  repo: &Repository,
+  ask: &CheckAsk,
+  ground: Option<&PassedGround>,
+) -> Result<CheckPlan, String> {
   let since = ask.since.clone().unwrap_or_else(|| default_since(repo));
-  let (from, changed) = if ask.files.is_empty() {
+  let (mut from, changed) = if ask.files.is_empty() {
     // A base this checkout's history does not hold narrows nothing: every tracked path counts as changed.
     let changed = match changed_paths(&repo.root, &since)? {
       ChangedPaths::Paths(changed) => changed,
@@ -310,9 +405,32 @@ pub fn plan(repo: &Repository, ask: &CheckAsk) -> Result<CheckPlan, String> {
   } else {
     (fill_shown(&SUITE.check.given, &[("count", &ask.files.len())]), ask.files.clone())
   };
-  let grown = grown_files(&repo.root, &since, &changed)?;
-  let touched = touched(repo, &changed);
-  let mut steps: Vec<Step> = static_steps(repo, Some(&changed)).into_iter().map(of).collect();
+  let ground = ground.filter(|ground| !moves_the_ground(repo, &ground.paths));
+  let mut touched = touched(repo, &changed);
+  // Nothing differs from what passed, and nothing it left out: nothing runs.
+  let mut idle = false;
+  let mut within = None;
+  let mut trees_moved = false;
+
+  if let Some(ground) = ground {
+    from = fill_shown(&SUITE.check.over_pass, &[("from", &from), ("commit", &ground.commit)]);
+    idle = ground.paths.is_empty() && ground.left.is_empty() && !ground.trees_moved;
+    trees_moved = ground.trees_moved;
+    within = Some(ground.paths.as_slice());
+    touched = narrowed(repo, touched, &ground.paths, trees_moved);
+    owe_left(repo, &mut touched, &ground.left);
+  }
+
+  // The pass an idle plan stands on already told of its grown files.
+  let grown = if idle { Vec::new() } else { grown_files(&repo.root, &since, &changed)? };
+  let mut steps: Vec<Step> = if idle {
+    Vec::new()
+  } else {
+    static_steps_within(repo, Some(&changed), within, trees_moved)
+      .into_iter()
+      .map(of)
+      .collect()
+  };
   let database: Vec<(String, String)> = if repo.declaration.test.database.is_some() {
     vec![("BMO_TEST_POSTGRES".to_owned(), test_postgres())]
   } else {

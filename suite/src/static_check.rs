@@ -253,10 +253,16 @@ pub fn step_reached(step: &declaration::CheckStep, changed: Option<&[String]>) -
 
 // The repository's own steps, each declared one that only repeats the Cargo workspace check marked as covered
 // where `workspace_checked`.
-fn own_steps(repo: &Repository, changed: Option<&[String]>, workspace_checked: bool) -> Vec<CheckStep> {
+fn own_steps(
+  repo: &Repository,
+  changed: Option<&[String]>,
+  within: Option<&[String]>,
+  workspace_checked: bool,
+) -> Vec<CheckStep> {
   let check = &repo.declaration.check;
   let quick = (!check.quick.is_empty()).then(quick_check);
-  let declared = check.steps.iter().filter(|step| step_reached(step, changed)).map(|step| CheckStep {
+  let reached = |step: &&declaration::CheckStep| step_reached(step, changed) && step_reached(step, within);
+  let declared = check.steps.iter().filter(reached).map(|step| CheckStep {
     covered_by: covered_by(step).filter(|_| workspace_checked),
     ..CheckStep::declared(step)
   });
@@ -274,10 +280,21 @@ pub fn check_steps(repo: &Repository, since: Option<&str>) -> Vec<CheckStep> {
 /// The steps a change of `changed` owes, every path where none is named, as `check_steps` answers them: the
 /// change check asks here with the change it read.
 pub fn static_steps(repo: &Repository, changed: Option<&[String]>) -> Vec<CheckStep> {
-  let own = cargo_selected(repo, changed)
+  static_steps_within(repo, changed, None, false)
+}
+
+/// The steps of `static_steps` a change owes of those a second set of paths reaches too, every one where none
+/// is named; with `cargo_whole` the workspace's steps are those of the change alone.
+pub fn static_steps_within(
+  repo: &Repository,
+  changed: Option<&[String]>,
+  within: Option<&[String]>,
+  cargo_whole: bool,
+) -> Vec<CheckStep> {
+  let own = (cargo_selected(repo, changed) && (cargo_whole || cargo_selected(repo, within)))
     .then(|| OwnPackages::of(&repo.root))
     .filter(OwnPackages::any);
-  let mut steps = own_steps(repo, changed, own.is_some());
+  let mut steps = own_steps(repo, changed, within, own.is_some());
 
   if let Some(own) = own {
     let toolchain = repo.declaration.check.format_toolchain.as_deref();

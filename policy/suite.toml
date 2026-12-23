@@ -223,6 +223,8 @@ unbuilt = "this checkout's bmo-testbed did not build (exit {code}), so nothing w
 # The heading: {changed} paths changed {from} `since` or `given`, then what the change touched.
 heading = "check: {changed} path(s) changed ({from}); {tests} test file(s), {tested} crate(s) tested, {checked} checked, {projects} project check(s), {tools} tool check(s)"
 since = "since {since}"
+# The change read over an earlier pass of the checkout: {from} how it was read, {commit} the commit that passed.
+over_pass = "{from}, over the pass on {commit}"
 given = "{count} file(s) given"
 # Where a step runs where it is not the root, after its name.
 where = " in {dir}"

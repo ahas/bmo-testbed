@@ -453,6 +453,8 @@ fn check_run(
             repository: repository.to_owned(),
             head: format!("{repository}-head"),
             since: format!("{repository}-base"),
+            left: None,
+            trees: None,
           })
           .collect()
       }),
@@ -522,6 +524,51 @@ fn the_passed_check_is_the_newest_clean_run_of_the_kind_that_recorded_its_set() 
   // A check written before the record held the set it saw answers nothing, whatever its state.
   check_run(&mut record, "ddd", Some(true), None, 800, TestRunState::Passed);
   assert_eq!(found(&record, "ddd"), None);
+}
+
+// A later check of a checkout stands on its last clean pass that recorded the trees it read: a failure since
+// hides nothing, and a dirty tree, another checkout or an untold tree gives none.
+#[test]
+fn a_checkout_s_last_passed_check_is_its_newest_clean_pass_that_told_its_trees() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut record = Record::open(dir.path()).unwrap();
+  let mut run =
+    |checkout: &str, commit: &str, clean: bool, trees: Option<Vec<String>>, state: TestRunState| {
+      let begun = record
+        .begin_test_run(&TestRun {
+          kind: TestRunKind::Check,
+          repository_name: Some("bmo-repository".to_owned()),
+          commit: Some(commit.to_owned()),
+          clean: Some(clean),
+          set: Some(vec![SeenCheckout {
+            repository: "bmo-repository".to_owned(),
+            head: commit.to_owned(),
+            since: "base".to_owned(),
+            left: None,
+            trees,
+          }]),
+          ..test_run(checkout, own_pid())
+        })
+        .unwrap();
+
+      let end = TestRunEnd {
+        state,
+        passed_count: 1,
+        failed_count: 0,
+        skipped_count: 0,
+        ended_at: begun.started_at + 1,
+      };
+
+      record.end_test_run(begun.id, &end).unwrap();
+      record.last_passed_check("repository", "/checkout").unwrap().map(|seen| seen.head)
+    };
+  let told = || Some(Vec::new());
+
+  assert_eq!(run("/another", "aaa", true, told(), TestRunState::Passed), None);
+  assert_eq!(run("/checkout", "bbb", true, told(), TestRunState::Passed).as_deref(), Some("bbb"));
+  assert_eq!(run("/checkout", "ccc", true, told(), TestRunState::Failed).as_deref(), Some("bbb"));
+  assert_eq!(run("/checkout", "ddd", false, told(), TestRunState::Passed).as_deref(), Some("bbb"));
+  assert_eq!(run("/checkout", "eee", true, None, TestRunState::Passed), None);
 }
 
 // "the passed suite a deployment takes is the newest whole run of the repository on the commit from a clean
@@ -683,6 +730,8 @@ fn a_lookup_finds_rows_written_under_either_name_of_the_repository() {
         repository: "bmo-repository".to_owned(),
         head: "head".to_owned(),
         since: "base".to_owned(),
+        left: None,
+        trees: None,
       }]),
       started_at: at,
       ..test_run("/checkout", own_pid())
