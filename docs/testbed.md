@@ -193,6 +193,10 @@ flowchart TD
   began; where it passed, the deployment's gate runs its static check and leaves its suite out
   (`docs/deploy.md`, 「What the deploy run does, in order」, step 3), so the suite runs once per commit.
 - **A close waits its turn out** while its harness lives, and leaves the line once its harness is gone.
+- **A close that did not land keeps its place.** A checkout that asks for its repository's line again within
+  thirty minutes of its close last standing there stands as of the moment it first asked, ahead of every close
+  that asked after it, though never ahead of the one holding the line. A close that says it landed
+  (`docs/boundary.md`, 「`close-line`」) gives the place up.
 - **While it waits it says where it stands** every thirty seconds: how many closes stand ahead and
   which one holds the line.
 - What a close does inside its turn is its consumer's; the testbed supplies the line, the hold on the

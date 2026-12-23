@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::declaration::Repository;
+use crate::declaration::{Repository, root_of};
 use crate::policy::close_line::CLOSE_LINE;
 use crate::policy::fill_marks;
 use crate::process::{own_process_mark, process_alive, process_named};
@@ -170,13 +170,53 @@ pub fn close_line_checkouts(data_root: &Path) -> Vec<String> {
     .collect()
 }
 
+// Where a line keeps the moment a checkout first stood in it: a file to a checkout beside the lock, none for a
+// path standing in no checkout.
+fn stood_path(line: &Path, checkout: &str) -> Option<PathBuf> {
+  let root = root_of(Path::new(checkout).canonicalize().ok()?.as_path())?;
+  let mut dir = line.as_os_str().to_owned();
+
+  dir.push(".stood");
+  Some(PathBuf::from(dir).join(format!("{:x}", Sha256::digest(root.as_os_str().as_encoded_bytes()))))
+}
+
+// The moment kept at `path`, where it was written again no longer than `keep` ago.
+fn kept_moment(path: &Path, keep: Duration) -> Option<i64> {
+  let written = std::fs::metadata(path).ok()?.modified().ok()?;
+
+  if written.elapsed().unwrap_or_default() > keep {
+    return None;
+  }
+
+  std::fs::read_to_string(path).ok()?.parse().ok()
+}
+
+fn keep_moment(path: Option<&Path>, moment: i64) {
+  if let Some(path) = path {
+    let _ = path.parent().map(std::fs::create_dir_all);
+    let _ = std::fs::write(path, moment.to_string());
+  }
+}
+
 /// The line had, let go when dropped: its record taken away, the watch on its harness stopped, the lock let go.
+/// The checkout's place is kept for its next ask unless the close says it is done.
 pub struct CloseTurn {
   pub waited_seconds: f64,
   path: PathBuf,
   pid: i64,
   _lock: HeldLock,
   watching: Option<Arc<AtomicBool>>,
+  stood: Option<PathBuf>,
+  asked: i64,
+}
+
+impl CloseTurn {
+  /// The close landed: its checkout's next ask stands as a new one.
+  pub fn done(mut self) {
+    if let Some(stood) = self.stood.take() {
+      let _ = std::fs::remove_file(stood);
+    }
+  }
 }
 
 impl Drop for CloseTurn {
@@ -184,6 +224,8 @@ impl Drop for CloseTurn {
     if let Some(watching) = &self.watching {
       watching.store(false, Ordering::Relaxed);
     }
+
+    keep_moment(self.stood.as_deref(), self.asked);
 
     if read_holder(&self.path).is_some_and(|holder| holder.pid == self.pid) {
       let _ = std::fs::remove_file(holder_record_path(&self.path));
@@ -200,6 +242,8 @@ pub struct CloseLineAsk<'a> {
   /// How often it says where it stands, and how often it looks; a test sets both short.
   pub notice_seconds: Option<f64>,
   pub poll: Option<Duration>,
+  /// How long a checkout's place is kept after its close last stood in the line; a test sets it short.
+  pub keep_seconds: Option<f64>,
   /// Whether the harness holding the line is watched, so a harness that dies takes its close with it.
   pub watch: bool,
 }
@@ -209,7 +253,19 @@ pub struct CloseLineAsk<'a> {
 pub fn take_close_line(ask: &CloseLineAsk<'_>) -> Option<CloseTurn> {
   let notice = ask.notice_seconds.unwrap_or(CLOSE_LINE.numbers.notice_seconds as f64);
   let job = harness_pid(&ask.env);
-  let asked = now_ms();
+  let came = now_ms();
+  let mark = own_process_mark();
+  let stood = stood_path(&ask.path, &ask.checkout);
+  let keep = Duration::from_secs_f64(ask.keep_seconds.unwrap_or(CLOSE_LINE.numbers.keep_seconds as f64));
+  // An earlier moment stands only beside the process's mark (`LockWait::stood`).
+  let asked = stood
+    .as_deref()
+    .filter(|_| mark.is_some())
+    .and_then(|path| kept_moment(path, keep))
+    .unwrap_or(came);
+
+  keep_moment(stood.as_deref(), asked);
+
   let me = i64::from(std::process::id());
   let entry = CloseEntry {
     scope: scope_of(&ask.env),
@@ -217,12 +273,14 @@ pub fn take_close_line(ask: &CloseLineAsk<'_>) -> Option<CloseTurn> {
     asked,
     since: None,
     pid: me,
-    process_start: own_process_mark(),
+    process_start: mark,
   };
   let mut wait_on = |_: Option<&str>| -> Option<i64> {
     if job.is_some_and(|job| !process_alive(job)) {
       return None;
     }
+
+    keep_moment(stood.as_deref(), asked);
 
     let line = read_close_line(&ask.path);
     let ahead = line.waiting.iter().position(|one| one.pid == me).unwrap_or(line.waiting.len());
@@ -234,7 +292,7 @@ pub fn take_close_line(ask: &CloseLineAsk<'_>) -> Option<CloseTurn> {
     (ask.say)(&fill_marks(
       &CLOSE_LINE.line.waiting,
       &[
-        ("seconds", &(((now_ms() - asked) as f64) / 1000.0).round().to_string()),
+        ("seconds", &(((now_ms() - came) as f64) / 1000.0).round().to_string()),
         ("ahead", &ahead.to_string()),
         ("holder", &holder),
       ],
@@ -249,6 +307,7 @@ pub fn take_close_line(ask: &CloseLineAsk<'_>) -> Option<CloseTurn> {
       holder: serde_json::to_string(&entry).unwrap_or_default(),
       wait_on: Some(&mut wait_on),
       rank: Rank::Ordinary,
+      stood: Some(asked),
       poll: ask.poll,
       ..LockWait::default()
     },
@@ -260,8 +319,12 @@ pub fn take_close_line(ask: &CloseLineAsk<'_>) -> Option<CloseTurn> {
 
   let _ = std::fs::write(holder_record_path(&ask.path), serde_json::to_string(&record).unwrap_or_default());
 
+  keep_moment(stood.as_deref(), asked);
+
   Some(CloseTurn {
-    waited_seconds: (now_ms() - asked) as f64 / 1000.0,
+    waited_seconds: (now_ms() - came) as f64 / 1000.0,
+    stood,
+    asked,
     path: ask.path.clone(),
     pid: me,
     _lock: lock,

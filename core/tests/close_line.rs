@@ -59,6 +59,7 @@ fn close(setting: &Value) -> Value {
     say: &quiet,
     notice_seconds: None,
     poll: Some(POLL),
+    keep_seconds: None,
     watch: false,
   })
   .expect("a close whose harness lives is had its turn");
@@ -342,6 +343,7 @@ fn leaves_the_line_once_its_harness_is_gone() {
     say: &quiet,
     notice_seconds: None,
     poll: Some(POLL),
+    keep_seconds: None,
     watch: false,
   })
   .unwrap();
@@ -360,6 +362,7 @@ fn leaves_the_line_once_its_harness_is_gone() {
         say: &keep,
         notice_seconds: Some(0.05),
         poll: Some(POLL),
+        keep_seconds: None,
         watch: false,
       })
       .is_none()
@@ -377,6 +380,65 @@ fn leaves_the_line_once_its_harness_is_gone() {
   assert_eq!(queue_tickets(&path).len(), 1);
   drop(holder);
   assert_eq!(read_close_line(&path), CloseLine::default());
+}
+
+// "A close that did not land keeps its place": one whose harness went while it waited comes back ahead of a close
+// that asked after it, and behind it once the span it is kept for has passed.
+#[test]
+fn a_close_that_stopped_comes_back_to_its_place_until_the_span_has_passed() {
+  for (keep, order) in [(None, ["returned", "later"]), (Some(0.0), ["later", "returned"])] {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("close.lock");
+    let checkout = dir.path().join("checkout");
+
+    assert!(Command::new("git").arg("init").arg("-q").arg(&checkout).status().unwrap().success());
+
+    let take = |checkout: &str, env: Env, keep_seconds: Option<f64>| {
+      take_close_line(&CloseLineAsk {
+        path: path.clone(),
+        env,
+        checkout: checkout.to_owned(),
+        say: &quiet,
+        notice_seconds: Some(0.05),
+        poll: Some(POLL),
+        keep_seconds,
+        watch: false,
+      })
+    };
+    let stopping = checkout.to_string_lossy().into_owned();
+    let holder = take("", Env::new(), None).unwrap();
+    let mut job = Command::new("sleep").arg("30").stdin(Stdio::null()).spawn().unwrap();
+    let env = Env::from([("CLAUDE_PID".to_owned(), job.id().to_string())]);
+    let came = std::sync::Mutex::new(Vec::new());
+
+    std::thread::scope(|scope| {
+      let stopped = scope.spawn(|| take(&stopping, env, None).is_none());
+
+      until(|| queue_tickets(&path).len() == 2);
+      let _ = job.kill();
+      let _ = job.wait();
+      assert!(stopped.join().unwrap());
+
+      let stood = now_ms();
+
+      until(|| now_ms() > stood);
+      scope.spawn(|| {
+        let _turn = take("", Env::new(), None).unwrap();
+
+        came.lock().unwrap().push("later");
+      });
+      until(|| queue_tickets(&path).len() == 2);
+      scope.spawn(|| {
+        let _turn = take(&stopping, Env::new(), keep).unwrap();
+
+        came.lock().unwrap().push("returned");
+      });
+      until(|| queue_tickets(&path).len() == 3);
+      drop(holder);
+    });
+
+    assert_eq!(*came.lock().unwrap(), order, "{keep:?}");
+  }
 }
 
 // "an entry that carries the machine's mark for its process is nobody's once a later process holds the

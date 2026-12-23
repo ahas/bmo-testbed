@@ -86,7 +86,9 @@ usage: {verb} close-line --checkout <path>…
 Holds the close line of each named checkout's repository for a close run outside the testbed. It
 takes the lines one after another in the order of their lock files' names, waiting for each however
 long the line takes and saying where it stands on standard error; once every line is held it prints
-one line on standard output and holds them until its standard input ends, then lets them go.
+one line on standard output and holds them until its standard input ends, then lets them go. A line
+`done` on its standard input says the close landed; without it each checkout keeps its place in its
+line for its next close.
 
 --checkout  a checkout whose repository's close line is held, given once for each
 

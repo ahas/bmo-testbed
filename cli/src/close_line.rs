@@ -2,7 +2,7 @@
 //! repositories, taken in the one order every holder of several keeps and held by this process until its
 //! standard input ends, for a close run outside the testbed.
 
-use std::io::Write;
+use std::io::{BufRead as _, Write};
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::close_line::{CloseLineAsk, CloseTurn, close_line_path, take_close_line};
@@ -58,6 +58,7 @@ pub fn take_lines(lines: &[LineToTake], env: &Env, say: &dyn Fn(&str)) -> Option
         say,
         notice_seconds: None,
         poll: None,
+        keep_seconds: None,
         watch: true,
       })
     })
@@ -93,7 +94,14 @@ pub fn close_line(args: &CloseLineArgs) -> u8 {
   );
   let _ = out.flush();
   // Held until the consumer closes its end of standard input, or it ends.
-  let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
-  drop(held);
+  let landed = std::io::stdin()
+    .lock()
+    .split(b'\n')
+    .map_while(Result::ok)
+    .fold(false, |landed, line| landed | (line.trim_ascii() == words.done.as_bytes()));
+
+  if landed {
+    held.into_iter().for_each(CloseTurn::done);
+  }
   0
 }

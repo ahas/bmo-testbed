@@ -219,6 +219,8 @@ bmo-testbed close-line --checkout <path>…
   on standard error as a close waiting for its line says it.
 - **Once every line is held** it prints one line on standard output naming how many it holds and their
   checkouts, and holds them until its standard input is closed or ends; it then lets every line go and exits 0.
+- **A line `done` on its standard input says the close landed.** Without it each checkout's place in its line is
+  kept for its next close (`docs/testbed.md`, 「The close line」).
 - **The lines are held by its process alone,** so they go the moment it ends, however it ends. Its harness's
   process, named in `CLAUDE_PID`, is watched as a close's is: once it is gone the verb is ended and its lines
   go with it.

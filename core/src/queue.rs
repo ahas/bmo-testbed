@@ -65,7 +65,7 @@ pub enum Rank {
   Next,
 }
 
-fn ticket_name(rank: Rank) -> String {
+fn ticket_name(rank: Rank, stood: Option<i64>) -> String {
   let counter = TICKETS.fetch_add(1, Ordering::Relaxed) + 1;
   let mark = match rank {
     Rank::Front => FRONT_MARK,
@@ -73,7 +73,7 @@ fn ticket_name(rank: Rank) -> String {
     Rank::Ordinary => "",
   };
 
-  format!("{mark}{:015}-{counter:06}-{}", now_ms(), std::process::id())
+  format!("{mark}{:015}-{counter:06}-{}", stood.unwrap_or_else(now_ms), std::process::id())
 }
 
 fn ticket_pid(name: &str) -> i64 {
@@ -249,6 +249,10 @@ pub struct LockWait<'a> {
   /// give up. A wait that goes on keeps its place in the queue.
   pub wait_on: Option<WaitOn<'a>>,
   pub rank: Rank,
+  /// The moment an ordinary ticket is stood as, where its taker comes back to the place an earlier one of its
+  /// held; none stands it as of now. A taker giving one writes its process's mark in `holder`, without which a
+  /// reader takes a ticket older than its process for a gone one's.
+  pub stood: Option<i64>,
   /// How often a queued taker looks; a test sets it short.
   pub poll: Option<Duration>,
   /// Asked at every look while the taker stands behind the front, where it may be moved there while it
@@ -298,7 +302,7 @@ pub fn take_lock(path: &Path, wait_seconds: f64, mut wait: LockWait<'_>) -> Opti
 
   let queue = queue_dir_of(path);
   let _ = std::fs::create_dir_all(&queue);
-  let mut ticket = ticket_name(wait.rank);
+  let mut ticket = ticket_name(wait.rank, wait.stood.filter(|_| wait.rank == Rank::Ordinary));
   let mut ticket_path = queue.join(&ticket);
   let mut rank = wait.rank;
   let poll = wait.poll.unwrap_or(Duration::from_millis(LANES.numbers.poll_milliseconds));
@@ -315,7 +319,7 @@ pub fn take_lock(path: &Path, wait_seconds: f64, mut wait: LockWait<'_>) -> Opti
     if rank != Rank::Front
       && let Some(holder) = wait.raise.as_mut().and_then(|raise| raise())
     {
-      let raised = ticket_name(Rank::Front);
+      let raised = ticket_name(Rank::Front, None);
       let raised_path = queue.join(&raised);
 
       if move_ticket(&ticket_path, &raised_path, &holder) {
@@ -435,7 +439,7 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
 
   let queue = queue_dir_of(seats.first()?);
   let _ = std::fs::create_dir_all(&queue);
-  let ticket = ticket_name(wait.lock.rank);
+  let ticket = ticket_name(wait.lock.rank, None);
   let ticket_path = queue.join(&ticket);
   let poll = wait.lock.poll.unwrap_or(Duration::from_millis(LANES.numbers.poll_milliseconds));
   let mut deadline = now_ms() + (wait_seconds.max(0.0) * 1000.0) as i64;

@@ -12,18 +12,21 @@ pid = "pid {pid}"
 
 # What the `close-line` verb says (docs/boundary.md, 「`close-line`」): the line it prints once every line is
 # held, {count} how many and {checkouts} their checkouts; a path naming no checkout; and its harness gone
-# before every line came.
+# before every line came. `done` is the word the verb reads on its standard input from a close that landed.
 [hold]
 held = "close line: holding {count}: {checkouts}"
 joiner = ", "
 not_a_checkout = "close-line: {path} names no checkout of a git repository"
+done = "done"
 gone = "close line: the harness this close ran for is gone before every line came; nothing is held"
 
 # How often a close waiting for the line says where it stands; and the line's lock file name, its
 # repository's name made safe for a file and cut to `lock_name_chars` from the front, then that many hex
-# digits of the whole name's digest.
+# digits of the whole name's digest. A checkout's place in the line is kept `keep_seconds` after its close last
+# stood there, for a close that stopped before it landed.
 [numbers]
 notice_seconds = 30
+keep_seconds = 1800
 lock_name_chars = 64
 lock_digest_chars = 12
 

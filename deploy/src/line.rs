@@ -927,6 +927,7 @@ impl DeployLine {
       rank,
       poll: self.poll,
       raise: Some(&mut raise),
+      ..LockWait::default()
     };
     let held = if self.seats > 1 {
       // Each seat is a machine of its own, so a free one is always taken.

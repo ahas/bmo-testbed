@@ -1,7 +1,7 @@
 //! The `close-line` verb (docs/boundary.md, 「`close-line`」): what only the running binary shows, the line it
 //! prints once every close line is held, the holder the status then names, and its letting go once its input ends.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::process::Stdio;
 
 use bmo_testbed_core::close_line::close_line_path;
@@ -66,6 +66,34 @@ fn every_named_line_is_held_in_lock_order_until_the_input_ends() {
   for repo in [&first, &second] {
     assert!(close_line_at(repo, dir.path())["holder"].is_null(), "{}", repo.display());
   }
+}
+
+// "A line `done` on its standard input says the close landed": only then is the checkout's place given up.
+#[test]
+fn a_checkout_s_place_is_given_up_only_where_the_close_says_done() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let lock = close_line_path(dir.path(), &repo).expect("a close line");
+  let places = std::path::PathBuf::from(format!("{}.stood", lock.display()));
+  let kept_after = |said: &str| {
+    let mut holder = testbed(&repo, dir.path(), &["close-line", "--checkout", "."])
+      .stdin(Stdio::piped())
+      .spawn()
+      .expect("the verb starts");
+
+    holder.stdin.take().expect("its input").write_all(said.as_bytes()).expect("written");
+
+    let ended = finished(holder);
+
+    assert_eq!(ended.code, 0, "{}", ended.err);
+    std::fs::read_dir(&places).expect("the line's places").count()
+  };
+
+  assert_eq!(kept_after(""), 1);
+  assert_eq!(kept_after(&format!("{}\n", CLOSE_LINE.hold.done)), 0);
 }
 
 // "a path naming no checkout of a git repository is refused with 2, the line naming it"

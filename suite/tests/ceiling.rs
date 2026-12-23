@@ -469,6 +469,7 @@ fn the_checkouts_in_a_close_line_or_waiting_for_the_turn_stay_and_only_the_idle_
     say: &|_| {},
     notice_seconds: None,
     poll: None,
+    keep_seconds: None,
     watch: false,
   })
   .unwrap();
