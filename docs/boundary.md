@@ -540,7 +540,8 @@ bmo-testbed check dashes <file…> [--write]
   since that is not an ancestor of its checkout's `HEAD` is refused, exit 2. It is never given with `--since`
   or files. Every checkout is set up as the change check sets one up before any step of the set runs. It exits 1
   where any step failed or the placement refuses the set, 2 where a checkout does not read, and 75 where the
-  placed machine could not be reached or brought to the live release, or a checkout's setup failed. Started outside a
+  placed machine could not be reached or brought to the live release, a checkout's setup failed, or the set
+  was stopped from outside before anything failed. Started outside a
   held turn, a deployment's or a whole run's unit and a placed machine, it goes where the placed machine's
   `combined_order` sends it (「Placement」) and runs there as that testbed's change check over the same
   checkouts, each named by its place from the first checkout's bench and its since by the commit itself;

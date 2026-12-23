@@ -1,7 +1,7 @@
 //! The change check over several checkouts (docs/checks.md, 「The change check over several checkouts」):
 //! every checkout's steps that read the tree run before any checkout runs a step of its own, those run
-//! checkout by checkout as far as the wide lane has seats, and a failing step stops every checkout not yet
-//! under way, each checkout kept in the record as far as its own run reached.
+//! checkout by checkout as far as the wide lane has seats, and a failing step ends the whole set, what is under
+//! way included, each checkout kept in the record as far as its own run reached.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
