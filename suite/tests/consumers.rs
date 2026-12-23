@@ -171,3 +171,48 @@ fn a_crate_nobody_reads_its_tests_and_documents_reach_nobody() {
     }
   );
 }
+
+// `client` is reached twice, as a member and back through `other`, which `server` reads.
+#[test]
+fn a_consumers_own_crate_keeps_its_development_dependencies_when_another_repository_reads_it_back() {
+  let dir = tempfile::tempdir().unwrap();
+  let (shared, registry) = machine(dir.path());
+
+  repository(
+    dir.path(),
+    "other",
+    &[(
+      "Cargo.toml",
+      package("other", "[dependencies]\nclient = { path = \"../back/client\" }\n"),
+    )],
+  );
+  repository(
+    dir.path(),
+    "back",
+    &[
+      ("Cargo.toml", "[workspace]\nmembers = [\"client\", \"server\"]\n".to_owned()),
+      (
+        "client/Cargo.toml",
+        package("client", "[dev-dependencies]\nused = { path = \"../../shared/crates/used\" }\n"),
+      ),
+      (
+        "server/Cargo.toml",
+        package("server", "[dependencies]\nother = { path = \"../../other\" }\n"),
+      ),
+    ],
+  );
+  std::fs::write(&registry, "checkouts = [\"shared\", \"back\"]\n").unwrap();
+
+  let base = git(&shared, &["rev-parse", "HEAD"]);
+
+  write(&shared, "crates/used/src/lib.rs", "pub fn added() {}\n");
+
+  let changed = Changed {
+    name: "shared".to_owned(),
+    checkout: shared.clone(),
+    base,
+    head: commit(&shared),
+  };
+
+  assert_eq!(names(&affected_consumers(&[changed], &registry, &HashMap::new()).unwrap()), ["back"]);
+}

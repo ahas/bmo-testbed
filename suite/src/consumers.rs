@@ -27,7 +27,7 @@ const UNREAD_FOLDERS: [&str; 3] = ["tests", "benches", "examples"];
 const GIT_PLACE_VARIABLES: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
 
 /// One repository the change touches: its declared name, the checkout holding the change, and the commits
-/// the change runs between.
+/// the change runs between, `base` an ancestor of `head` as `<path>@<base>` has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Changed {
   pub name: String,
@@ -332,14 +332,17 @@ impl Sources<'_> {
       return reached;
     }
 
-    let mut pending: Vec<(PathBuf, String, bool)> = tree
+    let mut pending: Vec<(PathBuf, String)> = tree
       .members()
       .into_iter()
-      .map(|folder| (root.to_path_buf(), folder.to_owned(), true))
+      .map(|folder| (root.to_path_buf(), folder.to_owned()))
       .collect();
 
-    while let Some((at, folder, own)) = pending.pop() {
-      if at.as_path() != root {
+    while let Some((at, folder)) = pending.pop() {
+      // A crate of the consumer's own keeps its development dependencies, by whichever road it is reached.
+      let own = at.as_path() == root;
+
+      if !own {
         // Recorded before it is read, so a crate the change removed still counts as read.
         reached.insert((at.clone(), folder.clone()));
       }
@@ -376,7 +379,7 @@ impl Sources<'_> {
         };
         let inside = path.strip_prefix(there).unwrap_or(Path::new("")).to_string_lossy().into_owned();
 
-        pending.push((there.to_path_buf(), inside, own && there == root));
+        pending.push((there.to_path_buf(), inside));
       }
     }
 

@@ -535,8 +535,11 @@ fn mend(
   let words = &DEPENDENTS.mend;
   let unread = |why: &str| fill_marks(&words.unread, &[("why", why)]);
   let read = || std::fs::read_to_string(lock).map_err(|why| unread(&why.to_string()));
-  let parsed = |text: &str| externals(text).ok_or_else(|| unread(&SUITE.cargo.path_beyond));
-  let references = references.iter().map(|text| parsed(text)).collect::<Result<Vec<_>, _>>()?;
+  let parsed = |text: &str| externals(text).ok_or_else(|| words.unparsed.clone());
+  let references = references
+    .iter()
+    .map(|text| externals(text).ok_or_else(|| words.unparsed_reference.clone()))
+    .collect::<Result<Vec<_>, _>>()?;
   let before_text = String::from_utf8_lossy(found);
   let before = parsed(&before_text)?;
 

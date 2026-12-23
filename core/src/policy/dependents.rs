@@ -35,6 +35,8 @@ pub struct MendWords {
   pub removed: String,
   pub unmendable: String,
   pub unread: String,
+  pub unparsed: String,
+  pub unparsed_reference: String,
   pub moved: String,
   pub off_reference: String,
 }

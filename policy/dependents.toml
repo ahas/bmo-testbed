@@ -27,10 +27,12 @@ no_repository = "{manifest} names {name} by a path that stands in no git reposit
 # A consumer's lock brought to what it builds against.
 [mend]
 mended = "cargo: {lock}: lock mended: {packages}"
-mended_entries = "cargo: {lock}: lock mended, its dependency entries alone"
+mended_entries = "cargo: {lock}: lock mended, no registry or git package entered or left"
 added = "{name} {version} added"
 removed = "{name} {version} removed"
 unmendable = "cargo: {lock}: lock cannot be mended: {why}"
 unread = "the lock could not be read: {why}"
+unparsed = "it does not read as a lock"
+unparsed_reference = "a changed repository's lock does not read as a lock"
 moved = "it would move locked packages: {names}"
 off_reference = "{name} {version} would enter it, and the changed repositories' locks hold no version to take in its place"
