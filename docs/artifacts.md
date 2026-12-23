@@ -127,6 +127,8 @@ One JSON object beside the artifact:
   pack fails is left the same way and named, and the run goes on. The repositories it could not pack, for a failed
   pack or a missing checkout, fetch or main branch, are told in one `nightly-packs-failed` event before anything is
   published (`docs/boundary.md`, 「Events」).
+- **One publishing runs at a time:** `nightly.sh` waits for the one holding the lock, then publishes nothing where
+  `testbed/nightly-laid` under the data root holds today's date in Seoul, as `YYYYMMDD`.
 - **It runs each morning, after the nightly round,** through `bmo-nightly-publish.timer`, which every deployment of
   this repository links and starts on the machine that builds the set; an artifact leaves both units out, since a
   person's machine publishes nothing. Its settings stand in the machine's testbed environment file:

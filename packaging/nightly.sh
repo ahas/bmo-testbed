@@ -2,7 +2,8 @@
 # The nightly channel laid whole (docs/artifacts.md, 「The channel」): every repository of the set's presets file whose
 # declaration holds an `[artifact]` table packed at its main branch's head and signed, the `bmo` package built from
 # the testbed's artifact, and both published by publish.sh. A head with no passed run of its whole suite is left at
-# the artifact the channel already holds, unless `--ungated` names a channel laid by hand.
+# the artifact the channel already holds, unless `--ungated` names a channel laid by hand. It waits for another
+# publishing to end, and publishes nothing where `testbed/nightly-laid` under the data root holds today's date.
 # Usage: nightly.sh [--ungated] [<repository name>...]
 set -eu
 
@@ -51,9 +52,11 @@ fi
 # One publishing at a time on the machine.
 mkdir -p "$data/locks"
 exec 9> "$data/locks/nightly-publish.lock"
-if ! flock -n 9; then
-  echo "nightly publish: another publishing holds the lock; nothing published" >&2
-  exit 1
+flock 9
+today="$(TZ=Asia/Seoul date +%Y%m%d)"
+if grep -qx "$today" "$data/testbed/nightly-laid" 2> /dev/null; then
+  echo "nightly publish: the channel is already laid for $today; nothing published"
+  exit 0
 fi
 
 work="$data/testbed/nightly-publish"

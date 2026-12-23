@@ -1,9 +1,10 @@
-//! The nightly publishing's report of what it could not pack (docs/boundary.md, 「Events」). The real
+//! The nightly publishing's report of what it could not pack (docs/boundary.md, 「Events」) and its day mark
+//! (docs/artifacts.md, 「The channel」). The real
 //! `packaging/nightly.sh` runs over a set of the test's own, with the testbed stood in for.
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 
 use crate::publish::program;
 use crate::stand::must;
@@ -29,10 +30,8 @@ fn member(root: &Path, name: &str) {
   must(&["push", "-q", "origin", "main"], &checkout);
 }
 
-#[test]
-fn the_repositories_left_unpacked_are_told_in_one_event() {
-  let dir = tempfile::tempdir().unwrap();
-  let root = dir.path();
+// The set, the host and the data root the script runs over, its events kept in `events` and `payload`.
+fn stand(root: &Path) {
   let mut presets = String::new();
 
   for name in ["first", "gated", "second"] {
@@ -59,8 +58,10 @@ fn the_repositories_left_unpacked_are_told_in_one_event() {
     ),
   )
   .unwrap();
+}
 
-  let ran = Command::new("sh")
+fn publish(root: &Path) -> Output {
+  Command::new("sh")
     .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging/nightly.sh"))
     .env("PATH", format!("{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap()))
     .env("BMO_DATA_DIR", root.join("data"))
@@ -71,7 +72,17 @@ fn the_repositories_left_unpacked_are_told_in_one_event() {
     .env_remove("BMO_TESTBED_SET_WITH")
     .env_remove("BMO_TESTBED_EVENT_HOOK")
     .output()
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn the_repositories_left_unpacked_are_told_in_one_event() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path();
+  stand(root);
+  let (events, payload) = (root.join("events"), root.join("payload"));
+
+  let ran = publish(root);
   let said = String::from_utf8_lossy(&ran.stderr);
 
   assert_eq!(fs::read_to_string(&events).unwrap_or_default(), "nightly-packs-failed\n", "{said}");
@@ -83,4 +94,24 @@ fn the_repositories_left_unpacked_are_told_in_one_event() {
     .map(|one| one["repository"].as_str().unwrap())
     .collect();
   assert_eq!(failed, ["first", "second"], "{told}");
+}
+
+#[test]
+fn a_channel_already_laid_today_is_not_laid_again() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path();
+  stand(root);
+  let today = Command::new("date").arg("+%Y%m%d").env("TZ", "Asia/Seoul").output().unwrap();
+  fs::create_dir_all(root.join("data/testbed")).unwrap();
+
+  fs::write(root.join("data/testbed/nightly-laid"), today.stdout).unwrap();
+  let ran = publish(root);
+  assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+  assert!(!root.join("data/testbed/nightly-publish").exists());
+  assert!(!root.join("events").exists());
+
+  // A mark of an earlier day holds nothing back: every pack is tried, and its failures told.
+  fs::write(root.join("data/testbed/nightly-laid"), "20000101\n").unwrap();
+  let ran = publish(root);
+  assert!(root.join("events").exists(), "{}", String::from_utf8_lossy(&ran.stderr));
 }
