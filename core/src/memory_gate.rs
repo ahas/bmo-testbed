@@ -58,11 +58,7 @@ impl PeakRecord {
     peaks.push(peak);
 
     let past = peaks.len().saturating_sub(LANES.memory_gate.kept_peaks);
-    let written = dir.join(format!(
-      ".{}-{}",
-      std::process::id(),
-      WRITES.fetch_add(1, Ordering::Relaxed)
-    ));
+    let written = dir.join(format!(".{}-{}", std::process::id(), WRITES.fetch_add(1, Ordering::Relaxed)));
     let text = serde_json::json!(peaks[past..]).to_string();
 
     // What the record says is for the runs after this one; a command never fails over it.
