@@ -1350,6 +1350,9 @@ flowchart TD
   bench it compiles the crate that changed in seconds where the whole of it is minutes. The one variable
   that sets incremental state for every profile is never set, since the compile cache refuses to run under
   it.
+- **The consumer check's trees build in one directory** (`docs/checks.md`, 「The consumer check」), the one of
+  its consumers folder, with no workspace wrapper, so they share what they compile. Every check writes a
+  deployment's mark into it, so it is kept as long as a deployment's checkout.
 - **A dependency compiled in one checkout is not compiled again in another** where the machine has the
   compile cache the Cargo Book names for sharing built dependencies between workspaces, `sccache`, on its
   search path: the verb names it as `RUSTC_WRAPPER`. The cache keeps what is compiled without incremental

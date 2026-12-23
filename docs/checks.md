@@ -601,6 +601,36 @@
   refuses to run the set here; 2 where a checkout could not be read; and 75 where the set never ran because
   the placed machine could not be reached or brought to the live release.
 
+## The consumer check
+
+- **A change of shared crates is built where it is used.** The change check over several checkouts also
+  compiles every consumer: a registered checkout (`docs/suite.md`, 「The dependents of a major change」)
+  whose build reads, by a path, a crate the change touched in another repository. It is found in the
+  manifests as git holds them, not in `upstreams`: a changed repository's at the change's commit, any other's
+  at its main's head, its own crates followed with their development dependencies and every crate passed
+  through without them.
+- **A crate counts as touched** by a Rust file outside its `tests/`, `benches/` and `examples/`, by its
+  manifest, or by a file removed or renamed outside those folders; a repository's root manifest touches all
+  of its crates. A change that reaches no consumer fetches, locks and lays nothing.
+- **It runs on the machine holding the registry,** beside the set, wherever the set runs, and never on a
+  placed bench. One check at a time uses the consumers folder, `testbed/consumers/` under the data root,
+  where every repository a consumer's build reads stands as a worktree at its own path below it, once every
+  registered checkout's main has been fetched.
+- **Each consumer's lock is mended first:** path packages and dependency entries follow the manifests, a
+  package may enter or leave, one that enters takes a version the changed repositories' locks hold, and no
+  locked registry or git package moves. A mended lock is said on one line and holds to the shared versions
+  where the consumer's declaration checks them. The consumer's own checkout is never written.
+- **Then its own packages are compiled,** `cargo check --all-targets --locked`, and no test runs. The
+  consumers take one turn of the wide lane and build one after another, each after those it reads, in one
+  build directory (`docs/deploy.md`, 「The Cargo build directory」).
+- **A consumer that does not build fails the check** on a line naming it, the changed repositories and their
+  commits, and the first error with its place; a consumer reading it is not built and is told so. One that
+  does not build before the change either, with the changed repositories at the commits their changes are
+  read since, is told on a `notice:` line and blocks nothing. A build ended as silent, and a check that could
+  not be made, always fail.
+- **The record holds the worse of the two:** a checkout's run that passed is written failed where a consumer
+  blocks, and not run where the consumers were not all built.
+
 ## Imports a move left behind
 
 - **The `imports` verb** finds every relative import that names nothing, in the files named or in

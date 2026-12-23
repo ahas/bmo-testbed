@@ -23,6 +23,26 @@ unstarted_some = "dependents: {unstarted} of {count} consumers did not run, and 
 # The consumer check: the repositories whose builds read a changed crate by a path.
 [consumers]
 no_repository = "{manifest} names {name} by a path that stands in no git repository"
+# The lock under the data root's locks folder that one check at a time holds the consumers folder by, the name
+# it stands in that lock's queue under, and how many remotes are fetched at once.
+lock = "consumers.lock"
+holder = "consumer check"
+fetch_at_once = 8
+open = "consumers: checking that {count} repositories still build: {names}"
+waiting = "consumers: still waiting for another check to leave the consumers folder"
+fetch_failed = "consumers: {name}: its remote could not be fetched, so its main is read as this machine holds it: {why}"
+passed = "consumers: ok {name}"
+standing = "consumers: {name} still building ({seconds}s so far)"
+unread = "notice: consumers: {path} could not be read, so what builds on it is not all known: {why}"
+skipped = "notice: consumers: {name} not built, since it reads {reads}, which does not build"
+already_broken = "notice: consumers: {name} does not build against {against} before this change either, so it does not block: {what}"
+failed = "check FAILED: {name}: does not build against {against}: {what}"
+against = "{repository} {commit}"
+against_joiner = ", "
+# The check itself could not be made, which passes nothing.
+unchecked = "check FAILED: consumers: {why}"
+silent = "the build said nothing for too long and was ended"
+no_said = "cargo ended with {end} and named no error"
 
 # A consumer's lock brought to what it builds against.
 [mend]

@@ -275,6 +275,29 @@ pub fn cargo_environment(root: &Path) -> Vec<(String, String)> {
   env
 }
 
+/// The environment Cargo builds in where several trees share the one directory under the build root that
+/// `folder` names, the folder written into it for the prune and a deployment's mark written at every asking, so
+/// the directory is kept as long as a deployment's. No workspace wrapper stands, a committed one included: the
+/// trees share what they compile.
+pub fn shared_environment(folder: &Path) -> Vec<(String, String)> {
+  let target = checkout_target_dir(folder);
+  let shown = target.to_string_lossy().into_owned();
+
+  put_in_place(&target.join(CHECKOUT_RECORD_NAME), |made| {
+    std::fs::write(made, resolved(folder).to_string_lossy().as_bytes())
+  });
+  mark(&target.join(DEPLOYMENT_MARK_NAME));
+
+  let mut env = vec![
+    ("CARGO_BUILD_BUILD_DIR".to_owned(), shown.clone()),
+    ("CARGO_TARGET_DIR".to_owned(), shown),
+    ("RUSTC_WORKSPACE_WRAPPER".to_owned(), String::new()),
+  ];
+
+  env.extend(toolchain_environment());
+  env
+}
+
 /// The `cargo` to run: the one in the Cargo home, where the toolchain installer put it, else the PATH's.
 pub fn cargo_program(cargo_home: &str) -> String {
   let installed = Path::new(cargo_home).join("bin").join("cargo");

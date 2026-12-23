@@ -9,6 +9,7 @@ pub mod check;
 pub mod classify;
 pub mod close_line;
 pub mod console;
+pub mod consumers;
 pub mod dedupe;
 pub mod delete_log;
 pub mod dependents;

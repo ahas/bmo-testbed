@@ -126,7 +126,7 @@ impl OwnPackages {
   }
 
   // Cargo's words selecting them, `whole` the words for the whole workspace.
-  fn args(&self, whole: &[&str]) -> Vec<String> {
+  pub fn args(&self, whole: &[&str]) -> Vec<String> {
     match self {
       Self::Workspace => whole.iter().map(|&word| word.to_owned()).collect(),
       Self::Named(names) => names.iter().flat_map(|name| ["-p".to_owned(), name.clone()]).collect(),

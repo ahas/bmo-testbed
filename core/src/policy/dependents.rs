@@ -24,6 +24,23 @@ pub struct LineWords {
 #[serde(deny_unknown_fields)]
 pub struct ConsumerWords {
   pub no_repository: String,
+  pub lock: String,
+  pub holder: String,
+  pub fetch_at_once: usize,
+  pub open: String,
+  pub waiting: String,
+  pub fetch_failed: String,
+  pub passed: String,
+  pub standing: String,
+  pub unread: String,
+  pub skipped: String,
+  pub already_broken: String,
+  pub failed: String,
+  pub against: String,
+  pub against_joiner: String,
+  pub unchecked: String,
+  pub silent: String,
+  pub no_said: String,
 }
 
 #[derive(Debug, Deserialize)]

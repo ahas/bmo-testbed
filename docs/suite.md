@@ -479,6 +479,9 @@
 - **Exit codes:** 0 where every consumer passed, or there is none; 1 where any consumer's suite failed; 75
   where none failed but a consumer's suite did not run; 2 where the registry or a consumer's
   declaration does not read. The consumers are refused before any suite starts.
+- **The consumer check is another reading** (`docs/checks.md`, 「The consumer check」): it finds consumers in
+  their manifests, declared upstream or not, and compiles them, where `dependents` runs the suites of those
+  that declare it.
 - **How a change is known to be major:** a caller names it by running `dependents --run`. A deployment
   decides for itself: it compares the major of the commit's deployed version (`docs/deploy.md`, 「The
   deployed version」) with the version in the deployment record of the release live before it, and a

@@ -520,7 +520,10 @@ bmo-testbed check dashes <file…> [--write]
   「The change check over several checkouts」): each checkout read from the directory the verb runs in, its
   since after an `@` where given, each planned by its own declaration, the steps that read the tree alone run
   over every checkout before any step that runs part of it, and those run checkout by checkout as many
-  checkouts at once as the wide lane has seats, the set taking no seat of its own. A failing step stops the
+  checkouts at once as the wide lane has seats, the set taking no seat of its own. Beside them the
+  repositories whose builds read a changed crate are compiled (`docs/checks.md`, 「The consumer check」): each
+  one that the change breaks is a line opening `check FAILED: ` with its name and its first error, and the call
+  then ends 1, or 75 where they were not all built. A failing step stops the
   set: no checkout not already under way starts. Every line of a checkout's check, its minute line among them,
   opens with its repository's name and the last lines name each failed repository and its failed steps; a
   since that is not an ancestor of its checkout's `HEAD` is refused, exit 2. It is never given with `--since`
@@ -1010,7 +1013,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_PLACED_PAUSE_MS` | every command a run or a deployment runs on the placed machine, `status` | The pause between the tries of a command whose connection is refused or breaks, in milliseconds, over each of the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`. A run finding it is never placed again |
 | `BMO_TESTBED_MACHINE` | every run of a command | Set by the placing machine on the `placed` it runs there: the name it knows that machine by, which a missing command is said with (`docs/testbed.md`, 「The result」). Where unset, the machine's host name |
-| `BMO_TESTBED_CHECKOUTS` | `dependents`, `deploy`, `prune`, `check shared-versions`, `nightly`, the hosted deploy tool | The machine's registry of checkouts, over the data root's `testbed/checkouts.toml` |
+| `BMO_TESTBED_CHECKOUTS` | `dependents`, `deploy`, `prune`, `check --checkout`, `check shared-versions`, `nightly`, the hosted deploy tool | The machine's registry of checkouts, over the data root's `testbed/checkouts.toml` |
 | `BMO_TESTBED_EVENT_HOOK` | every verb that sends events | The event hook, over the declaration's, and the hook for a verb run outside a repository |
 | `RECEIVER_ADDRESS` | `notice` | The receiver's base address, over the one `<data root>/env/receiver.env` names |
 | `RECEIVER_TOKEN` | `notice` | The receiver's old bearer token, optional, over the one `<data root>/env/receiver.env` names; asked with only after the receiver refuses the testbed's key |

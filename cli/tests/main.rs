@@ -3,6 +3,7 @@ mod check;
 mod classify;
 mod close_line;
 mod console;
+mod consumers;
 mod dedupe;
 mod delete_log;
 mod dependents;

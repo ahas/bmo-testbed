@@ -22,6 +22,7 @@ use bmo_testbed_core::turn::{Env, Lane, TestbedTurn, lane_width, machine_threads
 
 use crate::crates::{
   cargo_environment, cargo_program, checkout_target_dir, on_path, put_in_place, set_by_cargo,
+  shared_environment,
 };
 use crate::own_binary::testbed_line;
 use crate::superseded::{Builds, remove_superseded, reporting_args};
@@ -133,6 +134,50 @@ pub fn cargo_invocation(root: &Path, args: &[String]) -> CargoInvocation {
       .collect(),
     env,
   }
+}
+
+/// A Cargo command as it runs in a tree that builds in the directory `folder` shares (`shared_environment`).
+pub fn shared_invocation(folder: &Path, args: &[String]) -> CargoInvocation {
+  let mut env = shared_environment(folder);
+
+  env.extend(build_cache(&process_env(), sccache_on_path().as_deref()));
+
+  let cargo_home = env
+    .iter()
+    .find(|(name, _)| name == "CARGO_HOME")
+    .map(|(_, home)| home.clone())
+    .unwrap_or_default();
+
+  CargoInvocation {
+    command: std::iter::once(cargo_program(&cargo_home)).chain(args.iter().cloned()).collect(),
+    env,
+  }
+}
+
+/// The command of `invocation` in `root` as a turn and a watch have it: the turn's share of the wide lane as
+/// Cargo's jobs, where neither its words nor the caller already name them, and the variables both hand on.
+pub fn turn_command(
+  invocation: &CargoInvocation,
+  root: &Path,
+  turn: Option<&TestbedTurn>,
+  watch: &Watch,
+  env: &Env,
+) -> Command {
+  let mut command = invocation.command(root);
+  let widened = turn
+    .filter(|_| !env.contains_key("CARGO_BUILD_JOBS") && invocation.named("CARGO_BUILD_JOBS").is_none())
+    .map(|turn| {
+      let width = turn.width(lane_width(Lane::Wide, env, machine_threads()));
+
+      Cargo.widen(&invocation.command, width).env
+    })
+    .unwrap_or_default();
+
+  command
+    .envs(turn.and_then(TestbedTurn::held_variable))
+    .envs(widened)
+    .envs(watch.variable());
+  command
 }
 
 /// Cargo's variables that set incremental state for the development, the test and the release profile, over
@@ -270,21 +315,7 @@ pub fn run_cargo(root: &Path, args: &[String]) -> u8 {
   let start = |turn: Option<&TestbedTurn>| {
     let output = if compiling { Output::own() } else { Output::Files(Vec::new()) };
     let watch = Watch::new(output, silence);
-    let mut command = invocation.command(root);
-    // The turn's share of the lane, as Cargo's jobs, where neither the words nor a caller already name them.
-    let widened = turn
-      .filter(|_| !env.contains_key("CARGO_BUILD_JOBS") && invocation.named("CARGO_BUILD_JOBS").is_none())
-      .map(|turn| {
-        let width = turn.width(lane_width(Lane::Wide, &env, machine_threads()));
-
-        Cargo.widen(&invocation.command, width).env
-      })
-      .unwrap_or_default();
-
-    command
-      .envs(turn.and_then(TestbedTurn::held_variable))
-      .envs(widened)
-      .envs(watch.variable());
+    let mut command = turn_command(&invocation, root, turn, &watch, &env);
 
     let alignment = align_path_packages(root, args, &|| invocation.program());
 

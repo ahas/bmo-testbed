@@ -6,6 +6,8 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use bmo_testbed_client::{SeenCheckout, TestRunKind};
@@ -19,13 +21,14 @@ use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
-use bmo_testbed_core::witness::RunBegun;
+use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 use bmo_testbed_deploy::expansion::{Reach, outside_roots};
 use bmo_testbed_record::{Record, say_unwritten};
 use bmo_testbed_suite::check::{
   CheckAsk, CheckPlan, PassedGround, SetAsking, SetMember, default_log, default_set_log, default_since,
   passed_ground, plan, plan_over, run_check, run_set, run_standing, run_step,
 };
+use bmo_testbed_suite::consumers::Changed;
 use bmo_testbed_suite::quick::language::{language_report, settle};
 use bmo_testbed_suite::quick::shared_versions::shared_versions_report;
 use bmo_testbed_suite::quick::{Checked, enabled_checks, language_check_whole, quick_check};
@@ -38,6 +41,7 @@ use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 use bmo_testbed_suite::workspace::git_lines;
 use sha2::{Digest as _, Sha256};
 
+use crate::consumers::{ConsumerRun, ConsumersChecked, worse};
 use crate::own::{called_from, run_own};
 use crate::recorded::{Recorded, Standing, command_run, earlier_times, keep_times};
 use crate::said::Said;
@@ -373,6 +377,9 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
     now.left = (!plan.left.is_empty()).then(|| plan.left.clone());
   }
 
+  // The consumers are built on the machine holding the registry, beside the set wherever that runs.
+  let consumers = (!env.contains_key(PLACED_VARIABLE)).then(|| consumer_run(&read, &seen, json, env));
+
   if !runs_here(env) {
     let mut handed = ground_words(&grounds);
 
@@ -410,7 +417,14 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
     let stood: Vec<Standing> = roots.iter().map(|root| Standing::read(root)).collect();
     let started_at = now_ms();
 
-    if let Some(code) = set_placement_of(env, &roots).place_set(&ask) {
+    if let Some(placed) = set_placement_of(env, &roots).place_set(&ask) {
+      let code = consumers.map_or(placed, |run| {
+        if placed != 0 {
+          run.stop_mark().store(true, Ordering::Relaxed);
+        }
+
+        worse(placed, said_consumers(run.finish(), json))
+      });
       // The run there is recorded there alone, and a reader here asks this machine's record.
       let command = command.join(" ");
 
@@ -440,7 +454,73 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
     }
   }
 
-  set_here(read, plans, seen, log, json, env)
+  set_here(read, plans, seen, consumers, log, json, env)
+}
+
+// The consumer check of the set's changes, started beside it.
+fn consumer_run(
+  read: &[(Repository, String)],
+  seen: &[SeenCheckout],
+  json: bool,
+  env: &Env,
+) -> ConsumerRun {
+  let changed = read
+    .iter()
+    .zip(seen)
+    .map(|((repo, since), seen)| Changed {
+      name: repo.name(),
+      checkout: repo.root.clone(),
+      base: since.clone(),
+      head: seen.head.clone(),
+    })
+    .collect();
+
+  ConsumerRun::start(changed, data_root(), env.clone(), move |line| say_line(line, json))
+}
+
+// The consumer check's closing lines said, and the code it ended with.
+fn said_consumers(checked: ConsumersChecked, json: bool) -> u8 {
+  checked.lines.iter().for_each(|line| say_line(line, json));
+  checked.code
+}
+
+// The record of a checkout's run beside a consumer check: a pass is held back until that check has ended.
+struct Deferred {
+  record: Arc<Recorded>,
+  passed: Option<HeldPasses>,
+}
+
+type HeldPasses = Arc<Mutex<Vec<(Arc<Recorded>, i64, RunEnded)>>>;
+
+impl RunWitness for Deferred {
+  fn began(&self, run: &RunBegun<'_>) -> Option<i64> {
+    self.record.began(run)
+  }
+
+  fn ended(&self, id: i64, run: &RunEnded) {
+    match &self.passed {
+      Some(held) if run.verdict == RunVerdict::Passed => {
+        held
+          .lock()
+          .unwrap_or_else(PoisonError::into_inner)
+          .push((Arc::clone(&self.record), id, *run));
+      }
+      _ => self.record.ended(id, run),
+    }
+  }
+}
+
+// The held passes written, each as the consumer check's end leaves it.
+fn write_passes(held: &HeldPasses, consumers: u8) {
+  for (record, id, run) in held.lock().unwrap_or_else(PoisonError::into_inner).drain(..) {
+    let verdict = match consumers {
+      0 => run.verdict,
+      NOT_RUN_EXIT_CODE => RunVerdict::NotRun,
+      _ => RunVerdict::Failed,
+    };
+
+    record.ended(id, &RunEnded { verdict, ..run });
+  }
 }
 
 // Every checkout's plan, each narrowed by its ground; the line saying which one does not read.
@@ -492,6 +572,7 @@ fn set_here(
   read: Vec<(Repository, String)>,
   plans: Vec<CheckPlan>,
   seen: Vec<SeenCheckout>,
+  consumers: Option<ConsumerRun>,
   log: Option<PathBuf>,
   json: bool,
   env: &Env,
@@ -527,7 +608,14 @@ fn set_here(
 
     match made_ready(&member.repo, &standing) {
       Ok(made) => made.iter().for_each(|line| say_line(&named(line), json)),
-      Err(lines) => return not_ready(&lines.iter().map(named).collect::<Vec<_>>(), json, started),
+      Err(lines) => {
+        let code = not_ready(&lines.iter().map(named).collect::<Vec<_>>(), json, started);
+
+        return consumers.map_or(code, |run| {
+          run.stop_mark().store(true, Ordering::Relaxed);
+          worse(code, said_consumers(run.finish(), json))
+        });
+      }
     }
   }
 
@@ -559,6 +647,8 @@ fn set_here(
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
   let names: Vec<(PathBuf, String)> =
     members.iter().map(|member| (member.repo.root.clone(), member.repo.name())).collect();
+  let stop = consumers.as_ref().map(ConsumerRun::stop_mark);
+  let passes: Option<HeldPasses> = consumers.is_some().then(HeldPasses::default);
   let checked = run_set(
     &members,
     &log,
@@ -570,14 +660,23 @@ fn set_here(
         eprintln!("{}", fill_shown(&SUITE.check.set_line, &[("repository", &repository), ("line", &line)]));
       };
 
-      run_standing(&step, every, &standing, || run_step(root, &step))
+      let ran = run_standing(&step, every, &standing, || run_step(root, &step));
+
+      if let Some(stop) = stop.as_ref().filter(|_| ran.code != 0) {
+        stop.store(true, Ordering::Relaxed);
+      }
+
+      ran
     },
     &|repo| {
-      Box::new(Recorded {
-        data_root: data.clone(),
-        kind: TestRunKind::Check,
-        repository_name: Some(repo.name()),
-        set: Some(seen.clone()),
+      Box::new(Deferred {
+        record: Arc::new(Recorded {
+          data_root: data.clone(),
+          kind: TestRunKind::Check,
+          repository_name: Some(repo.name()),
+          set: Some(seen.clone()),
+        }),
+        passed: passes.clone(),
       })
     },
     &mut |line| {
@@ -597,13 +696,23 @@ fn set_here(
     }
   }
 
+  let code = consumers.map_or(checked.code, |run| {
+    let consumers = said_consumers(run.finish(), json);
+
+    if let Some(held) = &passes {
+      write_passes(held, consumers);
+    }
+
+    worse(checked.code, consumers)
+  });
+
   if json {
     let seconds = started.elapsed().as_secs_f64();
 
-    println!("{}", command_run(checked.code, Some(&log), checked.waited_seconds, seconds, None));
+    println!("{}", command_run(code, Some(&log), checked.waited_seconds, seconds, None));
   }
 
-  checked.code
+  code
 }
 
 // The close's pre-check (docs/checks.md, 「The close's pre-check: `check quick --all`」): every enabled

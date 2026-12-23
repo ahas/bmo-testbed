@@ -927,3 +927,43 @@ fn a_moved_sibling_library_owes_the_steps_again() {
     assert!(!left.contains("ok alpha-step"), "{file} {text}: {left}");
   }
 }
+
+// "a consumer the change breaks fails the check, names the file and line, and leaves no pass standing"
+#[test]
+fn a_change_that_breaks_a_consumer_fails_the_check_and_is_no_pass() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let base = crate::consumers::machine(&dir);
+
+  crate::consumers::changed(&dir, "used/src/lib.rs", crate::consumers::WIDER);
+
+  let done = crate::consumers::checked(&dir, &base);
+  let passed = ran(&mut testbed(&dir.join("shared"), &dir.join("data"), &["passed", "--check"]));
+
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+
+  let failed = done
+    .out
+    .lines()
+    .find(|line| line.starts_with("check FAILED: app: does not build against shared "));
+  let failed = failed.unwrap_or_else(|| panic!("{}\n{}", done.out, done.err));
+
+  assert!(failed.contains("src/lib.rs:2:5"), "{failed}");
+  assert!(done.out.contains("consumers: front not built"), "{}", done.out);
+  assert_ne!(passed.code, 0, "{}", passed.out);
+}
+
+// "a crate no other repository reads brings no consumer check"
+#[test]
+fn a_change_of_a_crate_nobody_reads_lays_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let base = crate::consumers::machine(&dir);
+
+  crate::consumers::changed(&dir, "unused/src/lib.rs", "pub fn added() {}\n");
+
+  let done = crate::consumers::checked(&dir, &base);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(!dir.join("data/testbed/consumers").exists());
+}

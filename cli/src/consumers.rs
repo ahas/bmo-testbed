@@ -1,0 +1,716 @@
+//! The consumer check (docs/checks.md, 「The consumer check」): the repositories whose builds read a crate a
+//! change touched, laid beside one another as they stand to one another here, the changed ones at the change's
+//! commit and the rest at their main's head, their locks mended and each compiled, its tests never run.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+use bmo_testbed_core::cargo_lock::{Mend, mend_lock};
+use bmo_testbed_core::declaration::{QuickCheck, Repository};
+use bmo_testbed_core::languages::{LANGUAGES, failures_of_log};
+use bmo_testbed_core::main_branch::MainBranch;
+use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, run_in_turn};
+use bmo_testbed_core::policy::dependents::DEPENDENTS;
+use bmo_testbed_core::policy::suite::SUITE;
+use bmo_testbed_core::policy::{fill_marks, fill_shown};
+use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
+use bmo_testbed_core::silence::{Output, Silence, Watch};
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn};
+use bmo_testbed_core::verb::local_path;
+use bmo_testbed_deploy::expansion::{BuildTree, mirrored, put_build_tree};
+use bmo_testbed_deploy::run::run_quiet;
+use bmo_testbed_suite::cargo::{shared_invocation, turn_command};
+use bmo_testbed_suite::check::{default_log, kept_log};
+use bmo_testbed_suite::consumers::{Changed, Consumer, Reached, Source, Unread, affected_consumers};
+use bmo_testbed_suite::dependents::{read_registry, registry_path};
+use bmo_testbed_suite::quick::shared_versions_check;
+use bmo_testbed_suite::static_check::OwnPackages;
+
+const LOCK: &str = "Cargo.lock";
+
+/// What the consumer check came to: the code it ends with, and the lines that close it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConsumersChecked {
+  pub code: u8,
+  pub lines: Vec<String>,
+}
+
+/// What one consumer check is made with: the changed repositories, this machine's data root and environment,
+/// where its progress lines go, and the mark that no consumer not yet started is to start.
+pub struct ConsumerAsk<'a> {
+  pub changed: &'a [Changed],
+  pub data_root: &'a Path,
+  pub env: &'a Env,
+  pub say: &'a (dyn Fn(&str) + Sync),
+  pub stop: &'a AtomicBool,
+}
+
+/// The consumer check running beside another check, on a thread of its own.
+pub struct ConsumerRun {
+  stop: Arc<AtomicBool>,
+  running: std::thread::JoinHandle<ConsumersChecked>,
+}
+
+impl ConsumerRun {
+  pub fn start(
+    changed: Vec<Changed>,
+    data_root: PathBuf,
+    env: Env,
+    say: impl Fn(&str) + Send + Sync + 'static,
+  ) -> Self {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = Arc::clone(&stop);
+    let running = std::thread::spawn(move || {
+      check_consumers(&ConsumerAsk {
+        changed: &changed,
+        data_root: &data_root,
+        env: &env,
+        say: &say,
+        stop: &stopped,
+      })
+    });
+
+    Self { stop, running }
+  }
+
+  /// The mark a failing check sets, after which no consumer not yet started starts.
+  pub fn stop_mark(&self) -> Arc<AtomicBool> {
+    Arc::clone(&self.stop)
+  }
+
+  /// Its end, waited for.
+  pub fn finish(self) -> ConsumersChecked {
+    self.running.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+  }
+}
+
+/// The code of two checks made side by side: a failure over a run that never had its turn, that over a pass.
+pub fn worse(one: u8, other: u8) -> u8 {
+  match (one, other) {
+    (0, code) | (code, 0) => code,
+    (NOT_RUN_EXIT_CODE, code) | (code, NOT_RUN_EXIT_CODE) => code,
+    (code, _) => code,
+  }
+}
+
+fn unchecked(why: &str) -> ConsumersChecked {
+  ConsumersChecked {
+    code: 1,
+    lines: vec![fill_marks(&DEPENDENTS.consumers.unchecked, &[("why", why)])],
+  }
+}
+
+// What the selection could not read: a fault under a changed checkout leaves the change itself unread, which
+// passes nothing; any other is told and goes on.
+fn told_unread(unread: &[Unread], changed: &[Changed]) -> Result<Vec<String>, String> {
+  if let Some(one) = unread.iter().find(|one| changed.iter().any(|own| one.path.starts_with(&own.checkout)))
+  {
+    return Err(format!("{}: {}", one.path.display(), one.why));
+  }
+
+  Ok(
+    unread
+      .iter()
+      .map(|one| {
+        fill_shown(&DEPENDENTS.consumers.unread, &[("path", &one.path.display()), ("why", &one.why)])
+      })
+      .collect(),
+  )
+}
+
+/// The consumers of the change checked, and what that came to. Where the change reaches none, nothing is
+/// locked, laid or fetched.
+pub fn check_consumers(ask: &ConsumerAsk<'_>) -> ConsumersChecked {
+  match consumers_of(ask) {
+    Ok(checked) => checked,
+    Err(why) => unchecked(&why),
+  }
+}
+
+fn consumers_of(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
+  let words = &DEPENDENTS.consumers;
+  let registry = registry_path(ask.data_root, ask.env)?;
+  let selected = || affected_consumers(ask.changed, &registry, ask.env).map_err(|fault| fault.to_string());
+  let first = selected()?;
+
+  if first.consumers.is_empty() {
+    return Ok(ConsumersChecked {
+      code: 0,
+      lines: told_unread(&first.unread, ask.changed)?,
+    });
+  }
+
+  fetch_registered(ask, &registry)?;
+
+  let lock = ask.data_root.join("locks").join(&words.lock);
+  let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
+  let next = || now_ms() + i64::try_from(every.as_millis()).unwrap_or(i64::MAX);
+  let mut wait_on = |_: Option<&str>| -> Option<i64> {
+    (!ask.stop.load(Ordering::Relaxed)).then(|| {
+      (ask.say)(&words.waiting);
+      next()
+    })
+  };
+
+  if let Some(dir) = lock.parent() {
+    std::fs::create_dir_all(dir).map_err(|why| why.to_string())?;
+  }
+
+  let wait = LockWait {
+    holder: words.holder.clone(),
+    wait_on: Some(&mut wait_on),
+    ..LockWait::default()
+  };
+  let Some(_held) = take_lock(&lock, every.as_secs_f64(), wait) else {
+    return Ok(ConsumersChecked {
+      code: NOT_RUN_EXIT_CODE,
+      lines: Vec::new(),
+    });
+  };
+  let reached = selected()?;
+  let notices = told_unread(&reached.unread, ask.changed)?;
+
+  if reached.consumers.is_empty() {
+    return Ok(ConsumersChecked {
+      code: 0,
+      lines: notices,
+    });
+  }
+
+  let mut checked = Laid::new(ask, reached)?.checked();
+
+  checked.lines.splice(0..0, notices);
+  Ok(checked)
+}
+
+// Every registered checkout's main fetched, a few at once, so a use of the changed crates that reached a remote's
+// main since this machine last looked is seen. A remote that cannot be asked is told and read as it was held.
+fn fetch_registered(ask: &ConsumerAsk<'_>, registry: &Path) -> Result<(), String> {
+  let words = &DEPENDENTS.consumers;
+  let checkouts = read_registry(registry, ask.env).map_err(|fault| fault.to_string())?;
+
+  for some in checkouts.chunks(words.fetch_at_once.max(1)) {
+    std::thread::scope(|scope| {
+      for checkout in some {
+        scope.spawn(move || {
+          // A registered folder with no declaration that reads is passed over, as the selection passes it.
+          let Ok(repository) = Repository::read(checkout) else { return };
+          let main = MainBranch::new(&repository.root, &repository.declaration.check.main);
+
+          if let Err(why) = main.fetch() {
+            (ask.say)(&fill_marks(&words.fetch_failed, &[("name", &repository.name()), ("why", &why)]));
+          }
+        });
+      }
+    });
+  }
+
+  Ok(())
+}
+
+// Which commit of a changed repository its tree stands at.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum At {
+  Head,
+  Base,
+}
+
+// Why a consumer did not build: what failed, whether it may be excused as broken before the change, and the
+// signal that ended the build where one did.
+struct Broke {
+  what: String,
+  excusable: bool,
+  signal: Option<i32>,
+}
+
+impl Broke {
+  fn of(what: String) -> Self {
+    Self {
+      what,
+      excusable: true,
+      signal: None,
+    }
+  }
+}
+
+// What one consumer came to.
+enum Outcome {
+  Passed,
+  AlreadyBroken(String),
+  Failed(String),
+  Skipped(String),
+}
+
+// The consumers' trees under the data root and the check of each.
+struct Laid<'a> {
+  ask: &'a ConsumerAsk<'a>,
+  folder: PathBuf,
+  log: PathBuf,
+  sources: Vec<Source>,
+  consumers: Vec<Consumer>,
+}
+
+// The consumers in an order in which each follows every consumer it reads; where they read one another in a ring,
+// the first by name goes first.
+fn in_reading_order(mut left: Vec<Consumer>) -> Vec<Consumer> {
+  let mut ordered = Vec::with_capacity(left.len());
+
+  while !left.is_empty() {
+    let waiting: BTreeSet<&str> = left.iter().map(|one| one.name.as_str()).collect();
+    let at = left
+      .iter()
+      .position(|one| !one.reads.iter().any(|read| waiting.contains(read.as_str())))
+      .unwrap_or(0);
+
+    ordered.push(left.remove(at));
+  }
+
+  ordered
+}
+
+impl<'a> Laid<'a> {
+  fn new(ask: &'a ConsumerAsk<'a>, reached: Reached) -> Result<Self, String> {
+    let folder = ask.data_root.join("testbed").join("consumers");
+
+    std::fs::create_dir_all(&folder).map_err(|why| why.to_string())?;
+
+    let folder = std::fs::canonicalize(&folder).map_err(|why| why.to_string())?;
+    let log = default_log(ask.data_root, &folder, now_ms());
+
+    if let Some(dir) = log.parent() {
+      std::fs::create_dir_all(dir).map_err(|why| why.to_string())?;
+    }
+
+    std::fs::write(&log, "").map_err(|why| why.to_string())?;
+
+    let mut sources = reached.sources;
+
+    // An outer tree is laid before one nested in it, which its cleaning would take away.
+    sources.sort_by(|one, other| one.root.cmp(&other.root));
+
+    Ok(Self {
+      ask,
+      folder,
+      log,
+      sources,
+      consumers: in_reading_order(reached.consumers),
+    })
+  }
+
+  fn changed(&self, name: &str) -> Option<&Changed> {
+    self.ask.changed.iter().find(|one| one.name == name)
+  }
+
+  fn tree(&self, name: &str) -> Result<PathBuf, String> {
+    self
+      .sources
+      .iter()
+      .find(|one| one.name == name)
+      .map(|one| mirrored(&self.folder, &one.root))
+      .ok_or_else(|| format!("{name} was not selected to be laid"))
+  }
+
+  // Every tree `which` names put at its commit, a changed repository's at the side `at` asks.
+  fn lay(&self, at: At, which: &dyn Fn(&Source) -> bool) -> Result<(), String> {
+    let run = |line: &[String], cwd: &Path| run_quiet(line, Some(cwd));
+
+    for source in self.sources.iter().filter(|source| which(source)) {
+      let commit = match (at, self.changed(&source.name)) {
+        (At::Base, Some(changed)) => &changed.base,
+        _ => &source.commit,
+      };
+      let tree = mirrored(&self.folder, &source.root);
+
+      hold_commit(source, commit)?;
+
+      // A folder that is no worktree git can read holds nothing of anyone's but what an earlier check laid,
+      // and the guarded removal takes nothing under the data root, so it goes here.
+      if tree.exists() && !git_succeeds(&tree, &["rev-parse", "--git-dir"]) {
+        std::fs::remove_dir_all(&tree).map_err(|why| format!("{}: {why}", tree.display()))?;
+      }
+
+      put_build_tree(
+        &BuildTree {
+          source: &source.root,
+          tree,
+          head: commit,
+          data_root: self.ask.data_root,
+          fresh: false,
+        },
+        &run,
+      )?;
+    }
+
+    Ok(())
+  }
+
+  // The locks the changed repositories hold on that side, which a package entering a consumer's lock follows.
+  fn references(&self, at: At) -> Vec<String> {
+    self
+      .ask
+      .changed
+      .iter()
+      .filter_map(|changed| {
+        let commit = if at == At::Head { &changed.head } else { &changed.base };
+        let held = run_quiet(
+          &["git", "show", &format!("{commit}:{LOCK}")].map(str::to_owned),
+          Some(&changed.checkout),
+        );
+
+        held.ok.then_some(held.out)
+      })
+      .collect()
+  }
+
+  // One consumer's lock mended and its own packages compiled, as its tree stands.
+  fn build(&self, consumer: &Consumer, at: At, turn: &TestbedTurn) -> Result<(), Broke> {
+    let tree = self.tree(&consumer.name).map_err(Broke::of)?;
+    let cargo = || shared_invocation(&self.folder, &[]).program();
+    let references = self.references(at);
+    let references: Vec<&str> = references.iter().map(String::as_str).collect();
+    let mend = mend_lock(&tree, &cargo, &references);
+
+    if let Some(said) = mend.said() {
+      let said = self.real(&said);
+
+      (self.ask.say)(&said);
+
+      match mend {
+        Mend::Unmendable(_) => return Err(Broke::of(said)),
+        Mend::Mended(_) => self.shared_versions(&tree)?,
+        Mend::Unneeded => {}
+      }
+    }
+
+    let own = OwnPackages::of(&tree);
+
+    if !own.any() {
+      return Ok(());
+    }
+
+    let args: Vec<String> = ["check", "--all-targets", "--locked"]
+      .into_iter()
+      .map(str::to_owned)
+      .chain(own.args(&["--workspace"]))
+      .collect();
+
+    self.compile(consumer, &tree, &args, turn)
+  }
+
+  // A mended lock still holds to the shared versions, where the consumer's declaration asks that.
+  fn shared_versions(&self, tree: &Path) -> Result<(), Broke> {
+    let repository = Repository::read(tree).map_err(|refusal| Broke::of(refusal.to_string()))?;
+
+    if !repository.declaration.check.quick.contains(&QuickCheck::SharedVersions) {
+      return Ok(());
+    }
+
+    let checked = shared_versions_check(&repository, self.ask.env);
+
+    if checked.faulted {
+      return Err(Broke::of(self.real(&checked.lines.join("; "))));
+    }
+
+    Ok(())
+  }
+
+  fn compile(
+    &self,
+    consumer: &Consumer,
+    tree: &Path,
+    args: &[String],
+    turn: &TestbedTurn,
+  ) -> Result<(), Broke> {
+    let failed = |what: String| Broke {
+      what,
+      excusable: false,
+      signal: None,
+    };
+    let unwritten = |why: std::io::Error| failed(format!("{}: {why}", self.log.display()));
+    let mut log = std::fs::File::options().append(true).open(&self.log).map_err(unwritten)?;
+
+    std::io::Write::write_all(&mut log, format!("== {} ({})\n", consumer.name, args.join(" ")).as_bytes())
+      .map_err(unwritten)?;
+
+    let from = log.metadata().map_err(unwritten)?.len();
+    let invocation = shared_invocation(&self.folder, args);
+    let watch = Watch::new(Output::files_only([self.log.clone()]), Silence::at(tree));
+    let mut command: Command = turn_command(&invocation, tree, Some(turn), &watch, self.ask.env);
+
+    command.stdout(log.try_clone().map_err(unwritten)?).stderr(log);
+
+    let mut child = command.spawn().map_err(|why| {
+      failed(fill_shown(
+        &SUITE.cargo.unstarted,
+        &[("command", &invocation.command[0]), ("why", &why)],
+      ))
+    })?;
+    let waited = self.standing(&consumer.name, || watch.wait(&mut child, &consumer.name));
+
+    if waited.hung.is_some() {
+      return Err(failed(DEPENDENTS.consumers.silent.clone()));
+    }
+
+    let ended = RunEnd::from(&waited);
+
+    if ended.passed() {
+      return Ok(());
+    }
+
+    let output = std::fs::read(&self.log).map_err(unwritten)?;
+    let output = String::from_utf8_lossy(output.get(from as usize..).unwrap_or_default());
+
+    Err(Broke {
+      what: self.real(&first_error(&output, ended)),
+      excusable: ended.signal.is_none(),
+      signal: ended.signal,
+    })
+  }
+
+  // A line naming a laid tree names the checkout it stands for.
+  fn real(&self, line: &str) -> String {
+    line.replace(&*self.folder.to_string_lossy(), "")
+  }
+
+  // `run`, with a line saying it still builds every standing interval.
+  fn standing<T>(&self, name: &str, run: impl FnOnce() -> T) -> T {
+    let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
+    let started = Instant::now();
+    let (ran, ended) = mpsc::channel::<()>();
+
+    std::thread::scope(|scope| {
+      scope.spawn(move || {
+        while ended.recv_timeout(every) == Err(mpsc::RecvTimeoutError::Timeout) {
+          (self.ask.say)(&fill_shown(
+            &DEPENDENTS.consumers.standing,
+            &[("name", &name), ("seconds", &started.elapsed().as_secs())],
+          ));
+        }
+      });
+
+      let done = run();
+
+      drop(ran);
+      done
+    })
+  }
+
+  // A consumer at the change's commit, and where it does not build, the same before the change: one broken
+  // then already does not block.
+  fn attempt(&self, consumer: &Consumer, turn: &TestbedTurn) -> Result<Outcome, Option<i32>> {
+    let own = |source: &Source| source.name == consumer.name;
+    let moved = |source: &Source| self.changed(&source.name).is_some() || own(source);
+
+    // The consumer's lock as its commit holds it, whatever an earlier attempt wrote.
+    self.lay(At::Head, &own).map_err(|why| self.ended_at_fault(why))?;
+
+    let broke = match self.build(consumer, At::Head, turn) {
+      Ok(()) => return Ok(Outcome::Passed),
+      Err(Broke {
+        signal: Some(signal),
+        ..
+      }) => return Err(Some(signal)),
+      Err(broke) => broke,
+    };
+
+    if !broke.excusable {
+      return Ok(Outcome::Failed(broke.what));
+    }
+
+    let before = self.lay(At::Base, &moved).map(|()| self.build(consumer, At::Base, turn));
+    let restored = self.lay(At::Head, &moved);
+
+    match before.and_then(|built| restored.map(|()| built)) {
+      Err(why) => Ok(Outcome::Failed(format!("{}; {why}", broke.what))),
+      Ok(Err(Broke {
+        signal: Some(signal),
+        ..
+      })) => Err(Some(signal)),
+      Ok(Err(Broke {
+        excusable: true, ..
+      })) => Ok(Outcome::AlreadyBroken(broke.what)),
+      Ok(_) => Ok(Outcome::Failed(broke.what)),
+    }
+  }
+
+  fn ended_at_fault(&self, why: String) -> Option<i32> {
+    (self.ask.say)(&fill_marks(&DEPENDENTS.consumers.unchecked, &[("why", &why)]));
+    None
+  }
+
+  // Every consumer in turn, in one turn of the wide lane; a build the kernel ended is run again with its turn.
+  fn checked(self) -> ConsumersChecked {
+    let words = &DEPENDENTS.consumers;
+    let names: Vec<&str> = self.consumers.iter().map(|one| one.name.as_str()).collect();
+
+    (self.ask.say)(&fill_shown(&words.open, &[("count", &names.len()), ("names", &names.join(", "))]));
+
+    if let Err(why) = self.lay(At::Head, &|_| true) {
+      return unchecked(&why);
+    }
+
+    let mut outcomes: BTreeMap<String, Outcome> = BTreeMap::new();
+    let mut start = |turn: &TestbedTurn| {
+      // A run again after a kill keeps what passed and asks the rest anew.
+      outcomes.retain(|_, one| matches!(one, Outcome::Passed | Outcome::AlreadyBroken(_)));
+
+      for consumer in &self.consumers {
+        if self.ask.stop.load(Ordering::Relaxed) {
+          break;
+        }
+
+        if outcomes.contains_key(&consumer.name) {
+          continue;
+        }
+
+        let broken = consumer
+          .reads
+          .iter()
+          .find(|read| matches!(outcomes.get(*read), Some(Outcome::Failed(_) | Outcome::Skipped(_))));
+
+        if let Some(read) = broken {
+          outcomes.insert(consumer.name.clone(), Outcome::Skipped(read.clone()));
+          continue;
+        }
+
+        match self.attempt(consumer, turn) {
+          Ok(outcome) => {
+            if matches!(outcome, Outcome::Passed) {
+              (self.ask.say)(&fill_marks(&words.passed, &[("name", &consumer.name)]));
+            }
+
+            outcomes.insert(consumer.name.clone(), outcome);
+          }
+          Err(signal) => {
+            return RunEnd {
+              code: signal.is_none().then_some(1),
+              signal,
+            };
+          }
+        }
+      }
+
+      RunEnd {
+        code: Some(i32::from(outcomes.values().any(|one| matches!(one, Outcome::Failed(_))))),
+        signal: None,
+      }
+    };
+    let mut hands = MachineHands::new(
+      words.holder.clone(),
+      Lane::Wide,
+      self.folder.to_string_lossy().into_owned(),
+      self.ask.env.clone(),
+      &mut start,
+    );
+    let code = run_in_turn(&mut hands, &MemoryLimits::default(), &mut || {});
+
+    drop(hands);
+    self.ended(code, &outcomes)
+  }
+
+  // The closing lines: every consumer that did not build, then the log, kept apart where one blocks.
+  fn ended(&self, code: u8, outcomes: &BTreeMap<String, Outcome>) -> ConsumersChecked {
+    let words = &DEPENDENTS.consumers;
+    let mut lines = Vec::new();
+    let mut failed = false;
+
+    for consumer in &self.consumers {
+      let name = consumer.name.as_str();
+      let against = consumer
+        .changed
+        .iter()
+        .filter_map(|repository| self.changed(repository))
+        .map(|changed| {
+          let commit = changed.head.get(..12).unwrap_or(&changed.head);
+
+          fill_marks(&words.against, &[("repository", &changed.name), ("commit", commit)])
+        })
+        .collect::<Vec<_>>()
+        .join(&words.against_joiner);
+
+      match outcomes.get(name) {
+        Some(Outcome::Failed(what)) => {
+          failed = true;
+          lines.push(fill_marks(&words.failed, &[("name", name), ("against", &against), ("what", what)]));
+        }
+        Some(Outcome::AlreadyBroken(what)) => lines.push(fill_marks(
+          &words.already_broken,
+          &[("name", name), ("against", &against), ("what", what)],
+        )),
+        Some(Outcome::Skipped(reads)) => {
+          lines.push(fill_marks(&words.skipped, &[("name", name), ("reads", reads)]));
+        }
+        Some(Outcome::Passed) | None => {}
+      }
+    }
+
+    // A consumer with no outcome was never built, so nothing is known to pass.
+    let code = if failed {
+      1
+    } else if outcomes.len() < self.consumers.len() {
+      NOT_RUN_EXIT_CODE
+    } else {
+      code
+    };
+
+    if failed {
+      let kept = kept_log(&self.log);
+
+      if std::fs::copy(&self.log, &kept).is_ok() {
+        lines.push(fill_shown(&SUITE.check.kept, &[("path", &local_path(&kept).display())]));
+      }
+    }
+
+    lines.push(fill_shown(&SUITE.check.log, &[("path", &local_path(&self.log).display())]));
+    ConsumersChecked { code, lines }
+  }
+}
+
+fn git_succeeds(at: &Path, args: &[&str]) -> bool {
+  let line: Vec<String> = std::iter::once("git").chain(args.iter().copied()).map(str::to_owned).collect();
+
+  at.is_dir() && run_quiet(&line, Some(at)).ok
+}
+
+// The commit held by the repository the tree is a worktree of, fetched from the checkout holding it where it is
+// not: a change made in a clone of its own.
+fn hold_commit(source: &Source, commit: &str) -> Result<(), String> {
+  let held = format!("{commit}^{{commit}}");
+
+  if git_succeeds(&source.root, &["cat-file", "-e", &held]) {
+    return Ok(());
+  }
+
+  let checkout = source.checkout.to_string_lossy();
+  let line =
+    ["git", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", &checkout, "HEAD"].map(str::to_owned);
+  let fetched = run_quiet(&line, Some(&source.root));
+
+  if fetched.ok && git_succeeds(&source.root, &["cat-file", "-e", &held]) {
+    return Ok(());
+  }
+
+  Err(format!("{} does not hold {commit}: {}", source.root.display(), fetched.out))
+}
+
+// The first error of a build's output, the place it names first: what the languages read, else its first error
+// line, else how it ended.
+fn first_error(output: &str, ended: RunEnd) -> String {
+  if let Some(named) = failures_of_log(&LANGUAGES, output).first() {
+    let line = named.lines().next().unwrap_or_default();
+
+    return match line.strip_suffix(')').and_then(|line| line.rsplit_once(" (")) {
+      Some((said, place)) => format!("{place} {said}"),
+      None => line.to_owned(),
+    };
+  }
+
+  output
+    .lines()
+    .find(|line| line.starts_with("error"))
+    .map_or_else(|| fill_marks(&DEPENDENTS.consumers.no_said, &[("end", &ended.words())]), str::to_owned)
+}
