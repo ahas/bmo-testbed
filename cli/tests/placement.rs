@@ -3509,7 +3509,7 @@ fn a_close_s_set_is_placed_in_the_close_benches_and_recorded_under_its_checkouts
   let words = shlex::split(handed.lines().last().unwrap()).unwrap();
   let slot = |name: &str| format!("~/.local/share/bmo/close-bench/{name}/1/work/{name}");
 
-  assert_eq!(words[1], slot("alpha"), "{words:?}");
+  assert!(words.windows(2).any(|pair| pair[0] == "cd" && pair[1] == slot("alpha")), "{words:?}");
   assert!(words.iter().any(|word| word == "BMO_TESTBED_CLOSE_BENCH=1"), "{words:?}");
   assert!(words.iter().any(|word| word.starts_with("../../../../beta/1/work/beta@")), "{words:?}");
   assert!(dir.join(".local/share/bmo/close-bench/beta/1/work/beta/testbed.toml").is_file());

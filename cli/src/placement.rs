@@ -331,7 +331,13 @@ fn laid_over(
   let (program, options) = words.split_at(1);
 
   tried(pauses, None, SSH_BROKE, || {
-    fed(Command::new(&program[0]).args(options).args((!destination.is_empty()).then_some(destination)).arg(&line), bytes)
+    fed(
+      Command::new(&program[0])
+        .args(options)
+        .args((!destination.is_empty()).then_some(destination))
+        .arg(&line),
+      bytes,
+    )
   })
 }
 

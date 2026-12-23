@@ -168,6 +168,8 @@ fn a_run_is_started_again_only_where_its_line_never_reached_the_machine() {
     checkouts: Vec::new(),
     heads: Vec::new(),
     within: String::new(),
+    stood: Vec::new(),
+    close: false,
   };
   let words = ["sh", "-c", "exit 7"].map(str::to_owned);
 
@@ -230,6 +232,8 @@ fn the_binaries_are_read_back_past_a_refused_connection_and_a_missing_one_is_ask
     checkouts: Vec::new(),
     heads: Vec::new(),
     within: String::new(),
+    stood: Vec::new(),
+    close: false,
   };
   let binaries = ["one", "two"].map(str::to_owned);
   let into = dir.join("fetched");
