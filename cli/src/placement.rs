@@ -43,8 +43,10 @@ use serde_json::json;
 use sse_stream::SseStream;
 
 use crate::cargo::{forget_sent, gigabytes, sent_due};
+use crate::seen_outside::{commit_named, open_digest};
 use crate::words::BINARY;
 
+mod close_bench;
 pub mod connection;
 mod far_release;
 pub mod git_ignored;
@@ -56,6 +58,7 @@ use connection::{
   PUSH_BROKE, RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connect_pauses, connecting, tried,
 };
 
+pub use close_bench::{Slot, close_here};
 pub use far_release::{LiveRelease, MachineState, PLACED_TESTBED_LOCK, running_deploy_tree};
 pub use machine_hook::{MACHINE_ENV_FILE, machine_hook, notice_hook};
 pub use outage::{OUTAGE_DIR, Outage, RELEASE_FAILED_DIR, ReleaseFailure};
@@ -74,6 +77,7 @@ pub const CACHE_MISSING_DIR: &str = "testbed/placed-cache-missing";
 const CACHE_MISS_MARK: &str = "#cache-missing";
 const BENCH_SECTION: &str = "#runs";
 const DEPLOY_SECTION: &str = "#deployments";
+const CLOSE_SECTION: &str = "#closes";
 
 // How many trees one removal command is handed, so a machine's whole accumulation of leftovers is no one
 // command line too long.
@@ -113,6 +117,15 @@ pub struct Bench {
 impl Bench {
   fn ssh() -> Vec<String> {
     vec!["ssh".to_owned()]
+  }
+
+  // A bench of this machine names no destination: its shell is this machine's and its paths are its own.
+  fn at(&self, path: &str) -> String {
+    if self.destination.is_empty() {
+      path.to_owned()
+    } else {
+      format!("{}:{path}", self.destination)
+    }
   }
 }
 
@@ -293,6 +306,12 @@ fn far_path(path: &str) -> String {
   }
 }
 
+// The words a command is run by, its program first: with the connection's options where `ssh` reaches a
+// machine, the settings' own alone for this one, whose shell takes none of them.
+fn reaching(ssh: &[String], destination: &str) -> Vec<String> {
+  if destination.is_empty() { ssh.to_vec() } else { connecting(ssh) }
+}
+
 // The bytes written to a file on the far machine through one `ssh` command reading them from its input: into a
 // file beside it named by the far shell's process, given the octal `mode` where one is named, then renamed over
 // it, so a run there reading the file reads the whole of one content or the other, and a process running the
@@ -308,11 +327,11 @@ fn laid_over(
   let far = far_path(file);
   let moded = mode.map_or_else(String::new, |mode| format!("chmod {mode} {far}.$$ && "));
   let line = format!("cat > {far}.$$ && {moded}mv -f {far}.$$ {far}");
-  let words = connecting(ssh);
+  let words = reaching(ssh, destination);
   let (program, options) = words.split_at(1);
 
   tried(pauses, None, SSH_BROKE, || {
-    fed(Command::new(&program[0]).args(options).arg(destination).arg(&line), bytes)
+    fed(Command::new(&program[0]).args(options).args((!destination.is_empty()).then_some(destination)).arg(&line), bytes)
   })
 }
 
@@ -414,7 +433,7 @@ fn put_at_commit(
   let pushed = tried(pauses, None, PUSH_BROKE, || {
     Command::new("git")
       .args(["push", "-q", "--force"])
-      .arg(format!("{}:{}", bench.destination, at.place))
+      .arg(bench.at(at.place))
       .arg(format!("{}:refs/heads/{BENCH_BRANCH}", at.commit))
       .current_dir(at.repository)
       .env("GIT_SSH_COMMAND", ssh_command)
@@ -447,7 +466,7 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
     return Err(fill_marks(&said_of.failed, &[("said", "")]));
   }
 
-  let words = connecting(&bench.ssh);
+  let words = reaching(&bench.ssh, &bench.destination);
   let ssh_command = shell_line(&words);
   let (program, options) = words.split_at(1);
   let pauses = source.pauses;
@@ -455,7 +474,7 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
     tried(pauses, None, SSH_BROKE, || {
       Command::new(&program[0])
         .args(options)
-        .arg(&bench.destination)
+        .args((!bench.destination.is_empty()).then_some(&bench.destination))
         .arg(&line)
         .stdin(Stdio::null())
         .output()
@@ -490,15 +509,8 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
 
     let protected = listed.map(|done| git_ignored::listed(&done.stdout)).unwrap_or_default();
 
-    rsync_over(
-      pauses,
-      &ssh_command,
-      checkout,
-      &format!("{}:{}", bench.destination, bench.path),
-      &[],
-      &protected,
-    )
-    .map_err(|said| fill_marks(&said_of.uncopied, &[("said", &said)]))?;
+    rsync_over(pauses, &ssh_command, checkout, &bench.at(&bench.path), &[], &protected)
+      .map_err(|said| fill_marks(&said_of.uncopied, &[("said", &said)]))?;
   }
 
   for laid_tree in &source.trees {
@@ -541,10 +553,9 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
       .map(|relative| format!("/{relative}*"))
       .collect();
     // The copy of a tree there holds no repository, so what it keeps is what git ignores in the tree here.
-    rsync_over(pauses, &ssh_command, tree, &format!("{}:{}", bench.destination, place), &kept, &[])
-      .map_err(|said| {
-        fill_marks(&said_of.tree_uncopied, &[("tree", &tree.to_string_lossy()), ("said", &said)])
-      })?;
+    rsync_over(pauses, &ssh_command, tree, &bench.at(place), &kept, &[]).map_err(|said| {
+      fill_marks(&said_of.tree_uncopied, &[("tree", &tree.to_string_lossy()), ("said", &said)])
+    })?;
   }
 
   for (file, text) in &source.laid {
@@ -556,6 +567,38 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
   }
 
   Ok(())
+}
+
+/// What a tree copied as it stands held: its commit and the digest of its open files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stood {
+  pub tree: PathBuf,
+  commit: Option<String>,
+  open: Option<Option<String>>,
+}
+
+impl Stood {
+  fn of(tree: &Path) -> Self {
+    Self {
+      tree: tree.to_path_buf(),
+      commit: commit_named(tree, "HEAD"),
+      open: open_digest(tree),
+    }
+  }
+
+  fn still(&self) -> bool {
+    Self::of(&self.tree) == *self
+  }
+}
+
+fn stood(trees: &[BenchTree]) -> Vec<Stood> {
+  trees
+    .iter()
+    .filter_map(|tree| match tree {
+      BenchTree::AsItStands { tree, .. } => Some(Stood::of(tree)),
+      BenchTree::Committed { .. } => None,
+    })
+    .collect()
 }
 
 // Whether a line of the far run's output is the one saying its turn there came.
@@ -942,6 +985,10 @@ pub struct MachineSettings {
   /// apart」).
   #[serde(default = "MachineSettings::deploy_bench")]
   pub deploy_bench: String,
+  /// The root of the benches a close's check runs in, there and on this machine (docs/boundary.md, 「The
+  /// close's benches」).
+  #[serde(default = "MachineSettings::close_bench")]
+  pub close_bench: String,
   #[serde(default = "Bench::ssh")]
   pub ssh: Vec<String>,
   #[serde(default = "MachineSettings::testbed")]
@@ -1074,6 +1121,10 @@ impl MachineSettings {
 
   fn deploy_bench() -> String {
     "~/.local/share/bmo/deploy-bench".to_owned()
+  }
+
+  fn close_bench() -> String {
+    "~/.local/share/bmo/close-bench".to_owned()
   }
 
   fn testbed() -> String {
@@ -1233,6 +1284,8 @@ pub enum BenchFor<'a> {
   /// A deployment of the named repository: the commit alone, its trees under that repository's folder of the
   /// deployments' bench root, which no run and no other repository's deployment copies into.
   Deployment(&'a str),
+  /// A close's check: as a run, at a slot of the repository's close benches, every tree it reads beside it.
+  Close(&'a Slot),
 }
 
 impl BenchFor<'_> {
@@ -1243,12 +1296,13 @@ impl BenchFor<'_> {
       Self::Deployment(repository) => {
         format!("{}/{repository}", settings.deploy_bench.trim_end_matches('/'))
       }
+      Self::Close(slot) => slot.root.clone(),
     }
   }
 
   /// Whether the checkout's open files go over the commit.
   pub fn open_files(self) -> bool {
-    matches!(self, Self::Run)
+    matches!(self, Self::Run | Self::Close(_))
   }
 
   /// Where the bench of a checkout stands there: a run's at the checkout's own place; a deployment's at the
@@ -1258,6 +1312,22 @@ impl BenchFor<'_> {
     match self {
       Self::Run => settings.place_of(self, checkout, home),
       Self::Deployment(_) => settings.place_of(self, &main_checkout_place(checkout), home),
+      Self::Close(slot) => slot.path.clone(),
+    }
+  }
+
+  /// Where a tree the checkout reads is laid as it stands: at its own place under the bench root, or for a
+  /// close at its path from the bench as it has from the checkout.
+  fn place(
+    self,
+    tree: &Path,
+    checkout: &Path,
+    settings: &MachineSettings,
+    home: &Path,
+  ) -> Result<String, String> {
+    match self {
+      Self::Run | Self::Deployment(_) => Ok(settings.place_of(self, tree, home)),
+      Self::Close(slot) => slot.beside(checkout, tree),
     }
   }
 
@@ -1272,9 +1342,9 @@ impl BenchFor<'_> {
     home: &Path,
   ) -> Result<BenchTree, String> {
     match self {
-      Self::Run => Ok(BenchTree::AsItStands {
+      Self::Run | Self::Close(_) => Ok(BenchTree::AsItStands {
         tree: tree.to_path_buf(),
-        place: settings.place_of(self, tree, home),
+        place: self.place(tree, checkout, settings, home)?,
       }),
       Self::Deployment(_) => {
         let committed = committed_tree(tree, checkout)?;
@@ -1321,6 +1391,8 @@ pub struct ReadyBench {
   pub checkouts: Vec<String>,
   pub heads: Vec<String>,
   pub within: String,
+  /// What each tree copied for a close held as its copy began; none for any other bench.
+  pub stood: Vec<Stood>,
 }
 
 /// A machine's own answer about a lane: why it takes no run, with the line it said, where it takes none.
@@ -1394,15 +1466,20 @@ impl MachinePlacement {
     }
   }
 
+  // Whether the benches stand on this machine, which names no destination and is reached by its own shell.
+  fn on_this_machine(&self) -> bool {
+    self.settings.destination.is_none()
+  }
+
   // Every command run there over `ssh`, the connection asked to answer at the lanes policy's pace after the
   // settings' own options, so one that dies under a silent command ends as broken instead of standing for ever
   // (docs/boundary.md, 「The placed machine」).
   fn ssh(&self) -> Command {
-    let words = connecting(&self.settings.ssh);
+    let words = reaching(&self.settings.ssh, self.settings.destination());
     let (program, options) = words.split_at(1);
     let mut command = Command::new(&program[0]);
 
-    command.args(options).arg(self.settings.destination()).stdin(Stdio::null());
+    command.args(options).args(self.settings.destination.as_deref()).stdin(Stdio::null());
     command
   }
 
@@ -1691,9 +1768,13 @@ impl MachinePlacement {
       return Ok(None);
     };
     let there = shared_checkout(&shared.repository, &process_env())?;
+    let place = match purpose {
+      BenchFor::Close(slot) => slot.shared_place(&there.root, &shared.repository)?,
+      BenchFor::Run | BenchFor::Deployment(_) => self.settings.place_of(purpose, &there.root, &self.home),
+    };
     let copy = SharedCopy {
       repository: shared.repository.clone(),
-      place: self.settings.place_of(purpose, &there.root, &self.home),
+      place,
     };
 
     Ok(Some((copy, there)))
@@ -1719,11 +1800,12 @@ impl MachinePlacement {
 
         outside_roots_at(checkout, checkout, commit, Reach::Chained, &self.data_root, &git)?
       }
-      BenchFor::Run => outside_roots(checkout, checkout, Reach::Chained)?,
+      BenchFor::Run | BenchFor::Close(_) => outside_roots(checkout, checkout, Reach::Chained)?,
     };
     // The shared versions' file as the shared checkout's main holds it, laid over that checkout's copy, since
     // the copy is its working tree and the run there reads the copy as it stands.
     let mut laid = Vec::new();
+    let mut shared_apart = None;
     let mut shared_copies = set_copies.to_vec();
     // The declaration naming the sibling trees and the shared versions is the commit's for a deployment, so an
     // edit standing in the checkout lays nothing a deployment's gate reads (docs/boundary.md, 「The placed
@@ -1732,7 +1814,7 @@ impl MachinePlacement {
       BenchFor::Deployment(_) => {
         Some(Repository::at_commit(checkout, commit).map_err(|refused| refused.0)?)
       }
-      BenchFor::Run => Repository::read(checkout).ok(),
+      BenchFor::Run | BenchFor::Close(_) => Repository::read(checkout).ok(),
     };
 
     // The trees its tests read by a path no manifest names, laid as a tree a manifest names is: at the path
@@ -1756,7 +1838,18 @@ impl MachinePlacement {
       let file = &QUICK_CHECKS.shared_versions.file;
 
       laid.push((format!("{}/{file}", copy.place), main_shared_text(&there)?));
-      trees.push(there.root);
+
+      // A close bench holds the shared copy apart from the trees it reads by path, which may be the same
+      // repository at the place the build reads it.
+      if matches!(purpose, BenchFor::Close(_)) {
+        shared_apart = Some(BenchTree::AsItStands {
+          tree: there.root,
+          place: copy.place.clone(),
+        });
+      } else {
+        trees.push(there.root);
+      }
+
       shared_copies.push(copy);
     }
 
@@ -1774,17 +1867,21 @@ impl MachinePlacement {
     // link reaches or a borrowed work tree's link into the copy itself, is laid where the build reads it and left
     // out of the run's registry, so the run knows that repository by the one copy the registry here finds. A
     // deployment lays a copy as its repository's committed tree, which is that copy.
-    let unlisted: Vec<String> = trees
-      .iter()
-      .filter(|_| purpose == BenchFor::Run)
-      .map(|tree| (tree, self.settings.place_of(purpose, tree, &self.home)))
-      .filter(|(tree, place)| another_shared_copy(tree, place, &shared_copies))
-      .map(|(_, place)| place)
-      .collect();
+    let mut unlisted: Vec<String> = Vec::new();
+
+    for tree in trees.iter().filter(|_| purpose.open_files()) {
+      let place = purpose.place(tree, checkout, &self.settings, &self.home)?;
+
+      if another_shared_copy(tree, &place, &shared_copies) {
+        unlisted.push(place);
+      }
+    }
     let mut trees = trees
       .iter()
       .map(|tree| purpose.tree(tree, checkout, &self.settings, &self.home))
       .collect::<Result<Vec<BenchTree>, String>>()?;
+
+    trees.extend(shared_apart);
 
     // Two trees of one repository are that repository laid once.
     let mut seen = std::collections::HashSet::new();
@@ -1820,6 +1917,12 @@ impl MachinePlacement {
       pauses: &self.pauses,
     };
 
+    // Read before the copy, so a tree moving under it shows as moved afterwards.
+    let stood = match purpose {
+      BenchFor::Close(_) => stood(&source.trees),
+      BenchFor::Run | BenchFor::Deployment(_) => Vec::new(),
+    };
+
     ready_bench(&self.settings.as_bench(path.clone()), &source)?;
 
     if !purpose.open_files() {
@@ -1832,6 +1935,7 @@ impl MachinePlacement {
       checkouts,
       heads,
       within: String::new(),
+      stood,
     })
   }
 
@@ -1927,8 +2031,10 @@ impl MachinePlacement {
        {{ cd {bench} 2>/dev/null && find . -mindepth 2 -name .git -prune -print; }} 2>/dev/null; \
        echo {deploys}; \
        {{ cd {deploy} 2>/dev/null && find . -mindepth 3 -name .git -prune -print; }} 2>/dev/null; \
-       true; }}",
+       echo {closes}; {close_trees} true; }}",
       program = quoted(CACHE_PROGRAM),
+      closes = quoted(CLOSE_SECTION),
+      close_trees = self.close_listing(),
       missing = quoted(CACHE_MISS_MARK),
       runs = quoted(BENCH_SECTION),
       bench = far_path(self.settings.bench.trim_end_matches('/')),
@@ -1955,6 +2061,7 @@ impl MachinePlacement {
     let mut section = "";
     let mut runs: Vec<String> = Vec::new();
     let mut deploys: Vec<String> = Vec::new();
+    let mut closes: Vec<String> = Vec::new();
 
     for line in listing.lines().filter(|line| !line.is_empty()) {
       if line.starts_with('#') {
@@ -1965,6 +2072,11 @@ impl MachinePlacement {
       let Some(tree) = line.strip_suffix("/.git").map(|rest| rest.trim_start_matches("./")) else {
         continue;
       };
+
+      if section == CLOSE_SECTION {
+        closes.push(tree.to_owned());
+        continue;
+      }
 
       if !self.superseded(section, tree) {
         continue;
@@ -1979,6 +2091,57 @@ impl MachinePlacement {
 
     self.sweep_root(self.settings.bench.trim_end_matches('/'), &runs);
     self.sweep_root(self.settings.deploy_bench.trim_end_matches('/'), &deploys);
+    self.sweep_root(self.settings.close_bench.trim_end_matches('/'), &self.superseded_slots(&closes));
+  }
+
+  // The repositories under the close benches' root, one `.git` a slot's bench.
+  fn close_listing(&self) -> String {
+    format!(
+      "{{ cd {} 2>/dev/null && find . -mindepth 3 -name .git -prune -print; }} 2>/dev/null;",
+      far_path(self.settings.close_bench.trim_end_matches('/'))
+    )
+  }
+
+  // The close benches alone swept, for this machine, whose other bench roots may hold another machine's.
+  fn sweep_close(&self) {
+    let listed = self.ssh().arg(format!("{{ {} true; }}", self.close_listing())).output();
+
+    if !succeeded(&listed) {
+      eprintln!(
+        "{}",
+        fill_marks(
+          &LANES.placed.swept_unswept,
+          &[("machine", self.settings.label()), ("said", &said(&listed))]
+        )
+      );
+      return;
+    }
+
+    let trees: Vec<String> = listed
+      .map(|done| String::from_utf8_lossy(&done.stdout).into_owned())
+      .unwrap_or_default()
+      .lines()
+      .filter_map(|line| line.strip_suffix("/.git").map(|rest| rest.trim_start_matches("./").to_owned()))
+      .collect();
+
+    self.sweep_root(self.settings.close_bench.trim_end_matches('/'), &self.superseded_slots(&trees));
+  }
+
+  // The slots, each `<repository>/<number>`, none of whose repositories stands here any more.
+  fn superseded_slots(&self, trees: &[String]) -> Vec<String> {
+    let mut slots: std::collections::BTreeMap<String, bool> = std::collections::BTreeMap::new();
+
+    for tree in trees {
+      let mut parts = tree.splitn(3, '/');
+      let (Some(repository), Some(number), Some(place)) = (parts.next(), parts.next(), parts.next()) else {
+        continue;
+      };
+      let gone = self.superseded(BENCH_SECTION, place);
+
+      *slots.entry(format!("{repository}/{number}")).or_insert(true) &= gone;
+    }
+
+    slots.into_iter().filter_map(|(slot, gone)| gone.then_some(slot)).collect()
   }
 
   // Whether the tree the sweep found under `section` at `tree`, relative to its bench root and without its
@@ -2126,11 +2289,21 @@ impl MachinePlacement {
       .collect::<String>();
     // Tied: the standard input this side holds open while it waits ends with this process, and whatever runs
     // there with it, so a caller ended here leaves nothing running there.
+    // This machine keeps its own name.
+    let named = if self.on_this_machine() {
+      String::new()
+    } else {
+      format!("{MACHINE_VARIABLE}={} ", quoted(self.settings.label()))
+    };
+    // This machine's own shell is no connection to have reached anything over.
+    let reached = if self.on_this_machine() {
+      String::new()
+    } else {
+      format!("echo {} >&2; ", quoted(&LANES.placed.reached_there))
+    };
     let mut line = format!(
-      "echo {} >&2; cd {} && {place}{MACHINE_VARIABLE}={} {} placed --tied",
-      quoted(&LANES.placed.reached_there),
+      "{reached}cd {} && {place}{named}{} placed --tied",
       far_path(&bench.path),
-      quoted(self.settings.label()),
       far_path(&self.settings.testbed)
     );
 
@@ -2603,45 +2776,25 @@ impl MachinePlacement {
     let first = ask.checkouts.first()?;
     let machine = self.settings.label();
     let placed = PlacedRun::stand(&ask.run, first, machine);
-    let places: Vec<String> = ask
-      .checkouts
-      .iter()
-      .map(|checkout| self.settings.place_of(BenchFor::Run, checkout, &self.home))
-      .collect();
-    let mut benches = Vec::with_capacity(ask.checkouts.len());
-    let mut shared_copies: Vec<SharedCopy> = Vec::new();
-
-    for repo in ask.checkouts.iter().filter_map(|checkout| Repository::read(checkout).ok()) {
-      match self.shared_copy_of(&repo, BenchFor::Run) {
-        Ok(Some((copy, _))) if !shared_copies.contains(&copy) => shared_copies.push(copy),
-        Ok(_) => {}
+    // A close's check takes slots of the close benches, held until the run ends.
+    let slots = if stands_next(ask.run.env) {
+      match self.close_slots(ask.checkouts) {
+        Ok(slots) => slots,
         Err(said) => return self.passed_unready(&said),
       }
-    }
-
-    for checkout in ask.checkouts {
-      let commit = git(checkout, &["rev-parse", "HEAD"]);
-
-      match self.made_ready(checkout, &commit, BenchFor::Run, &places, &shared_copies) {
-        Ok(bench) => benches.push(bench),
-        Err(said) => return self.passed_unready(&said),
-      }
-    }
-
-    // The run there knows every bench and every tree laid beside them.
-    let mut known: Vec<String> = Vec::new();
-
-    for one in benches.iter().flat_map(|bench| &bench.checkouts) {
-      if !known.contains(one) {
-        known.push(one.clone());
-      }
-    }
-
+    } else {
+      None
+    };
+    let (benches, words) = match self.lay_and_say(ask, slots.as_ref()) {
+      Ok(laid) => laid,
+      Err(said) => return self.passed_unready(&said),
+    };
     let knowing = |bench: &ReadyBench| ReadyBench {
       path: bench.path.clone(),
-      checkouts: known.clone(),
+      checkouts: bench.checkouts.clone(),
       heads: vec![],
       within: String::new(),
+      stood: vec![],
     };
 
     // The first checkout's setup runs with the set; every other one's in its own bench before it.
@@ -2656,10 +2809,6 @@ impl MachinePlacement {
         }
       }
     }
-
-    let paths: Vec<String> = places.iter().map(|place| path_from(&places[0], place)).collect();
-    let words: Vec<String> =
-      std::iter::once(self.settings.testbed.clone()).chain((ask.words)(&paths)).collect();
 
     self.ended_there(&knowing(&benches[0]), &words, Some(&placed), heard)
   }

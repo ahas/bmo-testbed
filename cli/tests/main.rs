@@ -1,6 +1,7 @@
 mod backup;
 mod check;
 mod classify;
+mod close_bench;
 mod close_line;
 mod console;
 mod consumers;

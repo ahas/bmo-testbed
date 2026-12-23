@@ -153,6 +153,14 @@ pub fn set_placement_of(env: &Env, checkouts: &[PathBuf]) -> Box<dyn Placement> 
   }
 }
 
+/// Whether a checkout of a set is kept on this machine by a file its declaration names, which git may ignore
+/// and a bench then lacks.
+pub(crate) fn kept_in_place(env: &Env, checkouts: &[PathBuf]) -> bool {
+  checkouts
+    .iter()
+    .any(|checkout| !matches!(kept_here(env, Repository::read(checkout).ok().as_ref()), Ok(None)))
+}
+
 // A placed run's own registry of checkouts, under the data root's `testbed/`, named by this process; none where
 // the run was handed no checkout. The line saying why where it could not be written.
 fn placed_registry(data_root: &Path, checkouts: &[String]) -> Result<Option<PathBuf>, String> {

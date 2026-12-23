@@ -59,6 +59,9 @@ placed_lock_seconds = 300
 alive_seconds = 30
 alive_misses = 4
 placed_standing_seconds = 60
+# The benches a repository has for a close's check on a machine, so two closes of one repository run at once
+# (docs/boundary.md, 「The close's benches」).
+close_benches = 2
 # The share of the machine's threads, in percent, at or above which its load figure makes it loaded, so it takes
 # no run wherever it stands in a placement order (docs/testbed.md, 「A run on another machine」). A run in the
 # wide lane expects a seat's share of the threads, one third of them with the three seats here, so a machine
@@ -143,6 +146,16 @@ nobody = "nobody holding it"
 # A heavy run placed on another machine (docs/testbed.md, 「A run on another machine」), {machine} the
 # machine the placement endpoint named.
 [placed]
+# A close's check that waits because every close bench of a repository is held, {repository} its name and
+# {machine} the machine.
+close_waiting = "testbed: waiting for a close bench of {repository} on {machine}"
+# A tree that would be laid outside its close bench's slot or over the bench: {tree} the tree here, {place}
+# where it would go and {bench} the bench.
+close_outside = "the tree {tree} would be laid at {place}, outside the slot of the close bench {bench}"
+# A close's set not run because a tree it reads moved twice while it was laid.
+close_moved = "a tree the set reads kept moving while its close benches were laid"
+# This machine, as the lines of a close bench on it name it.
+this_machine = "this machine"
 # The endpoint gave no answer that reads, {endpoint} where it was asked and {why} what it came to.
 local = "testbed: the placement endpoint {endpoint} gave no answer ({why}); running here"
 # What dropped a run before it ended, each the {said} of `run.dropped`: a step making the bench ready,

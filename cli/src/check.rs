@@ -2,6 +2,7 @@
 //! quick checks the declaration enables run alone (docs/checks.md). The plan, the steps and the checks are
 //! the suite crate's; this is the verb's side of them.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,7 +18,7 @@ use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env, stands_next};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 use bmo_testbed_record::{Record, say_unwritten};
@@ -39,12 +40,13 @@ use bmo_testbed_suite::workspace::git_lines;
 
 use crate::consumers::{ConsumerRun, ConsumersChecked, worse};
 use crate::own::{called_from, run_own};
+use crate::placement::close_here;
 use crate::recorded::{Recorded, Standing, command_run, earlier_times, keep_times};
 use crate::said::Said;
 use crate::seen_outside::{Located, commit_named, located, outside_since, seen_trees};
 use crate::suite::repository;
 use crate::words::{BINARY, CheckArgs, CheckPart, SetupArgs};
-use crate::{placement_of, set_placement_of};
+use crate::{kept_in_place, placement_of, set_placement_of};
 
 /// `check`: the code the call ends with.
 pub fn check(args: CheckArgs) -> u8 {
@@ -268,32 +270,22 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
     }
   };
 
-  let outside: Vec<Option<Vec<Located>>> = read.iter().map(|(repo, _)| located(repo)).collect();
-  let mut seen = seen_checkouts(&read, &outside);
-  let grounds = grounds(&read, &seen, &outside, scope, env);
-  // Planned here even where the run is placed: what a check leaves out is this machine's record to keep.
-  let plans = match set_plans(&read, &grounds, scope.leave_browser) {
-    Ok(plans) => plans,
+  let looked = match look(&read, scope, env) {
+    Ok(looked) => RefCell::new(looked),
     Err(why) => {
       eprintln!("{}", fill_marks(&VERBS.check.unread, &[("why", &why)]));
       return REFUSED_EXIT_CODE;
     }
   };
 
-  for (now, plan) in seen.iter_mut().zip(&plans) {
-    now.left = (!plan.left.is_empty()).then(|| plan.left.clone());
-  }
-
   // The consumers are built on the machine holding the registry, beside the set wherever that runs.
-  let consumers = (!env.contains_key(PLACED_VARIABLE)).then(|| consumer_run(&read, &seen, json, env));
+  let consumers =
+    (!env.contains_key(PLACED_VARIABLE)).then(|| consumer_run(&read, &looked.borrow().seen, json, env));
 
   if !runs_here(env) {
-    let mut handed = ground_words(&grounds);
-
-    if scope.leave_browser {
-      handed.push("--leave-browser".to_owned());
-    }
-
+    // A close's check is laid once its bench is free, however long that took, so what it is handed and what
+    // is recorded of it are read again as it is laid.
+    let close = stands_next(env);
     let roots: Vec<PathBuf> = read.iter().map(|(repo, _)| repo.root.clone()).collect();
     let sinces: Vec<&String> = read.iter().map(|(_, since)| since).collect();
     let command: Vec<String> = std::iter::once(BINARY.to_owned())
@@ -303,9 +295,24 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       ))
       .collect();
     let far = |paths: &[String]| {
+      if close {
+        match look(&read, scope, env) {
+          Ok(again) => *looked.borrow_mut() = again,
+          Err(why) => {
+            eprintln!("{}", fill_marks(&VERBS.check.unread, &[("why", &why)]));
+            looked.borrow_mut().stand_on_nothing();
+          }
+        }
+      }
+
       let mut words = checkout_words(paths.iter().cloned().zip(sinces.iter().copied()), json);
 
-      words.extend(handed.iter().cloned());
+      words.extend(ground_words(&looked.borrow().grounds));
+
+      if scope.leave_browser {
+        words.push("--leave-browser".to_owned());
+      }
+
       words
     };
     let ask = SetAsk {
@@ -323,8 +330,12 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
     // What the set is placed on, read before it goes: the bench there is laid as these checkouts stand now.
     let stood: Vec<Standing> = roots.iter().map(|root| Standing::read(root)).collect();
     let started_at = now_ms();
+    let elsewhere = set_placement_of(env, &roots).place_set(&ask).or_else(|| {
+      // A checkout kept here by a file of its own may hold what a bench would not, so its set stays in place.
+      (close && !kept_in_place(env, &roots)).then(|| close_here(&data_root(), &ask)).flatten()
+    });
 
-    if let Some(placed) = set_placement_of(env, &roots).place_set(&ask) {
+    if let Some(placed) = elsewhere {
       let code = consumers.map_or(placed, |run| {
         if placed != 0 {
           run.stop_mark().store(true, Ordering::Relaxed);
@@ -334,6 +345,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       });
       // The run there is recorded there alone, and a reader here asks this machine's record.
       let command = command.join(" ");
+      let seen = looked.into_inner().seen;
 
       for ((repo, _), stood) in read.iter().zip(stood) {
         let record = Recorded {
@@ -360,6 +372,8 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       return code;
     }
   }
+
+  let Looked { seen, plans, .. } = looked.into_inner();
 
   set_here(read, plans, seen, consumers, log, json, env)
 }
@@ -428,6 +442,44 @@ fn write_passes(held: &HeldPasses, consumers: u8) {
 
     record.ended(id, &RunEnded { verdict, ..run });
   }
+}
+
+// What a set reads of its checkouts before it runs: what each saw, what its last pass leaves to check, and
+// its plan.
+struct Looked {
+  seen: Vec<SeenCheckout>,
+  grounds: Vec<Option<PassedGround>>,
+  plans: Vec<CheckPlan>,
+}
+
+impl Looked {
+  // Nothing to narrow by, now or for a later check.
+  fn stand_on_nothing(&mut self) {
+    self.grounds.fill_with(|| None);
+
+    for one in &mut self.seen {
+      one.trees = None;
+      one.outside = None;
+    }
+  }
+}
+
+fn look(read: &[(Repository, String)], scope: &SetScope, env: &Env) -> Result<Looked, String> {
+  let outside: Vec<Option<Vec<Located>>> = read.iter().map(|(repo, _)| located(repo)).collect();
+  let mut seen = seen_checkouts(read, &outside);
+  let grounds = grounds(read, &seen, &outside, scope, env);
+  // Planned here even where the run is placed: what a check leaves out is this machine's record to keep.
+  let plans = set_plans(read, &grounds, scope.leave_browser)?;
+
+  for (now, plan) in seen.iter_mut().zip(&plans) {
+    now.left = (!plan.left.is_empty()).then(|| plan.left.clone());
+  }
+
+  Ok(Looked {
+    seen,
+    grounds,
+    plans,
+  })
 }
 
 // Every checkout's plan, each narrowed by its ground; the line saying which one does not read.

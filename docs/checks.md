@@ -559,6 +559,8 @@
     never covered, or one judged against a pass that recorded no repositories counts as a differing path of that
     kind.
   - The heading names the passed commit. `--whole` checks every change whole.
+  - A close's check runs in benches of its own, at one path a repository (`docs/boundary.md`, 「The close's
+    benches」).
   - A set placed on another machine is narrowed by what the placing machine read, handed on with it; a placed
     machine handed nothing, or too much to hand on, checks whole.
 - **`--leave-browser` leaves the browser test files owed for later:** they get no step, a line after the

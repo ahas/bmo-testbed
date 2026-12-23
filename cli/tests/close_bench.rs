@@ -1,0 +1,273 @@
+//! The benches a close's check runs in on this machine (docs/boundary.md, 「The close's benches」): one path a
+//! repository whatever checkout closes, the trees it reads laid beside it, and the run recorded under the
+//! closing checkout.
+
+use std::io::{BufRead as _, BufReader, Read as _};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use bmo_testbed_core::queue::try_flock;
+
+use crate::stand::{Ran, checkout, git, ran, testbed};
+
+fn commit(at: &Path) {
+  git(at, &["add", "-A"]);
+  git(at, &["commit", "-q", "-m", "a change"]);
+}
+
+fn write(at: &Path, path: &str, text: &str) {
+  let file = at.join(path);
+
+  std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+  std::fs::write(file, text).unwrap();
+}
+
+// The repository's main checkout under `repos/`, and the base commit a job's change is read from.
+fn repository(home: &Path, name: &str, declaration: &str) -> String {
+  let main = home.join("repos").join(name);
+
+  checkout(&main, declaration);
+  write(&main, "word", "before\n");
+  commit(&main);
+  git(&main, &["rev-parse", "HEAD"])
+}
+
+// A job's work tree of the repository under `jobs/<job>/`, with a change of its own.
+fn job(home: &Path, job: &str, name: &str) -> PathBuf {
+  let at = home.join("jobs").join(job).join(name);
+
+  git(
+    &home.join("repos").join(name),
+    &["worktree", "add", "-q", "-b", &format!("work/{job}"), &at.to_string_lossy()],
+  );
+  write(&at, "work.txt", "after\n");
+  commit(&at);
+  at
+}
+
+fn closing(home: &Path, at: &Path, base: &str) -> Command {
+  let mut command = testbed(at, home, &["check", "--checkout", &format!(".@{base}")]);
+
+  command.env("HOME", home).env("BMO_TESTBED_NEXT", "1");
+  command
+}
+
+fn passed(done: &Ran) {
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+}
+
+fn read(at: &Path) -> String {
+  std::fs::read_to_string(at).unwrap()
+}
+
+fn home() -> (tempfile::TempDir, PathBuf) {
+  let dir = tempfile::tempdir().unwrap();
+  let home = std::fs::canonicalize(dir.path()).unwrap();
+
+  (dir, home)
+}
+
+fn slots(home: &Path) -> PathBuf {
+  home.join(".local/share/bmo/close-bench")
+}
+
+#[test]
+fn two_checkouts_of_a_repository_close_at_one_path_with_their_own_siblings_beside_it() {
+  let (_dir, home) = home();
+  let base = repository(
+    &home,
+    "app",
+    "testbed = 0\nname = \"app\"\n\n[test]\nsibling_trees = [\"../lib\"]\n\n[[check.step]]\nid = \"at\"\n\
+     command = \"sh -c 'pwd >> $HOME/pwds && cat ../lib/word >> $HOME/words'\"\n",
+  );
+
+  // A repository whose main checkout has gone leaves a slot the next close takes away.
+  let gone = slots(&home).join("gone/1/repos/gone");
+
+  checkout(&gone, "testbed = 0\n");
+
+  for one in ["a", "b"] {
+    let at = job(&home, one, "app");
+
+    write(&home, &format!("jobs/{one}/lib/word"), &format!("beside {one}\n"));
+    git(&home.join("jobs").join(one).join("lib"), &["init", "-q"]);
+    // A folder the closing testbed was handed its words from must not lead the run back to the checkout.
+    passed(&ran(closing(&home, &at, &base).env("BMO_TESTBED_CALLED_FROM", &at)));
+  }
+
+  let bench = slots(&home).join("app/1/repos/app");
+
+  assert_eq!(read(&home.join("pwds")), format!("{}\n", bench.display()).repeat(2));
+  assert_eq!(read(&home.join("words")), "beside a\nbeside b\n");
+  assert!(!slots(&home).join("gone/1").exists());
+  assert!(bench.join("testbed.toml").is_file());
+
+  // A check that is no close's stays where it stands.
+  let at = home.join("jobs/a/app");
+  let mut ordinary = closing(&home, &at, &base);
+
+  ordinary.env_remove("BMO_TESTBED_NEXT").args(["--whole"]);
+  passed(&ran(&mut ordinary));
+  assert!(read(&home.join("pwds")).ends_with(&format!("{}\n", at.display())));
+}
+
+#[test]
+fn a_linked_sibling_and_the_tree_its_manifest_names_are_laid_where_the_build_reads_them() {
+  let (_dir, home) = home();
+  let package = |name: &str, needs: Option<&str>| {
+    let at = home.join("repos").join(name);
+    let needs = needs.map_or_else(String::new, |other| {
+      format!("\n[dependencies]\n{other} = {{ path = \"../{other}\" }}\n")
+    });
+
+    write(
+      &at,
+      "Cargo.toml",
+      &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{needs}"),
+    );
+    write(&at, "src/lib.rs", "//! A package.\n");
+  };
+
+  package("third", None);
+  package("lib", Some("third"));
+  package("app", Some("lib"));
+
+  let locked =
+    |name: &str, needs: &str| format!("\n[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\n{needs}");
+
+  write(
+    &home.join("repos/app"),
+    "Cargo.lock",
+    &format!(
+      "version = 4\n{}{}{}",
+      locked("app", "dependencies = [\"lib\"]\n"),
+      locked("lib", "dependencies = [\"third\"]\n"),
+      locked("third", ""),
+    ),
+  );
+
+  for name in ["third", "lib"] {
+    checkout(&home.join("repos").join(name), "testbed = 0\n");
+  }
+
+  let base = repository(&home, "app", "testbed = 0\nname = \"app\"\n");
+  let at = job(&home, "a", "app");
+
+  for name in ["lib", "third"] {
+    std::os::unix::fs::symlink(home.join("repos").join(name), home.join("jobs/a").join(name)).unwrap();
+  }
+
+  passed(&ran(&mut closing(&home, &at, &base)));
+
+  for name in ["lib", "third"] {
+    assert!(slots(&home).join("app/1/repos").join(name).join("Cargo.toml").is_file(), "{name}");
+  }
+}
+
+#[test]
+fn an_edit_of_a_sibling_during_a_close_changes_nothing_and_the_pass_is_the_checkouts() {
+  let (_dir, home) = home();
+  let base = repository(
+    &home,
+    "app",
+    "testbed = 0\nname = \"app\"\n\n[test]\nsibling_trees = [\"../lib\"]\n\n\
+     [[check.step]]\nid = \"edit\"\ncommand = \"sh -c 'echo after > $HOME/jobs/a/lib/word'\"\n\n\
+     [[check.step]]\nid = \"read\"\ncommand = \"sh -c 'grep -qx before ../lib/word'\"\n",
+  );
+  let at = job(&home, "a", "app");
+
+  write(&home, "jobs/a/lib/word", "before\n");
+  git(&home.join("jobs/a/lib"), &["init", "-q"]);
+  passed(&ran(&mut closing(&home, &at, &base)));
+  assert_eq!(read(&home.join("jobs/a/lib/word")), "after\n");
+
+  passed(&ran(testbed(&at, &home, &["passed", "--check"]).env("HOME", &home)));
+}
+
+#[test]
+fn a_tree_that_would_be_laid_outside_its_slot_is_refused_and_nothing_is_written() {
+  let (_dir, home) = home();
+  let base = repository(
+    &home,
+    "app",
+    "testbed = 0\nname = \"app\"\n\n[test]\nsibling_trees = [\"../../../outside\"]\n",
+  );
+  let at = job(&home, "a", "app");
+
+  write(&home, "outside/word", "theirs\n");
+
+  let done = ran(&mut closing(&home, &at, &base));
+
+  assert_eq!(done.code, 75, "{}\n{}", done.out, done.err);
+  assert!(done.err.contains("outside the slot"), "{}", done.err);
+  assert!(!slots(&home).join("app/outside").exists());
+  assert!(!slots(&home).join("app/1").exists());
+}
+
+#[test]
+fn the_shared_repository_closing_itself_is_checked_as_the_job_holds_it_and_known_once() {
+  let (_dir, home) = home();
+  let base = repository(
+    &home,
+    "shared",
+    "testbed = 0\nname = \"shared-base\"\n\n[check]\nquick = [\"shared-versions\"]\n\n\
+     [check.shared_versions]\nrepository = \"shared-base\"\n\n\
+     [[check.step]]\nid = \"seen\"\ncommand = \"sh -c 'cat work.txt > $HOME/seen'\"\n",
+  );
+  let main = home.join("repos/shared");
+
+  write(&main, "shared-versions.toml", "[snapshot]\nrt = \"1.0.0\"\n");
+  commit(&main);
+  write(
+    &home,
+    "testbed/checkouts.toml",
+    &format!("checkouts = [{:?}]\n", main.to_string_lossy()),
+  );
+
+  let at = job(&home, "a", "shared");
+
+  passed(&ran(&mut closing(&home, &at, &base)));
+  assert_eq!(read(&home.join("seen")), "after\n");
+
+  // A consumer whose job reads a copy of the shared repository beside it knows that repository once too.
+  let consumer = repository(
+    &home,
+    "app",
+    "testbed = 0\nname = \"app\"\n\n[test]\nsibling_trees = [\"../shared\"]\n\n[check]\n\
+     quick = [\"shared-versions\"]\n\n[check.shared_versions]\nrepository = \"shared-base\"\n",
+  );
+  let beside = job(&home, "b", "app");
+
+  git(
+    &main,
+    &["worktree", "add", "-q", "--detach", &home.join("jobs/b/shared").to_string_lossy()],
+  );
+  passed(&ran(&mut closing(&home, &beside, &consumer)));
+}
+
+#[test]
+fn a_close_waits_and_says_so_while_every_slot_of_its_repository_is_held() {
+  let (_dir, home) = home();
+  let base = repository(&home, "app", "testbed = 0\nname = \"app\"\n");
+  let at = job(&home, "a", "app");
+  let locks = home.join("testbed/close-bench-locks/this machine/app");
+
+  std::fs::create_dir_all(&locks).unwrap();
+
+  let held = [try_flock(&locks.join("1")).unwrap(), try_flock(&locks.join("2")).unwrap()];
+  let mut run = closing(&home, &at, &base).spawn().unwrap();
+  let mut errors = BufReader::new(run.stderr.take().unwrap());
+  let mut line = String::new();
+
+  while !line.contains("waiting for a close bench of app") {
+    line.clear();
+    assert_ne!(errors.read_line(&mut line).unwrap(), 0, "the run ended without waiting");
+  }
+
+  drop(held);
+
+  let mut rest = String::new();
+
+  errors.read_to_string(&mut rest).unwrap();
+  assert!(run.wait_with_output().unwrap().status.success(), "{rest}");
+}

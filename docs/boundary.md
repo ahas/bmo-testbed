@@ -1513,6 +1513,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   | `destination` | string | none: placement paused | The machine as this machine's `ssh` reaches it. Where none is named, placement is paused (below) |
   | `bench` | string | `~/.local/share/bmo/bench` | The runs' bench root there: every tree a run copies over stands under it at the path it has under this machine's home |
   | `deploy_bench` | string | `~/.local/share/bmo/deploy-bench` | The deployments' bench root there: every tree a deployment copies over stands under the folder of its repository's name in it, at the path it has under this machine's home, the bench itself at its repository's one place (「A deployment's bench stands apart」) |
+  | `close_bench` | string | `~/.local/share/bmo/close-bench` | The root of the benches a close's check runs in, there and on this machine (「The close's benches」) |
   | `ssh` | list of strings | `["ssh"]` | The `ssh` program and its options |
   | `testbed` | string | `~/.local/share/bmo-testbed/deploy/bin/bmo-testbed` | The testbed binary there, its `built-from` beside it; the testbed's deployment copies its release's binary of the same name and its `built-from` onto them |
   | `cargo_target` | string | `~/.local/share/bmo/cargo-target` | That machine's shared Cargo build directory; a deployment's build is read back from the bench's own directory under it, the one that machine's Cargo verb builds in (`docs/deploy.md`, 「The Cargo build directory」) |
@@ -1643,7 +1644,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   caller passes a run on for a disk there reading below the settings' free floor (「Placement」), the caller
   sweeps the bench roots there: every tree under the runs' bench root, or under one repository's folder of
   the deployments', standing at a place this machine lays trees at whose counterpart no longer stands here is
-  taken away, the trees it took said on a line. A tree a run there could still be reading stands at a
+  taken away, the trees it took said on a line. A slot of the close benches goes whole, and only where none of
+  the repositories under it stands here any more. A tree a run there could still be reading stands at a
   checkout or tree that stands here, so the sweep leaves it; a sweep that cannot be read is said on a line
   and fails nothing. The build directory a taken tree leaves behind is then the directory of a checkout
   that no longer exists, which that machine's prune removes at its next prune, and the freed blocks go back
@@ -1727,6 +1729,33 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   by the first run that cannot bring it there. That run sends `placed-release-failed`; the runs after it
   that fail on the same release send nothing more. A run that finds the testbed there at the live
   release takes the machine's files away, so a later failure is told again.
+
+### The close's benches
+
+A change check over several checkouts that stands next in line, as a close's does (`BMO_TESTBED_NEXT`), runs
+in benches kept for closes: on the placed machine where it goes there, and on this machine where it runs
+here. Every other run keeps its own place.
+
+- **Each repository has two slots on a machine,** `<close_bench>/<repository>/<number>/`, and each checkout
+  of the set takes one of its repository's, the first free, held until the run ends under a lock of this
+  machine's data root. The slots are waited for in the order of the repositories' names, said on a line while
+  every one is held. A set holding two checkouts of one repository takes none, and runs as any set does.
+- **The bench stands at one path in its slot,** the path the repository's main work tree, the one the
+  checkout's common git directory belongs to, has from home; so a build there goes on from the build of
+  whatever checkout closed there before. It is made ready from the closing checkout as a run's bench is, the
+  open files with it.
+- **Every tree the checkout reads by a path is copied beside it,** at the path from the bench it has from the
+  checkout, another checkout of the set among them. A place outside the slot, or on or around the bench, is
+  refused and that checkout's bench is not laid. The copy of the checkout holding the shared versions stands apart, in the first
+  slot's `shared/`, and the run knows that repository once, by that copy.
+- **What the check is narrowed by, and what is recorded of it, are read once the benches are laid,** after
+  the wait for a slot. Where a tree copied has moved by then, in its commit or its open files, the set is
+  laid and read once more, and where it moves again the set ends not run. The run is recorded under each
+  closing checkout.
+- **On this machine** the bench is made and the run started by this machine's shell, the binary asking running
+  the `placed` verb in the bench. A set a file of its own keeps on this machine (「Placement」) runs in its
+  checkouts, since git may ignore that file and a bench then lacks it. The close's benches here are swept
+  after each such run, as the placed machine's are.
 
 ### The placement endpoint
 

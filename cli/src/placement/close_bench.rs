@@ -1,0 +1,358 @@
+//! The benches a close's check runs in (docs/boundary.md, 「The close's benches」): a few slots a repository,
+//! each at one path whatever checkout is closing, so a build there goes on from the last one's; on the placed
+//! machine, and on this one where no machine takes the check.
+
+use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::placement::SetAsk;
+use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::queue::{HeldSeats, LockWait, Rank, SeatWait, now_ms, take_seats};
+use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
+use bmo_testbed_core::verb::home_of;
+use bmo_testbed_deploy::expansion::normalize;
+use bmo_testbed_suite::setup::setup_lines;
+
+use crate::own::CALLED_FROM_VARIABLE;
+
+use super::{
+  BenchFor, MachinePlacement, MachineSettings, PLACEMENT_SETTINGS, ReadyBench, SETUP_ALONE, SharedCopy,
+  Stood, machine_hook, path_from, running_deploy_tree, standing_every,
+};
+
+// The folder under the data root holding the slots' locks, one folder a machine and one a repository in it.
+const LOCKS_DIR: &str = "testbed/close-bench-locks";
+// The folder of the first slot taken where the set's shared repositories are laid, apart from every bench.
+const SHARED_DIR: &str = "shared";
+
+/// One slot of a repository's close benches, its places written as that machine reads them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Slot {
+  /// The slot's folder, which the bench and every tree laid for it stand strictly under.
+  pub root: String,
+  /// The bench: the path the repository's main work tree has from home, under the slot.
+  pub path: String,
+  /// Where the shared repositories of the set stand.
+  pub shared: String,
+}
+
+impl Slot {
+  /// Where a tree the checkout reads stands for this bench: at its path from the bench as it has from the
+  /// checkout. The line saying why where that leaves the slot or meets the bench.
+  pub(super) fn beside(&self, checkout: &Path, tree: &Path) -> Result<String, String> {
+    let from_checkout = path_from(&checkout.to_string_lossy(), &tree.to_string_lossy());
+    let place = normalize(&Path::new(&self.path).join(from_checkout));
+
+    self.held(tree, &place)
+  }
+
+  /// Where the shared repository of that name stands.
+  pub(super) fn shared_place(&self, tree: &Path, name: &str) -> Result<String, String> {
+    self.held(tree, &normalize(&Path::new(&self.shared).join(name)))
+  }
+
+  // The place, held to stand under the slot and apart from the bench, since laying a tree there deletes what
+  // the tree does not hold.
+  fn held(&self, tree: &Path, place: &Path) -> Result<String, String> {
+    let bench = Path::new(&self.path);
+    let root = Path::new(&self.root);
+    let shared = Path::new(&self.shared);
+    let inside = |outer: &Path| place.starts_with(outer) && place != outer;
+    let held = (inside(root) || inside(shared))
+      && !place.components().any(|part| part == Component::ParentDir)
+      && !place.starts_with(bench)
+      && !bench.starts_with(place);
+
+    if held {
+      return Ok(place.to_string_lossy().into_owned());
+    }
+
+    Err(fill_marks(
+      &LANES.placed.close_outside,
+      &[
+        ("tree", &tree.to_string_lossy()),
+        ("place", &place.to_string_lossy()),
+        ("bench", &self.path),
+      ],
+    ))
+  }
+}
+
+/// The slots a set holds, in the order of its checkouts, let go when this is dropped.
+pub(super) struct Slots {
+  pub slots: Vec<Slot>,
+  _held: Vec<HeldSeats>,
+}
+
+// The work tree the checkout's common git directory belongs to; the checkout itself where that directory is no
+// work tree's `.git`.
+fn main_work_tree(checkout: &Path) -> PathBuf {
+  Command::new("git")
+    .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    .current_dir(checkout)
+    .stdin(Stdio::null())
+    .stderr(Stdio::null())
+    .output()
+    .ok()
+    .filter(|done| done.status.success())
+    .map(|done| PathBuf::from(String::from_utf8_lossy(&done.stdout).trim()))
+    .filter(|dir| dir.file_name().is_some_and(|name| name == ".git"))
+    .and_then(|dir| dir.parent().map(Path::to_path_buf))
+    .unwrap_or_else(|| checkout.to_path_buf())
+}
+
+impl MachinePlacement {
+  /// The placement whose benches stand on this machine, reached by its own shell and running this binary;
+  /// the line saying why where the settings do not read or the environment names no home.
+  fn here(data_root: &Path, env: &Env) -> Result<Self, String> {
+    let home = home_of(env)?;
+    let mut settings = match MachineSettings::read(data_root) {
+      Some(settings) => settings?,
+      None => toml::from_str::<MachineSettings>("").map_err(|why| {
+        fill_marks(&LANES.placed.unsettled, &[("file", PLACEMENT_SETTINGS), ("why", &why.to_string())])
+      })?,
+    };
+
+    if let Some(under_home) = settings.close_bench.strip_prefix("~/") {
+      settings.close_bench = home.join(under_home).to_string_lossy().into_owned();
+    }
+
+    settings.destination = None;
+    settings.machine = Some(LANES.placed.this_machine.clone());
+    settings.ssh = vec!["sh".to_owned(), "-c".to_owned()];
+    settings.testbed = std::env::current_exe()
+      .map_err(|why| fill_marks(&LANES.placed.failed, &[("said", &why.to_string())]))?
+      .to_string_lossy()
+      .into_owned();
+
+    Ok(Self {
+      settings,
+      home,
+      deploy_tree: running_deploy_tree(),
+      data_root: data_root.to_path_buf(),
+      hook: machine_hook(data_root, &process_env()),
+      // Nothing between this machine and its own shell breaks to be tried again.
+      pauses: Vec::new(),
+    })
+  }
+
+  /// The slots of the checkouts' repositories, one each, waited for in the order of the repositories' names so
+  /// two sets never hold what the other waits for; none where two checkouts are of one repository, whose set
+  /// takes the ordinary benches.
+  pub(super) fn close_slots(&self, checkouts: &[PathBuf]) -> Result<Option<Slots>, String> {
+    let mut by_name: BTreeMap<String, usize> = BTreeMap::new();
+
+    for (at, checkout) in checkouts.iter().enumerate() {
+      let name = Repository::read(checkout).map_err(|refused| refused.0)?.name();
+
+      if by_name.insert(name, at).is_some() {
+        return Ok(None);
+      }
+    }
+
+    let root = self.settings.close_bench.trim_end_matches('/');
+    let mut taken: Vec<Option<(String, PathBuf)>> = vec![None; checkouts.len()];
+    let mut held = Vec::with_capacity(checkouts.len());
+
+    for (name, at) in by_name {
+      let seat = self.take_slot(&name)?;
+      let number = seat.seat().file_name().unwrap_or_default().to_string_lossy().into_owned();
+      let main = main_work_tree(&checkouts[at]);
+      let relative = main.strip_prefix(&self.home).unwrap_or(&main).to_path_buf();
+
+      taken[at] = Some((format!("{root}/{name}/{number}"), relative));
+      held.push(seat);
+    }
+
+    let taken: Vec<(String, PathBuf)> = taken.into_iter().flatten().collect();
+    let shared = taken.first().map_or_else(String::new, |(slot, _)| format!("{slot}/{SHARED_DIR}"));
+    let slots = taken
+      .into_iter()
+      .map(|(slot, main)| Slot {
+        path: format!("{slot}/{}", main.to_string_lossy().trim_start_matches('/')),
+        root: slot,
+        shared: shared.clone(),
+      })
+      .collect();
+
+    Ok(Some(Slots { slots, _held: held }))
+  }
+
+  // One of the repository's slots on this machine of the placement, the first free of them, waited for while
+  // every one is held and said so.
+  fn take_slot(&self, repository: &str) -> Result<HeldSeats, String> {
+    let machine = self.settings.label();
+    let dir = self.data_root.join(LOCKS_DIR).join(machine).join(repository);
+    let seats: Vec<PathBuf> =
+      (1..=LANES.numbers.close_benches).map(|number| dir.join(number.to_string())).collect();
+    let said = fill_marks(&LANES.placed.close_waiting, &[("repository", repository), ("machine", machine)]);
+    let every = i64::try_from(standing_every().as_millis()).unwrap_or(i64::MAX);
+    let mut wait_on = |_: Option<&str>| {
+      let _ = writeln!(std::io::stderr(), "{said}");
+
+      Some(now_ms().saturating_add(every))
+    };
+
+    std::fs::create_dir_all(&dir)
+      .map_err(|why| fill_marks(&LANES.placed.failed, &[("said", &why.to_string())]))?;
+
+    take_seats(
+      &seats,
+      0.0,
+      SeatWait {
+        lock: LockWait {
+          holder: format!("{repository} {}", std::process::id()),
+          wait_on: Some(&mut wait_on),
+          rank: Rank::Next,
+          ..LockWait::default()
+        },
+        deployment_seat: None,
+        front: false,
+        spare: &|| true,
+      },
+    )
+    .ok_or_else(|| said.clone())
+  }
+
+  /// Every checkout of a set made ready at its `HEAD` with its open files and the trees it reads, at its slot
+  /// where the set has slots and at its own place under the runs' bench root otherwise; the benches, each
+  /// knowing every checkout the set's run knows.
+  pub(super) fn lay_set(
+    &self,
+    checkouts: &[PathBuf],
+    slots: Option<&Slots>,
+  ) -> Result<Vec<ReadyBench>, String> {
+    let purposes: Vec<BenchFor<'_>> = (0..checkouts.len())
+      .map(|at| slots.map_or(BenchFor::Run, |slots| BenchFor::Close(&slots.slots[at])))
+      .collect();
+    let places: Vec<String> = checkouts
+      .iter()
+      .zip(&purposes)
+      .map(|(checkout, purpose)| purpose.bench_place(&self.settings, checkout, &self.home))
+      .collect();
+    let mut shared_copies: Vec<SharedCopy> = Vec::new();
+
+    for (checkout, purpose) in checkouts.iter().zip(&purposes) {
+      if let Ok(repo) = Repository::read(checkout)
+        && let Some((copy, _)) = self.shared_copy_of(&repo, *purpose)?
+        && !shared_copies.contains(&copy)
+      {
+        shared_copies.push(copy);
+      }
+    }
+
+    // A close bench is the checkout's alone, so a tree another of the set reads is copied into each slot.
+    let apart: &[String] = if slots.is_some() { &[] } else { &places };
+    let mut benches = Vec::with_capacity(checkouts.len());
+
+    for (checkout, purpose) in checkouts.iter().zip(&purposes) {
+      let commit = super::git(checkout, &["rev-parse", "HEAD"]);
+
+      benches.push(self.made_ready(checkout, &commit, *purpose, apart, &shared_copies)?);
+    }
+
+    let mut known: Vec<String> = Vec::new();
+
+    for one in benches.iter().flat_map(|bench| &bench.checkouts) {
+      if !known.contains(one) {
+        known.push(one.clone());
+      }
+    }
+
+    for bench in &mut benches {
+      bench.checkouts.clone_from(&known);
+    }
+
+    Ok(benches)
+  }
+
+  /// The set laid, and the words that run it there from the first bench. A close's words read what its
+  /// checkouts stand on as they are asked, so they are asked right after the laying, and where a tree copied
+  /// for it has moved by then the set is laid once more; the line saying so where it moved again.
+  pub(super) fn lay_and_say(
+    &self,
+    ask: &SetAsk<'_>,
+    slots: Option<&Slots>,
+  ) -> Result<(Vec<ReadyBench>, Vec<String>), String> {
+    for _ in 0..2 {
+      let benches = self.lay_set(ask.checkouts, slots)?;
+      let paths: Vec<String> =
+        benches.iter().map(|bench| path_from(&benches[0].path, &bench.path)).collect();
+      let words = std::iter::once(self.settings.testbed.clone()).chain((ask.words)(&paths)).collect();
+
+      if benches.iter().flat_map(|bench| &bench.stood).all(Stood::still) {
+        return Ok((benches, words));
+      }
+    }
+
+    Err(LANES.placed.close_moved.clone())
+  }
+
+  /// A close's check over several checkouts run in close benches of this machine, as the testbed's change
+  /// check there, `SetAsk::words` naming each checkout from the first bench; none where the set takes no
+  /// slots, so it is checked where it stands.
+  fn run_here(&self, ask: &SetAsk<'_>) -> Result<Option<u8>, String> {
+    let Some(slots) = self.close_slots(ask.checkouts)? else {
+      return Ok(None);
+    };
+    let (benches, words) = self.lay_and_say(ask, Some(&slots))?;
+
+    for (checkout, bench) in ask.checkouts.iter().zip(&benches).skip(1) {
+      if Repository::read(checkout).is_ok_and(|repo| !setup_lines(&repo).is_empty()) {
+        let code = self.run_in_place(bench, &[SETUP_ALONE.to_owned()])?;
+
+        if code != 0 {
+          return Ok(Some(code));
+        }
+      }
+    }
+
+    self.run_in_place(&benches[0], &words).map(Some)
+  }
+
+  // The words run in a bench of this machine through the `placed` verb, its output this process's own.
+  fn run_in_place(&self, bench: &ReadyBench, words: &[String]) -> Result<u8, String> {
+    let line = self.placed_line(bench, words, true);
+    let failed = |why: std::io::Error| fill_marks(&LANES.placed.failed, &[("said", &why.to_string())]);
+    // The folder a testbed hands its words on from is the caller's: kept, the run would read the caller's
+    // checkout rather than the bench.
+    let mut child = self
+      .ssh()
+      .arg(line)
+      .env_remove(CALLED_FROM_VARIABLE)
+      .stdin(Stdio::piped())
+      .spawn()
+      .map_err(failed)?;
+    // Held, never written, until the run there ends: the tie of its `placed` verb.
+    let _tie = child.stdin.take();
+    let status = child.wait().map_err(failed)?;
+
+    Ok(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1))
+  }
+}
+
+/// A close's check over several checkouts run in this machine's close benches: the code it ended with there, a
+/// run not run where the benches could not be made ready, or none where the set takes no slots.
+pub fn close_here(data_root: &Path, ask: &SetAsk<'_>) -> Option<u8> {
+  let ran = MachinePlacement::here(data_root, ask.run.env).and_then(|here| {
+    let code = here.run_here(ask)?;
+
+    if code.is_some() {
+      here.sweep_close();
+    }
+
+    Ok(code)
+  });
+
+  match ran {
+    Ok(code) => code,
+    Err(why) => {
+      eprintln!("{why}");
+      Some(NOT_RUN_EXIT_CODE)
+    }
+  }
+}

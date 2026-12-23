@@ -1042,6 +1042,7 @@ fn released(dir: &Path, far: Option<&str>, live: Option<&str>) -> MachinePlaceme
       machine: Some("machine-2".to_owned()),
       bench: dir.join("bench").to_string_lossy().into_owned(),
       deploy_bench: dir.join("deploy-bench").to_string_lossy().into_owned(),
+      close_bench: "~/close-bench".to_owned(),
       ssh: vec![ssh.to_string_lossy().into_owned()],
       testbed: bin.join("bmo-testbed").to_string_lossy().into_owned(),
       cargo_target: dir.join("cargo-target").to_string_lossy().into_owned(),
@@ -2115,6 +2116,7 @@ fn the_placed_run_is_running_once_the_far_side_says_its_turn_came() {
     checkouts: Vec::new(),
     heads: Vec::new(),
     within: String::new(),
+    stood: vec![],
   };
   // A stand-in `ssh` whose far side says its turn came and ends, whatever line it is handed.
   install(
@@ -3475,6 +3477,43 @@ fn set_ssh(dir: &Path, free: &str, placed_end: u8) -> (PathBuf, PathBuf) {
   (ssh, lines)
 }
 
+// A close's set is placed in a slot of each repository's close benches, named to the run there from the
+// first's, and recorded under the checkouts closing.
+#[test]
+fn a_close_s_set_is_placed_in_the_close_benches_and_recorded_under_its_checkouts() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("work/alpha");
+  let beta = dir.join("work/beta");
+  let (ssh, lines) = set_ssh(&dir, "exit 1", 0);
+
+  settle(&dir, &ssh, "stand");
+  checkout(&alpha, "testbed = 0\n");
+  checkout(&beta, "testbed = 0\n");
+
+  let done = ran(
+    testbed(&alpha, &dir, &["check", "--checkout", ".", "--checkout", "../beta"])
+      .env("HOME", &dir)
+      .env("BMO_TESTBED_NEXT", "1"),
+  );
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+
+  let handed = std::fs::read_to_string(&lines).expect("the set was placed");
+  let words = shlex::split(handed.lines().last().unwrap()).unwrap();
+  let slot = |name: &str| format!("~/.local/share/bmo/close-bench/{name}/1/work/{name}");
+
+  assert_eq!(words[1], slot("alpha"), "{words:?}");
+  assert!(words.iter().any(|word| word.starts_with("../../../../beta/1/work/beta@")), "{words:?}");
+  assert!(dir.join(".local/share/bmo/close-bench/beta/1/work/beta/testbed.toml").is_file());
+
+  for repo in [&alpha, &beta] {
+    let passed = on_machine(repo, &dir, &["passed", "--check"]);
+
+    assert_eq!(passed.code, 0, "{}\n{}", passed.out, passed.err);
+  }
+}
+
 // "a change check over several checkouts is placed as one set: every checkout laid in one bench at the place it
 // has under this machine's home, the set run there by one `ssh` command naming each checkout by its path from
 // the first's bench and its since by the commit, and by default waiting in the placed machine's line however
@@ -3808,6 +3847,7 @@ fn even_placement(dir: &Path, ssh: &Path) -> MachinePlacement {
       machine: Some("machine-2".to_owned()),
       bench: dir.join("bench").to_string_lossy().into_owned(),
       deploy_bench: dir.join("deploy-bench").to_string_lossy().into_owned(),
+      close_bench: "~/close-bench".to_owned(),
       ssh: vec![ssh.to_string_lossy().into_owned()],
       testbed: "bmo-testbed".to_owned(),
       cargo_target: dir.join("cargo-target").to_string_lossy().into_owned(),

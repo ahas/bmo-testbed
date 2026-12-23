@@ -181,7 +181,7 @@ pub(crate) fn seen_trees(root: &Path) -> Option<Vec<String>> {
 // A digest of the changes to a tree's tracked files and of each untracked file's path and content: the inner
 // none where it holds neither, the outer where they cannot be told, as of a repository nested in it or of a
 // submodule with changes of its own.
-fn open_digest(tree: &Path) -> Option<Option<String>> {
+pub(crate) fn open_digest(tree: &Path) -> Option<Option<String>> {
   let changed =
     git_bytes(tree, &["diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--", "."])?;
   let untracked = git_bytes(tree, &["ls-files", "-z", "--others", "--exclude-standard", "--", "."])?;
