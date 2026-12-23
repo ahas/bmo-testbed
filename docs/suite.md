@@ -508,6 +508,8 @@
 - **The `log` verb** answers the three questions of a log: how many passed, how many failed, and what
   failed. The totals are the sum of every summary block in the log, not the last one. It reads a
   single file's runner log as well. It ends non-zero on a failure.
+- **A line naming a missing command and its machine** (`docs/testbed.md`, 「The result」) comes first among
+  what failed, and is no failed test in `--json`.
 - **An account under the `redo` mark is passed over,** from its heading to the next unit's heading or
   the next line opening with `suite:`: a unit run once more stands on its second run (「What failed runs
   once more」), so the totals, the failed tests and the failed units are read from that run alone.

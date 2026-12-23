@@ -44,6 +44,7 @@ use bmo_testbed_core::close_line::close_line_path;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::languages::LANGUAGES;
 use bmo_testbed_core::memory::RunEnd;
+use bmo_testbed_core::missing::{machine_name, missing_line};
 use bmo_testbed_core::placement::{KeptHere, Local, PLACED_VARIABLE, Placement, Refused, lane_closed};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -212,14 +213,15 @@ fn tie_to_caller() -> Arc<AtomicBool> {
   gone
 }
 
-fn watched(command: &mut Command, what: &str, silence: Silence) -> Option<i32> {
+// The code a watched command ended with and the end of its standard error; none where it did not start.
+fn watched(command: &mut Command, what: &str, silence: Silence) -> Option<(i32, String)> {
   match run_passed_on(command, silence, what, placement::standing_every()) {
-    Ok(waited) => {
+    Ok((waited, said)) => {
       if let Some(hung) = &waited.hung {
         eprintln!("{hung}");
       }
 
-      Some(waited.code().unwrap_or(1))
+      Some((waited.code().unwrap_or(1), said))
     }
     Err(why) => {
       eprintln!("{why}");
@@ -297,7 +299,7 @@ fn placed(args: PlacedArgs) -> u8 {
       command.args(["-c", line]).current_dir(&repo.root).stdin(Stdio::null());
       handed(&mut command);
 
-      let code = watched(&mut command, line, silence).unwrap_or(1);
+      let (code, said) = watched(&mut command, line, silence).unwrap_or((1, String::new()));
 
       LineEnd {
         ok: code == 0,
@@ -306,7 +308,7 @@ fn placed(args: PlacedArgs) -> u8 {
           signal: None,
         }
         .words(),
-        said: String::new(),
+        said: missing_line(Some(code), &said, &machine_name()).unwrap_or_default(),
       }
     };
     let readying = Readying {
@@ -339,7 +341,7 @@ fn placed(args: PlacedArgs) -> u8 {
   handed(&mut command);
 
   watched(&mut command, &args.command.join(" "), silence)
-    .map_or(NOT_RUN_EXIT_CODE, |code| u8::try_from(code).unwrap_or(1))
+    .map_or(NOT_RUN_EXIT_CODE, |(code, _)| u8::try_from(code).unwrap_or(1))
 }
 
 fn run(args: RunArgs) -> u8 {

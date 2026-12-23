@@ -51,6 +51,7 @@ use bmo_testbed_cli::placement::{
 };
 use bmo_testbed_core::declaration::Declaration;
 use bmo_testbed_core::events::Hook;
+use bmo_testbed_core::missing::{MACHINE_VARIABLE, missing_line, missing_lines};
 use bmo_testbed_core::placement::{
   LOADED_EXIT_CODE, LOADED_VARIABLE, PlaceAsk, PlacedRun, Placement, read_placed,
 };
@@ -3922,4 +3923,101 @@ fn the_placed_verb_s_setup_and_command_find_the_running_testbed_ahead_of_another
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert_eq!(found(&std::fs::read_to_string(&in_setup).unwrap()), running);
   assert_eq!(found(done.out.lines().last().unwrap()), running);
+}
+
+// A command the machine there does not have is named with that machine, by the name this one knows it by.
+#[test]
+fn a_command_missing_on_the_placed_machine_is_named_with_the_machine() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let ssh = dir.join("ssh");
+
+  install(SSH, &ssh);
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", "no-such-mailer"]);
+  let named = missing_lines(&done.out.replace("\n  ", "\n"));
+
+  assert_eq!(done.code, 127, "{}\n{}", done.out, done.err);
+  assert!(
+    named.iter().any(|line| line.contains("machine-2") && line.contains("no-such-mailer")),
+    "{}\n{}",
+    done.out,
+    done.err
+  );
+}
+
+// A setup step that calls a command nobody has ends the placed run as not run, naming it and the machine.
+#[test]
+fn a_placed_setup_s_missing_command_is_named_with_the_machine() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+
+  checkout(&repo, "testbed = 0\n\n[test]\nsetup = [\"no-such-mailer\"]\n");
+
+  let done = ran(testbed(&repo, &dir, &["placed", "--setup", "--", "true"]).env(MACHINE_VARIABLE, "far"));
+
+  assert_eq!(done.code, i32::from(NOT_RUN_EXIT_CODE), "{}\n{}", done.out, done.err);
+  assert!(
+    done.err.lines().any(|line| {
+      let named = missing_lines(line.trim_start());
+
+      named.iter().any(|line| line.contains("far") && line.contains("no-such-mailer"))
+    }),
+    "{}",
+    done.err
+  );
+}
+
+// A deployment's suite that failed on a missing command says so ahead of the test that failed with it.
+#[test]
+fn a_placed_gate_s_failed_suite_names_the_missing_command_ahead_of_the_failed_test() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut gate = dropping_gate(&dir, 0);
+  let repo = dir.join("repo");
+  let far_log = dir.join("far-home/far-suite.log");
+  let wrapper = dir.join("far-testbed");
+  let line = missing_line(Some(127), "sh: 1: mailer: not found", "machine-2").unwrap();
+
+  install(
+    &format!(
+      r#"#!/bin/sh
+if [ "$1" = suite ]; then
+  printf 'fail 0.1s tests/unit.rs\ntest unit::a_case ... FAILED\n%s\n' '{line}' > {log}
+  printf '{{"exitCode":1,"logPath":"%s","waitedMs":0,"spentMs":0,"testRunId":null}}\n' {log}
+  exit 1
+fi
+exec {real} "$@"
+"#,
+      log = far_log.display(),
+      real = env!("CARGO_BIN_EXE_bmo-testbed"),
+    ),
+    &wrapper,
+  );
+  gate.machine.settings.testbed = wrapper.to_string_lossy().into_owned();
+
+  let commit = git(&repo, &["rev-parse", "HEAD"]);
+  let outcome = gate.pass(&GateAsk {
+    root: &repo,
+    tree: &repo,
+    commit: &commit,
+    since: None,
+    suite: true,
+    heads: &[],
+    declaration: &Declaration::default(),
+    earlier: &none_earlier,
+  });
+  let said = &DEPLOY.run;
+  let tests = [line.as_str(), "unit::a_case (tests/unit.rs)"].join(&said.gate_tests_joiner);
+  let failed = fill_marks(
+    &said.gate_failed_tests,
+    &[("reason", &fill_marks(&said.gate_suite, &[("code", "1")])), ("tests", &tests)],
+  );
+
+  assert!(!outcome.passed, "{outcome:?}");
+  assert!(outcome.reason.starts_with(&failed), "{}", outcome.reason);
 }

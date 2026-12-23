@@ -20,6 +20,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::languages::{Language, TestProgress};
+use bmo_testbed_core::missing::{machine_name, missing_line, push_line, unstarted_line};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::silence::{HUNG_EXIT_CODE, Output, Silence, Waited, Watch};
@@ -263,11 +264,17 @@ pub fn run_unit(unit: &UnitCommand) -> UnitRun {
   let mut child = match spawned {
     Ok(child) => child,
     Err(why) => {
+      let mut output = why.to_string();
+
+      if let Some(line) = unstarted_line(&unit.program, &why, &unit.cwd, &machine_name()) {
+        push_line(&mut output, &line);
+      }
+
       return UnitRun {
         code: 127,
         signal: None,
         seconds: 0.0,
-        output: why.to_string(),
+        output,
       };
     }
   };
@@ -306,13 +313,10 @@ pub fn run_unit(unit: &UnitCommand) -> UnitRun {
     )
   });
 
-  for closing in waited.hung.iter().chain(overran_line.iter()) {
-    if !output.is_empty() && !output.ends_with('\n') {
-      output.push('\n');
-    }
+  let missing = missing_line(Some(code), &output, &machine_name());
 
-    output.push_str(closing);
-    output.push('\n');
+  for closing in waited.hung.iter().chain(overran_line.iter()).chain(missing.iter()) {
+    push_line(&mut output, closing);
   }
 
   UnitRun {

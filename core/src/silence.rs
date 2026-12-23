@@ -9,9 +9,9 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::declaration::Repository;
@@ -470,6 +470,27 @@ impl<R: Read> Read for Heard<R> {
   }
 }
 
+// A stream whose last bytes, the policy's number at most, stay in `tail` as they are read.
+struct Tailed<R> {
+  from: R,
+  tail: Arc<Mutex<Vec<u8>>>,
+}
+
+impl<R: Read> Read for Tailed<R> {
+  fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+    let read = self.from.read(into)?;
+    let mut tail = self.tail.lock().unwrap_or_else(PoisonError::into_inner);
+
+    tail.extend_from_slice(&into[..read]);
+
+    let over = tail.len().saturating_sub(LANES.numbers.said_tail_bytes);
+
+    tail.drain(..over);
+
+    Ok(read)
+  }
+}
+
 /// A stream read to its end and written on to `to` as it comes. Writing on stops once `to` refuses, and the
 /// stream is still read to its end, so its writer never stalls on a full pipe.
 pub fn pass_on(mut from: impl Read, mut to: impl Write) {
@@ -526,12 +547,13 @@ pub fn said_while_quiet<T>(
 /// counted as the command writing and the holder above this process told while bytes come, and ended as hung
 /// once it has neither written nor worked for `silence`'s limit; `what` names it on the hung line and on the line
 /// said on standard error, at most once every `working_every`, while it works with none of its output coming.
+/// The end of its standard error comes back with how it ended.
 pub fn run_passed_on(
   command: &mut Command,
   silence: Silence,
   what: &str,
   working_every: Duration,
-) -> std::io::Result<Waited> {
+) -> std::io::Result<(Waited, String)> {
   let count = Arc::new(AtomicU64::new(0));
   let watch = Watch::new(Output::Read(Arc::clone(&count)), silence).saying_work(working_every);
   let mut child = command.envs(watch.variable()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
@@ -548,8 +570,13 @@ pub fn run_passed_on(
     });
   }
 
+  let tail = Arc::new(Mutex::new(Vec::new()));
+
   if let Some(err) = child.stderr.take() {
-    let heard = Heard::new(err, count, silence.look);
+    let heard = Tailed {
+      from: Heard::new(err, count, silence.look),
+      tail: Arc::clone(&tail),
+    };
 
     streams += 1;
     std::thread::spawn(move || {
@@ -569,7 +596,10 @@ pub fn run_passed_on(
     }
   }
 
-  Ok(waited)
+  // Read where it stands: a process still holding the stream open is not waited for.
+  let said = String::from_utf8_lossy(&tail.lock().unwrap_or_else(PoisonError::into_inner)).into_owned();
+
+  Ok((waited, said))
 }
 
 impl Drop for Watch {

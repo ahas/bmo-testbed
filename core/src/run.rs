@@ -10,6 +10,7 @@ use std::time::{Instant, SystemTime};
 
 use crate::languages::{Language, PLAIN, Tally, failures_of_log, tally_of_log};
 use crate::logs::{prune_logs, run_stamp};
+use crate::missing::{machine_name, missing_line, push_line, unstarted_line};
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::queue::now_ms;
@@ -126,15 +127,15 @@ pub fn begun_log(line: &str) -> Option<PathBuf> {
   path.is_absolute().then(|| path.to_path_buf())
 }
 
-// A line added at the end of a run's log. A log that cannot be written to keeps what it has, and the line
-// still stands under the result.
-fn append_line(log: &Path, line: &str) {
+// Text added at the end of a run's log. A log that cannot be written to keeps what it has, and the lines
+// still stand under the result.
+fn append(log: &Path, text: &str) {
   use std::io::Write as _;
 
   let _ = std::fs::File::options()
     .append(true)
     .open(log)
-    .and_then(|mut file| writeln!(file, "{line}"));
+    .and_then(|mut file| file.write_all(text.as_bytes()));
 }
 
 /// A run's log, named by when it started, what runs it and this process.
@@ -208,7 +209,7 @@ pub fn run_in_testbed(ask: &RunAsk<'_>) -> Result<TestbedResult, String> {
   };
   let watch = Watch::new(Output::Files(vec![log.clone()]), ask.silence);
   // A process group of its own, so what the command started stands together under it.
-  let mut child = Command::new(program)
+  let spawned = Command::new(program)
     .args(args)
     .current_dir(&ask.cwd)
     .envs(&widened.env)
@@ -218,11 +219,12 @@ pub fn run_in_testbed(ask: &RunAsk<'_>) -> Result<TestbedResult, String> {
     .stdout(out)
     .stderr(errors)
     .process_group(0)
-    .spawn()
-    .map_err(|why| {
-      tell_ended(RunVerdict::Failed, None);
-      fill_marks(&said.unstarted, &[("program", program), ("why", &why.to_string())])
-    })?;
+    .spawn();
+  let mut child = spawned.map_err(|why| {
+    tell_ended(RunVerdict::Failed, None);
+    unstarted_line(program, &why, &ask.cwd, &machine_name())
+      .unwrap_or_else(|| fill_marks(&said.unstarted, &[("program", program), ("why", &why.to_string())]))
+  })?;
 
   if let Some(begun) = ask.begun {
     begun(&log);
@@ -230,7 +232,15 @@ pub fn run_in_testbed(ask: &RunAsk<'_>) -> Result<TestbedResult, String> {
 
   let waited = watch.wait(&mut child, &ask.turn.command);
   let code = waited.code();
-  let text = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
+  let mut text = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
+
+  if let Some(line) = missing_line(code, &text, &machine_name()) {
+    let end = text.len();
+
+    push_line(&mut text, &line);
+    append(&log, &text[end..]);
+  }
+
   let ok = code == Some(0);
   let seconds = started.elapsed().as_secs_f64();
 
@@ -242,7 +252,7 @@ pub fn run_in_testbed(ask: &RunAsk<'_>) -> Result<TestbedResult, String> {
   // A command ended as hung says so first, and its log ends on the same line.
   if let Some(hung) = &waited.hung {
     failures.insert(0, hung.clone());
-    append_line(&log, hung);
+    append(&log, &format!("{hung}\n"));
   }
 
   failures.truncate(LANES.numbers.failure_lines);

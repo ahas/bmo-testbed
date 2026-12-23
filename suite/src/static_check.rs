@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use bmo_testbed_core::declaration::{self, Repository, glob_matches};
 use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, gigabytes, run_in_turn};
+use bmo_testbed_core::missing::{machine_name, missing_line, push_line, unstarted_line};
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -413,14 +414,30 @@ fn output_of(
   }
 
   match done {
-    Ok(waited) => (RunEnd::from(&waited), output),
-    Err(why) => (
-      RunEnd {
-        code: Some(127),
-        signal: None,
-      },
-      why.to_string(),
-    ),
+    Ok(waited) => {
+      let end = RunEnd::from(&waited);
+
+      if let Some(line) = missing_line(end.code, &output, &machine_name()) {
+        push_line(&mut output, &line);
+      }
+
+      (end, output)
+    }
+    Err(why) => {
+      let mut said = why.to_string();
+
+      if let Some(line) = unstarted_line(&command[0], &why, cwd, &machine_name()) {
+        push_line(&mut said, &line);
+      }
+
+      (
+        RunEnd {
+          code: Some(127),
+          signal: None,
+        },
+        said,
+      )
+    }
   }
 }
 

@@ -8,11 +8,26 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::languages::Cargo;
+use bmo_testbed_core::missing::missing_lines;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::silence::{HUNG_EXIT_CODE, Silence};
 use bmo_testbed_suite::unit::{PerTest, UnitCommand, holders_of, run_unit};
+
+// A unit that calls a command nobody has ends its output on the line naming it and the machine.
+#[test]
+fn a_unit_s_missing_command_is_named_at_the_end_of_its_output() {
+  let dir = tempfile::tempdir().unwrap();
+  let line = ["sh", "-c", "no-such-mailer"].map(str::to_owned).to_vec();
+  let env = vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned())];
+  let ran = run_unit(&UnitCommand::of(line, dir.path().to_path_buf(), env, None));
+  let named = missing_lines(&ran.output);
+
+  assert_eq!(ran.code, 127, "{}", ran.output);
+  assert!(named.len() == 1 && named[0].contains("no-such-mailer"), "{}", ran.output);
+  assert!(ran.output.ends_with(&format!("{}\n", named[0])), "{}", ran.output);
+}
 
 // "a process the run started itself is never taken for such a holder": of a process this one started and
 // one a unit left behind, both holding the pipe, only the one left behind is named.

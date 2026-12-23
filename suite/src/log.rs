@@ -6,6 +6,7 @@
 
 use std::sync::LazyLock;
 
+use bmo_testbed_core::missing::missing_lines;
 use bmo_testbed_core::policy::suite::SUITE;
 use regex::Regex;
 
@@ -127,10 +128,10 @@ pub fn verdict_of(log: &str) -> Option<String> {
     .map(str::to_owned)
 }
 
-/// What failed: each test bun names on a line of its own, and the files the sweep's closing lines name, in
-/// the order they were written, each once.
+/// What failed: the lines naming a missing command first, then each test bun names on a line of its own and
+/// the files the sweep's closing lines name, in the order they were written, each once.
 pub fn failures_of(log: &str) -> Vec<String> {
-  once(standing(log).flat_map(|line| {
+  let named = standing(log).flat_map(|line| {
     if let Some(test) = FAILED_TEST.captures(line) {
       return vec![test[1].to_owned()];
     }
@@ -139,7 +140,9 @@ pub fn failures_of(log: &str) -> Vec<String> {
       .captures(line)
       .map(|files| split_names(&files[1]).collect())
       .unwrap_or_default()
-  }))
+  });
+
+  once(missing_lines(&standing_text(log)).into_iter().chain(named))
 }
 
 /// Which test files failed: each failing test given to the file printed above it, and the files the sweep

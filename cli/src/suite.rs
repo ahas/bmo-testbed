@@ -8,6 +8,7 @@ use bmo_testbed_core::answer::{Cut, cap_items};
 use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::logs::shown_log;
+use bmo_testbed_core::missing::missing_lines;
 use bmo_testbed_core::placement::{PlaceAsk, runs_here};
 use bmo_testbed_core::policy::count::COUNT;
 use bmo_testbed_core::policy::fill_marks;
@@ -20,7 +21,7 @@ use bmo_testbed_deploy::tree::short;
 use bmo_testbed_record::Record;
 use bmo_testbed_suite::count::{GitRange, count_range, tree_count};
 use bmo_testbed_suite::log::{
-  failed_files_of, failed_tests_of, failures_of, tally_of, unstarted_of, verdict_of,
+  failed_files_of, failed_tests_of, failures_of, standing_text, tally_of, unstarted_of, verdict_of,
 };
 use bmo_testbed_suite::once_more::run_judged;
 use bmo_testbed_suite::run::{SuiteAsk, SuiteWords, ask_of, run, verdict_line};
@@ -291,6 +292,7 @@ pub fn log(args: &LogArgs, base: &Path) -> Said {
   if args.json {
     let units = failed_files_of(&log);
     let placed = failed_tests_of(&log);
+    let missing = missing_lines(&standing_text(&log));
     // Each failing test with the unit the log gives it, then each the log names under no unit, null there;
     // a name that is a unit's own is the unit, not a test.
     let tests: Vec<(String, Option<String>)> = placed
@@ -299,7 +301,8 @@ pub fn log(args: &LogArgs, base: &Path) -> Said {
       .chain(
         failures
           .iter()
-          .filter(|name| !units.contains(name) && !placed.iter().any(|one| &one.test == *name))
+          .filter(|name| !units.contains(name) && !missing.contains(name))
+          .filter(|name| !placed.iter().any(|one| &one.test == *name))
           .map(|name| (name.clone(), None)),
       )
       .collect();

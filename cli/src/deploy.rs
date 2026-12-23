@@ -10,6 +10,7 @@ use bmo_testbed_client::{CommandRun, DeploymentRollback, PageQuery, TestRun, Tes
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::main_branch::MainBranch;
+use bmo_testbed_core::missing::missing_lines;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
 use bmo_testbed_core::policy::fill_marks;
@@ -42,7 +43,7 @@ use bmo_testbed_deploy::upload::{
   AwsHands, BackupNames, Remote, send_backups, upload_failed_detail, upload_failed_summary,
 };
 use bmo_testbed_record::Record;
-use bmo_testbed_suite::log::{FailedTest, failed_tests_of, failures_of};
+use bmo_testbed_suite::log::{FailedTest, failed_tests_of, failures_of, standing_text};
 use bmo_testbed_suite::once_more::run_judged;
 use bmo_testbed_suite::quick::shared_versions::find_shared;
 use bmo_testbed_suite::run::{SuiteAsk, SuiteWords, ask_of};
@@ -218,7 +219,12 @@ fn suite_reason(code: i64, log: Option<&Path>) -> String {
     .map(|text| {
       let placed = failed_tests_of(&text).iter().map(FailedTest::named).collect::<Vec<_>>();
 
-      if placed.is_empty() { failures_of(&text) } else { placed }
+      let tests = if placed.is_empty() { failures_of(&text) } else { placed };
+      let mut named = missing_lines(&standing_text(&text));
+      let others: Vec<String> = tests.into_iter().filter(|test| !named.contains(test)).collect();
+
+      named.extend(others);
+      named
     })
     .unwrap_or_default();
   let shown = DEPLOY.numbers.failed_tests_shown;

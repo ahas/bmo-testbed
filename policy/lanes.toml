@@ -18,6 +18,8 @@ watch_seconds = 2
 # How many failure lines a run's result keeps, how many lines of a failed test's panic stand under its name,
 # and how many days a run's log is kept.
 failure_lines = 60
+# How many bytes of the end of a passed-on command's standard error are kept to be read for a missing command.
+said_tail_bytes = 4096
 panic_lines = 8
 log_keep_days = 7
 # The narrow lane's width: the machine's width divided by this, never less than one.
@@ -297,6 +299,8 @@ failures_first = "failed (the first {count}):"
 failure = "  {line}"
 # A command that could not be started at all.
 unstarted = "testbed: {program} could not be started: {why}"
+# A command that was not there, {machine} the machine it is missing on and {said} the line saying so.
+missing = "testbed: missing command on {machine}: {said}"
 # What stands for a log a line would name once the log was removed since its run.
 log_gone = "removed since the run"
 # A run's log that could not be written.

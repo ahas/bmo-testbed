@@ -358,6 +358,9 @@ flowchart TD
 - **Under a failure it prints what failed,** read out of the output by the language that ran it: the
   failing tests, each with the lines its panic left under it where the language reads them, or a
   compiler's errors, at most sixty of them.
+- **A command that was not there is named first,** with the machine it is missing on, on one line opening
+  with `testbed: missing command on`: where a run exits 127 with a shell's words for it, or its program is
+  not there to start.
 - **A run whose output is a file says its log there as the command starts,** so whoever reads that file, or
   waits on it with `wait log`, reaches what the command writes while it still runs.
 - **The whole output goes to the log,** under `testbed/` in the data root, one file per run, never to

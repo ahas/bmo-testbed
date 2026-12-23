@@ -2,6 +2,7 @@
 //! module of its own here, a member of [`Language`], named once in [`LANGUAGES`]; the run, its result and
 //! the harness guard all ask that list.
 
+use crate::missing::missing_lines;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -262,9 +263,9 @@ pub fn tally_of_log(languages: &[&dyn Language], log: &str) -> Option<Tally> {
   })
 }
 
-/// What failed, as every language read it, each line once.
+/// What failed: the lines naming a missing command first, then what every language read, each line once.
 pub fn failures_of_log(languages: &[&dyn Language], log: &str) -> Vec<String> {
-  let mut seen: Vec<String> = Vec::new();
+  let mut seen = missing_lines(log);
 
   for line in languages.iter().flat_map(|one| one.failures(log)) {
     if !seen.contains(&line) {

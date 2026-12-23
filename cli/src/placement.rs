@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{Event, Hook};
+use bmo_testbed_core::missing::MACHINE_VARIABLE;
 use bmo_testbed_core::placement::{
   Closed, Fill, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, Placement, SetAsk, lane_closed, lane_taken,
   lane_takes, machine_loaded,
@@ -2080,8 +2081,9 @@ impl MachinePlacement {
     // Tied: the standard input this side holds open while it waits ends with this process, and whatever runs
     // there with it, so a caller ended here leaves nothing running there.
     let mut line = format!(
-      "cd {} && {place}{} placed --tied",
+      "cd {} && {place}{MACHINE_VARIABLE}={} {} placed --tied",
       far_path(&bench.path),
+      quoted(self.settings.label()),
       far_path(&self.settings.testbed)
     );
 

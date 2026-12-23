@@ -3,7 +3,7 @@
 //! languages a command is run and read by, a Cargo lock's path packages brought to their manifests, the
 //! head of a repository's main branch, one run and its result, where a run is placed, the memory a run is
 //! given again for, the mark that keeps a deployment's release build from the prune, the set's version
-//! names, the watch that ends a held command fallen silent, the witness a run tells its record through, the
+//! names, the watch that ends a held command fallen silent, the line naming a command that was not there, the witness a run tells its record through, the
 //! verb over them, and the policy every number and word of theirs is read from.
 
 pub mod account;
@@ -19,6 +19,7 @@ pub mod languages;
 pub mod logs;
 pub mod main_branch;
 pub mod memory;
+pub mod missing;
 pub mod open_files;
 pub mod placement;
 pub mod policy;

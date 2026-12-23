@@ -1,6 +1,7 @@
 //! A run's log read back by the binary's own readers (docs/suite.md, 「Reading the output」): the verdict,
 //! what failed and what never started, read out of the log the suite wrote.
 
+use bmo_testbed_core::missing::missing_line;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_suite::log::{Tally, failed_files_of, failures_of, tally_of, unstarted_of, verdict_of};
@@ -107,4 +108,13 @@ fn the_totals_are_the_sum_of_every_block_bun_and_cargo_alike_with_commas_read_an
   );
   // A word about passing in the middle of a line is not a count.
   assert_eq!(tally_of("bun test v1.3.14\n(pass) one [0.1ms]\nerror: it broke"), Tally::default());
+}
+
+// The line naming a missing command stands ahead of the tests that failed, wherever in the log it was written.
+#[test]
+fn a_missing_command_is_read_ahead_of_the_failed_tests() {
+  let line = missing_line(Some(127), "sh: 1: mailer: not found", "far").unwrap();
+  let log = format!("(fail) sends > a letter\nfail 0.1s tools/mail\n{line}\n");
+
+  assert_eq!(failures_of(&log), [line, "sends > a letter".to_owned()]);
 }
