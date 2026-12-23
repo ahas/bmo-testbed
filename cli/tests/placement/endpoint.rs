@@ -3,6 +3,75 @@
 
 use super::*;
 
+// A stand-in endpoint: what it was asked, and the address it serves on, which ends with the runtime.
+struct Endpoint {
+  _runtime: tokio::runtime::Runtime,
+  base: String,
+  asked: Arc<Mutex<Vec<Value>>>,
+}
+
+// An endpoint answering `answer` to every run, `{base}` in it standing for its own address, and serving the
+// run's stream as the events given.
+fn endpoint(answer: Value, events: Vec<(&'static str, String)>) -> Endpoint {
+  endpoint_quiet(answer, events, Duration::ZERO)
+}
+
+// An endpoint as `endpoint` is, whose run's stream stays quiet for `quiet` before its events, as a run there
+// whose command writes to its log does.
+fn endpoint_quiet(answer: Value, events: Vec<(&'static str, String)>, quiet: Duration) -> Endpoint {
+  let runtime = tokio::runtime::Builder::new_multi_thread()
+    .worker_threads(1)
+    .enable_all()
+    .build()
+    .unwrap();
+  let listener = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+  let base = format!("http://{}", listener.local_addr().unwrap());
+  let asked = Arc::new(Mutex::new(Vec::new()));
+  let answer: Value = serde_json::from_str(&answer.to_string().replace("{base}", &base)).unwrap();
+  let keeping = Arc::clone(&asked);
+  let app = Router::new()
+    .route(
+      "/place",
+      post(move |axum::Json(body): axum::Json<Value>| {
+        keeping.lock().unwrap().push(body);
+        let answer = answer.clone();
+
+        async move { axum::Json(answer) }
+      }),
+    )
+    .route(
+      "/run",
+      get(move || {
+        let events = events.clone();
+
+        async move {
+          let quiet = futures_util::stream::once(tokio::time::sleep(quiet))
+            .filter_map(|()| std::future::ready(None::<Result<Event, Infallible>>));
+
+          Sse::new(
+            quiet.chain(futures_util::stream::iter(
+              events
+                .into_iter()
+                .map(|(name, data)| Ok::<_, Infallible>(Event::default().event(name).data(data))),
+            )),
+          )
+        }
+      }),
+    );
+
+  runtime.spawn(async move { axum::serve(listener, app).await });
+  Endpoint {
+    _runtime: runtime,
+    base,
+    asked,
+  }
+}
+
+// A run of the binary in a checkout, placed through the endpoint.
+fn placed(repo: &Path, data: &Path, endpoint: &str, args: &[&str]) -> Ran {
+  ran(testbed(repo, data, args).env("BMO_TESTBED_PLACEMENT", format!("{endpoint}/place")))
+}
+
 fn bench_answer(dir: &Path, ssh: &Path) -> Value {
   json!({
     "place": "remote",
