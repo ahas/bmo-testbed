@@ -241,8 +241,8 @@ print("yes" if all(carried(unit) for unit in units("all-in-one")) else "no")
       fi
       ;;
     3)
-      say "Extensions, separated by spaces (e.g. bmo-research bmo-note bmo-calendar):" \
-        "익스텐션을 띄어 써서 적어 주세요(예: bmo-research bmo-note bmo-calendar):"
+      say "Extensions, separated by spaces (e.g. bmo-research bmo-project bmo-note bmo-calendar):" \
+        "익스텐션을 띄어 써서 적어 주세요(예: bmo-research bmo-project bmo-note bmo-calendar):"
       read -r extras
       ;;
   esac
