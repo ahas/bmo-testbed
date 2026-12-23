@@ -2,7 +2,8 @@
 //! every lane is held through and the lanes' turns taken on it, the repository's close line, the
 //! languages a command is run and read by, a Cargo lock's path packages brought to their manifests, the
 //! head of a repository's main branch, one run and its result, where a run is placed, the memory a run is
-//! given again for, what each command takes of that memory, the mark that keeps a deployment's release build
+//! given again for, what each command takes of that memory, how long each command's turns waited
+//! and ran, the mark that keeps a deployment's release build
 //! from the prune, the set's version names, the watch that ends a held command fallen silent, the line naming a
 //! command that was not there, the witness a run tells its record through, the
 //! verb over them, and the policy every number and word of theirs is read from.
@@ -11,6 +12,7 @@ pub mod account;
 pub mod answer;
 pub mod cargo_lock;
 pub mod close_line;
+pub mod command_record;
 pub mod declaration;
 pub mod digest;
 pub mod events;
@@ -32,6 +34,7 @@ pub mod run;
 pub mod silence;
 pub mod stop;
 pub mod turn;
+pub mod turn_runs;
 pub mod verb;
 pub mod version;
 pub mod witness;

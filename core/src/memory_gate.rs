@@ -5,18 +5,16 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-use crate::declaration::Repository;
-use crate::digest::digest_of;
+use crate::command_record::{CommandKey, keep_record};
 use crate::memory::{machine_available_bytes, proc_number};
 use crate::policy::lanes::LANES;
 use crate::queue::{QueueTicket, queue_tickets};
 use crate::turn::{Env, Lane, TurnEntry, descendants_of, lane_seats_held, lock_path, seat_free_bytes};
-use crate::verb::data_root_of;
 
 /// The file keeping the last peaks of one command in one repository, whatever checkout it ran in.
 #[derive(Debug)]
@@ -25,16 +23,15 @@ pub struct PeakRecord {
 }
 
 impl PeakRecord {
-  /// The record of `command` run in `checkout`, under the data root `env` names; none where `env` names no
-  /// data root or the checkout's declaration does not read.
+  /// The record of `command` run in `checkout`; none where the command has no key.
   pub fn of(env: &Env, checkout: &str, command: &str) -> Option<Self> {
-    let root = data_root_of(env).ok()?;
-    let repository = Repository::read(Path::new(checkout)).ok()?.name();
-    let key = digest_of(format!("{repository}\0{command}").as_bytes()).ok()?.sha256;
+    CommandKey::of(env, checkout, command).map(|key| Self::keyed(&key))
+  }
 
-    Some(Self {
-      file: root.join("testbed/memory-peaks").join(key),
-    })
+  pub(crate) fn keyed(key: &CommandKey) -> Self {
+    Self {
+      file: key.file_in("memory-peaks"),
+    }
   }
 
   /// The bytes the command's next run is expected to take: the largest peak kept, none before the first.
@@ -50,44 +47,15 @@ impl PeakRecord {
       .unwrap_or_default()
   }
 
-  /// A run's peak kept, the oldest past the policy's count let go, and the records no run has written for the
-  /// policy's days taken away.
+  /// A run's peak kept, the oldest past the policy's count let go.
   pub fn keep(&self, peak: u64) {
-    static WRITES: AtomicU64 = AtomicU64::new(0);
-
-    let Some(dir) = self.file.parent() else { return };
     let mut peaks = self.peaks();
 
     peaks.push(peak);
 
     let past = peaks.len().saturating_sub(LANES.memory_gate.kept_peaks);
-    let written = dir.join(format!(".{}-{}", std::process::id(), WRITES.fetch_add(1, Ordering::Relaxed)));
-    let text = serde_json::json!(peaks[past..]).to_string();
 
-    // What the record says is for the runs after this one; a command never fails over it.
-    let _ = std::fs::create_dir_all(dir)
-      .and_then(|()| std::fs::write(&written, text))
-      .and_then(|()| std::fs::rename(&written, &self.file));
-
-    prune(dir, SystemTime::now());
-  }
-}
-
-fn prune(dir: &Path, now: SystemTime) {
-  let keep = Duration::from_secs(LANES.memory_gate.keep_days * 24 * 60 * 60);
-
-  for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-    let old = entry
-      .metadata()
-      .and_then(|meta| meta.modified())
-      .ok()
-      .and_then(|modified| now.duration_since(modified).ok())
-      .is_some_and(|age| age > keep);
-
-    // Taken by another run's prune between the listing and the look, where it fails.
-    if old {
-      let _ = std::fs::remove_file(entry.path());
-    }
+    keep_record(&self.file, &serde_json::json!(peaks[past..]).to_string());
   }
 }
 

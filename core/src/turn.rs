@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::command_record::CommandKey;
 use crate::memory_gate::{Caller, Measuring, PeakRecord, Verdict};
 use crate::placement::PLACED_VARIABLE;
 use crate::policy::fill_marks;
@@ -23,6 +24,7 @@ use crate::queue::{
   HeldSeats, LockWait, Rank, SeatWait, holder_record_path, now_ms, queue_tickets, take_seats,
 };
 use crate::stop::Stop;
+use crate::turn_runs::{Timing, TurnRuns};
 
 /// The exit code of a command that did not run because its turn did not come.
 pub const NOT_RUN_EXIT_CODE: u8 = 75;
@@ -426,12 +428,13 @@ pub enum TestbedTurn {
   },
 }
 
-/// A lane's seats held by this process, let go when dropped: their records taken away, the watch on its
-/// harness stopped, and the seats let go.
+/// A lane's seats held by this process, let go when dropped: the turn's wait and run kept, their records
+/// taken away, the watch on its harness stopped, and the seats let go.
 pub struct Holding {
   paths: Vec<PathBuf>,
   seats: Seats,
-  // Dropped before the seats, so the peak is kept before the next taker asks.
+  // Both dropped before the seats, so the turn and its peak are kept before the next taker asks.
+  _timing: Option<Box<Timing>>,
   _measuring: Measuring,
   _seats: HeldSeats,
   watching: Option<Arc<AtomicBool>>,
@@ -657,8 +660,9 @@ pub fn take_turn_until(ask: &TurnAsk<'_>, stop: &Stop) -> TestbedTurn {
   let next = stands_next(env);
   let notice = ask.notice_seconds.unwrap_or(LANES.numbers.notice_seconds as f64);
   let me = i64::from(std::process::id());
-  let peaks = PeakRecord::of(env, &ask.checkout, &ask.command);
-  // Read after the record, which asks git, so the moment asked is the moment the ticket stands in line.
+  let key = CommandKey::of(env, &ask.checkout, &ask.command);
+  let peaks = key.as_ref().map(PeakRecord::keyed);
+  // Read after the key, which asks git, so the moment asked is the moment the ticket stands in line.
   let asked = now_ms();
   let entry = TurnEntry {
     scope: scope_of(env),
@@ -775,6 +779,7 @@ pub fn take_turn_until(ask: &TurnAsk<'_>, stop: &Stop) -> TestbedTurn {
         of: seats.len(),
       },
       paths,
+      _timing: key.as_ref().map(|key| Box::new(Timing::start(TurnRuns::keyed(key), waited_seconds))),
       _measuring: Measuring::start(peaks),
       _seats: taken,
       watching: job.map(watch_harness),

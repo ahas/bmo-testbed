@@ -101,8 +101,8 @@ notice_seconds = 60
 runs = 4
 
 # What a command holding a seat takes of the machine's memory (docs/testbed.md, 「Memory」): how often it is
-# looked at, how many runs' peaks are kept for one command of one repository, and how many days a record no
-# run has written stands.
+# looked at, how many runs' peaks and turns are kept for one command of one repository, and how many days a
+# record no run has written stands.
 [memory_gate]
 look_seconds = 3
 kept_peaks = 10
@@ -110,6 +110,13 @@ keep_days = 30
 # The share of the last ten seconds, in percent, some task stood stalled on memory at or above which the
 # machine is thrashing, so no further command starts beside a running one.
 thrashing_percent = 10
+
+# What keeps a command short: the seats of its own such commands run in, and the longest one of its kept runs
+# may have run, in seconds, and the most memory one may have held, in gigabytes.
+[short_runs]
+seats = 2
+seconds = 10
+gigabytes = 2
 
 [waiting]
 # Said every half minute while a {command} waits for {lane}, {seconds} so far, {ahead} standing ahead of
