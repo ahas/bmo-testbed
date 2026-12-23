@@ -69,8 +69,12 @@ bmo-testbed run [--narrow] [--adapter <name>] [--json] -- <command…>
 - Every run that is not placed elsewhere is a test run of kind `command` in the record (「The
   record」), written as its turn comes and ended with its counts.
 - Prints the waits, the one `testbed:` result line, and under a failure at most sixty failure lines.
+- **As the command starts,** each of its standard output and error that is a regular file is told the run's
+  log on a line of its own, `testbed: running, its output goes to <log>`; one file behind both is told once.
+  A terminal, a pipe and `/dev/null` are told nothing. `wait log` follows that line (「`wait`」).
 - **`--json`** prints those lines on standard error instead, and on standard output one command run
-  (「Members」) once the run has ended; the exit code is the same.
+  (「Members」) once the run has ended; the exit code is the same. Standard output is never told the log
+  as the command starts.
 - Exits 0 where it passed, the command's own code where it failed, 75 where it was not run, 124 where it
   was ended as hung, 2 where its words do not read (no `--`, no command, a flag missing its value, an unknown adapter, which the line
   names with the adapters there are), and 1 on an internal error.
@@ -431,7 +435,11 @@ bmo-testbed wait process <pid> [--timeout <seconds>]
   it last read, and by a length the last look found under another change stamp, which is told a rewriting
   only once the next look finds that very length and stamp again, since a writing in progress shows its
   new stamp before its new length. A file that only grows is read on from where it stood. What was waited
-  for is printed: the line, or the count. With neither `--for` nor `--lines` it is refused, exit 2.
+  for is printed: the line, or the count. With neither `--for` nor `--lines` it is refused, exit 2. A line
+  that is `run`'s start line (「`run`」) adds the log it names to what is read, and so on through the lines
+  of that log, each log once: a log named before the call is read as the file itself is, one named after it
+  from its top, `--lines` counts the new lines of all of them, the line that answers is printed with the
+  file that holds it, and a wait that ran out names the file it was given.
 - **`wait process <pid>`** reads `/proc` directly until no process of that number stands, counting an
   ended one nothing has collected as gone; a process gone when the call begins answers at once, in the
   shape every end takes: the line naming the process and how long the wait lasted, and 0.

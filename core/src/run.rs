@@ -109,6 +109,21 @@ pub struct RunAsk<'a> {
   pub witness: &'a dyn RunWitness,
   /// How long the command may write nothing to its log before it is ended as hung.
   pub silence: Silence,
+  /// Told the run's log once the command has started.
+  pub begun: Option<&'a (dyn Fn(&Path) + Sync)>,
+}
+
+/// The line saying a command started and which log its output goes to.
+pub fn begun_line(log: &Path) -> String {
+  fill_marks(&LANES.run.begun, &[("log", &log.to_string_lossy())])
+}
+
+/// The log a line names, where the whole line is the one `begun_line` makes and its path is absolute.
+pub fn begun_log(line: &str) -> Option<PathBuf> {
+  let (before, after) = LANES.run.begun.split_once("{log}")?;
+  let path = Path::new(line.strip_prefix(before)?.strip_suffix(after)?);
+
+  path.is_absolute().then(|| path.to_path_buf())
 }
 
 // A line added at the end of a run's log. A log that cannot be written to keeps what it has, and the line
@@ -208,6 +223,11 @@ pub fn run_in_testbed(ask: &RunAsk<'_>) -> Result<TestbedResult, String> {
       tell_ended(RunVerdict::Failed, None);
       fill_marks(&said.unstarted, &[("program", program), ("why", &why.to_string())])
     })?;
+
+  if let Some(begun) = ask.begun {
+    begun(&log);
+  }
+
   let waited = watch.wait(&mut child, &ask.turn.command);
   let code = waited.code();
   let text = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();

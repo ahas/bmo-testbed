@@ -34,7 +34,8 @@ usage: {verb} wait run <id> [--timeout <seconds>]
                    file written anew under the same name - emptied where it stood or
                    replaced by another file, left shorter, the same length or longer -
                    is read again from its top. The text is a fixed string, never a
-                   pattern to match.
+                   pattern to match. Where a line names the log a run writes, that log is
+                   waited on too.
     process <pid>  waits until /proc says no process of that number stands; an ended one
                    nothing collected is gone already, so a process gone when the call
                    begins answers at once. Prints how long it waited.

@@ -356,6 +356,8 @@ flowchart TD
 - **Under a failure it prints what failed,** read out of the output by the language that ran it: the
   failing tests, each with the lines its panic left under it where the language reads them, or a
   compiler's errors, at most sixty of them.
+- **A run whose output is a file says its log there as the command starts,** so whoever reads that file, or
+  waits on it with `wait log`, reaches what the command writes while it still runs.
 - **The whole output goes to the log,** under `testbed/` in the data root, one file per run, never to
   the caller's screen. Logs older than a week go when the next run starts, and `delete-log` removes one
   by name. A line that names a run's log names one that stands: a run whose log went names none.

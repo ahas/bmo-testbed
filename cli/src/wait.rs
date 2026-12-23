@@ -8,7 +8,7 @@
 
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::os::unix::fs::MetadataExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use bmo_testbed_client::TestRunState;
@@ -17,6 +17,7 @@ use bmo_testbed_core::logs::shown_log;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::wait::WAIT;
 use bmo_testbed_core::process::{process_alive, process_state};
+use bmo_testbed_core::run::begun_log;
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_record::Record;
@@ -462,13 +463,34 @@ impl Standing {
   }
 }
 
+/// A file the log form reads, and where its reader stands in it.
+struct Followed {
+  file: PathBuf,
+  standing: Standing,
+}
+
+// The log a line names as a run's own, followed from where `stand` puts its reader unless it already is.
+fn follow(followed: &mut Vec<Followed>, line: &str, stand: fn(&Path) -> Standing) {
+  if let Some(log) = begun_log(line)
+    && followed.iter().all(|one| one.file != log)
+  {
+    let standing = stand(&log);
+
+    followed.push(Followed {
+      file: log,
+      standing,
+    });
+  }
+}
+
 /// A file's lines new since the call: a line holding the fixed text, or a number of new lines, whichever
 /// comes first. The state waited for is checked before the wait: a line the file already holds answers
 /// at once, in the shape a line that arrives answers, and the bound never comes into it. A file not
 /// written yet is waited for; a file written anew under the same name — emptied where it stood or made
 /// again under that name, left shorter, the same length or longer, and however much of its bytes the new
 /// writing leaves as they were — is read again from its top. The text is a fixed string, never a pattern
-/// to match.
+/// to match. A line naming the log a run writes adds that log to what is read, under the same rules; one
+/// named after the call began is read from its top.
 fn log_file(file: &Path, text: Option<&str>, wanted: Option<u64>, bound: Duration) -> u8 {
   let lines = &WAIT.lines;
 
@@ -479,38 +501,67 @@ fn log_file(file: &Path, text: Option<&str>, wanted: Option<u64>, bound: Duratio
   };
 
   let began = Instant::now();
-  let mut standing = Standing::at(file);
+  let mut followed = vec![Followed {
+    file: file.to_path_buf(),
+    standing: Standing::at(file),
+  }];
   let mut seen: u64 = 0;
   let shown = file.display().to_string();
+  let answered = |holder: &Path, line: &str| {
+    println!(
+      "{}",
+      fill_marks(&lines.log_seen, &[("file", &holder.display().to_string()), ("line", line)])
+    );
 
-  // The wait's own state, checked before the wait: a line the file already holds answers at once. The
-  // reader stands first, so no line can fall between the two reads.
-  if let Some(asked) = text
-    && let Some(line) = already_holds(file, asked)
-  {
-    println!("{}", fill_marks(&lines.log_seen, &[("file", &shown), ("line", &line)]));
+    0
+  };
 
-    return 0;
+  // The wait's own state, checked before the wait: a line a file already holds answers at once. Each
+  // reader stands before its file is read here, so no line can fall between the two reads.
+  let mut at = 0;
+  while at < followed.len() {
+    let holder = followed[at].file.clone();
+
+    for line in held_lines(&holder) {
+      if text.is_some_and(|asked| line.contains(asked)) {
+        return answered(&holder, &line);
+      }
+
+      follow(&mut followed, &line, Standing::at);
+    }
+
+    at += 1;
   }
 
   loop {
-    // A file that stands open for no reader yet is a file not written yet: read nothing of it and wait.
-    if let Ok(whole) = new_lines(file, &mut standing) {
-      for line in whole {
-        seen += 1;
+    // By index, so a log named in this pass is read in it too.
+    let mut at = 0;
+    while at < followed.len() {
+      let one = &mut followed[at];
 
-        if text.is_some_and(|asked| line.contains(asked)) {
-          println!("{}", fill_marks(&lines.log_seen, &[("file", &shown), ("line", &line)]));
+      // A file that stands open for no reader yet is a file not written yet: read nothing of it and wait.
+      if let Ok(whole) = new_lines(&one.file, &mut one.standing) {
+        for line in whole {
+          seen += 1;
 
-          return 0;
-        }
+          if text.is_some_and(|asked| line.contains(asked)) {
+            return answered(&followed[at].file, &line);
+          }
 
-        if wanted.is_some_and(|count| seen >= count) {
-          println!("{}", fill_marks(&lines.log_arrived, &[("file", &shown), ("count", &seen.to_string())]));
+          if wanted.is_some_and(|count| seen >= count) {
+            println!(
+              "{}",
+              fill_marks(&lines.log_arrived, &[("file", &shown), ("count", &seen.to_string())])
+            );
 
-          return 0;
+            return 0;
+          }
+
+          follow(&mut followed, &line, |_| Standing::default());
         }
       }
+
+      at += 1;
     }
 
     if began.elapsed() >= bound {
@@ -549,19 +600,26 @@ fn read_from(opened: &mut std::fs::File, from: u64) -> std::io::Result<Vec<u8>> 
   Ok(read)
 }
 
-/// The first line of the whole file holding the fixed text, none where the file holds no such line or
-/// cannot be read. Its lines are the file's own ended lines, split as the wait's reads split them, so a
-/// line answers the first check as it answers a read.
-fn already_holds(file: &Path, text: &str) -> Option<String> {
-  let mut opened = std::fs::File::open(file).ok()?;
-  let read = read_from(&mut opened, 0).ok()?;
-  let whole = read.iter().rposition(|byte| *byte == b'\n').map_or(0, |at| at + 1);
+/// The whole lines the file holds now, none where it cannot be read. They are the file's own ended lines,
+/// split as the wait's reads split them, so a line answers the first check as it answers a read.
+fn held_lines(file: &Path) -> Vec<String> {
+  std::fs::File::open(file)
+    .and_then(|mut opened| read_from(&mut opened, 0))
+    .map(|read| ended_lines(&read[..ended_length(&read)]))
+    .unwrap_or_default()
+}
 
-  read[..whole]
+// How much of what was read ends in a line's end.
+fn ended_length(read: &[u8]) -> usize {
+  read.iter().rposition(|byte| *byte == b'\n').map_or(0, |at| at + 1)
+}
+
+fn ended_lines(ended: &[u8]) -> Vec<String> {
+  ended
     .split(|byte| *byte == b'\n')
     .filter(|line| !line.is_empty())
     .map(|line| String::from_utf8_lossy(line).into_owned())
-    .find(|line| line.contains(text))
+    .collect()
 }
 
 /// The whole lines written since the reader stood there, which is moved past them; a last line the
@@ -598,17 +656,10 @@ fn new_lines(file: &Path, standing: &mut Standing) -> std::io::Result<Vec<String
   standing.file = Some(known);
   standing.look = Some(now);
   let read = read_from(&mut opened, standing.offset)?;
-  let whole = read.iter().rposition(|byte| *byte == b'\n').map_or(0, |at| at + 1);
-  let ended = &read[..whole];
+  let ended = &read[..ended_length(&read)];
   standing.stood_past(ended);
 
-  Ok(
-    ended
-      .split(|byte| *byte == b'\n')
-      .filter(|line| !line.is_empty())
-      .map(|line| String::from_utf8_lossy(line).into_owned())
-      .collect(),
-  )
+  Ok(ended_lines(ended))
 }
 
 /// Whether the bytes the reader kept still stand where it left them, read back from the file. A read

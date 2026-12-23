@@ -288,6 +288,9 @@ failed = "FAILED"
 counts = "{pass} passed, {fail} failed, {skip} skipped"
 exit = "exit {code}"
 by_signal = "by signal"
+# Said as the command starts, to an output of the run's that is a file, {log} the log the command writes;
+# `wait log` reads a line of this very shape as naming a log to follow.
+begun = "testbed: running, its output goes to {log}"
 # What failed, under the line: the heading, or the heading of a list cut at {count} lines, then each.
 failures = "failed:"
 failures_first = "failed (the first {count}):"

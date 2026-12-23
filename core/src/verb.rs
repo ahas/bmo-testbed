@@ -3,6 +3,7 @@
 //! every other heavy command of its lane on this machine, runs the command at the lane's width, keeps its
 //! whole output in a log of its own and ends on one result line, with what failed under it.
 
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use crate::close_line::{CloseEntry, read_close_line};
@@ -12,7 +13,7 @@ use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::policy::verbs::VERBS;
 use crate::queue::now_ms;
-use crate::run::{RunAsk, run_in_testbed};
+use crate::run::{RunAsk, begun_line, run_in_testbed};
 use crate::silence::Silence;
 use crate::turn::{
   Env, Lane, TurnAsk, TurnEntry, lane_width, lock_path, machine_threads, process_env, read_queue,
@@ -228,6 +229,21 @@ impl RunOutcome {
   }
 }
 
+// Which of this process's standard output and error are told where the run's log is: each one that is a
+// regular file, one file behind both told once. Under `--json` standard output carries the outcome alone.
+fn begun_streams(json: bool) -> (bool, bool) {
+  let file_of = |stream: &str| {
+    std::fs::metadata(stream)
+      .ok()
+      .filter(std::fs::Metadata::is_file)
+      .map(|meta| (meta.dev(), meta.ino()))
+  };
+  let out = if json { None } else { file_of("/proc/self/fd/1") };
+  let err = file_of("/proc/self/fd/2");
+
+  (out.is_some(), err.is_some() && err != out)
+}
+
 /// A run of the command its words name, and what it came to.
 pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
   let said = &LANES.verb;
@@ -259,6 +275,15 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
   }
 
   let say = |line: &str| eprintln!("{line}");
+  let (tell_out, tell_err) = begun_streams(words.json);
+  let tell = |log: &Path| {
+    if tell_out {
+      println!("{}", begun_line(log));
+    }
+    if tell_err {
+      eprintln!("{}", begun_line(log));
+    }
+  };
   let ask = RunAsk {
     command: words.command.clone(),
     language,
@@ -277,6 +302,7 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
     },
     witness: ground.witness,
     silence: Silence::at(&cwd),
+    begun: (tell_out || tell_err).then_some(&tell),
   };
   let result = match run_in_testbed(&ask) {
     Ok(result) => result,

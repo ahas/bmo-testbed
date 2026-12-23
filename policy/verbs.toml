@@ -56,7 +56,8 @@ usage: {verb} run [--narrow] [--adapter <name>] [--json] -- <command…>
 Runs a heavy test or build command in the machine's turn: it waits behind every other such
 command of its lane on this machine, however long that takes, then runs alone there until it ends,
 handed the lane's width, and ends on one line: passed or not, how many tests passed, failed and were skipped, how long it ran and
-waited, and the log holding its whole output, with what failed under it.
+waited, and the log holding its whole output, with what failed under it. Where its output goes to
+a file, that file names the log as the command starts, and `wait log` on it follows the log.
 
 --narrow   the narrow lane, beside the wide lane's holder on a quarter of the machine, for a
            command that needs only a few threads: one file run again and again, a script of its

@@ -38,6 +38,7 @@ fn ask<'a>(dir: &Path, command: &[&str], languages: &'a [&'static dyn Language])
     command,
     witness: &Unwitnessed,
     silence: Silence::default(),
+    begun: None,
   }
 }
 

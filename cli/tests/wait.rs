@@ -14,6 +14,8 @@ use std::time::Duration;
 use bmo_testbed_cli::wait::{Held, Look, Stamp};
 use bmo_testbed_client::TestRunState;
 use bmo_testbed_core::process::{end_tree, process_alive};
+use bmo_testbed_core::run::{begun_line, begun_log};
+use bmo_testbed_core::turn::read_queue;
 use bmo_testbed_record::Record;
 
 use crate::stand::{Ran, checkout, ended, ran, testbed, until};
@@ -553,6 +555,118 @@ fn a_refused_key_stands_where_no_old_token_is_named_or_the_agency_refuses_it_too
 
 // The road written the way the receiver's is: an env file under the data root, the port left unnamed so
 // the address row is what answers.
+// What stands when the wait on a run's redirected output begins.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Standing {
+  StartAndReady,
+  StartAlone,
+  Neither,
+}
+
+// "the file a run's output was redirected to is waited on for a line of the run's log": a run that stays up
+// answers the wait while it lives, whichever of its start line and its ready line stood at the call.
+#[test]
+fn a_wait_on_a_redirected_run_reads_the_log_the_run_names() {
+  for standing in [Standing::StartAndReady, Standing::StartAlone, Standing::Neither] {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+
+    checkout(&repo, "testbed = 0\n");
+
+    let out = dir.path().join("out");
+    let gate = dir.path().join("gate");
+    let holder = (standing == Standing::Neither).then(|| occupied_seat(&repo, dir.path(), "30"));
+
+    if holder.is_some() {
+      until("the holder runs", || running_id(dir.path(), &repo).is_some(), seconds(20));
+    } else if standing == Standing::StartAndReady {
+      std::fs::write(&gate, "").unwrap();
+    }
+
+    let script = format!(
+      "until [ -e {} ]; do sleep 0.05; done; echo ready at the port; exec sleep 30",
+      gate.display()
+    );
+    let file = std::fs::File::create(&out).unwrap();
+    let mut command = testbed(&repo, dir.path(), &["run", "--", "sh", "-c", &script]);
+
+    command.env("BMO_TESTBED_SEATS", "1");
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut run = command.stdout(file.try_clone().unwrap()).stderr(file).spawn().unwrap();
+    let log = || std::fs::read_to_string(&out).unwrap().lines().find_map(begun_log);
+
+    match standing {
+      Standing::StartAndReady => until(
+        "the ready line stands in the log",
+        || log().is_some_and(|log| std::fs::read_to_string(log).unwrap().contains("ready")),
+        seconds(20),
+      ),
+      Standing::StartAlone => until("the start line stands", || log().is_some(), seconds(20)),
+      Standing::Neither => until(
+        "the run stands in the line",
+        || read_queue(&dir.path().join("testbed.lock")).waiting.len() == 1,
+        seconds(20),
+      ),
+    }
+
+    let waiter = testbed(
+      &repo,
+      dir.path(),
+      &["wait", "log", &out.display().to_string(), "--for", "ready at", "--timeout", "20"],
+    )
+    .spawn()
+    .unwrap();
+
+    std::fs::write(&gate, "").unwrap();
+    if let Some(holder) = holder {
+      assert_eq!(log(), None, "the run had not started when the wait was asked");
+      end_tree(i64::from(holder.id()));
+      drop(ended(holder));
+    }
+
+    let waited = ended(waiter);
+    let alive = run.try_wait().unwrap().is_none();
+
+    end_tree(i64::from(run.id()));
+    drop(ended(run));
+
+    assert_eq!(waited.code, 0, "{standing:?}: {}", waited.out);
+    assert!(alive, "{standing:?}: the run ended before the wait answered");
+    let named = std::fs::read_to_string(&out).unwrap().lines().find_map(begun_log).unwrap();
+
+    assert!(waited.out.contains(&named.display().to_string()), "{standing:?}: {}", waited.out);
+  }
+}
+
+// "the lines of a log named before the call are counted too", with no text asked for.
+#[test]
+fn a_count_of_lines_takes_those_of_a_log_already_named() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let out = dir.path().join("out");
+  let log = dir.path().join("run.log");
+
+  std::fs::write(&out, format!("{}\n", begun_line(&log))).unwrap();
+  std::fs::write(&log, "starting\n").unwrap();
+
+  let writer = Command::new("sh")
+    .arg("-c")
+    .arg(format!("sleep 0.3; echo 'serving' >> {}", log.display()))
+    .spawn()
+    .unwrap();
+  let waited = ran(&mut testbed(
+    &repo,
+    dir.path(),
+    &["wait", "log", &out.display().to_string(), "--lines", "1", "--timeout", "15"],
+  ));
+
+  assert_eq!(waited.code, 0, "{}", waited.out);
+  ended_ok(writer);
+}
+
 fn write_road(data: &Path, address: &str) {
   let file = data.join("env/agency.env");
 

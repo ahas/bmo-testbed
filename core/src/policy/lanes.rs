@@ -182,6 +182,7 @@ pub struct RunWords {
   pub unstarted: String,
   pub log_gone: String,
   pub no_log: String,
+  pub begun: String,
   pub dropped: String,
 }
 

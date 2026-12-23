@@ -2,17 +2,19 @@
 //! running binary shows, its output and its exit.
 
 use std::path::Path;
+use std::time::Duration;
 
 use bmo_testbed_core::placement::{LOADED_EXIT_CODE, LOADED_VARIABLE};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::{LockWait, take_lock};
+use bmo_testbed_core::run::begun_log;
 use bmo_testbed_core::turn::{
   Env, Lane, NOT_RUN_EXIT_CODE, SEAT_FREE_VARIABLE, SEATS_VARIABLE, TurnAsk, lane_width, machine_threads,
   process_env, take_turn,
 };
 
-use crate::stand::{Ran, checkout, gone_harness, ran, testbed};
+use crate::stand::{Ran, checkout, ended, gone_harness, ran, testbed, until};
 
 fn run_in(dir: &Path, args: &[&str]) -> Ran {
   ran(&mut testbed(dir, dir, args))
@@ -63,6 +65,35 @@ fn the_command_after_the_dashes_runs_and_ends_on_its_result_line_with_its_own_co
     "{}",
     failed.out
   );
+}
+
+// "a run whose output is a file says its log there as the command starts"
+#[test]
+fn a_run_into_a_file_names_its_log_there_while_the_command_runs() {
+  let dir = tempfile::tempdir().unwrap();
+  let out = dir.path().join("out");
+  let gate = "for turn in $(seq 1000); do [ -e gate ] && break; sleep 0.02; done";
+  let file = std::fs::File::create(&out).unwrap();
+  let mut command = testbed(dir.path(), dir.path(), &["run", "--", "sh", "-c", gate]);
+  let run = command.stdout(file.try_clone().unwrap()).stderr(file).spawn().unwrap();
+  let named = || {
+    let text = std::fs::read_to_string(&out).unwrap();
+
+    text.lines().filter_map(begun_log).collect::<Vec<_>>()
+  };
+
+  until("the run names its log", || !named().is_empty(), Duration::from_secs(20));
+  assert!(named()[0].is_file(), "{:?}", named());
+  std::fs::write(dir.path().join("gate"), "").unwrap();
+  assert_eq!(ended(run).code, 0);
+  assert_eq!(named().len(), 1);
+
+  let json = dir.path().join("json");
+  let mut command = testbed(dir.path(), dir.path(), &["run", "--json", "--", "true"]);
+  let run = command.stdout(std::fs::File::create(&json).unwrap()).spawn().unwrap();
+
+  assert_eq!(ended(run).code, 0);
+  serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&json).unwrap()).unwrap();
 }
 
 // "says who holds the turn, and runs nothing where its harness goes away before the turn comes"
