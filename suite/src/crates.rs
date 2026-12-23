@@ -12,8 +12,17 @@ use serde_json::Value;
 use crate::prune::{DAY_MS, mark, marked_at};
 
 /// The paths at a checkout's root that every crate stands on: the workspace's manifest, its lockfile and
-/// the formatting every crate is checked against; and Cargo's own configuration directory.
-pub const CARGO_ROOT_CONFIGURATION: [&str; 3] = ["Cargo.toml", "Cargo.lock", "rustfmt.toml"];
+/// the formatting, lints and toolchain every crate is checked against; and Cargo's own configuration directory.
+pub const CARGO_ROOT_CONFIGURATION: [&str; 8] = [
+  "Cargo.toml",
+  "Cargo.lock",
+  "rustfmt.toml",
+  ".rustfmt.toml",
+  "clippy.toml",
+  ".clippy.toml",
+  "rust-toolchain",
+  "rust-toolchain.toml",
+];
 pub const CARGO_CONFIGURATION_DIR: &str = ".cargo/";
 
 /// One crate of the workspace.

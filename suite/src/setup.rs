@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::check::{Step, checkout_names, run_standing};
+use crate::check_again::Again;
 use crate::static_check::{CheckStep, spawn_step};
 use crate::workspace::own_projects;
 
@@ -213,6 +214,7 @@ pub fn run_setup_line(root: &Path, line: &str, say: &(dyn Fn(&str) + Sync)) -> L
       covered_by: None,
     },
     tests: false,
+    again: Again::Never,
   };
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
   let done = run_standing(&step, every, say, || spawn_step(root, &step.step));

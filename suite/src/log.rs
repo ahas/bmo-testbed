@@ -43,6 +43,11 @@ fn standing(log: &str) -> impl Iterator<Item = &str> {
   })
 }
 
+/// The log with every account under the redo mark left out.
+pub fn standing_text(log: &str) -> String {
+  standing(log).flat_map(|line| [line, "\n"]).collect()
+}
+
 fn split_names(list: &str) -> impl Iterator<Item = String> + '_ {
   list.split(", ").map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned)
 }

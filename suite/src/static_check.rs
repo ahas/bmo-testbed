@@ -87,6 +87,11 @@ pub fn quick_check() -> CheckStep {
   CheckStep::own(DeployStep::Quick, false, testbed_line(&["check", "quick"]))
 }
 
+/// The quick checks with the language check among them, declared or not.
+pub fn quick_check_with_language() -> CheckStep {
+  CheckStep::own(DeployStep::Quick, false, testbed_line(&["check", "quick", "--language"]))
+}
+
 /// The packages of a Cargo workspace its formatting and lints judge: the repository's own, none of a sibling
 /// repository's (docs/checks.md, 「The static check」).
 #[derive(Clone, Debug, PartialEq, Eq)]

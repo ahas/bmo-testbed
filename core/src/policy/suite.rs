@@ -169,6 +169,8 @@ pub struct CheckWords {
   pub heading: String,
   pub since: String,
   pub over_pass: String,
+  pub left_browser: String,
+  pub flaky: String,
   pub given: String,
   #[serde(rename = "where")]
   pub where_it_runs: String,

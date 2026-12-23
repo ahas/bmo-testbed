@@ -20,8 +20,8 @@ use bmo_testbed_core::witness::RunBegun;
 use bmo_testbed_deploy::expansion::{Reach, outside_roots};
 use bmo_testbed_record::{Record, say_unwritten};
 use bmo_testbed_suite::check::{
-  CheckAsk, PassedGround, SetMember, default_log, default_set_log, default_since, passed_ground, plan,
-  plan_over, run_check, run_set, run_standing, run_step,
+  CheckAsk, CheckPlan, PassedGround, SetAsking, SetMember, default_log, default_set_log, default_since,
+  passed_ground, plan, plan_over, run_check, run_set, run_standing, run_step,
 };
 use bmo_testbed_suite::quick::language::{language_report, settle};
 use bmo_testbed_suite::quick::shared_versions::shared_versions_report;
@@ -56,6 +56,7 @@ pub fn check(args: CheckArgs) -> u8 {
       let scope = SetScope {
         whole: args.whole,
         handed: args.ground,
+        leave_browser: args.leave_browser,
       };
 
       set_change(&args.checkouts, &scope, args.log, args.json, &env)
@@ -167,6 +168,8 @@ fn read_checkouts(words: &[String], base: &Path) -> Result<Vec<(Repository, Stri
 pub struct SetScope {
   pub whole: bool,
   pub handed: Option<String>,
+  /// Whether the browser test files owed are left for a later check.
+  pub leave_browser: bool,
 }
 
 // The commits of the trees outside the checkout its build reads by a path, in order; none where one cannot be
@@ -284,11 +287,28 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
     }
   };
 
-  let seen = seen_checkouts(&read);
+  let mut seen = seen_checkouts(&read);
   let grounds = grounds(&read, &seen, scope, env);
+  // Planned here even where the run is placed: what a check leaves out is this machine's record to keep.
+  let plans = match set_plans(&read, &grounds, scope.leave_browser) {
+    Ok(plans) => plans,
+    Err(why) => {
+      eprintln!("{}", fill_marks(&VERBS.check.unread, &[("why", &why)]));
+      return REFUSED_EXIT_CODE;
+    }
+  };
+
+  for (now, plan) in seen.iter_mut().zip(&plans) {
+    now.left = (!plan.left.is_empty()).then(|| plan.left.clone());
+  }
 
   if !runs_here(env) {
-    let handed = ground_words(&grounds);
+    let mut handed = ground_words(&grounds);
+
+    if scope.leave_browser {
+      handed.push("--leave-browser".to_owned());
+    }
+
     let roots: Vec<PathBuf> = read.iter().map(|(repo, _)| repo.root.clone()).collect();
     let sinces: Vec<&String> = read.iter().map(|(_, since)| since).collect();
     let command: Vec<String> = std::iter::once(BINARY.to_owned())
@@ -349,7 +369,32 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
     }
   }
 
-  set_here(read, seen, &grounds, log, json, env)
+  set_here(read, plans, seen, log, json, env)
+}
+
+// Every checkout's plan, each narrowed by its ground; the line saying which one does not read.
+fn set_plans(
+  read: &[(Repository, String)],
+  grounds: &[Option<PassedGround>],
+  leave_browser: bool,
+) -> Result<Vec<CheckPlan>, String> {
+  read
+    .iter()
+    .zip(grounds)
+    .map(|((repo, since), ground)| {
+      let ask = CheckAsk {
+        since: Some(since.clone()),
+        files: vec![],
+      };
+      let set = SetAsking {
+        ground: ground.as_ref(),
+        leave_browser,
+      };
+
+      plan_over(repo, &ask, set)
+        .map_err(|why| fill_shown(&SUITE.check.set_line, &[("repository", &repo.name()), ("line", &why)]))
+    })
+    .collect()
 }
 
 // What a set sees, by repository name and the commits it stands on: every checkout's run is kept with it, so a
@@ -373,8 +418,8 @@ fn seen_checkouts(read: &[(Repository, String)]) -> Vec<SeenCheckout> {
 // seats, and each checkout kept as one test run of kind `check`.
 fn set_here(
   read: Vec<(Repository, String)>,
+  plans: Vec<CheckPlan>,
   seen: Vec<SeenCheckout>,
-  grounds: &[Option<PassedGround>],
   log: Option<PathBuf>,
   json: bool,
   env: &Env,
@@ -387,20 +432,8 @@ fn set_here(
   prune_logs(&logs_dir(&data), SystemTime::now());
   let mut members = Vec::with_capacity(read.len());
 
-  for ((repo, since), ground) in read.into_iter().zip(grounds) {
-    let ask = CheckAsk {
-      since: Some(since.clone()),
-      files: vec![],
-    };
-    let mut plan = match plan_over(&repo, &ask, ground.as_ref()) {
-      Ok(plan) => plan,
-      Err(why) => {
-        let why = fill_shown(&SUITE.check.set_line, &[("repository", &repo.name()), ("line", &why)]);
-
-        eprintln!("{}", fill_marks(&said.unread, &[("why", &why)]));
-        return REFUSED_EXIT_CODE;
-      }
-    };
+  for ((repo, since), mut plan) in read.into_iter().zip(plans) {
+    plan.flaky_record = Some(data.clone());
 
     plan.earlier = earlier_times(&data, &repo, &plan.since);
     members.push(SetMember {
@@ -580,6 +613,7 @@ fn change(
   let data = data_root();
 
   prune_logs(&logs_dir(&data), SystemTime::now());
+  plan.flaky_record = Some(data.clone());
 
   let log = log.map_or_else(|| default_log(&data, &repo.root, now_ms()), |log| called_from().join(log));
 
@@ -698,7 +732,19 @@ fn printed(checks: &[Checked]) -> Said {
 /// declaration does not enable is refused.
 pub fn checked_part(part: CheckPart, repo: &Repository, env: &Env, base: &Path) -> Said {
   let named = match &part {
-    CheckPart::Quick { all: false, .. } => return printed(&enabled_checks(repo, env)),
+    CheckPart::Quick {
+      all: false,
+      language,
+      ..
+    } => {
+      let mut checks = enabled_checks(repo, env);
+
+      if *language && !repo.declaration.check.quick.contains(&QuickCheck::Language) {
+        checks.push(language_check_whole(repo, env));
+      }
+
+      return printed(&checks);
+    }
     CheckPart::Quick { .. } => return quick_all(repo, env),
     CheckPart::Static { since } => return static_alone(repo, since.as_deref()),
     CheckPart::Wording => QuickCheck::Wording,

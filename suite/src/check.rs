@@ -12,10 +12,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use bmo_testbed_core::declaration::{Repository, Test, glob_matches};
+use bmo_testbed_core::declaration::{QuickCheck, Repository, Test, glob_matches};
 use bmo_testbed_core::languages::{LANGUAGES, TestProgress, failures_of_log, tally_of_log};
 use bmo_testbed_core::logs::{logs_dir, run_stamp};
 use bmo_testbed_core::policy::declaration::DECLARATION;
+use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
@@ -28,11 +29,16 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::cargo::cargo_verb_line;
+use crate::check_again::{Again, SecondRun, ran_them, second_run};
+use crate::log::{FailedTest, standing_text};
 use crate::measures::{GrownFile, grown_files};
+use crate::once_more::{Flaky, FlakySeen, write_flaky};
 use crate::own_binary::testbed_line;
 use crate::run::{browser_file, file_groups, limit_words, script_runner};
 use crate::selection::{ChangedPaths, Layout, changed_paths, tracked_paths};
-use crate::static_check::{CheckStep, TimedRun, run_fenced, spawn_step, static_steps_within};
+use crate::static_check::{
+  CheckStep, TimedRun, quick_check_with_language, run_fenced, spawn_step, static_steps_within,
+};
 use crate::test_server::test_postgres;
 use crate::test_targets::TargetTests;
 use crate::tool_checks::CheckedTool;
@@ -138,6 +144,7 @@ pub struct Step {
   /// Whether it runs the test files, which wait for the machine's turn as any test run does and whose log
   /// the `log` verb reads back.
   pub tests: bool,
+  pub again: Again,
 }
 
 /// What a call will run, and the change it was read from.
@@ -155,6 +162,10 @@ pub struct CheckPlan {
   /// The longest each test step took on a commit that one holds, by the step; empty until whoever runs the
   /// check reads them.
   pub earlier: BTreeMap<String, Duration>,
+  /// The browser test files owed and left out of the steps, each a path from the root.
+  pub left: Vec<String>,
+  /// The data root whose record keeps what passed only when run once more.
+  pub flaky_record: Option<PathBuf>,
 }
 
 /// What one passed test step took.
@@ -213,12 +224,13 @@ fn of(step: CheckStep) -> Step {
     name: format!("{}{}", step.id, where_it_runs(&step.dir)),
     step,
     tests: false,
+    again: Again::Never,
   }
 }
 
 // The crates owing their tests whole, in one step.
 fn whole_tests(crates: &[String], env: Vec<(String, String)>) -> Step {
-  let mut command = cargo_verb_line(&["test", "--locked"]);
+  let mut command = cargo_verb_line(&["test", "--locked", "--no-fail-fast"]);
 
   for one in crates {
     command.extend(["-p".to_owned(), one.clone()]);
@@ -228,12 +240,13 @@ fn whole_tests(crates: &[String], env: Vec<(String, String)>) -> Step {
     name: CARGO_TESTS.to_owned(),
     step: plain(".", command, env),
     tests: false,
+    again: Again::Cargo,
   }
 }
 
 // One target's tests of one crate, whole or by its modules' filters.
 fn target_step(one: &TargetTests, env: Vec<(String, String)>) -> Step {
-  let mut command = cargo_verb_line(&["test", "--locked"]);
+  let mut command = cargo_verb_line(&["test", "--locked", "--no-fail-fast"]);
 
   command.extend(["-p".to_owned(), one.krate.clone(), "--test".to_owned(), one.target.clone()]);
 
@@ -246,6 +259,7 @@ fn target_step(one: &TargetTests, env: Vec<(String, String)>) -> Step {
     name: format!("cargo test -p {} --test {}", one.krate, one.target),
     step: plain(".", command, env),
     tests: false,
+    again: Again::Cargo,
   }
 }
 
@@ -266,6 +280,7 @@ fn tool_step(tool: &CheckedTool) -> Step {
     name: format!("{}/ check", tool.dir),
     step: plain(&tool.dir, command, env),
     tests: false,
+    again: Again::Never,
   }
 }
 
@@ -282,6 +297,7 @@ fn script_step(project: &OwnProject, script: &str, named: bool, test: &Test) -> 
     name: format!("{}/ {script}", project.dir),
     step: plain(&project.dir, command, vec![]),
     tests: false,
+    again: Again::Never,
   }
 }
 
@@ -292,6 +308,7 @@ fn project_steps(
   project: &OwnProject,
   tests: &[String],
   env: &[(String, String)],
+  leave: Option<&mut Vec<String>>,
 ) -> Vec<Step> {
   let test = &repo.declaration.test;
   let script = &repo.declaration.projects.check_script;
@@ -302,6 +319,7 @@ fn project_steps(
       name: format!("{}/ {script}", project.dir),
       step: plain(&project.dir, refusal(why.clone()), vec![]),
       tests: false,
+      again: Again::Never,
     }],
     Some(Ok(narrowing)) => {
       let inside = format!("{}/", project.dir);
@@ -312,7 +330,7 @@ fn project_steps(
         |file: &str| browser_file(test, file) || browser.iter().any(|glob| glob_matches(glob, file));
       let mut steps = vec![script_step(project, &narrowing.static_script, true, test)];
 
-      steps.extend(file_steps(repo, &project.dir, &files, &drives, env, true));
+      steps.extend(file_steps(repo, &project.dir, &files, &drives, env, true, leave));
       steps
     }
   }
@@ -321,7 +339,8 @@ fn project_steps(
 // The steps running these test files, each a path from `base`, a folder of the checkout: one to each declared
 // language that runs some of them and folder it runs them from, and one to each browser file among them after
 // it, `drives` saying by its path from the root which those are. `own` runs them as their package's own script
-// does, where otherwise the runner is asked to run them side by side.
+// does, where otherwise the runner is asked to run them side by side. Where `leave` is given, a browser file
+// gets no step and is named in it.
 fn file_steps(
   repo: &Repository,
   base: &str,
@@ -329,6 +348,7 @@ fn file_steps(
   drives: &dyn Fn(&str) -> bool,
   env: &[(String, String)],
   own: bool,
+  mut leave: Option<&mut Vec<String>>,
 ) -> Vec<Step> {
   let test = &repo.declaration.test;
   let mut steps = Vec::new();
@@ -345,6 +365,8 @@ fn file_steps(
       .cloned()
       .partition(|file| drives(&Path::new(base).join(&group.dir).join(file).to_string_lossy()));
     let language = group.language;
+    let from_root =
+      |file: &String| Path::new(base).join(&group.dir).join(file).to_string_lossy().into_owned();
     let mut push = |files: &[String], name: String, browser: bool| {
       // A browser file's runner is handed no limit of its own: a runner that ends one test of such a file takes
       // down the browser every later test of it shares (docs/suite.md, 「How long a unit and a test may run」).
@@ -357,18 +379,38 @@ fn file_steps(
       };
 
       if let Some(command) = command {
+        let again = match files {
+          [file] if browser => Again::Browser {
+            file: from_root(file),
+          },
+          _ => Again::Files {
+            language: language.name().to_owned(),
+            // The words the command names its files by are its last ones, in the files' order.
+            files: command[command.len().saturating_sub(files.len())..]
+              .iter()
+              .cloned()
+              .zip(files.iter().map(&from_root))
+              .collect(),
+          },
+        };
         let step = plain(&dir.to_string_lossy(), command, env.to_vec());
 
         steps.push(Step {
           name: format!("{name}{}", where_it_runs(&step.dir)),
           step,
           tests: true,
+          again,
         });
       }
     };
 
     if !other.is_empty() {
       push(&other, fill_marks(&SUITE.file.tests_step, &[("language", language.name())]), false);
+    }
+
+    if let Some(left) = leave.as_deref_mut() {
+      left.extend(browser.iter().map(&from_root));
+      continue;
     }
 
     for file in &browser {
@@ -384,15 +426,28 @@ fn file_steps(
 /// The steps a change owes, in the order they run: what it changes is the files `ask` names, or every path
 /// changed since its commit.
 pub fn plan(repo: &Repository, ask: &CheckAsk) -> Result<CheckPlan, String> {
-  plan_over(repo, ask, None)
+  planned(repo, ask, None)
 }
 
-/// The steps of `plan`, narrowed to what changed since a pass where its ground is given.
-pub fn plan_over(
-  repo: &Repository,
-  ask: &CheckAsk,
-  ground: Option<&PassedGround>,
-) -> Result<CheckPlan, String> {
+/// What a check of one checkout of a set is asked beside its change.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SetAsking<'a> {
+  /// The ground of the checkout's last pass, which narrows the check.
+  pub ground: Option<&'a PassedGround>,
+  /// Whether the browser test files owed are left for a later check.
+  pub leave_browser: bool,
+}
+
+/// The steps of `plan` for a checkout of a change check over several checkouts: narrowed to what changed since
+/// a pass where its ground is given, its browser files left out where asked, and the language check among the
+/// quick checks whether or not the declaration enables it.
+pub fn plan_over(repo: &Repository, ask: &CheckAsk, set: SetAsking<'_>) -> Result<CheckPlan, String> {
+  planned(repo, ask, Some(set))
+}
+
+fn planned(repo: &Repository, ask: &CheckAsk, set: Option<SetAsking<'_>>) -> Result<CheckPlan, String> {
+  let ground = set.and_then(|set| set.ground);
+  let mut left = Vec::new();
   let since = ask.since.clone().unwrap_or_else(|| default_since(repo));
   let (mut from, changed) = if ask.files.is_empty() {
     // A base this checkout's history does not hold narrows nothing: every tracked path counts as changed.
@@ -433,11 +488,20 @@ pub fn plan_over(
     vec![]
   };
 
+  if set.is_some() && !idle && !repo.declaration.check.quick.contains(&QuickCheck::Language) {
+    steps.retain(|step| step.step.id != DeployStep::Quick.name());
+    steps.insert(0, of(quick_check_with_language()));
+  }
+
+  let mut leave = set.is_some_and(|set| set.leave_browser).then_some(&mut left);
+
   // The touched test files, one step to each declared language that runs some of them and folder it runs them
   // from, and one to each browser file among them after it (docs/checks.md, 「The change check」).
   let test = &repo.declaration.test;
 
-  steps.extend(file_steps(repo, "", &touched.tests, &|file| browser_file(test, file), &database, false));
+  let drives = |file: &str| browser_file(test, file);
+
+  steps.extend(file_steps(repo, "", &touched.tests, &drives, &database, false, leave.as_deref_mut()));
 
   // The crates owing their tests whole run in one step; a crate whose only changed paths are its test files runs
   // those tests alone, a step for each target they reach.
@@ -459,7 +523,7 @@ pub fn plan_over(
   for project in &touched.projects {
     let tests = touched.project_tests.get(&project.dir).map_or(&[][..], Vec::as_slice);
 
-    steps.extend(project_steps(repo, project, tests, &database));
+    steps.extend(project_steps(repo, project, tests, &database, leave.as_deref_mut()));
   }
 
   for tool in &touched.tools {
@@ -474,6 +538,8 @@ pub fn plan_over(
     grown,
     since,
     earlier: BTreeMap::new(),
+    left,
+    flaky_record: None,
   })
 }
 
@@ -487,6 +553,93 @@ pub struct Checked {
   pub failed: Vec<String>,
   /// What each passed test step took.
   pub times: Vec<StepTime>,
+}
+
+impl CheckGoing<'_> {
+  // A failed test step run once more where its failures can be named (docs/suite.md, 「What failed runs once
+  // more」): the first account set apart from what the log's readers count, the second run's after it. What the
+  // step stands on; a pass is written down as flaky.
+  fn once_more(
+    &mut self,
+    step: &Step,
+    first: TimedRun,
+    run: &dyn Fn(&Path, &Step) -> TimedRun,
+    say: &mut dyn FnMut(&str),
+  ) -> TimedRun {
+    if first.code == 0 || first.code == i32::from(NOT_RUN_EXIT_CODE) {
+      return first;
+    }
+
+    let Some(second) = second_run(&step.again, &step.step.command, &first.output, &self.plan.changed)
+    else {
+      return first;
+    };
+    let named = if second.tests.is_empty() { &second.files } else { &second.tests };
+    let what = named.join(&SUITE.again.joiner);
+    let what = match second.tests.is_empty() {
+      true => fill_marks(&SUITE.again.files, &[("names", &what)]),
+      false => fill_marks(&SUITE.again.tests, &[("names", &what)]),
+    };
+
+    self.written.push_str(&format!(
+      "{} {:.0}s  {}\n{}\n{}\n",
+      SUITE.file.redo,
+      first.ran_seconds.max(0.0),
+      step.name.replace(' ', "-"),
+      first.output.trim_end(),
+      fill_marks(
+        &SUITE.again.once_more,
+        &[("mark", &SUITE.lines.mark), ("unit", &step.name), ("what", &what)]
+      ),
+    ));
+
+    let mut again = step.clone();
+
+    again.step.command = second.command.clone();
+
+    let mut done = run(&self.root, &again);
+
+    if done.code == 0 && !ran_them(&second, &done.output) {
+      done.code = 1;
+    }
+
+    if done.code == 0 {
+      self.said(say, fill_shown(&SUITE.check.flaky, &[("name", &step.name), ("what", &what)]));
+      self.record_flaky(step, &second);
+    }
+
+    done.waited_seconds += first.waited_seconds;
+    done.ran_seconds += first.ran_seconds;
+    done
+  }
+
+  fn record_flaky(&self, step: &Step, second: &SecondRun) {
+    let Some(data_root) = &self.plan.flaky_record else { return };
+    let flaky = Flaky {
+      tests: second
+        .tests
+        .iter()
+        .map(|test| FailedTest {
+          file: step.name.clone(),
+          test: test.clone(),
+        })
+        .collect(),
+      files: second.files.clone(),
+    };
+    let head = git(&self.root, &["rev-parse", "HEAD"]).unwrap_or_default();
+    let seen = FlakySeen {
+      flaky: &flaky,
+      head: &head,
+      log: &self.log.to_string_lossy(),
+    };
+
+    if let Err(why) = write_flaky(data_root, &seen) {
+      eprintln!(
+        "{}",
+        fill_marks(&SUITE.again.unrecorded, &[("mark", &SUITE.lines.mark), ("why", &why.to_string())])
+      );
+    }
+  }
 }
 
 /// Every step of the plan run to its end through `run`, each one's output appended to `log`, a step the Cargo
@@ -559,6 +712,10 @@ impl<'a> CheckGoing<'a> {
       gone: 0,
     };
 
+    let left = (!plan.left.is_empty()).then(|| {
+      fill_shown(&words.left_browser, &[("count", &plan.left.len()), ("files", &plan.left.join(", "))])
+    });
+
     going.said(
       say,
       fill_shown(
@@ -574,6 +731,10 @@ impl<'a> CheckGoing<'a> {
         ],
       ),
     );
+    if let Some(left) = left {
+      going.said(say, left);
+    }
+
     let _ = std::fs::write(&going.log, &going.written);
     going
   }
@@ -600,7 +761,8 @@ impl<'a> CheckGoing<'a> {
         continue;
       }
 
-      let done = run(&self.root, step);
+      let first = run(&self.root, step);
+      let done = self.once_more(step, first, run, say);
 
       self.waited_seconds += done.waited_seconds.max(0.0);
 
@@ -656,6 +818,7 @@ impl<'a> CheckGoing<'a> {
         name: "log".to_owned(),
         step: plain(".", testbed_line(&["log", &self.log.to_string_lossy()]), vec![]),
         tests: false,
+        again: Again::Never,
       };
       let read = run(&self.root, &reading);
 
@@ -997,7 +1160,7 @@ impl<'a> SetGoing<'a> {
     shared.ended(self.at, &self.repository, &self.member.repo.root, &own, &checked);
 
     let Some(id) = self.begun else { return };
-    let tally = tally_of_log(&LANGUAGES, &own).unwrap_or_default();
+    let tally = tally_of_log(&LANGUAGES, &standing_text(&own)).unwrap_or_default();
 
     self.witness.ended(
       id,

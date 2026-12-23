@@ -426,6 +426,8 @@
     file under the crate's `tests/` names by a path through it or by a `#[path]` attribute, is shared, and
     runs the crate's tests whole; so does a changed file under `tests/` that is neither, such as a
     fixture or a helper of per-file targets.
+- **A failed test step runs once more** where its failures can be named (`docs/suite.md`, 「What failed runs
+  once more」).
 - **Every step runs in a fence of its own,** the test files' among them, as a static step does (「The
   static check」).
 - **Every step runs to its end**, and the heavy ones wait for the testbed's turn. Every step, a declared
@@ -537,6 +539,11 @@
   - The heading names the passed commit. `--whole` checks every change whole.
   - A set placed on another machine is narrowed by what the placing machine read, handed on with it; a placed
     machine handed nothing, or too much to hand on, checks whole.
+- **`--leave-browser` leaves the browser test files owed for later:** they get no step, a line after the
+  heading names them, and the run keeps them. The next check of the checkout owes them whatever differs. A
+  project's own check script and a tool's check run whole, whatever browser tests they drive. A run that left
+  any out is no passed check to `passed --check`.
+- **The language check runs beside the quick checks** whether or not the declaration enables it.
 - **The steps that read the tree alone come first, over every checkout.** Each plan holds steps that read
   the tree and steps that run part of it: the quick checks, the Cargo workspace's formatting, and a declared
   step the declaration says reads the tree alone are the first kind; every other step, the workspace's lints,
@@ -550,7 +557,7 @@
   bound is how many checkouts are under way. The set takes no seat of its own, so every heavy command under a
   step waits for its seat in the machine's line as it does in the check of one checkout, and a seat beside a
   held one stands only while the machine has the memory to spare (`docs/testbed.md`, 「The turn」). A caller
-  standing next, a close holding its lines among them, is handed `BMO_TESTBED_NEXT` and comes ahead of
+  standing next, a close among them, is handed `BMO_TESTBED_NEXT` and comes ahead of
   ordinary waiters.
 - **A failing step stops the set.** Once a step of any checkout fails, no checkout not already under way
   starts; the checkouts already under way run to their end, since nothing is pushed where any step failed and

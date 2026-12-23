@@ -17,7 +17,7 @@
 - **A deployment stands at the front, in a seat of its own** (「The front of the line」), so it never
   waits behind the line, and waits for a running command only where memory is short or another
   deployment holds its seat.
-- **The close holding its repository's close line stands next** (「Next after the front」), behind a
+- **A close stands next** (「Next after the front」), behind a
   deployment and ahead of every other caller.
 - **Only what needs the machine stands in line.** A light command runs where it stands, beside any
   holder (「What goes through it」).
@@ -33,7 +33,7 @@ flowchart TD
   P -- no --> Q[stands a ticket in its lane]
   Q --> F{a deployment?}
   F -- yes --> FT[ticket at the front]
-  F -- no --> N{a close holding its line?}
+  F -- no --> N{a close's command?}
   N -- yes --> NT[ticket next after the front]
   N -- no --> OT[ticket at the back]
   FT --> W{turn come?}
@@ -68,9 +68,8 @@ flowchart TD
   and again with `--rerun-each`, a type check, the quick checks, a format check, and Cargo's reading
   verbs. Queuing a one-second check behind a three-minute suite costs a harness more than the memory it
   saves.
-- **A close holds a seat of the wide lane through each part of its check.** It stands in its
-  repository's close line (「The close line」), and inside it holds one seat through its static check
-  and again through its suite, standing next after the front.
+- **A close's heavy commands take their seats as any caller's do,** standing next after the front, whether
+  it checks before it stands in its repository's close line or inside it (「The close line」).
 
 ## A shell hook sends a harness's heavy command to it
 
@@ -167,13 +166,13 @@ flowchart TD
 ## Next after the front
 
 - **A caller standing next stands behind every deployment and ahead of every other ticket:** the
-  close holding its repository's close line, its hold on the wide lane and every heavy command it
-  starts. Callers standing next keep among themselves the order they asked in.
+  close, its hold on the wide lane and every heavy command it starts. Callers standing next keep among themselves the order they asked in.
 - **It takes one seat,** as an ordinary caller does: closes of several repositories check side by
   side, and none holds the whole machine through its check.
 - **The holders are never cut,** as for the front.
-- **A close says so through `BMO_TESTBED_NEXT`,** set for its own commands once its turn in the close
-  line has come. Unlike the front, a caller inside a harness's call may stand next, since a close runs in
+- **A close says so through `BMO_TESTBED_NEXT`,** set for its own commands, the check it runs before it
+  stands in the close line among them. Unlike the front, a caller inside a harness's call may stand next,
+  since a close runs in
   one.
 - **A caller standing next waits its turn out** (「Waiting never fails a command」).
 
@@ -185,16 +184,15 @@ flowchart TD
   every clone and every worktree of one repository shares it. A checkout whose declaration names none,
   or does not read, is keyed by its common git directory, which its worktrees share and a separate clone
   does not.
-- **One close checks at a time because a check is of what lands.** In the line each close rebases onto
-  the main the close before it landed, so its check runs once, on the commit that lands.
-- **The deployment of that commit takes the close's suite as its own.** The close's whole suite is a
+- **A close checks outside the line and holds it to land.** It rebases and checks first, then takes the line
+  and fetches again: where main stands as it checked, it pushes and lets the line go; where main moved, it
+  lets the line go and rebases and checks again, which narrows to what moved (`docs/checks.md`, 「The change
+  check over several checkouts」). One pushed past three times keeps the line through its check, so it lands.
+- **A deployment takes a passed whole suite of its commit as its own.** A whole suite is a
   test run in the record of the machine it ran on, with the commit and whether the tree was clean as it
   began; where it passed, the deployment's gate runs its static check and leaves its suite out
   (`docs/deploy.md`, 「What the deploy run does, in order」, step 3), so the suite runs once per commit.
 - **A close waits its turn out** while its harness lives, and leaves the line once its harness is gone.
-- **It holds a seat of the wide lane through each part of its check** while it holds the line, and
-  lets the seat go while it rebases, lands and writes down. Between the two parts a deployment still
-  waiting at the front, its own seat held by another deployment, goes first.
 - **While it waits it says where it stands** every thirty seconds: how many closes stand ahead and
   which one holds the line.
 - What a close does inside its turn is its consumer's; the testbed supplies the line, the hold on the

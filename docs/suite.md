@@ -336,6 +336,16 @@
   that found any, with the time, the commit, the tests by name with their units, the units and the
   log, and a `suite-flaky` event goes to the hook (`docs/boundary.md`, 「Events」).
 
+- **The change check runs a failed test step once more too,** and stands on the second run; a test step is a
+  crate's tests, test files or a browser file, and no other step runs again.
+  - Crate tests run without stopping at the first failed binary, and only the failed tests run again, each
+    by its whole name. Nothing runs again where a build failed, a binary ended with no result of its own, a
+    failed name is no single word, or the second run would run fewer tests than failed.
+  - Test files run again alone, those the output names as holding a failed test; a browser file runs as it
+    ran.
+  - A failure in a test file the change itself edits stands.
+  - What passed the second time is named in the check's output and kept in the flaky record.
+
 ## The daily whole run
 
 - **Why it exists:** a selected run trusts what each package declares. A process launched through a

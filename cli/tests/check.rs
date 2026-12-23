@@ -46,6 +46,7 @@ fn a_part_the_declaration_does_not_enable_is_refused() {
     CheckPart::Quick {
       all: false,
       since: None,
+      language: false,
     },
     &repo,
     &Env::new(),
@@ -371,6 +372,7 @@ fn the_pre_check_runs_the_language_check_whole_and_plain_quick_unchanged() {
     CheckPart::Quick {
       all: true,
       since: None,
+      language: false,
     },
     &dirty_repo,
     &Env::new(),
@@ -385,6 +387,7 @@ fn the_pre_check_runs_the_language_check_whole_and_plain_quick_unchanged() {
     CheckPart::Quick {
       all: false,
       since: None,
+      language: false,
     },
     &dirty_repo,
     &Env::new(),
@@ -403,7 +406,16 @@ fn the_pre_check_runs_the_language_check_whole_and_plain_quick_unchanged() {
   let clean_repo = Repository::read(&clean).unwrap();
 
   for since in [None, Some("HEAD".to_owned())] {
-    let passed = checked_part(CheckPart::Quick { all: true, since }, &clean_repo, &Env::new(), dir.path());
+    let passed = checked_part(
+      CheckPart::Quick {
+        all: true,
+        since,
+        language: false,
+      },
+      &clean_repo,
+      &Env::new(),
+      dir.path(),
+    );
 
     assert_eq!(passed.code, 0, "{:?}", passed.out);
     assert!(passed.out.iter().any(|line| line.contains("language: ")), "{:?}", passed.out);
@@ -427,6 +439,7 @@ fn the_pre_check_words_read() {
       Some(CheckPart::Quick {
         all: true,
         since: Some(since),
+        ..
       }) => assert_eq!(since, "HEAD"),
       other => panic!("{other:?}"),
     },
@@ -491,6 +504,50 @@ fn a_later_check_stands_on_the_checkout_s_pass_unless_asked_whole_or_placed() {
   let placed = check(&["--ground", handed], true);
 
   assert!(placed.contains("over the pass on handed") && !stepped(&placed), "{placed}");
+}
+
+// A set's check reads every line's language though its declaration enables none, and what it leaves out of
+// the browser files is kept on its run.
+#[test]
+fn a_set_s_check_runs_the_language_check_and_records_the_browser_files_it_left() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("alpha");
+  let data = dir.join("data");
+
+  set_checkout(
+    &alpha,
+    "testbed = 0\nname = \"alpha\"\n\n[test]\nlanguages = [\"bun\"]\nbrowser = [\"screen.test.ts\"]\n",
+  );
+  std::fs::write(alpha.join("screen.test.ts"), "console.log(0);\n").unwrap();
+  git(&alpha, &["add", "."]);
+  git(&alpha, &["commit", "-q", "-m", "a screen"]);
+
+  let check = || ran(&mut testbed(&alpha, &data, &["check", "--checkout", ".", "--leave-browser"]));
+  let passed = check();
+
+  assert_eq!(passed.code, 0, "{}\n{}", passed.out, passed.err);
+  assert!(
+    passed.out.contains("left for a later check: 1 browser file(s): screen.test.ts"),
+    "{}",
+    passed.out
+  );
+
+  let run = bmo_testbed_record::Record::open(&data)
+    .unwrap()
+    .last_passed_check("alpha", &alpha.to_string_lossy())
+    .unwrap()
+    .expect("the pass");
+
+  assert_eq!(run.left, Some(vec!["screen.test.ts".to_owned()]));
+
+  std::fs::write(alpha.join("words.rs"), "// 한글 on a line no ledger allows\nfn main() {}\n").unwrap();
+  git(&alpha, &["add", "."]);
+  git(&alpha, &["commit", "-q", "-m", "a line that is not English"]);
+
+  let faulted = check();
+
+  assert_eq!(faulted.code, 1, "{}\n{}", faulted.out, faulted.err);
 }
 
 // "a checkout is set up before its first step, and a ready one runs nothing", the working tree left clean

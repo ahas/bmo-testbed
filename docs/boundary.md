@@ -313,7 +313,8 @@ bmo-testbed passed [--commit <sha>] [--check] [--json]
   begun on the commit, the checkout's `HEAD` by default, with `clean` true, however long ago it began
   while the record keeps it (「The record」), where that run passed. It runs nothing and takes no turn.
 - **With `--check`** it answers instead the newest test run of kind `check` of the repository begun on the
-  commit with `clean` true that recorded the checkouts its set saw, where that run passed: the change check
+  commit with `clean` true that recorded the checkouts its set saw, where that run passed and left no browser
+  file out: the change check
   over several checkouts a close already made. A close of several checkouts reads it, with the run's `set`
   (「Members」), to tell whether a checkout still owes a check or was checked as it stands. A run written
   before the record held the checkouts its set saw is none, whatever its state. It runs nothing and takes no
@@ -482,8 +483,8 @@ bmo-testbed setup [--always]
 
 ```
 bmo-testbed check [--since <commit>] [--log <path>] [--json] [<file…>]
-bmo-testbed check --checkout <path>[@<rev>]… [--whole] [--log <path>] [--json]
-bmo-testbed check quick
+bmo-testbed check --checkout <path>[@<rev>]… [--whole] [--leave-browser] [--log <path>] [--json]
+bmo-testbed check quick [--language]
 bmo-testbed check quick --all [--since <commit>]
 bmo-testbed check static [--since <commit>]
 bmo-testbed check wording|layout|dependencies|cargo-profile|personal-data|shared-versions
@@ -529,6 +530,8 @@ bmo-testbed check dashes <file…> [--write]
 - A checkout of a set that passed before is checked over that pass (`docs/checks.md`, 「The change check over
   several checkouts」); **`--whole`**, given with `--checkout` alone, checks every change whole. A set placed
   elsewhere is handed what the placing machine read in `--ground <json>`, a word that is the testbed's own.
+  **`--leave-browser`**, given with `--checkout` alone, leaves the browser test files owed for a later check.
+- **`check quick --language`** runs the enabled quick checks and the language check, declared or not.
 - **`static`** is the static check a deployment's gate passes, alone (`docs/checks.md`, 「The static check」):
   the quick checks, the declared steps the change since the commit reaches, then the workspace's formatting
   and lints, and no test; a declared step that only repeats those formatting and lints is left out, said in

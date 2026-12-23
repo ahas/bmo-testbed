@@ -391,7 +391,13 @@ impl Record {
     };
     let run = run_row(&member, process_start.as_deref())?.now();
 
-    Ok((run.state == TestRunState::Passed).then_some(run))
+    // A check that left browser files out is no pass of what it owed.
+    let left = run.set.iter().flatten().any(|seen| {
+      [&prefixed, &bare].contains(&&seen.repository)
+        && seen.left.as_ref().is_some_and(|left| !left.is_empty())
+    });
+
+    Ok((run.state == TestRunState::Passed && !left).then_some(run))
   }
 
   /// The newest clean run of kind `check` of one checkout of the repository that passed, as the commit it

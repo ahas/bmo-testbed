@@ -578,6 +578,9 @@ pub struct CheckArgs {
   /// Check every checkout's change whole, standing on no earlier pass.
   #[arg(long, requires = "checkouts")]
   pub whole: bool,
+  /// Leave the browser test files owed for a later check of the checkout, which owes them whatever changed.
+  #[arg(long, requires = "checkouts")]
+  pub leave_browser: bool,
   /// What each checkout's last pass leaves to check, as the machine that placed the run read it.
   #[arg(long, hide = true, requires = "checkouts")]
   pub ground: Option<String>,
@@ -600,6 +603,9 @@ pub enum CheckPart {
     /// default. The checks run whole: the range narrows nothing.
     #[arg(long)]
     since: Option<String>,
+    /// The enabled quick checks and the language check, declared or not.
+    #[arg(long, conflicts_with = "all")]
+    language: bool,
   },
   /// The static check a deployment's gate passes, alone: no test runs.
   Static {

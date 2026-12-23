@@ -526,6 +526,41 @@ fn the_passed_check_is_the_newest_clean_run_of_the_kind_that_recorded_its_set() 
   assert_eq!(found(&record, "ddd"), None);
 }
 
+// A check that left browser files out is no passed check of its commit.
+#[test]
+fn a_check_that_left_browser_files_out_is_no_passed_check() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut record = Record::open(dir.path()).unwrap();
+  let begun = record
+    .begin_test_run(&TestRun {
+      kind: TestRunKind::Check,
+      repository_name: Some("repository".to_owned()),
+      commit: Some("aaa".to_owned()),
+      clean: Some(true),
+      set: Some(vec![SeenCheckout {
+        repository: "repository".to_owned(),
+        head: "aaa".to_owned(),
+        since: "base".to_owned(),
+        left: Some(vec!["screen.test.ts".to_owned()]),
+        trees: Some(Vec::new()),
+      }]),
+      ..test_run("/checkout", own_pid())
+    })
+    .unwrap();
+  let end = TestRunEnd {
+    state: TestRunState::Passed,
+    passed_count: 1,
+    failed_count: 0,
+    skipped_count: 0,
+    ended_at: begun.started_at + 1,
+  };
+
+  record.end_test_run(begun.id, &end).unwrap();
+
+  assert_eq!(record.passed_check("repository", "aaa").unwrap(), None);
+  assert!(record.last_passed_check("repository", "/checkout").unwrap().is_some());
+}
+
 // A later check of a checkout stands on its last clean pass that recorded the trees it read: a failure since
 // hides nothing, and a dirty tree, another checkout or an untold tree gives none.
 #[test]

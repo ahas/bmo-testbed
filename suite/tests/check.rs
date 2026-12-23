@@ -12,9 +12,10 @@ use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_suite::check::{
-  CheckAsk, CheckPlan, PassedGround, Step, StepTime, default_log, default_since, kept_log, passed_ground,
-  plan, plan_over, run_check, run_standing, run_step,
+  CheckAsk, CheckPlan, Checked, PassedGround, SetAsking, Step, StepTime, default_log, default_since,
+  kept_log, passed_ground, plan, plan_over, run_check, run_standing, run_step,
 };
+use bmo_testbed_suite::check_again::Again;
 use bmo_testbed_suite::static_check::{CheckStep, OwnPackages, TimedRun, cargo_format, cargo_lint};
 
 use crate::stand::{git, write};
@@ -449,6 +450,7 @@ fn a_running_step_is_said_to_run_on_until_it_ends() {
       watched: false,
       covered_by: None,
     },
+    again: Again::Never,
     tests: false,
   };
   let (heard, said) = std::sync::mpsc::channel::<String>();
@@ -1263,8 +1265,17 @@ fn a_check_over_a_pass_runs_what_the_change_and_what_moved_since_both_reach() {
   write(dir.path(), "testbed.toml", &format!("{declaration}{sources}"));
 
   let repo = repo(dir.path());
-  let over =
-    |changed: &[&str], moved: &PassedGround| plan_over(&repo, &files(changed), Some(moved)).unwrap();
+  let over = |changed: &[&str], moved: &PassedGround| {
+    plan_over(
+      &repo,
+      &files(changed),
+      SetAsking {
+        ground: Some(moved),
+        leave_browser: false,
+      },
+    )
+    .unwrap()
+  };
   let change = ["src/lib.rs"];
 
   // What the change's crate stands on moved, its test file beside it: the crate is tested whole.
@@ -1295,7 +1306,8 @@ fn a_check_over_a_pass_runs_what_the_change_and_what_moved_since_both_reach() {
 
   let declared = over(&change, &ground(&["testbed.toml"]));
 
-  assert_eq!(declared.steps, plan(&repo, &files(&change)).unwrap().steps);
+  // All but the first step, where a set's check runs the language check with the quick ones.
+  assert_eq!(declared.steps[1..], plan(&repo, &files(&change)).unwrap().steps[1..]);
 
   // A browser file the pass left out is owed though nothing moved.
   let left = PassedGround {
@@ -1322,4 +1334,202 @@ fn a_pass_s_ground_holds_what_moved_since_it_and_what_it_never_read() {
   write(root, "packages/other/other.ts", "export const two = 3;\n");
 
   assert_eq!(paths(&base), ["packages/other/other.ts"]);
+}
+
+// A browser file left out gets no step and is named, the next check owes it though nothing moved, and the
+// language check runs in a set's check whether or not it is declared.
+#[test]
+fn a_browser_file_left_out_is_named_and_owed_by_the_next_check() {
+  let (dir, base) = checkout();
+  let repo = repo(dir.path());
+  let ask = files(&["packages/util/screen.test.ts", "packages/util/numbers.ts"]);
+  let asked = |ground: Option<&PassedGround>, leave_browser: bool| {
+    plan_over(
+      &repo,
+      &ask,
+      SetAsking {
+        ground,
+        leave_browser,
+      },
+    )
+    .unwrap()
+  };
+  let left = asked(None, true);
+
+  assert_eq!(left.left, ["packages/util/screen.test.ts"]);
+  assert!(!names(&left).iter().any(|name| name.contains("screen")), "{:?}", names(&left));
+
+  let moved = PassedGround {
+    left: left.left.clone(),
+    ..ground(&[])
+  };
+  let next = asked(Some(&moved), false);
+
+  assert!(next.left.is_empty());
+  assert!(names(&next).iter().any(|name| name.contains("screen")), "{:?}", names(&next));
+  assert_eq!(next.steps[0].step.command.last().map(String::as_str), Some("--language"), "{base}");
+}
+
+// Every file a lint or a build is configured by marks the workspace.
+#[test]
+fn a_change_to_a_lint_or_toolchain_file_alone_formats_and_lints_the_workspace() {
+  let dir = service_checkout();
+  let repo = repo(dir.path());
+
+  for file in [".rustfmt.toml", "clippy.toml", ".clippy.toml", "rust-toolchain", "rust-toolchain.toml"] {
+    let planned = plan(&repo, &files(&[file])).unwrap();
+
+    assert!(names(&planned).contains(&DeployStep::CargoLint.name().to_owned()), "{file}");
+  }
+}
+
+// The plan's cargo test step run alone, its runs answered in turn; what the check came to, how many runs it
+// took and the lines of the flaky record.
+fn run_twice(changed: &str, answers: &[(i32, &str)]) -> (Checked, usize, String, Vec<Vec<String>>) {
+  let dir = service_checkout();
+  let repo = repo(dir.path());
+  let data = tempfile::tempdir().unwrap();
+  let mut planned = plan(&repo, &files(&[changed])).unwrap();
+
+  planned.steps.retain(|step| step.name.starts_with("cargo test"));
+  planned.flaky_record = Some(data.path().to_path_buf());
+
+  let commands = std::cell::RefCell::new(Vec::new());
+  let checked = run_check(dir.path(), &planned, &data.path().join("check.log"), &|_, step| {
+    let mut commands = commands.borrow_mut();
+    let (code, output) = answers[commands.len().min(answers.len() - 1)];
+
+    commands.push(step.step.command.clone());
+    ran(code, output)
+  });
+  let record = std::fs::read_to_string(data.path().join("testbed/suite-flaky.jsonl")).unwrap_or_default();
+  let commands = commands.into_inner();
+
+  (checked, commands.len(), record, commands)
+}
+
+const FAILED_ONCE: &str = "test saves ... FAILED\ntest reads ... ok\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\nerror: test failed, to rerun pass `-p part --lib`\nerror: 1 target failed:\n";
+const PASSED: &str =
+  "test saves ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out\n";
+
+// A failed crate test runs once more by name: twice failed blocks, once failed passes and is written down,
+// and nothing runs again where the failures cannot all be named or the change edits their test file.
+#[test]
+fn a_failed_crate_test_runs_once_more_by_name_and_no_other_failure_does() {
+  let (checked, runs, record, commands) = run_twice("part/src/lib.rs", &[(101, FAILED_ONCE), (0, PASSED)]);
+
+  assert_eq!((checked.code, runs), (0, 2), "{:?}", checked.lines);
+  assert!(record.contains("saves"), "{record}");
+  assert!(commands[0].contains(&"--no-fail-fast".to_owned()));
+  assert!(commands[1].ends_with(&["--".to_owned(), "--exact".to_owned(), "saves".to_owned()]));
+
+  let (checked, runs, record, _) = run_twice("part/src/lib.rs", &[(101, FAILED_ONCE)]);
+
+  assert_eq!((checked.code, runs, record.as_str()), (1, 2, ""));
+
+  // A second run that ran none of the names passed nothing.
+  let none = "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out\n";
+
+  assert_eq!(run_twice("part/src/lib.rs", &[(101, FAILED_ONCE), (0, none)]).0.code, 1);
+
+  // A build that failed, and a binary that ended with no result beside one that named its failure.
+  let crashed = FAILED_ONCE.replace(
+    "error: 1 target failed:",
+    "error: test failed, to rerun pass `-p part --test main`\nerror: 2 targets failed:",
+  );
+  // A run ended partway, after one binary had named its failure, never writes Cargo's closing count.
+  let killed = FAILED_ONCE.replace("error: 1 target failed:\n", "");
+
+  for output in ["error[E0425]: cannot find value\n", crashed.as_str(), killed.as_str()] {
+    assert_eq!(run_twice("part/src/lib.rs", &[(101, output), (0, PASSED)]).1, 1, "{output}");
+  }
+
+  let edited = FAILED_ONCE.replace("-p part --lib", "-p service --test service");
+
+  assert_eq!(run_twice("tests/service.rs", &[(101, edited.as_str()), (0, PASSED)]).1, 1);
+}
+
+// The check's test file steps alone over the two-package checkout, their runs answered in turn.
+fn files_twice(changed: &[&str], answers: &[(i32, &str)]) -> (u8, Vec<Vec<String>>, String) {
+  let (dir, _) = checkout();
+  let repo = repo(dir.path());
+  let data = tempfile::tempdir().unwrap();
+  let mut planned = plan(&repo, &files(changed)).unwrap();
+
+  planned.steps.retain(|step| step.tests);
+  planned.flaky_record = Some(data.path().to_path_buf());
+
+  let commands = std::cell::RefCell::new(Vec::new());
+  let checked = run_check(dir.path(), &planned, &data.path().join("check.log"), &|_, step| {
+    if !step.tests {
+      return ran(0, "");
+    }
+
+    let mut commands = commands.borrow_mut();
+    let (code, output) = answers[commands.len().min(answers.len() - 1)];
+
+    commands.push(step.step.command.clone());
+    ran(code, output)
+  });
+  let record = std::fs::read_to_string(data.path().join("testbed/suite-flaky.jsonl")).unwrap_or_default();
+
+  (checked.code, commands.into_inner(), record)
+}
+
+// A failed browser file runs once more as it ran, and a failed step of several files only those its output
+// names, where its counts add up; a test file the change edits is never run again.
+#[test]
+fn a_failed_test_file_runs_once_more_alone_unless_the_change_edits_it() {
+  // The browser file is reached by the change to what it reads; both runs are its own command.
+  let screen = "packages/util/screen.test.ts";
+  let (code, commands, record) = files_twice(&["packages/util/screen.test.ts"], &[(1, ""), (0, "")]);
+
+  assert_eq!((code, commands.len(), record.as_str()), (1, 1, ""), "{screen} edited");
+
+  // Two files in one step: the failed one alone runs again.
+  let two = ["packages/util/numbers.ts", "packages/other/other.ts"];
+  let failed = "packages/util/numbers.test.ts:\n(fail) one\n\n 1 pass\n 1 fail\n";
+  let (code, commands, record) = files_twice(&two, &[(1, failed), (0, "")]);
+
+  assert_eq!((code, commands.len()), (0, 2), "{commands:?}");
+  assert!(commands[1].iter().any(|word| word.ends_with("numbers.test.ts")), "{commands:?}");
+  assert!(!commands[1].iter().any(|word| word.ends_with("other.test.ts")), "{commands:?}");
+  assert!(record.contains("numbers.test.ts"), "{record}");
+
+  // A failure the counts hold beyond the named lines leaves nothing to narrow to.
+  let more = "packages/util/numbers.test.ts:\n(fail) one\n\n 1 pass\n 2 fail\n";
+
+  assert_eq!(files_twice(&two, &[(1, more), (0, "")]).1.len(), 1);
+}
+
+#[test]
+fn a_failed_browser_file_runs_once_more_as_it_ran() {
+  let (dir, _) = checkout();
+  let repo = repo(dir.path());
+  let data = tempfile::tempdir().unwrap();
+  let ask = files(&["packages/util/screen.test.ts"]);
+  let mut planned = plan(&repo, &ask).unwrap();
+
+  planned.steps.retain(|step| step.tests);
+  planned.flaky_record = Some(data.path().to_path_buf());
+  // Reached by the change and not edited by it.
+  planned.changed = vec!["packages/util/numbers.ts".to_owned()];
+
+  let commands = std::cell::RefCell::new(Vec::new());
+  let checked = run_check(dir.path(), &planned, &data.path().join("check.log"), &|_, step| {
+    if !step.tests {
+      return ran(0, "");
+    }
+
+    let mut commands = commands.borrow_mut();
+
+    commands.push(step.step.command.clone());
+    ran(i32::from(commands.len() == 1), "")
+  });
+  let commands = commands.into_inner();
+  let record = std::fs::read_to_string(data.path().join("testbed/suite-flaky.jsonl")).unwrap();
+
+  assert_eq!((checked.code, commands.len()), (0, 2), "{:?}", checked.lines);
+  assert_eq!(commands[0], commands[1]);
+  assert!(record.contains("screen.test.ts"), "{record}");
 }

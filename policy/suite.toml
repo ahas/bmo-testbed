@@ -251,6 +251,9 @@ more = "  … {count} more line(s) in the log"
 earlier = "  … {count} earlier line(s) in the log"
 # A failing check's log kept apart from the next run's: {path} the copy. The copy is named as the log with
 # `kept_mark` before its extension.
+# The browser files a check leaves for a later one, and a step that passed only when run once more.
+left_browser = "left for a later check: {count} browser file(s): {files}"
+flaky = "{name}: passed only when run once more: {what}"
 kept = "failing log kept: {path}"
 kept_mark = "failed"
 # Why the touched test files did not run: {words} what the turn came to.

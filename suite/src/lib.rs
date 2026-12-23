@@ -5,6 +5,7 @@
 pub mod cargo;
 pub mod ceiling;
 pub mod check;
+pub mod check_again;
 pub mod count;
 pub mod crate_tests;
 pub mod crates;
