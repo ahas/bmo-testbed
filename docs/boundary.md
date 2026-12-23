@@ -352,6 +352,7 @@ bmo-testbed toolchain [--json]
 
 ```
 bmo-testbed dependents [--run]
+bmo-testbed dependents --locks --checkout <path>@<commit>...
 ```
 
 - Lists the checkouts in the machine's registry whose declarations name this repository in `upstreams`
@@ -361,6 +362,15 @@ bmo-testbed dependents [--run]
 - Exits 0 where every consumer passed or there is none, 1 where any consumer's suite failed,
   75 where none failed but a consumer's suite did not run, and 2 where the registry or a consumer's
   declaration does not read.
+- **`--locks`** is run once a change has reached its remotes' main, each `--checkout` naming a checkout
+  of it and the commit that main stood at before it. It commits each mended lock onto the main of the
+  repository reading a crate the change touched (`docs/checks.md`, 「The consumer check」): the lock
+  file alone, never forced, built on the remote's main and made again where another commit got there
+  first. A line says each commit pushed or why a lock was not.
+- It takes each such repository's close line, so its caller holds none of them.
+- With `--locks` it exits 0 where every lock that needed a commit has it, 1 where one was not pushed
+  or could not be mended, 75 where a line or the consumers folder was not had, and 2 where a
+  `--checkout` does not read or names no commit.
 
 ### `count`
 

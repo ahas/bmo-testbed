@@ -630,6 +630,8 @@
   not be made, always fail.
 - **The record holds the worse of the two:** a checkout's run that passed is written failed where a consumer
   blocks, and not run where the consumers were not all built.
+- A lock the check mends is not committed by it. Once the change is on main, `dependents --locks`
+  commits it onto that repository's main (`docs/boundary.md`, 「`dependents`」).
 
 ## Imports a move left behind
 

@@ -56,3 +56,15 @@ unparsed = "it does not read as a lock"
 unparsed_reference = "a changed repository's lock does not read as a lock"
 moved = "it would move locked packages: {names}"
 off_reference = "{name} {version} would enter it, and the changed repositories' locks hold no version to take in its place"
+
+# `dependents --locks`: each consumer's mended lock committed onto its remote's main.
+[locks]
+# How often a push another commit got ahead of is made again on the new main.
+attempts = 3
+message = "Follow the lock entries of {repositories}"
+no_since = "dependents: {word} names no commit after an @: the lock commits follow the change made since it"
+none = "locks: no consumer's lock needs a commit"
+pushed = "locks: {name}: pushed {commit}: {lock}"
+current = "locks: {name}: its main already holds the lock it needs"
+left = "locks: {name}: not pushed: {why}"
+unfetched = "its remote could not be fetched"

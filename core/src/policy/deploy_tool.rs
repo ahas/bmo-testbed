@@ -61,6 +61,7 @@ pub struct Lines {
   pub waiting_unread: String,
   pub waiting_passed: String,
   pub waiting_held: String,
+  pub waiting_lock: String,
   pub waiting_empty: String,
   pub cancel_none: String,
   pub cancel_carried: String,

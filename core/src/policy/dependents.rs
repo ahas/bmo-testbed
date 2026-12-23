@@ -60,11 +60,25 @@ pub struct MendWords {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct LockWords {
+  pub attempts: usize,
+  pub message: String,
+  pub no_since: String,
+  pub none: String,
+  pub pushed: String,
+  pub current: String,
+  pub left: String,
+  pub unfetched: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Dependents {
   pub registry: String,
   pub lines: LineWords,
   pub consumers: ConsumerWords,
   pub mend: MendWords,
+  pub locks: LockWords,
 }
 
 super::part!(pub DEPENDENTS: Dependents = "dependents.toml");

@@ -770,7 +770,10 @@ flowchart TD
   declaration reads and deploys, whose deploy record names a live commit, and whose main branch's head
   (`docs/declaration.md`, 「The main branch's head」, the remote asked first) is neither that commit nor
   carried by it, that head waits. A head a rollback holds back, the commit the rollback left or one it
-  carries (「The deployment line」), does not wait, and is passed over with a line saying so. A repository the
+  carries (「The deployment line」), does not wait, and is passed over with a line saying so. Nor does a head
+  that differs from the live commit in the root `Cargo.lock` alone with no locked registry or git package
+  moved, a lock that only followed what the repository builds against (`docs/checks.md`, 「The consumer
+  check」): it goes live with the next change. A repository the
   registry lists under one name in more than one
   checkout is passed over, said as `testbed/deploy` refuses it. A repository with no live release is
   never put live by it: adding a service to the machine is `install --add`, the owner's alone.

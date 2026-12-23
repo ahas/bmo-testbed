@@ -1,15 +1,22 @@
 //! The `dependents` verb (docs/suite.md, 「The dependents of a major change」; docs/boundary.md, 「The
 //! verbs」): the checkouts whose own declarations name this repository as an upstream, listed, and with `--run`
-//! each consumer's suite run in turn through the suite runner.
+//! each consumer's suite run in turn through the suite runner. With `--locks` it commits the mended locks of a
+//! landed change's consumers instead (`consumers`).
+
+use std::sync::atomic::AtomicBool;
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
+use bmo_testbed_suite::consumers::Changed;
 use bmo_testbed_suite::dependents::{FaultKind, consumers, registry_path};
 use bmo_testbed_suite::run::{SuiteAsk, run};
 
+use crate::check::{checkout_word, read_checkouts};
+use crate::consumers::{ConsumerAsk, mend_consumers};
+use crate::own::called_from;
 use crate::recorded::suite_record;
 use crate::words::{BINARY, DependentsArgs};
 
@@ -37,12 +44,53 @@ impl DependentsEnded {
 /// `dependents`: its code, and every line on standard output; a suite's own lines go to standard error as the
 /// suite verb writes them.
 pub fn dependents(args: &DependentsArgs) -> u8 {
+  if args.locks {
+    return locks(&args.checkouts);
+  }
+
   let repo = match crate::suite::repository() {
     Ok(repo) => repo,
     Err(code) => return code,
   };
 
   ended(&repo, args.run).code
+}
+
+// `dependents --locks`: the lines of what was pushed on standard output, progress on standard error.
+fn locks(words: &[String]) -> u8 {
+  let base = called_from();
+
+  if let Some(word) = words.iter().find(|word| checkout_word(word, &base).1.is_none()) {
+    eprintln!("{}", fill_marks(&DEPENDENTS.locks.no_since, &[("word", word)]));
+    return REFUSED_EXIT_CODE;
+  }
+
+  let read = match read_checkouts(words, &base) {
+    Ok(read) => read,
+    Err(line) => {
+      eprintln!("{line}");
+      return REFUSED_EXIT_CODE;
+    }
+  };
+  let changed: Vec<Changed> = read
+    .into_iter()
+    .map(|(repo, since)| Changed {
+      name: repo.name(),
+      head: since.clone(),
+      base: since,
+      checkout: repo.root,
+    })
+    .collect();
+  let ended = mend_consumers(&ConsumerAsk {
+    changed: &changed,
+    data_root: &data_root(),
+    env: &bmo_testbed_core::turn::process_env(),
+    say: &|line| eprintln!("{line}"),
+    stop: &AtomicBool::new(false),
+  });
+
+  ended.lines.iter().for_each(|line| println!("{line}"));
+  ended.code
 }
 
 /// The verb's work in `repo`, so a deployment's gate asks the same one without reading the checkout again.

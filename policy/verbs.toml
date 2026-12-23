@@ -116,12 +116,16 @@ flags come before its words.
 --json        one command run on standard output once the run has ended, its log the run's own"""
 dependents = """
 usage: {verb} dependents [--run]
+       {verb} dependents --locks --checkout <path>@<commit>...
 
 Lists the checkouts on this machine whose declarations name the repository it is run in among their
 upstreams, each by its declared name and root (docs/suite.md, 「The dependents of a major change」).
 
 --run  run each consumer's suite in turn through the suite runner, one repository at a time in the wide
        lane, and end non-zero where one failed
+--locks      after the change of the named checkouts reached their remotes' main, commit each mended lock of
+             the repositories reading a crate it touched onto their remotes' main
+--checkout   a checkout of that change, and the commit its main stood at before it; named again for each
 """
 passed = """
 usage: {verb} passed [--commit <sha>] [--check] [--json]

@@ -3,6 +3,7 @@
 //! one call, each through `testbed/deploy`'s own start; every deployment started first, then each followed to
 //! its end.
 
+use bmo_testbed_core::cargo_lock::moved_externals;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::policy::deploy_tool::DEPLOY_TOOL;
@@ -50,6 +51,24 @@ fn carries(repo: &Repository, ground: &Ground, later: &str, earlier: &str) -> bo
     .is_ok_and(|ran| ran.status.success())
 }
 
+// Whether the root lock is all that differs between the two commits and no locked package from a registry or a
+// git source moved: a lock that only followed what the repository builds against. Anything unread says no.
+fn only_lock_followed(repo: &Repository, ground: &Ground, live: &str, head: &str) -> bool {
+  let said = |args: &[&str]| {
+    let ran = ground.command("git").args(args).current_dir(&repo.root).output().ok()?;
+
+    ran.status.success().then(|| String::from_utf8_lossy(&ran.stdout).into_owned())
+  };
+  let lock = |commit: &str| said(&["show", &format!("{commit}:Cargo.lock")]);
+
+  said(&["diff", "--name-only", "--no-renames", live, head])
+    .is_some_and(|files| files.trim() == "Cargo.lock")
+    && lock(live)
+      .zip(lock(head))
+      .and_then(|(before, after)| moved_externals(&before, &after))
+      .is_some_and(|moved| moved.is_empty())
+}
+
 // Where the repository of the name stands, read from the one checkout the registry names for it.
 fn stands(name: &str, ground: &Ground, dry_run: bool) -> Stands {
   let said = &DEPLOY_TOOL.lines;
@@ -86,6 +105,13 @@ fn stands(name: &str, ground: &Ground, dry_run: bool) -> Stands {
     return Stands::Said(fill_marks(
       &said.waiting_held,
       &[("repository", &repository), ("live", &live), ("held", held), ("head", &head)],
+    ));
+  }
+
+  if only_lock_followed(&repo, ground, &live, &head) {
+    return Stands::Said(fill_marks(
+      &said.waiting_lock,
+      &[("repository", &repository), ("live", &live), ("head", &head)],
     ));
   }
 

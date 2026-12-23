@@ -95,6 +95,7 @@ waiting_unread = "passed over: the checkouts whose declaration does not read: {c
 waiting_passed = "passed over: {why}"
 # A head a rollback holds back: {held} the commit the rollback took the repository back from.
 waiting_held = "{repository}: passed over: a rollback took it back to {live} from {held}, and its main branch's head {head} is that commit or one it carries; a commit newer than {held} on the main branch is laid by the next call"
+waiting_lock = "{repository}: nothing waits: only Cargo.lock differs between {live}, the commit live, and the head {head}, and no locked package moved"
 waiting_empty = "the checkout registry {path} lists no repository deployed on this machine, so nothing waits"
 # What `deploy_cancel` says (docs/deploy.md, 「A waiting deployment cancelled: `deploy_cancel`」): {repository} and
 # {commit} the deployment asked for, {unit} its unit, {by} and {why} who cancelled it and why, {said} what the verb

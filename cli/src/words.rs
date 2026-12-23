@@ -416,6 +416,12 @@ pub struct SuiteArgs {
 pub struct DependentsArgs {
   #[arg(long)]
   pub run: bool,
+  /// Commit each consumer's mended lock onto its main, after the change named by `--checkout` landed.
+  #[arg(long, conflicts_with = "run", requires = "checkouts")]
+  pub locks: bool,
+  /// A checkout of the landed change and the commit its main stood at before it; named again for each.
+  #[arg(long = "checkout", value_name = "PATH@REV", requires = "locks")]
+  pub checkouts: Vec<String>,
 }
 
 /// `passed`: the passed run of the whole suite on a commit that this machine's record holds.

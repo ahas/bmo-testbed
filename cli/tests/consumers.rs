@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::stand::{Ran, checkout, git, ran, testbed};
+use crate::stand::{Ran, checkout, git, install, ran, testbed};
 
 const POINT: &str = "pub struct Point {\n    pub x: u32,\n}\n";
 
@@ -179,4 +179,89 @@ fn a_lock_missing_its_dependency_lines_is_mended_and_passes() {
   assert!(done.out.contains("consumers: ok app"), "{}", done.out);
   // The consumer's own checkout is never written.
   assert_eq!(git(&app, &["status", "--porcelain"]), "");
+}
+
+// `app` given a remote its main is pushed to, and the lock there missing its dependency lines; the change of
+// `shared` then on its main.
+fn landed_over_a_stale_lock(dir: &Path) -> (String, PathBuf, PathBuf) {
+  let base = machine(dir);
+  let app = dir.join("app");
+  let origin = dir.join("app.git");
+
+  git(&app, &["config", "user.name", "Test"]);
+  git(&app, &["config", "user.email", "test@example.com"]);
+  write(&app, "Cargo.lock", &locked(&[("app", &[]), ("used", &[])]));
+  committed(&app);
+  git(dir, &["init", "-q", "--bare", "-b", "main", "app.git"]);
+  git(&app, &["remote", "add", "origin", &origin.to_string_lossy()]);
+  git(&app, &["push", "-q", "origin", "main"]);
+  changed(dir, "used/src/lib.rs", &format!("{POINT}\npub fn added() {{}}\n"));
+  git(&dir.join("shared"), &["branch", "-f", "main", "HEAD"]);
+  (base, app, origin)
+}
+
+fn locks(dir: &Path, base: &str) -> Ran {
+  let word = format!(".@{base}");
+
+  ran(
+    testbed(&dir.join("shared"), &dir.join("data"), &["dependents", "--locks", "--checkout", &word])
+      .env("BMO_CARGO_TARGET_DIR", dir.join("target")),
+  )
+}
+
+#[test]
+fn a_stale_lock_is_committed_onto_the_new_main_of_its_consumer() {
+  let (_held, dir) = scratch();
+  let (base, app, origin) = landed_over_a_stale_lock(&dir);
+
+  // A commit this machine alone holds is not pushed with the lock.
+  write(&app, "mine.txt", "mine");
+
+  let unpushed = committed(&app);
+
+  // The remote takes another commit while the first lock commit is on its way, and refuses that one.
+  install(
+    "#!/bin/sh\n[ -e refused ] && exit 0\ntouch refused\nunset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\n\
+     other=$(git -c user.name=Other -c user.email=other@example.com commit-tree -p main -m other 'main^{tree}')\n\
+     git update-ref refs/heads/main \"$other\"\nexit 1\n",
+    &origin.join("hooks/pre-receive"),
+  );
+
+  let done = locks(&dir, &base);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(done.out.contains("locks: app: pushed "), "{}", done.out);
+  assert_eq!(
+    git(&origin, &["log", "-2", "--format=%s", "main"]),
+    "Follow the lock entries of shared\nother"
+  );
+  assert_eq!(git(&origin, &["diff", "--name-only", "main~1", "main"]), "Cargo.lock");
+  assert!(!git(&origin, &["rev-list", "main"]).contains(&unpushed));
+}
+
+#[test]
+fn a_lock_that_needs_nothing_gets_no_commit_and_a_refused_push_is_said() {
+  let (_held, dir) = scratch();
+  let (base, app, origin) = landed_over_a_stale_lock(&dir);
+
+  install("#!/bin/sh\nexit 1\n", &origin.join("hooks/pre-receive"));
+
+  let stood = git(&origin, &["rev-parse", "main"]);
+  let refused = locks(&dir, &base);
+
+  assert_eq!(refused.code, 1, "{}\n{}", refused.out, refused.err);
+  assert!(refused.out.contains("locks: app: not pushed: "), "{}", refused.out);
+  assert_eq!(git(&origin, &["rev-parse", "main"]), stood);
+
+  write(&app, "Cargo.lock", &locked(&[("app", &["used"]), ("used", &[])]));
+  committed(&app);
+  std::fs::remove_file(origin.join("hooks/pre-receive")).unwrap();
+  git(&app, &["push", "-q", "origin", "main"]);
+
+  let current = git(&origin, &["rev-parse", "main"]);
+  let done = locks(&dir, &base);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(done.out.contains("locks: no consumer's lock needs a commit"), "{}", done.out);
+  assert_eq!(git(&origin, &["rev-parse", "main"]), current);
 }

@@ -141,7 +141,7 @@ pub fn checkout_word<'a>(word: &'a str, base: &Path) -> (&'a str, Option<&'a str
 // Every `--checkout` read before anything runs: its repository at its top level and the commit its change is
 // read since, the since named or its merge base with its declared main; the line saying which word does not
 // read where one does not.
-fn read_checkouts(words: &[String], base: &Path) -> Result<Vec<(Repository, String)>, String> {
+pub(crate) fn read_checkouts(words: &[String], base: &Path) -> Result<Vec<(Repository, String)>, String> {
   let said = &VERBS.check;
   let mut read: Vec<(Repository, String)> = Vec::with_capacity(words.len());
 

@@ -129,3 +129,66 @@ fn a_waiting_head_is_deployed_through_the_verb_and_what_it_came_to_answered() {
   assert_eq!(logged(dir.path(), "cwd").trim(), job.to_string_lossy());
   assert_eq!(logged(dir.path(), "harness"), "none none");
 }
+
+// `job` live at its first commit, and `changes` committed and pushed past it.
+fn moved_past_live(dir: &Path, changes: &[(&str, &str)]) -> (PathBuf, PathBuf) {
+  let (job, _) = repository(dir, "job", "bmo-job", 1, None);
+
+  write(&job.join("Cargo.lock"), &lock("1.0.0", ""));
+  git(&job, &["add", "."]);
+  git(&job, &["commit", "-q", "-m", "lock"]);
+  write(
+    &record_path(dir, "job"),
+    &record(&git(&job, &["rev-parse", "HEAD"]), "Work", "Because", "2026-11-01T10:00:00"),
+  );
+
+  for (file, text) in changes {
+    write(&job.join(file), text);
+  }
+
+  git(&job, &["add", "."]);
+  git(&job, &["commit", "-q", "-m", "moved"]);
+  git(&job, &["push", "-q", "origin", "HEAD:main"]);
+
+  (registry(dir, &[&job]), job)
+}
+
+// A lock with one package from a registry at `version`, the repository's own naming `dependencies`.
+fn lock(version: &str, dependencies: &str) -> String {
+  format!(
+    "version = 4\n\n[[package]]\nname = \"job\"\nversion = \"0.1.0\"\n{dependencies}\n[[package]]\nname = \"held\"\nversion = \"{version}\"\nsource = \"registry+https://example.com/index\"\n"
+  )
+}
+
+// "a main that only follows the lock entries of what it builds against does not wait"
+#[test]
+fn a_main_that_only_followed_its_lock_does_not_wait() {
+  let followed = lock("1.0.0", "dependencies = [\n \"held\",\n]\n");
+  let raised = lock("1.1.0", "");
+
+  for (changes, waits) in [
+    (vec![("Cargo.lock", followed.as_str())], false),
+    (vec![("Cargo.lock", raised.as_str())], true),
+    (vec![("Cargo.lock", followed.as_str()), ("work.txt", "more")], true),
+  ] {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let (at, _) = moved_past_live(dir.path(), &changes);
+
+    testbed(&bin, "exit 0");
+
+    let answer = tool(
+      &call_of("testbed/deploy_waiting", json!({ "why": "Batch", "dry_run": true })).to_string(),
+      &env(dir.path(), &bin, &at),
+    )
+    .answer();
+    let said = text(&answer);
+    let expected = if waits {
+      "bmo-job: waits: "
+    } else {
+      "bmo-job: nothing waits: only Cargo.lock differs"
+    };
+
+    assert!(said.starts_with(expected), "{changes:?}: {said}");
+  }
+}

@@ -55,6 +55,47 @@ impl<'a> MainBranch<'a> {
     }
   }
 
+  /// The main branch as the remote is known to hold it, which a commit pushed there stands on; the head where
+  /// the repository has no remote.
+  pub fn published_head(&self) -> Result<String, String> {
+    let Some(remote) = self.remote() else {
+      return self.head();
+    };
+
+    self
+      .commit(&self.tracking(&remote))
+      .ok_or_else(|| fill_marks(&MAIN_BRANCH.absent, &[("main", self.name)]))
+  }
+
+  /// `commit` pushed onto the remote's main branch, never forced, with no prompt for credentials and a
+  /// transfer that stalls ended; what git said where it was not taken.
+  pub fn push(&self, commit: &str) -> Result<(), String> {
+    let remote = self
+      .remote()
+      .ok_or_else(|| fill_marks(&MAIN_BRANCH.no_remote, &[("main", self.name)]))?;
+    let stall = MAIN_BRANCH.stall_seconds.to_string();
+    let pushed = self
+      .git(&[
+        "-c",
+        "http.lowSpeedLimit=1",
+        "-c",
+        &format!("http.lowSpeedTime={stall}"),
+        "push",
+        "--quiet",
+        &remote,
+        &format!("{commit}:refs/heads/{}", self.name),
+      ])
+      .env("GIT_TERMINAL_PROMPT", "0")
+      .output()
+      .map_err(|why| why.to_string())?;
+
+    if pushed.status.success() {
+      Ok(())
+    } else {
+      Err(String::from_utf8_lossy(&pushed.stderr).split_whitespace().collect::<Vec<_>>().join(" "))
+    }
+  }
+
   /// The head: of the local branch and the remote-tracking branch, the one that holds the other, or the one
   /// that stands. The refusal saying why there is none, where neither stands or the two have parted.
   pub fn head(&self) -> Result<String, String> {

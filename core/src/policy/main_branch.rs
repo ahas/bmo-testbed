@@ -9,6 +9,7 @@ pub struct MainBranchPolicy {
   pub remote: String,
   pub stall_seconds: u64,
   pub absent: String,
+  pub no_remote: String,
   pub parted: String,
 }
 
