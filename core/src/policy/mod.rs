@@ -19,6 +19,7 @@ pub mod events;
 pub mod install;
 pub mod lanes;
 pub mod main_branch;
+pub mod measures;
 pub mod nightly;
 pub mod plugin;
 pub mod prune;

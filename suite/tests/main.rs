@@ -8,6 +8,7 @@ mod crate_tests;
 mod crates;
 mod dependents;
 mod log;
+mod measures;
 mod moved_imports;
 mod moved_siblings;
 mod once_more;

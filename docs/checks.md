@@ -447,6 +447,14 @@
   compiler error with its place; where no language names anything, its last lines. As many lines stand as
   the policy names, and those left to the log are counted in a line of their own. The failing test files'
   own step is the `log` verb's to name.
+- **A file past the measure of a file's length is told, and fails nothing.** The measure is the policy's
+  number of lines, something to judge by and no cap. A code file the change names that holds more lines than
+  it, and more than it did at the commit the change is read since (the default one where files are given),
+  gets a line opening `notice: ` with its path and both counts, the longest first, as many as the policy
+  names and the rest counted. A renamed file is held to what it was under its old name, and a new one to
+  none. Generated files, told by a mark in their first lines, vendored folders, recorded input and
+  submodules are left out; a since this checkout's history does not hold tells nothing. The lines stand in
+  the log too, before the `failing log kept:` and `log:` lines, and change no outcome, exit code or member.
 - **A failing check's log is kept apart** beside the log, named as the log is with `failed` before its
   extension. The check says where it is kept on a line before the log's own last line. A placed change
   check keeps it on the machine it ran on, and its lines, which come back, carry what failed and that path;

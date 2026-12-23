@@ -13,6 +13,7 @@ pub mod fence;
 pub mod files;
 pub mod imports;
 pub mod log;
+pub mod measures;
 pub mod moved_imports;
 pub mod moved_siblings;
 pub mod once_more;

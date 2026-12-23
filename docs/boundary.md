@@ -496,6 +496,8 @@ bmo-testbed check dashes <file…> [--write]
   its `log:` line naming the copy (「The placed machine」). Under a failing step it prints
   what failed in that step's output, and a failing check's log is kept apart beside the log, its path on a
   line opening `failing log kept:` before the last line, `log:` (`docs/checks.md`, 「The change check」).
+  A code file the change took or grew past the measure of a file's length is named on a line opening
+  `notice: ` ahead of those two, which changes no exit code and no member.
 - **`--checkout`**, given once or more, is the change check over several checkouts (`docs/checks.md`,
   「The change check over several checkouts」): each checkout read from the directory the verb runs in, its
   since after an `@` where given, each planned by its own declaration, the steps that read the tree alone run

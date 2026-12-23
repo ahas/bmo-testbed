@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use bmo_testbed_core::declaration::{Repository, Test, glob_matches};
 use bmo_testbed_core::languages::{LANGUAGES, failures_of_log, tally_of_log};
 use bmo_testbed_core::logs::{logs_dir, run_stamp};
+use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
@@ -24,6 +25,7 @@ use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 use sha2::{Digest, Sha256};
 
 use crate::cargo::cargo_verb_line;
+use crate::measures::{GrownFile, grown_files};
 use crate::own_binary::testbed_line;
 use crate::run::{browser_file, file_groups, limit_words, script_runner};
 use crate::selection::{ChangedPaths, changed_paths, tracked_paths};
@@ -59,6 +61,8 @@ pub struct CheckPlan {
   pub changed: Vec<String>,
   pub touched: Touched,
   pub steps: Vec<Step>,
+  /// The files the change took or grew past the measure of a file's length.
+  pub grown: Vec<GrownFile>,
 }
 
 fn git(root: &Path, args: &[&str]) -> Option<String> {
@@ -278,8 +282,8 @@ fn file_steps(
 /// The steps a change owes, in the order they run: what it changes is the files `ask` names, or every path
 /// changed since its commit.
 pub fn plan(repo: &Repository, ask: &CheckAsk) -> Result<CheckPlan, String> {
+  let since = ask.since.clone().unwrap_or_else(|| default_since(repo));
   let (from, changed) = if ask.files.is_empty() {
-    let since = ask.since.clone().unwrap_or_else(|| default_since(repo));
     // A base this checkout's history does not hold narrows nothing: every tracked path counts as changed.
     let changed = match changed_paths(&repo.root, &since)? {
       ChangedPaths::Paths(changed) => changed,
@@ -290,6 +294,7 @@ pub fn plan(repo: &Repository, ask: &CheckAsk) -> Result<CheckPlan, String> {
   } else {
     (fill_shown(&SUITE.check.given, &[("count", &ask.files.len())]), ask.files.clone())
   };
+  let grown = grown_files(&repo.root, &since, &changed)?;
   let touched = touched(repo, &changed);
   let mut steps: Vec<Step> = static_steps(repo, Some(&changed)).into_iter().map(of).collect();
   let database: Vec<(String, String)> = if repo.declaration.test.database.is_some() {
@@ -336,6 +341,7 @@ pub fn plan(repo: &Repository, ask: &CheckAsk) -> Result<CheckPlan, String> {
     changed,
     touched,
     steps,
+    grown,
   })
 }
 
@@ -492,8 +498,9 @@ impl<'a> CheckGoing<'a> {
     }
   }
 
-  /// The check ended: where test files ran the `log` verb's reading of the log, a failing check's log kept
-  /// apart from the next run, and the log's own line, each said; what the check came to.
+  /// The check ended: where test files ran the `log` verb's reading of the log, the notices of what the change
+  /// grew past a measure, a failing check's log kept apart from the next run, and the log's own line, each
+  /// said; what the check came to.
   pub fn finish(&mut self, run: &dyn Fn(&Path, &Step) -> TimedRun, say: &mut dyn FnMut(&str)) -> Checked {
     let words = &SUITE.check;
 
@@ -509,6 +516,8 @@ impl<'a> CheckGoing<'a> {
         self.said(say, line);
       }
     }
+
+    self.notices(say);
 
     // The next run of the checkout writes the log afresh, so a failing one is kept apart until another fails.
     if !self.failed.is_empty() {
@@ -529,6 +538,39 @@ impl<'a> CheckGoing<'a> {
       code: u8::from(!failed.is_empty()),
       failed,
     }
+  }
+
+  // Said and logged, and nothing of the verdict: a measure is no limit.
+  fn notices(&mut self, say: &mut dyn FnMut(&str)) {
+    let measures = &*MEASURES;
+    let limit = measures.numbers.file_lines;
+    let grown = &self.plan.grown;
+    let mut lines: Vec<String> = grown
+      .iter()
+      .take(measures.numbers.file_notices)
+      .map(|one| {
+        fill_shown(
+          &measures.words.grown_file,
+          &[("path", &one.path), ("lines", &one.lines), ("before", &one.before), ("limit", &limit)],
+        )
+      })
+      .collect();
+    let more = grown.len().saturating_sub(measures.numbers.file_notices);
+
+    if more > 0 {
+      lines.push(fill_shown(&measures.words.more_files, &[("count", &more), ("limit", &limit)]));
+    }
+
+    if lines.is_empty() {
+      return;
+    }
+
+    for line in lines {
+      self.written.push_str(&format!("{line}\n"));
+      self.said(say, line);
+    }
+
+    let _ = std::fs::write(&self.log, &self.written);
   }
 
   fn said(&mut self, say: &mut dyn FnMut(&str), line: String) {

@@ -29,8 +29,8 @@ pub fn checkout_files_where(root: &Path, wanted: impl Fn(&str) -> bool) -> Vec<S
     .collect()
 }
 
-// Whether a path has a folder of the name among its folders.
-fn under(path: &str, folder: &str) -> bool {
+/// Whether a path has a folder of the name among its folders.
+pub fn under(path: &str, folder: &str) -> bool {
   path.split('/').rev().skip(1).any(|part| part == folder)
 }
 

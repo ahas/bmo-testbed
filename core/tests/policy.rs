@@ -14,6 +14,7 @@ use bmo_testbed_core::policy::events::EVENTS;
 use bmo_testbed_core::policy::install::INSTALL;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::main_branch::MAIN_BRANCH;
+use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::nightly::NIGHTLY;
 use bmo_testbed_core::policy::plugin::PLUGIN;
 use bmo_testbed_core::policy::prune::PRUNE;
@@ -57,6 +58,7 @@ fn every_part_reads_as_its_type() {
   LazyLock::force(&SUPERVISE);
   LazyLock::force(&WAIT);
   LazyLock::force(&CONSOLE);
+  LazyLock::force(&MEASURES);
 
   assert_eq!(ANSWER.ceiling_chars, 30_000);
   assert_eq!(SUITE.lines.mark, "suite:");

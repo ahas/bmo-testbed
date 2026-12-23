@@ -7,6 +7,7 @@ use std::path::Path;
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
+use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_suite::check::{
@@ -1138,4 +1139,46 @@ fn a_test_file_declared_to_read_a_changed_path_runs_though_it_imports_none() {
 
   assert_eq!(reached.touched.tests, ["packages/util/labels.test.ts"]);
   assert!(elsewhere.touched.tests.is_empty(), "{:?}", elsewhere.touched.tests);
+}
+
+// "a file the change took past the measure is told as a notice, which changes neither the verdict nor what the
+// last lines are"
+#[test]
+fn a_file_grown_past_the_measure_is_told_and_fails_nothing() {
+  let (dir, base) = checkout();
+  let log = dir.path().join("check.log");
+  let limit = MEASURES.numbers.file_lines;
+
+  write(dir.path(), "packages/util/numbers.ts", &"export {};\n".repeat(limit + 1));
+
+  let planned = plan(
+    &repo(dir.path()),
+    &CheckAsk {
+      since: Some(base),
+      files: vec![],
+    },
+  )
+  .unwrap();
+  let notice = fill_shown(
+    &MEASURES.words.grown_file,
+    &[
+      ("path", &"packages/util/numbers.ts"),
+      ("lines", &(limit + 1)),
+      ("before", &1),
+      ("limit", &limit),
+    ],
+  );
+  let passed = run_check(dir.path(), &planned, &log, &|_, _| ran(0, "fine\n"));
+
+  assert_eq!(passed.code, 0, "{:?}", passed.lines);
+  assert!(passed.lines.contains(&notice), "{:?}", passed.lines);
+  assert_eq!(passed.lines.last().unwrap(), &fill_shown(&SUITE.check.log, &[("path", &log.display())]));
+  assert!(std::fs::read_to_string(&log).unwrap().contains(&notice));
+
+  let failed = run_check(dir.path(), &planned, &log, &|_, _| ran(1, "broken\n"));
+  let at = |line: &str| failed.lines.iter().position(|one| one == line).unwrap();
+  let kept = fill_shown(&SUITE.check.kept, &[("path", &kept_log(&log).display())]);
+
+  assert!(at(&notice) < at(&kept), "{:?}", failed.lines);
+  assert!(std::fs::read_to_string(kept_log(&log)).unwrap().contains(&notice));
 }
