@@ -3539,9 +3539,9 @@ fn a_set_of_checkouts_is_placed_as_one_run_laid_as_here_and_waits_in_a_full_plac
   );
 }
 
-// "A checkout of the repository holding the shared versions that any checkout of the set declares is known once,
-// by the registry's copy": a worker's copy that only an undeclaring checkout reads is laid and not listed, while
-// a second repository registered under the name is still refused.
+// "a shared repository any checkout of the set declares is known once, by the registry's copy": a worker's copy
+// that an undeclaring checkout reads, or that is itself sent in the set, is laid and not listed, while a second
+// repository registered under the name is still refused.
 #[test]
 fn a_set_knows_the_shared_repository_by_one_copy_whichever_checkout_declares_it() {
   let dir = tempfile::tempdir().unwrap();
@@ -3580,6 +3580,24 @@ fn a_set_knows_the_shared_repository_by_one_copy_whichever_checkout_declares_it(
   assert!(known.contains(&there("shared").as_str()), "{known:?}");
   assert!(!known.contains(&there("shared-w2").as_str()), "{known:?}");
   assert!(dir.join("bench/shared-w2/testbed.toml").is_file(), "the build reads the worker's copy");
+
+  let with_copy = on_machine(
+    &alpha,
+    &dir,
+    &["check", "--checkout", ".", "--checkout", "../beta", "--checkout", "../shared-w2"],
+  );
+  let handed = std::fs::read_to_string(&lines).unwrap();
+  let words = shlex::split(handed.lines().last().unwrap()).unwrap();
+  let known: Vec<&str> = words
+    .windows(2)
+    .filter(|pair| pair[0] == "--checkout")
+    .map(|pair| pair[1].as_str())
+    .collect();
+
+  assert_eq!(with_copy.code, 0, "{}\n{}", with_copy.out, with_copy.err);
+  assert!(words.iter().any(|word| word.starts_with("../shared-w2@")), "{words:?}");
+  assert!(known.contains(&there("shared").as_str()), "{known:?}");
+  assert!(!known.contains(&there("shared-w2").as_str()), "{known:?}");
 
   checkout(&other, "testbed = 0\nname = \"shared-base\"\n");
   std::fs::write(
