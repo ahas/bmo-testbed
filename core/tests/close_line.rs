@@ -78,18 +78,20 @@ fn close(setting: &Value) -> Value {
     ],
   );
   let mut stretch = WideStretch::new(next, String::new(), &quiet);
+  let testbed = PathBuf::from(setting["testbed"].as_str().unwrap());
   let mut steps = Vec::new();
 
   for step in setting["steps"].as_array().unwrap() {
-    let step_asked = now_ms();
-
     assert!(stretch.ready());
 
     let began = now_ms();
+    let me = i64::from(std::process::id());
+    // When this step stood in the lane's line, as its holder record says.
+    let stood = read_queue(&testbed).holders.iter().find(|holder| holder.pid == me).unwrap().asked;
 
     sleep_ms(step["holdMs"].as_u64().unwrap());
     stretch.release();
-    steps.push(json!({ "command": step["command"], "asked": step_asked, "began": began }));
+    steps.push(json!({ "command": step["command"], "asked": stood, "began": began }));
     sleep_ms(step["gapMs"].as_u64().unwrap());
   }
 

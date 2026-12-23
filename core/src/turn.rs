@@ -634,9 +634,10 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
   let front = stands_at_front(env);
   let next = stands_next(env);
   let notice = ask.notice_seconds.unwrap_or(LANES.numbers.notice_seconds as f64);
-  let asked = now_ms();
   let me = i64::from(std::process::id());
   let peaks = PeakRecord::of(env, &ask.checkout, &ask.command);
+  // Read after the record, which asks git, so the moment asked is the moment the ticket stands in line.
+  let asked = now_ms();
   let entry = TurnEntry {
     scope: scope_of(env),
     checkout: ask.checkout.clone(),
