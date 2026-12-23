@@ -504,6 +504,22 @@ fn a_later_check_stands_on_the_checkout_s_pass_unless_asked_whole_or_placed() {
   let placed = check(&["--ground", handed], true);
 
   assert!(placed.contains("over the pass on handed") && !stepped(&placed), "{placed}");
+
+  // A pass under another toolchain is nothing to stand on, and a pass under this one is.
+  let other = dir.join("cargo-home");
+
+  std::fs::create_dir_all(other.join("bin")).unwrap();
+  std::os::unix::fs::symlink("/bin/echo", other.join("bin").join("rustc")).unwrap();
+
+  let under_other = || {
+    let done = ran(testbed(&alpha, &data, &["check", "--checkout", "."]).env("CARGO_HOME", &other));
+
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    done.out
+  };
+
+  assert!(stepped(&under_other()));
+  assert!(!stepped(&under_other()));
 }
 
 // A set's check reads every line's language though its declaration enables none, and what it leaves out of
@@ -889,4 +905,25 @@ fn a_moved_sibling_library_owes_the_steps_again() {
   let moved = checked();
 
   assert!(moved.contains("ok alpha-step"), "{moved}");
+
+  // Changes and untracked files left in the sibling are told by their content: the same ones keep the pass, and
+  // a changed one owes the steps.
+  std::fs::create_dir_all(beta.join("package/dist")).unwrap();
+
+  for (file, text) in [
+    ("package/dist/built", "one"),
+    ("package/dist/built", "two"),
+    ("src/lib.rs", "pub fn one() {}\n"),
+    ("src/lib.rs", "pub fn two() {}\n"),
+  ] {
+    std::fs::write(beta.join(file), text).unwrap();
+
+    let changed = checked();
+
+    assert!(changed.contains("ok alpha-step"), "{file} {text}: {changed}");
+
+    let left = checked();
+
+    assert!(!left.contains("ok alpha-step"), "{file} {text}: {left}");
+  }
 }

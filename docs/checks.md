@@ -527,7 +527,9 @@
   there too.
 - **A checkout that passed before is checked over that pass.** Its pass is its newest run of kind `check`
   in this machine's record that passed from a clean tree with no untracked file and told the trees outside
-  it that its build reads by a path. A step runs only where both the change since the checkout's since and
+  it that its build reads by a path. A tree outside is told by its commit and, where it holds changes or
+  untracked files, by their content. A pass under other toolchains than the checkout's now (`docs/boundary.md`,
+  「`toolchain`」), or one that recorded none, is no pass to stand on. A step runs only where both the change since the checkout's since and
   the paths that differ from the passed commit, the working tree's own with them, reach it; a path of the
   change that the passed run did not read counts as differing.
   - A crate of the change is tested where what differs reaches it, through a dependency as much as by its

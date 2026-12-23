@@ -455,6 +455,7 @@ fn check_run(
             since: format!("{repository}-base"),
             left: None,
             trees: None,
+            toolchains: None,
           })
           .collect()
       }),
@@ -563,6 +564,7 @@ fn a_check_that_left_browser_files_out_passes_its_commit_and_still_owes_them() {
         since: "base".to_owned(),
         left: Some(vec!["screen.test.ts".to_owned()]),
         trees: Some(Vec::new()),
+        toolchains: None,
       }]),
       ..test_run("/checkout", own_pid())
     })
@@ -604,6 +606,7 @@ fn a_checkout_s_last_passed_check_is_its_newest_clean_pass_that_told_its_trees()
             since: "base".to_owned(),
             left: None,
             trees,
+            toolchains: None,
           }]),
           ..test_run(checkout, own_pid())
         })
@@ -790,6 +793,7 @@ fn a_lookup_finds_rows_written_under_either_name_of_the_repository() {
         since: "base".to_owned(),
         left: None,
         trees: None,
+        toolchains: None,
       }]),
       started_at: at,
       ..test_run("/checkout", own_pid())

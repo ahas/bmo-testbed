@@ -719,8 +719,15 @@
           "since": {
             "type": "string"
           },
+          "toolchains": {
+            "description": "What each language's toolchain said in the checkout, a line each; none for a run written before the record\nheld it, which no later check stands on.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "trees": {
-            "description": "The commits of the trees outside the checkout its build read by a path; none where they could not be told,\nor where the checkout held untracked files, so that no later check stands on the run.",
+            "description": "The trees outside the checkout its build read by a path, each as its commit, followed by `+` and a digest\nwhere it held changes or untracked files; none where they could not be told, or where the checkout held\nuntracked files, so that no later check stands on the run.",
             "items": {
               "type": "string"
             },
@@ -735,7 +742,8 @@
           "head",
           "since",
           "left",
-          "trees"
+          "trees",
+          "toolchains"
         ],
         "type": "object"
       },
