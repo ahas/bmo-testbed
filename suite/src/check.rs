@@ -410,14 +410,13 @@ pub fn plan_over(
   // Nothing differs from what passed, and nothing it left out: nothing runs.
   let mut idle = false;
   let mut within = None;
-  let mut trees_moved = false;
 
   if let Some(ground) = ground {
     from = fill_shown(&SUITE.check.over_pass, &[("from", &from), ("commit", &ground.commit)]);
     idle = ground.paths.is_empty() && ground.left.is_empty() && !ground.trees_moved;
-    trees_moved = ground.trees_moved;
-    within = Some(ground.paths.as_slice());
-    touched = narrowed(repo, touched, &ground.paths, trees_moved);
+    // A moved tree outside can change what any declared step comes to, so the change owes them all.
+    within = (!ground.trees_moved).then_some(ground.paths.as_slice());
+    touched = narrowed(repo, touched, &ground.paths, ground.trees_moved);
     owe_left(repo, &mut touched, &ground.left);
   }
 
@@ -426,10 +425,7 @@ pub fn plan_over(
   let mut steps: Vec<Step> = if idle {
     Vec::new()
   } else {
-    static_steps_within(repo, Some(&changed), within, trees_moved)
-      .into_iter()
-      .map(of)
-      .collect()
+    static_steps_within(repo, Some(&changed), within).into_iter().map(of).collect()
   };
   let database: Vec<(String, String)> = if repo.declaration.test.database.is_some() {
     vec![("BMO_TEST_POSTGRES".to_owned(), test_postgres())]

@@ -280,18 +280,17 @@ pub fn check_steps(repo: &Repository, since: Option<&str>) -> Vec<CheckStep> {
 /// The steps a change of `changed` owes, every path where none is named, as `check_steps` answers them: the
 /// change check asks here with the change it read.
 pub fn static_steps(repo: &Repository, changed: Option<&[String]>) -> Vec<CheckStep> {
-  static_steps_within(repo, changed, None, false)
+  static_steps_within(repo, changed, None)
 }
 
 /// The steps of `static_steps` a change owes of those a second set of paths reaches too, every one where none
-/// is named; with `cargo_whole` the workspace's steps are those of the change alone.
+/// is named.
 pub fn static_steps_within(
   repo: &Repository,
   changed: Option<&[String]>,
   within: Option<&[String]>,
-  cargo_whole: bool,
 ) -> Vec<CheckStep> {
-  let own = (cargo_selected(repo, changed) && (cargo_whole || cargo_selected(repo, within)))
+  let own = (cargo_selected(repo, changed) && cargo_selected(repo, within))
     .then(|| OwnPackages::of(&repo.root))
     .filter(OwnPackages::any);
   let mut steps = own_steps(repo, changed, within, own.is_some());

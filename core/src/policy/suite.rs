@@ -14,6 +14,7 @@ pub struct Numbers {
   pub fence_move_tries: u32,
   pub server_start_poll_ms: u64,
   pub check_shown_lines: usize,
+  pub handed_ground_bytes: usize,
   pub check_standing_seconds: u64,
   pub stand_waiting_seconds: u64,
 }

@@ -169,9 +169,6 @@ pub struct SetScope {
   pub handed: Option<String>,
 }
 
-// The longest ground handed on as one word, under the system's bound on one argument with room to quote it.
-const HANDED_BYTES: usize = 64 * 1024;
-
 // The commits of the trees outside the checkout its build reads by a path, in order; none where one cannot be
 // told by its commit alone, or where the checkout holds untracked files, which its own commit does not hold.
 fn seen_trees(root: &Path) -> Option<Vec<String>> {
@@ -254,7 +251,7 @@ fn ground_words(grounds: &[Option<PassedGround>]) -> Vec<String> {
   }
 
   match serde_json::to_string(grounds) {
-    Ok(word) if word.len() <= HANDED_BYTES => vec!["--ground".to_owned(), word],
+    Ok(word) if word.len() <= SUITE.numbers.handed_ground_bytes => vec!["--ground".to_owned(), word],
     _ => Vec::new(),
   }
 }
@@ -299,7 +296,6 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
         read.iter().map(|(repo, since)| (repo.root.display().to_string(), since)),
         json,
       ))
-      .chain(handed.iter().cloned())
       .collect();
     let far = |paths: &[String]| {
       let mut words = checkout_words(paths.iter().cloned().zip(sinces.iter().copied()), json);

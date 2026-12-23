@@ -1257,6 +1257,11 @@ fn cargo_tests(planned: &CheckPlan) -> Vec<String> {
 #[test]
 fn a_check_over_a_pass_runs_what_the_change_and_what_moved_since_both_reach() {
   let dir = service_checkout();
+  let declaration = std::fs::read_to_string(dir.path().join("testbed.toml")).unwrap();
+  let sources = "\n[[check.step]]\nid = \"sources\"\ncommand = \"true\"\nwhen = [\"src/**\"]\n";
+
+  write(dir.path(), "testbed.toml", &format!("{declaration}{sources}"));
+
   let repo = repo(dir.path());
   let over =
     |changed: &[&str], moved: &PassedGround| plan_over(&repo, &files(changed), Some(moved)).unwrap();
@@ -1285,6 +1290,7 @@ fn a_check_over_a_pass_runs_what_the_change_and_what_moved_since_both_reach() {
   };
 
   assert_eq!(cargo_tests(&over(&change, &trees)), ["cargo test"]);
+  assert!(names(&over(&change, &trees)).contains(&"sources".to_owned()));
   assert_eq!(over(&change, &trees).touched.tested_crates, ["service"]);
 
   let declared = over(&change, &ground(&["testbed.toml"]));

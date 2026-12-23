@@ -24,6 +24,9 @@ fence_move_tries = 40
 server_start_poll_ms = 500
 # How many lines the change check prints under a failing step; the rest is in its log.
 check_shown_lines = 40
+# The longest ground a placed set of checkouts is handed as one word, in bytes, under the system's bound on one
+# argument with room to quote it; a longer one is left out and the set checked whole.
+handed_ground_bytes = 65536
 # How often the change check says a step it runs still runs, in seconds.
 check_standing_seconds = 60
 # How often a run waiting for another to stand the test server up says it still waits, in seconds.

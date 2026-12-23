@@ -3569,6 +3569,16 @@ fn a_placed_set_is_answered_by_passed_on_the_machine_that_placed_it_as_it_ended_
       assert_eq!(passed.code, answered, "{}\n{}", passed.out, passed.err);
     }
   }
+
+  // The second set stood on the first one's passes, and what they leave to check reached the placed machine
+  // as one word of its command.
+  let sent = std::fs::read_to_string(dir.join("placed-lines")).unwrap();
+  let words = shlex::split(sent.lines().last().unwrap()).unwrap();
+  let ground = &words[words.iter().position(|word| word == "--ground").unwrap() + 1];
+  let ground: Vec<serde_json::Value> = serde_json::from_str(ground).unwrap();
+
+  assert_eq!(ground.len(), 2, "{sent}");
+  assert_eq!(ground[0]["commit"], git(&alpha, &["rev-parse", "HEAD"]).as_str());
 }
 
 // "a loaded machine takes no run wherever it stands in the order, and a run no machine of the order takes runs
