@@ -28,6 +28,10 @@ deploy_build_days = 3
 # work and a ceiling growing with them bounds nothing on a disk of fixed size.
 ceiling_gigabytes = 200
 
+# How long a checkout whose check passed is taken by the enforcement only after every other working
+# checkout, in hours: it may be waiting to land, and its close checks over that build again.
+passed_hours = 6
+
 # The free space the ceiling always leaves on the filesystem holding the build directory, in gigabytes of a
 # thousand million bytes: room for the builds of one prune's span and a deployment's release build beside
 # them.

@@ -432,6 +432,25 @@ impl Record {
     }))
   }
 
+  /// The checkouts whose run of kind `check`, begun at `since` or later, passed from a clean tree: what a close
+  /// stands on while it waits to land.
+  pub fn passed_checkouts(&self, since: i64) -> Result<Vec<String>, String> {
+    let mut statement = self
+      .connection
+      .prepare(
+        "SELECT DISTINCT checkout FROM test_runs
+          WHERE started_at >= ?1
+            AND json_extract(member, '$.kind') = 'check'
+            AND json_extract(member, '$.state') = 'passed'
+            AND json_extract(member, '$.clean') = 1
+            AND json_type(member, '$.set') = 'array'",
+      )
+      .map_err(failed)?;
+    let checkouts = statement.query_map(params![since], |row| row.get(0)).map_err(failed)?;
+
+    checkouts.collect::<Result<_, _>>().map_err(failed)
+  }
+
   /// A gate's pass written as it stands (docs/boundary.md, 「The record」); no event tells of it.
   pub fn write_gate_pass(&mut self, pass: &GatePass) -> Result<(), String> {
     self.writing(|transaction| {

@@ -1,9 +1,9 @@
 //! The shared Cargo build directory's ceiling and its enforcement (docs/deploy.md, 「The Cargo build
 //! directory」). The ceiling is one size the environment sets, never more than the filesystem holding the
 //! directory leaves it with the policy's room free. Once the prune's rules have run, the enforcement removes
-//! rebuildable output by five rules in order, each taking its own by least recent read, until the directory
-//! holds no more than its ceiling: the shared units and the working checkouts' first, the deployments' checkouts'
-//! last, never in a profile directory whose build lock the prune does not hold, never a lock file, and never what a
+//! rebuildable output by seven rules in order, each taking its own by least recent read, until the directory
+//! holds no more than its ceiling: the shared units and the working checkouts' first, then those of the working
+//! checkouts that passed a check lately, the deployments' checkouts' last, never in a profile directory whose build lock the prune does not hold, never a lock file, and never what a
 //! running deployment builds in or a running program was built in. Where the machine sets the deployments'
 //! checkouts a ceiling of their own, the last two rules also run on until they hold no more than it. What it may
 //! remove is read before the prune removes anything, so a dry run orders it as the run does.
@@ -389,32 +389,59 @@ impl Rule for SharedUnits {
   }
 }
 
-// The live checkouts' directories a rule takes from at `now`: the working checkouts', or the deployments'.
-fn checkouts_of(root: &Path, gone: &Gone, deployments: bool, now: i64) -> Vec<PathBuf> {
-  live_checkouts(root, gone)
-    .into_iter()
-    .filter(|dir| is_deployment_checkout(dir, now) == deployments)
-    .collect()
+/// What a live checkout's directory is to the enforcement, in the order it takes from them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+  Working,
+  /// A working checkout that passed a check lately, so it may be waiting to land.
+  Passed,
+  Deployment,
 }
 
-/// A unit in a profile directory of a live checkout's directory, its dependencies as much as its own crates: of
-/// the working checkouts, or of the deployments' checkouts, judged at `now`.
-struct CheckoutUnits {
-  deployments: bool,
+// How the live checkouts' directories are told apart at `now`, `passed` the directories of those that passed a
+// check lately.
+struct Kinds {
   now: i64,
+  passed: HashSet<PathBuf>,
 }
 
-impl Rule for CheckoutUnits {
-  fn words(&self) -> &'static str {
-    if self.deployments {
-      &VERBS.prune.deployment_units
+impl Kinds {
+  fn of(&self, dir: &Path) -> Kind {
+    if is_deployment_checkout(dir, self.now) {
+      Kind::Deployment
+    } else if self.passed.contains(dir) {
+      Kind::Passed
     } else {
-      &VERBS.prune.checkout_units
+      Kind::Working
+    }
+  }
+
+  // The live checkouts' directories of one kind.
+  fn checkouts(&self, root: &Path, gone: &Gone, kind: Kind) -> Vec<PathBuf> {
+    live_checkouts(root, gone).into_iter().filter(|dir| self.of(dir) == kind).collect()
+  }
+}
+
+/// A unit in a profile directory of a live checkout's directory, its dependencies as much as its own crates, of
+/// the checkouts of one kind.
+struct CheckoutUnits<'a> {
+  kind: Kind,
+  kinds: &'a Kinds,
+}
+
+impl Rule for CheckoutUnits<'_> {
+  fn words(&self) -> &'static str {
+    match self.kind {
+      Kind::Working => &VERBS.prune.checkout_units,
+      Kind::Passed => &VERBS.prune.passed_units,
+      Kind::Deployment => &VERBS.prune.deployment_units,
     }
   }
 
   fn candidates(&self, root: &Path, gone: &Gone) -> Vec<Candidate> {
-    checkouts_of(root, gone, self.deployments, self.now)
+    self
+      .kinds
+      .checkouts(root, gone, self.kind)
       .iter()
       .flat_map(|checkout| {
         profile_dirs(checkout)
@@ -425,20 +452,26 @@ impl Rule for CheckoutUnits {
   }
 }
 
-/// Whatever else a live checkout's profile directories hold but Cargo's lock files, a checkout at a time: of the
-/// working checkouts, or of the deployments' checkouts, judged at `now`.
-struct CheckoutDirectories {
-  deployments: bool,
-  now: i64,
+/// Whatever else a live checkout's profile directories hold but Cargo's lock files, a checkout at a time, of the
+/// checkouts of one kind.
+struct CheckoutDirectories<'a> {
+  kind: Kind,
+  kinds: &'a Kinds,
 }
 
-impl Rule for CheckoutDirectories {
+impl Rule for CheckoutDirectories<'_> {
   fn words(&self) -> &'static str {
-    if self.deployments { &VERBS.prune.deployment_dirs } else { &VERBS.prune.checkout_dirs }
+    match self.kind {
+      Kind::Working => &VERBS.prune.checkout_dirs,
+      Kind::Passed => &VERBS.prune.passed_dirs,
+      Kind::Deployment => &VERBS.prune.deployment_dirs,
+    }
   }
 
   fn candidates(&self, root: &Path, gone: &Gone) -> Vec<Candidate> {
-    checkouts_of(root, gone, self.deployments, self.now)
+    self
+      .kinds
+      .checkouts(root, gone, self.kind)
       .into_iter()
       .filter_map(|checkout| {
         let profiles = profile_dirs(&checkout);
@@ -517,14 +550,27 @@ impl CeilingPlan {
   }
 
   /// What the enforcement may remove from the build directory at `root`, which holds `held` once the prune's
-  /// rules have removed every path `gone` names, its deployments' checkouts judged at `now`: each rule's removals
-  /// in its order of least recent read, the working checkouts' rules read only where `held` is over `ceiling` and
-  /// the deployments' checkouts' also where they hold more than the ceiling the machine sets them.
-  pub fn of(root: &Path, gone: &[&Path], ceiling: Ceiling, held: u64, now: i64) -> Self {
+  /// rules have removed every path `gone` names, its deployments' checkouts judged at `now` and `passed` the
+  /// checkouts that passed a check lately: each rule's removals in its order of least recent read, the working
+  /// checkouts' rules read only where `held` is over `ceiling` and the deployments' checkouts' also where they
+  /// hold more than the ceiling the machine sets them.
+  pub fn of(
+    root: &Path,
+    gone: &[&Path],
+    ceiling: Ceiling,
+    held: u64,
+    now: i64,
+    passed: &[PathBuf],
+  ) -> Self {
     let gone = Gone(gone.iter().map(|path| path.to_path_buf()).collect());
+    let kinds = Kinds {
+      now,
+      passed: checkout_dirs(root, passed),
+    };
     let over = held > ceiling.bytes;
     let deployments_held = ceiling.setting.deployments.map_or(0, |_| {
-      checkouts_of(root, &gone, true, now)
+      kinds
+        .checkouts(root, &gone, Kind::Deployment)
         .iter()
         .map(|dir| {
           let seen = Candidate::of(profile_dirs(dir), Vec::new(), dir, &gone);
@@ -534,42 +580,37 @@ impl CeilingPlan {
         .sum()
     });
     let deployments_over = ceiling.setting.deployments.is_some_and(|limit| deployments_held > limit);
-    let mut rules: Vec<(Box<dyn Rule>, bool)> = Vec::new();
+    let of_kind = |kind| -> [(Box<dyn Rule + '_>, bool); 2] {
+      let deployments = kind == Kind::Deployment;
+
+      [
+        (
+          Box::new(CheckoutUnits {
+            kind,
+            kinds: &kinds,
+          }),
+          deployments,
+        ),
+        (
+          Box::new(CheckoutDirectories {
+            kind,
+            kinds: &kinds,
+          }),
+          deployments,
+        ),
+      ]
+    };
+    let mut rules: Vec<(Box<dyn Rule + '_>, bool)> = Vec::new();
 
     if over {
       rules.push((Box::new(SharedUnits), false));
-      rules.push((
-        Box::new(CheckoutUnits {
-          deployments: false,
-          now,
-        }),
-        false,
-      ));
-      rules.push((
-        Box::new(CheckoutDirectories {
-          deployments: false,
-          now,
-        }),
-        false,
-      ));
+      rules.extend(of_kind(Kind::Working));
+      rules.extend(of_kind(Kind::Passed));
     }
 
     // The deployments' checkouts come last, for the directory's ceiling as much as for their own.
     if over || deployments_over {
-      rules.push((
-        Box::new(CheckoutUnits {
-          deployments: true,
-          now,
-        }),
-        true,
-      ));
-      rules.push((
-        Box::new(CheckoutDirectories {
-          deployments: true,
-          now,
-        }),
-        true,
-      ));
+      rules.extend(of_kind(Kind::Deployment));
     }
 
     let rules = rules

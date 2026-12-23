@@ -1513,19 +1513,23 @@ flowchart TD
   `BMO_CARGO_TARGET_DEPLOYMENT_CEILING_GB`, in gigabytes of a thousand million bytes, read as the ceiling
   is, and the prune policy's where the environment names no positive whole number. The policy's is 0, which
   sets none: by default the deployments' checkouts answer to the directory's ceiling alone. Where it names
-  one, the enforcement holds them to it as well: rules 4 and 5 below run on while they hold more, even with
+  one, the enforcement holds them to it as well: rules 6 and 7 below run on while they hold more, even with
   the directory under its own ceiling, each removal freeing what it frees from both.
 - **The ceiling is enforced as the prune's last stage.** Once the rules above have removed what they
   remove, while the directory still holds more than its ceiling, the prune removes build output Cargo
-  rebuilds when it is next wanted, by five rules in this order, each taking its own in order of least
+  rebuilds when it is next wanted, by seven rules in this order, each taking its own in order of least
   recent read and the next rule beginning only where the one before it leaves the directory over:
   1. **shared units:** a unit in a profile directory standing at the build root itself;
   2. **live checkouts' own units:** a unit in a profile directory of a working checkout's directory, its
      dependencies as much as its own crates, across every working checkout at once;
   3. **live checkouts' target directories:** whatever else a working checkout's profile directories hold,
      its incremental state and the binaries Cargo handed back among it, a checkout's directory at a time;
-  4. **deployments' checkouts' own units:** as rule 2, for the deployments' checkouts;
-  5. **deployments' checkouts' target directories:** as rule 3, for the same.
+  4. **own units of the working checkouts that passed lately:** as rule 2, for the working checkouts whose
+     check passed within the prune policy's span, 6 hours, as the record holds it, since such a checkout may
+     be waiting to land; rules 2 and 3 leave them alone;
+  5. **target directories of the same:** as rule 3;
+  6. **deployments' checkouts' own units:** as rule 2, for the deployments' checkouts;
+  7. **deployments' checkouts' target directories:** as rule 3, for the same.
   - **It stops as soon as the directory holds no more than its ceiling,** counting the disk each removal
     frees: a file's allocated size once its last link goes.
   - **Read is measured by the one reading the rules above judge "unread" by:** the newest access or

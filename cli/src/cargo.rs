@@ -25,6 +25,7 @@ use bmo_testbed_deploy::deployment::DeployPlaces;
 use bmo_testbed_deploy::expansion::{
   deployment_running, expansion_tree, idle_build_target, remove_build_target,
 };
+use bmo_testbed_record::{Record, say_unwritten};
 use bmo_testbed_suite::cargo::run_cargo;
 use bmo_testbed_suite::ceiling::{Ceiling, CeilingPlan, CeilingSetting, Enforcement, Keepers};
 use bmo_testbed_suite::crates::cargo_target_root;
@@ -301,6 +302,18 @@ impl CeilingAsk<'static> {
   }
 }
 
+// The checkouts whose check passed within the policy's span before `now`, as this machine's record holds them; none
+// where the record does not read.
+fn passed_lately(now: i64) -> Vec<PathBuf> {
+  Record::open(&data_root())
+    .and_then(|record| record.passed_checkouts(now - PRUNE.passed_hours * HOUR_MS))
+    .map_err(|why| say_unwritten(&why))
+    .unwrap_or_default()
+    .into_iter()
+    .map(PathBuf::from)
+    .collect()
+}
+
 // The shared build directory pruned at `root` and, unless it is cleared whole, its ceiling enforced: what it
 // says, a refusal where its disk keeps no access times.
 fn prune_shared(
@@ -352,7 +365,14 @@ fn prune_shared(
     let held = directory_bytes(root).saturating_sub(planned.bytes);
     let free = free_of(root).saturating_add(planned.bytes);
 
-    CeilingPlan::of(root, &planned.paths(), Ceiling::of(setting, held, free), held, now)
+    CeilingPlan::of(
+      root,
+      &planned.paths(),
+      Ceiling::of(setting, held, free),
+      held,
+      now,
+      &passed_lately(now),
+    )
   };
 
   if args.dry_run {
@@ -596,7 +616,7 @@ pub fn not_due(args: &PruneArgs, root: &Path, ceiling: CeilingAsk<'_>, now: i64)
   let shown = gigabytes(ceiling.bytes);
   // The deployments' checkouts are read only where the machine sets them a ceiling of their own.
   let over = held > ceiling.bytes
-    || (setting.deployments.is_some() && CeilingPlan::of(root, &[], ceiling, held, now).is_over());
+    || (setting.deployments.is_some() && CeilingPlan::of(root, &[], ceiling, held, now, &[]).is_over());
 
   (!over).then(|| {
     fill_marks(

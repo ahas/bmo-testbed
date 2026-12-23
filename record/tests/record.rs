@@ -526,6 +526,25 @@ fn the_passed_check_is_the_newest_clean_run_of_the_kind_that_recorded_its_set() 
   assert_eq!(found(&record, "ddd"), None);
 }
 
+// "the checkouts whose check passed since a moment": what the ceiling keeps back, so neither an older pass nor a
+// failed or dirty run counts.
+#[test]
+fn only_checkouts_with_a_clean_pass_since_the_moment_are_passed_lately() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut record = Record::open(dir.path()).unwrap();
+  let since =
+    |record: &Record, ago: i64| record.passed_checkouts(bmo_testbed_core::queue::now_ms() - ago).unwrap();
+  let set = || Some(vec!["repository"]);
+
+  check_run(&mut record, "aaa", Some(true), set(), 1_000, TestRunState::Failed);
+  check_run(&mut record, "aaa", Some(false), set(), 1_000, TestRunState::Passed);
+  assert!(since(&record, 60_000).is_empty());
+
+  check_run(&mut record, "aaa", Some(true), set(), 600_000, TestRunState::Passed);
+  assert!(since(&record, 60_000).is_empty());
+  assert_eq!(since(&record, 900_000), ["/checkout"]);
+}
+
 // A check that left browser files out is a passed check of its commit, and the checkout's next check reads what
 // it left.
 #[test]

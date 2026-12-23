@@ -189,7 +189,8 @@ fn enforce_with(
 ) -> Enforcement {
   let held = directory_bytes(root);
 
-  CeilingPlan::of(root, &[], ceiling_of(ceiling, deployments, held), held, now()).enforce(keepers, remove)
+  CeilingPlan::of(root, &[], ceiling_of(ceiling, deployments, held), held, now(), &[])
+    .enforce(keepers, remove)
 }
 
 // "Its ceiling is a setting of the machine: BMO_CARGO_TARGET_CEILING_GB ... and 200 where the environment names
@@ -291,7 +292,7 @@ fn then_the_checkouts_profile_directories_are_emptied_oldest_first_but_their_loc
   let third = &enforcement.rules[2];
 
   // No checkout here is a deployment's, so the deployments' two rules after it find nothing to take.
-  assert_eq!(enforcement.rules.len(), 5);
+  assert_eq!(enforcement.rules.len(), 7);
   assert!(enforcement.rules[3..].iter().all(|rule| rule.count == 0));
   assert_eq!(third.names, ["a-0123456789ab", "b-0123456789ab"]);
   assert!(none_exist(&built.a_unit) && none_exist(&built.b_unit));
@@ -353,12 +354,14 @@ fn the_deployments_checkouts_go_after_the_working_ones_and_a_running_one_stays_n
       said.shared_units.as_str(),
       said.checkout_units.as_str(),
       said.checkout_dirs.as_str(),
+      said.passed_units.as_str(),
+      said.passed_dirs.as_str(),
       said.deployment_units.as_str(),
       said.deployment_dirs.as_str(),
     ]
   );
   assert_eq!(enforcement.rules[1].count, 2);
-  assert_eq!(enforcement.rules[3].count, 2);
+  assert_eq!(enforcement.rules[5].count, 2);
   assert_eq!(
     enforcement
       .holders
@@ -367,6 +370,25 @@ fn the_deployments_checkouts_go_after_the_working_ones_and_a_running_one_stays_n
       .collect::<Vec<_>>(),
     [(running_dir, HeldBy::Deployment)]
   );
+}
+
+// "the working checkouts that passed a check lately go after every other working one": one unit over its ceiling,
+// the passed checkout read longest ago keeps its units and another loses one.
+#[test]
+fn a_checkout_that_passed_lately_is_emptied_only_after_the_other_working_ones() {
+  let scratch = tempfile::tempdir().unwrap();
+  let root = scratch.path().join("build");
+  let now = now();
+  let passed_checkout = scratch.path().join("passed");
+  let name = checkout_target_name(&passed_checkout);
+  let passed = checkout_of(&root, &name, 1, 1, now - 60 * HOUR_MS, false);
+  let idle = checkout_of(&root, "idle-0123456789ab", 2, 1, now - HOUR_MS, false);
+  let held = directory_bytes(&root);
+  let plan = CeilingPlan::of(&root, &[], ceiling_of(held - 1, None, held), held, now, &[passed_checkout]);
+  let enforcement = plan.enforce(&Keepers::default(), true);
+
+  assert!(!enforcement.over(), "{enforcement:?}");
+  assert!(all_exist(&passed[0]) && none_exist(&idle[0]));
 }
 
 // "It never removes ... the directory of a checkout whose command holds a seat of the machine's turn, as a whole

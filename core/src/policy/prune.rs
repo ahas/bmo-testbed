@@ -15,6 +15,7 @@ pub struct Prune {
   pub ceiling_gigabytes: u64,
   pub ceiling_room_gigabytes: u64,
   pub deployment_ceiling_gigabytes: u64,
+  pub passed_hours: i64,
   pub due_hours: i64,
   pub trim_hours: i64,
   pub trim_command: Vec<String>,
