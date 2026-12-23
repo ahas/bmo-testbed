@@ -439,8 +439,7 @@ fn short_of_memory_the_narrow_lane_waits_while_the_wide_lane_is_held() {
   assert!(narrow.join().unwrap().had());
 }
 
-// "a seat beside a held one is taken only while the machine has memory to spare ... or where no seat of the
-// lane is held at all"
+// "It starts where no seat of either lane is held, so a lone command always runs."
 #[test]
 fn short_of_memory_a_seat_is_taken_only_where_no_seat_is_held() {
   let dir = tempfile::tempdir().unwrap();

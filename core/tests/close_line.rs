@@ -268,6 +268,7 @@ fn holds_the_wide_lane_and_lets_a_deployment_at_the_front_in_before_the_next() {
   let env = Env::from([
     ("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into_owned()),
     (SEATS_VARIABLE.to_owned(), "1".to_owned()),
+    (SEAT_FREE_VARIABLE.to_owned(), "0".to_owned()),
     (NEXT_VARIABLE.to_owned(), "1".to_owned()),
     ("BMO_DATA_DIR".to_owned(), dir.path().to_string_lossy().into_owned()),
   ]);

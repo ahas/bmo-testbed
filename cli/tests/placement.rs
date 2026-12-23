@@ -2489,6 +2489,7 @@ fn holding(lock: &Path, lane: Lane) -> TestbedTurn {
     env: Env::from([
       ("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into_owned()),
       ("BMO_TESTBED_SEATS".to_owned(), "1".to_owned()),
+      ("BMO_TESTBED_SEAT_FREE_GB".to_owned(), "0".to_owned()),
       ("BMO_DATA_DIR".to_owned(), lock.parent().unwrap().to_string_lossy().into_owned()),
     ]),
     checkout: "/checkout".to_owned(),

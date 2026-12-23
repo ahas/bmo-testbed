@@ -15,7 +15,7 @@ use crate::digest::digest_of;
 use crate::memory::{machine_available_bytes, proc_number};
 use crate::policy::lanes::LANES;
 use crate::queue::{QueueTicket, queue_tickets};
-use crate::turn::{Env, Lane, TurnEntry, descendants_of, lock_path, seat_free_bytes};
+use crate::turn::{Env, Lane, TurnEntry, descendants_of, lane_seats_held, lock_path, seat_free_bytes};
 use crate::verb::data_root_of;
 
 /// The file keeping the last peaks of one command in one repository, whatever checkout it ran in.
@@ -304,7 +304,7 @@ impl Caller<'_> {
         seated.entry(ticket.pid).or_default().push(expected);
       }
 
-      readings.yields |= lane != self.lane && self.gives_way(lane, &tickets);
+      readings.yields |= lane != self.lane && self.gives_way(lane, &path, &tickets);
     }
 
     readings.held = !seated.is_empty();
@@ -323,13 +323,10 @@ impl Caller<'_> {
   }
 
   // Whether the first waiter of another lane stands ahead of this caller and has a seat free there: a
-  // deployment ahead of a caller standing next, that one ahead of the rest, each in the order they asked. The
-  // first deployment seated is in the deployment's own seat, so it fills none of the lane's.
-  fn gives_way(&self, lane: Lane, tickets: &[QueueTicket]) -> bool {
+  // deployment ahead of a caller standing next, that one ahead of the rest, each in the order they asked.
+  fn gives_way(&self, lane: Lane, path: &Path, tickets: &[QueueTicket]) -> bool {
     let Some(first) = tickets.iter().find(|ticket| !ticket.seated) else { return false };
     let Some(entry) = entry_of(first) else { return false };
-    let seated = tickets.iter().filter(|ticket| ticket.seated);
-    let filled = seated.clone().count() - usize::from(seated.clone().any(|ticket| ticket.front));
     let rank = |front: bool, next: bool| {
       if front {
         0
@@ -348,7 +345,7 @@ impl Caller<'_> {
       self.lane as usize,
     );
 
-    theirs < mine && filled < lane.seats(self.env)
+    theirs < mine && lane_seats_held(path) < lane.seats(self.env)
   }
 }
 
