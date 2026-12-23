@@ -37,6 +37,8 @@ seat_free_gigabytes = 4
 silence_seconds = 600
 silence_grace_seconds = 10
 silence_look_seconds = 3
+# How often a watched command and a wait for a turn look whether their set was stopped.
+stop_look_milliseconds = 200
 working_share_percent = 10
 # How much later than an entry's own moment a process of its number may appear to have begun and still be
 # the process that entry stands on, where the entry carries no mark for its process: the machine's clock

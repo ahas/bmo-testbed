@@ -22,7 +22,8 @@ use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::silence::Silence;
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TurnAsk, process_env, take_turn};
+use bmo_testbed_core::stop::Stop;
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TurnAsk, process_env, take_turn_until};
 use bmo_testbed_core::verb::local_path;
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 use serde::{Deserialize, Serialize};
@@ -38,7 +39,7 @@ use crate::own_binary::testbed_line;
 use crate::run::{browser_file, file_groups, limit_words, script_runner};
 use crate::selection::{ChangedPaths, Layout, changed_paths, tracked_paths};
 use crate::static_check::{
-  CheckStep, TimedRun, quick_check_with_language, run_fenced, spawn_step, static_steps_within,
+  CheckStep, TimedRun, quick_check_with_language, run_fenced, spawn_step_until, static_steps_within,
 };
 use crate::test_server::test_postgres;
 use crate::test_targets::TargetTests;
@@ -595,7 +596,7 @@ impl CheckGoing<'_> {
     run: &dyn Fn(&Path, &Step) -> TimedRun,
     say: &mut dyn FnMut(&str),
   ) -> TimedRun {
-    if first.code == 0 || first.code == i32::from(NOT_RUN_EXIT_CODE) {
+    if first.stopped || first.code == 0 || first.code == i32::from(NOT_RUN_EXIT_CODE) {
       return first;
     }
 
@@ -708,7 +709,7 @@ fn runs_the_tree(step: &Step) -> bool {
 /// One checkout's check as it goes: its heading said and its log begun afresh, its steps run in groups, and its
 /// end read. A check of one checkout runs its steps in one group; a set of checkouts runs the steps that read
 /// the tree alone in one group and those that run part of it in another, with its own end in between. A failing
-/// step stops none after it, and every line is said as it is made.
+/// step stops none after it unless it raises the stop of its set, and every line is said as it is made.
 pub struct CheckGoing<'a> {
   plan: &'a CheckPlan,
   root: PathBuf,
@@ -721,6 +722,12 @@ pub struct CheckGoing<'a> {
   // The tests Cargo said ran long, each with the longest it said.
   long: BTreeMap<String, u64>,
   gone: usize,
+  // The stop of the set this checkout is one of: none for a check of one checkout.
+  set_stop: Option<Stop>,
+  // The stop a failed step raises the moment its failure stands.
+  raises: Option<Stop>,
+  // Whether the stop left a step of its plan without a result.
+  cut: bool,
 }
 
 impl<'a> CheckGoing<'a> {
@@ -739,6 +746,9 @@ impl<'a> CheckGoing<'a> {
       times: Vec::new(),
       long: BTreeMap::new(),
       gone: 0,
+      set_stop: None,
+      raises: None,
+      cut: false,
     };
 
     let left = (!plan.left.is_empty()).then(|| {
@@ -779,6 +789,14 @@ impl<'a> CheckGoing<'a> {
     let words = &SUITE.check;
 
     for step in steps {
+      if self.set_stop.as_ref().is_some_and(Stop::raised) {
+        self.cut = true;
+      }
+
+      if self.cut {
+        break;
+      }
+
       self.gone += 1;
 
       if let Some(by) = step.step.covered_by {
@@ -803,6 +821,12 @@ impl<'a> CheckGoing<'a> {
       self.written.push_str(&format!("{logged}\n{}\n", done.output));
       let _ = std::fs::write(&self.log, &self.written);
 
+      if done.stopped {
+        self.cut = true;
+        self.said(say, fill_shown(&words.stopped, &[("name", &step.name)]));
+        break;
+      }
+
       let outcome = if done.code == 0 { &words.ok } else { &words.failed };
 
       self.said(
@@ -826,6 +850,10 @@ impl<'a> CheckGoing<'a> {
       if done.code != 0 {
         self.failed.push(step.name.clone());
 
+        if let Some(stop) = &self.raises {
+          stop.raise();
+        }
+
         // The test files' failures are the log verb's to name; every other step's are read out of its own output.
         if !step.tests {
           for line in what_failed(&done.output) {
@@ -842,7 +870,10 @@ impl<'a> CheckGoing<'a> {
   pub fn finish(&mut self, run: &dyn Fn(&Path, &Step) -> TimedRun, say: &mut dyn FnMut(&str)) -> Checked {
     let words = &SUITE.check;
 
-    if self.plan.steps.iter().any(|step| step.tests) {
+    // A checkout stopped with no failure of its own has no failed test to name.
+    let cut_clean = self.cut && self.failed.is_empty();
+
+    if !cut_clean && self.plan.steps.iter().any(|step| step.tests) {
       let reading = Step {
         name: "log".to_owned(),
         step: plain(".", testbed_line(&["log", &self.log.to_string_lossy()]), vec![]),
@@ -928,6 +959,7 @@ impl<'a> CheckGoing<'a> {
       now.as_secs_f64() * 100.0 > before.as_secs_f64() * (100 + measures.numbers.grown_percent) as f64;
 
     if !self.failed.is_empty()
+      || self.cut
       || self.gone < self.plan.steps.len()
       || total <= limit
       || before.is_zero()
@@ -1037,19 +1069,24 @@ pub struct SetChecked {
 /// it, one checkout to a worker up to the machine's wide seats, each checkout's lines handed to `say` as they
 /// are made, opened with its repository's name. Each checkout begun is kept as one test run through the witness
 /// `witness_of` gives it, its counts those its own log adds up to, and each checkout's log is appended to the
-/// set's `log` as the checkout ends. A failing step stops the set: no checkout not already under way starts,
-/// and a checkout already under way runs to its end; a checkout that never started is kept nowhere. The last
+/// set's `log` as the checkout ends. `run` is handed `stop`, which the first failing step of a set of several
+/// checkouts raises: every step under way ends, no further step or checkout starts, a checkout cut so ends not
+/// run, and one that never started is kept nowhere. Whoever else holds `stop` stops the set the same way. The last
 /// lines name each failed repository and its failed steps, keep the set's log apart where any failed, and name
 /// the set's log.
 pub fn run_set(
   members: &[SetMember],
   log: &Path,
   env: &Env,
-  run: &(dyn Fn(&Path, &Step) -> TimedRun + Sync),
+  stop: &Stop,
+  run: &(dyn Fn(&Path, &Step, &Stop) -> TimedRun + Sync),
   witness_of: &(dyn Fn(&Repository) -> Box<dyn RunWitness + Send> + Sync),
   say: &mut (dyn FnMut(&str) + Send),
 ) -> SetChecked {
-  let shared = SetShared::new(log, members.len(), say);
+  let shared = SetShared::new(log, members.len(), stop.clone(), say);
+  let stoppable = |root: &Path, step: &Step| run(root, step, stop);
+  // What reads a checkout's log once its steps are over runs whether or not the set was stopped.
+  let unstopped = |root: &Path, step: &Step| run(root, step, &Stop::default());
 
   let _ = std::fs::write(log, "");
 
@@ -1058,36 +1095,30 @@ pub fn run_set(
   let mut parked: Vec<SetGoing> = Vec::new();
 
   for (at, member) in members.iter().enumerate() {
-    if shared.stopped() {
+    if shared.stop.raised() {
+      shared.leave_unrun();
       break;
     }
 
     let mut check = SetGoing::begin(at, member, &shared, witness_of, env, log);
 
-    check
-      .going
-      .run(member.plan.steps.iter().filter(|step| !runs_the_tree(step)), run, &mut |line| {
-        shared.tell(&check.repository, line)
-      });
+    check.going.run(
+      member.plan.steps.iter().filter(|step| !runs_the_tree(step)),
+      &stoppable,
+      &mut |line| shared.tell(&check.repository, line),
+    );
 
     if !member.plan.steps.iter().any(runs_the_tree) {
-      check.close_out(&shared, run, false);
-    } else if shared.stopped() {
-      check.close_out(&shared, run, true);
+      check.close_out(&shared, &unstopped);
+    } else if shared.stop.raised() {
+      check.cut_short();
+      check.close_out(&shared, &unstopped);
     } else {
       parked.push(check);
     }
   }
 
   if parked.is_empty() {
-    return shared.end();
-  }
-
-  if shared.stopped() {
-    for mut check in parked {
-      check.close_out(&shared, run, true);
-    }
-
     return shared.end();
   }
 
@@ -1101,7 +1132,7 @@ pub fn run_set(
     for _ in 0..workers {
       scope.spawn(|| {
         loop {
-          if shared.stopped() {
+          if shared.stop.raised() {
             break;
           }
 
@@ -1109,10 +1140,10 @@ pub fn run_set(
 
           check.going.run(
             check.member.plan.steps.iter().filter(|step| runs_the_tree(step)),
-            run,
+            &stoppable,
             &mut |line| shared.tell(&check.repository, line),
           );
-          check.close_out(&shared, run, false);
+          check.close_out(&shared, &unstopped);
         }
       });
     }
@@ -1121,7 +1152,8 @@ pub fn run_set(
   // A checkout the stop never let start ends not run, the lines of its reading and its own log standing for
   // all that came of it.
   while let Some(mut check) = held(&queue).next() {
-    check.close_out(&shared, run, true);
+    check.cut_short();
+    check.close_out(&shared, &unstopped);
   }
 
   shared.end()
@@ -1159,9 +1191,13 @@ impl<'a> SetGoing<'a> {
       whole: false,
     });
     let named = repository.clone();
-    let going = CheckGoing::start(&member.repo.root, &member.plan, &member.log, &mut |line| {
+    let mut going = CheckGoing::start(&member.repo.root, &member.plan, &member.log, &mut |line| {
       shared.tell(&named, line)
     });
+
+    going.set_stop = Some(shared.stop.clone());
+    // A set of one checkout runs every step, as the check of one checkout does.
+    going.raises = (shared.members > 1).then(|| shared.stop.clone());
 
     SetGoing {
       member,
@@ -1173,20 +1209,23 @@ impl<'a> SetGoing<'a> {
     }
   }
 
+  // Stopped before its own steps that run the tree came to it.
+  fn cut_short(&mut self) {
+    self.going.cut = true;
+  }
+
   /// The checkout ended: its last lines said and its log read to its end, its own log appended to the set's,
-  /// and its test run ended with the counts that log adds up to. Where another checkout's step stopped the
-  /// set before its own steps that run the tree came to it, it ends not run; a failed step of its own ends it
-  /// failed, wherever the set came to.
-  fn close_out(
-    &mut self,
-    shared: &SetShared<'_>,
-    run: &dyn Fn(&Path, &Step) -> TimedRun,
-    stopped_short: bool,
-  ) {
+  /// and its test run ended with the counts that log adds up to. Where the set's stop cut its steps, it ends
+  /// not run; a failed step of its own ends it failed.
+  fn close_out(&mut self, shared: &SetShared<'_>, run: &dyn Fn(&Path, &Step) -> TimedRun) {
     let checked = self.going.finish(run, &mut |line| shared.tell(&self.repository, line));
     let own = std::fs::read_to_string(&self.member.log).unwrap_or_default();
 
     shared.ended(self.at, &self.repository, &self.member.repo.root, &own, &checked);
+
+    if self.going.cut {
+      shared.leave_unrun();
+    }
 
     let Some(id) = self.begun else { return };
     let tally = tally_of_log(&LANGUAGES, &standing_text(&own)).unwrap_or_default();
@@ -1194,7 +1233,7 @@ impl<'a> SetGoing<'a> {
     self.witness.ended(
       id,
       &RunEnded {
-        verdict: match (stopped_short, checked.failed.is_empty()) {
+        verdict: match (self.going.cut, checked.failed.is_empty()) {
           (false, true) => RunVerdict::Passed,
           (true, true) => RunVerdict::NotRun,
           (_, false) => RunVerdict::Failed,
@@ -1209,8 +1248,8 @@ impl<'a> SetGoing<'a> {
 }
 
 /// What a set's checkouts hold in common: where a line goes, the one log every checkout's own is appended to
-/// as it ends, the waits added up, the line each failed repository is named on at the place it was given, and
-/// whether a step has failed.
+/// as it ends, the waits added up, the line each failed repository is named on at the place it was given, the
+/// set's stop, and whether that left anything unrun.
 struct SetShared<'a> {
   say: Mutex<&'a mut (dyn FnMut(&str) + Send)>,
   written: Mutex<String>,
@@ -1218,11 +1257,13 @@ struct SetShared<'a> {
   waited: Mutex<f64>,
   failed: Mutex<Vec<Option<String>>>,
   times: Mutex<Vec<Vec<StepTime>>>,
-  stopped: AtomicBool,
+  members: usize,
+  stop: Stop,
+  unrun: AtomicBool,
 }
 
 impl<'a> SetShared<'a> {
-  fn new(log: &Path, members: usize, say: &'a mut (dyn FnMut(&str) + Send)) -> Self {
+  fn new(log: &Path, members: usize, stop: Stop, say: &'a mut (dyn FnMut(&str) + Send)) -> Self {
     Self {
       say: Mutex::new(say),
       written: Mutex::new(String::new()),
@@ -1230,7 +1271,9 @@ impl<'a> SetShared<'a> {
       waited: Mutex::new(0.0),
       failed: Mutex::new((0..members).map(|_| None).collect()),
       times: Mutex::new(vec![Vec::new(); members]),
-      stopped: AtomicBool::new(false),
+      members,
+      stop,
+      unrun: AtomicBool::new(false),
     }
   }
 
@@ -1240,7 +1283,7 @@ impl<'a> SetShared<'a> {
   }
 
   /// A checkout ended: its log appended to the set's, its waits added to the set's, and its failed steps named
-  /// at the place it was given, which stops every checkout not yet started.
+  /// at the place it was given.
   fn ended(&self, at: usize, repository: &str, checkout: &Path, own: &str, checked: &Checked) {
     {
       let mut written = held(&self.written);
@@ -1262,7 +1305,6 @@ impl<'a> SetShared<'a> {
       return;
     }
 
-    self.stopped.store(true, Ordering::Relaxed);
     held(&self.failed)[at] = Some(fill_shown(
       &SUITE.check.set_failed,
       &[
@@ -1272,8 +1314,8 @@ impl<'a> SetShared<'a> {
     ));
   }
 
-  fn stopped(&self) -> bool {
-    self.stopped.load(Ordering::Relaxed)
+  fn leave_unrun(&self) {
+    self.unrun.store(true, Ordering::Relaxed);
   }
 
   /// The set's own last lines: one for each failed repository, in the order its checkouts were given, then the
@@ -1301,8 +1343,15 @@ impl<'a> SetShared<'a> {
 
     let times = std::mem::take(&mut *held(&self.times));
 
+    // A set stopped from outside with nothing failed has not passed.
+    let code = match (any_failed, self.unrun.load(Ordering::Relaxed)) {
+      (true, _) => 1,
+      (false, true) => NOT_RUN_EXIT_CODE,
+      (false, false) => 0,
+    };
+
     SetChecked {
-      code: u8::from(any_failed),
+      code,
       waited_seconds,
       lines,
       times,
@@ -1395,27 +1444,26 @@ pub fn run_standing(
   })
 }
 
-/// One step run in the checkout at `root`: the test files in the machine's wide lane, waiting for its turn as
+/// One step run in the checkout at `root`, ended or left unrun once `stop` is raised: the test files in the machine's wide lane, waiting for its turn as
 /// every test run does and not run where it never came, every other step as the static check runs it. Every
 /// step is watched for silence, since the check says each one still runs for as long as it runs and so
 /// leaves no silence for a watcher above it to read.
-pub fn run_step(root: &Path, step: &Step) -> TimedRun {
+pub fn run_step(root: &Path, step: &Step, stop: &Stop) -> TimedRun {
   let mut env = process_env();
 
   // A step handed the turn its caller holds takes it as its own.
   env.extend(step.step.env.iter().cloned());
 
   if !step.tests {
-    return spawn_step(
-      root,
-      &CheckStep {
-        watched: true,
-        ..step.step.clone()
-      },
-    );
+    let watched = CheckStep {
+      watched: true,
+      ..step.step.clone()
+    };
+
+    return spawn_step_until(root, &watched, stop);
   }
 
-  let turn = take_turn(&TurnAsk {
+  let ask = TurnAsk {
     command: step.step.command.join(" "),
     lane: Lane::Wide,
     say: &|line| eprintln!("{line}"),
@@ -1424,7 +1472,8 @@ pub fn run_step(root: &Path, step: &Step) -> TimedRun {
     checkout: root.to_string_lossy().into_owned(),
     poll: None,
     notice_seconds: None,
-  });
+  };
+  let turn = take_turn_until(&ask, stop);
 
   if !turn.had() {
     return TimedRun {
@@ -1433,6 +1482,7 @@ pub fn run_step(root: &Path, step: &Step) -> TimedRun {
       output: fill_shown(&SUITE.check.no_turn, &[("words", &turn.words())]),
       waited_seconds: turn.waited_seconds(),
       ran_seconds: 0.0,
+      stopped: stop.raised(),
     };
   }
 
@@ -1446,6 +1496,7 @@ pub fn run_step(root: &Path, step: &Step) -> TimedRun {
     &root.join(&step.step.dir),
     &handed,
     Some(Silence::at(root)),
+    stop,
   );
 
   done.waited_seconds += turn.waited_seconds();

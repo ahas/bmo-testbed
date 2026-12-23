@@ -15,9 +15,10 @@ use bmo_testbed_core::process::own_process_mark;
 use bmo_testbed_core::queue::{
   LockWait, Rank, SeatWait, WaitOn, now_ms, queue_tickets, take_lock, take_seats,
 };
+use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
   Env, FRONT_VARIABLE, HELD_VARIABLE, Lane, SEAT_FREE_VARIABLE, SEATS_VARIABLE, Seats, TestbedTurn,
-  TurnAsk, TurnEntry, lane_width, lock_path, read_queue, seat_paths, take_turn,
+  TurnAsk, TurnEntry, lane_width, lock_path, read_queue, seat_paths, take_turn, take_turn_until,
 };
 
 use crate::stand::gone_harness;
@@ -711,4 +712,34 @@ fn a_ticket_whose_process_is_gone_is_taken_out_of_the_line() {
   assert_eq!(queue_tickets(&lock).len(), 2);
   assert_eq!(read_queue(&lock).waiting.len(), 2);
   assert!(named.exists() && living.exists());
+}
+
+// A raised stop ends a wait for a turn however far off the next notice is, and the waiter leaves the line.
+#[test]
+fn a_waiter_whose_stop_is_raised_gives_the_turn_up_and_leaves_the_line() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let holder = take_turn(&ask(&lock, seated(1, 0)));
+  let stop = Stop::default();
+  let waiter = {
+    let (lock, stop) = (lock.clone(), stop.clone());
+
+    std::thread::spawn(move || {
+      take_turn_until(
+        &TurnAsk {
+          notice_seconds: None,
+          ..ask(&lock, seated(1, 0))
+        },
+        &stop,
+      )
+    })
+  };
+
+  until("the waiter to stand in line", || queue_tickets(&lock).len() == 2);
+  stop.raise();
+  until("the waiter to give up", || waiter.is_finished());
+
+  assert!(!waiter.join().unwrap().had());
+  assert_eq!(queue_tickets(&lock).len(), 1);
+  assert!(holder.had());
 }

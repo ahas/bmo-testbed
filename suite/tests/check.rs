@@ -11,6 +11,7 @@ use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
+use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::Lane;
 use bmo_testbed_suite::check::{
   CheckAsk, CheckPlan, Checked, PassedGround, SetAsking, Step, StepTime, default_log, default_since,
@@ -249,6 +250,7 @@ fn ran(code: i32, output: &str) -> TimedRun {
     output: output.to_owned(),
     waited_seconds: 0.0,
     ran_seconds: 1.0,
+    stopped: false,
   }
 }
 
@@ -595,7 +597,7 @@ fn a_change_inside_a_tool_no_crate_or_package_holds_runs_its_manifest_s_check_in
 
   assert_eq!(step.step.dir, Path::new("tools/shout"));
 
-  let done = run_step(root, step);
+  let done = run_step(root, step, &Stop::default());
 
   assert_eq!(done.code, 0, "{}", done.output);
   assert_eq!(
@@ -613,7 +615,7 @@ fn a_tool_whose_manifest_names_no_check_fails_its_step_with_why() {
 
   let planned = plan(&repo(root), &files(&["tools/quiet/quiet.py"])).unwrap();
   let step = planned.steps.iter().find(|step| step.name == "tools/quiet/ check").unwrap();
-  let done = run_step(root, step);
+  let done = run_step(root, step, &Stop::default());
 
   assert_ne!(done.code, 0);
   assert_eq!(
@@ -660,7 +662,7 @@ fn a_change_a_package_owns_or_reads_runs_the_check_it_declares_inside_its_own_fo
 
   let planned = plan(&repo, &files(&["relay/server/serve.py"])).unwrap();
   let step = planned.steps.iter().find(|step| step.name == "relay/relay/ check").unwrap();
-  let done = run_step(root, step);
+  let done = run_step(root, step, &Stop::default());
 
   assert_eq!(done.code, 0, "{}", done.output);
   assert_eq!(
@@ -733,6 +735,7 @@ fn a_project_whose_manifest_names_no_check_script_fails_its_step_with_why() {
 
   let planned = plan(&repo(root), &files(&["bare/page.ts"])).unwrap();
   let step = planned.steps.iter().find(|step| step.name == "bare/ check").unwrap();
+  let done = run_step(root, step, &Stop::default());
 
   assert_eq!(step.step.lane, None, "a step only saying why stands in no line");
 
@@ -806,7 +809,7 @@ fn a_narrowing_that_cannot_be_followed_fails_the_project_s_step_with_why() {
 
     let planned = plan(&repo(root), &files(&["site/page.ts"])).unwrap();
     let step = planned.steps.iter().find(|step| step.name == "site/ check").unwrap();
-    let done = run_step(root, step);
+    let done = run_step(root, step, &Stop::default());
 
     assert_ne!(done.code, 0);
     done.output.trim().to_owned()

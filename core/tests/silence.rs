@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::process_alive;
-use bmo_testbed_core::silence::{HUNG_EXIT_CODE, Output, Watch, said_while_quiet};
+use bmo_testbed_core::silence::{HUNG_EXIT_CODE, Output, Silence, Watch, said_while_quiet};
+use bmo_testbed_core::stop::Stop;
 
 use crate::stand::short;
 
@@ -197,4 +198,32 @@ fn a_quiet_stretch_is_said_and_a_heard_one_is_not() {
   });
 
   assert_eq!(came, (None, Some(0)), "nothing while the output comes, the line once it stops");
+}
+
+// A raised stop ends a watched command and what it started, with no silence limit anywhere near.
+#[test]
+fn a_raised_stop_ends_the_command_with_everything_under_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let out = dir.path().join("out.log");
+  let left = dir.path().join("left");
+  let stop = Stop::default();
+  let watch = Watch::new(Output::Files(Vec::new()), Silence::default()).stopped_by(&stop);
+  let mut child = started(&format!("sleep 60 & echo $! > {}; wait", left.display()), &out, &watch, false);
+  let started_at = Instant::now();
+  let waited = std::thread::scope(|scope| {
+    scope.spawn(|| {
+      while std::fs::read_to_string(&left).map_or(true, |text| !text.ends_with('\n')) {
+        assert!(started_at.elapsed() < Duration::from_secs(10), "the command never started its own");
+        std::thread::sleep(Duration::from_millis(10));
+      }
+
+      stop.raise();
+    });
+
+    watch.wait(&mut child, "the stopped command")
+  });
+
+  assert!(waited.stopped);
+  assert!(started_at.elapsed() < Duration::from_secs(30));
+  assert!(!process_alive(written_pid(&left)), "what the command started still stands");
 }

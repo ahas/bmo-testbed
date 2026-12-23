@@ -179,6 +179,7 @@ pub struct CheckWords {
   pub failed: String,
   pub left_out: String,
   pub logged: String,
+  pub stopped: String,
   pub log: String,
   pub totals: String,
   pub more: String,

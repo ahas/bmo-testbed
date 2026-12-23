@@ -22,6 +22,7 @@ use crate::process::{own_process_mark, process_alive, process_named};
 use crate::queue::{
   HeldSeats, LockWait, Rank, SeatWait, holder_record_path, now_ms, queue_tickets, take_seats,
 };
+use crate::stop::Stop;
 
 /// The exit code of a command that did not run because its turn did not come.
 pub const NOT_RUN_EXIT_CODE: u8 = 75;
@@ -623,6 +624,12 @@ pub fn end_overdue_holders(seats: &[PathBuf], hold_ms: i64) {
 /// takes the lane's deployment's seat first, and else the next of the lane's seats that frees, ahead of
 /// everyone.
 pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
+  take_turn_until(ask, &Stop::default())
+}
+
+/// The turn `take_turn` takes, given up once `stop` is raised while it is waited for: the waiter leaves the
+/// line and the turn is not had.
+pub fn take_turn_until(ask: &TurnAsk<'_>, stop: &Stop) -> TestbedTurn {
   let env = &ask.env;
   let path = ask.path.clone().unwrap_or_else(|| lock_path(env, ask.lane));
   let seats = seat_paths(&path, ask.lane.seats(env));
@@ -681,11 +688,19 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
     verdict.set(caller.verdict());
     verdict.get() == Verdict::Start
   };
+  // A harness already gone when the turn is asked for is seen at once, not a notice later.
+  let first_wait = if job.is_some_and(|job| !process_alive(job)) { 0.0 } else { notice };
+  let look_ms = Stop::look_every().as_millis() as i64;
+  let mut next_notice = asked + (first_wait * 1000.0) as i64;
   let mut wait_on = |_: Option<&str>| -> Option<i64> {
     let now = now_ms();
 
-    if job.is_some_and(|job| !process_alive(job)) {
+    if stop.raised() || job.is_some_and(|job| !process_alive(job)) {
       return None;
+    }
+
+    if now < next_notice {
+      return Some(next_notice.min(now + look_ms));
     }
 
     if let Some(hold) = hold {
@@ -697,13 +712,13 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
     // A seat taken up meanwhile leaves the last answer behind, so each notice starts it anew.
     (ask.say)(&(line + &memory_words(verdict.take())));
 
-    Some(now + (notice * 1000.0) as i64)
+    next_notice = now + (notice * 1000.0) as i64;
+
+    Some(next_notice.min(now + look_ms))
   };
-  // A harness already gone when the turn is asked for is seen at once, not a notice later.
-  let first_wait = if job.is_some_and(|job| !process_alive(job)) { 0.0 } else { notice };
   let held = take_seats(
     &seats,
-    first_wait,
+    first_wait.min(Stop::look_every().as_secs_f64()),
     SeatWait {
       lock: LockWait {
         holder: serde_json::to_string(&entry).unwrap_or_default(),
@@ -725,7 +740,8 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
   );
   let waited_seconds = (now_ms() - asked) as f64 / 1000.0;
 
-  let Some(taken) = held else {
+  // A seat that freed as the stop was raised is let go at once.
+  let Some(taken) = held.filter(|_| !stop.raised()) else {
     let queue = read_queue(&path);
 
     return TestbedTurn::Queued {

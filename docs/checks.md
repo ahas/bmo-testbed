@@ -564,10 +564,13 @@
   running one takes its seat only while the machine has the memory for it (`docs/testbed.md`, 「The turn」). A caller
   standing next, a close among them, is handed `BMO_TESTBED_NEXT` and comes ahead of
   ordinary waiters.
-- **A failing step stops the set.** Once a step of any checkout fails, no checkout not already under way
-  starts; the checkouts already under way run to their end, since nothing is pushed where any step failed and
-  a checkout cut short would owe the whole check again all the same. The last lines name the repository of
-  every checkout that failed and every step of it that failed.
+- **A failing step ends the set.** The moment a step of any checkout stands failed, after the second run a
+  failed test step gets, the set's stop is raised: every command under way is ended with everything under it, a
+  wait for a turn is given up, and no further step or checkout starts. A step ended so is said `stopped`, is
+  not run again and is not counted as failed, and its checkout ends not run. The last lines name the
+  repository of every checkout that failed and every step of it that failed. A set of one checkout runs every
+  step, as the check of one checkout does, so all there is to mend shows at once. A set stopped from outside
+  with nothing failed ends not run, exit code 75.
 - **Where the settings name a placed machine, it runs there alone** (`docs/boundary.md`, 「Placement」,
   `combined_order`): the whole set goes there as one run, every checkout laid in one bench at the place it
   has under this machine's home, so the checkouts stand there as they stand to one another here and a path
@@ -593,13 +596,14 @@
 - **Each checkout begun is one test run in the record** of the machine the steps ran on
   (`docs/boundary.md`, 「The record」): kind `check`, its checkout, its repository's name and its commit,
   begun as that checkout's own check begins and ended with the counts its own test files and crates came to.
-  A checkout the stop never let start is written nowhere, and one begun but stopped short of the steps that
-  run the tree ends not run. Every run of a check carries beside it the checkouts its set saw, each by its
+  A checkout the stop never let start is written nowhere, and one the stop left a step of without a result,
+  with no failed step of its own, ends not run. Every run of a check carries beside it the checkouts its set saw, each by its
   repository's name and the commits it stood on, which is what tells a later reading what the pass was read
   against (`docs/boundary.md`, 「`passed`」).
 - **It ends 0 where every step of every checkout passed;** 1 where any failed, or where the placement
   refuses to run the set here; 2 where a checkout could not be read; and 75 where the set never ran because
-  the placed machine could not be reached or brought to the live release.
+  the placed machine could not be reached or brought to the live release, or was stopped from outside before
+  anything failed.
 
 ## The consumer check
 

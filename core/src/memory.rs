@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::silence::{HUNG_EXIT_CODE, Waited, speak_for_holder};
+use crate::stop::Stop;
 use crate::turn::{
-  Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn, TurnAsk, record_turn_times, take_turn, times_words,
+  Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn, TurnAsk, record_turn_times, take_turn_until, times_words,
 };
 
 /// How the wait for memory is paced, and how many runs a command is given.
@@ -122,6 +123,10 @@ pub trait HeavyHands {
   fn say(&mut self, line: &str);
   /// Where the wait for the turn and the run after it are written down, for a caller that reads them.
   fn record(&mut self, waited_seconds: f64, ran_seconds: f64);
+  /// Whether the run was told to stop, so no further run is given to it.
+  fn stopped(&self) -> bool {
+    false
+  }
 }
 
 // The kernel's own listings under /proc are lines of a name and a number, a shape of their own that no
@@ -227,7 +232,7 @@ fn wait_for_memory(hands: &mut dyn HeavyHands, limits: &MemoryLimits) {
   let started = hands.now();
   let mut next_notice = started + limits.notice.as_secs_f64();
 
-  loop {
+  while !hands.stopped() {
     let Some(available) = hands.available_bytes() else {
       say(hands, &fill_marks(&said.unread, &[("what", &what)]));
 
@@ -367,6 +372,10 @@ fn runs(
 
     say(hands, &line);
     wait_for_memory(hands, limits);
+
+    if hands.stopped() {
+      return NOT_RUN_EXIT_CODE;
+    }
   }
 
   unreachable!("the runs end inside the loop")
@@ -383,6 +392,8 @@ pub struct MachineHands<'a> {
   pub start: &'a mut dyn FnMut(&TestbedTurn) -> RunEnd,
   /// A fence the command stands in that this process does not, by its group's path: a check step's own.
   pub command_fence: Option<String>,
+  /// Gives up the wait for the turn, and any run after it, once raised.
+  pub stop: Stop,
   started: Instant,
 }
 
@@ -401,6 +412,7 @@ impl<'a> MachineHands<'a> {
       env,
       start,
       command_fence: None,
+      stop: Stop::default(),
       started: Instant::now(),
     }
   }
@@ -414,7 +426,7 @@ impl HeavyHands for MachineHands<'_> {
   fn take_turn(&mut self) -> TestbedTurn {
     let say = |line: &str| eprintln!("{} {line}", LANES.memory.mark);
 
-    take_turn(&TurnAsk {
+    let ask = TurnAsk {
       command: self.what.clone(),
       lane: self.lane,
       say: &say,
@@ -423,7 +435,9 @@ impl HeavyHands for MachineHands<'_> {
       checkout: self.checkout.clone(),
       poll: None,
       notice_seconds: None,
-    })
+    };
+
+    take_turn_until(&ask, &self.stop)
   }
 
   fn run(&mut self, turn: &TestbedTurn) -> RunEnd {
@@ -459,6 +473,10 @@ impl HeavyHands for MachineHands<'_> {
 
   fn say(&mut self, line: &str) {
     eprintln!("{line}");
+  }
+
+  fn stopped(&self) -> bool {
+    self.stop.raised()
   }
 
   fn record(&mut self, waited_seconds: f64, ran_seconds: f64) {

@@ -30,6 +30,7 @@ pub mod queue;
 pub mod release_target;
 pub mod run;
 pub mod silence;
+pub mod stop;
 pub mod turn;
 pub mod verb;
 pub mod version;

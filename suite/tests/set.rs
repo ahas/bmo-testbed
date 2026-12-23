@@ -10,9 +10,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::declaration::Repository;
-use bmo_testbed_core::turn::{Env, SEATS_VARIABLE};
+use bmo_testbed_core::process::process_alive;
+use bmo_testbed_core::stop::Stop;
+use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, SEATS_VARIABLE};
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
-use bmo_testbed_suite::check::{CheckAsk, SetMember, plan, run_set};
+use bmo_testbed_suite::check::{CheckAsk, SetChecked, SetMember, Step, plan, run_set, run_step};
 use bmo_testbed_suite::static_check::TimedRun;
 
 fn run_git(at: &Path, args: &[&str]) -> String {
@@ -92,6 +94,7 @@ fn ran(code: i32, output: &str) -> TimedRun {
     output: output.to_owned(),
     waited_seconds: 0.0,
     ran_seconds: 0.0,
+    stopped: false,
   }
 }
 
@@ -192,7 +195,8 @@ fn every_checkouts_reading_steps_run_first_and_the_checkouts_run_their_own_steps
     &set,
     &data.join("set.log"),
     &seats(2),
-    &|root, step| {
+    &Stop::default(),
+    &|root, step, _| {
       let name = for_whom.of(root);
 
       for_whom.asked.lock().unwrap().push((name.clone(), step.name.clone(), step.step.heavy));
@@ -273,7 +277,8 @@ fn a_failing_step_stops_the_checkouts_not_yet_under_way_and_ends_them_not_run() 
     &set,
     &data.join("set.log"),
     &seats(1),
-    &|root, step| {
+    &Stop::default(),
+    &|root, step, _| {
       let name = for_whom.of(root);
 
       for_whom.asked.lock().unwrap().push((name.clone(), step.name.clone(), step.step.heavy));
@@ -338,7 +343,8 @@ fn a_checkout_that_only_reads_the_tree_ends_where_its_reading_ends() {
     &set,
     &data.join("set.log"),
     &seats(3),
-    &|root, step| {
+    &Stop::default(),
+    &|root, step, _| {
       for_whom
         .asked
         .lock()
@@ -373,4 +379,116 @@ fn a_checkout_that_only_reads_the_tree_ends_where_its_reading_ends() {
   assert_eq!(kept.of("building"), ["began".to_owned(), "passed".to_owned()], "{said:?}");
   assert!(!said.iter().any(|line| line.contains("check FAILED")), "{said:?}");
   assert_eq!(said.last().map(|line| line.starts_with("log: ")), Some(true), "{said:?}");
+}
+
+// The set run with `run`, its record kept in `kept`, its lines into `said`.
+fn checked_with(
+  data: &Path,
+  set: &[SetMember],
+  stop: &Stop,
+  run: &(dyn Fn(&Path, &Step, &Stop) -> TimedRun + Sync),
+  kept: &Kept,
+  said: &mut Vec<String>,
+) -> SetChecked {
+  let named = names_of(set);
+
+  run_set(
+    set,
+    &data.join("set.log"),
+    &seats(2),
+    stop,
+    run,
+    &|repo| {
+      Box::new(KeptOf {
+        kept: kept.clone(),
+        name: named
+          .iter()
+          .find(|(known, _)| *known == repo.root)
+          .map(|(_, name)| name.clone())
+          .unwrap(),
+      })
+    },
+    &mut |line| said.push(line.to_owned()),
+  )
+}
+
+// "a failing step of a set ends every step under way": the other checkout's long step, with what it started,
+// is ended long before its own end, its checkout ends not run, and only the failing repository is named.
+#[test]
+fn a_failing_step_ends_the_other_checkouts_step_under_way_and_ends_it_not_run() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+
+  let waits = "n=0; while [ ! -s ../started ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done; exit 3";
+  let long = "sleep 60 & echo $! > ../started; wait";
+  let failing = checkout(
+    &dir.path().join("failing"),
+    "failing",
+    &format!("[[check.step]]\nid = \"breaks\"\ncommand = \"{waits}\"\n"),
+  );
+  let standing = checkout(
+    &dir.path().join("standing"),
+    "standing",
+    &format!("[[check.step]]\nid = \"long\"\ncommand = \"{long}\"\n"),
+  );
+  let set = members(&data, &[failing, standing]);
+  let kept = Kept::default();
+  let mut said: Vec<String> = Vec::new();
+  let started = Instant::now();
+  let checked = checked_with(&data, &set, &Stop::default(), &run_step, &kept, &mut said);
+  let left: i64 = std::fs::read_to_string(dir.path().join("started")).unwrap().trim().parse().unwrap();
+
+  assert!(started.elapsed() < Duration::from_secs(30), "{said:?}");
+  assert!(!process_alive(left), "the long step's process still stands");
+  assert_eq!(checked.code, 1, "{said:?}");
+  assert_eq!(kept.of("failing"), ["began".to_owned(), "failed".to_owned()], "{said:?}");
+  assert_eq!(kept.of("standing"), ["began".to_owned(), "not-run".to_owned()], "{said:?}");
+
+  let failed: Vec<&String> = said.iter().filter(|line| line.starts_with("check FAILED:")).collect();
+
+  assert_eq!(failed, ["check FAILED: failing: breaks"], "{said:?}");
+}
+
+// A set stopped by another watcher of its stop has not passed, though nothing of its own failed.
+#[test]
+fn a_set_stopped_from_outside_ends_not_run() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+
+  let declared = "[[check.step]]\nid = \"own-step\"\ncommand = \"x\"\n";
+  let one = checkout(&dir.path().join("one"), "one", declared);
+  let set = members(&data, &[one]);
+  let stop = Stop::default();
+  let kept = Kept::default();
+  let mut said: Vec<String> = Vec::new();
+
+  stop.raise();
+
+  let checked = checked_with(&data, &set, &stop, &|_, _, _| ran(0, ""), &kept, &mut said);
+
+  assert_eq!(checked.code, NOT_RUN_EXIT_CODE, "{said:?}");
+}
+
+// A set of one checkout runs every step, as the check of one checkout does, so all to be mended shows at once.
+#[test]
+fn a_set_of_one_checkout_runs_every_step_past_a_failing_one() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+
+  let declared =
+    "[[check.step]]\nid = \"first\"\ncommand = \"x\"\n\n[[check.step]]\nid = \"second\"\ncommand = \"x\"\n";
+  let one = checkout(&dir.path().join("one"), "one", declared);
+  let set = members(&data, &[one]);
+  let kept = Kept::default();
+  let mut said: Vec<String> = Vec::new();
+  let checked = checked_with(&data, &set, &Stop::default(), &|_, _, _| ran(3, ""), &kept, &mut said);
+
+  assert!(said.iter().any(|line| line == "check FAILED: one: first, second"), "{said:?}");
+  assert_eq!(checked.code, 1, "{said:?}");
 }

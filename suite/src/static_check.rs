@@ -14,6 +14,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::static_check::STATIC_CHECK;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
+use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
   Lane, NOT_RUN_EXIT_CODE, TURN_TIMES_VARIABLE, TestbedTurn, process_env, read_turn_times, times_words,
 };
@@ -319,6 +320,8 @@ pub struct TimedRun {
   pub output: String,
   pub waited_seconds: f64,
   pub ran_seconds: f64,
+  /// Whether a raised stop kept it from running or ended it, so it came to no result of its own.
+  pub stopped: bool,
 }
 
 impl TimedRun {
@@ -334,14 +337,18 @@ impl TimedRun {
 
 // A run of `run`, handed the file each heavy command under it writes its wait for the machine's turn into,
 // answering how it ended and its output: the waits summed are the run's wait, the rest its run.
-fn timed(run: impl FnOnce(&Path) -> (RunEnd, String)) -> TimedRun {
+fn timed(run: impl FnOnce(&Path) -> Outcome) -> TimedRun {
   let times = std::env::temp_dir().join(format!(
     "bmo-testbed-timed-run-{}-{}.jsonl",
     std::process::id(),
     run_number()
   ));
   let started = Instant::now();
-  let (end, output) = run(&times);
+  let Outcome {
+    end,
+    output,
+    stopped,
+  } = run(&times);
   let seconds = started.elapsed().as_secs_f64();
   let waited = read_turn_times(&times).iter().map(|one| one.waited_seconds).sum::<f64>().min(seconds);
 
@@ -353,27 +360,56 @@ fn timed(run: impl FnOnce(&Path) -> (RunEnd, String)) -> TimedRun {
     output,
     waited_seconds: waited,
     ran_seconds: seconds - waited,
+    stopped,
   }
+}
+
+// How one command of a timed run came out.
+struct Outcome {
+  end: RunEnd,
+  output: String,
+  stopped: bool,
+}
+
+// What a command is ended by before its own end: a silence it is watched for, where it is, and a raised stop.
+#[derive(Clone, Copy)]
+struct Watched<'a> {
+  silence: Option<Silence>,
+  stop: &'a Stop,
 }
 
 // A command started with its output taken, `times` the file its heavy commands write their waits into, and
 // ended as hung where it is watched for `silence` and writes nothing for it; born inside `fence` where one is
-// handed, and said on standard error where it could not move into it.
+// handed, and said on standard error where it could not move into it. A raised `stop` keeps it from starting,
+// or ends it with everything under it.
 fn output_of(
   command: &[String],
   cwd: &Path,
   env: &[(String, String)],
   times: &Path,
   held: Option<(&'static str, String)>,
-  silence: Option<Silence>,
+  watched: Watched<'_>,
   fence: Option<(&str, &StepFence)>,
-) -> (RunEnd, String) {
+) -> Outcome {
+  let Watched { silence, stop } = watched;
+
+  if stop.raised() {
+    return Outcome {
+      end: RunEnd {
+        code: Some(i32::from(NOT_RUN_EXIT_CODE)),
+        signal: None,
+      },
+      output: String::new(),
+      stopped: true,
+    };
+  }
+
   // The output goes to files of the run's own and never a pipe: a process the command leaves running keeps
   // a pipe open, and a reader of it would wait for that process long after the command ended.
   let said = times.with_extension("out");
   let failed = times.with_extension("err");
-  let watched = if silence.is_some() { vec![said.clone(), failed.clone()] } else { Vec::new() };
-  let watch = Watch::new(Output::Taken(watched), silence.unwrap_or_default());
+  let taken_files = if silence.is_some() { vec![said.clone(), failed.clone()] } else { Vec::new() };
+  let watch = Watch::new(Output::Taken(taken_files), silence.unwrap_or_default()).stopped_by(stop);
   let done = std::fs::File::create(&said)
     .and_then(|out| Ok((out, std::fs::File::create(&failed)?)))
     .and_then(|(out, errors)| {
@@ -417,11 +453,17 @@ fn output_of(
     Ok(waited) => {
       let end = RunEnd::from(&waited);
 
-      if let Some(line) = missing_line(end.code, &output, &machine_name()) {
+      if !waited.stopped
+        && let Some(line) = missing_line(end.code, &output, &machine_name())
+      {
         push_line(&mut output, &line);
       }
 
-      (end, output)
+      Outcome {
+        end,
+        output,
+        stopped: waited.stopped,
+      }
     }
     Err(why) => {
       let mut said = why.to_string();
@@ -430,13 +472,14 @@ fn output_of(
         push_line(&mut said, &line);
       }
 
-      (
-        RunEnd {
+      Outcome {
+        end: RunEnd {
           code: Some(127),
           signal: None,
         },
-        said,
-      )
+        output: said,
+        stopped: false,
+      }
     }
   }
 }
@@ -450,7 +493,22 @@ pub fn run_timed(
   env: &[(String, String)],
   silence: Option<Silence>,
 ) -> TimedRun {
-  timed(|times| output_of(command, cwd, env, times, None, silence, None))
+  let stop = Stop::default();
+
+  timed(|times| {
+    output_of(
+      command,
+      cwd,
+      env,
+      times,
+      None,
+      Watched {
+        silence,
+        stop: &stop,
+      },
+      None,
+    )
+  })
 }
 
 /// A step's command run as `run_timed` runs it, in a fence of its own (docs/checks.md, 「The static check」),
@@ -462,13 +520,17 @@ pub fn run_fenced(
   cwd: &Path,
   env: &[(String, String)],
   silence: Option<Silence>,
+  stop: &Stop,
 ) -> TimedRun {
   let fence = StepFence::open_for(name);
   let mut done = timed(|times| {
-    output_of(command, cwd, env, times, None, silence, fence.as_ref().map(|fence| (name, fence)))
+    let joined = fence.as_ref().map(|fence| (name, fence));
+
+    output_of(command, cwd, env, times, None, Watched { silence, stop }, joined)
   });
 
   if done.code != 0
+    && !done.stopped
     && let Some(reached) = fence.as_ref().and_then(StepFence::reached)
   {
     if !(done.output.is_empty() || done.output.ends_with('\n')) {
@@ -596,11 +658,16 @@ pub fn run_static_check(
 /// where it stands, or in its lane's turn, watched for silence and run again after an out-of-memory kill
 /// where it asks to be and its own fence's ceiling was not what it met.
 pub fn spawn_step(root: &Path, step: &CheckStep) -> TimedRun {
+  spawn_step_until(root, step, &Stop::default())
+}
+
+/// The step `spawn_step` runs, ended or left unrun once `stop` is raised, its wait for a turn given up.
+pub fn spawn_step_until(root: &Path, step: &CheckStep, stop: &Stop) -> TimedRun {
   let cwd = root.join(&step.dir);
   let Some(lane) = step.lane else {
     let silence = step.watched.then(|| Silence::at(root));
 
-    return run_fenced(&step.id, &step.command, &cwd, &step.env, silence);
+    return run_fenced(&step.id, &step.command, &cwd, &step.env, silence, stop);
   };
   let silence = Silence::at(root);
   let fence = StepFence::open_for(&step.id);
@@ -609,13 +676,19 @@ pub fn spawn_step(root: &Path, step: &CheckStep) -> TimedRun {
   timed(|times| {
     let mut output = String::new();
     let mut signal = None;
+    let mut stopped = false;
     let mut start = |turn: &TestbedTurn| {
       let held = turn.held_variable();
-      let (end, said) = output_of(&step.command, &cwd, &step.env, times, held, Some(silence), joined);
+      let watched = Watched {
+        silence: Some(silence),
+        stop,
+      };
+      let done = output_of(&step.command, &cwd, &step.env, times, held, watched, joined);
 
-      output.push_str(&said);
-      signal = end.signal;
-      end
+      output.push_str(&done.output);
+      signal = done.end.signal;
+      stopped = done.stopped;
+      done.end
     };
     let mut env = process_env();
 
@@ -629,6 +702,7 @@ pub fn spawn_step(root: &Path, step: &CheckStep) -> TimedRun {
       MachineHands::new(step.id.clone(), lane, root.to_string_lossy().into_owned(), env, &mut start);
 
     hands.command_fence = fence.as_ref().map(|fence| fence.group.clone());
+    hands.stop = stop.clone();
 
     let code = run_in_turn(&mut hands, &limits, &mut || {});
 
@@ -640,6 +714,11 @@ pub fn spawn_step(root: &Path, step: &CheckStep) -> TimedRun {
       signal: signal.filter(|_| code != 0 && code != NOT_RUN_EXIT_CODE),
     };
 
-    (end, output)
+    Outcome {
+      end,
+      output,
+      // A turn given up, or a further run not given, leaves the step without a result too.
+      stopped: stopped || (code == NOT_RUN_EXIT_CODE && stop.raised()),
+    }
   })
 }

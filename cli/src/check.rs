@@ -19,6 +19,7 @@ use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
@@ -647,23 +648,24 @@ fn set_here(
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
   let names: Vec<(PathBuf, String)> =
     members.iter().map(|member| (member.repo.root.clone(), member.repo.name())).collect();
-  let stop = consumers.as_ref().map(ConsumerRun::stop_mark);
+  let consumer_stop = consumers.as_ref().map(ConsumerRun::stop_mark);
   let passes: Option<HeldPasses> = consumers.is_some().then(HeldPasses::default);
   let checked = run_set(
     &members,
     &log,
     env,
-    &|root, step| {
+    &Stop::default(),
+    &|root, step, stop| {
       let step = step.clone();
       let repository = names.iter().find(|(known, _)| known == root).map_or("", |(_, name)| name.as_str());
       let standing = |line: &str| {
         eprintln!("{}", fill_shown(&SUITE.check.set_line, &[("repository", &repository), ("line", &line)]));
       };
 
-      let ran = run_standing(&step, every, &standing, || run_step(root, &step));
+      let ran = run_standing(&step, every, &standing, || run_step(root, &step, stop));
 
-      if let Some(stop) = stop.as_ref().filter(|_| ran.code != 0) {
-        stop.store(true, Ordering::Relaxed);
+      if let Some(mark) = consumer_stop.as_ref().filter(|_| ran.code != 0) {
+        mark.store(true, Ordering::Relaxed);
       }
 
       ran
@@ -812,7 +814,7 @@ fn change(
   let stood = Standing::read(&repo.root);
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
   let checked = run_check(&repo.root, &plan, &log, &|root, step| {
-    run_standing(step, every, &|line| eprintln!("{line}"), || run_step(root, step))
+    run_standing(step, every, &|line| eprintln!("{line}"), || run_step(root, step, &Stop::default()))
   });
 
   for line in &checked.lines {

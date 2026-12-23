@@ -533,8 +533,9 @@ bmo-testbed check dashes <file…> [--write]
   checkouts at once as the wide lane has seats, the set taking no seat of its own. Beside them the
   repositories whose builds read a changed crate are compiled (`docs/checks.md`, 「The consumer check」): each
   one that the change breaks is a line opening `check FAILED: ` with its name and its first error, and the call
-  then ends 1, or 75 where they were not all built. A failing step stops the
-  set: no checkout not already under way starts. Every line of a checkout's check, its minute line among them,
+  then ends 1, or 75 where they were not all built. A failing step ends the
+  set: what is under way is ended and nothing further starts, a checkout cut so ending not run, while a set
+  of one checkout runs every step. Every line of a checkout's check, its minute line among them,
   opens with its repository's name and the last lines name each failed repository and its failed steps; a
   since that is not an ancestor of its checkout's `HEAD` is refused, exit 2. It is never given with `--since`
   or files. Every checkout is set up as the change check sets one up before any step of the set runs. It exits 1
@@ -1160,8 +1161,8 @@ keep (`docs/deploy.md`, 「The unit links」).
   its turn has come and ended with its counts; a run ending not run from there on ends `not-run`. A change
   check over several checkouts writes one test run of kind `check` for each repository, its checkout, its
   repository's name, its commit and the checkouts its set saw, as that repository's own check begins; a
-  checkout the set never started is written nowhere, and one it stopped short of the steps that run the tree
-  ends `not-run`. A run placed elsewhere is written by the
+  checkout the set never started is written nowhere, and one its stop left a step of without a result, with no
+  failed step of its own, ends `not-run`. A run placed elsewhere is written by the
   machine it runs on, a change check over several checkouts among them: its test runs stand in the record of
   the machine that ran its steps, each naming its checkout as it stands there. A change check over several
   checkouts placed elsewhere is also written on the machine that placed it, one kind-`check` run per

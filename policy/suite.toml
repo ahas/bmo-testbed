@@ -241,6 +241,8 @@ failed = "FAILED"
 left_out = "ok {name} · left out, the Cargo workspace check's {by} covers it"
 # The heading of a step's output in the log: {command} what it ran.
 logged = "==> {name} ({command}): exit {code}"
+# A step the set's stop ended or kept from running, said in place of its outcome: {name} the step.
+stopped = "stopped {name}: the set was stopped"
 log = "log: {path}"
 # Under a failing step, what its output adds up to where a language reads a total: {pass}, {fail} and {skip}
 # tests.

@@ -18,6 +18,7 @@ use crate::declaration::Repository;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::process::{command_line, process_alive, processor_ticks, ticks_per_second};
+use crate::stop::Stop;
 use crate::turn::{descendants_of, signal};
 
 /// The exit code of a command ended as hung, the one `timeout` ends a command on.
@@ -134,6 +135,14 @@ pub struct Waited {
   pub status: Option<ExitStatus>,
   /// The line saying it was ended as hung, where it was.
   pub hung: Option<String>,
+  /// Whether it was ended because its stop was raised.
+  pub stopped: bool,
+}
+
+// Why a watch ended its command.
+enum Ended {
+  Hung(Vec<String>),
+  Stopped,
 }
 
 impl Waited {
@@ -154,6 +163,7 @@ pub struct Watch {
   silence: Silence,
   heard: Option<PathBuf>,
   says_working: Option<Duration>,
+  stop: Option<Stop>,
 }
 
 // A file of this watch's own in the machine's temporary directory, or none where none could be made.
@@ -200,6 +210,7 @@ impl Watch {
       silence,
       heard,
       says_working: None,
+      stop: None,
     }
   }
 
@@ -212,18 +223,26 @@ impl Watch {
     self
   }
 
+  /// The same watch, ending its command and everything under it once `stop` is raised.
+  pub fn stopped_by(mut self, stop: &Stop) -> Self {
+    self.stop = Some(stop.clone());
+    self
+  }
+
   /// The variable the command is handed, where it is watched.
   pub fn variable(&self) -> Option<(&'static str, PathBuf)> {
     self.heard.clone().map(|path| (HEARD_VARIABLE, path))
   }
 
   /// The command, `what` as the line names it, waited for until it ends, or ended as hung once it has neither
-  /// written nor worked for the limit. A command with nothing to watch is waited for until it ends.
+  /// written nor worked for the limit, or once the watch's stop is raised. A command with nothing to watch and
+  /// no stop is waited for until it ends.
   pub fn wait(&self, child: &mut Child, what: &str) -> Waited {
-    if !self.output.watched() {
+    if !self.output.watched() && self.stop.is_none() {
       return Waited {
         status: child.wait().ok(),
         hung: None,
+        stopped: false,
       };
     }
 
@@ -236,11 +255,16 @@ impl Watch {
 
       drop(ended);
 
-      let hung = watcher.join().unwrap_or(None);
+      let (hung, stopped) = match watcher.join().unwrap_or(None) {
+        Some(Ended::Hung(waiting)) => (Some(self.hung_line(what, &waiting)), false),
+        Some(Ended::Stopped) => (None, true),
+        None => (None, false),
+      };
 
       Waited {
         status,
-        hung: hung.map(|waiting| self.hung_line(what, &waiting)),
+        hung,
+        stopped,
       }
     })
   }
@@ -250,22 +274,47 @@ impl Watch {
     (self.output.size(), touched(self.heard.as_ref()))
   }
 
-  // Looks at the command every so often until it ends, and ends it whole once it has neither written nor
-  // worked for the limit; what still stood under it then where it was ended so. While it writes or works, the
-  // holder above is told so in turn.
-  fn watch(&self, leader: u32, ending: &Receiver<()>, what: &str) -> Option<Vec<String>> {
+  // Looks at the command every so often until it ends, and ends it whole once its stop is raised, or once it
+  // has neither written nor worked for the limit, answering then what still stood under it. While it writes or
+  // works, the holder above is told so in turn.
+  fn watch(&self, leader: u32, ending: &Receiver<()>, what: &str) -> Option<Ended> {
+    let watched = self.output.watched();
     let mut last = self.heard();
     let mut work = Work::of(leader);
     let mut moved = Instant::now();
     let mut wrote = Instant::now();
     let mut said = Instant::now();
+    let mut looked = Instant::now();
+
+    // How long after one look at the command the next is due, given when it last moved.
+    let interval =
+      |moved: Instant| self.silence.look.min(self.silence.limit.saturating_sub(moved.elapsed()));
 
     loop {
-      let left = self.silence.limit.saturating_sub(moved.elapsed());
+      let due = watched.then(|| interval(moved).saturating_sub(looked.elapsed()));
+      let stop_due = self.stop.as_ref().map(|_| Stop::look_every());
+      let pause = due.into_iter().chain(stop_due).min().unwrap_or(self.silence.look);
 
-      if !matches!(ending.recv_timeout(self.silence.look.min(left)), Err(RecvTimeoutError::Timeout)) {
+      if !matches!(ending.recv_timeout(pause), Err(RecvTimeoutError::Timeout)) {
         return None;
       }
+
+      if self.stop.as_ref().is_some_and(Stop::raised) {
+        // A command already ended keeps the result it came to.
+        if !process_alive(i64::from(leader)) {
+          return None;
+        }
+
+        self.end_whole(leader);
+
+        return Some(Ended::Stopped);
+      }
+
+      if !watched || looked.elapsed() < interval(moved) {
+        continue;
+      }
+
+      looked = Instant::now();
 
       let now = self.heard();
       let worked = work.went_on(leader);
@@ -284,7 +333,7 @@ impl Watch {
 
         self.end_whole(leader);
 
-        return Some(waiting);
+        return Some(Ended::Hung(waiting));
       }
     }
   }
@@ -335,7 +384,7 @@ impl Watch {
         break;
       }
 
-      std::thread::sleep(self.silence.look.min(left));
+      std::thread::sleep(self.silence.look.min(Stop::look_every()).min(left));
     }
 
     for pid in descendants_of(i64::from(leader)) {
