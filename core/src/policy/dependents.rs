@@ -40,6 +40,10 @@ pub struct ConsumerWords {
   pub against: String,
   pub against_joiner: String,
   pub unchecked: String,
+  pub used: String,
+  pub command_ended: String,
+  pub no_command: String,
+  pub signal: String,
   pub silent: String,
   pub no_said: String,
 }

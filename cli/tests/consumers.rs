@@ -361,3 +361,142 @@ fn a_consumer_that_does_not_build_ends_the_step_under_way() {
   assert!(done.out.contains("consumers: front not built, since it reads app"), "{}", done.out);
   assert!(!process_alive(process_in(&long)), "the step's process still stands");
 }
+
+// `lib`, declaring a command for its consumers that keeps what it is handed and answers as `said` and `code`
+// beside it have it, and `user`, both registered; `lib` stands on a branch of its own, and the commit its
+// change is read since is answered.
+fn declaring(dir: &Path, declaration: &str) -> String {
+  let lib = dir.join("lib");
+
+  checkout(&lib, "testbed = 0\nname = \"lib\"\n");
+  write(&lib, "package.json", declaration);
+  write(&lib, "app/part.txt", "part\n");
+  write(&lib, "notes.txt", "notes\n");
+
+  let base = committed(&lib);
+
+  git(&lib, &["switch", "-q", "-c", "work/1"]);
+  checkout(&dir.join("user"), "testbed = 0\nname = \"user\"\n");
+  write(dir, "data/testbed/checkouts.toml", "checkouts = [\"../../lib\", \"../../user\"]\n");
+  base
+}
+
+fn answering(dir: &Path, code: u8, said: &str) {
+  write(dir, "code", &code.to_string());
+  write(dir, "said", said);
+}
+
+const DECLARED: &str = r#"{"bmo": {"consumers": {
+  "command": ["sh", "-c", "cat > ../asked.json; cat ../said; echo broke >&2; exit $(cat ../code)"],
+  "paths": ["app/**"]
+}}}"#;
+
+fn set_checked(dir: &Path, words: &[String]) -> Ran {
+  let mut args = vec!["check"];
+
+  words.iter().for_each(|word| args.extend(["--checkout", word]));
+  ran(&mut testbed(&dir.join("lib"), &dir.join("data"), &args))
+}
+
+fn removed(dir: &Path) {
+  git(&dir.join("lib"), &["rm", "-q", "app/part.txt"]);
+  committed(&dir.join("lib"));
+}
+
+#[test]
+fn a_use_the_consumers_command_names_fails_the_check_and_a_repository_of_the_set_is_handed_at_its_head() {
+  let (_held, dir) = scratch();
+  let base = declaring(&dir, DECLARED);
+  let user = dir.join("user");
+
+  removed(&dir);
+  answering(&dir, 1, "user: a.txt:1 uses app/part#part\n");
+
+  let alone = set_checked(&dir, &[format!(".@{base}")]);
+  let asked: serde_json::Value =
+    serde_json::from_str(&std::fs::read_to_string(dir.join("asked.json")).unwrap()).unwrap();
+
+  assert_eq!(alone.code, 1, "{}\n{}", alone.out, alone.err);
+  assert!(alone.out.contains("check FAILED: user: a.txt:1 uses app/part#part"), "{}", alone.out);
+  assert_eq!(
+    asked,
+    serde_json::json!({
+      "since": base,
+      "consumers": [{ "name": "user", "checkout": user, "commit": git(&user, &["rev-parse", "main"]) }],
+    })
+  );
+
+  git(&user, &["switch", "-q", "-c", "work/1"]);
+  write(&user, "b.txt", "b\n");
+
+  let head = committed(&user);
+
+  answering(&dir, 0, "");
+
+  let both = set_checked(&dir, &[format!(".@{base}"), "../user".to_owned()]);
+  let asked = std::fs::read_to_string(dir.join("asked.json")).unwrap();
+
+  assert_eq!(both.code, 0, "{}\n{}", both.out, both.err);
+  assert!(asked.contains(&head), "{asked}");
+}
+
+#[test]
+fn a_consumers_command_that_cannot_tell_fails_the_check_with_its_errors() {
+  let (_held, dir) = scratch();
+  let base = declaring(&dir, DECLARED);
+
+  removed(&dir);
+
+  // A runtime's own failure ends 1 too, naming no use.
+  for code in [1, 2] {
+    answering(&dir, code, "");
+
+    let done = set_checked(&dir, &[format!(".@{base}")]);
+
+    assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+    assert!(
+      done.out.contains(&format!("lib: the consumers command ended {code}: broke")),
+      "{}",
+      done.out
+    );
+  }
+}
+
+#[test]
+fn the_consumers_command_runs_only_where_declared_and_its_paths_are_touched() {
+  for (declaration, file) in [(DECLARED, "notes.txt"), ("{}", "app/part.txt")] {
+    let (_held, dir) = scratch();
+    let base = declaring(&dir, declaration);
+
+    write(&dir.join("lib"), file, "changed\n");
+    committed(&dir.join("lib"));
+    answering(&dir, 1, "user: a.txt:1 uses app/part#part\n");
+
+    let done = set_checked(&dir, &[format!(".@{base}")]);
+
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert!(!dir.join("asked.json").exists(), "{declaration} {file}");
+  }
+}
+
+#[test]
+fn a_use_named_by_the_consumers_command_ends_what_the_set_has_under_way() {
+  let (_held, dir) = scratch();
+  let base = declaring(&dir, DECLARED);
+  let slow = dir.join("slow");
+
+  checkout(
+    &slow,
+    "testbed = 0\nname = \"slow\"\n\n[[check.step]]\nid = \"slow-step\"\ncommand = \"sh -c 'sleep 60; touch ../finished'\"\n",
+  );
+  git(&slow, &["switch", "-q", "-c", "work/1"]);
+  write(&slow, "change.txt", "changed\n");
+  committed(&slow);
+  removed(&dir);
+  answering(&dir, 1, "user: a.txt:1 uses app/part#part\n");
+
+  let done = set_checked(&dir, &[format!(".@{base}"), "../slow".to_owned()]);
+
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert!(!dir.join("finished").exists(), "{}\n{}", done.out, done.err);
+}

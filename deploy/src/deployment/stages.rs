@@ -9,6 +9,7 @@ use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::turn::Env;
+use bmo_testbed_core::verb::data_root_of;
 use bmo_testbed_record::{GatePass, Record, say_unwritten};
 use serde_json::json;
 
@@ -931,8 +932,13 @@ impl Laying<'_> {
       let say = |line: &str| self.say(line);
 
       let pinned = pinned_layer(repo, ask, env);
+      let fit = match data_root_of(env) {
+        Ok(root) => root.join(&DEPLOY.console.fit_file),
+        Err(why) => return Err(self.failed(Stage::After, why, Outcome::Failed)),
+      };
 
-      if let Err(refusal) = probe(&console.reach, release, &pinned, self.hands.console(), &say).await {
+      if let Err(refusal) = probe(&console.reach, release, &fit, &pinned, self.hands.console(), &say).await
+      {
         let line = refusal.said();
 
         return Err(match bot {

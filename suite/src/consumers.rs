@@ -23,8 +23,8 @@ const LOCK: &str = "Cargo.lock";
 // The folders of a crate whose files no other repository's build reads.
 const UNREAD_FOLDERS: [&str; 3] = ["tests", "benches", "examples"];
 
-// The variables a git hook hands its commands, which would point git at another repository than the one named.
-const GIT_PLACE_VARIABLES: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
+/// The variables a git hook hands its commands, which would point git at another repository than the one named.
+pub const GIT_PLACE_VARIABLES: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
 
 /// One repository the change touches: its declared name, the checkout holding the change, and the commits
 /// the change runs between, `base` an ancestor of `head` as `<path>@<base>` has it.

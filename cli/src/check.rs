@@ -837,7 +837,10 @@ pub fn setup(args: &SetupArgs) -> u8 {
 
 // The checkout made ready before its steps run (docs/checks.md, 「The checkout's setup」): the line saying its
 // setup ran, where it ran; the lines saying why it could not be made ready, where it could not.
-fn made_ready(repo: &Repository, say: &(dyn Fn(&str) + Sync)) -> Result<Option<String>, Vec<String>> {
+pub(crate) fn made_ready(
+  repo: &Repository,
+  say: &(dyn Fn(&str) + Sync),
+) -> Result<Option<String>, Vec<String>> {
   let readying = Readying {
     root: &repo.root,
     lines: &setup_lines(repo),

@@ -34,6 +34,7 @@ use bmo_testbed_suite::quick::shared_versions_check;
 use bmo_testbed_suite::static_check::OwnPackages;
 
 use crate::close_line::{lines_to_take, take_lines};
+use crate::removed_names::check_removed_names;
 
 const LOCK: &str = "Cargo.lock";
 
@@ -70,18 +71,30 @@ impl ConsumerRun {
     let stops = SetStops::default();
     let watched = stops.clone();
     let running = std::thread::spawn(move || {
-      let checked = check_consumers(&ConsumerAsk {
+      let ask = ConsumerAsk {
         changed: &changed,
         data_root: &data_root,
         env: &env,
         say: &say,
         stop: &watched.failed,
-      });
+      };
+      // The names first: they take seconds, and the two fetch the same remotes, so never at once.
+      let mut checked = check_removed_names(&ask);
 
-      if !matches!(checked.code, 0 | NOT_RUN_EXIT_CODE) {
+      // A set of one checkout runs every step, as where a step of it fails.
+      if checked.code != 0 && changed.len() > 1 {
+        watched.set.raise();
+        return checked;
+      }
+
+      let built = check_consumers(&ask);
+
+      if !matches!(built.code, 0 | NOT_RUN_EXIT_CODE) {
         watched.set.raise();
       }
 
+      checked.code = worse(checked.code, built.code);
+      checked.lines.extend(built.lines);
       checked
     });
 
@@ -226,7 +239,7 @@ fn take_folder(ask: &ConsumerAsk<'_>) -> Result<Option<HeldLock>, String> {
 // Every registered checkout's main fetched, a few at once, so a use of the changed crates that reached a remote's
 // main since this machine last looked is seen. A remote that cannot be asked is told and read as it was held,
 // and its repository answered.
-fn fetch_registered(ask: &ConsumerAsk<'_>, registry: &Path) -> Result<BTreeSet<String>, String> {
+pub(crate) fn fetch_registered(ask: &ConsumerAsk<'_>, registry: &Path) -> Result<BTreeSet<String>, String> {
   let words = &DEPENDENTS.consumers;
   let checkouts = read_registry(registry, ask.env).map_err(|fault| fault.to_string())?;
 

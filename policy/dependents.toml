@@ -44,6 +44,12 @@ against_joiner = ", "
 unchecked = "check FAILED: consumers: {why}"
 silent = "the build said nothing for too long and was ended"
 no_said = "cargo ended with {end} and named no error"
+# The removed-names check: {line} a use the changed repository's command wrote, {code} how that command ended and
+# {said} the last lines of its errors.
+used = "check FAILED: {line}"
+command_ended = "the consumers command ended {code}: {said}"
+no_command = "package.json declares an empty consumers command"
+signal = "by a signal"
 
 # A consumer's lock brought to what it builds against.
 [mend]

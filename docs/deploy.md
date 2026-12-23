@@ -1083,6 +1083,7 @@ flowchart TD
   E --> F[module and stylesheet, no role: 403]
   F --> G[module and stylesheet with the manifest's role: 200]
   G --> H[the four paths with the service's own token, or the probe's own where it holds none: 401]
+  H --> I[the console's fit program ends 0]
 ```
 
   - the manifest at `/console-manifest`, asked with the console's credential and no owner key or role,
@@ -1100,7 +1101,14 @@ flowchart TD
   - the manifest, the words, the module and the stylesheet, asked with the service's own token and the
     manifest's role, answer 401, and so do they asked with the probe's own credential where the service
     holds no token. Only these four paths are asked so: a service whose API prefix is its root still
-    answers its own token on every other route.
+    answers its own token on every other route;
+  - the console live on this machine opens the screen, as its fit program tells (below).
+- **The live console's fit.** The console's release holds a program at `console-fit/fit.js` under this
+  machine's data root. The probe runs it by Bun and hands it on its standard input one JSON object:
+  `address` and `token`, the reach's base address and console credential, and `name`, the manifest's name.
+  Ending 0 holds the point. Any other end refuses the release with what the program wrote on its standard
+  output, or on its errors where it wrote nothing there, both credentials taken out. Where no such program
+  stands, the point is passed over and the deployment says so on one line.
 - **A wait that runs out is a refusal.** Each ask waits the policy's seconds, thirty, for an answer, as a
   console leaves out a service that does not answer.
 - **How a refusal reads.** The deployment fails at the stage after the health, naming the point, what it

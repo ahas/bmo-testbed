@@ -672,6 +672,25 @@
 - A lock the check mends is not committed by it. Once the change is on main, `dependents --locks`
   commits it onto that repository's main (`docs/boundary.md`, 「`dependents`」).
 
+## The removed-names check
+
+- **A repository names what finds the uses of what it removes.** Its root `package.json` declares under
+  `bmo.consumers` a `command`, a program and its arguments, and `paths`, globs over its own tree; no other
+  key. The change check over several checkouts runs the command of each changed repository that declares one
+  where a file committed since it left its main matches a path, a removed or renamed file among them.
+- **It runs on the machine holding the registry,** in the changed checkout once that is set up, beside the set
+  wherever the set runs, after every registered checkout's main has been fetched.
+- **The command is handed one JSON object on its standard input:** `since`, the commit the change left its
+  main at, and `consumers`, each with its `name`, `checkout` and `commit`: every other repository of the set
+  at the change's head, then every other registered one at its main's head. A registered one whose main does
+  not read is told on a `notice:` line and left out.
+- **It ends 0 where no consumer uses what was removed, and 1 with one line a use on its standard output,**
+  each a `check FAILED: ` line. Any other end, an end of 1 with no line, and a declaration that does not read
+  fail the check with what the command wrote on its errors.
+- **A command that fails ends a set of several checkouts** as a failing step does, where the set runs on this
+  machine.
+- **The record holds the worse of the two,** as for the consumer check.
+
 ## Imports a move left behind
 
 - **The `imports` verb** finds every relative import that names nothing, in the files named or in

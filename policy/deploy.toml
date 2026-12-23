@@ -447,6 +447,15 @@ stylesheet_field = "stylesheet"
 role_field = "role"
 owner_key_field = "ownerKey"
 share_reads_field = "shareReads"
+name_field = "name"
+# The console's fit program under the machine's data root, which the console's own deployment lays there, the
+# runtime that runs it, how many characters of what it says a refusal quotes, how its lines are joined there
+# and what stands where one of them names a credential.
+fit_file = "console-fit/fit.js"
+fit_runtime = "bun"
+fit_quoted_chars = 4000
+fit_joiner = "; "
+hidden = "[hidden]"
 # The header a credential goes in, and how it is written there: {token} the credential.
 credential_header = "Authorization"
 credential = "Bearer {token}"
@@ -483,6 +492,12 @@ point_no_role = "the {what} with no role"
 point_role = "the {what} with the role {role}"
 point_own_token = "the {what} with the service's own token"
 point_made_token = "the {what} with a credential the probe made"
+point_fit = "the console's fit"
+# What the fit says: {path} where its program was looked for, {why} why it did not run, {code} how it ended and
+# {said} what it wrote.
+no_fit = "no console fit program stands at {path}, so whether the live console opens this screen is not asked"
+fit_unrun = "the fit program could not be run: {why}"
+fit_refused = "the fit program ended {code}: {said}"
 manifest = "manifest"
 words = "words"
 module = "module"

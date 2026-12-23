@@ -541,7 +541,9 @@ bmo-testbed check dashes <file…> [--write]
   checkouts at once as the wide lane has seats, the set taking no seat of its own. Beside them the
   repositories whose builds read a changed crate are compiled (`docs/checks.md`, 「The consumer check」): each
   one that the change breaks is a line opening `check FAILED: ` with its name and its first error, and the call
-  then ends 1, or 75 where they were not all built. A failing step ends the
+  then ends 1, or 75 where they were not all built. A changed repository whose root `package.json` declares
+  `bmo.consumers` has its command run there too (`docs/checks.md`, 「The removed-names check」): each use it
+  names is a line opening `check FAILED: `, and the call then ends 1. A failing step ends the
   set: what is under way is ended and nothing further starts, a checkout cut so ending not run, while a set
   of one checkout runs every step. A failing step of any set also ends the consumer build under way, and a
   consumer that does not build ends the set, wherever it runs, and the consumers left (`docs/checks.md`, 「The

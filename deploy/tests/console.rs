@@ -9,8 +9,8 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use bmo_testbed_deploy::console::{
-  Answer, Answering, ConsoleHands, LayerPin, LayerRelease, PinnedLayer, Refusal, VendoredLayer, probe,
-  read_reach, vendored_layer,
+  Answer, Answering, ConsoleHands, FitRan, LayerPin, LayerRelease, PinnedLayer, Refusal, VendoredLayer,
+  probe, read_reach, vendored_layer,
 };
 use serde_json::{Value, json};
 
@@ -36,6 +36,10 @@ pub struct Face {
   /// The version of the layer's release the release vendors, none where it vendors none.
   pub vendors: Option<&'static str>,
   pub refused_reading: Option<String>,
+  /// How the console's fit program ends.
+  pub fit: FitRan,
+  /// What the fit program was handed, in order.
+  pub handed: RefCell<Vec<String>>,
   pub asked: RefCell<Vec<String>>,
   /// The owner keys the asks carried, in order.
   pub keys: RefCell<Vec<String>>,
@@ -63,6 +67,11 @@ impl Default for Face {
       )),
       vendors: Some(PINNED),
       refused_reading: None,
+      fit: FitRan {
+        code: Some(0),
+        ..FitRan::default()
+      },
+      handed: RefCell::new(Vec::new()),
       asked: RefCell::new(Vec::new()),
       keys: RefCell::new(Vec::new()),
     }
@@ -145,13 +154,23 @@ impl ConsoleHands for Face {
       None => serde_json::from_str(manifest).map_err(|why| why.to_string()),
     }
   }
+
+  fn fit(&self, _: &Path, input: &str) -> Result<FitRan, String> {
+    self.handed.borrow_mut().push(input.to_owned());
+    Ok(self.fit.clone())
+  }
 }
 
+// A console whose release holds no fit program.
 fn probed(face: &Face, pinned: &PinnedLayer) -> (Result<usize, Refusal>, Vec<String>) {
+  probed_with(face, pinned, Path::new("no-console-fit/fit.js"))
+}
+
+fn probed_with(face: &Face, pinned: &PinnedLayer, fit: &Path) -> (Result<usize, Refusal>, Vec<String>) {
   let said = RefCell::new(Vec::new());
   let say = |line: &str| said.borrow_mut().push(line.to_owned());
   let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-  let outcome = runtime.block_on(probe("answer-reach", Path::new("."), pinned, face, &say));
+  let outcome = runtime.block_on(probe("answer-reach", Path::new("."), fit, pinned, face, &say));
 
   (outcome, said.into_inner())
 }
@@ -195,6 +214,7 @@ fn a_face_keeping_the_contract_holds_every_point_and_no_credential_is_said() {
     said,
     [
       format!("probing the console face at {ADDRESS}"),
+      "no console fit program stands at no-console-fit/fit.js, so whether the live console opens this screen is not asked".to_owned(),
       "the console face holds to the contract (13 points)".to_owned(),
     ]
   );
@@ -414,4 +434,58 @@ fn the_readings_refusal_and_words_that_are_no_object_are_refused_at_their_points
   };
 
   assert_eq!(refused_at(&listed, &pinned()).point, "the words");
+}
+
+// "the console's fit program is handed the address, the console's credential and the screen's name; its refusal
+// is the probe's, in its own lines, and neither credential is in them"
+#[test]
+fn the_consoles_fit_program_judges_the_screen_last_and_no_credential_is_said() {
+  let release = tempfile::tempdir().unwrap();
+  let program = release.path().join("fit.js");
+
+  std::fs::write(&program, "").unwrap();
+
+  let face = Face::default();
+  let (outcome, _) = probed_with(&face, &pinned(), &program);
+
+  assert_eq!(outcome, Ok(14));
+  assert_eq!(
+    face
+      .handed
+      .borrow()
+      .iter()
+      .map(|one| serde_json::from_str::<Value>(one).unwrap())
+      .collect::<Vec<_>>(),
+    [json!({ "address": ADDRESS, "token": CONSOLE, "name": "sample" })]
+  );
+
+  let unfit = Face {
+    fit: FitRan {
+      code: Some(1),
+      out: format!("sample: ui/menu offers no Entry\nsample: {CONSOLE} {OWN}\n"),
+      err: String::new(),
+    },
+    ..Face::default()
+  };
+  let (outcome, said) = probed_with(&unfit, &pinned(), &program);
+  let refusal = outcome.expect_err("the probe refuses a screen the console cannot open");
+
+  assert_eq!(refusal.point, "the console's fit");
+  assert_eq!(
+    refusal.why,
+    "the fit program ended 1: sample: ui/menu offers no Entry; sample: [hidden] [hidden]"
+  );
+  assert!(said.iter().all(|line| !line.contains(CONSOLE) && !line.contains(OWN)));
+
+  let crashed = Face {
+    fit: FitRan {
+      code: Some(2),
+      out: String::new(),
+      err: "no offers stand beside the program\n".to_owned(),
+    },
+    ..Face::default()
+  };
+  let why = probed_with(&crashed, &pinned(), &program).0.expect_err("an untold fit refuses").why;
+
+  assert_eq!(why, "the fit program ended 2: no offers stand beside the program");
 }

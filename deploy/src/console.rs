@@ -2,11 +2,13 @@
 //! asked, once it has started, the parts of bmo-ui's console plugin contract a console meets first, as a
 //! console asks them. The manifest is read by the layer's own reading through bmo-chat's console face, run on
 //! the packed file of the release of the pin's range the release being deployed vendors, and the contract's
-//! route and headers are the console face's own constants, so the testbed restates neither.
+//! route and headers are the console face's own constants, so the testbed restates neither. Last, the console
+//! live on this machine is asked whether it opens the screen, by the fit program its release holds.
 //!
 //! The asks go through hands of their own, so a test stands a service and the reading in for the machine's.
 
 use std::future::Future;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Command, Stdio};
@@ -16,6 +18,7 @@ use bmo_console_face::{CONSOLE_MANIFEST_ROUTE, OWNER_KEY_HEADER, OWNER_ROLE_HEAD
 use bmo_testbed_core::digest::file_sha256;
 use bmo_testbed_core::policy::deploy::{ConsoleWords, DEPLOY};
 use bmo_testbed_core::policy::fill_marks;
+use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -90,6 +93,22 @@ pub struct Answer {
   pub body: String,
 }
 
+/// What the console's fit program is handed on its standard input.
+#[derive(Debug, Serialize)]
+struct FitAsk<'a> {
+  address: &'a str,
+  token: &'a str,
+  name: &'a str,
+}
+
+/// How a run of the console's fit program ended: its code, none where a signal ended it, and what it said.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FitRan {
+  pub code: Option<i32>,
+  pub out: String,
+  pub err: String,
+}
+
 /// An answer still to come.
 pub type Answering<'a> = Pin<Box<dyn Future<Output = Result<Answer, String>> + 'a>>;
 
@@ -107,6 +126,8 @@ pub trait ConsoleHands {
   /// A manifest's text read by the layer's own reading in its packed file: the manifest with its defaults
   /// filled, or the reading's fault as it words it.
   fn read(&self, manifest: &str, layer_file: &Path) -> Result<Value, String>;
+  /// The console's fit program run to its end with `input` on its standard input, or why it did not run.
+  fn fit(&self, program: &Path, input: &str) -> Result<FitRan, String>;
 }
 
 /// Where the probe refused the release: the point and what came.
@@ -278,6 +299,61 @@ impl Probe<'_> {
     Ok(answer.body)
   }
 
+  // The live console asked whether it opens the screen, the last point; passed over, said, where its release
+  // holds no program that tells.
+  fn fits(&mut self, program: &Path, manifest: &Value, say: &dyn Fn(&str)) -> Result<(), Refusal> {
+    let words = words();
+
+    if !program.is_file() {
+      say(&fill_marks(&words.no_fit, &[("path", &program.display().to_string())]));
+      return Ok(());
+    }
+
+    let name = text_field(manifest, &words.name_field, &words.point_fit)?;
+    let refused = |why: String| Refusal::at(&words.point_fit, why);
+    let input = serde_json::to_string(&FitAsk {
+      address: &self.reach.address,
+      token: &self.reach.console_token,
+      name: &name,
+    })
+    .map_err(|why| refused(why.to_string()))?;
+    let ran = self
+      .hands
+      .fit(program, &input)
+      .map_err(|why| refused(fill_marks(&words.fit_unrun, &[("why", &why)])))?;
+
+    if ran.code != Some(0) {
+      return Err(refused(self.fit_said(&ran)));
+    }
+
+    self.held += 1;
+    Ok(())
+  }
+
+  // What a fit program that did not pass said: its lines, or its errors where it wrote none, with neither
+  // credential in them.
+  fn fit_said(&self, ran: &FitRan) -> String {
+    let words = words();
+    let text = if ran.out.trim().is_empty() { &ran.err } else { &ran.out };
+    let mut said = text
+      .lines()
+      .map(str::trim)
+      .filter(|line| !line.is_empty())
+      .collect::<Vec<_>>()
+      .join(&words.fit_joiner);
+
+    for secret in std::iter::once(&self.reach.console_token).chain(&self.reach.token) {
+      said = said.replace(secret.as_str(), &words.hidden);
+    }
+
+    let code = ran.code.map_or_else(|| words.signal.clone(), |code| code.to_string());
+
+    fill_marks(
+      &words.fit_refused,
+      &[("code", &code), ("said", &first_chars(&said, words.fit_quoted_chars))],
+    )
+  }
+
   // The manifest as the vendored release of the pin's range reads it, its layer held to that release; where no
   // release is pinned, the manifest as it was answered, the passing over said.
   fn read(
@@ -346,11 +422,13 @@ impl Probe<'_> {
 }
 
 /// The service's console face asked point by point, the reach its declared command answers and the manifest
-/// read by the release of the pin's range the release vendors and held to it; how many points held, or the first that did not. Each line it
-/// says goes to `say`; neither credential is ever in one.
+/// read by the release of the pin's range the release vendors and held to it, and the screen asked of the console
+/// by its fit program at `fit`; how many points held, or the first that did not. Each line it says goes to
+/// `say`; neither credential is ever in one.
 pub async fn probe(
   command: &str,
   release: &Path,
+  fit: &Path,
   pinned: &PinnedLayer,
   hands: &dyn ConsoleHands,
   say: &dyn Fn(&str),
@@ -459,6 +537,8 @@ pub async fn probe(
     probe.holds(&point, &asked.path, &own, &with_role, words.not_console).await?;
   }
 
+  probe.fits(fit, &manifest, say)?;
+
   say(&fill_marks(&words.held, &[("points", &probe.held.to_string())]));
   Ok(probe.held)
 }
@@ -516,5 +596,28 @@ impl ConsoleHands for MachineConsole {
     let given: Value = serde_json::from_str(manifest).map_err(|why| why.to_string())?;
 
     read_manifest(&given, layer_file).map_err(|why| why.to_string())
+  }
+
+  fn fit(&self, program: &Path, input: &str) -> Result<FitRan, String> {
+    let mut running = Command::new(&words().fit_runtime)
+      .arg(program)
+      .stdin(Stdio::piped())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::piped())
+      .spawn()
+      .map_err(|why| why.to_string())?;
+
+    // A program that ends without reading its input is judged by its code, so a broken pipe says nothing.
+    if let Some(mut stdin) = running.stdin.take() {
+      let _ = stdin.write_all(input.as_bytes());
+    }
+
+    let done = running.wait_with_output().map_err(|why| why.to_string())?;
+
+    Ok(FitRan {
+      code: done.status.code(),
+      out: String::from_utf8_lossy(&done.stdout).into_owned(),
+      err: String::from_utf8_lossy(&done.stderr).into_owned(),
+    })
   }
 }
