@@ -20,6 +20,8 @@ pub struct RunWords {
   pub running: String,
   pub passed: String,
   pub failed: String,
+  pub again: String,
+  pub passed_again: String,
   pub not_run: String,
   pub busy: String,
   pub unread: String,
@@ -40,6 +42,8 @@ pub struct SetWords {
 #[serde(deny_unknown_fields)]
 pub struct AccountWords {
   pub summary: String,
+  pub summary_again: String,
+  pub passed_again: String,
   pub entry: String,
   pub at: String,
   pub files: String,

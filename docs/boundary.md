@@ -654,8 +654,9 @@ bmo-testbed nightly [--when-due] [--dry-run]
 - Runs the nightly round (`docs/suite.md`, 「The nightly round」): for every repository of the set
   `BMO_TESTBED_SET` and `BMO_TESTBED_SET_WITH` name and every checkout of the machine's registry the set did
   not reach, one at a time, a repository whose declaration gathers no suite passed over, the whole suite at its main branch's head in the tree of its daily whole run, a
-  repository whose head already has a passed whole run in the record skipped, and one
-  `nightly-suites-failed` event once the round has ended where any repository failed or was not run. Run
+  repository whose head already has a passed whole run in the record skipped, a suite that failed run a
+  second time, and one `nightly-suites-failed` event once the round has ended where any repository failed,
+  was not run or passed only on its second run. Run
   anywhere but its own unit, it starts that unit and ends; inside it, it runs to its end. It runs from any
   folder, inside a repository or not.
 - **`--when-due`** starts a round only where it is due: the time of day `BMO_TESTBED_NIGHTLY_AT` names has
@@ -663,7 +664,7 @@ bmo-testbed nightly [--when-due] [--dry-run]
   says on one line why none starts and exits 0.
 - **`--dry-run`** prints a line for each repository, whether it would run or be skipped and why, in the
   caller's own process, and runs nothing.
-- Exits 0 where every repository passed or was skipped, 1 where any failed, 75 where none failed but one
+- Exits 0 where every repository passed, at either run, or was skipped, 1 where any failed, 75 where none failed but one
   was not run, and 2 where the registry does not read or another round holds the lock. A dry run exits 0
   wherever the registry reads.
 
@@ -1149,7 +1150,7 @@ keep (`docs/deploy.md`, 「The unit links」).
   | `placed-compile-cache-missing` | `machine` (the placed machine's label), `program` (the compile cache's program name). Sent once as the sweep of the benches finds that program off the search path there, and again only every two hours it stays off (「The placed machine」) |
   | `disk-trim-failed` | `path` (the build directory the trim was run on), `said` |
   | `full-suite-failed` | `head`, `log`, `step` (the failing setup or static step, or null), `verdict` (the line saying what failed), `failures`, each with `unit` and `package` |
-  | `nightly-suites-failed` | `repositories` (how many the round read, the folders passed over left out), `passed`, `skipped` (each a repository's name), `failed`, each with `repository`, `root`, `commit` (or null), `outcome` (`failed` or `not-run`), `verdict`, `step` (or null), `log` (or null) and `failures`, each with `unit` and `package`. Sent once a round has ended where any repository failed or was not run |
+  | `nightly-suites-failed` | `repositories` (how many the round read, the folders passed over left out), `passed`, `skipped` (each a repository's name), `failed`, each with `repository`, `root`, `commit` (or null), `outcome` (`failed`, `not-run` or `passed-again`), `verdict`, `step` (or null), `log` (or null) and `failures`, each with `unit` and `package`. A `passed-again` repository passed on its second run: it stands in `passed` as well, and its `verdict`, `step`, `log` and `failures` are its first run's. Sent once a round has ended where any repository did not pass at its first run |
   | `nightly-packs-failed` | `packed` (each a repository's name), `failed`, each with `repository`, `commit` (or null), `why` (`pack failed`, `fetch failed`, `no main` or `no checkout`) and `log` (the pack's log, or null). Sent once by the nightly publishing where any repository could not be packed |
   | `suite-flaky` | `tests`, each with `test` and `unit`, `units`, `log` |
 

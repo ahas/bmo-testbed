@@ -274,8 +274,8 @@ BMO_TESTBED_SET and BMO_TESTBED_SET_WITH name, as a release reads it, and every 
 registry the set did not reach, one at a time, the whole suite at its main branch's head in the tree of its
 daily whole run; a repository whose head already has a passed whole suite in the record is skipped, and one
 whose declaration names no test languages passed over. Once the round has
-ended, a nightly-suites-failed event names every repository that failed or was not run; a round that
-passed says nothing. Inside its unit it runs to its end and exits 1 where any repository failed, 75 where
+ended, a nightly-suites-failed event names every repository that failed, was not run or passed only on a
+second run of a failed suite; a round whose every run passed the first time says nothing. Inside its unit it runs to its end and exits 1 where any repository failed, 75 where
 none failed but one did not run; a second round meeting one at work is refused with 2.
 
 --when-due  start only where the time of day BMO_TESTBED_NIGHTLY_AT names, 03:00 by default, has come

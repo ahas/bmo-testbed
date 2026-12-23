@@ -36,6 +36,9 @@ would_run = "  run      {name} at {commit}"
 running = "nightly: {name} at {commit}, its log in {log}"
 passed = "  passed   {name} at {commit}"
 failed = "  failed   {name}: {verdict}"
+# A first run that failed, and a second that passed.
+again = "  again    {name}: {verdict}; its whole suite runs once more"
+passed_again = "  passed   {name} at {commit} on its second run"
 not_run = "  not run  {name}: {why}"
 # A repository whose daily whole run holds its tree.
 busy = "its daily whole run holds its tree"
@@ -55,9 +58,12 @@ second_clone = "a second clone of {remote}"
 no_declaration = "it holds no testbed.toml"
 
 # The summary of a round where any repository failed or was not run: {count} checkouts, {failed} of them,
-# and each one's {entries}.
+# and the {entries} of those and of the ones that passed only on a second run. Where the second kind alone
+# stands, `summary_again`, {again} of them. Their entry's {verdict} is `passed_again` around the first run's.
 [account]
 summary = "the nightly round over {count} repositories did not pass for {failed}: {entries}"
+summary_again = "the nightly round over {count} repositories passed, {again} of them only on a second run: {entries}"
+passed_again = "passed on its second run, after a first that ended: {verdict}"
 # One repository: {name}, where it ran, {verdict} what it came to, its failing {files} where any are named,
 # and its {log} where it has one.
 entry = "{name}{at}: {verdict}.{files}{log}"

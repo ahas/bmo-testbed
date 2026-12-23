@@ -5,7 +5,7 @@ Description=Nightly round: the whole suite of every repository of the machine's 
 # where the time of day `BMO_TESTBED_NIGHTLY_AT` names, from the environment file below, has come within the
 # window and no round started since, and otherwise says why and ends. This unit is the round's own, so the
 # round runs in it, one repository at a time, each suite in the machine's turn. A round where any repository
-# failed or was not run sends one event to the hook the environment file names, or the owner's supervisor.
+# did not pass at its first run sends one event to the hook the environment file names, or the owner's supervisor.
 
 [Service]
 Type=oneshot

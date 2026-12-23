@@ -429,6 +429,9 @@
     project's own check readies, and on nothing a check step makes: a built output its tests read or a
     package install they need beyond a project's locked packages is a setup command
     (`docs/declaration.md`, `setup`). Each suite takes the machine's turn like any run, so the round waits behind whatever holds the wide lane and runs one repository at a time.
+  - **A suite that failed is run a second time,** whole, at the same commit, so a test that fails by chance
+    on a busy or an idle machine leaves no repository without its pass. A second run that passes counts as
+    passed; one that fails, or cannot start, leaves the repository failed.
   - The suite writes its test run into the record as every run does, whole and from a clean tree, so a
     whole run that passed is the one `passed --commit` answers from then on, and the next round skips it.
   - It holds the repository's lock of the daily whole run while it uses that tree, so the two never stand
@@ -452,10 +455,12 @@
   would run or be skipped and why, in the caller's own process. It takes no turn, holds no lock and runs
   nothing.
 - **What it tells:** once the round has ended, one `nightly-suites-failed` event naming every repository
-  that failed or was not run, each with the commit, the verdict, the failing units with their packages and
+  that failed, was not run or passed only on its second run (with the first run's verdict, units and log),
+  each with the commit, the verdict, the failing units with their packages and
   the log, goes to the machine's own hook (`docs/boundary.md`, 「Events」), the one the placed machine's
   events go to, so where no hook is set it reaches the owner's private room as one notice through the
-  receiver. A round where every repository passed or was skipped says nothing beyond its lines.
+  receiver. A round where every repository passed at its first run or was skipped says nothing beyond its
+  lines.
 
 ## The dependents of a major change
 

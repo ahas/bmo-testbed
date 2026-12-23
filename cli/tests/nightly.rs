@@ -1,5 +1,6 @@
 //! The nightly round (docs/suite.md, 「The nightly round」): over a stand-in set, a repository whose head has a
-//! passed whole suite is skipped, the rest run, and one event names every one that failed or was not run; when
+//! passed whole suite is skipped, the rest run, a failed one twice, and one event names every one that did not
+//! pass at its first run; when
 //! a round is due; and the binary over a registry of real checkouts, whose whole passes the record keeps so
 //! `passed --commit` answers them and the next round skips them.
 
@@ -32,7 +33,7 @@ fn head_of(name: &str) -> String {
 }
 
 // A stand-in set: each repository's head is its name padded, a record of the commits whose whole suite passed,
-// and what each run comes to; what was run and told is written down, and a passed run is recorded as the suite
+// and what each run comes to, in turn, the last one standing for any further run; what was run and told is written down, and a passed run is recorded as the suite
 // records it.
 struct Set {
   checkouts: Vec<Checkout>,
@@ -104,13 +105,17 @@ impl NightlyHands for Set {
   }
 
   fn run(&self, member: &Member, commit: &str) -> Came {
+    let earlier = self.ran.borrow().iter().filter(|name| **name == member.name).count();
+
     self.ran.borrow_mut().push(member.name.clone());
 
-    let came = self
+    let listed: Vec<&Came> = self
       .outcomes
       .iter()
-      .find(|(name, _)| *name == member.name)
-      .map_or(Came::Passed, |(_, came)| came.clone());
+      .filter(|(name, _)| *name == member.name)
+      .map(|(_, came)| came)
+      .collect();
+    let came = listed.get(earlier).or(listed.last()).map_or(Came::Passed, |came| (*came).clone());
 
     if came == Came::Passed {
       self.record.borrow_mut().push((member.name.clone(), commit.to_owned()));
@@ -187,7 +192,7 @@ fn failures_are_summarised_in_one_event_once_the_round_has_ended() {
   set.silent.push("quiet".to_owned());
 
   assert_eq!(run_nightly(&set, false), 1);
-  assert_eq!(*set.ran.borrow(), ["beta", "gamma", "delta"]);
+  assert_eq!(*set.ran.borrow(), ["beta", "beta", "gamma", "delta"]);
 
   let told = set.told();
 
@@ -235,6 +240,40 @@ fn failures_are_summarised_in_one_event_once_the_round_has_ended() {
     "{said:?}"
   );
   assert!(said.iter().any(|line| line.contains("/set/group/worktree")), "{said:?}");
+}
+
+// "a failed suite runs a second time; a pass then counts as passed and is told with the first run's failure"
+#[test]
+fn a_suite_that_passes_its_second_run_passes_the_round_and_is_told() {
+  let set = Set::of(&["beta"]).ending("beta", broken()).ending("beta", Came::Passed);
+
+  assert_eq!(run_nightly(&set, false), 0);
+  assert_eq!(*set.ran.borrow(), ["beta", "beta"]);
+
+  let told = set.told();
+
+  assert_eq!(told.len(), 1, "{told:?}");
+
+  let (_, summary, detail) = &told[0];
+
+  assert_eq!(detail["passed"], serde_json::json!(["beta"]));
+  assert_eq!(detail["failed"].as_array().unwrap().len(), 1);
+  assert_eq!(detail["failed"][0]["outcome"], "passed-again");
+  assert_eq!(detail["failed"][0]["log"], "/logs/beta.log");
+  assert_eq!(detail["failed"][0]["failures"][0]["unit"], "server/a.test.ts");
+  assert!(!summary.contains("did not pass"), "{summary}");
+}
+
+// "a second run that cannot start leaves the first failure standing"
+#[test]
+fn a_failure_whose_second_run_cannot_start_stays_failed() {
+  let set = Set::of(&["beta"])
+    .ending("beta", broken())
+    .ending("beta", Came::NotRun(NIGHTLY.run.busy.clone()));
+
+  assert_eq!(run_nightly(&set, false), 1);
+  assert_eq!(set.told()[0].2["failed"][0]["outcome"], "failed");
+  assert_eq!(set.told()[0].2["failed"][0]["log"], "/logs/beta.log");
 }
 
 // "a round where none failed but one was not run ends with 75"

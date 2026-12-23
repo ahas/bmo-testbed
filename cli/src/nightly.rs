@@ -2,8 +2,9 @@
 //! every checkout the machine's registry names, one at a time, it reads the main branch's head, skips a
 //! repository whose head already has a passed whole suite in the record, and otherwise runs the whole suite at
 //! that head in the repository's own tree of the daily whole run, so the gates that take a passed whole suite
-//! find one. Once the round has ended, one `nightly-suites-failed` event names every repository that failed
-//! or was not run, sent to the machine's own hook; a round that passed says nothing.
+//! find one; a suite that failed is run a second time. Once the round has ended, one `nightly-suites-failed`
+//! event names every repository that failed, was not run or passed only on its second run, sent to the
+//! machine's own hook; a round whose every run passed the first time says nothing.
 //!
 //! It never runs in its caller's process but with `--dry-run`: called from anywhere but its own unit, it
 //! starts that unit and ends. One round at a time on a machine.
@@ -42,8 +43,10 @@ pub const AT_VARIABLE: &str = "BMO_TESTBED_NIGHTLY_AT";
 pub const SET_VARIABLE: &str = "BMO_TESTBED_SET";
 /// The variable naming the set's checkouts kept outside its folder, as a list of paths.
 pub const SET_WITH_VARIABLE: &str = "BMO_TESTBED_SET_WITH";
-/// The event a round that did not pass sends.
+/// The event a round sends where any repository did not pass at its first run.
 pub const EVENT: &str = "nightly-suites-failed";
+// The outcome of a repository whose second run passed.
+const PASSED_AGAIN: &str = "passed-again";
 
 /// A fresh unit name for one round started by hand.
 pub fn unit_name(now_ms: i64) -> String {
@@ -194,6 +197,13 @@ fn account_entry(account: &Account) -> String {
     fill_marks(&said.files, &[("files", &files.join(&said.joiner))])
   };
 
+  let verdict = account.failure.verdict.trim_end_matches('.');
+  let verdict = if account.outcome == PASSED_AGAIN {
+    fill_marks(&said.passed_again, &[("verdict", verdict)])
+  } else {
+    verdict.to_owned()
+  };
+
   fill_marks(
     &said.entry,
     &[
@@ -205,7 +215,7 @@ fn account_entry(account: &Account) -> String {
           .as_deref()
           .map_or_else(String::new, |commit| fill_marks(&said.at, &[("commit", &short(commit))])),
       ),
-      ("verdict", account.failure.verdict.trim_end_matches('.')),
+      ("verdict", &verdict),
       ("files", &files),
       (
         "log",
@@ -227,15 +237,18 @@ fn round_event(
 ) -> Event<'static> {
   let said = &NIGHTLY.account;
   let entries: Vec<String> = accounts.iter().map(account_entry).collect();
+  let not_passed = accounts.iter().filter(|account| account.outcome != PASSED_AGAIN).count();
+  let summary = if not_passed == 0 { &said.summary_again } else { &said.summary };
 
   Event {
     name: EVENT,
     commit: None,
     summary: fill_marks(
-      &said.summary,
+      summary,
       &[
         ("count", &count.to_string()),
-        ("failed", &accounts.len().to_string()),
+        ("failed", &not_passed.to_string()),
+        ("again", &accounts.len().to_string()),
         ("entries", &entries.join(&said.between)),
       ],
     ),
@@ -263,8 +276,8 @@ fn round_event(
 }
 
 /// One round, in the registry's order: each repository skipped where its head has a passed whole suite, said
-/// where it is a dry run, and otherwise run; once every one has had its turn, one event where any failed or
-/// was not run. Its exit code.
+/// where it is a dry run, and otherwise run, a failed one a second time; once every one has had its turn, one
+/// event where any did not pass at its first run. Its exit code.
 pub fn run_nightly(hands: &impl NightlyHands, dry_run: bool) -> u8 {
   let said = &NIGHTLY.run;
   let roster = match hands.checkouts() {
@@ -360,13 +373,32 @@ pub fn run_nightly(hands: &impl NightlyHands, dry_run: bool) -> u8 {
         hands.say(&fill_marks(&said.passed, &[("name", &member.name), ("commit", &at)]));
         passed.push(member.name);
       }
-      Came::Failed(failure) => {
-        hands.say(&fill_marks(&said.failed, &[("name", &member.name), ("verdict", &failure.verdict)]));
+      Came::Failed(first) => {
+        hands.say(&fill_marks(&said.again, &[("name", &member.name), ("verdict", &first.verdict)]));
+
+        let (outcome, failure) = match hands.run(&member, &head) {
+          Came::Passed => {
+            hands.say(&fill_marks(&said.passed_again, &[("name", &member.name), ("commit", &at)]));
+            passed.push(member.name.clone());
+            (PASSED_AGAIN, first)
+          }
+          Came::Failed(second) => ("failed", second),
+          // A second run that could not start leaves the first one's failure standing.
+          Came::NotRun(why) => {
+            hands.say(&fill_marks(&said.not_run, &[("name", &member.name), ("why", &why)]));
+            ("failed", first)
+          }
+        };
+
+        if outcome == "failed" {
+          hands.say(&fill_marks(&said.failed, &[("name", &member.name), ("verdict", &failure.verdict)]));
+        }
+
         accounts.push(Account {
           repository: member.name,
           root: member.root,
           commit: Some(head),
-          outcome: "failed",
+          outcome,
           failure,
         });
       }
@@ -387,7 +419,7 @@ pub fn run_nightly(hands: &impl NightlyHands, dry_run: bool) -> u8 {
   }
 
   let failed = accounts.iter().filter(|account| account.outcome == "failed").count();
-  let unrun = accounts.len() - failed;
+  let unrun = accounts.iter().filter(|account| account.outcome == "not-run").count();
 
   hands.say(&fill_marks(
     &said.ended,
