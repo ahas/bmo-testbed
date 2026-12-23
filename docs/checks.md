@@ -535,7 +535,8 @@
   - The quick checks run wherever anything does, and nothing runs where nothing differs and the pass left no
     browser file out. A browser file it left out runs whatever differs.
   - Where a tree outside moved, or cannot be told, the change's Cargo steps run whole.
-  - Where the declaration or a test language's root configuration differs, the change is checked whole.
+  - Where the declaration, a test language's root configuration or anything under `.cargo/` differs, the change
+    is checked whole.
   - The heading names the passed commit. `--whole` checks every change whole.
   - A set placed on another machine is narrowed by what the placing machine read, handed on with it; a placed
     machine handed nothing, or too much to hand on, checks whole.
@@ -583,7 +584,8 @@
   checkouts were given, naming the repository and every step of it that failed; then, where any failed, the
   set's log kept apart as one checkout's is, on its `failing log kept:` line; and last the set's `log:` line.
 - **Each checkout's test times are told and kept as one checkout's are** (「The change check」), kept only
-  where the whole set passed.
+  where the whole set passed. A checkout checked in part (narrowed by a pass, browser files left out, or
+  nothing to run) keeps none and is held to none.
 - **Each checkout begun is one test run in the record** of the machine the steps ran on
   (`docs/boundary.md`, 「The record」): kind `check`, its checkout, its repository's name and its commit,
   begun as that checkout's own check begins and ended with the counts its own test files and crates came to.

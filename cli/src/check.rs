@@ -435,7 +435,10 @@ fn set_here(
   for ((repo, since), mut plan) in read.into_iter().zip(plans) {
     plan.flaky_record = Some(data.clone());
 
-    plan.earlier = earlier_times(&data, &repo, &plan.since);
+    if !plan.partial {
+      plan.earlier = earlier_times(&data, &repo, &plan.since);
+    }
+
     members.push(SetMember {
       command: checkout_words([(repo.root.display().to_string(), &since)], false).join(" "),
       log: default_log(&data, &repo.root, started_ms),
@@ -516,7 +519,9 @@ fn set_here(
 
   if checked.code == 0 {
     for ((member, stood), times) in members.iter().zip(&stood).zip(&checked.times) {
-      keep_times(&data, &member.repo, stood, times);
+      if !member.plan.partial {
+        keep_times(&data, &member.repo, stood, times);
+      }
     }
   }
 

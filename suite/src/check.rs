@@ -30,6 +30,7 @@ use sha2::{Digest, Sha256};
 
 use crate::cargo::cargo_verb_line;
 use crate::check_again::{Again, SecondRun, ran_them, second_run};
+use crate::crates::is_cargo_path;
 use crate::log::{FailedTest, standing_text};
 use crate::measures::{GrownFile, grown_files};
 use crate::once_more::{Flaky, FlakySeen, write_flaky};
@@ -109,7 +110,7 @@ fn moves_the_ground(repo: &Repository, paths: &[String]) -> bool {
 
   paths
     .iter()
-    .any(|path| path == &DECLARATION.file || configuration.contains(&path.as_str()))
+    .any(|path| path == &DECLARATION.file || is_cargo_path(path) || configuration.contains(&path.as_str()))
 }
 
 // The browser files a pass left out, added to what is owed where they still stand.
@@ -166,6 +167,9 @@ pub struct CheckPlan {
   pub left: Vec<String>,
   /// The data root whose record keeps what passed only when run once more.
   pub flaky_record: Option<PathBuf>,
+  /// Whether the plan runs less than a whole check of the change, narrowed by a pass, leaving browser files out
+  /// or running nothing, so its test times are neither kept as the repository's nor held to a whole run's.
+  pub partial: bool,
 }
 
 /// What one passed test step took.
@@ -530,6 +534,24 @@ fn planned(repo: &Repository, ask: &CheckAsk, set: Option<SetAsking<'_>>) -> Res
     steps.push(tool_step(tool));
   }
 
+  let partial = !left.is_empty()
+    || steps.is_empty()
+    || match ground {
+      Some(_) => {
+        planned(
+          repo,
+          ask,
+          set.map(|set| SetAsking {
+            ground: None,
+            ..set
+          }),
+        )?
+        .steps
+          != steps
+      }
+      None => false,
+    };
+
   Ok(CheckPlan {
     from,
     changed,
@@ -540,6 +562,7 @@ fn planned(repo: &Repository, ask: &CheckAsk, set: Option<SetAsking<'_>>) -> Res
     earlier: BTreeMap::new(),
     left,
     flaky_record: None,
+    partial,
   })
 }
 

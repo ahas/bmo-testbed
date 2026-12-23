@@ -1533,3 +1533,52 @@ fn a_failed_browser_file_runs_once_more_as_it_ran() {
   assert_eq!(commands[0], commands[1]);
   assert!(record.contains("screen.test.ts"), "{record}");
 }
+
+// What the narrowed recheck holds after main moved: changes that could break together are checked together, and
+// what every step stands on forces the whole check.
+#[test]
+fn a_recheck_after_main_moved_reaches_what_could_break_together() {
+  let dir = service_checkout();
+  let repo = repo(dir.path());
+  let over = |changed: &[&str], moved: &[&str]| {
+    let moved = ground(moved);
+    let set = SetAsking {
+      ground: Some(&moved),
+      leave_browser: false,
+    };
+
+    plan_over(&repo, &files(changed), set).unwrap()
+  };
+
+  // One crate, two of its files.
+  assert_eq!(over(&["part/src/lib.rs"], &["part/src/other.rs"]).touched.tested_crates, ["part"]);
+  // The change in the dependent, main in what it stands on.
+  assert_eq!(over(&["src/lib.rs"], &["part/src/lib.rs"]).touched.tested_crates, ["service"]);
+
+  // The change in the dependency, main in the dependent: the dependent is compiled over it, and no tests are
+  // owed that a whole check of the change would not owe.
+  let above = over(&["part/src/lib.rs"], &["src/lib.rs"]);
+
+  assert_eq!(above.touched.checked_crates, ["service"]);
+  assert!(above.touched.tested_crates.is_empty());
+  assert!(above.partial);
+
+  // A new edge from either side is read off the tree as it stands: a moved manifest reaches its crate.
+  assert_eq!(over(&["part/src/lib.rs"], &["part/Cargo.toml"]).touched.tested_crates, ["part"]);
+
+  let change = ["src/lib.rs"];
+  let unnarrowed = SetAsking {
+    ground: None,
+    leave_browser: false,
+  };
+  let whole = plan_over(&repo, &files(&change), unnarrowed).unwrap().steps;
+
+  for moved in ["Cargo.lock", "Cargo.toml", "rust-toolchain.toml", ".cargo/config.toml", "testbed.toml"] {
+    let planned = over(&change, &[moved]);
+
+    assert_eq!(planned.steps, whole, "{moved}");
+    assert!(!planned.partial, "{moved}");
+  }
+
+  assert!(over(&change, &[]).partial);
+}

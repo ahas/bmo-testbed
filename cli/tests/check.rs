@@ -796,3 +796,49 @@ fn a_passed_check_keeps_its_times_and_holds_them_to_the_base_s_commits_alone() {
 
   assert_eq!(of_head, [600.0, 600.0]);
 }
+
+// "a narrowed check, one that leaves browser files out, or one that runs nothing keeps no test time and is held
+// to none"
+#[test]
+fn a_check_narrowed_by_a_pass_keeps_no_time_and_is_held_to_none() {
+  use bmo_testbed_record::Record;
+
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("alpha");
+  let data = dir.join("data");
+  let base = set_checkout(
+    &alpha,
+    "testbed = 0\nname = \"alpha\"\n\n[[check.step]]\nid = \"tests\"\ncommand = \"sh -c 'echo \\\"test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 600.00s\\\"'\"\n\n[[check.step]]\nid = \"docs\"\ncommand = \"true\"\nwhen = [\"docs/**\"]\n",
+  );
+  let checked = || {
+    let since = format!(".@{base}");
+    let done = ran(&mut testbed(&alpha, &data, &["check", "--checkout", &since]));
+
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    done.out
+  };
+  let commit = |path: &str| {
+    std::fs::create_dir_all(alpha.join(path).parent().unwrap()).unwrap();
+    std::fs::write(alpha.join(path), "words\n").unwrap();
+    git(&alpha, &["add", "."]);
+    git(&alpha, &["commit", "-q", "-m", path]);
+  };
+  let kept = || Record::open(&data).unwrap().test_times("alpha").unwrap().len();
+
+  commit("docs/page.md");
+  checked();
+  assert_eq!(kept(), 1);
+
+  // Nothing moved since the pass: nothing runs.
+  checked();
+  // The documents did not move, so their step is left to the pass.
+  commit("notes.txt");
+
+  let narrowed = checked();
+
+  assert!(narrowed.contains("over the pass on"), "{narrowed}");
+  assert!(narrowed.contains("ok tests") && !narrowed.contains("ok docs"), "{narrowed}");
+  assert!(!narrowed.contains("against"), "{narrowed}");
+  assert_eq!(kept(), 1);
+}
