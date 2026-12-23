@@ -371,7 +371,8 @@
 - **One call for a change's writing check and its first verification:** the `check` verb. In order:
   the static check's own steps for the change, then the test files the change touches, `cargo test` on
   the crates it touches itself, and the check of every tool, project and package the change reaches, a
-  step each.
+  step each. A project's check script, or a narrowed project's static script, runs in the narrow lane's
+  turn.
 - **A narrowed project the change marks runs no check script:** its `static` script is one step, and the
   test files it owes, none where no test reaches the change, are further steps run from inside it as its own
   check runs them, the runner ordering them as it does unasked, apart from the browser files being those its

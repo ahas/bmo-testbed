@@ -11,6 +11,7 @@ use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
+use bmo_testbed_core::turn::Lane;
 use bmo_testbed_suite::check::{
   CheckAsk, CheckPlan, Checked, PassedGround, SetAsking, Step, StepTime, default_log, default_since,
   kept_log, passed_ground, plan, plan_over, run_check, run_standing, run_step,
@@ -701,6 +702,7 @@ fn a_change_inside_a_project_of_its_own_runs_its_check_script_there_and_only_tha
 
   assert_eq!(step.step.command, ["bun", "run", "check"]);
   assert_eq!(step.step.dir, Path::new("site"));
+  assert_eq!((step.step.lane, step.step.id.as_str()), (Some(Lane::Narrow), "site/ check"));
 }
 
 #[test]
@@ -731,6 +733,9 @@ fn a_project_whose_manifest_names_no_check_script_fails_its_step_with_why() {
 
   let planned = plan(&repo(root), &files(&["bare/page.ts"])).unwrap();
   let step = planned.steps.iter().find(|step| step.name == "bare/ check").unwrap();
+
+  assert_eq!(step.step.lane, None, "a step only saying why stands in no line");
+
   let done = run_step(root, step);
 
   assert_ne!(done.code, 0);

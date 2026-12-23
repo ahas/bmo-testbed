@@ -21,6 +21,7 @@ pub struct Numbers {
   pub panic_lines: usize,
   pub log_keep_days: u64,
   pub narrow_divisor: usize,
+  pub narrow_seats: usize,
   pub seats: usize,
   pub seat_free_gigabytes: u64,
   pub silence_seconds: u64,

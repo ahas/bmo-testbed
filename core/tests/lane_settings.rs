@@ -70,7 +70,7 @@ fn the_wide_lane_s_seats_are_the_variable_s_else_the_settings_with_the_calm_seat
   let never_calm = env_with(data.path(), Some("seats = 4\ncalm_percent = 0\ncalm_seats = 3\n"));
 
   assert_eq!(Lane::Wide.seats(&never_calm), 4, "a machine never calm opens no calm seats");
-  assert_eq!(Lane::Narrow.seats(&never_calm), 1);
+  assert_eq!(Lane::Narrow.seats(&never_calm), LANES.numbers.narrow_seats);
 
   let always_calm = env_with(data.path(), Some("seats = 4\ncalm_percent = 100000000\ncalm_seats = 3\n"));
 

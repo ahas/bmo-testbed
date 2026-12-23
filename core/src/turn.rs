@@ -2,8 +2,8 @@
 //! with its seats on the whole machine, whatever checkout or repository a holder runs in, the rest in line
 //! behind them in the order they asked, a caller at the front ahead of them and a caller standing next
 //! between the two. The wide lane is the machine's whole width shared by a few seats; the narrow lane runs
-//! beside it, one seat on a quarter of it. A command beside a running one takes its seat only while the
-//! machine has the memory for it.
+//! beside it, a quarter of it shared by seats of its own. A command beside a running one takes its seat only
+//! while the machine has the memory for it.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -26,7 +26,7 @@ use crate::queue::{
 /// The exit code of a command that did not run because its turn did not come.
 pub const NOT_RUN_EXIT_CODE: u8 = 75;
 /// The variable a holder hands its children: its own process number, so a command started under it runs
-/// inside its turn.
+/// inside its turn, whichever lane it asks for.
 pub const HELD_VARIABLE: &str = "BMO_TESTBED_HELD";
 /// The variable standing a caller at the front of every lane: a deployment's.
 pub const FRONT_VARIABLE: &str = "BMO_TESTBED_FRONT";
@@ -72,7 +72,7 @@ impl Lane {
 
   /// How many seats the lane has: for the wide lane, `BMO_TESTBED_SEATS` where it names some, else this
   /// machine's lane settings', else the policy's, with the calm seats beside them while the machine is calm
-  /// (docs/testbed.md, 「This machine's lane settings」); one for the narrow lane.
+  /// (docs/testbed.md, 「This machine's lane settings」); the policy's for the narrow lane.
   pub fn seats(self, env: &Env) -> usize {
     match self {
       Self::Wide => match env.get(SEATS_VARIABLE).and_then(|given| leading_number(given)) {
@@ -89,7 +89,7 @@ impl Lane {
           settings.seats() + if calm { settings.calm_seats() } else { 0 }
         }
       },
-      Self::Narrow => 1,
+      Self::Narrow => LANES.numbers.narrow_seats.max(1),
     }
   }
 }
@@ -348,6 +348,14 @@ pub fn read_queue(path: &Path) -> TestbedQueue {
     .collect();
 
   TestbedQueue { holders, waiting }
+}
+
+// Whether the caller named in `BMO_TESTBED_HELD` holds a seat of a lane other than `asked`.
+fn held_in_another_lane(asked: Lane, env: &Env) -> bool {
+  Lane::ALL
+    .into_iter()
+    .filter(|lane| *lane != asked)
+    .any(|lane| seats_held_by_caller(&standing_seats(&lock_path(env, lane)), env) > 0)
 }
 
 // How many of these seats the caller named in `BMO_TESTBED_HELD` holds.
@@ -610,7 +618,7 @@ pub fn end_overdue_holders(seats: &[PathBuf], hold_ms: i64) {
   }
 }
 
-/// A lane's turn: at once inside a caller's, in line otherwise for as long as the line takes, and not had only
+/// A lane's turn: at once inside a caller's, a seat of either lane counting, in line otherwise for as long as the line takes, and not had only
 /// where the harness the caller runs for is gone while it waits. Every caller takes one seat; one at the front
 /// takes the lane's deployment's seat first, and else the next of the lane's seats that frees, ahead of
 /// everyone.
@@ -619,7 +627,14 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
   let path = ask.path.clone().unwrap_or_else(|| lock_path(env, ask.lane));
   let seats = seat_paths(&path, ask.lane.seats(env));
   let front_seat = front_seat_path(&path);
-  let inside = seats_held_by_caller(&[seats.as_slice(), std::slice::from_ref(&front_seat)].concat(), env);
+  let mut inside =
+    seats_held_by_caller(&[seats.as_slice(), std::slice::from_ref(&front_seat)].concat(), env);
+
+  // A seat of the other lane counts as one of this lane's, or the two commands would wait on each other. A turn
+  // handed a lock of its own knows that lock alone.
+  if inside == 0 && ask.path.is_none() && held_in_another_lane(ask.lane, env) {
+    inside = 1;
+  }
 
   if inside > 0 {
     return TestbedTurn::Inside {

@@ -2540,7 +2540,8 @@ fn a_run_goes_to_the_first_machine_in_the_order_with_a_seat_free_and_falls_to_th
 
   order(&format!("[\"machine-2\", \"{}\"]", LANES.placed.here));
 
-  let far_narrow = holding(&far_lock, Lane::Narrow);
+  let far_narrow: Vec<TestbedTurn> =
+    (0..LANES.numbers.narrow_seats).map(|_| holding(&far_lock, Lane::Narrow)).collect();
   let there = run(false);
   let fell = run(true);
 

@@ -6,7 +6,7 @@
   whatever repository the harness works in: a whole suite, a Cargo build or test, a package script that
   tests, checks or builds, a browser run.
 - **Two lanes** (「The lanes」): the wide lane, a few seats sharing the machine's width, and the
-  narrow lane beside it, one seat on a quarter of it. A command takes one seat and runs on its share
+  narrow lane beside it, two seats sharing a quarter of it. A command takes one seat and runs on its share
   of the lane's width; a deployment stands ahead of every other command and has a seat of its own in
   each lane besides. A command beside a running one takes its seat only while the machine has the memory
   for it (「Memory」), so commands side by side never run it out of memory and into swap, where a sound
@@ -57,7 +57,8 @@ flowchart TD
   while the disk fills (`docs/deploy.md`, 「The Cargo build directory」).
 - **The narrow lane** is for a heavy command that takes gigabytes but only a few threads: a front-end
   type check or production build. A declared check step names the narrow lane for itself
-  (`docs/declaration.md`).
+  (`docs/declaration.md`), and a project's check script run by the change check takes it
+  (`docs/checks.md`, 「The change check」).
 - **Any other heavy command is run through the testbed by its caller,** in the wide lane, or in the
   narrow one with `--narrow`: the `run` verb (`docs/boundary.md`).
 - **Which commands are heavy** is each language's own answer (「Languages」): a build or test run of
@@ -65,8 +66,8 @@ flowchart TD
   browser test, a package script that tests, checks or builds, `node --test`, Vitest, Jest and
   Playwright.
 - **What is not heavy:** a `bun test` of one named test file that opens no browser, run once or again
-  and again with `--rerun-each`, a type check, the quick checks, a format check, and Cargo's reading
-  verbs. Queuing a one-second check behind a three-minute suite costs a harness more than the memory it
+  and again with `--rerun-each`, a type check run by hand, the quick checks, a format check, and Cargo's
+  reading verbs. Queuing a one-second check behind a three-minute suite costs a harness more than the memory it
   saves.
 - **A close's heavy commands take their seats as any caller's do,** standing next after the front, whether
   it checks before it stands in its repository's close line or inside it (「The close line」).
@@ -89,7 +90,8 @@ flowchart TD
   `seats`, else `seats` in the lane policy, three, and `BMO_TESTBED_SEATS` names another number for a
   machine or a test. A calm machine opens its calm seats beside them (「This machine's lane settings」). A
   command takes one seat.
-- **The narrow lane** runs beside it on a quarter of the width, one seat, one command at a time.
+- **The narrow lane** runs beside it on a quarter of the width, shared by its seats, `narrow_seats` in the
+  lane policy, two.
 - **Each lane has a deployment's seat besides,** which only a caller at the front takes (「The front of
   the line」). It is not counted among the lane's seats: not in the share of the width a holder runs
   on, and not where a lane is asked whether every seat is held.
@@ -98,7 +100,7 @@ flowchart TD
   line of the same waits for minutes. A few seats side by side keep the threads busy; the memory gate
   (「Memory」) keeps them from running the machine out of memory.
 - **Why a narrow lane beside it:** a front-end build keeps two or three threads busy for a minute and
-  takes three to six gigabytes, so it stands apart, one at a time, out of the wide lane's line.
+  takes three to six gigabytes, so it stands apart, two at a time, out of the wide lane's line.
 - **Each lane has one queue,** in the order asked, with its own front; each seat is a lock of its own
   with its own holder.
 
@@ -124,7 +126,7 @@ flowchart TD
 
 - **A seat is one lock in the machine's temporary directory.** The wide lane's first seat is
   `bmo-testbed.lock`, its further seats `bmo-testbed-seat2.lock` and on beside it, and the narrow
-  lane's one seat `bmo-testbed-narrow.lock`. A lane's deployment's seat stands beside its first seat
+  lane's `bmo-testbed-narrow.lock` and `bmo-testbed-narrow-seat2.lock`. A lane's deployment's seat stands beside its first seat
   with `-front` before `.lock`: `bmo-testbed-front.lock` and `bmo-testbed-narrow-front.lock`.
   `BMO_TESTBED_LOCK` names another first wide seat, the
   rest beside it, which is how a test holds a turn of its own. A taker of the first seat's lock alone,
@@ -142,10 +144,11 @@ flowchart TD
   mark for it, and when the turn came, and takes them away when it lets go. A record whose process is
   gone is read as nobody's and taken away.
 - **A command started inside a held turn runs at once.** The holder hands its children
-  `BMO_TESTBED_HELD`, its own process number, and a command that finds that number holding any seat
-  of its lane takes the turn as its own, in the holder's seats: a deployment's suite, a build inside a
-  static check and a package script's inner `cargo test` never wait behind the turn their own caller
-  holds.
+  `BMO_TESTBED_HELD`, its own process number, and a command that finds that number holding a seat of
+  either lane takes the turn as its own: in the holder's seats of its lane, else as one seat of the lane it
+  asks for. So a deployment's suite, a build inside a static check and a package script's inner
+  `cargo test` never wait behind the turn their own caller holds, and the two lanes never wait on each
+  other. A turn handed a lock of its own looks at that lock's seats alone.
 
 ## The front of the line
 
@@ -361,7 +364,8 @@ flowchart TD
 - **The narrow lane's width is a quarter of it,** and never less than one.
 - **A holder runs on its share of the lane's width:** the width divided by the lane's seats, never
   less than one, for each seat it holds, a deployment's seat counted as one of them. A command
-  inside a held turn runs on its holder's share.
+  inside a held turn runs on its holder's share, or on one seat's share of its own lane where its caller's
+  seat is the other lane's.
 - **Each language hands the share to its runner its own way** (「Languages」): a `bun test` worker
   count, Cargo's jobs, Node's test concurrency, Vitest's and Jest's workers. A command that already
   names its own number keeps it. The Cargo verb hands Cargo its share as its jobs where neither its

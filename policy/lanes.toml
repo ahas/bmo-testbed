@@ -24,6 +24,8 @@ panic_lines = 8
 log_keep_days = 7
 # The narrow lane's width: the machine's width divided by this, never less than one.
 narrow_divisor = 4
+# The narrow lane's seats, which share its width.
+narrow_seats = 2
 # The wide lane's seats, and the gigabytes of memory a command beside a running one is taken to need at
 # least, and a command never measured is taken to use (docs/testbed.md, 「The lanes」 and 「Memory」).
 seats = 3

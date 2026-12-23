@@ -415,6 +415,13 @@ fn in_lane(lock: &Path, lane: Lane, env: Env) -> TestbedTurn {
   })
 }
 
+// A turn asked for in one of the two lanes, on a thread of its own.
+fn aside_in(lock: &Path, lane: Lane, env: Env) -> JoinHandle<TestbedTurn> {
+  let lock = lock.to_path_buf();
+
+  std::thread::spawn(move || in_lane(&lock, lane, env))
+}
+
 // "a command starts beside a running one, in either lane, only while the machine has the memory for it"
 #[test]
 fn short_of_memory_the_narrow_lane_waits_while_the_wide_lane_is_held() {
@@ -425,11 +432,7 @@ fn short_of_memory_the_narrow_lane_waits_while_the_wide_lane_is_held() {
   short.insert("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into_owned());
 
   let wide = in_lane(&lock, Lane::Wide, short.clone());
-  let narrow = {
-    let lock = lock.clone();
-
-    std::thread::spawn(move || in_lane(&lock, Lane::Narrow, short))
-  };
+  let narrow = aside_in(&lock, Lane::Narrow, short);
 
   a_while();
   assert!(!narrow.is_finished(), "the narrow lane's free seat waits for memory");
@@ -535,6 +538,41 @@ fn a_seat_whose_holder_dies_is_taken_by_the_next() {
   assert!(next.join().unwrap().had());
 }
 
+// "a command that finds that number holding a seat of either lane takes the turn as its own"
+#[test]
+fn a_command_under_a_narrow_seat_runs_at_once_in_a_full_wide_lane() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let mut holding = holding_process(&lock);
+  let pid = i64::from(holding.id());
+
+  until("the stand-in's wide seat", || {
+    read_queue(&lock).holder().is_some_and(|one| one.pid == pid)
+  });
+
+  let mut env = seated(1, 0);
+
+  env.insert("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into_owned());
+
+  let narrow = in_lane(&lock, Lane::Narrow, env.clone());
+  let (name, held) = narrow.held_variable().unwrap();
+
+  env.insert(name.to_owned(), held);
+
+  let wide = aside_in(&lock, Lane::Wide, env);
+
+  until("the turn inside", || wide.is_finished());
+  holding.kill().unwrap();
+  holding.wait().unwrap();
+
+  assert!(matches!(
+    wide.join().unwrap(),
+    TestbedTurn::Inside {
+      seats: Seats { held: 1, of: 1 }
+    }
+  ));
+}
+
 const HOUR_MS: i64 = 60 * 60 * 1000;
 
 // An entry standing on `pid`, asked at the moment given and carrying the machine's mark given for it.
@@ -634,11 +672,7 @@ fn a_command_gives_way_to_the_other_lane_s_earlier_waiter_only_while_that_lane_h
   env.insert("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into_owned());
   stand_ticket(&lock, asked, 1, me, &entry_words(&entry));
 
-  let narrow = {
-    let lock = lock.clone();
-
-    std::thread::spawn(move || in_lane(&lock, Lane::Narrow, env))
-  };
+  let narrow = aside_in(&lock, Lane::Narrow, env);
 
   a_while();
   assert!(!narrow.is_finished(), "the wide lane's waiter asked first and has a seat free");

@@ -288,18 +288,24 @@ fn tool_step(tool: &CheckedTool) -> Step {
   }
 }
 
-// A script of a project's manifest run in its folder by the declared language that runs scripts, or the
-// reason it cannot be, as a step named by the script.
+// A script of a project's manifest run in its folder by the declared language that runs scripts, in the
+// narrow lane, or the reason it cannot be, as a step named by the script.
 fn script_step(project: &OwnProject, script: &str, named: bool, test: &Test) -> Step {
-  let command = match script_runner(test).and_then(|runner| runner.script_command(script)) {
-    _ if !named => refusal(fill_marks(&SUITE.file.no_check, &[("script", script)])),
-    Some(command) => command,
-    None => refusal(fill_marks(&SUITE.file.no_runner, &[("script", script)])),
+  let name = format!("{}/ {script}", project.dir);
+  let refused = |why: &str| plain(&project.dir, refusal(fill_marks(why, &[("script", script)])), vec![]);
+  let step = match script_runner(test).and_then(|runner| runner.script_command(script)) {
+    _ if !named => refused(&SUITE.file.no_check),
+    Some(command) => CheckStep {
+      id: name.clone(),
+      lane: Some(Lane::Narrow),
+      ..plain(&project.dir, command, vec![])
+    },
+    None => refused(&SUITE.file.no_runner),
   };
 
   Step {
-    name: format!("{}/ {script}", project.dir),
-    step: plain(&project.dir, command, vec![]),
+    name,
+    step,
     tests: false,
     again: Again::Never,
   }
