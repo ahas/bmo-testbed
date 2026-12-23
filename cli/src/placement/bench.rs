@@ -13,7 +13,7 @@ use bmo_testbed_deploy::expansion::committed_tree;
 use serde::Deserialize;
 
 use super::connection::{PUSH_BROKE, RSYNC_BROKE, SSH_BROKE, connecting, tried};
-use super::{BENCH_BRANCH, MachineSettings, git_ignored};
+use super::{BENCH_BRANCH, MachineSettings, Slot, Stood, git_ignored};
 
 /// Where the caller's copy of its checkout stands on the placed machine.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -199,7 +199,7 @@ pub(super) fn far_path(path: &str) -> String {
 
 // The words a command is run by, its program first: with the connection's options where `ssh` reaches a
 // machine, the settings' own alone for this one, whose shell takes none of them.
-fn reaching(ssh: &[String], destination: &str) -> Vec<String> {
+pub(super) fn reaching(ssh: &[String], destination: &str) -> Vec<String> {
   if destination.is_empty() { ssh.to_vec() } else { connecting(ssh) }
 }
 
@@ -510,7 +510,7 @@ impl BenchFor<'_> {
 
   /// Where a tree the checkout reads is laid as it stands: at its own place under the bench root, or for a
   /// close at its path from the bench as it has from the checkout.
-  fn place(
+  pub(super) fn place(
     self,
     tree: &Path,
     checkout: &Path,

@@ -42,8 +42,8 @@ use crate::cargo::{forget_sent, gigabytes, sent_due};
 use crate::seen_outside::{commit_named, open_digest};
 use crate::words::BINARY;
 
-mod close_bench;
 mod bench;
+mod close_bench;
 pub mod connection;
 mod far_log;
 mod far_release;
@@ -60,11 +60,11 @@ pub use bench::{
 };
 use bench::{
   SharedCopy, another_shared_copy, far_path, git, kept_outside_copy, laid_over, place_in_checkout, quoted,
-  said, shell_line, succeeded,
+  reaching, said, shell_line, succeeded,
 };
+pub use close_bench::{Slot, close_here};
 use connection::{RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connect_pauses, connecting, tried};
 use far_log::{Copying, KeptThere, dropped};
-pub use close_bench::{Slot, close_here};
 pub use far_release::{LiveRelease, MachineState, PLACED_TESTBED_LOCK, running_deploy_tree};
 pub use http::HttpPlacement;
 pub use machine_hook::{MACHINE_ENV_FILE, machine_hook, notice_hook};

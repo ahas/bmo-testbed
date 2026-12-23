@@ -8,8 +8,8 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_suite::cargo::CACHE_PROGRAM;
 
 use super::{
-  BENCH_SECTION, CACHE_MISS_MARK, DEPLOY_SECTION, MachinePlacement, SWEEP_CHUNK, far_path, quoted, said,
-  succeeded,
+  BENCH_SECTION, CACHE_MISS_MARK, CLOSE_SECTION, DEPLOY_SECTION, MachinePlacement, SWEEP_CHUNK, far_path,
+  quoted, said, succeeded,
 };
 
 impl MachinePlacement {
@@ -177,7 +177,7 @@ impl MachinePlacement {
   }
 
   // The close benches alone swept, for this machine, whose other bench roots may hold another machine's.
-  fn sweep_close(&self) {
+  pub(super) fn sweep_close(&self) {
     let listed = self.ssh().arg(format!("{{ {} true; }}", self.close_listing())).output();
 
     if !succeeded(&listed) {
