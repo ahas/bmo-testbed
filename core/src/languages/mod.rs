@@ -61,6 +61,11 @@ pub trait Language: Sync {
   fn tally(&self, log: &str) -> Option<Tally>;
   /// What failed, as short lines out of the log, in the order written.
   fn failures(&self, log: &str) -> Vec<String>;
+  /// The seconds its runner says its tests took, summed over every time it printed; none where none stands in
+  /// the output, and for a language whose runner says none.
+  fn test_seconds(&self, _output: &str) -> Option<f64> {
+    None
+  }
   /// Its own naming of a test file, as git's pathspecs; none for a language that runs no test files.
   fn test_naming(&self) -> &'static [&'static str] {
     &[]

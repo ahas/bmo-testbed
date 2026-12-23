@@ -2,8 +2,10 @@
 //! the record as its turn comes and ended with its counts, and a verb's outcome printed as one command run.
 //! A record that cannot be written is said once and changes nothing.
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use bmo_testbed_client::{CommandRun, SeenCheckout, TestRun, TestRunKind, TestRunState};
 use bmo_testbed_core::declaration::Repository;
@@ -12,7 +14,8 @@ use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::turn::{NOT_RUN_EXIT_CODE, scope_of};
 use bmo_testbed_core::verb::local_path;
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
-use bmo_testbed_record::{Record, TestRunEnd, say_unwritten};
+use bmo_testbed_record::{Record, TestRunEnd, TestTime, say_unwritten};
+use bmo_testbed_suite::check::StepTime;
 use bmo_testbed_suite::run::SuiteRecord;
 use bmo_testbed_suite::workspace::git_lines;
 
@@ -38,14 +41,68 @@ impl Recorded {
   }
 
   fn written<T>(&self, write: impl FnOnce(&mut Record) -> Result<T, String>) -> Option<T> {
-    match Record::open(&self.data_root).and_then(|mut record| write(&mut record)) {
-      Ok(written) => Some(written),
-      Err(why) => {
-        say_unwritten(&why);
-        None
-      }
+    with_record(&self.data_root, write)
+  }
+}
+
+// What the record answers; none where it cannot be opened or written, said once.
+fn with_record<T>(data_root: &Path, ask: impl FnOnce(&mut Record) -> Result<T, String>) -> Option<T> {
+  match Record::open(data_root).and_then(|mut record| ask(&mut record)) {
+    Ok(answered) => Some(answered),
+    Err(why) => {
+      say_unwritten(&why);
+      None
     }
   }
+}
+
+/// The longest each test step of the repository took on a commit that `since` holds, by the step: what a
+/// change's own times are held to.
+pub fn earlier_times(data_root: &Path, repo: &Repository, since: &str) -> BTreeMap<String, Duration> {
+  let times = with_record(data_root, |record| record.test_times(&repo.name())).unwrap_or_default();
+  let mut held: HashMap<String, bool> = HashMap::new();
+  let mut longest = BTreeMap::new();
+
+  for one in times {
+    let ancestor = *held.entry(one.commit.clone()).or_insert_with(|| {
+      git_lines(&repo.root, &["merge-base", "--is-ancestor", &one.commit, since]).is_ok()
+    });
+
+    if ancestor {
+      let took = Duration::try_from_secs_f64(one.seconds).unwrap_or_default();
+      let standing: &mut Duration = longest.entry(one.step).or_default();
+
+      *standing = took.max(*standing);
+    }
+  }
+
+  longest
+}
+
+/// The times of a passed check kept on the commit its checkout stood on before it ran; nothing where its
+/// tracked files stood changed against it, since the times are then of no commit.
+pub fn keep_times(data_root: &Path, repo: &Repository, stood: &Standing, times: &[StepTime]) {
+  let (Some(commit), Some(true)) = (&stood.commit, stood.clean) else {
+    return;
+  };
+
+  if times.is_empty() {
+    return;
+  }
+
+  let at = now_ms();
+  let rows: Vec<TestTime> = times
+    .iter()
+    .map(|one| TestTime {
+      repository: repo.name(),
+      commit: commit.clone(),
+      step: one.step.clone(),
+      seconds: one.took.as_secs_f64(),
+      at,
+    })
+    .collect();
+
+  with_record(data_root, |record| record.write_test_times(&rows));
 }
 
 /// What a checkout stands on: its commit, and whether its tracked files stand unchanged against it, each none

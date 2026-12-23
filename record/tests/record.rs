@@ -9,7 +9,7 @@ use bmo_testbed_client::{
   TestRunState, TestRunsQuery,
 };
 use bmo_testbed_core::policy::record::RECORD;
-use bmo_testbed_record::{EventsRead, GateGround, GatePass, Record, TestRunEnd, record_path};
+use bmo_testbed_record::{EventsRead, GateGround, GatePass, Record, TestRunEnd, TestTime, record_path};
 
 fn test_run(checkout: &str, pid: i64) -> TestRun {
   TestRun {
@@ -981,4 +981,35 @@ fn a_record_file_short_of_the_mark_columns_is_brought_up_as_it_is_opened() {
   assert_eq!(reopened.test_runs(&TestRunsQuery::default()).unwrap().items.len(), 1);
   assert_eq!(reopened.deployment(stood.id).unwrap().unwrap().state, DeploymentState::Running);
   assert_eq!(reopened.deployments_under_way("repository").unwrap().len(), 1);
+}
+
+// "what a passed change check's test steps took": read back for the repository under either of its names, and
+// gone past the days kept
+#[test]
+fn test_times_are_read_under_either_name_and_go_past_the_days_kept() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut record = Record::open(dir.path()).unwrap();
+  let now = bmo_testbed_core::queue::now_ms();
+  let time = |repository: &str, at: i64| TestTime {
+    repository: repository.to_owned(),
+    commit: "c".repeat(40),
+    step: "cargo test".to_owned(),
+    seconds: 12.5,
+    at,
+  };
+  let past = now - (RECORD.keep_days + 1) * 24 * 60 * 60 * 1000;
+
+  record
+    .write_test_times(&[
+      time("bmo-sample", now),
+      time("sample", now),
+      time("sample", past),
+      time("other", now),
+    ])
+    .unwrap();
+
+  let kept = [time("bmo-sample", now), time("sample", now)];
+
+  assert_eq!(record.test_times("sample").unwrap(), kept);
+  assert_eq!(record.test_times("bmo-sample").unwrap(), kept);
 }

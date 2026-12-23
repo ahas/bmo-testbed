@@ -34,6 +34,10 @@ pub struct LeftOut {
 pub struct Words {
   pub grown_file: String,
   pub more_files: String,
+  pub long_tests: String,
+  pub slow_step: String,
+  pub slow_tests: String,
+  pub slow_tests_joiner: String,
 }
 
 super::part!(pub MEASURES: Measures = "measures.toml");

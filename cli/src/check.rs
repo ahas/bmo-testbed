@@ -32,7 +32,7 @@ use bmo_testbed_suite::test_server::test_server_settled;
 use bmo_testbed_suite::workspace::git_lines;
 
 use crate::own::{called_from, run_own};
-use crate::recorded::{Recorded, Standing, command_run};
+use crate::recorded::{Recorded, Standing, command_run, earlier_times, keep_times};
 use crate::said::Said;
 use crate::suite::repository;
 use crate::words::{BINARY, CheckArgs, CheckPart, SetupArgs};
@@ -267,7 +267,7 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
   let seen = seen_checkouts(&read);
 
   for (repo, since) in read {
-    let plan = match plan(
+    let mut plan = match plan(
       &repo,
       &CheckAsk {
         since: Some(since.clone()),
@@ -283,6 +283,7 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
       }
     };
 
+    plan.earlier = earlier_times(&data, &repo, &plan.since);
     members.push(SetMember {
       command: checkout_words([(repo.root.display().to_string(), &since)], false).join(" "),
       log: default_log(&data, &repo.root, started_ms),
@@ -326,6 +327,8 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
 
   // Every step says it still runs under its repository's name, and every heavy command under it waits for its
   // own seat in the machine's line.
+  // What each checkout stands on as its check begins, which its times are kept on.
+  let stood: Vec<Standing> = roots.iter().map(|root| Standing::read(root)).collect();
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
   let names: Vec<(PathBuf, String)> =
     members.iter().map(|member| (member.repo.root.clone(), member.repo.name())).collect();
@@ -358,6 +361,12 @@ fn set_here(read: Vec<(Repository, String)>, log: Option<PathBuf>, json: bool, e
       }
     },
   );
+
+  if checked.code == 0 {
+    for ((member, stood), times) in members.iter().zip(&stood).zip(&checked.times) {
+      keep_times(&data, &member.repo, stood, times);
+    }
+  }
 
   if json {
     let seconds = started.elapsed().as_secs_f64();
@@ -427,7 +436,7 @@ fn change(
     since,
     files: files.iter().map(|file| file.trim_start_matches("./").to_owned()).collect(),
   };
-  let plan = match plan(repo, &ask) {
+  let mut plan = match plan(repo, &ask) {
     Ok(plan) => plan,
     Err(why) => {
       eprintln!("{}", fill_marks(&said.unread, &[("why", &why)]));
@@ -459,6 +468,9 @@ fn change(
     let _ = std::fs::create_dir_all(dir);
   }
 
+  plan.earlier = earlier_times(&data, repo, &plan.since);
+
+  let stood = Standing::read(&repo.root);
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
   let checked = run_check(&repo.root, &plan, &log, &|root, step| {
     run_standing(step, every, &|line| eprintln!("{line}"), || run_step(root, step))
@@ -466,6 +478,10 @@ fn change(
 
   for line in &checked.lines {
     say_line(line, json);
+  }
+
+  if checked.code == 0 {
+    keep_times(&data, repo, &stood, &checked.times);
   }
 
   if json {

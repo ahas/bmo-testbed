@@ -455,6 +455,15 @@
   none. Generated files, told by a mark in their first lines, vendored folders, recorded input and
   submodules are left out; a since this checkout's history does not hold tells nothing. The lines stand in
   the log too, before the `failing log kept:` and `log:` lines, and change no outcome, exit code or member.
+- **A test run grown past the measure of a test run's time is told, and fails nothing.** What is timed is
+  each passed step whose output counts tests: by the times its runners print, or by the step's run where they
+  print none; the Cargo test steps count as one. A check that passes keeps those times in the record on its
+  commit, where the checkout's tracked files stood unchanged. A step is held to the longest it took on a
+  commit that the commit the change is read since holds. Where every step passed, the timed steps together
+  took past the policy's seconds, and those timed before grew past the policy's share over what they took, lines
+  opening `notice: ` say the time of the whole and of those steps before and now, the slowest steps, and the
+  tests Cargo said ran long. A step with nothing to be held to is kept only. The steps timed are those the
+  change check ran, never the whole suite's.
 - **A failing check's log is kept apart** beside the log, named as the log is with `failed` before its
   extension. The check says where it is kept on a line before the log's own last line. A placed change
   check keeps it on the machine it ran on, and its lines, which come back, carry what failed and that path;
@@ -552,6 +561,8 @@
 - **The last lines name what failed:** a line for each repository with a failed step, in the order the
   checkouts were given, naming the repository and every step of it that failed; then, where any failed, the
   set's log kept apart as one checkout's is, on its `failing log kept:` line; and last the set's `log:` line.
+- **Each checkout's test times are told and kept as one checkout's are** (「The change check」), kept only
+  where the whole set passed.
 - **Each checkout begun is one test run in the record** of the machine the steps ran on
   (`docs/boundary.md`, 「The record」): kind `check`, its checkout, its repository's name and its commit,
   begun as that checkout's own check begins and ended with the counts its own test files and crates came to.

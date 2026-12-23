@@ -18,3 +18,7 @@ vendored_folders = ["vendor", "vendored", "third_party"]
 [words]
 grown_file = "notice: {path} holds {lines} lines, {before} before this change; the measure is {limit} lines, a guide and no cap"
 more_files = "notice: {count} more file(s) past {limit} lines grew in this change"
+long_tests = "notice: the tests took {total} min, past the measure of {limit} min, a guide and no cap; the steps timed before took {now} min against {before} min"
+slow_step = "notice: {name} took {minutes} min"
+slow_tests = "notice: Cargo said these tests ran long: {tests}"
+slow_tests_joiner = ", "

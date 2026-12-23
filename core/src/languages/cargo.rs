@@ -61,6 +61,7 @@ static PASS: LazyLock<Regex> = LazyLock::new(|| pattern(r"^test result: \w+\. (\
 static FAIL: LazyLock<Regex> = LazyLock::new(|| pattern(r"^test result: \w+\. \d+ passed; (\d+) failed;"));
 static SKIP: LazyLock<Regex> =
   LazyLock::new(|| pattern(r"^test result: \w+\. \d+ passed; \d+ failed; (\d+) ignored;"));
+static TOOK: LazyLock<Regex> = LazyLock::new(|| pattern(r"^test result: .*; finished in ([\d.]+)s\s*$"));
 static FAILED_TEST: LazyLock<Regex> = LazyLock::new(|| pattern(r"^test (\S+) \.\.\. FAILED$"));
 // Rust's test harness on a test it has waited on for its warning's span, and on a test's result.
 static RUNNING_LONG: LazyLock<Regex> =
@@ -125,6 +126,13 @@ impl Language for Cargo {
       fail: sum_of(log, &FAIL).unwrap_or(0),
       skip: sum_of(log, &SKIP).unwrap_or(0),
     })
+  }
+
+  fn test_seconds(&self, output: &str) -> Option<f64> {
+    output
+      .split('\n')
+      .filter_map(|line| TOOK.captures(line).and_then(|found| found[1].parse::<f64>().ok()))
+      .reduce(|sum, one| sum + one)
   }
 
   fn home_tool_directory(&self) -> Option<&'static str> {

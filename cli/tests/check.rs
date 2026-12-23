@@ -644,3 +644,52 @@ fn the_setup_verb_ends_not_run_on_a_failing_line() {
   assert_eq!(failed.code, 75, "{}\n{}", failed.out, failed.err);
   assert!(failed.err.contains("`echo no lockfile; exit 3` exit 3"), "{}", failed.err);
 }
+
+// "a passed check's test times are kept on its commit, and held to those of commits its base holds alone", by
+// the check of one checkout and of several
+#[test]
+fn a_passed_check_keeps_its_times_and_holds_them_to_the_base_s_commits_alone() {
+  use bmo_testbed_record::{Record, TestTime};
+
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("alpha");
+  let data = dir.join("data");
+  let base = set_checkout(
+    &alpha,
+    "testbed = 0\nname = \"alpha\"\n\n[[check.step]]\nid = \"tests\"\ncommand = \"sh -c 'echo \\\"test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 600.00s\\\"'\"\n",
+  );
+  let head = git(&alpha, &["rev-parse", "HEAD"]);
+
+  git(&alpha, &["switch", "-q", "-c", "side", &base]);
+  git(&alpha, &["commit", "-q", "--allow-empty", "-m", "never merged"]);
+
+  let side = git(&alpha, &["rev-parse", "HEAD"]);
+
+  git(&alpha, &["switch", "-q", "work/1"]);
+
+  let time = |commit: &str, seconds: f64| TestTime {
+    repository: "alpha".to_owned(),
+    commit: commit.to_owned(),
+    step: "tests".to_owned(),
+    seconds,
+    at: bmo_testbed_core::queue::now_ms(),
+  };
+
+  Record::open(&data)
+    .unwrap()
+    .write_test_times(&[time(&base, 120.0), time(&side, 900.0)])
+    .unwrap();
+
+  for given in [&["check"][..], &["check", "--checkout", "."]] {
+    let done = ran(testbed(&alpha, &data, given).env("BMO_TESTBED_PLACED", "1"));
+
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert!(done.out.contains("against 2.0 min"), "{given:?}: {}", done.out);
+  }
+
+  let kept = Record::open(&data).unwrap().test_times("alpha").unwrap();
+  let of_head: Vec<f64> = kept.iter().filter(|one| one.commit == head).map(|one| one.seconds).collect();
+
+  assert_eq!(of_head, [600.0, 600.0]);
+}

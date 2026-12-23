@@ -4,6 +4,7 @@
 //! to one log, and what the tests came to read back by the `log` verb. What the change touches is `touched`'s
 //! answer alone.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -12,7 +13,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::declaration::{Repository, Test, glob_matches};
-use bmo_testbed_core::languages::{LANGUAGES, failures_of_log, tally_of_log};
+use bmo_testbed_core::languages::{LANGUAGES, TestProgress, failures_of_log, tally_of_log};
 use bmo_testbed_core::logs::{logs_dir, run_stamp};
 use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::suite::SUITE;
@@ -63,7 +64,22 @@ pub struct CheckPlan {
   pub steps: Vec<Step>,
   /// The files the change took or grew past the measure of a file's length.
   pub grown: Vec<GrownFile>,
+  /// The commit the change is read since.
+  pub since: String,
+  /// The longest each test step took on a commit that one holds, by the step; empty until whoever runs the
+  /// check reads them.
+  pub earlier: BTreeMap<String, Duration>,
 }
+
+/// What one passed test step took.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepTime {
+  pub step: String,
+  pub took: Duration,
+}
+
+// The name the Cargo test steps are timed under, however the change narrowed them.
+const CARGO_TESTS: &str = "cargo test";
 
 fn git(root: &Path, args: &[&str]) -> Option<String> {
   let done = Command::new("git").args(args).current_dir(root).stdin(Stdio::null()).output().ok()?;
@@ -123,7 +139,7 @@ fn whole_tests(crates: &[String], env: Vec<(String, String)>) -> Step {
   }
 
   Step {
-    name: "cargo test".to_owned(),
+    name: CARGO_TESTS.to_owned(),
     step: plain(".", command, env),
     tests: false,
   }
@@ -342,6 +358,8 @@ pub fn plan(repo: &Repository, ask: &CheckAsk) -> Result<CheckPlan, String> {
     touched,
     steps,
     grown,
+    since,
+    earlier: BTreeMap::new(),
   })
 }
 
@@ -353,6 +371,8 @@ pub struct Checked {
   pub code: u8,
   pub waited_seconds: f64,
   pub failed: Vec<String>,
+  /// What each passed test step took.
+  pub times: Vec<StepTime>,
 }
 
 /// Every step of the plan run to its end through `run`, each one's output appended to `log`, a step the Cargo
@@ -401,6 +421,10 @@ pub struct CheckGoing<'a> {
   written: String,
   failed: Vec<String>,
   waited_seconds: f64,
+  times: Vec<StepTime>,
+  // The tests Cargo said ran long, each with the longest it said.
+  long: BTreeMap<String, u64>,
+  gone: usize,
 }
 
 impl<'a> CheckGoing<'a> {
@@ -416,6 +440,9 @@ impl<'a> CheckGoing<'a> {
       written: String::new(),
       failed: Vec::new(),
       waited_seconds: 0.0,
+      times: Vec::new(),
+      long: BTreeMap::new(),
+      gone: 0,
     };
 
     going.said(
@@ -448,6 +475,8 @@ impl<'a> CheckGoing<'a> {
     let words = &SUITE.check;
 
     for step in steps {
+      self.gone += 1;
+
       if let Some(by) = step.step.covered_by {
         let left_out = fill_shown(&words.left_out, &[("name", &step.name), ("by", &by.name())]);
 
@@ -484,6 +513,10 @@ impl<'a> CheckGoing<'a> {
           ],
         ),
       );
+
+      if done.code == 0 {
+        self.timed(step, &done);
+      }
 
       if done.code != 0 {
         self.failed.push(step.name.clone());
@@ -537,7 +570,99 @@ impl<'a> CheckGoing<'a> {
       waited_seconds: self.waited_seconds,
       code: u8::from(!failed.is_empty()),
       failed,
+      times: std::mem::take(&mut self.times),
     }
+  }
+
+  // What a passed step's tests took: the runners' own times, or the step's run where they counted tests and
+  // said no time; a step that counted none is no test step.
+  fn timed(&mut self, step: &Step, done: &TimedRun) {
+    for line in done.output.lines() {
+      for progress in LANGUAGES.iter().filter_map(|language| language.test_progress(line)) {
+        if let TestProgress::Running { test, seconds } = progress {
+          let longest = self.long.entry(test).or_default();
+
+          *longest = seconds.max(*longest);
+        }
+      }
+    }
+
+    let said = LANGUAGES
+      .iter()
+      .filter_map(|language| language.test_seconds(&done.output))
+      .reduce(|sum, one| sum + one);
+    let Some(seconds) = said.or_else(|| tally_of_log(&LANGUAGES, &done.output).map(|_| done.ran_seconds))
+    else {
+      return;
+    };
+    let took = Duration::try_from_secs_f64(seconds).unwrap_or_default();
+    let name = if step.name.starts_with(CARGO_TESTS) { CARGO_TESTS } else { &step.name };
+
+    match self.times.iter_mut().find(|one| one.step == name) {
+      Some(one) => one.took += took,
+      None => self.times.push(StepTime {
+        step: name.to_owned(),
+        took,
+      }),
+    }
+  }
+
+  // The test time's notice: every step passed, the steps together past the measure, and those timed before
+  // grown past the share the policy allows.
+  fn time_notices(&self) -> Vec<String> {
+    let measures = &*MEASURES;
+    let limit = Duration::from_secs(measures.numbers.test_seconds);
+    let total: Duration = self.times.iter().map(|one| one.took).sum();
+    let (now, before) = self
+      .times
+      .iter()
+      .filter_map(|one| self.plan.earlier.get(&one.step).map(|before| (one.took, *before)))
+      .fold((Duration::ZERO, Duration::ZERO), |sum, one| (sum.0 + one.0, sum.1 + one.1));
+    let grew =
+      now.as_secs_f64() * 100.0 > before.as_secs_f64() * (100 + measures.numbers.grown_percent) as f64;
+
+    if !self.failed.is_empty()
+      || self.gone < self.plan.steps.len()
+      || total <= limit
+      || before.is_zero()
+      || !grew
+    {
+      return Vec::new();
+    }
+
+    let minutes = |took: Duration| format!("{:.1}", took.as_secs_f64() / 60.0);
+    let words = &measures.words;
+    let mut lines = vec![fill_shown(
+      &words.long_tests,
+      &[
+        ("total", &minutes(total)),
+        ("limit", &minutes(limit)),
+        ("now", &minutes(now)),
+        ("before", &minutes(before)),
+      ],
+    )];
+    let mut slowest: Vec<&StepTime> = self.times.iter().collect();
+
+    slowest.sort_by_key(|one| std::cmp::Reverse(one.took));
+    lines.extend(
+      slowest
+        .iter()
+        .take(measures.numbers.slow_steps)
+        .map(|one| fill_shown(&words.slow_step, &[("name", &one.step), ("minutes", &minutes(one.took))])),
+    );
+
+    let mut long: Vec<(&String, &u64)> = self.long.iter().collect();
+
+    long.sort_by_key(|one| std::cmp::Reverse(*one.1));
+
+    if !long.is_empty() {
+      let named: Vec<&str> =
+        long.iter().take(measures.numbers.slow_steps).map(|one| one.0.as_str()).collect();
+
+      lines.push(fill_marks(&words.slow_tests, &[("tests", &named.join(&words.slow_tests_joiner))]));
+    }
+
+    lines
   }
 
   // Said and logged, and nothing of the verdict: a measure is no limit.
@@ -560,6 +685,8 @@ impl<'a> CheckGoing<'a> {
     if more > 0 {
       lines.push(fill_shown(&measures.words.more_files, &[("count", &more), ("limit", &limit)]));
     }
+
+    lines.extend(self.time_notices());
 
     if lines.is_empty() {
       return;
@@ -595,6 +722,8 @@ pub struct SetChecked {
   pub code: u8,
   pub waited_seconds: f64,
   pub lines: Vec<String>,
+  /// What each checkout's passed test steps took, in the order the checkouts were given.
+  pub times: Vec<Vec<StepTime>>,
 }
 
 /// Every checkout's check run through `run` (docs/checks.md, 「The change check over several checkouts」):
@@ -782,6 +911,7 @@ struct SetShared<'a> {
   log: PathBuf,
   waited: Mutex<f64>,
   failed: Mutex<Vec<Option<String>>>,
+  times: Mutex<Vec<Vec<StepTime>>>,
   stopped: AtomicBool,
 }
 
@@ -793,6 +923,7 @@ impl<'a> SetShared<'a> {
       log: log.to_path_buf(),
       waited: Mutex::new(0.0),
       failed: Mutex::new((0..members).map(|_| None).collect()),
+      times: Mutex::new(vec![Vec::new(); members]),
       stopped: AtomicBool::new(false),
     }
   }
@@ -819,6 +950,7 @@ impl<'a> SetShared<'a> {
     }
 
     *held(&self.waited) += checked.waited_seconds;
+    held(&self.times)[at] = checked.times.clone();
 
     if checked.failed.is_empty() {
       return;
@@ -861,10 +993,13 @@ impl<'a> SetShared<'a> {
       (held(&self.say))(line);
     }
 
+    let times = std::mem::take(&mut *held(&self.times));
+
     SetChecked {
       code: u8::from(any_failed),
       waited_seconds,
       lines,
+      times,
     }
   }
 }

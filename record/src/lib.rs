@@ -1,7 +1,8 @@
 //! The record (docs/boundary.md, 「The record」): one SQLite file under the data root's `testbed/` that every
 //! verb writes and the HTTP service reads. It holds the test runs, the deployments with their log lines,
-//! the restarts, the gates' passes a deployment reads, and an event for each change of the members among them, each member kept in the shape the client answers it
-//! in. Every write that makes or changes a member writes its event in the same transaction, so the stream
+//! the restarts, the gates' passes a deployment reads, the test times a change check reads,
+//! and an event for each change of the members among them, each member kept in the shape the client answers
+//! it in. Every write that makes or changes a member writes its event in the same transaction, so the stream
 //! never tells of a change the collections do not hold. As it is written to, the record is matched to the
 //! machine's processes: a test run or a deployment its own process never ended is ended there, with its own
 //! event.
@@ -80,6 +81,15 @@ const SCHEMA: &str = "
     at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS gate_passes_by_commit ON gate_passes (repository, git_commit, id);
+  CREATE TABLE IF NOT EXISTS test_times (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repository TEXT NOT NULL,
+    git_commit TEXT NOT NULL,
+    step TEXT NOT NULL,
+    seconds REAL NOT NULL,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS test_times_by_repository ON test_times (repository);
   CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL,
@@ -404,6 +414,48 @@ impl Record {
         .map_err(failed)?;
       Ok(())
     })
+  }
+
+  /// What a passed change check's test steps took, written as they stand; no event tells of them.
+  pub fn write_test_times(&mut self, times: &[TestTime]) -> Result<(), String> {
+    self.writing(|transaction| {
+      for one in times {
+        transaction
+          .execute(
+            "INSERT INTO test_times (repository, git_commit, step, seconds, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![one.repository, one.commit, one.step, one.seconds, one.at],
+          )
+          .map_err(failed)?;
+      }
+
+      Ok(())
+    })
+  }
+
+  /// Every test time of a repository, in the order written. The repository is its own whichever of its two
+  /// names, with and without a leading `bmo-`, its rows were written under.
+  pub fn test_times(&self, repository: &str) -> Result<Vec<TestTime>, String> {
+    let (prefixed, bare) = name_forms(repository);
+    let mut statement = self
+      .connection
+      .prepare(
+        "SELECT repository, git_commit, step, seconds, at FROM test_times
+          WHERE repository IN (?1, ?2) ORDER BY id",
+      )
+      .map_err(failed)?;
+    let rows = statement
+      .query_map(params![prefixed, bare], |row| {
+        Ok(TestTime {
+          repository: row.get(0)?,
+          commit: row.get(1)?,
+          step: row.get(2)?,
+          seconds: row.get(3)?,
+          at: row.get(4)?,
+        })
+      })
+      .map_err(failed)?;
+
+    rows.collect::<Result<_, _>>().map_err(failed)
   }
 
   /// The newest gate's pass on exactly the ground given, written no earlier than the moment given; none where
@@ -796,6 +848,16 @@ pub struct GatePass {
   pub at: i64,
 }
 
+/// What one test step of a change check took on a commit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TestTime {
+  pub repository: String,
+  pub commit: String,
+  pub step: String,
+  pub seconds: f64,
+  pub at: i64,
+}
+
 /// How a test run ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TestRunEnd {
@@ -1020,7 +1082,7 @@ fn post(transaction: &Transaction<'_>, kind: EventKind, data: &impl Serialize) -
 }
 
 // What has stood past the policy's days goes: test runs and deployments with their log lines and restarts, the
-// gates' passes, and the events past the window.
+// gates' passes, the test times, and the events past the window.
 fn prune(transaction: &Transaction<'_>, now: i64) -> Result<(), String> {
   let kept_from = now - RECORD.keep_days * DAY_MS;
   let window_from = now - RECORD.event_window_days * DAY_MS;
@@ -1032,6 +1094,7 @@ fn prune(transaction: &Transaction<'_>, now: i64) -> Result<(), String> {
        DELETE FROM restarts WHERE at < {kept_from};
        DELETE FROM deployments WHERE started_at < {kept_from};
        DELETE FROM gate_passes WHERE at < {kept_from};
+       DELETE FROM test_times WHERE at < {kept_from};
        DELETE FROM events WHERE at < {window_from};"
     ))
     .map_err(failed)

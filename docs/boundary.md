@@ -496,8 +496,9 @@ bmo-testbed check dashes <file…> [--write]
   its `log:` line naming the copy (「The placed machine」). Under a failing step it prints
   what failed in that step's output, and a failing check's log is kept apart beside the log, its path on a
   line opening `failing log kept:` before the last line, `log:` (`docs/checks.md`, 「The change check」).
-  A code file the change took or grew past the measure of a file's length is named on a line opening
-  `notice: ` ahead of those two, which changes no exit code and no member.
+  A code file the change took or grew past the measure of a file's length, and a test run grown past the
+  measure of its time, are told on lines opening `notice: ` ahead of those two, which change no exit code and
+  no member.
 - **`--checkout`**, given once or more, is the change check over several checkouts (`docs/checks.md`,
   「The change check over several checkouts」): each checkout read from the directory the verb runs in, its
   since after an `@` where given, each planned by its own declaration, the steps that read the tree alone run
@@ -1152,6 +1153,10 @@ keep (`docs/deploy.md`, 「The unit links」).
   there, that machine's label, and when. A later deployment's gate reads it to leave the whole gate out
   (`docs/deploy.md`, 「What the deploy run does, in order」, step 3). It is no member: no route serves it
   and no event tells of it.
+- **A test time** is written by a change check that passed on a checkout whose tracked files stood
+  unchanged: the repository, the commit, the step, its seconds and when. A later change check reads it to
+  tell a test run grown past its measure (`docs/checks.md`, 「The change check」). It is no member: no route
+  serves it and no event tells of it.
 - **A deployment** is written as the deploy run begins its progress record and changed with it
   (`docs/deploy.md`, 「What a deployment says of itself as it runs」), and every line the deploy run
   says is one of its log lines.
@@ -1167,7 +1172,7 @@ keep (`docs/deploy.md`, 「The unit links」).
   `record.sqlite.lock` beside it, one opener after another, and every write takes the record's write lock as its
   transaction begins, waiting as long as another writer holds it, rather than reading first and being refused
   when it comes to write.
-- **What it keeps:** test runs, deployments, their log lines, restarts and gates' passes for the policy's days, and
+- **What it keeps:** test runs, deployments, their log lines, restarts, gates' passes and test times for the policy's days, and
   events for the policy's window; older ones go as the next one is written.
 
 ## The HTTP service

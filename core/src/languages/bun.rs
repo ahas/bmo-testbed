@@ -52,6 +52,8 @@ static BROWSER_PATH: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|/)browser/"
 static PASS: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*([\d,]+) pass$"));
 static FAIL: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*([\d,]+) fail$"));
 static SKIP: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*([\d,]+) (?:skip|todo)$"));
+static TOOK: LazyLock<Regex> =
+  LazyLock::new(|| pattern(r"^Ran [\d,]+ tests? across [\d,]+ files?\. .*\[([\d.]+)(ms|s)\]\s*$"));
 static FAILED: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$"));
 // The heading bun writes above what one test file said, and its count of errors outside any test.
 static FILE_HEADING: LazyLock<Regex> =
@@ -97,6 +99,18 @@ impl Language for Bun {
       fail: fail.unwrap_or(0),
       skip: skip.unwrap_or(0),
     })
+  }
+
+  fn test_seconds(&self, output: &str) -> Option<f64> {
+    output
+      .split('\n')
+      .filter_map(|line| {
+        let found = TOOK.captures(line)?;
+        let took = found[1].parse::<f64>().ok()?;
+
+        Some(if &found[2] == "ms" { took / 1000.0 } else { took })
+      })
+      .reduce(|sum, one| sum + one)
   }
 
   fn failures(&self, log: &str) -> Vec<String> {

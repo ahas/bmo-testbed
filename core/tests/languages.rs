@@ -552,3 +552,23 @@ fn cargo_names_the_failed_tests_of_its_result_and_runs_them_by_exact_name() {
   assert_eq!(Bun.failed_tests(&ended), None);
   assert_eq!(Bun.exact_tests(&words(&["a"])), None);
 }
+
+// "the seconds its runner says its tests took, summed over every time it printed"
+#[test]
+fn the_runners_own_times_are_summed_and_an_output_naming_none_has_none() {
+  let cargo = lines(&[
+    "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.50s",
+    "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 200.25s",
+  ]);
+  let bun = lines(&[
+    "Ran 12 tests across 1 file. [500.00ms]",
+    " 2 pass",
+    "Ran 2 tests across 2 files. [3.00s]",
+  ]);
+
+  assert_eq!(Cargo.test_seconds(&cargo), Some(201.75));
+  assert_eq!(Bun.test_seconds(&bun), Some(3.5));
+  assert_eq!(Cargo.test_seconds(&bun), None);
+  assert_eq!(Bun.test_seconds(&cargo), None);
+  assert_eq!(Node.test_seconds(&bun), None);
+}

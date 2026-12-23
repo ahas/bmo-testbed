@@ -4,6 +4,7 @@
 //! project of its own, whose steps are run as they stand.
 
 use std::path::Path;
+use std::time::Duration;
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
@@ -11,7 +12,8 @@ use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_suite::check::{
-  CheckAsk, CheckPlan, Step, default_log, default_since, kept_log, plan, run_check, run_standing, run_step,
+  CheckAsk, CheckPlan, Step, StepTime, default_log, default_since, kept_log, plan, run_check, run_standing,
+  run_step,
 };
 use bmo_testbed_suite::static_check::{CheckStep, OwnPackages, TimedRun, cargo_format, cargo_lint};
 
@@ -1181,4 +1183,59 @@ fn a_file_grown_past_the_measure_is_told_and_fails_nothing() {
 
   assert!(at(&notice) < at(&kept), "{:?}", failed.lines);
   assert!(std::fs::read_to_string(kept_log(&log)).unwrap().contains(&notice));
+}
+
+// "the tests' time is told where every step passed, they took past the measure, and the steps timed before grew
+// past the share allowed": nothing for a time that was already long, one with nothing to hold it to, or a
+// failing check
+#[test]
+fn a_test_run_grown_past_the_measure_is_told_and_fails_nothing() {
+  let (dir, base) = checkout();
+  let log = dir.path().join("check.log");
+  let mut planned = plan(
+    &repo(dir.path()),
+    &CheckAsk {
+      since: Some(base),
+      files: vec![],
+    },
+  )
+  .unwrap();
+  let tests = planned.steps.iter().find(|step| step.tests).unwrap().name.clone();
+  let limit = MEASURES.numbers.test_seconds;
+  let took = |seconds: u64| format!("Ran 3 tests across 1 file. [{seconds}.00s]\n");
+  let checked = |planned: &CheckPlan, code: i32| {
+    run_check(dir.path(), planned, &log, &|_, step| {
+      if step.tests { ran(0, &took(limit * 2)) } else { ran(code, "fine\n") }
+    })
+  };
+  let told = |checked: &bmo_testbed_suite::check::Checked| {
+    checked.lines.iter().filter(|line| line.starts_with("notice: ")).count()
+  };
+  let unknown = checked(&planned, 0);
+
+  assert_eq!(told(&unknown), 0, "{:?}", unknown.lines);
+  assert_eq!(
+    unknown.times,
+    [StepTime {
+      step: tests.clone(),
+      took: Duration::from_secs(limit * 2)
+    }]
+  );
+
+  planned.earlier.insert(tests.clone(), Duration::from_secs(limit * 2));
+  assert_eq!(told(&checked(&planned, 0)), 0);
+
+  planned.earlier.insert(tests.clone(), Duration::from_secs(limit));
+
+  let grown = checked(&planned, 0);
+  let slowest = fill_shown(
+    &MEASURES.words.slow_step,
+    &[("name", &tests), ("minutes", &format!("{:.1}", (limit * 2) as f64 / 60.0))],
+  );
+
+  assert_eq!(grown.code, 0, "{:?}", grown.lines);
+  assert_eq!(told(&grown), 2, "{:?}", grown.lines);
+  assert!(grown.lines.contains(&slowest), "{:?}", grown.lines);
+  assert!(std::fs::read_to_string(&log).unwrap().contains(&slowest));
+  assert_eq!(told(&checked(&planned, 1)), 0);
 }
