@@ -10,7 +10,7 @@ fn a_shell_s_words_for_no_such_command_are_named_with_the_machine() {
     let line = missing_line(Some(127), &format!("starting\n{said}\nafter\n"), "far").unwrap();
 
     assert!(line.contains("far") && line.ends_with(said), "{line}");
-    assert_eq!(missing_lines(&format!("{said}\n{line}\n{line}\n")), [line.clone()]);
+    assert_eq!(missing_lines(&format!("{said}\n{line}\n{line}\n")), std::slice::from_ref(&line));
     assert_eq!(missing_line(Some(127), &format!("failed:\n  {line}\n"), "here"), Some(line));
     assert_eq!(missing_line(Some(1), said, "far"), None);
   }
