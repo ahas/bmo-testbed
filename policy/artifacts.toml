@@ -1,6 +1,6 @@
 # What `pack` and a deployment from an artifact go by (docs/artifacts.md): the floor an artifact runs on, the
 # paths every artifact keeps, the words a deploy step may not run, the runtimes an artifact may carry, and what
-# each says, and how long a channel keeps a nightly. An agent reads the words, so they are English. Each `{name}` is filled in with what it names.
+# each says. An agent reads the words, so they are English. Each `{name}` is filled in with what it names.
 
 [floor]
 # The GNU C library version every kept ELF file must run on: Ubuntu 22.04's.
@@ -13,10 +13,6 @@ arches = ["x86_64"]
 always = ["bin", "deploy", "runtime", "tools", "policy", "lang", "migrations", "testbed.toml", "install.toml", "LICENSE"]
 # The paths left out under every kept one: a checkout's own records and the packages of a language's tooling.
 never = [".git", "**/node_modules/.cache", "**/.nuxt", "**/target"]
-
-[channel]
-# The days a publishing of the `nightly` channel keeps a nightly that nothing fetches any more.
-nightly_kept_days = 7
 
 [refused]
 # A deploy step whose command holds one of these words builds or reads a checkout, which a person's machine

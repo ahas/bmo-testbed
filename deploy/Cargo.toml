@@ -10,7 +10,7 @@ license.workspace = true
 autotests = false
 
 [package.metadata.bmo]
-reads = ["packaging/publish.sh", "policy/artifacts.toml", "policy/versions.toml"]
+reads = ["policy/artifacts.toml", "policy/versions.toml"]
 
 [dependencies]
 bmo-console-face.workspace = true

@@ -1,10 +1,9 @@
 //! `pack` (docs/artifacts.md): a repository's release built once at a commit, for the policy's floor, kept to what
-//! it runs on, and written as one archive with its manifest and, where a key is given, its signature.
+//! it runs on, and written as one archive with its manifest.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use base64::Engine;
 use bmo_testbed_core::cargo_lock::align_path_packages;
 use bmo_testbed_core::declaration::{Artifact, Declaration, Repository};
 use bmo_testbed_core::policy::artifacts::ARTIFACTS;
@@ -17,13 +16,12 @@ use sha2::{Digest, Sha256};
 
 use crate::deployment::workspace_binaries;
 
-/// What `pack` is asked: the checkout, the commit, where the archive goes, the signing key and the Cargo target
-/// directory the build writes into.
+/// What `pack` is asked: the checkout, the commit, where the archive goes and the Cargo target directory the build
+/// writes into.
 pub struct PackAsk {
   pub checkout: PathBuf,
   pub commit: Option<String>,
   pub out: PathBuf,
-  pub key: Option<PathBuf>,
   pub target_dir: PathBuf,
   pub cache: PathBuf,
 }
@@ -369,7 +367,7 @@ pub fn pack(ask: &PackAsk, say: &dyn Fn(&str)) -> Result<Packed, String> {
     let bytes = std::fs::read(&archive).map_err(|why| why.to_string())?;
     let digest = Sha256::digest(&bytes);
     let glibc = highest.iter().map(u64::to_string).collect::<Vec<_>>().join(".");
-    let mut manifest_json = json!({
+    let manifest_json = json!({
       "name": name,
       "version": version,
       "commit": commit,
@@ -378,10 +376,6 @@ pub fn pack(ask: &PackAsk, say: &dyn Fn(&str)) -> Result<Packed, String> {
       "sha256": format!("{digest:x}"),
       "file": format!("{stem}.tar.zst"),
     });
-
-    if let Some(key) = &ask.key {
-      manifest_json["signature"] = json!(sign(key, &digest)?);
-    }
 
     std::fs::write(&manifest, serde_json::to_string_pretty(&manifest_json).unwrap_or_default() + "\n")
       .map_err(|why| why.to_string())?;
@@ -405,41 +399,6 @@ pub fn pack(ask: &PackAsk, say: &dyn Fn(&str)) -> Result<Packed, String> {
 
   stage.clear();
   result
-}
-
-/// An artifact already packed signed in place: its archive's digest read again and the manifest written back with the
-/// signature (docs/artifacts.md, 「The words」).
-pub fn sign_manifest(manifest: &Path, key: &Path) -> Result<serde_json::Value, String> {
-  let mut read: serde_json::Value = std::fs::read_to_string(manifest)
-    .map_err(|why| why.to_string())
-    .and_then(|text| serde_json::from_str(&text).map_err(|why| why.to_string()))
-    .map_err(|why| format!("{}: {why}", manifest.display()))?;
-  let file = read["file"].as_str().ok_or_else(|| format!("{} names no file", manifest.display()))?;
-  let archive = manifest.with_file_name(file);
-  let digest =
-    Sha256::digest(std::fs::read(&archive).map_err(|why| format!("{}: {why}", archive.display()))?);
-
-  if format!("{digest:x}") != read["sha256"].as_str().unwrap_or_default() {
-    return Err(format!("{}'s digest is not the manifest's", archive.display()));
-  }
-
-  read["signature"] = json!(sign(key, &digest)?);
-  std::fs::write(manifest, serde_json::to_string_pretty(&read).unwrap_or_default() + "\n")
-    .map_err(|why| why.to_string())?;
-  Ok(read)
-}
-
-// The digest signed with the key the file holds, its 32-byte seed written in base64; the signature in base64.
-fn sign(key: &Path, digest: &[u8]) -> Result<String, String> {
-  let text = std::fs::read_to_string(key).map_err(|why| format!("{}: {why}", key.display()))?;
-  let seed = base64::engine::general_purpose::STANDARD
-    .decode(text.trim())
-    .map_err(|why| format!("{}: {why}", key.display()))?;
-  let seed: [u8; 32] = seed.try_into().map_err(|_| format!("{}: not a 32-byte seed", key.display()))?;
-  let signing = ed25519_dalek::SigningKey::from_bytes(&seed);
-  let signature = ed25519_dalek::Signer::sign(&signing, digest);
-
-  Ok(base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()))
 }
 
 // The release built in the build tree: the Cargo workspace for the floor, the binaries placed in the release's

@@ -810,13 +810,12 @@ bmo-testbed upgrade [--nightly] [--from <channel>] [--index <dir>] [--data-root 
 ### `pack`
 
 ```
-bmo-testbed pack [--commit <sha>] [--out <dir>] [--key <file>]
-bmo-testbed pack --sign <manifest> --key <file>
+bmo-testbed pack [--commit <sha>] [--out <dir>]
 ```
 
-- Builds the repository at the commit into an artifact and its manifest, and signs one already packed, as
-  `docs/artifacts.md` 「The words」 states. It exits 0 where the artifact was written or signed, 1 where the build
-  failed, and 2 where it refuses: no `[artifact]` table, a deploy step that builds, or a kept file above the floor.
+- Builds the repository at the commit into an artifact and its manifest, as `docs/artifacts.md` 「The words」
+  states. It exits 0 where the artifact was written, 1 where the build failed, and 2 where it refuses: no
+  `[artifact]` table, a deploy step that builds, or a kept file above the floor.
 
 ### `supervise`
 
@@ -1099,9 +1098,6 @@ keep (`docs/deploy.md`, 「The unit links」).
   unquoted, and nothing else of the file. No declaration's hook takes them.
 - **The nightly round's event is the machine's too** (`docs/suite.md`, 「The nightly round」): it goes to the
   machine's own hook, as the placed machine's do, whatever repositories the round ran.
-- **The nightly publishing's event is the machine's too** (`docs/artifacts.md`, 「The channel」):
-  `packaging/nightly.sh` sends it to the machine's own hook itself, with the same payload, time and `notice`
-  fallback.
 - **Where neither names a hook, the machine's events go to the owner's supervisor:** the hook is
   then the running testbed binary's own `notice` (「`notice`」); a program that calls the placement in its
   own process, such as a test harness, has none, and the event is its line. An outage of the placed machine, or its testbed
@@ -1155,7 +1151,6 @@ keep (`docs/deploy.md`, 「The unit links」).
   | `disk-trim-failed` | `path` (the build directory the trim was run on), `said` |
   | `full-suite-failed` | `head`, `log`, `step` (the failing setup or static step, or null), `verdict` (the line saying what failed), `failures`, each with `unit` and `package` |
   | `nightly-suites-failed` | `repositories` (how many the round read, the folders passed over left out), `passed`, `skipped` (each a repository's name), `failed`, each with `repository`, `root`, `commit` (or null), `outcome` (`failed`, `not-run` or `passed-again`), `verdict`, `step` (or null), `log` (or null) and `failures`, each with `unit` and `package`. A `passed-again` repository passed on its second run: it stands in `passed` as well, and its `verdict`, `step`, `log` and `failures` are its first run's. Sent once a round has ended where any repository did not pass at its first run |
-  | `nightly-packs-failed` | `packed` (each a repository's name), `failed`, each with `repository`, `commit` (or null), `why` (`pack failed`, `fetch failed`, `no main` or `no checkout`) and `log` (the pack's log, or null). Sent once by the nightly publishing where any repository could not be packed |
   | `suite-flaky` | `tests`, each with `test` and `unit`, `units`, `log` |
 
 ## The record

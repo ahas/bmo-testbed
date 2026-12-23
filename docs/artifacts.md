@@ -17,19 +17,15 @@
 ## The words
 
 ```
-bmo-testbed pack [--commit <sha>] [--out <dir>] [--key <file>]
-bmo-testbed pack --sign <manifest> --key <file>
+bmo-testbed pack [--commit <sha>] [--out <dir>]
 bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
 ```
 
 - **`pack`** builds the repository at the commit, `HEAD` where none is named, into a release as a
   deployment would, with the release builder's floor (「The floor」), keeps what the declaration says the
   release runs on, and writes `<name>-<version>-<arch>.tar.zst` and its manifest `<name>-<version>-<arch>.json`
-  under `--out`, the current directory where none is named. `--key` names the signing key's file, read as
-  the policy's signer reads it; without one the manifest carries no signature, which a deployment from an
-  artifact refuses unless the machine's settings allow unsigned artifacts.
-- **`pack --sign`** signs an artifact already packed in place: its archive's digest read again against the
-  manifest, and the manifest written back with the signature, as a channel's publish signs what was packed unsigned.
+  under `--out`, the current directory where none is named. The manifest it writes carries no signature, which
+  a deployment from an artifact refuses unless the machine's settings allow unsigned artifacts.
 - **`deploy --artifact`** puts the release an artifact holds live, as 「A deployment from an artifact」 states.
 
 ## The declaration
@@ -74,7 +70,7 @@ One JSON object beside the artifact:
 | `arch` | `x86_64` or `aarch64` |
 | `glibc` | The highest symbol version of the C library any kept file asks for |
 | `sha256` | The artifact file's digest |
-| `signature` | The digest signed by the set's signing key, base64; absent where the pack was not signed |
+| `signature` | The digest signed by the set's signing key, base64; absent from what `pack` writes, added by whoever publishes the artifact |
 
 ## A deployment from an artifact
 
@@ -104,45 +100,18 @@ One JSON object beside the artifact:
 ## The channel
 
 - **A channel is one folder of the package host,** `units/<channel>/` under `https://pkg.ahas.io`, `stable` holding
-  the newest release and `nightly` the newest head of every main branch. It holds every artifact with its manifest,
+  the newest release and `nightly` the day's build of the main branches. It holds every artifact with its manifest,
   each manifest again as `<name>.json` under the name the presets file gives its repository, and the presets file
   itself, so `install --from <channel>` (`docs/install.md`) finds a preset and each of its repositories by name.
-- **`packaging/publish.sh` lays a channel,** from a folder of packed artifacts, the presets file and the `bmo`
-  package, into the host's folder, and the package into the APT repository's suite of the channel's name,
-  `apt/dists/<channel>/`, its index signed with the set's APT key, whose public half stands at `apt/bmo.gpg`.
-- **A `nightly` publishing removes old nightlies,** unit builds and `bmo` packages alike, once they have lain on the
-  host longer than the days the policy keeps them. It always keeps each build a `<name>.json` names, or named
-  just before the publishing, the highest package before and after it, and the package it lays. Releases and betas
-  stay. Removal comes after the index is signed, so a publishing that fails removes nothing.
-- **The `stable` suite lists no nightly package,** though both suites share one pool, and a `stable` publishing
-  removes nothing.
-- **`packaging/nightly.sh` lays the `nightly` channel whole:** every repository of the set's presets file whose
-  declaration holds an `[artifact]` table, its checkout in the set's folder or, kept outside it, among the ones
-  `BMO_TESTBED_SET_WITH` names, found by its remote, is packed at its main branch's head, read from its remote,
-  and signed;
-  the `bmo` package is built from the testbed's artifact; and `publish.sh` lays them into the host's folder. A
-  repository whose head has no passed run of its whole suite (`passed --commit`, 「The nightly round」 in
-  `docs/suite.md`) is left at the artifact the channel already holds, so the channel only moves to a head its
-  suite passed on; `--ungated` packs every head as it stands, for a channel laid by hand, and repository names after it pack those alone. A repository whose
-  pack fails is left the same way and named, and the run goes on. The repositories it could not pack, for a failed
-  pack or a missing checkout, fetch or main branch, are told in one `nightly-packs-failed` event before anything is
-  published (`docs/boundary.md`, 「Events」).
-- **One publishing runs at a time:** `nightly.sh` waits for the one holding the lock, then publishes nothing where
-  `testbed/nightly-laid` under the data root holds today's date in Seoul, as `YYYYMMDD`.
-- **It runs each morning, after the nightly round,** through `bmo-nightly-publish.timer`, which every deployment of
-  this repository links and starts on the machine that builds the set; an artifact leaves both units out, since a
-  person's machine publishes nothing. Its settings stand in the machine's testbed environment file:
-  `BMO_TESTBED_SET`, the index whose `presets.toml` and checkouts it reads; `BMO_PACKAGE_HOST_DIR`, the host's
-  folder; `BMO_PACKAGE_GPG_KEY`, the APT key's id in the keyring `env/pkg-gnupg` under the data root; and
-  `BMO_PACKAGE_MAINTAINER`, the package's maintainer. The artifacts are signed with `env/artifact-signing.key`.
-  Where any setting is missing it says which and publishes nothing.
+- **The set's APT key signs the channel's package index,** its public half standing at `apt/bmo.gpg`; the `bmo`
+  package stands in the APT repository's suite of the channel's name, `apt/dists/<channel>/`.
 
 ## The package
 
-- **`bmo` is the one package a person installs:** `packaging/build-deb.sh` builds it from the testbed's artifact.
-  It holds the testbed's binary as `/usr/lib/bmo/bmo-testbed`, the `bmo` command at `/usr/bin/bmo` and the guided
-  install, and depends on every system package the set runs on, PostgreSQL, Redis, ffmpeg and Python 3.11 among
-  them, so nothing else is installed by hand.
+- **`bmo` is the one package a person installs,** made from the testbed's artifact. It holds the testbed's binary
+  as `/usr/lib/bmo/bmo-testbed`, the `bmo` command at `/usr/bin/bmo` and the guided install, and depends on every
+  system package the set runs on, PostgreSQL, Redis, ffmpeg and Python 3.11 among them, so nothing else is
+  installed by hand.
 - **`bmo upgrade` moves the install to its channel's newest,** `--nightly` to the nightly channel's, each step said as
   the guided install says it, a check or a cross and the next thing to do. The testbed moves first, deployed by the
   binary its new artifact carries, since an older testbed cannot read a declaration a newer one writes; an upgrade

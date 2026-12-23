@@ -78,13 +78,14 @@ fn the_repositorys_deployment_keeps_its_timed_services_and_their_timers() {
     ]
   );
   assert!(files.iter().all(|file| globs.iter().any(|glob| glob.matches(file))), "{files:?}");
-  // The nightly channel's publishing runs the deploy tree's packaging script rather than a verb of the binary.
-  let publish = "units/bmo-nightly-publish.timer";
-  let mut marked: Vec<&str> = timers.iter().map(|(timer, _, _)| *timer).collect();
-
-  marked.push(publish);
-  marked.sort();
-  assert_eq!(marked_units(&files, &read, ".timer", UnitMark::Timer), marked);
+  assert_eq!(
+    marked_units(&files, &read, ".timer", UnitMark::Timer),
+    timers.map(|(timer, _, _)| timer)
+  );
+  assert_eq!(
+    marked_units(&files, &read, ".timer", UnitMark::Retire),
+    ["units/bmo-nightly-publish.timer"]
+  );
 
   let places = DeployPlaces::of(&repo, &Env::from([("HOME".to_owned(), "/account".to_owned())])).unwrap();
 
@@ -99,13 +100,6 @@ fn the_repositorys_deployment_keeps_its_timed_services_and_their_timers() {
     assert!(started.ends_with(verb), "{started}");
   }
 
-  assert_eq!(timer_service(publish.trim_start_matches("units/")), "bmo-nightly-publish.service");
-
-  let unit = read("units/bmo-nightly-publish.service");
-  let program = unit_program(&unit).unwrap().replace("%h", "/account");
-
-  assert_eq!(PathBuf::from(program), places.deploy_dir.join("packaging/nightly.sh"));
-  assert!(root().join("packaging/nightly.sh").is_file());
   assert!(repo.declaration.build.binaries.unwrap().contains(&"bmo-testbed".to_owned()));
 }
 

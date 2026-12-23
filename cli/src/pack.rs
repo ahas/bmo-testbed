@@ -9,19 +9,6 @@ use bmo_testbed_suite::crates::checkout_target_dir;
 use crate::words::PackArgs;
 
 pub fn pack(args: &PackArgs) -> u8 {
-  if let (Some(manifest), Some(key)) = (&args.sign, &args.key) {
-    return match bmo_testbed_deploy::pack::sign_manifest(manifest, key) {
-      Ok(_) => {
-        println!("signed {}", manifest.display());
-        0
-      }
-      Err(why) => {
-        eprintln!("{why}");
-        1
-      }
-    };
-  }
-
   let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
   let home = match bmo_testbed_core::verb::home() {
     Ok(home) => home,
@@ -35,7 +22,6 @@ pub fn pack(args: &PackArgs) -> u8 {
     checkout: cwd.clone(),
     commit: args.commit.clone(),
     out: args.out.clone().unwrap_or(cwd),
-    key: args.key.clone(),
     cache: home.join(".cache/bmo-pack"),
   };
 
