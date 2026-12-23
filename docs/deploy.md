@@ -787,7 +787,7 @@ flowchart TD
 - **What it answers:** a line for each repository of the registry, in name order: `live:` with the
   commit where it went live, `unchanged:` with what `testbed/deploy` answers where nothing was laid down,
   `not live:` with what `testbed/deploy` answers where it did not, `waits:`
-  with the live commit and the head on a dry run, `nothing waits` where its head is live, and the reason
+  with the live commit and the head on a dry run, `nothing waits` where its head is live or only its lock followed, and the reason
   where it was passed over. The answer is an error where any deployment it started or followed did not go
   live; a dry run, a repository passed over and a call where nothing waits make it none.
 - **What it refuses,** before anything starts: arguments that are not its shape or an empty `why`, and a

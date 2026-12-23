@@ -265,3 +265,25 @@ fn a_lock_that_needs_nothing_gets_no_commit_and_a_refused_push_is_said() {
   assert!(done.out.contains("locks: no consumer's lock needs a commit"), "{}", done.out);
   assert_eq!(git(&origin, &["rev-parse", "main"]), current);
 }
+
+#[test]
+fn a_consumer_that_cannot_commit_keeps_the_line_of_the_one_pushed_before_it() {
+  let (_held, dir) = scratch();
+  let (base, _, _) = landed_over_a_stale_lock(&dir);
+  let front = dir.join("front");
+
+  git(&front, &["config", "user.name", "Test"]);
+  git(&front, &["config", "user.email", "test@example.com"]);
+  write(&front, "Cargo.lock", &locked(&[("app", &["used"]), ("front", &[]), ("used", &[])]));
+  committed(&front);
+  git(&dir, &["init", "-q", "--bare", "-b", "main", "front.git"]);
+  git(&front, &["remote", "add", "origin", &dir.join("front.git").to_string_lossy()]);
+  git(&front, &["push", "-q", "origin", "main"]);
+  install("#!/bin/sh\nexit 1\n", &front.join(".git/hooks/pre-commit"));
+
+  let done = locks(&dir, &base);
+
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert!(done.out.contains("locks: app: pushed "), "{}", done.out);
+  assert!(done.out.contains("locks: front: not pushed: "), "{}", done.out);
+}

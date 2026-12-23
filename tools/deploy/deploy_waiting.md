@@ -1,7 +1,8 @@
 # testbed/deploy_waiting
 
 Put every repository's waiting main branch live in one call. A repository waits where its main branch's head is
-not the commit live on this machine. Only a session that may use `testbed/deploy` may call it, and the same rules
+not the commit live on this machine; one that differs from it in the root `Cargo.lock` alone, with no locked
+registry or git package moved, does not wait and goes live with the next change. Only a session that may use `testbed/deploy` may call it, and the same rules
 hold: never through the shell, and only commits you may put live.
 
 ## The call
@@ -20,7 +21,7 @@ hold: never through the shell, and only commits you may put live.
 
 - A line for each repository, in name order: `<repository>: live: ...` where it went live,
   `<repository>: unchanged: ...` where nothing was laid down, `<repository>: not live: ...` with why where it
-  did not, `nothing waits` where its head is live, or why it was passed over.
+  did not, `nothing waits` where its head is live or only its lock followed, or why it was passed over.
 - The answer is marked `isError` true where any deployment did not go live. Handle each repository as
   `testbed/deploy`'s manual says for a deployment that went live or did not.
 - A call the tool host's restart ended: every deployment was started first and goes on. Read what came of each

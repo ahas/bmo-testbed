@@ -697,7 +697,11 @@ impl<'a> Laid<'a> {
 /// What mending the consumers' locks on main came to: the code it ends with, and a line for each consumer
 /// whose lock it pushed or could not.
 pub fn mend_consumers(ask: &ConsumerAsk<'_>) -> ConsumersChecked {
-  mended_on_main(ask).unwrap_or_else(|why| unchecked(&why))
+  // The change has landed by now, so a fault here is told in words no merge reads as its refusal.
+  mended_on_main(ask).unwrap_or_else(|why| ConsumersChecked {
+    code: 1,
+    lines: vec![fill_marks(&DEPENDENTS.locks.unmade, &[("why", &why)])],
+  })
 }
 
 fn mended_on_main(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
@@ -743,6 +747,7 @@ fn mended_on_main(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
   let mut lines;
   let mut failed = false;
   let mut behind = Vec::new();
+  let all_read;
 
   // Which locks need a commit is read first, and the folder let go: a close of a consumer holds that
   // consumer's close line while its own check waits for the folder, so no line is waited for while it is held.
@@ -753,6 +758,7 @@ fn mended_on_main(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
     let reached = selected()?;
 
     lines = told_unread(&reached.unread, ask.changed)?;
+    all_read = lines.is_empty();
 
     let mut laid = Laid::new(ask, reached)?;
 
@@ -762,12 +768,6 @@ fn mended_on_main(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
       let name = consumer.name.as_str();
       let left = |why: &str| fill_marks(&words.left, &[("name", name), ("why", why)]);
 
-      if unfetched.contains(name) {
-        failed = true;
-        lines.push(left(&words.unfetched));
-        continue;
-      }
-
       let mend = laid.mend(&laid.tree(name)?, At::Head);
 
       match (&mend, mend.said()) {
@@ -775,7 +775,11 @@ fn mended_on_main(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
           failed = true;
           lines.push(left(&laid.real(&why)));
         }
-        (Mend::Mended(_), _) => behind.push(laid.source(name)?.clone()),
+        (Mend::Mended(_), _) if !laid.reads_any(&unfetched) => behind.push(laid.source(name)?.clone()),
+        (Mend::Mended(_), _) => {
+          failed = true;
+          lines.push(left(&words.unfetched));
+        }
         _ => {}
       }
     }
@@ -784,7 +788,8 @@ fn mended_on_main(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
   let mut not_run = false;
 
   for source in &behind {
-    match push_lock(ask, &registry, source)? {
+    // A consumer's fault is its own line: the commits already pushed are told whatever comes after them.
+    match push_lock(ask, &registry, source).unwrap_or_else(Pushed::Left) {
       Pushed::Line(line) => lines.push(line),
       Pushed::Left(why) => {
         failed = true;
@@ -797,7 +802,7 @@ fn mended_on_main(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
     }
   }
 
-  if behind.is_empty() && !failed {
+  if behind.is_empty() && !failed && all_read {
     lines.push(words.none.clone());
   }
 
@@ -834,7 +839,7 @@ fn push_lock(ask: &ConsumerAsk<'_>, registry: &Path, source: &Source) -> Result<
   let main = MainBranch::new(&source.root, &repository.declaration.check.main);
   let reached = affected_consumers(ask.changed, registry, ask.env).map_err(|fault| fault.to_string())?;
   let mut laid = Laid::new(ask, reached)?;
-  let pushed = laid.push(&source.name, &main);
+  let pushed = laid.push(&source.name, &main, registry);
 
   if matches!(pushed, Ok(Pushed::Line(_))) {
     turns.into_iter().for_each(CloseTurn::done);
@@ -852,13 +857,16 @@ impl Laid<'_> {
       .ok_or_else(|| format!("{name} was not selected to be laid"))
   }
 
+  fn reads_any(&self, repositories: &BTreeSet<String>) -> bool {
+    self.sources.iter().any(|source| repositories.contains(&source.name))
+  }
+
   // Every tree laid at its main as the remote holds it: a commit this machine alone has is nobody's to push.
   fn lay_published(&mut self) -> Result<(), String> {
     for source in &mut self.sources {
-      let repository = Repository::read(&source.checkout).map_err(|refusal| refusal.to_string())?;
+      let repository = Repository::read(&source.root).map_err(|refusal| refusal.to_string())?;
 
-      source.commit =
-        MainBranch::new(&source.checkout, &repository.declaration.check.main).published_head()?;
+      source.commit = MainBranch::new(&source.root, &repository.declaration.check.main).published_head()?;
     }
 
     self.lay(At::Head, &|_| true)
@@ -866,13 +874,14 @@ impl Laid<'_> {
 
   // The consumer's lock mended on its main and committed there, again on the new main where another commit got
   // there first.
-  fn push(&mut self, name: &str, main: &MainBranch<'_>) -> Result<Pushed, String> {
+  fn push(&mut self, name: &str, main: &MainBranch<'_>, registry: &Path) -> Result<Pushed, String> {
     let words = &DEPENDENTS.locks;
     let mut refused = String::new();
 
     for _ in 0..words.attempts {
-      if let Err(why) = main.fetch() {
-        return Ok(Pushed::Left(why));
+      // Every main read again: a sibling may have moved while the line was waited for.
+      if self.reads_any(&fetch_registered(self.ask, registry)?) {
+        return Ok(Pushed::Left(words.unfetched.clone()));
       }
 
       self.lay_published()?;

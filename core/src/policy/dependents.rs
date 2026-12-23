@@ -69,6 +69,7 @@ pub struct LockWords {
   pub current: String,
   pub left: String,
   pub unfetched: String,
+  pub unmade: String,
 }
 
 #[derive(Debug, Deserialize)]
