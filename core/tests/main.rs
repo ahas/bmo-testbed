@@ -9,6 +9,7 @@ mod languages;
 mod logs;
 mod main_branch;
 mod memory;
+mod memory_gate;
 mod missing;
 mod open_files;
 mod placement;

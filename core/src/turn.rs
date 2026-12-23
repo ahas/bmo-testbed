@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::memory::machine_available_bytes;
+use crate::memory_gate::{Measuring, PeakRecord};
 use crate::placement::PLACED_VARIABLE;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
@@ -236,6 +237,9 @@ pub struct TurnEntry {
   pub front: bool,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub next: bool,
+  /// The bytes of memory its command is expected to take, where its runs have been measured.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub expected_bytes: Option<u64>,
 }
 
 impl TurnEntry {
@@ -417,6 +421,8 @@ pub enum TestbedTurn {
 pub struct Holding {
   paths: Vec<PathBuf>,
   seats: Seats,
+  // Dropped before the seats, so the peak is kept before the next taker asks.
+  _measuring: Measuring,
   _seats: HeldSeats,
   watching: Option<Arc<AtomicBool>>,
 }
@@ -605,6 +611,7 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
   let notice = ask.notice_seconds.unwrap_or(LANES.numbers.notice_seconds as f64);
   let asked = now_ms();
   let me = i64::from(std::process::id());
+  let peaks = PeakRecord::of(env, &ask.checkout, &ask.command);
   let entry = TurnEntry {
     scope: scope_of(env),
     checkout: ask.checkout.clone(),
@@ -615,6 +622,7 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
     process_start: own_process_mark(),
     front,
     next,
+    expected_bytes: peaks.as_ref().and_then(PeakRecord::expected_bytes),
   };
   // The wait goes on until the turn comes; only a gone harness ends it, since nobody is left to run what it
   // waits for. The notice says where the waiter stands now and again, and each time it is said a holder that has
@@ -699,6 +707,7 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
         of: seats.len(),
       },
       paths,
+      _measuring: Measuring::start(peaks),
       _seats: taken,
       watching: job.map(watch_harness),
     },

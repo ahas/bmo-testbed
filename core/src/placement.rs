@@ -427,6 +427,7 @@ impl<'a> PlacedRun<'a> {
         process_start: own_process_mark(),
         front: stands_at_front(ask.env),
         next: stands_next(ask.env),
+        expected_bytes: None,
       },
       machine: machine.to_owned(),
     };

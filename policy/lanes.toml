@@ -93,6 +93,14 @@ poll_seconds = 5
 notice_seconds = 60
 runs = 4
 
+# What a command holding a seat takes of the machine's memory (docs/testbed.md, 「Memory」): how often it is
+# looked at, how many runs' peaks are kept for one command of one repository, and how many days a record no
+# run has written stands.
+[memory_gate]
+look_seconds = 3
+kept_peaks = 10
+keep_days = 30
+
 [waiting]
 # Said every half minute while a {command} waits for {lane}, {seconds} so far, {ahead} standing ahead of
 # it, and {holder} one of `nobody` or `held_by`.

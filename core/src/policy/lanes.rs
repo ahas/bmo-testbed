@@ -53,6 +53,14 @@ pub struct ConnectionNumbers {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct MemoryGateNumbers {
+  pub look_seconds: u64,
+  pub kept_peaks: usize,
+  pub keep_days: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MemoryLimitNumbers {
   pub settle_seconds: u64,
   pub needed_gigabytes: u64,
@@ -255,6 +263,7 @@ pub struct Lanes {
   pub numbers: Numbers,
   pub connection: ConnectionNumbers,
   pub memory_limits: MemoryLimitNumbers,
+  pub memory_gate: MemoryGateNumbers,
   pub waiting: WaitingWords,
   pub entry: EntryWords,
   pub settled: SettledWords,

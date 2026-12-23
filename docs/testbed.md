@@ -323,6 +323,11 @@ flowchart TD
 - **The machine's memory is the reading, not the ceiling of the unit the caller stands in,** since a
   close's heavy work stands in fences of its own outside the caller's unit: a suite run (`docs/suite.md`,
   「A fence of its own」) and every check step (`docs/checks.md`, 「The static check」).
+- **What a command holding a seat takes is measured while it holds it:** the anonymous and swapped memory
+  of every process under its holder, summed, or under the holding thread alone where one process holds
+  several seats. The largest sum is its peak, kept by repository and command under the data root's
+  `testbed/memory-peaks/`, the last ten; the largest of them is what its next run is expected to take, and
+  stands on its ticket as it waits.
 - **A command the kernel killed for want of memory runs again,** at most four runs in all: before each
   further run the testbed waits at least thirty seconds, then until six gigabytes are free, however long
   that takes, saying every minute that it still waits. The Cargo
