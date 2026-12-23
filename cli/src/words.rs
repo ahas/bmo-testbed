@@ -18,6 +18,8 @@ use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
 use bmo_testbed_suite::template::is_database_name;
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 
+use crate::wait::WRITER_GONE_EXIT_CODE;
+
 /// The binary's name, as its usage names it.
 pub const BINARY: &str = "bmo-testbed";
 
@@ -849,6 +851,7 @@ fn usage(text: &str) -> String {
       ("poll_ms", &WAIT.numbers.poll_ms.to_string()),
       ("timeout_seconds", &WAIT.numbers.timeout_seconds.to_string()),
       ("timeout_code", &NOT_RUN_EXIT_CODE.to_string()),
+      ("writer_gone_code", &WRITER_GONE_EXIT_CODE.to_string()),
       ("env_file", &WAIT.agency.env_file),
       ("ready_seconds", &CONSOLE.numbers.ready_seconds.to_string()),
     ],

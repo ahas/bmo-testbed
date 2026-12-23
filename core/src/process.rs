@@ -11,6 +11,9 @@
 //! could have been moved over: a machine whose clock is corrected after a process began still tells that
 //! process by the same mark.
 
+use std::ffi::OsStr;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::policy::lanes::LANES;
@@ -103,6 +106,53 @@ fn children_of(pid: i64) -> Vec<i64> {
       children.split_whitespace().filter_map(|child| child.parse().ok()).collect::<Vec<i64>>()
     })
     .collect()
+}
+
+/// Whether a process other than this one holds any of `files` open for writing, as `/proc/<pid>/fd` and
+/// `fdinfo` say; a process this account may not look into holds nothing here.
+pub fn written_by_another(files: &[PathBuf]) -> bool {
+  let wanted: Vec<(u64, u64)> = files
+    .iter()
+    .filter_map(|file| std::fs::metadata(file).ok())
+    .map(|held| (held.dev(), held.ino()))
+    .collect();
+
+  if wanted.is_empty() {
+    return false;
+  }
+
+  let Ok(processes) = std::fs::read_dir("/proc") else { return false };
+  let own = std::process::id();
+
+  processes
+    .flatten()
+    .filter_map(|process| process.file_name().to_str()?.parse::<u32>().ok())
+    .filter(|pid| *pid != own)
+    .any(|pid| writes_one_of(pid, &wanted))
+}
+
+fn writes_one_of(pid: u32, wanted: &[(u64, u64)]) -> bool {
+  let Ok(descriptors) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+    return false;
+  };
+
+  descriptors.flatten().any(|descriptor| {
+    std::fs::metadata(descriptor.path()).is_ok_and(|held| wanted.contains(&(held.dev(), held.ino())))
+      && opened_for_writing(pid, &descriptor.file_name())
+  })
+}
+
+// The `flags:` line of `fdinfo` is the open call's flags in octal.
+fn opened_for_writing(pid: u32, descriptor: &OsStr) -> bool {
+  let Ok(info) = std::fs::read_to_string(Path::new(&format!("/proc/{pid}/fdinfo")).join(descriptor)) else {
+    return false;
+  };
+
+  info
+    .lines()
+    .find_map(|line| line.strip_prefix("flags:"))
+    .and_then(|flags| i32::from_str_radix(flags.trim(), 8).ok())
+    .is_some_and(|flags| flags & libc::O_ACCMODE != libc::O_RDONLY)
 }
 
 pub fn process_alive(pid: i64) -> bool {

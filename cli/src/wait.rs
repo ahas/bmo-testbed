@@ -16,7 +16,7 @@ use bmo_testbed_core::identity::{own_key, refuses_credential};
 use bmo_testbed_core::logs::shown_log;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::wait::WAIT;
-use bmo_testbed_core::process::{process_alive, process_state};
+use bmo_testbed_core::process::{process_alive, process_state, written_by_another};
 use bmo_testbed_core::run::begun_log;
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
@@ -25,6 +25,12 @@ use serde_json::Value;
 
 use crate::env_file::assigned;
 use crate::words::{WaitArgs, WaitWord};
+
+/// The code of a log wait whose writer ended without what was waited for.
+pub const WRITER_GONE_EXIT_CODE: u8 = 3;
+
+/// Over the policy's pace of looking for a log's writer, in milliseconds.
+const WRITER_CHECK_VARIABLE: &str = "BMO_TESTBED_WAIT_WRITER_MS";
 
 /// The code a run's state answers its waiter with: 0 where it passed, 1 where it ran and failed, and the
 /// ran-out code where it never ran or ended with its process gone, which is the answer that same command
@@ -483,6 +489,48 @@ fn follow(followed: &mut Vec<Followed>, line: &str, stand: fn(&Path) -> Standing
   }
 }
 
+/// The watch on the processes writing what the log form follows.
+struct Writers {
+  every: Duration,
+  looked: Option<Instant>,
+  seen: bool,
+  misses: u32,
+}
+
+impl Writers {
+  fn new() -> Self {
+    let every = process_env()
+      .get(WRITER_CHECK_VARIABLE)
+      .and_then(|given| given.parse().ok())
+      .unwrap_or(WAIT.numbers.writer_check_ms);
+
+    Self {
+      every: Duration::from_millis(every),
+      looked: None,
+      seen: false,
+      misses: 0,
+    }
+  }
+
+  /// Whether a writer once seen has now been missed the policy's number of looks in a row; a look is
+  /// taken only once its pace has passed.
+  fn gone(&mut self, followed: &[Followed]) -> bool {
+    if self.looked.is_none_or(|at| at.elapsed() >= self.every) {
+      self.looked = Some(Instant::now());
+      let files: Vec<PathBuf> = followed.iter().map(|one| one.file.clone()).collect();
+
+      if written_by_another(&files) {
+        self.seen = true;
+        self.misses = 0;
+      } else if self.seen {
+        self.misses += 1;
+      }
+    }
+
+    self.misses >= WAIT.numbers.writer_misses
+  }
+}
+
 /// A file's lines new since the call: a line holding the fixed text, or a number of new lines, whichever
 /// comes first. The state waited for is checked before the wait: a line the file already holds answers
 /// at once, in the shape a line that arrives answers, and the bound never comes into it. A file not
@@ -490,7 +538,8 @@ fn follow(followed: &mut Vec<Followed>, line: &str, stand: fn(&Path) -> Standing
 /// again under that name, left shorter, the same length or longer, and however much of its bytes the new
 /// writing leaves as they were — is read again from its top. The text is a fixed string, never a pattern
 /// to match. A line naming the log a run writes adds that log to what is read, under the same rules; one
-/// named after the call began is read from its top.
+/// named after the call began is read from its top. Once every process seen writing what is followed is
+/// gone, the files are read once more, a last line left unended with them, and the wait ends.
 fn log_file(file: &Path, text: Option<&str>, wanted: Option<u64>, bound: Duration) -> u8 {
   let lines = &WAIT.lines;
 
@@ -533,7 +582,12 @@ fn log_file(file: &Path, text: Option<&str>, wanted: Option<u64>, bound: Duratio
     at += 1;
   }
 
+  let mut writers = Writers::new();
+
   loop {
+    // Looked before the read, so the read below holds everything a gone writer wrote.
+    let gone = writers.gone(&followed);
+
     // By index, so a log named in this pass is read in it too.
     let mut at = 0;
     while at < followed.len() {
@@ -562,6 +616,34 @@ fn log_file(file: &Path, text: Option<&str>, wanted: Option<u64>, bound: Duratio
       }
 
       at += 1;
+    }
+
+    if gone {
+      // A last line its writer never ended is read by no pass above.
+      if let Some(asked) = text {
+        for one in &followed {
+          if let Some(line) = unended_line(&one.file).filter(|line| line.contains(asked)) {
+            return answered(&one.file, &line);
+          }
+        }
+      }
+
+      println!(
+        "{}",
+        match text {
+          Some(asked) => fill_marks(&lines.log_writer_gone, &[("file", &shown), ("text", asked)]),
+          None => fill_marks(
+            &lines.log_lines_writer_gone,
+            &[
+              ("file", &shown),
+              ("seen", &seen.to_string()),
+              ("count", &wanted.unwrap_or_default().to_string()),
+            ],
+          ),
+        }
+      );
+
+      return WRITER_GONE_EXIT_CODE;
     }
 
     if began.elapsed() >= bound {
@@ -607,6 +689,14 @@ fn held_lines(file: &Path) -> Vec<String> {
     .and_then(|mut opened| read_from(&mut opened, 0))
     .map(|read| ended_lines(&read[..ended_length(&read)]))
     .unwrap_or_default()
+}
+
+// What stands past the file's last line end, none where it ends on one or cannot be read.
+fn unended_line(file: &Path) -> Option<String> {
+  let read = std::fs::read(file).ok()?;
+  let tail = &read[ended_length(&read)..];
+
+  (!tail.is_empty()).then(|| String::from_utf8_lossy(tail).into_owned())
 }
 
 // How much of what was read ends in a line's end.

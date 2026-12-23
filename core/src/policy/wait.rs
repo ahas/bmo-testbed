@@ -25,6 +25,8 @@ pub struct Numbers {
   pub poll_ms: u64,
   pub ask_seconds: u64,
   pub window_bytes: u64,
+  pub writer_check_ms: u64,
+  pub writer_misses: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -60,6 +62,8 @@ pub struct Lines {
   pub log_arrived: String,
   pub log_still: String,
   pub log_lines_still: String,
+  pub log_writer_gone: String,
+  pub log_lines_writer_gone: String,
   pub process_gone: String,
   pub process_still: String,
   pub log_unasked: String,

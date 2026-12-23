@@ -47,7 +47,7 @@ release. The version rules at the end are over this document.
 | 0 | Done, or passed |
 | 1 | Ran and failed: a test, a check, a step, a deployment |
 | 2 | Refused: words that do not read, a declaration that does not read or names another major, a change that cannot be read, an environment naming neither `BMO_DATA_DIR` nor `HOME`, or no `HOME` where the act reads a place under it (「The environment」), a refusal a verb names |
-| 3 | `status --free`: the machine is loaded past its share, so it takes no run (「`status`」); `install`: the install waits for input (`docs/install.md`) |
+| 3 | `status --free`: the machine is loaded past its share, so it takes no run (「`status`」); `install`: the install waits for input (`docs/install.md`); `wait log`: the program writing the log ended without what was waited for (「`wait`」) |
 | 75 | Not run: the harness it waited for went away before the turn came, or the placement endpoint's stream ended with no result; `wait`: a bound that ran out while its thing was still going, or a run that ended never run. Run the same command again. `check` and `placed --setup`: the checkout's setup failed, so nothing was tested; its line names the step and why, and the declaration or the checkout is mended before the command runs again |
 | 124 | Ended as hung: the command holding a lane's turn neither wrote nor worked for the silence limit (`docs/testbed.md`, 「A holder whose command falls silent lets go」) |
 | any other | `run` only: the command's own exit code, passed through |
@@ -461,7 +461,12 @@ bmo-testbed wait process <pid> [--timeout <seconds>]
   that is `run`'s start line (「`run`」) adds the log it names to what is read, and so on through the lines
   of that log, each log once: a log named before the call is read as the file itself is, one named after it
   from its top, `--lines` counts the new lines of all of them, the line that answers is printed with the
-  file that holds it, and a wait that ran out names the file it was given.
+  file that holds it, and a wait that ran out names the file it was given. **It ends with its writer:**
+  every 2 seconds it looks in `/proc` for another process holding a followed file open for writing; once
+  one was seen and two looks in a row find none, the files are read once more, a last unended line with
+  them, and where what was waited for is not there the verb says the writer ended without it and ends 3.
+  A file no writer was seen on — none yet, another account's, or one opened anew for each line — waits its
+  bound out; a writer opening it anew for each line and seen in the act is taken as gone between lines.
 - **`wait process <pid>`** reads `/proc` directly until no process of that number stands, counting an
   ended one nothing has collected as gone; a process gone when the call begins answers at once, in the
   shape every end takes: the line naming the process and how long the wait lasted, and 0.
@@ -1013,6 +1018,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_FRONT` | the turn | `1` stands the caller at the front, unless it is inside a harness's call |
 | `BMO_TESTBED_NEXT` | the turn | `1` stands the caller next after the front |
 | `BMO_TESTBED_HEARD` | the turn | Set by a holder watching its command for silence: a file of its own. A watch under it touches the file while its own command writes, which the holder counts as its command writing |
+| `BMO_TESTBED_WAIT_WRITER_MS` | `wait log` | How often it looks for the log's writer, in milliseconds, over the wait policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_TIMES` | the turn | A file each turn taken adds a line to: the command, its lane, its wait and its run |
 | `BMO_TEST_PARALLEL` | the turn, the suite | The wide lane's width; set by the turn for a language's runner, to the holder's share |
 | `CLAUDE_PID` | the turn, `deploy`, `install` | The process of the harness whose call the caller runs in: a caller with one is inside a harness's call, its holder is watched, and `deploy` refuses it; `install` hands a first deployment on without it (`docs/install.md`, 「Deploying」) |

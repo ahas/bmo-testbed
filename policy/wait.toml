@@ -35,7 +35,9 @@ usage: {verb} wait run <id> [--timeout <seconds>]
                    replaced by another file, left shorter, the same length or longer -
                    is read again from its top. The text is a fixed string, never a
                    pattern to match. Where a line names the log a run writes, that log is
-                   waited on too.
+                   waited on too. Once a process was seen holding what is waited on open
+                   for writing and none does any more, the wait ends {writer_gone_code}; a
+                   file no writer was ever seen on waits its bound out.
     process <pid>  waits until /proc says no process of that number stands; an ended one
                    nothing collected is gone already, so a process gone when the call
                    begins answers at once. Prints how long it waited.
@@ -59,6 +61,11 @@ ask_seconds = 10
 # expects there, and one replaced by another file is known by its number. The window bounds what every
 # read looks at again, so a long log costs no more than this to try again at each pace.
 window_bytes = 65536
+# How often the log form looks for a process holding what it follows open for writing, in milliseconds,
+# and how many looks in a row finding none, after one found one, end the wait. Each look reads the whole of
+# `/proc`, so it is paced apart from the reads.
+writer_check_ms = 2000
+writer_misses = 2
 
 [agency]
 # How the agency service's road is named, each variable read first from the environment, then
@@ -99,6 +106,8 @@ log_seen = "wait: {file}: {line}"
 log_arrived = "wait: {file}: {count} new lines arrived"
 log_still = "wait: {file} saw no new line holding \"{text}\" within {timeout}s"
 log_lines_still = "wait: {file} saw {seen} new lines within {timeout}s, short of {count}"
+log_writer_gone = "wait: {file}: the program writing it ended without a line holding \"{text}\""
+log_lines_writer_gone = "wait: {file}: the program writing it ended after {seen} new lines, short of {count}"
 # {pid} the process, {seconds} how long the wait lasted.
 process_gone = "wait: process {pid} is gone after {seconds}s"
 # {state} the kernel's last letter for it, or none where the kernel would not say.

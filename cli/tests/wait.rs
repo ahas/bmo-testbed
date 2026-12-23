@@ -177,6 +177,65 @@ fn ended_ok(run: Child) {
   assert!(done.status.success(), "the writer ended {}", done.status);
 }
 
+// "a log's wait ends with its writer": the bound stands far past the writer's life, so code 3 is the
+// writer's end and not the bound's. A last line the writer never ended still answers.
+#[test]
+fn a_log_wait_ends_when_its_writer_is_gone() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  for (last, code, said) in [
+    ("stopped", 3, "ended without a line holding \"ready\""),
+    ("ready at last", 0, "ready at last"),
+  ] {
+    let file = dir.path().join("server.log");
+    let writer = Command::new("sh")
+      .arg("-c")
+      // The writer stays long enough for the waiter to look at it, as the writers above do.
+      .arg(format!("sleep 1; printf '{last}'"))
+      .stdout(std::fs::File::create(&file).unwrap())
+      .spawn()
+      .unwrap();
+    let mut command = testbed(
+      &repo,
+      dir.path(),
+      &["wait", "log", &file.display().to_string(), "--for", "ready", "--timeout", "60"],
+    );
+
+    command.env("BMO_TESTBED_WAIT_WRITER_MS", "100");
+    let waited = ran(&mut command);
+
+    assert_eq!(waited.code, code, "{}", waited.out);
+    assert!(waited.out.contains(said), "{}", waited.out);
+    ended_ok(writer);
+  }
+}
+
+// A file no process was ever seen writing is waited on to the bound, however many looks go by.
+#[test]
+fn a_log_nobody_writes_is_waited_on_to_the_bound() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let file = dir.path().join("idle.log");
+  std::fs::write(&file, "starting\n").unwrap();
+
+  let mut command = testbed(
+    &repo,
+    dir.path(),
+    &["wait", "log", &file.display().to_string(), "--for", "ready", "--timeout", "1"],
+  );
+  command.env("BMO_TESTBED_WAIT_WRITER_MS", "100");
+
+  let waited = ran(&mut command);
+
+  assert_eq!(waited.code, 75, "{}", waited.out);
+}
+
 // "a file written anew under the same name is read again from its top": the call begun while the old
 // content stood there ends on the line the new content holds, whatever length the rewriting leaves the
 // file at, and whether the old file was emptied where it stood (its number left standing) or another
