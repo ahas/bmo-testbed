@@ -16,7 +16,7 @@ use bmo_testbed_core::close_line::close_line_checkouts;
 use bmo_testbed_core::declaration::root_of;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
-use bmo_testbed_core::turn::{Env, Lane, leading_number, lock_path, read_queue};
+use bmo_testbed_core::turn::{Env, Lane, leading_number, read_lane};
 
 use crate::crates::{close_built_at, is_deployment_checkout};
 use crate::prune::{
@@ -181,7 +181,7 @@ impl Keepers {
     deploying: &[PathBuf],
   ) -> Self {
     let turns = Lane::ALL.iter().flat_map(|lane| {
-      let queue = read_queue(&lock_path(env, *lane));
+      let queue = read_lane(env, *lane);
 
       queue.holders.into_iter().chain(queue.waiting).map(|entry| entry.checkout)
     });

@@ -14,7 +14,7 @@ use crate::command_record::{CommandKey, keep_record};
 use crate::memory::{machine_available_bytes, proc_number};
 use crate::policy::lanes::LANES;
 use crate::queue::{QueueTicket, queue_tickets};
-use crate::turn::{Env, Lane, TurnEntry, descendants_of, lane_seats_held, lock_path, seat_free_bytes};
+use crate::turn::{Env, Lane, Line, TurnEntry, descendants_of, lane_seats_held, lines, seat_free_bytes};
 
 /// The file keeping the last peaks of one command in one repository, whatever checkout it ran in.
 #[derive(Debug)]
@@ -228,6 +228,45 @@ pub fn still_to_take(expected: &[Option<u64>], resident: u64, floor: u64) -> u64
     .saturating_sub(resident)
 }
 
+/// One seat held, as the gate counts it: what its command is expected to take, and whether it is a short
+/// command's.
+#[derive(Clone, Copy, Debug)]
+pub struct Seated {
+  pub expected: Option<u64>,
+  pub short: bool,
+}
+
+/// What the running commands come to for the gate: whether any holds a seat, what they still have to take,
+/// and what the memory available grows by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Running {
+  pub held: bool,
+  pub remaining: u64,
+  pub given_back: u64,
+}
+
+/// The running commands, each process its seats and what its tree holds resident. `without_short` counts them
+/// as though no short command ran: a process holding short seats alone gives its resident memory back, and one
+/// holding others beside them has only theirs still to take.
+pub fn running(processes: &[(Vec<Seated>, u64)], floor: u64, without_short: bool) -> Running {
+  processes.iter().fold(Running::default(), |mut sum, (seats, resident)| {
+    let expected: Vec<Option<u64>> = seats
+      .iter()
+      .filter(|seat| !(without_short && seat.short))
+      .map(|seat| seat.expected)
+      .collect();
+
+    if expected.is_empty() {
+      sum.given_back = sum.given_back.saturating_add(*resident);
+    } else {
+      sum.held = true;
+      sum.remaining = sum.remaining.saturating_add(still_to_take(&expected, *resident, floor));
+    }
+
+    sum
+  })
+}
+
 /// The caller a seat is judged for: its lane, the lock it was handed in place of the lanes' own, and its
 /// entry.
 pub(crate) struct Caller<'a> {
@@ -237,8 +276,25 @@ pub(crate) struct Caller<'a> {
   pub entry: &'a TurnEntry,
 }
 
+// Where a waiter stands among all of them: a deployment ahead of one standing next, that one ahead of the
+// rest, each in the order they asked; the lines' own order settles two takers of one moment, so never both
+// give way.
+type Place = (u8, i64, i64, usize);
+
+fn place(front: bool, next: bool, asked: i64, pid: i64, line: usize) -> Place {
+  let rank = if front {
+    0
+  } else if next {
+    1
+  } else {
+    2
+  };
+
+  (rank, asked, pid, line)
+}
+
 impl Caller<'_> {
-  /// The verdict on the machine as it stands now, over the queues of both lanes, or of the caller's own lock
+  /// The verdict on the machine as it stands now, over the queues of every line, or of the caller's own lock
   /// alone where it was handed one.
   pub(crate) fn verdict(&self) -> Verdict {
     let floor = seat_free_bytes(self.env);
@@ -257,64 +313,89 @@ impl Caller<'_> {
       return judge(&readings);
     }
 
-    let lanes = match self.path {
-      Some(path) => vec![(self.lane, path.to_path_buf())],
-      None => Lane::ALL.map(|lane| (lane, lock_path(self.env, lane))).to_vec(),
+    let lines = match self.path {
+      Some(path) => vec![Line {
+        path: path.to_path_buf(),
+        seats: self.lane.seats(self.env),
+        short: false,
+      }],
+      None => lines(self.env),
     };
-    let mut seated: BTreeMap<i64, Vec<Option<u64>>> = BTreeMap::new();
+    // A short command's own line stands after every lane's.
+    let own = if self.entry.short { Lane::ALL.len() } else { self.lane as usize };
+    let mine = place(self.entry.front, self.entry.next, self.entry.asked, self.entry.pid, own);
+    let mut seated: BTreeMap<i64, Vec<Seated>> = BTreeMap::new();
+    let mut ahead: Option<(Place, TurnEntry)> = None;
 
-    for (lane, path) in lanes {
-      let tickets = queue_tickets(&path);
+    for (at, line) in lines.iter().enumerate() {
+      let tickets = queue_tickets(&line.path);
 
       for ticket in tickets.iter().filter(|ticket| ticket.seated) {
         let expected = entry_of(ticket).and_then(|entry| entry.expected_bytes);
 
-        seated.entry(ticket.pid).or_default().push(expected);
+        seated.entry(ticket.pid).or_default().push(Seated {
+          expected,
+          short: line.short,
+        });
       }
 
-      readings.yields |= lane != self.lane && self.gives_way(lane, &path, &tickets);
+      // A lock handed to the caller is its own line, the only one read.
+      if self.path.is_none() && at != own {
+        let waiter = first_waiter(line, at, &tickets).filter(|(theirs, _)| *theirs < mine);
+
+        ahead = ahead.into_iter().chain(waiter).min_by_key(|(theirs, _)| *theirs);
+      }
     }
 
-    readings.held = !seated.is_empty();
+    let processes: Vec<(Vec<Seated>, u64)> = seated
+      .into_iter()
+      .map(|(pid, seats)| {
+        let resident = std::iter::once(pid)
+          .chain(descendants_of(pid))
+          .map(|pid| process_bytes(pid, &RESIDENT_FIELDS))
+          .sum();
+
+        (seats, resident)
+      })
+      .collect();
+    let all = running(&processes, floor, false);
+
+    readings.held = all.held;
     readings.pressure = memory_pressure();
     readings.available = machine_available_bytes();
-    readings.remaining = seated.iter().fold(0u64, |sum, (pid, expected)| {
-      let resident = std::iter::once(*pid)
-        .chain(descendants_of(*pid))
-        .map(|pid| process_bytes(pid, &RESIDENT_FIELDS))
-        .sum();
+    readings.remaining = all.remaining;
+    // A short command gives way only to a waiter that would start were no short command running; every
+    // other caller to any waiter ahead.
+    readings.yields = ahead.is_some_and(|(_, waiter)| {
+      if !self.entry.short {
+        return true;
+      }
 
-      sum.saturating_add(still_to_take(expected, resident, floor))
+      let others = running(&processes, floor, true);
+      let theirs = Readings {
+        front: waiter.front,
+        yields: false,
+        held: others.held,
+        available: readings.available.map(|bytes| bytes.saturating_add(others.given_back)),
+        remaining: others.remaining,
+        expected: waiter.expected_bytes,
+        ..readings
+      };
+
+      judge(&theirs) == Verdict::Start
     });
 
     judge(&readings)
   }
+}
 
-  // Whether the first waiter of another lane stands ahead of this caller and has a seat free there: a
-  // deployment ahead of a caller standing next, that one ahead of the rest, each in the order they asked.
-  fn gives_way(&self, lane: Lane, path: &Path, tickets: &[QueueTicket]) -> bool {
-    let Some(first) = tickets.iter().find(|ticket| !ticket.seated) else { return false };
-    let Some(entry) = entry_of(first) else { return false };
-    let rank = |front: bool, next: bool| {
-      if front {
-        0
-      } else if next {
-        1
-      } else {
-        2
-      }
-    };
-    // The lanes' own order settles two takers of one moment, so never both give way.
-    let theirs = (rank(first.front, first.next), entry.asked, first.pid, lane as usize);
-    let mine = (
-      rank(self.entry.front, self.entry.next),
-      self.entry.asked,
-      self.entry.pid,
-      self.lane as usize,
-    );
+// The first waiter of a line that has a seat free for it, with where it stands.
+fn first_waiter(line: &Line, at: usize, tickets: &[QueueTicket]) -> Option<(Place, TurnEntry)> {
+  let first = tickets.iter().find(|ticket| !ticket.seated)?;
+  let entry = entry_of(first)?;
+  let theirs = place(first.front, first.next, entry.asked, first.pid, at);
 
-    theirs < mine && lane_seats_held(path) < lane.seats(self.env)
-  }
+  (lane_seats_held(&line.path) < line.seats).then_some((theirs, entry))
 }
 
 // The entry a ticket stands under; none for a taker outside the testbed, which names itself in words.

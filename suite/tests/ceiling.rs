@@ -469,7 +469,7 @@ fn the_checkouts_in_a_close_line_or_waiting_for_the_turn_stay_and_only_the_idle_
   let (root, data) = (dir.join("build"), dir.join("data"));
   let lane = dir.join("lane.lock");
   let env = HashMap::from([("BMO_TESTBED_LOCK".to_owned(), lane.to_string_lossy().into_owned())]);
-  let built_in: Vec<_> = ["holding", "lined", "waiting", "idle"]
+  let built_in: Vec<_> = ["holding", "lined", "waiting", "short", "idle"]
     .into_iter()
     .zip(0..)
     .map(|(name, at)| {
@@ -504,6 +504,13 @@ fn the_checkouts_in_a_close_line_or_waiting_for_the_turn_stay_and_only_the_idle_
   // Stood after the sleeper started, so the moment in the ticket's name is its own.
   stand_waiter(&line, &built_in[1].0, waiter.id());
   stand_waiter(&lane, &built_in[2].0, waiter.id());
+
+  // The record a holder writes beside its seat, here the first of the short commands'.
+  let short = serde_json::json!({
+    "checkout": &built_in[3].0, "command": "check", "asked": now(), "pid": std::process::id(),
+  });
+
+  std::fs::write(dir.join("lane-short.lock.holder"), short.to_string()).unwrap();
   assert_eq!(read_close_line(&line).waiting.len(), 1);
 
   let keepers = Keepers::read(&root, &env, &data, None, &[]);
@@ -514,14 +521,15 @@ fn the_checkouts_in_a_close_line_or_waiting_for_the_turn_stay_and_only_the_idle_
   drop(held);
 
   assert!(enforcement.over(), "{enforcement:?}");
-  assert!(built_in[..3].iter().all(|(_, _, units)| units.iter().all(|one| all_exist(one))));
-  assert!(built_in[3].2.iter().all(|one| none_exist(one)));
+  assert!(built_in[..4].iter().all(|(_, _, units)| units.iter().all(|one| all_exist(one))));
+  assert!(built_in[4].2.iter().all(|one| none_exist(one)));
 
   let held_by: HashMap<_, _> = enforcement.holders.iter().map(|holder| (&holder.path, holder.by)).collect();
 
   assert_eq!(held_by[&built_in[0].1], HeldBy::CloseLine);
   assert_eq!(held_by[&built_in[1].1], HeldBy::CloseLine);
   assert_eq!(held_by[&built_in[2].1], HeldBy::Turn);
+  assert_eq!(held_by[&built_in[3].1], HeldBy::Turn);
 }
 
 // "BMO_CARGO_TARGET_DEPLOYMENT_CEILING_GB ... the prune policy's where the environment names no positive whole

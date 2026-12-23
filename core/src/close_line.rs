@@ -379,7 +379,7 @@ impl<'a> WideStretch<'a> {
       return true;
     }
 
-    let turn = turn::take_turn(&TurnAsk {
+    let turn = turn::take_lane_turn(&TurnAsk {
       command: CLOSE_LINE.stretch.command.clone(),
       lane: Lane::Wide,
       say: self.say,

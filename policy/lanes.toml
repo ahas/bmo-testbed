@@ -6,6 +6,7 @@
 [lanes]
 wide = "the machine's turn"
 narrow = "the narrow lane's turn"
+short = "a short command's seat"
 
 # The turn's and the run's own numbers (docs/testbed.md, 「The turn」 and 「The result」).
 [numbers]
@@ -374,6 +375,7 @@ waiting = "  waiting {at}: {who}"
 age = " ({seconds}s)"
 front = " (at the front)"
 next = " (next after the front)"
+short = " (a short command)"
 # A run this machine placed on another in the lane, {machine} the machine, {state} `placed_waiting` or
 # `placed_running`, and {who} the run as a holder's line names it, with how long ago it was placed or its turn
 # there came.

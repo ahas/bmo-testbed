@@ -16,7 +16,7 @@ use crate::queue::now_ms;
 use crate::run::{RunAsk, begun_line, run_in_testbed};
 use crate::silence::Silence;
 use crate::turn::{
-  Env, Lane, TurnAsk, TurnEntry, lane_width, lock_path, machine_threads, process_env, read_queue,
+  Env, Lane, TurnAsk, TurnEntry, lane_width, lock_path, machine_threads, process_env, read_lane,
 };
 use crate::witness::RunWitness;
 
@@ -56,6 +56,7 @@ fn entry_line(entry: &TurnEntry, now: i64) -> String {
     age(entry.since.unwrap_or(entry.asked), now),
     if entry.front { said.front.clone() } else { String::new() },
     if entry.next { said.next.clone() } else { String::new() },
+    if entry.short { said.short.clone() } else { String::new() },
   ]
   .concat()
 }
@@ -88,7 +89,7 @@ pub fn status_lines(close_line: Option<&Path>) -> Vec<String> {
   let mut lines = Vec::new();
 
   for lane in Lane::ALL {
-    let queue = read_queue(&lock_path(&env, lane));
+    let queue = read_lane(&env, lane);
 
     lines.push(fill_marks(
       &said.lane,

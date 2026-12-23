@@ -9,6 +9,7 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::memory_gate::PeakRecord;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::own_process_mark;
@@ -18,8 +19,10 @@ use bmo_testbed_core::queue::{
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
   Env, FRONT_VARIABLE, HELD_VARIABLE, Lane, SEAT_FREE_VARIABLE, SEATS_VARIABLE, Seats, TestbedTurn,
-  TurnAsk, TurnEntry, lane_width, lock_path, read_queue, seat_paths, take_turn, take_turn_until,
+  TurnAsk, TurnEntry, lane_width, lock_path, read_queue, seat_paths, short_lock_path, take_lane_turn,
+  take_turn, take_turn_until,
 };
+use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
 use crate::stand::gone_harness;
 
@@ -742,4 +745,148 @@ fn a_waiter_whose_stop_is_raised_gives_the_turn_up_and_leaves_the_line() {
   assert!(!waiter.join().unwrap().had());
   assert_eq!(queue_tickets(&lock).len(), 1);
   assert!(holder.had());
+}
+
+// The variables of a turn over the machine's own lines, standing at `lock`, its records in the lock's folder.
+fn machine(lock: &Path, seats: usize) -> Env {
+  let mut env = seated(seats, 0);
+
+  env.insert("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into_owned());
+  env.insert("BMO_DATA_DIR".to_owned(), lock.parent().unwrap().to_string_lossy().into_owned());
+  env
+}
+
+fn repository(dir: &Path) -> String {
+  let root = dir.join("sample");
+
+  std::fs::create_dir_all(&root).unwrap();
+  std::fs::write(root.join("testbed.toml"), "testbed = 0\nname = \"sample\"\n").unwrap();
+  root.to_string_lossy().into_owned()
+}
+
+// One kept turn of `command`, which ran for `seconds`, and its peak where one is named.
+fn kept(env: &Env, checkout: &str, command: &str, seconds: u64, peak: Option<u64>) {
+  TurnRuns::of(env, checkout, command).unwrap().keep(TurnRun {
+    waited_seconds: 0.0,
+    ran_seconds: seconds as f64,
+    short: false,
+    ended: now_ms(),
+  });
+
+  if let Some(peak) = peak {
+    PeakRecord::of(env, checkout, command).unwrap().keep(peak);
+  }
+}
+
+// A turn of `command` over the machine's own lines.
+fn of_command(lock: &Path, env: Env, checkout: &str, command: &str) -> TurnAsk<'static> {
+  TurnAsk {
+    command: command.to_owned(),
+    checkout: checkout.to_owned(),
+    path: None,
+    ..ask(lock, env)
+  }
+}
+
+// A turn of `command` over the machine's own lines, asked for on a thread of its own.
+fn command_aside(lock: &Path, env: &Env, checkout: &str, command: &'static str) -> JoinHandle<TestbedTurn> {
+  let (lock, env, checkout) = (lock.to_path_buf(), env.clone(), checkout.to_owned());
+
+  std::thread::spawn(move || take_turn(&of_command(&lock, env, &checkout, command)))
+}
+
+#[test]
+fn a_short_command_has_a_seat_at_once_while_the_wide_lane_is_full_and_waited_for() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let env = machine(&lock, 2);
+  let checkout = repository(dir.path());
+
+  kept(&env, &checkout, "quick", LANES.short_runs.seconds, None);
+
+  let first = take_turn(&ask(&lock, env.clone()));
+  let second = take_turn(&ask(&lock, env.clone()));
+  let waiter = aside(&lock, env.clone());
+
+  until("the waiter's ticket", || queue_tickets(&lock).len() == 3);
+
+  let quick = command_aside(&lock, &env, &checkout, "quick");
+
+  until("the short command's turn", || quick.is_finished());
+
+  let quick = quick.join().unwrap();
+  let holders = read_queue(&short_lock_path(&env)).holders;
+
+  assert_eq!(
+    holders.iter().map(|one| (one.command.as_str(), one.short)).collect::<Vec<_>>(),
+    [("quick", true)]
+  );
+  assert_eq!(quick.width(24), 12, "one seat's share of the lane it asked for");
+  drop((quick, first));
+  assert!(waiter.join().unwrap().had());
+  drop(second);
+}
+
+#[test]
+fn a_command_not_shown_to_be_short_and_a_lane_s_own_turn_stand_in_the_wide_lane() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let env = machine(&lock, 1);
+  let checkout = repository(dir.path());
+  let gigabytes = LANES.short_runs.gigabytes << 30;
+
+  kept(&env, &checkout, "slow", LANES.short_runs.seconds + 1, None);
+  kept(&env, &checkout, "large", 1, Some(gigabytes + 1));
+  kept(&env, &checkout, "held", 1, Some(gigabytes));
+
+  let stands_wide = |turn: TestbedTurn, command: &str| {
+    let holders = read_queue(&lock).holders;
+
+    assert!(turn.had());
+    assert_eq!(
+      holders.iter().map(|one| (one.command.as_str(), one.short)).collect::<Vec<_>>(),
+      [(command, false)]
+    );
+  };
+
+  for command in ["new", "slow", "large"] {
+    stands_wide(take_turn(&of_command(&lock, env.clone(), &checkout, command)), command);
+  }
+
+  stands_wide(take_lane_turn(&of_command(&lock, env.clone(), &checkout, "held")), "held");
+}
+
+#[test]
+fn a_command_started_inside_a_short_seat_runs_at_once_in_a_full_wide_lane() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let mut env = machine(&lock, 1);
+  let checkout = repository(dir.path());
+
+  kept(&env, &checkout, "quick", 1, None);
+
+  let mut holding = holding_process(&lock);
+  let pid = i64::from(holding.id());
+
+  until("the stand-in's wide seat", || {
+    read_queue(&lock).holder().is_some_and(|one| one.pid == pid)
+  });
+
+  let quick = take_turn(&of_command(&lock, env.clone(), &checkout, "quick"));
+  let (name, held) = quick.held_variable().unwrap();
+
+  env.insert(name.to_owned(), held);
+
+  let under = command_aside(&lock, &env, &checkout, "new");
+
+  until("the turn inside", || under.is_finished());
+  holding.kill().unwrap();
+  holding.wait().unwrap();
+
+  assert!(matches!(
+    under.join().unwrap(),
+    TestbedTurn::Inside {
+      seats: Seats { held: 1, of: 1 }
+    }
+  ));
 }

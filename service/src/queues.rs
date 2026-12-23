@@ -10,7 +10,7 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use bmo_testbed_client::{EventKind, LaneName, Page, PageQuery, Queue, QueueEntry};
 use bmo_testbed_core::placement::{PlacedEntry, read_placed};
-use bmo_testbed_core::turn::{Env, Lane, TurnEntry, lane_width, lock_path, machine_threads, read_queue};
+use bmo_testbed_core::turn::{Env, Lane, TurnEntry, lane_width, lock_path, machine_threads, read_lane};
 use bmo_testbed_record::{Record, say_unwritten};
 
 use crate::{Answer, Ground, query};
@@ -41,7 +41,7 @@ fn placed(placed: &PlacedEntry) -> QueueEntry {
 /// One lane as it stands now.
 pub fn queue_of(lane: Lane, env: &Env) -> Queue {
   let lock = lock_path(env, lane);
-  let line = read_queue(&lock);
+  let line = read_lane(env, lane);
   let holders: Vec<QueueEntry> = line.holders.iter().map(entry).collect();
 
   Queue {

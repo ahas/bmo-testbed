@@ -99,6 +99,12 @@ flowchart TD
   threads busy for seconds, so holding the whole machine for each leaves most threads idle while a
   line of the same waits for minutes. A few seats side by side keep the threads busy; the memory gate
   (「Memory」) keeps them from running the machine out of memory.
+- **A short command has a line of its own,** with `seats` of `[short_runs]` in the lane policy, two, whichever
+  of the two lanes it asks for, so it never waits behind the heavy commands of either. A command is short where
+  the same repository has run it before, none of its kept turns (「The result」) ran past `seconds`, ten, and no
+  peak kept of it (「Memory」) is past `gigabytes`, two; a command too short to have been measured passes, and
+  one never run, a deployment's and a turn handed a lock of its own stand in the lane asked for. So does a
+  seat a close holds through its check, which its own kept turns say nothing about.
 - **Why a narrow lane beside it:** a front-end build keeps two or three threads busy for a minute and
   takes three to six gigabytes, so it stands apart, two at a time, out of the wide lane's line.
 - **Each lane has one queue,** in the order asked, with its own front; each seat is a lock of its own
@@ -126,7 +132,8 @@ flowchart TD
 
 - **A seat is one lock in the machine's temporary directory.** The wide lane's first seat is
   `bmo-testbed.lock`, its further seats `bmo-testbed-seat2.lock` and on beside it, and the narrow
-  lane's `bmo-testbed-narrow.lock` and `bmo-testbed-narrow-seat2.lock`. A lane's deployment's seat stands beside its first seat
+  lane's `bmo-testbed-narrow.lock` and `bmo-testbed-narrow-seat2.lock`, and the short commands'
+  `bmo-testbed-short.lock` and `bmo-testbed-short-seat2.lock`. A lane's deployment's seat stands beside its first seat
   with `-front` before `.lock`: `bmo-testbed-front.lock` and `bmo-testbed-narrow-front.lock`.
   `BMO_TESTBED_LOCK` names another first wide seat, the
   rest beside it, which is how a test holds a turn of its own. A taker of the first seat's lock alone,
@@ -145,8 +152,8 @@ flowchart TD
   gone is read as nobody's and taken away.
 - **A command started inside a held turn runs at once.** The holder hands its children
   `BMO_TESTBED_HELD`, its own process number, and a command that finds that number holding a seat of
-  either lane takes the turn as its own: in the holder's seats of its lane, else as one seat of the lane it
-  asks for. So a deployment's suite, a build inside a static check and a package script's inner
+  either lane, or a short command's, takes the turn as its own: in the holder's seats of its lane, else as
+  one seat of the lane it asks for. So a deployment's suite, a build inside a static check and a package script's inner
   `cargo test` never wait behind the turn their own caller holds, and the two lanes never wait on each
   other. A turn handed a lock of its own looks at that lock's seats alone.
 
@@ -319,10 +326,12 @@ flowchart TD
 
 - **The first unseated ticket with a free seat starts by these rules, the first that applies:**
   1. A deployment's command starts, and so does every command where `BMO_TESTBED_SEAT_FREE_GB` is `0`.
-  2. It gives way where the first unseated ticket of the other lane asked ahead of it and that lane has a
-     seat free: a caller at the front ahead of one standing next, that one ahead of the rest, each in the
-     order they asked.
-  3. It starts where no seat of either lane is held, so a lone command always runs.
+  2. It gives way where the first unseated ticket of another line, the other lane's or the short commands',
+     asked ahead of it and that line has a seat free: a caller at the front ahead of one standing next, that
+     one ahead of the rest, each in the order they asked. A short command looks at the foremost such ticket
+     alone, and gives way only where that one would start by these rules were no short command running,
+     their memory and what they still have to take left out.
+  3. It starts where no seat of any line is held, so a lone command always runs.
   4. It waits while the machine is thrashing: the `some avg10` of `/proc/pressure/memory` at or above
      `thrashing_percent` in the lane policy, ten.
   5. It starts where the memory available, as the kernel's `MemAvailable` says it, less what the running
@@ -365,7 +374,7 @@ flowchart TD
 - **A holder runs on its share of the lane's width:** the width divided by the lane's seats, never
   less than one, for each seat it holds, a deployment's seat counted as one of them. A command
   inside a held turn runs on its holder's share, or on one seat's share of its own lane where its caller's
-  seat is the other lane's.
+  seat is the other lane's. A short command runs on one seat's share of the lane it asked for.
 - **Each language hands the share to its runner its own way** (「Languages」): a `bun test` worker
   count, Cargo's jobs, Node's test concurrency, Vitest's and Jest's workers. A command that already
   names its own number keeps it. The Cargo verb hands Cargo its share as its jobs where neither its
@@ -562,7 +571,8 @@ flowchart TD
 ## Seeing the queue
 
 - **The `status` verb** prints each lane: its width, who holds each seat held and since when, a line
-  for each seat, or nobody, and who waits behind them in order, with the front and the next marked, and
+  for each seat, or nobody, and who waits behind them in order, with the front and the next marked, the short
+  commands' holders and waiters after the wide lane's own and marked as short, and
   each run this machine placed on another in that lane, waiting or running there; then the close line of
   the repository it is run in, its holder and who waits behind it; then the deployment line in the order it
   will serve its deployments, those waiting for their deploy root's turn included (`docs/deploy.md`, 「The

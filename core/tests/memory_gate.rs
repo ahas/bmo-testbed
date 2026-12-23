@@ -1,14 +1,22 @@
 //! A command's memory peak (docs/testbed.md, 「Memory」): kept by repository and command, read back as what
 //! its next run takes, and measured while it holds its seat; and the gate's verdict on one more command.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::memory::proc_number;
-use bmo_testbed_core::memory_gate::{PeakRecord, Readings, Verdict, judge, still_to_take};
+use bmo_testbed_core::memory_gate::{
+  PeakRecord, Readings, Running, Seated, Verdict, judge, running, still_to_take,
+};
 use bmo_testbed_core::policy::lanes::LANES;
-use bmo_testbed_core::turn::{Env, Lane, SEATS_VARIABLE, TestbedTurn, TurnAsk, read_queue, take_turn};
+use bmo_testbed_core::process::own_process_mark;
+use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_core::turn::{
+  Env, Lane, SEAT_FREE_VARIABLE, SEATS_VARIABLE, TestbedTurn, TurnAsk, TurnEntry, read_queue, take_turn,
+};
+use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
 fn env_in(data: &Path) -> Env {
   Env::from([
@@ -232,4 +240,139 @@ fn a_build_swapped_out_still_has_that_memory_to_take() {
   assert_eq!(still_to_take(&[Some(8_200 * mib)], 900 * mib, 4 * GB), 7_300 * mib);
   assert_eq!(still_to_take(&[Some(GB), None], 2 * GB, 4 * GB), 3 * GB);
   assert_eq!(still_to_take(&[Some(GB)], 2 * GB, 4 * GB), 0);
+}
+
+#[test]
+fn without_short_commands_their_memory_is_given_back_and_nothing_of_theirs_is_left_to_take() {
+  let seat = |expected, short| Seated { expected, short };
+  let processes = [
+    (vec![seat(None, true)], 3 * GB),
+    (vec![seat(Some(8 * GB), false), seat(Some(GB), true)], 2 * GB),
+  ];
+
+  assert_eq!(
+    running(&processes, 4 * GB, false),
+    Running {
+      held: true,
+      remaining: 8 * GB,
+      given_back: 0,
+    }
+  );
+  assert_eq!(
+    running(&processes, 4 * GB, true),
+    Running {
+      held: true,
+      remaining: 6 * GB,
+      given_back: 3 * GB,
+    }
+  );
+}
+
+// Lines of the machine's own at a lock in `dir`, whose memory gate asks for one gigabyte.
+struct Lines {
+  lock: PathBuf,
+  env: Env,
+  checkout: String,
+}
+
+impl Lines {
+  fn in_dir(dir: &Path) -> Self {
+    let lock = dir.join("testbed.lock");
+    let mut env = env_in(dir);
+
+    env.insert(SEATS_VARIABLE.to_owned(), "2".to_owned());
+    env.insert(SEAT_FREE_VARIABLE.to_owned(), "1".to_owned());
+    env.insert("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into_owned());
+
+    let checkout = checkout(dir, "one");
+
+    TurnRuns::of(&env, &checkout, "quick").unwrap().keep(TurnRun {
+      waited_seconds: 0.0,
+      ran_seconds: 1.0,
+      short: false,
+      ended: now_ms(),
+    });
+
+    Self {
+      lock,
+      env,
+      checkout,
+    }
+  }
+
+  fn take(&self, command: &'static str) -> JoinHandle<TestbedTurn> {
+    let (env, checkout) = (self.env.clone(), self.checkout.clone());
+
+    std::thread::spawn(move || {
+      take_turn(&TurnAsk {
+        command: command.to_owned(),
+        lane: Lane::Wide,
+        say: &|_| {},
+        path: None,
+        env,
+        checkout,
+        poll: Some(Duration::from_millis(5)),
+        notice_seconds: Some(0.05),
+      })
+    })
+  }
+
+  // A waiter of the wide lane who asked a second ago and whose command no machine has the memory for.
+  fn stand_large_waiter(&self) -> PathBuf {
+    let me = i64::from(std::process::id());
+    let asked = now_ms() - 1000;
+    let entry = TurnEntry {
+      pid: me,
+      asked,
+      process_start: own_process_mark(),
+      expected_bytes: Some(1 << 62),
+      ..TurnEntry::default()
+    };
+    let queue = PathBuf::from(format!("{}.queue", self.lock.display()));
+    let ticket = queue.join(format!("{asked:015}-000001-{me}"));
+
+    std::fs::create_dir_all(&queue).unwrap();
+    std::fs::write(&ticket, serde_json::to_string(&entry).unwrap()).unwrap();
+    ticket
+  }
+}
+
+fn had_soon(turn: JoinHandle<TestbedTurn>) -> TestbedTurn {
+  let began = Instant::now();
+
+  while !turn.is_finished() {
+    assert!(began.elapsed() < Duration::from_secs(10), "waited too long for the turn");
+    std::thread::sleep(Duration::from_millis(5));
+  }
+
+  turn.join().unwrap()
+}
+
+#[test]
+fn a_large_waiter_short_of_memory_does_not_hold_a_short_command_back() {
+  let dir = tempfile::tempdir().unwrap();
+  let lines = Lines::in_dir(dir.path());
+  let heavy = had_soon(lines.take("heavy"));
+
+  lines.stand_large_waiter();
+
+  assert!(had_soon(lines.take("quick")).had());
+  drop(heavy);
+}
+
+#[test]
+fn a_short_command_gives_way_to_a_large_waiter_that_only_the_short_ones_keep_out() {
+  let dir = tempfile::tempdir().unwrap();
+  let lines = Lines::in_dir(dir.path());
+  let first = had_soon(lines.take("quick"));
+  let ticket = lines.stand_large_waiter();
+  let next = lines.take("quick");
+
+  std::thread::sleep(Duration::from_millis(200));
+  assert!(!next.is_finished(), "the waiter would start were no short command running");
+
+  std::fs::remove_file(ticket).unwrap();
+
+  assert!(had_soon(next).had());
+  drop(first);
 }

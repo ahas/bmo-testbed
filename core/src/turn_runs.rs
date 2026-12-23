@@ -82,14 +82,16 @@ impl TurnRuns {
 pub(crate) struct Timing {
   runs: TurnRuns,
   waited_seconds: f64,
+  short: bool,
   came: Instant,
 }
 
 impl Timing {
-  pub(crate) fn start(runs: TurnRuns, waited_seconds: f64) -> Self {
+  pub(crate) fn start(runs: TurnRuns, waited_seconds: f64, short: bool) -> Self {
     Self {
       runs,
       waited_seconds,
+      short,
       came: Instant::now(),
     }
   }
@@ -100,7 +102,7 @@ impl Drop for Timing {
     self.runs.keep(TurnRun {
       waited_seconds: self.waited_seconds,
       ran_seconds: self.came.elapsed().as_secs_f64(),
-      short: false,
+      short: self.short,
       ended: now_ms(),
     });
   }

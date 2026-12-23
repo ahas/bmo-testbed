@@ -8,6 +8,7 @@ use serde::Deserialize;
 pub struct LaneWords {
   pub wide: String,
   pub narrow: String,
+  pub short: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -235,6 +236,7 @@ pub struct StatusWords {
   pub age: String,
   pub front: String,
   pub next: String,
+  pub short: String,
   pub placed: String,
   pub placed_waiting: String,
   pub placed_running: String,

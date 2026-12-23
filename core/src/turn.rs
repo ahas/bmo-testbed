@@ -2,7 +2,8 @@
 //! with its seats on the whole machine, whatever checkout or repository a holder runs in, the rest in line
 //! behind them in the order they asked, a caller at the front ahead of them and a caller standing next
 //! between the two. The wide lane is the machine's whole width shared by a few seats; the narrow lane runs
-//! beside it, a quarter of it shared by seats of its own. A command beside a running one takes its seat only
+//! beside it, a quarter of it shared by seats of its own; a command its kept runs show to be short stands in
+//! a line of its own with seats of its own, whichever lane it asks for. A command beside a running one takes its seat only
 //! while the machine has the memory for it.
 
 use std::cell::Cell;
@@ -115,12 +116,55 @@ pub fn lock_path(env: &Env, lane: Lane) -> PathBuf {
 
   match lane {
     Lane::Wide => wide,
-    Lane::Narrow => {
-      let text = wide.to_string_lossy();
-
-      PathBuf::from(format!("{}-narrow.lock", text.strip_suffix(".lock").unwrap_or(&text)))
-    }
+    Lane::Narrow => beside(&wide, "-narrow.lock"),
   }
+}
+
+/// The lock of the short commands' first seat, beside the wide lane's.
+pub fn short_lock_path(env: &Env) -> PathBuf {
+  beside(&lock_path(env, Lane::Wide), "-short.lock")
+}
+
+// The lock standing beside `path` whose name ends in `ending` in place of `.lock`.
+fn beside(path: &Path, ending: &str) -> PathBuf {
+  let text = path.to_string_lossy();
+
+  PathBuf::from(format!("{}{ending}", text.strip_suffix(".lock").unwrap_or(&text)))
+}
+
+/// One line of the machine's turn: its first seat's lock, how many seats it has, and whether it is the short
+/// commands'.
+pub(crate) struct Line {
+  pub path: PathBuf,
+  pub seats: usize,
+  pub short: bool,
+}
+
+/// Every line of the machine's turn: the lanes', then the short commands'.
+pub(crate) fn lines(env: &Env) -> Vec<Line> {
+  Lane::ALL
+    .map(|lane| Line {
+      path: lock_path(env, lane),
+      seats: lane.seats(env),
+      short: false,
+    })
+    .into_iter()
+    .chain([Line {
+      path: short_lock_path(env),
+      seats: LANES.short_runs.seats,
+      short: true,
+    }])
+    .collect()
+}
+
+/// Whether a command's records show it to be short: it has run before, none of its kept runs ran past the
+/// policy's seconds, and no peak of it kept is past the policy's gigabytes.
+pub fn short_command(runs: &TurnRuns, peaks: &PeakRecord) -> bool {
+  let kept = runs.runs();
+
+  !kept.is_empty()
+    && kept.iter().all(|run| run.ran_seconds <= LANES.short_runs.seconds as f64)
+    && peaks.expected_bytes().is_none_or(|bytes| bytes <= LANES.short_runs.gigabytes << 30)
 }
 
 /// A lane's seats from its first one's lock: that lock, then each further seat's beside it, `-seat2.lock`
@@ -241,6 +285,9 @@ pub struct TurnEntry {
   pub front: bool,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub next: bool,
+  /// It stands in the short commands' line.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub short: bool,
   /// The bytes of memory its command is expected to take, where its runs have been measured.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub expected_bytes: Option<u64>,
@@ -353,12 +400,30 @@ pub fn read_queue(path: &Path) -> TestbedQueue {
   TestbedQueue { holders, waiting }
 }
 
-// Whether the caller named in `BMO_TESTBED_HELD` holds a seat of a lane other than `asked`.
+/// A lane as its readers see it: its own line, and for the wide lane the short commands' holders and waiters
+/// after its own.
+pub fn read_lane(env: &Env, lane: Lane) -> TestbedQueue {
+  let mut queue = read_queue(&lock_path(env, lane));
+
+  if lane == Lane::Wide {
+    let short = read_queue(&short_lock_path(env));
+
+    queue.holders.extend(short.holders);
+    queue.waiting.extend(short.waiting);
+  }
+
+  queue
+}
+
+// Whether the caller named in `BMO_TESTBED_HELD` holds a seat of a line other than the lane `asked`: the other
+// lane's, or a short command's.
 fn held_in_another_lane(asked: Lane, env: &Env) -> bool {
   Lane::ALL
     .into_iter()
     .filter(|lane| *lane != asked)
-    .any(|lane| seats_held_by_caller(&standing_seats(&lock_path(env, lane)), env) > 0)
+    .map(|lane| lock_path(env, lane))
+    .chain([short_lock_path(env)])
+    .any(|path| seats_held_by_caller(&standing_seats(&path), env) > 0)
 }
 
 // How many of these seats the caller named in `BMO_TESTBED_HELD` holds.
@@ -580,7 +645,7 @@ fn memory_words(verdict: Verdict) -> String {
   }
 }
 
-fn waiting_line(ask: &TurnAsk<'_>, queue: &TestbedQueue, waited: f64) -> String {
+fn waiting_line(ask: &TurnAsk<'_>, short: bool, queue: &TestbedQueue, waited: f64) -> String {
   let me = i64::from(std::process::id());
   let ahead = queue.waiting.iter().position(|entry| entry.pid == me).unwrap_or(queue.waiting.len());
   let holder = holders_words(&queue.holders, &LANES.waiting.nobody);
@@ -589,7 +654,7 @@ fn waiting_line(ask: &TurnAsk<'_>, queue: &TestbedQueue, waited: f64) -> String 
     &LANES.waiting.line,
     &[
       ("command", &ask.command),
-      ("lane", ask.lane.words()),
+      ("lane", if short { &LANES.lanes.short } else { ask.lane.words() }),
       ("seconds", &waited.round().to_string()),
       ("ahead", &ahead.to_string()),
       ("holder", &holder),
@@ -622,10 +687,10 @@ pub fn end_overdue_holders(seats: &[PathBuf], hold_ms: i64) {
   }
 }
 
-/// A lane's turn: at once inside a caller's, a seat of either lane counting, in line otherwise for as long as the line takes, and not had only
-/// where the harness the caller runs for is gone while it waits. Every caller takes one seat; one at the front
-/// takes the lane's deployment's seat first, and else the next of the lane's seats that frees, ahead of
-/// everyone.
+/// A lane's turn: at once inside a caller's, a seat of any line counting, in line otherwise for as long as the
+/// line takes, and not had only where the harness the caller runs for is gone while it waits. Every caller takes
+/// one seat, a short command one of the short commands'; one at the front takes the lane's deployment's seat
+/// first, and else the next of the lane's seats that frees, ahead of everyone.
 pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
   take_turn_until(ask, &Stop::default())
 }
@@ -633,6 +698,16 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
 /// The turn `take_turn` takes, given up once `stop` is raised while it is waited for: the waiter leaves the
 /// line and the turn is not had.
 pub fn take_turn_until(ask: &TurnAsk<'_>, stop: &Stop) -> TestbedTurn {
+  turn_until(ask, stop, ask.path.is_none())
+}
+
+/// The turn `take_turn` takes, always in the lane asked for: for a turn kept while other commands run inside
+/// it, whose own kept runs say nothing of theirs.
+pub fn take_lane_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
+  turn_until(ask, &Stop::default(), false)
+}
+
+fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool) -> TestbedTurn {
   let env = &ask.env;
   let path = ask.path.clone().unwrap_or_else(|| lock_path(env, ask.lane));
   let seats = seat_paths(&path, ask.lane.seats(env));
@@ -662,6 +737,21 @@ pub fn take_turn_until(ask: &TurnAsk<'_>, stop: &Stop) -> TestbedTurn {
   let me = i64::from(std::process::id());
   let key = CommandKey::of(env, &ask.checkout, &ask.command);
   let peaks = key.as_ref().map(PeakRecord::keyed);
+  let short = may_be_short
+    && !front
+    && key
+      .as_ref()
+      .zip(peaks.as_ref())
+      .is_some_and(|(key, peaks)| short_command(&TurnRuns::keyed(key), peaks));
+  // The line stood in; a turn's share of the width stays that of one seat of the lane asked for.
+  let (line_path, line_seats, deployment_seat) = if short {
+    let path = short_lock_path(env);
+    let seats = seat_paths(&path, LANES.short_runs.seats);
+
+    (path, seats, None)
+  } else {
+    (path, seats.clone(), Some(front_seat.as_path()))
+  };
   // Read after the key, which asks git, so the moment asked is the moment the ticket stands in line.
   let asked = now_ms();
   let entry = TurnEntry {
@@ -674,6 +764,7 @@ pub fn take_turn_until(ask: &TurnAsk<'_>, stop: &Stop) -> TestbedTurn {
     process_start: own_process_mark(),
     front,
     next,
+    short,
     expected_bytes: peaks.as_ref().and_then(PeakRecord::expected_bytes),
   };
   // The wait goes on until the turn comes; only a gone harness ends it, since nobody is left to run what it
@@ -708,10 +799,10 @@ pub fn take_turn_until(ask: &TurnAsk<'_>, stop: &Stop) -> TestbedTurn {
     }
 
     if let Some(hold) = hold {
-      end_overdue_holders(&seats, hold);
+      end_overdue_holders(&line_seats, hold);
     }
 
-    let line = waiting_line(ask, &read_queue(&path), (now - asked) as f64 / 1000.0);
+    let line = waiting_line(ask, short, &read_queue(&line_path), (now - asked) as f64 / 1000.0);
 
     // A seat taken up meanwhile leaves the last answer behind, so each notice starts it anew.
     (ask.say)(&(line + &memory_words(verdict.take())));
@@ -721,7 +812,7 @@ pub fn take_turn_until(ask: &TurnAsk<'_>, stop: &Stop) -> TestbedTurn {
     Some(next_notice.min(now + look_ms))
   };
   let held = take_seats(
-    &seats,
+    &line_seats,
     first_wait.min(Stop::look_every().as_secs_f64()),
     SeatWait {
       lock: LockWait {
@@ -737,7 +828,7 @@ pub fn take_turn_until(ask: &TurnAsk<'_>, stop: &Stop) -> TestbedTurn {
         poll: ask.poll,
         ..LockWait::default()
       },
-      deployment_seat: Some(&front_seat),
+      deployment_seat,
       front,
       spare: &spare,
     },
@@ -746,7 +837,7 @@ pub fn take_turn_until(ask: &TurnAsk<'_>, stop: &Stop) -> TestbedTurn {
 
   // A seat that freed as the stop was raised is let go at once.
   let Some(taken) = held.filter(|_| !stop.raised()) else {
-    let queue = read_queue(&path);
+    let queue = read_queue(&line_path);
 
     return TestbedTurn::Queued {
       waited_seconds,
@@ -779,7 +870,9 @@ pub fn take_turn_until(ask: &TurnAsk<'_>, stop: &Stop) -> TestbedTurn {
         of: seats.len(),
       },
       paths,
-      _timing: key.as_ref().map(|key| Box::new(Timing::start(TurnRuns::keyed(key), waited_seconds))),
+      _timing: key
+        .as_ref()
+        .map(|key| Box::new(Timing::start(TurnRuns::keyed(key), waited_seconds, short))),
       _measuring: Measuring::start(peaks),
       _seats: taken,
       watching: job.map(watch_harness),
