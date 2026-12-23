@@ -35,6 +35,7 @@ use crate::crates::is_cargo_path;
 use crate::log::{FailedTest, standing_text};
 use crate::measures::{GrownFile, grown_files};
 use crate::once_more::{Flaky, FlakySeen, write_flaky};
+use crate::outside_change::Moved;
 use crate::own_binary::testbed_line;
 use crate::run::{browser_file, file_groups, limit_words, script_runner};
 use crate::selection::{ChangedPaths, Layout, changed_paths, tracked_paths};
@@ -63,8 +64,17 @@ pub struct PassedGround {
   pub paths: Vec<String>,
   /// The browser test files that pass left out, which this check owes whatever changed.
   pub left: Vec<String>,
-  /// Whether a tree outside the checkout its build reads moved, which owes the change's Cargo steps whole.
-  pub trees_moved: bool,
+  /// What moved outside those paths, which owes the change's Cargo lints and declared steps whole, and the
+  /// tests of the crates it reaches. A ground handed on without it does not read, and narrows nothing.
+  pub moved: Moved,
+}
+
+/// What a later check read outside the paths of the checkout since its pass.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Outside {
+  pub moved: Moved,
+  /// Whether `moved` answers for the root lock, whose path then says nothing more.
+  pub lock_answered: bool,
 }
 
 /// The ground a pass of `commit`, read since `pass_since`, gives a check of the change since `since`; none where
@@ -75,7 +85,7 @@ pub fn passed_ground(
   commit: &str,
   pass_since: &str,
   left: Vec<String>,
-  trees_moved: bool,
+  outside: Outside,
 ) -> Option<PassedGround> {
   let read = |from: &str| match changed_paths(root, from) {
     Ok(ChangedPaths::Paths(paths)) => Some(paths),
@@ -83,9 +93,17 @@ pub fn passed_ground(
   };
   let covered = git_lines(root, &["diff", "--name-only", "--no-renames", pass_since, commit]).ok()?;
   let mut paths = read(commit)?;
+  let uncovered: Vec<String> = read(since)?.into_iter().filter(|path| !covered.contains(path)).collect();
 
-  for path in read(since)? {
-    if !covered.contains(&path) && !paths.contains(&path) {
+  // A lock that could not be judged, or one the pass's change never covered, is not answered by comparing it
+  // with the passed commit's.
+  if outside.lock_answered && outside.moved != Moved::All && !uncovered.iter().any(|path| path == ROOT_LOCK)
+  {
+    paths.retain(|path| path != ROOT_LOCK);
+  }
+
+  for path in uncovered {
+    if !paths.contains(&path) {
       paths.push(path);
     }
   }
@@ -95,7 +113,7 @@ pub fn passed_ground(
     commit: commit.to_owned(),
     paths,
     left,
-    trees_moved,
+    moved: outside.moved,
   })
 }
 
@@ -179,6 +197,9 @@ pub struct StepTime {
   pub step: String,
   pub took: Duration,
 }
+
+// The lock of the checkout's own workspace, by its path from the root.
+const ROOT_LOCK: &str = "Cargo.lock";
 
 // The name the Cargo test steps are timed under, however the change narrowed them.
 const CARGO_TESTS: &str = "cargo test";
@@ -479,10 +500,12 @@ fn planned(repo: &Repository, ask: &CheckAsk, set: Option<SetAsking<'_>>) -> Res
 
   if let Some(ground) = ground {
     from = fill_shown(&SUITE.check.over_pass, &[("from", &from), ("commit", &ground.commit)]);
-    idle = ground.paths.is_empty() && ground.left.is_empty() && !ground.trees_moved;
-    // A moved tree outside can change what any declared step comes to, so the change owes them all.
-    within = (!ground.trees_moved).then_some(ground.paths.as_slice());
-    touched = narrowed(repo, touched, &ground.paths, ground.trees_moved);
+    let unmoved = ground.moved == Moved::Nothing;
+
+    idle = ground.paths.is_empty() && ground.left.is_empty() && unmoved;
+    // What moved outside can change what any lint or declared step comes to, so the change owes them all.
+    within = unmoved.then_some(ground.paths.as_slice());
+    touched = narrowed(repo, touched, &ground.paths, &ground.moved);
     owe_left(repo, &mut touched, &ground.left);
   }
 

@@ -163,6 +163,18 @@ pub enum TestRunState {
   Lost,
 }
 
+/// One repository outside a checkout that its build or its tests read, as a check saw it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OutsideRepository {
+  /// The name its declaration gives, else its folder's.
+  pub repository: String,
+  /// The commit its `HEAD` stood on.
+  pub commit: String,
+  /// A digest of the changes and untracked files it held, none where it held neither.
+  pub open: Option<String>,
+}
+
 /// One checkout a change check over several checkouts saw, as its own check was read: the repository its
 /// declaration names, the commit its `HEAD` stood on, and the commit its change was read since. A pass is
 /// remembered by these and never by a path, which differs between the checkouts of one repository.
@@ -178,6 +190,9 @@ pub struct SeenCheckout {
   /// where it held changes or untracked files; none where they could not be told, or where the checkout held
   /// untracked files, so that no later check stands on the run.
   pub trees: Option<Vec<String>>,
+  /// The repositories of those trees and of the declared sibling trees, one each, by which a later check tells
+  /// what moved in them; none for a run written before the record held them, or where one could not be told.
+  pub outside: Option<Vec<OutsideRepository>>,
   /// What each language's toolchain said in the checkout, a line each; none for a run written before the record
   /// held it, which no later check stands on.
   pub toolchains: Option<String>,

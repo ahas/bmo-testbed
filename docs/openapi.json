@@ -502,6 +502,32 @@
         ],
         "type": "object"
       },
+      "OutsideRepository": {
+        "description": "One repository outside a checkout that its build or its tests read, as a check saw it.",
+        "properties": {
+          "commit": {
+            "description": "The commit its `HEAD` stood on.",
+            "type": "string"
+          },
+          "open": {
+            "description": "A digest of the changes and untracked files it held, none where it held neither.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repository": {
+            "description": "The name its declaration gives, else its folder's.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository",
+          "commit",
+          "open"
+        ],
+        "type": "object"
+      },
       "Queue": {
         "description": "One lane's line: who holds its seats and who waits behind, in the order they will be served.",
         "properties": {
@@ -713,6 +739,16 @@
               "null"
             ]
           },
+          "outside": {
+            "description": "The repositories of those trees and of the declared sibling trees, one each, by which a later check tells\nwhat moved in them; none for a run written before the record held them, or where one could not be told.",
+            "items": {
+              "$ref": "#/components/schemas/OutsideRepository"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "repository": {
             "type": "string"
           },
@@ -743,6 +779,7 @@
           "since",
           "left",
           "trees",
+          "outside",
           "toolchains"
         ],
         "type": "object"

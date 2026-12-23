@@ -500,7 +500,7 @@ fn a_later_check_stands_on_the_checkout_s_pass_unless_asked_whole_or_placed() {
     assert!(!out.contains(&over) && stepped(&out), "{out}");
   }
 
-  let handed = r#"[{"commit":"handed","paths":[],"left":[],"trees_moved":false}]"#;
+  let handed = r#"[{"commit":"handed","paths":[],"left":[],"moved":"nothing"}]"#;
   let placed = check(&["--ground", handed], true);
 
   assert!(placed.contains("over the pass on handed") && !stepped(&placed), "{placed}");
@@ -520,6 +520,102 @@ fn a_later_check_stands_on_the_checkout_s_pass_unless_asked_whole_or_placed() {
 
   assert!(stepped(&under_other()));
   assert!(!stepped(&under_other()));
+}
+
+// A checkout that passed is not checked again for a commit that moved only path packages' lines of a lock, on
+// its own main or in a repository it reads; a moved source file of a crate it builds is checked.
+#[test]
+fn a_lock_only_commit_after_a_pass_runs_nothing_again() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("alpha");
+  let base = dir.join("base");
+  let data = dir.join("data");
+  let write = |at: &std::path::Path, path: &str, text: &str| {
+    std::fs::create_dir_all(at.join(path).parent().unwrap()).unwrap();
+    std::fs::write(at.join(path), text).unwrap();
+  };
+  let commit = |at: &std::path::Path| {
+    git(at, &["add", "-A"]);
+    git(at, &["commit", "-q", "-m", "a change"]);
+  };
+  let manifest = |name: &str, more: &str| {
+    format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{more}")
+  };
+  let lock = |version: &str| {
+    format!(
+      "version = 4\n\n[[package]]\nname = \"alpha\"\nversion = \"0.1.0\"\ndependencies = [\"base\"]\n\n\
+       [[package]]\nname = \"base\"\nversion = \"{version}\"\n"
+    )
+  };
+
+  write(&base, "testbed.toml", "testbed = 0\nname = \"base\"\n");
+  write(&base, "Cargo.toml", &manifest("base", ""));
+  write(&base, "src/lib.rs", "");
+  write(
+    &base,
+    "Cargo.lock",
+    "version = 4\n\n[[package]]\nname = \"base\"\nversion = \"0.1.0\"\n",
+  );
+  git(&base, &["init", "-q", "-b", "main"]);
+  commit(&base);
+
+  write(
+    &alpha,
+    "testbed.toml",
+    "testbed = 0\nname = \"alpha\"\n\n[[check.step]]\nid = \"alpha-step\"\ncommand = \"sh -c 'echo alpha ran'\"\n",
+  );
+  write(&alpha, "Cargo.toml", "[workspace]\nmembers = [\"app\"]\nresolver = \"2\"\n");
+  write(
+    &alpha,
+    "app/Cargo.toml",
+    &manifest("alpha", "\n[dependencies]\nbase = { path = \"../../base\" }\n"),
+  );
+  write(&alpha, "app/src/lib.rs", "");
+  write(&alpha, "Cargo.lock", &lock("0.1.0"));
+  git(&alpha, &["init", "-q", "-b", "main"]);
+  commit(&alpha);
+  git(&alpha, &["switch", "-q", "-c", "work/1"]);
+  write(&alpha, "note.md", "a note\n");
+  commit(&alpha);
+
+  let check = || {
+    let done = ran(&mut testbed(&alpha, &data, &["check", "--checkout", "."]));
+
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    done.out
+  };
+  let stepped = |out: &str| out.contains("ok alpha-step");
+
+  assert!(stepped(&check()));
+
+  git(&alpha, &["switch", "-q", "main"]);
+  write(&alpha, "Cargo.lock", &lock("0.2.0"));
+  commit(&alpha);
+  git(&alpha, &["switch", "-q", "work/1"]);
+  git(&alpha, &["rebase", "-q", "main"]);
+
+  let own = check();
+
+  assert!(own.contains("over the pass on") && !stepped(&own), "{own}");
+
+  write(
+    &base,
+    "Cargo.lock",
+    "version = 4\n\n[[package]]\nname = \"base\"\nversion = \"0.2.0\"\n",
+  );
+  commit(&base);
+
+  let theirs = check();
+
+  assert!(!stepped(&theirs), "{theirs}");
+
+  write(&base, "src/lib.rs", "// moved\n");
+  commit(&base);
+
+  let source = check();
+
+  assert!(stepped(&source), "{source}");
 }
 
 // A set's check reads every line's language though its declaration enables none, and what it leaves out of
@@ -859,7 +955,7 @@ fn a_check_narrowed_by_a_pass_keeps_no_time_and_is_held_to_none() {
   assert_eq!(kept(), 1);
 }
 
-// A library beside the checkout that the build reads by a path counts as moved once its repository does.
+// A library beside the checkout that the build reads by a path counts as moved once a file of it does.
 #[test]
 fn a_moved_sibling_library_owes_the_steps_again() {
   let dir = tempfile::tempdir().unwrap();
@@ -900,7 +996,8 @@ fn a_moved_sibling_library_owes_the_steps_again() {
 
   assert!(!still.contains("ok alpha-step"), "{still}");
 
-  git(&beta, &["commit", "-q", "--allow-empty", "-m", "moved"]);
+  std::fs::write(beta.join("src/lib.rs"), "// moved\n").unwrap();
+  git(&beta, &["commit", "-qam", "moved"]);
 
   let moved = checked();
 

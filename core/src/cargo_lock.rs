@@ -181,6 +181,134 @@ pub fn path_moves(before: &str, after: &str) -> Option<Vec<PathMove>> {
   )
 }
 
+/// What moved between two texts of one lock as a build of the workspace takes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockReach {
+  /// Whether a package from a registry or a git source moved, or a path package resolved a dependency to
+  /// another of its versions.
+  pub moved: bool,
+  /// The names of the later lock's packages that moved or depend on one that did.
+  pub names: BTreeSet<String>,
+}
+
+// One package of a lock as another's dependency names it: by name, and by version where the name alone does
+// not say which.
+#[derive(Clone, Copy)]
+struct Locked<'a> {
+  name: &'a str,
+  version: &'a str,
+}
+
+fn locked(package: &Table) -> Option<Locked<'_>> {
+  Some(Locked {
+    name: package.get("name")?.as_str()?,
+    version: package.get("version")?.as_str()?,
+  })
+}
+
+fn dependency_words(package: &Table) -> impl Iterator<Item = &str> {
+  package
+    .get("dependencies")
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+}
+
+// Whether a dependency word, `name`, `name version` or `name version (source)`, names the package.
+fn names_package(word: &str, package: Locked<'_>) -> bool {
+  let mut words = word.split(' ');
+
+  words.next() == Some(package.name) && words.next().is_none_or(|version| version == package.version)
+}
+
+// Whether a path package's dependency on one name from a source is written otherwise than it was, both
+// locks holding one: the package then builds against another version of it though no manifest of its moved.
+fn resolves_elsewhere(was: &Table, is: &Table, sourced: &BTreeSet<&str>) -> bool {
+  let written = |package: &'_ Table, name: &str| -> BTreeSet<String> {
+    dependency_words(package)
+      .filter(|word| word.split(' ').next() == Some(name))
+      .map(str::to_owned)
+      .collect()
+  };
+
+  sourced.iter().any(|name| {
+    let (before, after) = (written(was, name), written(is, name));
+
+    !before.is_empty() && !after.is_empty() && before != after
+  })
+}
+
+/// What the lock `after` reaches of what moved since `before`, `moved_paths` naming the path packages whose own
+/// files moved. The lines of a path package count for nothing but a dependency resolved to another version,
+/// since its manifest says what else they hold. None where either text does not read as a lock, or anything
+/// but the packages differs.
+pub fn reached_packages(before: &str, after: &str, moved_paths: &BTreeSet<String>) -> Option<LockReach> {
+  let before: Table = before.parse().ok()?;
+  let after: Table = after.parse().ok()?;
+  let rest = |lock: &Table| {
+    let mut rest = lock.clone();
+
+    rest.remove("package");
+    rest
+  };
+
+  if rest(&before) != rest(&after) {
+    return None;
+  }
+
+  let (before_sourced, before_paths) = split_packages(&before)?;
+  let (after_sourced, after_paths) = split_packages(&after)?;
+  let sourced_names: BTreeSet<&str> =
+    after_sourced.iter().filter_map(|package| Some(locked(package)?.name)).collect();
+  let mut seeds: Vec<Locked<'_>> = Vec::new();
+
+  for package in &after_sourced {
+    if !before_sourced.contains(package) {
+      seeds.push(locked(package)?);
+    }
+  }
+
+  for (name, package) in &after_paths {
+    if entry(&before_paths, name).is_some_and(|was| resolves_elsewhere(was, package, &sourced_names)) {
+      seeds.push(locked(package)?);
+    }
+  }
+
+  let moved = !seeds.is_empty() || before_sourced != after_sourced;
+
+  for (name, package) in &after_paths {
+    if moved_paths.contains(name) {
+      seeds.push(locked(package)?);
+    }
+  }
+
+  let every: Vec<&Table> = after_sourced
+    .iter()
+    .copied()
+    .chain(after_paths.iter().map(|(_, package)| *package))
+    .collect();
+  let mut names: BTreeSet<String> = seeds.iter().map(|one| one.name.to_owned()).collect();
+  let mut reached: BTreeSet<usize> = BTreeSet::new();
+  let mut next = seeds;
+
+  while let Some(one) = next.pop() {
+    for (at, package) in every.iter().enumerate() {
+      if reached.contains(&at) || !dependency_words(package).any(|word| names_package(word, one)) {
+        continue;
+      }
+
+      let package = locked(package)?;
+
+      reached.insert(at);
+      names.insert(package.name.to_owned());
+      next.push(package);
+    }
+  }
+
+  Some(LockReach { moved, names })
+}
+
 // The path package of that name among a lock's path packages.
 fn entry<'a>(paths: &[(String, &'a Table)], name: &str) -> Option<&'a Table> {
   paths.iter().find(|(one, _)| one == name).map(|(_, at)| *at)

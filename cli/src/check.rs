@@ -2,10 +2,7 @@
 //! quick checks the declaration enables run alone (docs/checks.md). The plan, the steps and the checks are
 //! the suite crate's; this is the verb's side of them.
 
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -23,7 +20,6 @@ use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
-use bmo_testbed_deploy::expansion::{Reach, outside_roots};
 use bmo_testbed_record::{Record, say_unwritten};
 use bmo_testbed_suite::check::{
   CheckAsk, CheckPlan, PassedGround, SetAsking, SetMember, default_log, default_set_log, default_since,
@@ -40,12 +36,12 @@ use bmo_testbed_suite::static_check::{
 use bmo_testbed_suite::test_server::test_server_settled;
 use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 use bmo_testbed_suite::workspace::git_lines;
-use sha2::{Digest as _, Sha256};
 
 use crate::consumers::{ConsumerRun, ConsumersChecked, worse};
 use crate::own::{called_from, run_own};
 use crate::recorded::{Recorded, Standing, command_run, earlier_times, keep_times};
 use crate::said::Said;
+use crate::seen_outside::{Located, commit_named, located, outside_since, seen_trees};
 use crate::suite::repository;
 use crate::words::{BINARY, CheckArgs, CheckPart, SetupArgs};
 use crate::{placement_of, set_placement_of};
@@ -118,13 +114,6 @@ fn resolved_commit(root: &Path, named: &str) -> String {
   commit_named(root, named).unwrap_or_else(|| named.to_owned())
 }
 
-// The commit a name resolves to in the checkout; none where it resolves to none.
-fn commit_named(root: &Path, named: &str) -> Option<String> {
-  git_lines(root, &["rev-parse", "--verify", "--quiet", &format!("{named}^{{commit}}")])
-    .ok()
-    .and_then(|lines| lines.into_iter().next())
-}
-
 /// A `--checkout` word read from `base` (docs/checks.md, 「The change check over several checkouts」): a word
 /// naming a directory that stands is a path with no since; any other is split at its first `@`, the path
 /// before it and the since after it.
@@ -182,104 +171,19 @@ pub struct SetScope {
   pub leave_browser: bool,
 }
 
-// The trees outside the checkout its build reads by a path, in order, each as its commit, followed by a digest
-// of what it holds that the commit does not; none where one cannot be told, or where the checkout holds
-// untracked files, which its own commit does not hold.
-fn seen_trees(root: &Path) -> Option<Vec<String>> {
-  let untracked = git_lines(root, &["ls-files", "--others", "--exclude-standard"]).ok()?;
-
-  if !untracked.is_empty() {
-    return None;
-  }
-
-  let outside = if root.join("Cargo.toml").is_file() {
-    outside_roots(root, root, Reach::Chained).ok()?
-  } else {
-    Vec::new()
-  };
-  let mut commits = Vec::with_capacity(outside.len());
-
-  for tree in outside {
-    let commit = commit_named(&tree, "HEAD")?;
-
-    commits.push(match open_digest(&tree)? {
-      Some(digest) => format!("{commit}+{digest}"),
-      None => commit,
-    });
-  }
-
-  commits.sort();
-  commits.dedup();
-  Some(commits)
-}
-
-// A digest of the changes to a tree's tracked files and of each untracked file's path and content: the inner
-// none where it holds neither, the outer where they cannot be told, as of a repository nested in it or of a
-// submodule with changes of its own.
-fn open_digest(tree: &Path) -> Option<Option<String>> {
-  let changed =
-    git_bytes(tree, &["diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--", "."])?;
-  let untracked = git_bytes(tree, &["ls-files", "-z", "--others", "--exclude-standard", "--", "."])?;
-
-  if changed.is_empty() && untracked.is_empty() {
-    return Some(None);
-  }
-
-  if changed
-    .split(|byte| *byte == b'\n')
-    .any(|line| line.starts_with(b"+Subproject commit ") && line.ends_with(b"-dirty"))
-  {
-    return None;
-  }
-
-  let mut digest = Sha256::new();
-  let mut take = |part: &[u8]| {
-    digest.update((part.len() as u64).to_le_bytes());
-    digest.update(part);
-  };
-
-  take(&changed);
-
-  for name in untracked.split(|byte| *byte == 0).filter(|name| !name.is_empty()) {
-    let path = tree.join(OsStr::from_bytes(name));
-    let kind = std::fs::symlink_metadata(&path).ok()?.file_type();
-
-    take(name);
-
-    if kind.is_symlink() {
-      take(std::fs::read_link(&path).ok()?.as_os_str().as_bytes());
-    } else if kind.is_file() {
-      take(&std::fs::read(&path).ok()?);
-    } else {
-      return None;
-    }
-  }
-
-  Some(Some(format!("{:x}", digest.finalize())))
-}
-
-// What a git command in a folder printed, byte for byte; none where it did not end 0.
-fn git_bytes(at: &Path, args: &[&str]) -> Option<Vec<u8>> {
-  let done = Command::new("git")
-    .args(args)
-    .current_dir(at)
-    .stdin(Stdio::null())
-    .stderr(Stdio::null())
-    .output()
-    .ok()?;
-
-  done.status.success().then_some(done.stdout)
-}
-
 // What each checkout's last pass in this machine's record leaves to check, in the order of the set; none for a
 // checkout with no pass to stand on, which is checked whole.
-fn recorded_grounds(read: &[(Repository, String)], seen: &[SeenCheckout]) -> Vec<Option<PassedGround>> {
+fn recorded_grounds(
+  read: &[(Repository, String)],
+  seen: &[SeenCheckout],
+  outside: &[Option<Vec<Located>>],
+) -> Vec<Option<PassedGround>> {
   let record = Record::open(&data_root()).map_err(|why| say_unwritten(&why)).ok();
 
   read
     .iter()
-    .zip(seen)
-    .map(|((repo, since), now)| {
+    .zip(seen.iter().zip(outside))
+    .map(|((repo, since), (now, located))| {
       let checkout = repo.root.to_string_lossy();
       let pass = record
         .as_ref()?
@@ -292,10 +196,10 @@ fn recorded_grounds(read: &[(Repository, String)], seen: &[SeenCheckout]) -> Vec
         return None;
       }
 
-      let trees_moved = now.trees.is_none() || now.trees != pass.trees;
+      let outside = outside_since(repo, &pass, now, located.as_deref())?;
       let left = pass.left.unwrap_or_default();
 
-      passed_ground(&repo.root, since, &pass.head, &pass.since, left, trees_moved)
+      passed_ground(&repo.root, since, &pass.head, &pass.since, left, outside)
     })
     .collect()
 }
@@ -305,6 +209,7 @@ fn recorded_grounds(read: &[(Repository, String)], seen: &[SeenCheckout]) -> Vec
 fn grounds(
   read: &[(Repository, String)],
   seen: &[SeenCheckout],
+  outside: &[Option<Vec<Located>>],
   scope: &SetScope,
   env: &Env,
 ) -> Vec<Option<PassedGround>> {
@@ -318,7 +223,7 @@ fn grounds(
       .filter(|grounds| grounds.len() == read.len())
       .unwrap_or_else(none),
     None if placed => none(),
-    None => recorded_grounds(read, seen),
+    None => recorded_grounds(read, seen, outside),
   }
 }
 
@@ -363,8 +268,9 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
     }
   };
 
-  let mut seen = seen_checkouts(&read);
-  let grounds = grounds(&read, &seen, scope, env);
+  let outside: Vec<Option<Vec<Located>>> = read.iter().map(|(repo, _)| located(repo)).collect();
+  let mut seen = seen_checkouts(&read, &outside);
+  let grounds = grounds(&read, &seen, &outside, scope, env);
   // Planned here even where the run is placed: what a check leaves out is this machine's record to keep.
   let plans = match set_plans(&read, &grounds, scope.leave_browser) {
     Ok(plans) => plans,
@@ -552,15 +458,17 @@ fn set_plans(
 // What a set sees, by repository name and the commits it stands on: every checkout's run is kept with it, so a
 // later close can tell what a pass was read against (docs/checks.md, 「The change check over several
 // checkouts」).
-fn seen_checkouts(read: &[(Repository, String)]) -> Vec<SeenCheckout> {
+fn seen_checkouts(read: &[(Repository, String)], outside: &[Option<Vec<Located>>]) -> Vec<SeenCheckout> {
   read
     .iter()
-    .map(|(repo, since)| SeenCheckout {
+    .zip(outside)
+    .map(|((repo, since), located)| SeenCheckout {
       head: commit_named(&repo.root, "HEAD").unwrap_or_default(),
       repository: repo.name(),
       since: since.clone(),
       left: None,
       trees: seen_trees(&repo.root),
+      outside: located.as_ref().map(|all| all.iter().map(|one| one.record.clone()).collect()),
       toolchains: Some(toolchain_text(&toolchains(&repo.root))),
     })
     .collect()

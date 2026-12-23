@@ -529,7 +529,8 @@
 - **A checkout that passed before is checked over that pass.** Its pass is its newest run of kind `check`
   in this machine's record that passed from a clean tree with no untracked file and told the trees outside
   it that its build reads by a path. A tree outside is told by its commit and, where it holds changes or
-  untracked files, by their content. A pass under other toolchains than the checkout's now (`docs/boundary.md`,
+  untracked files, by their content; its repository, and that of each declared sibling tree, is recorded
+  with both by name. A pass under other toolchains than the checkout's now (`docs/boundary.md`,
   「`toolchain`」), or one that recorded none, is no pass to stand on. A step runs only where both the change since the checkout's since and
   the paths that differ from the passed commit, the working tree's own with them, reach it; a path of the
   change that the passed run did not read counts as differing.
@@ -537,10 +538,24 @@
     own paths; test targets narrow what differs only where nothing but the crate's own paths reached it.
   - The quick checks run wherever anything does, and nothing runs where nothing differs and the pass left no
     browser file out. A browser file it left out runs whatever differs.
-  - Where a tree outside moved, or cannot be told, the change's Cargo steps run whole.
+  - What moved outside the checkout's own paths is what a build reads of the repositories outside and the
+    packages its root lock takes from a source. Where anything of it moved, the change's Cargo lints and every
+    declared step it touches run whole, and a crate of the change is tested where its own paths differ or it
+    depends, along the lock, on what moved.
+    - In a repository outside, a file of a crate moves that crate, its `tests/`, `benches/` and `examples/`
+      aside; a file in no crate, or in the package at the root of a folder read, moves every crate read; its
+      `docs/` and lockfiles move nothing. A repository holding changes or untracked files that differ from the
+      pass's counts as moved whole.
+    - In the root lock, the lines of a path package count for nothing but a dependency resolved to another
+      version.
+    - Where that cannot be told (a commit or a lock that does not read, a lock differing outside its packages),
+      the change is checked whole.
+    - A declared sibling tree that moved, or a repository read that came or went, leaves no pass to stand on. A
+      pass that recorded no repositories tells only whether a tree moved, and counts every crate as reached.
   - Where the declaration, a test language's root configuration or the Cargo workspace's own (its root
-    manifest and lockfile, its toolchain, format and lint files, anything under `.cargo/`) differs, the change is
-    checked whole.
+    manifest, its toolchain, format and lint files, anything under `.cargo/`) differs, the change is
+    checked whole. A root lock the declaration or a manifest names as read, or that the passed run's change
+    never covered, counts as a differing path of that kind.
   - The heading names the passed commit. `--whole` checks every change whole.
   - A set placed on another machine is narrowed by what the placing machine read, handed on with it; a placed
     machine handed nothing, or too much to hand on, checks whole.

@@ -13,6 +13,7 @@ mod measures;
 mod moved_imports;
 mod moved_siblings;
 mod once_more;
+mod outside_change;
 mod prune;
 mod quick;
 mod quick_cargo_profile;

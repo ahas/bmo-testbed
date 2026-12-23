@@ -1277,7 +1277,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   its declaration gives, `head`, the commit its `HEAD` stood on, `since`, the commit its change was read
   from, `left` (a list or null: the browser test files its check left out) and `trees` (a list or null: the
   commits of the trees outside the checkout its build reads by a path, null where they could not be told or
-  the checkout held untracked files); null for a run of any other kind and for a check written before the record held it), `command` (the words
+  the checkout held untracked files) and `outside` (a list or null: the repositories of those trees and of the
+  declared sibling trees, one each with `repository`, `commit` and `open`, a digest of the changes and untracked
+  files it held or null; null where one could not be told); null for a run of any other kind and for a check written before the record held it), `command` (the words
   run, as one line), `scope` (string or null), `unitName` (the unit it runs in, from `BMO_DEPLOY_UNIT`,
   or null), `pid`, `state`, `passedCount`, `failedCount`, `skippedCount`, `logPath` (empty once
   the log no longer stands, removed by the prune or by `delete-log`), `startedAt`,

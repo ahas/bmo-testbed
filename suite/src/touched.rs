@@ -9,6 +9,7 @@ use std::path::Path;
 use bmo_testbed_core::declaration::{Repository, TestReads, glob_matches};
 
 use crate::crates::workspace_crates;
+use crate::outside_change::Moved;
 use crate::resolution::ImportGraph;
 use crate::run::test_files;
 use crate::selection::{Layout, MarkReason, import_graph, select_crates};
@@ -182,24 +183,40 @@ fn shared_targets(owed: &[&TargetTests], within: &[&TargetTests]) -> Vec<TargetT
 }
 
 /// What a change owes of `owed`, its own reading, where `since` are the paths changed since a pass of the
-/// checkout: only what both reach. With `cargo_whole` the crates are the change's own.
-pub fn narrowed(repo: &Repository, owed: Touched, since: &[String], cargo_whole: bool) -> Touched {
+/// checkout and `moved` what moved outside them: only what the change and either of the two reach. With all
+/// of it moved the crates are the change's own.
+pub fn narrowed(repo: &Repository, owed: Touched, since: &[String], moved: &Moved) -> Touched {
   let layout = Layout::of_parts(repo, workspace_crates(&repo.root).unwrap_or_default());
   let reasons = select_crates(&layout, since);
   let within = touched(repo, since);
   let mut kept = owed.clone();
 
-  if !cargo_whole {
-    kept.checked_crates.retain(|name| within.checked_crates.contains(name));
+  let reached: &[String] = match moved {
+    Moved::Reaching(crates) => crates,
+    Moved::Nothing | Moved::All => &[],
+  };
+
+  if *moved != Moved::All {
+    kept
+      .checked_crates
+      .retain(|name| within.checked_crates.contains(name) || reached.contains(name));
     kept.tested_crates.clear();
     kept.targets.clear();
 
     for name in &owed.tested_crates {
+      let mine: Vec<&TargetTests> = owed.targets.iter().filter(|one| one.krate == *name).collect();
+
+      // What a reached crate stands on moved, so it owes the change's own tests of it.
+      if reached.contains(name) {
+        kept.tested_crates.push(name.clone());
+        kept.targets.extend(mine.into_iter().cloned());
+        continue;
+      }
+
       if !within.checked_crates.contains(name) {
         continue;
       }
 
-      let mine: Vec<&TargetTests> = owed.targets.iter().filter(|one| one.krate == *name).collect();
       // Targets narrow only where nothing but the crate's own paths reached it: a changed dependency or root
       // file owes the crate whole, whatever test files changed beside it.
       // A crate marked for its own path is not marked again as a dependent, so its dependencies are asked too.

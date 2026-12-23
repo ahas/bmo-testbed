@@ -28,6 +28,7 @@ pub mod pack;
 pub mod placement;
 pub mod recorded;
 pub mod said;
+mod seen_outside;
 pub mod serve;
 pub mod shell;
 pub mod suite;

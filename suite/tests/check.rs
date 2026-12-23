@@ -14,10 +14,11 @@ use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::Lane;
 use bmo_testbed_suite::check::{
-  CheckAsk, CheckPlan, Checked, PassedGround, SetAsking, Step, StepTime, default_log, default_since,
-  kept_log, passed_ground, plan, plan_over, run_check, run_standing, run_step,
+  CheckAsk, CheckPlan, Checked, Outside, PassedGround, SetAsking, Step, StepTime, default_log,
+  default_since, kept_log, passed_ground, plan, plan_over, run_check, run_standing, run_step,
 };
 use bmo_testbed_suite::check_again::Again;
+use bmo_testbed_suite::outside_change::{Moved, lock_is_declared_read};
 use bmo_testbed_suite::static_check::{CheckStep, OwnPackages, TimedRun, cargo_format, cargo_lint};
 
 use crate::stand::{git, write};
@@ -1304,13 +1305,29 @@ fn a_check_over_a_pass_runs_what_the_change_and_what_moved_since_both_reach() {
   assert!(over(&change, &ground(&[])).steps.is_empty());
 
   let trees = PassedGround {
-    trees_moved: true,
+    moved: Moved::All,
     ..ground(&[])
   };
 
   assert_eq!(cargo_tests(&over(&change, &trees)), ["cargo test"]);
   assert!(names(&over(&change, &trees)).contains(&"sources".to_owned()));
   assert_eq!(over(&change, &trees).touched.tested_crates, ["service"]);
+
+  // What moved outside reaches no crate of the change: the lints and declared steps alone. It reaches its
+  // crate: that crate's tests too.
+  let reaching = |crates: &[&str]| PassedGround {
+    moved: Moved::Reaching(crates.iter().map(|name| (*name).to_owned()).collect()),
+    ..ground(&[])
+  };
+  let past = over(&change, &reaching(&[]));
+
+  let lint = DeployStep::CargoLint.name().to_owned();
+
+  assert!(cargo_tests(&past).is_empty());
+  assert!(names(&past).contains(&lint), "{:?}", names(&past));
+  assert!(names(&over(&change, &reaching(&["service"]))).contains(&lint));
+  assert!(names(&past).contains(&"sources".to_owned()), "{:?}", names(&past));
+  assert_eq!(cargo_tests(&over(&change, &reaching(&["service"]))), ["cargo test"]);
 
   let declared = over(&change, &ground(&["testbed.toml"]));
 
@@ -1333,8 +1350,11 @@ fn a_pass_s_ground_holds_what_moved_since_it_and_what_it_never_read() {
   let (dir, base) = checkout();
   let root = dir.path();
   let passed = git(root, &["rev-parse", "HEAD"]);
-  let paths =
-    |pass_since: &str| passed_ground(root, &base, &passed, pass_since, vec![], false).unwrap().paths;
+  let paths = |pass_since: &str| {
+    passed_ground(root, &base, &passed, pass_since, vec![], Outside::default())
+      .unwrap()
+      .paths
+  };
 
   assert!(paths(&base).is_empty());
   assert_eq!(paths(&passed), ["packages/util/numbers.ts"]);
@@ -1342,6 +1362,54 @@ fn a_pass_s_ground_holds_what_moved_since_it_and_what_it_never_read() {
   write(root, "packages/other/other.ts", "export const two = 3;\n");
 
   assert_eq!(paths(&base), ["packages/other/other.ts"]);
+}
+
+// A root lock the later check judged by its packages drops out of the ground's paths, unless the pass's change
+// never covered it or a declaration reads it.
+#[test]
+fn a_judged_lock_stays_in_the_ground_only_where_the_pass_never_covered_it() {
+  let (dir, base) = checkout();
+  let root = dir.path();
+
+  write(root, "Cargo.lock", "version = 4\n");
+  git(root, &["add", "Cargo.lock"]);
+  git(root, &["commit", "-qm", "a lock"]);
+
+  let passed = git(root, &["rev-parse", "HEAD"]);
+  let answered = Outside {
+    moved: Moved::Nothing,
+    lock_answered: true,
+  };
+  let paths = |pass_since: &str| {
+    passed_ground(root, &base, &passed, pass_since, vec![], answered.clone()).unwrap().paths
+  };
+
+  assert!(paths(&passed).contains(&"Cargo.lock".to_owned()));
+
+  write(root, "Cargo.lock", "version = 4\n# moved\n");
+
+  assert!(!paths(&base).contains(&"Cargo.lock".to_owned()));
+
+  let unjudged = Outside {
+    moved: Moved::All,
+    lock_answered: true,
+  };
+  let kept = passed_ground(root, &base, &passed, &base, vec![], unjudged).unwrap().paths;
+
+  assert!(kept.contains(&"Cargo.lock".to_owned()));
+  assert!(!lock_is_declared_read(&repo(root)));
+
+  let declaration = std::fs::read_to_string(root.join("testbed.toml")).unwrap();
+
+  write(
+    root,
+    "testbed.toml",
+    &format!(
+      "{declaration}\n[[check.step]]\nid = \"locked\"\ncommand = \"true\"\nwhen = [\"Cargo.lock\"]\n"
+    ),
+  );
+
+  assert!(lock_is_declared_read(&repo(root)));
 }
 
 // A browser file left out gets no step and is named, the next check owes it though nothing moved, and the
