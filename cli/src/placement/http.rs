@@ -1,7 +1,7 @@
 //! The placement endpoint asked over HTTP: the ask, its answer and the run's event stream.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bmo_testbed_core::placement::{PlaceAsk, PlacedRun, Placement};
 use bmo_testbed_core::policy::fill_marks;

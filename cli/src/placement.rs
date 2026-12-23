@@ -55,15 +55,14 @@ mod settings;
 mod shared_answer;
 mod sweep;
 
-use connection::{RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connect_pauses, connecting, tried};
 pub use bench::{
   Bench, BenchFor, BenchSource, BenchTree, ReadyBench, main_checkout_place, reachable_remote, ready_bench,
 };
 use bench::{
   SharedCopy, another_shared_copy, far_path, git, kept_outside_copy, laid_over, place_in_checkout, quoted,
-  said, shell_line,
-  succeeded,
+  said, shell_line, succeeded,
 };
+use connection::{RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connect_pauses, connecting, tried};
 use far_log::{Copying, KeptThere, dropped};
 pub use close_bench::{Slot, close_here};
 pub use far_release::{LiveRelease, MachineState, PLACED_TESTBED_LOCK, running_deploy_tree};
