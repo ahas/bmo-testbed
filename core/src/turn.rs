@@ -1,10 +1,11 @@
 //! The machine's turns for heavy test and build commands (docs/testbed.md, 「The turn」): two lanes, each
 //! with its seats on the whole machine, whatever checkout or repository a holder runs in, the rest in line
 //! behind them in the order they asked, a caller at the front ahead of them and a caller standing next
-//! between the two. The wide lane is the machine's whole width shared by a few seats, a seat beside a held
-//! one taken only while the machine has memory to spare; the narrow lane runs beside it, one seat on a
-//! quarter of it.
+//! between the two. The wide lane is the machine's whole width shared by a few seats; the narrow lane runs
+//! beside it, one seat on a quarter of it. A command beside a running one takes its seat only while the
+//! machine has the memory for it.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,8 +14,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::memory::machine_available_bytes;
-use crate::memory_gate::{Measuring, PeakRecord};
+use crate::memory_gate::{Caller, Measuring, PeakRecord, Verdict};
 use crate::placement::PLACED_VARIABLE;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
@@ -36,7 +36,8 @@ pub const NEXT_VARIABLE: &str = "BMO_TESTBED_NEXT";
 pub const TURN_TIMES_VARIABLE: &str = "BMO_TESTBED_TIMES";
 /// The variable naming the wide lane's seats over the policy's.
 pub const SEATS_VARIABLE: &str = "BMO_TESTBED_SEATS";
-/// The variable naming the gigabytes a seat beside a held one needs available, over the policy's.
+/// The variable naming the gigabytes a command beside a running one needs at least, over the policy's; `0`
+/// turns the memory gate off.
 pub const SEAT_FREE_VARIABLE: &str = "BMO_TESTBED_SEAT_FREE_GB";
 
 /// The variables a turn reads, as the process holds them or a test hands them.
@@ -167,7 +168,7 @@ fn standing_seats(path: &Path) -> Vec<PathBuf> {
   seats
 }
 
-/// The bytes of available memory a seat beside a held one needs: the policy's gigabytes, or the ones
+/// The bytes of memory a command beside a running one needs at least: the policy's gigabytes, or the ones
 /// `BMO_TESTBED_SEAT_FREE_GB` names.
 pub fn seat_free_bytes(env: &Env) -> u64 {
   let gigabytes = match env.get(SEAT_FREE_VARIABLE).and_then(|given| leading_number(given)) {
@@ -543,6 +544,30 @@ pub fn watch_harness(job: i64) -> Arc<AtomicBool> {
   watching
 }
 
+// What the gate's verdict adds to a waiter's line: the memory it waits for, or nothing.
+fn memory_words(verdict: Verdict) -> String {
+  let gigabytes = |bytes: u64| format!("{:.1}", bytes as f64 / (1u64 << 30) as f64);
+
+  match verdict {
+    Verdict::Start | Verdict::Yield => String::new(),
+    Verdict::Thrashing { percent } => {
+      fill_marks(&LANES.waiting.thrashing, &[("percent", &format!("{percent:.1}"))])
+    }
+    Verdict::Short {
+      available,
+      remaining,
+      needed,
+    } => fill_marks(
+      &LANES.waiting.short,
+      &[
+        ("available", &gigabytes(available)),
+        ("remaining", &gigabytes(remaining)),
+        ("needed", &gigabytes(needed)),
+      ],
+    ),
+  }
+}
+
 fn waiting_line(ask: &TurnAsk<'_>, queue: &TestbedQueue, waited: f64) -> String {
   let me = i64::from(std::process::id());
   let ahead = queue.waiting.iter().position(|entry| entry.pid == me).unwrap_or(queue.waiting.len());
@@ -628,6 +653,18 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
   // waits for. The notice says where the waiter stands now and again, and each time it is said a holder that has
   // kept its seat past what this machine's lane settings allow is ended, so no run long gone keeps the line.
   let hold = crate::lane_settings::LaneSettings::named(env).hold_ms();
+  // What the gate last answered; it is asked only where this waiter is first and a seat is free.
+  let verdict = Cell::new(Verdict::default());
+  let caller = Caller {
+    env,
+    lane: ask.lane,
+    path: ask.path.as_deref(),
+    entry: &entry,
+  };
+  let spare = || {
+    verdict.set(caller.verdict());
+    verdict.get() == Verdict::Start
+  };
   let mut wait_on = |_: Option<&str>| -> Option<i64> {
     let now = now_ms();
 
@@ -639,14 +676,13 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
       end_overdue_holders(&seats, hold);
     }
 
-    (ask.say)(&waiting_line(ask, &read_queue(&path), (now - asked) as f64 / 1000.0));
+    let line = waiting_line(ask, &read_queue(&path), (now - asked) as f64 / 1000.0);
+
+    // A seat taken up meanwhile leaves the last answer behind, so each notice starts it anew.
+    (ask.say)(&(line + &memory_words(verdict.take())));
 
     Some(now + (notice * 1000.0) as i64)
   };
-  // A seat beside a held one only while the machine has the memory a further command needs; memory that
-  // cannot be read keeps nobody out.
-  let needed = seat_free_bytes(env);
-  let spare = || machine_available_bytes().is_none_or(|available| available >= needed);
   // A harness already gone when the turn is asked for is seen at once, not a notice later.
   let first_wait = if job.is_some_and(|job| !process_alive(job)) { 0.0 } else { notice };
   let held = take_seats(

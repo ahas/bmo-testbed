@@ -1,7 +1,7 @@
 //! The machine's turn (docs/testbed.md, 「The turn」): the queue hands a lock out in the order its takers
 //! asked, the front ahead of everyone and the next behind the front, a waiter waiting until the lock is let
 //! go, and a command inside a turn its caller holds running at once; a lane's seats handed out from its one
-//! queue, a deployment's own seat beside them, and a seat beside a held one only while memory is spare.
+//! queue, a deployment's own seat beside them, and a command beside a running one only while memory is spare.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -392,20 +392,51 @@ fn a_command_under_a_deployment_s_seat_runs_inside_it() {
   ));
 }
 
-// "the memory gate holds for its seat as for any other"
+// "a deployment is never kept out for memory"
 #[test]
-fn short_of_memory_a_deployment_waits_for_a_held_seat_to_free() {
+fn short_of_memory_a_deployment_runs_at_once() {
   let dir = tempfile::tempdir().unwrap();
   let lock = lock_in(dir.path());
   let lone = take_turn(&ask(&lock, seated(2, 1_000_000)));
   let deployment = aside(&lock, at_front(2, 1_000_000));
 
-  a_while();
-  assert!(!deployment.is_finished());
-
-  drop(lone);
+  until("the deployment's turn", || deployment.is_finished());
 
   assert!(deployment.join().unwrap().had());
+  drop(lone);
+}
+
+// A turn asked for in one of the two lanes standing at `env`'s lock.
+fn in_lane(lock: &Path, lane: Lane, env: Env) -> TestbedTurn {
+  take_turn(&TurnAsk {
+    lane,
+    path: None,
+    ..ask(lock, env)
+  })
+}
+
+// "a command starts beside a running one, in either lane, only while the machine has the memory for it"
+#[test]
+fn short_of_memory_the_narrow_lane_waits_while_the_wide_lane_is_held() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let mut short = seated(1, 1_000_000);
+
+  short.insert("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into_owned());
+
+  let wide = in_lane(&lock, Lane::Wide, short.clone());
+  let narrow = {
+    let lock = lock.clone();
+
+    std::thread::spawn(move || in_lane(&lock, Lane::Narrow, short))
+  };
+
+  a_while();
+  assert!(!narrow.is_finished(), "the narrow lane's free seat waits for memory");
+
+  drop(wide);
+
+  assert!(narrow.join().unwrap().had());
 }
 
 // "a seat beside a held one is taken only while the machine has memory to spare ... or where no seat of the

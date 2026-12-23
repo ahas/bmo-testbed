@@ -1,12 +1,12 @@
 //! A command's memory peak (docs/testbed.md, 「Memory」): kept by repository and command, read back as what
-//! its next run takes, and measured while it holds its seat.
+//! its next run takes, and measured while it holds its seat; and the gate's verdict on one more command.
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::memory::proc_number;
-use bmo_testbed_core::memory_gate::PeakRecord;
+use bmo_testbed_core::memory_gate::{PeakRecord, Readings, Verdict, judge, still_to_take};
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::turn::{Env, Lane, SEATS_VARIABLE, TestbedTurn, TurnAsk, read_queue, take_turn};
 
@@ -125,4 +125,111 @@ fn a_seat_let_go_keeps_its_command_s_peak_and_the_next_ticket_carries_it() {
 
   assert!(expected.is_some_and(|bytes| bytes >= HELD_BYTES), "{expected:?}");
   drop(second);
+}
+
+const GB: u64 = 1 << 30;
+
+// Readings every rule of which lets the command start.
+fn calm() -> Readings {
+  Readings {
+    floor: 4 * GB,
+    front: false,
+    yields: false,
+    held: true,
+    pressure: Some(0.0),
+    available: Some(20 * GB),
+    remaining: 8 * GB,
+    expected: None,
+  }
+}
+
+#[test]
+fn the_gate_keeps_its_rules_in_order() {
+  let thrashing = LANES.memory_gate.thrashing_percent as f64;
+  let strained = Readings {
+    yields: true,
+    pressure: Some(thrashing),
+    available: Some(0),
+    ..calm()
+  };
+
+  assert_eq!(judge(&calm()), Verdict::Start);
+  assert_eq!(
+    judge(&Readings {
+      floor: 0,
+      ..strained
+    }),
+    Verdict::Start
+  );
+  assert_eq!(
+    judge(&Readings {
+      front: true,
+      ..strained
+    }),
+    Verdict::Start
+  );
+  assert_eq!(
+    judge(&Readings {
+      held: false,
+      ..strained
+    }),
+    Verdict::Yield
+  );
+  assert_eq!(
+    judge(&Readings {
+      yields: false,
+      held: false,
+      ..strained
+    }),
+    Verdict::Start
+  );
+  assert_eq!(
+    judge(&Readings {
+      yields: false,
+      ..strained
+    }),
+    Verdict::Thrashing { percent: thrashing }
+  );
+  assert_eq!(
+    judge(&Readings {
+      expected: Some(13 * GB),
+      ..calm()
+    }),
+    Verdict::Short {
+      available: 20 * GB,
+      remaining: 8 * GB,
+      needed: 13 * GB,
+    }
+  );
+  assert_eq!(
+    judge(&Readings {
+      expected: Some(12 * GB),
+      ..calm()
+    }),
+    Verdict::Start
+  );
+  assert!(matches!(
+    judge(&Readings {
+      remaining: 17 * GB,
+      ..calm()
+    }),
+    Verdict::Short { needed, .. } if needed == 4 * GB
+  ));
+  assert_eq!(
+    judge(&Readings {
+      pressure: None,
+      available: None,
+      ..calm()
+    }),
+    Verdict::Start
+  );
+}
+
+#[test]
+fn a_build_swapped_out_still_has_that_memory_to_take() {
+  let mib = 1u64 << 20;
+
+  assert_eq!(still_to_take(&[Some(8_200 * mib)], 900 * mib, 4 * GB), 7_300 * mib);
+  assert_eq!(still_to_take(&[Some(GB), None], 2 * GB, 4 * GB), 3 * GB);
+  assert_eq!(still_to_take(&[Some(GB)], 2 * GB, 4 * GB), 0);
 }

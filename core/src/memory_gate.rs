@@ -1,7 +1,9 @@
-//! What a command holding a seat takes of the machine's memory (docs/testbed.md, 「Memory」): its peak,
-//! measured while it holds the seat, kept by its repository and command, and read back as what its next run
-//! is expected to take.
+//! The machine's memory and the seats (docs/testbed.md, 「Memory」): what a command holding a seat takes,
+//! its peak measured while it holds it, kept by its repository and command and read back as what its next run
+//! is expected to take; and whether the machine can start one more beside what the running ones still have to
+//! take.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -10,9 +12,10 @@ use std::time::{Duration, SystemTime};
 
 use crate::declaration::Repository;
 use crate::digest::digest_of;
-use crate::memory::proc_number;
+use crate::memory::{machine_available_bytes, proc_number};
 use crate::policy::lanes::LANES;
-use crate::turn::{Env, descendants_of};
+use crate::queue::{QueueTicket, queue_tickets};
+use crate::turn::{Env, Lane, TurnEntry, descendants_of, lock_path, seat_free_bytes};
 use crate::verb::data_root_of;
 
 /// The file keeping the last peaks of one command in one repository, whatever checkout it ran in.
@@ -150,9 +153,9 @@ fn held_bytes(thread: libc::pid_t) -> Option<u64> {
   let me = i64::from(std::process::id());
   let alone = SEATS_HELD.load(Ordering::Relaxed) <= 1;
   let below = if alone { descendants_of(me) } else { started_by(me, thread) };
-  let under: u64 = below.into_iter().map(process_bytes).sum();
+  let under: u64 = below.into_iter().map(|pid| process_bytes(pid, &HELD_FIELDS)).sum();
 
-  (under > 0).then(|| under + if alone { process_bytes(me) } else { 0 })
+  (under > 0).then(|| under + if alone { process_bytes(me, &HELD_FIELDS) } else { 0 })
 }
 
 // The processes a thread of `pid` started, and every process under them.
@@ -165,10 +168,203 @@ fn started_by(pid: i64, thread: libc::pid_t) -> Vec<i64> {
     .collect()
 }
 
-// A process's own memory, resident or swapped out; nothing for one that has gone.
-fn process_bytes(pid: i64) -> u64 {
+// A process's own memory, resident or swapped out, and resident alone.
+const HELD_FIELDS: [&str; 2] = ["RssAnon", "VmSwap"];
+const RESIDENT_FIELDS: [&str; 1] = ["RssAnon"];
+
+// What these lines of a process's status come to; nothing for one that has gone.
+fn process_bytes(pid: i64, fields: &[&str]) -> u64 {
   let status = PathBuf::from(format!("/proc/{pid}/status"));
-  let kilobytes: u64 = ["RssAnon", "VmSwap"].iter().filter_map(|name| proc_number(&status, name)).sum();
+  let kilobytes: u64 = fields.iter().filter_map(|name| proc_number(&status, name)).sum();
 
   kilobytes * 1024
+}
+
+/// What the gate reads before a command takes a seat.
+#[derive(Clone, Copy, Debug)]
+pub struct Readings {
+  /// What a command beside a running one is taken to need at least; nothing turns the gate off.
+  pub floor: u64,
+  /// The caller is a deployment's.
+  pub front: bool,
+  /// Another lane's first waiter asked ahead of this one and has a seat free there.
+  pub yields: bool,
+  /// A command holds a seat, in any lane.
+  pub held: bool,
+  /// The share of the last ten seconds, in percent, some task stood stalled on memory.
+  pub pressure: Option<f64>,
+  pub available: Option<u64>,
+  /// What the running commands still have to take.
+  pub remaining: u64,
+  /// What the caller's command is expected to take, where it has been measured.
+  pub expected: Option<u64>,
+}
+
+/// Whether a command starts now, and why it waits where it does not.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Verdict {
+  #[default]
+  Start,
+  Yield,
+  Thrashing {
+    percent: f64,
+  },
+  Short {
+    available: u64,
+    remaining: u64,
+    needed: u64,
+  },
+}
+
+/// The gate's rules in their order (docs/testbed.md, 「Memory」); a reading the machine does not give keeps
+/// nobody out.
+pub fn judge(readings: &Readings) -> Verdict {
+  if readings.floor == 0 || readings.front {
+    return Verdict::Start;
+  }
+
+  if readings.yields {
+    return Verdict::Yield;
+  }
+
+  if !readings.held {
+    return Verdict::Start;
+  }
+
+  if let Some(percent) = readings
+    .pressure
+    .filter(|percent| *percent >= LANES.memory_gate.thrashing_percent as f64)
+  {
+    return Verdict::Thrashing { percent };
+  }
+
+  let needed = readings.expected.unwrap_or(0).max(readings.floor);
+
+  match readings.available {
+    Some(available) if available.saturating_sub(readings.remaining) < needed => Verdict::Short {
+      available,
+      remaining: readings.remaining,
+      needed,
+    },
+    _ => Verdict::Start,
+  }
+}
+
+/// What one process's seats still have to take: the sum of what their commands are expected to take, a
+/// command never measured taken as `floor`, less what its tree holds resident. Swapped out memory is wanted
+/// back, so it is still to take.
+pub fn still_to_take(expected: &[Option<u64>], resident: u64, floor: u64) -> u64 {
+  expected
+    .iter()
+    .fold(0u64, |sum, one| sum.saturating_add(one.unwrap_or(floor)))
+    .saturating_sub(resident)
+}
+
+/// The caller a seat is judged for: its lane, the lock it was handed in place of the lanes' own, and its
+/// entry.
+pub(crate) struct Caller<'a> {
+  pub env: &'a Env,
+  pub lane: Lane,
+  pub path: Option<&'a Path>,
+  pub entry: &'a TurnEntry,
+}
+
+impl Caller<'_> {
+  /// The verdict on the machine as it stands now, over the queues of both lanes, or of the caller's own lock
+  /// alone where it was handed one.
+  pub(crate) fn verdict(&self) -> Verdict {
+    let floor = seat_free_bytes(self.env);
+    let mut readings = Readings {
+      floor,
+      front: self.entry.front,
+      yields: false,
+      held: false,
+      pressure: None,
+      available: None,
+      remaining: 0,
+      expected: self.entry.expected_bytes,
+    };
+
+    if floor == 0 || readings.front {
+      return judge(&readings);
+    }
+
+    let lanes = match self.path {
+      Some(path) => vec![(self.lane, path.to_path_buf())],
+      None => Lane::ALL.map(|lane| (lane, lock_path(self.env, lane))).to_vec(),
+    };
+    let mut seated: BTreeMap<i64, Vec<Option<u64>>> = BTreeMap::new();
+
+    for (lane, path) in lanes {
+      let tickets = queue_tickets(&path);
+
+      for ticket in tickets.iter().filter(|ticket| ticket.seated) {
+        let expected = entry_of(ticket).and_then(|entry| entry.expected_bytes);
+
+        seated.entry(ticket.pid).or_default().push(expected);
+      }
+
+      readings.yields |= lane != self.lane && self.gives_way(lane, &tickets);
+    }
+
+    readings.held = !seated.is_empty();
+    readings.pressure = memory_pressure();
+    readings.available = machine_available_bytes();
+    readings.remaining = seated.iter().fold(0u64, |sum, (pid, expected)| {
+      let resident = std::iter::once(*pid)
+        .chain(descendants_of(*pid))
+        .map(|pid| process_bytes(pid, &RESIDENT_FIELDS))
+        .sum();
+
+      sum.saturating_add(still_to_take(expected, resident, floor))
+    });
+
+    judge(&readings)
+  }
+
+  // Whether the first waiter of another lane stands ahead of this caller and has a seat free there: a
+  // deployment ahead of a caller standing next, that one ahead of the rest, each in the order they asked. The
+  // first deployment seated is in the deployment's own seat, so it fills none of the lane's.
+  fn gives_way(&self, lane: Lane, tickets: &[QueueTicket]) -> bool {
+    let Some(first) = tickets.iter().find(|ticket| !ticket.seated) else { return false };
+    let Some(entry) = entry_of(first) else { return false };
+    let seated = tickets.iter().filter(|ticket| ticket.seated);
+    let filled = seated.clone().count() - usize::from(seated.clone().any(|ticket| ticket.front));
+    let rank = |front: bool, next: bool| {
+      if front {
+        0
+      } else if next {
+        1
+      } else {
+        2
+      }
+    };
+    // The lanes' own order settles two takers of one moment, so never both give way.
+    let theirs = (rank(first.front, first.next), entry.asked, first.pid, lane as usize);
+    let mine = (
+      rank(self.entry.front, self.entry.next),
+      self.entry.asked,
+      self.entry.pid,
+      self.lane as usize,
+    );
+
+    theirs < mine && filled < lane.seats(self.env)
+  }
+}
+
+// The entry a ticket stands under; none for a taker outside the testbed, which names itself in words.
+fn entry_of(ticket: &QueueTicket) -> Option<TurnEntry> {
+  serde_json::from_str(&ticket.holder).ok()
+}
+
+// The `some avg10` of the kernel's memory pressure, a line of `name=value` words no library of ours reads.
+fn memory_pressure() -> Option<f64> {
+  std::fs::read_to_string("/proc/pressure/memory")
+    .ok()?
+    .lines()
+    .find_map(|line| line.strip_prefix("some "))?
+    .split(' ')
+    .find_map(|word| word.strip_prefix("avg10="))?
+    .parse()
+    .ok()
 }

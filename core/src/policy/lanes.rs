@@ -57,6 +57,7 @@ pub struct MemoryGateNumbers {
   pub look_seconds: u64,
   pub kept_peaks: usize,
   pub keep_days: u64,
+  pub thrashing_percent: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,6 +75,8 @@ pub struct MemoryLimitNumbers {
 pub struct WaitingWords {
   pub line: String,
   pub nobody: String,
+  pub short: String,
+  pub thrashing: String,
   pub held_by: String,
   pub between: String,
   pub overdue: String,

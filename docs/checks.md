@@ -559,8 +559,8 @@
 - **The steps that run the tree go checkout by checkout, as many checkouts at once as the wide lane has
   seats.** A checkout's own steps never run beside one another: their order is its plan's, and what the seats
   bound is how many checkouts are under way. The set takes no seat of its own, so every heavy command under a
-  step waits for its seat in the machine's line as it does in the check of one checkout, and a seat beside a
-  held one stands only while the machine has the memory to spare (`docs/testbed.md`, 「The turn」). A caller
+  step waits for its seat in the machine's line as it does in the check of one checkout, and a command beside a
+  running one takes its seat only while the machine has the memory for it (`docs/testbed.md`, 「The turn」). A caller
   standing next, a close among them, is handed `BMO_TESTBED_NEXT` and comes ahead of
   ordinary waiters.
 - **A failing step stops the set.** Once a step of any checkout fails, no checkout not already under way

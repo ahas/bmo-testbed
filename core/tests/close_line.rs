@@ -16,7 +16,8 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::process::own_process_mark;
 use bmo_testbed_core::queue::{now_ms, queue_tickets};
 use bmo_testbed_core::turn::{
-  Env, FRONT_VARIABLE, Lane, NEXT_VARIABLE, SEATS_VARIABLE, TurnAsk, read_queue, take_turn,
+  Env, FRONT_VARIABLE, Lane, NEXT_VARIABLE, SEAT_FREE_VARIABLE, SEATS_VARIABLE, TurnAsk, read_queue,
+  take_turn,
 };
 use serde_json::{Value, json};
 
@@ -39,12 +40,14 @@ fn until(condition: impl Fn() -> bool) {
   }
 }
 
-// A stand-in's environment: `more`, with the data root the folder the test's line stands in.
+// A stand-in's environment: `more`, with the data root the folder the test's line stands in, and the memory
+// gate off, so the order asked alone settles who runs, whatever memory the machine has.
 fn rooted<const N: usize>(setting: &Value, more: [(String, String); N]) -> Env {
   let line = PathBuf::from(setting["line"].as_str().unwrap());
   let mut env = Env::from(more);
 
   env.insert("BMO_DATA_DIR".to_owned(), line.parent().unwrap().to_string_lossy().into_owned());
+  env.insert(SEAT_FREE_VARIABLE.to_owned(), "0".to_owned());
   env
 }
 

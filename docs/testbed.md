@@ -8,15 +8,15 @@
 - **Two lanes** (「The lanes」): the wide lane, a few seats sharing the machine's width, and the
   narrow lane beside it, one seat on a quarter of it. A command takes one seat and runs on its share
   of the lane's width; a deployment stands ahead of every other command and has a seat of its own in
-  each lane besides. A further seat is taken only while the machine has memory to spare (「Memory」), so
-  commands side by side never run it out of memory and into swap, where a sound change fails its check
-  for a run it never saw.
+  each lane besides. A command beside a running one takes its seat only while the machine has the memory
+  for it (「Memory」), so commands side by side never run it out of memory and into swap, where a sound
+  change fails its check for a run it never saw.
 - **A seat's holder runs on its share of the threads.** Each language's runner is handed the share
   (「The width」), so commands that use a few threads each run side by side instead of one after the
   other.
 - **A deployment stands at the front, in a seat of its own** (「The front of the line」), so it never
-  waits behind the line, and waits for a running command only where memory is short or another
-  deployment holds its seat.
+  waits behind the line, is never kept out for memory, and waits for a running command only where
+  another deployment holds its seat.
 - **A close stands next** (「Next after the front」), behind a
   deployment and ahead of every other caller.
 - **Only what needs the machine stands in line.** A light command runs where it stands, beside any
@@ -155,9 +155,8 @@ flowchart TD
   the lane's seats never stand in its way: each heavy command of a deployment, its static check's steps
   and its suite among them, finds that seat free and runs at once. Where another deployment holds it, it
   takes the next of the lane's own seats that frees, ahead of everyone.
-- **It waits for a running command only where memory is short:** the memory gate holds for its seat
-  as for any other (「Memory」), so a deployment waits at most for what is already running to free
-  enough memory, never for a command queued behind it.
+- **The memory gate never keeps it out** (「Memory」). What its commands are expected to take counts
+  against the commands asking after them.
 - **The holders are never cut.** A deployment runs beside them, on one seat's share of the width
   (「The width」).
 - **A deployment says so through `BMO_TESTBED_FRONT`,** set by the deployment's verbs for themselves;
@@ -315,11 +314,26 @@ flowchart TD
 
 ## Memory
 
-- **A seat beside a held one is taken only while the machine has memory to spare:** the first
-  unseated ticket takes a free seat where the memory available, as the kernel's `MemAvailable` says
-  it, is at least `seat_free_gigabytes` in the lane policy, four, or where no seat of the lane is held
-  at all, so a lone command always runs. `BMO_TESTBED_SEAT_FREE_GB` names another amount for a machine
-  or a test. A deployment's seat is a seat beside the held ones like any other.
+- **The first unseated ticket with a free seat starts by these rules, the first that applies:**
+  1. A deployment's command starts, and so does every command where `BMO_TESTBED_SEAT_FREE_GB` is `0`.
+  2. It gives way where the first unseated ticket of the other lane asked ahead of it and that lane has a
+     seat free: a caller at the front ahead of one standing next, that one ahead of the rest, each in the
+     order they asked.
+  3. It starts where no seat of either lane is held, so a lone command always runs.
+  4. It waits while the machine is thrashing: the `some avg10` of `/proc/pressure/memory` at or above
+     `thrashing_percent` in the lane policy, ten.
+  5. It starts where the memory available, as the kernel's `MemAvailable` says it, less what the running
+     commands still have to take, is at least the larger of what it is expected to take and
+     `seat_free_gigabytes` in the lane policy, four.
+- **What the running commands still have to take** is summed by holding process: what its seats' commands
+  are expected to take, a command never measured taken as `seat_free_gigabytes`, less the anonymous memory
+  its tree holds resident, and never less than nothing. Swapped out memory is wanted back, so it is still
+  to take.
+- **`BMO_TESTBED_SEAT_FREE_GB` names another amount** than `seat_free_gigabytes` for a machine or a test.
+  A reading the machine does not give keeps nobody out. A turn handed a lock of its own reads that lock's
+  queue alone.
+- **A waiter the gate holds back says why** on its line: the memory available, what the running commands
+  may still take and what it needs, or the memory pressure.
 - **The machine's memory is the reading, not the ceiling of the unit the caller stands in,** since a
   close's heavy work stands in fences of its own outside the caller's unit: a suite run (`docs/suite.md`,
   「A fence of its own」) and every check step (`docs/checks.md`, 「The static check」).

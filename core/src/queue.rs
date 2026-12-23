@@ -364,12 +364,11 @@ pub fn take_lock(path: &Path, wait_seconds: f64, mut wait: LockWait<'_>) -> Opti
 pub struct SeatWait<'a> {
   /// The name it stands under, how it waits, its rank and how often it looks, as for one lock.
   pub lock: LockWait<'a>,
-  /// The lane's deployment's seat, which counts as held or free for the memory gate whoever takes, and none for a
-  /// lane that keeps none.
+  /// The lane's deployment's seat, made to stand whoever takes, and none for a lane that keeps none.
   pub deployment_seat: Option<&'a Path>,
   /// Whether the taker stands at the front, so it tries the deployment's seat before the lane's own.
   pub front: bool,
-  /// Asked before one seat is taken while another may be held: whether the machine can take one more.
+  /// Asked with a free seat in hand: whether the machine can start one more.
   pub spare: &'a dyn Fn() -> bool,
 }
 
@@ -394,27 +393,12 @@ impl Drop for HeldSeats {
   }
 }
 
-// One free seat for the first unseated taker, among `open` in their order: any where the machine can take one
-// more, and otherwise the first only where no seat of the lane is held at all, which every seat of it taken at
-// once shows.
-fn take_one_seat(open: &[&Path], every: &[&Path], spare: &dyn Fn() -> bool) -> Option<(PathBuf, File)> {
-  if spare() {
-    return open.iter().find_map(|seat| try_flock(seat).map(|file| (seat.to_path_buf(), file)));
-  }
+// One free seat for the first unseated taker, among `open` in their order, kept only where the machine can
+// start one more; a seat not kept is let go at once.
+fn take_one_seat(open: &[&Path], spare: &dyn Fn() -> bool) -> Option<(PathBuf, File)> {
+  let free = open.iter().find_map(|seat| try_flock(seat).map(|file| (seat.to_path_buf(), file)))?;
 
-  let held: Vec<(&Path, File)> =
-    every.iter().map_while(|seat| try_flock(seat).map(|file| (*seat, file))).collect();
-
-  if held.len() < every.len() {
-    return None;
-  }
-
-  let first = open.first()?;
-
-  held
-    .into_iter()
-    .find(|(seat, _)| seat == first)
-    .map(|(seat, file)| (seat.to_path_buf(), file))
+  spare().then_some(free)
 }
 
 // The ticket marked seated, a line under its name, so the takers behind it no longer wait on it.
@@ -431,9 +415,9 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
   let own = seats.iter().map(PathBuf::as_path);
   let open: Vec<&Path> =
     wait.deployment_seat.filter(|_| wait.front).into_iter().chain(own.clone()).collect();
-  let every: Vec<&Path> = own.chain(wait.deployment_seat).collect();
 
-  for seat in &every {
+  // Every seat of the lane stands on the disk, where whoever reads the lane finds it.
+  for seat in own.clone().chain(wait.deployment_seat) {
     let _ = OpenOptions::new().append(true).create(true).open(seat);
   }
 
@@ -452,7 +436,7 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
     let ahead = ticket_ahead(&queue, &ticket, true);
 
     if ahead.is_none()
-      && let Some((seat, file)) = take_one_seat(&open, &every, wait.spare)
+      && let Some((seat, file)) = take_one_seat(&open, wait.spare)
     {
       mark_seated(&ticket_path);
 
