@@ -3,11 +3,10 @@
 //! each consumer's suite run in turn through the suite runner. With `--locks` it commits the mended locks of a
 //! landed change's consumers instead (`consumers`).
 
-use std::sync::atomic::AtomicBool;
-
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_suite::consumers::Changed;
@@ -86,7 +85,7 @@ fn locks(words: &[String]) -> u8 {
     data_root: &data_root(),
     env: &bmo_testbed_core::turn::process_env(),
     say: &|line| eprintln!("{line}"),
-    stop: &AtomicBool::new(false),
+    stop: &Stop::default(),
   });
 
   ended.lines.iter().for_each(|line| println!("{line}"));

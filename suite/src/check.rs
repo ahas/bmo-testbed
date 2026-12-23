@@ -766,8 +766,8 @@ pub struct CheckGoing<'a> {
   gone: usize,
   // The stop of the set this checkout is one of: none for a check of one checkout.
   set_stop: Option<Stop>,
-  // The stop a failed step raises the moment its failure stands.
-  raises: Option<Stop>,
+  // The signals a failed step raises the moment its failure stands.
+  raises: Vec<Stop>,
   // Whether the stop left a step of its plan without a result.
   cut: bool,
 }
@@ -789,7 +789,7 @@ impl<'a> CheckGoing<'a> {
       long: BTreeMap::new(),
       gone: 0,
       set_stop: None,
-      raises: None,
+      raises: Vec::new(),
       cut: false,
     };
 
@@ -963,9 +963,7 @@ impl<'a> CheckGoing<'a> {
     if done.code != 0 {
       self.failed.push(step.name.clone());
 
-      if let Some(stop) = &self.raises {
-        stop.raise();
-      }
+      self.raises.iter().for_each(Stop::raise);
 
       // The test files' failures are the log verb's to name; every other step's are read out of its own output.
       if !step.tests {
@@ -1179,27 +1177,37 @@ pub struct SetChecked {
   pub times: Vec<Vec<StepTime>>,
 }
 
+/// The signals of a set of checkouts.
+#[derive(Clone, Debug, Default)]
+pub struct SetStops {
+  /// Ends the set: every step under way, and every step and checkout not yet started.
+  pub set: Stop,
+  /// Raised once a step's failure stands, however many checkouts the set has.
+  pub failed: Stop,
+}
+
 /// Every checkout's check run through `run` (docs/checks.md, 「The change check over several checkouts」):
 /// first every checkout's steps that read the tree alone, in the order given, then the steps that run part of
 /// it, one checkout to a worker up to the machine's wide seats, each checkout's lines handed to `say` as they
 /// are made, opened with its repository's name. Each checkout begun is kept as one test run through the witness
 /// `witness_of` gives it, its counts those its own log adds up to, and each checkout's log is appended to the
-/// set's `log` as the checkout ends. `run` is handed `stop`, which the first failing step of a set of several
-/// checkouts raises: every step under way ends, no further step or checkout starts, a checkout cut so ends not
-/// run, and one that never started is kept nowhere. Whoever else holds `stop` stops the set the same way. The last
+/// set's `log` as the checkout ends. `run` is handed `stops.set`, which the first failing step of a set of
+/// several checkouts raises: every step under way ends, no further step or checkout starts, a checkout cut so
+/// ends not run, and one that never started is kept nowhere. Whoever else holds `stops.set` stops the set the
+/// same way, and the first failing step of any set raises `stops.failed`. The last
 /// lines name each failed repository and its failed steps, keep the set's log apart where any failed, and name
 /// the set's log.
 pub fn run_set(
   members: &[SetMember],
   log: &Path,
   env: &Env,
-  stop: &Stop,
+  stops: &SetStops,
   run: &(dyn Fn(&Path, &Step, &Stop) -> TimedRun + Sync),
   witness_of: &(dyn Fn(&Repository) -> Box<dyn RunWitness + Send> + Sync),
   say: &mut (dyn FnMut(&str) + Send),
 ) -> SetChecked {
-  let shared = SetShared::new(log, members.len(), stop.clone(), say);
-  let stoppable = |root: &Path, step: &Step| run(root, step, stop);
+  let shared = SetShared::new(log, members.len(), stops.clone(), say);
+  let stoppable = |root: &Path, step: &Step| run(root, step, &stops.set);
   // What reads a checkout's log once its steps are over runs whether or not the set was stopped.
   let unstopped = |root: &Path, step: &Step| run(root, step, &Stop::default());
 
@@ -1311,8 +1319,12 @@ impl<'a> SetGoing<'a> {
     });
 
     going.set_stop = Some(shared.stop.clone());
+    going.raises = vec![shared.failure.clone()];
+
     // A set of one checkout runs every step, as the check of one checkout does.
-    going.raises = (shared.members > 1).then(|| shared.stop.clone());
+    if shared.members > 1 {
+      going.raises.push(shared.stop.clone());
+    }
 
     SetGoing {
       member,
@@ -1374,11 +1386,13 @@ struct SetShared<'a> {
   times: Mutex<Vec<Vec<StepTime>>>,
   members: usize,
   stop: Stop,
+  // Raised once a step's failure stands.
+  failure: Stop,
   unrun: AtomicBool,
 }
 
 impl<'a> SetShared<'a> {
-  fn new(log: &Path, members: usize, stop: Stop, say: &'a mut (dyn FnMut(&str) + Send)) -> Self {
+  fn new(log: &Path, members: usize, stops: SetStops, say: &'a mut (dyn FnMut(&str) + Send)) -> Self {
     Self {
       say: Mutex::new(say),
       written: Mutex::new(String::new()),
@@ -1387,7 +1401,8 @@ impl<'a> SetShared<'a> {
       failed: Mutex::new((0..members).map(|_| None).collect()),
       times: Mutex::new(vec![Vec::new(); members]),
       members,
-      stop,
+      stop: stops.set,
+      failure: stops.failed,
       unrun: AtomicBool::new(false),
     }
   }

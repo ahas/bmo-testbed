@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::cargo_lock::{Mend, mend_lock};
@@ -21,12 +21,13 @@ use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
 use bmo_testbed_core::silence::{Output, Silence, Watch};
+use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn};
 use bmo_testbed_core::verb::local_path;
 use bmo_testbed_deploy::expansion::{BuildTree, mirrored, put_build_tree};
 use bmo_testbed_deploy::run::run_quiet;
 use bmo_testbed_suite::cargo::{shared_invocation, turn_command};
-use bmo_testbed_suite::check::{default_log, kept_log};
+use bmo_testbed_suite::check::{SetStops, default_log, kept_log};
 use bmo_testbed_suite::consumers::{Changed, Consumer, Reached, Source, Unread, affected_consumers};
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use bmo_testbed_suite::quick::shared_versions_check;
@@ -44,18 +45,18 @@ pub struct ConsumersChecked {
 }
 
 /// What one consumer check is made with: the changed repositories, this machine's data root and environment,
-/// where its progress lines go, and the mark that no consumer not yet started is to start.
+/// where its progress lines go, and the signal that ends it: the build under way and every wait.
 pub struct ConsumerAsk<'a> {
   pub changed: &'a [Changed],
   pub data_root: &'a Path,
   pub env: &'a Env,
   pub say: &'a (dyn Fn(&str) + Sync),
-  pub stop: &'a AtomicBool,
+  pub stop: &'a Stop,
 }
 
 /// The consumer check running beside another check, on a thread of its own.
 pub struct ConsumerRun {
-  stop: Arc<AtomicBool>,
+  stops: SetStops,
   running: std::thread::JoinHandle<ConsumersChecked>,
 }
 
@@ -66,24 +67,31 @@ impl ConsumerRun {
     env: Env,
     say: impl Fn(&str) + Send + Sync + 'static,
   ) -> Self {
-    let stop = Arc::new(AtomicBool::new(false));
-    let stopped = Arc::clone(&stop);
+    let stops = SetStops::default();
+    let watched = stops.clone();
     let running = std::thread::spawn(move || {
-      check_consumers(&ConsumerAsk {
+      let checked = check_consumers(&ConsumerAsk {
         changed: &changed,
         data_root: &data_root,
         env: &env,
         say: &say,
-        stop: &stopped,
-      })
+        stop: &watched.failed,
+      });
+
+      if !matches!(checked.code, 0 | NOT_RUN_EXIT_CODE) {
+        watched.set.raise();
+      }
+
+      checked
     });
 
-    Self { stop, running }
+    Self { stops, running }
   }
 
-  /// The mark a failing check sets, after which no consumer not yet started starts.
-  pub fn stop_mark(&self) -> Arc<AtomicBool> {
-    Arc::clone(&self.stop)
+  /// The signals shared with the set checked beside it: its `failed` ends this check, and this check raises
+  /// its `set` where it fails.
+  pub fn stops(&self) -> SetStops {
+    self.stops.clone()
   }
 
   /// Its end, waited for.
@@ -150,9 +158,11 @@ fn consumers_of(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
   fetch_registered(ask, &registry)?;
 
   let Some(_held) = take_folder(ask)? else {
+    let names: Vec<&str> = first.consumers.iter().map(|one| one.name.as_str()).collect();
+
     return Ok(ConsumersChecked {
       code: NOT_RUN_EXIT_CODE,
-      lines: Vec::new(),
+      lines: vec![unbuilt_line(&names)],
     });
   };
   let reached = selected()?;
@@ -171,17 +181,32 @@ fn consumers_of(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
   Ok(checked)
 }
 
+// The consumers never built because a check had already failed.
+fn unbuilt_line(names: &[&str]) -> String {
+  fill_shown(&DEPENDENTS.consumers.unbuilt, &[("count", &names.len()), ("names", &names.join(", "))])
+}
+
 // The consumers folder, which one holder at a time lays its trees in; none where the wait was given up.
 fn take_folder(ask: &ConsumerAsk<'_>) -> Result<Option<HeldLock>, String> {
   let words = &DEPENDENTS.consumers;
   let lock = ask.data_root.join("locks").join(&words.lock);
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
-  let next = || now_ms() + i64::try_from(every.as_millis()).unwrap_or(i64::MAX);
+  let millis = |span: Duration| i64::try_from(span.as_millis()).unwrap_or(i64::MAX);
+  let look = Stop::look_every();
+  let mut next_said = now_ms() + millis(every);
   let mut wait_on = |_: Option<&str>| -> Option<i64> {
-    (!ask.stop.load(Ordering::Relaxed)).then(|| {
+    if ask.stop.raised() {
+      return None;
+    }
+
+    let now = now_ms();
+
+    if now >= next_said {
       (ask.say)(&words.waiting);
-      next()
-    })
+      next_said = now + millis(every);
+    }
+
+    Some(next_said.min(now + millis(look)))
   };
 
   if let Some(dir) = lock.parent() {
@@ -194,7 +219,8 @@ fn take_folder(ask: &ConsumerAsk<'_>) -> Result<Option<HeldLock>, String> {
     ..LockWait::default()
   };
 
-  Ok(take_lock(&lock, every.as_secs_f64(), wait))
+  // A folder freed as the stop was raised is let go at once.
+  Ok(take_lock(&lock, look.min(every).as_secs_f64(), wait).filter(|_| !ask.stop.raised()))
 }
 
 // Every registered checkout's main fetched, a few at once, so a use of the changed crates that reached a remote's
@@ -268,6 +294,8 @@ struct Laid<'a> {
   log: PathBuf,
   sources: Vec<Source>,
   consumers: Vec<Consumer>,
+  // Whether a consumer's tree could not be laid, which is a check that could not be made.
+  unmade: AtomicBool,
 }
 
 // The consumers in an order in which each follows every consumer it reads; where they read one another in a ring,
@@ -308,6 +336,7 @@ impl<'a> Laid<'a> {
       log,
       sources,
       consumers: in_reading_order(reached.consumers),
+      unmade: AtomicBool::new(false),
     })
   }
 
@@ -337,6 +366,10 @@ impl<'a> Laid<'a> {
     let run = |line: &[String], cwd: &Path| run_quiet(line, Some(cwd));
 
     for source in self.sources.iter().filter(|source| which(source)) {
+      if self.ask.stop.raised() {
+        break;
+      }
+
       let commit = match (at, self.changed(&source.name)) {
         (At::Base, Some(changed)) => &changed.base,
         _ => &source.commit,
@@ -462,7 +495,8 @@ impl<'a> Laid<'a> {
 
     let from = log.metadata().map_err(unwritten)?.len();
     let invocation = shared_invocation(&self.folder, args);
-    let watch = Watch::new(Output::files_only([self.log.clone()]), Silence::at(tree));
+    let watch =
+      Watch::new(Output::files_only([self.log.clone()]), Silence::at(tree)).stopped_by(self.ask.stop);
     let mut command: Command = turn_command(&invocation, tree, Some(turn), &watch, self.ask.env);
 
     command.stdout(log.try_clone().map_err(unwritten)?).stderr(log);
@@ -532,6 +566,11 @@ impl<'a> Laid<'a> {
     // The consumer's lock as its commit holds it, whatever an earlier attempt wrote.
     self.lay(At::Head, &own).map_err(|why| self.ended_at_fault(why))?;
 
+    // A tree left half laid is not built; the caller reads the stop, not what this answers.
+    if self.ask.stop.raised() {
+      return Err(None);
+    }
+
     let broke = match self.build(consumer, At::Head, turn) {
       Ok(()) => return Ok(Outcome::Passed),
       Err(Broke {
@@ -563,6 +602,7 @@ impl<'a> Laid<'a> {
 
   fn ended_at_fault(&self, why: String) -> Option<i32> {
     (self.ask.say)(&fill_marks(&DEPENDENTS.consumers.unchecked, &[("why", &why)]));
+    self.unmade.store(true, Ordering::Relaxed);
     None
   }
 
@@ -583,7 +623,7 @@ impl<'a> Laid<'a> {
       outcomes.retain(|_, one| matches!(one, Outcome::Passed | Outcome::AlreadyBroken(_)));
 
       for consumer in &self.consumers {
-        if self.ask.stop.load(Ordering::Relaxed) {
+        if self.ask.stop.raised() {
           break;
         }
 
@@ -601,12 +641,24 @@ impl<'a> Laid<'a> {
           continue;
         }
 
-        match self.attempt(consumer, turn) {
-          Ok(outcome) => {
-            if matches!(outcome, Outcome::Passed) {
-              (self.ask.say)(&fill_marks(&words.passed, &[("name", &consumer.name)]));
-            }
+        // The check has failed already, so nothing more is built; a reader of what failed is still told.
+        if outcomes.values().any(|one| matches!(one, Outcome::Failed(_))) {
+          continue;
+        }
 
+        match self.attempt(consumer, turn) {
+          Ok(outcome @ Outcome::Passed) => {
+            (self.ask.say)(&fill_marks(&words.passed, &[("name", &consumer.name)]));
+            outcomes.insert(consumer.name.clone(), outcome);
+          }
+          // What a stop ended or half laid reads as no failure of the consumer's.
+          _ if self.ask.stop.raised() => {
+            return RunEnd {
+              code: Some(i32::from(NOT_RUN_EXIT_CODE)),
+              signal: None,
+            };
+          }
+          Ok(outcome) => {
             outcomes.insert(consumer.name.clone(), outcome);
           }
           Err(signal) => {
@@ -630,6 +682,9 @@ impl<'a> Laid<'a> {
       self.ask.env.clone(),
       &mut start,
     );
+
+    hands.stop = self.ask.stop.clone();
+
     let code = run_in_turn(&mut hands, &MemoryLimits::default(), &mut || {});
 
     drop(hands);
@@ -672,16 +727,29 @@ impl<'a> Laid<'a> {
       }
     }
 
+    let unbuilt: Vec<&str> = self
+      .consumers
+      .iter()
+      .map(|one| one.name.as_str())
+      .filter(|name| !outcomes.contains_key(*name))
+      .collect();
+
+    let blocked = failed || self.unmade.load(Ordering::Relaxed);
+
+    if !unbuilt.is_empty() && (blocked || self.ask.stop.raised()) {
+      lines.push(unbuilt_line(&unbuilt));
+    }
+
     // A consumer with no outcome was never built, so nothing is known to pass.
-    let code = if failed {
+    let code = if blocked {
       1
-    } else if outcomes.len() < self.consumers.len() {
+    } else if !unbuilt.is_empty() {
       NOT_RUN_EXIT_CODE
     } else {
       code
     };
 
-    if failed {
+    if blocked {
       let kept = kept_log(&self.log);
 
       if std::fs::copy(&self.log, &kept).is_ok() {

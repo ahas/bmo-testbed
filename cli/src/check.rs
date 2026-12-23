@@ -4,7 +4,6 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -338,7 +337,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
     if let Some(placed) = elsewhere {
       let code = consumers.map_or(placed, |run| {
         if placed != 0 {
-          run.stop_mark().store(true, Ordering::Relaxed);
+          run.stops().failed.raise();
         }
 
         worse(placed, said_consumers(run.finish(), json))
@@ -577,7 +576,7 @@ fn set_here(
         let code = not_ready(&lines.iter().map(named).collect::<Vec<_>>(), json, started);
 
         return consumers.map_or(code, |run| {
-          run.stop_mark().store(true, Ordering::Relaxed);
+          run.stops().failed.raise();
           worse(code, said_consumers(run.finish(), json))
         });
       }
@@ -612,13 +611,13 @@ fn set_here(
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
   let names: Vec<(PathBuf, String)> =
     members.iter().map(|member| (member.repo.root.clone(), member.repo.name())).collect();
-  let consumer_stop = consumers.as_ref().map(ConsumerRun::stop_mark);
+  let stops = consumers.as_ref().map(ConsumerRun::stops).unwrap_or_default();
   let passes: Option<HeldPasses> = consumers.is_some().then(HeldPasses::default);
   let checked = run_set(
     &members,
     &log,
     env,
-    &Stop::default(),
+    &stops,
     &|root, step, stop| {
       let step = step.clone();
       let repository = names.iter().find(|(known, _)| known == root).map_or("", |(_, name)| name.as_str());
@@ -626,13 +625,7 @@ fn set_here(
         eprintln!("{}", fill_shown(&SUITE.check.set_line, &[("repository", &repository), ("line", &line)]));
       };
 
-      let ran = run_standing(&step, every, &standing, || run_step(root, &step, stop));
-
-      if let Some(mark) = consumer_stop.as_ref().filter(|_| ran.code != 0) {
-        mark.store(true, Ordering::Relaxed);
-      }
-
-      ran
+      run_standing(&step, every, &standing, || run_step(root, &step, stop))
     },
     &|repo| {
       Box::new(Deferred {

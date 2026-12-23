@@ -2,6 +2,10 @@
 //! path are compiled as the change leaves them, over crates with no dependency from a registry.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use bmo_testbed_core::process::process_alive;
+use bmo_testbed_core::turn::SEATS_VARIABLE;
 
 use crate::stand::{Ran, checkout, git, install, ran, testbed};
 
@@ -126,7 +130,9 @@ pub fn checked(dir: &Path, base: &str) -> Ran {
 
   ran(
     testbed(&dir.join("shared"), &dir.join("data"), &["check", "--checkout", &word])
-      .env("BMO_CARGO_TARGET_DIR", dir.join("target")),
+      .env("BMO_CARGO_TARGET_DIR", dir.join("target"))
+      // A consumer's build and a step of the set each hold a seat while one waits for the other.
+      .env(SEATS_VARIABLE, "4"),
   )
 }
 
@@ -286,4 +292,72 @@ fn a_consumer_that_cannot_commit_keeps_the_line_of_the_one_pushed_before_it() {
   assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
   assert!(done.out.contains("locks: app: pushed "), "{}", done.out);
   assert!(done.out.contains("locks: front: not pushed: "), "{}", done.out);
+}
+
+// `shared` given one step of its own, and `app` a build script, both committed.
+fn with_step_and_build_script(dir: &Path, step: &str, script: &str) {
+  changed(
+    dir,
+    "testbed.toml",
+    &format!("testbed = 0\nname = \"shared\"\n\n[[check.step]]\nid = \"own-step\"\ncommand = \"{step}\"\n"),
+  );
+  write(&dir.join("app"), "build.rs", script);
+  committed(&dir.join("app"));
+}
+
+fn process_in(file: &Path) -> i64 {
+  std::fs::read_to_string(file).unwrap().trim().parse().unwrap()
+}
+
+#[test]
+fn a_failing_step_ends_the_consumer_build_under_way() {
+  let (_held, dir) = scratch();
+  let base = machine(&dir);
+  let started = dir.join("started");
+
+  with_step_and_build_script(
+    &dir,
+    "n=0; while [ ! -s ../started ] && [ $n -lt 1200 ]; do sleep 0.1; n=$((n+1)); done; exit 3",
+    &format!(
+      "fn main() {{\n    std::fs::write({started:?}, std::process::id().to_string()).unwrap();\n    std::thread::sleep(std::time::Duration::from_secs(120));\n}}\n"
+    ),
+  );
+  changed(&dir, "used/src/lib.rs", &format!("{POINT}\npub fn added() {{}}\n"));
+
+  let began = Instant::now();
+  let done = checked(&dir, &base);
+
+  assert!(began.elapsed() < Duration::from_secs(100), "{}\n{}", done.out, done.err);
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert!(done.out.contains("check FAILED: shared: own-step"), "{}", done.out);
+  assert!(!done.out.contains("check FAILED: app"), "{}", done.out);
+  assert!(done.out.contains("notice: consumers: 2 not built"), "{}", done.out);
+  assert!(!process_alive(process_in(&started)), "the consumer's build still stands");
+}
+
+#[test]
+fn a_consumer_that_does_not_build_ends_the_step_under_way() {
+  let (_held, dir) = scratch();
+  let base = machine(&dir);
+  let long = dir.join("long");
+
+  with_step_and_build_script(
+    &dir,
+    "sleep 120 & echo $! > ../long; wait",
+    &format!(
+      "fn main() {{\n    for _ in 0..2000 {{\n        if std::fs::read_to_string({long:?}).is_ok_and(|pid| !pid.is_empty()) {{\n            return;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n}}\n"
+    ),
+  );
+  changed(&dir, "used/src/lib.rs", WIDER);
+
+  let began = Instant::now();
+  let done = checked(&dir, &base);
+
+  assert!(began.elapsed() < Duration::from_secs(100), "{}\n{}", done.out, done.err);
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert!(done.out.contains("check FAILED: app: does not build against shared "), "{}", done.out);
+  assert!(done.out.contains("shared: stopped own-step"), "{}", done.out);
+  assert!(!done.out.contains("check FAILED: shared"), "{}", done.out);
+  assert!(done.out.contains("consumers: front not built, since it reads app"), "{}", done.out);
+  assert!(!process_alive(process_in(&long)), "the step's process still stands");
 }

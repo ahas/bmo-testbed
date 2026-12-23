@@ -14,7 +14,7 @@ use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, SEATS_VARIABLE};
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
-use bmo_testbed_suite::check::{CheckAsk, SetChecked, SetMember, Step, plan, run_set, run_step};
+use bmo_testbed_suite::check::{CheckAsk, SetChecked, SetMember, SetStops, Step, plan, run_set, run_step};
 use bmo_testbed_suite::static_check::TimedRun;
 
 fn run_git(at: &Path, args: &[&str]) -> String {
@@ -211,7 +211,7 @@ fn every_checkouts_reading_steps_run_first_and_the_checkouts_run_their_own_steps
     &set,
     &data.join("set.log"),
     &seats(2),
-    &Stop::default(),
+    &SetStops::default(),
     &|root, step, _| {
       let name = for_whom.of(root);
 
@@ -293,7 +293,7 @@ fn a_failing_step_stops_the_checkouts_not_yet_under_way_and_ends_them_not_run() 
     &set,
     &data.join("set.log"),
     &seats(1),
-    &Stop::default(),
+    &SetStops::default(),
     &|root, step, _| {
       let name = for_whom.of(root);
 
@@ -359,7 +359,7 @@ fn a_checkout_that_only_reads_the_tree_ends_where_its_reading_ends() {
     &set,
     &data.join("set.log"),
     &seats(3),
-    &Stop::default(),
+    &SetStops::default(),
     &|root, step, _| {
       for_whom
         .asked
@@ -401,7 +401,7 @@ fn a_checkout_that_only_reads_the_tree_ends_where_its_reading_ends() {
 fn checked_with(
   data: &Path,
   set: &[SetMember],
-  stop: &Stop,
+  stops: &SetStops,
   run: &(dyn Fn(&Path, &Step, &Stop) -> TimedRun + Sync),
   kept: &Kept,
   said: &mut Vec<String>,
@@ -412,7 +412,7 @@ fn checked_with(
     set,
     &data.join("set.log"),
     &seats(2),
-    stop,
+    stops,
     run,
     &|repo| {
       Box::new(KeptOf {
@@ -453,7 +453,7 @@ fn a_failing_step_ends_the_other_checkouts_step_under_way_and_ends_it_not_run() 
   let kept = Kept::default();
   let mut said: Vec<String> = Vec::new();
   let started = Instant::now();
-  let checked = checked_with(&data, &set, &Stop::default(), &run_step, &kept, &mut said);
+  let checked = checked_with(&data, &set, &SetStops::default(), &run_step, &kept, &mut said);
   let left: i64 = std::fs::read_to_string(dir.path().join("started")).unwrap().trim().parse().unwrap();
 
   assert!(started.elapsed() < Duration::from_secs(30), "{said:?}");
@@ -478,13 +478,13 @@ fn a_set_stopped_from_outside_ends_not_run() {
   let declared = "[[check.step]]\nid = \"own-step\"\ncommand = \"x\"\n";
   let one = checkout(&dir.path().join("one"), "one", declared);
   let set = members(&data, &[one]);
-  let stop = Stop::default();
+  let stops = SetStops::default();
   let kept = Kept::default();
   let mut said: Vec<String> = Vec::new();
 
-  stop.raise();
+  stops.set.raise();
 
-  let checked = checked_with(&data, &set, &stop, &|_, _, _| ran(0, ""), &kept, &mut said);
+  let checked = checked_with(&data, &set, &stops, &|_, _, _| ran(0, ""), &kept, &mut said);
 
   assert_eq!(checked.code, NOT_RUN_EXIT_CODE, "{said:?}");
 }
@@ -503,10 +503,44 @@ fn a_set_of_one_checkout_runs_every_step_past_a_failing_one() {
   let set = members(&data, &[one]);
   let kept = Kept::default();
   let mut said: Vec<String> = Vec::new();
-  let checked = checked_with(&data, &set, &Stop::default(), &|_, _, _| ran(3, ""), &kept, &mut said);
+  let stops = SetStops::default();
+  let checked = checked_with(&data, &set, &stops, &|_, _, _| ran(3, ""), &kept, &mut said);
 
   assert!(said.iter().any(|line| line == "check FAILED: one: first, second"), "{said:?}");
   assert_eq!(checked.code, 1, "{said:?}");
+  assert!(stops.failed.raised() && !stops.set.raised());
+}
+
+// A test step that passes on its second run has not failed, so whoever watches for a failure is not told.
+#[test]
+fn a_test_step_that_passes_once_more_raises_no_failure() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+
+  let set = members(&data, &[cargo_checkout(&dir.path().join("one"))]);
+  let failed_once = "test saves ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\nerror: test failed, to rerun pass `-p one --lib`\nerror: 1 target failed:\n";
+  let passed =
+    "test saves ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n";
+  let runs = AtomicUsize::new(0);
+  let run = |_: &Path, step: &Step, _: &Stop| {
+    if step.name != "cargo test" {
+      return ran(0, "");
+    }
+
+    match runs.fetch_add(1, Ordering::SeqCst) {
+      0 => ran(101, failed_once),
+      _ => ran(0, passed),
+    }
+  };
+  let stops = SetStops::default();
+  let kept = Kept::default();
+  let mut said: Vec<String> = Vec::new();
+  let checked = checked_with(&data, &set, &stops, &run, &kept, &mut said);
+
+  assert_eq!((checked.code, runs.load(Ordering::SeqCst)), (0, 2), "{said:?}");
+  assert!(!stops.failed.raised());
 }
 
 // The workspace's lints and crates' tests run beside a checkout's other steps: each side's step waits until the
@@ -546,7 +580,7 @@ fn a_checkout_s_cargo_steps_run_beside_its_other_steps_and_each_is_logged_whole(
   };
   let kept = Kept::default();
   let mut said: Vec<String> = Vec::new();
-  let checked = checked_with(&data, &set, &Stop::default(), &run, &kept, &mut said);
+  let checked = checked_with(&data, &set, &SetStops::default(), &run, &kept, &mut said);
   let log = std::fs::read_to_string(data.join("set.log")).unwrap();
 
   assert_eq!(checked.code, 0, "{said:?}");
@@ -602,7 +636,7 @@ fn a_failing_step_ends_the_step_running_beside_it() {
   };
   let kept = Kept::default();
   let mut said: Vec<String> = Vec::new();
-  let checked = checked_with(&data, &set, &Stop::default(), &run, &kept, &mut said);
+  let checked = checked_with(&data, &set, &SetStops::default(), &run, &kept, &mut said);
 
   assert_eq!(checked.code, 1, "{said:?}");
   assert!(said.iter().any(|line| line.starts_with("one: stopped beside")), "{said:?}");

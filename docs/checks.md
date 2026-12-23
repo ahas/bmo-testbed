@@ -590,8 +590,9 @@
   wait for a turn is given up, and no further step or checkout starts. A step ended so is said `stopped`, is
   not run again and is not counted as failed, and its checkout ends not run. The last lines name the
   repository of every checkout that failed and every step of it that failed. A set of one checkout runs every
-  step, as the check of one checkout does, so all there is to mend shows at once. A set stopped from outside
-  with nothing failed ends not run, exit code 75.
+  step, as the check of one checkout does, so all there is to mend shows at once. A set stopped from outside,
+  by a consumer that does not build (「The consumer check」) among them, with no failed step of its own ends
+  not run, exit code 75.
 - **Where the settings name a placed machine, it runs there alone** (`docs/boundary.md`, 「Placement」,
   `combined_order`): the whole set goes there as one run, every checkout laid in one bench at the place it
   has under this machine's home, so the checkouts stand there as they stand to one another here and a path
@@ -649,10 +650,18 @@
   consumers take one turn of the wide lane and build one after another, each after those it reads, in one
   build directory (`docs/deploy.md`, 「The Cargo build directory」).
 - **A consumer that does not build fails the check** on a line naming it, the changed repositories and their
-  commits, and the first error with its place; a consumer reading it is not built and is told so. One that
+  commits, and the first error with its place; a consumer reading it is not built and is told so, and no
+  further consumer is built. One that
   does not build before the change either, with the changed repositories at the commits their changes are
   read since, is told on a `notice:` line and blocks nothing. A build ended as silent, and a check that could
   not be made, always fail.
+- **A failure on either side ends the other on this machine.** The moment a step of the set stands failed,
+  in a set of one checkout too, the consumer build under way is ended with everything under it, the waits for
+  the consumers folder and for a turn are given up, and no further consumer is built; a checkout's failed
+  setup and a failed set run elsewhere, once it has ended, do the same. A consumer that does not build, or a
+  consumer check that could not be made, stops the set run by this call as a failed step does. What was ended
+  this way is not counted as failed, and the consumers never built because a check had already failed are
+  named on one `notice:` line.
 - **The record holds the worse of the two:** a checkout's run that passed is written failed where a consumer
   blocks, and not run where the consumers were not all built.
 - A lock the check mends is not committed by it. Once the change is on main, `dependents --locks`

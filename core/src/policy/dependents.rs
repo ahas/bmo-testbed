@@ -34,6 +34,7 @@ pub struct ConsumerWords {
   pub standing: String,
   pub unread: String,
   pub skipped: String,
+  pub unbuilt: String,
   pub already_broken: String,
   pub failed: String,
   pub against: String,

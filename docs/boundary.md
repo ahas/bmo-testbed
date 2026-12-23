@@ -538,7 +538,9 @@ bmo-testbed check dashes <file…> [--write]
   one that the change breaks is a line opening `check FAILED: ` with its name and its first error, and the call
   then ends 1, or 75 where they were not all built. A failing step ends the
   set: what is under way is ended and nothing further starts, a checkout cut so ending not run, while a set
-  of one checkout runs every step. Every line of a checkout's check, its minute line among them,
+  of one checkout runs every step. A failing step of any set also ends the consumer build under way, and a
+  consumer that does not build ends a set run by this call and the consumers left (`docs/checks.md`, 「The
+  consumer check」). Every line of a checkout's check, its minute line among them,
   opens with its repository's name and the last lines name each failed repository and its failed steps; a
   since that is not an ancestor of its checkout's `HEAD` is refused, exit 2. It is never given with `--since`
   or files. Every checkout is set up as the change check sets one up before any step of the set runs. It exits 1
