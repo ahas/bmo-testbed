@@ -230,15 +230,20 @@ pub struct BenchSource<'a> {
   pub laid: Vec<(String, String)>,
 }
 
-// Whether `tree`, laid at `place`, is a checkout of the shared repository laid anywhere but at the place of the
+/// A repository holding shared versions, and the place there of the checkout the registry finds it by.
+#[derive(Clone, PartialEq, Eq)]
+struct SharedCopy {
+  repository: String,
+  place: String,
+}
+
+// Whether `tree`, laid at `place`, is a checkout of a shared repository laid anywhere but at the place of the
 // copy `shared` names the run finds it by: a worker's copy, or the shared copy itself reached through a link
 // that stands at another path, as a borrowed work tree's link into its base checkout does.
-fn another_shared_copy(tree: &Path, place: &str, shared: Option<&(String, String)>) -> bool {
-  let Some((repository, shared_place)) = shared else {
-    return false;
-  };
-
-  place != shared_place && Repository::read(tree).is_ok_and(|read| read.name() == *repository)
+fn another_shared_copy(tree: &Path, place: &str, shared: &[SharedCopy]) -> bool {
+  !shared.is_empty()
+    && Repository::read(tree)
+      .is_ok_and(|read| shared.iter().any(|copy| copy.place != place && read.name() == copy.repository))
 }
 
 /// A tree laid beside the bench at its place under the bench root.
@@ -1626,17 +1631,38 @@ impl MachinePlacement {
   /// Nothing is made ready where the testbed there is not the live testbed release.
   pub fn ready(&self, checkout: &Path, commit: &str, purpose: BenchFor<'_>) -> Result<ReadyBench, String> {
     self.live_there()?;
-    self.made_ready(checkout, commit, purpose, &[])
+    self.made_ready(checkout, commit, purpose, &[], &[])
+  }
+
+  // The checkout the registry finds the shared repository of a declaration by, with the place there it is known
+  // at; none where the declaration names no shared versions.
+  fn shared_copy_of(
+    &self,
+    repo: &Repository,
+    purpose: BenchFor<'_>,
+  ) -> Result<Option<(SharedCopy, Repository)>, String> {
+    let Some(shared) = &repo.declaration.check.shared_versions else {
+      return Ok(None);
+    };
+    let there = shared_checkout(&shared.repository, &process_env())?;
+    let copy = SharedCopy {
+      repository: shared.repository.clone(),
+      place: self.settings.place_of(purpose, &there.root, &self.home),
+    };
+
+    Ok(Some((copy, there)))
   }
 
   // The bench made ready, the release there taken as already compared, no tree laid at or under a place
-  // `benches` names: those are benches of their own, made ready beside it.
+  // `benches` names: those are benches of their own, made ready beside it. `set_copies` are the shared copies
+  // every checkout of a set declares, known to the run beside this checkout's own.
   fn made_ready(
     &self,
     checkout: &Path,
     commit: &str,
     purpose: BenchFor<'_>,
     benches: &[String],
+    set_copies: &[SharedCopy],
   ) -> Result<ReadyBench, String> {
     let remote = reachable_remote(checkout);
     // A deployment's bench lays the trees its commit's workspace names, never the checkout's working tree's
@@ -1652,12 +1678,7 @@ impl MachinePlacement {
     // The shared versions' file as the shared checkout's main holds it, laid over that checkout's copy, since
     // the copy is its working tree and the run there reads the copy as it stands.
     let mut laid = Vec::new();
-    // A checkout of the repository holding the shared versions is that repository, known once by the copy of
-    // the checkout the registry finds: the bench is listed only where it is that copy, so a worker's copy is
-    // never a second checkout giving the name (docs/boundary.md, 「The placed machine」).
-    let mut known_by_its_shared_copy = false;
-    // The repository holding the shared versions and the place there of the checkout the registry finds it by.
-    let mut shared_copy: Option<(String, String)> = None;
+    let mut shared_copies = set_copies.to_vec();
     // The declaration naming the sibling trees and the shared versions is the commit's for a deployment, so an
     // edit standing in the checkout lays nothing a deployment's gate reads (docs/boundary.md, 「The placed
     // machine」).
@@ -1684,20 +1705,21 @@ impl MachinePlacement {
     }
 
     if let Some(repo) = &repo
-      && let Some(shared) = &repo.declaration.check.shared_versions
+      && let Some((copy, there)) = self.shared_copy_of(repo, purpose)?
     {
-      let there = shared_checkout(&shared.repository, &process_env())?;
-      known_by_its_shared_copy = repo.name() == shared.repository;
-      shared_copy =
-        Some((shared.repository.clone(), self.settings.place_of(purpose, &there.root, &self.home)));
       let file = &QUICK_CHECKS.shared_versions.file;
 
-      laid.push((
-        format!("{}/{file}", self.settings.place_of(purpose, &there.root, &self.home)),
-        main_shared_text(&there)?,
-      ));
+      laid.push((format!("{}/{file}", copy.place), main_shared_text(&there)?));
       trees.push(there.root);
+      shared_copies.push(copy);
     }
+
+    // A checkout of a repository holding shared versions is that repository, known once by the copy of the
+    // checkout the registry finds: the bench is listed only where it is that copy, so a worker's copy is never
+    // a second checkout giving the name (docs/boundary.md, 「The placed machine」).
+    let known_by_its_shared_copy = repo
+      .as_ref()
+      .is_some_and(|repo| shared_copies.iter().any(|copy| repo.name() == copy.repository));
 
     trees.sort();
     trees.dedup();
@@ -1710,7 +1732,7 @@ impl MachinePlacement {
       .iter()
       .filter(|_| purpose == BenchFor::Run)
       .map(|tree| (tree, self.settings.place_of(purpose, tree, &self.home)))
-      .filter(|(tree, place)| another_shared_copy(tree, place, shared_copy.as_ref()))
+      .filter(|(tree, place)| another_shared_copy(tree, place, &shared_copies))
       .map(|(_, place)| place)
       .collect();
     let mut trees = trees
@@ -2417,7 +2439,7 @@ impl MachinePlacement {
     let checkout = if found.is_empty() { ask.cwd.clone() } else { PathBuf::from(found) };
     let placed = PlacedRun::stand(ask, &checkout, self.settings.label());
     let commit = git(&checkout, &["rev-parse", "HEAD"]);
-    let bench = match self.made_ready(&checkout, &commit, BenchFor::Run, &[]) {
+    let bench = match self.made_ready(&checkout, &commit, BenchFor::Run, &[], &[]) {
       Ok(bench) => ReadyBench {
         within: place_in_checkout(&ask.cwd),
         ..bench
@@ -2513,11 +2535,20 @@ impl MachinePlacement {
       .map(|checkout| self.settings.place_of(BenchFor::Run, checkout, &self.home))
       .collect();
     let mut benches = Vec::with_capacity(ask.checkouts.len());
+    let mut shared_copies: Vec<SharedCopy> = Vec::new();
+
+    for repo in ask.checkouts.iter().filter_map(|checkout| Repository::read(checkout).ok()) {
+      match self.shared_copy_of(&repo, BenchFor::Run) {
+        Ok(Some((copy, _))) if !shared_copies.contains(&copy) => shared_copies.push(copy),
+        Ok(_) => {}
+        Err(said) => return self.passed_unready(&said),
+      }
+    }
 
     for checkout in ask.checkouts {
       let commit = git(checkout, &["rev-parse", "HEAD"]);
 
-      match self.made_ready(checkout, &commit, BenchFor::Run, &places) {
+      match self.made_ready(checkout, &commit, BenchFor::Run, &places, &shared_copies) {
         Ok(bench) => benches.push(bench),
         Err(said) => return self.passed_unready(&said),
       }

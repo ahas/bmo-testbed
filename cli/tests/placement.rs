@@ -3539,6 +3539,62 @@ fn a_set_of_checkouts_is_placed_as_one_run_laid_as_here_and_waits_in_a_full_plac
   );
 }
 
+// "A checkout of the repository holding the shared versions that any checkout of the set declares is known once,
+// by the registry's copy": a worker's copy that only an undeclaring checkout reads is laid and not listed, while
+// a second repository registered under the name is still refused.
+#[test]
+fn a_set_knows_the_shared_repository_by_one_copy_whichever_checkout_declares_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let shared = dir.join("shared");
+  let copy = dir.join("shared-w2");
+  let other = dir.join("other");
+  let alpha = dir.join("alpha");
+  let beta = dir.join("beta");
+  let registry = dir.join("testbed/checkouts.toml");
+  let set = ["check", "--checkout", ".", "--checkout", "../beta"];
+  let (ssh, lines) = set_ssh(&dir, "exit 1", 0);
+
+  settle(&dir, &ssh, "stand");
+  checkout(&shared, "testbed = 0\nname = \"shared-base\"\n");
+  std::fs::write(shared.join("shared-versions.toml"), "[snapshot]\nrt = \"1.0.0\"\n").unwrap();
+  git(&shared, &["add", "."]);
+  git(&shared, &["commit", "-q", "-m", "pin"]);
+  git(&shared, &["worktree", "add", "-q", "--detach", &copy.to_string_lossy()]);
+  checkout(&alpha, "testbed = 0\n\n[test]\nsibling_trees = [\"../shared-w2\"]\n");
+  checkout(&beta, "testbed = 0\n\n[check.shared_versions]\nrepository = \"shared-base\"\n");
+  std::fs::create_dir_all(dir.join("testbed")).unwrap();
+  std::fs::write(&registry, format!("checkouts = [{:?}]\n", shared.to_string_lossy())).unwrap();
+
+  let done = on_machine(&alpha, &dir, &set);
+  let handed = std::fs::read_to_string(&lines).expect("the set was placed");
+  let words = shlex::split(handed.lines().last().unwrap()).unwrap();
+  let known: Vec<&str> = words
+    .windows(2)
+    .filter(|pair| pair[0] == "--checkout")
+    .map(|pair| pair[1].as_str())
+    .collect();
+  let there = |name: &str| dir.join("bench").join(name).to_string_lossy().into_owned();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(known.contains(&there("shared").as_str()), "{known:?}");
+  assert!(!known.contains(&there("shared-w2").as_str()), "{known:?}");
+  assert!(dir.join("bench/shared-w2/testbed.toml").is_file(), "the build reads the worker's copy");
+
+  checkout(&other, "testbed = 0\nname = \"shared-base\"\n");
+  std::fs::write(
+    &registry,
+    format!("checkouts = [{:?}, {:?}]\n", shared.to_string_lossy(), other.to_string_lossy()),
+  )
+  .unwrap();
+
+  let refused = on_machine(&alpha, &dir, &set);
+
+  assert_ne!(refused.code, 0, "{}\n{}", refused.out, refused.err);
+  assert!(refused.out.contains("more than one checkout"), "{}\n{}", refused.out, refused.err);
+  assert_eq!(std::fs::read_to_string(&lines).unwrap(), handed, "nothing more was placed");
+}
+
 // "a change check over several checkouts placed elsewhere is also written on the machine that placed it, one
 // kind-`check` run per checkout, as it ended there"
 #[test]

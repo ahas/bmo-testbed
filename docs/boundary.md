@@ -1469,7 +1469,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   copied over it. A checkout with a setup line, a project to install or a `[test].setup` step, has its setup
   run in its own bench through the `placed` verb's `--setup`; the set then runs through the `placed` verb in the first
   checkout's bench, as the testbed's change check there over every checkout by its path from that bench,
-  knowing every bench and tree laid. It stands here as one placed run, under the first checkout.
+  knowing every bench and tree laid, but that a shared repository any checkout of the set declares is known
+  once, by the registry's copy: another copy of it is among the run's checkouts for none of them, whichever
+  reads it (「The placed machine」). It stands here as one placed run, under the first checkout.
 - **In the crates the placement is a trait** in `core` with two methods. The first is asked with the run's
   words and lane and answers here or elsewhere with an exit code; the local placement, always here, is the
   default, the placement kept here by a variable says so and answers here, and the placed machine, which
@@ -1583,7 +1585,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   itself reached by another path, as a borrowed work tree's link into its base checkout is, is laid where the
   build reads it and is not among the checkouts either. A worker's copy of that repository
   therefore reads the file as the primary checkout's main branch holds it, as it does here, and is never a
-  second checkout declaring the name. A step that fails ends the run as
+  second checkout declaring the name. Over several checkouts sent together, the shared repositories any of them
+  declares hold for every bench and tree of the set. A step that fails ends the run as
   not run, exit code 75, with a line naming the step and what it said.
 - **A deployment's bench stands apart** from every run's and from every other repository's deployment:
   its checkout and each tree laid beside it stand under the folder of the deployed repository's name
