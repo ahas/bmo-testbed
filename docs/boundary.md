@@ -96,6 +96,8 @@ bmo-testbed placed [--setup] [--tied] [--checkout <path>…] [--dir <path>] -- <
   naming it. It then
   runs the words as a command of its own, with `BMO_TESTBED_PLACED` set so the run is never placed
   again, and ends with that command's exit code; the command's output is this verb's.
+- **The setup steps and the command search this binary's own folder first:** the `PATH` they are handed is
+  that folder ahead of the one the verb was started with, so `bmo-testbed` named there is the running one.
 - **`--dir` names the folder of the bench the command runs in,** from the bench's top with `/` between its
   parts: the folder the caller was started in, from its checkout's top. The setup steps still run at the
   bench's top. Where the bench holds no such folder, nothing runs and the verb exits 2 on a line naming

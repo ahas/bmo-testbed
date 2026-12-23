@@ -228,6 +228,16 @@ fn watched(command: &mut Command, what: &str, silence: Silence) -> Option<i32> {
   }
 }
 
+// This process's search path with the running binary's own folder ahead of it.
+fn own_folder_first() -> Result<OsString, String> {
+  let binary = std::env::current_exe().map_err(|error| error.to_string())?;
+  let inherited = std::env::var_os("PATH").filter(|path| !path.is_empty());
+  let folders = binary.parent().map(Path::to_path_buf).into_iter();
+
+  std::env::join_paths(folders.chain(inherited.iter().flat_map(std::env::split_paths)))
+    .map_err(|error| error.to_string())
+}
+
 /// The far side of a placed run (docs/boundary.md, 「`placed`」): the checkout's setup where asked, then the
 /// words run as a command of their own in the folder `--dir` names, marked so the run is never placed again,
 /// each watched for the bench's silence; its code, or the refusal said where the bench holds no such folder.
@@ -258,8 +268,15 @@ fn placed(args: PlacedArgs) -> u8 {
     }
   };
   let _taken_away = registry.clone().map(TakenAway);
+  let search_path = match own_folder_first() {
+    Ok(search_path) => search_path,
+    Err(why) => {
+      eprintln!("{why}");
+      return NOT_RUN_EXIT_CODE;
+    }
+  };
   let handed = |command: &mut Command| {
-    command.env(PLACED_VARIABLE, "1");
+    command.env(PLACED_VARIABLE, "1").env("PATH", &search_path);
 
     if let Some(file) = &registry {
       command.env(CHECKOUTS_VARIABLE, file);

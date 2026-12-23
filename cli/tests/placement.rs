@@ -3897,3 +3897,29 @@ fn an_even_placement_goes_to_the_least_full_machine_of_its_order() {
     Some(Ordered::Here)
   );
 }
+
+// "the `PATH` they are handed is that folder ahead of the one the verb was started with"
+#[test]
+fn the_placed_verb_s_setup_and_command_find_the_running_testbed_ahead_of_another() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let other = dir.join("other");
+  let in_setup = dir.join("in-setup");
+  let setup = format!("command -v bmo-testbed > {}", in_setup.display());
+
+  std::fs::create_dir_all(&other).unwrap();
+  install("#!/bin/sh\n", &other.join("bmo-testbed"));
+  checkout(&repo, &format!("testbed = 0\n\n[test]\nsetup = [{setup:?}]\n"));
+
+  let done = ran(
+    testbed(&repo, &dir, &["placed", "--setup", "--", "sh", "-c", "command -v bmo-testbed"])
+      .env("PATH", format!("{}:/usr/bin:/bin", other.display())),
+  );
+  let running = std::fs::canonicalize(env!("CARGO_BIN_EXE_bmo-testbed")).unwrap();
+  let found = |said: &str| std::fs::canonicalize(said.trim()).unwrap();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(found(&std::fs::read_to_string(&in_setup).unwrap()), running);
+  assert_eq!(found(done.out.lines().last().unwrap()), running);
+}
