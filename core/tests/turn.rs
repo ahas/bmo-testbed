@@ -620,6 +620,34 @@ fn a_number_taken_up_by_a_later_process_does_not_hand_its_held_turn_to_it() {
   assert!(matches!(take_turn(&ask(&lock, env)), TestbedTurn::Inside { .. }));
 }
 
+// "It gives way where the first unseated ticket of the other lane asked ahead of it and that lane has a seat
+// free"
+#[test]
+fn a_command_gives_way_to_the_other_lane_s_earlier_waiter_only_while_that_lane_has_a_seat_free() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let me = i64::from(std::process::id());
+  let asked = now_ms();
+  let entry = entry_on(me, asked, own_process_mark());
+  let mut env = seated(1, 4);
+
+  env.insert("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into_owned());
+  stand_ticket(&lock, asked, 1, me, &entry_words(&entry));
+
+  let narrow = {
+    let lock = lock.clone();
+
+    std::thread::spawn(move || in_lane(&lock, Lane::Narrow, env))
+  };
+
+  a_while();
+  assert!(!narrow.is_finished(), "the wide lane's waiter asked first and has a seat free");
+
+  stand_holder(&lock, &entry);
+
+  assert!(narrow.join().unwrap().had());
+}
+
 // "whoever reads a lane takes the tickets of gone processes away as it reads them"
 #[test]
 fn a_ticket_whose_process_is_gone_is_taken_out_of_the_line() {
