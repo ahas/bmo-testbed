@@ -211,6 +211,9 @@ fn the_line_saying_the_machine_was_reached_is_not_passed_on() {
 
   assert_eq!(done.code, 7, "{}\n{}", done.out, done.err);
   assert!(!done.err.contains(&LANES.placed.reached_there), "{}", done.err);
+  // The run ended there: it neither broke nor fell back to this machine.
+  assert!(done.err.contains("running on machine-2"), "{}", done.err);
+  assert!(!done.out.contains(&LANES.placed.broken), "{}", done.out);
 }
 
 #[test]

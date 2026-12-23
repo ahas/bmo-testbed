@@ -1640,8 +1640,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **The run is then one `ssh` command:** the testbed binary there, in the bench, asked the `placed`
   verb with the words. Its standard error is this run's standard error, its standard output its one
   result line, and its exit code this run's exit code. The caller passes both on as they come, but for
-  the lines saying the run's turn there came and naming its log there (「A run placed elsewhere stands here
-  too」), touching the file
+  the line saying the run reached the machine and the lines saying its turn there came and naming its log
+  there (「A run placed elsewhere stands here too」), touching the file
   its own holder handed it in `BMO_TESTBED_HEARD` while they do; ending a silent command is the `placed`
   verb's there.
 - **A failing log kept there comes back.** Each line of either stream that is a change check's `failing log
