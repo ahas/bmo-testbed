@@ -736,11 +736,9 @@ fn a_project_whose_manifest_names_no_check_script_fails_its_step_with_why() {
 
   let planned = plan(&repo(root), &files(&["bare/page.ts"])).unwrap();
   let step = planned.steps.iter().find(|step| step.name == "bare/ check").unwrap();
-  let done = run_step(root, step, &Stop::default());
-
   assert_eq!(step.step.lane, None, "a step only saying why stands in no line");
 
-  let done = run_step(root, step);
+  let done = run_step(root, step, &Stop::default());
 
   assert_ne!(done.code, 0);
   assert_eq!(done.output.trim(), fill_marks(&SUITE.file.no_check, &[("script", "check")]));
