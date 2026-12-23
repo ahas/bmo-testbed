@@ -619,7 +619,16 @@ fn the_locks_are_cargos_own_build_lock_and_one_a_build_holds_is_passed_over_with
   drop(locks);
   drop(building);
 
-  assert_eq!(take_prune_locks(&root).held, HashSet::from([debug, release]));
+  // A child another test's thread forks holds this process's lock files until it execs, so the release is
+  // waited for, with a bound.
+  let both = HashSet::from([debug, release]);
+  let deadline = SystemTime::now() + Duration::from_secs(10);
+
+  while take_prune_locks(&root).held != both && SystemTime::now() < deadline {
+    std::thread::sleep(Duration::from_millis(10));
+  }
+
+  assert_eq!(take_prune_locks(&root).held, both);
 }
 
 #[test]

@@ -535,8 +535,9 @@
   - The quick checks run wherever anything does, and nothing runs where nothing differs and the pass left no
     browser file out. A browser file it left out runs whatever differs.
   - Where a tree outside moved, or cannot be told, the change's Cargo steps run whole.
-  - Where the declaration, a test language's root configuration or anything under `.cargo/` differs, the change
-    is checked whole.
+  - Where the declaration, a test language's root configuration or the Cargo workspace's own (its root
+    manifest and lockfile, its toolchain, format and lint files, anything under `.cargo/`) differs, the change is
+    checked whole.
   - The heading names the passed commit. `--whole` checks every change whole.
   - A set placed on another machine is narrowed by what the placing machine read, handed on with it; a placed
     machine handed nothing, or too much to hand on, checks whole.

@@ -1534,8 +1534,8 @@ fn a_failed_browser_file_runs_once_more_as_it_ran() {
   assert!(record.contains("screen.test.ts"), "{record}");
 }
 
-// What the narrowed recheck holds after main moved: changes that could break together are checked together, and
-// what every step stands on forces the whole check.
+// What the narrowed recheck holds after main moved. A change in a dependency with main moved in its dependent is
+// compiled over the dependent and tests neither, as a whole check of the change would not either.
 #[test]
 fn a_recheck_after_main_moved_reaches_what_could_break_together() {
   let dir = service_checkout();
@@ -1563,8 +1563,32 @@ fn a_recheck_after_main_moved_reaches_what_could_break_together() {
   assert!(above.touched.tested_crates.is_empty());
   assert!(above.partial);
 
-  // A new edge from either side is read off the tree as it stands: a moved manifest reaches its crate.
-  assert_eq!(over(&["part/src/lib.rs"], &["part/Cargo.toml"]).touched.tested_crates, ["part"]);
+  // A new edge is read off the tree as it stands: a member that comes to stand on a moved crate is tested.
+  let manifest = |dependencies: &str| {
+    let text =
+      format!("[package]\nname = \"other\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{dependencies}");
+
+    write(dir.path(), "other/Cargo.toml", &text);
+  };
+  let root = std::fs::read_to_string(dir.path().join("Cargo.toml")).unwrap();
+
+  write(
+    dir.path(),
+    "Cargo.toml",
+    &root.replace("members = [\"part\"]", "members = [\"part\", \"other\"]"),
+  );
+  write(dir.path(), "other/src/lib.rs", "pub fn two() -> u8 {\n  2\n}\n");
+  manifest("");
+
+  let apart = over(&["other/src/lib.rs"], &["part/src/lib.rs"]);
+
+  assert!(apart.touched.tested_crates.is_empty(), "{:?}", apart.touched);
+
+  manifest("\n[dependencies]\npart = { path = \"../part\" }\n");
+
+  let joined = over(&["other/src/lib.rs"], &["part/src/lib.rs"]);
+
+  assert_eq!(joined.touched.tested_crates, ["other"]);
 
   let change = ["src/lib.rs"];
   let unnarrowed = SetAsking {

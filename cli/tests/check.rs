@@ -842,3 +842,51 @@ fn a_check_narrowed_by_a_pass_keeps_no_time_and_is_held_to_none() {
   assert!(!narrowed.contains("against"), "{narrowed}");
   assert_eq!(kept(), 1);
 }
+
+// A library beside the checkout that the build reads by a path counts as moved once its repository does.
+#[test]
+fn a_moved_sibling_library_owes_the_steps_again() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let (alpha, beta) = (dir.join("alpha"), dir.join("beta"));
+  let data = dir.join("data");
+  let manifest = |name: &str, more: &str| {
+    format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{more}")
+  };
+
+  set_checkout(&beta, "testbed = 0\nname = \"beta\"\n");
+  set_checkout(
+    &alpha,
+    "testbed = 0\nname = \"alpha\"\n\n[[check.step]]\nid = \"alpha-step\"\ncommand = \"true\"\n",
+  );
+
+  for (root, name, more) in [
+    (&beta, "beta", ""),
+    (&alpha, "alpha", "\n[dependencies]\nbeta = { path = \"../beta\" }\n"),
+  ] {
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/lib.rs"), "").unwrap();
+    std::fs::write(root.join("Cargo.toml"), manifest(name, more)).unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "a package"]);
+  }
+
+  let checked = || {
+    let done = ran(&mut testbed(&alpha, &data, &["check", "--checkout", ".@HEAD"]));
+
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    done.out
+  };
+
+  assert!(checked().contains("ok alpha-step"));
+
+  let still = checked();
+
+  assert!(!still.contains("ok alpha-step"), "{still}");
+
+  git(&beta, &["commit", "-q", "--allow-empty", "-m", "moved"]);
+
+  let moved = checked();
+
+  assert!(moved.contains("ok alpha-step"), "{moved}");
+}
