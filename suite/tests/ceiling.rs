@@ -6,19 +6,21 @@
 use std::collections::HashMap;
 use std::fs::{File, FileTimes};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::{Duration, UNIX_EPOCH};
 
+use bmo_testbed_core::close_line::{CloseLineAsk, close_line_path, read_close_line, take_close_line};
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_suite::ceiling::{
   CEILING_VARIABLE, Ceiling, CeilingPlan, CeilingSetting, DEPLOYMENT_CEILING_VARIABLE, Enforcement, HeldBy,
   Holder, Keepers,
 };
-use bmo_testbed_suite::crates::{CHECKOUT_RECORD_NAME, DEPLOYMENT_MARK_NAME};
+use bmo_testbed_suite::crates::{CHECKOUT_RECORD_NAME, DEPLOYMENT_MARK_NAME, checkout_target_name};
 use bmo_testbed_suite::prune::{HOUR_MS, directory_bytes, disk_free_bytes, take_prune_locks};
 use bmo_testbed_suite::superseded::CARGO_BUILD_LOCK_NAME;
 
-use crate::stand::now;
+use crate::stand::{git, now};
 
 const GIGABYTE: u64 = 1_000_000_000;
 
@@ -397,6 +399,82 @@ fn a_checkout_whose_command_holds_the_turn_stays_however_long_ago_it_was_read() 
   );
 }
 
+// A ticket stood in a lock's queue for a process of the test's own, which is how a waiter other than this
+// process stands there.
+fn stand_waiter(lock: &Path, checkout: &Path, waiter: u32) {
+  let queue = PathBuf::from(format!("{}.queue", lock.display()));
+  let entry = serde_json::json!({
+    "checkout": checkout, "command": "check", "asked": now(), "pid": waiter,
+  });
+
+  std::fs::create_dir_all(&queue).unwrap();
+  std::fs::write(queue.join(format!("{:015}-000001-{waiter}", now())), entry.to_string()).unwrap();
+}
+
+// "It never removes ... the directory of a checkout whose command ... waits for one; the directory of a checkout
+// whose close holds or waits for its repository's close line": over its ceiling, the holder's, the close line
+// waiter's and the turn waiter's stay, and only the idle checkout's goes.
+#[test]
+fn the_checkouts_in_a_close_line_or_waiting_for_the_turn_stay_and_only_the_idle_one_goes() {
+  let scratch = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(scratch.path()).unwrap();
+  let (root, data) = (dir.join("build"), dir.join("data"));
+  let lane = dir.join("lane.lock");
+  let env = HashMap::from([("BMO_TESTBED_LOCK".to_owned(), lane.to_string_lossy().into_owned())]);
+  let built_in: Vec<_> = ["holding", "lined", "waiting", "idle"]
+    .into_iter()
+    .zip(0..)
+    .map(|(name, at)| {
+      let checkout = dir.join(name);
+
+      std::fs::create_dir_all(&checkout).unwrap();
+      git(&checkout, &["init", "-q"]);
+
+      let name = checkout_target_name(&checkout);
+      let units = checkout_of(&root, &name, at * 2 + 1, 2, now() - HOUR_MS, false);
+
+      (checkout, root.join("checkouts").join(name), units)
+    })
+    .collect();
+  let line = close_line_path(&data, &built_in[0].0).unwrap();
+
+  std::fs::create_dir_all(line.parent().unwrap()).unwrap();
+
+  let held = take_close_line(&CloseLineAsk {
+    path: line.clone(),
+    env: HashMap::new(),
+    checkout: built_in[0].0.to_string_lossy().into_owned(),
+    say: &|_| {},
+    notice_seconds: None,
+    poll: None,
+    watch: false,
+  })
+  .unwrap();
+  let mut waiter = Command::new("sleep").arg("30").stdin(Stdio::null()).spawn().unwrap();
+
+  // Stood after the sleeper started, so the moment in the ticket's name is its own.
+  stand_waiter(&line, &built_in[1].0, waiter.id());
+  stand_waiter(&lane, &built_in[2].0, waiter.id());
+  assert_eq!(read_close_line(&line).waiting.len(), 1);
+
+  let keepers = Keepers::read(&root, &env, &data, None, &[]);
+  let enforcement = enforce(&root, 0, &keepers, true);
+
+  let _ = waiter.kill();
+  let _ = waiter.wait();
+  drop(held);
+
+  assert!(enforcement.over(), "{enforcement:?}");
+  assert!(built_in[..3].iter().all(|(_, _, units)| units.iter().all(|one| all_exist(one))));
+  assert!(built_in[3].2.iter().all(|one| none_exist(one)));
+
+  let held_by: HashMap<_, _> = enforcement.holders.iter().map(|holder| (&holder.path, holder.by)).collect();
+
+  assert_eq!(held_by[&built_in[0].1], HeldBy::CloseLine);
+  assert_eq!(held_by[&built_in[1].1], HeldBy::CloseLine);
+  assert_eq!(held_by[&built_in[2].1], HeldBy::Turn);
+}
+
 // "BMO_CARGO_TARGET_DEPLOYMENT_CEILING_GB ... the prune policy's where the environment names no positive whole
 // number. The policy's is 0, which sets none"
 #[test]
@@ -447,7 +525,7 @@ fn a_unit_in_a_profile_directory_whose_lock_the_prune_does_not_hold_stays_and_is
   let built = built(scratch.path());
   let held_profile = built.root.join("checkouts").join("b-0123456789ab").join("debug");
   let locks = take_prune_locks(&built.root);
-  let mut keepers = Keepers::read(&built.root, Some(&locks.held), &[]);
+  let mut keepers = Keepers::read(&built.root, &HashMap::new(), scratch.path(), Some(&locks.held), &[]);
 
   // A build holds checkout `b`'s lock: the prune took every other.
   assert!(keepers.locked.as_mut().unwrap().remove(&held_profile));

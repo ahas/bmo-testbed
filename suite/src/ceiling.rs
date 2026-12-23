@@ -12,10 +12,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
+use bmo_testbed_core::close_line::close_line_checkouts;
 use bmo_testbed_core::declaration::root_of;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
-use bmo_testbed_core::turn::{Env, Lane, leading_number, lock_path, process_env, read_queue};
+use bmo_testbed_core::turn::{Env, Lane, leading_number, lock_path, read_queue};
 
 use crate::crates::is_deployment_checkout;
 use crate::prune::{
@@ -108,8 +109,10 @@ pub enum HeldBy {
   Deployment,
   /// A program built in the directory is running.
   Program,
-  /// A command run in the checkout holds a seat of the machine's turn.
+  /// A command run in the checkout holds a seat of the machine's turn or waits for one.
   Turn,
+  /// A close of the checkout holds its repository's close line or waits for it.
+  CloseLine,
 }
 
 impl HeldBy {
@@ -120,6 +123,7 @@ impl HeldBy {
       Self::Deployment => "deployment",
       Self::Program => "program",
       Self::Turn => "turn",
+      Self::CloseLine => "close-line",
     }
   }
 
@@ -132,6 +136,7 @@ impl HeldBy {
       Self::Deployment => &said.by_deployment,
       Self::Program => &said.by_program,
       Self::Turn => &said.by_turn,
+      Self::CloseLine => &said.by_close_line,
     }
   }
 }
@@ -156,28 +161,37 @@ pub struct Keepers {
   /// The executables of the running processes.
   pub running: Vec<PathBuf>,
   /// The directories under the build root's `checkouts/` of the checkouts whose command holds a seat of the
-  /// machine's turn: a suite's test binaries stand there from its build until its last crate has run.
+  /// machine's turn or waits for one: a suite's test binaries stand there from its build until its last crate
+  /// has run, and a close's check waits its turn over the build it will run on.
   pub turns: HashSet<PathBuf>,
+  /// The directories under the build root's `checkouts/` of the checkouts standing in a close line.
+  pub closing: HashSet<PathBuf>,
 }
 
 impl Keepers {
   /// What keeps output in the build directory at `root`: the profile directories outside `locked`, none where
   /// none is given; the directories of the checkouts and build trees `deploying` names;
-  /// every program running; and the checkouts of every command holding a seat of the machine's turn.
-  pub fn read(root: &Path, locked: Option<&HashSet<PathBuf>>, deploying: &[PathBuf]) -> Self {
-    let env = process_env();
-    let turns: Vec<PathBuf> = Lane::ALL
-      .iter()
-      .flat_map(|lane| read_queue(&lock_path(&env, *lane)).holders)
-      .filter(|holder| !holder.checkout.is_empty())
-      .filter_map(|holder| root_of(Path::new(&holder.checkout)))
-      .collect();
+  /// every program running; the checkouts of every command holding or waiting for the machine's turn as `env`
+  /// finds its lanes; and the checkouts standing in a close line under `data_root`.
+  pub fn read(
+    root: &Path,
+    env: &Env,
+    data_root: &Path,
+    locked: Option<&HashSet<PathBuf>>,
+    deploying: &[PathBuf],
+  ) -> Self {
+    let turns = Lane::ALL.iter().flat_map(|lane| {
+      let queue = read_queue(&lock_path(env, *lane));
+
+      queue.holders.into_iter().chain(queue.waiting).map(|entry| entry.checkout)
+    });
 
     Self {
       locked: locked.cloned(),
       deploying: checkout_dirs(root, deploying),
       running: processes().into_iter().filter_map(|process| process.exe).collect(),
-      turns: checkout_dirs(root, &turns),
+      turns: build_dirs_of(root, turns),
+      closing: build_dirs_of(root, close_line_checkouts(data_root)),
     }
   }
 
@@ -200,12 +214,27 @@ impl Keepers {
       return Some((dir.clone(), HeldBy::Turn));
     }
 
+    if self.closing.contains(dir) {
+      return Some((dir.clone(), HeldBy::CloseLine));
+    }
+
     self
       .running
       .iter()
       .any(|exe| exe.starts_with(dir))
       .then(|| (dir.clone(), HeldBy::Program))
   }
+}
+
+// The directories under the build root that the checkouts these paths stand in build in.
+fn build_dirs_of(root: &Path, paths: impl IntoIterator<Item = String>) -> HashSet<PathBuf> {
+  let checkouts: Vec<PathBuf> = paths
+    .into_iter()
+    .filter(|path| !path.is_empty())
+    .filter_map(|path| root_of(Path::new(&path)))
+    .collect();
+
+  checkout_dirs(root, &checkouts)
 }
 
 /// One file as the enforcement counts it: its inode, how many links it has and its allocated size.

@@ -235,6 +235,7 @@ pub struct PruneWords {
   pub by_deployment: String,
   pub by_program: String,
   pub by_turn: String,
+  pub by_close_line: String,
   pub build_heading: String,
   pub build_counts: String,
   pub build_not_removed: String,

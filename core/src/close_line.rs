@@ -151,6 +151,25 @@ pub fn read_close_line(path: &Path) -> CloseLine {
   CloseLine { holder, waiting }
 }
 
+/// The checkouts standing in any close line under a data root, holding it or waiting for it. A line's lock file
+/// name is cut from the front, so a close line is told by entries that read as one and name a checkout.
+pub fn close_line_checkouts(data_root: &Path) -> Vec<String> {
+  let Ok(locks) = std::fs::read_dir(data_root.join("locks")) else { return Vec::new() };
+
+  locks
+    .filter_map(Result::ok)
+    .map(|lock| lock.path())
+    .filter(|path| path.extension().is_some_and(|extension| extension == "lock"))
+    .flat_map(|path| {
+      let line = read_close_line(&path);
+
+      line.holder.into_iter().chain(line.waiting)
+    })
+    .map(|entry| entry.checkout)
+    .filter(|checkout| !checkout.is_empty())
+    .collect()
+}
+
 /// The line had, let go when dropped: its record taken away, the watch on its harness stopped, the lock let go.
 pub struct CloseTurn {
   pub waited_seconds: f64,

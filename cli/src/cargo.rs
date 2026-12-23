@@ -363,7 +363,7 @@ fn prune_shared(
 
     // The enforcement plans as though the prune held every build lock.
     if !args.all {
-      let keepers = Keepers::read(root, None, &building);
+      let keepers = Keepers::read(root, &process_env(), &data_root(), None, &building);
 
       out.extend(said_of_ceiling(&ceiling_plan(&planned, now).enforce(&keepers, false), &said.dry));
     }
@@ -388,8 +388,10 @@ fn prune_shared(
 
   planned.apply();
 
-  let enforcement =
-    enforcing.map(|enforcing| enforcing.enforce(&Keepers::read(root, Some(&locks.held), &building), true));
+  let enforcement = enforcing.map(|enforcing| {
+    enforcing
+      .enforce(&Keepers::read(root, &process_env(), &data_root(), Some(&locks.held), &building), true)
+  });
 
   drop(locks);
 
