@@ -1554,8 +1554,9 @@ flowchart TD
     build locks its builds hold, and between two of its builds the ceiling may take from it last.
 - **A timed prune that leaves the directory over its ceiling** sends a `cargo-target-over-ceiling` event
   naming what holds what is left: a profile directory a build's lock holds, a checkout's directory a running
-  deployment builds in, or one a program built there runs from, each with about how much disk it holds. A
-  dry run sends nothing.
+  deployment builds in, one a program built there runs from, one whose command holds or waits for the
+  machine's turn, or one whose close stands in a close line, each with about how much disk it holds. A dry
+  run sends nothing.
   - **It goes out once each time the directory comes to stand over, and again each due span it stays
     over,** two hours, not at every run of a timer that reads the directory every five minutes. When it last
     went out is the modification time of a third mark at the build root, written as it is sent. A prune that
