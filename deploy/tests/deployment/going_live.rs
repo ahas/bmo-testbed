@@ -1,6 +1,7 @@
 //! A commit that goes live with its `bot` service restarted and watched, and, once live, the testbed the placed
 //! machine runs brought to the release, a machine that does not take it leaving the deployment live with a
-//! warning.
+//! warning. What may not be deployed is refused with nothing changed, a commit held only on this machine excepted,
+//! which goes live with a warning once the run asks for it.
 
 use super::*;
 

@@ -1,5 +1,6 @@
 //! A set of checkouts placed as one run, laid as here: waiting in a full placed machine, turned away by a loaded
-//! one and checked where it was started, and run here where no placed machine is named.
+//! one and checked where it was started, and run here where no placed machine is named; and every command there
+//! asking the connection to keep answering.
 
 use super::*;
 

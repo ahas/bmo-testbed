@@ -1,6 +1,6 @@
-//! What may not be deployed is refused with nothing changed, a commit held only on this machine excepted, which
-//! goes live with a warning once the run asks for it; a gate or a build that fails puts nothing live; and a
-//! service that does not come up is rolled back onto the release before.
+//! A gate or a build that fails puts nothing live, and a service that does not come up is rolled back onto the
+//! release before; beside them what a workspace's release build covers, a declared quiet read to no effect, and a
+//! major change running the dependents.
 
 use super::*;
 

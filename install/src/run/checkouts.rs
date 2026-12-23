@@ -12,8 +12,7 @@ use super::{
 use crate::declaration::{InstallDeclaration, Read};
 use crate::line::Status;
 use crate::machine::Machine;
-use crate::presets::FILE as PRESETS_FILE;
-use crate::presets::{PresetsFile, Refused, Resolved};
+use crate::presets::{FILE as PRESETS_FILE, PresetsFile, Refused, Resolved};
 use crate::template::Source;
 
 impl Install<'_> {

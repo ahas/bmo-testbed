@@ -10,8 +10,7 @@ use super::{Install, Outcome, PORTS_FILE, Unit, input_variable, mark, quoted, st
 use crate::declaration::InstallDeclaration;
 use crate::line::{Line, Status};
 use crate::machine::Ran;
-use crate::presets::FILE as PRESETS_FILE;
-use crate::presets::PresetsFile;
+use crate::presets::{FILE as PRESETS_FILE, PresetsFile};
 use crate::template::{Source, Values};
 
 impl Install<'_> {

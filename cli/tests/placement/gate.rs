@@ -1,6 +1,7 @@
 //! The deployment's gate and build on the placed machine: the deployed commit judged, a failed suite's log brought
 //! here, and `broken` answered for a machine out of reach or a connection that breaks, whether or not the work
-//! began there.
+//! began there. A dirty working checkout is left out of the judgement, and the work comes here where the order
+//! names this machine and the placed one is away.
 
 use super::*;
 

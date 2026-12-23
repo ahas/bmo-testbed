@@ -1,7 +1,8 @@
 //! A run while it lasts on the placed machine: standing in its lane here, running once the far side says its turn
 //! came, that line read and not passed on, a run whose environment sets a variable its declaration names as this
 //! machine's kept here, and the `placed` verb there passing its command's output on, telling its own holder while
-//! it comes and ending it whole once it falls silent for the declared limit.
+//! it comes and ending it whole once it falls silent for the declared limit; and a caller keeping its place in the
+//! line there.
 
 use super::*;
 
