@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::outage::{Outage, ReleaseFailure};
+use super::shared_answer::Answer;
 use super::{MachinePlacement, far_path, laid_over, said, succeeded};
 
 /// The lock every bringing of the placed machine's testbed to a release holds, under the data root's `locks/`.
@@ -128,7 +129,7 @@ impl MachinePlacement {
   }
 
   // The `built-from` beside the testbed binary there.
-  fn far_built_from_file(&self) -> String {
+  pub(super) fn far_built_from_file(&self) -> String {
     Path::new(&self.settings.testbed)
       .with_file_name(BUILT_FROM)
       .to_string_lossy()
@@ -238,7 +239,7 @@ impl MachinePlacement {
     lay(&binary.with_file_name(BUILT_FROM), &far_built_from, None)?;
 
     match self.far_built_from() {
-      Ok(far) if far == commit => {}
+      Ok(far) if far == commit => self.drop_shared_answer(),
       Ok(far) => {
         return Err(fill_marks(&words.testbed_other, &[("far", &short(&far)), ("live", &short(commit))]));
       }
@@ -390,31 +391,20 @@ impl MachinePlacement {
     });
   }
 
-  /// The machine as `status` reads it: asked over `ssh` for the `built-from` beside its testbed, the connection
-  /// given the policy's seconds to come up, and compared with the live testbed release.
+  /// The machine as `status` reads it: its answer about the `built-from` beside its testbed, shared for a short
+  /// while, compared with the live testbed release read now.
   pub fn state(&self) -> MachineState {
-    let (program, options) = self.ssh_program();
-    let read = std::process::Command::new(program)
-      .args(options)
-      .args(["-o", &format!("ConnectTimeout={}", LANES.connection.connect_seconds)])
-      .arg(self.settings.destination())
-      .arg(format!("cat {}", far_path(&self.far_built_from_file())))
-      .stdin(std::process::Stdio::null())
-      .output();
-    // `ssh` ends with 255 of its own where it could not reach the machine; any other end is the machine's answer.
-    let reached = read.as_ref().is_ok_and(|done| done.status.code() != Some(255));
-    let release = read
-      .as_ref()
-      .ok()
-      .filter(|done| done.status.success())
-      .map(|done| String::from_utf8_lossy(&done.stdout).trim().to_owned())
-      .filter(|commit| !commit.is_empty());
+    let Answer {
+      reached,
+      said,
+      release,
+    } = self.shared_answer();
     let live = self.live().map(|live| live.commit);
 
     MachineState {
       machine: self.settings.label().to_owned(),
       reached,
-      said: (!reached).then(|| said(&read)),
+      said,
       outage_since: Outage::of(&self.data_root, self.settings.label()).since(),
       current: release.is_some() && release == live,
       release,

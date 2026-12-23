@@ -47,6 +47,8 @@ pub struct ConnectionNumbers {
   pub connect_seconds: u64,
   pub ask_seconds: u64,
   pub share_seconds: u64,
+  pub share_wait_seconds: u64,
+  pub share_poll_milliseconds: u64,
 }
 
 #[derive(Debug, Deserialize)]

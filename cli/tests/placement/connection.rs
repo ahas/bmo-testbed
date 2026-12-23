@@ -1,12 +1,12 @@
 //! A connection to the placed machine refused or dropped, tried again: the codes that are tried again and for
 //! how long, the question whether the machine answers, the copies making a bench ready, a run whose line never
-//! reached the machine, and the read-back of the built binaries, which ends a broken connection and never a
-//! failed build.
+//! reached the machine, the read-back of the built binaries, which ends a broken connection and never a
+//! failed build, and the answer about the machine its `status` callers share.
 
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output};
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use bmo_testbed_cli::placement::connection::{SSH_BROKE, tried};
@@ -15,7 +15,7 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_deploy::deployment::{BuildAsk, Gate, GateFault};
 use bmo_testbed_suite::crates::checkout_target_name;
 
-use super::{bringing, dropping_ssh, on_machine, released, settle};
+use super::{FAR, LIVE, bringing, dropping_ssh, on_machine, released, settle};
 use crate::stand::{checkout, git, install};
 
 const REFUSED: &str = "Connection closed by stand";
@@ -290,4 +290,110 @@ fn a_read_back_the_connection_breaks_is_no_failed_build_though_the_machine_answe
   });
 
   assert!(matches!(built, Some(Err(GateFault::Broken(_)))), "{built:?}");
+}
+
+// A stand-in `ssh` appending a line for each call before it does what `then` says.
+fn counting_ssh(dir: &Path, then: &str) -> Vec<String> {
+  let ssh = dir.join("counting-ssh");
+  let calls = dir.join("calls").display().to_string();
+
+  install(
+    &format!(
+      "#!/bin/sh\necho asked >> '{calls}'\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) shift 2 ;; -*) shift ;; \
+       *) break ;; esac; done\nshift\n{then}\n"
+    ),
+    &ssh,
+  );
+  vec![ssh.to_string_lossy().into_owned()]
+}
+
+fn calls(dir: &Path) -> usize {
+  std::fs::read_to_string(dir.join("calls")).map_or(0, |calls| calls.lines().count())
+}
+
+#[test]
+fn eight_asking_the_machine_s_state_at_once_open_one_connection() {
+  let (_held, dir) = scene();
+  let mut machine = released(&dir, Some(FAR), None);
+  let together = Barrier::new(8);
+
+  machine.settings.ssh = counting_ssh(&dir, "exec sh -c \"$*\"");
+
+  let states: Vec<_> = std::thread::scope(|scope| {
+    let asking: Vec<_> = (0..8)
+      .map(|_| {
+        scope.spawn(|| {
+          together.wait();
+          machine.state()
+        })
+      })
+      .collect();
+
+    asking.into_iter().map(|asked| asked.join().unwrap()).collect()
+  });
+
+  assert_eq!(calls(&dir), 1);
+  assert!(states.iter().all(|state| state.release.as_deref() == Some(FAR)), "{states:?}");
+}
+
+#[test]
+fn a_shared_answer_is_asked_again_once_old_or_dated_ahead_or_asked_under_other_settings() {
+  let (_held, dir) = scene();
+  let mut machine = released(&dir, Some(FAR), None);
+  let kept = dir.join("data/testbed/placed-state/machine-2.json");
+  let answered_off_by = |milliseconds: i64| {
+    let mut answer: serde_json::Value = serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+
+    answer["answeredAt"] = (answer["answeredAt"].as_i64().unwrap() + milliseconds).into();
+    std::fs::write(&kept, answer.to_string()).unwrap();
+  };
+  let share = i64::try_from(LANES.connection.share_seconds).unwrap() * 1000;
+
+  machine.settings.ssh = counting_ssh(&dir, "exec sh -c \"$*\"");
+  machine.state();
+  machine.state();
+  assert_eq!(calls(&dir), 1);
+
+  answered_off_by(-share);
+  machine.state();
+  assert_eq!(calls(&dir), 2);
+
+  answered_off_by(share);
+  machine.state();
+  assert_eq!(calls(&dir), 3);
+
+  machine.settings.destination = Some("other".to_owned());
+  machine.state();
+  assert_eq!(calls(&dir), 4);
+}
+
+#[test]
+fn an_answer_that_the_machine_is_out_of_reach_is_shared_too() {
+  let (_held, dir) = scene();
+  let mut machine = released(&dir, None, None);
+
+  machine.settings.ssh = counting_ssh(&dir, &format!("echo '{REFUSED}' >&2; exit 255"));
+
+  let first = machine.state();
+  let second = machine.state();
+
+  assert_eq!(calls(&dir), 1);
+  assert_eq!(first, second);
+  assert_eq!((second.reached, second.said.as_deref()), (false, Some(REFUSED)));
+}
+
+#[test]
+fn bringing_the_testbed_there_to_a_release_drops_the_shared_answer() {
+  let (_held, dir) = scene();
+  let machine = released(&dir, Some(FAR), None);
+  let release = dir.join("release/bin");
+
+  std::fs::create_dir_all(&release).unwrap();
+  install("#!/bin/sh\n", &release.join("bmo-testbed"));
+  std::fs::write(release.join("built-from"), format!("{LIVE}\n")).unwrap();
+  assert_eq!(machine.state().release.as_deref(), Some(FAR));
+
+  machine.bring_testbed(&release.join("bmo-testbed"), LIVE).unwrap();
+
+  assert_eq!(machine.state().release.as_deref(), Some(LIVE));
 }

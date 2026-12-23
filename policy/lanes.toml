@@ -71,13 +71,16 @@ hold_minutes = 0
 
 # A command on the placed machine whose connection is refused or breaks is tried again after each of these
 # pauses, six tries in all; one connection is given `connect_seconds` to come up; the whole question whether the
-# machine answers is given `ask_seconds`; and an answer to `status` is shared for `share_seconds`
-# (docs/boundary.md, 「The placed machine」).
+# machine answers is given `ask_seconds`; and an answer to `status` is shared for `share_seconds`, a caller
+# waiting `share_wait_seconds`, three such questions, for the one asking and looking every
+# `share_poll_milliseconds` (docs/boundary.md, 「The placed machine」).
 [connection]
 pauses_seconds = [1, 2, 4, 8, 15]
 connect_seconds = 10
 ask_seconds = 10
 share_seconds = 15
+share_wait_seconds = 30
+share_poll_milliseconds = 50
 
 # How a command killed for want of memory is run again (docs/testbed.md, 「Memory」): how long it waits
 # before it looks at the memory at all, how many gigabytes have to be available, how often it looks, and

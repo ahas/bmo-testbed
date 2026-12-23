@@ -1889,8 +1889,12 @@ fn a_run_whose_connection_breaks_under_it_passes_on() {
 fn status_reads_the_machine_s_release_against_the_live_one_and_says_one_out_of_reach() {
   let dir = tempfile::tempdir().unwrap();
   let dir = std::fs::canonicalize(dir.path()).unwrap();
-  let state = |machine: &MachinePlacement| machine.state();
-  let current = state(&released(&dir, Some(LIVE), Some(LIVE)));
+  // Each case asks under a data root of its own, so none reads another's answer.
+  let state = |machine: &mut MachinePlacement, case: &str| {
+    machine.data_root = dir.join(case);
+    machine.state()
+  };
+  let current = state(&mut released(&dir, Some(LIVE), Some(LIVE)), "current");
 
   assert_eq!(
     current,
@@ -1915,7 +1919,7 @@ fn status_reads_the_machine_s_release_against_the_live_one_and_says_one_out_of_r
     )
   );
 
-  let behind = state(&released(&dir, Some(FAR), Some(LIVE)));
+  let behind = state(&mut released(&dir, Some(FAR), Some(LIVE)), "behind");
 
   assert!(!behind.current && behind.reached, "{behind:?}");
   assert!(
@@ -1934,9 +1938,10 @@ fn status_reads_the_machine_s_release_against_the_live_one_and_says_one_out_of_r
   away.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
 
   // A run found it away, so an outage stands.
+  away.data_root = dir.join("away");
   assert!(away.answers().is_err());
 
-  let unreached = state(&away);
+  let unreached = state(&mut away, "away");
   let since = unreached.outage_since.clone().expect("the outage a run began");
   let outage = fill_marks(&LANES.status.machine_outage, &[("since", &since)]);
 

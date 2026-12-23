@@ -167,7 +167,8 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
   for its deploy root's turn; then a line for the placed machine the settings name, where they
   name one: whether it answers, with when its outage began where one stands, and where it does, the
   commit its testbed is built from and whether that is this machine's live testbed release, `current` or
-  `behind` naming the live one, or a line saying placement is paused where the settings name no
+  `behind` naming the live one, the machine's own answer possibly one asked a short while before (「The placed
+  machine」), or a line saying placement is paused where the settings name no
   `destination`, or that they do not read, naming the file (「The placed machine」). Exits 0.
 - **`--json`** prints one object:
   - `queues`: the page of both lanes exactly as `GET /queues` answers it (「Members」);
@@ -1688,6 +1689,15 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   that the connection to the machine broke under the run, and the run starts again from its beginning on
   the next machine in the order that takes it, or here. What the broken run had done there is not counted:
   a check, a test or a gate reads only the run that ends.
+- **`status` shares what the machine answers.** Whether it was reached, what `ssh` said and the commit its
+  testbed names are kept under the data root's `testbed/placed-state/`, one file for the machine, and every
+  `status` of this machine reads it for 15 seconds, while the placement settings' `destination`, `ssh` and
+  `testbed` stand as they were asked under; an answer that the machine was not reached is shared too. One
+  caller asks at a time, under the lock `placed-state-<label>.lock` under `locks/`, the others waiting for its
+  answer; one that does not get the lock within 30 seconds asks for itself. The question is given ten seconds
+  to be tried again in. The kept answer is dropped once the testbed there is brought to a release. The live
+  release, whether the two are one and the outage are read anew at each call, and a run's placement, its
+  bringing of the testbed there and its questions of the free seats share nothing.
 - **An outage is remembered under the data root's `testbed/placed-outage/`,** one file for the machine,
   made by the first process of this machine that finds it not answering, a run's or a deployment's, and
   holding when that was. The first run that passes on for it sends `placed-unreachable` and marks the outage

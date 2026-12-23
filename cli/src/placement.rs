@@ -50,6 +50,7 @@ mod far_release;
 pub mod git_ignored;
 mod machine_hook;
 mod outage;
+mod shared_answer;
 
 use connection::{
   PUSH_BROKE, RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connect_pauses, connecting, tried,
@@ -1391,15 +1392,6 @@ impl MachinePlacement {
         None
       }
     }
-  }
-
-  // The `ssh` program the settings name, and its options.
-  fn ssh_program(&self) -> (&str, &[String]) {
-    self
-      .settings
-      .ssh
-      .split_first()
-      .map_or(("ssh", &[][..]), |(program, options)| (program, options))
   }
 
   // Every command run there over `ssh`, the connection asked to answer at the lanes policy's pace after the

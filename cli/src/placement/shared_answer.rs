@@ -1,0 +1,141 @@
+//! The placed machine's answer to `status`, shared by every caller of this machine for a short while
+//! (docs/boundary.md, 「The placed machine」), so callers asking at once open one connection.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::queue::{HeldLock, LockWait, take_lock};
+use serde::{Deserialize, Serialize};
+
+use super::connection::{SSH_BROKE, ask_within, tried};
+use super::{MachinePlacement, far_path, said};
+
+/// The directory under the data root the shared answers stand in.
+const ANSWER_DIR: &str = "testbed/placed-state";
+
+/// What the machine answered: whether it was reached, what `ssh` said where it was not, and the commit its testbed
+/// names.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Answer {
+  pub reached: bool,
+  pub said: Option<String>,
+  pub release: Option<String>,
+}
+
+// The settings an answer was asked under: one asked under others is another machine's.
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+struct AskedUnder {
+  destination: String,
+  ssh: Vec<String>,
+  testbed: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Kept {
+  answered_at: i64,
+  under: AskedUnder,
+  answer: Answer,
+}
+
+impl MachinePlacement {
+  /// The answer kept while it is fresh, else asked under the lock and kept; asked and not kept where the lock was
+  /// not had.
+  pub(super) fn shared_answer(&self) -> Answer {
+    if let Some(answer) = self.kept_answer() {
+      return answer;
+    }
+
+    let Some(_held) = self.answer_lock() else { return self.asked_answer() };
+
+    if let Some(answer) = self.kept_answer() {
+      return answer;
+    }
+
+    let answer = self.asked_answer();
+
+    self.keep(&answer);
+    answer
+  }
+
+  /// The kept answer taken away, under its lock so that a question already on its way cannot keep its answer after.
+  pub(super) fn drop_shared_answer(&self) {
+    let _held = self.answer_lock();
+    let _ = std::fs::remove_file(self.answer_file());
+  }
+
+  fn answer_file(&self) -> PathBuf {
+    self.data_root.join(ANSWER_DIR).join(format!("{}.json", self.settings.label()))
+  }
+
+  fn answer_lock(&self) -> Option<HeldLock> {
+    let numbers = &LANES.connection;
+    let locks = self.data_root.join("locks");
+    let wait = LockWait {
+      holder: format!("asking {} for its status ({})", self.settings.label(), std::process::id()),
+      poll: Some(Duration::from_millis(numbers.share_poll_milliseconds)),
+      ..LockWait::default()
+    };
+
+    std::fs::create_dir_all(&locks).ok()?;
+    take_lock(
+      &locks.join(format!("placed-state-{}.lock", self.settings.label())),
+      numbers.share_wait_seconds as f64,
+      wait,
+    )
+  }
+
+  fn asked_under(&self) -> AskedUnder {
+    AskedUnder {
+      destination: self.settings.destination().to_owned(),
+      ssh: self.settings.ssh.clone(),
+      testbed: self.settings.testbed.clone(),
+    }
+  }
+
+  // The kept answer where it was asked under these settings within the policy's share time.
+  fn kept_answer(&self) -> Option<Answer> {
+    let kept: Kept = serde_json::from_slice(&std::fs::read(self.answer_file()).ok()?).ok()?;
+    let age = chrono::Utc::now().timestamp_millis().checked_sub(kept.answered_at)?;
+    let share = Duration::from_secs(LANES.connection.share_seconds).as_millis();
+    let fresh = u128::try_from(age).is_ok_and(|age| age < share);
+
+    (fresh && kept.under == self.asked_under()).then_some(kept.answer)
+  }
+
+  // Written beside and renamed over, so a reader never meets half an answer; one not written is asked again.
+  fn keep(&self, answer: &Answer) {
+    let file = self.answer_file();
+    let beside = file.with_extension("json.tmp");
+    let kept = Kept {
+      answered_at: chrono::Utc::now().timestamp_millis(),
+      under: self.asked_under(),
+      answer: answer.clone(),
+    };
+    let Ok(text) = serde_json::to_vec(&kept) else { return };
+    let _ = file
+      .parent()
+      .map_or(Ok(()), std::fs::create_dir_all)
+      .and_then(|()| std::fs::write(&beside, text))
+      .and_then(|()| std::fs::rename(&beside, &file));
+  }
+
+  fn asked_answer(&self) -> Answer {
+    let line = format!("cat {}", far_path(&self.far_built_from_file()));
+    let read = tried(&self.pauses, Some(ask_within()), SSH_BROKE, || self.ssh().arg(&line).output());
+    // `ssh` ends with 255 of its own where it could not reach the machine; any other end is the machine's answer.
+    let reached = read.as_ref().is_ok_and(|done| done.status.code() != Some(255));
+
+    Answer {
+      reached,
+      said: (!reached).then(|| said(&read)),
+      release: read
+        .as_ref()
+        .ok()
+        .filter(|done| done.status.success())
+        .map(|done| String::from_utf8_lossy(&done.stdout).trim().to_owned())
+        .filter(|commit| !commit.is_empty()),
+    }
+  }
+}
