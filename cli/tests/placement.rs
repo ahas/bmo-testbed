@@ -61,13 +61,14 @@ use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::process::process_alive;
+use bmo_testbed_core::run::begun_log;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn, TurnAsk, lock_path, take_turn};
 use bmo_testbed_deploy::deployment::{BuildAsk, Gate, GateAsk, GateFault, Passed, none_earlier};
 use bmo_testbed_suite::prune::{HOUR_MS, PLACED_LOW_SENT_MARK_NAME};
 use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 
-use crate::stand::{Ran, ReceiverStand, checkout, git, install, ran, testbed};
+use crate::stand::{Ran, ReceiverStand, checkout, git, install, ran, testbed, until};
 
 // A stand-in endpoint: what it was asked, and the address it serves on, which ends with the runtime.
 struct Endpoint {
@@ -1578,6 +1579,7 @@ fn a_run_whose_machine_cannot_be_brought_to_the_live_release_passes_on_and_sends
     lane: Lane::Wide,
     cwd: repo.clone(),
     env: &env,
+    begun: None,
   };
   let mut machine = released(&dir, Some(FAR), Some(LIVE));
 
@@ -1612,6 +1614,7 @@ fn a_release_failure_is_told_once_for_each_live_release_and_again_once_a_run_fou
     lane: Lane::Wide,
     cwd: dir.clone(),
     env: &env,
+    begun: None,
   };
   let mut machine = released(&dir, Some(FAR), Some(LIVE));
   let events = || std::fs::read_to_string(dir.join("events")).unwrap();
@@ -1667,6 +1670,7 @@ fn an_outage_and_its_end_reach_the_owner_s_supervisor_as_one_notice_each_through
     lane: Lane::Wide,
     cwd: dir.clone(),
     env: &env,
+    begun: None,
   };
   let codes = || receiver.noticed().iter().map(|one| one.body["kind"].clone()).collect::<Vec<_>>();
 
@@ -1719,6 +1723,7 @@ fn an_outage_is_told_once_however_many_runs_pass_on_and_its_end_once_to_the_mach
     lane: Lane::Wide,
     cwd: repo.clone(),
     env: &env,
+    begun: None,
   };
 
   // The order names this machine after the one away, so each run passes on to run here.
@@ -1834,6 +1839,7 @@ fn a_run_passes_on_at_once_from_a_machine_out_of_reach() {
     lane: Lane::Wide,
     cwd: dir.join("repo"),
     env: &env,
+    begun: None,
   };
 
   assert_eq!(machine.place(&ask), None);
@@ -1866,6 +1872,7 @@ fn a_run_whose_connection_breaks_under_it_passes_on() {
     lane: Lane::Wide,
     cwd: dir.join("repo"),
     env: &env,
+    begun: None,
   };
 
   assert_eq!(machine.place(&ask), None, "the broken run passes on");
@@ -2001,11 +2008,76 @@ fn a_run_placed_on_the_machine_stands_in_its_lane_here_while_it_lasts() {
   assert_eq!(stood["checkout"], repo.to_string_lossy().as_ref());
   assert_eq!(stood["command"], format!("sh -c {copy}"));
   assert!(!done.err.contains(&LANES.placed.turn_came), "{}", done.err);
+  assert!(done.err.lines().all(|line| begun_log(line).is_none()), "{}", done.err);
 
   let env =
     Env::from([("BMO_TESTBED_LOCK".to_owned(), dir.join("testbed.lock").to_string_lossy().into_owned())]);
 
   assert!(read_placed(&lock_path(&env, Lane::Wide)).is_empty(), "it goes as the run ends");
+}
+
+// Whether any process of the machine has the path in its arguments.
+fn named_by_a_process(path: &str) -> bool {
+  std::fs::read_dir("/proc").unwrap().filter_map(Result::ok).any(|entry| {
+    std::fs::read(entry.path().join("cmdline"))
+      .is_ok_and(|words| String::from_utf8_lossy(&words).contains(path))
+  })
+}
+
+// "a run placed on the machine whose output is a file says there a log of this machine that fills while it
+// runs": a wait on that file meets the ready line, the copy ends as the whole log, and what followed it goes.
+#[test]
+fn a_placed_run_into_a_file_fills_a_copy_of_its_log_here_while_it_runs() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let ssh = dir.join("ssh");
+  let gate = dir.join("gate");
+  let out = dir.join("out");
+
+  install(SSH, &ssh);
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  let script = format!(
+    "echo ready at the port; for turn in $(seq 600); do [ -e {} ] && break; sleep 0.05; done; echo done",
+    gate.display()
+  );
+  let file = std::fs::File::create(&out).unwrap();
+  let mut run = testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", &script])
+    .env("HOME", &dir)
+    .env_remove("BMO_TESTBED_PLACEMENT")
+    .stdout(file.try_clone().unwrap())
+    .stderr(file)
+    .spawn()
+    .unwrap();
+  let named = || std::fs::read_to_string(&out).unwrap().lines().find_map(begun_log);
+
+  until("the start line stands", || named().is_some(), Duration::from_secs(30));
+
+  let copy = named().unwrap();
+  let waited = on_machine(
+    &repo,
+    &dir,
+    &["wait", "log", &out.display().to_string(), "--for", "ready at", "--timeout", "20"],
+  );
+  let alive = run.try_wait().unwrap().is_none();
+
+  std::fs::write(&gate, "").unwrap();
+
+  let code = run.wait().unwrap().code();
+
+  assert_eq!(waited.code, 0, "{}", waited.out);
+  assert!(alive, "the run ended before the wait answered");
+  assert!(copy.starts_with(dir.join("testbed/placed/machine-2")), "{}", copy.display());
+  assert!(waited.out.contains(&copy.display().to_string()), "{}", waited.out);
+  assert_eq!(code, Some(0));
+
+  let far = dir.join("testbed").join(copy.file_name().unwrap()).display().to_string();
+
+  assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&far).unwrap());
+  assert!(!std::fs::read_to_string(&out).unwrap().contains(&far));
+  until("nothing follows the log there", || !named_by_a_process(&far), Duration::from_secs(10));
 }
 
 // "the placed run is running here once the far side says its turn there came"
@@ -2024,6 +2096,7 @@ fn the_placed_run_is_running_once_the_far_side_says_its_turn_came() {
       lane: Lane::Wide,
       cwd: dir.clone(),
       env: &env,
+      begun: None,
     },
     &dir,
     "machine-2",

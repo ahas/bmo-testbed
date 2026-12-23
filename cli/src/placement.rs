@@ -8,7 +8,7 @@
 
 use std::io::{BufRead as _, BufReader, Read, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -25,6 +25,7 @@ use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::quick_checks::QUICK_CHECKS;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_core::run::begun_log;
 use bmo_testbed_core::silence::{Heard, Silence, said_while_quiet};
 use bmo_testbed_core::turn::{
   Env, FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, process_env, stands_at_front, stands_next,
@@ -528,10 +529,23 @@ fn says_turn_came(line: &[u8]) -> bool {
   line.strip_suffix(b"\r").unwrap_or(line) == LANES.placed.turn_came.as_bytes()
 }
 
-// The far run's standard error passed on to this process's as it comes, line by line, but for the line saying
-// its turn there came, which marks the placed run running here, where one stands, and goes no further; each
-// failing log a line names as kept there noted in `kept`, where one is handed.
-fn passed_on(from: impl Read, placed: Option<&PlacedRun>, kept: Option<&KeptThere>) {
+// The log a line of the far run's output says its command writes there, where it is that start line.
+fn says_begun(line: &[u8]) -> Option<PathBuf> {
+  let line = String::from_utf8_lossy(line);
+
+  begun_log(line.trim_end_matches(['\n', '\r']))
+}
+
+// The far run's standard error passed on to this process's as it comes, line by line, but for two lines that go
+// no further: the one saying its turn there came, which marks the placed run running here, where one stands,
+// and the one naming its log there, handed to `begun`. Each failing log a line names as kept there is noted in
+// `kept`, where one is handed.
+fn passed_on(
+  from: impl Read,
+  placed: Option<&PlacedRun<'_>>,
+  kept: Option<&KeptThere>,
+  mut begun: impl FnMut(&Path),
+) {
   let mut from = BufReader::new(from);
   let mut line = Vec::new();
   let mut to = std::io::stderr();
@@ -541,6 +555,8 @@ fn passed_on(from: impl Read, placed: Option<&PlacedRun>, kept: Option<&KeptTher
       if let Some(placed) = placed {
         placed.turn_came();
       }
+    } else if let Some(far) = says_begun(&line) {
+      begun(&far);
     } else {
       if let Some(kept) = kept {
         kept.hear(&line);
@@ -706,6 +722,30 @@ fn named_after(template: &str, mark: &str, line: &str) -> Option<String> {
   path.starts_with('/').then(|| path.to_owned())
 }
 
+// The `ssh` copying a log of the placed machine into this one's copy while the run there goes. Dropped, it is
+// ended at once.
+struct Copying {
+  child: Child,
+  copy: PathBuf,
+}
+
+impl Copying {
+  // The run there ended over a standing connection: its input closed, the follower ends by itself, taking the
+  // `tail` there with it.
+  fn ended(mut self) {
+    drop(self.child.stdin.take());
+    let _ = self.child.wait();
+  }
+}
+
+impl Drop for Copying {
+  fn drop(&mut self) {
+    drop(self.child.stdin.take());
+    let _ = self.child.kill();
+    let _ = self.child.wait();
+  }
+}
+
 // A run the placed machine dropped: the line saying so, and the code of a run not run.
 fn dropped(machine: &str, said: &str) -> u8 {
   println!("{}", fill_marks(&LANES.run.dropped, &[("machine", machine), ("said", said)]));
@@ -731,7 +771,7 @@ impl HttpPlacement {
     client: &reqwest::Client,
     machine: &str,
     run: &str,
-    placed: &PlacedRun,
+    placed: &PlacedRun<'_>,
     heard: &AtomicU64,
   ) -> u8 {
     let said = &LANES.placed;
@@ -750,6 +790,8 @@ impl HttpPlacement {
 
       match event.event.as_deref() {
         Some(OUTPUT_EVENT) if says_turn_came(data.as_bytes()) => placed.turn_came(),
+        // The run there is not followed over this road, and its path is none of this machine's.
+        Some(OUTPUT_EVENT) if says_begun(data.as_bytes()).is_some() => {}
         Some(OUTPUT_EVENT) => eprintln!("{data}"),
         Some(RESULT_EVENT) => match serde_json::from_str::<Ended>(&data) {
           Ok(ended) => {
@@ -2053,7 +2095,7 @@ impl MachinePlacement {
     bench: &ReadyBench,
     words: &[String],
     setup: bool,
-    placed: Option<&PlacedRun>,
+    placed: Option<&PlacedRun<'_>>,
     heard: &Arc<AtomicU64>,
   ) -> u8 {
     match self.run_there(bench, words, setup, placed, heard) {
@@ -2070,20 +2112,21 @@ impl MachinePlacement {
     bench: &ReadyBench,
     words: &[String],
     setup: bool,
-    placed: Option<&PlacedRun>,
+    placed: Option<&PlacedRun<'_>>,
     heard: &Arc<AtomicU64>,
   ) -> FarEnd {
     self.run_read(bench, words, setup, placed, heard).end
   }
 
   /// The words run in the bench as `run_there` runs them, with what came back: the last line of their standard
-  /// output and the failing logs they kept there, brought here once they ended.
+  /// output and the failing logs they kept there, brought here once they ended. A log the run there says it
+  /// writes is copied here while it runs, and `placed` told the copy, where its asker asked to be told.
   pub fn run_read(
     &self,
     bench: &ReadyBench,
     words: &[String],
     setup: bool,
-    placed: Option<&PlacedRun>,
+    placed: Option<&PlacedRun<'_>>,
     heard: &Arc<AtomicU64>,
   ) -> FarRun {
     let said = &LANES.placed;
@@ -2098,6 +2141,8 @@ impl MachinePlacement {
     // tells its own holder while it comes.
     let look = Silence::default().look;
     let kept = KeptThere::default();
+    let begun = placed.and_then(PlacedRun::begun);
+    let mut copying = Vec::new();
     let started = self
       .ssh()
       .arg(line)
@@ -2117,7 +2162,16 @@ impl MachinePlacement {
         }
 
         if let Some(far_errors) = far_errors {
-          scope.spawn(|| passed_on(far_errors, placed, Some(&kept)));
+          scope.spawn(|| {
+            passed_on(far_errors, placed, Some(&kept), |far| {
+              if let Some(begun) = begun
+                && let Some(one) = self.copying(far)
+              {
+                begun(&one.copy);
+                copying.push(one);
+              }
+            });
+          });
         }
 
         child.wait()
@@ -2128,6 +2182,14 @@ impl MachinePlacement {
       Some(255) | None => FarEnd::Broken,
       Some(code) => FarEnd::Ended(u8::try_from(code).unwrap_or(1)),
     };
+
+    // Ended before a log is brought, which writes over the copy.
+    for one in copying {
+      match end {
+        FarEnd::Ended(_) => one.ended(),
+        FarEnd::Broken => drop(one),
+      }
+    }
 
     let brought = match end {
       FarEnd::Ended(_) => kept.paths().iter().filter_map(|far| self.bring(far)).collect(),
@@ -2161,9 +2223,8 @@ impl MachinePlacement {
   /// be read there or written here, which is said instead (docs/boundary.md, 「The placed machine」).
   pub fn bring(&self, far: &str) -> Option<PathBuf> {
     let machine = self.settings.label();
-    let dir = self.data_root.join("testbed").join("placed").join(machine);
 
-    match self.brought(far, &dir) {
+    match self.brought(far) {
       Ok(path) => {
         eprintln!(
           "{}",
@@ -2185,10 +2246,9 @@ impl MachinePlacement {
   // one: the copy here, or none, said on standard error, where it could not be read there or written here.
   fn bring_run_log(&self, far: &str) -> Option<PathBuf> {
     let machine = self.settings.label();
-    let dir = self.data_root.join("testbed").join("placed").join(machine);
 
     self
-      .brought(far, &dir)
+      .brought(far)
       .inspect_err(|said| {
         eprintln!(
           "{}",
@@ -2201,20 +2261,50 @@ impl MachinePlacement {
       .ok()
   }
 
-  // One failing log read from the machine and written into `dir` by its own name: the copy's path, or what was
-  // answered where it could not be read there or written here.
-  fn brought(&self, far: &str, dir: &Path) -> Result<PathBuf, String> {
-    let name = Path::new(far).file_name().ok_or_else(|| far.to_owned())?;
+  // Where the copy here of a log of the machine's stands, by its own name; none for a path naming no file.
+  fn copy_of(&self, far: &Path) -> Option<PathBuf> {
+    let dir = self.data_root.join("testbed").join("placed").join(self.settings.label());
+
+    far.file_name().map(|name| dir.join(name))
+  }
+
+  // A log still being written there, followed into its copy here: none where the copy or `ssh` could not be
+  // started, the whole log being brought once the run ends. The far side ends its `tail` once its input ends,
+  // however this side goes.
+  fn copying(&self, far: &Path) -> Option<Copying> {
+    let copy = self.copy_of(far)?;
+
+    std::fs::create_dir_all(copy.parent()?).ok()?;
+
+    let into = std::fs::File::create(&copy).ok()?;
+    let follow = format!("tail -n +1 -f -- {} & cat > /dev/null; kill $!", quoted(&far.to_string_lossy()));
+    let child = self
+      .ssh()
+      .arg(format!("sh -c {}", quoted(&follow)))
+      .stdin(Stdio::piped())
+      .stdout(into)
+      .stderr(Stdio::null())
+      .spawn()
+      .ok()?;
+
+    Some(Copying { child, copy })
+  }
+
+  // One log read from the machine and written under this machine's data root by its own name: the copy's path,
+  // or what was answered where it could not be read there or written here.
+  fn brought(&self, far: &str) -> Result<PathBuf, String> {
+    let path = self.copy_of(Path::new(far)).ok_or_else(|| far.to_owned())?;
     let read = self.ssh().arg(format!("cat -- {}", quoted(far))).output();
 
     if !succeeded(&read) {
       return Err(said(&read));
     }
 
-    let path = dir.join(name);
     let text = read.map(|done| done.stdout).unwrap_or_default();
 
-    std::fs::create_dir_all(dir)
+    path
+      .parent()
+      .map_or(Ok(()), std::fs::create_dir_all)
       .and_then(|()| std::fs::write(&path, text))
       .map_err(|why| why.to_string())?;
 
@@ -2242,7 +2332,7 @@ impl MachinePlacement {
     let far_errors = child.stderr.take();
     let done = std::thread::scope(|scope| {
       if let Some(far_errors) = far_errors {
-        scope.spawn(|| passed_on(far_errors, None, None));
+        scope.spawn(|| passed_on(far_errors, None, None, |_| {}));
       }
 
       child.wait_with_output()
@@ -2365,7 +2455,7 @@ impl MachinePlacement {
     &self,
     bench: &ReadyBench,
     words: &[String],
-    placed: Option<&PlacedRun>,
+    placed: Option<&PlacedRun<'_>>,
     heard: &Arc<AtomicU64>,
   ) -> Option<u8> {
     match self.run_there(bench, words, true, placed, heard) {

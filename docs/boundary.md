@@ -71,7 +71,10 @@ bmo-testbed run [--narrow] [--adapter <name>] [--json] -- <command…>
 - Prints the waits, the one `testbed:` result line, and under a failure at most sixty failure lines.
 - **As the command starts,** each of its standard output and error that is a regular file is told the run's
   log on a line of its own, `testbed: running, its output goes to <log>`; one file behind both is told once.
-  A terminal, a pipe and `/dev/null` are told nothing. `wait log` follows that line (「`wait`」).
+  A terminal, a pipe and `/dev/null` are told nothing, but for the standard error of a run with
+  `BMO_TESTBED_PLACED` set, which the machine that placed it reads (「A run placed elsewhere stands here too」).
+  `wait log` follows that line (「`wait`」). A run placed on the placed machine names there the copy here of
+  its log, which fills while it runs (「The placed machine」).
 - **`--json`** prints those lines on standard error instead, and on standard output one command run
   (「Members」) once the run has ended; the exit code is the same. Standard output is never told the log
   as the command starts.
@@ -1620,7 +1623,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **The run is then one `ssh` command:** the testbed binary there, in the bench, asked the `placed`
   verb with the words. Its standard error is this run's standard error, its standard output its one
   result line, and its exit code this run's exit code. The caller passes both on as they come, but for
-  the line saying the run's turn there came (「A run placed elsewhere stands here too」), touching the file
+  the lines saying the run's turn there came and naming its log there (「A run placed elsewhere stands here
+  too」), touching the file
   its own holder handed it in `BMO_TESTBED_HEARD` while they do; ending a silent command is the `placed`
   verb's there.
 - **A failing log kept there comes back.** Each line of either stream that is a change check's `failing log
@@ -1637,6 +1641,11 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   the run has ended; the caller then brings that file as it brings a kept one and passes the line on naming
   the copy here. A log that cannot be brought is said on standard error with what was answered, and its line
   names it as `<path> on <machine>, not brought here`, a command run's `logPath` empty.
+- **The run's own log there is copied here while it runs,** where the caller's standard output or error is
+  a file: hearing the line that names the log there, the caller starts one more `ssh` that follows that file
+  into `testbed/placed/<machine>/<file name>`, and tells that copy on the start line as a run here tells its
+  log (「`run`」). The follower's input is held open, so the `tail` there ends however the caller goes. It is
+  ended before the whole log is brought over the copy. Where it cannot be started, no start line is written.
 - **A machine that cannot be reached passes the run on:** where the machine does not answer, or its
   testbed cannot be brought to the live release, or the machine stops answering while the bench there is
   made ready, the caller says so on a line naming the machine and what it said, and the run goes on down
@@ -1695,7 +1704,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   setup at the bench's top and the command in the folder `directory` names, in that machine's
   own turn. Each `output` event's data is one line of the run's output, which the caller writes to its
   standard error; one `result` event's data is one JSON object with `line`, the testbed's result line,
-  which the caller writes to its standard output, and `code`, the exit code it ends with.
+  which the caller writes to its standard output, and `code`, the exit code it ends with. A line naming the
+  run's log there is not passed on: a run through the endpoint is not copied here while it runs.
 - **Anything else is local:** one whose connection is refused or breaks, an error, or an answer that
   does not read. The caller waits for the endpoint's answer however long it takes. The caller says so
   on a line and runs here.
@@ -1719,7 +1729,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   run with `BMO_TESTBED_PLACED` set writes one line on standard error each time a turn it takes comes,
   `testbed: placed run's turn came`; the placing machine reads that line off the run's output, `ssh`'s
   standard error or the stream's `output` events, and does not pass it on. A run whose far side writes
-  no such line stands waiting until it ends.
+  no such line stands waiting until it ends. Its `run` also writes the line naming its log on standard
+  error as its command starts (「`run`」), which the placing machine reads and does not pass on.
 - **It takes no seat here:** whether a seat here is free, for `status --free` and for a run walking the
   order (「Placement」), is read from the lane's seats and line and the machine's load alone.
 - **A deployment's gate and release build on the placed machine stand as the deployment's stages**

@@ -32,6 +32,8 @@ pub struct PlaceAsk<'a> {
   /// The directory the run was started in.
   pub cwd: PathBuf,
   pub env: &'a Env,
+  /// Told the log of this machine that fills with what the run placed elsewhere writes, as it starts.
+  pub begun: Option<&'a (dyn Fn(&Path) + Sync)>,
 }
 
 /// A change check over several checkouts asked about before its turn (docs/boundary.md, 「Placement」): the run as
@@ -399,16 +401,17 @@ fn placed_stands(file: &Path, placed: &PlacedEntry) -> bool {
 
 /// A placed run standing in its lane here while it lasts, taken away when dropped. Writing it never changes
 /// the run: a file that cannot be written leaves the run unnamed here, and it goes all the same.
-pub struct PlacedRun {
+pub struct PlacedRun<'a> {
+  begun: Option<&'a (dyn Fn(&Path) + Sync)>,
   file: PathBuf,
   placed: PlacedEntry,
   came: AtomicBool,
 }
 
-impl PlacedRun {
+impl<'a> PlacedRun<'a> {
   /// The run a placement is about to send to a machine, standing from now in the lane it asked for, under the
   /// checkout it runs from. Entries whose process is gone are taken away as it stands.
-  pub fn stand(ask: &PlaceAsk<'_>, checkout: &Path, machine: &str) -> Self {
+  pub fn stand(ask: &PlaceAsk<'a>, checkout: &Path, machine: &str) -> Self {
     let dir = placed_dir_of(&lock_path(ask.env, ask.lane));
     let pid = std::process::id();
     let asked = now_ms();
@@ -433,6 +436,7 @@ impl PlacedRun {
     }
 
     let run = Self {
+      begun: ask.begun,
       file: dir.join(format!("{asked:015}-{counter:06}-{pid}")),
       placed,
       came: AtomicBool::new(false),
@@ -445,6 +449,11 @@ impl PlacedRun {
 
   fn write(&self, placed: &PlacedEntry) {
     let _ = std::fs::write(&self.file, serde_json::to_string(placed).unwrap_or_default());
+  }
+
+  /// Whom the run's asker named to tell its log to, where it named one.
+  pub fn begun(&self) -> Option<&'a (dyn Fn(&Path) + Sync)> {
+    self.begun
   }
 
   /// Its first turn there came: the entry says since when, once, whatever later turns there say.
@@ -465,7 +474,7 @@ impl PlacedRun {
   }
 }
 
-impl Drop for PlacedRun {
+impl Drop for PlacedRun<'_> {
   fn drop(&mut self) {
     let _ = std::fs::remove_file(&self.file);
   }

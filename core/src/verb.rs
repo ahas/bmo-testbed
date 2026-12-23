@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::close_line::{CloseEntry, read_close_line};
 use crate::languages::{LANGUAGES, language_for};
-use crate::placement::{PlaceAsk, PlacedEntry, Placement, read_placed, runs_here};
+use crate::placement::{PLACED_VARIABLE, PlaceAsk, PlacedEntry, Placement, read_placed, runs_here};
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::policy::verbs::VERBS;
@@ -230,8 +230,9 @@ impl RunOutcome {
 }
 
 // Which of this process's standard output and error are told where the run's log is: each one that is a
-// regular file, one file behind both told once. Under `--json` standard output carries the outcome alone.
-fn begun_streams(json: bool) -> (bool, bool) {
+// regular file, one file behind both told once. Under `--json` standard output carries the outcome alone. A
+// run on a placed machine tells standard error whatever it is, which the machine that placed it reads.
+fn begun_streams(json: bool, placed: bool) -> (bool, bool) {
   let file_of = |stream: &str| {
     std::fs::metadata(stream)
       .ok()
@@ -241,7 +242,9 @@ fn begun_streams(json: bool) -> (bool, bool) {
   let out = if json { None } else { file_of("/proc/self/fd/1") };
   let err = file_of("/proc/self/fd/2");
 
-  (out.is_some(), err.is_some() && err != out)
+  let tell_err = placed || (err.is_some() && err != out);
+
+  (out.is_some() && !(tell_err && err == out), tell_err)
 }
 
 /// A run of the command its words name, and what it came to.
@@ -260,22 +263,8 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
   let env = ground.env.clone();
   let cwd = std::env::current_dir().unwrap_or_default();
 
-  if !runs_here(&env) {
-    let ask = PlaceAsk {
-      command: &words.command,
-      adapter: words.adapter.as_deref(),
-      lane: words.lane(),
-      cwd: cwd.clone(),
-      env: &env,
-    };
-
-    if let Some(code) = ground.place.place(&ask) {
-      return RunOutcome::ended(code);
-    }
-  }
-
-  let say = |line: &str| eprintln!("{line}");
-  let (tell_out, tell_err) = begun_streams(words.json);
+  let placed = env.get(PLACED_VARIABLE).is_some_and(|value| !value.is_empty());
+  let (tell_out, tell_err) = begun_streams(words.json, placed);
   let tell = |log: &Path| {
     if tell_out {
       println!("{}", begun_line(log));
@@ -284,6 +273,24 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
       eprintln!("{}", begun_line(log));
     }
   };
+  let begun: Option<&(dyn Fn(&Path) + Sync)> = if tell_out || tell_err { Some(&tell) } else { None };
+
+  if !runs_here(&env) {
+    let ask = PlaceAsk {
+      command: &words.command,
+      adapter: words.adapter.as_deref(),
+      lane: words.lane(),
+      cwd: cwd.clone(),
+      env: &env,
+      begun,
+    };
+
+    if let Some(code) = ground.place.place(&ask) {
+      return RunOutcome::ended(code);
+    }
+  }
+
+  let say = |line: &str| eprintln!("{line}");
   let ask = RunAsk {
     command: words.command.clone(),
     language,
@@ -302,7 +309,7 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
     },
     witness: ground.witness,
     silence: Silence::at(&cwd),
-    begun: (tell_out || tell_err).then_some(&tell),
+    begun,
   };
   let result = match run_in_testbed(&ask) {
     Ok(result) => result,

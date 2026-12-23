@@ -473,8 +473,9 @@ flowchart TD
   copy here, that it was brought. A caller, or a close that runs the check, reads what failed in full
   without reaching that machine. A copy that cannot be made is said on a line naming what `ssh` answered,
   and changes nothing of the run's result.
-- **Every log path a placed run prints is one of this machine.** The run's own log there is brought the
-  same way once the run has ended, and the line that names it, held back until then, names the copy; a log
+- **Every log path a placed run prints is one of this machine.** Where the caller's output is a file, the
+  run's own log there is followed into a copy here while it runs, and that copy is named as the command
+  starts. The whole log is brought the same way once the run has ended, and the line that names it, held back until then, names the copy; a log
   that cannot be brought is named as that machine's, never as a path here.
 - **An outage is told once, and its end once.** The first run that gives up on a machine sends
   `placed-unreachable`, and the runs that give up after it in the same outage send nothing more; the first

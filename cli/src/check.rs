@@ -88,6 +88,7 @@ fn placed_change(
     lane: Lane::Wide,
     cwd: called_from(),
     env,
+    begun: None,
   })
 }
 
@@ -197,6 +198,7 @@ fn set_change(words: &[String], log: Option<PathBuf>, json: bool, env: &Env) -> 
         lane: Lane::Wide,
         cwd: base.clone(),
         env,
+        begun: None,
       },
       checkouts: &roots,
       words: &far,
