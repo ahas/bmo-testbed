@@ -8,20 +8,17 @@
 //! check and run, which the binary answers so this crate stands on no other crate of the testbed; and the
 //! commands it runs, the service manager's among them, so a test drives a whole deployment with stand-ins.
 
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+mod gate;
+mod machine;
 mod stages;
 
-use bmo_testbed_client::{DeploymentRollback, TestRun};
+use bmo_testbed_client::DeploymentRollback;
 use bmo_testbed_core::cargo_lock::align_path_packages;
 use bmo_testbed_core::declaration::{Declaration, DeployStep, Repository, same_name};
 use bmo_testbed_core::events::{Event, Hook};
-use bmo_testbed_core::logs::shown_log;
 use bmo_testbed_core::policy::declaration::DECLARATION;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
@@ -29,13 +26,10 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::versions::VERSIONS;
 use bmo_testbed_core::queue::HeldLock;
 use bmo_testbed_core::release_target::mark_release_target;
-use bmo_testbed_core::silence::{Output, Silence, Watch};
-use bmo_testbed_core::turn::{
-  Env, FRONT_VARIABLE, Lane, NOT_RUN_EXIT_CODE, TurnAsk, harness_pid, process_env, take_turn,
-};
+use bmo_testbed_core::turn::{Env, Lane, harness_pid};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, home_of};
 use bmo_testbed_core::version::{deployed_version, platform_day};
-use bmo_testbed_record::{GateGround, GatePass, Record};
+use bmo_testbed_record::Record;
 use serde_json::{Value, json};
 
 use self::stages::Judged;
@@ -46,7 +40,7 @@ use crate::boot::{
   HealthEnd, HealthWatch, StayUp, boot_report, boot_scene, stands_up, stay_report, unit_gave_up,
   unit_status, wait_for_health,
 };
-use crate::console::{ConsoleHands, MachineConsole, PinnedLayer};
+use crate::console::PinnedLayer;
 use crate::expansion::{
   BuildTree, Reach, TreeStore, bring_submodules, build_target, clear_mirror_folder, committed_trees,
   expansion_folder, expansion_tree, lay_outside_trees, link_releases, put_build_tree,
@@ -57,20 +51,27 @@ use crate::progress::{
   DeployRun, DeployStart, Outcome, Part, Stage, begin_deploy, deploy_progress_at, deploy_progress_path,
 };
 use crate::release::{
-  LiveProcess, above_c_library, differing_binaries, link_of, live_processes, live_release, pinned_detail,
-  place_binaries, primary_checkout, prune, put_link, release_dir, release_holding, stands_built,
+  LiveProcess, above_c_library, differing_binaries, link_of, live_release, pinned_detail, place_binaries,
+  primary_checkout, prune, put_link, release_dir, release_holding, stands_built,
 };
 use crate::remove::git_tree_above;
 use crate::rollback::{
-  BootFailure, DeployTree, FailedDeploy, Rollback, ServiceHands, deploy_failure_notice, failure_line,
-  journal_command, roll_back, rolled_back_detail,
+  BootFailure, DeployTree, FailedDeploy, Rollback, deploy_failure_notice, failure_line, journal_command,
+  roll_back, rolled_back_detail,
 };
-use crate::run::{Ran, run_quiet, shell_words, words};
+use crate::run::{Ran, shell_words, words};
 use crate::tree::{
-  DEPLOY_LOG, DEPLOY_RECORD, DeployRecord, binary_restarts, mark_built_from, read_deploy_record,
-  root_held_by_other, short, tree_fault, unit_dir_under, unit_link_plan, unit_links,
+  DEPLOY_LOG, DEPLOY_RECORD, DeployRecord, mark_built_from, read_deploy_record, root_held_by_other, short,
+  tree_fault, unit_dir_under, unit_link_plan, unit_links,
 };
-use crate::unit::{first_chars, last_chars};
+use crate::unit::first_chars;
+pub use gate::{
+  BuildAsk, Gate, GateAsk, GateFault, GateFooting, GateOutcome, GateStep, HereWork, LaidUnits, Passed,
+  SuitePassed, gate_ground, gate_left_out_before, gate_passed, none_earlier, passed_before, passed_suite,
+  suite_left_out,
+};
+pub use machine::{DeployHands, Machine, StepAsk, StepRan, release_build, unit_files, workspace_binaries};
+use machine::{Services, listed, now_ms, under_data};
 
 /// The variable naming another backup directory over the declaration's.
 pub const BACKUP_DIR_VARIABLE: &str = "BMO_BACKUP_DIR";
@@ -189,555 +190,6 @@ pub struct DeployAsk {
   /// The GNU C library version of the machine the release runs on, which a binary built on the placed machine
   /// may ask for no more than (docs/deploy.md, 「Where a deployment runs」); none reads this machine's.
   pub c_library: Option<String>,
-}
-
-/// What the gate is asked: the commit, in the checkout it is taken from, over the range from what was live,
-/// whether its suite runs: not where a passed run of the whole suite on the commit stands already, and the
-/// earlier pass on the footing it finds itself on, which leaves it out whole.
-pub struct GateAsk<'a> {
-  /// The checkout the commit is taken from, which a gate on another machine makes its bench from.
-  pub root: &'a Path,
-  /// The build tree at the commit, its outside trees laid at their committed heads, which a gate on this
-  /// machine reads in place of the checkout's working tree (docs/deploy.md, 「The releases」).
-  pub tree: &'a Path,
-  pub commit: &'a str,
-  pub since: Option<&'a str>,
-  pub suite: bool,
-  /// The head of every repository laid beside `tree`, which a gate on this machine judges with it.
-  pub heads: &'a [String],
-  /// The commit's own declaration, whose static check and suite a gate on this machine runs over `tree`.
-  pub declaration: &'a Declaration,
-  /// The pass an earlier gate wrote on the footing given, asked once the gate knows its footing; none where
-  /// none stands.
-  pub earlier: &'a dyn Fn(&GateFooting) -> Option<GatePass>,
-}
-
-/// What a gate stands on beside the commit and its range: the head of every repository laid beside the tree it
-/// judges, the toolchains its machine answered there, and that machine's label where it is not this one.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct GateFooting {
-  pub heads: Vec<String>,
-  pub toolchains: String,
-  pub machine: Option<String>,
-}
-
-/// The gate's answer where an earlier pass on its footing leaves it out: passed, running nothing.
-pub fn passed_before(footing: GateFooting, earlier: GatePass) -> GateOutcome {
-  GateOutcome {
-    passed: true,
-    footing: Some(footing),
-    earlier: Some(earlier),
-    ..GateOutcome::default()
-  }
-}
-
-/// A gate that asks nothing earlier: the footing it finds is never passed before.
-pub fn none_earlier(_: &GateFooting) -> Option<GatePass> {
-  None
-}
-
-/// A passed run of the whole suite on the commit, which the gate takes in place of its own suite: the test
-/// run as the record holding it reads, and the machine whose record that is where it is not this one.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SuitePassed {
-  pub run: TestRun,
-  pub machine: Option<String>,
-}
-
-/// One heavy step the gate ran, as the progress record writes it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GateStep {
-  pub name: String,
-  pub code: i64,
-  pub waited_seconds: f64,
-  pub ran_seconds: f64,
-}
-
-/// What the gate came to: whether the commit passed, why not where it did not, whether that was the connection
-/// to the gate's machine breaking under it, the tests that passed only when run once more, each with its unit,
-/// the steps it ran, and the passed run it took in place of its suite where it found one.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct GateOutcome {
-  pub passed: bool,
-  pub reason: String,
-  /// The connection to the gate's machine broke under it, as `reason` says, so the run tries again.
-  pub broken: bool,
-  pub flaky: Vec<(String, String)>,
-  pub steps: Vec<GateStep>,
-  pub suite_passed: Option<SuitePassed>,
-  /// What the gate stood on, where it could tell; a pass is written on it.
-  pub footing: Option<GateFooting>,
-  /// The earlier pass on the same footing that left the gate out whole.
-  pub earlier: Option<GatePass>,
-}
-
-/// The ground a deployment's gate stands on: the repository, the commit, the range's start and the footing the
-/// gate found, its heads in order so the same trees read alike however they were laid.
-pub fn gate_ground(
-  repository: &str,
-  commit: &str,
-  since: Option<&str>,
-  footing: &GateFooting,
-) -> GateGround {
-  let mut heads = footing.heads.clone();
-
-  heads.sort();
-  heads.dedup();
-
-  GateGround {
-    repository: repository.to_owned(),
-    commit: commit.to_owned(),
-    since: since.map(str::to_owned),
-    heads,
-    toolchains: footing.toolchains.clone(),
-  }
-}
-
-/// The newest pass the record under a data root holds on the ground, written within the policy's hours before
-/// the moment given; none where it holds none or cannot be read.
-pub fn gate_passed(data_root: &Path, ground: &GateGround, now_ms: i64) -> Option<GatePass> {
-  let since = now_ms.saturating_sub(DEPLOY.numbers.passed_gate_hours.saturating_mul(60 * 60 * 1000));
-
-  Record::open(data_root)
-    .and_then(|record| record.gate_passed(ground, since))
-    .ok()
-    .flatten()
-}
-
-/// The line saying the gate is left out for an earlier pass on the same ground.
-pub fn gate_left_out_before(earlier: &GatePass) -> String {
-  let said = &DEPLOY.run;
-  let on = earlier
-    .machine
-    .as_deref()
-    .map(|machine| fill_marks(&said.on, &[("machine", machine)]))
-    .unwrap_or_default();
-
-  fill_marks(
-    &said.gate_passed_before,
-    &[("commit", &short(&earlier.ground.commit)), ("when", &iso(earlier.at)), ("on", &on)],
-  )
-}
-
-/// The passed run of a repository's whole suite on a commit that the record under a data root holds, however
-/// long ago it began (docs/deploy.md, 「What the deploy run does, in order」); none where it holds none, or
-/// cannot be read.
-pub fn passed_suite(data_root: &Path, repository: &str, commit: &str) -> Option<TestRun> {
-  Record::open(data_root)
-    .and_then(|record| record.passed_suite(repository, commit))
-    .ok()
-    .flatten()
-}
-
-/// The line saying the gate's suite is left out for a passed run: the run, when it began, where and its log.
-pub fn suite_left_out(passed: &SuitePassed) -> String {
-  let said = &DEPLOY.run;
-  let run = &passed.run;
-  let on = passed
-    .machine
-    .as_deref()
-    .map(|machine| fill_marks(&said.on, &[("machine", machine)]))
-    .unwrap_or_default();
-
-  fill_marks(
-    &said.suite_left_out,
-    &[
-      ("id", &run.id.to_string()),
-      ("commit", &short(run.commit.as_deref().unwrap_or_default())),
-      ("when", &iso(run.started_at)),
-      ("checkout", &run.checkout),
-      ("on", &on),
-      ("log", &shown_log(&run.log_path)),
-    ],
-  )
-}
-
-/// The Cargo release build asked of the gate: the commit, the build tree it is read from, the profile, the
-/// binaries wanted, and the directory they are to stand in once built.
-pub struct BuildAsk<'a> {
-  pub root: &'a Path,
-  pub commit: &'a str,
-  pub tree: &'a Path,
-  pub profile: &'a str,
-  pub binaries: &'a [String],
-  pub built: &'a Path,
-  /// The deployed version the build compiles in, handed it as the policy's variable.
-  pub version: &'a str,
-}
-
-/// Why the Cargo release build the gate ran on its own machine did not end built: it failed, with the exit
-/// code it ended on where one names it and what was said, or the connection to that machine broke under it,
-/// as the line naming the machine says.
-#[derive(Debug, Clone, PartialEq)]
-pub enum GateFault {
-  Failed { code: Option<i64>, said: String },
-  Broken(String),
-}
-
-/// The units a live release marks for the placed machine, asked of the gate: each by its unit name with the
-/// release's text of it, and the timers to start there (docs/deploy.md, 「The unit links」).
-pub struct LaidUnits<'a> {
-  pub units: &'a [(String, String)],
-  pub timers: &'a [String],
-}
-
-/// The gate a deployment passes before anything changes: the declared static check and the suite; and the
-/// Cargo release build and the units marked for it, where the gate's machine is another.
-pub trait Gate {
-  fn pass(&self, ask: &GateAsk<'_>) -> GateOutcome;
-
-  /// The Cargo release build run elsewhere, its binaries brought into the directory asked, or none where
-  /// the build runs here.
-  fn build(&self, _: &BuildAsk<'_>) -> Option<Result<(), GateFault>> {
-    None
-  }
-
-  /// The units laid on the gate's machine and its timers started there: that machine's label, with what
-  /// it said where they were not; none where the gate's machine is this one.
-  fn lay_units(&self, _: &LaidUnits<'_>) -> Option<(String, Result<(), String>)> {
-    None
-  }
-
-  /// The testbed the gate's machine runs brought to a live release that carries one, which must then name
-  /// `commit` as the release it was built from (docs/deploy.md, 「Where a deployment runs」): that machine's
-  /// label, with the files written there, or what it answered where the testbed there was not brought to it;
-  /// none where the gate's machine is this one, the caller keeps it as it stands, or the release carries no
-  /// testbed.
-  fn bring_testbed(&self, _release: &Path, _commit: &str) -> Option<(String, Result<Vec<String>, String>)> {
-    None
-  }
-
-  /// The gate that runs this machine's work, for a deployment holding a further seat of the line (docs/deploy.md,
-  /// 「The deployment line」); none where this gate's work is this machine's already.
-  fn here(&self) -> Option<&dyn Gate> {
-    None
-  }
-
-  /// The suites of the repositories that build on this one, run where the change is major. A gate that keeps
-  /// none passes.
-  fn dependents(&self, _: &GateAsk<'_>) -> GateOutcome {
-    GateOutcome {
-      passed: true,
-      ..GateOutcome::default()
-    }
-  }
-}
-
-/// A deployment's gate on a further seat of the line: its check, its build and its dependents' suites run by the
-/// work gate, on this machine; the units and the testbed of the placed machine still laid by the placed gate.
-pub struct HereWork<'a> {
-  pub work: &'a dyn Gate,
-  pub rest: &'a dyn Gate,
-}
-
-impl Gate for HereWork<'_> {
-  fn pass(&self, ask: &GateAsk<'_>) -> GateOutcome {
-    self.work.pass(ask)
-  }
-
-  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<(), GateFault>> {
-    self.work.build(ask)
-  }
-
-  fn lay_units(&self, laid: &LaidUnits<'_>) -> Option<(String, Result<(), String>)> {
-    self.rest.lay_units(laid)
-  }
-
-  fn bring_testbed(&self, release: &Path, commit: &str) -> Option<(String, Result<Vec<String>, String>)> {
-    self.rest.bring_testbed(release, commit)
-  }
-
-  fn dependents(&self, ask: &GateAsk<'_>) -> GateOutcome {
-    self.work.dependents(ask)
-  }
-}
-
-/// The gate a caller that already ran it hands in: passed.
-pub struct Passed;
-
-impl Gate for Passed {
-  fn pass(&self, _: &GateAsk<'_>) -> GateOutcome {
-    GateOutcome {
-      passed: true,
-      ..GateOutcome::default()
-    }
-  }
-}
-
-/// A step of the run's own or a declared one: its id, its words, where it runs, and the lane whose turn it
-/// takes. It runs until it ends, or, holding a lane's turn, until it writes nothing for the silence limit.
-#[derive(Debug, Clone)]
-pub struct StepAsk {
-  pub id: String,
-  pub command: Vec<String>,
-  pub cwd: PathBuf,
-  pub lane: Option<Lane>,
-  /// The variables the step is handed beside the process's own.
-  pub env: Vec<(String, String)>,
-}
-
-/// What a step came to: its code, 75 where its turn did not come; how long it waited and ran; and the start of
-/// what it said.
-#[derive(Debug, Clone, PartialEq)]
-pub struct StepRan {
-  pub code: i64,
-  pub waited_seconds: f64,
-  pub ran_seconds: f64,
-  pub said: String,
-}
-
-/// What the run does outside its own trees: commands run to their end, the service manager's among them;
-/// heavy steps; its lines; the moment; and the live processes a prune spares.
-pub trait DeployHands {
-  /// A command run to its end in a directory, its output gathered.
-  fn run(&self, line: &[String], cwd: &Path) -> Ran;
-  /// A step run to its end, in its lane's turn where it names one, ended as hung there once it falls silent.
-  fn step(&self, ask: &StepAsk) -> StepRan;
-  fn say(&self, line: &str);
-  fn now_ms(&self) -> i64;
-  /// The live processes of this account; none where they could not be read.
-  fn live_processes(&self) -> Option<Vec<LiveProcess>>;
-  /// What the console probe asks through: the machine's own unless a test stands one in.
-  fn console(&self) -> &dyn ConsoleHands {
-    &MachineConsole
-  }
-}
-
-/// The hands of the machine the run stands on.
-pub struct Machine;
-
-// A child's output read to its end on a thread of its own, written on as it comes and counted into `heard`.
-fn gathered(
-  mut from: impl std::io::Read + Send + 'static,
-  heard: Arc<AtomicU64>,
-) -> std::thread::JoinHandle<Vec<u8>> {
-  std::thread::spawn(move || {
-    let mut all = Vec::new();
-    let mut chunk = [0u8; 16 * 1024];
-
-    while let Ok(read) = from.read(&mut chunk) {
-      if read == 0 {
-        break;
-      }
-
-      heard.fetch_add(read as u64, Ordering::Relaxed);
-      let _ = std::io::Write::write_all(&mut std::io::stderr(), &chunk[..read]);
-      all.extend_from_slice(&chunk[..read]);
-    }
-
-    all
-  })
-}
-
-impl DeployHands for Machine {
-  fn run(&self, line: &[String], cwd: &Path) -> Ran {
-    run_quiet(line, Some(cwd))
-  }
-
-  fn step(&self, ask: &StepAsk) -> StepRan {
-    let mut env = process_env();
-
-    // A deployment stands at the front of every lane's line (docs/testbed.md, 「The front of the line」).
-    env.insert(FRONT_VARIABLE.to_owned(), "1".to_owned());
-
-    let say = |line: &str| eprintln!("{line}");
-    let turn = ask.lane.map(|lane| {
-      take_turn(&TurnAsk {
-        command: ask.id.clone(),
-        lane,
-        say: &say,
-        path: None,
-        env: env.clone(),
-        checkout: ask.cwd.to_string_lossy().into_owned(),
-        poll: None,
-        notice_seconds: None,
-      })
-    });
-    let waited_seconds = turn.as_ref().map_or(0.0, |turn| turn.waited_seconds());
-
-    if let Some(turn) = turn.as_ref().filter(|turn| !turn.had()) {
-      return StepRan {
-        code: i64::from(NOT_RUN_EXIT_CODE),
-        waited_seconds,
-        ran_seconds: 0.0,
-        said: turn.words(),
-      };
-    }
-
-    let started = Instant::now();
-    let heard = Arc::new(AtomicU64::new(0));
-    // A step holding a lane's turn is watched for silence; one that holds none runs until it ends.
-    let output = if turn.is_some() {
-      Output::Read(Arc::clone(&heard))
-    } else {
-      Output::Files(Vec::new())
-    };
-    let watch = Watch::new(output, Silence::at(&ask.cwd));
-    let mut command = crate::run::command(&ask.command, Some(&ask.cwd));
-
-    command
-      .envs(ask.env.iter().map(|(key, value)| (key, value)))
-      .envs(turn.as_ref().and_then(|turn| turn.held_variable()))
-      .envs(watch.variable())
-      .stdout(Stdio::piped())
-      .stderr(Stdio::piped())
-      .process_group(0);
-
-    let mut child = match command.spawn() {
-      Ok(child) => child,
-      Err(why) => {
-        return StepRan {
-          code: 127,
-          waited_seconds,
-          ran_seconds: 0.0,
-          said: why.to_string(),
-        };
-      }
-    };
-    let out = gathered(child.stdout.take().expect("the output is piped"), Arc::clone(&heard));
-    let err = gathered(child.stderr.take().expect("the errors are piped"), heard);
-    // The step is waited for until it ends, however long that takes while it writes.
-    let waited = watch.wait(&mut child, &ask.command.join(" "));
-    let said = format!(
-      "{}{}",
-      String::from_utf8_lossy(&out.join().unwrap_or_default()),
-      String::from_utf8_lossy(&err.join().unwrap_or_default())
-    );
-
-    // What a step said is quoted from its end, since a command says why it failed last. A step ended as hung
-    // says so first, ahead of all it had written before it fell silent.
-    let quoted = last_chars(said.trim(), DEPLOY.numbers.quoted_chars);
-
-    if let Some(hung) = &waited.hung {
-      eprintln!("{hung}");
-
-      return StepRan {
-        code: waited.code().map_or(1, i64::from),
-        waited_seconds,
-        ran_seconds: started.elapsed().as_secs_f64(),
-        said: format!("{hung}\n{quoted}"),
-      };
-    }
-
-    StepRan {
-      code: waited.code().map_or(1, i64::from),
-      waited_seconds,
-      ran_seconds: started.elapsed().as_secs_f64(),
-      said: quoted,
-    }
-  }
-
-  fn say(&self, line: &str) {
-    println!("{line}");
-  }
-
-  fn now_ms(&self) -> i64 {
-    bmo_testbed_core::queue::now_ms()
-  }
-
-  fn live_processes(&self) -> Option<Vec<LiveProcess>> {
-    live_processes(Path::new("/proc"))
-  }
-}
-
-fn now_ms() -> i64 {
-  bmo_testbed_core::queue::now_ms()
-}
-
-// Git's NUL-separated listing as paths; none where git refused.
-fn listed(ran: Ran) -> Vec<String> {
-  if !ran.ok {
-    return Vec::new();
-  }
-
-  ran.out.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect()
-}
-
-// A path the declaration names under the data root.
-fn under_data(data_root: &Path, path: &Path) -> PathBuf {
-  if path.is_absolute() { path.to_path_buf() } else { data_root.join(path) }
-}
-
-// The units of a commit's tracked files the declaration's globs reach, every one where it names none: its
-// services, timers and slices.
-pub fn unit_files(tracked: &[String], globs: Option<&[String]>) -> Vec<String> {
-  let patterns: Vec<glob::Pattern> = globs
-    .unwrap_or_default()
-    .iter()
-    .filter_map(|one| glob::Pattern::new(one).ok())
-    .collect();
-
-  tracked
-    .iter()
-    .filter(|path| [".service", ".timer", ".slice"].iter().any(|suffix| path.ends_with(suffix)))
-    .filter(|path| globs.is_none() || patterns.iter().any(|pattern| pattern.matches(path)))
-    .cloned()
-    .collect()
-}
-
-/// The binary targets of a Cargo workspace, read off what `cargo metadata` prints, each once in name order.
-pub fn workspace_binaries(metadata: &str) -> Result<Vec<String>, String> {
-  let read: Value = serde_json::from_str(metadata).map_err(|why| why.to_string())?;
-  let mut found: Vec<String> = read["packages"]
-    .as_array()
-    .into_iter()
-    .flatten()
-    .flat_map(|package| package["targets"].as_array().into_iter().flatten())
-    .filter(|target| target["kind"].as_array().is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin")))
-    .filter_map(|target| target["name"].as_str().map(str::to_owned))
-    .collect();
-
-  found.sort();
-  found.dedup();
-  Ok(found)
-}
-
-/// The Cargo release build of every package in the workspace, at the profile and target directory the
-/// declaration names.
-pub fn release_build(profile: &str, target: &Path) -> Vec<String> {
-  let mut command =
-    words(["cargo", "build", "--workspace", "--locked", "--profile", profile, "--target-dir"]);
-
-  command.push(target.to_string_lossy().into_owned());
-  command
-}
-
-// The services, through the run's hands.
-struct Services<'a> {
-  run: &'a Laying<'a>,
-  bot: String,
-  /// The binaries whose bytes differ between the failed release and the one rolled back to.
-  differing: Vec<String>,
-  bound: Vec<(String, String)>,
-}
-
-impl ServiceHands for Services<'_> {
-  fn stop(&self) -> bool {
-    self.run.systemctl(&["stop", &self.bot]).ok
-  }
-
-  fn restart(&self) -> bool {
-    self.run.systemctl(&["daemon-reload"]);
-
-    for unit in binary_restarts(&self.bound, &self.differing, &[]) {
-      self.run.systemctl(&["restart", &unit]);
-    }
-
-    self.run.systemctl(&["reset-failed", &self.bot]);
-    self.run.systemctl(&["restart", &self.bot]).ok
-  }
-
-  async fn answers(&self) -> bool {
-    self.run.came_up(&self.bot).await.is_none()
-  }
-
-  fn say(&self, line: &str) {
-    self.run.hands.say(line);
-  }
-
-  fn now_iso(&self) -> String {
-    iso(self.run.hands.now_ms())
-  }
 }
 
 /// A moment, epoch milliseconds, as an ISO 8601 time in UTC.

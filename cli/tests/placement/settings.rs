@@ -1,0 +1,208 @@
+//! The settings and what they lay there: the units a release marks for the machine laid in its user units, their
+//! timers started there and that account's linger turned on so they stand past the connection, the disk floor, the
+//! order read by name and a destination or a home that is missing.
+
+use super::*;
+
+// A stand-in `ssh` whose far side is a home of its own under the directory given, with `systemctl` and
+// `loginctl` there that write down each line they are asked and answer 0.
+fn far_home(dir: &Path) -> std::path::PathBuf {
+  let ssh = dir.join("far-ssh");
+  let bin = dir.join("far-bin");
+
+  std::fs::create_dir_all(&bin).unwrap();
+  install(
+    &format!(
+      "#!/bin/sh\nexport HOME='{home}'\nexport PATH='{bin}':\"$PATH\"\nexec '{ssh}' \"$@\"\n",
+      home = dir.join("far-home").display(),
+      bin = bin.display(),
+      ssh = dir.join("ssh").display(),
+    ),
+    &ssh,
+  );
+  install(SSH, &dir.join("ssh"));
+  install(
+    &format!("#!/bin/sh\necho \"$*\" >> '{}'\n", dir.join("systemctl.log").display()),
+    &bin.join("systemctl"),
+  );
+  install(
+    &format!("#!/bin/sh\necho \"$*\" >> '{}'\n", dir.join("loginctl.log").display()),
+    &bin.join("loginctl"),
+  );
+  ssh
+}
+
+// "written whole under that machine's ~/.config/systemd/user/ and renamed over whatever stood at its name
+// there, then that machine's user service manager reloaded and each laid timer enabled and started"
+#[test]
+fn the_units_marked_for_the_machine_are_laid_in_its_user_units_and_their_timers_started_there() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut machine = released(&dir, None, None);
+  let units_there = dir.join("far-home/.config/systemd/user");
+  let units = [
+    ("sweep.timer".to_owned(), "[Timer]\nOnCalendar=daily\n".to_owned()),
+    ("sweep.service".to_owned(), "[Service]\nType=oneshot\n".to_owned()),
+  ];
+
+  machine.settings.ssh = vec![far_home(&dir).to_string_lossy().into_owned()];
+  std::fs::create_dir_all(&units_there).unwrap();
+  std::os::unix::fs::symlink(dir.join("elsewhere.timer"), units_there.join("sweep.timer")).unwrap();
+
+  assert_eq!(machine.lay_units(&units, &["sweep.timer".to_owned()]), Ok(()));
+
+  for (name, text) in &units {
+    let at = units_there.join(name);
+
+    assert!(!std::fs::symlink_metadata(&at).unwrap().file_type().is_symlink(), "{name}");
+    assert_eq!(&std::fs::read_to_string(at).unwrap(), text);
+  }
+
+  assert_eq!(
+    std::fs::read_to_string(dir.join("systemctl.log")).unwrap(),
+    "--user daemon-reload\n--user enable --now sweep.timer\n"
+  );
+  assert_eq!(std::fs::read_to_string(dir.join("loginctl.log")).unwrap(), "enable-linger\n");
+
+  // Where linger cannot be turned on, the units are laid and the timers started all the same.
+  install(
+    "#!/bin/sh\necho 'Interactive authentication required.' >&2\nexit 1\n",
+    &dir.join("far-bin/loginctl"),
+  );
+  std::fs::remove_file(dir.join("systemctl.log")).unwrap();
+
+  assert_eq!(machine.lay_units(&units, &["sweep.timer".to_owned()]), Ok(()));
+  assert!(dir.join("systemctl.log").exists(), "linger failing stopped the timers");
+
+  let refusing = dir.join("refusing-ssh");
+
+  install("#!/bin/sh\necho 'no route to stand' >&2\nexit 255\n", &refusing);
+  machine.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
+
+  assert_eq!(machine.lay_units(&units, &[]), Err("no route to stand".to_owned()));
+}
+
+// "disk_free_gigabytes: 50, the prune policy's ... Not negative"
+#[test]
+fn the_disk_floor_is_the_policy_s_unless_the_settings_name_one_and_a_negative_one_does_not_read() {
+  let dir = tempfile::tempdir().unwrap();
+  let settings = |text: &str| {
+    std::fs::create_dir_all(dir.path().join("env")).unwrap();
+    std::fs::write(dir.path().join("env/placement.toml"), text).unwrap();
+    MachineSettings::read(dir.path()).unwrap()
+  };
+  let named =
+    settings("destination = \"stand\"\ndisk_free_gigabytes = 2.5\ndisk_paths = [\"/mnt/c\"]\n").unwrap();
+
+  assert_eq!(named.disk_floor_bytes(), 2_500_000_000);
+  assert_eq!(named.disk_paths(), ["~/.local/share/bmo/cargo-target", "/mnt/c"]);
+  assert_eq!(
+    settings("destination = \"stand\"\n").unwrap().disk_floor_bytes(),
+    (PRUNE.placed_disk_free_gigabytes * 1e9) as u64
+  );
+  assert!(
+    settings("destination = \"stand\"\ndisk_free_gigabytes = -1\n")
+      .unwrap_err()
+      .contains(&LANES.placed.negative_floor)
+  );
+}
+
+// "the settings put the machines in order, the placed machine by its label and this machine as `local`; none
+// named is the placed machine, then this one; an empty order, a machine named twice or one that is neither does
+// not read"
+#[test]
+fn the_order_reads_by_name_and_refuses_an_empty_a_repeated_or_an_unknown_machine() {
+  let dir = tempfile::tempdir().unwrap();
+  let settings = |order: &str| {
+    std::fs::create_dir_all(dir.path().join("env")).unwrap();
+    std::fs::write(
+      dir.path().join("env/placement.toml"),
+      format!("machine = \"machine-2\"\ndestination = \"stand\"\n{order}"),
+    )
+    .unwrap();
+    MachineSettings::read(dir.path()).unwrap().map(|settings| settings.order().unwrap())
+  };
+  let here = &LANES.placed.here;
+
+  assert_eq!(settings("").unwrap(), [Ordered::Placed, Ordered::Here]);
+  assert_eq!(
+    settings(&format!("order = [\"{here}\", \"machine-2\"]\n")).unwrap(),
+    [Ordered::Here, Ordered::Placed]
+  );
+  assert_eq!(settings("order = [\"machine-2\"]\n").unwrap(), [Ordered::Placed]);
+  assert!(settings("order = []\n").unwrap_err().contains(&LANES.placed.order_empty));
+  assert!(
+    settings(&format!("order = [\"{here}\", \"{here}\"]\n"))
+      .unwrap_err()
+      .contains(&fill_marks(&LANES.placed.order_twice, &[("name", here)]))
+  );
+  assert!(settings("order = [\"stand\"]\n").unwrap_err().contains(&fill_marks(
+    &LANES.placed.order_unknown,
+    &[("name", "stand"), ("machine", "machine-2"), ("here", here)]
+  )));
+}
+
+// The placed machine's benches stand under the account's home: settings naming a machine where no `HOME` is named
+// are the line naming it, and settings naming none ask for no home.
+#[test]
+fn a_placed_machine_with_no_home_named_is_refused_naming_home() {
+  let dir = tempfile::tempdir().unwrap();
+
+  std::fs::create_dir_all(dir.path().join("env")).unwrap();
+  std::fs::write(
+    dir.path().join("env/placement.toml"),
+    "machine = \"machine-2\"\ndestination = \"stand\"\n",
+  )
+  .unwrap();
+
+  let refused = MachinePlacement::named(dir.path(), &Env::new()).unwrap().err().unwrap();
+
+  assert!(refused.contains("HOME"), "{refused}");
+
+  let home = Env::from([("HOME".to_owned(), dir.path().display().to_string())]);
+
+  assert_eq!(MachinePlacement::named(dir.path(), &home).unwrap().unwrap().home, dir.path());
+}
+
+// "A file that names no `destination` pauses placement. It reads as no placed machine ... The rest of the file is
+// read all the same ... `order` and `combined_order` may name `local` alone"; "`placement` ... `paused`": a machine
+// taken out with its lines commented out, as the settings file keeps it.
+#[test]
+fn a_file_naming_no_destination_pauses_placement_and_reads_the_rest() {
+  let dir = tempfile::tempdir().unwrap();
+  let here = &LANES.placed.here;
+  let write = |text: &str| {
+    std::fs::create_dir_all(dir.path().join("env")).unwrap();
+    std::fs::write(dir.path().join("env/placement.toml"), text).unwrap();
+  };
+
+  write(&format!(
+    "# machine = \"machine-2\"\n# destination = \"stand\"\ndisk_paths = [\"/mnt/c\"]\norder = [\"{here}\"]\n"
+  ));
+
+  let paused = MachineSettings::read(dir.path()).unwrap().unwrap();
+
+  assert!(paused.paused());
+  assert_eq!(paused.disk_paths(), ["~/.local/share/bmo/cargo-target", "/mnt/c"]);
+  assert_eq!(paused.order().unwrap(), [Ordered::Here]);
+  assert_eq!(paused.combined_order().unwrap(), [Ordered::Here], "none named is this machine alone");
+  assert!(MachinePlacement::named(dir.path(), &Env::new()).is_none(), "no machine is placed");
+  assert_eq!(PlacementState::of(dir.path()), PlacementState::Paused);
+  assert!(
+    PlacementState::of(dir.path())
+      .line(dir.path())
+      .is_some_and(|line| line.contains("placement.toml"))
+  );
+
+  // Naming the machine that is out is refused, and the rest of the file still has to read.
+  write("machine = \"machine-2\"\norder = [\"machine-2\"]\n");
+  assert!(
+    MachineSettings::read(dir.path())
+      .unwrap()
+      .unwrap_err()
+      .contains(&fill_marks(&LANES.placed.order_paused, &[("name", "machine-2"), ("here", here)]))
+  );
+  assert_eq!(PlacementState::of(dir.path()), PlacementState::Unread);
+  write("disk_free_gigabytes = -1\n");
+  assert!(MachineSettings::read(dir.path()).unwrap().is_err());
+}

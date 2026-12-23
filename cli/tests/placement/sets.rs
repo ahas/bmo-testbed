@@ -1,0 +1,286 @@
+//! A set of checkouts placed as one run, laid as here: waiting in a full placed machine, turned away by a loaded
+//! one and checked where it was started, and run here where no placed machine is named.
+
+use super::*;
+
+// A close's set is placed in a slot of each repository's close benches, named to the run there from the
+// first's, and recorded under the checkouts closing.
+#[test]
+fn a_close_s_set_is_placed_in_the_close_benches_and_recorded_under_its_checkouts() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("work/alpha");
+  let beta = dir.join("work/beta");
+  let (ssh, lines) = set_ssh(&dir, "exit 1", 0);
+
+  settle(&dir, &ssh, "stand");
+  checkout(&alpha, "testbed = 0\n");
+  checkout(&beta, "testbed = 0\n");
+
+  // A slot whose repository stands here no longer, which the sweep after the run takes away.
+  let slots = dir.join(".local/share/bmo/close-bench");
+
+  checkout(&slots.join("gone/1/work/gone"), "testbed = 0\n");
+
+  let done = ran(
+    testbed(&alpha, &dir, &["check", "--checkout", ".", "--checkout", "../beta"])
+      .env("HOME", &dir)
+      .env("BMO_TESTBED_NEXT", "1"),
+  );
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+
+  let handed = std::fs::read_to_string(&lines).expect("the set was placed");
+  let words = shlex::split(handed.lines().last().unwrap()).unwrap();
+  let slot = |name: &str| format!("~/.local/share/bmo/close-bench/{name}/1/work/{name}");
+
+  assert!(words.windows(2).any(|pair| pair[0] == "cd" && pair[1] == slot("alpha")), "{words:?}");
+  assert!(words.iter().any(|word| word == "BMO_TESTBED_CLOSE_BENCH=1"), "{words:?}");
+  assert!(words.iter().any(|word| word.starts_with("../../../../beta/1/work/beta@")), "{words:?}");
+  assert!(dir.join(".local/share/bmo/close-bench/beta/1/work/beta/testbed.toml").is_file());
+  assert!(!slots.join("gone/1").exists());
+  assert!(slots.join("alpha/1/work/alpha").is_dir());
+
+  for repo in [&alpha, &beta] {
+    let passed = on_machine(repo, &dir, &["passed", "--check"]);
+
+    assert_eq!(passed.code, 0, "{}\n{}", passed.out, passed.err);
+  }
+}
+
+// "a change check over several checkouts is placed as one set: every checkout laid in one bench at the place it
+// has under this machine's home, the set run there by one `ssh` command naming each checkout by its path from
+// the first's bench and its since by the commit, and by default waiting in the placed machine's line however
+// many of its seats are held"; a checkout past the first with a project to install and no declared setup has
+// its own bench set up first
+#[test]
+fn a_set_of_checkouts_is_placed_as_one_run_laid_as_here_and_waits_in_a_full_placed_machine() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("work/alpha");
+  let beta = dir.join("base/beta");
+  let (ssh, lines) = set_ssh(&dir, "exit 1", 0);
+
+  settle(&dir, &ssh, "stand");
+  checkout(&alpha, "testbed = 0\n");
+  checkout(
+    &beta,
+    "testbed = 0\n\n[test]\nlanguages = [\"bun\"]\n\n[projects]\npaths = [\"client\"]\n",
+  );
+  std::fs::create_dir_all(beta.join("client")).unwrap();
+  std::fs::write(beta.join("client/package.json"), "{}\n").unwrap();
+  std::fs::write(beta.join("client/bun.lock"), "{}\n").unwrap();
+  git(&beta, &["add", "."]);
+  git(&beta, &["commit", "-q", "-m", "a project"]);
+  std::fs::write(alpha.join("open.txt"), "not yet committed").unwrap();
+  git(&beta, &["branch", "base"]);
+
+  let beta_base = git(&beta, &["rev-parse", "base"]);
+  let alpha_head = git(&alpha, &["rev-parse", "HEAD"]);
+  let done = on_machine(&alpha, &dir, &["check", "--checkout", ".", "--checkout", "../../base/beta@base"]);
+  let handed = std::fs::read_to_string(&lines).expect("the set was placed");
+  let handed: Vec<&str> = handed.lines().collect();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(handed.len(), 2, "{handed:?}");
+  assert!(
+    handed[0].contains(&format!("cd {}", dir.join("bench/base/beta").display()))
+      && handed[0].contains("--setup")
+      && handed[0].ends_with("-- true"),
+    "{}",
+    handed[0]
+  );
+
+  let handed = &handed[1..];
+
+  assert!(
+    handed[0].contains(&format!("cd {}", dir.join("bench/work/alpha").display())),
+    "{}",
+    handed[0]
+  );
+  let first = handed[0]
+    .find(&format!(".@{alpha_head}"))
+    .expect("the first checkout is named from its bench");
+  let second = handed[0]
+    .find(&format!("../../base/beta@{beta_base}"))
+    .expect("the second is named from the first's bench");
+
+  assert!(first < second, "{}", handed[0]);
+  assert!(
+    handed[0].contains(&format!("--checkout {}", dir.join("bench/base/beta").display())),
+    "{}",
+    handed[0]
+  );
+  assert!(!done.out.contains("check:"), "the set ran here: {}", done.out);
+
+  for (bench, from) in [(dir.join("bench/work/alpha"), &alpha), (dir.join("bench/base/beta"), &beta)] {
+    assert_eq!(git(&bench, &["rev-parse", "HEAD"]), git(from, &["rev-parse", "HEAD"]));
+  }
+
+  assert_eq!(
+    std::fs::read_to_string(dir.join("bench/work/alpha/open.txt")).unwrap(),
+    "not yet committed"
+  );
+}
+
+// "a change check over several checkouts placed elsewhere is also written on the machine that placed it, one
+// kind-`check` run per checkout, as it ended there"
+#[test]
+fn a_placed_set_is_answered_by_passed_on_the_machine_that_placed_it_as_it_ended_there() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("alpha");
+  let beta = dir.join("beta");
+  let set = ["check", "--checkout", ".", "--checkout", "../beta"];
+
+  checkout(&alpha, "testbed = 0\n");
+  checkout(&beta, "testbed = 0\n");
+
+  // The newest run on the commit answers, so the failed set takes the earlier pass back.
+  for (end, answered) in [(0, 0), (1, 1)] {
+    let (ssh, lines) = set_ssh(&dir, "exit 1", end);
+
+    settle(&dir, &ssh, "stand");
+
+    let done = on_machine(&alpha, &dir, &set);
+
+    assert_eq!(done.code, i32::from(end), "{}\n{}", done.out, done.err);
+    assert!(lines.exists(), "the set was not placed");
+
+    for repo in [&alpha, &beta] {
+      let passed = on_machine(repo, &dir, &["passed", "--check"]);
+
+      assert_eq!(passed.code, answered, "{}\n{}", passed.out, passed.err);
+    }
+  }
+
+  // The second set stood on the first one's passes, and what they leave to check reached the placed machine
+  // as one word of its command.
+  let sent = std::fs::read_to_string(dir.join("placed-lines")).unwrap();
+  let words = shlex::split(sent.lines().last().unwrap()).unwrap();
+  let ground = &words[words.iter().position(|word| word == "--ground").unwrap() + 1];
+  let ground: Vec<serde_json::Value> = serde_json::from_str(ground).unwrap();
+
+  assert_eq!(ground.len(), 2, "{sent}");
+  assert_eq!(ground[0]["commit"], git(&alpha, &["rev-parse", "HEAD"]).as_str());
+}
+
+// "a loaded machine takes no run wherever it stands in the order, and a run no machine of the order takes runs
+// where it was started": the set whose placed machine answers loaded is checked here, though the settings name
+// no other machine for it
+#[test]
+fn a_set_turns_away_a_loaded_placed_machine_and_is_checked_where_it_was_started() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("alpha");
+  let beta = dir.join("beta");
+  let loaded = i32::from(LOADED_EXIT_CODE).to_string();
+  let (ssh, lines) = set_ssh(&dir, &format!("exit {loaded}"), 0);
+
+  settle(&dir, &ssh, "stand");
+  checkout(&alpha, "testbed = 0\n");
+  checkout(&beta, "testbed = 0\n");
+
+  let done = on_machine(&alpha, &dir, &["check", "--checkout", ".", "--checkout", "../beta"]);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(checked_here(&done), "{}", done.out);
+  assert!(!lines.exists(), "a loaded machine was handed the set");
+}
+
+// Whether both checkouts of the set were checked here, by the lines naming each one's check.
+fn checked_here(done: &Ran) -> bool {
+  ["alpha: check:", "beta: check:"]
+    .iter()
+    .all(|head| done.out.lines().any(|line| line.starts_with(head)))
+}
+
+// "a testbed whose settings name no placed machine runs the set here, and so does a set kept here where no placed
+// machine is named; every other placement refuses it: the endpoint, and a run a declared variable keeps here while
+// a placed machine is named, unless that machine's combined_order names this machine"
+#[test]
+fn a_set_runs_here_where_no_placed_machine_is_named_and_is_refused_where_one_would_take_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let alpha = dir.join("alpha");
+  let beta = dir.join("beta");
+  let (ssh, lines) = set_ssh(&dir, "exit 1", 0);
+  let set = ["check", "--checkout", ".", "--checkout", "../beta"];
+
+  checkout(&alpha, "testbed = 0\n\n[runner]\nlocal_variables = [\"STAND_LOCAL\"]\n");
+  checkout(&beta, "testbed = 0\n");
+
+  let unplaced = on_machine(&alpha, &dir, &set);
+
+  assert_eq!(unplaced.code, 0, "{}\n{}", unplaced.out, unplaced.err);
+  assert!(checked_here(&unplaced), "{}", unplaced.out);
+
+  let kept_unplaced = ran(testbed(&alpha, &dir, &set).env("HOME", &dir).env("STAND_LOCAL", "1"));
+
+  assert_eq!(kept_unplaced.code, 0, "{}\n{}", kept_unplaced.out, kept_unplaced.err);
+  assert!(checked_here(&kept_unplaced), "{}", kept_unplaced.out);
+
+  settle(&dir, &ssh, "stand");
+
+  let endpoint = ran(
+    testbed(&alpha, &dir, &set)
+      .env("HOME", &dir)
+      .env("BMO_TESTBED_PLACEMENT", "http://127.0.0.1:9"),
+  );
+
+  assert_eq!(endpoint.code, 1, "{}\n{}", endpoint.out, endpoint.err);
+  assert!(endpoint.err.contains(&LANES.placed.set_one_checkout), "{}", endpoint.err);
+
+  let kept = ran(testbed(&alpha, &dir, &set).env("HOME", &dir).env("STAND_LOCAL", "1"));
+
+  assert_eq!(kept.code, 1, "{}\n{}", kept.out, kept.err);
+  assert!(
+    kept.err.contains(&fill_marks(&LANES.placed.set_kept, &[("named", "STAND_LOCAL")])),
+    "{}",
+    kept.err
+  );
+  assert!(!lines.exists(), "a refused set was placed");
+
+  let settings = dir.join("env/placement.toml");
+  let named = std::fs::read_to_string(&settings).unwrap() + "combined_order = [\"machine-2\", \"local\"]\n";
+
+  std::fs::write(&settings, named).unwrap();
+
+  let here = ran(testbed(&alpha, &dir, &set).env("HOME", &dir).env("STAND_LOCAL", "1"));
+
+  assert_eq!(here.code, 0, "{}\n{}", here.out, here.err);
+  assert!(
+    here.err.contains(&fill_marks(&LANES.placed.kept, &[("named", "STAND_LOCAL")])),
+    "{}",
+    here.err
+  );
+  assert!(checked_here(&here), "{}", here.out);
+}
+
+// "every command run there over `ssh` asks the connection to answer every `alive_seconds` of the lanes policy
+// (30), after the settings' own `ssh` options, and `ssh` ends it as broken once `alive_misses` (4) asks in a
+// row go unanswered"
+#[test]
+fn every_command_there_asks_the_connection_to_keep_answering() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut placement = released(dir.path(), None, None);
+  let ssh = dir.path().join("recording-ssh");
+  let heard = dir.path().join("ssh-args");
+
+  install(&format!("#!/bin/sh\necho \"$*\" > '{}'\n", heard.display()), &ssh);
+  placement.settings.ssh =
+    vec![ssh.to_string_lossy().into_owned(), "-o".to_owned(), "BatchMode=yes".to_owned()];
+
+  assert_eq!(placement.answers(), Ok(()));
+
+  let numbers = &LANES.numbers;
+  let asked = std::fs::read_to_string(&heard).unwrap();
+
+  assert_eq!(
+    asked.trim(),
+    format!(
+      "-o BatchMode=yes -o ServerAliveInterval={} -o ServerAliveCountMax={} -o ConnectTimeout={} stand true",
+      numbers.alive_seconds, numbers.alive_misses, LANES.connection.connect_seconds
+    )
+  );
+}

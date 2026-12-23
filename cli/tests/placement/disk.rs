@@ -1,0 +1,403 @@
+//! The placed machine's disk and benches: the prune's reading of its free disk against the settings' floor,
+//! sending `placed-disk-low` for each disk below it, as one comes below and again only each due span; a placed
+//! run's end, and a disk refusal just before it passes the run on, sweeping that machine's superseded benches
+//! there, every tree whose place stands nowhere here taken away while standing places and the run's own bench
+//! stay, a seat refusal sweeping nothing, and the sweep's read of the compile cache, telling its lack once and
+//! again only each due span and forgetting it when the cache is found again.
+
+use super::*;
+
+// "A disk below the floor sends placed-disk-low ... The event names the machine, the floor, and each disk below
+// it by its path, its source ... and its free space"; "A path whose free space does not read is said on a line";
+// "A dry run reads and says the free space and sends nothing"
+#[test]
+fn a_disk_of_the_placed_machine_below_its_floor_sends_placed_disk_low_and_one_above_it_sends_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut machine = released(&dir, None, None);
+  let target = machine.settings.cargo_target.clone();
+  let gone = dir.join("gone").to_string_lossy().into_owned();
+  let hook = writing_hook(&dir);
+  let said = &VERBS.prune;
+
+  std::fs::create_dir_all(&target).unwrap();
+  machine.settings.disk_paths = vec![gone.clone()];
+  machine.settings.disk_free_gigabytes = Some(0.0);
+
+  let above = placed_disk(&machine, &dir, true, &hook);
+
+  assert!(above[1].starts_with(&format!("  {target} on ")), "{above:?}");
+  assert!(!above[1].contains("below"), "{above:?}");
+  assert_eq!(above[2], fill_marks(&said.placed_unread, &[("path", &gone)]));
+  assert!(!dir.join("events").exists());
+
+  // A floor no disk reaches.
+  machine.settings.disk_free_gigabytes = Some(1e9);
+
+  let dry = placed_disk(&machine, &dir, false, &hook);
+
+  assert!(dry[1].ends_with(" free, below the floor"), "{dry:?}");
+  assert!(!dir.join("events").exists());
+
+  placed_disk(&machine, &dir, true, &hook);
+
+  let payload: Value =
+    serde_json::from_str(std::fs::read_to_string(dir.join("payloads")).unwrap().trim()).unwrap();
+
+  assert_eq!(std::fs::read_to_string(dir.join("events")).unwrap(), "placed-disk-low\n");
+  assert_eq!(payload["detail"]["machine"], "machine-2");
+  assert_eq!(payload["detail"]["floor_bytes"], machine.settings.disk_floor_bytes());
+  assert_eq!(payload["detail"]["disks"].as_array().unwrap().len(), 1);
+  assert_eq!(payload["detail"]["disks"][0]["path"], target.as_str());
+  assert!(payload["detail"]["disks"][0]["free_bytes"].as_u64().unwrap() > 0);
+  assert!(!payload["detail"]["disks"][0]["source"].as_str().unwrap().is_empty());
+}
+
+// "It goes out once as a disk there comes to stand below the floor, and again each due span one stays below ... A
+// reading that finds every disk there read and above the floor takes the mark away, so the next time one stands
+// below the event goes out at once"
+#[test]
+fn placed_disk_low_goes_out_as_a_disk_comes_below_its_floor_and_again_only_each_due_span() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut machine = released(&dir, None, None);
+  let hook = writing_hook(&dir);
+  let marked = dir.join(PLACED_LOW_SENT_MARK_NAME);
+  let sent = || std::fs::read_to_string(dir.join("events")).unwrap_or_default().lines().count();
+
+  std::fs::create_dir_all(&machine.settings.cargo_target).unwrap();
+  // A floor no disk reaches.
+  machine.settings.disk_free_gigabytes = Some(1e9);
+  placed_disk(&machine, &dir, true, &hook);
+  placed_disk(&machine, &dir, true, &hook);
+
+  assert_eq!(sent(), 1, "a second reading within the span sends nothing");
+
+  let span_ago = SystemTime::now() - Duration::from_millis((PRUNE.due_hours * HOUR_MS) as u64);
+
+  std::fs::File::options()
+    .write(true)
+    .open(&marked)
+    .unwrap()
+    .set_modified(span_ago)
+    .unwrap();
+  placed_disk(&machine, &dir, true, &hook);
+
+  assert_eq!(sent(), 2, "its span passed");
+
+  machine.settings.disk_free_gigabytes = Some(0.0);
+  placed_disk(&machine, &dir, true, &hook);
+
+  assert!(!marked.exists(), "every disk above its floor");
+
+  machine.settings.disk_free_gigabytes = Some(1e9);
+  placed_disk(&machine, &dir, true, &hook);
+
+  assert_eq!(sent(), 3, "below again");
+}
+
+// "A placed run's superseded benches go when the run ends: every tree under the runs' bench root, or under
+// one repository's folder of the deployments', standing at a place this machine lays trees at whose
+// counterpart no longer stands here is taken away ... A tree a run there could still be reading stands at a
+// checkout or tree that stands here, so the sweep leaves it"
+#[test]
+fn a_placed_run_takes_the_benches_whose_places_stand_nowhere_here_with_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let cache_bin = dir.join("cache-bin");
+  let ssh = dir.join("ssh");
+
+  // The search path there holds the compile cache, so the run's sweep removes benches and tells nothing.
+  std::fs::create_dir_all(&cache_bin).unwrap();
+  install("#!/bin/sh\nexit 0\n", &cache_bin.join("sccache"));
+  install(
+    &SSH.replacen(
+      "#!/bin/sh\n",
+      &format!("#!/bin/sh\nexport PATH='{bin}:/usr/bin:/bin'\n", bin = cache_bin.display()),
+      1,
+    ),
+    &ssh,
+  );
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  // A run bench whose checkout no longer stands here, one whose place still does, and deployment trees
+  // beside the repository's one bench, same and gone.
+  std::fs::create_dir_all(dir.join("bench/gone/.git")).unwrap();
+  std::fs::create_dir_all(dir.join("bench/kept/.git")).unwrap();
+  std::fs::create_dir_all(dir.join("kept")).unwrap();
+  let deploy_bench = dir.join(".local/share/bmo/deploy-bench");
+
+  std::fs::create_dir_all(deploy_bench.join("gone-repo/gone/.git")).unwrap();
+  std::fs::create_dir_all(deploy_bench.join("repo/repo/.git")).unwrap();
+
+  let done = ran(
+    testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "true"])
+      .env("HOME", &dir)
+      .env_remove("BMO_TESTBED_PLACEMENT")
+      .env("BMO_TESTBED_EVENT_HOOK", format!("echo {} >> '{}'", "$1", dir.join("events").display())),
+  );
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(!dir.join("bench/gone").exists(), "the superseded run bench stayed");
+  assert!(dir.join("bench/kept").exists(), "a standing place's bench was taken");
+  assert!(dir.join("bench/repo").exists(), "the run's own bench was taken");
+  assert!(!deploy_bench.join("gone-repo/gone").exists(), "the superseded deployment tree stayed");
+  assert!(deploy_bench.join("repo/repo").exists(), "the repository's standing bench was taken");
+  assert!(
+    done
+      .err
+      .contains(&fill_marks(&LANES.placed.swept, &[("machine", "machine-2"), ("names", "gone")])),
+    "{}",
+    done.err
+  );
+  assert!(
+    done.err.contains(&fill_marks(
+      &LANES.placed.swept,
+      &[("machine", "machine-2"), ("names", "gone-repo/gone")]
+    )),
+    "{}",
+    done.err
+  );
+  assert!(
+    !dir.join("testbed/placed-cache-missing").exists(),
+    "the machine with the cache was told lacking"
+  );
+  assert!(!dir.join("events").exists(), "the run sent an event: {}", done.err);
+}
+
+// "neither does one whose disk stands below the settings' free floor: ... one reading below the floor passes the
+// run on, the line saying why naming the disk, its source and its free space ... Where no machine of the order
+// takes the run, it runs where it was started"; "one reading below the floor first sweeps the benches there ...
+// and then passes the run on" and "Once a run the caller placed there has ended ... and once before the caller
+// passes a run on for a disk there reading below the settings' free floor ... the caller sweeps the bench roots
+// there": the machine that took a run while its disk had room refuses the next one below the floor, and the
+// refusal itself sweeps: the bench of a place that vanished goes while the one whose place still stands here,
+// and the run's own bench made by that first run, stay.
+#[test]
+fn a_machine_turned_away_for_a_disk_below_its_floor_sweeps_its_benches_before_passing_the_run_on() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let cache_bin = dir.join("cache-bin");
+  let ssh = dir.join("sweeping-ssh");
+  let settings = dir.join("env/placement.toml");
+
+  // The search path there holds the compile cache, so each sweep removes benches and tells nothing. The
+  // stand-in `ssh` hands every other line to this machine's own shell, so the home and the data root the
+  // sweep reads stay the test's.
+  std::fs::create_dir_all(&cache_bin).unwrap();
+  install("#!/bin/sh\nexit 0\n", &cache_bin.join("sccache"));
+  install(
+    &SSH.replacen(
+      "#!/bin/sh\n",
+      &format!("#!/bin/sh\nexport PATH='{bin}:/usr/bin:/bin'\n", bin = cache_bin.display()),
+      1,
+    ),
+    &ssh,
+  );
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  // Above the floor the run goes there, and the bench it makes stands the machine's own.
+  let first = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "true"]);
+
+  assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+  assert!(dir.join("bench/repo").exists(), "the run made no bench on the machine");
+
+  // A bench whose place no longer stands here, made after that run's end swept and so reachable by no
+  // other sweep, and one whose place still does.
+  std::fs::create_dir_all(dir.join("bench/gone/.git")).unwrap();
+  std::fs::create_dir_all(dir.join("bench/kept/.git")).unwrap();
+  std::fs::create_dir_all(dir.join("kept")).unwrap();
+
+  // The disk falls below the floor: the next run is turned away, and the turning sweeps.
+  let below = std::fs::read_to_string(&settings).unwrap()
+    + &format!("disk_free_gigabytes = 1000000000.0\ndisk_paths = [\"{}\"]\n", dir.to_string_lossy());
+
+  std::fs::write(&settings, below).unwrap();
+
+  // The run says where it ran: a bench's folder had the machine been handed it.
+  let ran_in = dir.join("ran-in");
+  let says_where = format!("pwd > '{}'", ran_in.display());
+  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", &says_where]);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(
+    done.err.contains(&format!("takes no run now (disk {}", dir.to_string_lossy())),
+    "{}",
+    done.err
+  );
+  assert!(done.err.contains(", below the "), "{}", done.err);
+  assert_eq!(std::fs::read_to_string(&ran_in).unwrap().trim(), repo.to_string_lossy());
+  assert!(!dir.join("bench/gone").exists(), "the disk refusal swept nothing");
+  assert!(dir.join("bench/kept").exists(), "a standing place's bench was taken");
+  assert!(dir.join("bench/repo").exists(), "the run's own bench was taken");
+  assert!(
+    done
+      .err
+      .contains(&fill_marks(&LANES.placed.swept, &[("machine", "machine-2"), ("names", "gone")])),
+    "{}",
+    done.err
+  );
+}
+
+// "A machine full of seats takes the run only where it stands last in the order" and the sweep standing only
+// where a disk turns a run away: the machine that answers it holds every seat of the lane passes the run on
+// without sweeping, whatever benches of vanished places it holds.
+#[test]
+fn a_machine_turned_away_for_its_seats_sweeps_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let (ssh, lines) = set_ssh(&dir, "exit 1", 0);
+
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  // A bench whose place no longer stands here: only a sweep would take it.
+  std::fs::create_dir_all(dir.join("bench/gone/.git")).unwrap();
+
+  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "true"]);
+  let swept = LANES.placed.swept.split('{').next().unwrap();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(!lines.exists(), "a machine full of seats was handed the run");
+  assert!(
+    done.err.contains(&fill_marks(
+      &LANES.placed.full,
+      &[("machine", "machine-2"), ("why", &LANES.placed.no_answer)]
+    )),
+    "{}",
+    done.err
+  );
+  assert!(dir.join("bench/gone").exists(), "a seat refusal swept");
+  assert!(!done.err.contains(swept), "{}", done.err);
+}
+
+// "Where that machine's `ssh` finds none of the cache programs the Cargo verb there names on its search path
+// ... the caller says so on a line and sends `placed-compile-cache-missing` ... once as the machine comes to
+// lack it and again only every two hours it stays lacking; a machine found to have it takes the mark away, so
+// a later lack is told at once"
+#[test]
+fn a_placed_machine_lacking_the_compile_cache_is_told_once_and_anew_when_lacking_again() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut machine = released(&dir, None, None);
+  let cache_bin = dir.join("cache-bin");
+  let ssh = dir.join("path-ssh");
+
+  // A far side whose whole search path is the directory the test empties and fills, so the cache question
+  // answers to the stub alone; the listing's own programs stand in that directory beside it.
+  std::fs::create_dir_all(&cache_bin).unwrap();
+
+  for program in ["find", "rm"] {
+    std::os::unix::fs::symlink(format!("/usr/bin/{program}"), cache_bin.join(program)).ok();
+  }
+
+  install(
+    &format!(
+      "#!/bin/sh\nexport PATH='{bin}'\n\
+       while [ $# -gt 0 ]; do case \"$1\" in -o|-p|-i|-l|-F) shift 2 ;; -*) shift ;; *) break ;; esac; done\n\
+       shift\nexec /bin/sh -c \"$*\"\n",
+      bin = cache_bin.display(),
+    ),
+    &ssh,
+  );
+  machine.settings.ssh = vec![ssh.to_string_lossy().into_owned()];
+  machine.hook = writing_hook(&dir);
+
+  let marked = dir.join("data").join(CACHE_MISSING_DIR).join("machine-2");
+  let sent = || std::fs::read_to_string(dir.join("events")).unwrap_or_default().lines().count();
+
+  machine.sweep_benches();
+
+  assert_eq!(sent(), 1, "the machine lacking the cache is told once");
+  assert!(marked.exists());
+
+  machine.sweep_benches();
+
+  assert_eq!(sent(), 1, "the machine lacking it is not told twice within the span");
+
+  install("#!/bin/sh\nexit 0\n", &cache_bin.join("sccache"));
+  machine.sweep_benches();
+
+  assert!(!marked.exists(), "the machine found with the cache keeps the mark");
+  assert_eq!(sent(), 1);
+
+  std::fs::remove_file(cache_bin.join("sccache")).unwrap();
+  machine.sweep_benches();
+
+  assert_eq!(sent(), 2, "a later lack is told at once");
+
+  let payload: Value = serde_json::from_str(
+    std::fs::read_to_string(dir.join("payloads")).unwrap().trim().lines().last().unwrap(),
+  )
+  .unwrap();
+
+  assert_eq!(payload["event"], "placed-compile-cache-missing");
+  assert_eq!(payload["detail"]["machine"], "machine-2");
+  assert_eq!(payload["detail"]["program"], "sccache");
+}
+
+// "Where the machine's disk is a virtual one inside a host drive, as a WSL machine's is, the settings'
+// disk_paths names that drive's mount ... The host drive's figure is therefore the one that warns of a full
+// host. The virtual disk's own figure is read beside it"
+#[test]
+fn a_host_drive_below_the_floor_warns_by_its_drive_and_figure_while_the_virtual_disk_has_room() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut machine = released(&dir, None, None);
+  let answering = dir.join("answering-ssh");
+  let hook = writing_hook(&dir);
+
+  // `findmnt`'s answers for the virtual disk holding the build root and for the host drive's mount, in order.
+  install(
+    "#!/bin/sh\n\
+     printf '%s\\n' '{\"filesystems\": [{\"source\": \"/dev/sdd\", \"avail\": 435000000000}]}'\n\
+     printf '%s\\n' '{\"filesystems\": [{\"source\": \"C:\\\\\", \"avail\": \"12000000000\"}]}'\n",
+    &answering,
+  );
+  machine.settings.ssh = vec![answering.to_string_lossy().into_owned()];
+  machine.settings.disk_paths = vec!["/mnt/c".to_owned()];
+  machine.settings.disk_free_gigabytes = Some(50.0);
+
+  let lines = placed_disk(&machine, &dir, true, &hook);
+  let target = machine.settings.cargo_target.clone();
+  let payload: Value =
+    serde_json::from_str(std::fs::read_to_string(dir.join("payloads")).unwrap().trim()).unwrap();
+
+  assert_eq!(lines[1], format!("  {target} on /dev/sdd: 435.0 GB free"));
+  assert_eq!(lines[2], "  /mnt/c on C:\\: 12.0 GB free, below the floor");
+  assert_eq!(
+    payload["summary"],
+    "The placed machine machine-2 has less than 50.0 GB free on C:\\ at /mnt/c with 12.0 GB free."
+  );
+  assert_eq!(
+    payload["detail"]["disks"],
+    serde_json::json!([{ "path": "/mnt/c", "source": "C:\\", "free_bytes": 12_000_000_000_u64 }])
+  );
+}
+
+// "a machine that cannot be reached is said on one line, its disk not read"
+#[test]
+fn a_placed_machine_out_of_reach_has_its_disk_said_unread_and_sends_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut machine = released(&dir, None, None);
+  let refusing = dir.join("refusing-ssh");
+  let hook = writing_hook(&dir);
+
+  install("#!/bin/sh\necho 'no route to stand' >&2\nexit 255\n", &refusing);
+  machine.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
+  machine.settings.disk_free_gigabytes = Some(1e9);
+
+  let lines = placed_disk(&machine, &dir, true, &hook);
+
+  assert_eq!(
+    lines[1..],
+    [fill_marks(&VERBS.prune.placed_unreached, &[("said", "no route to stand")])]
+  );
+  assert!(!dir.join("events").exists());
+}

@@ -1,0 +1,434 @@
+//! A run while it lasts on the placed machine: standing in its lane here, running once the far side says its turn
+//! came, that line read and not passed on, a run whose environment sets a variable its declaration names as this
+//! machine's kept here, and the `placed` verb there passing its command's output on, telling its own holder while
+//! it comes and ending it whole once it falls silent for the declared limit.
+
+use super::*;
+
+// "a caller at the front or standing next here stands the same on the placed machine"
+#[test]
+fn a_caller_keeps_its_place_in_the_line_on_the_placed_machine() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let ssh = dir.join("ssh");
+
+  // A stand-in that, as `ssh` does, hands the far side none of the caller's variables but those its line sets.
+  let unhanded = SSH.replace("exec sh -c", "unset BMO_TESTBED_FRONT BMO_TESTBED_NEXT; exec sh -c");
+
+  install(&unhanded, &ssh);
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  let probe =
+    r#"test "$BMO_TESTBED_FRONT" = 1 && exit 10; test "$BMO_TESTBED_NEXT" = 1 && exit 11; exit 12"#;
+  let args = ["run", "--adapter", "plain", "--", "sh", "-c", probe];
+  let in_place = |variable: Option<&str>| {
+    let mut command = testbed(&repo, &dir, &args);
+
+    command.env("HOME", &dir).env_remove("BMO_TESTBED_PLACEMENT");
+
+    if let Some(variable) = variable {
+      command.env(variable, "1");
+    }
+
+    ran(&mut command)
+  };
+
+  let front = in_place(Some("BMO_TESTBED_FRONT"));
+  let next = in_place(Some("BMO_TESTBED_NEXT"));
+  let neither = in_place(None);
+
+  assert_eq!(front.code, 10, "{}\n{}", front.out, front.err);
+  assert_eq!(next.code, 11, "{}\n{}", next.out, next.err);
+  assert_eq!(neither.code, 12, "{}\n{}", neither.out, neither.err);
+}
+
+// "a run whose environment sets a variable its checkout's declaration names in `[runner] local_variables` is
+// never placed, said on a line naming the variable"; "a run started in a checkout holding a file its declaration
+// names in `[runner] local_files` is never placed, said on a line naming the file"
+#[test]
+fn a_run_holding_what_its_declaration_names_as_this_machines_stays_here() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let ssh = dir.join("ssh");
+
+  install(SSH, &ssh);
+  settle(&dir, &ssh, "stand");
+  checkout(
+    &repo,
+    "testbed = 0\n\n[runner]\nlocal_variables = [\"CONSOLE_URL\"]\nlocal_files = [\".env.local\"]\n",
+  );
+
+  let run = || {
+    let mut command = testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", "exit 6"]);
+
+    command.env("HOME", &dir);
+    command
+  };
+  let kept_here = |here: Ran, named: &str| {
+    assert_eq!(here.code, 6, "{}\n{}", here.out, here.err);
+    assert!(here.err.contains(&fill_marks(&LANES.placed.kept, &[("named", named)])), "{}", here.err);
+    assert!(!dir.join("bench").exists());
+  };
+
+  kept_here(ran(run().env("CONSOLE_URL", "http://127.0.0.1:1")), "CONSOLE_URL");
+
+  std::fs::write(repo.join(".env.local"), "SERVICE_URL=http://127.0.0.1:1\n").unwrap();
+  kept_here(ran(&mut run()), ".env.local");
+}
+
+// "while a run placed on the machine lasts it stands in its lane here, and the line saying its turn there came is
+// not passed on"
+#[test]
+fn a_run_placed_on_the_machine_stands_in_its_lane_here_while_it_lasts() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let ssh = dir.join("ssh");
+  let seen = dir.join("seen.json");
+  // The run there reads what this machine names it by while it runs: the far side shares this lock here.
+  let copy = format!("cat {}/testbed.lock.placed/* > {}", dir.display(), seen.display());
+
+  install(SSH, &ssh);
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", &copy]);
+  let stood: serde_json::Value =
+    serde_json::from_str(&std::fs::read_to_string(&seen).expect("the run there ran")).unwrap();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(stood["machine"], "machine-2");
+  assert_eq!(stood["checkout"], repo.to_string_lossy().as_ref());
+  assert_eq!(stood["command"], format!("sh -c {copy}"));
+  assert!(!done.err.contains(&LANES.placed.turn_came), "{}", done.err);
+  assert!(done.err.lines().all(|line| begun_log(line).is_none()), "{}", done.err);
+
+  let env =
+    Env::from([("BMO_TESTBED_LOCK".to_owned(), dir.join("testbed.lock").to_string_lossy().into_owned())]);
+
+  assert!(read_placed(&lock_path(&env, Lane::Wide)).is_empty(), "it goes as the run ends");
+}
+
+// Whether any process of the machine has the path in its arguments.
+fn named_by_a_process(path: &str) -> bool {
+  std::fs::read_dir("/proc").unwrap().filter_map(Result::ok).any(|entry| {
+    std::fs::read(entry.path().join("cmdline"))
+      .is_ok_and(|words| String::from_utf8_lossy(&words).contains(path))
+  })
+}
+
+// "a run placed on the machine whose output is a file says there a log of this machine that fills while it
+// runs": a wait on that file meets the ready line, the copy ends as the whole log, and what followed it goes.
+#[test]
+fn a_placed_run_into_a_file_fills_a_copy_of_its_log_here_while_it_runs() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let ssh = dir.join("ssh");
+  let gate = dir.join("gate");
+  let out = dir.join("out");
+
+  install(SSH, &ssh);
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  let script = format!(
+    "echo ready at the port; for turn in $(seq 600); do [ -e {} ] && break; sleep 0.05; done; echo done",
+    gate.display()
+  );
+  let file = std::fs::File::create(&out).unwrap();
+  let mut run = testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", &script])
+    .env("HOME", &dir)
+    .env_remove("BMO_TESTBED_PLACEMENT")
+    .stdout(file.try_clone().unwrap())
+    .stderr(file)
+    .spawn()
+    .unwrap();
+  let named = || std::fs::read_to_string(&out).unwrap().lines().find_map(begun_log);
+
+  until("the start line stands", || named().is_some(), Duration::from_secs(30));
+
+  let copy = named().unwrap();
+  let waited = on_machine(
+    &repo,
+    &dir,
+    &["wait", "log", &out.display().to_string(), "--for", "ready at", "--timeout", "20"],
+  );
+  let alive = run.try_wait().unwrap().is_none();
+
+  std::fs::write(&gate, "").unwrap();
+
+  let code = run.wait().unwrap().code();
+
+  assert_eq!(waited.code, 0, "{}", waited.out);
+  assert!(alive, "the run ended before the wait answered");
+  assert!(copy.starts_with(dir.join("testbed/placed/machine-2")), "{}", copy.display());
+  assert!(waited.out.contains(&copy.display().to_string()), "{}", waited.out);
+  assert_eq!(code, Some(0));
+
+  let far = dir.join("testbed").join(copy.file_name().unwrap()).display().to_string();
+
+  assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&far).unwrap());
+  assert!(!std::fs::read_to_string(&out).unwrap().contains(&far));
+  until("nothing follows the log there", || !named_by_a_process(&far), Duration::from_secs(10));
+}
+
+// "the placed run is running here once the far side says its turn there came"
+#[test]
+fn the_placed_run_is_running_once_the_far_side_says_its_turn_came() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let placement = released(&dir, None, None);
+  let env =
+    Env::from([("BMO_TESTBED_LOCK".to_owned(), dir.join("testbed.lock").to_string_lossy().into_owned())]);
+  let command = vec!["cargo".to_owned(), "test".to_owned()];
+  let placed = PlacedRun::stand(
+    &PlaceAsk {
+      command: &command,
+      adapter: None,
+      lane: Lane::Wide,
+      cwd: dir.clone(),
+      env: &env,
+      begun: None,
+    },
+    &dir,
+    "machine-2",
+  );
+  let bench = ReadyBench {
+    path: dir.to_string_lossy().into_owned(),
+    checkouts: Vec::new(),
+    heads: Vec::new(),
+    within: String::new(),
+    stood: vec![],
+    close: false,
+  };
+  // A stand-in `ssh` whose far side says its turn came and ends, whatever line it is handed.
+  install(
+    &format!("#!/bin/sh\necho \"{}\" >&2\nexit 4\n", LANES.placed.turn_came),
+    &dir.join("ssh"),
+  );
+
+  let wide = lock_path(&env, Lane::Wide);
+
+  assert_eq!(read_placed(&wide)[0].entry.since, None);
+  assert_eq!(placement.run(&bench, &command, false, Some(&placed), &Default::default()), 4);
+  assert!(read_placed(&wide)[0].entry.since.is_some());
+}
+
+// "a command that writes nothing for the bench's silence limit is ended whole and the verb exits 124 with the
+// hung line": the declared limit of a second, the command's output passed on as it came, and what it left
+// standing gone with it.
+#[test]
+fn the_placed_verb_ends_a_command_silent_for_the_declared_limit_whole() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let left = dir.join("left");
+  let line = format!("echo once; echo said >&2; sleep 30 & echo $! > {}; wait", left.display());
+
+  checkout(&repo, "testbed = 0\n\n[test]\nsilence_seconds = 1\n");
+
+  let done = ran(&mut testbed(&repo, &dir, &["placed", "--", "sh", "-c", &line]));
+  let hung = fill_marks(
+    &LANES.silence.hung,
+    &[
+      ("command", &format!("sh -c {line}")),
+      ("output", &LANES.silence.piped),
+      ("seconds", "1"),
+      ("standing", &fill_marks(&LANES.silence.standing, &[("processes", "sleep 30")])),
+    ],
+  );
+  let pid: i64 = std::fs::read_to_string(&left).unwrap().trim().parse().unwrap();
+
+  assert_eq!(done.code, 124, "{}\n{}", done.out, done.err);
+  assert_eq!(done.out, "once\n");
+  assert_eq!(done.err, format!("said\n{hung}\n"));
+  assert!(!process_alive(pid));
+}
+
+// "a run tied to its caller ends there once the caller is gone": the `placed` verb, tied, keeps running what it runs
+// while its standard input stays open, and ends it, with every process below it, once that input ends.
+#[test]
+fn a_tied_placed_run_ends_what_it_runs_once_its_standard_input_ends() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let left = dir.join("left");
+  let line = format!("sleep 60 & echo $! > {}.part && mv {0}.part {0}; wait", left.display());
+
+  checkout(&repo, "testbed = 0\n");
+
+  let mut child = testbed(&repo, &dir, &["placed", "--tied", "--", "sh", "-c", &line])
+    .stdin(std::process::Stdio::piped())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    .spawn()
+    .expect("the binary starts");
+  let ended = |child: &mut std::process::Child, seconds: u64| {
+    let until = std::time::Instant::now() + Duration::from_secs(seconds);
+
+    loop {
+      if let Some(status) = child.try_wait().unwrap() {
+        return Some(status);
+      }
+
+      if std::time::Instant::now() >= until {
+        return None;
+      }
+
+      std::thread::sleep(Duration::from_millis(50));
+    }
+  };
+  let started = std::time::Instant::now() + Duration::from_secs(30);
+
+  while !left.exists() && std::time::Instant::now() < started {
+    std::thread::sleep(Duration::from_millis(50));
+  }
+
+  let pid: i64 = std::fs::read_to_string(&left).map_or(0, |said| said.trim().parse().unwrap_or(0));
+  let held_open = ended(&mut child, 1);
+
+  drop(child.stdin.take());
+
+  let after_input = ended(&mut child, 30);
+
+  if after_input.is_none() {
+    let _ = child.kill();
+    let _ = child.wait();
+  }
+
+  let below_left = process_alive(pid);
+
+  if below_left {
+    let _ = std::process::Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+  }
+
+  assert!(pid > 0, "the command started under the run");
+  assert!(held_open.is_none(), "the run went on while its input stayed open");
+  assert!(after_input.is_some_and(|status| !status.success()), "{after_input:?}");
+  assert!(!below_left, "the process below the run was ended with it");
+}
+
+// "a command that computes without a word is working", and "what the `placed` verb hears without a byte passing
+// it says over the connection": a command writing nothing, whose process under it spins past the declared limit of
+// a second until the test lets it end, ends on its own code, and the line saying it still works came meanwhile.
+#[test]
+fn the_placed_verb_keeps_a_working_command_and_says_it_works_over_the_connection() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let done = dir.join("done");
+  let line = format!("sh -c 'while [ ! -e {} ]; do :; done' & wait", done.display());
+
+  checkout(&repo, "testbed = 0\n\n[test]\nsilence_seconds = 1\n");
+
+  let ended = std::thread::scope(|scope| {
+    scope.spawn(|| {
+      std::thread::sleep(Duration::from_millis(2500));
+      std::fs::write(&done, "").unwrap();
+    });
+    ran(testbed(&repo, &dir, &["placed", "--", "sh", "-c", &line]).env(STANDING_VARIABLE, "200"))
+  });
+  let working = LANES.silence.working.split("{seconds}").next().unwrap();
+  let working = fill_marks(working, &[("command", &format!("sh -c {line}"))]);
+
+  assert_eq!(ended.code, 0, "{}\n{}", ended.out, ended.err);
+  assert!(ended.err.lines().any(|said| said.starts_with(&working)), "{}", ended.err);
+}
+
+// "the setup steps and the command pass their output on through pipes it counts": while the command writes, the
+// file the verb's own holder handed it in `BMO_TESTBED_HEARD` is touched.
+#[test]
+fn the_placed_verb_tells_its_own_holder_while_its_command_writes() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let heard = dir.join("heard");
+  let long_ago = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(3600);
+
+  checkout(&repo, "testbed = 0\n");
+  std::fs::File::create(&heard).unwrap().set_modified(long_ago).unwrap();
+
+  let done = ran(
+    testbed(&repo, &dir, &["placed", "--", "sh", "-c", "echo written"]).env("BMO_TESTBED_HEARD", &heard),
+  );
+
+  assert_eq!((done.code, done.out.as_str()), (0, "written\n"), "{}", done.err);
+  assert!(std::fs::metadata(&heard).unwrap().modified().unwrap() > long_ago);
+}
+
+// "the `PATH` they are handed is that folder ahead of the one the verb was started with"
+#[test]
+fn the_placed_verb_s_setup_and_command_find_the_running_testbed_ahead_of_another() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let other = dir.join("other");
+  let in_setup = dir.join("in-setup");
+  let setup = format!("command -v bmo-testbed > {}", in_setup.display());
+
+  std::fs::create_dir_all(&other).unwrap();
+  install("#!/bin/sh\n", &other.join("bmo-testbed"));
+  checkout(&repo, &format!("testbed = 0\n\n[test]\nsetup = [{setup:?}]\n"));
+
+  let done = ran(
+    testbed(&repo, &dir, &["placed", "--setup", "--", "sh", "-c", "command -v bmo-testbed"])
+      .env("PATH", format!("{}:/usr/bin:/bin", other.display())),
+  );
+  let running = std::fs::canonicalize(env!("CARGO_BIN_EXE_bmo-testbed")).unwrap();
+  let found = |said: &str| std::fs::canonicalize(said.trim()).unwrap();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(found(&std::fs::read_to_string(&in_setup).unwrap()), running);
+  assert_eq!(found(done.out.lines().last().unwrap()), running);
+}
+
+// A command the machine there does not have is named with that machine, by the name this one knows it by.
+#[test]
+fn a_command_missing_on_the_placed_machine_is_named_with_the_machine() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let ssh = dir.join("ssh");
+
+  install(SSH, &ssh);
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", "no-such-mailer"]);
+  let named = missing_lines(&done.out.replace("\n  ", "\n"));
+
+  assert_eq!(done.code, 127, "{}\n{}", done.out, done.err);
+  assert!(
+    named.iter().any(|line| line.contains("machine-2") && line.contains("no-such-mailer")),
+    "{}\n{}",
+    done.out,
+    done.err
+  );
+}
+
+// A setup step that calls a command nobody has ends the placed run as not run, naming it and the machine.
+#[test]
+fn a_placed_setup_s_missing_command_is_named_with_the_machine() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+
+  checkout(&repo, "testbed = 0\n\n[test]\nsetup = [\"no-such-mailer\"]\n");
+
+  let done = ran(testbed(&repo, &dir, &["placed", "--setup", "--", "true"]).env(MACHINE_VARIABLE, "far"));
+
+  assert_eq!(done.code, i32::from(NOT_RUN_EXIT_CODE), "{}\n{}", done.out, done.err);
+  assert!(
+    done.err.lines().any(|line| {
+      let named = missing_lines(line.trim_start());
+
+      named.iter().any(|line| line.contains("far") && line.contains("no-such-mailer"))
+    }),
+    "{}",
+    done.err
+  );
+}
