@@ -267,6 +267,28 @@ pub fn running(processes: &[(Vec<Seated>, u64)], floor: u64, without_short: bool
   })
 }
 
+/// Whether a short command gives way to a waiter ahead of it, `front` and `expected` that waiter's own: only
+/// where the waiter would start on `readings` were no short command running among `processes`.
+pub fn short_gives_way(
+  front: bool,
+  expected: Option<u64>,
+  readings: &Readings,
+  processes: &[(Vec<Seated>, u64)],
+) -> bool {
+  let others = running(processes, readings.floor, true);
+  let theirs = Readings {
+    front,
+    yields: false,
+    held: others.held,
+    available: readings.available.map(|bytes| bytes.saturating_add(others.given_back)),
+    remaining: others.remaining,
+    expected,
+    ..*readings
+  };
+
+  judge(&theirs) == Verdict::Start
+}
+
 /// The caller a seat is judged for: its lane, the lock it was handed in place of the lanes' own, and its
 /// entry.
 pub(crate) struct Caller<'a> {
@@ -367,22 +389,7 @@ impl Caller<'_> {
     // A short command gives way only to a waiter that would start were no short command running; every
     // other caller to any waiter ahead.
     readings.yields = ahead.is_some_and(|(_, waiter)| {
-      if !self.entry.short {
-        return true;
-      }
-
-      let others = running(&processes, floor, true);
-      let theirs = Readings {
-        front: waiter.front,
-        yields: false,
-        held: others.held,
-        available: readings.available.map(|bytes| bytes.saturating_add(others.given_back)),
-        remaining: others.remaining,
-        expected: waiter.expected_bytes,
-        ..readings
-      };
-
-      judge(&theirs) == Verdict::Start
+      !self.entry.short || short_gives_way(waiter.front, waiter.expected_bytes, &readings, &processes)
     });
 
     judge(&readings)

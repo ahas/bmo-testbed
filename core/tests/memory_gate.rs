@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use bmo_testbed_core::memory::proc_number;
 use bmo_testbed_core::memory_gate::{
-  PeakRecord, Readings, Running, Seated, Verdict, judge, running, still_to_take,
+  PeakRecord, Readings, Running, Seated, Verdict, judge, running, short_gives_way, still_to_take,
 };
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::own_process_mark;
@@ -268,6 +268,17 @@ fn without_short_commands_their_memory_is_given_back_and_nothing_of_theirs_is_le
   );
 }
 
+// "A short command looks at the foremost such ticket alone, and gives way only where that one would start by
+// these rules were no short command running"
+#[test]
+fn a_short_command_gives_way_only_to_a_waiter_that_would_start_without_the_short_ones() {
+  let seat = |expected, short| Seated { expected, short };
+  let processes = [(vec![seat(Some(8 * GB), false)], 0), (vec![seat(None, true)], 3 * GB)];
+
+  assert!(!short_gives_way(false, Some(16 * GB), &calm(), &processes));
+  assert!(short_gives_way(false, Some(13 * GB), &calm(), &processes));
+}
+
 // Lines of the machine's own at a lock in `dir`, whose memory gate asks for one gigabyte.
 struct Lines {
   lock: PathBuf,
@@ -349,18 +360,6 @@ fn had_soon(turn: JoinHandle<TestbedTurn>) -> TestbedTurn {
 }
 
 #[test]
-fn a_large_waiter_short_of_memory_does_not_hold_a_short_command_back() {
-  let dir = tempfile::tempdir().unwrap();
-  let lines = Lines::in_dir(dir.path());
-  let heavy = had_soon(lines.take("heavy"));
-
-  lines.stand_large_waiter();
-
-  assert!(had_soon(lines.take("quick")).had());
-  drop(heavy);
-}
-
-#[test]
 fn a_short_command_gives_way_to_a_large_waiter_that_only_the_short_ones_keep_out() {
   let dir = tempfile::tempdir().unwrap();
   let lines = Lines::in_dir(dir.path());
@@ -371,8 +370,9 @@ fn a_short_command_gives_way_to_a_large_waiter_that_only_the_short_ones_keep_out
   std::thread::sleep(Duration::from_millis(200));
   assert!(!next.is_finished(), "the waiter would start were no short command running");
 
+  // With no seat held either, the next starts without a reading of this machine's memory.
+  drop(first);
   std::fs::remove_file(ticket).unwrap();
 
   assert!(had_soon(next).had());
-  drop(first);
 }
