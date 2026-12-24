@@ -35,7 +35,7 @@ use bmo_testbed_deploy::progress::DEPLOY_PROGRESS_VARIABLE;
 use bmo_testbed_deploy::release::primary_checkout;
 use bmo_testbed_deploy::removal::{self, RemovalHands};
 use bmo_testbed_deploy::run::run_quiet;
-use bmo_testbed_deploy::tree::short;
+use bmo_testbed_deploy::tree::{commit_standing, short, tree_fault};
 use bmo_testbed_deploy::unit::{
   DEPLOY_SLICE, DEPLOY_UNIT_PREFIX, DeployUnitStart, deploy_unit_name, deploy_unit_of_process,
   deploy_unit_stamp, hand_off, this_again,
@@ -844,7 +844,8 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
 // What a call that would start a deployment finds already standing for its commit (docs/deploy.md, 「The
 // deployment line」), judged in the caller's own process before any unit starts: a deployment of the same
 // commit, read as a commit, standing for the deploy root, which the call attaches to, raising it first where
-// asked; or a commit whose newest ended deployment failed in its gate while main still stands on it, refused.
+// asked; or a commit that is not deployable as asked, or one whose newest ended deployment failed in its gate
+// while main still stands on it, refused.
 // None where the call starts its own, among them every call whose commit or remote cannot be read here.
 fn asked_again(args: &DeployFlags, repo: &Repository, places: &DeployPlaces, env: &Env) -> Option<u8> {
   let said = &DEPLOY.run;
@@ -865,6 +866,13 @@ fn asked_again(args: &DeployFlags, repo: &Repository, places: &DeployPlaces, env
   }
 
   let commit = resolve(args.commit.as_deref().unwrap_or("HEAD"))?;
+  let main = &repo.declaration.check.main;
+  let standing = commit_standing(&git, main, &commit);
+
+  if let Some(fault) = tree_fault(&[], &commit, &standing, args.local_commit, &format!("origin/{main}")) {
+    return Some(refused(&fault));
+  }
+
   let main_head = || MainBranch::new(&repo.root, &repo.declaration.check.main).head().ok();
   let judged = judged(&AskAgain {
     repository: &repo.name(),
@@ -880,7 +888,11 @@ fn asked_again(args: &DeployFlags, repo: &Repository, places: &DeployPlaces, env
 
   // A deployment of the repository still waiting takes this later commit in place of its own, so the line keeps one
   // deployment of the repository rather than one more (docs/deploy.md, 「The deployment line」).
-  if matches!(judged, Asked::Start) && args.before_start.is_none() && !args.no_check && args.first.is_none()
+  if matches!(judged, Asked::Start)
+    && args.before_start.is_none()
+    && !args.no_check
+    && args.first.is_none()
+    && !args.local_commit
   {
     let turn = RootTurn::under(&places.deploy_root).lock;
     let line = bmo_testbed_deploy::line::DeployLine::under(&data_root()).lock;

@@ -506,6 +506,21 @@ impl Gate for Footed {
 }
 
 // The ticket of a deployment that asked earlier, named by its words alone.
+// A commit made on top of main and pushed to the branch named, or nowhere, the checkout left back on main.
+fn off_main(scene: &Scene, name: &str, branch: Option<&str>) -> String {
+  scene.write("note", &format!("{name}\n"));
+  must(&["add", "."], &scene.source);
+  must(&["commit", "--quiet", "-m", name], &scene.source);
+  let commit = must(&["rev-parse", "HEAD"], &scene.source);
+
+  if let Some(branch) = branch {
+    must(&["push", "--quiet", "origin", &format!("HEAD:refs/heads/{branch}")], &scene.source);
+  }
+
+  must(&["reset", "--quiet", "--hard", "origin/main"], &scene.source);
+  commit
+}
+
 fn earlier_ticket() -> DeployTicket {
   DeployTicket {
     words: "an earlier deployment".to_owned(),

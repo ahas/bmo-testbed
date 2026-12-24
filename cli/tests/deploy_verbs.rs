@@ -192,6 +192,37 @@ fn an_artifact_deployment_refuses_the_word_for_a_local_commit() {
   assert!(scene.line().is_empty(), "nothing was handed on");
 }
 
+// A commit only a work branch holds is refused in the caller's process; a person's word lets it on to a unit.
+#[test]
+fn a_commit_outside_main_is_refused_before_any_unit_unless_asked_with_the_word() {
+  let scene = Scene::new("");
+  let bin = scene.systemd_run(0);
+
+  git(&scene.repo, &["commit", "-q", "--allow-empty", "-m", "unmerged"]);
+  git(&scene.repo, &["push", "-q", "origin", "HEAD:work/1"]);
+
+  let commit = git(&scene.repo, &["rev-parse", "HEAD"]).trim().to_owned();
+  let refused = scene.run(&["deploy", "--commit", &commit], &[], Some(&bin));
+  let why = fill_shown(
+    &DEPLOY.tree.unmerged,
+    &[
+      ("commit", &&commit[..12]),
+      ("branch", &"origin/main"),
+      ("named", &"work/1"),
+      ("rest", &""),
+    ],
+  );
+
+  assert_eq!(refused.code, 2, "{}", refused.out);
+  assert!(refused.err.contains(&why), "{}", refused.err);
+  assert!(scene.line().is_empty());
+
+  let done = scene.run(&["deploy", "--commit", &commit, "--local-commit"], &[], Some(&bin));
+
+  assert_eq!(done.code, 0, "{}", done.err);
+  assert!(scene.line().contains(&"--local-commit".to_owned()), "{:?}", scene.line());
+}
+
 // "the deployment called from anywhere goes to a unit of its own and ends at once"
 #[test]
 fn the_deployment_goes_to_a_unit_of_its_own_and_ends_at_once() {

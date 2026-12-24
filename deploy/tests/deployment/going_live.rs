@@ -592,21 +592,6 @@ fn unpushed_refusal(commit: &str) -> String {
   fill_marks(&DEPLOY.tree.unpushed, &[("commit", commit), ("branch", "origin/main")])
 }
 
-// A commit made on top of main and pushed to the branch named, or nowhere, the checkout left back on main.
-fn off_main(scene: &Scene, name: &str, branch: Option<&str>) -> String {
-  scene.write("note", &format!("{name}\n"));
-  must(&["add", "."], &scene.source);
-  must(&["commit", "--quiet", "-m", name], &scene.source);
-  let commit = must(&["rev-parse", "HEAD"], &scene.source);
-
-  if let Some(branch) = branch {
-    must(&["push", "--quiet", "origin", &format!("HEAD:refs/heads/{branch}")], &scene.source);
-  }
-
-  must(&["reset", "--quiet", "--hard", "origin/main"], &scene.source);
-  commit
-}
-
 fn deploy_of(scene: &Scene, commit: &str, local_commit: bool, hands: &Hands) -> u8 {
   let asked = DeployAsk {
     commit: Some(commit.to_owned()),

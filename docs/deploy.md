@@ -466,6 +466,8 @@ flowchart TD
     later of the two then ends at its turn on the commit already live, or on the failure below.
   - Where the commit or the remote cannot be read in the caller's process, the verb starts the unit as
     asked, and the unit refuses what is to be refused.
+- **A commit outside main is refused before any unit starts** (「What it refuses」): an ask without
+  `--local-commit` is refused with 2 in the caller's process, saying what the deployment would say.
 - **A later commit asked while a deployment of the repository waits joins it.** Where no deployment stands for the
   commit asked for, and a deployment of the same deploy root waits for its turn or holds it while it still waits in
   the machine's line, asking for a commit the one asked for carries, the call starts nothing: it leaves the later
@@ -474,7 +476,8 @@ flowchart TD
   are asked. That deployment reads the commit left for it with the ones waiting deployments ask for, at its root's
   turn and again at its line's, and lays the furthest down in place of its own as below; what was left for it is
   taken away as it ends. A deployment asked with `--before-start` or `--no-check` is joined by none, nor does an ask
-  with `--before-start`, `--no-check` or `--first` join one, since each is a promise of its own run.
+  with `--before-start`, `--no-check`, `--first` or `--local-commit` join one, since each is a promise of its
+  own run.
 - **A commit whose gate failed and that main still stands on is refused.** Before the verb starts a unit, it
   reads the testbed's record for the newest ended deployment of the repository and the commit. Where that one
   failed in its gate (the `check` stage) and the repository's main branch, its remote's as the declaration
@@ -502,7 +505,9 @@ flowchart TD
   deployment reads the waiting deployments again and takes the furthest commit asked for meanwhile the same way,
   holding both turns. Two things keep a deployment to its own commit: its gate left out with `--no-check`,
   since the pass it stands on is its own commit's, and a waiting deployment asked with `--before-start`, whose
-  command runs only in its own restart. A waiting commit whose newest ended deployment in the testbed's record
+  command runs only in its own restart. A waiting commit outside main (「What it refuses」) is not taken,
+  whatever word it was asked with; its own deployment puts it live at its own turn. A waiting commit whose
+  newest ended deployment in the testbed's record
   failed in its gate is not taken, since its gate would fail again; its own deployment answers for it at its
   own turn. A waiting deployment a cancel has marked is not taken either (「A deployment still waiting is
   cancelled」).
@@ -684,7 +689,7 @@ flowchart TD
   | Argument | Type | Meaning |
   |---|---|---|
   | `repository` | string, required | The repository to deploy, by the `name` its checkout's declaration names, with or without a leading `bmo-` |
-  | `commit` | string, required | The commit to put live, by its hexadecimal name, whole or shortened; it must be on the remote |
+  | `commit` | string, required | The commit to put live, by its hexadecimal name, whole or shortened; it must be on main or a release branch, or be a pushed commit a release tag names |
   | `why` | string, required | Why the deploy is made, in English, handed to the verb as `--message` |
   | `dry_run` | boolean, optional | Say what the deployment would do, changing nothing and starting no unit |
   | `attach` | boolean, optional | Start nothing: answer the outcome of the newest deployment of the commit the record holds, following it to its end where it still runs |

@@ -546,6 +546,65 @@ fn a_deployment_whose_turn_comes_does_not_take_a_waiting_commit_whose_gate_faile
   assert_eq!(laid[laid.len() - 2..], [earlier.as_str(), later.as_str()]);
 }
 
+// A waiting commit outside main is not taken, though a person's word lets it go live at its own turn.
+#[test]
+fn a_deployment_whose_turn_comes_does_not_take_a_waiting_commit_outside_main() {
+  let scene = Scene::new();
+
+  assert_eq!(scene.run(&Hands::default()), 0);
+
+  scene.declare("v2", "true");
+
+  let earlier = scene.push("second");
+
+  scene.declare("v3", "true");
+
+  let later = off_main(&scene, "unmerged work", Some("work/1"));
+  let held = scene.root_turn().take(&earlier_ticket(), &|_| {});
+  let ask_earlier = asked_of(&scene, &earlier);
+  let ask_later = DeployAsk {
+    local_commit: true,
+    ..asked_of(&scene, &later)
+  };
+  let (told_earlier, heard_earlier) = std::sync::mpsc::channel();
+  let (told_later, heard_later) = std::sync::mpsc::channel();
+  let given_up = Instant::now() + Duration::from_secs(60);
+  let scene = &scene;
+
+  let ((earlier_code, earlier_said), (later_code, later_said)) = std::thread::scope(|scope| {
+    let deploying_earlier = scope.spawn(move || {
+      let hands = Hands {
+        told: Some(told_earlier),
+        ..Hands::default()
+      };
+
+      (scene.run_with(&ask_earlier, &Told(true), &hands, &scene.env()), said(&hands))
+    });
+
+    heard_until(&heard_earlier, &[words_of(&DEPLOY.run.root_waiting)], given_up);
+
+    let deploying_later = scope.spawn(move || {
+      let hands = Hands {
+        told: Some(told_later),
+        ..Hands::default()
+      };
+
+      (scene.run_with(&ask_later, &Told(true), &hands, &scene.env()), said(&hands))
+    });
+
+    heard_until(&heard_later, &[words_of(&DEPLOY.run.root_waiting)], given_up);
+    drop(held);
+
+    (deploying_earlier.join().unwrap(), deploying_later.join().unwrap())
+  });
+  let laid = scene.laid();
+
+  assert_eq!(earlier_code, 0, "{earlier_said}");
+  assert_eq!(later_code, 0, "{later_said}");
+  assert!(!earlier_said.contains(words_of(&DEPLOY.run.joined)), "{earlier_said}");
+  assert_eq!(laid[laid.len() - 2..], [earlier.as_str(), later.as_str()]);
+}
+
 // "A commit whose gate failed while the deployment waited ends it at its turn ... it refuses with 2, naming that
 // deployment"
 #[test]

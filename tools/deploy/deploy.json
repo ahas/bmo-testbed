@@ -11,7 +11,7 @@
     "commit": {
       "type": "string",
       "pattern": "^[0-9a-fA-F]{4,64}$",
-      "description": "The commit to put live, by its hexadecimal name, whole or shortened. It must be on the remote."
+      "description": "The commit to put live, by its hexadecimal name, whole or shortened. It must be on main or a release branch, or be a pushed commit a release tag names."
     },
     "why": {
       "type": "string",

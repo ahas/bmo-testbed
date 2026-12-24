@@ -10,8 +10,10 @@ shell, and never by hand.
 - `bmo use testbed/deploy --async --room <room> --agent <you> --json '{"repository": "bmo-job", "commit": "<main's
   commit>", "why": "Batch carrying #4100 and #4101"}'`. Call it with `--async`: a deployment takes minutes, and its
   outcome wakes you in the room.
-- `repository` is the name the checkout's testbed.toml declares. `commit` is main's commit, pushed. `why` is English
-  and names the items the batch carries.
+- `repository` is the name the checkout's testbed.toml declares. `commit` is a commit on main or a
+  release branch, or a pushed commit a release tag names; a batch carries main's. `why` is English and names the
+  items the batch carries.
+- A commit refused as not merged is merged into main first, and main's commit is then deployed.
 - A deployment of the same commit already under way is followed, not started again.
 - `first` with an English reason puts an urgent deployment ahead of the line's waiting ones.
 - `dry_run: true` says what would happen and changes nothing.

@@ -1146,7 +1146,7 @@ pub async fn deploy(
 // asked for after this deployment began may not be in the checkout yet. A waiting deployment a cancel has marked
 // is passed over; the choice is made under the cancel lock, and every waiting deployment whose commit the one taken
 // carries is marked as passed, carried by this one, so no cancel reaches a commit this deployment will lay down.
-fn later_asked(run: &Laying<'_>, lock: &Path, commit: &str) -> Option<String> {
+fn later_asked(run: &Laying<'_>, main: &str, lock: &Path, commit: &str) -> Option<String> {
   let source = &run.places.source;
   // Each commit asked for, with the unit of the waiting deployment asking for it where one does.
   // A rollback waiting goes back to its own release, which no later deployment carries.
@@ -1183,7 +1183,12 @@ fn later_asked(run: &Laying<'_>, lock: &Path, commit: &str) -> Option<String> {
 
       resolved.ok.then(|| (resolved.out.trim().to_owned(), unit))
     })
-    .filter(|(later, _)| later != commit && carries(later, commit) && !failed(later))
+    .filter(|(later, _)| {
+      later != commit
+        && carries(later, commit)
+        && !failed(later)
+        && commit_standing(&|args| run.git(args, source), main, later) == CommitStanding::Deployable
+    })
     .collect();
   let line = run.ask.line.as_ref().map(|line| line.lock.clone());
   let _guard = line.as_deref().and_then(crate::line::cancel_guard);
@@ -1529,7 +1534,7 @@ async fn laid(
   // place, read afresh under the turn already held. A gate left out stands on a pass of this commit alone.
   if taken_now
     && !ask.no_check
-    && let Some(later) = later_asked(&run, &root.lock, &commit)
+    && let Some(later) = later_asked(&run, &checkout.declaration.check.main, &root.lock, &commit)
   {
     run.say(&fill_marks(&said.joined, &[("commit", &shown), ("later", &short(&later))]));
 
@@ -1564,7 +1569,7 @@ async fn laid(
   if line_taken_now
     && !carried
     && !ask.no_check
-    && let Some(later) = later_asked(&run, &root.lock, &commit)
+    && let Some(later) = later_asked(&run, &checkout.declaration.check.main, &root.lock, &commit)
   {
     run.say(&fill_marks(&said.joined, &[("commit", &shown), ("later", &short(&later))]));
 
