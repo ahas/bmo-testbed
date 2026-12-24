@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_shown;
+use bmo_testbed_core::worktrees::locked;
 
 use crate::pack::{glibc_needed, version_parts};
 use crate::remove::remove_tree;
@@ -200,13 +201,15 @@ pub fn prepare(
 
   // A release taken away is still registered, and git refuses a second worktree under a name it thinks it
   // already has; the prune forgets only registrations whose directory is gone.
-  git(&["worktree", "prune"], preparing.source);
+  locked(preparing.source, || git(&["worktree", "prune"], preparing.source));
   std::fs::create_dir_all(releases_dir(preparing.deploy_dir)).map_err(|why| why.to_string())?;
 
-  let added = git(
-    &["worktree", "add", "--detach", &release.to_string_lossy(), preparing.commit],
-    preparing.source,
-  );
+  let added = locked(preparing.source, || {
+    git(
+      &["worktree", "add", "--detach", &release.to_string_lossy(), preparing.commit],
+      preparing.source,
+    )
+  });
 
   if !added.ok {
     return Err(fill_shown(
@@ -632,7 +635,7 @@ pub fn prune(
   }
 
   if !pruned.removed.is_empty() {
-    git(&["worktree", "prune"], source);
+    locked(source, || git(&["worktree", "prune"], source));
   }
 
   pruned

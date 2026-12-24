@@ -192,6 +192,11 @@
 - **A binary is placed into a release once.** A binary whose bytes equal the previous release's is
   hard-linked to that file; a binary that differs is copied in. What differs is what the deployment
   restarts (「The unit links」).
+- **A `git worktree` command runs under the repository's worktrees lock,** an exclusive `flock` of
+  `bmo-worktrees.lock` in the common git directory, taken for the one command and let go, so that no
+  removal or prune takes a registration another command has just made. Another program takes turns
+  with the testbed by locking the same file. Where git names no common directory or
+  the lock cannot be taken, the command runs without it.
 - **A process stays on the release it started from.** Its executable and working directory resolve to
   the release's real path, so a flip changes what the next start runs and nothing a running process
   reads. A process hands the release it reads on to what it starts, through `BMO_DEPLOY_DIR`.

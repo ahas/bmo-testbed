@@ -869,6 +869,56 @@ fn a_commit_moved_in_the_build_tree_stamps_the_paths_it_changed() {
   assert!(stamped > old, "the file the commit moved stands newer than the build before it");
 }
 
+// Whether some thread stands waiting for the `flock` of this file, as the kernel lists it.
+fn waited_for(path: &Path) -> bool {
+  use std::os::unix::fs::MetadataExt as _;
+
+  let inode = format!(":{} ", std::fs::metadata(path).unwrap().ino());
+
+  std::fs::read_to_string("/proc/locks")
+    .unwrap()
+    .lines()
+    .any(|line| line.contains("-> FLOCK") && line.contains(&inode))
+}
+
+// "A `git worktree` command runs under the repository's worktrees lock"
+#[test]
+fn the_build_tree_is_made_only_once_the_repository_s_worktrees_lock_is_free() {
+  use bmo_testbed_core::queue::try_flock;
+  use bmo_testbed_deploy::expansion::put_build_tree;
+  use std::sync::mpsc;
+  use std::time::{Duration, Instant};
+
+  let root = tempfile::tempdir().unwrap();
+  let source = root.path().join("source");
+  let tree = root.path().join("deploy-expand");
+
+  init_repo(&source);
+  let one = commit(&source, "one\n");
+  let lock = source.join(".git/bmo-worktrees.lock");
+  let held = try_flock(&lock).unwrap();
+  let (done, finished) = mpsc::channel();
+  let (data_root, at) = (root.path().to_path_buf(), tree.clone());
+
+  std::thread::spawn(move || {
+    done.send(put_build_tree(&tree_at(&source, &at, &data_root, &one), &runner()))
+  });
+
+  let deadline = Instant::now() + Duration::from_secs(30);
+
+  while !waited_for(&lock) {
+    assert!(finished.try_recv().is_err(), "it went past a lock somebody else holds");
+    assert!(Instant::now() < deadline, "it never came to the lock");
+    std::thread::yield_now();
+  }
+
+  assert!(!tree.exists(), "no tree is made while the lock is held");
+  drop(held);
+
+  assert_eq!(finished.recv_timeout(Duration::from_secs(30)).unwrap(), Ok(()));
+  assert!(tree.join(".git").exists(), "and it is made once the lock is free");
+}
+
 // "the build tree holds the commit it is moved to and nothing the commit before left ... all but its target
 // directory"; "put again at the commit it already stands on, the tree keeps what that commit's own setup laid"
 #[test]

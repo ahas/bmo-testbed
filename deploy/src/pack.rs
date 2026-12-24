@@ -9,6 +9,7 @@ use bmo_testbed_core::declaration::{Artifact, Declaration, Repository};
 use bmo_testbed_core::policy::artifacts::ARTIFACTS;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::version::{deployed_version, platform_day};
+use bmo_testbed_core::worktrees::locked;
 use object::Endianness;
 use object::read::elf::{ElfFile64, FileHeader};
 use serde_json::json;
@@ -235,11 +236,13 @@ impl Stage {
 
   fn clear(&self) {
     if self.build.exists() {
-      let _ = git(&self.checkout, &["worktree", "remove", "--force", &self.build.to_string_lossy()]);
+      let _ = locked(&self.checkout, || {
+        git(&self.checkout, &["worktree", "remove", "--force", &self.build.to_string_lossy()])
+      });
       let _ = std::fs::remove_dir_all(&self.build);
     }
 
-    let _ = git(&self.checkout, &["worktree", "prune"]);
+    let _ = locked(&self.checkout, || git(&self.checkout, &["worktree", "prune"]));
     let _ = std::fs::remove_dir_all(&self.release);
     let _ = std::fs::remove_dir_all(&self.pack);
 
@@ -300,10 +303,12 @@ pub fn pack(ask: &PackAsk, say: &dyn Fn(&str)) -> Result<Packed, String> {
 
   let result = (|| {
     // The build tree, a worktree at the commit, and the release laid from the commit's own files.
-    git(
-      &repository.root,
-      &["worktree", "add", "--detach", &stage.build.to_string_lossy(), &commit],
-    )?;
+    locked(&repository.root, || {
+      git(
+        &repository.root,
+        &["worktree", "add", "--detach", &stage.build.to_string_lossy(), &commit],
+      )
+    })?;
     std::fs::create_dir_all(&stage.release).map_err(|why| why.to_string())?;
 
     ran(Command::new("sh").arg("-c").arg(format!(

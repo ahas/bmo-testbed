@@ -9,7 +9,7 @@ use crate::policy::fill_marks;
 use crate::policy::main_branch::MAIN_BRANCH;
 
 // The variables a git hook hands its commands, which would point git at another repository than the one named.
-const GIT_PLACE_VARIABLES: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
+pub(crate) const GIT_PLACE_VARIABLES: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
 
 /// One repository's main branch, by the name its declaration gives it.
 pub struct MainBranch<'a> {

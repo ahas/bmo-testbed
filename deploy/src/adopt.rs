@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_shown;
+use bmo_testbed_core::worktrees::locked;
 
 use crate::release::{
   GitRun, Pruned, RETIRED, Standing, beside, built_from, hard_link_tree, release_dir, same_place, standing,
@@ -218,7 +219,9 @@ fn retire(adopting: &Adopting<'_>, exchanged: &Path, git: GitRun<'_>) -> Result<
     fill_shown(&DEPLOY.adopt.not_retired, &[("dir", &exchanged.display()), ("why", &why)])
   })?;
 
-  let repaired = git(&["worktree", "repair", &retired.to_string_lossy()], adopting.source);
+  let repaired = locked(adopting.source, || {
+    git(&["worktree", "repair", &retired.to_string_lossy()], adopting.source)
+  });
 
   if !repaired.ok {
     return Err(fill_shown(
@@ -317,7 +320,7 @@ pub fn prune_retired(
   }
 
   if !pruned.removed.is_empty() {
-    git(&["worktree", "prune"], source);
+    locked(source, || git(&["worktree", "prune"], source));
   }
 
   pruned

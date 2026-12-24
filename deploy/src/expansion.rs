@@ -9,6 +9,7 @@ use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_shown;
+use bmo_testbed_core::worktrees::locked;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -217,7 +218,8 @@ fn common_dir(dir: &Path, run: CommandRun<'_>) -> Option<PathBuf> {
 // A build tree that is not the source's taken away through the repository it does belong to, so its
 // registration there goes with it; what git cannot take away goes through the guarded removal.
 fn discard_build_tree(tree: &Path, data_root: &Path, run: CommandRun<'_>) -> Result<(), String> {
-  let removed = git(run, &["worktree", "remove", "--force", &tree.to_string_lossy()], tree);
+  let removed =
+    locked(tree, || git(run, &["worktree", "remove", "--force", &tree.to_string_lossy()], tree));
 
   if removed.ok && !tree.exists() {
     return Ok(());
@@ -265,8 +267,10 @@ pub fn put_build_tree(build: &BuildTree<'_>, run: CommandRun<'_>) -> Result<(), 
   } else {
     // A worktree taken away by hand is still registered, and git refuses to make a second one under a
     // name it thinks it already has; the prune forgets only registrations whose directory is gone.
-    git(run, &["worktree", "prune"], build.source);
-    git(run, &["worktree", "add", "--detach", &tree.to_string_lossy(), build.head], build.source)
+    locked(build.source, || git(run, &["worktree", "prune"], build.source));
+    locked(build.source, || {
+      git(run, &["worktree", "add", "--detach", &tree.to_string_lossy(), build.head], build.source)
+    })
   };
 
   if !placed.ok {
@@ -471,13 +475,15 @@ pub fn outside_roots_at(
 
   take_reading_away(&reading, checkout, data_root, run)?;
   // A reading taken away by hand is still registered, and git refuses a second worktree under its name.
-  git(run, &["worktree", "prune"], checkout);
+  locked(checkout, || git(run, &["worktree", "prune"], checkout));
 
-  let added = git(
-    run,
-    &["worktree", "add", "--quiet", "--detach", &reading.to_string_lossy(), commit],
-    checkout,
-  );
+  let added = locked(checkout, || {
+    git(
+      run,
+      &["worktree", "add", "--quiet", "--detach", &reading.to_string_lossy(), commit],
+      checkout,
+    )
+  });
 
   if !added.ok {
     let _ = take_reading_away(&reading, checkout, data_root, run);
@@ -513,13 +519,15 @@ fn take_reading_away(
     return Ok(());
   }
 
-  git(run, &["worktree", "remove", "--force", &reading.to_string_lossy()], checkout);
+  locked(checkout, || {
+    git(run, &["worktree", "remove", "--force", &reading.to_string_lossy()], checkout)
+  });
 
   if std::fs::symlink_metadata(reading).is_ok() {
     remove_tree(reading, data_root).map_err(|why| {
       fill_shown(&DEPLOY.expansion.reading_not_removed, &[("at", &reading.display()), ("why", &why)])
     })?;
-    git(run, &["worktree", "prune"], checkout);
+    locked(checkout, || git(run, &["worktree", "prune"], checkout));
   }
 
   Ok(())

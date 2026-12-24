@@ -19,6 +19,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
+use bmo_testbed_core::worktrees::locked;
 use bmo_testbed_deploy::expansion::{
   Reach, TreeStore, bring_submodules, clear_mirror_folder, lay_outside_trees, lay_sibling_trees,
   mirror_folder, mirrored,
@@ -289,7 +290,7 @@ pub fn prepare_tree(
     let owner = common_dir(tree).and_then(|dir| dir.parent().map(Path::to_path_buf));
     let cwd = owner.as_deref().unwrap_or(source);
 
-    run_quiet(&words(["git", "worktree", "remove", "--force", &at]), Some(cwd));
+    locked(cwd, || run_quiet(&words(["git", "worktree", "remove", "--force", &at]), Some(cwd)));
 
     if tree.exists() {
       let _ = std::fs::remove_dir_all(tree);
@@ -308,10 +309,11 @@ pub fn prepare_tree(
 
     run_quiet(&words(["git", "clean", "-fdq"]), Some(tree));
   } else {
-    run_quiet(&words(["git", "worktree", "prune"]), Some(source));
+    locked(source, || run_quiet(&words(["git", "worktree", "prune"]), Some(source)));
 
-    let made =
-      run_quiet(&words(["git", "worktree", "add", "--force", "--detach", &at, commit]), Some(source));
+    let made = locked(source, || {
+      run_quiet(&words(["git", "worktree", "add", "--force", "--detach", &at, commit]), Some(source))
+    });
 
     if !made.ok {
       return Err(fill_marks(

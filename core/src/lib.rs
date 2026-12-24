@@ -1,11 +1,11 @@
 //! The testbed's core: what every verb of the testbed stands on (docs/testbed.md). The ticket-queue lock
 //! every lane is held through and the lanes' turns taken on it, the repository's close line, the
 //! languages a command is run and read by, a Cargo lock's path packages brought to their manifests, the
-//! head of a repository's main branch, one run and its result, where a run is placed, the memory a run is
-//! given again for, what each command takes of that memory, how long each command's turns waited
-//! and ran, the mark that keeps a deployment's release build
-//! from the prune, the set's version names, the watch that ends a held command fallen silent, the line naming a
-//! command that was not there, the witness a run tells its record through, the
+//! head of a repository's main branch, the lock a repository's worktree commands run under, one run and its
+//! result, where a run is placed, the memory a run is given again for, what each command takes of that
+//! memory, how long each command's turns waited and ran, the mark that keeps a deployment's release build
+//! from the prune, the set's version names, the watch that ends a held command fallen silent, the line naming
+//! a command that was not there, the witness a run tells its record through, the
 //! verb over them, and the policy every number and word of theirs is read from.
 
 pub mod account;
@@ -38,3 +38,4 @@ pub mod turn_runs;
 pub mod verb;
 pub mod version;
 pub mod witness;
+pub mod worktrees;
