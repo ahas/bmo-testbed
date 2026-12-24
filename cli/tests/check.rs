@@ -1064,3 +1064,23 @@ fn a_change_of_a_crate_nobody_reads_lays_nothing() {
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert!(!dir.join("data/testbed/consumers").exists());
 }
+
+#[test]
+fn the_rules_and_names_parts_run_alone() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(
+    &repo,
+    "testbed = 0\n[check]\nquick = [\"rules\", \"names\"]\n[[check.rule]]\nid = \"no-marker\"\nfiles = [\"*.txt\"]\nline = \"FIXME\"\nwhy = \"mend it\"\n",
+  );
+  std::fs::write(repo.join("held.txt"), "one\nFIXME\n").unwrap();
+
+  let rules = ran(&mut testbed(&repo, dir.path(), &["check", "rules"]));
+  let names = ran(testbed(&repo, dir.path(), &["check", "names"]).env_remove("BMO_NAMES_LIST"));
+
+  assert_eq!(rules.code, 1, "{}", rules.err);
+  assert!(rules.out.contains("held.txt:2: no-marker: mend it"), "{}", rules.out);
+  assert_eq!(names.code, 0, "{}", names.err);
+  assert!(names.out.contains("the names were not checked"), "{}", names.out);
+}

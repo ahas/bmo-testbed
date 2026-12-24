@@ -205,8 +205,9 @@
   check meets most, so they run first. Each runs only where the repository's declaration enables it,
   and reads the paths the declaration names; the testbed ships no word list and no ledger.
 - **Recorded input and installed packages are never read:** a file under a `fixtures/` or a
-  `node_modules/` folder holds words somebody else wrote. `rules` and `names` hold what stands under a
-  `fixtures/` folder too. `wording` and `dashes` also pass over a test
+  `node_modules/` folder holds words somebody else wrote. `rules` and `names` are not held to this: they
+  read every file git tracks or would track, under either folder too, and a rule leaves out only what its
+  `except` reaches. `wording` and `dashes` also pass over a test
   file, a `.test.` file, a file under a `tests/` or `test/` folder or a `tests.rs`, whose words are made
   up; `language` counts its lines as test input.
 - **`wording`:** no tracked or new file the declaration's `wording_files` reach, the wording document
