@@ -4,7 +4,9 @@
 use chrono::NaiveDate;
 use semver::Version;
 
-use bmo_testbed_core::version::{deployed_version, leads_to, nightly, platform_day, release_of_tag};
+use bmo_testbed_core::version::{
+  deployed_version, is_release_branch, leads_to, nightly, platform_day, release_of_tag,
+};
 
 fn day(year: i32, month: u32, date: u32) -> NaiveDate {
   NaiveDate::from_ymd_opt(year, month, date).unwrap()
@@ -118,4 +120,13 @@ fn the_day_is_counted_in_the_platforms_time_zone() {
   // 2026-11-23 14:59:59 and 15:00:00 in UTC, the last second of one day in Seoul and the first of the next.
   assert_eq!(platform_day(1_795_445_999_000), day(2026, 11, 23));
   assert_eq!(platform_day(1_795_446_000_000), day(2026, 11, 24));
+}
+
+#[test]
+fn only_a_branch_named_for_a_major_and_a_minor_is_a_release_branch() {
+  assert!(is_release_branch("release/1.0"));
+
+  for name in ["release/next", "release-next", "work/1", "release/1", "release/1.0.0", "release/+1.0"] {
+    assert!(!is_release_branch(name), "{name}");
+  }
 }

@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::declaration::same_name;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_shown;
+use bmo_testbed_core::version::{is_release_branch, release_of_tag};
 use serde::{Deserialize, Serialize};
+
+use crate::run::Ran;
 
 /// The deployment that is running, as `deployed.json` records it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,26 +92,75 @@ pub fn backup_stamp(now: chrono::DateTime<chrono::Local>) -> String {
   now.format("%Y%m%d-%H%M%S").to_string()
 }
 
+/// Where a commit stands on the remote, which says whether it may be deployed (docs/deploy.md, 「What it
+/// refuses」).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommitStanding {
+  /// On the main branch or a release branch, or tagged as a release and on any branch.
+  Deployable,
+  /// Only on these other branches.
+  Unmerged(Vec<String>),
+  /// On no branch of the remote.
+  Unpushed,
+}
+
+/// The standing of `commit` by the remote-tracking branches and the tags `git` reads, `main` being the main
+/// branch's name. A read that fails finds nothing, so it never makes a commit deployable.
+pub fn commit_standing(git: &dyn Fn(&[&str]) -> Ran, main: &str, commit: &str) -> CommitStanding {
+  let lines = |args: &[&str]| -> Vec<String> {
+    let ran = git(args);
+
+    if ran.ok { ran.out.lines().map(str::to_owned).collect() } else { Vec::new() }
+  };
+  let mut branches = lines(&[
+    "for-each-ref",
+    "--contains",
+    commit,
+    "--format=%(refname:lstrip=3)",
+    "refs/remotes/origin",
+  ]);
+
+  branches.retain(|branch| branch != "HEAD");
+
+  if branches.is_empty() {
+    return CommitStanding::Unpushed;
+  }
+
+  if branches.iter().any(|branch| branch == main || is_release_branch(branch))
+    || lines(&["tag", "--points-at", commit]).iter().any(|tag| release_of_tag(tag).is_some())
+  {
+    return CommitStanding::Deployable;
+  }
+
+  CommitStanding::Unmerged(branches)
+}
+
+/// The names a line shows, the policy's first few, and the words counting the rest.
+pub fn shown_names(names: &[String]) -> (String, String) {
+  let shown = DEPLOY.numbers.dirty_shown;
+  let named = names.iter().take(shown).cloned().collect::<Vec<_>>().join(", ");
+  let rest = if names.len() > shown {
+    fill_shown(&DEPLOY.tree.more, &[("count", &(names.len() - shown))])
+  } else {
+    String::new()
+  };
+
+  (named, rest)
+}
+
 /// Why a checkout cannot be deployed, or none: changes this run left uncommitted, no commit, or a commit
-/// the remote has never seen. `local_commit` is the caller's word that the commit is held only on this
-/// machine and goes live all the same, which lifts that last one alone: the run says the fact as a
-/// warning instead (docs/deploy.md, 「What it refuses」).
+/// whose standing is not deployable. `lifted` lifts that last one alone, for a rollback and for the caller's
+/// word that the commit goes live all the same (docs/deploy.md, 「What it refuses」). `main_branch` is the
+/// remote's main branch as a refusal names it.
 pub fn tree_fault(
   dirty: &[String],
   head: &str,
-  on_remote: bool,
-  local_commit: bool,
-  remote_branch: &str,
+  standing: &CommitStanding,
+  lifted: bool,
+  main_branch: &str,
 ) -> Option<String> {
-  let shown = DEPLOY.numbers.dirty_shown;
-
   if !dirty.is_empty() {
-    let named = dirty.iter().take(shown).cloned().collect::<Vec<_>>().join(", ");
-    let rest = if dirty.len() > shown {
-      fill_shown(&DEPLOY.tree.more, &[("count", &(dirty.len() - shown))])
-    } else {
-      String::new()
-    };
+    let (named, rest) = shown_names(dirty);
 
     return Some(fill_shown(&DEPLOY.tree.dirty, &[("named", &named), ("rest", &rest)]));
   }
@@ -117,8 +169,24 @@ pub fn tree_fault(
     return Some(DEPLOY.tree.no_commit.clone());
   }
 
-  (!on_remote && !local_commit)
-    .then(|| fill_shown(&DEPLOY.tree.unpushed, &[("commit", &short(head)), ("branch", &remote_branch)]))
+  if lifted {
+    return None;
+  }
+
+  match standing {
+    CommitStanding::Deployable => None,
+    CommitStanding::Unmerged(branches) => {
+      let (named, rest) = shown_names(branches);
+
+      Some(fill_shown(
+        &DEPLOY.tree.unmerged,
+        &[("commit", &short(head)), ("branch", &main_branch), ("named", &named), ("rest", &rest)],
+      ))
+    }
+    CommitStanding::Unpushed => {
+      Some(fill_shown(&DEPLOY.tree.unpushed, &[("commit", &short(head)), ("branch", &main_branch)]))
+    }
+  }
 }
 
 /// The first twelve characters of a commit, as every line names one.

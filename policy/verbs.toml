@@ -292,7 +292,8 @@ gated by the static check and the suite, backed up, built into a release of its 
 its services restarted and watched, and rolled back where they do not come up. Outside a
 deployment's unit it starts one, prints its name and how to read its journal, and exits 0.
 
---commit        the commit to put live, which the remote must hold unless --local-commit is given
+--commit        the commit to put live, which main or a release branch must hold, or a release tag
+                name, unless --local-commit is given
 --message       the reason this deploy is made, written into the record and the event; the commit's
                 subject where none is given
 --dry-run       say what would be done, here, and change nothing
@@ -300,8 +301,8 @@ deployment's unit it starts one, prints its name and how to read its journal, an
 --before-start  a command run between the bot service's stop and its start
 --force-live    read and given no effect: a deployment proceeds at once, and every unit drains what
                 it holds at its stop
---local-commit  put the commit live all the same though no branch of the remote holds it, said on a
-                warning; the commit then stands only on this machine
+--local-commit  put the commit live all the same though it is not merged into main or a release
+                branch, or stands on no branch of the remote, said on a warning
 --first         go ahead of every deployment waiting in the deployment line, never ahead of the one
                 holding it, for the English reason given
 --by            who marks it first; the account this runs as where none is named"""

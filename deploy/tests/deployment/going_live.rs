@@ -588,6 +588,85 @@ fn a_commit_that_renames_the_repository_with_the_bmo_prefix_still_deploys_from_t
   assert_eq!(std::fs::read_to_string(scene.deploy_dir().join("bin/app")).unwrap(), "echo v1\n");
 }
 
+fn unpushed_refusal(commit: &str) -> String {
+  fill_marks(&DEPLOY.tree.unpushed, &[("commit", commit), ("branch", "origin/main")])
+}
+
+// A commit made on top of main and pushed to the branch named, or nowhere, the checkout left back on main.
+fn off_main(scene: &Scene, name: &str, branch: Option<&str>) -> String {
+  scene.write("note", &format!("{name}\n"));
+  must(&["add", "."], &scene.source);
+  must(&["commit", "--quiet", "-m", name], &scene.source);
+  let commit = must(&["rev-parse", "HEAD"], &scene.source);
+
+  if let Some(branch) = branch {
+    must(&["push", "--quiet", "origin", &format!("HEAD:refs/heads/{branch}")], &scene.source);
+  }
+
+  must(&["reset", "--quiet", "--hard", "origin/main"], &scene.source);
+  commit
+}
+
+fn deploy_of(scene: &Scene, commit: &str, local_commit: bool, hands: &Hands) -> u8 {
+  let asked = DeployAsk {
+    commit: Some(commit.to_owned()),
+    local_commit,
+    ..DeployAsk::default()
+  };
+
+  scene.run_with(&asked, &Told(true), hands, &scene.env())
+}
+
+#[test]
+fn a_commit_only_another_branch_holds_is_refused_and_goes_live_with_a_warning_once_asked() {
+  let scene = Scene::new();
+  let commit = off_main(&scene, "unmerged work", Some("work/1"));
+  let shown = short(&commit);
+  let marks = [("commit", shown.as_str()), ("branch", "origin/main"), ("named", "work/1"), ("rest", "")];
+  let refused = Hands::default();
+
+  assert_eq!(deploy_of(&scene, &commit, false, &refused), 2, "{}", said(&refused));
+  assert!(
+    said(&refused).contains(&fill_marks(&DEPLOY.tree.unmerged, &marks)),
+    "{}",
+    said(&refused)
+  );
+  assert!(!scene.deploy_dir().exists());
+  assert!(scene.events().is_empty());
+
+  let live = Hands::default();
+
+  assert_eq!(deploy_of(&scene, &commit, true, &live), 0, "{}", said(&live));
+  assert_eq!(
+    scene.events()[0]["detail"]["warnings"][0],
+    fill_marks(&DEPLOY.run.unmerged_commit, &marks)
+  );
+  assert_eq!(read_deploy_record(&scene.at("live/deployed.json")).unwrap().commit, commit);
+}
+
+#[test]
+fn a_release_branchs_commit_and_a_pushed_release_tags_commit_are_deployed_and_an_unpushed_one_is_not() {
+  let scene = Scene::new();
+  let released = off_main(&scene, "a fix for the release", Some("release/1.0"));
+  let tagged = off_main(&scene, "a beta", Some("work/1"));
+  let local = off_main(&scene, "a beta nobody sent", None);
+
+  must(&["tag", "v1.0.0-beta.1", &tagged], &scene.source);
+  must(&["tag", "v1.0.0-beta.2", &local], &scene.source);
+
+  for commit in [&released, &tagged] {
+    let hands = Hands::default();
+
+    assert_eq!(deploy_of(&scene, commit, false, &hands), 0, "{}", said(&hands));
+  }
+
+  let refused = Hands::default();
+
+  assert_eq!(deploy_of(&scene, &local, false, &refused), 2, "{}", said(&refused));
+  assert!(said(&refused).contains(&unpushed_refusal(&short(&local))), "{}", said(&refused));
+  assert_eq!(read_deploy_record(&scene.at("live/deployed.json")).unwrap().commit, tagged);
+}
+
 // "what may not be deployed is refused before anything changes"
 #[test]
 fn an_open_change_an_unpushed_commit_and_a_backup_inside_the_data_root_are_refused() {
@@ -605,7 +684,9 @@ fn an_open_change_an_unpushed_commit_and_a_backup_inside_the_data_root_are_refus
   let unpushed = Hands::default();
 
   assert_eq!(scene.run(&unpushed), 2);
-  assert!(said(&unpushed).contains("not on"), "{}", said(&unpushed));
+  let head = short(&must(&["rev-parse", "HEAD"], &scene.source));
+
+  assert!(said(&unpushed).contains(&unpushed_refusal(&head)), "{}", said(&unpushed));
 
   must(&["push", "--quiet", "origin", "HEAD:main"], &scene.source);
 
@@ -647,7 +728,7 @@ fn a_commit_only_this_machine_holds_is_refused_and_goes_live_with_a_warning_once
   };
 
   assert_eq!(scene.run_with(&asked, &Told(true), &refused, &scene.env()), 2, "{}", said(&refused));
-  assert!(said(&refused).contains("not on"), "{}", said(&refused));
+  assert!(said(&refused).contains(&unpushed_refusal(&short(&local))), "{}", said(&refused));
   assert!(!scene.deploy_dir().exists());
   assert!(scene.events().is_empty());
 

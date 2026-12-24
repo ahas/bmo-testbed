@@ -171,6 +171,33 @@ fn a_repository_goes_back_to_its_whole_release_with_no_gate_or_build_every_unit_
   );
 }
 
+// A release that went live once is gone back to though its commit stands outside main.
+#[test]
+fn a_repository_goes_back_to_a_release_of_a_commit_outside_main() {
+  let scene = Scene::with_two_binaries("");
+
+  assert_eq!(scene.put_live(&Hands::default()), 0);
+  scene.declare_two("v2", "");
+  must(&["commit", "--quiet", "-am", "outside main"], &scene.source);
+  let outside = must(&["rev-parse", "HEAD"], &scene.source);
+  let worded = DeployAsk {
+    record: Some(scene.at("testbed-data")),
+    local_commit: true,
+    ..DeployAsk::default()
+  };
+
+  assert_eq!(scene.run_paused_through(&worded, &Told(true), &Hands::default()), 0);
+  must(&["reset", "--quiet", "--hard", "origin/main"], &scene.source);
+  scene.declare_two("v3", "");
+  scene.push("third");
+  assert_eq!(scene.put_live(&Hands::default()), 0);
+
+  let back = Hands::default();
+
+  assert_eq!(scene.go_back(&outside, &back), 0, "{}", said(&back));
+  assert_eq!(scene.live_commit(), outside);
+}
+
 // "A rolled-back repository stays where it was taken, a later flush or waiting deployment laying only a newer
 // commit, never the pre-rollback one"
 #[test]

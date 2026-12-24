@@ -152,7 +152,7 @@ pub struct DeployFlags {
   /// Read and given no effect: a deployment proceeds at once, and every unit drains what it holds at its stop.
   #[arg(long)]
   pub force_live: bool,
-  /// Put the commit live all the same where no branch of the remote holds it, said on a warning.
+  /// Put the commit live all the same though it is not merged or not pushed, said on a warning.
   #[arg(long)]
   pub local_commit: bool,
   /// Mark the deployment first in the deployment line, with this English reason.

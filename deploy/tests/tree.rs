@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_deploy::tree::{
-  DeployRecord, PlacedMark, PlacedUnits, UnitInstall, UnitLink, UnitMark, UnitRelink, backup_name,
-  backup_stamp, base_name, binary_restarts, bot_unit, link_units, mark_built_from, marked_units,
-  outside_relinks, placed_units, read_deploy_record, relink_units, retired_units, root_held_by_other,
-  set_aside_plain_units, timer_service, tree_fault, unit_link_plan, unit_links, unit_program,
-  units_to_link, write_deploy_record,
+  CommitStanding, DeployRecord, PlacedMark, PlacedUnits, UnitInstall, UnitLink, UnitMark, UnitRelink,
+  backup_name, backup_stamp, base_name, binary_restarts, bot_unit, link_units, mark_built_from,
+  marked_units, outside_relinks, placed_units, read_deploy_record, relink_units, retired_units,
+  root_held_by_other, set_aside_plain_units, timer_service, tree_fault, unit_link_plan, unit_links,
+  unit_program, units_to_link, write_deploy_record,
 };
 use chrono::TimeZone as _;
 
@@ -63,41 +63,60 @@ fn the_record_is_written_whole_and_read_back_and_none_stands_for_no_record() {
 }
 
 #[test]
-fn a_checkout_is_refused_for_this_runs_changes_for_no_commit_and_for_an_unpushed_one() {
+fn a_checkout_is_refused_for_this_runs_changes_for_no_commit_and_for_a_commit_outside_main() {
   let words = &DEPLOY.tree;
+  let head = "c".repeat(40);
+  let unmerged = CommitStanding::Unmerged(names(&["work/1", "work/2"]));
 
   assert_eq!(
-    tree_fault(&names(&["a.ts"]), "c", true, false, "origin/main"),
+    tree_fault(&names(&["a.ts"]), "c", &CommitStanding::Deployable, false, "origin/main"),
     Some(fill_shown(&words.dirty, &[("named", &"a.ts"), ("rest", &"")]))
   );
-  assert_eq!(tree_fault(&[], "", true, false, "origin/main").as_ref(), Some(&words.no_commit));
   assert_eq!(
-    tree_fault(&[], &"c".repeat(40), false, false, "origin/main"),
+    tree_fault(&[], "", &CommitStanding::Deployable, false, "origin/main").as_ref(),
+    Some(&words.no_commit)
+  );
+  assert_eq!(
+    tree_fault(&[], &head, &CommitStanding::Unpushed, false, "origin/main"),
     Some(fill_shown(&words.unpushed, &[("commit", &"cccccccccccc"), ("branch", &"origin/main")]))
   );
-  assert_eq!(tree_fault(&[], &"c".repeat(40), true, false, "origin/main"), None);
+  assert_eq!(
+    tree_fault(&[], &head, &unmerged, false, "origin/main"),
+    Some(fill_shown(
+      &words.unmerged,
+      &[
+        ("commit", &"cccccccccccc"),
+        ("branch", &"origin/main"),
+        ("named", &"work/1, work/2"),
+        ("rest", &"")
+      ]
+    ))
+  );
+  assert_eq!(tree_fault(&[], &head, &CommitStanding::Deployable, false, "origin/main"), None);
 }
 
-// "A commit the remote has never seen, which --local-commit lifts for the run asked with it. The word
-// lifts this refusal alone: every other refusal above stands."
+// The lift takes the standing's two refusals alone: every other refusal above stands.
 #[test]
-fn the_word_for_a_local_commit_lifts_its_refusal_and_no_other() {
-  // The commit stands only here, and the run was told so: no fault, so nothing is refused of it.
-  assert_eq!(tree_fault(&[], &"c".repeat(40), false, true, "origin/main"), None);
-  // A commit the remote holds is judged the same with the word as without it.
-  assert_eq!(tree_fault(&[], &"c".repeat(40), true, true, "origin/main"), None);
-  // What the run left uncommitted, and a tree on no commit, are refused as they are without the word.
-  assert_eq!(
-    tree_fault(&names(&["a.ts"]), "c", false, true, "origin/main"),
-    Some(fill_shown(&DEPLOY.tree.dirty, &[("named", &"a.ts"), ("rest", &"")]))
-  );
-  assert_eq!(tree_fault(&[], "", false, true, "origin/main").as_ref(), Some(&DEPLOY.tree.no_commit));
+fn a_lifted_run_is_refused_for_its_changes_and_for_no_commit_still() {
+  let head = "c".repeat(40);
+
+  for standing in [CommitStanding::Unpushed, CommitStanding::Unmerged(names(&["work/1"]))] {
+    assert_eq!(tree_fault(&[], &head, &standing, true, "origin/main"), None);
+    assert_eq!(
+      tree_fault(&names(&["a.ts"]), "c", &standing, true, "origin/main"),
+      Some(fill_shown(&DEPLOY.tree.dirty, &[("named", &"a.ts"), ("rest", &"")]))
+    );
+    assert_eq!(
+      tree_fault(&[], "", &standing, true, "origin/main").as_ref(),
+      Some(&DEPLOY.tree.no_commit)
+    );
+  }
 }
 
 #[test]
 fn a_refusal_names_the_first_ten_changed_files_and_counts_the_rest() {
   let dirty: Vec<String> = (0..12).map(|one| format!("f{one}.rs")).collect();
-  let said = tree_fault(&dirty, "c", true, false, "origin/main").unwrap();
+  let said = tree_fault(&dirty, "c", &CommitStanding::Deployable, false, "origin/main").unwrap();
 
   assert!(said.contains("f9.rs"));
   assert!(!said.contains("f10.rs"));

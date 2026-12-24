@@ -66,6 +66,16 @@ pub fn release_of_tag(tag: &str) -> Option<Version> {
   (release && version.build.is_empty() && version.major >= VERSIONS.first_major).then_some(version)
 }
 
+/// Whether a branch is a release's own: the policy's prefix before `<major>.<minor>` in digits.
+pub fn is_release_branch(name: &str) -> bool {
+  let number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+
+  name
+    .strip_prefix(VERSIONS.release_branch_prefix.as_str())
+    .and_then(|line| line.split_once('.'))
+    .is_some_and(|(major, minor)| number(major) && number(minor))
+}
+
 /// The version a deployment of a commit names, read off the tags alone: the newest release among `at`, the
 /// tags pointing at the commit itself, where one stands; else the day's nightly of the version main leads to
 /// from the newest release among `reached`, the tags the commit reaches, the set's first release's before any.

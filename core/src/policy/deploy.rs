@@ -60,8 +60,8 @@ pub struct RunWords {
   pub commit_no_deploy: String,
   pub commit_elsewhere: String,
   pub root_held: String,
-  pub remote: String,
   pub local_commit: String,
+  pub unmerged_commit: String,
   pub deploying: String,
   pub line_waiting: String,
   pub line_taken: String,
@@ -285,6 +285,7 @@ pub struct TreeWords {
   pub more: String,
   pub no_commit: String,
   pub unpushed: String,
+  pub unmerged: String,
   pub link_gone: String,
   pub link_several: String,
 }

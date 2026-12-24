@@ -61,8 +61,9 @@ use crate::rollback::{
 };
 use crate::run::{Ran, shell_words, words};
 use crate::tree::{
-  DEPLOY_LOG, DEPLOY_RECORD, DeployRecord, mark_built_from, read_deploy_record, root_held_by_other, short,
-  tree_fault, unit_dir_under, unit_link_plan, unit_links,
+  CommitStanding, DEPLOY_LOG, DEPLOY_RECORD, DeployRecord, commit_standing, mark_built_from,
+  read_deploy_record, root_held_by_other, short, shown_names, tree_fault, unit_dir_under, unit_link_plan,
+  unit_links,
 };
 use crate::unit::first_chars;
 pub use gate::{
@@ -157,8 +158,8 @@ pub struct DeployAsk {
   pub no_check: bool,
   /// A command run between the `bot` service's stop and its start.
   pub before_start: Option<String>,
-  /// Put the commit live all the same where the remote holds it on no branch and only this machine does,
-  /// which the run says as a warning (docs/deploy.md, 「What it refuses」).
+  /// Put the commit live all the same where it is on neither the main branch nor a release branch and no
+  /// release tag lets it, or on no branch of the remote at all, which the run says as a warning (docs/deploy.md, 「What it refuses」).
   pub local_commit: bool,
   /// The deployment's own unit, which its progress record names.
   pub unit: Option<String>,
@@ -1294,20 +1295,33 @@ async fn laid(
   } else {
     Vec::new()
   };
-  let on_remote = !run
-    .git(&["branch", "--remotes", "--contains", &run.commit], source)
-    .out
-    .trim()
-    .is_empty();
+  // Main is the checkout's declaration's: a commit naming its own branch as main would allow itself.
+  let main = &repo.declaration.check.main;
+  let main_branch = format!("origin/{main}");
+  let standing = commit_standing(&|args| run.git(args, source), main, &run.commit);
+  let lifted = ask.local_commit || ask.rollback.is_some();
 
-  if let Some(fault) = tree_fault(&dirty, &run.commit, on_remote, ask.local_commit, &said.remote) {
+  if let Some(fault) = tree_fault(&dirty, &run.commit, &standing, lifted, &main_branch) {
     return run.refused(fault);
   }
 
-  // Where the caller's word lifted the refusal of a commit the remote does not hold, the fact it stands
-  // for is said rather than dropped (docs/deploy.md, 「What it refuses」).
-  if !on_remote {
-    run.warn(fill_marks(&said.local_commit, &[("commit", &short(&run.commit))]));
+  // Where the caller's word lifted the refusal, the fact it stands for is said rather than dropped
+  // (docs/deploy.md, 「What it refuses」). A rollback's commit went live once already, so it says nothing.
+  if ask.rollback.is_none() {
+    let commit = short(&run.commit);
+
+    match &standing {
+      CommitStanding::Deployable => {}
+      CommitStanding::Unmerged(branches) => {
+        let (named, rest) = shown_names(branches);
+
+        run.warn(fill_marks(
+          &said.unmerged_commit,
+          &[("commit", &commit), ("branch", &main_branch), ("named", &named), ("rest", &rest)],
+        ));
+      }
+      CommitStanding::Unpushed => run.warn(fill_marks(&said.local_commit, &[("commit", &commit)])),
+    }
   }
 
   run.subject = run.git(&["log", "-1", "--format=%s", &run.commit], source).out.trim().to_owned();

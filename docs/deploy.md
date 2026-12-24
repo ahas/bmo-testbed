@@ -857,8 +857,9 @@ flowchart TD
 1. **Check the data root and the backup directory,** and stop where either stands where it may not
    (「What it refuses」).
 2. **Pick the commit.** After `git fetch`, take the commit `--commit` names, or the checkout's `HEAD`,
-   and check it is on the remote; `--local-commit` lifts that refusal with one warning line naming the
-   commit (「What it refuses」). Read the commit's declaration, and stop where it does not read, names
+   and check it is on main, a release branch or a pushed release tag (「What it refuses」);
+   `--local-commit` lifts that refusal with one warning line naming the commit. Read the commit's
+   declaration, and stop where it does not read, names
    the repository otherwise than the checkout's, places the deployment elsewhere or deploys nothing, or
    where an env file it declares is missing. Check every unit link will still find its unit file. From
    here on, read the repository through its primary checkout (「The releases」). Then
@@ -1247,6 +1248,7 @@ flowchart TD
     the same (`rollback_safe`). The refusal names each such file;
   - from a harness's shell, as the deployment is (「What it refuses」); a harness's session goes back through
     the hosted tool (「A repository taken back: `deploy_rollback`」).
+- **A commit outside main does not refuse it** (「What it refuses」): the release went live once already.
 - **The refusals are judged twice:** in the caller's own process before any unit starts, so the caller reads
   them at once, and again once the turn comes, against what is live then.
 
@@ -1287,13 +1289,17 @@ flowchart TD
   the hosted tool (「The hosted deploy tool」).
 - **A checkout with uncommitted changes to tracked files,** where the run takes the checkout's own
   `HEAD`; a run handed `--commit` reads nothing of the open files.
-- **A commit the remote has never seen,** which `--local-commit` lifts for the run asked with it. A
-  commit only on this machine can never be fetched again if the disk dies, and a release laid from one is
-  not recoverable from the remote: this machine's checkout is where that commit stands, and no fetch
-  brings it back. Asked with the word, the run says one warning line naming the commit and that no branch
-  of the remote holds it, which stands in the deploy output and in the `deployed` event's warnings
-  (「What the deploy run does, in order」) instead of vanishing. The word lifts this refusal alone: every
-  other refusal above stands, and a run that was not asked with it is refused as before.
+- **A commit outside main,** which `--local-commit` lifts for the run asked with it. A commit is
+  deployed where one of these holds: the remote's main branch holds it, main being the branch the
+  checkout's declaration names (`check.main`), never the deployed commit's own; a
+  `release/<major>.<minor>` branch of the remote holds it; or a release tag points at it and any branch of
+  the remote holds it. The branches are the remote-tracking ones of `origin`. Any other commit is refused,
+  saying the branches that hold it, or that none does, and that it is to be merged into main and main's
+  commit deployed. A commit only on this machine can never be fetched again if the disk dies, and a
+  release laid from one is not recoverable from the remote. Asked with the word, the run says one warning
+  line naming the commit and where it stands, which stands in the deploy output and in the `deployed`
+  event's warnings (「What the deploy run does, in order」). The word lifts this refusal alone: every other
+  refusal above stands. A rollback is not refused for it, its release having gone live once already.
 - **A unit link the commit would leave dangling** with no single file of its name to relink to.
 - **A data root inside a git work tree,** and **a missing env file** the commit's declaration links.
 - **A commit whose declaration does not read,** names the repository otherwise than the checkout's,

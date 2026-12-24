@@ -719,9 +719,10 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   `--force-live` is read and given no effect: a deployment proceeds at once past a declared `quiet`,
   and every unit drains what it holds at its stop (`docs/deploy.md`, 「What the deploy run does, in
   order」).
-  `--local-commit` puts the commit live all the same where no branch of the remote holds it and only this
-  machine does, saying one warning line naming the commit and that fact; a commit the remote does not hold
-  is refused without the word, and a release laid from one cannot be fetched back from the remote
+  A commit is deployed where the remote's main branch or a `release/<major>.<minor>` branch holds it, or
+  where a release tag names it and any branch of the remote holds it; any other is refused.
+  `--local-commit` puts it live all the same, saying one warning line naming the commit and where it
+  stands; a release laid from a commit on no branch of the remote cannot be fetched back from it
   (`docs/deploy.md`, 「What it refuses」).
   `--first` marks the deployment first in the deployment line, with the English reason given: it goes
   ahead of every deployment waiting there, never ahead of the one holding it, and those marked first
