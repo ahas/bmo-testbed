@@ -651,3 +651,67 @@ fn a_run_holding_a_local_file_waits_here_though_the_placed_machine_has_a_seat() 
   assert!(!done.err.contains(&both.running_there()), "{}", done.err);
   assert_eq!(both.ran_lines(), 1);
 }
+
+// "a try that failed rests before the next": a placed machine whose answer does not read is not asked again at
+// every look
+#[test]
+fn a_placed_machine_whose_answer_does_not_read_is_rested_before_it_is_asked_again() {
+  let asked =
+    far_apart("case \"$*\" in *\"status --fill\"*) date +%s%3N >> \"$BMO_DATA_DIR/asked\"; exit 2 ;; esac");
+  let both = Both::new([&LANES.placed.here, "machine-2"], &asked);
+  let here = holding(&both.here_lock(), Lane::Wide);
+  // Taken too, so the run is not sent there as it starts and only its looks ask.
+  let _far = holding(&both.far_lock(), Lane::Wide);
+  let run = both.start(&both.marking(), "0");
+  let times = || -> Vec<u64> {
+    let text = std::fs::read_to_string(both.dir.join("asked")).unwrap_or_default();
+
+    text.lines().filter_map(|line| line.parse().ok()).collect()
+  };
+
+  until("asked twice", || times().len() >= 2, Duration::from_secs(60));
+  drop(here);
+
+  let done = finished(run);
+  let times = times();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  // A look comes every 50 ms at this pace and the rest is twelve of them.
+  assert!(times[1] - times[0] >= 600, "{times:?}");
+}
+
+// "a run that moved ends on the far side's code and prints no result of its own", a compiling Cargo command
+#[test]
+fn a_cargo_command_waiting_here_moves_and_answers_for_the_far_run_alone() {
+  let both = Both::new([&LANES.placed.here, "machine-2"], &far_apart(""));
+
+  std::fs::create_dir_all(both.repo.join("src")).unwrap();
+  std::fs::write(
+    both.repo.join("Cargo.toml"),
+    "[package]\nname = \"small\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+  )
+  .unwrap();
+  std::fs::write(both.repo.join("src/lib.rs"), "pub fn one() -> u8 {\n  nothing\n}\n").unwrap();
+
+  let here = holding(&both.here_lock(), Lane::Wide);
+  let far = holding(&both.far_lock(), Lane::Wide);
+  let mut command = testbed(&both.repo, &both.dir, &["cargo", "check", "--offline"]);
+
+  command
+    .env("HOME", &both.dir)
+    .env("BMO_TESTBED_SEATS", "1")
+    .env(MOVE_PACE_VARIABLE, "50");
+
+  let run = with_toolchain(&mut command).spawn().expect("the binary starts");
+
+  both.looks_again();
+  drop(far);
+
+  let done = finished(run);
+
+  drop(here);
+  // The crate does not build, so the far Cargo's own code comes back.
+  assert_eq!(done.code, 101, "{}\n{}", done.out, done.err);
+  assert!(done.err.contains("running on machine-2"), "{}", done.err);
+  assert_eq!(done.err.matches("cargo check waited").count(), 1, "{}", done.err);
+}

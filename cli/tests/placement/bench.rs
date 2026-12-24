@@ -720,7 +720,12 @@ fn a_bench_in_use_is_shared_at_the_same_state_and_left_alone_at_another() {
   let text = std::fs::read_to_string(&file).unwrap();
 
   std::fs::write(&file, format!("{text}order = [\"machine-2\", \"{}\"]\n", LANES.placed.here)).unwrap();
-  checkout(&repo, "testbed = 0\n");
+  let setups = dir.join("setups");
+
+  checkout(
+    &repo,
+    &format!("testbed = 0\n\n[test]\nsetup = [\"echo up >> {}\"]\n", setups.display()),
+  );
 
   let run = |line: &str| {
     let mut command = testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", line]);
@@ -742,6 +747,8 @@ fn a_bench_in_use_is_shared_at_the_same_state_and_left_alone_at_another() {
 
   // Passes in the bench as it was left alone, never in one laid again.
   let same = ran(&mut run("grep -q 'as the bench holds it' testbed.toml"));
+  // The run sharing the bench sets nothing up under the one already there.
+  let set_up = std::fs::read_to_string(&setups).unwrap().lines().count();
 
   std::fs::write(repo.join("open.txt"), "another state").unwrap();
 
@@ -753,6 +760,7 @@ fn a_bench_in_use_is_shared_at_the_same_state_and_left_alone_at_another() {
   let first = finished(holding);
 
   assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+  assert_eq!(set_up, 1);
   assert_eq!(same.code, 0, "{}\n{}", same.out, same.err);
   assert!(same.err.contains(&fill_marks(
     &LANES.placed.running,

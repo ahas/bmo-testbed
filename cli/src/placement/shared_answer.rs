@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use bmo_testbed_core::placement::Fill;
+use bmo_testbed_core::placement::{Fill, LOADED_EXIT_CODE};
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
 use bmo_testbed_core::turn::Lane;
@@ -84,9 +84,10 @@ impl MachinePlacement {
     let _ = std::fs::remove_file(self.answer_file());
   }
 
-  /// What the machine says of `lane`, kept and shared for `fresh` or the policy's share time, the shorter:
-  /// none where it takes no run for its load or does not answer. Nothing is said of it.
-  pub(super) fn seen_there(&self, lane: Lane, fresh: Duration) -> Option<Seen> {
+  /// What the machine says of `lane`, kept and shared for `fresh` or the policy's share time, the shorter, a
+  /// loaded machine read as one with no seat free; the error where it does not answer or its answer does not
+  /// read. Nothing is said of it.
+  pub(super) fn seen_there(&self, lane: Lane, fresh: Duration) -> Result<Seen, ()> {
     let narrow = lane == Lane::Narrow;
     let file = self.data_root.join(ANSWER_DIR).join(format!(
       "{}-{}.json",
@@ -101,17 +102,23 @@ impl MachinePlacement {
       kept.under == self.asked_under()
         && u128::try_from(now_ms() - kept.seen.asked_at).is_ok_and(|age| age < share)
     }) {
-      return Some(kept.seen);
+      return Ok(kept.seen);
     }
 
     let asked_at = now_ms();
     let flag = if narrow { " --narrow" } else { "" };
-    let done = self.ran_there(&format!("{} status --fill{flag}", self.settings.testbed)).ok()?;
-    let fill = done
-      .status
-      .success()
-      .then(|| Fill::read(&String::from_utf8_lossy(&done.stdout)))
-      .flatten()?;
+    let done = self
+      .ran_there(&format!("{} status --fill{flag}", self.settings.testbed))
+      .map_err(drop)?;
+    let fill = match done.status.code() {
+      Some(0) => Fill::read(&String::from_utf8_lossy(&done.stdout)).ok_or(())?,
+      Some(code) if code == i32::from(LOADED_EXIT_CODE) => Fill {
+        taken: 1,
+        seats: 1,
+        memory: None,
+      },
+      _ => return Err(()),
+    };
     let floor = self.settings.disk_floor_bytes();
     let disk_room = self.disk_free().map_or(true, |disks| {
       disks.iter().all(|(_, disk)| disk.as_ref().is_none_or(|disk| disk.free_bytes >= floor))
@@ -135,7 +142,7 @@ impl MachinePlacement {
         .and_then(|()| std::fs::write(&file, text));
     }
 
-    Some(seen)
+    Ok(seen)
   }
 
   fn answer_file(&self) -> PathBuf {

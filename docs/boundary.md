@@ -1478,7 +1478,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   read from its lanes and its load from its kernel; the placed machine is asked its `status --free`, of the
   run's lane, before its bench is made ready; an answer that does not say the machine takes one counts as one
   saying every seat is held or waited for, the line it gave saying why passed on. A machine full of seats takes
-  the run only where it stands last in the order, and then waits for it in its line; a machine loaded past its
+  the run only where it stands last in the order, and then waits for it in its line (a run that waits on both
+  machines, below, stands in this machine's line beside it); a machine loaded past its
   share takes none wherever it stands, and neither does one whose disk stands below the settings' free floor:
   the disks there — the build directory's and each the settings name (「The placed machine」) — are read with
   the lane answer before the bench is made ready, and one reading below the floor first sweeps the benches
@@ -1507,7 +1508,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   so the machines share the runs whatever their sizes. A placed machine that is loaded, or does not answer, is
   passed over; this machine, loaded, only for a placed machine with a seat free, since a run waiting in another
   machine's line starts no sooner than one waiting here; two that stand alike go to the first of the order; and
-  the run waits in the line of the machine it goes to. A placed machine whose testbed does not answer `--fill` yet is read from its `status --free`, a free seat as
+  a change check, a set and a run that names one machine alone wait in the line of the machine they go to. A
+  placed machine whose testbed does not answer `--fill` yet is read from its `status --free`, a free seat as
   an empty lane and a full one as a full lane, until it is brought to the live release. Where every machine is
   passed over, the run runs where it was started. A set chooses among `combined_order` the same way.
 - **A change check over several checkouts is placed as one set** wherever the settings name a placed
@@ -1580,8 +1582,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   beside it what the bench was laid from: each tree's commit and open files and the texts written over them.
   A run that finds nobody holding the lock lays the bench and holds it shared; one that finds it held, at the
   same state, shares it without laying it again; one that finds it held at another state, or at a state that
-  cannot be read, does not go there and waits here. Under an order that does not name this machine it lays the
-  bench all the same, taking the record away first. A deployment's and a close's benches take no such lock.
+  cannot be read, does not go there and waits here. A run sharing a bench runs no setup there, so a checkout
+  with setup lines is shared only once the command of the run that laid it has had its turn there. Under an
+  order that does not name this machine a run lays the bench all the same, taking the record away first, as a
+  set placed whole does. A deployment's and a close's benches take no such lock.
 - **The testbed there is this machine's live testbed release.** A testbed running from a release reads,
   before it makes a bench ready, the commit the `built-from` file beside that machine's `testbed` binary
   names, and compares it with the commit of the live release: the release the deploy tree its own

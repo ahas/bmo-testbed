@@ -70,6 +70,8 @@ pub fn suite(args: SuiteArgs) -> u8 {
   };
   let env = process_env();
 
+  // The name its turn here is asked under, so what that turn took is known before the run stands.
+  let turn_name = if args.since.is_none() { &SUITE.run.whole } else { &SUITE.run.selected };
   let mut ran = None;
   let mut here = |race: &Race| {
     let ask = SuiteAsk {
@@ -94,7 +96,7 @@ pub fn suite(args: SuiteArgs) -> u8 {
       lane: Lane::Wide,
       cwd: std::env::current_dir().unwrap_or_default(),
       env: &env,
-      turn: None,
+      turn: Some(turn_name),
       begun: None,
     };
 

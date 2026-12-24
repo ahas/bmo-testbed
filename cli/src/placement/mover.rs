@@ -201,7 +201,7 @@ impl MachinePlacement {
     pace: &Pace,
   ) -> Option<Result<PlacedRun<'a>, ()>> {
     let _turn = self.look_lock(race, entry)?;
-    let seen = self.seen_there(ask.lane, pace.every)?;
+    let Ok(seen) = self.seen_there(ask.lane, pace.every) else { return Some(Err(())) };
     // A run sent there that had not started as the answer was given holds a seat the answer does not count.
     let pending = read_placed(&lock_path(ask.env, ask.lane))
       .iter()

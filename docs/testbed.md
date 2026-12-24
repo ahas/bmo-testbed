@@ -424,7 +424,8 @@ flowchart TD
 - **The settings put the machines in order,** this machine among them (`docs/boundary.md`, 「The placed
   machine」, `order`). A run that can be placed goes to the first machine in the order that takes a run now:
   a seat of its lane free with nobody waiting for one, or every seat held or waited for while the machine
-  stands last in the order, and the machine not loaded either way (below). It falls to the next only where the
+  stands last in the order (a run that waits on both machines, below, stands in this machine's line beside
+  it), and the machine not loaded either way (below). It falls to the next only where the
   machine takes none, and a run no machine of the order takes runs where it was started, in this machine's
   line. So the order says whose seats are used first, where a run waits behind a machine that is merely full,
   and where a loaded machine sends it back instead.

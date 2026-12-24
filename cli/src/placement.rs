@@ -829,7 +829,8 @@ impl MachinePlacement {
       let state = hold::state_of(&trees, &source.laid);
       let dir = self.data_root.join("locks");
       let name = format!("bench-{}-{}", self.settings.label(), checkout_target_name(Path::new(&path)));
-      let asked = BenchHold::ask(&dir, &name, state.as_deref())
+      let sets_up = repo.as_ref().is_some_and(|repo| !setup_lines(repo).is_empty());
+      let asked = BenchHold::ask(&dir, &name, state.as_deref(), sets_up)
         .map_err(|why| fill_marks(&LANES.placed.failed, &[("said", &why.to_string())]))?;
 
       match asked {
@@ -1087,9 +1088,14 @@ impl MachinePlacement {
     stop: &Stop,
     moving: Option<&tie::Moving<'_>>,
   ) -> FarRun {
+    let setup = setup && !bench.hold.as_ref().is_some_and(BenchHold::shared);
     let line = self.placed_line(bench, words, setup, moving.is_some());
     let let_go = || stop.raised() || moving.is_some_and(tie::Moving::settled);
     let going = || {
+      if let Some(hold) = &bench.hold {
+        hold.set_up_ended();
+      }
+
       if let Some(placed) = placed {
         placed.turn_came();
       }

@@ -51,7 +51,9 @@ use bmo_testbed_suite::prune::{HOUR_MS, PLACED_LOW_SENT_MARK_NAME};
 use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 
-use crate::stand::{Ran, ReceiverStand, checkout, finished, git, install, ran, testbed, until};
+use crate::stand::{
+  Ran, ReceiverStand, checkout, finished, git, install, ran, testbed, until, with_toolchain,
+};
 
 // A stand-in `ssh` that runs the line it is handed on this machine, past its options and its destination,
 // the way git and rsync hand it theirs; the far side is a machine no load makes loaded, so the load of the

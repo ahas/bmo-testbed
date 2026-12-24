@@ -1,6 +1,7 @@
 //! The lock this machine keeps for each bench of the placed machine (docs/boundary.md, 「The placed
 //! machine」): held alone while the bench is brought to a checkout's state, which is then written beside it, and
-//! shared while a run uses it, so no bench a command runs in is laid over with another state.
+//! shared while a run uses it, so no bench a command runs in is laid over with another state. A run sharing a
+//! bench runs no setup there, so one with setup lines is shared only once its setup is known to have ended.
 
 use std::fs::File;
 use std::io;
@@ -16,6 +17,8 @@ use super::Stood;
 pub struct BenchHold {
   lock: File,
   record: PathBuf,
+  set_up: PathBuf,
+  shared: bool,
 }
 
 /// What asking for a bench came to.
@@ -46,13 +49,16 @@ fn flock(file: &File, how: libc::c_int) -> bool {
 }
 
 impl BenchHold {
-  /// The bench whose lock stands in `dir` under `name` asked for at `state`.
-  pub(super) fn ask(dir: &Path, name: &str, state: Option<&str>) -> io::Result<Asked> {
+  /// The bench whose lock stands in `dir` under `name` asked for at `state`, shared only once it is set up
+  /// where it `sets_up`.
+  pub(super) fn ask(dir: &Path, name: &str, state: Option<&str>, sets_up: bool) -> io::Result<Asked> {
     std::fs::create_dir_all(dir)?;
 
-    let held = Self {
+    let mut held = Self {
       lock: File::options().append(true).create(true).open(dir.join(format!("{name}.lock")))?,
       record: dir.join(format!("{name}.json")),
+      set_up: dir.join(format!("{name}.set-up")),
+      shared: false,
     };
 
     if flock(&held.lock, libc::LOCK_EX | libc::LOCK_NB) {
@@ -60,7 +66,11 @@ impl BenchHold {
       return Ok(Asked::Alone(held));
     }
 
-    if flock(&held.lock, libc::LOCK_SH | libc::LOCK_NB) && held.stands_at(state) {
+    if flock(&held.lock, libc::LOCK_SH | libc::LOCK_NB)
+      && held.stands_at(state)
+      && (!sets_up || held.set_up.exists())
+    {
+      held.shared = true;
       return Ok(Asked::Shared(held));
     }
 
@@ -71,6 +81,20 @@ impl BenchHold {
   /// The record taken away, before the bench is laid over.
   pub(super) fn forget(&self) {
     let _ = std::fs::remove_file(&self.record);
+    let _ = std::fs::remove_file(&self.set_up);
+  }
+
+  /// Whether others laid the bench this hold shares, so its run sets nothing up there.
+  pub(super) fn shared(&self) -> bool {
+    self.shared
+  }
+
+  /// The setup of the run that laid the bench known to have ended, its command's turn there having come.
+  pub(super) fn set_up_ended(&self) {
+    if !self.shared {
+      // One not written is a bench with setup lines nobody shares.
+      let _ = std::fs::write(&self.set_up, "");
+    }
   }
 
   // The state written for those who would share the bench.
