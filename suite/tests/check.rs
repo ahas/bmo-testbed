@@ -565,6 +565,29 @@ fn a_failing_run_runs_every_step_to_its_end_and_names_what_failed_without_the_te
   assert!(std::fs::read_to_string(&log).unwrap().contains("the tests' own noise"));
 }
 
+// "a failed reading step ends the check before any step that runs part of the tree, and no test having run,
+// no log is read"
+#[test]
+fn a_failed_reading_step_runs_no_step_of_the_tree() {
+  let (dir, base) = checkout();
+  let log = dir.path().join("check.log");
+  let planned = plan(
+    &repo(dir.path()),
+    &CheckAsk {
+      since: Some(base),
+      files: vec![],
+    },
+  )
+  .unwrap();
+  let checked = run_check(dir.path(), &planned, &log, &|_, step| {
+    assert!(!step.step.heavy && !step.tests && step.name != "log", "{}", step.name);
+    ran(1, "broken\n")
+  });
+
+  assert!(planned.steps.iter().any(|step| step.step.heavy), "{:?}", planned.steps);
+  assert_eq!(checked.code, 1);
+}
+
 // Two tools checked by their manifest beside the packages: `shout`, whose check writes the folder it runs in
 // into a file there, and `quiet`, whose manifest names no check.
 fn with_tools(root: &Path) {

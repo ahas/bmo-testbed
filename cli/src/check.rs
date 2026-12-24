@@ -1,5 +1,5 @@
-//! `check` (docs/boundary.md, 「The verbs」): the check a change owes, every step to its end, or one of the
-//! quick checks the declaration enables run alone (docs/checks.md). The plan, the steps and the checks are
+//! `check` (docs/boundary.md, 「The verbs」): the check a change owes, its quick checks before anything else,
+//! or one of the quick checks the declaration enables run alone (docs/checks.md). The plan, the steps and the checks are
 //! the suite crate's; this is the verb's side of them.
 
 use std::cell::RefCell;
@@ -68,9 +68,28 @@ pub fn check(args: CheckArgs) -> u8 {
 
       set_change(&args.checkouts, &scope, args.log, args.json, &env)
     }
-    None => placed_change(args.since.as_deref(), &args.files, args.json, &repo, &env)
-      .unwrap_or_else(|| change(args.since, args.files, args.log, args.json, &repo)),
+    None => {
+      let quick_only = quick_refuses(&repo, &env, false);
+      // A change the quick checks refuse is checked here: sending it elsewhere would only delay the answer.
+      let placed = (!quick_only)
+        .then(|| placed_change(args.since.as_deref(), &args.files, args.json, &repo, &env))
+        .flatten();
+
+      placed.unwrap_or_else(|| change(args.since, args.files, args.log, args.json, &repo, quick_only))
+    }
   }
+}
+
+// Whether the quick checks find a fault, asked before anything else of a change check is done; `language`
+// takes the language check in, declared or not.
+fn quick_refuses(repo: &Repository, env: &Env, language: bool) -> bool {
+  let part = CheckPart::Quick {
+    all: false,
+    since: None,
+    language,
+  };
+
+  checked_part(part, repo, env, &called_from()).code != 0
 }
 
 // The change check placed whole where the machine's placement sends it elsewhere (docs/testbed.md, 「A run on
@@ -269,6 +288,11 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       return REFUSED_EXIT_CODE;
     }
   };
+  // Where the quick checks refuse a checkout, the set is those it refuses, checked here by their quick checks.
+  let (refused, clean): (Vec<_>, Vec<_>) =
+    read.into_iter().partition(|(repo, _)| quick_refuses(repo, env, true));
+  let quick_only = !refused.is_empty();
+  let read = if quick_only { refused } else { clean };
 
   let looked = match look(&read, scope, env) {
     Ok(looked) => RefCell::new(looked),
@@ -277,6 +301,18 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       return REFUSED_EXIT_CODE;
     }
   };
+
+  if quick_only {
+    let Looked {
+      seen, mut plans, ..
+    } = looked.into_inner();
+
+    for (plan, (repo, _)) in plans.iter_mut().zip(&read) {
+      plan.keep_quick_checks(repo, true);
+    }
+
+    return set_here(read, plans, seen, None, log, json, env);
+  }
 
   // The consumers are built on the machine holding the registry, beside the set wherever that runs.
   let consumers =
@@ -576,7 +612,7 @@ fn set_here(
     });
   }
 
-  for member in members.iter().filter(|member| !member.plan.steps.is_empty()) {
+  for member in members.iter().filter(|member| !member.plan.quick_only && !member.plan.steps.is_empty()) {
     let named = |line: &String| {
       fill_shown(&SUITE.check.set_line, &[("repository", &member.repo.name()), ("line", line)])
     };
@@ -595,7 +631,9 @@ fn set_here(
     }
   }
 
-  if members.iter().any(|member| !member.plan.touched.tested_crates.is_empty())
+  if members
+    .iter()
+    .any(|member| !member.plan.quick_only && !member.plan.touched.tested_crates.is_empty())
     && let Err(why) = test_server_settled()
   {
     eprintln!("{}", fill_marks(&said.server_down, &[("why", &why)]));
@@ -738,6 +776,7 @@ fn change(
   log: Option<PathBuf>,
   json: bool,
   repo: &Repository,
+  quick_only: bool,
 ) -> u8 {
   let said = &VERBS.check;
   let started = Instant::now();
@@ -753,7 +792,11 @@ fn change(
     }
   };
 
-  if !plan.steps.is_empty() {
+  if quick_only {
+    plan.keep_quick_checks(repo, false);
+  }
+
+  if !plan.quick_only && !plan.steps.is_empty() {
     match made_ready(repo, &|line| eprintln!("{line}")) {
       Ok(made) => made.iter().for_each(|line| say_line(line, json)),
       Err(lines) => return not_ready(&lines, json, started),
@@ -761,7 +804,8 @@ fn change(
   }
 
   // The crates' tests stand on the suite's own database server, which a run that finds it down starts.
-  if !plan.touched.tested_crates.is_empty()
+  if !plan.quick_only
+    && !plan.touched.tested_crates.is_empty()
     && let Err(why) = test_server_settled()
   {
     eprintln!("{}", fill_marks(&said.server_down, &[("why", &why)]));

@@ -451,9 +451,16 @@
   once more」).
 - **Every step runs in a fence of its own,** the test files' among them, as a static step does (「The
   static check」).
-- **Every step runs to its end**, and the heavy ones wait for the testbed's turn. Every step, a declared
-  one that runs where it stands among them, is watched for silence and ended as hung once it neither writes nor
-  works for the silence limit.
+- **The quick checks come before anything else.** The check reads them first: ahead of placing the run on
+  another machine, setting the checkout up, starting the test database server and building a consumer. A
+  clean answer says nothing and the check goes on. A fault cuts the check to its quick check step, run on
+  this machine, and it ends as any failed check does, exit code 1.
+- **A failed reading step starts no heavy one.** The steps that read the tree alone (the quick checks, the
+  Cargo workspace's formatting, a declared step the declaration says reads the tree alone) run first, every
+  one of them; where one fails, no step that runs part of the tree starts. Otherwise each of those runs to
+  its end, the heavy ones waiting for the testbed's turn. Every step, a declared one that runs where it
+  stands among them, is watched for silence and ended as hung once it neither writes nor works for the
+  silence limit.
 - **While a step runs it says so** on standard error, once a minute by the policy: the step's name and how
   long it has run. A step's own output is taken into its log, and a step waiting for its turn or run on the
   placed machine writes next to nothing here, so without the line the check would stand silent for as long
@@ -588,6 +595,9 @@
   project's own check script and a tool's check run whole, whatever browser tests they drive. A run that left
   some out still answers `passed --check`.
 - **The language check runs beside the quick checks** whether or not the declaration enables it.
+- **The quick checks come before anything else,** the language check among them, right after the checkouts
+  are read. Where any checkout's fail, the set is those checkouts alone, each cut to its quick check step
+  and run on this machine: no setup, no database server, no placement and no consumer build.
 - **The steps that read the tree alone come first, over every checkout.** Each plan holds steps that read
   the tree and steps that run part of it: the quick checks, the Cargo workspace's formatting, and a declared
   step the declaration says reads the tree alone are the first kind; every other step, the workspace's lints,
@@ -609,8 +619,8 @@
   failed test step gets, the set's stop is raised: every command under way is ended with everything under it, a
   wait for a turn is given up, and no further step or checkout starts. A step ended so is said `stopped`, is
   not run again and is not counted as failed, and its checkout ends not run. The last lines name the
-  repository of every checkout that failed and every step of it that failed. A set of one checkout runs every
-  step, as the check of one checkout does, so all there is to mend shows at once. A set stopped from outside,
+  repository of every checkout that failed and every step of it that failed. A set of one checkout is not
+  stopped by its own failure: it goes as the check of one checkout does (「The change check」). A set stopped from outside,
   by a consumer that does not build (「The consumer check」) among them, with no failed step of its own ends
   not run, exit code 75.
 - **Where the settings name a placed machine, it runs there alone** (`docs/boundary.md`, 「Placement」,

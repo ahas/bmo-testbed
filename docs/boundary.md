@@ -516,7 +516,9 @@ bmo-testbed check language [--kinds] [--settle] [<prefix>]
 bmo-testbed check dashes <file…> [--write]
 ```
 
-- With no part named, the change check (`docs/checks.md`, 「The change check」): exits 1 where any step
+- With no part named, the change check (`docs/checks.md`, 「The change check」): the quick checks are read
+  before any placement, setup or consumer build, and a fault they find, or a failed step that reads the tree
+  alone, starts no step that runs part of the tree. It exits 1 where any step
   failed, 2 where the change could not be read, and 75 where the checkout's setup, run first where
   the checkout is not ready (`docs/checks.md`, 「The checkout's setup」), failed or changed what git does not
   ignore: nothing is tested, the lines on standard error open `setup FAILED, nothing was tested:` and name the
@@ -545,7 +547,7 @@ bmo-testbed check dashes <file…> [--write]
   `bmo.consumers` has its command run there too (`docs/checks.md`, 「The removed-names check」): each use it
   names is a line opening `check FAILED: `, and the call then ends 1. A failing step ends the
   set: what is under way is ended and nothing further starts, a checkout cut so ending not run, while a set
-  of one checkout runs every step. A failing step of any set also ends the consumer build under way, and a
+  of one checkout goes as the check of one checkout does. A failing step of any set also ends the consumer build under way, and a
   consumer that does not build ends the set, wherever it runs, and the consumers left (`docs/checks.md`, 「The
   consumer check」); a set ended so while it ran elsewhere ends not run and prints no `--json` command run. Every line of a checkout's check, its minute line among them,
   opens with its repository's name and the last lines name each failed repository and its failed steps; a

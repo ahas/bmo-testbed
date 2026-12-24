@@ -460,6 +460,36 @@ fn setup_checkout(dir: &std::path::Path, name: &str, setup: &str) {
   git(dir, &["commit", "-q", "-m", "ignore what the setup makes"]);
 }
 
+// "a change the quick checks refuse is told so before any setup": the check ends 1 naming the fault, where the
+// setup alone would have ended it 75, in one checkout and in a set, whose clean checkout is left out.
+#[test]
+fn a_change_the_quick_checks_refuse_is_said_before_any_setup() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let faulted = dir.join("work/faulted");
+  let clean = dir.join("base/clean");
+  let data = dir.join("data");
+
+  set_checkout(
+    &faulted,
+    "testbed = 0\nname = \"faulted\"\n\n[test]\nsetup = [\"exit 4\"]\n\n[check]\nquick = [\"personal-data\"]\n",
+  );
+  // The sample is put together from parts, as the quick check's own tests put their samples together.
+  std::fs::write(faulted.join("src/held.txt"), ["/", "home", "/", "somebody", "/work\n"].concat())
+    .expect("the file is written");
+  setup_checkout(&clean, "clean", "exit 4");
+
+  for given in [&["check"][..], &["check", "--checkout", ".", "--checkout", "../../base/clean"]] {
+    let done = ran(testbed(&faulted, &data, given).env("BMO_TESTBED_PLACED", "1"));
+
+    assert_eq!(done.code, 1, "{given:?}: {}\n{}", done.out, done.err);
+    assert!(done.out.contains("FAILED quick checks · exit 1"), "{given:?}: {}", done.out);
+    assert!(done.out.contains("src/held.txt:1: "), "{given:?}: {}", done.out);
+    assert!(!done.err.contains("setup FAILED"), "{given:?}: {}", done.err);
+    assert!(!done.out.contains("clean:"), "{given:?}: {}", done.out);
+  }
+}
+
 // A second check of a checkout stands on the pass of the first and names it, `--whole` stands on none, and a
 // placed machine narrows only by the ground handed to it.
 #[test]

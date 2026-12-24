@@ -33,8 +33,8 @@ A command waits for its seat however long the line takes, and runs until it ends
 ## A checkout's checks
 
 - `testbed_check` with `{ "checkout": "<path>" }` runs the change check: the quick checks, the declared
-  static steps and the tests the change touches, every step to its end, in one log. Pass `since` to name the
-  commit the change is read from; default: where the branch left the main branch. For a change across
+  static steps and the tests the change touches, in one log; a failed step that only reads the tree starts no
+  heavy one. Pass `since` to name the commit the change is read from; default: where the branch left the main branch. For a change across
   several repositories, pass `checkouts` instead, each `{ "path": "<path>", "since": "<commit>" }` with
   `since` optional; the set runs as one run, every line naming its repository.
 - `testbed_suite` with `{ "checkout": "<path>" }` runs the whole suite. It can take many minutes: call it

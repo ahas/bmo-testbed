@@ -511,6 +511,29 @@ fn a_set_of_one_checkout_runs_every_step_past_a_failing_one() {
   assert!(stops.failed.raised() && !stops.set.raised());
 }
 
+// A step that reads the tree failing keeps every step that runs it from starting, in a set of one as well.
+#[test]
+fn a_failing_reading_step_starts_no_step_of_the_tree() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+
+  let declared = "[[check.step]]\nid = \"heavy\"\ncommand = \"x\"\n\n[[check.step]]\nid = \"reading\"\ncommand = \"x\"\nreads_only = true\n";
+  let set = members(&data, &[checkout(&dir.path().join("one"), "one", declared)]);
+  let kept = Kept::default();
+  let mut said: Vec<String> = Vec::new();
+  let run = |_: &Path, step: &Step, _: &Stop| {
+    assert_eq!(step.name, "reading");
+    ran(3, "")
+  };
+  let checked = checked_with(&data, &set, &SetStops::default(), &run, &kept, &mut said);
+
+  assert!(said.iter().any(|line| line == "check FAILED: one: reading"), "{said:?}");
+  assert_eq!(checked.code, 1, "{said:?}");
+  assert_eq!(kept.of("one"), ["began", "failed"]);
+}
+
 // A test step that passes on its second run has not failed, so whoever watches for a failure is not told.
 #[test]
 fn a_test_step_that_passes_once_more_raises_no_failure() {

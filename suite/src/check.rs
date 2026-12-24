@@ -1,7 +1,7 @@
 //! The change check, in one call (docs/checks.md, 「The change check」): the static check's own steps for the
 //! change, the Cargo workspace's formatting and lints among them where it marks a crate, then the tests it
-//! touches and the check of each project, tool and package it reaches, every step run to its end and written
-//! to one log, and what the tests came to read back by the `log` verb. What the change touches is `touched`'s
+//! touches and the check of each project, tool and package it reaches, the steps that read the tree
+//! alone first and no other once one of those fails, every step written to one log, and what the tests came to read back by the `log` verb. What the change touches is `touched`'s
 //! answer alone.
 
 use std::collections::BTreeMap;
@@ -40,7 +40,8 @@ use crate::own_binary::testbed_line;
 use crate::run::{browser_file, file_groups, limit_words, script_runner};
 use crate::selection::{ChangedPaths, Layout, changed_paths, tracked_paths};
 use crate::static_check::{
-  CheckStep, TimedRun, quick_check_with_language, run_fenced, spawn_step_until, static_steps_within,
+  CheckStep, TimedRun, quick_check, quick_check_with_language, run_fenced, spawn_step_until,
+  static_steps_within,
 };
 use crate::test_server::test_postgres;
 use crate::test_targets::TargetTests;
@@ -196,6 +197,20 @@ pub struct CheckPlan {
   /// Whether the plan runs less than a whole check of the change, narrowed by a pass, leaving browser files out
   /// or running nothing, so its test times are neither kept as the repository's nor held to a whole run's.
   pub partial: bool,
+  /// Whether the quick checks already refuse the change, so the checkout is made ready for nothing else.
+  pub quick_only: bool,
+}
+
+impl CheckPlan {
+  /// The plan cut to the quick checks alone, for a change they already refuse; `set` where the checkout is
+  /// one of several, whose quick checks take the language check in, declared or not.
+  pub fn keep_quick_checks(&mut self, repo: &Repository, set: bool) {
+    let language = set && !repo.declaration.check.quick.contains(&QuickCheck::Language);
+
+    self.steps = vec![of(if language { quick_check_with_language() } else { quick_check() })];
+    self.partial = true;
+    self.quick_only = true;
+  }
 }
 
 /// What one passed test step took.
@@ -600,6 +615,7 @@ fn planned(repo: &Repository, ask: &CheckAsk, set: Option<SetAsking<'_>>) -> Res
     left,
     flaky_record: None,
     partial,
+    quick_only: false,
   })
 }
 
@@ -713,9 +729,10 @@ impl CheckGoing<'_> {
   }
 }
 
-/// Every step of the plan run to its end through `run`, each one's output appended to `log`, a step the Cargo
-/// workspace check covers not run and said as passed in one line; then, where the tests ran, the `log` verb's
-/// reading of that log through the same `run`. A failing step stops none after it.
+/// The plan's steps run through `run`, each one's output appended to `log`, a step the Cargo workspace check
+/// covers not run and said as passed in one line; then, where test files ran, the `log` verb's reading of that
+/// log through the same `run`. Every step that reads the tree alone runs first; where one of them fails, no
+/// step that runs part of the tree starts, and otherwise each of those runs to its end.
 pub fn run_check(
   root: &Path,
   plan: &CheckPlan,
@@ -736,7 +753,14 @@ pub fn run_check_saying(
 ) -> Checked {
   let mut going = CheckGoing::start(root, plan, log, say);
 
-  going.run(&plan.steps, run, say);
+  let (heavy, reading): (Vec<&Step>, Vec<&Step>) = plan.steps.iter().partition(|step| runs_the_tree(step));
+
+  going.run(reading, run, say);
+
+  if !going.faulted() {
+    going.run(heavy, run, say);
+  }
+
   going.finish(run, say)
 }
 
@@ -748,10 +772,10 @@ fn runs_the_tree(step: &Step) -> bool {
 }
 
 /// One checkout's check as it goes: its heading said and its log begun afresh, its steps run in groups, and its
-/// end read. A check of one checkout runs its steps in one group; a set of checkouts runs the steps that read
-/// the tree alone in one group and those that run part of it in another, its Cargo steps beside the rest, with
-/// its own end in between. A failing
-/// step stops none after it unless it raises the stop of its set, and every line is said as it is made.
+/// end read. The steps that read the tree alone run in one group and those that run part of it in another,
+/// which starts only where the first failed nothing; a set of checkouts runs the second group's Cargo steps
+/// beside the rest, with the other checkouts' first groups in between. Within a group a failing step stops
+/// none after it unless it raises the stop of its set, and every line is said as it is made.
 pub struct CheckGoing<'a> {
   plan: &'a CheckPlan,
   root: PathBuf,
@@ -759,6 +783,8 @@ pub struct CheckGoing<'a> {
   lines: Vec<String>,
   written: String,
   failed: Vec<String>,
+  // Whether a step running test files came to an end, whose log the `log` verb then reads.
+  tested: bool,
   waited_seconds: f64,
   times: Vec<StepTime>,
   // The tests Cargo said ran long, each with the longest it said.
@@ -784,6 +810,7 @@ impl<'a> CheckGoing<'a> {
       lines: Vec::new(),
       written: String::new(),
       failed: Vec::new(),
+      tested: false,
       waited_seconds: 0.0,
       times: Vec::new(),
       long: BTreeMap::new(),
@@ -888,6 +915,11 @@ impl<'a> CheckGoing<'a> {
     });
   }
 
+  // Whether a step of this checkout has failed.
+  fn faulted(&self) -> bool {
+    !self.failed.is_empty()
+  }
+
   // Whether no further step starts: the set's stop is raised, or a step was ended by it.
   fn over(&mut self) -> bool {
     if self.set_stop.as_ref().is_some_and(Stop::raised) {
@@ -914,6 +946,8 @@ impl<'a> CheckGoing<'a> {
   fn record(&mut self, step: &Step, ran: Attempt, say: &mut dyn FnMut(&str)) {
     let words = &SUITE.check;
     let Attempt { done, first, flaky } = ran;
+
+    self.tested |= step.tests;
 
     if let Some(first) = first {
       self.written.push_str(&first);
@@ -983,7 +1017,7 @@ impl<'a> CheckGoing<'a> {
     // A checkout stopped with no failure of its own has no failed test to name.
     let cut_clean = self.cut && self.failed.is_empty();
 
-    if !cut_clean && self.plan.steps.iter().any(|step| step.tests) {
+    if !cut_clean && self.tested {
       let reading = Step {
         name: "log".to_owned(),
         step: plain(".", testbed_line(&["log", &self.log.to_string_lossy()]), vec![]),
@@ -1189,7 +1223,8 @@ pub struct SetStops {
 /// Every checkout's check run through `run` (docs/checks.md, 「The change check over several checkouts」):
 /// first every checkout's steps that read the tree alone, in the order given, then the steps that run part of
 /// it, one checkout to a worker up to the machine's wide seats, each checkout's lines handed to `say` as they
-/// are made, opened with its repository's name. Each checkout begun is kept as one test run through the witness
+/// are made, opened with its repository's name. A checkout whose reading failed runs no step of the tree.
+/// Each checkout begun is kept as one test run through the witness
 /// `witness_of` gives it, its counts those its own log adds up to, and each checkout's log is appended to the
 /// set's `log` as the checkout ends. `run` is handed `stops.set`, which the first failing step of a set of
 /// several checkouts raises: every step under way ends, no further step or checkout starts, a checkout cut so
@@ -1233,7 +1268,7 @@ pub fn run_set(
 
     if !member.plan.steps.iter().any(runs_the_tree) {
       check.close_out(&shared, &unstopped);
-    } else if shared.stop.raised() {
+    } else if shared.stop.raised() || check.going.faulted() {
       check.cut_short();
       check.close_out(&shared, &unstopped);
     } else {
@@ -1321,7 +1356,7 @@ impl<'a> SetGoing<'a> {
     going.set_stop = Some(shared.stop.clone());
     going.raises = vec![shared.failure.clone()];
 
-    // A set of one checkout runs every step, as the check of one checkout does.
+    // A failed step of one checkout ends a set of several.
     if shared.members > 1 {
       going.raises.push(shared.stop.clone());
     }

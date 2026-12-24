@@ -192,10 +192,11 @@ usage: {verb} check [--since <commit> | <file…>] [--log <path>] [--json]
        {verb} check language [--kinds] [--settle] [<prefix>]
        {verb} check dashes <file…> [--write]
 
-With no part named, the check a change owes, every step to its end: the enabled quick checks, the
-declared static steps the change reaches, cargo check on every crate it marks, the test files it
-touches, cargo test on the crates it touches itself, and the check of every tool and project it
-reaches (docs/checks.md). The change is the files given, or every path changed since --since, by
+With no part named, the check a change owes, the steps that read the tree alone first and no other once
+one of them fails: the enabled quick checks, read
+before anything else is done, the declared static steps the change reaches, cargo check on every crate
+it marks, the test files it touches, cargo test on the crates it touches itself, and the check of every
+tool and project it reaches (docs/checks.md). The change is the files given, or every path changed since --since, by
 default the commit the branch was made from. The output goes to one log, under the data root's
 testbed/ unless --log names another; --json prints its lines on standard error, and on standard
 output one command run once it has ended. Exits 1 where a step failed and 2 where the change
