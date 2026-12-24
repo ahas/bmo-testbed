@@ -160,13 +160,13 @@ fn a_variable_no_shell_can_name_reaches_the_compiler_through_the_cache_and_past_
 
     stand.compiles_until(cached);
 
-    let compiled = stand
-      .compiler(&["env"])
-      .env("CARGO_BIN_EXE_a-b", "built")
-      .output()
-      .unwrap();
+    let compiled = stand.compiler(&["env"]).env("CARGO_BIN_EXE_a-b", "built").output().unwrap();
 
-    assert!(String::from_utf8_lossy(&compiled.stdout).lines().any(|line| line == "CARGO_BIN_EXE_a-b=built"));
+    assert!(
+      String::from_utf8_lossy(&compiled.stdout)
+        .lines()
+        .any(|line| line == "CARGO_BIN_EXE_a-b=built")
+    );
     drop(closed);
   }
 }
