@@ -52,7 +52,7 @@ fn ran(command: &mut Command) -> Result<String, String> {
       why = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     }
 
-    Err(why.chars().rev().take(1200).collect::<Vec<_>>().into_iter().rev().collect())
+    Err(why.chars().rev().take(8000).collect::<Vec<_>>().into_iter().rev().collect())
   }
 }
 

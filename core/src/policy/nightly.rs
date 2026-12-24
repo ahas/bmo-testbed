@@ -64,6 +64,7 @@ pub struct Nightly {
   pub folder: String,
   pub lock: String,
   pub files_shown: usize,
+  pub head_reads: usize,
   pub run: RunWords,
   pub set: SetWords,
   pub account: AccountWords,

@@ -42,8 +42,8 @@ use crate::boot::{
 };
 use crate::console::PinnedLayer;
 use crate::expansion::{
-  BuildTree, Reach, TreeStore, bring_submodules, build_target, clear_mirror_folder, committed_trees,
-  expansion_folder, expansion_tree, lay_outside_trees, link_releases, put_build_tree,
+  BuildTree, PinnedHeads, Reach, TreeStore, bring_submodules, build_target, clear_mirror_folder,
+  committed_trees, expansion_folder, expansion_tree, lay_outside_trees, link_releases, put_build_tree,
 };
 use crate::going_back::{held_from, release_stands, standing_releases, unreadable_migrations};
 use crate::line::{DeployLine, DeployTicket, FirstMark, RootTurn, waiting_tickets};
@@ -602,6 +602,7 @@ impl<'a> Laying<'a> {
       &TreeStore {
         store: &store,
         data_root: &self.places.data_root,
+        heads: &PinnedHeads::new(),
       },
       &run,
     )

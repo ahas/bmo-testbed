@@ -14,6 +14,8 @@ folder = "suite-nightly"
 lock = "nightly-suites.lock"
 # How many failing units of one repository the event's summary names; the event's `failures` name every one.
 files_shown = 5
+# How many times at most a round reads every head, waiting for two reads in a row to agree.
+head_reads = 5
 
 [run]
 # Where it went, since it never runs in its caller's process.

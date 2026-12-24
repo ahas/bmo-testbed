@@ -418,15 +418,18 @@
   - **A repository whose declaration at its head names no test languages gathers no suite,** as the
     release's suite gate reads it, and is passed over and said so. A repository that declares no deploy
     tree is run like any other: its tree stands in its own folder of runs.
-- **What it is:** the `nightly` verb goes through those repositories in that order, one at a time:
-  - It reads the main branch's head as the daily whole run does, the remote asked first
-    (`docs/declaration.md`, 「The main branch's head」).
+- **What it is:** the `nightly` verb first reads the main branch's head of every one of those repositories,
+  as the daily whole run does, the remote asked first (`docs/declaration.md`, 「The main branch's head」).
+  It reads them all again until two reads in a row agree, a set number of times at most, and the last read
+  stands, so the round tests one consistent set of commits. It then goes through the repositories in that
+  order, one at a time:
   - **Where the record already holds a passed run of the whole suite on that commit,** the one `passed
     --commit` answers, the repository is skipped: nothing of it runs.
   - **Otherwise it runs the repository's whole suite at that commit** in the repository's own tree of the
     daily whole run, never the person's working checkout: the tree is put on the commit, cleared of
     whatever an earlier run left untracked and set up by the checkout's setup, exactly as 「The daily whole
-    run」 puts it, its sibling trees laid beside it, and every unit runs through that tree's suite, units a
+    run」 puts it, the trees outside the repository laid beside it at the heads the round read, one of a
+    repository outside the round at its main head, and every unit runs through that tree's suite, units a
     round never started run again by name. No static check runs: the round is there for the suite. So a
     repository's suite stands on its tracked files, its sibling trees, its setup and what each
     project's own check readies, and on nothing a check step makes: a built output its tests read or a

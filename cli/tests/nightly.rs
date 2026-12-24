@@ -15,6 +15,7 @@ use bmo_testbed_core::events::Event;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::nightly::NIGHTLY;
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE};
+use bmo_testbed_deploy::expansion::PinnedHeads;
 use bmo_testbed_suite::set::read_set;
 use chrono::{NaiveTime, TimeZone};
 use serde_json::Value;
@@ -38,6 +39,12 @@ fn head_of(name: &str) -> String {
 struct Set {
   checkouts: Vec<Checkout>,
   heads: Vec<(String, Result<String, String>)>,
+  // Heads answered once each, ahead of the standing one.
+  passing: RefCell<Vec<(String, String)>>,
+  // Main branches that move while the named repository's suite runs.
+  merged_during: Vec<(String, String, String)>,
+  merged: RefCell<Vec<(String, String)>>,
+  ran_at: RefCell<Vec<(String, String, PinnedHeads)>>,
   silent: Vec<String>,
   record: RefCell<Vec<(String, String)>>,
   outcomes: Vec<(String, Came)>,
@@ -51,6 +58,10 @@ impl Set {
     Self {
       checkouts: names.iter().map(|name| Ok(member(name))).collect(),
       heads: Vec::new(),
+      passing: RefCell::new(Vec::new()),
+      merged_during: Vec::new(),
+      merged: RefCell::new(Vec::new()),
+      ran_at: RefCell::new(Vec::new()),
       silent: Vec::new(),
       record: RefCell::new(Vec::new()),
       outcomes: Vec::new(),
@@ -88,6 +99,16 @@ impl NightlyHands for Set {
   }
 
   fn head(&self, member: &Member) -> Result<String, String> {
+    let mut passing = self.passing.borrow_mut();
+
+    if let Some(index) = passing.iter().position(|(name, _)| *name == member.name) {
+      return Ok(passing.remove(index).1);
+    }
+
+    if let Some((_, head)) = self.merged.borrow().iter().find(|(name, _)| *name == member.name) {
+      return Ok(head.clone());
+    }
+
     self
       .heads
       .iter()
@@ -104,10 +125,15 @@ impl NightlyHands for Set {
       .map(|index| index as i64 + 1)
   }
 
-  fn run(&self, member: &Member, commit: &str) -> Came {
+  fn run(&self, member: &Member, commit: &str, heads: &PinnedHeads) -> Came {
     let earlier = self.ran.borrow().iter().filter(|name| **name == member.name).count();
 
     self.ran.borrow_mut().push(member.name.clone());
+    self.ran_at.borrow_mut().push((member.name.clone(), commit.to_owned(), heads.clone()));
+
+    for (_, other, head) in self.merged_during.iter().filter(|(during, _, _)| *during == member.name) {
+      self.merged.borrow_mut().push((other.clone(), head.clone()));
+    }
 
     let listed: Vec<&Came> = self
       .outcomes
@@ -171,6 +197,38 @@ fn a_whole_pass_is_recorded_and_the_next_round_skips_it() {
   set.ran.borrow_mut().clear();
   assert_eq!(run_nightly(&set, false), 0);
   assert!(set.ran.borrow().is_empty(), "{:?}", set.ran.borrow());
+}
+
+// "every repository is tested at the head read as the round began, though its main moves during the round"
+#[test]
+fn a_main_that_moves_during_the_round_is_tested_at_the_head_read_as_it_began() {
+  let mut set = Set::of(&["alpha", "beta"]);
+
+  set.merged_during.push(("alpha".to_owned(), "beta".to_owned(), head_of("merged")));
+
+  assert_eq!(run_nightly(&set, false), 0);
+
+  let ran_at = set.ran_at.borrow();
+  let began: PinnedHeads =
+    ["alpha", "beta"].iter().map(|name| (member(name).root, head_of(name))).collect();
+
+  assert_eq!(ran_at[1].1, head_of("beta"));
+  assert!(ran_at.iter().all(|(_, _, heads)| *heads == began), "{ran_at:?}");
+}
+
+// "heads are read until two reads agree, so a value that changes between the first two is not the one tested"
+#[test]
+fn a_head_that_changes_between_two_reads_is_tested_once_it_holds() {
+  let set = Set::of(&["alpha", "beta"]);
+
+  set.passing.borrow_mut().push(("beta".to_owned(), head_of("half")));
+
+  assert_eq!(run_nightly(&set, false), 0);
+
+  let ran_at = set.ran_at.borrow();
+
+  assert_eq!(ran_at[1].1, head_of("beta"));
+  assert_eq!(ran_at[0].2[&member("beta").root], head_of("beta"));
 }
 
 // "once the round has ended, one event names every repository that failed or was not run, each with the

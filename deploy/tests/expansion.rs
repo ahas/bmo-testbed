@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::process::{boot_mark, process_mark};
 use bmo_testbed_deploy::deployment::DeployPlaces;
 use bmo_testbed_deploy::expansion::{
-  Reach, TreeStore, build_target, clear_mirror_folder, committed_tree, idle_build_target, last_deployed_ms,
-  lay_outside_trees, lay_sibling_trees, mirrored, remove_build_target,
+  PinnedHeads, Reach, TreeStore, build_target, clear_mirror_folder, committed_tree, idle_build_target,
+  last_deployed_ms, lay_outside_trees, lay_sibling_trees, mirrored, remove_build_target,
 };
 
 use crate::stand::{names_in, symlink};
@@ -80,6 +80,7 @@ fn committed(dir: &Path) -> String {
 struct Laid {
   store: PathBuf,
   data_root: PathBuf,
+  heads: PinnedHeads,
 }
 
 impl Laid {
@@ -87,6 +88,7 @@ impl Laid {
     Self {
       store: root.join("run/deploy-trees"),
       data_root: root.join("data"),
+      heads: PinnedHeads::new(),
     }
   }
 
@@ -102,6 +104,7 @@ impl Laid {
       &TreeStore {
         store: &self.store,
         data_root: &self.data_root,
+        heads: &self.heads,
       },
       &runner(),
     )
@@ -117,6 +120,7 @@ impl Laid {
       &TreeStore {
         store: &self.store,
         data_root: &self.data_root,
+        heads: &self.heads,
       },
       &runner(),
     )
@@ -184,6 +188,40 @@ fn a_sibling_tree_is_laid_beside_the_tree_at_its_main_head() {
   let absent = laid.lay_siblings(&tree, &checkout, &["../web"]).unwrap_err();
 
   assert!(absent.contains("../web"), "{absent}");
+}
+
+// "a tree of a repository pinned to a commit is laid there though its main has moved on, and one of a
+// repository not pinned at its main head"
+#[test]
+fn a_pinned_repository_is_laid_at_its_commit_and_another_at_its_main_head() {
+  let root = tempfile::tempdir().unwrap();
+  let pinned = root.path().join("workspace/base/ui");
+  let free = root.path().join("workspace/base/web");
+  let checkout = root.path().join("workspace/base/chat");
+  let tree = root.path().join("runs/chat/tree");
+  let mut laid = Laid::under(root.path());
+
+  std::fs::create_dir_all(&pinned).unwrap();
+  std::fs::create_dir_all(&free).unwrap();
+  std::fs::create_dir_all(&checkout).unwrap();
+  std::fs::create_dir_all(&tree).unwrap();
+  let early = committed(&pinned);
+  committed(&changed(&pinned));
+  committed(&free);
+  let newest = committed(&changed(&free));
+  laid.heads.insert(std::fs::canonicalize(&pinned).unwrap(), early.clone());
+
+  assert_eq!(
+    laid.lay_siblings(&tree, &checkout, &["../ui", "../web"]).unwrap(),
+    vec![early.clone(), newest]
+  );
+  assert_eq!(git_in(&tree.join("../ui"), &["rev-parse", "HEAD"]), early);
+}
+
+// The folder with a further file in it.
+fn changed(dir: &Path) -> PathBuf {
+  std::fs::write(dir.join("later.txt"), "later").unwrap();
+  dir.to_path_buf()
 }
 
 // "a tree whose checkout works on a job's branch is laid at the main its close pushed, not at the local main

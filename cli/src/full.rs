@@ -21,8 +21,8 @@ use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_core::worktrees::locked;
 use bmo_testbed_deploy::expansion::{
-  Reach, TreeStore, bring_submodules, clear_mirror_folder, lay_outside_trees, lay_sibling_trees,
-  mirror_folder, mirrored,
+  PinnedHeads, Reach, TreeStore, bring_submodules, clear_mirror_folder, lay_outside_trees,
+  lay_sibling_trees, mirror_folder, mirrored,
 };
 use bmo_testbed_deploy::release::beside;
 use bmo_testbed_deploy::run::{run_quiet, stamp_for_name, words};
@@ -376,6 +376,7 @@ pub(crate) struct Machine {
   pub(crate) log: PathBuf,
   pub(crate) main: String,
   pub(crate) hook: Hook,
+  pub(crate) heads: PinnedHeads,
 }
 
 impl Machine {
@@ -414,13 +415,15 @@ impl FullHands for Machine {
       let store = TreeStore {
         store: &sibling_store(tree),
         data_root: &data_root,
+        heads: &self.heads,
       };
 
       // The trees its build reads by a path, and those they name in turn, stand beside the tree as a
-      // deployment lays them beside its build tree, at their main heads (docs/deploy.md, 「The releases」).
+      // deployment lays them beside its build tree, at their pinned or main heads (docs/deploy.md, 「The
+      // releases」).
       lay_outside_trees(tree, &self.source, Reach::Chained, &store, &run)?;
       // The trees its tests read by a path no manifest names stand beside the tree as they stand beside the
-      // checkout, at their main heads, before the setup, which may read them too.
+      // checkout, at their pinned or main heads, before the setup, which may read them too.
       lay_sibling_trees(tree, &self.source, &repo.declaration.test.sibling_trees, &store, &run)?;
 
       for line in &setup_lines(&repo) {
@@ -592,6 +595,7 @@ pub fn full(args: &FullArgs) -> u8 {
     log: log.clone(),
     main: repo.declaration.check.main.clone(),
     hook: Hook::of(Some(&repo), &env),
+    heads: PinnedHeads::new(),
   };
 
   run_full(&machine, &machine.main, &log.to_string_lossy()).0

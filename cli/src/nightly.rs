@@ -1,10 +1,10 @@
-//! `nightly`: the nightly round over the machine's repositories (docs/suite.md, 「The nightly round」). For
-//! every checkout the machine's registry names, one at a time, it reads the main branch's head, skips a
-//! repository whose head already has a passed whole suite in the record, and otherwise runs the whole suite at
-//! that head in the repository's own tree of the daily whole run, so the gates that take a passed whole suite
-//! find one; a suite that failed is run a second time. Once the round has ended, one `nightly-suites-failed`
-//! event names every repository that failed, was not run or passed only on its second run, sent to the
-//! machine's own hook; a round whose every run passed the first time says nothing.
+//! `nightly`: the nightly round over the machine's repositories (docs/suite.md, 「The nightly round」). It first
+//! reads the main branch's head of every checkout the machine's registry names, then, one checkout at a time,
+//! skips a repository whose head already has a passed whole suite in the record, and otherwise runs the whole
+//! suite at that head in the repository's own tree of the daily whole run, so the gates that take a passed
+//! whole suite find one; a suite that failed is run a second time. Once the round has ended, one
+//! `nightly-suites-failed` event names every repository that failed, was not run or passed only on its second
+//! run, sent to the machine's own hook; a round whose every run passed the first time says nothing.
 //!
 //! It never runs in its caller's process but with `--dry-run`: called from anywhere but its own unit, it
 //! starts that unit and ends. One round at a time on a machine.
@@ -21,6 +21,7 @@ use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root, home_of};
 use bmo_testbed_deploy::deployment::passed_suite;
+use bmo_testbed_deploy::expansion::PinnedHeads;
 use bmo_testbed_deploy::run::stamp_for_name;
 use bmo_testbed_deploy::tree::short;
 use bmo_testbed_deploy::unit::{DeployUnitStart, deploy_unit_of_process, start_deploy_unit, this_again};
@@ -159,8 +160,9 @@ pub trait NightlyHands {
   fn gathers(&self, member: &Member, commit: &str) -> bool;
   /// The test run that passed the repository's whole suite on the commit, by its id; none where none did.
   fn passed(&self, member: &Member, commit: &str) -> Option<i64>;
-  /// The repository's whole suite run at the commit in its own tree.
-  fn run(&self, member: &Member, commit: &str) -> Came;
+  /// The repository's whole suite run at the commit in its own tree, each repository laid beside that tree at
+  /// its commit in `heads`.
+  fn run(&self, member: &Member, commit: &str, heads: &PinnedHeads) -> Came;
   /// The event sent.
   fn tell(&self, event: Event<'_>);
   fn say(&self, line: &str);
@@ -275,9 +277,57 @@ fn round_event(
   }
 }
 
-/// One round, in the registry's order: each repository skipped where its head has a passed whole suite, said
-/// where it is a dry run, and otherwise run, a failed one a second time; once every one has had its turn, one
-/// event where any did not pass at its first run. Its exit code.
+// A checkout of the round with its head as read, or one that does not read.
+type AtHead = Result<(Member, Result<String, String>), (PathBuf, String)>;
+
+// Every checkout's head, read again until two reads in a row agree on each, so a change merged into several
+// repositories at once is not caught half way; the last read stands where the policy's count of reads ends first.
+fn settled_heads(hands: &impl NightlyHands, checkouts: &[Checkout]) -> Vec<AtHead> {
+  let read = || -> Vec<AtHead> {
+    checkouts
+      .iter()
+      .map(|checkout| {
+        checkout.clone().map(|member| {
+          let head = hands.head(&member);
+
+          (member, head)
+        })
+      })
+      .collect()
+  };
+  let commit = |at: &AtHead| at.as_ref().ok().and_then(|(_, head)| head.as_ref().ok().cloned());
+  let mut last = read();
+
+  for _ in 1..NIGHTLY.head_reads {
+    let next = read();
+    let settled = next.iter().map(commit).eq(last.iter().map(commit));
+
+    last = next;
+
+    if settled {
+      break;
+    }
+  }
+
+  last
+}
+
+// The commit each repository of the round stands at, by its root's canonical path.
+fn pinned_heads(checkouts: &[AtHead]) -> PinnedHeads {
+  checkouts
+    .iter()
+    .filter_map(|at| {
+      let (member, head) = at.as_ref().ok()?;
+      let root = std::fs::canonicalize(&member.root).unwrap_or_else(|_| member.root.clone());
+
+      Some((root, head.as_ref().ok()?.clone()))
+    })
+    .collect()
+}
+
+/// One round, in the registry's order, every head read before the first run: each repository skipped where its
+/// head has a passed whole suite, said where it is a dry run, and otherwise run, a failed one a second time;
+/// once every one has had its turn, one event where any did not pass at its first run. Its exit code.
 pub fn run_nightly(hands: &impl NightlyHands, dry_run: bool) -> u8 {
   let said = &NIGHTLY.run;
   let roster = match hands.checkouts() {
@@ -310,9 +360,12 @@ pub fn run_nightly(hands: &impl NightlyHands, dry_run: bool) -> u8 {
   let mut skipped: Vec<String> = Vec::new();
   let mut accounts: Vec<Account> = Vec::new();
 
-  for checkout in roster.checkouts {
-    let member = match checkout {
-      Ok(member) => member,
+  let checkouts = settled_heads(hands, &roster.checkouts);
+  let heads = pinned_heads(&checkouts);
+
+  for checkout in checkouts {
+    let (member, head) = match checkout {
+      Ok(at_head) => at_head,
       Err((path, why)) => {
         hands.say(&fill_marks(&said.unread, &[("path", &path.to_string_lossy()), ("why", &why)]));
         accounts.push(Account {
@@ -328,7 +381,7 @@ pub fn run_nightly(hands: &impl NightlyHands, dry_run: bool) -> u8 {
         continue;
       }
     };
-    let head = match hands.head(&member) {
+    let head = match head {
       Ok(head) => head,
       Err(why) => {
         hands.say(&fill_marks(&said.failed, &[("name", &member.name), ("verdict", &why)]));
@@ -368,7 +421,7 @@ pub fn run_nightly(hands: &impl NightlyHands, dry_run: bool) -> u8 {
       continue;
     }
 
-    match hands.run(&member, &head) {
+    match hands.run(&member, &head, &heads) {
       Came::Passed => {
         hands.say(&fill_marks(&said.passed, &[("name", &member.name), ("commit", &at)]));
         passed.push(member.name);
@@ -376,7 +429,7 @@ pub fn run_nightly(hands: &impl NightlyHands, dry_run: bool) -> u8 {
       Came::Failed(first) => {
         hands.say(&fill_marks(&said.again, &[("name", &member.name), ("verdict", &first.verdict)]));
 
-        let (outcome, failure) = match hands.run(&member, &head) {
+        let (outcome, failure) = match hands.run(&member, &head, &heads) {
           Came::Passed => {
             hands.say(&fill_marks(&said.passed_again, &[("name", &member.name), ("commit", &at)]));
             passed.push(member.name.clone());
@@ -670,7 +723,7 @@ impl NightlyHands for Here {
     passed_suite(&self.data_root, &member.name, commit).map(|run| run.id)
   }
 
-  fn run(&self, member: &Member, commit: &str) -> Came {
+  fn run(&self, member: &Member, commit: &str, heads: &PinnedHeads) -> Came {
     let repo = match self.repository(member) {
       Ok(repo) => repo,
       Err(why) => {
@@ -710,6 +763,7 @@ impl NightlyHands for Here {
         log: log.clone(),
         main: repo.declaration.check.main.clone(),
         hook: Hook::of(None, &self.env),
+        heads: heads.clone(),
       },
       head: commit.to_owned(),
       told: RefCell::new(None),

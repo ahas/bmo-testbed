@@ -3,6 +3,7 @@
 //! build runs, so its own target directory keeps the build warm from one deployment to the next, until the
 //! prune takes it once the last deployment has outlived its span.
 
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use bmo_testbed_core::declaration::{Repository, root_of};
@@ -578,8 +579,23 @@ impl CommittedTree {
 /// holds, one whose repository holds the checkout as well, and one whose repository's main branch does not
 /// stand refuse it, naming the tree and why.
 pub fn committed_tree(tree: &Path, checkout: &Path) -> Result<CommittedTree, String> {
-  let refused =
-    |why: &str| fill_shown(&DEPLOY.expansion.not_committed, &[("tree", &tree.display()), ("why", &why)]);
+  let (repository, inside) = holding_repository(tree, checkout)?;
+  let head = head_of_main(tree, &repository)?;
+
+  Ok(CommittedTree {
+    repository,
+    head,
+    inside,
+  })
+}
+
+fn not_committed(tree: &Path, why: &str) -> String {
+  fill_shown(&DEPLOY.expansion.not_committed, &[("tree", &tree.display()), ("why", &why)])
+}
+
+// The repository holding a tree outside the checkout, and the tree's path inside it.
+fn holding_repository(tree: &Path, checkout: &Path) -> Result<(PathBuf, PathBuf), String> {
+  let refused = |why: &str| not_committed(tree, why);
   let target = std::fs::canonicalize(tree).map_err(|why| refused(&why.to_string()))?;
   let top = root_of(&target).ok_or_else(|| refused(&DEPLOY.expansion.no_repository))?;
   let top = std::fs::canonicalize(&top).unwrap_or(top);
@@ -589,24 +605,29 @@ pub fn committed_tree(tree: &Path, checkout: &Path) -> Result<CommittedTree, Str
     return Err(refused(&DEPLOY.expansion.holds_checkout));
   }
 
-  let repository = Repository::read(&top).map_err(|refusal| refused(&refusal.0))?;
-  let main = MainBranch::new(&top, &repository.declaration.check.main);
-  // A remote that cannot be asked leaves the head to what this machine already knows of it.
-  let _ = main.fetch();
-  let head = main.head().map_err(|why| refused(&why))?;
+  let inside = target.strip_prefix(&top).map(Path::to_path_buf).unwrap_or_default();
 
-  Ok(CommittedTree {
-    inside: target.strip_prefix(&top).map(Path::to_path_buf).unwrap_or_default(),
-    repository: top,
-    head,
-  })
+  Ok((top, inside))
 }
 
+fn head_of_main(tree: &Path, top: &Path) -> Result<String, String> {
+  let repository = Repository::read(top).map_err(|refusal| not_committed(tree, &refusal.0))?;
+  let main = MainBranch::new(top, &repository.declaration.check.main);
+  // A remote that cannot be asked leaves the head to what this machine already knows of it.
+  let _ = main.fetch();
+
+  main.head().map_err(|why| not_committed(tree, &why))
+}
+
+/// The commit to lay each repository at, by its root's canonical path, in place of its main branch's head.
+pub type PinnedHeads = BTreeMap<PathBuf, String>;
+
 /// Where a laying puts the committed trees and what it may take away: the committed trees' folder, and the
-/// runtime data root, which nothing taken away may hold.
+/// runtime data root, which nothing taken away may hold; and the repositories laid at a commit given ahead.
 pub struct TreeStore<'a> {
   pub store: &'a Path,
   pub data_root: &'a Path,
+  pub heads: &'a PinnedHeads,
 }
 
 /// The trees outside the repository a release build reads by a path — the base libraries and the sibling
@@ -670,9 +691,9 @@ pub fn lay_outside_trees(
 
 /// The trees outside the repository its tests read by a path no manifest names — the declaration's `[test]
 /// sibling_trees`, each a path from the checkout — laid beside `tree` at the same paths, each as a link into
-/// its repository's committed tree at the head of its main branch, as `lay_outside_trees` lays a tree a
-/// manifest names (docs/declaration.md, `sibling_trees`). A tree that does not stand beside the checkout, or
-/// that no repository holds, refuses the laying, naming it.
+/// its repository's committed tree at the commit `lay_outside_trees` would lay a tree a manifest names
+/// (docs/declaration.md, `sibling_trees`). A tree that does not stand beside the checkout, or that no
+/// repository holds, refuses the laying, naming it.
 ///
 /// The heads the trees were laid at, one for each tree laid.
 pub fn lay_sibling_trees(
@@ -698,8 +719,9 @@ pub fn lay_sibling_trees(
 }
 
 // One tree outside the checkout, standing at `source`, laid at `place` beside `tree` as a link into its
-// repository's worktree in the store, put at that repository's main head: the head it was laid at. A tree
-// already standing at the place is left as it is, unless it is an earlier laying's folder of links.
+// repository's worktree in the store, put at the commit the store pins for that repository, else at its main
+// head: the head it was laid at. A tree already standing at the place is left as it is, unless it is an
+// earlier laying's folder of links.
 fn lay_committed_tree(
   tree: &Path,
   place: &Path,
@@ -708,7 +730,16 @@ fn lay_committed_tree(
   store: &TreeStore<'_>,
   run: CommandRun<'_>,
 ) -> Result<String, String> {
-  let committed = committed_tree(source, checkout)?;
+  let (repository, inside) = holding_repository(source, checkout)?;
+  let head = match store.heads.get(&repository) {
+    Some(pinned) => pinned.clone(),
+    None => head_of_main(source, &repository)?,
+  };
+  let committed = CommittedTree {
+    repository,
+    head,
+    inside,
+  };
   let worktree = committed.worktree(store.store);
 
   put_build_tree(

@@ -712,7 +712,7 @@ bmo-testbed nightly [--when-due] [--dry-run]
 
 - Runs the nightly round (`docs/suite.md`, 「The nightly round」): for every repository of the set
   `BMO_TESTBED_SET` and `BMO_TESTBED_SET_WITH` name and every checkout of the machine's registry the set did
-  not reach, one at a time, a repository whose declaration gathers no suite passed over, the whole suite at its main branch's head in the tree of its daily whole run, a
+  not reach, every main branch's head read before the first run, then one at a time, a repository whose declaration gathers no suite passed over, the whole suite at that head in the tree of its daily whole run, the trees of the round's repositories laid beside it at their heads of the same read, a
   repository whose head already has a passed whole run in the record skipped, a suite that failed run a
   second time, and one `nightly-suites-failed` event once the round has ended where any repository failed,
   was not run or passed only on its second run. Run
