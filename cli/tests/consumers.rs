@@ -2,9 +2,12 @@
 //! path are compiled as the change leaves them, over crates with no dependency from a registry.
 
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::process::process_alive;
+use bmo_testbed_core::queue::{LockWait, queue_tickets, take_lock};
 use bmo_testbed_core::turn::SEATS_VARIABLE;
 
 use crate::stand::{Ran, checkout, git, install, ran, testbed};
@@ -124,16 +127,21 @@ pub fn changed(dir: &Path, file: &str, text: &str) {
   committed(&dir.join("shared"));
 }
 
+// The change check of the checkout of `shared` at `at` since `base`.
+fn check_of(dir: &Path, at: &str, base: &str) -> Command {
+  let word = format!(".@{base}");
+  let mut command = testbed(&dir.join(at), &dir.join("data"), &["check", "--checkout", &word]);
+
+  command
+    .env("BMO_CARGO_TARGET_DIR", dir.join("target"))
+    // A consumer's build and a step of the set each hold a seat while one waits for the other.
+    .env(SEATS_VARIABLE, "4");
+  command
+}
+
 /// The change check of `shared` since `base`.
 pub fn checked(dir: &Path, base: &str) -> Ran {
-  let word = format!(".@{base}");
-
-  ran(
-    testbed(&dir.join("shared"), &dir.join("data"), &["check", "--checkout", &word])
-      .env("BMO_CARGO_TARGET_DIR", dir.join("target"))
-      // A consumer's build and a step of the set each hold a seat while one waits for the other.
-      .env(SEATS_VARIABLE, "4"),
-  )
+  ran(&mut check_of(dir, "shared", base))
 }
 
 fn scratch() -> (tempfile::TempDir, PathBuf) {
@@ -499,4 +507,73 @@ fn a_use_named_by_the_consumers_command_ends_what_the_set_has_under_way() {
 
   assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
   assert!(!dir.join("finished").exists(), "{}\n{}", done.out, done.err);
+}
+
+#[test]
+fn a_check_waiting_for_its_turn_keeps_no_other_check_from_building() {
+  let (_held, dir) = scratch();
+  let base = machine(&dir);
+  let taken = dir.join("taken.lock");
+
+  changed(&dir, "used/src/lib.rs", &format!("{POINT}\npub fn added() {{}}\n"));
+
+  let turn = take_lock(&taken, 0.0, LockWait::default()).unwrap();
+  let mut waiting = check_of(&dir, "shared", &base)
+    .env("BMO_TESTBED_LOCK", &taken)
+    .env(SEATS_VARIABLE, "1")
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn()
+    .unwrap();
+  let began = Instant::now();
+
+  // The set's own steps wait on that lock too, so the consumer check's ticket is told by its name.
+  while !queue_tickets(&taken)
+    .iter()
+    .any(|ticket| ticket.holder.contains(&DEPENDENTS.consumers.holder))
+  {
+    assert!(began.elapsed() < Duration::from_secs(60), "the first check never stood in line");
+    std::thread::sleep(Duration::from_millis(50));
+  }
+
+  let done = checked(&dir, &base);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(done.out.contains("consumers: ok front"), "{}", done.out);
+  assert!(waiting.try_wait().unwrap().is_none(), "the first check had no turn to end with");
+
+  drop(turn);
+  assert!(waiting.wait().unwrap().success());
+}
+
+#[test]
+fn checks_of_two_changes_build_side_by_side() {
+  let (_held, dir) = scratch();
+  let base = machine(&dir);
+  let builds = dir.join("builds");
+
+  // Each build of `app` says it started and ends only once the other has too.
+  write(
+    &dir.join("app"),
+    "build.rs",
+    &format!(
+      "fn main() {{\n    use std::io::Write;\n    let builds = {builds:?};\n    let mut said = std::fs::File::options().append(true).create(true).open(builds).unwrap();\n    said.write_all(b\"started\\n\").unwrap();\n    for _ in 0..1200 {{\n        if std::fs::read_to_string(builds).unwrap().lines().count() > 1 {{\n            return;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n    panic!(\"the other build never started\");\n}}\n"
+    ),
+  );
+  committed(&dir.join("app"));
+  git(&dir, &["clone", "-q", "shared", "other"]);
+  git(&dir.join("other"), &["switch", "-q", "-c", "work/2"]);
+  write(&dir.join("other"), "used/src/lib.rs", &format!("{POINT}\npub fn other() {{}}\n"));
+  committed(&dir.join("other"));
+  changed(&dir, "used/src/lib.rs", &format!("{POINT}\npub fn added() {{}}\n"));
+
+  let both = std::thread::scope(|scope| {
+    ["shared", "other"]
+      .map(|at| scope.spawn(|| ran(&mut check_of(&dir, at, &base))))
+      .map(|check| check.join().unwrap())
+  });
+
+  for done in both {
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  }
 }

@@ -23,13 +23,13 @@ unstarted_some = "dependents: {unstarted} of {count} consumers did not run, and 
 # The consumer check: the repositories whose builds read a changed crate by a path.
 [consumers]
 no_repository = "{manifest} names {name} by a path that stands in no git repository"
-# The lock under the data root's locks folder that one check at a time holds the consumers folder by, the name
-# it stands in that lock's queue under, and how many remotes are fetched at once.
+# The first of the locks under the data root's locks folder, one for each consumers folder, which one check at
+# a time holds it by; the name a check stands in their queue under, and how many remotes are fetched at once.
 lock = "consumers.lock"
 holder = "consumer check"
 fetch_at_once = 8
 open = "consumers: checking that {count} repositories still build: {names}"
-waiting = "consumers: still waiting for another check to leave the consumers folder"
+waiting = "consumers: still waiting for a consumers folder to be free"
 fetch_failed = "consumers: {name}: its remote could not be fetched, so its main is read as this machine holds it: {why}"
 passed = "consumers: ok {name}"
 standing = "consumers: {name} still building ({seconds}s so far)"

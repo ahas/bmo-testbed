@@ -138,9 +138,10 @@ pub fn cargo_invocation(root: &Path, args: &[String]) -> CargoInvocation {
   }
 }
 
-/// A Cargo command as it runs in a tree that builds in the directory `folder` shares (`shared_environment`).
-pub fn shared_invocation(folder: &Path, args: &[String]) -> CargoInvocation {
-  let mut env = shared_environment(folder);
+/// A Cargo command as it runs in a tree that builds in the directory `folder` shares (`shared_environment`,
+/// which says what `first` keeps).
+pub fn shared_invocation(folder: &Path, first: bool, args: &[String]) -> CargoInvocation {
+  let mut env = shared_environment(folder, first);
 
   env.extend(build_cache(&process_env(), sccache_on_path().as_deref()));
 

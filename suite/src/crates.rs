@@ -298,17 +298,20 @@ pub fn cargo_environment(root: &Path) -> Vec<(String, String)> {
 }
 
 /// The environment Cargo builds in where several trees share the one directory under the build root that
-/// `folder` names, the folder written into it for the prune and a deployment's mark written at every asking, so
-/// the directory is kept as long as a deployment's. No workspace wrapper stands, a committed one included: the
-/// trees share what they compile.
-pub fn shared_environment(folder: &Path) -> Vec<(String, String)> {
+/// `folder` names, the folder written into it for the prune. For the `first` folder of a pool a deployment's
+/// mark is written at every asking, so its directory is kept as long as a deployment's; another's is pruned as
+/// a checkout's. No workspace wrapper stands, a committed one included: the trees share what they compile.
+pub fn shared_environment(folder: &Path, first: bool) -> Vec<(String, String)> {
   let target = checkout_target_dir(folder);
   let shown = target.to_string_lossy().into_owned();
 
   put_in_place(&target.join(CHECKOUT_RECORD_NAME), |made| {
     std::fs::write(made, resolved(folder).to_string_lossy().as_bytes())
   });
-  mark(&target.join(DEPLOYMENT_MARK_NAME));
+
+  if first {
+    mark(&target.join(DEPLOYMENT_MARK_NAME));
+  }
 
   let mut env = vec![
     ("CARGO_BUILD_BUILD_DIR".to_owned(), shown.clone()),

@@ -403,7 +403,7 @@ bmo-testbed dependents --locks --checkout <path>@<commit>...
   first. A line says each commit pushed or why a lock was not.
 - It takes each such repository's close line, so its caller holds none of them.
 - With `--locks` it exits 0 where every lock that needed a commit has it, 1 where one was not pushed
-  or could not be mended, 75 where a line or the consumers folder was not had, and 2 where a
+  or could not be mended, 75 where a line or a consumers folder was not had, and 2 where a
   `--checkout` does not read or names no commit.
 
 ### `count`

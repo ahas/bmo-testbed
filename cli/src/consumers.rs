@@ -19,10 +19,10 @@ use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, run_in_turn};
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
-use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
+use bmo_testbed_core::queue::{HeldSeats, LockWait, SeatWait, Spare, now_ms, take_seats};
 use bmo_testbed_core::silence::{Output, Silence, Watch};
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn};
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn, seat_paths};
 use bmo_testbed_core::verb::local_path;
 use bmo_testbed_deploy::expansion::{BuildTree, mirrored, put_build_tree};
 use bmo_testbed_deploy::run::run_quiet;
@@ -170,14 +170,6 @@ fn consumers_of(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
 
   fetch_registered(ask, &registry)?;
 
-  let Some(_held) = take_folder(ask)? else {
-    let names: Vec<&str> = first.consumers.iter().map(|one| one.name.as_str()).collect();
-
-    return Ok(ConsumersChecked {
-      code: NOT_RUN_EXIT_CODE,
-      lines: vec![unbuilt_line(&names)],
-    });
-  };
   let reached = selected()?;
   let notices = told_unread(&reached.unread, ask.changed)?;
 
@@ -188,10 +180,113 @@ fn consumers_of(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
     });
   }
 
-  let mut checked = Laid::new(ask, reached)?.checked();
+  let names: Vec<&str> = reached.consumers.iter().map(|one| one.name.as_str()).collect();
 
-  checked.lines.splice(0..0, notices);
-  Ok(checked)
+  checked_in_turn(ask, &selected, &names, notices)
+}
+
+// What a turn had stands on: the consumers laid in a folder of the pool, or the answer where none is built.
+enum Readied<'a> {
+  Laid(Laid<'a>, Vec<String>),
+  Ended(ConsumersChecked),
+}
+
+// The consumers checked in one turn of the wide lane, the folder taken only inside it, so a check waiting for
+// its turn holds none; a build the kernel ended is run again with its turn, its folder and what already came.
+fn checked_in_turn(
+  ask: &ConsumerAsk<'_>,
+  select: &dyn Fn() -> Result<Reached, String>,
+  names: &[&str],
+  mut notices: Vec<String>,
+) -> Result<ConsumersChecked, String> {
+  // The turn's memory and time records are kept under this one path, whichever folder builds.
+  let recorded = made_folder(&consumers_folder(ask.data_root, 0))?;
+  let mut readied = None;
+  let mut outcomes = BTreeMap::new();
+  let mut start = |turn: &TestbedTurn| match readied.get_or_insert_with(|| ready(ask, select, names)) {
+    Readied::Laid(laid, _) => laid.build_all(turn, &mut outcomes),
+    Readied::Ended(checked) => RunEnd {
+      code: Some(i32::from(checked.code)),
+      signal: None,
+    },
+  };
+  let mut hands = MachineHands::new(
+    DEPENDENTS.consumers.holder.clone(),
+    Lane::Wide,
+    recorded.to_string_lossy().into_owned(),
+    ask.env.clone(),
+    &mut start,
+  );
+
+  hands.stop = ask.stop.clone();
+
+  let code = run_in_turn(&mut hands, &MemoryLimits::default(), &mut || {});
+
+  drop(hands);
+
+  Ok(match readied {
+    Some(Readied::Laid(laid, notices)) => {
+      let mut checked = laid.ended(code, &outcomes);
+
+      checked.lines.splice(0..0, notices);
+      checked
+    }
+    Some(Readied::Ended(checked)) => checked,
+    // No turn was had.
+    None => {
+      if ask.stop.raised() {
+        notices.push(unbuilt_line(names));
+      }
+
+      ConsumersChecked {
+        code,
+        lines: notices,
+      }
+    }
+  })
+}
+
+// The folder taken, the consumers selected anew as they stand now, and their trees laid in it.
+fn ready<'a>(
+  ask: &'a ConsumerAsk<'a>,
+  select: &dyn Fn() -> Result<Reached, String>,
+  names: &[&str],
+) -> Readied<'a> {
+  let mut notices = Vec::new();
+  let mut laid = || -> Result<Option<Laid<'a>>, String> {
+    let Some(folder) = take_folder(ask)? else {
+      return Ok(None);
+    };
+    let reached = select()?;
+
+    notices = told_unread(&reached.unread, ask.changed)?;
+
+    let laid = Laid::new(ask, reached, folder);
+
+    if !laid.consumers.is_empty() {
+      laid.open()?;
+    }
+
+    Ok(Some(laid))
+  };
+
+  match laid() {
+    Ok(Some(laid)) if !laid.consumers.is_empty() => Readied::Laid(laid, notices),
+    Ok(Some(_)) => Readied::Ended(ConsumersChecked {
+      code: 0,
+      lines: notices,
+    }),
+    Ok(None) => Readied::Ended(ConsumersChecked {
+      code: NOT_RUN_EXIT_CODE,
+      lines: vec![unbuilt_line(names)],
+    }),
+    Err(why) => {
+      let mut checked = unchecked(&why);
+
+      checked.lines.splice(0..0, notices);
+      Readied::Ended(checked)
+    }
+  }
 }
 
 // The consumers never built because a check had already failed.
@@ -199,10 +294,34 @@ fn unbuilt_line(names: &[&str]) -> String {
   fill_shown(&DEPENDENTS.consumers.unbuilt, &[("count", &names.len()), ("names", &names.join(", "))])
 }
 
-// The consumers folder, which one holder at a time lays its trees in; none where the wait was given up.
-fn take_folder(ask: &ConsumerAsk<'_>) -> Result<Option<HeldLock>, String> {
+// A consumers folder of the pool as one holder at a time has it, let go when dropped.
+struct Folder {
+  path: PathBuf,
+  // The first folder's build directory alone is kept as a deployment's.
+  first: bool,
+  _held: HeldSeats,
+}
+
+// Where the folder of the seat at `at` stands.
+fn consumers_folder(data_root: &Path, at: usize) -> PathBuf {
+  let name = if at == 0 { "consumers".to_owned() } else { format!("consumers-{}", at + 1) };
+
+  data_root.join("testbed").join(name)
+}
+
+fn made_folder(folder: &Path) -> Result<PathBuf, String> {
+  let at = |why: std::io::Error| format!("{}: {why}", folder.display());
+
+  std::fs::create_dir_all(folder).map_err(at)?;
+  std::fs::canonicalize(folder).map_err(at)
+}
+
+// One folder of the pool, which holds one more than the wide lane has seats, the deployment's seat's; none
+// where the wait was given up.
+fn take_folder(ask: &ConsumerAsk<'_>) -> Result<Option<Folder>, String> {
   let words = &DEPENDENTS.consumers;
   let lock = ask.data_root.join("locks").join(&words.lock);
+  let seats = seat_paths(&lock, Lane::Wide.seats(ask.env) + 1);
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
   let millis = |span: Duration| i64::try_from(span.as_millis()).unwrap_or(i64::MAX);
   let look = Stop::look_every();
@@ -226,14 +345,33 @@ fn take_folder(ask: &ConsumerAsk<'_>) -> Result<Option<HeldLock>, String> {
     std::fs::create_dir_all(dir).map_err(|why| why.to_string())?;
   }
 
-  let wait = LockWait {
-    holder: words.holder.clone(),
-    wait_on: Some(&mut wait_on),
-    ..LockWait::default()
+  let wait = SeatWait {
+    lock: LockWait {
+      holder: words.holder.clone(),
+      wait_on: Some(&mut wait_on),
+      ..LockWait::default()
+    },
+    deployment_seat: None,
+    front: false,
+    spare: &|| Spare::Start,
+    looked: None,
+    gate: None,
   };
-
   // A folder freed as the stop was raised is let go at once.
-  Ok(take_lock(&lock, look.min(every).as_secs_f64(), wait).filter(|_| !ask.stop.raised()))
+  let Some(held) = take_seats(&seats, look.min(every).as_secs_f64(), wait).filter(|_| !ask.stop.raised())
+  else {
+    return Ok(None);
+  };
+  let at = seats
+    .iter()
+    .position(|seat| seat == held.seat())
+    .ok_or_else(|| format!("{} is no consumers folder's lock", held.seat().display()))?;
+
+  Ok(Some(Folder {
+    path: made_folder(&consumers_folder(ask.data_root, at))?,
+    first: at == 0,
+    _held: held,
+  }))
 }
 
 // Every registered checkout's main fetched, a few at once, so a use of the changed crates that reached a remote's
@@ -300,10 +438,10 @@ enum Outcome {
   Skipped(String),
 }
 
-// The consumers' trees under the data root and the check of each.
+// The consumers' trees in one folder of the pool and the check of each.
 struct Laid<'a> {
   ask: &'a ConsumerAsk<'a>,
-  folder: PathBuf,
+  folder: Folder,
   log: PathBuf,
   sources: Vec<Source>,
   consumers: Vec<Consumer>,
@@ -330,27 +468,34 @@ fn in_reading_order(mut left: Vec<Consumer>) -> Vec<Consumer> {
 }
 
 impl<'a> Laid<'a> {
-  fn new(ask: &'a ConsumerAsk<'a>, reached: Reached) -> Result<Self, String> {
-    let folder = ask.data_root.join("testbed").join("consumers");
-
-    std::fs::create_dir_all(&folder).map_err(|why| why.to_string())?;
-
-    let folder = std::fs::canonicalize(&folder).map_err(|why| why.to_string())?;
-    let log = default_log(ask.data_root, &folder, now_ms());
+  fn new(ask: &'a ConsumerAsk<'a>, reached: Reached, folder: Folder) -> Self {
+    let log = default_log(ask.data_root, &folder.path, now_ms());
 
     let mut sources = reached.sources;
 
     // An outer tree is laid before one nested in it, which its cleaning would take away.
     sources.sort_by(|one, other| one.root.cmp(&other.root));
 
-    Ok(Self {
+    Self {
       ask,
       folder,
       log,
       sources,
       consumers: in_reading_order(reached.consumers),
       unmade: AtomicBool::new(false),
-    })
+    }
+  }
+
+  // The log begun and every tree put at the change's commit.
+  fn open(&self) -> Result<(), String> {
+    let names: Vec<&str> = self.consumers.iter().map(|one| one.name.as_str()).collect();
+
+    (self.ask.say)(&fill_shown(
+      &DEPENDENTS.consumers.open,
+      &[("count", &names.len()), ("names", &names.join(", "))],
+    ));
+    self.open_log()?;
+    self.lay(At::Head, &|_| true)
   }
 
   fn open_log(&self) -> Result<(), String> {
@@ -370,7 +515,7 @@ impl<'a> Laid<'a> {
       .sources
       .iter()
       .find(|one| one.name == name)
-      .map(|one| mirrored(&self.folder, &one.root))
+      .map(|one| mirrored(&self.folder.path, &one.root))
       .ok_or_else(|| format!("{name} was not selected to be laid"))
   }
 
@@ -387,7 +532,7 @@ impl<'a> Laid<'a> {
         (At::Base, Some(changed)) => &changed.base,
         _ => &source.commit,
       };
-      let tree = mirrored(&self.folder, &source.root);
+      let tree = mirrored(&self.folder.path, &source.root);
 
       hold_commit(source, commit)?;
 
@@ -464,7 +609,7 @@ impl<'a> Laid<'a> {
   }
 
   fn mend(&self, tree: &Path, at: At) -> Mend {
-    let cargo = || shared_invocation(&self.folder, &[]).program();
+    let cargo = || shared_invocation(&self.folder.path, self.folder.first, &[]).program();
     let references = self.references(at);
     let references: Vec<&str> = references.iter().map(String::as_str).collect();
 
@@ -507,7 +652,7 @@ impl<'a> Laid<'a> {
       .map_err(unwritten)?;
 
     let from = log.metadata().map_err(unwritten)?.len();
-    let invocation = shared_invocation(&self.folder, args);
+    let invocation = shared_invocation(&self.folder.path, self.folder.first, args);
     let watch =
       Watch::new(Output::files_only([self.log.clone()]), Silence::at(tree)).stopped_by(self.ask.stop);
     let mut command: Command = turn_command(&invocation, tree, Some(turn), &watch, self.ask.env);
@@ -544,7 +689,7 @@ impl<'a> Laid<'a> {
 
   // A line naming a laid tree names the checkout it stands for.
   fn real(&self, line: &str) -> String {
-    line.replace(&*self.folder.to_string_lossy(), "")
+    line.replace(&*self.folder.path.to_string_lossy(), "")
   }
 
   // `run`, with a line saying it still builds every standing interval.
@@ -619,89 +764,65 @@ impl<'a> Laid<'a> {
     None
   }
 
-  // Every consumer in turn, in one turn of the wide lane; a build the kernel ended is run again with its turn.
-  fn checked(self) -> ConsumersChecked {
+  // Every consumer in turn, after those it reads; what `outcomes` already holds as passed is kept.
+  fn build_all(&self, turn: &TestbedTurn, outcomes: &mut BTreeMap<String, Outcome>) -> RunEnd {
     let words = &DEPENDENTS.consumers;
-    let names: Vec<&str> = self.consumers.iter().map(|one| one.name.as_str()).collect();
 
-    (self.ask.say)(&fill_shown(&words.open, &[("count", &names.len()), ("names", &names.join(", "))]));
+    // A run again after a kill keeps what passed and asks the rest anew.
+    outcomes.retain(|_, one| matches!(one, Outcome::Passed | Outcome::AlreadyBroken(_)));
 
-    if let Err(why) = self.open_log().and_then(|()| self.lay(At::Head, &|_| true)) {
-      return unchecked(&why);
+    for consumer in &self.consumers {
+      if self.ask.stop.raised() {
+        break;
+      }
+
+      if outcomes.contains_key(&consumer.name) {
+        continue;
+      }
+
+      let broken = consumer
+        .reads
+        .iter()
+        .find(|read| matches!(outcomes.get(*read), Some(Outcome::Failed(_) | Outcome::Skipped(_))));
+
+      if let Some(read) = broken {
+        outcomes.insert(consumer.name.clone(), Outcome::Skipped(read.clone()));
+        continue;
+      }
+
+      // The check has failed already, so nothing more is built; a reader of what failed is still told.
+      if outcomes.values().any(|one| matches!(one, Outcome::Failed(_))) {
+        continue;
+      }
+
+      match self.attempt(consumer, turn) {
+        Ok(outcome @ Outcome::Passed) => {
+          (self.ask.say)(&fill_marks(&words.passed, &[("name", &consumer.name)]));
+          outcomes.insert(consumer.name.clone(), outcome);
+        }
+        // What a stop ended or half laid reads as no failure of the consumer's.
+        _ if self.ask.stop.raised() => {
+          return RunEnd {
+            code: Some(i32::from(NOT_RUN_EXIT_CODE)),
+            signal: None,
+          };
+        }
+        Ok(outcome) => {
+          outcomes.insert(consumer.name.clone(), outcome);
+        }
+        Err(signal) => {
+          return RunEnd {
+            code: signal.is_none().then_some(1),
+            signal,
+          };
+        }
+      }
     }
 
-    let mut outcomes: BTreeMap<String, Outcome> = BTreeMap::new();
-    let mut start = |turn: &TestbedTurn| {
-      // A run again after a kill keeps what passed and asks the rest anew.
-      outcomes.retain(|_, one| matches!(one, Outcome::Passed | Outcome::AlreadyBroken(_)));
-
-      for consumer in &self.consumers {
-        if self.ask.stop.raised() {
-          break;
-        }
-
-        if outcomes.contains_key(&consumer.name) {
-          continue;
-        }
-
-        let broken = consumer
-          .reads
-          .iter()
-          .find(|read| matches!(outcomes.get(*read), Some(Outcome::Failed(_) | Outcome::Skipped(_))));
-
-        if let Some(read) = broken {
-          outcomes.insert(consumer.name.clone(), Outcome::Skipped(read.clone()));
-          continue;
-        }
-
-        // The check has failed already, so nothing more is built; a reader of what failed is still told.
-        if outcomes.values().any(|one| matches!(one, Outcome::Failed(_))) {
-          continue;
-        }
-
-        match self.attempt(consumer, turn) {
-          Ok(outcome @ Outcome::Passed) => {
-            (self.ask.say)(&fill_marks(&words.passed, &[("name", &consumer.name)]));
-            outcomes.insert(consumer.name.clone(), outcome);
-          }
-          // What a stop ended or half laid reads as no failure of the consumer's.
-          _ if self.ask.stop.raised() => {
-            return RunEnd {
-              code: Some(i32::from(NOT_RUN_EXIT_CODE)),
-              signal: None,
-            };
-          }
-          Ok(outcome) => {
-            outcomes.insert(consumer.name.clone(), outcome);
-          }
-          Err(signal) => {
-            return RunEnd {
-              code: signal.is_none().then_some(1),
-              signal,
-            };
-          }
-        }
-      }
-
-      RunEnd {
-        code: Some(i32::from(outcomes.values().any(|one| matches!(one, Outcome::Failed(_))))),
-        signal: None,
-      }
-    };
-    let mut hands = MachineHands::new(
-      words.holder.clone(),
-      Lane::Wide,
-      self.folder.to_string_lossy().into_owned(),
-      self.ask.env.clone(),
-      &mut start,
-    );
-
-    hands.stop = self.ask.stop.clone();
-
-    let code = run_in_turn(&mut hands, &MemoryLimits::default(), &mut || {});
-
-    drop(hands);
-    self.ended(code, &outcomes)
+    RunEnd {
+      code: Some(i32::from(outcomes.values().any(|one| matches!(one, Outcome::Failed(_))))),
+      signal: None,
+    }
   }
 
   // The closing lines: every consumer that did not build, then the log, kept apart where one blocks.
@@ -833,7 +954,7 @@ fn mended_on_main(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
   // Which locks need a commit is read first, and the folder let go: a close of a consumer holds that
   // consumer's close line while its own check waits for the folder, so no line is waited for while it is held.
   {
-    let Some(_held) = take_folder(ask)? else {
+    let Some(folder) = take_folder(ask)? else {
       return not_had();
     };
     let reached = selected()?;
@@ -841,7 +962,7 @@ fn mended_on_main(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
     lines = told_unread(&reached.unread, ask.changed)?;
     all_read = lines.is_empty();
 
-    let mut laid = Laid::new(ask, reached)?;
+    let mut laid = Laid::new(ask, reached, folder);
 
     laid.lay_published()?;
 
@@ -905,7 +1026,7 @@ enum Pushed {
   NotRun,
 }
 
-// One consumer's lock committed onto its main, in that repository's close line and then the consumers folder,
+// One consumer's lock committed onto its main, in that repository's close line and then a consumers folder,
 // the order a close takes them in; every tree is laid anew, another check having had the folder meanwhile.
 fn push_lock(ask: &ConsumerAsk<'_>, registry: &Path, source: &Source) -> Result<Pushed, String> {
   let checkout = source.checkout.to_string_lossy().into_owned();
@@ -913,13 +1034,13 @@ fn push_lock(ask: &ConsumerAsk<'_>, registry: &Path, source: &Source) -> Result<
   let Some(turns) = take_lines(&lines, ask.env, &|line| (ask.say)(line)) else {
     return Ok(Pushed::NotRun);
   };
-  let Some(_held) = take_folder(ask)? else {
+  let Some(folder) = take_folder(ask)? else {
     return Ok(Pushed::NotRun);
   };
   let repository = Repository::read(&source.checkout).map_err(|refusal| refusal.to_string())?;
   let main = MainBranch::new(&source.root, &repository.declaration.check.main);
   let reached = affected_consumers(ask.changed, registry, ask.env).map_err(|fault| fault.to_string())?;
-  let mut laid = Laid::new(ask, reached)?;
+  let mut laid = Laid::new(ask, reached, folder);
   let pushed = laid.push(&source.name, &main, registry);
 
   if matches!(pushed, Ok(Pushed::Line(_))) {

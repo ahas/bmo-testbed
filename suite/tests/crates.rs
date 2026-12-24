@@ -1,7 +1,7 @@
 use bmo_testbed_core::turn::{Env, FRONT_VARIABLE};
 use bmo_testbed_suite::crates::{
   DEPLOYMENT_MARK_NAME, cargo_environment, checkout_target_dir, deployment_built_at,
-  mark_deployment_checkout, set_by_cargo,
+  mark_deployment_checkout, set_by_cargo, shared_environment,
 };
 
 #[test]
@@ -69,4 +69,23 @@ fn a_build_standing_at_the_front_marks_its_checkout_s_directory_as_a_deployment_
   mark_deployment_checkout(&deployment, &front);
 
   assert!(deployment_built_at(&deployment).is_some_and(|at| at > 1_000_000_000));
+}
+
+#[test]
+fn only_the_first_consumers_folder_s_build_directory_is_marked_as_a_deployment_s() {
+  let first = tempfile::tempdir().unwrap();
+  let further = tempfile::tempdir().unwrap();
+
+  shared_environment(first.path(), true);
+  shared_environment(further.path(), false);
+
+  let marked = [&first, &further].map(|folder| {
+    let target = checkout_target_dir(folder.path());
+    let marked = target.join(DEPLOYMENT_MARK_NAME).exists();
+
+    std::fs::remove_dir_all(target).unwrap();
+    marked
+  });
+
+  assert_eq!(marked, [true, false]);
 }

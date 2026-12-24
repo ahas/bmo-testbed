@@ -677,16 +677,19 @@
   manifest, or by a file removed or renamed outside those folders; a repository's root manifest touches all
   of its crates. A change that reaches no consumer fetches, locks and lays nothing.
 - **It runs on the machine holding the registry,** beside the set, wherever the set runs, and never on a
-  placed bench. One check at a time uses the consumers folder, `testbed/consumers/` under the data root,
-  where every repository a consumer's build reads stands as a worktree at its own path below it, once every
-  registered checkout's main has been fetched.
+  placed bench. It builds in a consumers folder of a pool under the data root, `testbed/consumers/`, then
+  `testbed/consumers-2/` and so on, one more than the wide lane has seats and each used by one check at a time, where every
+  repository a consumer's build reads stands as a worktree at its own path below it. Every registered
+  checkout's main is fetched first, the turn of the wide lane is had next and the folder is taken inside it, so
+  a check waiting for its turn holds no folder; the consumers are then selected anew.
 - **Each consumer's lock is mended first:** path packages and dependency entries follow the manifests, a
   package may enter or leave, one that enters takes a version the changed repositories' locks hold, and no
   locked registry or git package moves. A mended lock is said on one line and holds to the shared versions
   where the consumer's declaration checks them. The consumer's own checkout is never written.
 - **Then its own packages are compiled,** `cargo check --all-targets --locked`, and no test runs. The
-  consumers take one turn of the wide lane and build one after another, each after those it reads, in one
-  build directory (`docs/deploy.md`, 「The Cargo build directory」).
+  consumers of a check take one turn of the wide lane and build one after another, each after those it reads,
+  in the build directory of its folder (`docs/deploy.md`, 「The Cargo build directory」). Checks in different
+  folders build side by side as the machine's seats and memory allow.
 - **A consumer that does not build fails the check** on a line naming it, the changed repositories and their
   commits, and the first error with its place; a consumer reading it is not built and is told so, and no
   further consumer is built. One that
@@ -695,7 +698,7 @@
   not be made, always fail.
 - **A failure on either side ends the other.** The moment a step of the set stands failed,
   in a set of one checkout too, the consumer build under way is ended with everything under it, the waits for
-  the consumers folder and for a turn are given up, and no further consumer is built; a checkout's failed
+  a turn and for a consumers folder are given up, and no further consumer is built; a checkout's failed
   setup and a failed set run elsewhere, once it has ended, do the same. A consumer that does not build, or a
   consumer check that could not be made, stops the set as a failed step does, wherever it runs. What was ended
   this way is not counted as failed, and the consumers never built because a check had already failed are
