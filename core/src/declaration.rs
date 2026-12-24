@@ -289,6 +289,8 @@ pub enum QuickCheck {
   CargoProfile,
   SharedVersions,
   PersonalData,
+  Rules,
+  Names,
 }
 
 impl QuickCheck {
@@ -303,7 +305,9 @@ impl QuickCheck {
       | Self::Dependencies
       | Self::CargoProfile
       | Self::SharedVersions
-      | Self::PersonalData => None,
+      | Self::PersonalData
+      | Self::Rules
+      | Self::Names => None,
     }
   }
 
@@ -318,6 +322,8 @@ impl QuickCheck {
       Self::CargoProfile => "cargo-profile",
       Self::SharedVersions => "shared-versions",
       Self::PersonalData => "personal-data",
+      Self::Rules => "rules",
+      Self::Names => "names",
     }
   }
 }
@@ -358,6 +364,9 @@ pub struct Check {
   /// `[[check.step]]`, in order.
   #[serde(rename = "step", default)]
   pub steps: Vec<CheckStep>,
+  /// `[[check.rule]]`, what the `rules` check holds the tree to.
+  #[serde(rename = "rule", default)]
+  pub rules: Vec<CheckRule>,
 }
 
 impl Check {
@@ -370,6 +379,22 @@ impl Default for Check {
   fn default() -> Self {
     empty()
   }
+}
+
+/// `[[check.rule]]`: one code rule read off the files alone.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckRule {
+  pub id: String,
+  /// The globs of the files the rule reads, from the repository's root.
+  pub files: Vec<String>,
+  /// The globs of the files among them the rule leaves alone.
+  #[serde(default)]
+  pub except: Vec<String>,
+  /// The regular expression no line of the files may match; none refuses the files themselves.
+  pub line: Option<String>,
+  /// How a fault is mended.
+  pub why: String,
 }
 
 /// `[check.shared_versions]`: the repository holding the shared versions, and the crates this one takes
@@ -645,6 +670,12 @@ trait Step {
   fn id(&self) -> &str;
 }
 
+impl Step for CheckRule {
+  fn id(&self) -> &str {
+    &self.id
+  }
+}
+
 impl Step for CheckStep {
   fn id(&self) -> &str {
     &self.id
@@ -693,6 +724,41 @@ impl Declaration {
       ))),
       None => Ok(declaration),
     }
+  }
+
+  // The first thing the code rules break.
+  fn broken_rule(&self) -> Option<(&'static str, String)> {
+    let why = &DECLARATION.refusal.why;
+
+    if self.check.quick.contains(&QuickCheck::Rules) && self.check.rules.is_empty() {
+      return Some((
+        "check.quick",
+        fill_marks(&why.needs_input, &[("name", QuickCheck::Rules.name()), ("input", "check.rule")]),
+      ));
+    }
+
+    if let Some(id) = shared_id(&self.check.rules) {
+      return Some(("check.rule", fill_marks(&why.duplicate_rule, &[("id", id)])));
+    }
+
+    for rule in &self.check.rules {
+      let globs = rule.files.iter().chain(&rule.except);
+      let bad_glob = globs
+        .filter_map(|glob| glob::Pattern::new(glob).err().map(|error| (glob, error.to_string())))
+        .map(|(glob, error)| (&why.bad_glob, glob, error))
+        .next();
+      let bad_line = rule.line.as_ref().and_then(|line| {
+        regex::Regex::new(line).err().map(|error| (&why.bad_line, line, error.to_string()))
+      });
+
+      if let Some((said, pattern, error)) = bad_glob.or(bad_line) {
+        let marks = [("id", rule.id.as_str()), ("pattern", pattern), ("error", &error)];
+
+        return Some(("check.rule", fill_marks(said, &marks)));
+      }
+    }
+
+    None
   }
 
   // The first key that breaks what the keys ask of each other, and what it asks for.
@@ -753,6 +819,10 @@ impl Declaration {
           &[("name", QuickCheck::SharedVersions.name()), ("input", "shared_versions.repository")],
         ),
       ));
+    }
+
+    if let Some(broken) = self.broken_rule() {
+      return Some(broken);
     }
 
     let exceptions = self.check.shared_versions.iter().flat_map(|shared| &shared.exceptions);

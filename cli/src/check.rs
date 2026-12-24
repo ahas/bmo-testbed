@@ -913,6 +913,8 @@ pub fn checked_part(part: CheckPart, repo: &Repository, env: &Env, base: &Path) 
     CheckPart::Language { .. } => QuickCheck::Language,
     CheckPart::CargoProfile => QuickCheck::CargoProfile,
     CheckPart::PersonalData => QuickCheck::PersonalData,
+    CheckPart::Rules => QuickCheck::Rules,
+    CheckPart::Names => QuickCheck::Names,
     CheckPart::SharedVersions { .. } => QuickCheck::SharedVersions,
     CheckPart::Dashes { .. } => QuickCheck::Dashes,
   };

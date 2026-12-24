@@ -205,7 +205,8 @@
   check meets most, so they run first. Each runs only where the repository's declaration enables it,
   and reads the paths the declaration names; the testbed ships no word list and no ledger.
 - **Recorded input and installed packages are never read:** a file under a `fixtures/` or a
-  `node_modules/` folder holds words somebody else wrote. `wording` and `dashes` also pass over a test
+  `node_modules/` folder holds words somebody else wrote. `rules` and `names` hold what stands under a
+  `fixtures/` folder too. `wording` and `dashes` also pass over a test
   file, a `.test.` file, a file under a `tests/` or `test/` folder or a `tests.rs`, whose words are made
   up; `language` counts its lines as test input.
 - **`wording`:** no tracked or new file the declaration's `wording_files` reach, the wording document
@@ -347,6 +348,17 @@
     that differ, and for each pinned package the checkout names, the entries it writes for it beside the
     pinned version and the pin's range; a line for each checkout whose declaration does not read; and a
     last line counting the checkouts that differ. It ends 1 where any checkout differs.
+- **`rules`:** the repository's own code rules hold, each a `[[check.rule]]` of its declaration
+  (`docs/declaration.md`). A rule reads every file git tracks or would track that its `files` reach and its
+  `except` does not, recorded input among them. A rule naming a `line` refuses each line of a UTF-8 file that
+  matches it; a rule naming none refuses each file it reaches. A finding names the file, the line where there
+  is one, the rule and how to mend it.
+- **`names`:** no text file of the checkout holds a name listed in the TOML file the variable
+  `BMO_NAMES_LIST` names, which is kept outside every repository. The list holds `words`, matched as whole
+  words in any case; `exact_words`, whole words as written; `anywhere`, matched wherever they stand; and
+  `allowed`, terms holding a name as part of themselves, set aside first. A finding names the file and the
+  line, never the name. Where the variable is unset the check passes and says the names were not checked;
+  a list that does not read fails it.
 - **`quick` runs every enabled one** and prints a line for each, ending non-zero where any failed.
 
 ## The close's pre-check: `check quick --all`

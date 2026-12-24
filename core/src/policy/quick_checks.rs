@@ -19,6 +19,26 @@ pub struct QuickChecks {
   pub layout: Layout,
   pub dependencies: Dependencies,
   pub personal_data: PersonalDataWords,
+  pub rules: RulesWords,
+  pub names: NamesWords,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RulesWords {
+  pub clean: String,
+  pub line_hit: String,
+  pub file_hit: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamesWords {
+  pub variable: String,
+  pub clean: String,
+  pub unchecked: String,
+  pub hit: String,
+  pub not_list: String,
 }
 
 #[derive(Debug, Deserialize)]

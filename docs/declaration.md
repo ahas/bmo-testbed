@@ -90,7 +90,7 @@ inside one directory and `**` crosses them.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `quick` | list of strings | `[]` | The quick checks run: any of `wording`, `dashes`, `language` (or `korean`, the same check), `layout`, `dependencies`, `cargo-profile`, `shared-versions`, `personal-data` |
+| `quick` | list of strings | `[]` | The quick checks run: any of `wording`, `dashes`, `language` (or `korean`, the same check), `layout`, `dependencies`, `cargo-profile`, `shared-versions`, `personal-data`, `rules` (which needs a `[[check.rule]]`), `names` |
 | `wording_document` | path | none | The document holding the banned terms and their allowed uses; required by `wording` |
 | `wording_files` | list of globs | every file | The files `wording` holds to the document |
 | `personal_data_allowed` | list of strings | `[]` | What `personal-data` lets stand in this repository: a finding whose matched text holds one of these is none |
@@ -143,6 +143,20 @@ with an empty reason, is refused.
 | `reason` | string | required | Why the repository needs the crate otherwise, in English |
 | `line` | string | none | The line the manifests write for the crate instead of the shared one, whole, its key included |
 | `locked` | list of strings | `[]` | The versions of the crate the lock holds instead of the snapshot's |
+
+### `[[check.rule]]`: one code rule each, read off the files
+
+Read by the `rules` quick check (`docs/checks.md`, 「The quick checks」). Globs are matched from the root: a
+`*` stays inside one directory and `**` crosses them. Two rules of one `id`, and a glob or an expression that
+does not read, are refused.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `id` | string | required | The rule's English id, which its findings name |
+| `files` | list of globs | required | The files the rule reads |
+| `except` | list of globs | `[]` | The files among them the rule leaves alone |
+| `line` | string | none | A regular expression no line of the files may match; a rule with none refuses the files themselves |
+| `why` | string | required | How a fault is mended, said with each finding |
 
 ### `[[check.step]]`: one static step each, in order
 

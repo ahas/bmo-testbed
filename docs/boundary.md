@@ -510,7 +510,7 @@ bmo-testbed check --checkout <path>[@<rev>]… [--whole] [--leave-browser] [--lo
 bmo-testbed check quick [--language]
 bmo-testbed check quick --all [--since <commit>]
 bmo-testbed check static [--since <commit>]
-bmo-testbed check wording|layout|dependencies|cargo-profile|personal-data|shared-versions
+bmo-testbed check wording|layout|dependencies|cargo-profile|personal-data|rules|names|shared-versions
 bmo-testbed check shared-versions --report
 bmo-testbed check language [--kinds] [--settle] [<prefix>]
 bmo-testbed check dashes <file…> [--write]
@@ -1010,6 +1010,7 @@ verb's own name, and each noun takes what that verb takes.
 | `AGENCY_CONTROL_TOKEN_FILE` | `wait agent` | A file whose contents are the agency service's old bearer token |
 | `BMO_ALLOW_UNSIGNED_ARTIFACTS` | `deploy --artifact` | Set to `1`, an artifact whose manifest carries no signature is deployed; any other value or none refuses it |
 | `HOME` | the acts that read a place under the home | The account's home. Read only where a place stands under it, each refusing on a line naming it where it is unset or empty: a declared, registry or nightly set path beginning `~/`, the data root where `BMO_DATA_DIR` names none, a placed machine's benches, the supervisor's unit directory where `XDG_CONFIG_HOME` names none and its units' `%h`, a deployment's unit directory likewise, the data backup, `pack`'s cache, `install` and `upgrade`. The toolchain's home is the password database's, and `HOME`'s where it names none; a process that finds neither stops on the line naming `HOME`. Where neither it nor `BMO_DATA_DIR` names a data root, the binary and the hosted deploy tool refuse to start, naming both |
+| `BMO_NAMES_LIST` | the `names` quick check | A TOML file of the names no file of a checkout may hold (`docs/checks.md`, 「The quick checks」); unset, the check passes and says the names were not checked |
 | `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs, the record and the commands' memory peaks under `testbed/`, locks under `locks/`, the data backup's, the dedupe's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
 | `TMPDIR` | the turn | Where the lane locks stand. Default `/tmp` |
 | `BMO_TESTBED_LOCK` | the turn | Another first wide seat's lock, the further seats, the narrow lane's and the short commands' beside it |

@@ -320,3 +320,19 @@ pattern = '(?i)\b(?:fc|fd)[0-9a-f]{2}:[0-9a-f:]{2,}'
 [[personal_data.forms]]
 kind = "a private network address"
 pattern = '(?i)\bfe[89ab][0-9a-f]:[0-9a-f:]{2,}'
+
+# The declared code rules (docs/checks.md, 「The quick checks」): {id} is the rule's and {why} its own words.
+[rules]
+clean = "every rule held over {count} files"
+line_hit = "{path}:{line}: {id}: {why}"
+file_hit = "{path}: {id}: {why}"
+
+# The listed names (docs/checks.md, 「The quick checks」). A finding names the file and the line, never the name.
+[names]
+# The variable naming the list, which is kept outside every repository.
+variable = "BMO_NAMES_LIST"
+clean = "none over {count} files"
+unchecked = "{variable} names no list; the names were not checked"
+hit = "{path}:{line}: a listed name"
+# The reader's own account would quote the list, so only the line it stopped at is said.
+not_list = "{path}:{line}: does not read as a list of names"

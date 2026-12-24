@@ -17,7 +17,9 @@ pub mod dependencies;
 pub mod files;
 pub mod language;
 pub mod layout;
+pub mod names;
 pub mod personal_data;
+pub mod rules;
 pub mod shared_packages;
 pub mod shared_versions;
 pub mod source;
@@ -225,6 +227,34 @@ pub fn personal_data_check(repo: &Repository) -> Checked {
   )
 }
 
+/// The declared code rules over the checkout's files.
+pub fn rules_check(repo: &Repository) -> Checked {
+  let found = rules::checkout_rules(&repo.root, &repo.declaration.check.rules);
+
+  Checked::of(
+    QuickCheck::Rules.name(),
+    &found.findings,
+    &counted(&QUICK_CHECKS.rules.clean, found.paths),
+  )
+}
+
+/// The listed names over every text file of the checkout; where no list is named, nothing is read and the
+/// check says so.
+pub fn names_check(repo: &Repository, env: &Env) -> Checked {
+  let words = &QUICK_CHECKS.names;
+  let name = QuickCheck::Names.name();
+  let Some(list) = env.get(&words.variable) else {
+    let unchecked = fill_marks(&words.unchecked, &[("variable", &words.variable)]);
+
+    return Checked::of(name, &[], &unchecked);
+  };
+
+  match names::checkout_listed_names(&repo.root, Path::new(list)) {
+    Ok(found) => Checked::of(name, &found.findings, &counted(&words.clean, found.paths)),
+    Err(why) => Checked::of(name, &[why], ""),
+  }
+}
+
 /// One quick check over the checkout, whether or not the declaration enables it.
 pub fn quick_check(check: QuickCheck, repo: &Repository, env: &Env) -> Checked {
   match check {
@@ -236,6 +266,8 @@ pub fn quick_check(check: QuickCheck, repo: &Repository, env: &Env) -> Checked {
     QuickCheck::CargoProfile => cargo_profile_check(repo),
     QuickCheck::SharedVersions => shared_versions_check(repo, env),
     QuickCheck::PersonalData => personal_data_check(repo),
+    QuickCheck::Rules => rules_check(repo),
+    QuickCheck::Names => names_check(repo, env),
   }
 }
 

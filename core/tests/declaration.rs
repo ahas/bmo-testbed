@@ -649,3 +649,23 @@ fn a_console_that_breaks_what_its_keys_ask_is_refused_naming_the_key() {
     assert!(refusal.contains(said), "{text}: {refusal}");
   }
 }
+
+#[test]
+fn code_rules_that_cannot_be_held_are_refused() {
+  let rule = |id: &str, rest: &str| format!("[[check.rule]]\nid = \"{id}\"\nwhy = \"w\"\n{rest}\n");
+  let good = rule("a", "files = [\"**\"]");
+
+  assert!(parse(&declared(&format!("[check]\nquick = [\"rules\"]\n{good}"))).is_ok());
+
+  for (rest, said) in [
+    ("[check]\nquick = [\"rules\"]\n".to_owned(), "the quick check rules reads check.rule"),
+    (format!("{good}{good}"), "two rules are named a"),
+    (rule("a", "files = [\"a**\"]"), "which is no glob"),
+    (rule("a", "files = []\nexcept = [\"[\"]"), "which is no glob"),
+    (rule("a", "files = [\"**\"]\nline = \"(\""), "which is no regular expression"),
+  ] {
+    let refusal = refused(&declared(&rest));
+
+    assert!(refusal.contains(said), "{refusal}");
+  }
+}
