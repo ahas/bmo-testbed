@@ -1,7 +1,0 @@
-[Unit]
-Description=A retired service, taken away with its timer
-
-[Service]
-Type=oneshot
-Environment=PATH=%h/.local/bin:%h/.bun/bin:%h/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-ExecStart=/bin/true

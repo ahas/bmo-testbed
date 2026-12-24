@@ -1,9 +1,0 @@
-[Unit]
-Description=A retired timer, taken away by the deployment
-
-[Timer]
-OnCalendar=*-*-* 07:30:00
-
-[Install]
-WantedBy=timers.target
-X-BMO-Deploy=retire

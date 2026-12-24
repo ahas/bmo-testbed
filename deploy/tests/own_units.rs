@@ -69,8 +69,6 @@ fn the_repositorys_deployment_keeps_its_timed_services_and_their_timers() {
       "units/bmo-dedupe.service",
       "units/bmo-dedupe.timer",
       "units/bmo-deploy.slice",
-      "units/bmo-nightly-publish.service",
-      "units/bmo-nightly-publish.timer",
       "units/bmo-nightly-suites.service",
       "units/bmo-nightly-suites.timer",
       "units/bmo-suite.slice",
@@ -82,10 +80,7 @@ fn the_repositorys_deployment_keeps_its_timed_services_and_their_timers() {
     marked_units(&files, &read, ".timer", UnitMark::Timer),
     timers.map(|(timer, _, _)| timer)
   );
-  assert_eq!(
-    marked_units(&files, &read, ".timer", UnitMark::Retire),
-    ["units/bmo-nightly-publish.timer"]
-  );
+  assert!(marked_units(&files, &read, ".timer", UnitMark::Retire).is_empty());
 
   let places = DeployPlaces::of(&repo, &Env::from([("HOME".to_owned(), "/account".to_owned())])).unwrap();
 
