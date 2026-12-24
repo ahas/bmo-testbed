@@ -138,10 +138,12 @@ flowchart TD
   `BMO_TESTBED_LOCK` names another first wide seat, the
   rest beside it, which is how a test holds a turn of its own. A taker of the first seat's lock alone,
   outside the seats, never marks its ticket seated, so everyone behind it waits until it lets go.
-- **The lane's one queue hands its seats out in the order asked.** Only the first ticket not yet
-  seated may take a seat: a ticket that has taken its seat is marked seated and stands ahead of
-  nobody. The first unseated ticket takes any free seat open to it, where the memory gate lets it
-  (「Memory」).
+- **The lane's one queue hands its seats out in the order asked.** A ticket that has taken its seat is
+  marked seated and stands ahead of nobody. A waiter short of memory (「Memory」) marks its ticket with the
+  moment it was first so, and for `pass_seconds` of `[memory_gate]` in the lane policy, 120, from then stands
+  ahead of nobody either, so the waiters behind it that fit start; past that it keeps them waiting again
+  until it starts. The first ticket neither seated nor passed so takes any free seat open to it, where the
+  memory gate lets it.
 - **Each waiter's ticket says who it is:** the caller's opaque scope where `BMO_TESTBED_SCOPE` names
   one, its checkout, the command, its process and when it asked.
 - **A ticket stands and moves in one step each.** Its words are written beside the queue and renamed in, so
@@ -324,19 +326,24 @@ flowchart TD
 
 ## Memory
 
-- **The first unseated ticket with a free seat starts by these rules, the first that applies:**
+- **A ticket with a free seat and no ticket keeping it back (「The turn」) starts by these rules, the first
+  that applies:**
   1. A deployment's command starts, and so does every command where `BMO_TESTBED_SEAT_FREE_GB` is `0`.
-  2. It gives way where the first unseated ticket of another line, the other lane's or the short commands',
-     asked ahead of it and that line has a seat free: a caller at the front ahead of one standing next, that
-     one ahead of the rest, each in the order they asked. A short command looks at the foremost such ticket
-     alone, and gives way only where that one would start by these rules were no short command running,
-     their memory and what they still have to take left out.
+  2. It gives way where the first ticket of another line, the other lane's or the short commands', that is
+     neither seated nor to be passed for want of memory (「The turn」) asked ahead of it and that line has a
+     seat free: a caller at the front ahead of one standing next, that one ahead of the rest, each in the
+     order they asked. A short command looks at the foremost such ticket alone, and gives way only where that
+     one would start by these rules were no short command running, their memory and what they still have to
+     take left out.
   3. It starts where no seat of any line is held, so a lone command always runs.
   4. It waits while the machine is thrashing: the `some avg10` of `/proc/pressure/memory` at or above
      `thrashing_percent` in the lane policy, ten.
   5. It starts where the memory available, as the kernel's `MemAvailable` says it, less what the running
      commands still have to take, is at least the larger of what it is expected to take and
      `seat_free_gigabytes` in the lane policy, four.
+- **One waiter on the machine is judged at a time:** from the judgement until its ticket is marked seated it
+  holds the gate's lock, `bmo-testbed-gate.lock` beside the wide lane's first seat, so no two waiters count the
+  same memory as free. A waiter that finds it held looks again at its next look; a deployment never takes it.
 - **What the running commands still have to take** is summed by holding process: what its seats' commands
   are expected to take, a command never measured taken as `seat_free_gigabytes`, less the anonymous memory
   its tree holds resident, and never less than nothing. Swapped out memory is wanted back, so it is still

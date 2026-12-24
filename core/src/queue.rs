@@ -13,7 +13,9 @@
 //!
 //! A lane of several seats is several such locks sharing the first one's queue (docs/testbed.md, 「The
 //! turn」). A taker that has its seat marks its ticket seated, a line of its own under the name, and a seated
-//! ticket stands ahead of nobody taking a seat: only the first unseated ticket goes for one.
+//! ticket stands ahead of nobody taking a seat. A taker the machine lacks the memory for marks its ticket with the
+//! moment it was first so, and for the lane policy's seconds from then stands ahead of nobody either; only the
+//! first ticket neither seated nor passed so goes for a seat.
 //!
 //! A ticket stands for its taker's process alone: whoever reads the queue takes away the tickets whose
 //! process is gone, so a number the machine recycled never keeps a place in the line behind it.
@@ -30,6 +32,7 @@ use crate::process::process_named;
 const FRONT_MARK: &str = "0-";
 const NEXT_MARK: &str = "0.";
 const SEATED_MARK: &str = "seated";
+const BLOCKED_MARK: &str = "blocked ";
 
 static TICKETS: AtomicU64 = AtomicU64::new(0);
 
@@ -121,6 +124,8 @@ pub struct QueueTicket {
   pub next: bool,
   /// It has taken its seat of a lane.
   pub seated: bool,
+  /// It waits for memory and may still be passed by the takers behind it.
+  pub passable: bool,
 }
 
 fn sorted_names(queue: &Path) -> Option<Vec<String>> {
@@ -172,7 +177,18 @@ fn ticket_lines(queue: &Path, name: &str) -> Option<Vec<String>> {
 }
 
 fn seated(lines: &[String]) -> bool {
-  lines.get(1).is_some_and(|line| line == SEATED_MARK)
+  lines.iter().skip(1).any(|line| line == SEATED_MARK)
+}
+
+// Whether a ticket was first short of memory too recently to keep those behind it waiting.
+fn passable(lines: &[String]) -> bool {
+  let since = lines
+    .iter()
+    .skip(1)
+    .find_map(|line| line.strip_prefix(BLOCKED_MARK)?.parse::<i64>().ok());
+  let window = LANES.memory_gate.pass_seconds.saturating_mul(1000);
+
+  since.is_some_and(|since| now_ms().saturating_sub(since) < i64::try_from(window).unwrap_or(i64::MAX))
 }
 
 /// The living tickets of a lock's queue, in the order they stand: the holder's among them while the lock
@@ -197,6 +213,7 @@ pub fn queue_tickets(path: &Path) -> Vec<QueueTicket> {
       front: name.starts_with(FRONT_MARK),
       next: name.starts_with(NEXT_MARK),
       seated: seated(&lines),
+      passable: passable(&lines),
     });
   }
 
@@ -204,9 +221,9 @@ pub fn queue_tickets(path: &Path) -> Vec<QueueTicket> {
 }
 
 // The living ticket standing ahead of this one, as the name it was stood under (empty where its taker
-// gave none), or none where none stands ahead; a seated ticket is passed over where `pass_seated` says so.
-// A ticket whose process is gone is taken away.
-fn ticket_ahead(queue: &Path, ticket: &str, pass_seated: bool) -> Option<String> {
+// gave none), or none where none stands ahead; for a taker of a lane's seats, a seated ticket and one that may
+// be passed for want of memory are passed over. A ticket whose process is gone is taken away.
+fn ticket_ahead(queue: &Path, ticket: &str, for_seats: bool) -> Option<String> {
   for name in sorted_names(queue)? {
     if name.as_str() >= ticket {
       return None;
@@ -221,7 +238,7 @@ fn ticket_ahead(queue: &Path, ticket: &str, pass_seated: bool) -> Option<String>
       continue;
     }
 
-    if pass_seated && seated(&lines) {
+    if for_seats && (seated(&lines) || passable(&lines)) {
       continue;
     }
 
@@ -271,7 +288,7 @@ impl HeldLock {
   /// The holder's ticket marked seated, so a listing of the queue tells the ticket holding the lock from those
   /// waiting, wherever the holder's ticket sorts among them.
   pub fn mark_seated(&self) {
-    mark_seated(&self.ticket);
+    mark_ticket(&self.ticket, SEATED_MARK);
   }
 }
 
@@ -369,7 +386,19 @@ pub struct SeatWait<'a> {
   /// Whether the taker stands at the front, so it tries the deployment's seat before the lane's own.
   pub front: bool,
   /// Asked with a free seat in hand: whether the machine can start one more.
-  pub spare: &'a dyn Fn() -> bool,
+  pub spare: &'a dyn Fn() -> Spare,
+  /// The lock one taker at a time judges and marks itself seated under, so no two count the same memory as
+  /// free; none for a taker the machine's memory never keeps out.
+  pub gate: Option<&'a Path>,
+}
+
+/// What a taker with a free seat in hand is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spare {
+  Start,
+  Wait,
+  /// It waits for memory, so those behind it may pass it for a while.
+  Short,
 }
 
 /// A lane's seat as its taker holds it, let go when this is dropped: the ticket taken away and the seat's
@@ -393,24 +422,28 @@ impl Drop for HeldSeats {
   }
 }
 
-// One free seat for the first unseated taker, among `open` in their order, kept only where the machine can
-// start one more; a seat not kept is let go at once.
-fn take_one_seat(open: &[&Path], spare: &dyn Fn() -> bool) -> Option<(PathBuf, File)> {
-  let free = open.iter().find_map(|seat| try_flock(seat).map(|file| (seat.to_path_buf(), file)))?;
-
-  spare().then_some(free)
+// The first of `open` free to take, let go when its file is dropped.
+fn free_seat(open: &[&Path]) -> Option<(PathBuf, File)> {
+  open.iter().find_map(|seat| try_flock(seat).map(|file| (seat.to_path_buf(), file)))
 }
 
-// The ticket marked seated, a line under its name, so the takers behind it no longer wait on it.
-fn mark_seated(ticket: &Path) {
+// The gate held for one judgement, none where another taker holds it; a taker with no gate has nothing to hold.
+fn enter_gate(gate: Option<&Path>) -> Option<Option<File>> {
+  match gate {
+    Some(path) => try_flock(path).map(Some),
+    None => Some(None),
+  }
+}
+
+// A line added under a ticket's name.
+fn mark_ticket(ticket: &Path, mark: &str) {
   let file = OpenOptions::new().append(true).open(ticket);
-  let _ =
-    file.and_then(|mut file| std::io::Write::write_all(&mut file, format!("\n{SEATED_MARK}").as_bytes()));
+  let _ = file.and_then(|mut file| std::io::Write::write_all(&mut file, format!("\n{mark}").as_bytes()));
 }
 
 /// One of a lane's seats, the first of them the lane's queue's lock, or none where none could be had within
-/// the wait: for a taker given the lane's deployment's seat, that seat first. Only the first unseated ticket
-/// takes a seat.
+/// the wait: for a taker given the lane's deployment's seat, that seat first. Only the first ticket neither seated
+/// nor passed for want of memory takes a seat.
 pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) -> Option<HeldSeats> {
   let own = seats.iter().map(PathBuf::as_path);
   let open: Vec<&Path> =
@@ -429,6 +462,7 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
   let mut deadline = now_ms() + (wait_seconds.max(0.0) * 1000.0) as i64;
 
   let _ = stand_ticket(&ticket_path, &wait.lock.holder);
+  let mut blocked = false;
 
   // As for one lock, a seat is only ever tried without waiting on it, so the kernel never hands one to a
   // taker over a ticket stood ahead of it meanwhile.
@@ -436,15 +470,26 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
     let ahead = ticket_ahead(&queue, &ticket, true);
 
     if ahead.is_none()
-      && let Some((seat, file)) = take_one_seat(&open, wait.spare)
+      && let Some(_gate) = enter_gate(wait.gate)
+      && let Some((seat, file)) = free_seat(&open)
     {
-      mark_seated(&ticket_path);
+      match (wait.spare)() {
+        Spare::Start => {
+          mark_ticket(&ticket_path, SEATED_MARK);
 
-      return Some(HeldSeats {
-        seat,
-        _file: file,
-        ticket: ticket_path,
-      });
+          return Some(HeldSeats {
+            seat,
+            _file: file,
+            ticket: ticket_path,
+          });
+        }
+        // Marked once, so the time it may be passed for runs from when it was first short.
+        Spare::Short if !blocked => {
+          mark_ticket(&ticket_path, &format!("{BLOCKED_MARK}{}", now_ms()));
+          blocked = true;
+        }
+        Spare::Short | Spare::Wait => {}
+      }
     }
 
     if now_ms() >= deadline {

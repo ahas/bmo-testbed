@@ -5,7 +5,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -14,7 +15,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::own_process_mark;
 use bmo_testbed_core::queue::{
-  LockWait, Rank, SeatWait, WaitOn, now_ms, queue_tickets, take_lock, take_seats,
+  HeldSeats, LockWait, Rank, SeatWait, Spare, WaitOn, now_ms, queue_tickets, take_lock, take_seats,
 };
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
@@ -262,8 +263,8 @@ fn two_takers_hold_a_seat_each_at_once_and_a_third_waits_until_one_lets_go() {
   drop(second);
 }
 
-fn spare() -> bool {
-  true
+fn spare() -> Spare {
+  Spare::Start
 }
 
 fn seat_wait<'a>(holder: &str, wait_on: Option<WaitOn<'a>>) -> SeatWait<'a> {
@@ -277,6 +278,7 @@ fn seat_wait<'a>(holder: &str, wait_on: Option<WaitOn<'a>>) -> SeatWait<'a> {
     deployment_seat: None,
     front: false,
     spare: &spare,
+    gate: None,
   }
 }
 
@@ -889,4 +891,180 @@ fn a_command_started_inside_a_short_seat_runs_at_once_in_a_full_wide_lane() {
       seats: Seats { held: 1, of: 1 }
     }
   ));
+}
+
+// A taker of `seats` on a thread of its own, told what `spare` answers, kept waiting until it has its seat.
+fn judged(
+  seats: &[PathBuf],
+  name: &'static str,
+  gate: Option<PathBuf>,
+  spare: impl Fn() -> Spare + Send + 'static,
+) -> JoinHandle<HeldSeats> {
+  let seats = seats.to_vec();
+
+  std::thread::spawn(move || {
+    let mut wait_on = |_: Option<&str>| -> Option<i64> { Some(now_ms() + 10) };
+    let wait = seat_wait(name, Some(&mut wait_on));
+
+    take_seats(
+      &seats,
+      0.01,
+      SeatWait {
+        spare: &spare,
+        gate: gate.as_deref(),
+        ..wait
+      },
+    )
+    .expect("a wait that goes on ends with a seat")
+  })
+}
+
+// A waiter's answer that is short of memory until `room` is raised.
+fn once_there_is_room(room: &Arc<AtomicBool>) -> impl Fn() -> Spare + Send + 'static {
+  let room = Arc::clone(room);
+
+  move || if room.load(Ordering::SeqCst) { Spare::Start } else { Spare::Short }
+}
+
+// The ticket standing under `holder`, and its words.
+fn ticket_of(lock: &Path, holder: &str) -> Option<(PathBuf, String)> {
+  std::fs::read_dir(format!("{}.queue", lock.display()))
+    .ok()?
+    .flatten()
+    .find_map(|entry| {
+      let words = std::fs::read_to_string(entry.path()).ok()?;
+
+      (words.lines().next() == Some(holder)).then(|| (entry.path(), words))
+    })
+}
+
+fn marked_short(lock: &Path, holder: &str) -> bool {
+  ticket_of(lock, holder).is_some_and(|(_, words)| words.contains("\nblocked "))
+}
+
+// A ticket's first moment short of memory moved past the time it may be passed for.
+fn age_past_passing(lock: &Path, holder: &str) {
+  let (ticket, _) = ticket_of(lock, holder).expect("the ticket stands");
+  let then = now_ms() - (LANES.memory_gate.pass_seconds as i64 + 1) * 1000;
+
+  std::fs::write(ticket, format!("{holder}\nblocked {then}")).unwrap();
+}
+
+// "A waiter short of memory ... stands ahead of nobody either ... past that it keeps them waiting again"
+#[test]
+fn a_waiter_short_of_memory_is_passed_for_a_while_and_then_starts_before_those_behind_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let seats = seat_paths(&lock, 2);
+  let first = take_seats(&seats, 1.0, seat_wait("first", None)).unwrap();
+  let room = Arc::new(AtomicBool::new(false));
+  let large = judged(&seats, "large", None, once_there_is_room(&room));
+
+  until("the large waiter to be short", || marked_short(&lock, "large"));
+
+  let small = judged(&seats, "small", None, spare);
+
+  until("the small waiter's seat", || small.is_finished());
+  drop(small.join().unwrap());
+  age_past_passing(&lock, "large");
+
+  let later = judged(&seats, "later", None, spare);
+
+  a_while();
+  assert!(!later.is_finished() && !large.is_finished(), "nobody passes it any longer");
+
+  room.store(true, Ordering::SeqCst);
+  until("the large waiter's seat", || large.is_finished());
+
+  let large = large.join().unwrap();
+
+  a_while();
+  assert!(!later.is_finished(), "the one free seat went to the large waiter");
+  assert_eq!(
+    queue_tickets(&lock).iter().map(|one| one.seated).collect::<Vec<_>>(),
+    [true, true, false],
+    "a ticket that was short reads as seated once it is"
+  );
+
+  drop(first);
+  drop((large, later.join().unwrap()));
+}
+
+// "from the judgement until its ticket is marked seated it holds the gate's lock ... a deployment never takes it"
+#[test]
+fn no_second_waiter_is_judged_until_the_first_one_judged_is_marked_seated() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let other = dir.path().join("other.lock");
+  let gate = dir.path().join("gate.lock");
+  let (asked, judging) = mpsc::channel::<()>();
+  let (let_go, held) = mpsc::channel::<()>();
+  let first = judged(&seat_paths(&lock, 1), "first", Some(gate.clone()), move || {
+    asked.send(()).unwrap();
+    held.recv().unwrap();
+    Spare::Start
+  });
+
+  judging.recv_timeout(Duration::from_secs(10)).unwrap();
+
+  let asked_of_second = Arc::new(AtomicBool::new(false));
+  let second = {
+    let (asked, lock) = (Arc::clone(&asked_of_second), lock.clone());
+
+    judged(&seat_paths(&other, 1), "second", Some(gate), move || {
+      asked.store(true, Ordering::SeqCst);
+
+      // The memory holds one of the two.
+      if queue_tickets(&lock).iter().any(|one| one.seated) {
+        Spare::Wait
+      } else {
+        Spare::Start
+      }
+    })
+  };
+  let deployment = judged(&seat_paths(&dir.path().join("front.lock"), 1), "front", None, spare);
+
+  until("the deployment's seat", || deployment.is_finished());
+  a_while();
+  assert!(!asked_of_second.load(Ordering::SeqCst));
+
+  let_go.send(()).unwrap();
+
+  let first = first.join().unwrap();
+
+  until("the second to be judged", || asked_of_second.load(Ordering::SeqCst));
+  a_while();
+  assert!(!second.is_finished(), "judged after the first was marked seated, it finds no room");
+
+  drop(first);
+  drop((second.join().unwrap(), deployment.join().unwrap()));
+}
+
+// "that may not be passed for want of memory": the other lane's waiter short of memory holds nobody back for a
+// while, and a deployment is held back by none
+#[test]
+fn the_other_lane_is_kept_waiting_by_a_waiter_short_of_memory_only_once_it_may_not_be_passed() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let me = i64::from(std::process::id());
+  let asked = now_ms();
+  let words = entry_words(&entry_on(me, asked, own_process_mark()));
+  let mut env = seated(1, 4);
+  let mut front = at_front(1, 4);
+
+  for env in [&mut env, &mut front] {
+    env.insert("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into_owned());
+  }
+
+  let large = stand_ticket(&lock, asked, 1, me, &format!("{words}\nblocked 0"));
+  let narrow = aside_in(&lock, Lane::Narrow, env);
+
+  a_while();
+  assert!(!narrow.is_finished(), "a waiter long short of memory keeps its turn");
+  assert!(in_lane(&lock, Lane::Narrow, front).had(), "a deployment never gives way");
+
+  std::fs::write(large, format!("{words}\nblocked {}", now_ms())).unwrap();
+  until("the narrow lane's turn", || narrow.is_finished());
+
+  assert!(narrow.join().unwrap().had());
 }

@@ -111,6 +111,9 @@ keep_days = 30
 # The share of the last ten seconds, in percent, some task stood stalled on memory at or above which the
 # machine is thrashing, so no further command starts beside a running one.
 thrashing_percent = 10
+# For how long from the moment a waiter is first short of memory the waiters behind it that fit may start before
+# it; past that nobody passes it, so it starts as the running commands end.
+pass_seconds = 120
 
 # What keeps a command short: the seats of its own such commands run in, and the longest one of its kept runs
 # may have run, in seconds, and the most memory one may have held, in gigabytes.

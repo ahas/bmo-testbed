@@ -19,7 +19,8 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::own_process_mark;
 use bmo_testbed_core::queue::{
-  HeldLock, HeldSeats, LockWait, QueueTicket, Rank, SeatWait, now_ms, queue_tickets, take_lock, take_seats,
+  HeldLock, HeldSeats, LockWait, QueueTicket, Rank, SeatWait, Spare, now_ms, queue_tickets, take_lock,
+  take_seats,
 };
 use bmo_testbed_core::turn::seat_paths;
 use bmo_testbed_core::verb::age;
@@ -938,7 +939,8 @@ impl DeployLine {
           lock: wait,
           deployment_seat: None,
           front: false,
-          spare: &|| true,
+          spare: &|| Spare::Start,
+          gate: None,
         },
       )
       .map(|seats| LineHeld {

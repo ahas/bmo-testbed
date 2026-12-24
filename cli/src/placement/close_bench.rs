@@ -12,7 +12,7 @@ use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::placement::SetAsk;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
-use bmo_testbed_core::queue::{HeldSeats, LockWait, Rank, SeatWait, now_ms, take_seats};
+use bmo_testbed_core::queue::{HeldSeats, LockWait, Rank, SeatWait, Spare, now_ms, take_seats};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::home_of;
@@ -225,7 +225,8 @@ impl MachinePlacement {
         },
         deployment_seat: None,
         front: false,
-        spare: &|| true,
+        spare: &|| Spare::Start,
+        gate: None,
       },
     )
     // A slot freed as the stop was raised is let go at once.

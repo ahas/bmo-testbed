@@ -22,7 +22,7 @@ use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::process::{own_process_mark, process_alive, process_named};
 use crate::queue::{
-  HeldSeats, LockWait, Rank, SeatWait, holder_record_path, now_ms, queue_tickets, take_seats,
+  HeldSeats, LockWait, Rank, SeatWait, Spare, holder_record_path, now_ms, queue_tickets, take_seats,
 };
 use crate::stop::Stop;
 use crate::turn_runs::{Timing, TurnRuns};
@@ -710,6 +710,8 @@ pub fn take_lane_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
 fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool) -> TestbedTurn {
   let env = &ask.env;
   let path = ask.path.clone().unwrap_or_else(|| lock_path(env, ask.lane));
+  // One for every line: beside the wide lane's lock, or the lock the turn was handed.
+  let gate = beside(&ask.path.clone().unwrap_or_else(|| lock_path(env, Lane::Wide)), "-gate.lock");
   let seats = seat_paths(&path, ask.lane.seats(env));
   let front_seat = front_seat_path(&path);
   let mut inside =
@@ -771,7 +773,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool) -> TestbedTurn
   // waits for. The notice says where the waiter stands now and again, and each time it is said a holder that has
   // kept its seat past what this machine's lane settings allow is ended, so no run long gone keeps the line.
   let hold = crate::lane_settings::LaneSettings::named(env).hold_ms();
-  // What the gate last answered; it is asked only where this waiter is first and a seat is free.
+  // What the gate last answered; it is asked only where a seat is free and nobody ahead keeps this waiter back.
   let verdict = Cell::new(Verdict::default());
   let caller = Caller {
     env,
@@ -781,7 +783,12 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool) -> TestbedTurn
   };
   let spare = || {
     verdict.set(caller.verdict());
-    verdict.get() == Verdict::Start
+
+    match verdict.get() {
+      Verdict::Start => Spare::Start,
+      Verdict::Yield | Verdict::Thrashing { .. } => Spare::Wait,
+      Verdict::Short { .. } => Spare::Short,
+    }
   };
   // A harness already gone when the turn is asked for is seen at once, not a notice later.
   let first_wait = if job.is_some_and(|job| !process_alive(job)) { 0.0 } else { notice };
@@ -831,6 +838,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool) -> TestbedTurn
       deployment_seat,
       front,
       spare: &spare,
+      gate: (!front).then_some(gate.as_path()),
     },
   );
   let waited_seconds = (now_ms() - asked) as f64 / 1000.0;

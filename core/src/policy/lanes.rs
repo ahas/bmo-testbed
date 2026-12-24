@@ -62,6 +62,7 @@ pub struct MemoryGateNumbers {
   pub kept_peaks: usize,
   pub keep_days: u64,
   pub thrashing_percent: u64,
+  pub pass_seconds: u64,
 }
 
 #[derive(Debug, Deserialize)]

@@ -396,9 +396,10 @@ impl Caller<'_> {
   }
 }
 
-// The first waiter of a line that has a seat free for it, with where it stands.
+// The first waiter of a line that has a seat free for it, with where it stands; one that may be passed for want
+// of memory is not it.
 fn first_waiter(line: &Line, at: usize, tickets: &[QueueTicket]) -> Option<(Place, TurnEntry)> {
-  let first = tickets.iter().find(|ticket| !ticket.seated)?;
+  let first = tickets.iter().find(|ticket| !ticket.seated && !ticket.passable)?;
   let entry = entry_of(first)?;
   let theirs = place(first.front, first.next, entry.asked, first.pid, at);
 
