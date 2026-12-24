@@ -18,7 +18,9 @@ use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, run_in_turn};
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
-use bmo_testbed_core::turn::{Env, Lane, TestbedTurn, lane_width, machine_threads, process_env};
+use bmo_testbed_core::turn::{
+  Env, Lane, NOT_RUN_EXIT_CODE, Race, Side, TestbedTurn, lane_width, machine_threads, process_env,
+};
 
 use crate::crates::{
   cargo_environment, cargo_program, checkout_target_dir, on_path, put_in_place, set_by_cargo,
@@ -306,6 +308,12 @@ pub fn turn_name(args: &[String]) -> String {
 /// own process group, so a terminal's interrupt still reaches it; a hung one is ended with every process
 /// under it.
 pub fn run_cargo(root: &Path, args: &[String]) -> u8 {
+  run_cargo_moving(root, args, &Race::default())
+}
+
+/// Cargo as `run_cargo` runs it, a compiling command's turn under `race`: nothing run and `NOT_RUN_EXIT_CODE`
+/// answered where the race goes to the other side.
+pub fn run_cargo_moving(root: &Path, args: &[String], race: &Race) -> u8 {
   provide_named_component(args, &mut |line| eprintln!("{line}"));
 
   let invocation = cargo_invocation(root, args);
@@ -357,6 +365,11 @@ pub fn run_cargo(root: &Path, args: &[String]) -> u8 {
   };
 
   if !compiling {
+    // It takes no turn, so it is this side's before it starts.
+    if !race.claim(Side::Here) {
+      return NOT_RUN_EXIT_CODE;
+    }
+
     return start(None).exit_code();
   }
 
@@ -369,6 +382,7 @@ pub fn run_cargo(root: &Path, args: &[String]) -> u8 {
     &mut start_in,
   );
 
+  hands.race = race.clone();
   run_in_turn(&mut hands, &MemoryLimits::default(), &mut || {
     remove_superseded_after(root, args, &mut |line| eprintln!("{line}"));
   })

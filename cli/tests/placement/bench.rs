@@ -358,7 +358,7 @@ fn a_sibling_tree_the_tests_read_is_laid_over_what_an_earlier_run_left_and_one_a
   let reads = "cmp ../sibling/releases/pinned.tgz ../sibling/releases/expected.tgz";
 
   install(SSH, &ssh);
-  settle(&dir, &ssh, "stand");
+  settle_there(&dir, &ssh);
   checkout(&repo, "testbed = 0\n\n[test]\nsibling_trees = [\"../sibling\"]\n");
 
   let absent = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", reads]);
@@ -696,4 +696,73 @@ fn a_set_knows_the_shared_repository_by_one_copy_whichever_checkout_declares_it(
   assert_ne!(refused.code, 0, "{}\n{}", refused.out, refused.err);
   assert!(refused.out.contains("more than one checkout"), "{}\n{}", refused.out, refused.err);
   assert_eq!(std::fs::read_to_string(&lines).unwrap(), handed, "nothing more was placed");
+}
+
+// "a bench a command runs in is not laid over with another state, and one standing at the same state is shared
+// without being laid again"
+#[test]
+fn a_bench_in_use_is_shared_at_the_same_state_and_left_alone_at_another() {
+  let keep = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(keep.path()).unwrap();
+  let repo = dir.join("repo");
+  let ssh = dir.join("ssh");
+  let bench = dir.join("bench/repo");
+  let release = dir.join("release");
+  let started = dir.join("started");
+
+  install(
+    &SSH.replace("exec sh -c", "export BMO_TESTBED_LOCK=\"$BMO_DATA_DIR/far.lock\"; exec sh -c"),
+    &ssh,
+  );
+  settle(&dir, &ssh, "stand");
+
+  let file = dir.join("env/placement.toml");
+  let text = std::fs::read_to_string(&file).unwrap();
+
+  std::fs::write(&file, format!("{text}order = [\"machine-2\", \"{}\"]\n", LANES.placed.here)).unwrap();
+  checkout(&repo, "testbed = 0\n");
+
+  let run = |line: &str| {
+    let mut command = testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", line]);
+
+    command.env("HOME", &dir);
+    command
+  };
+  let holding = run(&format!(
+    ": > {}; while [ ! -e {} ]; do sleep 0.02; done",
+    started.display(),
+    release.display()
+  ))
+  .spawn()
+  .expect("the binary starts");
+
+  until("the first run there", || started.exists(), Duration::from_secs(60));
+
+  std::fs::write(bench.join("testbed.toml"), "testbed = 0\n# as the bench holds it\n").unwrap();
+
+  // Passes in the bench as it was left alone, never in one laid again.
+  let same = ran(&mut run("grep -q 'as the bench holds it' testbed.toml"));
+
+  std::fs::write(repo.join("open.txt"), "another state").unwrap();
+
+  let other = ran(&mut run("test -e open.txt"));
+  let held = std::fs::read_to_string(bench.join("testbed.toml")).unwrap();
+
+  std::fs::write(&release, "").unwrap();
+
+  let first = finished(holding);
+
+  assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+  assert_eq!(same.code, 0, "{}\n{}", same.out, same.err);
+  assert!(same.err.contains(&fill_marks(
+    &LANES.placed.running,
+    &[("machine", "machine-2"), ("bench", &bench.to_string_lossy())]
+  )));
+  assert_eq!(other.code, 0, "{}\n{}", other.out, other.err);
+  assert!(
+    other.err.contains(&fill_marks(&LANES.placed.bench_busy, &[("machine", "machine-2")])),
+    "{}",
+    other.err
+  );
+  assert!(held.contains("# as the bench holds it") && !bench.join("open.txt").exists());
 }

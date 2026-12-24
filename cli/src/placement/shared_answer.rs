@@ -4,8 +4,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use bmo_testbed_core::placement::Fill;
 use bmo_testbed_core::policy::lanes::LANES;
-use bmo_testbed_core::queue::{HeldLock, LockWait, take_lock};
+use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
+use bmo_testbed_core::turn::Lane;
 use serde::{Deserialize, Serialize};
 
 use super::connection::{SSH_BROKE, ask_within, tried};
@@ -21,6 +23,23 @@ pub(super) struct Answer {
   pub reached: bool,
   pub said: Option<String>,
   pub release: Option<String>,
+}
+
+/// What the machine said of one lane to a run looking to move there: how full it stands, whether every disk of
+/// it that reads stands at or above the floor, and when the asking began, in milliseconds.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Seen {
+  pub taken: usize,
+  pub seats: usize,
+  pub memory: Option<u64>,
+  pub disk_room: bool,
+  pub asked_at: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct KeptSeen {
+  under: AskedUnder,
+  seen: Seen,
 }
 
 // The settings an answer was asked under: one asked under others is another machine's.
@@ -63,6 +82,60 @@ impl MachinePlacement {
   pub(super) fn drop_shared_answer(&self) {
     let _held = self.answer_lock();
     let _ = std::fs::remove_file(self.answer_file());
+  }
+
+  /// What the machine says of `lane`, kept and shared for `fresh` or the policy's share time, the shorter:
+  /// none where it takes no run for its load or does not answer. Nothing is said of it.
+  pub(super) fn seen_there(&self, lane: Lane, fresh: Duration) -> Option<Seen> {
+    let narrow = lane == Lane::Narrow;
+    let file = self.data_root.join(ANSWER_DIR).join(format!(
+      "{}-{}.json",
+      self.settings.label(),
+      if narrow { "narrow" } else { "wide" }
+    ));
+    let share = fresh.min(Duration::from_secs(LANES.connection.share_seconds)).as_millis();
+    let kept: Option<KeptSeen> =
+      std::fs::read(&file).ok().and_then(|text| serde_json::from_slice(&text).ok());
+
+    if let Some(kept) = kept.filter(|kept| {
+      kept.under == self.asked_under()
+        && u128::try_from(now_ms() - kept.seen.asked_at).is_ok_and(|age| age < share)
+    }) {
+      return Some(kept.seen);
+    }
+
+    let asked_at = now_ms();
+    let flag = if narrow { " --narrow" } else { "" };
+    let done = self.ran_there(&format!("{} status --fill{flag}", self.settings.testbed)).ok()?;
+    let fill = done
+      .status
+      .success()
+      .then(|| Fill::read(&String::from_utf8_lossy(&done.stdout)))
+      .flatten()?;
+    let floor = self.settings.disk_floor_bytes();
+    let disk_room = self.disk_free().map_or(true, |disks| {
+      disks.iter().all(|(_, disk)| disk.as_ref().is_none_or(|disk| disk.free_bytes >= floor))
+    });
+    let seen = Seen {
+      taken: fill.taken,
+      seats: fill.seats,
+      memory: fill.memory,
+      disk_room,
+      asked_at,
+    };
+    let keep = KeptSeen {
+      under: self.asked_under(),
+      seen: seen.clone(),
+    };
+
+    if let Ok(text) = serde_json::to_vec(&keep) {
+      let _ = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&file, text));
+    }
+
+    Some(seen)
   }
 
   fn answer_file(&self) -> PathBuf {

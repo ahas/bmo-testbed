@@ -14,7 +14,7 @@ use bmo_testbed_core::policy::count::COUNT;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
-use bmo_testbed_core::turn::{Lane, process_env};
+use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, Race, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::deployment::iso;
 use bmo_testbed_deploy::tree::short;
@@ -70,9 +70,25 @@ pub fn suite(args: SuiteArgs) -> u8 {
   };
   let env = process_env();
 
+  let mut ran = None;
+  let mut here = |race: &Race| {
+    let ask = SuiteAsk {
+      race: race.clone(),
+      ..ask.clone()
+    };
+
+    ran = Some(if args.again {
+      run_judged(&repo, &ask, &data_root(), &Hook::of(Some(&repo), &env)).0
+    } else {
+      run(&repo, &ask)
+    });
+  };
+
   // A placed suite runs on the other machine as this same verb of the testbed there, on the same words.
-  if !runs_here(&env) {
-    let placed = placement_of(&env, &repo.root).place(&PlaceAsk {
+  if runs_here(&env) {
+    here(&Race::default());
+  } else {
+    let place = PlaceAsk {
       command: &command,
       adapter: None,
       lane: Lane::Wide,
@@ -80,9 +96,9 @@ pub fn suite(args: SuiteArgs) -> u8 {
       env: &env,
       turn: None,
       begun: None,
-    });
+    };
 
-    if let Some(code) = placed {
+    if let Some(code) = placement_of(&env, &repo.root).place_moving(&place, &mut here) {
       if args.json {
         println!("{}", command_run(code, None, 0.0, 0.0, None));
       }
@@ -90,11 +106,8 @@ pub fn suite(args: SuiteArgs) -> u8 {
     }
   }
 
-  let ended = if args.again {
-    run_judged(&repo, &ask, &data_root(), &Hook::of(Some(&repo), &env)).0
-  } else {
-    run(&repo, &ask)
-  };
+  // A placement that ends on no code has run it here.
+  let Some(ended) = ran else { return NOT_RUN_EXIT_CODE };
 
   if args.json {
     println!(

@@ -15,7 +15,10 @@ use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::queue::now_ms;
 use crate::silence::{Output, Silence, Watch};
-use crate::turn::{NOT_RUN_EXIT_CODE, TurnAsk, lane_width, machine_threads, record_turn_times, take_turn};
+use crate::stop::Stop;
+use crate::turn::{
+  NOT_RUN_EXIT_CODE, Race, TurnAsk, lane_width, machine_threads, record_turn_times, take_turn_moving,
+};
 use crate::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 
 /// How one run ended.
@@ -144,9 +147,10 @@ pub fn log_name(started_ms: i64, language: &str) -> String {
 }
 
 /// The command run in its turn, wide, until it ends or falls silent, its output into a log of its own; or the
-/// words of why it could not run at all.
-pub fn run_in_testbed(ask: &RunAsk<'_>) -> Result<TestbedResult, String> {
-  let turn = take_turn(&ask.turn);
+/// words of why it could not run at all. The turn is asked under `race`: not run, and nothing said, where it
+/// goes to the other side.
+pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, String> {
+  let turn = take_turn_moving(&ask.turn, &Stop::default(), race);
   let not_run = || TestbedResult {
     language: ask.language.name(),
     ran: false,

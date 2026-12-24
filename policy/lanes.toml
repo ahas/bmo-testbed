@@ -101,6 +101,15 @@ poll_seconds = 5
 notice_seconds = 60
 runs = 4
 
+# A run waiting here looks at the placed machine once it has waited `after_seconds`, then every `every_seconds`,
+# rests `rest_seconds` after a try that failed, and one sent there first stands here too where it has not started
+# within `head_start_seconds` (docs/testbed.md, 「A run on another machine」).
+[mover]
+after_seconds = 3
+every_seconds = 5
+rest_seconds = 60
+head_start_seconds = 20
+
 # What a command holding a seat takes of the machine's memory (docs/testbed.md, 「Memory」): how often it is
 # looked at, how many runs' peaks and turns are kept for one command of one repository, and how many days a
 # record no run has written stands.
@@ -322,6 +331,12 @@ set_kept = "testbed: {named} names what only this machine reaches, and the place
 turn_came = "testbed: placed run's turn came"
 # Written on the input of a `placed --go` run by the machine that placed it: the seat it holds is to be used.
 go = "testbed: placed run go"
+# A run waiting here that was sent to the placed machine too and did not go: its far side ended before its turn
+# there came, or its bench there could not be made ready, {said} why.
+stayed = "testbed: the run did not start on {machine}, so it waits here"
+stayed_unready = "testbed: {said}; the run waits here and does not go to {machine}"
+# A run that does not go because others run in its bench there at another state of the checkout.
+bench_busy = "testbed: the bench on {machine} is in use at another state of this checkout, so the run does not go there"
 # The far side of such a run that could not hand the word on to the run it holds, {why} the system's own.
 go_unheard = "testbed: the go could not be handed to the run: {why}"
 # Written by the placed machine's shell before anything of a run's line, so a connection broken before this

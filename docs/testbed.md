@@ -226,6 +226,8 @@ flowchart TD
   command does not run, and says so: a line naming its place and the holders, a verdict of not run with
   nothing tested and nothing failed, and exit code 75. That is the one way a waiter leaves the line without
   its turn.
+- **A waiter whose order names the placed machine too may move there** (「A run on another machine」): it
+  leaves this machine's line only once it has a seat there.
 - **While it waits it says, every thirty seconds, its place in the line and who holds the lane's
   seats,** so a reader sees it is queued and not stuck.
 
@@ -426,6 +428,14 @@ flowchart TD
   machine takes none, and a run no machine of the order takes runs where it was started, in this machine's
   line. So the order says whose seats are used first, where a run waits behind a machine that is merely full,
   and where a loaded machine sends it back instead.
+- **Under an order naming both machines, a `run`, a `suite` and a compiling Cargo command waiting here look
+  at the placed machine.** A thread beside the line looks once the run has waited three seconds, then every
+  five, one waiter of this machine at a time in the order they asked, sharing the placed machine's answer for a
+  few seconds. It moves where a seat of its lane is free there, a run sent there and not yet started counted as
+  holding one, the machine is not loaded, its disks stand above the floor and its free memory is at least the
+  larger of the command's expected peak and a seat's least. It then makes the bench ready and stands there
+  too, holding its place here until the seat there is had. A try that failed, the machine out of reach, the
+  bench unready or in use at another state, or the far side ending before its turn, rests sixty seconds.
 - **A short command whose seat here is free does not walk the order** (「The lanes」): sending it away costs
   more than the seconds it runs.
 - **A loaded machine takes no run wherever it stands in the order.** A machine is loaded where its load
@@ -443,7 +453,9 @@ flowchart TD
 - **A placed machine is never passed over for being out of reach or behind:** a run that comes to it
   waits for it to answer and brings its testbed to the live release (below), and where neither can be
   had it ends as not run rather than running here. What runs on this machine is what the order sends
-  here, never a run that fell back because the placed machine was away.
+  here, never a run that fell back because the placed machine was away. A run that waits on both machines
+  (below) is in this machine's line already: a placed machine that does not answer or cannot be made ready
+  leaves it there.
 - **What can be placed:** a `run` of a heavy command, in either lane, a Bun test, a type check, a
   package script or a browser test among them; a whole run of the suite; `test`, `check` and `clippy`
   through `bmo-testbed cargo`, which run there as the same verb of that machine's testbed; and the change

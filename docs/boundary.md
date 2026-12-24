@@ -159,9 +159,12 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
 ```
 
 - **`--fill`** prints how full the wide lane stands, its seats held and its waiters together, then its seats, the
-  calm seats among them while the machine is calm, as two numbers, and exits 0; where the machine is loaded it
-  prints the line saying so and exits 3. With `--narrow`, the narrow lane's. A run choosing evenly reads the
-  placed machine through it (「Placement」).
+  calm seats among them while the machine is calm, then the bytes of memory a command starting now may take
+  (what is available less what the running commands still have to take; 0 while the machine thrashes; the
+  largest 64-bit number where no command holds a seat or the gate is off), and exits 0; where the machine is
+  loaded it prints the line saying so and exits 3. With `--narrow`, the narrow lane's. A reader of a line
+  holding the first two numbers alone takes the memory as not told. A run choosing a machine reads the placed
+  machine through it (「Placement」).
 - Prints each lane, its width, a `holding it:` line for each seat held, naming its holder, or one
   saying nobody, its waiters in order with their age and their front and next marks, the short commands'
   holders and waiters after the wide lane's own and marked `(a short command)`, and a `placed on`
@@ -1049,6 +1052,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_PLACED_STANDING_MS` | every placed run, `placed` | How often a placed run whose output has not come back says it still runs there, and how often the `placed` verb says its command still works while none of its output passes, in milliseconds, over the lane policy's; anything that is not a positive whole number means the policy's |
 | `BMO_TESTBED_PLACED_PAUSE_MS` | every command a run or a deployment runs on the placed machine, `status` | The pause between the tries of a command whose connection is refused or breaks, in milliseconds, over each of the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`. A run finding it is never placed again |
+| `BMO_TESTBED_MOVE_PACE_MS` | a run that waits on both machines | How long it waits before it looks at the placed machine and between two looks, in milliseconds, a quarter of the head start and a twelfth of the rest after a failed try, over the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_GO` | the turn | Set by `placed --go` for the run it starts: the file standing once the caller says go, until which a turn holds its seat. Set empty for that run's setup, whose turns neither say they came nor wait |
 | `BMO_TESTBED_CLOSE_BENCH` | the Cargo verb | Set by the placement on the `placed` it runs in a close bench: `1`. A Cargo command finding it marks its build directory as a close bench's (`docs/deploy.md`, 「The Cargo build directory」) |
 | `BMO_TESTBED_MACHINE` | every run of a command | Set by the placing machine on the `placed` it runs there: the name it knows that machine by, which a missing command is said with (`docs/testbed.md`, 「The result」). Where unset, the machine's host name |
@@ -1487,6 +1491,15 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   connection breaks under the run passes the run on down the order, and the
   first run that finds it not answering sends an event (「Events」). The placement endpoint chooses
   for itself and is told nothing of the order.
+- **Where the order names both machines, a `run`, a `suite` and a compiling Cargo command wait on both at
+  once,** never in the placed machine's line alone. Where the way the run chooses a machine, by the order or
+  by `even`, names the placed one, and that one has a seat free, takes the run and has the memory it needs, it
+  is sent there first, and stands in this machine's line too where it has not started within the head start.
+  Every other such run stands in this machine's line at once, and while it waits there it looks at the placed
+  machine and moves (`docs/testbed.md`, 「A run on another machine」). Whichever side has a seat for it first
+  runs it, once; the far side holds its seat until it is told to go (`docs/boundary.md`, 「The placed
+  machine」). A run that went there and lost its connection starts again here. A change check and a set, and
+  every run under an order naming one machine alone or the placement endpoint, are placed before they stand.
 - **With `balance` set to `even` in the settings, a run goes to the least full machine instead:** each machine of
   its order is read for how full its lane stands — its seats held and the runs waiting for one, beside its seats,
   the calm seats among them while it is calm (`docs/testbed.md`, 「This machine's lane settings」) — this machine
@@ -1523,10 +1536,12 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   knowing every bench and tree laid, but that a shared repository any checkout of the set declares is known
   once, by the registry's copy: another copy of it is among the run's checkouts for none of them, whichever
   reads it (「The placed machine」). It stands here as one placed run, under the first checkout.
-- **In the crates the placement is a trait** in `core` with two methods. The first is asked with the run's
+- **In the crates the placement is a trait** in `core` with three methods. The first is asked with the run's
   words and lane and answers here or elsewhere with an exit code; the local placement, always here, is the
   default, the placement kept here by a variable says so and answers here, and the placed machine, which
-  walks its order, and the HTTP placement in `cli` are members of it. The second is asked with a change
+  walks its order, and the HTTP placement in `cli` are members of it. A second takes beside them the run's own
+  turn here, to be taken while the placement still looks elsewhere; its default places as the first does and
+  then takes the turn, and the placed machine alone does both at once. The third is asked with a change
   check's set of checkouts, and its default refuses the set on a line saying the placement carries one
   checkout; the local placement keeps it here, the placement kept here by a variable keeps it here where
   it was made knowing no placed machine is named or that `combined_order` names `local` and refuses it
@@ -1561,6 +1576,12 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   read, and `order` and `combined_order` may name `local` alone, since no placed machine stands to be named.
   `status` says on a line that placement is paused, naming the file, and its `--json` answers `placement`
   `paused` (「`status`」).
+- **A run's bench is held while the run uses it.** This machine keeps a lock for each run bench there, and
+  beside it what the bench was laid from: each tree's commit and open files and the texts written over them.
+  A run that finds nobody holding the lock lays the bench and holds it shared; one that finds it held, at the
+  same state, shares it without laying it again; one that finds it held at another state, or at a state that
+  cannot be read, does not go there and waits here. Under an order that does not name this machine it lays the
+  bench all the same, taking the record away first. A deployment's and a close's benches take no such lock.
 - **The testbed there is this machine's live testbed release.** A testbed running from a release reads,
   before it makes a bench ready, the commit the `built-from` file beside that machine's `testbed` binary
   names, and compares it with the commit of the live release: the release the deploy tree its own

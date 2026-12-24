@@ -107,15 +107,33 @@ fn a_machine_is_calm_below_its_share_and_never_on_a_load_it_cannot_read() {
 
 #[test]
 fn a_fill_is_read_off_its_line_and_weighed_as_its_share_of_its_own_seats() {
-  let full = Fill { taken: 3, seats: 3 };
-  let half = Fill { taken: 3, seats: 6 };
+  let full = Fill {
+    taken: 3,
+    seats: 3,
+    memory: None,
+  };
+  let half = Fill {
+    taken: 3,
+    seats: 6,
+    memory: None,
+  };
 
   assert_eq!(Fill::read(&full.said()), Some(full));
   assert_eq!(Fill::read("2"), None);
+  // A machine that tells no memory is read for its seats; one that does is read for both.
+  assert_eq!(Fill::read("1 3").and_then(|fill| fill.memory), None);
+  assert_eq!(Fill::read("1 3 4096").and_then(|fill| fill.memory), Some(4096));
   assert_eq!(Fill::read("2 0"), None, "a lane of no seats is no lane");
   assert!(half.less_than(&full), "three of six stands less full than three of three");
   assert!(!full.less_than(&half));
-  assert!(!full.less_than(&Fill { taken: 1, seats: 1 }), "equally full is not less");
+  assert!(
+    !full.less_than(&Fill {
+      taken: 1,
+      seats: 1,
+      memory: None
+    }),
+    "equally full is not less"
+  );
 }
 
 #[test]

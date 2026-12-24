@@ -165,6 +165,7 @@ fn a_run_is_started_again_only_where_its_line_never_reached_the_machine() {
   let testbed = dir.join("placed-testbed");
   let mut machine = released(&dir, None, None);
   let bench = ReadyBench {
+    hold: None,
     path: dir.to_string_lossy().into_owned(),
     checkouts: Vec::new(),
     heads: Vec::new(),
@@ -229,6 +230,7 @@ fn the_binaries_are_read_back_past_a_refused_connection_and_a_missing_one_is_ask
     .join(checkout_target_name(&bench_dir))
     .join("release");
   let bench = ReadyBench {
+    hold: None,
     path: bench_dir.to_string_lossy().into_owned(),
     checkouts: Vec::new(),
     heads: Vec::new(),

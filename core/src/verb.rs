@@ -16,7 +16,8 @@ use crate::queue::now_ms;
 use crate::run::{RunAsk, begun_line, run_in_testbed};
 use crate::silence::Silence;
 use crate::turn::{
-  Env, Lane, TurnAsk, TurnEntry, lane_width, lock_path, machine_threads, process_env, read_lane,
+  Env, Lane, NOT_RUN_EXIT_CODE, Race, TurnAsk, TurnEntry, lane_width, lock_path, machine_threads,
+  process_env, read_lane,
 };
 use crate::witness::RunWitness;
 
@@ -278,24 +279,8 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
 
   let turn_command = words.command.join(" ");
 
-  if !runs_here(&env) {
-    let ask = PlaceAsk {
-      command: &words.command,
-      adapter: words.adapter.as_deref(),
-      lane: words.lane(),
-      cwd: cwd.clone(),
-      env: &env,
-      turn: Some(&turn_command),
-      begun,
-    };
-
-    if let Some(code) = ground.place.place(&ask) {
-      return RunOutcome::ended(code);
-    }
-  }
-
   let say = |line: &str| eprintln!("{line}");
-  let ask = RunAsk {
+  let run_ask = RunAsk {
     command: words.command.clone(),
     language,
     languages: &LANGUAGES,
@@ -306,7 +291,7 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
       lane: words.lane(),
       say: &say,
       path: None,
-      env,
+      env: env.clone(),
       checkout: cwd.to_string_lossy().into_owned(),
       poll: None,
       notice_seconds: None,
@@ -315,7 +300,30 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
     silence: Silence::at(&cwd),
     begun,
   };
-  let result = match run_in_testbed(&ask) {
+  let mut ran = None;
+  let mut here = |race: &Race| ran = Some(run_in_testbed(&run_ask, race));
+
+  if runs_here(&env) {
+    here(&Race::default());
+  } else {
+    let ask = PlaceAsk {
+      command: &words.command,
+      adapter: words.adapter.as_deref(),
+      lane: words.lane(),
+      cwd: cwd.clone(),
+      env: &env,
+      turn: Some(&turn_command),
+      begun,
+    };
+
+    if let Some(code) = ground.place.place_moving(&ask, &mut here) {
+      return RunOutcome::ended(code);
+    }
+  }
+
+  // A placement that ends on no code has run it here.
+  let Some(result) = ran else { return RunOutcome::ended(NOT_RUN_EXIT_CODE) };
+  let result = match result {
     Ok(result) => result,
     Err(why) => {
       eprintln!("{why}");

@@ -365,6 +365,7 @@ fn run_call(repo: &Repository, declared: &Declared, args: &ConsoleArgs, said: &M
     extra: Vec::new(),
     record: Some(suite_record(&data_root(), repo, command.join(" "))),
     again: false,
+    race: Default::default(),
   };
   let ended = run_saying(repo, &ask, &|line| {
     for part in line.lines() {

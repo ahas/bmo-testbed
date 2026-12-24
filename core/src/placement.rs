@@ -10,14 +10,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::command_record::CommandKey;
-use crate::memory_gate::PeakRecord;
+use crate::memory_gate::{PeakRecord, spare_bytes};
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::process::{own_process_mark, process_named};
 use crate::queue::now_ms;
 use crate::stop::Stop;
 use crate::turn::{
-  Env, HELD_VARIABLE, Lane, TurnEntry, lane_seats_held, leading_number, lock_path, machine_threads,
+  Env, HELD_VARIABLE, Lane, Race, TurnEntry, lane_seats_held, leading_number, lock_path, machine_threads,
   read_queue, scope_of, short_command, short_lock_path, stands_at_front, stands_next,
 };
 use crate::turn_runs::TurnRuns;
@@ -61,6 +61,20 @@ pub const SET_REFUSED_EXIT_CODE: u8 = 1;
 
 /// Where a run goes.
 pub trait Placement {
+  /// A run that takes its turn here through `here`, which stands it in this machine's line under the race it is
+  /// handed, and may wait elsewhere meanwhile: the exit code it ended with there, or none where `here` ran it.
+  /// `here` may be called again, with a new race, where the run came back. A placement that moves no waiting run
+  /// places it as `place` does, before it stands.
+  fn place_moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<u8> {
+    let ended = self.place(ask);
+
+    if ended.is_none() {
+      here(&Race::default());
+    }
+
+    ended
+  }
+
   /// The exit code the run ended with where it ran elsewhere, or none where it runs here.
   fn place(&self, ask: &PlaceAsk<'_>) -> Option<u8>;
 
@@ -296,13 +310,17 @@ pub fn machine_loaded(env: &Env) -> Option<Closed> {
 
 /// How full a lane of this machine stands for a run choosing between machines (docs/boundary.md,
 /// 「Placement」): its seats held and its waiters, beside its seats, the calm seats among them while the machine
-/// is calm; none where the machine is loaded, which takes no run wherever it stands.
+/// is calm, and the memory a command starting now may take; none where the machine is loaded, which takes no
+/// run wherever it stands.
 pub fn lane_fill(env: &Env, lane: Lane) -> Option<Fill> {
   if machine_loaded(env).is_some() {
     return None;
   }
 
-  Some(lane_taken(env, lane))
+  Some(Fill {
+    memory: Some(spare_bytes(env)),
+    ..lane_taken(env, lane)
+  })
 }
 
 /// How full a lane of this machine stands, loaded or not: its seats held and its waiters, beside its seats.
@@ -312,14 +330,17 @@ pub fn lane_taken(env: &Env, lane: Lane) -> Fill {
   Fill {
     taken: lane_seats_held(&lock) + read_queue(&lock).waiting.len(),
     seats: lane.seats(env),
+    memory: None,
   }
 }
 
-/// How full a lane stands: the seats held and the runs waiting for one, and its seats.
+/// How full a lane stands: the seats held and the runs waiting for one, its seats, and the bytes a command
+/// starting now may take, none where that is not told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fill {
   pub taken: usize,
   pub seats: usize,
+  pub memory: Option<u64>,
 }
 
 impl Fill {
@@ -328,19 +349,25 @@ impl Fill {
     self.taken < self.seats
   }
 
-  /// The line `status --fill` answers: the two numbers, taken first.
+  /// The line `status --fill` answers: taken first, then the seats, then the bytes where they are told.
   pub fn said(&self) -> String {
-    format!("{} {}", self.taken, self.seats)
+    let memory = self.memory.map_or_else(String::new, |bytes| format!(" {bytes}"));
+
+    format!("{} {}{memory}", self.taken, self.seats)
   }
 
   /// A fill read back off that line; none where it does not read.
   pub fn read(line: &str) -> Option<Self> {
-    let mut numbers = line.split_whitespace().map(str::parse::<usize>);
+    let mut words = line.split_whitespace();
+    let taken = words.next()?.parse().ok()?;
+    let seats = words.next()?.parse().ok().filter(|seats| *seats > 0)?;
+    let memory = words.next().and_then(|bytes| bytes.parse().ok());
 
-    match (numbers.next(), numbers.next()) {
-      (Some(Ok(taken)), Some(Ok(seats))) if seats > 0 => Some(Self { taken, seats }),
-      _ => None,
-    }
+    Some(Self {
+      taken,
+      seats,
+      memory,
+    })
   }
 
   /// Whether this lane stands less full than `other`, each read as its share of its own seats: the share

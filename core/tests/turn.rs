@@ -11,6 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::memory_gate::PeakRecord;
+use bmo_testbed_core::placement::{LOADED_VARIABLE, lane_fill};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::own_process_mark;
@@ -1117,4 +1118,23 @@ fn a_waiter_whose_run_went_to_the_other_side_leaves_no_seat_and_no_ticket() {
   assert!(queue_tickets(&lock).is_empty());
   assert!(read_queue(&lock).holders.is_empty());
   assert!(take_turn(&ask(&lock, seated(1, 0))).had());
+}
+
+#[test]
+fn a_lane_tells_no_bound_on_memory_only_while_no_command_holds_a_seat() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let mut env = machine(&lock, 2);
+
+  env.insert(SEAT_FREE_VARIABLE.to_owned(), "1".to_owned());
+  env.insert(LOADED_VARIABLE.to_owned(), "1000000".to_owned());
+
+  let memory = || lane_fill(&env, Lane::Wide).and_then(|fill| fill.memory).expect("a figure is told");
+
+  assert_eq!(memory(), u64::MAX);
+
+  let holder = take_turn(&of_command(&lock, env.clone(), "/checkout", "a check"));
+
+  assert!(holder.had());
+  assert!(memory() < u64::MAX);
 }

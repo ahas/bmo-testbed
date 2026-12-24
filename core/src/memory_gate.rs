@@ -352,14 +352,7 @@ impl Caller<'_> {
     for (at, line) in lines.iter().enumerate() {
       let tickets = queue_tickets(&line.path);
 
-      for ticket in tickets.iter().filter(|ticket| ticket.seated) {
-        let expected = entry_of(ticket).and_then(|entry| entry.expected_bytes);
-
-        seated.entry(ticket.pid).or_default().push(Seated {
-          expected,
-          short: line.short,
-        });
-      }
+      seat(&mut seated, line.short, &tickets);
 
       // A lock handed to the caller is its own line, the only one read.
       if self.path.is_none() && at != own {
@@ -369,17 +362,7 @@ impl Caller<'_> {
       }
     }
 
-    let processes: Vec<(Vec<Seated>, u64)> = seated
-      .into_iter()
-      .map(|(pid, seats)| {
-        let resident = std::iter::once(pid)
-          .chain(descendants_of(pid))
-          .map(|pid| process_bytes(pid, &RESIDENT_FIELDS))
-          .sum();
-
-        (seats, resident)
-      })
-      .collect();
+    let processes = with_resident(seated);
     let all = running(&processes, floor, false);
 
     readings.held = all.held;
@@ -394,6 +377,59 @@ impl Caller<'_> {
 
     judge(&readings)
   }
+}
+
+// The seats a line's tickets hold, by the process holding them.
+fn seat(seated: &mut BTreeMap<i64, Vec<Seated>>, short: bool, tickets: &[QueueTicket]) {
+  for ticket in tickets.iter().filter(|ticket| ticket.seated) {
+    let expected = entry_of(ticket).and_then(|entry| entry.expected_bytes);
+
+    seated.entry(ticket.pid).or_default().push(Seated { expected, short });
+  }
+}
+
+// Each process's seats beside what its tree holds resident.
+fn with_resident(seated: BTreeMap<i64, Vec<Seated>>) -> Vec<(Vec<Seated>, u64)> {
+  seated
+    .into_iter()
+    .map(|(pid, seats)| {
+      let resident = std::iter::once(pid)
+        .chain(descendants_of(pid))
+        .map(|pid| process_bytes(pid, &RESIDENT_FIELDS))
+        .sum();
+
+      (seats, resident)
+    })
+    .collect()
+}
+
+/// The bytes a command starting on this machine now may take: what is available less what the running ones
+/// still have to take, none while the machine thrashes, and no bound, `u64::MAX`, where no command holds a
+/// seat, the gate is off or the machine gives no reading.
+pub fn spare_bytes(env: &Env) -> u64 {
+  let floor = seat_free_bytes(env);
+
+  if floor == 0 {
+    return u64::MAX;
+  }
+
+  let mut seated = BTreeMap::new();
+
+  for line in lines(env) {
+    seat(&mut seated, line.short, &queue_tickets(&line.path));
+  }
+
+  let all = running(&with_resident(seated), floor, false);
+
+  if !all.held {
+    return u64::MAX;
+  }
+
+  if memory_pressure().is_some_and(|percent| percent >= LANES.memory_gate.thrashing_percent as f64) {
+    return 0;
+  }
+
+  machine_available_bytes().map_or(u64::MAX, |available| available.saturating_sub(all.remaining))
 }
 
 // The first waiter of a line that has a seat free for it, with where it stands; one that may be passed for want

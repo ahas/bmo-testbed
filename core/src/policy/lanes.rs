@@ -57,6 +57,15 @@ pub struct ConnectionNumbers {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct MoverNumbers {
+  pub after_seconds: u64,
+  pub every_seconds: u64,
+  pub rest_seconds: u64,
+  pub head_start_seconds: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MemoryGateNumbers {
   pub look_seconds: u64,
   pub kept_peaks: usize,
@@ -190,6 +199,9 @@ pub struct PlacedWords {
   pub set_kept: String,
   pub turn_came: String,
   pub go: String,
+  pub bench_busy: String,
+  pub stayed: String,
+  pub stayed_unready: String,
   pub go_unheard: String,
   pub reached_there: String,
 }
@@ -288,6 +300,7 @@ pub struct Lanes {
   pub connection: ConnectionNumbers,
   pub memory_limits: MemoryLimitNumbers,
   pub memory_gate: MemoryGateNumbers,
+  pub mover: MoverNumbers,
   pub short_runs: ShortRunNumbers,
   pub waiting: WaitingWords,
   pub entry: EntryWords,

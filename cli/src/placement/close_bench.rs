@@ -268,7 +268,7 @@ impl MachinePlacement {
     for (checkout, purpose) in checkouts.iter().zip(&purposes) {
       let commit = super::git(checkout, &["rev-parse", "HEAD"]);
 
-      benches.push(self.made_ready(checkout, &commit, *purpose, apart, &shared_copies)?);
+      benches.push(self.laid_ready(checkout, &commit, *purpose, apart, &shared_copies)?);
     }
 
     let mut known: Vec<String> = Vec::new();

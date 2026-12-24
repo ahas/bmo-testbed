@@ -211,6 +211,7 @@ fn the_placed_run_is_running_once_the_far_side_says_its_turn_came() {
     "machine-2",
   );
   let bench = ReadyBench {
+    hold: None,
     path: dir.to_string_lossy().into_owned(),
     checkouts: Vec::new(),
     heads: Vec::new(),
@@ -571,6 +572,7 @@ fn racing(dir: &Path) -> (MachinePlacement, ReadyBench, PathBuf) {
   checkout(&repo, "testbed = 0\n");
 
   let bench = ReadyBench {
+    hold: None,
     path: repo.to_string_lossy().into_owned(),
     checkouts: Vec::new(),
     heads: Vec::new(),

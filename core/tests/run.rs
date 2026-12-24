@@ -10,7 +10,7 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::{LockWait, take_lock};
 use bmo_testbed_core::run::{RunAsk, TestbedResult, run_in_testbed};
 use bmo_testbed_core::silence::{HUNG_EXIT_CODE, Silence};
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TurnAsk, read_queue};
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, TurnAsk, read_queue};
 use bmo_testbed_core::witness::Unwitnessed;
 
 use crate::stand::{gone_harness, short};
@@ -43,7 +43,7 @@ fn ask<'a>(dir: &Path, command: &[&str], languages: &'a [&'static dyn Language])
 }
 
 fn run(ask: &RunAsk<'_>) -> TestbedResult {
-  run_in_testbed(ask).expect("the command runs")
+  run_in_testbed(ask, &Race::default()).expect("the command runs")
 }
 
 // The result line as the policy words it, the run's own seconds and log filled in.

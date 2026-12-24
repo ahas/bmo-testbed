@@ -19,14 +19,14 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::queue::now_ms;
-use bmo_testbed_core::turn::{Env, Lane, process_env};
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::deployment::DeployPlaces;
 use bmo_testbed_deploy::expansion::{
   deployment_running, expansion_tree, idle_build_target, remove_build_target,
 };
 use bmo_testbed_record::{Record, say_unwritten};
-use bmo_testbed_suite::cargo::{run_cargo, turn_name};
+use bmo_testbed_suite::cargo::{run_cargo, run_cargo_moving, turn_name};
 use bmo_testbed_suite::ceiling::{Ceiling, CeilingPlan, CeilingSetting, Enforcement, Keepers};
 use bmo_testbed_suite::crates::cargo_target_root;
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
@@ -66,9 +66,11 @@ pub fn cargo(words: &[String]) -> u8 {
       begun: None,
     };
 
-    if let Some(code) = placement_of(&env, &root).place(&ask) {
-      return code;
-    }
+    let mut ran = NOT_RUN_EXIT_CODE;
+    let ended =
+      placement_of(&env, &root).place_moving(&ask, &mut |race| ran = run_cargo_moving(&root, words, race));
+
+    return ended.unwrap_or(ran);
   }
 
   run_cargo(&root, words)

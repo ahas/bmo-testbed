@@ -19,7 +19,8 @@ use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::run::log_name;
 use bmo_testbed_core::silence::Silence;
-use bmo_testbed_core::turn::{self, Lane, NOT_RUN_EXIT_CODE, TestbedTurn, TurnAsk};
+use bmo_testbed_core::stop::Stop;
+use bmo_testbed_core::turn::{self, Lane, NOT_RUN_EXIT_CODE, Race, TestbedTurn, TurnAsk};
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 
 use crate::cargo::{HeldLock, cargo_verb_line};
@@ -57,6 +58,9 @@ pub struct SuiteAsk {
   /// Whether a unit that ran and failed runs once more as soon as it ends (docs/suite.md, 「What failed runs
   /// once more」).
   pub again: bool,
+  /// Settled for here once the run's turn is had; settled for another machine, nothing runs here and nothing
+  /// more is said.
+  pub race: Race,
 }
 
 /// Where a run keeps its record: the folder its own log goes under, the words it was asked with as one line,
@@ -216,6 +220,7 @@ pub fn ask_of(given: &SuiteWords, test: &Test) -> SuiteAsk {
       .collect(),
     record: None,
     again: false,
+    race: Race::default(),
   }
 }
 
@@ -437,16 +442,32 @@ pub fn run_saying(repo: &Repository, ask: &SuiteAsk, heard: &(dyn Fn(&str) + Syn
   // The machine's turn, before anything is timed: a run inside its caller's turn starts at once.
   let env = turn::process_env();
   let turn_command = if selected.is_none() { &SUITE.run.whole } else { &SUITE.run.selected };
-  let turn = turn::take_turn(&TurnAsk {
-    command: turn_command.clone(),
-    lane: Lane::Wide,
-    say,
-    path: None,
-    env: env.clone(),
-    checkout: root.to_string_lossy().into_owned(),
-    poll: None,
-    notice_seconds: None,
-  });
+  let turn = turn::take_turn_moving(
+    &TurnAsk {
+      command: turn_command.clone(),
+      lane: Lane::Wide,
+      say,
+      path: None,
+      env: env.clone(),
+      checkout: root.to_string_lossy().into_owned(),
+      poll: None,
+      notice_seconds: None,
+    },
+    &Stop::default(),
+    &ask.race,
+  );
+
+  // Gone to the other machine, whose run keeps its own log.
+  if matches!(turn, TestbedTurn::Moved { .. }) {
+    if let Some((path, _)) = &log {
+      let _ = std::fs::remove_file(path);
+    }
+
+    return SuiteEnded {
+      code: NOT_RUN_EXIT_CODE,
+      ..SuiteEnded::default()
+    };
+  }
 
   say(&fill_marks(&SUITE.lines.turn, &[("mark", &SUITE.lines.mark), ("words", &turn.words())]));
 

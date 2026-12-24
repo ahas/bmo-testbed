@@ -26,8 +26,8 @@ use axum::routing::{get, post};
 use bmo_testbed_cli::cargo::placed_disk;
 use bmo_testbed_cli::deploy::{PlacedGate, brings_testbed};
 use bmo_testbed_cli::placement::{
-  BenchFor, CACHE_MISSING_DIR, MACHINE_ENV_FILE, MachinePlacement, MachineSettings, MachineState, Ordered,
-  PlacementState, ReadyBench, STANDING_VARIABLE, machine_hook, reachable_remote,
+  BenchFor, CACHE_MISSING_DIR, MACHINE_ENV_FILE, MOVE_PACE_VARIABLE, MachinePlacement, MachineSettings,
+  MachineState, Ordered, PlacementState, ReadyBench, STANDING_VARIABLE, machine_hook, reachable_remote,
 };
 use bmo_testbed_core::declaration::Declaration;
 use bmo_testbed_core::events::Hook;
@@ -44,14 +44,14 @@ use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::run::begun_log;
 use bmo_testbed_core::turn::{
-  Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn, TurnAsk, lock_path, take_lane_turn,
+  Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn, TurnAsk, lock_path, read_queue, take_lane_turn,
 };
 use bmo_testbed_deploy::deployment::{BuildAsk, Gate, GateAsk, GateFault, Passed, none_earlier};
 use bmo_testbed_suite::prune::{HOUR_MS, PLACED_LOW_SENT_MARK_NAME};
 use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 
-use crate::stand::{Ran, ReceiverStand, checkout, git, install, ran, testbed, until};
+use crate::stand::{Ran, ReceiverStand, checkout, finished, git, install, ran, testbed, until};
 
 // A stand-in `ssh` that runs the line it is handed on this machine, past its options and its destination,
 // the way git and rsync hand it theirs; the far side is a machine no load makes loaded, so the load of the
@@ -95,6 +95,17 @@ fn settle(dir: &Path, ssh: &Path, destination: &str) {
     ),
   )
   .unwrap();
+}
+
+// The settings of `settle` naming the placed machine alone in the order, so a run is that machine's, never
+// waited for here too.
+fn settle_there(dir: &Path, ssh: &Path) {
+  settle(dir, ssh, "stand");
+
+  let file = dir.join("env/placement.toml");
+  let text = std::fs::read_to_string(&file).unwrap();
+
+  std::fs::write(&file, format!("{text}order = [\"machine-2\"]\n")).unwrap();
 }
 
 // A run of the binary in a checkout under the directory as the account's home, placed by the settings. The

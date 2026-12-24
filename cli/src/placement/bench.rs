@@ -13,7 +13,7 @@ use bmo_testbed_deploy::expansion::committed_tree;
 use serde::Deserialize;
 
 use super::connection::{PUSH_BROKE, RSYNC_BROKE, SSH_BROKE, connecting, tried};
-use super::{BENCH_BRANCH, MachineSettings, Slot, Stood, git_ignored};
+use super::{BENCH_BRANCH, BenchHold, MachineSettings, Slot, Stood, git_ignored};
 
 /// Where the caller's copy of its checkout stands on the placed machine.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -579,6 +579,8 @@ pub fn main_checkout_place(checkout: &Path) -> PathBuf {
 /// copied beside it, the heads of the committed trees laid beside it, none for a run's, and the folder of the
 /// bench the words run in, from its top, empty for the top itself.
 pub struct ReadyBench {
+  /// The hold on a run's bench, kept while it is used.
+  pub hold: Option<BenchHold>,
   pub path: String,
   pub checkouts: Vec<String>,
   pub heads: Vec<String>,

@@ -50,8 +50,10 @@ pub mod connection;
 mod far_log;
 mod far_release;
 pub mod git_ignored;
+mod hold;
 mod http;
 mod machine_hook;
+mod mover;
 mod outage;
 mod settings;
 mod shared_answer;
@@ -69,8 +71,10 @@ pub use close_bench::{Slot, close_here};
 use connection::{RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connect_pauses, connecting, tried};
 use far_log::{Copying, KeptThere, dropped};
 pub use far_release::{LiveRelease, MachineState, PLACED_TESTBED_LOCK, running_deploy_tree};
+pub use hold::BenchHold;
 pub use http::HttpPlacement;
 pub use machine_hook::{MACHINE_ENV_FILE, machine_hook, notice_hook};
+pub use mover::MOVE_PACE_VARIABLE;
 pub use outage::{OUTAGE_DIR, Outage, RELEASE_FAILED_DIR, ReleaseFailure};
 pub use settings::{FAR_UNIT_DIR, FarDisk, MachineSettings, Ordered, PLACEMENT_SETTINGS, PlacementState};
 use settings::{Mount, Mounts};
@@ -589,8 +593,16 @@ impl MachinePlacement {
     }
 
     match self.asked_lane(lane).closed {
-      None => Some(Fill { taken: 0, seats: 1 }),
-      Some(Closed::Seats) => Some(Fill { taken: 1, seats: 1 }),
+      None => Some(Fill {
+        taken: 0,
+        seats: 1,
+        memory: None,
+      }),
+      Some(Closed::Seats) => Some(Fill {
+        taken: 1,
+        seats: 1,
+        memory: None,
+      }),
       Some(Closed::Loaded(..)) => None,
     }
   }
@@ -615,7 +627,21 @@ impl MachinePlacement {
   /// Nothing is made ready where the testbed there is not the live testbed release.
   pub fn ready(&self, checkout: &Path, commit: &str, purpose: BenchFor<'_>) -> Result<ReadyBench, String> {
     self.live_there()?;
-    self.made_ready(checkout, commit, purpose, &[], &[])
+    self.laid_ready(checkout, commit, purpose, &[], &[])
+  }
+
+  // The bench made ready whoever else holds it.
+  fn laid_ready(
+    &self,
+    checkout: &Path,
+    commit: &str,
+    purpose: BenchFor<'_>,
+    benches: &[String],
+    set_copies: &[SharedCopy],
+  ) -> Result<ReadyBench, String> {
+    self
+      .made_ready(checkout, commit, purpose, benches, set_copies, false)?
+      .ok_or_else(|| fill_marks(&LANES.placed.bench_busy, &[("machine", self.settings.label())]))
   }
 
   // The checkout the registry finds the shared repository of a declaration by, with the place there it is known
@@ -643,7 +669,9 @@ impl MachinePlacement {
 
   // The bench made ready, the release there taken as already compared, no tree laid at or under a place
   // `benches` names: those are benches of their own, made ready beside it. `set_copies` are the shared copies
-  // every checkout of a set declares, known to the run beside this checkout's own.
+  // every checkout of a set declares, known to the run beside this checkout's own. A run's bench is held for as
+  // long as the answer is; with `or_stay`, none where others run in it at another state, and laid over all the
+  // same without.
   fn made_ready(
     &self,
     checkout: &Path,
@@ -651,7 +679,8 @@ impl MachinePlacement {
     purpose: BenchFor<'_>,
     benches: &[String],
     set_copies: &[SharedCopy],
-  ) -> Result<ReadyBench, String> {
+    or_stay: bool,
+  ) -> Result<Option<ReadyBench>, String> {
     // A bench of this machine takes its history from the push alone, with no remote to reach.
     let remote = if self.on_this_machine() { String::new() } else { reachable_remote(checkout) };
     // A deployment's bench lays the trees its commit's workspace names, never the checkout's working tree's
@@ -791,21 +820,55 @@ impl MachinePlacement {
       BenchFor::Run | BenchFor::Deployment(_) => Vec::new(),
     };
 
-    ready_bench(&self.settings.as_bench(path.clone()), &source)?;
+    let bench = self.settings.as_bench(path.clone());
+    let hold = if matches!(purpose, BenchFor::Run) {
+      let mut trees = self::stood(&source.trees);
+
+      trees.push(Stood::at(checkout, commit));
+
+      let state = hold::state_of(&trees, &source.laid);
+      let dir = self.data_root.join("locks");
+      let name = format!("bench-{}-{}", self.settings.label(), checkout_target_name(Path::new(&path)));
+      let asked = BenchHold::ask(&dir, &name, state.as_deref())
+        .map_err(|why| fill_marks(&LANES.placed.failed, &[("said", &why.to_string())]))?;
+
+      match asked {
+        hold::Asked::Alone(held) => {
+          ready_bench(&bench, &source)?;
+
+          if !held.laid(state.as_deref()) && or_stay {
+            return Ok(None);
+          }
+
+          Some(held)
+        }
+        hold::Asked::Shared(held) => Some(held),
+        hold::Asked::Busy(_) if or_stay => return Ok(None),
+        hold::Asked::Busy(other) => {
+          other.forget();
+          ready_bench(&bench, &source)?;
+          None
+        }
+      }
+    } else {
+      ready_bench(&bench, &source)?;
+      None
+    };
 
     if !purpose.open_files() {
       self.remove_stale_benches(checkout, commit, &path, &places);
       self.trees_stand(&places)?;
     }
 
-    Ok(ReadyBench {
+    Ok(Some(ReadyBench {
+      hold,
       path,
       checkouts,
       heads,
       within: String::new(),
       stood,
       close: matches!(purpose, BenchFor::Close(_)),
-    })
+    }))
   }
 
   // What the sweep's read of the compile cache costs (docs/boundary.md, 「The placed machine」): a machine
@@ -1334,7 +1397,7 @@ impl MachinePlacement {
   /// back.
   fn placed(&self, ask: &PlaceAsk<'_>, last: bool) -> Option<u8> {
     let heard = Arc::new(AtomicU64::new(0));
-    let went = standing(self.settings.label(), &heard, || self.placed_heard(ask, last, &heard));
+    let went = standing(self.settings.label(), &heard, &|| true, || self.placed_heard(ask, last, &heard));
 
     if went.is_some() {
       self.sweep_benches();
@@ -1353,35 +1416,45 @@ impl MachinePlacement {
     let checkout = if found.is_empty() { ask.cwd.clone() } else { PathBuf::from(found) };
     let placed = PlacedRun::stand(ask, &checkout, self.settings.label());
     let commit = git(&checkout, &["rev-parse", "HEAD"]);
-    let bench = match self.made_ready(&checkout, &commit, BenchFor::Run, &[], &[]) {
-      Ok(bench) => ReadyBench {
+    // Where this machine stands in the order too, a bench others run in at another state is not gone to.
+    let or_stay = self.settings.order().is_ok_and(|order| order.contains(&Ordered::Here));
+    let bench = match self.made_ready(&checkout, &commit, BenchFor::Run, &[], &[], or_stay) {
+      Ok(Some(bench)) => ReadyBench {
         within: place_in_checkout(&ask.cwd),
         ..bench
       },
+      Ok(None) => {
+        eprintln!("{}", fill_marks(&LANES.placed.bench_busy, &[("machine", self.settings.label())]));
+        return None;
+      }
       Err(said) => return self.passed_unready(&said),
     };
+    self.ended_there(&bench, &self.far_words(ask), Some(&placed), heard, &Stop::default())
+  }
+
+  // The words that run `ask` there: a verb of this binary, the suite's, as the same verb of the testbed there,
+  // anything else as a run of its own there.
+  fn far_words(&self, ask: &PlaceAsk<'_>) -> Vec<String> {
     let mut words = vec![self.settings.testbed.clone()];
 
-    // A verb of this binary, the suite's, runs as the same verb of the testbed there; anything else as a
-    // run of its own there.
     if ask.command.first().is_some_and(|first| first == BINARY) {
       words.extend(ask.command.iter().skip(1).cloned());
-    } else {
-      words.push("run".to_owned());
-
-      if ask.lane == Lane::Narrow {
-        words.push("--narrow".to_owned());
-      }
-
-      if let Some(adapter) = ask.adapter {
-        words.extend(["--adapter".to_owned(), adapter.to_owned()]);
-      }
-
-      words.push("--".to_owned());
-      words.extend(ask.command.iter().cloned());
+      return words;
     }
 
-    self.ended_there(&bench, &words, Some(&placed), heard, &Stop::default())
+    words.push("run".to_owned());
+
+    if ask.lane == Lane::Narrow {
+      words.push("--narrow".to_owned());
+    }
+
+    if let Some(adapter) = ask.adapter {
+      words.extend(["--adapter".to_owned(), adapter.to_owned()]);
+    }
+
+    words.push("--".to_owned());
+    words.extend(ask.command.iter().cloned());
+    words
   }
 
   // The words run in the bench: the code they ended with there, or none where the connection broke under them,
@@ -1436,7 +1509,8 @@ impl MachinePlacement {
   /// does.
   fn placed_set(&self, ask: &SetAsk<'_>, last: bool) -> Option<u8> {
     let heard = Arc::new(AtomicU64::new(0));
-    let went = standing(self.settings.label(), &heard, || self.placed_set_heard(ask, last, &heard));
+    let went =
+      standing(self.settings.label(), &heard, &|| true, || self.placed_set_heard(ask, last, &heard));
 
     if went.is_some() {
       self.sweep_benches();
@@ -1474,6 +1548,7 @@ impl MachinePlacement {
       Err(said) => return self.passed_unready(&said),
     };
     let knowing = |bench: &ReadyBench| ReadyBench {
+      hold: None,
       path: bench.path.clone(),
       checkouts: bench.checkouts.clone(),
       heads: vec![],
@@ -1515,11 +1590,20 @@ pub fn standing_every() -> Duration {
 }
 
 // `work`, a run placed on `machine`, done while a line says it still runs there at the end of every
-// `placed_standing_seconds` in which none of its output came back into `heard` (docs/testbed.md, 「A run on
-// another machine」).
-fn standing<T>(machine: &str, heard: &AtomicU64, work: impl FnOnce() -> T) -> T {
+// `placed_standing_seconds` in which none of its output came back into `heard`, where `runs_there` says it does
+// (docs/testbed.md, 「A run on another machine」).
+fn standing<T>(
+  machine: &str,
+  heard: &AtomicU64,
+  runs_there: &(dyn Fn() -> bool + Sync),
+  work: impl FnOnce() -> T,
+) -> T {
   let every = standing_every();
   let say = |seconds: u64| {
+    if !runs_there() {
+      return;
+    }
+
     eprintln!(
       "{}",
       fill_marks(&LANES.placed.still_running, &[("machine", machine), ("seconds", &seconds.to_string())])
@@ -1546,6 +1630,20 @@ pub fn path_from(from: &str, to: &str) -> String {
 }
 
 impl Placement for MachinePlacement {
+  fn place_moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<u8> {
+    if self.waits_on_both() {
+      return self.moving(ask, here);
+    }
+
+    let ended = self.place(ask);
+
+    if ended.is_none() {
+      here(&Race::default());
+    }
+
+    ended
+  }
+
   /// The run walks the order: it goes to the first machine that takes a run of its lane now, where a machine
   /// whose every seat is held or waited for takes one only from the last of the order, and a loaded machine
   /// takes none wherever it stands. A machine that does not take it passes the run on, and a run no machine

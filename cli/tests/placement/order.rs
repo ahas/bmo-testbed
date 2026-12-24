@@ -180,7 +180,7 @@ fn a_failing_log_kept_on_the_placed_machine_is_brought_here_and_named() {
     ),
     &ssh,
   );
-  settle(&dir, &ssh, "stand");
+  settle_there(&dir, &ssh);
   checkout(&repo, "testbed = 0\n");
 
   let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", "exit 1"]);
@@ -227,7 +227,7 @@ fn a_placed_run_s_own_log_is_brought_here_and_its_line_names_the_copy() {
     ),
     &ssh,
   );
-  settle(&dir, &ssh, "stand");
+  settle_there(&dir, &ssh);
   checkout(&repo, "testbed = 0\n");
 
   let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", "exit 1"]);
@@ -409,4 +409,245 @@ fn an_even_placement_goes_to_the_least_full_machine_of_its_order() {
     full.least_full(&placed_first, &here_env(dir.path(), false), Lane::Wide),
     Some(Ordered::Here)
   );
+}
+
+// A checkout and a placed machine whose lanes stand apart from this one's, of one seat each side, the order
+// naming both as `order` gives it, and a run looking there at a test's pace.
+struct Both {
+  _keep: tempfile::TempDir,
+  dir: PathBuf,
+  repo: PathBuf,
+}
+
+impl Both {
+  fn new(order: [&str; 2], ssh: &str) -> Self {
+    let keep = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(keep.path()).unwrap();
+    let repo = dir.join("repo");
+    let stand_in = dir.join("ssh");
+
+    install(ssh, &stand_in);
+    settle(&dir, &stand_in, "stand");
+
+    let file = dir.join("env/placement.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+
+    std::fs::write(&file, format!("{text}order = [\"{}\", \"{}\"]\n", order[0], order[1])).unwrap();
+    checkout(&repo, "testbed = 0\n");
+    Self {
+      _keep: keep,
+      dir,
+      repo,
+    }
+  }
+
+  fn here_lock(&self) -> PathBuf {
+    self.dir.join("testbed.lock")
+  }
+
+  fn far_lock(&self) -> PathBuf {
+    self.dir.join("far.lock")
+  }
+
+  fn marker(&self) -> PathBuf {
+    self.dir.join("marker")
+  }
+
+  fn ran_lines(&self) -> usize {
+    std::fs::read_to_string(self.marker()).map_or(0, |text| text.lines().count())
+  }
+
+  fn start(&self, line: &str, seat_free: &str) -> std::process::Child {
+    testbed(&self.repo, &self.dir, &["run", "--adapter", "plain", "--", "sh", "-c", line])
+      .env("HOME", &self.dir)
+      .env("BMO_TESTBED_SEATS", "1")
+      .env("BMO_TESTBED_SEAT_FREE_GB", seat_free)
+      .env(MOVE_PACE_VARIABLE, "50")
+      .spawn()
+      .expect("the binary starts")
+  }
+
+  fn marking(&self) -> String {
+    format!("echo ran >> {}", self.marker().display())
+  }
+
+  // When the answer the run keeps of the placed machine was asked for.
+  fn looked_at(&self) -> Option<i64> {
+    let text = std::fs::read(self.dir.join("testbed/placed-state/machine-2-wide.json")).ok()?;
+
+    serde_json::from_slice::<Value>(&text).ok()?["seen"]["asked_at"].as_i64()
+  }
+
+  // Waited until the placed machine has been asked twice more, so one look was acted on in full.
+  fn looks_again(&self) {
+    for _ in 0..2 {
+      let before = self.looked_at();
+
+      until("a look at the placed machine", || self.looked_at() != before, Duration::from_secs(60));
+    }
+  }
+
+  fn running_there(&self) -> String {
+    let bench = self.dir.join("bench/repo");
+
+    fill_marks(&LANES.placed.running, &[("machine", "machine-2"), ("bench", &bench.to_string_lossy())])
+  }
+}
+
+// The stand-in `ssh` with the far side's turns at a lock of their own, `first` run on each line before it.
+fn far_apart(first: &str) -> String {
+  SSH.replace(
+    "exec sh -c",
+    &format!("{first}\nexport BMO_TESTBED_LOCK=\"$BMO_DATA_DIR/far.lock\"; exec sh -c"),
+  )
+}
+
+// "a waiting run moves once a seat is free on the placed machine, and runs there once"
+#[test]
+fn a_run_waiting_here_moves_once_the_placed_machine_has_a_seat_and_runs_there_once() {
+  let both = Both::new([&LANES.placed.here, "machine-2"], &far_apart(""));
+  let here = holding(&both.here_lock(), Lane::Wide);
+  let far = holding(&both.far_lock(), Lane::Wide);
+  let run = both.start(&both.marking(), "0");
+
+  both.looks_again();
+  assert_eq!(both.ran_lines(), 0);
+  drop(far);
+
+  let done = finished(run);
+
+  drop(here);
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(done.err.contains(&both.running_there()), "{}", done.err);
+  assert_eq!(both.ran_lines(), 1);
+}
+
+// "the run stays where the placed machine's memory is short of what it needs"
+#[test]
+fn a_run_stays_here_where_the_placed_machine_is_short_of_memory() {
+  let short = far_apart("case \"$*\" in *\"status --fill\"*) echo '0 1 1000'; exit 0 ;; esac");
+  let both = Both::new([&LANES.placed.here, "machine-2"], &short);
+  let here = holding(&both.here_lock(), Lane::Wide);
+  let run = both.start(&both.marking(), "1");
+
+  both.looks_again();
+  assert_eq!(both.ran_lines(), 0);
+  drop(here);
+
+  let done = finished(run);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(!done.err.contains(&both.running_there()), "{}", done.err);
+  assert_eq!(both.ran_lines(), 1);
+}
+
+// "one seat there takes one of two waiters"
+#[test]
+fn one_seat_on_the_placed_machine_takes_one_of_two_waiting_runs() {
+  let both = Both::new([&LANES.placed.here, "machine-2"], &far_apart(""));
+  let here = holding(&both.here_lock(), Lane::Wide);
+  let far = holding(&both.far_lock(), Lane::Wide);
+  let release = both.dir.join("release");
+  let line = |name: &str| {
+    format!(
+      "{}; while [ ! -e {} ]; do sleep 0.02; done; : {name}",
+      both.marking(),
+      release.display()
+    )
+  };
+  let runs = [both.start(&line("a"), "0"), both.start(&line("b"), "0")];
+
+  // Both stand here before the seat there frees, so the looks alone hand it out.
+  until(
+    "both waiting here",
+    || read_queue(&both.here_lock()).waiting.len() == 2,
+    Duration::from_secs(60),
+  );
+  drop(far);
+  until("one run there", || both.ran_lines() == 1, Duration::from_secs(60));
+  both.looks_again();
+  assert_eq!(both.ran_lines(), 1);
+  drop(here);
+  until("the other here", || both.ran_lines() == 2, Duration::from_secs(60));
+  std::fs::write(&release, "").unwrap();
+
+  let done = runs.map(finished);
+
+  assert!(done.iter().all(|one| one.code == 0));
+  assert_eq!(done.iter().filter(|one| one.err.contains(&both.running_there())).count(), 1);
+  assert_eq!(both.ran_lines(), 2);
+}
+
+// "where the placed machine is full the run starts here as soon as a seat frees"
+#[test]
+fn a_run_first_for_a_full_placed_machine_starts_here_once_a_seat_frees() {
+  let both = Both::new(["machine-2", &LANES.placed.here], &far_apart(""));
+  let here = holding(&both.here_lock(), Lane::Wide);
+  let far = holding(&both.far_lock(), Lane::Wide);
+  let run = both.start(&both.marking(), "0");
+
+  both.looks_again();
+  drop(here);
+
+  let done = finished(run);
+
+  drop(far);
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(!done.err.contains(&both.running_there()), "{}", done.err);
+  assert_eq!(both.ran_lines(), 1);
+}
+
+// "a run whose connection breaks once it went there starts again here, once"
+#[test]
+fn a_run_whose_connection_breaks_after_it_went_runs_here_once() {
+  let breaks = far_apart(&format!(
+    "case \"$*\" in *\" placed \"*) echo \"{}\" >&2; read go; : > \"$BMO_DATA_DIR/broke\"; exit 255 ;; esac",
+    LANES.placed.turn_came
+  ));
+  let both = Both::new(["machine-2", &LANES.placed.here], &breaks);
+  // The seat here is held until the connection has broken, so the run goes there first.
+  let here = holding(&both.here_lock(), Lane::Wide);
+  let run = both.start(&both.marking(), "0");
+
+  until("the connection broken", || both.dir.join("broke").exists(), Duration::from_secs(60));
+  drop(here);
+
+  let done = finished(run);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+
+  let broke = fill_marks(&LANES.placed.broke_passed_on, &[("machine", "machine-2")]);
+
+  assert!(done.err.contains(&broke), "{}", done.err);
+  assert_eq!(both.ran_lines(), 1);
+}
+
+// "a run whose checkout holds a file `local_files` names is not moved"
+#[test]
+fn a_run_holding_a_local_file_waits_here_though_the_placed_machine_has_a_seat() {
+  let both = Both::new([&LANES.placed.here, "machine-2"], &far_apart(""));
+
+  std::fs::write(
+    both.repo.join("testbed.toml"),
+    "testbed = 0\n\n[runner]\nlocal_files = [\"local.env\"]\n",
+  )
+  .unwrap();
+  std::fs::write(both.repo.join("local.env"), "here").unwrap();
+
+  let here = holding(&both.here_lock(), Lane::Wide);
+  let run = both.start(&both.marking(), "0");
+
+  until(
+    "waiting here",
+    || !read_queue(&both.here_lock()).waiting.is_empty(),
+    Duration::from_secs(60),
+  );
+  assert_eq!(both.looked_at(), None);
+  drop(here);
+
+  let done = finished(run);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(!done.err.contains(&both.running_there()), "{}", done.err);
+  assert_eq!(both.ran_lines(), 1);
 }

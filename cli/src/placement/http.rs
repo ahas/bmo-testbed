@@ -157,6 +157,6 @@ impl Placement for HttpPlacement {
     let heard = AtomicU64::new(0);
 
     // The endpoint names the machine only once it answers, so the line names the endpoint.
-    standing(&self.endpoint, &heard, || runtime.block_on(self.placed(ask, &heard)))
+    standing(&self.endpoint, &heard, &|| true, || runtime.block_on(self.placed(ask, &heard)))
   }
 }
