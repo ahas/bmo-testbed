@@ -22,7 +22,7 @@ impl Stand {
     let gate = scratch.path().join("gate");
     let wrapper = place_wrapper(&gate);
 
-    install("#!/bin/sh\necho call >>\"$CALLS\"\nexec \"$@\"\n", &scratch.path().join("sccache"));
+    install("#!/bin/bash -p\necho call >>\"$CALLS\"\nexec \"$@\"\n", &scratch.path().join("sccache"));
 
     Self {
       scratch,
@@ -31,15 +31,22 @@ impl Stand {
     }
   }
 
-  // A compiler call through the wrapper, `script` standing in for the compiler. The wrapper is read by `sh`,
-  // since executing a file this process has just written can be refused as busy.
+  // A compiler call through the wrapper, `script` standing in for the compiler. The wrapper is handed to the
+  // shell its first line names, since executing a file this process has just written can be refused as busy.
   fn compile(&self, script: &str) -> Command {
+    self.compiler(&["sh", "-c", script])
+  }
+
+  fn compiler(&self, line: &[&str]) -> Command {
     let path = std::env::var("PATH").unwrap();
-    let mut command = Command::new("sh");
+    let text = std::fs::read_to_string(&self.wrapper).unwrap();
+    let mut shell = text.lines().next().unwrap().strip_prefix("#!").unwrap().split_whitespace();
+    let mut command = Command::new(shell.next().unwrap());
 
     command
+      .args(shell)
       .arg(&self.wrapper)
-      .args(["sh", "-c", script])
+      .args(line)
       .env("PATH", format!("{}:{path}", self.scratch.path().display()))
       .env("CALLS", self.scratch.path().join("calls"));
     command
@@ -140,5 +147,26 @@ fn the_wrapper_is_an_executable_under_the_caches_name_and_is_not_written_again_w
 
   std::fs::write(&stand.wrapper, "stale").unwrap();
   place_wrapper(&stand.gate);
-  assert!(std::fs::read_to_string(&stand.wrapper).unwrap().starts_with("#!/bin/sh"));
+  assert!(std::fs::read_to_string(&stand.wrapper).unwrap().starts_with("#!"));
+}
+
+// Cargo names a test's binary `CARGO_BIN_EXE_<name>`, hyphens and all, and `env!` reads it from the compiler.
+#[test]
+fn a_variable_no_shell_can_name_reaches_the_compiler_through_the_cache_and_past_it() {
+  let stand = Stand::new();
+
+  for cached in [true, false] {
+    let closed = (!cached).then(|| close_gate(&stand.gate, BOUND).unwrap());
+
+    stand.compiles_until(cached);
+
+    let compiled = stand
+      .compiler(&["env"])
+      .env("CARGO_BIN_EXE_a-b", "built")
+      .output()
+      .unwrap();
+
+    assert!(String::from_utf8_lossy(&compiled.stdout).lines().any(|line| line == "CARGO_BIN_EXE_a-b=built"));
+    drop(closed);
+  }
 }
