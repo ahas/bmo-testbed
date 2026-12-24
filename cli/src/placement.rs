@@ -1017,7 +1017,7 @@ impl MachinePlacement {
 
         (status.ok().and_then(|status| status.code()), kept)
       },
-      |(code, kept)| *code == Some(255) && !kept.reached.load(Ordering::Relaxed),
+      |(code, kept)| *code == Some(255) && !kept.reached.load(Ordering::Relaxed) && !stop.raised(),
     );
     let end = match code {
       // 255 is `ssh`'s own: the connection broke or was never made.
