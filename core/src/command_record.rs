@@ -7,7 +7,6 @@ use std::time::{Duration, SystemTime};
 
 use crate::declaration::Repository;
 use crate::digest::digest_of;
-use crate::policy::lanes::LANES;
 use crate::turn::Env;
 use crate::verb::data_root_of;
 
@@ -42,9 +41,9 @@ impl CommandKey {
   }
 }
 
-/// A record written whole in place of the one before, and the records beside it no run has written for the
-/// policy's days taken away.
-pub(crate) fn keep_record(file: &Path, text: &str) {
+/// A record written whole in place of the one before, and the records beside it no run has written for
+/// `keep_days` days taken away.
+pub fn keep_record(file: &Path, text: &str, keep_days: u64) {
   static WRITES: AtomicU64 = AtomicU64::new(0);
 
   let Some(dir) = file.parent() else { return };
@@ -55,11 +54,11 @@ pub(crate) fn keep_record(file: &Path, text: &str) {
     .and_then(|()| std::fs::write(&written, text))
     .and_then(|()| std::fs::rename(&written, file));
 
-  prune(dir, SystemTime::now());
+  prune(dir, keep_days, SystemTime::now());
 }
 
-fn prune(dir: &Path, now: SystemTime) {
-  let keep = Duration::from_secs(LANES.memory_gate.keep_days * 24 * 60 * 60);
+fn prune(dir: &Path, keep_days: u64, now: SystemTime) {
+  let keep = Duration::from_secs(keep_days * 24 * 60 * 60);
 
   for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
     let old = entry

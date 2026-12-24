@@ -682,6 +682,11 @@
   repository a consumer's build reads stands as a worktree at its own path below it. Every registered
   checkout's main is fetched first, the turn of the wide lane is had next and the folder is taken inside it, so
   a check waiting for its turn holds no folder; the consumers are then selected anew.
+- **A consumer already checked as it stands is not built again.** A consumer that builds leaves a pass under
+  `testbed/consumer-passes/`, which stands for 7 days while all of this is the same: where it and every
+  repository its build reads stand and the whole tree of each, the changed repositories' locks, the shared
+  versions its declaration holds it to, the toolchain and the testbed's version. No failure leaves a pass.
+  Where every consumer has one, no turn and no folder is taken.
 - **Each consumer's lock is mended first:** path packages and dependency entries follow the manifests, a
   package may enter or leave, one that enters takes a version the changed repositories' locks hold, and no
   locked registry or git package moves. A mended lock is said on one line and holds to the shared versions

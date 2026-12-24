@@ -34,9 +34,10 @@ use bmo_testbed_suite::quick::shared_versions_check;
 use bmo_testbed_suite::static_check::OwnPackages;
 
 use crate::close_line::{lines_to_take, take_lines};
+use crate::consumer_passes::Passes;
 use crate::removed_names::check_removed_names;
 
-const LOCK: &str = "Cargo.lock";
+pub(crate) const LOCK: &str = "Cargo.lock";
 
 /// What the consumer check came to: the code it ends with, and the lines that close it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -180,9 +181,24 @@ fn consumers_of(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
     });
   }
 
+  let passes = Passes::of(ask.changed, &reached, ask.data_root, ask.env);
+
+  if reached.consumers.iter().all(|one| passes.covers(&one.name)) {
+    in_reading_order(reached.consumers).iter().for_each(|one| say_already(ask, &one.name));
+
+    return Ok(ConsumersChecked {
+      code: 0,
+      lines: notices,
+    });
+  }
+
   let names: Vec<&str> = reached.consumers.iter().map(|one| one.name.as_str()).collect();
 
   checked_in_turn(ask, &selected, &names, notices)
+}
+
+fn say_already(ask: &ConsumerAsk<'_>, name: &str) {
+  (ask.say)(&fill_marks(&DEPENDENTS.consumers.already_passed, &[("name", name)]));
 }
 
 // What a turn had stands on: the consumers laid in a folder of the pool, or the answer where none is built.
@@ -261,7 +277,10 @@ fn ready<'a>(
 
     notices = told_unread(&reached.unread, ask.changed)?;
 
-    let laid = Laid::new(ask, reached, folder);
+    let passes = Passes::of(ask.changed, &reached, ask.data_root, ask.env);
+    let mut laid = Laid::new(ask, reached, folder);
+
+    laid.passes = passes;
 
     if !laid.consumers.is_empty() {
       laid.open()?;
@@ -445,6 +464,8 @@ struct Laid<'a> {
   log: PathBuf,
   sources: Vec<Source>,
   consumers: Vec<Consumer>,
+  // What the change check skips and keeps; empty where only the locks are mended.
+  passes: Passes,
   // Whether a consumer's tree could not be laid, which is a check that could not be made.
   unmade: AtomicBool,
 }
@@ -482,6 +503,7 @@ impl<'a> Laid<'a> {
       log,
       sources,
       consumers: in_reading_order(reached.consumers),
+      passes: Passes::default(),
       unmade: AtomicBool::new(false),
     }
   }
@@ -790,6 +812,13 @@ impl<'a> Laid<'a> {
         continue;
       }
 
+      // Looked at again here: another check may have built it while this one waited.
+      if self.passes.covers(&consumer.name) {
+        say_already(self.ask, &consumer.name);
+        outcomes.insert(consumer.name.clone(), Outcome::Passed);
+        continue;
+      }
+
       // The check has failed already, so nothing more is built; a reader of what failed is still told.
       if outcomes.values().any(|one| matches!(one, Outcome::Failed(_))) {
         continue;
@@ -797,6 +826,7 @@ impl<'a> Laid<'a> {
 
       match self.attempt(consumer, turn) {
         Ok(outcome @ Outcome::Passed) => {
+          self.passes.keep(&consumer.name);
           (self.ask.say)(&fill_marks(&words.passed, &[("name", &consumer.name)]));
           outcomes.insert(consumer.name.clone(), outcome);
         }
@@ -1133,7 +1163,7 @@ impl Laid<'_> {
 }
 
 // What a git command in `at` printed, or why it failed.
-fn git_said(at: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git_said(at: &Path, args: &[&str]) -> Result<String, String> {
   let line: Vec<String> = std::iter::once("git").chain(args.iter().copied()).map(str::to_owned).collect();
   let ran = run_quiet(&line, Some(at));
 

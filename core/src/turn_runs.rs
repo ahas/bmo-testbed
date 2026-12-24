@@ -73,7 +73,7 @@ impl TurnRuns {
     };
 
     if let Ok(text) = serde_json::to_string(&kept) {
-      keep_record(&self.file, &text);
+      keep_record(&self.file, &text, LANES.memory_gate.keep_days);
     }
   }
 }

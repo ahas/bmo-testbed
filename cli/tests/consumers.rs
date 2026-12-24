@@ -577,3 +577,35 @@ fn checks_of_two_changes_build_side_by_side() {
     assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   }
 }
+
+#[test]
+fn content_that_passed_is_not_built_again_and_a_failure_is_never_kept() {
+  let (_held, dir) = scratch();
+  let base = machine(&dir);
+  let added = format!("{POINT}\npub fn added() {{}}\n");
+
+  changed(&dir, "used/src/lib.rs", &added);
+
+  let first = checked(&dir, &base);
+
+  assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+
+  // Another commit holding the same content.
+  changed(&dir, "used/src/lib.rs", &added);
+
+  let again = checked(&dir, &base);
+
+  assert_eq!(again.code, 0, "{}\n{}", again.out, again.err);
+  for name in ["app", "front"] {
+    assert!(again.out.contains(&format!("consumers: ok {name}, already checked")), "{}", again.out);
+  }
+
+  changed(&dir, "used/src/lib.rs", WIDER);
+
+  for _ in 0..2 {
+    let broken = checked(&dir, &base);
+
+    assert_eq!(broken.code, 1, "{}\n{}", broken.out, broken.err);
+    assert!(broken.out.contains("check FAILED: app: does not build"), "{}", broken.out);
+  }
+}

@@ -55,7 +55,7 @@ impl PeakRecord {
 
     let past = peaks.len().saturating_sub(LANES.memory_gate.kept_peaks);
 
-    keep_record(&self.file, &serde_json::json!(peaks[past..]).to_string());
+    keep_record(&self.file, &serde_json::json!(peaks[past..]).to_string(), LANES.memory_gate.keep_days);
   }
 }
 

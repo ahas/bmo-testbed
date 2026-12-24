@@ -28,10 +28,13 @@ no_repository = "{manifest} names {name} by a path that stands in no git reposit
 lock = "consumers.lock"
 holder = "consumer check"
 fetch_at_once = 8
+# How long a consumer's pass stands for the same content.
+pass_days = 7
 open = "consumers: checking that {count} repositories still build: {names}"
 waiting = "consumers: still waiting for a consumers folder to be free"
 fetch_failed = "consumers: {name}: its remote could not be fetched, so its main is read as this machine holds it: {why}"
 passed = "consumers: ok {name}"
+already_passed = "consumers: ok {name}, already checked as it stands"
 standing = "consumers: {name} still building ({seconds}s so far)"
 unread = "notice: consumers: {path} could not be read, so what builds on it is not all known: {why}"
 skipped = "notice: consumers: {name} not built, since it reads {reads}, which does not build"
