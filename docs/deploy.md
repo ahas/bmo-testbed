@@ -303,7 +303,7 @@
 | `bmo-check.slice` | Every check step's fence, `bmo-check-<pid>-<n>.scope` (`docs/checks.md`, 「The static check」) |
 | `bmo-deploy.slice` | Every deployment's unit, `bmo-deploy-<stamp>-<call>` (「Where a deployment runs」) |
 | `bmo-suite.slice` | A suite run's fence, `bmo-suite-<pid>.scope`, the daily whole run's unit, `bmo-full-suite-<stamp>`, the nightly round's, `bmo-nightly-suites` started by its timer and `bmo-nightly-suites-<stamp>` started by hand, and the test server, `bmo-test-postgres` (`docs/suite.md`) |
-| `bmo-upkeep.slice` | The prune of the Cargo build directory, `bmo-cargo-prune` (「The Cargo build directory」), and the merging of identical files, `bmo-dedupe` (`docs/dedupe.md`) |
+| `bmo-upkeep.slice` | The prune of the Cargo build directory, `bmo-cargo-prune` (「The Cargo build directory」), the merging of identical files, `bmo-dedupe` (`docs/dedupe.md`), and the compile cache's server, `sccache`, with its check, `bmo-compile-cache` (「The compile cache」) |
 
 - **A slice whose file is not installed yet still takes its units:** the user service manager makes a
   slice that is named but has no file, so a unit started before the deployment that links the file runs
@@ -1399,11 +1399,8 @@ flowchart TD
   incremental state, which is every dependency from a registry, and passes the workspace's own crates
   through. A caller that names `RUSTC_WRAPPER` keeps its own, a machine without the program builds as it
   always did, and one without `flock` names the program itself. The cache is the program's own, in its own
-  directory and under its own size limit; each checkout's directory still holds the units its builds stand
-  on.
-- **The cache's server can be restarted under running builds** through the gate the wrapper stands in:
-  while it is closed a compile starting runs without the cache, and a closing waits for the compiles going
-  through the cache to end, giving up with the gate open where they do not within its wait.
+  directory and under its own size limit (「The compile cache」); each checkout's directory still holds the
+  units its builds stand on.
 - **Every build goes through the Cargo verb,** which sets the build directory for whatever checkout it
   runs in, a scratch clone as much as a repository of the umbrella. A build typed outside the verb,
   plain `cargo`, lands in the checkout's own `target/` and shares nothing; such a `target/` is a
@@ -1670,3 +1667,21 @@ flowchart TD
   directories it removed, by their deploy roots, about how much disk they held, and each one it could not
   remove with why; then what the trim said, or why it did not run; then, where the settings name a placed
   machine, the free space of each path read there, with the drive holding it, against the floor.
+
+## The compile cache
+
+- **The server is a user unit of this repository's,** `sccache.service`, linked by every deployment and
+  restarted by none. It keeps what it cached in `~/.local/share/bmo/compile-cache`, which an emptying of
+  `~/.cache` leaves and no backup or dedupe set takes. A machine's `env/testbed.env` may name its own
+  size.
+- **The server can be restarted under running builds** through the gate the wrapper stands in: while it is
+  closed a compile starting runs without the cache, and a closing waits for the compiles going through the
+  cache to end, giving up with the gate open where they do not within its wait.
+- **A cache that runs and stores nothing is found by using it.** `bmo-testbed compile-cache`, run by
+  `bmo-compile-cache.timer` every two minutes here and on the placed machine, asks for the unit, for the
+  server's statistics and folder, and has a compile no earlier one matches stored and then found again.
+- **It restarts the server behind the gate:** at once where the unit is not running or the server keeps
+  another folder, else where the check fails twice. Where running compiles do not end within its wait the
+  server is left running.
+- **What a restart does not bring back is told once:** `compile-cache-broken` (`docs/boundary.md`,
+  「Events」), and not again until a run finds the cache healthy.

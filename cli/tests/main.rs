@@ -3,6 +3,7 @@ mod check;
 mod classify;
 mod close_bench;
 mod close_line;
+mod compile_cache;
 mod console;
 mod consumers;
 mod dedupe;

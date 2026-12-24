@@ -933,6 +933,20 @@ bmo-testbed dedupe [--dry-run]
   line; 1 where any failed, the rest done all the same; 2 where the settings file does not read; and 75
   where another run holds the lock.
 
+### `compile-cache`
+
+```
+bmo-testbed compile-cache
+```
+
+- Probes the compile cache builds share and restarts its server where it stores or finds nothing
+  (`docs/deploy.md`, 「The compile cache」). A timer runs it, so it is no noun of `bmo`'s.
+- Thin: one line saying the cache is healthy, was revived and after what, or is not brought back and why.
+  What stays broken is written to `testbed/compile-cache-broken` under the data root, which stands until a
+  run finds the cache healthy, and sent `compile-cache-broken` as it first stands.
+- Exits 0 where the cache is healthy or was revived, and where no `sccache` is on the search path, said in
+  one line; 1 where it stays broken; and 75 where another run holds the lock.
+
 ### `serve`
 
 ```
@@ -1052,7 +1066,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_ALLOW_UNSIGNED_ARTIFACTS` | `deploy --artifact` | Set to `1`, an artifact whose manifest carries no signature is deployed; any other value or none refuses it |
 | `HOME` | the acts that read a place under the home | The account's home. Read only where a place stands under it, each refusing on a line naming it where it is unset or empty: a declared, registry or nightly set path beginning `~/`, the data root where `BMO_DATA_DIR` names none, a placed machine's benches, the supervisor's unit directory where `XDG_CONFIG_HOME` names none and its units' `%h`, a deployment's unit directory likewise, the data backup, `pack`'s cache, `install` and `upgrade`. The toolchain's home is the password database's, and `HOME`'s where it names none; a process that finds neither stops on the line naming `HOME`. Where neither it nor `BMO_DATA_DIR` names a data root, the binary and the hosted deploy tool refuse to start, naming both |
 | `BMO_NAMES_LIST` | the `names` quick check | A TOML file of the names no file of a checkout may hold (`docs/checks.md`, 「The quick checks」); unset, the check passes and says the names were not checked |
-| `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs, the record, the commands' memory peaks and the consumer check's passes under `testbed/`, locks under `locks/`, the data backup's, the dedupe's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
+| `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs, the record, the commands' memory peaks, the consumer check's passes and what stays broken of the compile cache under `testbed/`, locks under `locks/`, the data backup's, the dedupe's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
 | `TMPDIR` | the turn | Where the lane locks stand. Default `/tmp` |
 | `BMO_TESTBED_LOCK` | the turn | Another first wide seat's lock, the further seats, the narrow lane's and the short commands' beside it |
 | `BMO_TESTBED_SEATS` | the turn | The wide lane's seats, over the lane policy's; anything that is not a positive whole number means the policy's |
@@ -1079,6 +1093,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_PLACEMENT` | `run`, `suite`, `deploy` | The placement endpoint, over the settings and the declaration. Set empty for `deploy`, the testbed's deployment leaves the placed machine's testbed as it stands (`docs/deploy.md`, 「Where a deployment runs」) |
 | `BMO_TESTBED_PLACED_STANDING_MS` | every placed run, `placed` | How often a placed run whose output has not come back says it still runs there, and how often the `placed` verb says its command still works while none of its output passes, in milliseconds, over the lane policy's; anything that is not a positive whole number means the policy's |
 | `BMO_TESTBED_PLACED_PAUSE_MS` | every command a run or a deployment runs on the placed machine, `status` | The pause between the tries of a command whose connection is refused or breaks, in milliseconds, over each of the lane policy's; anything that is not a whole number means the policy's |
+| `BMO_TESTBED_COMPILE_CACHE_WAIT_MS` | `compile-cache` | A cap on each of its waits, in milliseconds, over the compile cache policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`, and a run finding it is never placed again; `here` in a close's bench of this machine where both of a set's orders name both machines, and a run finding that may still move (「The close's benches」) |
 | `BMO_TESTBED_MOVE_PACE_MS` | a run that waits on both machines | How long it waits before it looks at the placed machine and between two looks, in milliseconds, a quarter of the head start and a twelfth of the rest after a failed try, over the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_GO` | the turn | Set by `placed --go` for the run it starts: the file standing once the caller says go, until which a turn holds its seat. Set empty for that run's setup, whose turns neither say they came nor wait |
@@ -1105,7 +1120,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_UNIT` | `deploy` | Another `bot` service unit name, for a rehearsal |
 | `BMO_BACKUP_DIR` | `deploy`, `backups` | Another backup directory, over the declaration's |
 | `BMO_BACKUP_SNAPSHOT_DIR` | the declared snapshot and verify commands | Set by the backup: the directory to write into or read from |
-| `BMO_CARGO_TARGET_DIR` | `cargo`, `prune`, the suite | The shared Cargo build directory. Default `$HOME/.local/share/bmo/cargo-target` |
+| `BMO_CARGO_TARGET_DIR` | `cargo`, `prune`, `compile-cache`, the suite | The shared Cargo build directory. Default `$HOME/.local/share/bmo/cargo-target` |
 | `BMO_CARGO_TARGET_CEILING_GB` | `prune` | The shared Cargo build directory's ceiling, in gigabytes of a thousand million bytes, never more than its filesystem can hold with the prune policy's room left free; anything that is not a positive whole number means the policy's, 200 (`docs/deploy.md`, 「The Cargo build directory」) |
 | `BMO_CARGO_TARGET_DEPLOYMENT_CEILING_GB` | `prune` | The deployments' checkouts' own ceiling under the shared Cargo build directory, in gigabytes of a thousand million bytes, which the prune holds them to by least recent read; anything that is not a positive whole number means the policy's, 0, which sets none and leaves them to `BMO_CARGO_TARGET_CEILING_GB` alone, which takes from them after every working checkout (`docs/deploy.md`, 「The Cargo build directory」) |
 | `XDG_CONFIG_HOME` | `deploy` | Where the user units are installed |
@@ -1196,6 +1211,7 @@ keep (`docs/deploy.md`, 「The unit links」).
 | `data-backup-failed` | `verb` (`snapshot`, `media` or `prune`), `failures`, each with `step`, `target` and `said` |
 | `restore-drill-failed` | `verb` (`drill`), `failures`, each with `step`, `target` and `said`, a count mismatch naming its database, table and both counts |
   | `dedupe-failed` | `failures`, one line each naming a file or the index and what it said, the lines past the policy's count folded into one |
+  | `compile-cache-broken` | `said`, what was wrong with the compile cache and what the restart came to. Sent once, until a run has found the cache healthy (「`compile-cache`」) |
   | `releases-pinned` | `releases`, each with `release` and `processes`, each with `pid`, `unit` and `command` |
   | `cargo-target-over-ceiling` | `bytes` (what the directory holds once the prune's enforcement is done), `ceiling_bytes`, `holders`, each with `path`, `by` (`build-lock` for a profile directory whose build lock a build holds, `deployment` for the directory of a running deployment's checkout or build tree, `program` for a checkout's directory a program built there runs from, `turn` for the directory of a checkout whose command holds or waits for a seat of the machine's turn, or `close-line` for the directory of a checkout whose close holds or waits for its repository's close line) and `bytes`. Sent only where the enforcement could not bring the directory under its ceiling: once as it comes to stand over, and again only every two hours it stays over |
   | `placed-unreachable` | `machine` (the placed machine's label), `since` (when the outage began, RFC 3339), `command` (the words of the run that told it), `said` (what `ssh` said). Sent once for each outage, by the first run that found the placed machine not answering and passed on (「The placed machine」) |

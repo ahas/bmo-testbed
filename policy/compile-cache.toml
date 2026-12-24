@@ -1,5 +1,48 @@
-# The numbers of the gate before the compile cache (docs/deploy.md, 「The Cargo build directory」). Each key
-# names its unit.
+# The numbers and words of the compile cache: the gate before it, and the verb that probes its server and
+# revives it (docs/deploy.md, 「The compile cache」). Each key names its unit; {name} marks are filled where a
+# line is written.
 
 # How often a closing of the gate asks again for a lock a compile holds, in milliseconds.
 close_poll_milliseconds = 100
+
+# The user unit the cache's server runs as (units/sccache.service).
+server_unit = "sccache.service"
+# The folder the server keeps what it cached, under the account's home: what that unit sets as SCCACHE_DIR.
+store_dir = ".local/share/bmo/compile-cache"
+
+# How long the server's statistics and its stop are waited for, in seconds.
+answer_seconds = 20
+# How long one probe compile is waited for, in seconds.
+compile_seconds = 60
+# How long the probe is given to show up stored, and then found again, in seconds.
+written_seconds = 30
+# How long the compiles going through the cache are waited for before a restart is given up, in seconds.
+drain_seconds = 300
+# How long the service manager is waited for, past its own bound on a unit's stop, in seconds.
+control_seconds = 120
+# How long a started server is waited for until it answers, in seconds.
+start_seconds = 30
+# The pause before a failed check is made a second time, in seconds.
+retry_seconds = 5
+# How often a wait asks again, in milliseconds.
+poll_milliseconds = 200
+
+[words]
+no_program = "compile-cache: no {program} on the search path, so this machine has no compile cache"
+locked = "compile-cache: another run holds the lock"
+holder = "compile-cache"
+healthy = "compile-cache: healthy"
+revived = "compile-cache: revived after: {why}"
+broken = "compile-cache: not brought back: {said}"
+summary = "the compile cache is broken and did not come back: {said}"
+inactive = "{unit} is not running"
+no_answer = "the statistics did not come: {why}"
+no_server = "no server answers on the cache's port"
+elsewhere = "the server keeps its cache at {location}"
+compile_failed = "the probe compile failed: {why}"
+not_stored = "the probe compile was not stored"
+not_found = "the stored probe compile was not found again"
+busy = "compiles going through the cache had not ended after {seconds} s, so the server was left running"
+command_failed = "`{command}` failed: {why}"
+not_up = "the started server did not answer with its folder"
+overran = "no end after {seconds} s"

@@ -26,6 +26,7 @@ pub fn testbed(dir: &Path, data: &Path, args: &[&str]) -> Command {
     .env("BMO_TESTBED_LOADED_PERCENT", "1000000")
     // A stand-in `ssh` refusing for good is tried again without the policy's pauses.
     .env("BMO_TESTBED_PLACED_PAUSE_MS", "1")
+    .env_remove("BMO_TESTBED_COMPILE_CACHE_WAIT_MS")
     // The memory gate off, so the memory of the machine running the tests never holds a command back.
     .env("BMO_TESTBED_SEAT_FREE_GB", "0")
     .env("BMO_DATA_DIR", data)

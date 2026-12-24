@@ -1,0 +1,31 @@
+[Unit]
+Description=sccache server: the compile cache Cargo builds share between checkouts
+# docs/deploy.md, 「The compile cache」. `bmo-testbed compile-cache` starts it and restarts it behind the gate
+# builds go through; no deployment restarts it. Restarted for as long as it keeps ending.
+StartLimitIntervalSec=0
+
+[Service]
+# docs/deploy.md, 「The slices」.
+Slice=bmo-upkeep.slice
+Environment=SCCACHE_START_SERVER=1
+Environment=SCCACHE_NO_DAEMON=1
+Environment=SCCACHE_IDLE_TIMEOUT=0
+Environment=SCCACHE_CACHE_SIZE=20G
+Environment=SCCACHE_ALLOW_INCREMENTAL=1
+# Outside `~/.cache`, which gets emptied to free a disk, and in no folder the backup or the dedupe takes.
+Environment=SCCACHE_DIR=%h/.local/share/bmo/compile-cache
+# A machine's own values over the ones above, its cache size among them.
+EnvironmentFile=-%h/.local/share/bmo/data/env/testbed.env
+Environment=PATH=%h/.local/bin:%h/.bun/bin:%h/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/env sccache
+Restart=always
+RestartSec=2
+# A machine with no sccache is not tried again.
+RestartPreventExitStatus=127
+
+[Install]
+WantedBy=default.target
+# Linked and nothing more by every deployment, and laid on the placed machine as well (docs/deploy.md, 「The
+# unit links」).
+X-BMO-Deploy=link
+X-BMO-Placed=link

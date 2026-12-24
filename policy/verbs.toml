@@ -37,6 +37,8 @@ backups   the backups a deployment took, sent away and rotated; `deploy backups`
 backup    the machine's databases and data folders backed up to its destinations, and the
           restore drill: backup snapshot, backup media, backup drill and backup prune
 dedupe    identical files under the data root merged into one file under several names
+compile-cache
+          the compile cache builds share, probed and, where it stores nothing, restarted
 serve     the HTTP service: the record and the lanes, read-only behind a token
 mcp       the harness plugin's MCP server, on standard input and output
 notice    an event a hook is handed, told to the owner's supervisor through the receiver
@@ -383,6 +385,16 @@ dedupe.toml under the data root's env folder, and prints each set's files and by
 
 Exits 0 where every file was handled and where no settings file stands, 1 where any failed, 2 where the
 settings do not read, and 75 where another run holds the lock."""
+compile_cache = """
+usage: {verb} compile-cache
+
+Probes the compile cache builds share by storing a compile and finding it again, and where it cannot,
+restarts its server without failing a running build (docs/deploy.md, 「The compile cache」). A timer
+runs it. What a restart does not bring back is sent as the event compile-cache-broken, once until the
+cache is healthy again.
+
+Exits 0 where the cache is healthy, was revived or is not on this machine, 1 where it stays broken,
+and 75 where another run holds the lock."""
 placed = """
 usage: {verb} placed [--setup] [--tied] [--checkout <path>…] [--dir <path>] -- <command…>
 

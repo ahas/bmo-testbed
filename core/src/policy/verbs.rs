@@ -33,6 +33,7 @@ pub struct UsageWords {
   pub backups: String,
   pub backup: String,
   pub dedupe: String,
+  pub compile_cache: String,
   pub placed: String,
   pub crate_tests: String,
   pub serve: String,

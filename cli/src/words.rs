@@ -65,6 +65,8 @@ pub enum Verb {
   Backup(BackupArgs),
   /// Identical files under a data root merged into one (docs/dedupe.md).
   Dedupe(DedupeArgs),
+  /// The compile cache builds share, probed and revived (docs/deploy.md, 「The compile cache」).
+  CompileCache,
   Serve(ServeArgs),
   Mcp(McpArgs),
   Notice(NoticeArgs),
@@ -980,6 +982,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
         })
     })
     .mut_subcommand("dedupe", |verb| verb.override_help(usage(&said.dedupe)))
+    .mut_subcommand("compile-cache", |verb| verb.override_help(usage(&said.compile_cache)))
     .mut_subcommand("serve", |verb| verb.override_help(usage(&said.serve)))
     .mut_subcommand("mcp", |verb| verb.override_help(usage(&said.mcp)))
     .mut_subcommand("notice", |verb| verb.override_help(usage(&said.notice)))

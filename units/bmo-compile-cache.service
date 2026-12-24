@@ -1,0 +1,18 @@
+[Unit]
+Description=Compile cache check: its server probed, and restarted where it stores nothing
+# docs/deploy.md, 「The compile cache」. Started by its timer every two minutes, which every deployment of this
+# repository links with this unit and starts, here and on the placed machine (docs/deploy.md, 「The unit
+# links」). A run that finds another going ends with 75 and changes nothing. No lowered priority: a probe
+# starved on a busy machine would read as a broken cache.
+
+[Service]
+Type=oneshot
+# docs/deploy.md, 「The slices」.
+Slice=bmo-upkeep.slice
+# The deploy tree, whose binary it runs.
+WorkingDirectory=%h/.local/share/bmo-testbed/deploy
+ExecStart=%h/.local/share/bmo-testbed/deploy/bin/bmo-testbed compile-cache
+Environment=PATH=%h/.local/bin:%h/.bun/bin:%h/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# The machine's own event hook and build root, where the file exists.
+EnvironmentFile=-%h/.local/share/bmo/data/env/testbed.env
+SuccessExitStatus=75

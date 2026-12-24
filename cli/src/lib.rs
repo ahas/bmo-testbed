@@ -8,6 +8,7 @@ pub mod cargo;
 pub mod check;
 pub mod classify;
 pub mod close_line;
+pub mod compile_cache;
 pub mod console;
 mod consumer_passes;
 pub mod consumers;
@@ -680,6 +681,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
     Verb::Backups => deploy::backups(),
     Verb::Backup(args) => backup::backup(&args.word),
     Verb::Dedupe(args) => dedupe::dedupe(&args),
+    Verb::CompileCache => compile_cache::compile_cache(),
     Verb::Serve(args) => serve::serve(&args, &data_root(), process_env()),
     Verb::Mcp(args) => serve::mcp(&args),
     Verb::Notice(args) => notice::notice(&args.event),

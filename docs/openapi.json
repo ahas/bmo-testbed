@@ -1685,6 +1685,7 @@
     "backups",
     "backup",
     "dedupe",
+    "compile-cache",
     "serve",
     "mcp",
     "notice",

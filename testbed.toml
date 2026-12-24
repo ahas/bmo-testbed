@@ -35,8 +35,8 @@ binaries = ["bmo-testbed", "deploy-tool"]
 [deploy]
 root = "~/.local/share/bmo-testbed"
 data_root = "~/.local/share/bmo-testbed/data"
-# The prune, the data backup and the nightly round with their timers, and the slices the testbed's units run
-# in, kept by every deployment by their marks.
+# The prune, the compile cache check, the data backup and the nightly round with their timers, the compile
+# cache's server, and the slices the testbed's units run in, kept by every deployment by their marks.
 units = ["units/*.service", "units/*.timer", "units/*.slice"]
 
 # The binary, linked into `.local/bin` under the home directory beside `bmo`, which serves the nouns this
@@ -103,5 +103,11 @@ brain="$HOME/.local/share/bmo-brain/deploy/bin/bmo-brain"
 # every artifact keeps, the units the deployment links, and the deploy tool's own folder.
 [artifact]
 keep = ["units", "tools/deploy"]
-# A person's machine builds nothing and runs no suite, so the build directory's prune and the nightly round stay out.
-drop = ["units/bmo-cargo-prune.*", "units/bmo-nightly-suites.*"]
+# A person's machine builds nothing and runs no suite, so the build directory's prune, the compile cache's units
+# and the nightly round stay out.
+drop = [
+  "units/bmo-cargo-prune.*",
+  "units/bmo-compile-cache.*",
+  "units/bmo-nightly-suites.*",
+  "units/sccache.service",
+]
