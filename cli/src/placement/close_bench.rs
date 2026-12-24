@@ -6,12 +6,14 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::placement::SetAsk;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::{HeldSeats, LockWait, Rank, SeatWait, now_ms, take_seats};
+use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::home_of;
 use bmo_testbed_deploy::expansion::normalize;
@@ -21,7 +23,7 @@ use crate::own::CALLED_FROM_VARIABLE;
 
 use super::{
   BenchFor, MachinePlacement, MachineSettings, PLACEMENT_SETTINGS, ReadyBench, SETUP_ALONE, SharedCopy,
-  Stood, machine_hook, path_from, running_deploy_tree, standing_every,
+  Stood, machine_hook, path_from, running_deploy_tree, standing_every, tie,
 };
 
 // The folder under the data root holding the slots' locks, one folder a machine and one a repository in it.
@@ -142,8 +144,8 @@ impl MachinePlacement {
 
   /// The slots of the checkouts' repositories, one each, waited for in the order of the repositories' names so
   /// two sets never hold what the other waits for; none where two checkouts are of one repository, whose set
-  /// takes the ordinary benches.
-  pub(super) fn close_slots(&self, checkouts: &[PathBuf]) -> Result<Option<Slots>, String> {
+  /// takes the ordinary benches. `stop` raised gives the wait up, said as the line of a slot not taken.
+  pub(super) fn close_slots(&self, checkouts: &[PathBuf], stop: &Stop) -> Result<Option<Slots>, String> {
     let mut by_name: BTreeMap<String, usize> = BTreeMap::new();
 
     for (at, checkout) in checkouts.iter().enumerate() {
@@ -159,7 +161,7 @@ impl MachinePlacement {
     let mut held = Vec::with_capacity(checkouts.len());
 
     for (name, at) in by_name {
-      let seat = self.take_slot(&name)?;
+      let seat = self.take_slot(&name, stop)?;
       let number = seat.seat().file_name().unwrap_or_default().to_string_lossy().into_owned();
       let main = main_work_tree(&checkouts[at]);
       let relative = main.strip_prefix(&self.home).unwrap_or(&main).to_path_buf();
@@ -184,17 +186,28 @@ impl MachinePlacement {
 
   // One of the repository's slots on this machine of the placement, the first free of them, waited for while
   // every one is held and said so.
-  fn take_slot(&self, repository: &str) -> Result<HeldSeats, String> {
+  fn take_slot(&self, repository: &str, stop: &Stop) -> Result<HeldSeats, String> {
     let machine = self.settings.label();
     let dir = self.data_root.join(LOCKS_DIR).join(machine).join(repository);
     let seats: Vec<PathBuf> =
       (1..=LANES.numbers.close_benches).map(|number| dir.join(number.to_string())).collect();
     let said = fill_marks(&LANES.placed.close_waiting, &[("repository", repository), ("machine", machine)]);
-    let every = i64::try_from(standing_every().as_millis()).unwrap_or(i64::MAX);
+    let millis = |span: Duration| i64::try_from(span.as_millis()).unwrap_or(i64::MAX);
+    let (every, look) = (millis(standing_every()), millis(Stop::look_every()));
+    let mut next_said = 0;
     let mut wait_on = |_: Option<&str>| {
-      let _ = writeln!(std::io::stderr(), "{said}");
+      if stop.raised() {
+        return None;
+      }
 
-      Some(now_ms().saturating_add(every))
+      let now = now_ms();
+
+      if now >= next_said {
+        let _ = writeln!(std::io::stderr(), "{said}");
+        next_said = now.saturating_add(every);
+      }
+
+      Some(next_said.min(now.saturating_add(look)))
     };
 
     std::fs::create_dir_all(&dir)
@@ -215,6 +228,8 @@ impl MachinePlacement {
         spare: &|| true,
       },
     )
+    // A slot freed as the stop was raised is let go at once.
+    .filter(|_| !stop.raised())
     .ok_or_else(|| said.clone())
   }
 
@@ -296,14 +311,14 @@ impl MachinePlacement {
   /// check there, `SetAsk::words` naming each checkout from the first bench; none where the set takes no
   /// slots, so it is checked where it stands.
   fn run_here(&self, ask: &SetAsk<'_>) -> Result<Option<u8>, String> {
-    let Some(slots) = self.close_slots(ask.checkouts)? else {
+    let Some(slots) = self.close_slots(ask.checkouts, ask.stop)? else {
       return Ok(None);
     };
     let (benches, words) = self.lay_and_say(ask, Some(&slots))?;
 
     for (checkout, bench) in ask.checkouts.iter().zip(&benches).skip(1) {
       if Repository::read(checkout).is_ok_and(|repo| !setup_lines(&repo).is_empty()) {
-        let code = self.run_in_place(bench, &[SETUP_ALONE.to_owned()])?;
+        let code = self.run_in_place(bench, &[SETUP_ALONE.to_owned()], ask.stop)?;
 
         if code != 0 {
           return Ok(Some(code));
@@ -311,11 +326,15 @@ impl MachinePlacement {
       }
     }
 
-    self.run_in_place(&benches[0], &words).map(Some)
+    self.run_in_place(&benches[0], &words, ask.stop).map(Some)
   }
 
   // The words run in a bench of this machine through the `placed` verb, its output this process's own.
-  fn run_in_place(&self, bench: &ReadyBench, words: &[String]) -> Result<u8, String> {
+  fn run_in_place(&self, bench: &ReadyBench, words: &[String], stop: &Stop) -> Result<u8, String> {
+    if stop.raised() {
+      return Ok(NOT_RUN_EXIT_CODE);
+    }
+
     let line = self.placed_line(bench, words, true);
     let failed = |why: std::io::Error| fill_marks(&LANES.placed.failed, &[("said", &why.to_string())]);
     // The folder a testbed hands its words on from is the caller's: kept, the run would read the caller's
@@ -327,9 +346,11 @@ impl MachinePlacement {
       .stdin(Stdio::piped())
       .spawn()
       .map_err(failed)?;
-    // Held, never written, until the run there ends: the tie of its `placed` verb.
-    let _tie = child.stdin.take();
-    let status = child.wait().map_err(failed)?;
+    let status = tie::waited(&mut child, stop).map_err(failed)?;
+
+    if stop.raised() && !status.success() {
+      return Ok(NOT_RUN_EXIT_CODE);
+    }
 
     Ok(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1))
   }
@@ -350,6 +371,7 @@ pub fn close_here(data_root: &Path, ask: &SetAsk<'_>) -> Option<u8> {
 
   match ran {
     Ok(code) => code,
+    Err(_) if ask.stop.raised() => Some(NOT_RUN_EXIT_CODE),
     Err(why) => {
       eprintln!("{why}");
       Some(NOT_RUN_EXIT_CODE)

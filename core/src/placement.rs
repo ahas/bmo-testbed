@@ -15,6 +15,7 @@ use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::process::{own_process_mark, process_named};
 use crate::queue::now_ms;
+use crate::stop::Stop;
 use crate::turn::{
   Env, HELD_VARIABLE, Lane, TurnEntry, lane_seats_held, leading_number, lock_path, machine_threads,
   read_queue, scope_of, short_command, short_lock_path, stands_at_front, stands_next,
@@ -50,6 +51,9 @@ pub struct SetAsk<'a> {
   /// The testbed's words, after its binary, that run the set there, handed each checkout's path from the first
   /// checkout's place there, in the order of `checkouts`.
   pub words: &'a dyn Fn(&[String]) -> Vec<String>,
+  /// Raised where the check has already failed: the set is then let go wherever it waits or runs, and ends as
+  /// not run.
+  pub stop: &'a Stop,
 }
 
 /// The code a change check over several checkouts ends with where a placement refuses it.

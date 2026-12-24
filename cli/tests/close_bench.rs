@@ -5,11 +5,15 @@
 use std::io::{BufRead as _, BufReader, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
+use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::queue::try_flock;
+use bmo_testbed_core::turn::SEATS_VARIABLE;
 use bmo_testbed_suite::crates::{CLOSE_MARK_NAME, checkout_target_name};
 
-use crate::stand::{Ran, checkout, git, ran, testbed};
+use crate::consumers::{WIDER, changed, machine};
+use crate::stand::{Ran, checkout, git, ran, testbed, with_toolchain};
 
 fn commit(at: &Path) {
   git(at, &["add", "-A"]);
@@ -329,4 +333,47 @@ fn a_close_waits_and_says_so_while_every_slot_of_its_repository_is_held() {
 
   errors.read_to_string(&mut rest).unwrap();
   assert!(run.wait_with_output().unwrap().status.success(), "{rest}");
+}
+
+#[test]
+fn a_consumer_that_does_not_build_ends_the_step_under_way_in_the_close_bench() {
+  let (_held, dir) = home();
+  let data = dir.join("data");
+  let long = dir.join("long");
+  let base = machine(&dir);
+
+  changed(
+    &dir,
+    "testbed.toml",
+    &format!(
+      "testbed = 0\nname = \"shared\"\n\n[[check.step]]\nid = \"own-step\"\n\
+       command = \"sh -c 'sleep 120 & echo $! > {}; wait'\"\n",
+      long.display()
+    ),
+  );
+  write(
+    &dir,
+    "app/build.rs",
+    &format!(
+      "fn main() {{\n    for _ in 0..2000 {{\n        if std::fs::read_to_string({long:?}).is_ok_and(|pid| !pid.is_empty()) {{\n            return;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n}}\n"
+    ),
+  );
+  commit(&dir.join("app"));
+  changed(&dir, "used/src/lib.rs", WIDER);
+
+  let began = Instant::now();
+  let done = ran(with_toolchain(
+    testbed(&dir.join("shared"), &data, &["check", "--checkout", &format!(".@{base}")])
+      .env("HOME", &dir)
+      .env("BMO_TESTBED_NEXT", "1")
+      .env("BMO_CARGO_TARGET_DIR", dir.join("target"))
+      .env(SEATS_VARIABLE, "4"),
+  ));
+
+  assert!(began.elapsed() < Duration::from_secs(90), "{}\n{}", done.out, done.err);
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert!(slots(&dir).join("shared/1").exists(), "the set ran outside the close bench");
+  assert!(done.out.contains("check FAILED: app: does not build against shared "), "{}", done.out);
+  assert!(!done.out.contains("check FAILED: shared"), "{}", done.out);
+  assert!(!process_alive(std::fs::read_to_string(&long).unwrap().trim().parse().unwrap()));
 }

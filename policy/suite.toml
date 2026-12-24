@@ -268,6 +268,8 @@ standing = "check: {name} still running ({seconds}s so far)"
 # the set's log; the line naming a failed repository and its failed {steps}, joined; and the set's log file
 # named by `set_log` with {hash} the set's own and {stamp} when the run started and its process.
 set_line = "{repository}: {line}"
+# Said of a set run elsewhere that was let go before its own end, because the check had already failed.
+set_ended = "check: the set was ended before its own end, since the check has already failed"
 # Said on standard error as the set begins: {count} the checkouts it was given, {seats} the wide seats its
 # checkouts share.
 set_open = "check: {count} checkout(s): their reading steps first, then their heavy steps up to {seats} at once"

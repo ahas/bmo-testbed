@@ -2,7 +2,11 @@
 //! one and checked where it was started, and run here where no placed machine is named; and every command there
 //! asking the connection to keep answering.
 
+use std::time::{Duration, Instant};
+
 use super::*;
+use crate::consumers::{WIDER, changed, machine};
+use crate::stand::with_toolchain;
 
 // A close's set is placed in a slot of each repository's close benches, named to the run there from the
 // first's, and recorded under the checkouts closing.
@@ -164,6 +168,59 @@ fn a_placed_set_is_answered_by_passed_on_the_machine_that_placed_it_as_it_ended_
 
   assert_eq!(ground.len(), 2, "{sent}");
   assert_eq!(ground[0]["commit"], git(&alpha, &["rev-parse", "HEAD"]).as_str());
+}
+
+// The consumer's build waits for the set to stand at the placed machine, then does not compile: the input
+// the run there is tied by is closed, and the set is not sent again.
+#[test]
+fn a_consumer_that_does_not_build_lets_the_placed_set_go() {
+  let held = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(held.path()).unwrap();
+  let data = dir.join("data");
+  let (ssh, lines) = (dir.join("ssh"), dir.join("placed-lines"));
+  let (there, closed) = (dir.join("there"), dir.join("closed"));
+  let base = machine(&dir);
+
+  install(
+    &SSH.replacen(
+      "shift\nexec",
+      &format!(
+        "shift\ncase \"$*\" in *\" placed \"*) echo \"$*\" >> {lines}; : > {there}; timeout 100 cat >/dev/null \
+         && : > {closed}; exit 75 ;; *\"status --free\"*) exit 1 ;; esac\nexec",
+        lines = lines.display(),
+        there = there.display(),
+        closed = closed.display(),
+      ),
+      1,
+    ),
+    &ssh,
+  );
+  settle(&data, &ssh, "stand");
+  std::fs::write(
+    dir.join("app/build.rs"),
+    format!(
+      "fn main() {{\n    for _ in 0..2000 {{\n        if std::path::Path::new({there:?}).exists() {{\n            return;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n}}\n"
+    ),
+  )
+  .unwrap();
+  git(&dir.join("app"), &["add", "-A"]);
+  git(&dir.join("app"), &["commit", "-q", "-m", "a build script"]);
+  changed(&dir, "used/src/lib.rs", WIDER);
+
+  let began = Instant::now();
+  let done = ran(with_toolchain(
+    testbed(&dir.join("shared"), &data, &["check", "--checkout", &format!(".@{base}")])
+      .env("HOME", &dir)
+      .env("BMO_CARGO_TARGET_DIR", dir.join("target"))
+      .env_remove("BMO_TESTBED_PLACEMENT"),
+  ));
+
+  assert!(began.elapsed() < Duration::from_secs(90), "{}\n{}", done.out, done.err);
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert!(closed.exists(), "the run there was not let go\n{}\n{}", done.out, done.err);
+  assert_eq!(std::fs::read_to_string(&lines).unwrap().lines().count(), 1);
+  assert!(done.out.contains(&SUITE.check.set_ended), "{}", done.out);
+  assert!(done.out.contains("check FAILED: app: does not build against shared "), "{}", done.out);
 }
 
 // "a loaded machine takes no run wherever it stands in the order, and a run no machine of the order takes runs

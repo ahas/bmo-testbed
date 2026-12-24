@@ -18,6 +18,7 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::versions::VERSIONS;
 use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
+use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, FRONT_VARIABLE, NOT_RUN_EXIT_CODE, harness_pid, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::again::{AskAgain, Asked, judged};
@@ -312,7 +313,7 @@ impl PlacedGate<'_> {
   // run.
   fn step(&self, bench: &ReadyBench, name: &str, words: &[String], setup: bool) -> FarStep {
     let started = Instant::now();
-    let ran = self.machine.run_read(bench, words, setup, None, &Arc::default());
+    let ran = self.machine.run_read(bench, words, setup, None, &Arc::default(), &Stop::default());
     let (code, broken) = match ran.end {
       FarEnd::Ended(code) => (i64::from(code), false),
       FarEnd::Broken => (i64::from(NOT_RUN_EXIT_CODE), true),

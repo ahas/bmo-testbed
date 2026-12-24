@@ -315,6 +315,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
 
       words
     };
+    let stops = consumers.as_ref().map(ConsumerRun::stops).unwrap_or_default();
     let ask = SetAsk {
       run: PlaceAsk {
         command: &command,
@@ -327,14 +328,25 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       },
       checkouts: &roots,
       words: &far,
+      stop: &stops.set,
     };
     let started_at = now_ms();
-    let elsewhere = set_placement_of(env, &roots).place_set(&ask).or_else(|| {
-      // A checkout kept here by a file of its own may hold what a bench would not, so its set stays in place.
-      (close && !kept_in_place(env, &roots)).then(|| close_here(&data_root(), &ask)).flatten()
-    });
+    let elsewhere = set_placement_of(env, &roots)
+      .place_set(&ask)
+      .or_else(|| {
+        // A checkout kept here by a file of its own may hold what a bench would not, so its set stays in place.
+        (close && !stops.set.raised() && !kept_in_place(env, &roots))
+          .then(|| close_here(&data_root(), &ask))
+          .flatten()
+      })
+      // A set let go before it started anywhere starts nowhere.
+      .or_else(|| stops.set.raised().then_some(NOT_RUN_EXIT_CODE));
 
     if let Some(placed) = elsewhere {
+      if stops.set.raised() && placed != 0 {
+        say_line(&SUITE.check.set_ended, json);
+      }
+
       let code = consumers.map_or(placed, |run| {
         if placed != 0 {
           run.stops().failed.raise();

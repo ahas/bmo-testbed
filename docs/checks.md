@@ -655,13 +655,18 @@
   does not build before the change either, with the changed repositories at the commits their changes are
   read since, is told on a `notice:` line and blocks nothing. A build ended as silent, and a check that could
   not be made, always fail.
-- **A failure on either side ends the other on this machine.** The moment a step of the set stands failed,
+- **A failure on either side ends the other.** The moment a step of the set stands failed,
   in a set of one checkout too, the consumer build under way is ended with everything under it, the waits for
   the consumers folder and for a turn are given up, and no further consumer is built; a checkout's failed
   setup and a failed set run elsewhere, once it has ended, do the same. A consumer that does not build, or a
-  consumer check that could not be made, stops the set run by this call as a failed step does. What was ended
+  consumer check that could not be made, stops the set as a failed step does, wherever it runs. What was ended
   this way is not counted as failed, and the consumers never built because a check had already failed are
   named on one `notice:` line.
+- **A set running elsewhere is let go.** On a placed machine and in the close benches of this one, the set is a
+  run held by its standard input, which is closed, so everything there ends; a set still waiting for a slot
+  gives the wait up, one not yet started does not start, and none is sent again. The call says on a line that
+  the set was ended. A set ended so prints no `--json` answer of the run there. A set failing elsewhere ends
+  the consumer build once the run there has ended.
 - **The record holds the worse of the two:** a checkout's run that passed is written failed where a consumer
   blocks, and not run where the consumers were not all built.
 - A lock the check mends is not committed by it. Once the change is on main, `dependents --locks`

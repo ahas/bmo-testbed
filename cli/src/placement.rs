@@ -26,8 +26,9 @@ use bmo_testbed_core::policy::quick_checks::QUICK_CHECKS;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::run::begun_log;
 use bmo_testbed_core::silence::{Heard, Silence, said_while_quiet};
+use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  Env, FRONT_VARIABLE, Lane, NEXT_VARIABLE, process_env, stands_at_front, stands_next,
+  Env, FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, process_env, stands_at_front, stands_next,
 };
 use bmo_testbed_core::verb::home_of;
 use bmo_testbed_deploy::expansion::{Reach, normalize, outside_roots, outside_roots_at};
@@ -54,6 +55,7 @@ mod outage;
 mod settings;
 mod shared_answer;
 mod sweep;
+mod tie;
 
 pub use bench::{
   Bench, BenchFor, BenchSource, BenchTree, ReadyBench, main_checkout_place, reachable_remote, ready_bench,
@@ -921,7 +923,7 @@ impl MachinePlacement {
     placed: Option<&PlacedRun<'_>>,
     heard: &Arc<AtomicU64>,
   ) -> u8 {
-    match self.run_there(bench, words, setup, placed, heard) {
+    match self.run_there(bench, words, setup, placed, heard, &Stop::default()) {
       FarEnd::Ended(code) => code,
       FarEnd::Broken => dropped(self.settings.label(), &LANES.placed.broken),
     }
@@ -930,6 +932,7 @@ impl MachinePlacement {
   /// The words run in the bench through the `placed` verb, the output and the result this process's, the
   /// placed run standing here, where one does, marked running once its turn there came, and every byte that
   /// comes back counted into `heard`: the code they ended with there, or the connection broken under them.
+  /// `stop` raised lets the run there go, and starts none that has not started.
   pub fn run_there(
     &self,
     bench: &ReadyBench,
@@ -937,8 +940,9 @@ impl MachinePlacement {
     setup: bool,
     placed: Option<&PlacedRun<'_>>,
     heard: &Arc<AtomicU64>,
+    stop: &Stop,
   ) -> FarEnd {
-    self.run_read(bench, words, setup, placed, heard).end
+    self.run_read(bench, words, setup, placed, heard, stop).end
   }
 
   /// The words run in the bench as `run_there` runs them, with what came back: the last line of their standard
@@ -951,6 +955,7 @@ impl MachinePlacement {
     setup: bool,
     placed: Option<&PlacedRun<'_>>,
     heard: &Arc<AtomicU64>,
+    stop: &Stop,
   ) -> FarRun {
     let said = &LANES.placed;
     let line = self.placed_line(bench, words, setup);
@@ -972,6 +977,11 @@ impl MachinePlacement {
       None,
       || {
         let kept = KeptThere::default();
+
+        if stop.raised() {
+          return (Some(i32::from(NOT_RUN_EXIT_CODE)), kept);
+        }
+
         let started = self
           .ssh()
           .arg(&line)
@@ -980,8 +990,6 @@ impl MachinePlacement {
           .stderr(Stdio::piped())
           .spawn();
         let status = started.and_then(|mut child| {
-          // Held, never written, until the run there ends: the tie of its `placed` verb.
-          let _tie = child.stdin.take();
           let far_output = child.stdout.take().map(|out| Heard::new(out, Arc::clone(heard), look));
           let far_errors = child.stderr.take().map(|errors| Heard::new(errors, Arc::clone(heard), look));
 
@@ -1003,7 +1011,7 @@ impl MachinePlacement {
               });
             }
 
-            child.wait()
+            tie::waited(&mut child, stop)
           })
         });
 
@@ -1293,7 +1301,7 @@ impl MachinePlacement {
       words.extend(ask.command.iter().cloned());
     }
 
-    self.ended_there(&bench, &words, Some(&placed), heard)
+    self.ended_there(&bench, &words, Some(&placed), heard, &Stop::default())
   }
 
   // The words run in the bench: the code they ended with there, or none where the connection broke under them,
@@ -1305,8 +1313,12 @@ impl MachinePlacement {
     words: &[String],
     placed: Option<&PlacedRun<'_>>,
     heard: &Arc<AtomicU64>,
+    stop: &Stop,
   ) -> Option<u8> {
-    match self.run_there(bench, words, true, placed, heard) {
+    match self.run_there(bench, words, true, placed, heard, stop) {
+      FarEnd::Ended(0) => Some(0),
+      // A run let go ends as not run, however the connection to it ended.
+      _ if stop.raised() => Some(NOT_RUN_EXIT_CODE),
       FarEnd::Ended(code) => Some(code),
       FarEnd::Broken => {
         eprintln!("{}", fill_marks(&LANES.placed.broke_passed_on, &[("machine", self.settings.label())]));
@@ -1357,15 +1369,21 @@ impl MachinePlacement {
     let placed = PlacedRun::stand(&ask.run, first, machine);
     // A close's check takes slots of the close benches, held until the run ends.
     let slots = if stands_next(ask.run.env) {
-      match self.close_slots(ask.checkouts) {
+      match self.close_slots(ask.checkouts, ask.stop) {
         Ok(slots) => slots,
+        Err(_) if ask.stop.raised() => return Some(NOT_RUN_EXIT_CODE),
         Err(said) => return self.passed_unready(&said),
       }
     } else {
       None
     };
+    if ask.stop.raised() {
+      return Some(NOT_RUN_EXIT_CODE);
+    }
+
     let (benches, words) = match self.lay_and_say(ask, slots.as_ref()) {
       Ok(laid) => laid,
+      Err(_) if ask.stop.raised() => return Some(NOT_RUN_EXIT_CODE),
       Err(said) => return self.passed_unready(&said),
     };
     let knowing = |bench: &ReadyBench| ReadyBench {
@@ -1382,7 +1400,7 @@ impl MachinePlacement {
       let has_setup = Repository::read(checkout).is_ok_and(|repo| !setup_lines(&repo).is_empty());
 
       if has_setup {
-        let code = self.ended_there(&knowing(bench), &[SETUP_ALONE.to_owned()], None, heard)?;
+        let code = self.ended_there(&knowing(bench), &[SETUP_ALONE.to_owned()], None, heard, ask.stop)?;
 
         if code != 0 {
           return Some(code);
@@ -1390,7 +1408,7 @@ impl MachinePlacement {
       }
     }
 
-    self.ended_there(&knowing(&benches[0]), &words, Some(&placed), heard)
+    self.ended_there(&knowing(&benches[0]), &words, Some(&placed), heard, ask.stop)
   }
 }
 

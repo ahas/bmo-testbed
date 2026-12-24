@@ -98,6 +98,18 @@ pub fn ran(command: &mut Command) -> Ran {
   finished(command.spawn().expect("the binary starts"))
 }
 
+/// The command given this account's Rust toolchain, which a test moving `HOME` would otherwise lose.
+pub fn with_toolchain(command: &mut Command) -> &mut Command {
+  for (variable, folder) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
+    let held = std::env::var_os(variable)
+      .unwrap_or_else(|| Path::new(&std::env::var_os("HOME").unwrap()).join(folder).into_os_string());
+
+    command.env(variable, held);
+  }
+
+  command
+}
+
 /// A git command in a directory, which must succeed; what it printed.
 pub fn git(dir: &Path, args: &[&str]) -> String {
   let done = Command::new("git")

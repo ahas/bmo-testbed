@@ -12,6 +12,7 @@ use std::time::Duration;
 use bmo_testbed_cli::placement::connection::{SSH_BROKE, tried};
 use bmo_testbed_cli::placement::{Bench, BenchFor, BenchSource, FarEnd, ReadyBench, ready_bench};
 use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::stop::Stop;
 use bmo_testbed_deploy::deployment::{BuildAsk, Gate, GateFault};
 use bmo_testbed_suite::crates::checkout_target_name;
 
@@ -178,7 +179,7 @@ fn a_run_is_started_again_only_where_its_line_never_reached_the_machine() {
   machine.pauses = vec![Duration::ZERO; 2];
   refusing_ssh(&dir, &[(" placed ", 1)]);
 
-  let ran = machine.run_there(&bench, &words, false, None, &Arc::default());
+  let ran = machine.run_there(&bench, &words, false, None, &Arc::default(), &Stop::default());
 
   assert_eq!((ran, counted(&dir, 0)), (FarEnd::Ended(7), 2));
 
@@ -193,7 +194,7 @@ fn a_run_is_started_again_only_where_its_line_never_reached_the_machine() {
     &dir.join("ssh"),
   );
 
-  let ran = machine.run_there(&bench, &words, false, None, &Arc::default());
+  let ran = machine.run_there(&bench, &words, false, None, &Arc::default(), &Stop::default());
 
   assert_eq!(ran, FarEnd::Broken);
   assert_eq!(std::fs::read_to_string(&asked).unwrap().lines().count(), 1);
