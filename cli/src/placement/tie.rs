@@ -11,6 +11,9 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Race, Side};
 
+// Each line kept back, with whether it came on standard output.
+type KeptBack = Vec<(bool, Vec<u8>)>;
+
 /// A run waiting there while this side waits too: what it says is kept back until the run is settled for
 /// there, and passed on then, in order.
 pub(super) struct Moving<'a> {
@@ -18,8 +21,8 @@ pub(super) struct Moving<'a> {
   came: AtomicBool,
   went: AtomicBool,
   told: AtomicBool,
-  // Each line kept back with whether it came on standard output; none once they are passed on.
-  kept_back: Mutex<Option<Vec<(bool, Vec<u8>)>>>,
+  // None once the lines are passed on.
+  kept_back: Mutex<Option<KeptBack>>,
 }
 
 impl<'a> Moving<'a> {
