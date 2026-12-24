@@ -22,9 +22,10 @@ use bmo_testbed_core::turn::{
   Env, Lane, NOT_RUN_EXIT_CODE, Race, Side, TestbedTurn, lane_width, machine_threads, process_env,
 };
 
+use crate::compile_cache::{GATE_DIR_NAME, place_wrapper};
 use crate::crates::{
-  cargo_environment, cargo_program, checkout_target_dir, on_path, put_in_place, set_by_cargo,
-  shared_environment,
+  cargo_environment, cargo_program, cargo_target_root, checkout_target_dir, on_path, put_in_place,
+  set_by_cargo, shared_environment,
 };
 use crate::own_binary::testbed_line;
 use crate::superseded::{Builds, remove_superseded, reporting_args};
@@ -104,7 +105,7 @@ fn clippy_wrapper(root: &Path, cargo_home: &str) -> PathBuf {
 pub fn cargo_invocation(root: &Path, args: &[String]) -> CargoInvocation {
   let mut env = cargo_environment(root);
 
-  env.extend(build_cache(&process_env(), sccache_on_path().as_deref()));
+  env.extend(machine_build_cache(&process_env()));
   let cargo_home = env
     .iter()
     .find(|(name, _)| name == "CARGO_HOME")
@@ -143,7 +144,7 @@ pub fn cargo_invocation(root: &Path, args: &[String]) -> CargoInvocation {
 pub fn shared_invocation(folder: &Path, first: bool, args: &[String]) -> CargoInvocation {
   let mut env = shared_environment(folder, first);
 
-  env.extend(build_cache(&process_env(), sccache_on_path().as_deref()));
+  env.extend(machine_build_cache(&process_env()));
 
   let cargo_home = env
     .iter()
@@ -195,13 +196,13 @@ pub const INCREMENTAL_VARIABLES: [&str; 3] = [
 /// Cargo's variable naming the program every compiler call goes through.
 pub const WRAPPER_VARIABLE: &str = "RUSTC_WRAPPER";
 
-/// The compile cache's program name, what a build is given as `RUSTC_WRAPPER` where the search path holds
-/// it and what the placed machine is read for beside its benches.
+/// The compile cache's program name: a build goes through the cache where the search path holds it, and the
+/// placed machine is read for it beside its benches.
 pub const CACHE_PROGRAM: &str = "sccache";
 
 /// What a build is given so that it compiles as little as it must, as the Cargo Book states both: the
 /// incremental state its profiles' `incremental` setting keeps, set for each profile over the manifest's own
-/// word, and the compile cache its 「Shared cache」 names, where the machine has it at `cache`, so that a
+/// word, and the compile cache its 「Shared cache」 names, reached through `cache`, so that a
 /// dependency compiled in one checkout is not compiled again in another. A caller's own setting of a
 /// variable is kept.
 pub fn build_cache(env: &Env, cache: Option<&Path>) -> Vec<(String, String)> {
@@ -218,13 +219,17 @@ pub fn build_cache(env: &Env, cache: Option<&Path>) -> Vec<(String, String)> {
   set
 }
 
-// The compile cache's program, where the search path holds one.
-fn sccache_on_path() -> Option<PathBuf> {
-  let path = std::env::var_os("PATH")?;
+// `build_cache` as this machine gives it: the cache is reached through the gate's wrapper, and by its own
+// program where the machine has no `flock` for the gate's locks. A caller naming its own wrapper has none placed.
+fn machine_build_cache(env: &Env) -> Vec<(String, String)> {
+  let cache = on_path(CACHE_PROGRAM).filter(|_| !env.contains_key(WRAPPER_VARIABLE)).map(|program| {
+    match on_path("flock") {
+      Some(_) => place_wrapper(&cargo_target_root().join(GATE_DIR_NAME)),
+      None => program,
+    }
+  });
 
-  std::env::split_paths(&path)
-    .map(|dir| dir.join(CACHE_PROGRAM))
-    .find(|candidate| candidate.is_file())
+  build_cache(env, cache.as_deref())
 }
 
 /// The lock of the checkout's workspace with its path packages brought to their manifests, held so for as long

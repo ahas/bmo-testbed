@@ -63,8 +63,9 @@ fn a_command_compiles_past_a_toolchain_and_the_options_before_it_and_a_reading_v
 }
 
 // "the Cargo verb sets CARGO_PROFILE_DEV_INCREMENTAL, CARGO_PROFILE_TEST_INCREMENTAL and
-// CARGO_PROFILE_RELEASE_INCREMENTAL to true ..., unless its caller already names them", and "the verb names it as RUSTC_WRAPPER ... a caller that names RUSTC_WRAPPER
-// keeps its own, and a machine without the program builds as it always did".
+// CARGO_PROFILE_RELEASE_INCREMENTAL to true ..., unless its caller already names them", and "the verb names as RUSTC_WRAPPER a
+// wrapper ... A caller that names RUSTC_WRAPPER keeps its own, a machine without the program builds as it
+// always did".
 #[test]
 fn a_build_keeps_incremental_state_in_every_profile_and_goes_through_the_machine_s_compile_cache() {
   use bmo_testbed_suite::cargo::{INCREMENTAL_VARIABLES, WRAPPER_VARIABLE, build_cache};

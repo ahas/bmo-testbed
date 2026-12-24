@@ -7,6 +7,7 @@ pub mod answer;
 pub mod artifacts;
 pub mod backups;
 pub mod close_line;
+pub mod compile_cache;
 pub mod console;
 pub mod count;
 pub mod daily;

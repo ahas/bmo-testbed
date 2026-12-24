@@ -272,7 +272,7 @@ fn a_prune_removes_what_nobody_read_within_the_span_and_keeps_what_a_live_checko
 }
 
 #[test]
-fn a_clear_removes_everything_but_the_profile_directories_locks_live_checkouts_and_recent_units_alike() {
+fn a_clear_removes_everything_but_the_profile_directories_locks_and_the_compile_cache_s_gate() {
   let scratch = tempfile::tempdir().unwrap();
   let recent = now() - HOUR_MS;
   let root = scratch.path().join("clear");
@@ -288,6 +288,7 @@ fn a_clear_removes_everything_but_the_profile_directories_locks_live_checkouts_a
   std::fs::create_dir_all(profile.join(".cargo-build-lock.queue")).unwrap();
   write(&profile.join("service-core"), "", recent);
   write(&root.join(".rustc_info.json"), "{}", recent);
+  write(&root.join("compile-cache/sccache"), "", recent);
   checkout_dir(&root, &checkout_target_name(&live), &profile, &recent_top, Some(&live), recent);
 
   let plan = plan_clear(&root, None);
@@ -295,7 +296,8 @@ fn a_clear_removes_everything_but_the_profile_directories_locks_live_checkouts_a
   plan.apply();
 
   assert!(plan.bytes > 0);
-  assert_eq!(names_in(&root), ["checkouts", "debug"]);
+  assert_eq!(names_in(&root), ["checkouts", "compile-cache", "debug"]);
+  assert_eq!(names_in(&root.join("compile-cache")), ["sccache"]);
   assert!(names_in(&root.join("checkouts")).is_empty());
   assert_eq!(names_in(&profile), [CARGO_BUILD_LOCK_NAME, ".cargo-build-lock.queue", ".cargo-lock"]);
 }

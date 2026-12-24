@@ -1,0 +1,5 @@
+# The numbers of the gate before the compile cache (docs/deploy.md, 「The Cargo build directory」). Each key
+# names its unit.
+
+# How often a closing of the gate asks again for a lock a compile holds, in milliseconds.
+close_poll_milliseconds = 100

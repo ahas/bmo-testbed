@@ -6,6 +6,7 @@ pub mod cargo;
 pub mod ceiling;
 pub mod check;
 pub mod check_again;
+pub mod compile_cache;
 pub mod consumers;
 pub mod count;
 pub mod crate_tests;

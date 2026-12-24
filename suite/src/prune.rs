@@ -18,6 +18,7 @@ use bmo_testbed_core::queue::try_flock;
 use bmo_testbed_core::release_target::is_release_target;
 use serde_json::Value;
 
+use crate::compile_cache::GATE_DIR_NAME;
 use crate::crates::{
   CHECKOUT_RECORD_NAME, checkout_target_name, close_built_at, deployment_built_at, is_deployment_checkout,
   put_in_place, resolved,
@@ -744,8 +745,8 @@ pub(crate) fn is_cargo_lock(name: &str) -> bool {
   name.strip_prefix(".cargo-").is_some_and(|rest| rest.contains("lock"))
 }
 
-/// Everything in the build directory at `root` but the locks of its profile directories: every compiled unit,
-/// every checkout's target directory and whatever else stands there. Every checkout builds afresh after it, so
+/// Everything in the build directory at `root` but the locks of its profile directories and the compile cache's
+/// gate: every compiled unit, every checkout's target directory and whatever else stands there. Every checkout builds afresh after it, so
 /// it is run only when asked. What stands outside `held` stays, as in [`plan_prune`].
 pub fn plan_clear(root: &Path, held: Option<&HashSet<PathBuf>>) -> PrunePlan {
   let mut plan = PrunePlan::default();
@@ -771,7 +772,7 @@ pub fn plan_clear(root: &Path, held: Option<&HashSet<PathBuf>>) -> PrunePlan {
             .map(DirEntry::path),
         );
       }
-    } else {
+    } else if name_of(&entry) != GATE_DIR_NAME {
       plan.cleared.push(path);
     }
   }

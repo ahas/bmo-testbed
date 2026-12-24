@@ -1394,11 +1394,16 @@ flowchart TD
   the other folders' directories are pruned and held under the size ceiling as a checkout's.
 - **A dependency compiled in one checkout is not compiled again in another** where the machine has the
   compile cache the Cargo Book names for sharing built dependencies between workspaces, `sccache`, on its
-  search path: the verb names it as `RUSTC_WRAPPER`. The cache keeps what is compiled without incremental
-  state, which is every dependency from a registry, and passes the workspace's own crates through. A
-  caller that names `RUSTC_WRAPPER` keeps its own, and a machine without the program builds as it always
-  did. The cache is the program's own, in its own directory and under its own size limit; each checkout's
-  directory still holds the units its builds stand on.
+  search path: the verb names as `RUSTC_WRAPPER` a wrapper, written under the build root's
+  `compile-cache/`, that hands each compiler call to it. The cache keeps what is compiled without
+  incremental state, which is every dependency from a registry, and passes the workspace's own crates
+  through. A caller that names `RUSTC_WRAPPER` keeps its own, a machine without the program builds as it
+  always did, and one without `flock` names the program itself. The cache is the program's own, in its own
+  directory and under its own size limit; each checkout's directory still holds the units its builds stand
+  on.
+- **The cache's server can be restarted under running builds** through the gate the wrapper stands in:
+  while it is closed a compile starting runs without the cache, and a closing waits for the compiles going
+  through the cache to end, giving up with the gate open where they do not within its wait.
 - **Every build goes through the Cargo verb,** which sets the build directory for whatever checkout it
   runs in, a scratch clone as much as a repository of the umbrella. A build typed outside the verb,
   plain `cargo`, lands in the checkout's own `target/` and shares nothing; such a `target/` is a
@@ -1538,8 +1543,9 @@ flowchart TD
   waiting on one lock while it held others would stall every build that needs those.
 - **`--dry-run`** says what it would remove, the build trees' target directories and what enforcing the
   ceiling would take with it, and trims nothing; it plans as though it held every build lock;
-  **`--all`** clears the whole directory but Cargo's lock files and what a build holds the lock over, run by
-  hand only, and trims after it.
+  **`--all`** clears the whole directory but Cargo's lock files, what a build holds the lock over and the
+  compile cache's `compile-cache/`, which running builds compile through, run by hand only, and trims after
+  it.
 - **Its ceiling is a setting of the machine:** `BMO_CARGO_TARGET_CEILING_GB`, in gigabytes of a thousand
   million bytes, and 240 where the environment names no positive whole number (the prune policy's). The
   timed prune reads it from `env/testbed.env` as it reads the hook (below).
