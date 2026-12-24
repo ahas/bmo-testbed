@@ -72,6 +72,7 @@ pub struct Lines {
   pub nobody: String,
   pub attach_none: String,
   pub attach_unread: String,
+  pub taken_up_none: String,
   pub request: String,
   pub protocol: String,
   pub other_entry: String,

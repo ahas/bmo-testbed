@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bmo_testbed_client::{Deployment, DeploymentState, StopCode};
 use bmo_testbed_core::turn::Env;
+use bmo_testbed_deploy::line::{DeployTicket, RootTurn, leave_later};
 use bmo_testbed_deploy::tree::DeployRecord;
 use bmo_testbed_record::{Record, record_path};
 use deploy_tool::{Answer, Arguments, Begun, Course, Ground, deploy, recorded};
@@ -27,7 +28,7 @@ const UNIT: &str = "bmo-deploy-1793328193818-4812";
 
 // The moment this test binary's deployments start from: now, so the record keeps them, since it takes away
 // deployments older than its policy's days as it is written.
-static NOW_MS: LazyLock<i64> = LazyLock::new(|| {
+pub static NOW_MS: LazyLock<i64> = LazyLock::new(|| {
   let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap();
 
   i64::try_from(since.as_millis()).unwrap()
@@ -36,7 +37,7 @@ static NOW_MS: LazyLock<i64> = LazyLock::new(|| {
 // A deployment of the repository `agency` at the commit, in the unit, run by this test's own process so the
 // record reads it as running while it is; `nth` tells one run from another, which the record knows by its
 // process and its start.
-fn deployment(state: DeploymentState, nth: i64) -> Deployment {
+pub fn deployment(state: DeploymentState, nth: i64) -> Deployment {
   Deployment {
     id: 0,
     repository_name: Some("bmo-agency".to_owned()),
@@ -480,8 +481,17 @@ impl Drop for Unit {
   }
 }
 
+// A call of the commit as the host hands it when it takes one up again, first made at `since`.
+fn taken_up(since: i64) -> Value {
+  let mut request =
+    call(json!({ "repository": "agency", "commit": "0123456", "why": "Ship the queue fix" }));
+
+  request["first_asked_at"] = json!(since);
+  request
+}
+
 // "when its host stops, the call is ended with it; the deployment runs on in its own unit, and a call with
-// attach, started anew, answers what came of it" (docs/deploy.md, 「The hosted deploy tool」)
+// attach, or the call taken up again, answers what came of it" (docs/deploy.md, 「The hosted deploy tool」)
 #[test]
 fn a_call_ended_at_its_hosts_stop_leaves_the_deployment_going_and_a_new_call_attaches_to_its_outcome() {
   let stand = Stand::new(&format!(
@@ -529,8 +539,58 @@ fn a_call_ended_at_its_hosts_stop_leaves_the_deployment_going_and_a_new_call_att
   assert_eq!(answer["isError"], false, "{said}");
   assert_eq!(said.lines().next(), Some(format!("live: {COMMIT}").as_str()), "{said}");
   assert!(said.ends_with(&format!("unit: {UNIT}\ndeployment: 1")), "{said}");
+  assert_eq!(Call::start(&taken_up(*NOW_MS), &env).answer(), answer);
   // The deploy verb ran for the first call alone.
   assert_eq!(logged(stand.dir.path(), "runs").lines().count(), 1);
+}
+
+// "a failure that ended before the call was first made is not its answer, and where nothing is found the call
+// taken up again says to call again, starting nothing"
+#[test]
+fn a_call_taken_up_again_with_nothing_of_its_own_starts_nothing() {
+  let stand = Stand::new(&format!("echo '{HANDED_OFF}'"));
+  let env = stand.ground().env;
+
+  stand.write(&Deployment {
+    ended_at: Some(*NOW_MS),
+    ..failed_in_build()
+  });
+
+  let answer = Call::start(&taken_up(*NOW_MS + 10), &env).answer();
+
+  assert_eq!(answer["isError"], true);
+  assert!(text(&answer).contains("call again"), "{}", text(&answer));
+  assert!(!stand.ran());
+}
+
+// "a commit that joined a deployment still waiting is followed by that deployment's ticket, before the record
+// holds it"
+#[test]
+fn a_call_taken_up_again_follows_the_deployment_its_commit_joined() {
+  let stand = Stand::new(&format!("echo '{HANDED_OFF}'"));
+  let env = stand.ground().env;
+  let turn = RootTurn::under(&stand.dir.path().join("agency-deploy"));
+  let earlier = "fedcba9876543210fedcba9876543210fedcba98";
+  let ticket = DeployTicket::asked("bmo-agency", earlier, Some(UNIT));
+  let _held = turn.take(&ticket, &|_| {}).unwrap();
+
+  assert!(leave_later(&turn.lock, UNIT, COMMIT));
+
+  let answer = {
+    let _ending = stand.ending();
+    let call = Call::start(&taken_up(*NOW_MS), &env);
+
+    until(|| stand.asked());
+    stand.write(&Deployment {
+      ended_at: Some(*NOW_MS + 2),
+      ..deployment(DeploymentState::Live, 1)
+    });
+    call.answer()
+  };
+  let said = text(&answer);
+
+  assert_eq!(said.lines().next(), Some(format!("live: {COMMIT}").as_str()), "{said}");
+  assert!(!stand.ran());
 }
 
 // "a record that cannot be opened or read is read again at the next turn, from the same number": the record

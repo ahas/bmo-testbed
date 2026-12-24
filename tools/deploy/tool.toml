@@ -19,14 +19,16 @@ manual = "manual.md"
 input = "deploy.json"
 capabilities = ["deploy"]
 # A deployment of the tool host itself stops the host while a call waits on that deployment, so a call never
-# holds the host's stop: it is ended at the stop, and a call with `attach` reads the outcome
-# (bmo-pocket's docs/mcp-host.md, 「The host's stop」).
+# holds the host's stop: it is ended at the stop. With `idempotent` beside it the next host takes the call up
+# again, which starts nothing and wakes the caller with the outcome (bmo-pocket's docs/mcp-host.md, 「The host's
+# stop」).
 ends_at_stop = true
 
 [entry.hints]
 read_only = false
 destructive = true
 open_world = true
+idempotent = true
 
 [[entry]]
 namespace = "testbed"
@@ -42,6 +44,7 @@ ends_at_stop = true
 read_only = false
 destructive = true
 open_world = true
+idempotent = true
 
 [[entry]]
 namespace = "testbed"

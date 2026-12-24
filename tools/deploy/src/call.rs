@@ -15,6 +15,9 @@ pub enum Asked {
     entry: String,
     #[serde(default)]
     arguments: Value,
+    /// When the call was first made, in epoch milliseconds, where the host takes it up again after its restart.
+    #[serde(default)]
+    first_asked_at: Option<i64>,
   },
   /// The resources it serves, of which it has none.
   ResourcesList,

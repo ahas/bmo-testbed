@@ -6,10 +6,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use bmo_testbed_client::{Deployment, DeploymentState};
+use bmo_testbed_record::{Record, record_path as deployments_path};
 use serde_json::json;
 
+use crate::following::{NOW_MS, deployment};
 use crate::stand::{
-  call_of, checkout, env, logged, record, record_path, registry, script, testbed, text, tool, write,
+  COMMIT, call_of, checkout, env, logged, record, record_path, registry, script, testbed, text, tool, write,
 };
 
 fn git(at: &Path, args: &[&str]) -> String {
@@ -128,6 +131,37 @@ fn a_waiting_head_is_deployed_through_the_verb_and_what_it_came_to_answered() {
   );
   assert_eq!(logged(dir.path(), "cwd").trim(), job.to_string_lossy());
   assert_eq!(logged(dir.path(), "harness"), "none none");
+}
+
+// "Taken up again it starts nothing": a deployment ended since the call was first made is answered, and a
+// repository still waiting with none is said to wait
+#[test]
+fn a_call_taken_up_again_answers_what_was_asked_and_starts_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+  let bin = dir.path().join("bin");
+  let (at, _, _) = registry_of_three(dir.path());
+  let ended = Deployment {
+    ended_at: Some(*NOW_MS + 2),
+    ..deployment(DeploymentState::Live, 1)
+  };
+
+  testbed(&bin, "exit 0");
+  Record::open_file(&deployments_path(&dir.path().join("data")))
+    .unwrap()
+    .write_deployment(&ended)
+    .unwrap();
+
+  let mut request = call_of("testbed/deploy_waiting", json!({ "why": "Batch" }));
+
+  request["first_asked_at"] = json!(*NOW_MS);
+
+  let answer = tool(&request.to_string(), &env(dir.path(), &bin, &at)).answer();
+  let said = text(&answer);
+
+  assert_eq!(answer["isError"], false, "{said}");
+  assert!(said.starts_with(&format!("bmo-agency: live: {COMMIT}")), "{said}");
+  assert!(said.contains("bmo-job: waits: "), "{said}");
+  assert!(logged(dir.path(), "words").is_empty(), "a call taken up again starts nothing");
 }
 
 // `job` live at its first commit, and `changes` committed and pushed past it.

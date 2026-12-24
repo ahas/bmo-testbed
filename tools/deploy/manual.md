@@ -15,8 +15,9 @@ shell, and never by hand.
 - A deployment of the same commit already under way is followed, not started again.
 - `first` with an English reason puts an urgent deployment ahead of the line's waiting ones.
 - `dry_run: true` says what would happen and changes nothing.
-- A call the tool host's restart ended: the deployment goes on. Call again with `attach: true` to read its
-  outcome.
+- The tool host's restart ends no `--async` call: the deployment goes on, and the call, taken up again, wakes you
+  with its outcome without starting anything. Where the answer says no deployment was found, call again. A call
+  without `--async` is answered as failed at the restart: call again with `attach: true` to read the outcome.
 - The answer's first line begins `live:` for a deployment that went live. It begins `unchanged:` where nothing
   was laid down because the live commit already contains the one asked: its `live:` line names that live commit,
   and an older release is gone back to with `testbed/deploy_rollback`, never by deploying an older commit.

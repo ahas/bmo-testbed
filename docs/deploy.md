@@ -727,10 +727,17 @@ flowchart TD
 - **When its host stops,** the call is ended with it. The entry declares `ends_at_stop` (bmo-pocket's
   `docs/mcp-host.md`, 「The host's stop」), since a deployment of the tool host itself stops the host
   while the call waits on that deployment: the call does not hold the host's stop, so the deployment never
-  waits on its own caller. At the stop the host ends the call's process and
-  answers the call as failed, saying the host stopped. The deployment runs on in its own unit,
-  untouched, and a call of the same repository and commit with `attach`, once the host is back,
-  answers what came of it.
+  waits on its own caller. At the stop the host ends the call's process, and the deployment runs on in its
+  own unit, untouched. A call without `--async` is answered as failed, saying the host stopped, and a call
+  of the same repository and commit with `attach`, once the host is back, answers what came of it.
+- **A call taken up again starts nothing.** `testbed/deploy` and `testbed/deploy_waiting` declare
+  `idempotent` as well, so the next host runs an `--async` call of one again, handing it `first_asked_at`,
+  when it was first made (bmo-pocket's `docs/mcp-host.md`, 「The host's stop」). Unless it is a dry run or
+  asked `attach`, such a call of `testbed/deploy` follows, in this order: a deployment standing for the
+  deploy root's turn, of the commit or one a later commit carrying it was left for; else the record's newest
+  deployment, rollbacks aside, not ended before `first_asked_at`, of the commit, or else of a commit carrying
+  it. Where neither is found it answers `unchanged:` where the commit live is or carries the one asked, and
+  otherwise an error saying to call again.
 - **What it answers:**
   - **live:** where the record's deployment went live, a first line `live:` with the commit and its
     subject, then a line `rollback by` with who asked it and why where the deployment was a rollback, then the commit live before the call began where the call started the deployment, the
@@ -761,7 +768,8 @@ flowchart TD
 - **The testbed's own deployment places it,** before the flip: the tool's executable, its manifest and
   its entries' input schemas and manuals are copied into the release's `tools/deploy/.placed/`, which is
   put into the tool host's registry for the service `testbed` with the capability `deploy` allowed.
-- **Every entry ends with its host's stop** (`ends_at_stop`), for the reason `testbed/deploy` does.
+- **Every entry ends with its host's stop** (`ends_at_stop`), for the reason `testbed/deploy` does;
+  `deploy` and `deploy_waiting` alone are taken up again after it.
 
 ### Every waiting main put live: `deploy_waiting`
 
@@ -784,6 +792,9 @@ flowchart TD
   the deployment line takes them in its own order and a deployment of the same commit already standing
   is followed rather than started again. Starting them all before following any means a deployment
   of the tool host itself, which ends the call at its stop, leaves every other one started.
+- **Taken up again it starts nothing:** unless it is a dry run, it follows each repository's deployment
+  found as `testbed/deploy` taken up again finds one, of any commit, and says where every other repository
+  stands as a dry run does.
 - **What it answers:** a line for each repository of the registry, in name order: `live:` with the
   commit where it went live, `unchanged:` with what `testbed/deploy` answers where nothing was laid down,
   `not live:` with what `testbed/deploy` answers where it did not, `waits:`

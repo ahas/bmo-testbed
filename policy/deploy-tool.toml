@@ -83,6 +83,8 @@ no_deploy = "{repository} at {root}: {why}"
 # A call with `attach` that finds nothing to attach to.
 attach_none = "the testbed's record holds no deployment of {repository} at {commit} to attach to"
 attach_unread = "the testbed's record {path} could not be read to attach: {why}"
+# A call taken up again after the tool host's restart that finds nothing of what it asked for.
+taken_up_none = "no deployment of {repository} at {commit} was found after the tool host's restart, and it is not live; this call started nothing, so call again"
 # What `deploy_waiting` says of each repository (docs/deploy.md, 「Every waiting main put live: `deploy_waiting`」):
 # {repository} its name, {live} its live commit, {head} its main branch's head, {said} what its deployment answered
 # or why it was passed over.

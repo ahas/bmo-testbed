@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::call::Answer;
 use crate::checkout::same_name;
-use crate::deployment::{Arguments, Ground, Start, deployed_from, filled, shaped, start};
+use crate::deployment::{Arguments, Ground, Start, asked_before, deployed_from, filled, shaped, start};
 
 /// The arguments `testbed/deploy_waiting`'s schema states.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -125,9 +125,27 @@ fn stands(name: &str, ground: &Ground, dry_run: bool) -> Stands {
   Stands::Waits(head)
 }
 
+// The deployment of the repository a call first made at `since` is to follow, where there is one.
+fn followed_since(name: &str, since: i64, ground: &Ground) -> Option<Start> {
+  let (repo, places) = deployed_from(name, ground).ok()?;
+
+  asked_before(&repo.name(), None, since, &places, ground)
+    .unwrap_or_else(|unread| Some(Start::Answered(unread)))
+}
+
 /// One call: every waiting repository's deployment started, then each followed to its end, a line for each
 /// repository of the registry in name order.
 pub fn deploy_waiting(arguments: &WaitingArguments, ground: &Ground) -> Answer {
+  put_waiting(arguments, None, ground)
+}
+
+/// A call of `testbed/deploy_waiting` the host takes up again after its restart, first made at `since`: it starts
+/// nothing, follows each repository's deployment asked before and says where the others stand.
+pub fn deploy_waiting_taken_up(arguments: &WaitingArguments, since: i64, ground: &Ground) -> Answer {
+  put_waiting(arguments, Some(since), ground)
+}
+
+fn put_waiting(arguments: &WaitingArguments, since: Option<i64>, ground: &Ground) -> Answer {
   let said = &DEPLOY_TOOL.lines;
   let registry = match registry_path(&ground.data_root(), &ground.env) {
     Ok(registry) => registry,
@@ -158,14 +176,16 @@ pub fn deploy_waiting(arguments: &WaitingArguments, ground: &Ground) -> Answer {
 
   names.sort();
 
-  let dry_run = arguments.dry_run.unwrap_or(false);
+  // A call taken up again only says where a repository stands, as a dry run does.
+  let dry_run = arguments.dry_run.unwrap_or(false) || since.is_some();
   let why = arguments.why.trim();
   // Every deployment is started before any is followed, so a deployment of the tool host, which ends this call
   // at the host's stop, leaves every other one started.
   let started: Vec<(String, Result<Start, String>)> = names
     .iter()
     .map(|name| {
-      let stood = match stands(name, ground, dry_run) {
+      let followed = since.and_then(|since| followed_since(name, since, ground));
+      let stood = followed.map(Ok).unwrap_or_else(|| match stands(name, ground, dry_run) {
         Stands::Waits(head) => Ok(start(
           &Arguments {
             repository: name.clone(),
@@ -178,7 +198,7 @@ pub fn deploy_waiting(arguments: &WaitingArguments, ground: &Ground) -> Answer {
           ground,
         )),
         Stands::Said(line) => Err(line),
-      };
+      });
 
       (name.clone(), stood)
     })

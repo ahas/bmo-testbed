@@ -8,13 +8,13 @@ use std::time::Duration;
 
 use bmo_testbed_client::{Deployment, DeploymentState};
 use bmo_testbed_core::answer::{Cut, cap_items};
-use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::declaration::{Repository, same_name};
 use bmo_testbed_core::policy::deploy_tool::DEPLOY_TOOL;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::turn::{Env, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::deployment::DeployPlaces;
-use bmo_testbed_deploy::line::{DeployLine, RootTurn, waiting_ticket};
+use bmo_testbed_deploy::line::{DeployLine, DeployTicket, RootTurn, later_left, standing, waiting_ticket};
 use bmo_testbed_deploy::tree::{DeployRecord, read_deploy_record};
 use bmo_testbed_deploy::unit::{DEPLOY_UNIT_MARKER, DEPLOY_UNIT_PREFIX};
 use bmo_testbed_record::{Record, record_path};
@@ -550,6 +550,151 @@ fn under_way(repository: &str, commit: &str, ground: &Ground) -> Option<Deployme
     .flatten()?;
 
   (newest.state == DeploymentState::Running && of_commit(&newest, commit)).then_some(newest)
+}
+
+// The ticket standing for the deploy root a call taken up again follows: of the commit asked, or else one a later
+// commit carrying it was left for; with no commit asked, the one asked last.
+fn standing_ticket(
+  repository: &str,
+  asked: Option<&str>,
+  places: &DeployPlaces,
+  ground: &Ground,
+) -> Option<DeployTicket> {
+  let turn = RootTurn::under(&places.deploy_root).lock;
+  let root = standing(&turn);
+  let tickets: Vec<DeployTicket> = root
+    .holders
+    .into_iter()
+    .chain(root.waiting)
+    .filter(|ticket| {
+      ticket.unit.is_some()
+        && !ticket.rollback
+        && ticket.repository.as_deref().is_some_and(|own| same_name(own, repository))
+    })
+    .collect();
+  let Some(asked) = asked else {
+    return tickets.into_iter().max_by_key(|ticket| ticket.asked_at);
+  };
+  let left_carries = |ticket: &&DeployTicket| {
+    ticket.unit.as_deref().and_then(|unit| later_left(&turn, unit)).is_some_and(|left| {
+      left.starts_with(&asked.to_ascii_lowercase()) || contains(ground, &places.source, asked, &left)
+    })
+  };
+
+  tickets
+    .iter()
+    .find(|ticket| ticket.is_of(repository, asked))
+    .or_else(|| tickets.iter().find(left_carries))
+    .cloned()
+}
+
+/// The deployment a call first made at `since` asked for, or any of the repository's where it names no commit,
+/// to follow to its end, starting nothing: one still standing for the deploy root, else one the record holds that
+/// had not ended by then. None where there is neither; why where the record cannot be read to tell.
+pub fn asked_before(
+  repository: &str,
+  asked: Option<&str>,
+  since: i64,
+  places: &DeployPlaces,
+  ground: &Ground,
+) -> Result<Option<Start>, Answer> {
+  let record = ground.record();
+  // The record's last event is taken before the tickets are read, so none of a standing deployment's is missed.
+  let mut course = Course::before_start(&record);
+  let ticket = standing_ticket(repository, asked, places, ground);
+  let read = Record::open_file(&record);
+  let unread = |why: String| {
+    Answer::error(fill_marks(
+      &DEPLOY_TOOL.lines.attach_unread,
+      &[("path", &record.to_string_lossy()), ("why", &why)],
+    ))
+  };
+
+  if let Some(ticket) = ticket
+    && let Some(unit) = ticket.unit.as_deref()
+  {
+    let row = read
+      .and_then(|read| newest(&read, |deployment| deployment.unit_name.as_deref() == Some(unit)))
+      .ok()
+      .flatten();
+    let course = match row {
+      Some(row) => Course::of(&record, row),
+      None => {
+        course.run_in(unit);
+        course
+      }
+    };
+    let commit = asked.map(str::to_owned).or(ticket.commit).unwrap_or_default();
+
+    return Ok(Some(following(course, None, &commit, places)));
+  }
+
+  let read = read.map_err(unread)?;
+  let since_then = |deployment: &Deployment| {
+    of_repository(deployment, repository)
+      && deployment.rollback.is_none()
+      && (deployment.state == DeploymentState::Running
+        || deployment.ended_at.unwrap_or(deployment.started_at) >= since)
+  };
+  let found = match asked {
+    None => newest(&read, since_then).map_err(unread)?,
+    Some(asked) => {
+      let same = newest(&read, |deployment| since_then(deployment) && of_commit(deployment, asked));
+
+      match same.map_err(unread)? {
+        Some(same) => Some(same),
+        None => newest(&read, |deployment| {
+          since_then(deployment)
+            && deployment
+              .commit
+              .as_deref()
+              .is_some_and(|whole| contains(ground, &places.source, asked, whole))
+        })
+        .map_err(unread)?,
+      }
+    }
+  };
+
+  Ok(found.map(|deployment| {
+    let commit = asked.map(str::to_owned).or_else(|| deployment.commit.clone()).unwrap_or_default();
+
+    following(Course::of(&record, deployment), None, &commit, places)
+  }))
+}
+
+// What a call taken up again answers where no deployment of its commit is found: that the commit is live already,
+// or that it has to be asked again.
+fn not_found(repository: &str, commit: &str, places: &DeployPlaces, ground: &Ground) -> Answer {
+  let said = &DEPLOY_TOOL.lines;
+  let asked = commit.to_ascii_lowercase();
+  let live = read_deploy_record(&places.record).filter(|record| {
+    record.commit.to_ascii_lowercase().starts_with(&asked)
+      || contains(ground, &places.source, commit, &record.commit)
+  });
+
+  match live {
+    Some(record) => unchanged(commit, Some(&record), &record.commit, &said.no_unit_named, None),
+    None => {
+      Answer::error(fill_marks(&said.taken_up_none, &[("repository", repository), ("commit", commit)]))
+    }
+  }
+}
+
+/// A call of `testbed/deploy` the host takes up again after its restart, first made at `since`: it starts nothing
+/// and answers what came of the deployment it asked for.
+pub fn deploy_taken_up(arguments: &Arguments, since: i64, ground: &Ground) -> Answer {
+  let (repo, places) = match deployed_from(&arguments.repository, ground) {
+    Ok(found) => found,
+    Err(answer) => return answer,
+  };
+  let repository = repo.name();
+  let commit = arguments.commit.trim();
+
+  match asked_before(&repository, Some(commit), since, &places, ground) {
+    Ok(Some(start)) => start.answer(ground),
+    Ok(None) => not_found(&repository, commit, &places, ground),
+    Err(answer) => answer,
+  }
 }
 
 // The deployment waiting as the unit raised to first by the deploy verb's `deploy first`, then followed to its

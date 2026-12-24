@@ -1416,9 +1416,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   beginning `cancelled:`. A deployment that did not go live, a refusal and arguments that do not read
   answer text marked as an error, `isError`; the refusals of `deploy_cancel` and of the history's changes
   say who may act and the next step. A dry run answers what would be done.
-- **Its entries declare `ends_at_stop`,** so a call of one does not hold the tool host's stop. A call the
-  host's stop ends is answered by the host as failed; a deployment goes on, and a call of
-  `testbed/deploy` with `attach` answers its outcome.
+- **Its entries declare `ends_at_stop`,** so a call of one does not hold the tool host's stop, and a
+  deployment goes on. `deploy` and `deploy_waiting` declare `idempotent` too, so an `--async` call of one is
+  taken up again by the next host, starts nothing and answers the outcome (`docs/deploy.md`, 「The hosted
+  deploy tool」). Any other call the stop ends is answered as failed.
 - **The testbed's own deployment places it** from the release's `tools/deploy/.placed/` into the tool
   host's registry, for the service `testbed`.
 

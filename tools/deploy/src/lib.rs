@@ -22,12 +22,12 @@ pub use cancel::{CancelArguments, cancel, read_cancel_arguments};
 pub use checkout::{find_checkout, same_name};
 pub use deployment::{
   Arguments, Begun, DATA_ROOT_VARIABLE, Followed, Ground, HARNESS_VARIABLE, PLACED, Start, TESTBED, deploy,
-  outcome, read_arguments, recorded, release_testbed, start, started, unit_of,
+  deploy_taken_up, outcome, read_arguments, recorded, release_testbed, start, started, unit_of,
 };
 pub use following::{Course, newest, of_commit, of_repository};
 pub use history::{HistoryArguments, history, read_history_arguments, unchanged};
 pub use rollback::{RollbackArguments, read_rollback_arguments, rollback};
-pub use waiting::{WaitingArguments, deploy_waiting, read_waiting_arguments};
+pub use waiting::{WaitingArguments, deploy_waiting, deploy_waiting_taken_up, read_waiting_arguments};
 
 // One entry's call answered: its arguments read, then acted on, or why they do not read.
 fn answered<T>(
@@ -48,36 +48,48 @@ pub fn answer(handed: &Handed, ground: &Ground) -> Result<Value, String> {
   let entries = &DEPLOY_TOOL.entries;
 
   match &handed.asked {
-    Asked::Call { entry, arguments } => {
+    Asked::Call {
+      entry,
+      arguments,
+      first_asked_at,
+    } => {
       // Who marks a deployment first or cancels one is the session's holder, as its record names it.
       let ground = Ground {
         asker: handed.session["holderName"].as_str().map(str::to_owned),
         ..ground.clone()
       };
       let ground = &ground;
-      let answer = match entry.as_str() {
-        asked if asked == entries.deploy => {
-          answered(arguments, read_arguments, |read| deploy(read, ground))
-        }
-        asked if asked == entries.waiting => {
-          answered(arguments, read_waiting_arguments, |read| deploy_waiting(read, ground))
-        }
-        asked if asked == entries.cancel => {
-          answered(arguments, read_cancel_arguments, |read| cancel(read, ground))
-        }
-        asked if asked == entries.rollback => {
-          answered(arguments, read_rollback_arguments, |read| rollback(read, ground))
-        }
-        asked if asked == entries.history => {
-          answered(arguments, read_history_arguments, |read| history(read, ground))
-        }
-        asked if asked == entries.history_set => unchanged("set"),
-        asked if asked == entries.history_remove => unchanged("remove"),
-        asked => Answer::error(fill_marks(
-          &said.other_entry,
-          &[("ours", &entries.all().join(", ")), ("asked", asked)],
-        )),
-      };
+      let answer =
+        match entry.as_str() {
+          asked if asked == entries.deploy => answered(arguments, read_arguments, |read| {
+            match first_asked_at.filter(|_| !read.dry_run.unwrap_or(false) && !read.attach.unwrap_or(false))
+            {
+              Some(since) => deploy_taken_up(read, since, ground),
+              None => deploy(read, ground),
+            }
+          }),
+          asked if asked == entries.waiting => answered(arguments, read_waiting_arguments, |read| {
+            match first_asked_at.filter(|_| !read.dry_run.unwrap_or(false)) {
+              Some(since) => deploy_waiting_taken_up(read, since, ground),
+              None => deploy_waiting(read, ground),
+            }
+          }),
+          asked if asked == entries.cancel => {
+            answered(arguments, read_cancel_arguments, |read| cancel(read, ground))
+          }
+          asked if asked == entries.rollback => {
+            answered(arguments, read_rollback_arguments, |read| rollback(read, ground))
+          }
+          asked if asked == entries.history => {
+            answered(arguments, read_history_arguments, |read| history(read, ground))
+          }
+          asked if asked == entries.history_set => unchanged("set"),
+          asked if asked == entries.history_remove => unchanged("remove"),
+          asked => Answer::error(fill_marks(
+            &said.other_entry,
+            &[("ours", &entries.all().join(", ")), ("asked", asked)],
+          )),
+        };
 
       serde_json::to_value(answer).map_err(|why| why.to_string())
     }

@@ -24,5 +24,7 @@ hold: never through the shell, and only commits you may put live.
   did not, `nothing waits` where its head is live or only its lock followed, or why it was passed over.
 - The answer is marked `isError` true where any deployment did not go live. Handle each repository as
   `testbed/deploy`'s manual says for a deployment that went live or did not.
-- A call the tool host's restart ended: every deployment was started first and goes on. Read what came of each
-  with `testbed/deploy_history`.
+- The tool host's restart ends no `--async` call: every deployment was started first and goes on, and the call,
+  taken up again, wakes you with what came of each without starting anything; a repository it never started
+  reads `waits:`. A call without `--async` is answered as failed at the restart: read what came of each with
+  `testbed/deploy_history`.

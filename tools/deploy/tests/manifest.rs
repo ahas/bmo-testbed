@@ -83,6 +83,21 @@ fn its_entries_are_the_ones_the_executable_answers_each_asking_for_the_capabilit
   assert!(manifest.get("resources").is_none());
 }
 
+// "only the entries that start nothing when taken up again after the host's restart declare it"
+#[test]
+fn the_deploying_entries_alone_are_taken_up_again() {
+  let manifest = toml_of(&folder().join("tool.toml"));
+  let taken_up: Vec<String> = manifest["entry"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter(|entry| entry["hints"].get("idempotent").and_then(toml::Value::as_bool) == Some(true))
+    .map(|entry| format!("{}/{}", text(entry, &["namespace"]), text(entry, &["name"])))
+    .collect();
+
+  assert_eq!(taken_up, [DEPLOY_TOOL.entries.deploy.as_str(), DEPLOY_TOOL.entries.waiting.as_str()]);
+}
+
 // "the deployment places the binary, the manifest and every entry's schema and manual, allowing the capability
 // the entries ask for"
 #[test]
