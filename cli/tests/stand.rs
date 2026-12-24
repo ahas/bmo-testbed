@@ -47,6 +47,7 @@ pub fn testbed(dir: &Path, data: &Path, args: &[&str]) -> Command {
     // in the folder its test gives it.
     .env_remove("BMO_TESTBED_CALLED_FROM")
     .env_remove("BMO_TESTBED_CHECKOUTS")
+    .env_remove("BMO_TESTBED_SET_SHARED")
     .env_remove("BMO_DEPLOY_UNIT")
     // An event the binary under test sends reaches no hook and no receiver but one its test names.
     .env_remove("BMO_TESTBED_EVENT_HOOK")

@@ -599,7 +599,9 @@ bmo-testbed check dashes <file…> [--write]
   or consumer build (`docs/checks.md`, 「The change check over several checkouts」).
 - A checkout of a set that passed before is checked over that pass (`docs/checks.md`, 「The change check over
   several checkouts」); **`--whole`**, given with `--checkout` alone, checks every change whole. A set placed
-  elsewhere is handed what the placing machine read in `--ground <json>`, a word that is the testbed's own.
+  elsewhere is handed what the placing machine read in `--ground <json>`, a word that is the testbed's own,
+  and each checkout that moved the shared versions in `--shared-from <place>`, its place among the
+  `--checkout`s, the testbed's own too.
   **`--leave-browser`**, given with `--checkout` alone, leaves the browser test files owed for a later check.
 - **`check quick --language`** runs the enabled quick checks and the language check, declared or not.
 - **`static`** is the static check a deployment's gate passes, alone (`docs/checks.md`, 「The static check」):
@@ -1092,6 +1094,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TEST_TEMPLATE_URL` | the declared migrate command | Set by `template make`: the database to migrate |
 | `BMO_TEST_HOME` | a consumer's code under test | Set by a consumer's own tests where they stand in a home of their own: that home. A process that carries it is a test |
 | `BMO_FULL_CHECK_DIR` | `full` | The daily whole run's tree |
+| `BMO_TESTBED_SET_SHARED` | `check quick`, `check shared-versions` | The checkouts of a set whose commit moved the shared versions, paths joined by `:`; set by `check --checkout` for the quick checks of its set |
 | `BMO_TESTBED_SET` | `nightly` | The set's folder, the index's, whose repositories directly in its group folders the nightly round reads as a release does, over the one the machine's testbed environment file names; none names no set |
 | `BMO_TESTBED_SET_WITH` | `nightly` | The set's checkouts kept outside its folder, paths joined by `:`, over the one the machine's testbed environment file names |
 | `BMO_TESTBED_NIGHTLY_AT` | `nightly` | The time of day the nightly round is due at, `HH:MM` on the machine's clock, over the one the machine's testbed environment file names; anything else means the policy's, 03:00 |
@@ -1696,7 +1699,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   itself reached by another path, as a borrowed work tree's link into its base checkout is, is laid where the
   build reads it and is not among the checkouts either. A worker's copy of that repository
   therefore reads the file as the primary checkout's main branch holds it, as it does here, and is never a
-  second checkout declaring the name. Over several checkouts sent together, the shared repositories any of them
+  second checkout declaring the name, unless the set moved the file (`docs/checks.md`, 「The quick checks」).
+  Over several checkouts sent together, the shared repositories any of them
   declares hold for every bench and tree of the set. A step that fails ends the run as
   not run, exit code 75, with a line naming the step and what it said.
 - **A deployment's bench stands apart** from every run's and from every other repository's deployment:

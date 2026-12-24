@@ -102,6 +102,9 @@ not_shared = "{path} does not read as the shared versions: {why}"
 # The file as the shared repository's main branch holds it: {path} the file, {main} the branch and {why} what
 # git said.
 not_on_main = "{path} does not read on the branch {main}: {why}"
+# The file as `HEAD` of a set's checkout that moved it holds it, and two such checkouts of one repository.
+not_at_head = "{path} does not read at HEAD: {why}"
+two_set_checkouts = "more than one checkout of the set that moved the shared versions declares {repository}: {roots}"
 not_manifest = "{path} does not read as a Cargo manifest: {why}"
 not_lock = "{path} does not read as a Cargo lock: {why}"
 not_package_manifest = "{path} does not read as a package manifest: {why}"
@@ -111,8 +114,8 @@ not_object = "it is no JSON object"
 # {version} and {file}, the {path} an entry's file stands at, the sha256 {found} it hashes to, and the
 # {file} and {wanted} sha256 of the release it names.
 package = "{manifest}: {list} {name} = {found}; {why}"
-package_version = "write a version of the range {range}, or file: naming its release's file; the pinned release is {version}, its file {file}"
-package_other_file = "the file is of no release of the range {range}; vendor the pinned release {file} as it stands and name it, the version {version}"
+package_version = "write a version of the range {range}, or file: naming its release's file; the pinned release is {version}, its file {file}; where this change moves the pin too, give the checkout that moves it as a --checkout of the same check"
+package_other_file = "the file is of no release of the range {range}; vendor the pinned release {file} as it stands and name it, the version {version}; where this change moves the pin too, give the checkout that moves it as a --checkout of the same check"
 package_missing = "{path} does not stand; vendor the release {file} there as it stands"
 package_other_bytes = "{path} hashes to {found} where the release {file} hashes to {wanted}; vendor the release as it stands"
 # The versions of a pin's range, joined as a fault and the report name them.

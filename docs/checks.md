@@ -297,19 +297,27 @@
     (`docs/suite.md`, 「The dependents of a major change」) as the checkout whose declaration gives that name,
     so a worker's copy and a scratch clone read the same file as the primary checkout. A registry that does
     not read, no checkout or two declaring the name, and a file that does not read are the check's one fault.
-  - **The file as that repository's main branch holds it:** the check reads the file from the head of the
-    branch that checkout's own declaration names as `[check] main`, as `docs/declaration.md`, 「The main
+  - **The file as that repository's main branch holds it:** but for a checkout of a set that moved it
+    (below), the check reads the file from the head of the branch that checkout's own declaration names as `[check] main`, as `docs/declaration.md`, 「The main
     branch's head」, reads it without asking the remote, through git, never from the
     checkout's working tree. A shared version is one every consumer is held to only once it is on the
     shared repository's main; a checkout of that repository standing on a release branch or a job's branch,
     or holding the file changed and not committed, is work under way, so whatever it holds there leaves the
     answer where main has it. A checkout that is no git repository, or whose main branch does not hold the
-    file, is the check's one fault. The one exception is a placed run handed its checkouts (`docs/boundary.md`,
-    「The placed machine」): there the copies are the caller's, which lays the file over its copy as the
-    caller's main holds it, so the run reads the file as it stands in the copy. A placed run of a worker's
+    file, is the check's one fault. A placed run handed its checkouts (`docs/boundary.md`,
+    「The placed machine」) reads otherwise: there the copies are the caller's, which lays the file over its
+    copy as the caller's main holds it, so the run reads the file as it stands in the copy. A placed run of a worker's
     copy of the shared repository itself knows that repository by the primary checkout's copy alone, so the
     bench of the worker's copy is no second checkout declaring the name (`docs/boundary.md`, 「The placed
     machine」).
+  - **The file as a checkout of the set moved it:** in a change check over several checkouts, one of them
+    moved the file where its `HEAD` holds it otherwise than the merge base of its `HEAD` and the head of
+    its own main branch does. Where such a checkout gives the declared repository name, every checkout of
+    the set is held to the file as its `HEAD` holds it, never to its working tree, a set of that checkout
+    alone included. A file left as it was, a `HEAD` already on main and a main head that does not read
+    leave the answer where main has it, and so does a checkout the call does not name. Two such checkouts
+    of one name, and a file that does not read at `HEAD`, are the check's one fault. The consumer builds
+    and the checks outside a set read main.
   - **What it leaves out:** a manifest, a lock or a package manifest one of the globs of the declaration's
     `[check.shared_versions] exclude` reaches is not read at all, so a fork's upstream folders, which the
     repository neither builds nor may rewrite, stand outside the check while its own files stay under it.
@@ -553,6 +561,9 @@
   a since that names no commit, and a since that is not an ancestor of the checkout's `HEAD`, which a
   placed bench could never read since it holds the history of `HEAD` alone, end the call 2 with a line
   naming the word, and nothing runs.
+- **A shared version moves with its use:** the set holds the `shared-versions` check to the file of the
+  checkout of the set that moved it (「The quick checks」), so the change that moves a pin and the change
+  that takes it are checked and closed as one.
 - **Each checkout is planned by its own declaration,** exactly as the check of one checkout is planned
   (「The change check」): its quick checks, its declared steps, the formatting and lints of its own Cargo
   workspace, the test files, crates, projects and tools its change touches. Nothing is planned across them:

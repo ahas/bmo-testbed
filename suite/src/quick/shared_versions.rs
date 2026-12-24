@@ -6,13 +6,14 @@
 //! (`shared_packages`). A file one of the declaration's `exclude` globs reaches is left unread. The shared
 //! versions are read from the checkout the machine's registry lists under the repository name the
 //! declaration gives, as the main branch its own declaration names holds them, so no branch that checkout
-//! stands on moves them; a placed run handed its checkouts reads the copy its caller laid as it stands.
+//! stands on moves them; a placed run handed its checkouts reads the copy its caller laid as it stands. A
+//! check over several checkouts reads them from the commit of a checkout of the set that moved the file.
 //!
 //! A manifest is read by the format-keeping TOML reader, since the rule holds the line as written, not
 //! only what it means; a lock by the TOML reader; a version by the semver reader.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use bmo_testbed_core::declaration::{Repository, SharedException, glob_matches};
@@ -37,6 +38,10 @@ const CARGO_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-depe
 // The variables naming a repository to git, which a hook of the checkout under check sets; the shared
 // checkout's own repository is read with them taken away.
 const GIT_PLACE_VARIABLES: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
+
+/// The variable naming the checkouts of a set whose commit moved the shared versions' file, their roots
+/// joined as a search path is.
+pub const SET_SHARED_VARIABLE: &str = "BMO_TESTBED_SET_SHARED";
 
 fn words() -> &'static SharedVersionsWords {
   &QUICK_CHECKS.shared_versions
@@ -143,17 +148,8 @@ pub fn shared_checkout(repository: &str, env: &Env) -> Result<Repository, String
   }
 }
 
-/// The shared versions' file as the head of the main branch the checkout's own declaration names holds it
-/// (docs/declaration.md, 「The main branch's head」), no remote asked, read through git and never from the
-/// working tree, or why it does not read there.
-pub fn main_shared_text(checkout: &Repository) -> Result<String, String> {
-  let file = &words().file;
-  let main = &checkout.declaration.check.main;
-  let path = checkout.root.join(file);
-  let unread = |why: &str| {
-    fill_marks(&words().not_on_main, &[("path", &path.to_string_lossy()), ("main", main), ("why", why)])
-  };
-  let head = MainBranch::new(&checkout.root, main).head().map_err(|why| unread(&why))?;
+// What a git command run in the checkout at `root` prints, or what it said where it fails.
+fn git_in(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
   let mut command = Command::new("git");
 
   for variable in GIT_PLACE_VARIABLES {
@@ -161,17 +157,90 @@ pub fn main_shared_text(checkout: &Repository) -> Result<String, String> {
   }
 
   let done = command
-    .args(["show", &format!("{head}:./{file}")])
-    .current_dir(&checkout.root)
+    .args(args)
+    .current_dir(root)
     .stdin(Stdio::null())
     .output()
-    .map_err(|why| unread(&why.to_string()))?;
+    .map_err(|why| why.to_string())?;
 
-  if !done.status.success() {
-    return Err(unread(String::from_utf8_lossy(&done.stderr).trim()));
+  if done.status.success() {
+    Ok(done.stdout)
+  } else {
+    Err(String::from_utf8_lossy(&done.stderr).trim().to_owned())
+  }
+}
+
+// The shared versions' file as a commit of the checkout at `root` holds it.
+fn text_at(root: &Path, commit: &str) -> Result<String, String> {
+  let shown = git_in(root, &["show", &format!("{commit}:./{}", words().file)])?;
+
+  String::from_utf8(shown).map_err(|why| why.to_string())
+}
+
+/// The shared versions' file as the head of the main branch the checkout's own declaration names holds it
+/// (docs/declaration.md, 「The main branch's head」), no remote asked, read through git and never from the
+/// working tree, or why it does not read there.
+pub fn main_shared_text(checkout: &Repository) -> Result<String, String> {
+  let main = &checkout.declaration.check.main;
+  let path = checkout.root.join(&words().file);
+  let unread = |why: String| {
+    fill_marks(
+      &words().not_on_main,
+      &[("path", &path.to_string_lossy()), ("main", main), ("why", &why)],
+    )
+  };
+  let head = MainBranch::new(&checkout.root, main).head().map_err(unread)?;
+
+  text_at(&checkout.root, &head).map_err(unread)
+}
+
+/// Whether the checkout's commit moved the shared versions' file: `HEAD` holds it otherwise than the merge
+/// base of `HEAD` and the head of its main branch does. Not where that head does not read.
+pub fn moves_shared_versions(checkout: &Repository) -> bool {
+  let root = &checkout.root;
+  let main = MainBranch::new(root, &checkout.declaration.check.main);
+  let Ok(base) = main.head().and_then(|head| git_in(root, &["merge-base", &head, "HEAD"])) else {
+    return false;
+  };
+  // The file's object at a commit, none where the commit holds no file.
+  let held = |commit: &str| {
+    git_in(root, &["rev-parse", "--verify", "--quiet", &format!("{commit}:./{}", words().file)]).ok()
+  };
+
+  held(String::from_utf8_lossy(&base).trim()) != held("HEAD")
+}
+
+// The checkout declaring `repository` among those of the set that moved the shared versions, none where the
+// set names none.
+fn set_shared_checkout(repository: &str, env: &Env) -> Result<Option<Repository>, String> {
+  let Some(named) = env.get(SET_SHARED_VARIABLE) else {
+    return Ok(None);
+  };
+  let mut found = Vec::new();
+
+  for root in std::env::split_paths(named).filter(|root| !root.as_os_str().is_empty()) {
+    let checkout = Repository::read(&root).map_err(|refusal| {
+      let path = root.to_string_lossy();
+
+      fill_marks(&words().not_shared, &[("path", &path), ("why", &refusal.to_string())])
+    })?;
+
+    if checkout.name() == repository {
+      found.push(checkout);
+    }
   }
 
-  String::from_utf8(done.stdout).map_err(|why| unread(&why.to_string()))
+  if found.len() > 1 {
+    let roots: Vec<PathBuf> = found.into_iter().map(|checkout| checkout.root).collect();
+    let roots: Vec<_> = roots.iter().map(|root| root.to_string_lossy()).collect();
+
+    return Err(fill_marks(
+      &words().two_set_checkouts,
+      &[("repository", repository), ("roots", &roots.join(", "))],
+    ));
+  }
+
+  Ok(found.pop())
 }
 
 // Whether the run is a placed one handed its checkouts: those are copies its caller laid, the shared versions'
@@ -181,12 +250,21 @@ fn reads_laid_copies(env: &Env) -> bool {
   env.contains_key(PLACED_VARIABLE) && env.get(CHECKOUTS_VARIABLE).is_some_and(|file| !file.is_empty())
 }
 
-/// The shared versions of the checkout the registry lists under `repository`, as its main branch holds them.
+/// The shared versions of `repository`: as `HEAD` of the set's checkout that moved them holds them, else as
+/// the checkout the registry lists under that name has them on its main branch.
 pub fn find_shared(repository: &str, env: &Env) -> Result<Shared, String> {
-  let checkout = shared_checkout(repository, env)?;
+  let moved = set_shared_checkout(repository, env)?;
+  let in_set = moved.is_some();
+  let checkout = match moved {
+    Some(checkout) => checkout,
+    None => shared_checkout(repository, env)?,
+  };
   let path = checkout.root.join(&words().file);
   let shown = path.to_string_lossy();
-  let text = if reads_laid_copies(env) {
+  let text = if in_set {
+    text_at(&checkout.root, "HEAD")
+      .map_err(|why| fill_marks(&words().not_at_head, &[("path", &shown), ("why", &why)]))?
+  } else if reads_laid_copies(env) {
     std::fs::read_to_string(&path)
       .map_err(|why| fill_marks(&words().not_shared, &[("path", &shown), ("why", &why.to_string())]))?
   } else {

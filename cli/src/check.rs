@@ -12,6 +12,7 @@ use bmo_testbed_core::answer::{Cut, cap_items};
 use bmo_testbed_core::declaration::{QuickCheck, Repository, root_of};
 use bmo_testbed_core::logs::{logs_dir, prune_logs};
 use bmo_testbed_core::placement::{PLACED_VARIABLE, PlaceAsk, SetAsk, runs_here};
+use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
@@ -29,7 +30,9 @@ use bmo_testbed_suite::check::{
 use bmo_testbed_suite::consumers::Changed;
 use bmo_testbed_suite::own_binary::running_testbed;
 use bmo_testbed_suite::quick::language::{language_report, settle};
-use bmo_testbed_suite::quick::shared_versions::shared_versions_report;
+use bmo_testbed_suite::quick::shared_versions::{
+  SET_SHARED_VARIABLE, moves_shared_versions, shared_versions_report,
+};
 use bmo_testbed_suite::quick::{Checked, enabled_checks, language_check_whole, quick_check};
 use bmo_testbed_suite::setup::{Ready, Readying, ready_checkout, run_setup_line, setup_lines};
 use bmo_testbed_suite::static_check::{
@@ -65,6 +68,7 @@ pub fn check(args: CheckArgs) -> u8 {
       let scope = SetScope {
         whole: args.whole,
         handed: args.ground,
+        shared_from: args.shared_from,
         leave_browser: args.leave_browser,
       };
 
@@ -200,6 +204,9 @@ pub(crate) fn read_checkouts(words: &[String], base: &Path) -> Result<Vec<(Repos
 pub struct SetScope {
   pub whole: bool,
   pub handed: Option<String>,
+  /// The places of the checkouts that moved the shared versions, where the machine that placed the run read
+  /// them.
+  pub shared_from: Vec<usize>,
   /// Whether the browser test files owed are left for a later check.
   pub leave_browser: bool,
 }
@@ -260,6 +267,51 @@ fn grounds(
   }
 }
 
+// The places in the set of the checkouts whose commit moved the shared versions: those handed by the machine
+// that placed the run, since a bench holds no main branch to judge by, else as read here.
+fn shared_movers(read: &[(Repository, String)], handed: &[usize], env: &Env) -> Vec<usize> {
+  let placed = env.get(PLACED_VARIABLE).is_some_and(|value| !value.is_empty());
+
+  match handed {
+    [] if placed => Vec::new(),
+    [] => (0..read.len()).filter(|&at| moves_shared_versions(&read[at].0)).collect(),
+    handed => handed.to_vec(),
+  }
+}
+
+// The value naming the checkouts at `movers` to the quick checks; none where no checkout moved them.
+fn set_shared_word(read: &[(Repository, String)], movers: &[usize]) -> Result<Option<String>, String> {
+  let roots: Vec<&Path> = movers
+    .iter()
+    .filter_map(|&at| read.get(at))
+    .map(|(repo, _)| repo.root.as_path())
+    .collect();
+
+  if roots.is_empty() {
+    return Ok(None);
+  }
+
+  std::env::join_paths(roots)
+    .map_err(|why| why.to_string())?
+    .into_string()
+    .map(Some)
+    .map_err(|word| word.to_string_lossy().into_owned())
+}
+
+// Every plan's quick step, which runs as a process of its own, handed the checkouts that moved the shared
+// versions.
+fn name_set_shared(plans: &mut [CheckPlan], word: Option<&str>) {
+  let Some(word) = word else {
+    return;
+  };
+
+  for step in plans.iter_mut().flat_map(|plan| &mut plan.steps) {
+    if step.step.id == DeployStep::Quick.name() {
+      step.step.env.push((SET_SHARED_VARIABLE.to_owned(), word.to_owned()));
+    }
+  }
+}
+
 // The words handing each checkout's ground on to the machine a set is placed on; none where no checkout has
 // one, or where they are too long to hand on, and the set is then checked whole there.
 fn ground_words(grounds: &[Option<PassedGround>]) -> Vec<String> {
@@ -300,13 +352,27 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       return REFUSED_EXIT_CODE;
     }
   };
+  // Read over every checkout given, before the refusals cut the set.
+  let shared = match set_shared_word(&read, &shared_movers(&read, &scope.shared_from, env)) {
+    Ok(word) => word,
+    Err(why) => {
+      eprintln!("{}", fill_marks(&VERBS.check.unread, &[("why", &why)]));
+      return REFUSED_EXIT_CODE;
+    }
+  };
+  let mut quick_env = env.clone();
+
+  if let Some(word) = &shared {
+    quick_env.insert(SET_SHARED_VARIABLE.to_owned(), word.clone());
+  }
+
   // Where the quick checks refuse a checkout, the set is those it refuses, checked here by their quick checks.
   let mut refusals = Vec::new();
   let mut clean = Vec::new();
   let mut refused = Vec::new();
 
   for (repo, since) in read {
-    match quick_refusal(&repo, env, true) {
+    match quick_refusal(&repo, &quick_env, true) {
       Some(said) => {
         refusals.push(said);
         refused.push((repo, since));
@@ -333,6 +399,8 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
     for ((plan, (repo, _)), said) in plans.iter_mut().zip(&read).zip(refusals) {
       plan.refuse(repo, true, said);
     }
+
+    name_set_shared(&mut plans, shared.as_deref());
 
     return set_here(read, plans, seen, None, log, json, env);
   }
@@ -368,6 +436,11 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       let mut words = checkout_words(paths.iter().cloned().zip(sinces.iter().copied()), json);
 
       words.extend(ground_words(&looked.borrow().grounds));
+
+      // Read again as the set is laid, since a close may wait long for its bench.
+      for at in shared_movers(&read, &scope.shared_from, env) {
+        words.extend(["--shared-from".to_owned(), at.to_string()]);
+      }
 
       if scope.leave_browser {
         words.push("--leave-browser".to_owned());
@@ -444,8 +517,11 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
     }
   }
 
-  let Looked { seen, plans, .. } = looked.into_inner();
+  let Looked {
+    seen, mut plans, ..
+  } = looked.into_inner();
 
+  name_set_shared(&mut plans, shared.as_deref());
   set_here(read, plans, seen, consumers, log, json, env)
 }
 

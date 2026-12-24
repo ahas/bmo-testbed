@@ -150,6 +150,8 @@ pub struct SharedVersionsWords {
   pub two_checkouts: String,
   pub not_shared: String,
   pub not_on_main: String,
+  pub not_at_head: String,
+  pub two_set_checkouts: String,
   pub not_manifest: String,
   pub not_lock: String,
   pub not_package_manifest: String,

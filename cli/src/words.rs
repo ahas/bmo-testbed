@@ -628,6 +628,10 @@ pub struct CheckArgs {
   /// What each checkout's last pass leaves to check, as the machine that placed the run read it.
   #[arg(long, hide = true, requires = "checkouts")]
   pub ground: Option<String>,
+  /// The place among the checkouts of one whose commit moved the shared versions, as the machine that placed
+  /// the run read it; named again for each.
+  #[arg(long, value_name = "PLACE", hide = true, requires = "checkouts")]
+  pub shared_from: Vec<usize>,
   #[arg(long)]
   pub log: Option<PathBuf>,
   #[arg(long)]

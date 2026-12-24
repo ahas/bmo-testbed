@@ -100,13 +100,14 @@ inside one directory and `**` crosses them.
 | `guarded_packages` | list of strings | `[]` | The beginnings of the package names `dependencies` guards, in the manifests and the code: one under them is a base library or the repository's own |
 | `upstreams` | list of strings | `[]` | The same upstream repositories as the top level, for a declaration that keeps its dependency words here; both lists are read |
 | `format_toolchain` | string | none | The Rust toolchain, as rustup names it, such as `nightly`, that the Cargo workspace's formatting runs on, for a `rustfmt.toml` whose options only that toolchain's rustfmt knows; none runs it on the account's default toolchain. One name, written without the leading `+` (`docs/checks.md`, 「The static check」) |
-| `main` | string | `main` | The main branch, the default base of a change, and in the repository holding the shared versions the branch the `shared-versions` check reads them from; its head is read as 「The main branch's head」 below says |
+| `main` | string | `main` | The main branch, the default base of a change, and in the repository holding the shared versions the branch the `shared-versions` check reads them from, but for a checkout of a set that moved them (`docs/checks.md`, 「The quick checks」); its head is read as 「The main branch's head」 below says |
 
 ### The main branch's head
 
 Wherever the testbed reads a repository at the head of the main branch `main` names, the committed trees
 a deployment lays (`docs/deploy.md`, 「The releases」), the tree the `full` verb runs in and the file the
-`shared-versions` check reads, it reads the one head this section defines.
+`shared-versions` check reads, it reads the one head this section defines. That check also reads it to
+tell whether a checkout of a set moved the shared versions.
 
 - **Main is the branch as the repository's remote holds it.** A job's close pushes its commits onto the
   remote's main branch from whichever checkout the job stands in, and moves no checkout's own branch of
@@ -130,7 +131,7 @@ enables only with this table's `repository`.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `repository` | string | required | The repository whose root holds `shared-versions.toml`, by its declared name, found in the machine's registry of checkouts; the file is read as that repository's main branch holds it |
+| `repository` | string | required | The repository whose root holds `shared-versions.toml`, by its declared name, found in the machine's registry of checkouts; the file is read as that repository's main branch holds it, or as the `HEAD` of a checkout of a set that moved it does |
 | `exclude` | list of globs | `[]` | The Cargo manifests, locks and package manifests the check leaves unread, such as the upstream folders a fork carries unchanged |
 
 ### `[check.shared_versions.exceptions.<crate>]`: a crate this repository takes otherwise

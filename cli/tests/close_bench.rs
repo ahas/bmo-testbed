@@ -309,6 +309,69 @@ fn the_shared_repository_closing_itself_is_checked_as_the_job_holds_it_and_known
 }
 
 #[test]
+fn a_move_of_a_pin_and_its_use_close_in_one_set_and_the_use_alone_does_not() {
+  let (_dir, home) = home();
+  let pin = |version: &str| {
+    format!(
+      "[packages.pkg]\nversion = \"{version}\"\nfile = \"pkg-{version}.tgz\"\nsha256 = \"{}\"\n",
+      "0".repeat(64)
+    )
+  };
+  let uses = |version: &str| format!("{{\"dependencies\": {{\"pkg\": \"{version}\"}}}}\n");
+  let committed = |name: &str, path: &str, text: &str| {
+    let main = home.join("repos").join(name);
+
+    write(&main, path, text);
+    commit(&main);
+    git(&main, &["rev-parse", "HEAD"])
+  };
+
+  repository(&home, "shared", "testbed = 0\nname = \"shared-base\"\n");
+
+  let shared = committed("shared", "shared-versions.toml", &pin("1.0.0"));
+
+  repository(
+    &home,
+    "app",
+    "testbed = 0\nname = \"app\"\n\n[check]\nquick = [\"shared-versions\"]\n\n\
+     [check.shared_versions]\nrepository = \"shared-base\"\n",
+  );
+
+  let app = committed("app", "package.json", &uses("1.0.0"));
+
+  write(
+    &home,
+    "testbed/checkouts.toml",
+    &format!("checkouts = [{:?}]\n", home.join("repos/shared").to_string_lossy()),
+  );
+
+  let moving = job(&home, "a", "shared");
+
+  write(&moving, "shared-versions.toml", &pin("1.1.0"));
+  commit(&moving);
+
+  let using = job(&home, "a", "app");
+
+  write(&using, "package.json", &uses("1.1.0"));
+  commit(&using);
+
+  let alone = ran(&mut closing(&home, &using, &app));
+
+  assert_eq!(alone.code, 1, "{}\n{}", alone.out, alone.err);
+  assert!(
+    alone.out.contains("package.json: dependencies pkg = 1.1.0"),
+    "{}\n{}",
+    alone.out,
+    alone.err
+  );
+
+  let mut together = closing(&home, &using, &app);
+
+  together.args(["--checkout", &format!("../shared@{shared}")]);
+  passed(&ran(&mut together));
+}
+
+#[test]
 fn a_close_waits_and_says_so_while_every_slot_of_its_repository_is_held() {
   let (_dir, home) = home();
   let base = repository(&home, "app", "testbed = 0\nname = \"app\"\n");

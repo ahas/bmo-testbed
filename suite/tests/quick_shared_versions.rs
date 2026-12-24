@@ -10,7 +10,8 @@ use std::path::Path;
 use bmo_testbed_core::declaration::SharedException;
 use bmo_testbed_core::turn::Env;
 use bmo_testbed_suite::quick::shared_versions::{
-  Shared, checkout_shared_versions, find_shared, hold, read_shared, shared_versions_report,
+  SET_SHARED_VARIABLE, Shared, checkout_shared_versions, find_shared, hold, moves_shared_versions,
+  read_shared, shared_versions_report,
 };
 
 use crate::quick::{checkout, repository};
@@ -383,14 +384,14 @@ fn each_way_an_entry_differs_from_the_pinned_release_is_named_with_what_to_write
     lines,
     [
       "broken/package.json does not read as a package manifest: it is no JSON object".to_owned(),
-      "client/package.json: dependencies pkg = ^1.0.0; write a version of the range 1.0.0, or file: naming its release's file; the pinned release is 1.0.0, its file pkg-1.0.0.tgz"
+      "client/package.json: dependencies pkg = ^1.0.0; write a version of the range 1.0.0, or file: naming its release's file; the pinned release is 1.0.0, its file pkg-1.0.0.tgz; where this change moves the pin too, give the checkout that moves it as a --checkout of the same check"
         .to_owned(),
-      "client/package.json: devDependencies pkg = file:vendor/pkg-0.9.0.tgz; the file is of no release of the range 1.0.0; vendor the pinned release pkg-1.0.0.tgz as it stands and name it, the version 1.0.0".to_owned(),
+      "client/package.json: devDependencies pkg = file:vendor/pkg-0.9.0.tgz; the file is of no release of the range 1.0.0; vendor the pinned release pkg-1.0.0.tgz as it stands and name it, the version 1.0.0; where this change moves the pin too, give the checkout that moves it as a --checkout of the same check".to_owned(),
       "client/package.json: optionalDependencies pkg = file:gone/pkg-1.0.0.tgz; client/gone/pkg-1.0.0.tgz does not stand; vendor the release pkg-1.0.0.tgz there as it stands".to_owned(),
       format!(
         "client/package.json: overrides pkg = file:other/pkg-1.0.0.tgz; client/other/pkg-1.0.0.tgz hashes to {other} where the release pkg-1.0.0.tgz hashes to {pin}; vendor the release as it stands"
       ),
-      "client/package.json: resolutions pkg = {\".\":\"1.0.0\"}; write a version of the range 1.0.0, or file: naming its release's file; the pinned release is 1.0.0, its file pkg-1.0.0.tgz"
+      "client/package.json: resolutions pkg = {\".\":\"1.0.0\"}; write a version of the range 1.0.0, or file: naming its release's file; the pinned release is 1.0.0, its file pkg-1.0.0.tgz; where this change moves the pin too, give the checkout that moves it as a --checkout of the same check"
         .to_owned(),
     ]
   );
@@ -460,8 +461,8 @@ fn an_entry_outside_the_pins_range_is_named_with_the_range() {
   assert_eq!(
     said(&held),
     [
-      "client/package.json: dependencies pkg = 0.8.0; write a version of the range 0.9.0, 1.0.0, or file: naming its release's file; the pinned release is 1.0.0, its file pkg-1.0.0.tgz",
-      "client/package.json: overrides pkg = file:vendor/pkg-0.8.0.tgz; the file is of no release of the range 0.9.0, 1.0.0; vendor the pinned release pkg-1.0.0.tgz as it stands and name it, the version 1.0.0",
+      "client/package.json: dependencies pkg = 0.8.0; write a version of the range 0.9.0, 1.0.0, or file: naming its release's file; the pinned release is 1.0.0, its file pkg-1.0.0.tgz; where this change moves the pin too, give the checkout that moves it as a --checkout of the same check",
+      "client/package.json: overrides pkg = file:vendor/pkg-0.8.0.tgz; the file is of no release of the range 0.9.0, 1.0.0; vendor the pinned release pkg-1.0.0.tgz as it stands and name it, the version 1.0.0; where this change moves the pin too, give the checkout that moves it as a --checkout of the same check",
     ]
   );
 }
@@ -493,7 +494,7 @@ fn a_pin_on_a_nightly_holds_its_range_of_releases_and_nightlies_in_semvers_order
   assert_eq!(
     said(&held),
     [format!(
-      "client/package.json: overrides pkg = 0.1.0-rev.73; write a version of the range 1.0.0, 1.1.0-nightly.20261124, {pinned}, or file: naming its release's file; the pinned release is {pinned}, its file pkg-{pinned}.tgz"
+      "client/package.json: overrides pkg = 0.1.0-rev.73; write a version of the range 1.0.0, 1.1.0-nightly.20261124, {pinned}, or file: naming its release's file; the pinned release is {pinned}, its file pkg-{pinned}.tgz; where this change moves the pin too, give the checkout that moves it as a --checkout of the same check"
     )]
   );
 }
@@ -584,4 +585,52 @@ fn no_branch_the_shared_checkout_stands_on_moves_the_shared_versions_from_its_ma
   let none = checkout_shared_versions(&repository(&unit), &registry_env(data.path(), &[unborn.path()]));
 
   assert!(none.findings[0].contains("does not read on the branch main"), "{:?}", none.findings);
+}
+
+// "a check over several checkouts reads the shared versions from the commit of one of the set that moved the
+// file, never from its working tree, and from main where no checkout of the set did"
+#[test]
+fn a_checkout_of_the_set_that_committed_a_move_of_the_shared_versions_is_read_at_its_head() {
+  let data = tempfile::tempdir().unwrap();
+  let base = shared_base(&[
+    ("testbed.toml", "testbed = 0\nname = \"shared-base\"\n"),
+    ("shared-versions.toml", &pinning()),
+  ]);
+  let env = registry_env(data.path(), &[base.path()]);
+  let pinned = |env: &Env| find_shared("shared-base", env).unwrap().packages["pkg"].version.clone();
+  let moves =
+    |dir: &Path| moves_shared_versions(&bmo_testbed_core::declaration::Repository::read(dir).unwrap());
+  let copies = tempfile::tempdir().unwrap();
+  let copy = |name: &str| {
+    let at = copies.path().join(name);
+
+    git(base.path(), &["worktree", "add", "-q", "-b", name, &at.to_string_lossy()]);
+    at
+  };
+  let moved = copy("moved");
+  let other = copy("other");
+
+  write(&other, "README.md", "another change\n");
+  commit(&other);
+  write(&moved, "shared-versions.toml", &pinning_next("1.1.0"));
+  assert!(!moves(&moved));
+  commit(&moved);
+  write(&moved, "shared-versions.toml", &pinning_next("1.2.0"));
+  assert!(moves(&moved));
+  assert!(!moves(&other));
+  assert!(!moves(base.path()));
+
+  let naming = |root: &Path| {
+    let mut env = env.clone();
+
+    env.insert(SET_SHARED_VARIABLE.to_owned(), root.to_string_lossy().into_owned());
+    env
+  };
+
+  assert_eq!(pinned(&env), "1.0.0");
+  assert_eq!(pinned(&naming(&moved)), "1.1.0");
+
+  // Once main holds the commit, main is read again, however far it moves on.
+  git(base.path(), &["merge", "-q", "--ff-only", "moved"]);
+  assert!(!moves(&moved));
 }
