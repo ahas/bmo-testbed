@@ -87,7 +87,7 @@ bmo-testbed run [--narrow] [--adapter <name>] [--json] -- <command…>
 ### `placed`
 
 ```
-bmo-testbed placed [--setup] [--tied] [--checkout <path>…] [--dir <path>] -- <command…>
+bmo-testbed placed [--setup] [--tied [--go]] [--checkout <path>…] [--dir <path>] -- <command…>
 ```
 
 - The far side of a placed run (「Placement」): run in the bench by the placing machine over `ssh`.
@@ -115,9 +115,14 @@ bmo-testbed placed [--setup] [--tied] [--checkout <path>…] [--dir <path>] -- <
   the command, with every process below it, sent TERM and then KILL past the silence grace, and again each
   second after, and exits with the code the ended command gives, or 75 where the caller was gone before the
   command started. The placing machine always ties its
-  runs and holds the input open, never writing to it, until the run ends; so whatever ends the caller there,
-  even a KILL that leaves its `ssh` standing, the input ends with it and nothing it started stays running
+  runs and holds the input open, writing nothing to it but the go of `--go`, until the run ends; so
+  whatever ends the caller there, even a KILL that leaves its `ssh` standing, the input ends with it and nothing it started stays running
   here holding a seat.
+- **`--go` holds the command's seat until the caller says so.** The command's turn says it came as for any
+  placed run, then keeps its seat and starts nothing until the line `testbed: placed run go` arrives on this
+  verb's standard input; the turns the run takes after that wait for nothing, and a turn the setup takes
+  neither says it came nor waits. A standard input that ends before that line ends the run as `--tied` does,
+  its command never started. It is given with `--tied` alone.
 - **The checkouts the run knows are the ones `--checkout` names:** the bench and the trees copied beside
   it, as 「The placed machine」 names them. They stand in a registry written for this run alone under the
   data root's `testbed/`, handed to the setup and the command as `BMO_TESTBED_CHECKOUTS`, and taken away
@@ -1044,6 +1049,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_PLACED_STANDING_MS` | every placed run, `placed` | How often a placed run whose output has not come back says it still runs there, and how often the `placed` verb says its command still works while none of its output passes, in milliseconds, over the lane policy's; anything that is not a positive whole number means the policy's |
 | `BMO_TESTBED_PLACED_PAUSE_MS` | every command a run or a deployment runs on the placed machine, `status` | The pause between the tries of a command whose connection is refused or breaks, in milliseconds, over each of the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`. A run finding it is never placed again |
+| `BMO_TESTBED_GO` | the turn | Set by `placed --go` for the run it starts: the file standing once the caller says go, until which a turn holds its seat. Set empty for that run's setup, whose turns neither say they came nor wait |
 | `BMO_TESTBED_CLOSE_BENCH` | the Cargo verb | Set by the placement on the `placed` it runs in a close bench: `1`. A Cargo command finding it marks its build directory as a close bench's (`docs/deploy.md`, 「The Cargo build directory」) |
 | `BMO_TESTBED_MACHINE` | every run of a command | Set by the placing machine on the `placed` it runs there: the name it knows that machine by, which a missing command is said with (`docs/testbed.md`, 「The result」). Where unset, the machine's host name |
 | `BMO_TESTBED_CHECKOUTS` | `dependents`, `deploy`, `prune`, `check --checkout`, `check shared-versions`, `nightly`, the hosted deploy tool | The machine's registry of checkouts, over the data root's `testbed/checkouts.toml` |

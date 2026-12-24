@@ -28,7 +28,8 @@ use bmo_testbed_core::run::begun_log;
 use bmo_testbed_core::silence::{Heard, Silence, said_while_quiet};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  Env, FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, process_env, stands_at_front, stands_next,
+  Env, FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, Race, process_env, stands_at_front,
+  stands_next,
 };
 use bmo_testbed_core::verb::home_of;
 use bmo_testbed_deploy::expansion::{Reach, normalize, outside_roots, outside_roots_at};
@@ -175,15 +176,16 @@ fn says_begun(line: &[u8]) -> Option<PathBuf> {
   begun_log(line.trim_end_matches(['\n', '\r']))
 }
 
-// The far run's standard error passed on to this process's as it comes, line by line, but for three lines that
-// go no further: the one saying the run's line reached the machine, noted in `kept`, where one is handed; the
-// one saying its turn there came, which marks the placed run running here, where one stands; and the one naming
-// its log there, handed to `begun`. Each failing log a line names as kept there is noted in
-// `kept`, where one is handed.
+// The far run's standard error passed on to this process's as it comes, line by line, kept back while `moving`
+// keeps it, but for three lines that go no further: the one saying the run's line reached the machine, noted in
+// `kept`, where one is handed; the one saying its turn there came, which `moving` is told, or which marks the
+// placed run running here, where one stands; and the one naming its log there, handed to `begun`. Each failing
+// log a line names as kept there is noted in `kept`, where one is handed.
 fn passed_on(
   from: impl Read,
   placed: Option<&PlacedRun<'_>>,
   kept: Option<&KeptThere>,
+  moving: Option<&tie::Moving<'_>>,
   mut begun: impl FnMut(&Path),
 ) {
   let mut from = BufReader::new(from);
@@ -196,7 +198,9 @@ fn passed_on(
         kept.reached.store(true, Ordering::Relaxed);
       }
     } else if says_turn_came(&line) {
-      if let Some(placed) = placed {
+      if let Some(moving) = moving {
+        moving.turn_came();
+      } else if let Some(placed) = placed {
         placed.turn_came();
       }
     } else if let Some(far) = says_begun(&line) {
@@ -206,7 +210,9 @@ fn passed_on(
         kept.hear(&line);
       }
 
-      if !kept.is_some_and(|kept| kept.hold(&line, false)) {
+      if !kept.is_some_and(|kept| kept.hold(&line, false))
+        && !moving.is_some_and(|moving| moving.keeps(false, &line))
+      {
         let _ = to.write_all(&line).and_then(|()| to.flush());
       }
     }
@@ -218,7 +224,7 @@ fn passed_on(
 // The far run's standard output passed on to this process's as it comes, line by line, each failing log a line
 // names as kept there noted in `kept`. Writing on stops once standard output refuses, and the stream is still
 // read to its end, so the far side never stalls on a full pipe.
-fn passed_out(from: impl Read, kept: &KeptThere) {
+fn passed_out(from: impl Read, kept: &KeptThere, moving: Option<&tie::Moving<'_>>) {
   let mut from = BufReader::new(from);
   let mut line = Vec::new();
   let mut to = std::io::stdout();
@@ -228,7 +234,7 @@ fn passed_out(from: impl Read, kept: &KeptThere) {
     kept.hear(&line);
     kept.last_said(&line);
 
-    if writing && !kept.hold(&line, true) {
+    if writing && !kept.hold(&line, true) && !moving.is_some_and(|moving| moving.keeps(true, &line)) {
       writing = to.write_all(&line).and_then(|()| to.flush()).is_ok();
     }
 
@@ -272,6 +278,17 @@ pub struct Unfetched {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FarEnd {
   Ended(u8),
+  Broken,
+}
+
+/// What a run sent to wait on the placed machine too came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Raced {
+  /// It never went: nothing ran there, and this side waits on.
+  Stayed,
+  /// It went, and ended there with this code.
+  Ended(u8),
+  /// It went and the connection broke under it: it is run here from its beginning.
   Broken,
 }
 
@@ -859,7 +876,7 @@ impl MachinePlacement {
   }
 
   // The one `ssh` command running the words in the bench through the `placed` verb.
-  fn placed_line(&self, bench: &ReadyBench, words: &[String], setup: bool) -> String {
+  fn placed_line(&self, bench: &ReadyBench, words: &[String], setup: bool, go: bool) -> String {
     let env = process_env();
     // The caller's place in the line goes with it, so a deployment stands at the front there as it does here.
     let place = [(FRONT_VARIABLE, stands_at_front(&env)), (NEXT_VARIABLE, stands_next(&env))]
@@ -890,6 +907,10 @@ impl MachinePlacement {
 
     if setup {
       line.push_str(" --setup");
+    }
+
+    if go {
+      line.push_str(" --go");
     }
 
     if !bench.within.is_empty() {
@@ -957,13 +978,60 @@ impl MachinePlacement {
     heard: &Arc<AtomicU64>,
     stop: &Stop,
   ) -> FarRun {
-    let said = &LANES.placed;
-    let line = self.placed_line(bench, words, setup);
+    self.run_tied(bench, words, setup, placed, heard, stop, None)
+  }
 
-    eprintln!(
-      "{}",
-      fill_marks(&said.running, &[("machine", self.settings.label()), ("bench", &bench.path)])
-    );
+  /// The words run there for a run also waiting here, its setup first: the far side holds the seat it has until
+  /// `race` is settled for there, and is let go once it is settled for here. Nothing it says is passed on, and
+  /// `placed` not marked running, unless it goes.
+  pub fn run_racing(
+    &self,
+    bench: &ReadyBench,
+    words: &[String],
+    placed: Option<&PlacedRun<'_>>,
+    heard: &Arc<AtomicU64>,
+    stop: &Stop,
+    race: &Race,
+  ) -> Raced {
+    let moving = tie::Moving::new(race, self.running_line(bench));
+    let run = self.run_tied(bench, words, true, placed, heard, stop, Some(&moving));
+
+    if !moving.went() {
+      return Raced::Stayed;
+    }
+
+    let end = if moving.told() { run.end } else { FarEnd::Broken };
+
+    self.settled_there(end, stop).map_or(Raced::Broken, Raced::Ended)
+  }
+
+  fn running_line(&self, bench: &ReadyBench) -> String {
+    fill_marks(&LANES.placed.running, &[("machine", self.settings.label()), ("bench", &bench.path)])
+  }
+
+  // The run `run_read` reads back, or the one `run_racing` sends, where `moving` is handed.
+  #[allow(clippy::too_many_arguments)]
+  fn run_tied(
+    &self,
+    bench: &ReadyBench,
+    words: &[String],
+    setup: bool,
+    placed: Option<&PlacedRun<'_>>,
+    heard: &Arc<AtomicU64>,
+    stop: &Stop,
+    moving: Option<&tie::Moving<'_>>,
+  ) -> FarRun {
+    let line = self.placed_line(bench, words, setup, moving.is_some());
+    let let_go = || stop.raised() || moving.is_some_and(tie::Moving::settled);
+    let going = || {
+      if let Some(placed) = placed {
+        placed.turn_came();
+      }
+    };
+
+    if moving.is_none() {
+      eprintln!("{}", self.running_line(bench));
+    }
 
     // The far side's `placed` verb ends a command there that falls silent; this side passes the output on, and
     // tells its own holder while it comes.
@@ -978,7 +1046,7 @@ impl MachinePlacement {
       || {
         let kept = KeptThere::default();
 
-        if stop.raised() {
+        if let_go() {
           return (Some(i32::from(NOT_RUN_EXIT_CODE)), kept);
         }
 
@@ -995,12 +1063,12 @@ impl MachinePlacement {
 
           std::thread::scope(|scope| {
             if let Some(far_output) = far_output {
-              scope.spawn(|| passed_out(far_output, &kept));
+              scope.spawn(|| passed_out(far_output, &kept, moving));
             }
 
             if let Some(far_errors) = far_errors {
               scope.spawn(|| {
-                passed_on(far_errors, placed, Some(&kept), |far| {
+                passed_on(far_errors, placed, Some(&kept), moving, |far| {
                   if let Some(begun) = begun
                     && let Some(one) = self.copying(far)
                   {
@@ -1011,13 +1079,13 @@ impl MachinePlacement {
               });
             }
 
-            tie::waited(&mut child, stop)
+            tie::waited_moving(&mut child, stop, moving, &going)
           })
         });
 
         (status.ok().and_then(|status| status.code()), kept)
       },
-      |(code, kept)| *code == Some(255) && !kept.reached.load(Ordering::Relaxed) && !stop.raised(),
+      |(code, kept)| *code == Some(255) && !kept.reached.load(Ordering::Relaxed) && !let_go(),
     );
     let end = match code {
       // 255 is `ssh`'s own: the connection broke or was never made.
@@ -1031,6 +1099,15 @@ impl MachinePlacement {
         FarEnd::Ended(_) => one.ended(),
         FarEnd::Broken => drop(one),
       }
+    }
+
+    // What a run that never went left there is nobody's to read.
+    if moving.is_some_and(|moving| !moving.went()) {
+      return FarRun {
+        end,
+        last_line: None,
+        brought: Vec::new(),
+      };
     }
 
     let brought = match end {
@@ -1161,7 +1238,7 @@ impl MachinePlacement {
   /// The words run in the bench through the `placed` verb with no setup, what they say on standard error this
   /// process's; what they printed on standard output where they ended 0, none otherwise.
   pub fn read(&self, bench: &ReadyBench, words: &[String]) -> Option<String> {
-    let line = self.placed_line(bench, words, false);
+    let line = self.placed_line(bench, words, false, false);
     let done = tried(&self.pauses, None, SSH_BROKE, || {
       let mut child = self
         .ssh()
@@ -1176,7 +1253,7 @@ impl MachinePlacement {
 
       std::thread::scope(|scope| {
         if let Some(far_errors) = far_errors {
-          scope.spawn(|| passed_on(far_errors, None, None, |_| {}));
+          scope.spawn(|| passed_on(far_errors, None, None, None, |_| {}));
         }
 
         child.wait_with_output()
@@ -1315,7 +1392,14 @@ impl MachinePlacement {
     heard: &Arc<AtomicU64>,
     stop: &Stop,
   ) -> Option<u8> {
-    match self.run_there(bench, words, true, placed, heard, stop) {
+    let end = self.run_there(bench, words, true, placed, heard, stop);
+
+    self.settled_there(end, stop)
+  }
+
+  // The code a run there came to, or none where the connection broke under it, said on its line.
+  fn settled_there(&self, end: FarEnd, stop: &Stop) -> Option<u8> {
+    match end {
       FarEnd::Ended(0) => Some(0),
       // A run let go ends as not run, however the connection to it ended.
       _ if stop.raised() => Some(NOT_RUN_EXIT_CODE),

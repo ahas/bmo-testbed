@@ -336,7 +336,7 @@ impl MachinePlacement {
       return Ok(NOT_RUN_EXIT_CODE);
     }
 
-    let line = self.placed_line(bench, words, true);
+    let line = self.placed_line(bench, words, true, false);
     let failed = |why: std::io::Error| fill_marks(&LANES.placed.failed, &[("said", &why.to_string())]);
     // The folder a testbed hands its words on from is the caller's: kept, the run would read the caller's
     // checkout rather than the bench.

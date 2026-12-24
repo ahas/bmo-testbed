@@ -108,6 +108,7 @@ pub struct SettledWords {
   pub inside: String,
   pub own: String,
   pub queued: String,
+  pub moved: String,
   pub nobody: String,
 }
 
@@ -188,6 +189,8 @@ pub struct PlacedWords {
   pub set_one_checkout: String,
   pub set_kept: String,
   pub turn_came: String,
+  pub go: String,
+  pub go_unheard: String,
   pub reached_there: String,
 }
 

@@ -152,6 +152,8 @@ own = "taken after {seconds}s waiting on other heavy commands on this machine"
 # A turn not had because the harness its caller ran for went away while it waited, {holder} one of `nobody`
 # or the waiting `held_by`.
 queued = "not had: the harness it waited for went away after {seconds}s, {ahead} ahead, {holder}"
+# A turn given up because its run went to another machine.
+moved = "moved to another machine after {seconds}s"
 nobody = "nobody holding it"
 
 # A heavy run placed on another machine (docs/testbed.md, 「A run on another machine」), {machine} the
@@ -318,6 +320,10 @@ set_kept = "testbed: {named} names what only this machine reaches, and the place
 # (docs/boundary.md, 「A run placed elsewhere stands here too」). Both machines run one release, so they read it
 # alike.
 turn_came = "testbed: placed run's turn came"
+# Written on the input of a `placed --go` run by the machine that placed it: the seat it holds is to be used.
+go = "testbed: placed run go"
+# The far side of such a run that could not hand the word on to the run it holds, {why} the system's own.
+go_unheard = "testbed: the go could not be handed to the run: {why}"
 # Written by the placed machine's shell before anything of a run's line, so a connection broken before this
 # line was read back broke before the run began there and the run is started again. The placing machine does
 # not pass it on.

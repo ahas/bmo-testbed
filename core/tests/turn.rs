@@ -19,9 +19,9 @@ use bmo_testbed_core::queue::{
 };
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  Env, FRONT_VARIABLE, HELD_VARIABLE, Lane, SEAT_FREE_VARIABLE, SEATS_VARIABLE, Seats, TestbedTurn,
-  TurnAsk, TurnEntry, lane_width, lock_path, read_queue, seat_paths, short_lock_path, take_lane_turn,
-  take_turn, take_turn_until,
+  Env, FRONT_VARIABLE, HELD_VARIABLE, Lane, Race, SEAT_FREE_VARIABLE, SEATS_VARIABLE, Seats, Side,
+  TestbedTurn, TurnAsk, TurnEntry, lane_width, lock_path, read_queue, seat_paths, short_lock_path,
+  take_lane_turn, take_turn, take_turn_moving, take_turn_until,
 };
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
@@ -1067,4 +1067,54 @@ fn the_other_lane_is_kept_waiting_by_a_waiter_short_of_memory_only_once_it_may_n
   until("the narrow lane's turn", || narrow.is_finished());
 
   assert!(narrow.join().unwrap().had());
+}
+
+#[test]
+fn a_race_claimed_from_both_sides_at_once_goes_to_one() {
+  for _ in 0..100 {
+    let race = Race::default();
+    let start = Arc::new(std::sync::Barrier::new(2));
+    let claims = [Side::Here, Side::There].map(|side| {
+      let (race, start) = (race.clone(), Arc::clone(&start));
+
+      std::thread::spawn(move || {
+        start.wait();
+        race.claim(side)
+      })
+    });
+    let won = claims.map(|claim| claim.join().unwrap());
+
+    assert_ne!(won[0], won[1]);
+  }
+}
+
+#[test]
+fn a_waiter_whose_run_went_to_the_other_side_leaves_no_seat_and_no_ticket() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let holder = take_turn(&ask(&lock, seated(1, 0)));
+  let race = Race::default();
+  let waiter = {
+    let (lock, race) = (lock.clone(), race.clone());
+
+    std::thread::spawn(move || take_turn_moving(&ask(&lock, seated(1, 0)), &Stop::default(), &race))
+  };
+
+  until("the waiter to stand in line", || queue_tickets(&lock).len() == 2);
+  assert!(race.claim(Side::There));
+  until("the waiter to leave", || waiter.is_finished());
+
+  let moved = waiter.join().unwrap();
+
+  assert!(matches!(moved, TestbedTurn::Moved { .. }) && !moved.had());
+  assert_eq!(queue_tickets(&lock).len(), 1);
+  drop(holder);
+
+  // A seat free as the run is already there is let go at once, with nothing left of its taker.
+  let late = take_turn_moving(&ask(&lock, seated(1, 0)), &Stop::default(), &race);
+
+  assert!(matches!(late, TestbedTurn::Moved { .. }));
+  assert!(queue_tickets(&lock).is_empty());
+  assert!(read_queue(&lock).holders.is_empty());
+  assert!(take_turn(&ask(&lock, seated(1, 0))).had());
 }

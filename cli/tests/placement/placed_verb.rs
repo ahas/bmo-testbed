@@ -4,6 +4,15 @@
 //! it comes and ending it whole once it falls silent for the declared limit; and a caller keeping its place in the
 //! line there.
 
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::process::{Child, Stdio};
+use std::thread::JoinHandle;
+
+use bmo_testbed_cli::placement::Raced;
+use bmo_testbed_core::queue::queue_tickets;
+use bmo_testbed_core::stop::Stop;
+use bmo_testbed_core::turn::{Race, SEATS_VARIABLE, Side, TurnAsk, read_queue, take_turn};
+
 use super::*;
 
 // "a caller at the front or standing next here stands the same on the placed machine"
@@ -433,4 +442,229 @@ fn a_placed_setup_s_missing_command_is_named_with_the_machine() {
     "{}",
     done.err
   );
+}
+
+// A `placed --tied --go` run of a command taking its own turn, which writes `marker` as it runs, started and
+// read until it says its turn came; its standard error is read to the end by the thread answered.
+fn held_for_go(dir: &Path, declaration: &str, flags: &[&str]) -> (Child, JoinHandle<String>, PathBuf) {
+  let repo = dir.join("repo");
+  let marker = dir.join("marker");
+  let line = format!("echo ran >> {}", marker.display());
+  let testbed_path = env!("CARGO_BIN_EXE_bmo-testbed");
+  let mut args = vec!["placed", "--tied", "--go"];
+
+  args.extend(flags);
+  args.extend(["--", testbed_path, "run", "--adapter", "plain", "--", "sh", "-c", &line]);
+  checkout(&repo, declaration);
+
+  let mut child = testbed(&repo, dir, &args)
+    .stdin(Stdio::piped())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped())
+    .spawn()
+    .expect("the binary starts");
+  let mut errors = BufReader::new(child.stderr.take().unwrap());
+  let (came, turn_came) = std::sync::mpsc::channel();
+  let said = std::thread::spawn(move || {
+    let mut said = String::new();
+    let mut line = String::new();
+
+    while errors.read_line(&mut line).unwrap() > 0 {
+      if line.trim_end() == LANES.placed.turn_came {
+        let _ = came.send(());
+      }
+
+      said.push_str(&line);
+      line.clear();
+    }
+
+    said
+  });
+
+  turn_came.recv_timeout(Duration::from_secs(30)).expect("the turn there came");
+  (child, said, marker)
+}
+
+fn ended(child: &mut Child) -> std::process::ExitStatus {
+  let held = std::cell::RefCell::new(child);
+
+  until(
+    "the placed run ends",
+    || held.borrow_mut().try_wait().unwrap().is_some(),
+    Duration::from_secs(60),
+  );
+  held.into_inner().wait().unwrap()
+}
+
+fn wide_line(dir: &Path) -> PathBuf {
+  let lock = dir.join("testbed.lock").to_string_lossy().into_owned();
+
+  lock_path(&Env::from([("BMO_TESTBED_LOCK".to_owned(), lock)]), Lane::Wide)
+}
+
+// The setup takes a turn of its own, which is not the run's: the one turn said is the command's.
+#[test]
+fn a_placed_run_held_for_go_starts_its_command_only_once_told() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let setup = format!(
+    "testbed = 0\n\n[test]\nsetup = [\"{} run --adapter plain -- true\"]\n",
+    env!("CARGO_BIN_EXE_bmo-testbed")
+  );
+  let (mut child, said, marker) = held_for_go(&dir, &setup, &["--setup"]);
+
+  assert_eq!(read_queue(&wide_line(&dir)).holders.len(), 1, "the seat is held");
+  assert!(!marker.exists(), "nothing runs before go");
+
+  writeln!(child.stdin.as_mut().unwrap(), "{}", LANES.placed.go).unwrap();
+
+  let status = ended(&mut child);
+  let said = said.join().unwrap();
+
+  assert!(status.success(), "{said}");
+  assert_eq!(std::fs::read_to_string(&marker).unwrap(), "ran\n");
+  assert_eq!(said.matches(&LANES.placed.turn_came).count(), 1, "{said}");
+}
+
+#[test]
+fn a_placed_run_whose_input_ends_before_go_never_runs_and_frees_its_seat() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let (mut child, said, marker) = held_for_go(&dir, "testbed = 0\n", &[]);
+
+  drop(child.stdin.take());
+
+  let status = ended(&mut child);
+
+  assert!(!status.success(), "{}", said.join().unwrap());
+  assert!(!marker.exists());
+  until(
+    "the seat is free",
+    || read_queue(&wide_line(&dir)).holders.is_empty(),
+    Duration::from_secs(10),
+  );
+}
+
+// The stand-in machine of a run sent to wait there too: its line, of one seat, and its records under `dir/far`.
+fn racing(dir: &Path) -> (MachinePlacement, ReadyBench, PathBuf) {
+  let far = dir.join("far-line");
+  let repo = dir.join("repo");
+  let mut placement = released(dir, None, None);
+
+  std::fs::create_dir_all(&far).unwrap();
+  install(
+    &SSH.replace(
+      "exec sh -c",
+      &format!(
+        "unset BMO_TESTBED_HELD BMO_TESTBED_PLACED BMO_TESTBED_SCOPE BMO_TESTBED_FRONT BMO_TESTBED_NEXT \
+         BMO_TESTBED_TIMES BMO_TESTBED_GO CLAUDE_PID\n\
+         export BMO_TESTBED_LOCK={0}/testbed.lock BMO_DATA_DIR={0} XDG_RUNTIME_DIR={0} BMO_TESTBED_SEATS=1 \
+         BMO_TESTBED_SEAT_FREE_GB=0\nexec sh -c",
+        far.display()
+      ),
+    ),
+    &dir.join("ssh"),
+  );
+  placement.settings.testbed = env!("CARGO_BIN_EXE_bmo-testbed").to_owned();
+  checkout(&repo, "testbed = 0\n");
+
+  let bench = ReadyBench {
+    path: repo.to_string_lossy().into_owned(),
+    checkouts: Vec::new(),
+    heads: Vec::new(),
+    within: String::new(),
+    stood: vec![],
+    close: false,
+  };
+
+  (placement, bench, far.join("testbed.lock"))
+}
+
+fn taking_a_turn(line: &str) -> Vec<String> {
+  [env!("CARGO_BIN_EXE_bmo-testbed"), "run", "--adapter", "plain", "--", "sh", "-c", line]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+fn sent(placement: &MachinePlacement, bench: &ReadyBench, words: &[String], race: &Race) -> Raced {
+  placement.run_racing(bench, words, None, &Default::default(), &Stop::default(), race)
+}
+
+#[test]
+fn a_run_waiting_there_too_goes_once_its_seat_is_had_and_runs_there_once() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let (placement, bench, _) = racing(&dir);
+  let marker = dir.join("marker");
+  let race = Race::default();
+  let words = taking_a_turn(&format!("echo ran >> {}", marker.display()));
+
+  assert_eq!(sent(&placement, &bench, &words, &race), Raced::Ended(0));
+  assert_eq!(race.side(), Some(Side::There));
+  assert_eq!(std::fs::read_to_string(&marker).unwrap(), "ran\n");
+}
+
+#[test]
+fn a_run_this_side_wins_first_is_let_go_there_without_running() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let (placement, bench, far) = racing(&dir);
+  let marker = dir.join("marker");
+  let race = Race::default();
+  let words = taking_a_turn(&format!("echo ran >> {}", marker.display()));
+  // The one seat there held, so the run waits in the line there.
+  let holder = take_turn(&TurnAsk {
+    command: "a holder there".to_owned(),
+    lane: Lane::Wide,
+    say: &|_| {},
+    path: Some(far.clone()),
+    env: Env::from([
+      (SEATS_VARIABLE.to_owned(), "1".to_owned()),
+      ("BMO_DATA_DIR".to_owned(), far.parent().unwrap().to_string_lossy().into_owned()),
+    ]),
+    checkout: "/checkout".to_owned(),
+    poll: None,
+    notice_seconds: None,
+  });
+
+  std::thread::scope(|scope| {
+    let run = scope.spawn(|| sent(&placement, &bench, &words, &race));
+
+    until("the run waits there", || queue_tickets(&far).len() == 2, Duration::from_secs(30));
+    assert!(race.claim(Side::Here));
+    assert_eq!(run.join().unwrap(), Raced::Stayed);
+  });
+  until(
+    "its ticket there is gone",
+    || read_queue(&far).waiting.is_empty(),
+    Duration::from_secs(10),
+  );
+  drop(holder);
+
+  assert!(!marker.exists());
+}
+
+#[test]
+fn a_run_that_ends_there_before_its_turn_leaves_the_race_open() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let (placement, bench, _) = racing(&dir);
+  let bench = ReadyBench {
+    within: "nowhere".to_owned(),
+    ..bench
+  };
+  let race = Race::default();
+
+  assert_eq!(sent(&placement, &bench, &taking_a_turn("true"), &race), Raced::Stayed);
+  assert_eq!(race.side(), None);
+}
+
+#[test]
+fn a_connection_broken_after_go_hands_the_run_back() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let (placement, bench, _) = racing(&dir);
+
+  // 255 is `ssh`'s own code for a connection broken under a run.
+  assert_eq!(sent(&placement, &bench, &taking_a_turn("exit 255"), &Race::default()), Raced::Broken);
 }

@@ -9,8 +9,8 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,10 @@ pub const SEATS_VARIABLE: &str = "BMO_TESTBED_SEATS";
 /// The variable naming the gigabytes a command beside a running one needs at least, over the policy's; `0`
 /// turns the memory gate off.
 pub const SEAT_FREE_VARIABLE: &str = "BMO_TESTBED_SEAT_FREE_GB";
+
+/// The variable naming the file that stands once a placed run's caller says go: a turn holds its seat until
+/// then. Set empty, the turn is not the run's own: it neither says it came nor waits.
+pub const GO_VARIABLE: &str = "BMO_TESTBED_GO";
 
 /// The variables a turn reads, as the process holds them or a test hands them.
 pub type Env = HashMap<String, String>;
@@ -477,7 +481,30 @@ pub struct TurnAsk<'a> {
   pub notice_seconds: Option<f64>,
 }
 
-/// A turn asked for: had, had already by a caller in its seats, or not had within the wait.
+/// The side a run waiting both on this machine and on another runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+  Here,
+  There,
+}
+
+/// Which side such a run runs on, settled once for both.
+#[derive(Clone, Debug, Default)]
+pub struct Race(Arc<OnceLock<Side>>);
+
+impl Race {
+  /// Settles the run for `side` where nothing has yet; whether it is that side's.
+  pub fn claim(&self, side: Side) -> bool {
+    *self.0.get_or_init(|| side) == side
+  }
+
+  pub fn side(&self) -> Option<Side> {
+    self.0.get().copied()
+  }
+}
+
+/// A turn asked for: had, had already by a caller in its seats, not had within the wait, or given up to the
+/// other side of its race.
 pub enum TestbedTurn {
   Inside {
     seats: Seats,
@@ -490,6 +517,9 @@ pub enum TestbedTurn {
     waited_seconds: f64,
     ahead: usize,
     holders: Vec<TurnEntry>,
+  },
+  Moved {
+    waited_seconds: f64,
   },
 }
 
@@ -522,13 +552,15 @@ impl Drop for Holding {
 impl TestbedTurn {
   /// Whether the caller may run its command: inside a turn or holding its own.
   pub fn had(&self) -> bool {
-    !matches!(self, Self::Queued { .. })
+    !matches!(self, Self::Queued { .. } | Self::Moved { .. })
   }
 
   pub fn waited_seconds(&self) -> f64 {
     match self {
       Self::Inside { .. } => 0.0,
-      Self::Own { waited_seconds, .. } | Self::Queued { waited_seconds, .. } => *waited_seconds,
+      Self::Own { waited_seconds, .. }
+      | Self::Queued { waited_seconds, .. }
+      | Self::Moved { waited_seconds } => *waited_seconds,
     }
   }
 
@@ -538,7 +570,7 @@ impl TestbedTurn {
     match self {
       Self::Inside { seats } => seats.width(lane_width),
       Self::Own { held, .. } => held.seats.width(lane_width),
-      Self::Queued { .. } => lane_width,
+      Self::Queued { .. } | Self::Moved { .. } => lane_width,
     }
   }
 
@@ -555,6 +587,7 @@ impl TestbedTurn {
     match self {
       Self::Inside { .. } => said.inside.clone(),
       Self::Own { .. } => fill_marks(&said.own, &[("seconds", &waited)]),
+      Self::Moved { .. } => fill_marks(&said.moved, &[("seconds", &waited)]),
       Self::Queued { ahead, holders, .. } => {
         let holder = holders_words(holders, &said.nobody);
 
@@ -698,16 +731,22 @@ pub fn take_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
 /// The turn `take_turn` takes, given up once `stop` is raised while it is waited for: the waiter leaves the
 /// line and the turn is not had.
 pub fn take_turn_until(ask: &TurnAsk<'_>, stop: &Stop) -> TestbedTurn {
-  turn_until(ask, stop, ask.path.is_none())
+  turn_until(ask, stop, ask.path.is_none(), &Race::default())
+}
+
+/// The turn `take_turn_until` takes, for a run also waiting on another machine: a seat had here settles
+/// `race` for here, and once it is settled for there the waiter leaves the line with `Moved`.
+pub fn take_turn_moving(ask: &TurnAsk<'_>, stop: &Stop, race: &Race) -> TestbedTurn {
+  turn_until(ask, stop, ask.path.is_none(), race)
 }
 
 /// The turn `take_turn` takes, always in the lane asked for: for a turn kept while other commands run inside
 /// it, whose own kept runs say nothing of theirs.
 pub fn take_lane_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
-  turn_until(ask, &Stop::default(), false)
+  turn_until(ask, &Stop::default(), false, &Race::default())
 }
 
-fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool) -> TestbedTurn {
+fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -> TestbedTurn {
   let env = &ask.env;
   let path = ask.path.clone().unwrap_or_else(|| lock_path(env, ask.lane));
   // One for every line: beside the wide lane's lock, or the lock the turn was handed.
@@ -724,6 +763,12 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool) -> TestbedTurn
   }
 
   if inside > 0 {
+    if !race.claim(Side::Here) {
+      return TestbedTurn::Moved {
+        waited_seconds: 0.0,
+      };
+    }
+
     return TestbedTurn::Inside {
       seats: Seats {
         held: inside,
@@ -797,7 +842,9 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool) -> TestbedTurn
   let mut wait_on = |_: Option<&str>| -> Option<i64> {
     let now = now_ms();
 
-    if stop.raised() || job.is_some_and(|job| !process_alive(job)) {
+    let moved = race.side() == Some(Side::There);
+
+    if moved || stop.raised() || job.is_some_and(|job| !process_alive(job)) {
       return None;
     }
 
@@ -844,7 +891,15 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool) -> TestbedTurn
   let waited_seconds = (now_ms() - asked) as f64 / 1000.0;
 
   // A seat that freed as the stop was raised is let go at once.
-  let Some(taken) = held.filter(|_| !stop.raised()) else {
+  let taken = held.filter(|_| !stop.raised());
+
+  // Settled for here on every way out, a wait given up too, so the other side cannot start it later; a seat
+  // taken for a run already gone there is let go.
+  if !race.claim(Side::Here) {
+    return TestbedTurn::Moved { waited_seconds };
+  }
+
+  let Some(taken) = taken else {
     let queue = read_queue(&line_path);
 
     return TestbedTurn::Queued {
@@ -865,9 +920,25 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool) -> TestbedTurn
     let _ = std::fs::write(holder_record_path(seat), &record);
   }
 
+  let go = env.get(GO_VARIABLE).map(String::as_str);
+
   // A run on a placed machine says its turn came, which the machine that placed it reads off its output.
-  if named(env, PLACED_VARIABLE).is_some() {
+  if named(env, PLACED_VARIABLE).is_some() && go != Some("") {
     eprintln!("{}", LANES.placed.turn_came);
+  }
+
+  if let Some(go) = go.filter(|go| !go.is_empty())
+    && !go_given(Path::new(go), stop, job)
+  {
+    for seat in &paths {
+      let _ = std::fs::remove_file(holder_record_path(seat));
+    }
+
+    return TestbedTurn::Queued {
+      waited_seconds,
+      ahead: 0,
+      holders: Vec::new(),
+    };
   }
 
   TestbedTurn::Own {
@@ -886,6 +957,19 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool) -> TestbedTurn
       watching: job.map(watch_harness),
     },
   }
+}
+
+// Waits, the seat held, for the file standing once the caller says go; false where nobody is left to run it.
+fn go_given(go: &Path, stop: &Stop, job: Option<i64>) -> bool {
+  while !go.exists() {
+    if stop.raised() || job.is_some_and(|job| !process_alive(job)) {
+      return false;
+    }
+
+    std::thread::sleep(Stop::look_every());
+  }
+
+  true
 }
 
 /// A command's wait and run written into the file the environment names; nothing where it names none.

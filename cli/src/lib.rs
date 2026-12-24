@@ -53,7 +53,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::silence::{Silence, run_passed_on};
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
+use bmo_testbed_core::turn::{Env, GO_VARIABLE, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{self, REFUSED_EXIT_CODE, RunWords, VerbGround, data_root};
 use bmo_testbed_suite::crate_tests;
 use bmo_testbed_suite::dependents::CHECKOUTS_VARIABLE;
@@ -200,18 +200,51 @@ impl Drop for TakenAway {
   }
 }
 
-// A step of a placed run, its output passed on and watched for the bench's silence (docs/testbed.md, 「A holder
-// whose command falls silent lets go」): the code it ended with, the hung code with its line said where it was
-// ended as hung; none where it did not start, said.
+// The file a `placed --go` run's turn waits for, none standing at it yet.
+fn go_file(data_root: &Path) -> PathBuf {
+  let dir = data_root.join("testbed");
+  let file = dir.join(format!("placed-go-{}", std::process::id()));
+
+  // Where the folder cannot be made, the file cannot either, which is said when the go comes.
+  let _ = std::fs::create_dir_all(&dir);
+  // One left by an earlier process of this number would be a go nobody gave.
+  let _ = std::fs::remove_file(&file);
+  file
+}
+
+// Reads standard input to the line saying go and makes `file`; nothing where the input ends first.
+fn hear_go(input: &mut impl std::io::BufRead, file: &Path) -> std::io::Result<()> {
+  let mut line = String::new();
+
+  while input.read_line(&mut line)? > 0 {
+    if line.strip_suffix('\n') == Some(LANES.placed.go.as_str()) {
+      std::fs::File::create(file)?;
+      break;
+    }
+
+    line.clear();
+  }
+
+  Ok(())
+}
+
 // Set once standard input ends: every process below this one is ended then, and again each second after, so
 // nothing started in the meantime outlives the caller either.
-fn tie_to_caller() -> Arc<AtomicBool> {
+fn tie_to_caller(go: Option<PathBuf>) -> Arc<AtomicBool> {
   let gone = Arc::new(AtomicBool::new(false));
   let set = Arc::clone(&gone);
 
   std::thread::spawn(move || {
     // An input that cannot be read is one the caller no longer holds, as an ended one is.
-    let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+    let mut input = std::io::stdin().lock();
+
+    match go.map_or(Ok(()), |file| hear_go(&mut input, &file)) {
+      Ok(()) => {
+        let _ = std::io::copy(&mut input, &mut std::io::sink());
+      }
+      // A go that cannot be handed on would hold the seat for ever.
+      Err(why) => eprintln!("{}", fill_marks(&LANES.placed.go_unheard, &[("why", &why.to_string())])),
+    }
 
     set.store(true, Ordering::SeqCst);
 
@@ -224,7 +257,9 @@ fn tie_to_caller() -> Arc<AtomicBool> {
   gone
 }
 
-// The code a watched command ended with and the end of its standard error; none where it did not start.
+// A step of a placed run, its output passed on and watched for the bench's silence (docs/testbed.md, 「A holder
+// whose command falls silent lets go」): the code it ended with and the end of its standard error, the hung line
+// said where it was ended as hung; none where it did not start, said.
 fn watched(command: &mut Command, what: &str, silence: Silence) -> Option<(i32, String)> {
   match run_passed_on(command, silence, what, placement::standing_every()) {
     Ok((waited, said)) => {
@@ -257,7 +292,9 @@ fn own_folder_first() -> Result<OsString, String> {
 fn placed(args: PlacedArgs) -> u8 {
   // A tied run ends what it runs here once its caller is gone, whatever ended the caller: the standard input the
   // caller holds open while it waits ends with it.
-  let gone = args.tied.then(tie_to_caller);
+  let go = args.go.then(|| go_file(&data_root()));
+  let _go_taken_away = go.clone().map(TakenAway);
+  let gone = args.tied.then(|| tie_to_caller(go.clone()));
   let caller_gone = || gone.as_ref().is_some_and(|gone| gone.load(Ordering::SeqCst));
   let said = &LANES.placed;
   let cwd = std::env::current_dir().unwrap_or_default();
@@ -310,6 +347,10 @@ fn placed(args: PlacedArgs) -> u8 {
       command.args(["-c", line]).current_dir(&repo.root).stdin(Stdio::null());
       handed(&mut command);
 
+      if go.is_some() {
+        command.env(GO_VARIABLE, "");
+      }
+
       let (code, said) = watched(&mut command, line, silence).unwrap_or((1, String::new()));
 
       LineEnd {
@@ -350,6 +391,10 @@ fn placed(args: PlacedArgs) -> u8 {
 
   command.args(rest).current_dir(&within).stdin(Stdio::null());
   handed(&mut command);
+
+  if let Some(go) = &go {
+    command.env(GO_VARIABLE, go);
+  }
 
   watched(&mut command, &args.command.join(" "), silence)
     .map_or(NOT_RUN_EXIT_CODE, |(code, _)| u8::try_from(code).unwrap_or(1))

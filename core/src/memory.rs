@@ -11,7 +11,8 @@ use crate::policy::lanes::LANES;
 use crate::silence::{HUNG_EXIT_CODE, Waited, speak_for_holder};
 use crate::stop::Stop;
 use crate::turn::{
-  Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn, TurnAsk, record_turn_times, take_turn_until, times_words,
+  Env, Lane, NOT_RUN_EXIT_CODE, Race, TestbedTurn, TurnAsk, record_turn_times, take_turn_moving,
+  times_words,
 };
 
 /// How the wait for memory is paced, and how many runs a command is given.
@@ -280,6 +281,8 @@ pub fn run_in_turn(hands: &mut dyn HeavyHands, limits: &MemoryLimits, on_pass: &
 
       return NOT_RUN_EXIT_CODE;
     }
+    // Nothing runs or is said here; the caller ends on what the other side answers.
+    TestbedTurn::Moved { .. } => return NOT_RUN_EXIT_CODE,
     TestbedTurn::Own { waited_seconds, .. } if waited_seconds.round() > 0.0 => {
       let seconds = waited_seconds.round().to_string();
 
@@ -394,6 +397,8 @@ pub struct MachineHands<'a> {
   pub command_fence: Option<String>,
   /// Gives up the wait for the turn, and any run after it, once raised.
   pub stop: Stop,
+  /// Settled for here once the turn is had; settled for there, the wait is given up and nothing runs here.
+  pub race: Race,
   started: Instant,
 }
 
@@ -413,6 +418,7 @@ impl<'a> MachineHands<'a> {
       start,
       command_fence: None,
       stop: Stop::default(),
+      race: Race::default(),
       started: Instant::now(),
     }
   }
@@ -437,7 +443,7 @@ impl HeavyHands for MachineHands<'_> {
       notice_seconds: None,
     };
 
-    take_turn_until(&ask, &self.stop)
+    take_turn_moving(&ask, &self.stop, &self.race)
   }
 
   fn run(&mut self, turn: &TestbedTurn) -> RunEnd {

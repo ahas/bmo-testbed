@@ -256,6 +256,19 @@ fn a_turn_not_had_runs_nothing_and_ends_on_the_testbeds_code() {
 }
 
 #[test]
+fn a_turn_given_up_to_the_other_side_runs_nothing_here_and_says_nothing() {
+  let mut bench = Bench::new(&[], &[]);
+
+  bench.turn = Some(TestbedTurn::Moved {
+    waited_seconds: 30.0,
+  });
+  run_in_turn(&mut bench, &MemoryLimits::default(), &mut || ());
+
+  assert_eq!(bench.ran, 0);
+  assert!(bench.said.is_empty());
+}
+
+#[test]
 fn an_unread_kill_count_takes_nothing_for_a_kill() {
   assert!(!killed_for_memory(KILLED, None, Some(4)));
   assert!(!killed_for_memory(PASSED, Some(3), Some(4)));

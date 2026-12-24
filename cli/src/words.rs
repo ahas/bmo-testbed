@@ -326,6 +326,9 @@ pub struct PlacedArgs {
   /// Everything it runs ended once its standard input ends, which the caller holds open while it waits.
   #[arg(long)]
   pub tied: bool,
+  /// The command's seat held, once had, until a line on standard input says go.
+  #[arg(long, requires = "tied")]
+  pub go: bool,
   /// A checkout the run knows on this machine: the bench and the trees copied beside it.
   #[arg(long = "checkout", value_name = "PATH")]
   pub checkouts: Vec<String>,
