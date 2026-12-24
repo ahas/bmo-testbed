@@ -258,8 +258,8 @@ ago (docs/deploy.md).
 --dry-run                 says what it would remove and removes nothing
 --older-than              days a unit no build read is kept, more than one (default {days})
 --incremental-older-than  hours unchanged incremental state is kept (default {hours})
---all                     clears the whole directory but its lock files; every checkout then
-                          builds afresh"""
+--all                     clears the whole directory but its lock files and the compile
+                          cache's folder; every checkout then builds afresh"""
 
 full = """
 usage: {verb} full [--due <HH:MM>]
