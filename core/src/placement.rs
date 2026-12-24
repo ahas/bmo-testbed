@@ -27,6 +27,9 @@ pub const DEPLOY_UNIT_VARIABLE: &str = "BMO_DEPLOY_UNIT";
 /// The variable the `placed` verb marks the run it starts with: a run on a placed machine, never placed again.
 pub const PLACED_VARIABLE: &str = "BMO_TESTBED_PLACED";
 
+/// The value of `PLACED_VARIABLE` in a bench of this machine whose heavy work may still move to the placed one.
+pub const PLACED_HERE: &str = "here";
+
 /// A run asked about before its turn: its words, its lane and where its caller stands.
 pub struct PlaceAsk<'a> {
   pub command: &'a [String],
@@ -73,6 +76,18 @@ pub trait Placement {
     }
 
     ended
+  }
+
+  /// Whether a run waiting here may move elsewhere, so that its heavy work is better waited for here than sent
+  /// off whole.
+  fn moves(&self) -> bool {
+    false
+  }
+
+  /// Whether a change check over several checkouts is run here with its heavy steps moving, rather than placed
+  /// whole.
+  fn moves_set(&self) -> bool {
+    false
   }
 
   /// The exit code the run ended with where it ran elsewhere, or none where it runs here.
@@ -185,9 +200,11 @@ impl Placement for KeptHere {
 /// Whether a run goes where it stands whatever a placement would answer: one started inside a turn its
 /// caller holds, one on a placed machine, and one inside a deployment's or a whole run's unit.
 pub fn runs_here(env: &Env) -> bool {
-  [HELD_VARIABLE, DEPLOY_UNIT_VARIABLE, PLACED_VARIABLE]
-    .iter()
-    .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()))
+  [HELD_VARIABLE, DEPLOY_UNIT_VARIABLE, PLACED_VARIABLE].iter().any(|name| {
+    env
+      .get(*name)
+      .is_some_and(|value| !value.is_empty() && !(*name == PLACED_VARIABLE && value == PLACED_HERE))
+  })
 }
 
 /// The variable naming another share of the machine's threads, in percent, at or above which its load makes it

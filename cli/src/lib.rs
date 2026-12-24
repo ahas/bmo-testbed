@@ -32,6 +32,7 @@ pub mod said;
 mod seen_outside;
 pub mod serve;
 pub mod shell;
+mod step;
 pub mod suite;
 pub mod supervise;
 pub mod wait;
@@ -48,16 +49,20 @@ use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::languages::LANGUAGES;
 use bmo_testbed_core::memory::RunEnd;
 use bmo_testbed_core::missing::{machine_name, missing_line};
-use bmo_testbed_core::placement::{KeptHere, Local, PLACED_VARIABLE, Placement, Refused, lane_closed};
+use bmo_testbed_core::placement::{
+  KeptHere, Local, PLACED_HERE, PLACED_VARIABLE, Placement, Refused, lane_closed,
+};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::silence::{Silence, run_passed_on};
 use bmo_testbed_core::turn::{Env, GO_VARIABLE, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{self, REFUSED_EXIT_CODE, RunWords, VerbGround, data_root};
+use bmo_testbed_suite::check::DATABASE_VARIABLE;
 use bmo_testbed_suite::crate_tests;
 use bmo_testbed_suite::dependents::CHECKOUTS_VARIABLE;
 use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout, setup_lines};
+use bmo_testbed_suite::test_server::{test_postgres, test_server_settled};
 
 use crate::classify::{TakesTurn, answer, heavy_command};
 use crate::placement::{HttpPlacement, MachinePlacement, MachineSettings, MachineState, Ordered};
@@ -325,8 +330,13 @@ fn placed(args: PlacedArgs) -> u8 {
       return NOT_RUN_EXIT_CODE;
     }
   };
+  // A bench of this machine whose caller let its work move keeps saying so.
+  let placed = match std::env::var(PLACED_VARIABLE) {
+    Ok(value) if value == PLACED_HERE => PLACED_HERE,
+    _ => "1",
+  };
   let handed = |command: &mut Command| {
-    command.env(PLACED_VARIABLE, "1").env("PATH", &search_path);
+    command.env(PLACED_VARIABLE, placed).env("PATH", &search_path);
 
     if let Some(file) = &registry {
       command.env(CHECKOUTS_VARIABLE, file);
@@ -391,6 +401,15 @@ fn placed(args: PlacedArgs) -> u8 {
 
   command.args(rest).current_dir(&within).stdin(Stdio::null());
   handed(&mut command);
+
+  if args.database {
+    if let Err(why) = test_server_settled() {
+      eprintln!("{}", fill_marks(&VERBS.check.server_down, &[("why", &why)]));
+      return NOT_RUN_EXIT_CODE;
+    }
+
+    command.env(DATABASE_VARIABLE, test_postgres());
+  }
 
   if let Some(go) = &go {
     command.env(GO_VARIABLE, go);
@@ -597,6 +616,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
   match words.verb {
     Verb::Run(args) => run(args),
     Verb::Placed(args) => placed(args),
+    Verb::Step(args) => step::step(args),
     Verb::CrateTests(args) => match args.word {
       CrateTestsWord::Record {
         record,

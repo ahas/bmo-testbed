@@ -16,7 +16,8 @@ use bmo_testbed_core::policy::static_check::STATIC_CHECK;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  Lane, NOT_RUN_EXIT_CODE, TURN_TIMES_VARIABLE, TestbedTurn, process_env, read_turn_times, times_words,
+  Lane, NOT_RUN_EXIT_CODE, Race, TURN_TIMES_VARIABLE, TestbedTurn, process_env, read_turn_times,
+  times_words,
 };
 
 use crate::cargo::cargo_verb_line;
@@ -333,6 +334,25 @@ impl TimedRun {
     }
     .words()
   }
+}
+
+/// A testbed's `step` verb run at the root, which takes the step's turn and watches its command itself, on
+/// whichever machine has a seat for it first: its waits read back as the step's, ended once `stop` is raised.
+pub fn spawn_step_apart(root: &Path, line: &[String], env: &[(String, String)], stop: &Stop) -> TimedRun {
+  timed(|times| {
+    output_of(
+      line,
+      root,
+      env,
+      times,
+      None,
+      Watched {
+        silence: None,
+        stop,
+      },
+      None,
+    )
+  })
 }
 
 // A run of `run`, handed the file each heavy command under it writes its wait for the machine's turn into,
@@ -663,6 +683,11 @@ pub fn spawn_step(root: &Path, step: &CheckStep) -> TimedRun {
 
 /// The step `spawn_step` runs, ended or left unrun once `stop` is raised, its wait for a turn given up.
 pub fn spawn_step_until(root: &Path, step: &CheckStep, stop: &Stop) -> TimedRun {
+  spawn_step_moving(root, step, stop, &Race::default())
+}
+
+/// The step `spawn_step_until` runs, a lane's turn asked under `race`: not run where it goes to the other side.
+pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race) -> TimedRun {
   let cwd = root.join(&step.dir);
   let Some(lane) = step.lane else {
     let silence = step.watched.then(|| Silence::at(root));
@@ -703,6 +728,7 @@ pub fn spawn_step_until(root: &Path, step: &CheckStep, stop: &Stop) -> TimedRun 
 
     hands.command_fence = fence.as_ref().map(|fence| fence.group.clone());
     hands.stop = stop.clone();
+    hands.race = race.clone();
 
     let code = run_in_turn(&mut hands, &limits, &mut || {});
 

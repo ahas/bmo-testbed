@@ -34,6 +34,7 @@ pub struct Words {
 pub enum Verb {
   Run(RunArgs),
   Placed(PlacedArgs),
+  Step(StepArgs),
   CrateTests(CrateTestsArgs),
   Status(StatusArgs),
   CloseLine(CloseLineArgs),
@@ -329,6 +330,9 @@ pub struct PlacedArgs {
   /// The command's seat held, once had, until a line on standard input says go.
   #[arg(long, requires = "tied")]
   pub go: bool,
+  /// The command handed the address of this machine's database server of the suite, started first.
+  #[arg(long)]
+  pub database: bool,
   /// A checkout the run knows on this machine: the bench and the trees copied beside it.
   #[arg(long = "checkout", value_name = "PATH")]
   pub checkouts: Vec<String>,
@@ -338,6 +342,35 @@ pub struct PlacedArgs {
   /// The command, after `--`.
   #[arg(last = true, required = true, num_args = 1..)]
   pub command: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct StepArgs {
+  /// The name the step's turn is asked under.
+  #[arg(long)]
+  pub name: String,
+  /// The folder of the checkout the command runs in.
+  #[arg(long, value_name = "PATH")]
+  pub dir: PathBuf,
+  #[arg(long)]
+  pub narrow: bool,
+  #[arg(long)]
+  pub retry_out_of_memory: bool,
+  /// The command handed the address of the suite's database server on the machine it runs on.
+  #[arg(long)]
+  pub database: bool,
+  #[arg(long = "env", value_name = "NAME=VALUE", value_parser = variable)]
+  pub env: Vec<(String, String)>,
+  /// The command, after `--`.
+  #[arg(last = true, required = true, num_args = 1..)]
+  pub command: Vec<String>,
+}
+
+fn variable(word: &str) -> Result<(String, String), String> {
+  word
+    .split_once('=')
+    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+    .ok_or_else(|| word.to_owned())
 }
 
 #[derive(Debug, Args)]

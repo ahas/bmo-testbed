@@ -22,16 +22,18 @@ use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 use bmo_testbed_record::{Record, say_unwritten};
 use bmo_testbed_suite::check::{
-  CheckAsk, CheckPlan, PassedGround, SetAsking, SetMember, default_log, default_set_log, default_since,
-  passed_ground, plan, plan_over, run_check, run_set, run_standing, run_step,
+  CheckAsk, CheckPlan, PassedGround, SetAsking, SetMember, Step, default_log, default_set_log,
+  default_since, passed_ground, plan, plan_over, run_check, run_set, run_standing, run_step,
+  run_step_apart,
 };
 use bmo_testbed_suite::consumers::Changed;
+use bmo_testbed_suite::own_binary::running_testbed;
 use bmo_testbed_suite::quick::language::{language_report, settle};
 use bmo_testbed_suite::quick::shared_versions::shared_versions_report;
 use bmo_testbed_suite::quick::{Checked, enabled_checks, language_check_whole, quick_check};
 use bmo_testbed_suite::setup::{Ready, Readying, ready_checkout, run_setup_line, setup_lines};
 use bmo_testbed_suite::static_check::{
-  OwnPackages, cargo_format, cargo_lint, check_steps, run_static_check, spawn_step,
+  OwnPackages, TimedRun, cargo_format, cargo_lint, check_steps, run_static_check, spawn_step,
 };
 use bmo_testbed_suite::test_server::test_server_settled;
 use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
@@ -121,7 +123,14 @@ fn placed_change(
 
   command.extend(files.iter().cloned());
 
-  placement_of(env, &repo.root).place(&PlaceAsk {
+  let place = placement_of(env, &repo.root);
+
+  // Checked here where its heavy steps may move, each on its own.
+  if place.moves() {
+    return None;
+  }
+
+  place.place(&PlaceAsk {
     command: &command,
     adapter: None,
     lane: Lane::Wide,
@@ -332,7 +341,8 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
   let consumers =
     (!env.contains_key(PLACED_VARIABLE)).then(|| consumer_run(&read, &looked.borrow().seen, json, env));
 
-  if !runs_here(env) {
+  // A set run in a bench for another is never placed whole again, though its steps may move.
+  if !runs_here(env) && !env.contains_key(PLACED_VARIABLE) {
     // A close's check is laid once its bench is free, however long that took, so what it is handed and what
     // is recorded of it are read again as it is laid.
     let close = stands_next(env);
@@ -680,6 +690,7 @@ fn set_here(
     members.iter().map(|member| (member.repo.root.clone(), member.repo.name())).collect();
   let stops = consumers.as_ref().map(ConsumerRun::stops).unwrap_or_default();
   let passes: Option<HeldPasses> = consumers.is_some().then(HeldPasses::default);
+  let hands = step_hands(!runs_here(env) && set_placement_of(env, &roots).moves_set());
   let checked = run_set(
     &members,
     &log,
@@ -692,7 +703,7 @@ fn set_here(
         eprintln!("{}", fill_shown(&SUITE.check.set_line, &[("repository", &repository), ("line", &line)]));
       };
 
-      run_standing(&step, every, &standing, || run_step(root, &step, stop))
+      run_standing(&step, every, &standing, || hands(root, &step, stop))
     },
     &|repo| {
       Box::new(Deferred {
@@ -739,6 +750,17 @@ fn set_here(
   }
 
   code
+}
+
+// One step of a change check: where its heavy steps may move, each one that waits for a lane's turn as the `step`
+// verb of this binary, and otherwise in this process.
+fn step_hands(apart: bool) -> impl Fn(&Path, &Step, &Stop) -> TimedRun + Sync {
+  let testbed = apart.then(running_testbed);
+
+  move |root, step, stop| match &testbed {
+    Some(testbed) => run_step_apart(testbed, root, step, stop),
+    None => run_step(root, step, stop),
+  }
 }
 
 // The close's pre-check (docs/checks.md, 「The close's pre-check: `check quick --all`」): every enabled
@@ -843,8 +865,10 @@ fn change(
 
   let stood = Standing::read(&repo.root);
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
+  let env = process_env();
+  let hands = step_hands(!runs_here(&env) && placement_of(&env, &repo.root).moves());
   let checked = run_check(&repo.root, &plan, &log, &|root, step| {
-    run_standing(step, every, &|line| eprintln!("{line}"), || run_step(root, step, &Stop::default()))
+    run_standing(step, every, &|line| eprintln!("{line}"), || hands(root, step, &Stop::default()))
   });
 
   for line in &checked.lines {

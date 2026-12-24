@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use super::order::{Both, far_apart, holding};
 use super::*;
 use crate::consumers::{WIDER, changed, machine};
 use crate::stand::with_toolchain;
@@ -341,4 +342,108 @@ fn every_command_there_asks_the_connection_to_keep_answering() {
       numbers.alive_seconds, numbers.alive_misses, LANES.connection.connect_seconds
     )
   );
+}
+
+// The settings of `dir` naming both machines in the order a set walks too.
+fn both_for_sets(dir: &Path, combined: [&str; 2]) {
+  let file = dir.join("env/placement.toml");
+  let text = std::fs::read_to_string(&file).unwrap();
+
+  std::fs::write(&file, format!("{text}combined_order = [\"{}\", \"{}\"]\n", combined[0], combined[1]))
+    .unwrap();
+}
+
+const MARKING_STEP: &str = "testbed = 0\n\n[[check.step]]\nid = \"mark\"\nlane = \"wide\"\n\
+                            command = \"echo ran >> \\\"$BMO_DATA_DIR/marker\\\"\"\n";
+
+// "a set under both orders runs here and its steps move, a close's in its benches here too"
+#[test]
+fn a_set_under_both_orders_is_checked_here_and_its_step_moves() {
+  for close in [false, true] {
+    let both = Both::new([&LANES.placed.here, "machine-2"], &far_apart(""));
+    let beta = both.dir.join("beta");
+
+    both_for_sets(&both.dir, [&LANES.placed.here, "machine-2"]);
+    checkout(&beta, "testbed = 0\n");
+    std::fs::write(both.repo.join("testbed.toml"), MARKING_STEP).unwrap();
+    git(&both.repo, &["commit", "-q", "-am", "a step"]);
+    std::fs::write(both.repo.join("open.txt"), "changed").unwrap();
+
+    let here = holding(&both.here_lock(), Lane::Wide);
+    let mut command =
+      testbed(&both.repo, &both.dir, &["check", "--checkout", ".", "--checkout", "../beta"]);
+
+    command
+      .env("HOME", &both.dir)
+      .env("BMO_TESTBED_SEATS", "1")
+      .env(MOVE_PACE_VARIABLE, "50");
+
+    if close {
+      command.env("BMO_TESTBED_NEXT", "1");
+    }
+
+    let done = ran(&mut command);
+    let log = done.out.lines().filter_map(|line| line.rsplit_once("log: ")).next_back();
+    let log = log.and_then(|(_, path)| std::fs::read_to_string(path).ok()).unwrap_or_default();
+
+    drop(here);
+    assert_eq!(done.code, 0, "close {close}\n{}\n{}", done.out, done.err);
+    assert_eq!(both.ran_lines(), 1, "close {close}\n{}\n{}", done.out, done.err);
+    // The step's own output says where it ran; the set itself was started here.
+    assert!(log.contains("running on machine-2"), "close {close}\n{log}\n{}", done.out);
+    assert!(done.out.contains("check:"), "close {close}\n{}", done.out);
+  }
+}
+
+// "a set let go ends a step that moved"
+#[test]
+fn a_set_let_go_ends_the_step_that_moved() {
+  let held = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(held.path()).unwrap();
+  let data = dir.join("data");
+  let ssh = dir.join("ssh");
+  let there = data.join("there");
+  let base = machine(&dir);
+  let shared = dir.join("shared");
+
+  install(&far_apart(""), &ssh);
+  settle(&data, &ssh, "stand");
+
+  let file = data.join("env/placement.toml");
+  let text = std::fs::read_to_string(&file).unwrap();
+
+  std::fs::write(&file, format!("{text}order = [\"machine-2\", \"{}\"]\n", LANES.placed.here)).unwrap();
+  both_for_sets(&data, [&LANES.placed.here, "machine-2"]);
+  std::fs::write(
+    shared.join("testbed.toml"),
+    "testbed = 0\nname = \"shared\"\n\n[[check.step]]\nid = \"stay\"\nlane = \"wide\"\n\
+     command = \"echo $$ > \\\"$BMO_DATA_DIR/there\\\"; exec sleep 100\"\n",
+  )
+  .unwrap();
+  // The consumer's build fails once the step stands there.
+  std::fs::write(
+    dir.join("app/build.rs"),
+    format!(
+      "fn main() {{\n    for _ in 0..2000 {{\n        if std::fs::read_to_string({there:?}).is_ok_and(|pid| pid.ends_with('\\n')) {{\n            break;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n}}\n"
+    ),
+  )
+  .unwrap();
+  git(&dir.join("app"), &["add", "-A"]);
+  git(&dir.join("app"), &["commit", "-q", "-m", "a build script"]);
+  changed(&dir, "used/src/lib.rs", WIDER);
+
+  let began = Instant::now();
+  let done = ran(with_toolchain(
+    testbed(&shared, &data, &["check", "--checkout", &format!(".@{base}")])
+      .env("HOME", &dir)
+      .env("BMO_CARGO_TARGET_DIR", dir.join("target"))
+      .env_remove("BMO_TESTBED_PLACEMENT"),
+  ));
+
+  assert!(began.elapsed() < Duration::from_secs(90), "{}\n{}", done.out, done.err);
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+
+  let pid: i64 = std::fs::read_to_string(&there).expect("the step stood there").trim().parse().unwrap();
+
+  until("the step there ended", || !process_alive(pid), Duration::from_secs(60));
 }

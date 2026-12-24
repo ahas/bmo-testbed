@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use bmo_testbed_core::declaration::Repository;
-use bmo_testbed_core::placement::SetAsk;
+use bmo_testbed_core::placement::{PLACED_HERE, PLACED_VARIABLE, SetAsk};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::{HeldSeats, LockWait, Rank, SeatWait, Spare, now_ms, take_seats};
@@ -340,13 +340,19 @@ impl MachinePlacement {
     let failed = |why: std::io::Error| fill_marks(&LANES.placed.failed, &[("said", &why.to_string())]);
     // The folder a testbed hands its words on from is the caller's: kept, the run would read the caller's
     // checkout rather than the bench.
-    let mut child = self
-      .ssh()
-      .arg(line)
-      .env_remove(CALLED_FROM_VARIABLE)
-      .stdin(Stdio::piped())
-      .spawn()
-      .map_err(failed)?;
+    let mut command = self.ssh();
+
+    command.arg(line).env_remove(CALLED_FROM_VARIABLE).stdin(Stdio::piped());
+
+    // Read off the settings as saved: this placement's own name no other machine.
+    if MachineSettings::read(&self.data_root)
+      .and_then(Result::ok)
+      .is_some_and(|saved| saved.set_steps_move())
+    {
+      command.env(PLACED_VARIABLE, PLACED_HERE);
+    }
+
+    let mut child = command.spawn().map_err(failed)?;
     let status = tie::waited(&mut child, stop).map_err(failed)?;
 
     if stop.raised() && !status.success() {

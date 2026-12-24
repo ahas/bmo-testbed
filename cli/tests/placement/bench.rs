@@ -262,7 +262,7 @@ fn a_placed_change_check_is_handed_the_commit_its_since_names_rather_than_the_na
     ),
     &ssh,
   );
-  settle(&dir, &ssh, "stand");
+  settle_there(&dir, &ssh);
   checkout(&repo, "testbed = 0\n");
   git(&repo, &["branch", "base"]);
 

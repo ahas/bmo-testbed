@@ -1565,6 +1565,7 @@
   "x-commands": [
     "run",
     "placed",
+    "step",
     "crate-tests",
     "status",
     "close-line",

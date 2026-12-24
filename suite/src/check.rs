@@ -40,8 +40,8 @@ use crate::own_binary::testbed_line;
 use crate::run::{browser_file, file_groups, limit_words, script_runner};
 use crate::selection::{ChangedPaths, Layout, changed_paths, tracked_paths};
 use crate::static_check::{
-  CheckStep, TimedRun, quick_check, quick_check_with_language, run_fenced, spawn_step_until,
-  static_steps_within,
+  CheckStep, TimedRun, quick_check, quick_check_with_language, run_fenced, spawn_step_apart,
+  spawn_step_until, static_steps_within,
 };
 use crate::test_server::test_postgres;
 use crate::test_targets::TargetTests;
@@ -540,7 +540,7 @@ fn planned(repo: &Repository, ask: &CheckAsk, set: Option<SetAsking<'_>>) -> Res
     static_steps_within(repo, Some(&changed), within).into_iter().map(of).collect()
   };
   let database: Vec<(String, String)> = if repo.declaration.test.database.is_some() {
-    vec![("BMO_TEST_POSTGRES".to_owned(), test_postgres())]
+    vec![(DATABASE_VARIABLE.to_owned(), test_postgres())]
   } else {
     vec![]
   };
@@ -1630,6 +1630,50 @@ pub fn run_standing(
     drop(ran);
     done
   })
+}
+
+/// The variable naming the suite's own database server, whose address is each machine's own.
+pub const DATABASE_VARIABLE: &str = "BMO_TEST_POSTGRES";
+
+/// The words of the `step` verb, after the binary's, running `command` as the step `name` in `lane`: a database
+/// server's address is left out and asked for where it runs.
+pub fn step_words(step: &CheckStep, name: &str, lane: Lane) -> Vec<String> {
+  let mut words = vec!["step".to_owned(), format!("--name={name}")];
+
+  words.push(format!("--dir={}", step.dir.display()));
+
+  if lane == Lane::Narrow {
+    words.push("--narrow".to_owned());
+  }
+
+  if step.retry_out_of_memory {
+    words.push("--retry-out-of-memory".to_owned());
+  }
+
+  for (variable, value) in &step.env {
+    match variable.as_str() {
+      DATABASE_VARIABLE => words.push("--database".to_owned()),
+      _ => words.push(format!("--env={variable}={value}")),
+    }
+  }
+
+  words.push("--".to_owned());
+  words.extend(step.command.iter().cloned());
+  words
+}
+
+/// The step `run_step` runs, one that waits for a lane's turn, the test files and a step naming a lane, run as
+/// the `step` verb of the testbed at `testbed`, which waits on the placed machine too where the order names it.
+pub fn run_step_apart(testbed: &Path, root: &Path, step: &Step, stop: &Stop) -> TimedRun {
+  let lane = if step.tests { Some(Lane::Wide) } else { step.step.lane };
+  let Some(lane) = lane else { return run_step(root, step, stop) };
+  // The names the turns of these steps are asked under here, which their kept figures stand under.
+  let name = if step.tests { step.step.command.join(" ") } else { step.step.id.clone() };
+  let line: Vec<String> = std::iter::once(testbed.to_string_lossy().into_owned())
+    .chain(step_words(&step.step, &name, lane))
+    .collect();
+
+  spawn_step_apart(root, &line, &step.step.env, stop)
 }
 
 /// One step run in the checkout at `root`, ended or left unrun once `stop` is raised: the test files in the machine's wide lane, waiting for its turn as

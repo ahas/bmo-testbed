@@ -34,6 +34,7 @@ use bmo_testbed_core::turn::{
 use bmo_testbed_core::verb::home_of;
 use bmo_testbed_deploy::expansion::{Reach, normalize, outside_roots, outside_roots_at};
 use bmo_testbed_suite::cargo::CACHE_PROGRAM;
+use bmo_testbed_suite::check::DATABASE_VARIABLE;
 use bmo_testbed_suite::crates::{CLOSE_BENCH_VARIABLE, checkout_target_name};
 use bmo_testbed_suite::quick::shared_versions::{main_shared_text, shared_checkout};
 use bmo_testbed_suite::setup::setup_lines;
@@ -980,6 +981,13 @@ impl MachinePlacement {
       line.push_str(" --go");
     }
 
+    // A Cargo step's tests are handed a database server's address, which is each machine's own.
+    if words.get(1).is_some_and(|verb| verb == "cargo")
+      && env.get(DATABASE_VARIABLE).is_some_and(|at| !at.is_empty())
+    {
+      line.push_str(" --database");
+    }
+
     if !bench.within.is_empty() {
       line.push_str(" --dir ");
       line.push_str(&quoted(&bench.within));
@@ -1636,6 +1644,14 @@ pub fn path_from(from: &str, to: &str) -> String {
 }
 
 impl Placement for MachinePlacement {
+  fn moves(&self) -> bool {
+    self.waits_on_both()
+  }
+
+  fn moves_set(&self) -> bool {
+    self.settings.set_steps_move()
+  }
+
   fn place_moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<u8> {
     if self.waits_on_both() {
       return self.moving(ask, here);
@@ -1701,6 +1717,11 @@ impl Placement for MachinePlacement {
   /// The set walks `combined_order` as a run walks `order`: by default the placed machine alone, so the set
   /// waits in that machine's line, which only a machine loaded past its share turns away.
   fn place_set(&self, ask: &SetAsk<'_>) -> Option<u8> {
+    // Checked here, where each heavy step waits on both machines on its own.
+    if self.settings.set_steps_move() {
+      return None;
+    }
+
     // The settings were held to both orders as they were read, so a placement stands only on an order that reads.
     let order = match self.settings.combined_order() {
       Ok(order) => order,

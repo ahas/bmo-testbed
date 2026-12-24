@@ -467,6 +467,10 @@
   as the step lasts, and a caller watching its output could not tell it from a hung one. The line says
   nothing of the step's health, which is why every step is watched for silence: a silent step is ended by
   the check itself, never left to a watcher above it, which hears the check speak all the while.
+- **Where the machine's order names both machines, the check runs here and its heavy steps move:** the test
+  files' steps and the steps naming a lane run as `step` verbs (`docs/boundary.md`, 「`step`」), and a Cargo
+  command as the Cargo verb, each waiting on both machines on its own, so no machine stands idle while the
+  check's steps queue on the other. A check stopped ends a moved step with it.
 - **All the output goes to one log,** one per run under the data root's `testbed/` unless `--log` names
   another, named by the checkout and by when the run started, so a later run never writes over the log an
   earlier one named. What it prints is a line per step with its outcome and times,
@@ -624,7 +628,10 @@
   stopped by its own failure: it goes as the check of one checkout does (「The change check」). A set stopped from outside,
   by a consumer that does not build (「The consumer check」) among them, with no failed step of its own ends
   not run, exit code 75.
-- **Where the settings name a placed machine, it runs there alone** (`docs/boundary.md`, 「Placement」,
+- **Where `order` and `combined_order` both name both machines, the set runs on this machine** with each
+  heavy step moving on its own as the check of one checkout's does (「The change check」); a close's runs so in
+  its benches here.
+- **Otherwise, where the settings name a placed machine, it runs there alone** (`docs/boundary.md`, 「Placement」,
   `combined_order`): the whole set goes there as one run, every checkout laid in one bench at the place it
   has under this machine's home, so the checkouts stand there as they stand to one another here and a path
   one names to another resolves there as it does here. While that machine is calm it waits in its line however

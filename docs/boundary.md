@@ -87,7 +87,7 @@ bmo-testbed run [--narrow] [--adapter <name>] [--json] -- <command…>
 ### `placed`
 
 ```
-bmo-testbed placed [--setup] [--tied [--go]] [--checkout <path>…] [--dir <path>] -- <command…>
+bmo-testbed placed [--setup] [--tied [--go]] [--database] [--checkout <path>…] [--dir <path>] -- <command…>
 ```
 
 - The far side of a placed run (「Placement」): run in the bench by the placing machine over `ssh`.
@@ -123,6 +123,9 @@ bmo-testbed placed [--setup] [--tied [--go]] [--checkout <path>…] [--dir <path
   verb's standard input; the turns the run takes after that wait for nothing, and a turn the setup takes
   neither says it came nor waits. A standard input that ends before that line ends the run as `--tied` does,
   its command never started. It is given with `--tied` alone.
+- **`--database` hands the command the address of this machine's database server of the suite,** started
+  first, as `BMO_TEST_POSTGRES`. The placing machine gives it with a Cargo command it was handed such an
+  address with; the address itself is never among the words.
 - **The checkouts the run knows are the ones `--checkout` names:** the bench and the trees copied beside
   it, as 「The placed machine」 names them. They stand in a registry written for this run alone under the
   data root's `testbed/`, handed to the setup and the command as `BMO_TESTBED_CHECKOUTS`, and taken away
@@ -131,6 +134,24 @@ bmo-testbed placed [--setup] [--tied [--go]] [--checkout <path>…] [--dir <path
 - The words are a whole command line: `bmo-testbed suite --again`, `bmo-testbed cargo build …`, or
   any program. A testbed verb among them takes its own turn here.
 - Exits 2 where its words do not read (no `--`, no command) or the bench holds no folder `--dir` names.
+
+### `step`
+
+```
+bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [--database] [--env <name>=<value>…] -- <command…>
+```
+
+- The testbed's own: one step of a change check that waits for a lane's turn, a test files' step or a step
+  naming a lane, started by the check at the checkout's top where its heavy steps may move (「Placement」).
+- It runs the command in the folder `--dir` names as the check runs a step (`docs/checks.md`, 「The change
+  check」): in the turn asked under `--name`, in a fence of its own, watched for silence, and run again after
+  an out-of-memory kill where `--retry-out-of-memory` asks. Its output is this verb's, printed once it ends,
+  its exit code too, and it ends by the signal that ended the command where one did. Its wait for a turn and
+  its run are written into the file `BMO_TESTBED_TIMES` names.
+- While it waits it may move to the placed machine as a `run` does, and runs there as this verb on the same
+  words. **`--database` hands the command the address of the suite's database server of the machine it runs
+  on,** started there first, as `BMO_TEST_POSTGRES`; an address is never among the words.
+- A command or a `--env` value naming an absolute path, or a path under this machine's home, stays here.
 
 ### `crate-tests`
 
@@ -569,6 +590,9 @@ bmo-testbed check dashes <file…> [--write]
   checkouts, each named by its place from the first checkout's bench and its since by the commit itself;
   `--json` then prints that machine's command run, and the log is that machine's. A `--json` command run of
   the set names its log and carries no test run.
+  Where the order a check follows names both machines, `order` for one checkout and both `order` and
+  `combined_order` for several, neither is placed whole: it runs here, and each heavy step waits on both
+  machines on its own (「`step`」, 「Placement」).
   A set the quick checks refuse is cut to the checkouts they refuse and run here, with no setup, placement
   or consumer build (`docs/checks.md`, 「The change check over several checkouts」).
 - A checkout of a set that passed before is checked over that pass (`docs/checks.md`, 「The change check over
@@ -1051,7 +1075,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_PLACEMENT` | `run`, `suite`, `deploy` | The placement endpoint, over the settings and the declaration. Set empty for `deploy`, the testbed's deployment leaves the placed machine's testbed as it stands (`docs/deploy.md`, 「Where a deployment runs」) |
 | `BMO_TESTBED_PLACED_STANDING_MS` | every placed run, `placed` | How often a placed run whose output has not come back says it still runs there, and how often the `placed` verb says its command still works while none of its output passes, in milliseconds, over the lane policy's; anything that is not a positive whole number means the policy's |
 | `BMO_TESTBED_PLACED_PAUSE_MS` | every command a run or a deployment runs on the placed machine, `status` | The pause between the tries of a command whose connection is refused or breaks, in milliseconds, over each of the lane policy's; anything that is not a whole number means the policy's |
-| `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`. A run finding it is never placed again |
+| `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`, and a run finding it is never placed again; `here` in a close's bench of this machine where both of a set's orders name both machines, and a run finding that may still move (「The close's benches」) |
 | `BMO_TESTBED_MOVE_PACE_MS` | a run that waits on both machines | How long it waits before it looks at the placed machine and between two looks, in milliseconds, a quarter of the head start and a twelfth of the rest after a failed try, over the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_GO` | the turn | Set by `placed --go` for the run it starts: the file standing once the caller says go, until which a turn holds its seat. Set empty for that run's setup, whose turns neither say they came nor wait |
 | `BMO_TESTBED_CLOSE_BENCH` | the Cargo verb | Set by the placement on the `placed` it runs in a close bench: `1`. A Cargo command finding it marks its build directory as a close bench's (`docs/deploy.md`, 「The Cargo build directory」) |
@@ -1512,7 +1536,11 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   placed machine whose testbed does not answer `--fill` yet is read from its `status --free`, a free seat as
   an empty lane and a full one as a full lane, until it is brought to the live release. Where every machine is
   passed over, the run runs where it was started. A set chooses among `combined_order` the same way.
-- **A change check over several checkouts is placed as one set** wherever the settings name a placed
+- **Where the order names both machines, a change check is not placed whole:** it runs here, its test files'
+  steps and the steps naming a lane as `step` verbs and its Cargo commands as the Cargo verb, each waiting on
+  both machines on its own. A change check over several checkouts does so where `order` and `combined_order`
+  both name both; a close's runs so in its benches here (「The close's benches」).
+- **Otherwise a change check over several checkouts is placed as one set** wherever the settings name a placed
   machine that takes it. It walks the placed machine's `combined_order` (「The placed machine」), whose default
   is the placed machine alone, so while that machine is calm it waits in its line however long that takes, and
   the set goes on to the machines that order names after it as any run walks `order`, a loaded machine or one
@@ -1538,7 +1566,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   knowing every bench and tree laid, but that a shared repository any checkout of the set declares is known
   once, by the registry's copy: another copy of it is among the run's checkouts for none of them, whichever
   reads it (「The placed machine」). It stands here as one placed run, under the first checkout.
-- **In the crates the placement is a trait** in `core` with three methods. The first is asked with the run's
+- **In the crates the placement is a trait** in `core`. Two of its methods say whether heavy work waiting here
+  may move, a run's and a set's, which the placed machine alone answers with yes; three place. The first is asked with the run's
   words and lane and answers here or elsewhere with an exit code; the local placement, always here, is the
   default, the placement kept here by a variable says so and answers here, and the placed machine, which
   walks its order, and the HTTP placement in `cli` are members of it. A second takes beside them the run's own
@@ -1807,7 +1836,9 @@ here. Every other run keeps its own place.
   laid and read once more, and where it moves again the set ends not run. The run is recorded under each
   closing checkout.
 - **On this machine** the bench is made and the run started by this machine's shell, the binary asking running
-  the `placed` verb in the bench. A set a file of its own keeps on this machine (「Placement」) runs in its
+  the `placed` verb in the bench. Where `order` and `combined_order` both name both machines, the run there is
+  told its work may move (`BMO_TESTBED_PLACED=here`), so its heavy steps wait on both machines, and it is
+  never placed whole again. A set a file of its own keeps on this machine (「Placement」) runs in its
   checkouts, since git may ignore that file and a bench then lacks it. The close's benches here are swept
   after each such run, as the placed machine's are.
 

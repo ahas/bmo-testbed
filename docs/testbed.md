@@ -460,12 +460,15 @@ flowchart TD
 - **What can be placed:** a `run` of a heavy command, in either lane, a Bun test, a type check, a
   package script or a browser test among them; a whole run of the suite; `test`, `check` and `clippy`
   through `bmo-testbed cargo`, which run there as the same verb of that machine's testbed; and the change
-  check, `bmo-testbed check` with no part named, which is placed whole and runs there as that machine's
+  check, `bmo-testbed check` with no part named, which, under an order not naming both machines, is placed
+  whole and runs there as that machine's
   own change check over the same commit and open files, its steps in that machine's turn, its log brought
   here once it ended and named in the lines that come back as the copy here, and a failing log it keeps
   there brought here (below). The commit its `--since` names is resolved here and handed over as the commit itself, since a name such as `origin/main` names a commit only in this
   checkout and the bench there holds none of its references.
-- **A change check over several checkouts is placed whole as one set** (`docs/checks.md`, 「The change
+- **Where the order names both machines, a change check runs here** and each heavy step of it waits on both
+  machines on its own (`docs/boundary.md`, 「Placement」).
+- **A change check over several checkouts is otherwise placed whole as one set** (`docs/checks.md`, 「The change
   check over several checkouts」): every checkout laid in one bench there at the place it has under this
   machine's home, the set run there as that machine's change check, its checkouts sharing the wide seats of
   that machine's line. It goes

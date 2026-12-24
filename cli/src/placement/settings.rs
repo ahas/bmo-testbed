@@ -225,6 +225,17 @@ impl MachineSettings {
     }
   }
 
+  /// Whether `order` names this machine and the placed one both, the case work waits on the two at once in.
+  pub fn names_both(order: Result<Vec<Ordered>, String>) -> bool {
+    order.is_ok_and(|order| order.contains(&Ordered::Here) && order.contains(&Ordered::Placed))
+  }
+
+  /// Whether a change check over several checkouts runs here with each heavy step waiting on both machines:
+  /// both orders name both.
+  pub fn set_steps_move(&self) -> bool {
+    Self::names_both(self.combined_order()) && Self::names_both(self.order())
+  }
+
   /// Whether placement is paused: the settings name no `destination`, so no machine is placed and every run
   /// runs here, the rest of the file read all the same (docs/boundary.md, 「The placed machine」).
   pub fn paused(&self) -> bool {

@@ -4,7 +4,7 @@
 
 use super::*;
 
-fn holding(lock: &Path, lane: Lane) -> TestbedTurn {
+pub(super) fn holding(lock: &Path, lane: Lane) -> TestbedTurn {
   take_lane_turn(&TurnAsk {
     command: "a holder".to_owned(),
     lane,
@@ -413,14 +413,14 @@ fn an_even_placement_goes_to_the_least_full_machine_of_its_order() {
 
 // A checkout and a placed machine whose lanes stand apart from this one's, of one seat each side, the order
 // naming both as `order` gives it, and a run looking there at a test's pace.
-struct Both {
+pub(super) struct Both {
   _keep: tempfile::TempDir,
-  dir: PathBuf,
-  repo: PathBuf,
+  pub(super) dir: PathBuf,
+  pub(super) repo: PathBuf,
 }
 
 impl Both {
-  fn new(order: [&str; 2], ssh: &str) -> Self {
+  pub(super) fn new(order: [&str; 2], ssh: &str) -> Self {
     let keep = tempfile::tempdir().unwrap();
     let dir = std::fs::canonicalize(keep.path()).unwrap();
     let repo = dir.join("repo");
@@ -441,23 +441,23 @@ impl Both {
     }
   }
 
-  fn here_lock(&self) -> PathBuf {
+  pub(super) fn here_lock(&self) -> PathBuf {
     self.dir.join("testbed.lock")
   }
 
-  fn far_lock(&self) -> PathBuf {
+  pub(super) fn far_lock(&self) -> PathBuf {
     self.dir.join("far.lock")
   }
 
-  fn marker(&self) -> PathBuf {
+  pub(super) fn marker(&self) -> PathBuf {
     self.dir.join("marker")
   }
 
-  fn ran_lines(&self) -> usize {
+  pub(super) fn ran_lines(&self) -> usize {
     std::fs::read_to_string(self.marker()).map_or(0, |text| text.lines().count())
   }
 
-  fn start(&self, line: &str, seat_free: &str) -> std::process::Child {
+  pub(super) fn start(&self, line: &str, seat_free: &str) -> std::process::Child {
     testbed(&self.repo, &self.dir, &["run", "--adapter", "plain", "--", "sh", "-c", line])
       .env("HOME", &self.dir)
       .env("BMO_TESTBED_SEATS", "1")
@@ -467,19 +467,19 @@ impl Both {
       .expect("the binary starts")
   }
 
-  fn marking(&self) -> String {
+  pub(super) fn marking(&self) -> String {
     format!("echo ran >> {}", self.marker().display())
   }
 
   // When the answer the run keeps of the placed machine was asked for.
-  fn looked_at(&self) -> Option<i64> {
+  pub(super) fn looked_at(&self) -> Option<i64> {
     let text = std::fs::read(self.dir.join("testbed/placed-state/machine-2-wide.json")).ok()?;
 
     serde_json::from_slice::<Value>(&text).ok()?["seen"]["asked_at"].as_i64()
   }
 
   // Waited until the placed machine has been asked twice more, so one look was acted on in full.
-  fn looks_again(&self) {
+  pub(super) fn looks_again(&self) {
     for _ in 0..2 {
       let before = self.looked_at();
 
@@ -487,7 +487,7 @@ impl Both {
     }
   }
 
-  fn running_there(&self) -> String {
+  pub(super) fn running_there(&self) -> String {
     let bench = self.dir.join("bench/repo");
 
     fill_marks(&LANES.placed.running, &[("machine", "machine-2"), ("bench", &bench.to_string_lossy())])
@@ -495,10 +495,12 @@ impl Both {
 }
 
 // The stand-in `ssh` with the far side's turns at a lock of their own, `first` run on each line before it.
-fn far_apart(first: &str) -> String {
+pub(super) fn far_apart(first: &str) -> String {
   SSH.replace(
     "exec sh -c",
-    &format!("{first}\nexport BMO_TESTBED_LOCK=\"$BMO_DATA_DIR/far.lock\"; exec sh -c"),
+    &format!(
+      "unset BMO_TESTBED_PLACED; {first}\nexport BMO_TESTBED_LOCK=\"$BMO_DATA_DIR/far.lock\"; exec sh -c"
+    ),
   )
 }
 
@@ -714,4 +716,77 @@ fn a_cargo_command_waiting_here_moves_and_answers_for_the_far_run_alone() {
   assert_eq!(done.code, 101, "{}\n{}", done.out, done.err);
   assert!(done.err.contains("running on machine-2"), "{}", done.err);
   assert_eq!(done.err.matches("cargo check waited").count(), 1, "{}", done.err);
+}
+
+// "a step moves and runs there once, its code coming back, and the words handed over hold no address of this
+// machine's database server"
+#[test]
+fn a_step_waiting_here_moves_and_is_handed_the_database_server_of_the_machine_it_runs_on() {
+  let far =
+    far_apart("export BMO_TEST_POSTGRES=far-server\nprintf '%s\\n' \"$*\" >> \"$BMO_DATA_DIR/lines\"");
+  let both = Both::new([&LANES.placed.here, "machine-2"], &far);
+  let here = holding(&both.here_lock(), Lane::Wide);
+  let far = holding(&both.far_lock(), Lane::Wide);
+  let line = "echo \"$BMO_TEST_POSTGRES\" >> \"$BMO_DATA_DIR/marker\"; exit 7";
+  let run = testbed(
+    &both.repo,
+    &both.dir,
+    &["step", "--name=a-step", "--dir=.", "--database", "--", "sh", "-c", line],
+  )
+  .env("HOME", &both.dir)
+  .env("BMO_TESTBED_SEATS", "1")
+  .env("BMO_TEST_POSTGRES", "here-server")
+  .env(MOVE_PACE_VARIABLE, "50")
+  .spawn()
+  .expect("the binary starts");
+
+  both.looks_again();
+  drop(far);
+
+  let done = finished(run);
+  let lines = std::fs::read_to_string(both.dir.join("lines")).unwrap();
+  let handed = lines.lines().find(|line| line.contains(" placed ")).expect("the step went there");
+
+  drop(here);
+  assert_eq!(done.code, 7, "{}\n{}", done.out, done.err);
+  assert_eq!(std::fs::read_to_string(both.marker()).unwrap(), "far-server\n");
+  assert!(handed.contains(" step ") && handed.contains("--database"), "{handed}");
+  assert!(!handed.contains("here-server"), "{handed}");
+}
+
+// "a moved Cargo command is handed the database server of the machine it runs on, never this one's"
+#[test]
+fn a_placed_cargo_command_is_handed_the_database_server_of_the_machine_it_runs_on() {
+  let far = far_apart("printf '%s\\n' \"$*\" >> \"$BMO_DATA_DIR/lines\"");
+  let both = Both::new(["machine-2", &LANES.placed.here], &far);
+  let done = ran(
+    testbed(&both.repo, &both.dir, &["cargo", "test"])
+      .env("HOME", &both.dir)
+      .env("BMO_TEST_POSTGRES", "here-server"),
+  );
+  let lines = std::fs::read_to_string(both.dir.join("lines")).unwrap();
+  let handed = lines.lines().find(|line| line.contains(" placed ")).expect("the command went there");
+
+  assert!(
+    handed.contains("--database") && !handed.contains("here-server"),
+    "{handed}\n{}",
+    done.err
+  );
+}
+
+// "a step whose shell line names a path of this machine stays"
+#[test]
+fn a_step_naming_a_path_of_this_machine_stays() {
+  let far = far_apart("printf '%s\\n' \"$*\" >> \"$BMO_DATA_DIR/lines\"");
+  let both = Both::new(["machine-2", &LANES.placed.here], &far);
+  let line = "test -e /srv/none >/dev/null; echo ran >> \"$BMO_DATA_DIR/marker\"";
+  let done = ran(
+    testbed(&both.repo, &both.dir, &["step", "--name=a-step", "--dir=.", "--", "sh", "-c", line])
+      .env("HOME", &both.dir),
+  );
+  let lines = std::fs::read_to_string(both.dir.join("lines")).unwrap_or_default();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(both.ran_lines(), 1);
+  assert!(!lines.contains(" placed "), "{lines}");
 }

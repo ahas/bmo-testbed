@@ -22,7 +22,7 @@ use bmo_testbed_core::turn::{
 };
 
 use super::bench::{git, kept_outside_copy, place_in_checkout};
-use super::{BenchFor, MachinePlacement, Ordered, Raced, ReadyBench, standing};
+use super::{BenchFor, MachinePlacement, MachineSettings, Ordered, Raced, ReadyBench, standing};
 
 /// The variable naming the pace of a run looking at the placed machine, in milliseconds, over the lanes
 /// policy's: how long it waits before it looks and between two looks, a quarter of the head start a run sent
@@ -67,10 +67,7 @@ impl Pace {
 impl MachinePlacement {
   /// Whether the order names this machine and the placed one both, the case a run waits on the two at once in.
   pub(super) fn waits_on_both(&self) -> bool {
-    self
-      .settings
-      .order()
-      .is_ok_and(|order| order.contains(&Ordered::Here) && order.contains(&Ordered::Placed))
+    MachineSettings::names_both(self.settings.order())
   }
 
   /// The run waited for on both machines: `here` stands it in this machine's line, under the race it is handed,
