@@ -1,9 +1,8 @@
 //! The layout check (docs/checks.md, 「The quick checks」): the README's folder table names every
 //! top-level folder and nothing else, no folder of the top two levels is named for a language, no folder is
-//! named after its parent, and every
-//! folder holding a `Cargo.toml` or a `package.json` is a member of its workspace or a project of its own,
-//! and every member holds one. A folder inside a project of its own keeps that project's layout, and
-//! passes.
+//! named after its parent, and every folder holding a `Cargo.toml` or a `package.json` is a member of its
+//! workspace or a project of its own, and every member holds one. A folder inside a project of its own
+//! keeps that project's layout, and passes.
 
 use std::collections::BTreeSet;
 

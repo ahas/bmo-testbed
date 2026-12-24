@@ -123,6 +123,8 @@ impl<'a> Visit<'a> for Reading {
     if self.type_names {
       add(&mut self.loads.modules, &it.expression.value);
     }
+
+    walk::walk_ts_external_module_reference(self, it);
   }
 
   fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {

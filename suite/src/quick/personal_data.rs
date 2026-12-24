@@ -216,8 +216,8 @@ pub fn personal_data_in(path: &str, text: &str, allowed: &[String]) -> Vec<Strin
 }
 
 /// The check over every text file of the checkout at `root` that stands in the tree, installed packages
-/// left out: a file that is not
-/// valid UTF-8 holds no lines and is passed over, and the files counted are the ones read.
+/// left out: a file that is not valid
+/// UTF-8 holds no lines and is passed over, and the files counted are the ones read.
 pub fn checkout_personal_data(root: &Path, allowed: &[String]) -> Findings {
   let mut found = Findings::default();
 
