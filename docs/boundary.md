@@ -68,6 +68,10 @@ bmo-testbed run [--narrow] [--adapter <name>] [--json] -- <command…>
 - A command its kept runs show to be short waits for a short command's seat instead of the lane's
   (`docs/testbed.md`, 「The lanes」).
 - Placed first where the machine's placement sends it elsewhere (「Placement」), unless inside a held turn.
+- Where the caller names no `BMO_TEST_POSTGRES`, hands the command the address of the suite's own test
+  server (`docs/suite.md`, 「The test database」): a repository declaring a test database has it stood up
+  first, and where it does not stand says why on standard error and hands nothing; any other repository is
+  handed it only where it already answers.
 - Every run that is not placed elsewhere is a test run of kind `command` in the record (「The
   record」), written as its turn comes and ended with its counts.
 - Prints the waits, the one `testbed:` result line, and under a failure at most sixty failure lines.
@@ -646,6 +650,8 @@ bmo-testbed cargo <cargo arguments…>
   removes what the build superseded. Exits with Cargo's own code, 75 where its harness went away
   before the turn came, and 124 where, holding the turn with its standard output and error both files,
   it neither wrote to them nor worked for the silence limit.
+- `test` and `t` as the first word, where the caller names no `BMO_TEST_POSTGRES`, hand Cargo the address
+  of the suite's own test server on the same terms as `run` (「`run`」).
 - Given `--locked` or `--frozen`, runs Cargo on a lock whose path packages are brought to the versions
   their manifests name, fetching no package's source, offline or, where the machine's index cache cannot
   answer and the command names neither `--offline` nor `--frozen`, online, only where no registry or git package
@@ -1104,7 +1110,7 @@ verb's own name, and each noun takes what that verb takes.
 | `RECEIVER_ADDRESS` | `notice` | The receiver's base address, over the one `<data root>/env/receiver.env` names |
 | `RECEIVER_TOKEN` | `notice` | The receiver's old bearer token, optional, over the one `<data root>/env/receiver.env` names; asked with only after the receiver refuses the testbed's key |
 | `BMO_SUITE_MEMORY_GB` | the suite | The fence's memory ceiling |
-| `BMO_TEST_POSTGRES` | the suite, `template` | The test database server's address; set by the suite for every process it starts |
+| `BMO_TEST_POSTGRES` | the suite, `template`, `run`, `cargo test` | The test database server's address; set by the suite for every process it starts, and by `run` and `cargo test`, on the terms of 「`run`」, for the command they start where the caller names none |
 | `BMO_TEST_TEMPLATE` | a consumer's code under test | Set by the suite where migrations are declared: the template whose pool a file claims its slot from |
 | `BMO_TEST_TEMPLATE_URL` | the declared migrate command | Set by `template make`: the database to migrate |
 | `BMO_TEST_HOME` | a consumer's code under test | Set by a consumer's own tests where they stand in a home of their own: that home. A process that carries it is a test |

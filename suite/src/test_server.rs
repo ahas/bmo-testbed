@@ -10,6 +10,7 @@ use bmo_testbed_core::declaration::{Repository, glob_matches};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::{SUITE, ServerSetting};
 use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
+use bmo_testbed_core::turn::Env;
 
 use crate::fence::{fence_units, other_fence_listed};
 use crate::files::checkout_files;
@@ -18,6 +19,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+use crate::check::DATABASE_VARIABLE;
 use crate::crates::account_home;
 
 /// What the names of a template begin with.
@@ -386,6 +388,26 @@ pub fn test_server_up() -> Result<(), String> {
 
   drop(lock);
   started
+}
+
+/// What a `run` or a `cargo test` started in `dir` outside the suite is handed, so that its tests reach the
+/// suite's own server: nothing where `env` names a server already. A repository declaring a test database has
+/// the server stood up; any other is handed its address only where it already answers.
+pub fn handed_test_server(env: &Env, dir: &Path) -> Vec<(String, String)> {
+  if env.get(DATABASE_VARIABLE).is_some_and(|named| !named.is_empty()) {
+    return Vec::new();
+  }
+
+  let declared = Repository::read(dir).is_ok_and(|repo| repo.declaration.test.database.is_some());
+  let up = if declared {
+    test_server_up()
+      .inspect_err(|why| eprintln!("{}", fill_marks(&SUITE.lines.server_down, &[("why", why)])))
+      .is_ok()
+  } else {
+    OwnServer::here().is_ok_and(|own| own.answers())
+  };
+
+  if up { vec![(DATABASE_VARIABLE.to_owned(), own_test_postgres())] } else { Vec::new() }
 }
 
 /// The server answering as `test_server_up` stands it, and then, where it is the suite's own unit answering

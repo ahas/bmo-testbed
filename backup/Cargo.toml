@@ -27,6 +27,8 @@ toml.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+# The suite's own test server, which the tests stand on.
+bmo-testbed-suite = { path = "../suite" }
 tempfile.workspace = true
 
 [[test]]

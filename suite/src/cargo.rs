@@ -9,6 +9,7 @@
 //! command is handed its turn's share of the lane's width as its jobs, unless its words or its environment name them. A build that
 //! passed removes, inside the same turn, what the checkout's earlier build of its shape left.
 
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -29,6 +30,7 @@ use crate::crates::{
 };
 use crate::own_binary::testbed_line;
 use crate::superseded::{Builds, remove_superseded, reporting_args};
+use crate::test_server::handed_test_server;
 use crate::toolchain::provide_named_component;
 
 // How `cargo clippy` hands its driver the lint arguments: each one followed by this mark, in one variable the
@@ -331,10 +333,16 @@ pub fn run_cargo_moving(root: &Path, args: &[String], race: &Race) -> u8 {
     .join(" ");
   let env: Env = process_env();
   let silence = Silence::at(root);
+  let tests = args.first().is_some_and(|first| first == "test" || first == "t");
+  // Asked as the first start comes, and once for the starts after a kill.
+  let handed = OnceCell::new();
   let start = |turn: Option<&TestbedTurn>| {
     let output = if compiling { Output::own() } else { Output::Files(Vec::new()) };
     let watch = Watch::new(output, silence);
     let mut command = turn_command(&invocation, root, turn, &watch, &env);
+    let server = handed.get_or_init(|| if tests { handed_test_server(&env, root) } else { Vec::new() });
+
+    command.envs(server.iter().map(|(name, value)| (name, value)));
 
     let alignment = align_path_packages(root, args, &|| invocation.program());
 

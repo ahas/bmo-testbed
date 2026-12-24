@@ -43,6 +43,7 @@ fn a_language_it_does_not_know_is_refused_and_nothing_is_placed() {
       env: Env::new(),
       place: &elsewhere,
       witness: &Unwitnessed,
+      handed: &|_, _| Vec::new(),
     },
   );
 
@@ -68,6 +69,7 @@ fn a_run_ends_with_the_code_its_placement_answers() {
     env: Env::new(),
     place: &elsewhere,
     witness: &Unwitnessed,
+    handed: &|_, _| Vec::new(),
   };
 
   assert_eq!(run(&asked, &ground).code, 9);

@@ -17,7 +17,7 @@ use crate::queue::now_ms;
 use crate::silence::{Output, Silence, Watch};
 use crate::stop::Stop;
 use crate::turn::{
-  NOT_RUN_EXIT_CODE, Race, TurnAsk, lane_width, machine_threads, record_turn_times, take_turn_moving,
+  Env, NOT_RUN_EXIT_CODE, Race, TurnAsk, lane_width, machine_threads, record_turn_times, take_turn_moving,
 };
 use crate::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 
@@ -101,6 +101,8 @@ impl TestbedResult {
 
 /// A run asked for.
 pub struct RunAsk<'a> {
+  /// What the command is handed beyond the caller's environment, asked once its turn has come.
+  pub handed: Handed<'a>,
   pub command: Vec<String>,
   /// The language that runs it, and every language, which read its log together.
   pub language: &'static dyn Language,
@@ -116,6 +118,9 @@ pub struct RunAsk<'a> {
   /// Told the run's log once the command has started.
   pub begun: Option<&'a (dyn Fn(&Path) + Sync)>,
 }
+
+/// The variables a command is handed, read off the caller's environment and the folder it runs in.
+pub type Handed<'a> = &'a dyn Fn(&Env, &Path) -> Vec<(String, String)>;
 
 /// The line saying a command started and which log its output goes to.
 pub fn begun_line(log: &Path) -> String {
@@ -216,6 +221,7 @@ pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, St
   let spawned = Command::new(program)
     .args(args)
     .current_dir(&ask.cwd)
+    .envs((ask.handed)(env, &ask.cwd))
     .envs(&widened.env)
     .envs(turn.held_variable())
     .envs(watch.variable())

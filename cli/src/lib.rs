@@ -64,7 +64,7 @@ use bmo_testbed_suite::check::DATABASE_VARIABLE;
 use bmo_testbed_suite::crate_tests;
 use bmo_testbed_suite::dependents::CHECKOUTS_VARIABLE;
 use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout, setup_lines};
-use bmo_testbed_suite::test_server::{test_postgres, test_server_settled};
+use bmo_testbed_suite::test_server::{handed_test_server, test_postgres, test_server_settled};
 
 use crate::classify::{TakesTurn, answer, heavy_command};
 use crate::placement::{HttpPlacement, MachinePlacement, MachineSettings, MachineState, Ordered};
@@ -439,6 +439,7 @@ fn run(args: RunArgs) -> u8 {
       env,
       place: place.as_ref(),
       witness: &witness,
+      handed: &handed_test_server,
     },
   );
 

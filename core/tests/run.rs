@@ -21,6 +21,7 @@ fn ask<'a>(dir: &Path, command: &[&str], languages: &'a [&'static dyn Language])
   let command: Vec<String> = command.iter().map(|word| (*word).to_owned()).collect();
 
   RunAsk {
+    handed: &|_, _| Vec::new(),
     language: PLAIN,
     languages,
     log_dir: dir.join("logs"),

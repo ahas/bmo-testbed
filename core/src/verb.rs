@@ -13,7 +13,7 @@ use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::policy::verbs::VERBS;
 use crate::queue::now_ms;
-use crate::run::{RunAsk, begun_line, run_in_testbed};
+use crate::run::{Handed, RunAsk, begun_line, run_in_testbed};
 use crate::silence::Silence;
 use crate::turn::{
   Env, Lane, NOT_RUN_EXIT_CODE, Race, TurnAsk, TurnEntry, WaitReason, gigabytes, lane_width, lock_path,
@@ -234,6 +234,8 @@ pub struct VerbGround<'a> {
   pub env: Env,
   pub place: &'a dyn Placement,
   pub witness: &'a dyn RunWitness,
+  /// What the command is handed where it runs here.
+  pub handed: Handed<'a>,
 }
 
 /// What a run came to: the code it ends with, and where it ran here, its log, its wait, its time and the
@@ -306,6 +308,7 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
 
   let say = |line: &str| eprintln!("{line}");
   let run_ask = RunAsk {
+    handed: ground.handed,
     command: words.command.clone(),
     language,
     languages: &LANGUAGES,

@@ -3,21 +3,21 @@
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use bmo_testbed_backup::dump::{address_in, drop_scratch};
 use bmo_testbed_backup::settings::{Plan, Settings};
+use bmo_testbed_suite::test_server::{test_postgres, test_server_up};
 use sqlx::postgres::PgConnection;
 use sqlx::{Connection as _, Executor as _};
 
-// The test server where BMO_TEST_POSTGRES names none: the machine's own socket.
-const SERVER: &str = "postgres:///bmo_test?host=/var/run/postgresql";
-
 /// The address of the test server's administration database.
 pub fn server() -> String {
-  let named = std::env::var("BMO_TEST_POSTGRES").ok().filter(|named| !named.is_empty());
+  static UP: OnceLock<Result<(), String>> = OnceLock::new();
 
-  address_in(named.as_deref().unwrap_or(SERVER), "postgres").unwrap()
+  UP.get_or_init(test_server_up).as_ref().unwrap_or_else(|why| panic!("{why}"));
+  address_in(&test_postgres(), "postgres").unwrap()
 }
 
 /// Statements run as written on a connection of their own.

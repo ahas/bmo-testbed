@@ -271,6 +271,9 @@
   - The suite names it in `BMO_TEST_POSTGRES` for every process it starts. Naming another address
     there before the run puts the run on that server instead, which the suite then neither makes nor
     starts.
+  - A test handed no address uses this server, and stops saying why where it does not stand. `run` and
+    `cargo test` hand its address to what they start where the caller names none: a repository declaring
+    a test database has it stood up first, any other is handed it only where it already answers.
 - **The template is named by the migrations:** `bmo_test_tmpl_<hash>`, the hash of the declared
   migration files. Every run and every checkout whose migrations are the same shares one template and
   its pool. A repository declaring no migrations has no template and no pool; its tests are handed the

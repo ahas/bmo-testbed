@@ -13,6 +13,7 @@ use bmo_testbed_core::turn::{
   Env, Lane, NOT_RUN_EXIT_CODE, SEAT_FREE_VARIABLE, SEATS_VARIABLE, TurnAsk, lane_width, machine_threads,
   process_env, take_turn,
 };
+use bmo_testbed_suite::test_server::{own_test_postgres, test_server_up};
 
 use crate::stand::{Ran, checkout, ended, gone_harness, ran, testbed, until};
 
@@ -359,4 +360,34 @@ fn a_verb_reading_the_data_root_alone_runs_without_a_home_and_none_runs_without_
   assert_eq!(refused.code, i32::from(bmo_testbed_core::verb::REFUSED_EXIT_CODE));
   assert!(refused.err.contains("BMO_DATA_DIR") && refused.err.contains("HOME"), "{}", refused.err);
   assert!(refused.out.is_empty(), "{}", refused.out);
+}
+
+// "`run` hands the command it starts the address of the suite's own server, and keeps the caller's own"
+#[test]
+fn a_run_hands_its_command_the_test_server_unless_the_caller_names_one() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n[test.database]\n");
+  // Stood up here: the command's own environment reaches no service manager.
+  test_server_up().unwrap();
+
+  let handed = |named: Option<&str>| {
+    let words = ["run", "--", "sh", "-c", "printf %s \"$BMO_TEST_POSTGRES\" > handed"];
+    let mut command = testbed(&repo, dir.path(), &words);
+
+    match named {
+      Some(address) => command.env("BMO_TEST_POSTGRES", address),
+      None => command.env_remove("BMO_TEST_POSTGRES"),
+    };
+
+    let run = ran(&mut command);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    std::fs::read_to_string(repo.join("handed")).unwrap()
+  };
+  let named = "postgres:///bmo_test?host=/nowhere";
+
+  assert_eq!(handed(None), own_test_postgres());
+  assert_eq!(handed(Some(named)), named);
 }
