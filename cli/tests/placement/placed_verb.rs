@@ -11,7 +11,9 @@ use std::thread::JoinHandle;
 use bmo_testbed_cli::placement::Raced;
 use bmo_testbed_core::queue::queue_tickets;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Race, SEATS_VARIABLE, Side, TurnAsk, read_queue, take_turn};
+use bmo_testbed_core::turn::{
+  Race, SEATS_VARIABLE, Side, TurnAsk, read_queue, take_turn, take_turn_moving,
+};
 
 use super::*;
 
@@ -645,7 +647,7 @@ fn a_run_this_side_wins_first_is_let_go_there_without_running() {
 }
 
 #[test]
-fn a_run_that_ends_there_before_its_turn_leaves_the_race_open() {
+fn a_run_that_ends_there_before_its_turn_is_still_run_here() {
   let dir = tempfile::tempdir().unwrap();
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let (placement, bench, _) = racing(&dir);
@@ -657,6 +659,20 @@ fn a_run_that_ends_there_before_its_turn_leaves_the_race_open() {
 
   assert_eq!(sent(&placement, &bench, &taking_a_turn("true"), &race), Raced::Stayed);
   assert_eq!(race.side(), None);
+
+  let here = TurnAsk {
+    command: "a check here".to_owned(),
+    lane: Lane::Wide,
+    say: &|_| {},
+    path: Some(dir.join("testbed.lock")),
+    env: Env::from([("BMO_DATA_DIR".to_owned(), dir.to_string_lossy().into_owned())]),
+    checkout: "/checkout".to_owned(),
+    poll: None,
+    notice_seconds: None,
+  };
+
+  assert!(take_turn_moving(&here, &Stop::default(), &race).had());
+  assert_eq!(race.side(), Some(Side::Here));
 }
 
 #[test]

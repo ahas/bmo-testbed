@@ -204,7 +204,10 @@ fn passed_on(
         placed.turn_came();
       }
     } else if let Some(far) = says_begun(&line) {
-      begun(&far);
+      // A log begun before the run went, a setup's own, is of a run that may never go.
+      if moving.is_none_or(tie::Moving::went) {
+        begun(&far);
+      }
     } else {
       if let Some(kept) = kept {
         kept.hear(&line);
