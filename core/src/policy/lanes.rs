@@ -166,6 +166,8 @@ pub struct PlacedWords {
   pub swept_unswept: String,
   pub cache_missing: String,
   pub cache_missing_event: String,
+  pub cache_broken: String,
+  pub cache_broken_event: String,
   pub disk_low: String,
   pub disk_unread: String,
   pub disk_unread_whole: String,

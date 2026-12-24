@@ -3,7 +3,8 @@
 //! run's end, and a disk refusal just before it passes the run on, sweeping that machine's superseded benches
 //! there, every tree whose place stands nowhere here taken away while standing places and the run's own bench
 //! stay, a seat refusal sweeping nothing, and the sweep's read of the compile cache, telling its lack once and
-//! again only each due span and forgetting it when the cache is found again.
+//! again only each due span and forgetting it when the cache is found again, and telling once a cache that
+//! stays broken there.
 
 use super::*;
 
@@ -339,6 +340,64 @@ fn a_placed_machine_lacking_the_compile_cache_is_told_once_and_anew_when_lacking
   assert_eq!(payload["event"], "placed-compile-cache-missing");
   assert_eq!(payload["detail"]["machine"], "machine-2");
   assert_eq!(payload["detail"]["program"], "sccache");
+}
+
+// "Where that machine's `compile-cache` has written `testbed/compile-cache-broken` ... the caller ... sends
+// `placed-compile-cache-broken` ... once ... A sweep that finds the file gone takes the mark away"
+#[test]
+fn a_placed_machines_broken_compile_cache_is_told_once_and_anew_when_broken_again() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut machine = released(&dir, None, None);
+  let far_data = dir.join("far-data");
+  let broken = far_data.join("testbed/compile-cache-broken");
+  let ssh = dir.join("data-ssh");
+
+  std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
+  install(
+    &format!(
+      "#!/bin/sh\nexport BMO_DATA_DIR='{far}'\n\
+       while [ $# -gt 0 ]; do case \"$1\" in -o|-p|-i|-l|-F) shift 2 ;; -*) shift ;; *) break ;; esac; done\n\
+       shift\nexec /bin/sh -c \"$*\"\n",
+      far = far_data.display(),
+    ),
+    &ssh,
+  );
+  machine.settings.ssh = vec![ssh.to_string_lossy().into_owned()];
+  machine.hook = writing_hook(&dir);
+
+  // The broken cache's events alone: a machine running this with no cache of its own sends that lack too.
+  let told = || -> Vec<Value> {
+    std::fs::read_to_string(dir.join("payloads"))
+      .unwrap_or_default()
+      .lines()
+      .filter(|line| !line.is_empty())
+      .map(|line| serde_json::from_str::<Value>(line).unwrap())
+      .filter(|payload| payload["event"] == "placed-compile-cache-broken")
+      .collect()
+  };
+
+  machine.sweep_benches();
+
+  assert!(told().is_empty());
+
+  std::fs::write(&broken, "the probe compile was not stored;\nthe started server did not answer").unwrap();
+  machine.sweep_benches();
+  machine.sweep_benches();
+
+  assert_eq!(told().len(), 1);
+  assert_eq!(told()[0]["detail"]["machine"], "machine-2");
+  assert_eq!(
+    told()[0]["detail"]["said"],
+    "the probe compile was not stored; the started server did not answer"
+  );
+
+  std::fs::remove_file(&broken).unwrap();
+  machine.sweep_benches();
+  std::fs::write(&broken, "sccache.service is not running").unwrap();
+  machine.sweep_benches();
+
+  assert_eq!(told().len(), 2, "a later fault is told at once");
 }
 
 // "Where the machine's disk is a virtual one inside a host drive, as a WSL machine's is, the settings'

@@ -8,9 +8,10 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_suite::cargo::CACHE_PROGRAM;
 
 use super::{
-  BENCH_SECTION, CACHE_MISS_MARK, CLOSE_SECTION, DEPLOY_SECTION, MachinePlacement, SWEEP_CHUNK, far_path,
-  quoted, said, succeeded,
+  BENCH_SECTION, CACHE_BROKEN_MARK, CACHE_MISS_MARK, CLOSE_SECTION, DEPLOY_SECTION, MachinePlacement,
+  SWEEP_CHUNK, far_path, quoted, said, succeeded,
 };
+use crate::compile_cache::BROKEN_FILE;
 
 impl MachinePlacement {
   // The benches other checkouts of the repository left beside its one deployment bench there taken away: each
@@ -94,14 +95,16 @@ impl MachinePlacement {
   /// (`takes_run`; docs/boundary.md, 「The placed machine」): every tree under either bench root whose place is
   /// one this machine lays trees at and whose counterpart no longer stands here is removed, the trees it took
   /// said on a line; where the machine's `ssh` finds no compile cache on its search path, `cache_there` says
-  /// and tells it. Nothing here fails a run: a listing the machine will not answer is said on a line, and a
+  /// and tells it, and where its `compile-cache` wrote that the cache stays broken, `cache_broken` does. Nothing here fails a run: a listing the machine will not answer is said on a line, and a
   /// tree that stands under a checkout or tree which stands here is left whatever else it holds.
   pub fn sweep_benches(&self) {
     // One command lists both roots, each tree relative to its root so its place maps back to this machine
-    // without knowing that machine's home, and the cache question is asked in the same `ssh` the builds
-    // there answer from. The sentinels divide the three answers; a relative path never begins with one.
+    // without knowing that machine's home, and the cache questions are asked in the same `ssh` the builds
+    // there answer from. The sentinels divide the answers; a relative path never begins with one.
     let listing = format!(
-      "{{ command -v {program} >/dev/null 2>&1 || echo {missing}; echo {runs}; \
+      "{{ command -v {program} >/dev/null 2>&1 || echo {missing}; \
+       f=\"${{BMO_DATA_DIR:-$HOME/.local/share/bmo/data}}\"/{broken_file}; \
+       [ -f \"$f\" ] && printf '%s%s\\n' {broken} \"$(tr '\\n' ' ' <\"$f\")\"; echo {runs}; \
        {{ cd {bench} 2>/dev/null && find . -mindepth 2 -name .git -prune -print; }} 2>/dev/null; \
        echo {deploys}; \
        {{ cd {deploy} 2>/dev/null && find . -mindepth 3 -name .git -prune -print; }} 2>/dev/null; \
@@ -110,6 +113,8 @@ impl MachinePlacement {
       closes = quoted(CLOSE_SECTION),
       close_trees = self.close_listing(),
       missing = quoted(CACHE_MISS_MARK),
+      broken_file = BROKEN_FILE,
+      broken = quoted(CACHE_BROKEN_MARK),
       runs = quoted(BENCH_SECTION),
       bench = far_path(self.settings.bench.trim_end_matches('/')),
       deploys = quoted(DEPLOY_SECTION),
@@ -131,6 +136,7 @@ impl MachinePlacement {
     let listing = read.map(|done| String::from_utf8_lossy(&done.stdout).into_owned()).unwrap_or_default();
 
     self.cache_there(!listing.lines().any(|line| line == CACHE_MISS_MARK));
+    self.cache_broken(listing.lines().find_map(|line| line.strip_prefix(CACHE_BROKEN_MARK)));
 
     let mut section = "";
     let mut runs: Vec<String> = Vec::new();

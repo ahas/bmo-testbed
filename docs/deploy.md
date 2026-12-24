@@ -1684,4 +1684,5 @@ flowchart TD
   another folder, else where the check fails twice. Where running compiles do not end within its wait the
   server is left running.
 - **What a restart does not bring back is told once:** `compile-cache-broken` (`docs/boundary.md`,
-  「Events」), and not again until a run finds the cache healthy.
+  「Events」), and not again until a run finds the cache healthy. The placed machine's is read by the sweep
+  and told from here as `placed-compile-cache-broken` (`docs/boundary.md`, 「The placed machine」).

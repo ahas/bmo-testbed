@@ -252,6 +252,10 @@ swept_unswept = "testbed: the benches whose places stand nowhere here could not 
 # the cache's program and {machine} the machine; and the same, as the event's summary.
 cache_missing = "testbed: the compile cache {program} is off the search path on {machine}: its checkouts compile their own dependencies"
 cache_missing_event = "The placed machine {machine} has no {program} on its search path, so every checkout there compiles its own dependencies."
+# The compile cache that stays broken there, as its `compile-cache` wrote it (docs/boundary.md, 「The placed
+# machine」): the line, {machine} the machine and {said} what was written; and the same, as the event's summary.
+cache_broken = "testbed: the compile cache on {machine} is broken and did not come back: {said}"
+cache_broken_event = "The compile cache on the placed machine {machine} is broken and did not come back: {said}"
 # A disk of the placed machine below the settings' free floor, which takes no placed run (docs/boundary.md,
 # 「Placement」): {path} the path the settings name, {source} the filesystem holding it, {free} its free
 # space and {floor} the floor. A disk whose free space does not read, or the reading itself failing, is

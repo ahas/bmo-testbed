@@ -89,9 +89,13 @@ pub const BENCH_BRANCH: &str = "bmo-bench";
 /// placed machine」).
 pub const CACHE_MISSING_DIR: &str = "testbed/placed-cache-missing";
 
+/// The same for a placed machine whose compile cache stays broken, under this machine's data root.
+pub const CACHE_BROKEN_DIR: &str = "testbed/placed-cache-broken";
+
 // The sentinel lines the bench sweep's listing stands between: the machine answers one where its search path
 // holds no compile cache, and the two others divide the runs' trees from the deployments'.
 const CACHE_MISS_MARK: &str = "#cache-missing";
+const CACHE_BROKEN_MARK: &str = "#cache-broken ";
 const BENCH_SECTION: &str = "#runs";
 const DEPLOY_SECTION: &str = "#deployments";
 const CLOSE_SECTION: &str = "#closes";
@@ -904,6 +908,38 @@ impl MachinePlacement {
         &[("machine", machine), ("program", CACHE_PROGRAM)],
       ),
       detail: json!({ "machine": machine, "program": CACHE_PROGRAM }),
+    });
+  }
+
+  // What the sweep read of the compile cache that stays broken there, `said` what that machine's `compile-cache`
+  // wrote of it (docs/boundary.md, 「The placed machine」): sent `placed-compile-cache-broken` once, and again
+  // only once a sweep has found nothing broken there since.
+  fn cache_broken(&self, said: Option<&str>) {
+    let marked = self.data_root.join(CACHE_BROKEN_DIR).join(self.settings.label());
+    let Some(said) = said else {
+      forget_sent(&marked);
+      return;
+    };
+
+    if marked.exists() {
+      return;
+    }
+
+    if let Some(folder) = marked.parent() {
+      let _ = std::fs::create_dir_all(folder);
+    }
+
+    let _ = std::fs::write(&marked, said);
+    let machine = self.settings.label();
+    let values = [("machine", machine), ("said", said)];
+
+    eprintln!("{}", fill_marks(&LANES.placed.cache_broken, &values));
+
+    self.hook.send(&Event {
+      name: "placed-compile-cache-broken",
+      commit: None,
+      summary: fill_marks(&LANES.placed.cache_broken_event, &values),
+      detail: json!({ "machine": machine, "said": said }),
     });
   }
 
