@@ -400,6 +400,12 @@ age = " ({seconds}s)"
 front = " (at the front)"
 next = " (next after the front)"
 short = " (a short command)"
+# Why a waiter waits, after its entry: {needed} by this command and {available} on the machine in gigabytes,
+# {remaining} the running commands may still take; {percent} the memory pressure of a thrashing machine.
+why_full = " (waiting: every seat is held)"
+why_behind = " (waiting: giving way to an earlier waiter)"
+why_memory = " (waiting: short of memory, {needed} GB needed, {available} GB free, running commands may take {remaining} GB more)"
+why_thrashing = " (waiting: memory pressure {percent}%)"
 # A run this machine placed on another in the lane, {machine} the machine, {state} `placed_waiting` or
 # `placed_running`, and {who} the run as a holder's line names it, with how long ago it was placed or its turn
 # there came.

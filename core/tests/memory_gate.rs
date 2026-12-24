@@ -337,6 +337,7 @@ impl Lines {
       asked,
       process_start: own_process_mark(),
       expected_bytes: Some(1 << 62),
+      why: None,
       ..TurnEntry::default()
     };
     let queue = PathBuf::from(format!("{}.queue", self.lock.display()));

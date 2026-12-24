@@ -411,3 +411,33 @@ async fn a_lane_change_the_record_could_not_take_is_written_by_the_next_look() {
   watch.look().await.unwrap();
   assert_eq!(Record::open(dir.path()).unwrap().last_event_id().unwrap(), 1, "and only once");
 }
+
+// "a waiter's `waitingFor` alone being no difference"
+#[tokio::test]
+async fn a_waiter_s_reason_alone_writes_no_event() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = dir.path().join("wide.lock");
+  let queue = dir.path().join("wide.lock.queue");
+  let ground = Arc::new(Ground {
+    data_root: dir.path().to_path_buf(),
+    token: TOKEN.to_owned(),
+    env: rooted(dir.path(), [("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into())]),
+    event_poll: Duration::from_millis(10),
+  });
+  let words = |available: u64| {
+    format!(
+      r#"{{"checkout":"/a","command":"a check","asked":0,"pid":0,"why":{{"reason":"memory","needed":8,"available":{available},"remaining":0}}}}"#
+    )
+  };
+  let ticket = queue.join(format!("{:015}-000001-{}", now_ms(), std::process::id()));
+
+  std::fs::create_dir_all(&queue).unwrap();
+  std::fs::write(&ticket, words(3)).unwrap();
+
+  let mut watch = QueueWatch::new(ground);
+
+  std::fs::write(&ticket, words(4)).unwrap();
+  watch.look().await.unwrap();
+
+  assert_eq!(Record::open(dir.path()).unwrap().last_event_id().unwrap(), 0);
+}

@@ -21,8 +21,8 @@ use bmo_testbed_core::queue::{
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
   Env, FRONT_VARIABLE, HELD_VARIABLE, Lane, Race, SEAT_FREE_VARIABLE, SEATS_VARIABLE, Seats, Side,
-  TestbedTurn, TurnAsk, TurnEntry, lane_width, lock_path, read_queue, seat_paths, short_lock_path,
-  take_lane_turn, take_turn, take_turn_moving, take_turn_until,
+  TestbedTurn, TurnAsk, TurnEntry, WaitReason, lane_width, lock_path, read_queue, seat_paths,
+  short_lock_path, take_lane_turn, take_turn, take_turn_moving, take_turn_until,
 };
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
@@ -279,6 +279,7 @@ fn seat_wait<'a>(holder: &str, wait_on: Option<WaitOn<'a>>) -> SeatWait<'a> {
     deployment_seat: None,
     front: false,
     spare: &spare,
+    looked: None,
     gate: None,
   }
 }
@@ -912,6 +913,7 @@ fn judged(
       0.01,
       SeatWait {
         spare: &spare,
+        looked: None,
         gate: gate.as_deref(),
         ..wait
       },
@@ -1137,4 +1139,99 @@ fn a_lane_tells_no_bound_on_memory_only_while_no_command_holds_a_seat() {
 
   assert!(holder.had());
   assert!(memory() < u64::MAX);
+}
+
+// Why each ticket waiting in the lane says it waits, in the order they stand. Every taker here is this process,
+// so the tickets are read themselves.
+fn reasons(lock: &Path) -> Vec<(String, Option<WaitReason>)> {
+  queue_tickets(lock)
+    .into_iter()
+    .filter(|ticket| !ticket.seated)
+    .map(|ticket| serde_json::from_str::<TurnEntry>(&ticket.holder).unwrap())
+    .map(|entry| (entry.command, entry.why))
+    .collect()
+}
+
+fn named(lock: &Path, env: Env, command: &str) -> JoinHandle<TestbedTurn> {
+  let (lock, command) = (lock.to_path_buf(), command.to_owned());
+
+  std::thread::spawn(move || {
+    take_turn(&TurnAsk {
+      command,
+      ..ask(&lock, env)
+    })
+  })
+}
+
+// "why it waits is written on its ticket": behind where one ahead may not be passed, else every seat held
+#[test]
+fn a_waiter_with_no_seat_says_the_seats_are_held_and_the_next_that_it_waits_behind() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let holder = take_turn(&ask(&lock, seated(1, 0)));
+  let first = named(&lock, seated(1, 0), "first");
+
+  until("the first waiter's reason", || matches!(reasons(&lock).first(), Some((_, Some(_)))));
+
+  let second = named(&lock, seated(1, 0), "second");
+
+  until("the second waiter's reason", || matches!(reasons(&lock).get(1), Some((_, Some(_)))));
+  assert_eq!(
+    reasons(&lock),
+    [
+      ("first".to_owned(), Some(WaitReason::Full)),
+      ("second".to_owned(), Some(WaitReason::Behind))
+    ]
+  );
+
+  drop(holder);
+  drop(first.join().unwrap());
+  drop(second.join().unwrap());
+}
+
+// The name of the ticket marked short of memory, and the mark.
+fn short_mark(lock: &Path) -> Option<(PathBuf, String)> {
+  std::fs::read_dir(format!("{}.queue", lock.display()))
+    .ok()?
+    .flatten()
+    .find_map(|entry| {
+      let words = std::fs::read_to_string(entry.path()).ok()?;
+      let mark = words.lines().find(|line| line.starts_with("blocked "))?;
+
+      Some((entry.path(), mark.to_owned()))
+    })
+}
+
+// "the ticket is written again where the kind of its reason changes", keeping its place and the moment it was
+// first short
+#[test]
+fn a_reason_written_again_keeps_the_ticket_s_place_and_the_moment_it_was_first_short() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let holder = take_turn(&ask(&lock, seated(2, 0)));
+  let large = named(&lock, seated(2, 1 << 30), "large");
+  let memory = |lock: &Path| match reasons(lock).first() {
+    Some((
+      _,
+      Some(WaitReason::Memory {
+        needed, available, ..
+      }),
+    )) => needed > available,
+    _ => false,
+  };
+
+  until("the memory reason", || memory(&lock));
+
+  let first_short = short_mark(&lock).expect("it is marked short");
+  let other = take_turn(&ask(&lock, seated(2, 0)));
+
+  until("every seat held", || {
+    matches!(reasons(&lock).first(), Some((_, Some(WaitReason::Full))))
+  });
+  drop(other);
+  until("the memory reason again", || memory(&lock));
+  assert_eq!(short_mark(&lock), Some(first_short));
+
+  drop(holder);
+  drop(large.join().unwrap());
 }

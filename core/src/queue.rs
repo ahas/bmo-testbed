@@ -387,6 +387,9 @@ pub struct SeatWait<'a> {
   pub front: bool,
   /// Asked with a free seat in hand: whether the machine can start one more.
   pub spare: &'a dyn Fn() -> Spare,
+  /// Told what each look found keeping the taker from a seat; answering words, its ticket stands under them
+  /// from now on.
+  pub looked: Option<&'a dyn Fn(Look) -> Option<String>>,
   /// The lock one taker at a time judges and marks itself seated under, so no two count the same memory as
   /// free; none for a taker the machine's memory never keeps out.
   pub gate: Option<&'a Path>,
@@ -399,6 +402,17 @@ pub enum Spare {
   Wait,
   /// It waits for memory, so those behind it may pass it for a while.
   Short,
+}
+
+/// What one look found keeping a waiter from a seat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+  /// A ticket ahead of its own.
+  Behind,
+  /// No seat free.
+  Full,
+  /// A seat free, and the answer to it was not to start.
+  Refused,
 }
 
 /// A lane's seat as its taker holds it, let go when this is dropped: the ticket taken away and the seat's
@@ -435,6 +449,13 @@ fn enter_gate(gate: Option<&Path>) -> Option<Option<File>> {
   }
 }
 
+// A ticket's words replaced, the marks under them kept.
+fn reword_ticket(ticket: &Path, words: &str) {
+  let Ok(text) = std::fs::read_to_string(ticket) else { return };
+  let marks = text.find('\n').map_or("", |at| &text[at..]);
+  let _ = stand_ticket(ticket, &format!("{words}{marks}"));
+}
+
 // A line added under a ticket's name.
 fn mark_ticket(ticket: &Path, mark: &str) {
   let file = OpenOptions::new().append(true).open(ticket);
@@ -469,27 +490,38 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
   loop {
     let ahead = ticket_ahead(&queue, &ticket, true);
 
-    if ahead.is_none()
-      && let Some(_gate) = enter_gate(wait.gate)
-      && let Some((seat, file)) = free_seat(&open)
-    {
-      match (wait.spare)() {
-        Spare::Start => {
-          mark_ticket(&ticket_path, SEATED_MARK);
+    let look = if ahead.is_some() {
+      Some(Look::Behind)
+    } else if let Some(_gate) = enter_gate(wait.gate) {
+      match free_seat(&open) {
+        None => Some(Look::Full),
+        Some((seat, file)) => match (wait.spare)() {
+          Spare::Start => {
+            mark_ticket(&ticket_path, SEATED_MARK);
 
-          return Some(HeldSeats {
-            seat,
-            _file: file,
-            ticket: ticket_path,
-          });
-        }
-        // Marked once, so the time it may be passed for runs from when it was first short.
-        Spare::Short if !blocked => {
-          mark_ticket(&ticket_path, &format!("{BLOCKED_MARK}{}", now_ms()));
-          blocked = true;
-        }
-        Spare::Short | Spare::Wait => {}
+            return Some(HeldSeats {
+              seat,
+              _file: file,
+              ticket: ticket_path,
+            });
+          }
+          // Marked once, so the time it may be passed for runs from when it was first short.
+          answer => {
+            if answer == Spare::Short && !blocked {
+              mark_ticket(&ticket_path, &format!("{BLOCKED_MARK}{}", now_ms()));
+              blocked = true;
+            }
+
+            Some(Look::Refused)
+          }
+        },
       }
+    } else {
+      None
+    };
+
+    if let Some(words) = look.and_then(|look| wait.looked.and_then(|looked| looked(look))) {
+      reword_ticket(&ticket_path, &words);
     }
 
     if now_ms() >= deadline {

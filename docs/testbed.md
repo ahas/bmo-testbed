@@ -597,7 +597,9 @@ flowchart TD
 
 - **The `status` verb** prints each lane: its width, who holds each seat held and since when, a line
   for each seat, or nobody, and who waits behind them in order, with the front and the next marked, the short
-  commands' holders and waiters after the wide lane's own and marked as short, and
+  commands' holders and waiters after the wide lane's own and marked as short; each waiter with why it
+  waits: every seat held, others ahead, memory short with what it needs, what is free and what the running
+  commands may still take, or the machine's memory pressure; and
   each run this machine placed on another in that lane, waiting or running there; then the close line of
   the repository it is run in, its holder and who waits behind it; then the deployment line in the order it
   will serve its deployments, those waiting for their deploy root's turn included (`docs/deploy.md`, 「The

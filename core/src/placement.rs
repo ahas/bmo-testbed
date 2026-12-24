@@ -495,6 +495,7 @@ impl<'a> PlacedRun<'a> {
         since: None,
         pid: i64::from(pid),
         process_start: own_process_mark(),
+        why: None,
         front: stands_at_front(ask.env),
         next: stands_next(ask.env),
         short: false,

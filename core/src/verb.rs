@@ -16,8 +16,8 @@ use crate::queue::now_ms;
 use crate::run::{RunAsk, begun_line, run_in_testbed};
 use crate::silence::Silence;
 use crate::turn::{
-  Env, Lane, NOT_RUN_EXIT_CODE, Race, TurnAsk, TurnEntry, lane_width, lock_path, machine_threads,
-  process_env, read_lane,
+  Env, Lane, NOT_RUN_EXIT_CODE, Race, TurnAsk, TurnEntry, WaitReason, gigabytes, lane_width, lock_path,
+  machine_threads, process_env, read_lane,
 };
 use crate::witness::RunWitness;
 
@@ -58,8 +58,33 @@ fn entry_line(entry: &TurnEntry, now: i64) -> String {
     if entry.front { said.front.clone() } else { String::new() },
     if entry.next { said.next.clone() } else { String::new() },
     if entry.short { said.short.clone() } else { String::new() },
+    entry.why.filter(|_| entry.since.is_none()).map(why_words).unwrap_or_default(),
   ]
   .concat()
+}
+
+fn why_words(why: WaitReason) -> String {
+  let said = &LANES.status;
+
+  match why {
+    WaitReason::Full => said.why_full.clone(),
+    WaitReason::Behind => said.why_behind.clone(),
+    WaitReason::Memory {
+      needed,
+      available,
+      remaining,
+    } => fill_marks(
+      &said.why_memory,
+      &[
+        ("needed", &gigabytes(needed)),
+        ("available", &gigabytes(available)),
+        ("remaining", &gigabytes(remaining)),
+      ],
+    ),
+    WaitReason::Thrashing { percent } => {
+      fill_marks(&said.why_thrashing, &[("percent", &percent.to_string())])
+    }
+  }
 }
 
 // A run placed elsewhere in the lane: the machine, whether it waits there or its turn there came, and the run

@@ -637,6 +637,18 @@
               "string",
               "null"
             ]
+          },
+          "waitingFor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WaitingFor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why it waits; null for a holder, a placed run and a waiter that has not looked yet."
           }
         },
         "required": [
@@ -649,7 +661,8 @@
           "machine",
           "kept",
           "front",
-          "next"
+          "next",
+          "waitingFor"
         ],
         "type": "object"
       },
@@ -1039,6 +1052,88 @@
             "const": "lost",
             "description": "The machine restarted while the run stood, so nothing says how its process ended.",
             "type": "string"
+          }
+        ]
+      },
+      "WaitingFor": {
+        "description": "Why a waiter of a lane waits.",
+        "oneOf": [
+          {
+            "description": "Every seat is held.",
+            "properties": {
+              "reason": {
+                "const": "full",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Others go first.",
+            "properties": {
+              "reason": {
+                "const": "behind",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The memory free does not hold it.",
+            "properties": {
+              "availableBytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "neededBytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reason": {
+                "const": "memory",
+                "type": "string"
+              },
+              "remainingBytes": {
+                "description": "What the running commands may still take.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "reason",
+              "neededBytes",
+              "availableBytes",
+              "remainingBytes"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The machine is thrashing.",
+            "properties": {
+              "percent": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reason": {
+                "const": "thrashing",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason",
+              "percent"
+            ],
+            "type": "object"
           }
         ]
       },

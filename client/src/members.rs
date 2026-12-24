@@ -109,6 +109,25 @@ pub struct Queue {
   pub placed: Vec<QueueEntry>,
 }
 
+/// Why a waiter of a lane waits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "reason", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum WaitingFor {
+  /// Every seat is held.
+  Full,
+  /// Others go first.
+  Behind,
+  /// The memory free does not hold it.
+  Memory {
+    needed_bytes: u64,
+    available_bytes: u64,
+    /// What the running commands may still take.
+    remaining_bytes: u64,
+  },
+  /// The machine is thrashing.
+  Thrashing { percent: u64 },
+}
+
 /// Who stands in a lane's line, or holds its turn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -133,6 +152,9 @@ pub struct QueueEntry {
   pub front: bool,
   /// Standing next after the front.
   pub next: bool,
+  /// Why it waits; null for a holder, a placed run and a waiter that has not looked yet.
+  #[serde(default)]
+  pub waiting_for: Option<WaitingFor>,
 }
 
 /// What a test run is a run of.

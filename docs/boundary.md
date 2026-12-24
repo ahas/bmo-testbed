@@ -188,7 +188,9 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
   machine through it (「Placement」).
 - Prints each lane, its width, a `holding it:` line for each seat held, naming its holder, or one
   saying nobody, its waiters in order with their age and their front and next marks, the short commands'
-  holders and waiters after the wide lane's own and marked `(a short command)`, and a `placed on`
+  holders and waiters after the wide lane's own and marked `(a short command)`, each waiter with why it
+  waits once it has looked for a seat, with the gigabytes it needs, those free and those the running commands
+  may still take where memory is short, and a `placed on`
   line for each run this machine placed elsewhere in that lane (「Placement」, 「A run placed elsewhere
   stands here too」), naming the machine, whether it waits or runs there and since when; then the close
   line of the repository it is run in; then the deployment line: a `holding it:` line for each seat held,
@@ -1319,7 +1321,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   `checkout`, `command` (one line), `pid`, `askedAt`, `heldAt` (null while waiting), `machine`
   (string or null: the label of the machine a placed run runs on, null for an entry of this machine's
   own seats and line), and the booleans `front` and `next`, and `kept`, always false, since no place is
-  kept for a waiter that left.
+  kept for a waiter that left, and `waitingFor`: why it waits, null for a holder, a placed run and a waiter
+  that has not looked for a seat yet, else an object whose `reason` is `full` (every seat held), `behind`
+  (others go first), `memory` with `neededBytes`, `availableBytes` and `remainingBytes` (what the running
+  commands may still take), or `thrashing` with `percent` (the memory pressure).
 - **Test run:** `id`, `kind` (`suite`, `command` or `check`), `checkout`, `repositoryName` (string or null),
   `commit` (the checkout's `HEAD` as the run began, or null where git could not tell), `whole` (boolean
   or null: true for a suite run of every unit, with no range, no word naming a path and no word for the
@@ -1382,7 +1387,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 
 - **A lane's change is seen by the service itself,** which reads the lanes every second of the
   policy's and writes a `queue.changed` event where a holder, a line or a placed run differs from the
-  last reading. A reading whose events could not be written is said on standard error and does not become
+  last reading, a waiter's `waitingFor` alone being no difference. A reading whose events could not be written is said on standard error and does not become
   the last reading, so the next reading writes the change again, as the lanes then stand; no change is
   lost to a record that could not be written for a moment.
 - **A reader resumes** with `Last-Event-ID` or `after`, and narrows with `kinds`, a comma-separated

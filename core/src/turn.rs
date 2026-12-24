@@ -8,6 +8,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::mem::discriminant;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -22,7 +23,7 @@ use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::process::{own_process_mark, process_alive, process_named};
 use crate::queue::{
-  HeldSeats, LockWait, Rank, SeatWait, Spare, holder_record_path, now_ms, queue_tickets, take_seats,
+  HeldSeats, LockWait, Look, Rank, SeatWait, Spare, holder_record_path, now_ms, queue_tickets, take_seats,
 };
 use crate::stop::Stop;
 use crate::turn_runs::{Timing, TurnRuns};
@@ -267,6 +268,44 @@ pub fn lane_width(lane: Lane, env: &Env, threads: usize) -> usize {
   }
 }
 
+/// Why a waiter waits, as its ticket says it; the memory in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum WaitReason {
+  Full,
+  Behind,
+  Memory {
+    needed: u64,
+    available: u64,
+    /// What the running commands may still take.
+    remaining: u64,
+  },
+  Thrashing {
+    percent: u64,
+  },
+}
+
+impl WaitReason {
+  // Why the gate keeps a waiter; one giving way waits behind the other lane's.
+  fn of(verdict: Verdict) -> Self {
+    match verdict {
+      Verdict::Start | Verdict::Yield => Self::Behind,
+      Verdict::Thrashing { percent } => Self::Thrashing {
+        percent: percent.round() as u64,
+      },
+      Verdict::Short {
+        available,
+        remaining,
+        needed,
+      } => Self::Memory {
+        needed,
+        available,
+        remaining,
+      },
+    }
+  }
+}
+
 /// Who stands in the line, or holds the turn.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnEntry {
@@ -295,6 +334,9 @@ pub struct TurnEntry {
   /// The bytes of memory its command is expected to take, where its runs have been measured.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub expected_bytes: Option<u64>,
+  /// Why it waits, as its last look found; none once its turn came, and before it first looked.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub why: Option<WaitReason>,
 }
 
 impl TurnEntry {
@@ -654,10 +696,13 @@ pub fn watch_harness(job: i64) -> Arc<AtomicBool> {
   watching
 }
 
+// Bytes as the lines that name memory say them.
+pub(crate) fn gigabytes(bytes: u64) -> String {
+  format!("{:.1}", bytes as f64 / (1u64 << 30) as f64)
+}
+
 // What the gate's verdict adds to a waiter's line: the memory it waits for, or nothing.
 fn memory_words(verdict: Verdict) -> String {
-  let gigabytes = |bytes: u64| format!("{:.1}", bytes as f64 / (1u64 << 30) as f64);
-
   match verdict {
     Verdict::Start | Verdict::Yield => String::new(),
     Verdict::Thrashing { percent } => {
@@ -813,6 +858,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     next,
     short,
     expected_bytes: peaks.as_ref().and_then(PeakRecord::expected_bytes),
+    why: None,
   };
   // The wait goes on until the turn comes; only a gone harness ends it, since nobody is left to run what it
   // waits for. The notice says where the waiter stands now and again, and each time it is said a holder that has
@@ -834,6 +880,29 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
       Verdict::Yield | Verdict::Thrashing { .. } => Spare::Wait,
       Verdict::Short { .. } => Spare::Short,
     }
+  };
+  // The ticket is written again where the kind of its reason changes, and once a notice for its numbers.
+  let due = Cell::new(false);
+  let told = Cell::new(None::<WaitReason>);
+  let looked = |look: Look| {
+    let why = match look {
+      Look::Behind => WaitReason::Behind,
+      Look::Full => WaitReason::Full,
+      Look::Refused => WaitReason::of(verdict.get()),
+    };
+    let same_kind = told.get().is_some_and(|told| discriminant(&told) == discriminant(&why));
+
+    if same_kind && !due.get() {
+      return None;
+    }
+
+    due.set(false);
+    told.set(Some(why));
+    serde_json::to_string(&TurnEntry {
+      why: Some(why),
+      ..entry.clone()
+    })
+    .ok()
   };
   // A harness already gone when the turn is asked for is seen at once, not a notice later.
   let first_wait = if job.is_some_and(|job| !process_alive(job)) { 0.0 } else { notice };
@@ -861,6 +930,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     // A seat taken up meanwhile leaves the last answer behind, so each notice starts it anew.
     (ask.say)(&(line + &memory_words(verdict.take())));
 
+    due.set(true);
     next_notice = now + (notice * 1000.0) as i64;
 
     Some(next_notice.min(now + look_ms))
@@ -885,6 +955,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
       deployment_seat,
       front,
       spare: &spare,
+      looked: Some(&looked),
       gate: (!front).then_some(gate.as_path()),
     },
   );

@@ -226,6 +226,7 @@ impl MachinePlacement {
         deployment_seat: None,
         front: false,
         spare: &|| Spare::Start,
+        looked: None,
         gate: None,
       },
     )

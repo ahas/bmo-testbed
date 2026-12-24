@@ -8,9 +8,11 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
-use bmo_testbed_client::{EventKind, LaneName, Page, PageQuery, Queue, QueueEntry};
+use bmo_testbed_client::{EventKind, LaneName, Page, PageQuery, Queue, QueueEntry, WaitingFor};
 use bmo_testbed_core::placement::{PlacedEntry, read_placed};
-use bmo_testbed_core::turn::{Env, Lane, TurnEntry, lane_width, lock_path, machine_threads, read_lane};
+use bmo_testbed_core::turn::{
+  Env, Lane, TurnEntry, WaitReason, lane_width, lock_path, machine_threads, read_lane,
+};
 use bmo_testbed_record::{Record, say_unwritten};
 
 use crate::{Answer, Ground, query};
@@ -27,6 +29,24 @@ fn entry_on(entry: &TurnEntry, machine: Option<&str>) -> QueueEntry {
     kept: false,
     front: entry.front,
     next: entry.next,
+    waiting_for: entry.why.filter(|_| entry.since.is_none()).map(waiting_for),
+  }
+}
+
+fn waiting_for(why: WaitReason) -> WaitingFor {
+  match why {
+    WaitReason::Full => WaitingFor::Full,
+    WaitReason::Behind => WaitingFor::Behind,
+    WaitReason::Memory {
+      needed,
+      available,
+      remaining,
+    } => WaitingFor::Memory {
+      needed_bytes: needed,
+      available_bytes: available,
+      remaining_bytes: remaining,
+    },
+    WaitReason::Thrashing { percent } => WaitingFor::Thrashing { percent },
   }
 }
 
@@ -101,7 +121,7 @@ impl QueueWatch {
     let changed: Vec<Queue> = now
       .iter()
       .zip(&self.last)
-      .filter(|(now, last)| now != last)
+      .filter(|(now, last)| without_reasons(now) != without_reasons(last))
       .map(|(now, _)| now.clone())
       .collect();
 
@@ -122,6 +142,17 @@ impl QueueWatch {
     self.last = now;
     Ok(())
   }
+}
+
+// The lane as a change of it is told: why a waiter waits moves with the memory read, and is no change.
+fn without_reasons(queue: &Queue) -> Queue {
+  let mut lane = queue.clone();
+
+  for waiter in &mut lane.waiting {
+    waiter.waiting_for = None;
+  }
+
+  lane
 }
 
 // Both lanes as they stand.

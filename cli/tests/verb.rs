@@ -130,6 +130,46 @@ fn the_status_says_who_holds_the_turn_and_nothing_runs_where_the_turn_does_not_c
   drop(holder);
 }
 
+// "a waiter short of memory shows what it needs and what is free"
+#[test]
+fn the_status_says_why_a_waiter_waits_with_the_memory_it_needs_and_has_free() {
+  let dir = tempfile::tempdir().unwrap();
+  let gigabyte = 1_u64 << 30;
+  let words = format!(
+    r#"{{"checkout":"/repo","command":"the close","asked":0,"pid":0,"why":{{"reason":"memory","needed":{},"available":{},"remaining":{gigabyte}}}}}"#,
+    8 * gigabyte,
+    3 * gigabyte,
+  );
+  let holder = take_lock(
+    &dir.path().join("testbed.lock"),
+    5.0,
+    LockWait {
+      holder: words,
+      ..LockWait::default()
+    },
+  )
+  .expect("a free lock is had");
+  let why = fill_marks(
+    &LANES.status.why_memory,
+    &[("needed", "8.0"), ("available", "3.0"), ("remaining", "1.0")],
+  );
+  let who = ["/repo", "the close"].join(&LANES.entry.joiner) + &why;
+  let waiting = fill_marks(&LANES.status.waiting, &[("at", "1"), ("who", &who)]);
+  let said = run_in(dir.path(), &["status"]).out;
+  let json = run_in(dir.path(), &["status", "--json"]).out;
+
+  assert_eq!(lines(&said), lanes(&[waiting]));
+  let answer: serde_json::Value = serde_json::from_str(&json).unwrap();
+  let why = &answer["queues"]["items"][0]["waiting"][0]["waitingFor"];
+
+  assert_eq!(
+    (why["reason"].as_str(), why["neededBytes"].as_u64()),
+    (Some("memory"), Some(8 * gigabyte))
+  );
+
+  drop(holder);
+}
+
 // "a holding it: line for each seat held, naming its holder", and in JSON `holders`, one for each seat held,
 // with `holder` the first of them
 #[test]
