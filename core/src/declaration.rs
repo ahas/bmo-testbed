@@ -345,6 +345,10 @@ pub struct Check {
   pub language_ledger: Option<PathBuf>,
   #[serde(default)]
   pub base_libraries: Vec<String>,
+  /// The beginnings of the package names `dependencies` guards: one under them is a base library or the
+  /// repository's own.
+  #[serde(default)]
+  pub guarded_packages: Vec<String>,
   /// What `personal-data` lets stand in this repository: a finding whose matched text holds one of these
   /// is none.
   #[serde(default)]

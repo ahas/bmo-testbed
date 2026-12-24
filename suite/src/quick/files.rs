@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use crate::files::checkout_files;
+use crate::files::{checkout_files, submodule_paths};
 
 /// A file of the checkout as text, any byte that is not UTF-8 read as the replacement character; empty
 /// where it cannot be read.
@@ -26,6 +26,24 @@ pub fn checkout_files_where(root: &Path, wanted: impl Fn(&str) -> bool) -> Vec<S
   checkout_files(root)
     .into_iter()
     .filter(|path| !is_recorded(path) && wanted(path) && root.join(path).is_file())
+    .collect()
+}
+
+/// The repository's own files that `wanted` takes and that stand in the tree: recorded input among them,
+/// installed packages and a submodule's files left out.
+pub fn checkout_own_files(root: &Path, wanted: impl Fn(&str) -> bool) -> Vec<String> {
+  let submodules = submodule_paths(root);
+  let in_submodule = |path: &str| {
+    submodules
+      .iter()
+      .any(|one| path.strip_prefix(one.as_str()).is_some_and(|rest| rest.starts_with('/')))
+  };
+
+  checkout_files(root)
+    .into_iter()
+    .filter(|path| {
+      !under(path, "node_modules") && !in_submodule(path) && wanted(path) && root.join(path).is_file()
+    })
     .collect()
 }
 

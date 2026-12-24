@@ -166,6 +166,7 @@ no_table = "{readme}: no table opens with a {head} column"
 unnamed = "{folder}/: a top-level folder the {readme} folder table does not name"
 gone = "{readme}: the folder table names {folder}/, which the tree does not hold"
 language = "{folder}/: a folder named for a language"
+repeated = "{folder}/: a folder named after its parent"
 not_member = "{folder}/{file}: its folder is no member of the {workspace} workspace"
 no_manifest = "{member}/: a member of the {workspace} workspace holding no {file}"
 # How many levels from the top a folder named for a language is looked for in.
@@ -202,6 +203,7 @@ languages = [
 [dependencies]
 clean = "{count} dependencies, each allowed"
 foreign = "{manifest}: {name} comes from another repository ({source}) and is no declared base library"
+guarded = "{path}: {name} is a guarded package, neither a declared base library nor a package of this repository"
 
 # The personal-data check (docs/checks.md, 「The quick checks」). A finding names the file, the line and the kind,
 # never the value.
@@ -222,6 +224,8 @@ documentation_domains = ["example.com", "example.net", "example.org", "localhost
 documentation_suffixes = [".example", ".test", ".invalid", ".localhost"]
 # Home folders that name a role and no person.
 neutral_homes = ["user", "pc", "tester", "qa-admin", "placeholder", "example", "name", "you", "someone"]
+# The beginnings of a home folder's name that mark a role's as well.
+neutral_home_prefixes = ["agent-"]
 # A unit of the service manager written as a template and its instance has a mailbox's shape and names none.
 unit_suffixes = [".service", ".socket", ".slice", ".timer", ".target", ".mount", ".scope", ".path"]
 # The first two numbers of each IPv4 block kept for private networks: the block's own first address, written
@@ -243,7 +247,7 @@ pattern = '[A-Za-z]:[\\/]Users[\\/][A-Za-z0-9._-]+'
 
 [[personal_data.forms]]
 kind = "a telephone number"
-pattern = '\b01[016789][-\s]?\d{3,4}[-\s]?\d{4}\b'
+pattern = '\b01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}\b'
 
 [[personal_data.forms]]
 kind = "a telephone number"
@@ -251,7 +255,11 @@ pattern = '\b0(?:2|[3-6][1-5])[-\s]?\d{3,4}[-\s]?\d{4}\b'
 
 [[personal_data.forms]]
 kind = "a telephone number"
-pattern = '\+\d{1,3}[-\s]\d{2,4}[-\s]\d{3,4}[-\s]\d{4}\b'
+pattern = '\+\d{1,3}[-.\s]?\d{2,4}[-.\s]?\d{3,4}[-.\s]?\d{4}\b'
+
+[[personal_data.forms]]
+kind = "a telephone number"
+pattern = '\+\d{9,15}\b'
 
 [[personal_data.forms]]
 kind = "a telephone number"

@@ -204,9 +204,11 @@ pub fn shared_versions_check(repo: &Repository, env: &Env) -> Checked {
   )
 }
 
-/// The dependency check over the checkout's manifests, against the declared base libraries.
+/// The dependency check over the checkout, against the declared base libraries and guarded prefixes.
 pub fn dependencies_check(repo: &Repository) -> Checked {
-  let found = dependencies::checkout_dependencies(&repo.root, &repo.declaration.check.base_libraries);
+  let check = &repo.declaration.check;
+  let found =
+    dependencies::checkout_dependencies(&repo.root, &check.base_libraries, &check.guarded_packages);
 
   Checked::of(
     QuickCheck::Dependencies.name(),

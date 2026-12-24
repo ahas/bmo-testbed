@@ -25,6 +25,9 @@ fn each_form_is_found_on_its_line_and_named_by_its_kind_without_its_value() {
     (joined(&["stands under ", "/", "home", "/", "somebody", "/work"]), "a home path"),
     (joined(&["stands under C", ":", "\\", "Users", "\\", "somebody"]), "a home path"),
     (joined(&["call ", "010", "-1234", "-5678"]), "a telephone number"),
+    (joined(&["call ", "010", ".1234", ".5678"]), "a telephone number"),
+    (joined(&["call ", "+82", ".10.1234.5678"]), "a telephone number"),
+    (joined(&["call ", "+82", "1012345678"]), "a telephone number"),
     (joined(&["key ", "gh", "p_", &"aB1".repeat(8)]), "a token"),
     (joined(&["-----BEGIN ", "RSA ", "PRIVATE KEY", "-----"]), "a token"),
     (joined(&["Authorization: ", "Bearer ", &"aB1".repeat(8)]), "a token"),
@@ -53,6 +56,7 @@ fn a_documentation_address_a_role_s_home_and_a_public_or_loopback_address_stand(
     joined(&["share 0", ".", "032", "9101", "5625"]),
     joined(&["the path ", "/", "home", "/", "someone", "/.local"]),
     joined(&["reads /layout", "/", "home", "/", "pane"]),
+    joined(&["stands under ", "/", "home", "/", "agent-two", "/work"]),
     joined(&["refuses ", "10", ".0.0.0", "/8 and ", "192", ".", "168", ".0.0", "/16"]),
     joined(&["refuses ", "fc", "00", "::", "/7"]),
     joined(&["key ", "gh", "p_", &"a1".repeat(12)]),
@@ -93,4 +97,16 @@ fn a_file_that_is_not_utf8_is_passed_over_and_the_same_run_in_text_is_found() {
 
   assert_eq!(found.findings, ["held.txt:1: a mail address"]);
   assert_eq!(found.paths, 1);
+}
+
+// "no installed package under a node_modules/ folder is read, and recorded input still is"
+#[test]
+fn installed_packages_are_not_read_and_recorded_input_is() {
+  let line = format!("{}\n", joined(&["qa", "@", "mail", ".", "dev"]));
+  let dir = checkout(&[("web/node_modules/a/held.txt", &line), ("web/fixtures/held.txt", &line)]);
+
+  assert_eq!(
+    checkout_personal_data(dir.path(), &[]).findings,
+    ["web/fixtures/held.txt:1: a mail address"]
+  );
 }

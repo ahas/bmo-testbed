@@ -1,5 +1,6 @@
 //! The layout check (docs/checks.md, 「The quick checks」): the README's folder table names every
-//! top-level folder and nothing else, no folder of the top two levels is named for a language, and every
+//! top-level folder and nothing else, no folder of the top two levels is named for a language, no folder is
+//! named after its parent, and every
 //! folder holding a `Cargo.toml` or a `package.json` is a member of its workspace or a project of its own,
 //! and every member holds one. A folder inside a project of its own keeps that project's layout, and
 //! passes.
@@ -13,7 +14,7 @@ use markdown::mdast::Node;
 use markdown::{ParseOptions, to_mdast};
 
 use super::Findings;
-use super::files::{checkout_files_where, read_text};
+use super::files::{checkout_files_where, checkout_own_files, read_text};
 use crate::workspace::{own_projects, workspace_declarations};
 
 fn inside(path: &str, folder: &str) -> bool {
@@ -119,6 +120,26 @@ pub fn language_faults(
     .collect()
 }
 
+/// Every folder among the files that bears its parent's name.
+pub fn repeated_faults(files: &[String]) -> Vec<String> {
+  let mut folders = BTreeSet::new();
+
+  for file in files {
+    let parts: Vec<&str> = folder_of(file).split('/').collect();
+
+    for (at, pair) in parts.windows(2).enumerate() {
+      if pair[0] == pair[1] {
+        folders.insert(parts[..at + 2].join("/"));
+      }
+    }
+  }
+
+  folders
+    .into_iter()
+    .map(|folder| fill_marks(&QUICK_CHECKS.layout.repeated, &[("folder", &folder)]))
+    .collect()
+}
+
 /// Every folder holding the manifest named `file` that no member reaches, and every member named
 /// outright holding none; a member is a folder or a glob of folders, and the root's own manifest and
 /// those inside the folders passed pass.
@@ -168,6 +189,7 @@ pub fn checkout_layout(repo: &Repository) -> Findings {
   };
 
   findings.extend(language_faults(&files, &projects, &words.languages, words.levels));
+  findings.extend(repeated_faults(&checkout_own_files(root, |_| true)));
 
   // The Cargo workspace: its members as the root's manifest lists them.
   let cargo: toml::Table = read_text(root, "Cargo.toml").parse().unwrap_or_default();

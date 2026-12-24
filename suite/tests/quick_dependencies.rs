@@ -176,7 +176,7 @@ fn the_check_reads_every_manifest_of_a_checkout_crates_taking_shared_entries_fro
     ("web/package.json", "{ \"dependencies\": { \"left\": \"^1\" } }\n"),
     ("broken/package.json", "{ not json"),
   ]);
-  let found = checkout_dependencies(dir.path(), &["bmo-chat".to_owned()]);
+  let found = checkout_dependencies(dir.path(), &["bmo-chat".to_owned()], &[]);
 
   assert_eq!(found.dependencies, 4);
   assert_eq!(found.findings.len(), 2);
@@ -194,7 +194,7 @@ fn the_check_reads_every_manifest_of_a_checkout_crates_taking_shared_entries_fro
 fn a_checkout_naming_no_manifest_has_no_dependency_to_fault() {
   let dir = checkout(&[("notes.txt", "")]);
 
-  assert_eq!(checkout_dependencies(dir.path(), &[]), DependencyFindings::default());
+  assert_eq!(checkout_dependencies(dir.path(), &[], &[]), DependencyFindings::default());
 }
 
 // "the siblings a checkout builds against are the paths its manifests name outside its own root"
@@ -235,4 +235,52 @@ fn the_siblings_a_checkout_builds_against_are_the_paths_its_manifests_name_outsi
       ("web/package.json".to_owned(), "ui".to_owned(), "../../../ui/release/ui.tgz".to_owned()),
     ]
   );
+}
+
+// "a package under a guarded prefix is a declared base library or the repository's own, in a manifest, in
+// Rust and in a script alike; with no prefix declared nothing more is refused"
+#[test]
+fn a_guarded_package_is_refused_in_a_manifest_in_rust_and_in_a_script_unless_base_or_own() {
+  let dir = checkout(&[
+    (
+      "Cargo.toml",
+      "[package]\nname = \"bmo-own\"\n[dependencies]\nbmo-base = \"1\"\nbmo-unit = \"1\"\n",
+    ),
+    (
+      "web/package.json",
+      "{ \"name\": \"@bmo/own\", \"dependencies\": { \"@bmo/unit\": \"file:vendor/unit.tgz\" } }\n",
+    ),
+    (
+      "src/lib.rs",
+      "use bmo_own::a;\nuse bmo_base::b;\nfn f() { bmo_other::c(); bmo_other::d() }\n",
+    ),
+    ("web/a.ts", "import type { A } from '@bmo/typed/deep'\nimport '@bmo/own'\n"),
+    ("web/b.ts", "type B = import('@bmo/queried').B\nimport c = require('bmo-required')\n"),
+    ("web/c.vue", "<script setup lang=\"ts\">\nimport d from 'bmo-screen'\n</script>\n"),
+    ("tests/fixtures/d.js", "export * from 'bmo-recorded'\n"),
+    ("node_modules/x/e.js", "require('bmo-installed')\n"),
+  ]);
+  let base = ["bmo-base".to_owned()];
+  let guarded = ["bmo-".to_owned(), "@bmo/".to_owned()];
+  let mut found = checkout_dependencies(dir.path(), &base, &guarded).findings;
+  let fault = |path: &str, name: &str| {
+    format!(
+      "{path}: {name} is a guarded package, neither a declared base library nor a package of this repository"
+    )
+  };
+  let mut expected = [
+    fault("Cargo.toml", "bmo-unit"),
+    fault("web/package.json", "@bmo/unit"),
+    fault("src/lib.rs", "bmo_other"),
+    fault("web/a.ts", "@bmo/typed"),
+    fault("web/b.ts", "@bmo/queried"),
+    fault("web/b.ts", "bmo-required"),
+    fault("web/c.vue", "bmo-screen"),
+    fault("tests/fixtures/d.js", "bmo-recorded"),
+  ];
+
+  found.sort();
+  expected.sort();
+  assert_eq!(found, expected);
+  assert!(checkout_dependencies(dir.path(), &base, &[]).findings.is_empty());
 }

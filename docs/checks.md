@@ -242,7 +242,8 @@
   same ledger.
 - **`layout`:** the README's folder table, the table whose first header cell is `Folder`, names every
   top-level folder and no other; no folder of the top two levels is named for a language outside a
-  project of its own; and every folder holding a `Cargo.toml` or a `package.json` is a member of its
+  project of its own; no folder, a `fixtures/` one included, bears its parent's name, installed packages
+  and submodules aside; and every folder holding a `Cargo.toml` or a `package.json` is a member of its
   workspace or a project of its own, and every member holds one.
 - **`dependencies`:** every dependency a manifest names is one the declaration allows. A crate's
   manifest is read in every dependency table, a target's included, and a package's in every
@@ -250,9 +251,15 @@
   from another repository, named by a path outside the root, by git, or by a package spec naming no
   registry, passes only where the crate or package it names, a renamed one by its own name, is among
   the declared base libraries.
+  - **Guarded packages:** a package whose name begins with one of the declaration's `guarded_packages`,
+    whatever it comes from, is a declared base library or a package this repository's own manifests name.
+    That holds for a manifest's entry, for a Rust file's `name::` path, anywhere in its text, the `-` of a
+    package name read as `_`, and for every module a script or a single-file component imports, types
+    included. The code read is the repository's own, recorded input included, installed packages and
+    submodules aside. With no prefix declared no code is read.
 - **What `base_libraries` is not:** the declaration's `upstreams` name the repositories whose major
   changes run this repository's suite (`docs/suite.md`, 「The dependents of a major change」); the
-  `dependencies` check reads `base_libraries` alone.
+  `dependencies` check does not read them.
 - **`cargo-profile`:** the repository's root `Cargo.toml` holds every profile setting that keeps each
   build's output small, as bmo-chat's `docs/conventions.md`, 「Rust builds」, states them: `[profile.dev]`
   with `debug = "line-tables-only"`, `split-debuginfo = "unpacked"` and `incremental = false`,
@@ -267,13 +274,13 @@
   is read a line at a time for the forms the policy names: a mail address, an account's home path, a telephone
   number, a token and a private network address. A finding names the file, the line and the kind, never
   the value.
-  - **Text alone is read.** A file whose bytes are not valid UTF-8, such as a packed release, an image or a
+  - **Text alone is read,** and no installed package under a `node_modules/` folder. A file whose bytes are not valid UTF-8, such as a packed release, an image or a
     font, holds no lines and is passed over, so a run of its bytes that happens to take one of the forms'
     shapes is no finding. The count the clean line gives is of the files read.
   - **What stands:** a mail address in the space kept for documents (`example.com`, `.test` and their
     kin); a unit of the service manager written as a template and its instance, and a package named
     with its version, which both have a mailbox's shape; a version pinned after an equals sign, which has
-    an address's; a home path whose folder names a role, such as `user`; digits that stand inside a longer number,
+    an address's; a home path whose folder names a role, such as `user`, or begins with `agent-`; digits that stand inside a longer number,
     as a fraction's do, and have a telephone number's shape; a folder named `home` or `Users` under
     another folder, which is no account's home; a token written all in lowercase, which is a
     placeholder somebody typed, a generated secret being mixed case; an address of no private network, the

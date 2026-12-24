@@ -7,7 +7,7 @@
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
   Argument, CallExpression, ExportAllDeclaration, ExportFromDeclaration, Expression, ImportDeclaration,
-  ImportExpression, NewExpression, StringLiteral,
+  ImportExpression, NewExpression, StringLiteral, TSExternalModuleReference, TSImportType,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
@@ -50,6 +50,8 @@ struct Reading {
   loads: Loads,
   // Imports and re-exports of types alone left out, as the runtime strips them before it loads anything.
   values_only: bool,
+  // The modules a type alone names, `import("…")` and `import x = require("…")`, taken in as well.
+  type_names: bool,
   // Every relative path the source spells anywhere, and whether it builds a URL from one it does not.
   relative: Vec<String>,
   computed: bool,
@@ -106,6 +108,20 @@ impl<'a> Visit<'a> for Reading {
   fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
     if !(self.values_only && it.export_kind.is_type()) {
       add(&mut self.loads.modules, &it.source.value);
+    }
+  }
+
+  fn visit_ts_import_type(&mut self, it: &TSImportType<'a>) {
+    if self.type_names {
+      add(&mut self.loads.modules, &it.source.value);
+    }
+
+    walk::walk_ts_import_type(self, it);
+  }
+
+  fn visit_ts_external_module_reference(&mut self, it: &TSExternalModuleReference<'a>) {
+    if self.type_names {
+      add(&mut self.loads.modules, &it.expression.value);
     }
   }
 
@@ -177,23 +193,38 @@ pub(crate) fn component_scripts(text: &str) -> Vec<(String, String)> {
     .collect()
 }
 
+// A file's code read as `found` asks, a single-file component's scripts each on its own.
+fn read_file(file: &str, text: &str, found: &mut Reading) {
+  if file.ends_with(".vue") {
+    for (name, script) in component_scripts(text) {
+      read_script(&name, &script, found);
+    }
+  } else {
+    read_script(file, text, found);
+  }
+}
+
+/// Every module a file's code names, one it takes types alone from among them.
+pub fn named_modules(file: &str, text: &str) -> Vec<String> {
+  let mut found = Reading {
+    type_names: true,
+    ..Reading::default()
+  };
+
+  read_file(file, text, &mut found);
+  found.loads.modules
+}
+
 /// What a file's code loads and reads by path, in the order it names them. A file that does not parse names
 /// what its parsed part names. An import of types alone loads nothing, except in a single-file component,
 /// whose compiler may read such a type to build the component's properties.
 pub fn module_loads(file: &str, text: &str) -> Loads {
-  let component = file.ends_with(".vue");
   let mut found = Reading {
-    values_only: !component,
+    values_only: !file.ends_with(".vue"),
     ..Reading::default()
   };
 
-  if component {
-    for (name, script) in component_scripts(text) {
-      read_script(&name, &script, &mut found);
-    }
-  } else {
-    read_script(file, text, &mut found);
-  }
+  read_file(file, text, &mut found);
 
   if found.computed {
     for path in &found.relative {

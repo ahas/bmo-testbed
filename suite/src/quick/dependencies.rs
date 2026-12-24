@@ -1,19 +1,24 @@
 //! The dependency check (docs/checks.md, 「The quick checks」): every dependency a manifest of the checkout
 //! names is one the declaration allows. A registry crate or package passes, and so does one inside the
-//! repository; one from another repository passes only where it is a declared base library.
+//! repository; one from another repository passes only where it is a declared base library. A package
+//! under a guarded prefix, named by a manifest or by the code, is a declared base library or the
+//! repository's own.
 //!
 //! A crate's manifest is read by the TOML reader and a package's by the JSON reader. A package's version
 //! spec is npm's own short syntax, told apart here by its leading word alone: a protocol, a path or a
 //! hosted repository's `owner/name`; no maintained reader of it ships for Rust.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::LazyLock;
 
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::quick_checks::QUICK_CHECKS;
+use regex::Regex;
 use serde_json::Value;
 
-use super::files::{checkout_files_where, read_text};
+use super::files::{checkout_files_where, checkout_own_files, read_text};
+use crate::imports::named_modules;
 
 // The tables of a crate's manifest naming what it depends on, at its top and under each `[target.…]`.
 const CARGO_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
@@ -21,6 +26,13 @@ const CARGO_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-depe
 // The lists of a package's manifest naming what it depends on.
 const PACKAGE_LISTS: [&str; 4] =
   ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+
+// The extensions of the scripts whose imports the guard reads.
+const SCRIPT_EXTENSIONS: [&str; 9] = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue"];
+
+// A name a Rust path goes on from.
+static PATH_HEAD: LazyLock<Regex> =
+  LazyLock::new(|| Regex::new(r"\b(\w+)::").expect("the path's pattern reads"));
 
 /// Where a dependency comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +232,64 @@ pub fn dependency_fault(dependency: &Dependency, base_libraries: &[String]) -> O
   ))
 }
 
+// The guarded prefixes and the names under them that pass.
+struct Guard {
+  prefixes: Vec<String>,
+  allowed: Vec<String>,
+}
+
+impl Guard {
+  fn refuses(&self, name: &str) -> bool {
+    self.prefixes.iter().any(|prefix| name.starts_with(prefix.as_str()))
+      && !self.allowed.iter().any(|allowed| allowed == name)
+  }
+
+  // The same guard over the names Rust code writes the packages by.
+  fn over_crates(&self) -> Self {
+    let written = |names: &[String]| names.iter().map(|name| name.replace('-', "_")).collect();
+
+    Self {
+      prefixes: written(&self.prefixes),
+      allowed: written(&self.allowed),
+    }
+  }
+
+  fn fault(&self, path: &str, name: &str) -> Option<String> {
+    self
+      .refuses(name)
+      .then(|| fill_marks(&QUICK_CHECKS.dependencies.guarded, &[("path", path), ("name", name)]))
+  }
+}
+
+// The package a module specifier names: its first part, or its first two under a scope.
+fn package_of(module: &str) -> &str {
+  let parts = if module.starts_with('@') { 2 } else { 1 };
+
+  module.match_indices('/').nth(parts - 1).map_or(module, |(end, _)| &module[..end])
+}
+
+// A line for each guarded package a file of code names and may not, each name once a file.
+fn code_faults(root: &Path, guard: &Guard) -> Vec<String> {
+  let crates = guard.over_crates();
+  let is_script = |path: &str| SCRIPT_EXTENSIONS.iter().any(|end| path.ends_with(end));
+
+  checkout_own_files(root, |path| path.ends_with(".rs") || is_script(path))
+    .iter()
+    .flat_map(|path| {
+      let text = read_text(root, path);
+      let (guard, named): (_, BTreeSet<String>) = if is_script(path) {
+        let modules = named_modules(path, &text);
+
+        (guard, modules.iter().map(|module| package_of(module).to_owned()).collect())
+      } else {
+        (&crates, PATH_HEAD.captures_iter(&text).map(|found| found[1].to_owned()).collect())
+      };
+
+      named.iter().filter_map(|name| guard.fault(path, name)).collect::<Vec<_>>()
+    })
+    .collect()
+}
+
 /// What the check came to: how many dependencies it read and a line for each it does not allow, or for
 /// each manifest that does not read.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -236,30 +306,54 @@ fn folder_of(path: &str) -> &str {
   path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
-/// The check over every crate's and package's manifest the checkout tracks or holds new.
-pub fn checkout_dependencies(root: &Path, base_libraries: &[String]) -> DependencyFindings {
-  let (dependencies, mut findings) = checkout_manifests(root);
+/// The check over every crate's and package's manifest the checkout tracks or holds new, and, where a
+/// prefix is guarded, over its code.
+pub fn checkout_dependencies(
+  root: &Path,
+  base_libraries: &[String],
+  guarded_packages: &[String],
+) -> DependencyFindings {
+  let Manifests {
+    dependencies,
+    own,
+    mut found,
+  } = checkout_manifests(root);
+  let guard = Guard {
+    prefixes: guarded_packages.to_vec(),
+    allowed: base_libraries.iter().cloned().chain(own).collect(),
+  };
 
-  findings.dependencies = dependencies.len();
-  findings
-    .findings
-    .extend(dependencies.iter().filter_map(|one| dependency_fault(one, base_libraries)));
-  findings
+  found.dependencies = dependencies.len();
+  found.findings.extend(dependencies.iter().filter_map(|one| {
+    dependency_fault(one, base_libraries).or_else(|| guard.fault(&one.manifest, &one.name))
+  }));
+
+  if !guard.prefixes.is_empty() {
+    found.findings.extend(code_faults(root, &guard));
+  }
+
+  found
 }
 
 /// The dependencies a checkout's manifests name by a path leading outside its own root: the sibling
 /// checkouts a build reads, each with the manifest and the path as it is written there.
 pub fn checkout_outside_paths(root: &Path) -> Vec<Dependency> {
   checkout_manifests(root)
-    .0
+    .dependencies
     .into_iter()
     .filter(|one| matches!(one.origin, Origin::Outside(_)))
     .collect()
 }
 
-/// Every dependency the crate and package manifests the checkout tracks or holds new name, and a line for
-/// each manifest that does not read.
-fn checkout_manifests(root: &Path) -> (Vec<Dependency>, DependencyFindings) {
+// What the crate and package manifests the checkout tracks or holds new say: every dependency they name,
+// the packages they are themselves, and a line for each that does not read.
+struct Manifests {
+  dependencies: Vec<Dependency>,
+  own: Vec<String>,
+  found: DependencyFindings,
+}
+
+fn checkout_manifests(root: &Path) -> Manifests {
   let unreadable =
     |path: &str, why: String| fill_marks(&QUICK_CHECKS.unreadable, &[("path", path), ("why", &why)]);
   let manifests =
@@ -267,6 +361,7 @@ fn checkout_manifests(root: &Path) -> (Vec<Dependency>, DependencyFindings) {
   let mut crates: BTreeMap<String, toml::Table> = BTreeMap::new();
   let mut found = DependencyFindings::default();
   let mut dependencies = Vec::new();
+  let mut own = Vec::new();
 
   for manifest in &manifests {
     let text = read_text(root, manifest);
@@ -274,6 +369,7 @@ fn checkout_manifests(root: &Path) -> (Vec<Dependency>, DependencyFindings) {
     if file_name(manifest) == "package.json" {
       match serde_json::from_str::<Value>(&text) {
         Ok(package) => {
+          own.extend(package["name"].as_str().map(str::to_owned));
           dependencies.extend(package_dependencies(manifest, folder_of(manifest), &package));
         }
         Err(why) => found.findings.push(unreadable(manifest, why.to_string())),
@@ -281,6 +377,9 @@ fn checkout_manifests(root: &Path) -> (Vec<Dependency>, DependencyFindings) {
     } else {
       match text.parse::<toml::Table>() {
         Ok(table) => {
+          let name = table.get("package").and_then(|package| package.get("name"));
+
+          own.extend(name.and_then(toml::Value::as_str).map(str::to_owned));
           crates.insert(folder_of(manifest).to_owned(), table);
         }
         Err(why) => found.findings.push(unreadable(manifest, why.to_string())),
@@ -292,7 +391,11 @@ fn checkout_manifests(root: &Path) -> (Vec<Dependency>, DependencyFindings) {
     dependencies.extend(crate_dependencies(&crates, folder));
   }
 
-  (dependencies, found)
+  Manifests {
+    dependencies,
+    own,
+    found,
+  }
 }
 
 /// Every dependency the crate in `folder` names, among the manifests of one repository by their folders.

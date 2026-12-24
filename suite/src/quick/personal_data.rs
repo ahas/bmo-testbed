@@ -12,7 +12,7 @@ use bmo_testbed_core::policy::quick_checks::{PersonalDataWords, QUICK_CHECKS};
 use regex::{Regex, RegexSet};
 
 use super::Findings;
-use super::files::read_utf8;
+use super::files::{read_utf8, under};
 use crate::files::checkout_files;
 
 // One form: the kind a finding names and the pattern a line is read for.
@@ -59,6 +59,7 @@ fn is_neutral_home(words: &PersonalDataWords, path: &str) -> bool {
   let folder = path.rsplit(['/', '\\']).next().unwrap_or_default();
 
   words.neutral_homes.iter().any(|neutral| neutral == folder)
+    || words.neutral_home_prefixes.iter().any(|prefix| folder.starts_with(prefix.as_str()))
 }
 
 // Whether an address is of a private network: the IPv4 blocks kept for one, the shared and link-local blocks,
@@ -214,12 +215,15 @@ pub fn personal_data_in(path: &str, text: &str, allowed: &[String]) -> Vec<Strin
   findings
 }
 
-/// The check over every text file of the checkout at `root` that stands in the tree: a file that is not
+/// The check over every text file of the checkout at `root` that stands in the tree, installed packages
+/// left out: a file that is not
 /// valid UTF-8 holds no lines and is passed over, and the files counted are the ones read.
 pub fn checkout_personal_data(root: &Path, allowed: &[String]) -> Findings {
   let mut found = Findings::default();
 
-  for path in checkout_files(root).into_iter().filter(|path| root.join(path).is_file()) {
+  let standing = |path: &String| !under(path, "node_modules") && root.join(path).is_file();
+
+  for path in checkout_files(root).into_iter().filter(standing) {
     let Some(text) = read_utf8(root, &path) else { continue };
 
     found.paths += 1;

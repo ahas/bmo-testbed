@@ -55,6 +55,7 @@ pub struct PersonalDataWords {
   pub documentation_domains: Vec<String>,
   pub documentation_suffixes: Vec<String>,
   pub neutral_homes: Vec<String>,
+  pub neutral_home_prefixes: Vec<String>,
   pub unit_suffixes: Vec<String>,
   pub reserved_blocks: Vec<[u8; 2]>,
   pub forms: Vec<PersonalDataForm>,
@@ -114,6 +115,7 @@ pub struct Layout {
   pub unnamed: String,
   pub gone: String,
   pub language: String,
+  pub repeated: String,
   pub not_member: String,
   pub no_manifest: String,
   pub levels: usize,
@@ -125,6 +127,7 @@ pub struct Layout {
 pub struct Dependencies {
   pub clean: String,
   pub foreign: String,
+  pub guarded: String,
 }
 
 #[derive(Debug, Deserialize)]

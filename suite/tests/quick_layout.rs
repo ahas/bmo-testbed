@@ -3,7 +3,8 @@
 
 use bmo_testbed_core::policy::quick_checks::QUICK_CHECKS;
 use bmo_testbed_suite::quick::layout::{
-  checkout_layout, language_faults, manifest_faults, readme_folders, table_faults, top_folders,
+  checkout_layout, language_faults, manifest_faults, readme_folders, repeated_faults, table_faults,
+  top_folders,
 };
 
 use crate::quick::{checkout, repository};
@@ -114,5 +115,27 @@ fn the_check_over_a_checkout_reads_its_readme_its_cargo_members_and_its_package_
       "python/: a folder named for a language",
       "web/stray/package.json: its folder is no member of the package workspace",
     ]
+  );
+}
+
+// "no folder, a fixtures/ one included, bears its parent's name, installed packages aside"
+#[test]
+fn a_folder_named_after_its_parent_is_refused_in_recorded_input_too_but_not_among_installed_packages() {
+  assert_eq!(
+    repeated_faults(&owned(&["a/b/b/x.rs", "a/b/b/y.rs", "c/c", "d/e/d/x"])),
+    ["a/b/b/: a folder named after its parent"]
+  );
+
+  let dir = checkout(&[
+    ("testbed.toml", "testbed = 0\n"),
+    ("README.md", "| Folder | Role |\n|---|---|\n| `app/` | the app |\n"),
+    ("app/a.txt", ""),
+    ("app/fixtures/one/one/a.txt", ""),
+    ("app/node_modules/two/two/a.js", ""),
+  ]);
+
+  assert_eq!(
+    checkout_layout(&repository(&dir)).findings,
+    ["app/fixtures/one/one/: a folder named after its parent"]
   );
 }

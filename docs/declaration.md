@@ -97,6 +97,7 @@ inside one directory and `**` crosses them.
 | `people_text` | list of globs | `[]` | The files whose literals are text for a person; read by `dashes` |
 | `language_ledger` | path | none | The ledger of lines holding letters that are not English allowed per code file; required by `language`. `korean_ledger` names the same key, and a declaration naming both is refused |
 | `base_libraries` | list of strings | `[]` | The dependencies from other repositories the `dependencies` check allows beside registry ones |
+| `guarded_packages` | list of strings | `[]` | The beginnings of the package names `dependencies` guards, in the manifests and the code: one under them is a base library or the repository's own |
 | `upstreams` | list of strings | `[]` | The same upstream repositories as the top level, for a declaration that keeps its dependency words here; both lists are read |
 | `format_toolchain` | string | none | The Rust toolchain, as rustup names it, such as `nightly`, that the Cargo workspace's formatting runs on, for a `rustfmt.toml` whose options only that toolchain's rustfmt knows; none runs it on the account's default toolchain. One name, written without the leading `+` (`docs/checks.md`, 「The static check」) |
 | `main` | string | `main` | The main branch, the default base of a change, and in the repository holding the shared versions the branch the `shared-versions` check reads them from; its head is read as 「The main branch's head」 below says |
