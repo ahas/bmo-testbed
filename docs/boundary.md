@@ -561,6 +561,8 @@ bmo-testbed check dashes <file…> [--write]
   checkouts, each named by its place from the first checkout's bench and its since by the commit itself;
   `--json` then prints that machine's command run, and the log is that machine's. A `--json` command run of
   the set names its log and carries no test run.
+  A set the quick checks refuse is cut to the checkouts they refuse and run here, with no setup, placement
+  or consumer build (`docs/checks.md`, 「The change check over several checkouts」).
 - A checkout of a set that passed before is checked over that pass (`docs/checks.md`, 「The change check over
   several checkouts」); **`--whole`**, given with `--checkout` alone, checks every change whole. A set placed
   elsewhere is handed what the placing machine read in `--ground <json>`, a word that is the testbed's own.

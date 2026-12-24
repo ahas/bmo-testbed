@@ -508,7 +508,8 @@
 
 ## The checkout's setup
 
-- **A checkout is set up before its first step,** wherever a change check has a step to run in it: its setup
+- **A checkout is set up before its first step,** wherever a change check has a step to run in it and the
+  quick checks have not refused it: its setup
   lines run at its top in order, each with `sh -c`, as a step that runs where it stands, watched for silence
   and said once a minute while it runs. A fresh worktree made for a job is checked as a checkout long worked
   in is.
@@ -563,8 +564,8 @@
   change that the passed run did not read counts as differing.
   - A crate of the change is tested where what differs reaches it, through a dependency as much as by its
     own paths; test targets narrow what differs only where nothing but the crate's own paths reached it.
-  - The quick checks run wherever anything does, and nothing runs where nothing differs and the pass left no
-    browser file out. A browser file it left out runs whatever differs.
+  - The quick checks are read before anything else whatever differs, and their step runs wherever any step
+    does. No step runs where nothing differs and the pass left no browser file out. A browser file it left out runs whatever differs.
   - What moved outside the checkout's own paths is what a build reads of the repositories outside and the
     packages its root lock takes from a source. Where anything of it moved, the change's Cargo lints and every
     declared step it touches run whole, and a crate of the change is tested where its own paths differ or it

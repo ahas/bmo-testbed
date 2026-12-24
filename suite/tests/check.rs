@@ -588,6 +588,29 @@ fn a_failed_reading_step_runs_no_step_of_the_tree() {
   assert_eq!(checked.code, 1);
 }
 
+// A change refused before its check fails on what refused it, nothing run: a second reading could pass it.
+#[test]
+fn a_refused_plan_fails_saying_why_without_running_a_step() {
+  let (dir, base) = checkout();
+  let mut planned = plan(
+    &repo(dir.path()),
+    &CheckAsk {
+      since: Some(base),
+      files: vec![],
+    },
+  )
+  .unwrap();
+
+  planned.refuse(&repo(dir.path()), false, "held.txt:1: refused".to_owned());
+
+  let checked = run_check(dir.path(), &planned, &dir.path().join("check.log"), &|_, step| {
+    panic!("{} ran", step.name)
+  });
+
+  assert_eq!(checked.code, 1);
+  assert!(checked.lines.contains(&"  held.txt:1: refused".to_owned()), "{:?}", checked.lines);
+}
+
 // Two tools checked by their manifest beside the packages: `shout`, whose check writes the folder it runs in
 // into a file there, and `quiet`, whose manifest names no check.
 fn with_tools(root: &Path) {

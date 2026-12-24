@@ -489,7 +489,7 @@ fn a_set_stopped_from_outside_ends_not_run() {
   assert_eq!(checked.code, NOT_RUN_EXIT_CODE, "{said:?}");
 }
 
-// A set of one checkout runs every step, as the check of one checkout does, so all to be mended shows at once.
+// A set of one checkout runs every step of the tree past a failing one, as the check of one checkout does.
 #[test]
 fn a_set_of_one_checkout_runs_every_step_past_a_failing_one() {
   let dir = tempfile::tempdir().unwrap();

@@ -1,8 +1,8 @@
 //! The change check, in one call (docs/checks.md, 「The change check」): the static check's own steps for the
 //! change, the Cargo workspace's formatting and lints among them where it marks a crate, then the tests it
-//! touches and the check of each project, tool and package it reaches, the steps that read the tree
-//! alone first and no other once one of those fails, every step written to one log, and what the tests came to read back by the `log` verb. What the change touches is `touched`'s
-//! answer alone.
+//! touches and the check of each project, tool and package it reaches, the steps that read the tree alone
+//! first and no other once one of those fails, every step written to one log, and what the tests came to
+//! read back by the `log` verb. What the change touches is `touched`'s answer alone.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -197,19 +197,20 @@ pub struct CheckPlan {
   /// Whether the plan runs less than a whole check of the change, narrowed by a pass, leaving browser files out
   /// or running nothing, so its test times are neither kept as the repository's nor held to a whole run's.
   pub partial: bool,
-  /// Whether the quick checks already refuse the change, so the checkout is made ready for nothing else.
-  pub quick_only: bool,
+  /// What the quick checks said in refusing the change before anything else of its check: the plan's one step
+  /// fails with it unrun, and the checkout is made ready for nothing.
+  pub refused: Option<String>,
 }
 
 impl CheckPlan {
-  /// The plan cut to the quick checks alone, for a change they already refuse; `set` where the checkout is
-  /// one of several, whose quick checks take the language check in, declared or not.
-  pub fn keep_quick_checks(&mut self, repo: &Repository, set: bool) {
+  /// The plan cut to the quick checks alone, for a change they refused saying `said`; `set` where the checkout
+  /// is one of several, whose quick checks take the language check in, declared or not.
+  pub fn refuse(&mut self, repo: &Repository, set: bool, said: String) {
     let language = set && !repo.declaration.check.quick.contains(&QuickCheck::Language);
 
     self.steps = vec![of(if language { quick_check_with_language() } else { quick_check() })];
     self.partial = true;
-    self.quick_only = true;
+    self.refused = Some(said);
   }
 }
 
@@ -615,7 +616,7 @@ fn planned(repo: &Repository, ask: &CheckAsk, set: Option<SetAsking<'_>>) -> Res
     left,
     flaky_record: None,
     partial,
-    quick_only: false,
+    refused: None,
   })
 }
 
@@ -637,6 +638,24 @@ struct Attempt {
   done: TimedRun,
   first: Option<String>,
   flaky: Option<(String, SecondRun)>,
+}
+
+impl Attempt {
+  // A step that failed saying `output`, nothing run for it.
+  fn failed(output: &str) -> Self {
+    Self {
+      done: TimedRun {
+        code: 1,
+        signal: None,
+        output: output.to_owned(),
+        waited_seconds: 0.0,
+        ran_seconds: 0.0,
+        stopped: false,
+      },
+      first: None,
+      flaky: None,
+    }
+  }
 }
 
 // A step run, and a failed test step run once more where its failures can be named (docs/suite.md, 「What
@@ -864,7 +883,11 @@ impl<'a> CheckGoing<'a> {
         continue;
       }
 
-      let ran = attempt(&self.root, &self.plan.changed, step, run);
+      let ran = match &self.plan.refused {
+        // What refused the change is its step's result: a second reading could answer otherwise and pass it.
+        Some(said) => Attempt::failed(said),
+        None => attempt(&self.root, &self.plan.changed, step, run),
+      };
 
       self.record(step, ran, say);
     }

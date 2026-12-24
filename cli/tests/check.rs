@@ -488,6 +488,15 @@ fn a_change_the_quick_checks_refuse_is_said_before_any_setup() {
     assert!(!done.err.contains("setup FAILED"), "{given:?}: {}", done.err);
     assert!(!done.out.contains("clean:"), "{given:?}: {}", done.out);
   }
+
+  let runs = bmo_testbed_record::Record::open(&data)
+    .unwrap()
+    .test_runs(&bmo_testbed_client::TestRunsQuery::default())
+    .unwrap()
+    .items;
+
+  assert!(!runs.is_empty());
+  assert!(runs.iter().all(|run| run.state == bmo_testbed_client::TestRunState::Failed), "{runs:?}");
 }
 
 // A second check of a checkout stands on the pass of the first and names it, `--whole` stands on none, and a
