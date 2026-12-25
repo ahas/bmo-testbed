@@ -90,8 +90,8 @@ impl MachinePlacement {
     }
   }
 
-  /// The superseded benches taken away there and the compile cache read, once a run the caller placed there
-  /// has ended and once where the machine turns a run away for a disk below the settings' free floor
+  /// The superseded benches taken away there and the compile cache read, at each prune of this machine that
+  /// removes and once where the machine turns a run away for a disk below the settings' free floor
   /// (`takes_run`; docs/boundary.md, 「The placed machine」): every tree under either bench root whose place is
   /// one this machine lays trees at and whose counterpart no longer stands here is removed, the trees it took
   /// said on a line; where the machine's `ssh` finds no compile cache on its search path, `cache_there` says

@@ -758,10 +758,21 @@ pub fn placed_disk(machine: &MachinePlacement, root: &Path, send: bool, hook: &H
   lines
 }
 
+/// What a prune does on the placed machine once its build directory here is pruned: the benches there whose
+/// places stand nowhere here swept, unless `dry_run` holds, and then its free disk read as `placed_disk`
+/// reads it, so the reading follows what the sweep freed.
+pub fn prune_placed(machine: &MachinePlacement, root: &Path, dry_run: bool, hook: &Hook) -> Vec<String> {
+  if !dry_run {
+    machine.sweep_benches();
+  }
+
+  placed_disk(machine, root, !dry_run, hook)
+}
+
 /// `prune` over the shared build directory and the build trees of the deployments the machine's registry
 /// names where it is due, the filesystem holding the build directory trimmed with the prune policy's command
-/// where its trim is due, then the placed machine's free disk read where the settings name one, its events to the
-/// hook the environment or the repository it is run in names.
+/// where its trim is due, then the placed machine's benches swept and its free disk read where the settings name
+/// one, its events to the hook the environment or the repository it is run in names.
 pub fn prune(args: &PruneArgs) -> u8 {
   let env = process_env();
   let root = cargo_target_root();
@@ -803,7 +814,9 @@ pub fn prune(args: &PruneArgs) -> u8 {
   let mut answer = prune_in(args, &root, &deployments, &PRUNE.trim_command, ceiling, &hook);
 
   if let Some(machine) = machine {
-    answer.out.extend(placed_disk(&machine, &root, !args.dry_run, &hook));
+    let dry_run = args.dry_run || answer.code == REFUSED_EXIT_CODE;
+
+    answer.out.extend(prune_placed(&machine, &root, dry_run, &hook));
   }
 
   answer.print()

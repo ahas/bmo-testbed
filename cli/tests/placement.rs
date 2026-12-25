@@ -23,7 +23,7 @@ use std::time::{Duration, SystemTime};
 use axum::Router;
 use axum::response::sse::{Event, Sse};
 use axum::routing::{get, post};
-use bmo_testbed_cli::cargo::placed_disk;
+use bmo_testbed_cli::cargo::{placed_disk, prune_placed};
 use bmo_testbed_cli::deploy::{PlacedGate, brings_testbed};
 use bmo_testbed_cli::placement::{
   BenchFor, CACHE_MISSING_DIR, MACHINE_ENV_FILE, MOVE_PACE_VARIABLE, MachinePlacement, MachineSettings,

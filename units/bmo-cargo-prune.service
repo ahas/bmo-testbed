@@ -10,7 +10,8 @@ Description=Prune of the shared Cargo build directory: what no live checkout's b
 # by least recent read until it is under. It then trims the filesystem holding the directory where its last
 # trim began two hours ago or more, so a virtual disk gives the freed blocks back to its host drive. Where the
 # directory stays over its ceiling, the trim does not run, or a disk of the placed machine its settings name
-# stands below its floor, it sends an event to the hook its environment or the declaration names.
+# stands below its floor, it sends an event to the hook its environment or the declaration names. A prune that
+# removes also sweeps that machine's benches whose places stand nowhere here.
 
 [Service]
 Type=oneshot

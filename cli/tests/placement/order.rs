@@ -504,12 +504,15 @@ pub(super) fn far_apart(first: &str) -> String {
   )
 }
 
-// "a waiting run moves once a seat is free on the placed machine, and runs there once"
+// "a waiting run moves once a seat is free on the placed machine, and runs there once"; "A run does not wait
+// for the sweep"
 #[test]
 fn a_run_waiting_here_moves_once_the_placed_machine_has_a_seat_and_runs_there_once() {
   let both = Both::new([&LANES.placed.here, "machine-2"], &far_apart(""));
   let here = holding(&both.here_lock(), Lane::Wide);
   let far = holding(&both.far_lock(), Lane::Wide);
+  // A bench there whose place stands nowhere here.
+  std::fs::create_dir_all(both.dir.join("bench/gone/.git")).unwrap();
   let run = both.start(&both.marking(), "0");
 
   both.looks_again();
@@ -522,6 +525,7 @@ fn a_run_waiting_here_moves_once_the_placed_machine_has_a_seat_and_runs_there_on
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert!(done.err.contains(&both.running_there()), "{}", done.err);
   assert_eq!(both.ran_lines(), 1);
+  assert!(both.dir.join("bench/gone").exists(), "the moved run waited on a sweep: {}", done.err);
 }
 
 // "the run stays where the placed machine's memory is short of what it needs"

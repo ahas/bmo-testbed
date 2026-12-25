@@ -254,12 +254,8 @@ impl MachinePlacement {
       self.run_racing(&bench, &words, Some(placed), &heard, &Stop::default(), race)
     });
 
-    match went {
-      Raced::Stayed if race.side().is_none() => {
-        eprintln!("{}", fill_marks(&LANES.placed.stayed, &[("machine", self.settings.label())]))
-      }
-      Raced::Stayed => {}
-      Raced::Ended(_) | Raced::Broken => self.sweep_benches(),
+    if matches!(went, Raced::Stayed) && race.side().is_none() {
+      eprintln!("{}", fill_marks(&LANES.placed.stayed, &[("machine", self.settings.label())]));
     }
 
     went

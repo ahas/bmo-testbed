@@ -1,10 +1,10 @@
 //! The placed machine's disk and benches: the prune's reading of its free disk against the settings' floor,
-//! sending `placed-disk-low` for each disk below it, as one comes below and again only each due span; a placed
-//! run's end, and a disk refusal just before it passes the run on, sweeping that machine's superseded benches
-//! there, every tree whose place stands nowhere here taken away while standing places and the run's own bench
-//! stay, a seat refusal sweeping nothing, and the sweep's read of the compile cache, telling its lack once and
-//! again only each due span and forgetting it when the cache is found again, and telling once a cache that
-//! stays broken there.
+//! sending `placed-disk-low` for each disk below it, as one comes below and again only each due span; the
+//! prune that removes, and a disk refusal just before it passes the run on, sweeping that machine's superseded
+//! benches there, every tree whose place stands nowhere here taken away while standing places and a run's own
+//! bench stay, a placed run's end, a dry run and a seat refusal sweeping nothing, and the sweep's read of the
+//! compile cache, telling its lack once and again only each due span and forgetting it when the cache is found
+//! again, and telling once a cache that stays broken there.
 
 use super::*;
 
@@ -97,19 +97,20 @@ fn placed_disk_low_goes_out_as_a_disk_comes_below_its_floor_and_again_only_each_
   assert_eq!(sent(), 3, "below again");
 }
 
-// "A placed run's superseded benches go when the run ends: every tree under the runs' bench root, or under
-// one repository's folder of the deployments', standing at a place this machine lays trees at whose
-// counterpart no longer stands here is taken away ... A tree a run there could still be reading stands at a
-// checkout or tree that stands here, so the sweep leaves it"
+// "A placed machine's superseded benches go when this machine's prune removes ... A run does not wait for the
+// sweep ... every tree under the runs' bench root, or under one repository's folder of the deployments',
+// standing at a place this machine lays trees at whose counterpart no longer stands here is taken away ... A
+// tree a run there could still be reading stands at a checkout or tree that stands here, so the sweep leaves
+// it"; "A dry run ... sweeps nothing"
 #[test]
-fn a_placed_run_takes_the_benches_whose_places_stand_nowhere_here_with_it() {
+fn the_prune_and_no_placed_run_takes_the_benches_whose_places_stand_nowhere_here() {
   let dir = tempfile::tempdir().unwrap();
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let repo = dir.join("repo");
   let cache_bin = dir.join("cache-bin");
   let ssh = dir.join("ssh");
 
-  // The search path there holds the compile cache, so the run's sweep removes benches and tells nothing.
+  // The search path there holds the compile cache, so the sweep removes benches and tells nothing.
   std::fs::create_dir_all(&cache_bin).unwrap();
   install("#!/bin/sh\nexit 0\n", &cache_bin.join("sccache"));
   install(
@@ -123,8 +124,8 @@ fn a_placed_run_takes_the_benches_whose_places_stand_nowhere_here_with_it() {
   settle(&dir, &ssh, "stand");
   checkout(&repo, "testbed = 0\n");
 
-  // A run bench whose checkout no longer stands here, one whose place still does, and deployment trees
-  // beside the repository's one bench, same and gone.
+  // A run bench whose checkout no longer stands here, one whose place still does, deployment trees beside
+  // the repository's one bench, same and gone, and a close slot whose repository is gone.
   std::fs::create_dir_all(dir.join("bench/gone/.git")).unwrap();
   std::fs::create_dir_all(dir.join("bench/kept/.git")).unwrap();
   std::fs::create_dir_all(dir.join("kept")).unwrap();
@@ -132,6 +133,9 @@ fn a_placed_run_takes_the_benches_whose_places_stand_nowhere_here_with_it() {
 
   std::fs::create_dir_all(deploy_bench.join("gone-repo/gone/.git")).unwrap();
   std::fs::create_dir_all(deploy_bench.join("repo/repo/.git")).unwrap();
+  let slot = dir.join(".local/share/bmo/close-bench/gone/1");
+
+  std::fs::create_dir_all(slot.join("work/gone/.git")).unwrap();
 
   let done = ran(
     testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "true"])
@@ -141,41 +145,63 @@ fn a_placed_run_takes_the_benches_whose_places_stand_nowhere_here_with_it() {
   );
 
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(dir.join("bench/gone").exists(), "the run waited on a sweep: {}", done.err);
+  assert!(deploy_bench.join("gone-repo/gone").exists(), "the run waited on a sweep: {}", done.err);
+  assert!(slot.exists(), "the run waited on a sweep: {}", done.err);
+  assert!(!done.err.contains("took away the benches"), "{}", done.err);
+
+  // The stand-in `ssh` keeps the sweep in this directory's home and data root, as the machine's own roots are.
+  let mut machine = released(&dir, None, None);
+  let far_ssh = dir.join("far-ssh");
+
+  install(
+    &SSH.replacen(
+      "#!/bin/sh\n",
+      &format!(
+        "#!/bin/sh\nexport HOME='{home}' BMO_DATA_DIR='{home}/data' PATH='{bin}:/usr/bin:/bin'\n",
+        home = dir.display(),
+        bin = cache_bin.display(),
+      ),
+      1,
+    ),
+    &far_ssh,
+  );
+  machine.settings.ssh = vec![far_ssh.to_string_lossy().into_owned()];
+  machine.settings.bench = dir.join("bench").to_string_lossy().into_owned();
+  machine.settings.deploy_bench = deploy_bench.to_string_lossy().into_owned();
+  machine.settings.close_bench = dir.join(".local/share/bmo/close-bench").to_string_lossy().into_owned();
+  let hook = writing_hook(&dir);
+
+  prune_placed(&machine, &dir, true, &hook);
+
+  assert!(dir.join("bench/gone").exists(), "a dry run swept");
+  assert!(deploy_bench.join("gone-repo/gone").exists(), "a dry run swept");
+  assert!(slot.exists(), "a dry run swept");
+
+  prune_placed(&machine, &dir, false, &hook);
+
   assert!(!dir.join("bench/gone").exists(), "the superseded run bench stayed");
   assert!(dir.join("bench/kept").exists(), "a standing place's bench was taken");
   assert!(dir.join("bench/repo").exists(), "the run's own bench was taken");
   assert!(!deploy_bench.join("gone-repo/gone").exists(), "the superseded deployment tree stayed");
   assert!(deploy_bench.join("repo/repo").exists(), "the repository's standing bench was taken");
+  assert!(!slot.exists(), "the superseded close slot stayed");
   assert!(
-    done
-      .err
-      .contains(&fill_marks(&LANES.placed.swept, &[("machine", "machine-2"), ("names", "gone")])),
-    "{}",
-    done.err
-  );
-  assert!(
-    done.err.contains(&fill_marks(
-      &LANES.placed.swept,
-      &[("machine", "machine-2"), ("names", "gone-repo/gone")]
-    )),
-    "{}",
-    done.err
-  );
-  assert!(
-    !dir.join("testbed/placed-cache-missing").exists(),
+    !dir.join("testbed/placed-cache-missing").exists()
+      && !dir.join("data/testbed/placed-cache-missing").exists(),
     "the machine with the cache was told lacking"
   );
-  assert!(!dir.join("events").exists(), "the run sent an event: {}", done.err);
+  assert!(!dir.join("events").exists(), "an event went out: {}", done.err);
 }
 
 // "neither does one whose disk stands below the settings' free floor: ... one reading below the floor passes the
 // run on, the line saying why naming the disk, its source and its free space ... Where no machine of the order
 // takes the run, it runs where it was started"; "one reading below the floor first sweeps the benches there ...
-// and then passes the run on" and "Once a run the caller placed there has ended ... and once before the caller
-// passes a run on for a disk there reading below the settings' free floor ... the caller sweeps the bench roots
-// there": the machine that took a run while its disk had room refuses the next one below the floor, and the
-// refusal itself sweeps: the bench of a place that vanished goes while the one whose place still stands here,
-// and the run's own bench made by that first run, stay.
+// and then passes the run on" and "when this machine's prune removes, and when its disk turns a run away
+// ... once before the caller passes a run on for a disk there reading below the settings' free floor ... the
+// caller sweeps the bench roots there": the machine that took a run while its disk had room refuses the next
+// one below the floor, and the refusal itself sweeps: the bench of a place that vanished goes while the one
+// whose place still stands here, and the run's own bench made by that first run, stay.
 #[test]
 fn a_machine_turned_away_for_a_disk_below_its_floor_sweeps_its_benches_before_passing_the_run_on() {
   let dir = tempfile::tempdir().unwrap();
@@ -207,8 +233,7 @@ fn a_machine_turned_away_for_a_disk_below_its_floor_sweeps_its_benches_before_pa
   assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
   assert!(dir.join("bench/repo").exists(), "the run made no bench on the machine");
 
-  // A bench whose place no longer stands here, made after that run's end swept and so reachable by no
-  // other sweep, and one whose place still does.
+  // A bench whose place no longer stands here, which no run's end takes, and one whose place still does.
   std::fs::create_dir_all(dir.join("bench/gone/.git")).unwrap();
   std::fs::create_dir_all(dir.join("bench/kept/.git")).unwrap();
   std::fs::create_dir_all(dir.join("kept")).unwrap();

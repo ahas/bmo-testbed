@@ -686,9 +686,10 @@ bmo-testbed prune --all
   filesystem holding the build directory with the prune policy's trim command, so the blocks it freed go back
   to the drive a virtual disk stands on, and sends `disk-trim-failed` where the trim does not run
   (`docs/deploy.md`, 「The Cargo build directory」); a dry run trims nothing.
-- Then reads the free disk of the placed machine the settings name, the host drive a virtual disk stands
-  on among it, and sends `placed-disk-low` where a disk there stands below the floor, once as one comes to
-  stand below and again only every two hours one stays below (「The placed machine」); `--all` reads none.
+- Then sweeps the superseded benches of the placed machine the settings name and reads its free disk, the
+  host drive a virtual disk stands on among it, and sends `placed-disk-low` where a disk there stands below
+  the floor, once as one comes to stand below and again only every two hours one stays below (「The placed
+  machine」); a dry run sweeps nothing, and `--all` neither sweeps nor reads.
 - Given `--when-due`, as its timer runs it, prunes only where the directory holds more than its ceiling, the
   deployments' checkouts more than theirs, or its last prune ended two hours ago or more, and otherwise says
   on one line what it holds of its ceiling and ends with 0, having removed, trimmed and read nothing more
@@ -1754,17 +1755,18 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   A removal that fails is said on a line and fails nothing. The directory that machine's build root kept
   for a removed bench is then the directory of a checkout that no longer exists, which its prune takes
   away (`docs/deploy.md`, 「The Cargo build directory」).
-- **A placed machine's superseded benches go when its run ends, and when its disk turns a run away.** Once a
-  run the caller placed there has ended (a set once its last command there has ended), and once before the
-  caller passes a run on for a disk there reading below the settings' free floor (「Placement」), the caller
-  sweeps the bench roots there: every tree under the runs' bench root, or under one repository's folder of
-  the deployments', standing at a place this machine lays trees at whose counterpart no longer stands here is
-  taken away, the trees it took said on a line. A slot of the close benches goes whole, and only where none of
-  the repositories under it stands here any more. A tree a run there could still be reading stands at a
-  checkout or tree that stands here, so the sweep leaves it; a sweep that cannot be read is said on a line
-  and fails nothing. The build directory a taken tree leaves behind is then the directory of a checkout
-  that no longer exists, which that machine's prune removes at its next prune, and the freed blocks go back
-  to the drive its disk stands on with that trim (`docs/deploy.md`, 「The Cargo build directory」).
+- **A placed machine's superseded benches go when this machine's prune removes, and when its disk turns a run
+  away.** A run does not wait for the sweep. Each time the caller's `prune` removes (not on `--dry-run`, with
+  `--all`, or where it is not due or refused), and once before the caller passes a run on for a disk there
+  reading below the settings' free floor (「Placement」), the caller sweeps the bench roots there: every tree
+  under the runs' bench root, or under one repository's folder of the deployments', standing at a place this
+  machine lays trees at whose counterpart no longer stands here is taken away, the trees it took said on a
+  line. A slot of the close benches goes whole, and only where none of the repositories under it stands here
+  any more. A tree a run there could still be reading stands at a checkout or tree that stands here, so the
+  sweep leaves it; a sweep that cannot be read is said on a line and fails nothing. The build directory a
+  taken tree leaves behind is then the directory of a checkout that no longer exists, which that machine's
+  prune removes at its next prune, and the freed blocks go back to the drive its disk stands on with that trim
+  (`docs/deploy.md`, 「The Cargo build directory」).
 - **The sweep reads the compile cache there too.** Where that machine's `ssh` finds none of the cache
   programs the Cargo verb there names on its search path — the same search the builds there make — the
   caller says so on a line and sends `placed-compile-cache-missing` (「Events」) to the machine's hook, once
@@ -1877,7 +1879,7 @@ here. Every other run keeps its own place.
   told its work may move (`BMO_TESTBED_PLACED=here`), so its heavy steps wait on both machines, and it is
   never placed whole again. A set a file of its own keeps on this machine (「Placement」) runs in its
   checkouts, since git may ignore that file and a bench then lacks it. The close's benches here are swept
-  after each such run, as the placed machine's are.
+  after each such run.
 
 ### The placement endpoint
 

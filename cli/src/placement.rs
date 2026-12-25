@@ -1447,13 +1447,8 @@ impl MachinePlacement {
   /// back.
   fn placed(&self, ask: &PlaceAsk<'_>, last: bool) -> Option<u8> {
     let heard = Arc::new(AtomicU64::new(0));
-    let went = standing(self.settings.label(), &heard, &|| true, || self.placed_heard(ask, last, &heard));
 
-    if went.is_some() {
-      self.sweep_benches();
-    }
-
-    went
+    standing(self.settings.label(), &heard, &|| true, || self.placed_heard(ask, last, &heard))
   }
 
   // The run placed as `placed` places it, every byte of its output that comes back counted into `heard`.
@@ -1559,14 +1554,8 @@ impl MachinePlacement {
   /// does.
   fn placed_set(&self, ask: &SetAsk<'_>, last: bool) -> Option<u8> {
     let heard = Arc::new(AtomicU64::new(0));
-    let went =
-      standing(self.settings.label(), &heard, &|| true, || self.placed_set_heard(ask, last, &heard));
 
-    if went.is_some() {
-      self.sweep_benches();
-    }
-
-    went
+    standing(self.settings.label(), &heard, &|| true, || self.placed_set_heard(ask, last, &heard))
   }
 
   // The set placed as `placed_set` places it, every byte of its output that comes back counted into `heard`.

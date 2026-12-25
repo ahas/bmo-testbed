@@ -1626,12 +1626,13 @@ flowchart TD
   stands by default. Its ceiling is that machine's own, the `BMO_CARGO_TARGET_CEILING_GB` its own
   `env/testbed.env` names, held to the filesystem there, as its build root is its own. Its events,
   `cargo-target-over-ceiling` among them, go to that machine's own hook,
-  or its own journal where it has none. The placing machine takes away the benches there whose places
-  stand nowhere here once a placed run ends, so this prune finds those checkouts gone and, with them,
-  whole build directories rather than units (`docs/boundary.md`, 「The placed machine」).
-- **The placed machine's free disk is read here after every prune** where the settings name a placed
-  machine. Through one `ssh` command, `findmnt` reads the filesystem holding that machine's build root and
-  each path in the settings' `disk_paths`: its source and its free space.
+  or its own journal where it has none. The placing machine's prune takes away the benches there whose places
+  stand nowhere here, so this prune finds those checkouts gone and, with them, whole build directories
+  rather than units (`docs/boundary.md`, 「The placed machine」).
+- **The placed machine's benches are swept and its free disk read here after every prune** where the settings
+  name a placed machine, the sweep first so the reading follows what it freed. A `--dry-run` sweeps nothing.
+  For the reading, `findmnt`, through one `ssh` command, reads the filesystem holding that machine's build
+  root and each path in the settings' `disk_paths`: its source and its free space.
 - **A machine on a virtual disk is warned by its host drive.** Where the machine's disk is a virtual one
   inside a host drive, as a WSL machine's is, the settings' `disk_paths` names that drive's mount. For a
   WSL machine whose disk file stands on `C:`, that mount is `/mnt/c`.

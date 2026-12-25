@@ -23,7 +23,7 @@ fn a_close_s_set_is_placed_in_the_close_benches_and_recorded_under_its_checkouts
   checkout(&alpha, "testbed = 0\n");
   checkout(&beta, "testbed = 0\n");
 
-  // A slot whose repository stands here no longer, which the sweep after the run takes away.
+  // A slot whose repository stands here no longer, which the run does not wait to have taken away.
   let slots = dir.join(".local/share/bmo/close-bench");
 
   checkout(&slots.join("gone/1/work/gone"), "testbed = 0\n");
@@ -44,7 +44,7 @@ fn a_close_s_set_is_placed_in_the_close_benches_and_recorded_under_its_checkouts
   assert!(words.iter().any(|word| word == "BMO_TESTBED_CLOSE_BENCH=1"), "{words:?}");
   assert!(words.iter().any(|word| word.starts_with("../../../../beta/1/work/beta@")), "{words:?}");
   assert!(dir.join(".local/share/bmo/close-bench/beta/1/work/beta/testbed.toml").is_file());
-  assert!(!slots.join("gone/1").exists());
+  assert!(slots.join("gone/1").exists());
   assert!(slots.join("alpha/1/work/alpha").is_dir());
 
   for repo in [&alpha, &beta] {

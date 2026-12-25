@@ -244,7 +244,7 @@ ran_there = "it ran on {machine} in {bench}"
 # 「A deployment's bench stands apart」): taken away, {names} their folders; or not, {said} what was said.
 stale_removed = "testbed: took away the benches other checkouts of the repository left on {machine}: {names}"
 stale_unremoved = "testbed: the benches other checkouts of the repository left on {machine} could not be taken away: {said}"
-# A placed run's superseded benches, taken away where the run ended (docs/boundary.md, 「The placed
+# The placed machine's superseded benches, taken away by the sweep (docs/boundary.md, 「The placed
 # machine」): {names} the trees swept; or not, {said} what the machine or `ssh` said.
 swept = "testbed: took away the benches on {machine} whose places stand nowhere here: {names}"
 swept_unswept = "testbed: the benches whose places stand nowhere here could not be taken away from {machine}: {said}"
