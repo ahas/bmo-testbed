@@ -90,7 +90,7 @@ inside one directory and `**` crosses them.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `quick` | list of strings | `[]` | The quick checks run: any of `wording`, `dashes`, `language` (or `korean`, the same check), `layout`, `dependencies`, `cargo-profile`, `shared-versions`, `personal-data`, `rules` (which needs a `[[check.rule]]`), `names`, `plugged` |
+| `quick` | list of strings | `[]` | The quick checks run: any of `wording`, `dashes`, `language` (or `korean`, the same check), `layout`, `dependencies`, `cargo-profile`, `shared-versions`, `personal-data`, `rules` (which needs a `[[check.rule]]`), `names`, `plugged`. A declaration with `[artifact]` owes `artifact` besides, which is not named here |
 | `wording_document` | path | none | The document holding the banned terms and their allowed uses; required by `wording` |
 | `wording_files` | list of globs | every file | The files `wording` holds to the document |
 | `personal_data_allowed` | list of strings | `[]` | What `personal-data` lets stand in this repository: a finding whose matched text holds one of these is none |

@@ -10,6 +10,7 @@
 
 pub mod account;
 pub mod answer;
+pub mod artifact;
 pub mod cargo_lock;
 pub mod close_line;
 pub mod command_record;

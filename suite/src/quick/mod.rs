@@ -1,11 +1,13 @@
 //! The quick checks of the static check (docs/checks.md, 「The quick checks」): the steps a change forgets
 //! rather than the behaviour it breaks, read off the tree of a checkout without running any of it. Each
-//! runs where the repository's declaration enables it and reads the paths the declaration names; each
+//! runs where the repository's declaration enables it, `artifact` excepted, which every declaration with
+//! `[artifact]` owes, and reads the paths the declaration names; each
 //! answers with what it read and a line per fault, which `report` writes the way the static check prints
 //! it.
 
 use std::path::{Path, PathBuf};
 
+use bmo_testbed_core::artifact::pack_refusals;
 use bmo_testbed_core::declaration::{QuickCheck, Repository};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::quick_checks::QUICK_CHECKS;
@@ -295,7 +297,18 @@ pub fn quick_check(check: QuickCheck, repo: &Repository, env: &Env) -> Checked {
   }
 }
 
-/// Every quick check the declaration enables, in the order it names them.
+// What `pack` would refuse the declaration with, owed by every declaration with `[artifact]` and named by no
+// `check.quick` word.
+fn artifact_check(repo: &Repository) -> Option<Checked> {
+  repo
+    .declaration
+    .artifact
+    .as_ref()
+    .map(|_| Checked::of("artifact", &pack_refusals(repo), &QUICK_CHECKS.artifact.clean))
+}
+
+/// Every quick check the declaration enables, in the order it names them, then the `artifact` check where it
+/// has an `[artifact]` table.
 pub fn enabled_checks(repo: &Repository, env: &Env) -> Vec<Checked> {
   repo
     .declaration
@@ -303,5 +316,6 @@ pub fn enabled_checks(repo: &Repository, env: &Env) -> Vec<Checked> {
     .quick
     .iter()
     .map(|check| quick_check(*check, repo, env))
+    .chain(artifact_check(repo))
     .collect()
 }

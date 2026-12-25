@@ -93,7 +93,9 @@ One JSON object beside the artifact:
 ## What it refuses
 
 - `pack` refuses a repository with no `[artifact]` table, a deploy step that builds (「The declaration」), a
-  kept file above the floor, and a build that fails.
+  runtime the policy does not carry, a kept file above the floor, and a build that fails.
+- **A deploy step that builds and an unknown runtime are refused before a change merges:** the `artifact`
+  quick check says the same sentences (`docs/checks.md`, 「The quick checks」).
 - `deploy --artifact` refuses a digest that does not match, a missing or wrong signature, a floor above this
   machine's, and an artifact of a repository other than the deploy root's.
 

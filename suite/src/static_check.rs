@@ -268,7 +268,7 @@ fn own_steps(
   workspace_checked: bool,
 ) -> Vec<CheckStep> {
   let check = &repo.declaration.check;
-  let quick = (!check.quick.is_empty()).then(quick_check);
+  let quick = (!check.quick.is_empty() || repo.declaration.artifact.is_some()).then(quick_check);
   let reached = |step: &&declaration::CheckStep| step_reached(step, changed) && step_reached(step, within);
   let declared = check.steps.iter().filter(reached).map(|step| CheckStep {
     covered_by: covered_by(step).filter(|_| workspace_checked),

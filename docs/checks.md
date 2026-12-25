@@ -113,7 +113,7 @@
 
 ## The static check
 
-- **The quick checks go first,** where the repository enables any (「The quick checks」).
+- **The quick checks go first,** where the repository enables or owes any (「The quick checks」).
 - **Then the steps are the repository's,** declared in order under `[check]` (`docs/declaration.md`):
   a type check, a format check, a lint, a front-end build. Each runs through `sh` in the directory it
   declares, the root by default, in the lane it declares or where it stands, and is timed. A step
@@ -203,7 +203,8 @@
 
 - **They read the tree without running any of it,** take seconds together, and are the failures a
   check meets most, so they run first. Each runs only where the repository's declaration enables it,
-  and reads the paths the declaration names; the testbed ships no word list and no ledger.
+  `artifact` excepted, and reads the paths the declaration names; the testbed ships no word list and no
+  ledger.
 - **Recorded input and installed packages are never read:** a file under a `fixtures/` or a
   `node_modules/` folder holds words somebody else wrote. `rules` and `names` are not held to this: they
   read every file git tracks or would track, under either folder too, and a rule leaves out only what its
@@ -393,7 +394,10 @@
     licences and notices, the language ledger, the generated API document, files marked as generated, and what
     `[check.plugged] except` names; `[check.plugged] allow` takes its texts out first
     (`docs/declaration.md`).
-- **`quick` runs every enabled one** and prints a line for each, ending non-zero where any failed.
+- **`artifact`:** a declaration with an `[artifact]` table holds nothing `pack` refuses on reading it alone
+  (`docs/artifacts.md`, 「What it refuses」). Every such declaration owes it; `check.quick` does not name it.
+- **`quick` runs every enabled one, and `artifact` where it is owed,** and prints a line for each, ending
+  non-zero where any failed.
 
 ## Code repeated across repositories
 
@@ -419,7 +423,7 @@
 ## The close's pre-check: `check quick --all`
 
 - **One call answers for the whole branch before a close:** `check quick --all`. It runs the enabled
-  quick checks, the language check, and the Cargo workspace's own formatting and lints, and runs no
+  quick checks, `artifact` where it is owed, the language check, and the Cargo workspace's own formatting and lints, and runs no
   declared step and no test.
 - **The changed-paths filter is ignored, whole by design.** The quick checks read the whole tree as
   they always do; the language check is run even where the declaration does not enable it, held to its
@@ -431,7 +435,8 @@
   checkout holds changes the answer none.
 - **What each part says is what the plain part says,** the formatting and lints saying their step lines
   as the static check says them. It ends 1 where anything failed and 0 where none did.
-- **`check quick` without `--all` is unchanged:** the enabled quick checks and nothing else.
+- **`check quick` without `--all` is unchanged:** the enabled quick checks, `artifact` where it is owed, and
+  nothing else.
 
 ## The change check
 

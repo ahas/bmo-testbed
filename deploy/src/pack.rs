@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use bmo_testbed_core::artifact::pack_refusals;
 use bmo_testbed_core::cargo_lock::align_path_packages;
 use bmo_testbed_core::declaration::{Artifact, Declaration, Repository};
 use bmo_testbed_core::policy::artifacts::ARTIFACTS;
@@ -58,24 +59,6 @@ fn ran(command: &mut Command) -> Result<String, String> {
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
   ran(Command::new("git").arg("-C").arg(dir).args(args))
-}
-
-/// The deploy steps of a declaration that build or read a checkout, each with the word that says so
-/// (docs/artifacts.md, 「The declaration」).
-pub fn building_steps(declaration: &Declaration) -> Vec<(String, String)> {
-  declaration
-    .deploy
-    .steps
-    .iter()
-    .filter_map(|step| {
-      ARTIFACTS
-        .refused
-        .words
-        .iter()
-        .find(|word| step.command.contains(word.as_str()))
-        .map(|word| (step.id.clone(), word.trim().to_owned()))
-    })
-    .collect()
 }
 
 /// Whether a release path, from its root, is kept by an artifact: under one of the kept paths and under none of
@@ -257,26 +240,14 @@ pub fn pack(ask: &PackAsk, say: &dyn Fn(&str)) -> Result<Packed, String> {
   let artifacts = &ARTIFACTS.said;
   let repository = Repository::read(&ask.checkout).map_err(|why| format!("{why:?}"))?;
   let declaration = &repository.declaration;
-  let name = declaration.name.clone().unwrap_or_else(|| {
-    repository
-      .root
-      .file_name()
-      .map(|name| name.to_string_lossy().into_owned())
-      .unwrap_or_default()
-  });
+  let name = repository.name();
   let artifact = declaration
     .artifact
     .clone()
     .ok_or_else(|| said(&artifacts.no_table, &[("name", &name)]))?;
 
-  if let Some((id, word)) = building_steps(declaration).into_iter().next() {
-    return Err(said(&artifacts.building_step, &[("name", &name), ("id", &id), ("word", &word)]));
-  }
-
-  for runtime in &artifact.runtimes {
-    if !ARTIFACTS.runtimes.contains_key(runtime) {
-      return Err(said(&artifacts.unknown_runtime, &[("name", &name), ("runtime", runtime)]));
-    }
+  if let Some(why) = pack_refusals(&repository).into_iter().next() {
+    return Err(why);
   }
 
   let commit = git(

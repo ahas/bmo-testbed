@@ -625,7 +625,8 @@ bmo-testbed check dashes <file…> [--write]
   changed-paths filter ignored; no declared step and no test. `--since` names the branch's base; the
   checks run whole and the range narrows nothing. It exits 1 where anything failed; plain `quick` is
   unchanged.
-- With a part named, that quick check alone, or every enabled one for `quick`. `language --settle`
+- With a part named, that quick check alone, or for `quick` every enabled one and `artifact`, which every
+  declaration with `[artifact]` owes (`docs/checks.md`, 「The quick checks」). `language --settle`
   lowers the ledger, and `korean` names the same part; `shared-versions` holds the Cargo manifests, the
   lock and the packages the package manifests vendor, both against the shared versions as the main branch
   of the repository holding them has them, whatever branch its checkout stands on;

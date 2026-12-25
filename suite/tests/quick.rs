@@ -7,6 +7,7 @@ use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::turn::Env;
 use bmo_testbed_suite::quick::enabled_checks;
 use bmo_testbed_suite::quick::files::{checkout_files_where, is_recorded, is_test_file};
+use bmo_testbed_suite::static_check::{check_steps, quick_check as static_quick_check};
 
 use crate::stand::write;
 
@@ -78,6 +79,34 @@ fn a_declaration_enabling_nothing_runs_nothing() {
   let dir = checkout(&[("testbed.toml", "testbed = 0\n"), ("a.rs", "\"\u{2014}\"")]);
 
   assert!(enabled_checks(&repository(&dir), &env()).is_empty());
+}
+
+// "a declaration with [artifact] owes the artifact check though it names no quick check"
+#[test]
+fn a_declaration_with_an_artifact_owes_what_a_pack_refuses_though_it_enables_no_check() {
+  let step = "testbed = 0\nname = \"unit\"\n[[deploy.step]]\nid = \"web\"\nphase = \"before-flip\"\ncommand = \"bun install\"\n";
+  let packed = format!("{step}[artifact]\nruntimes = [\"ruby\"]\n");
+  let dir = checkout(&[("testbed.toml", &packed)]);
+  let repo = repository(&dir);
+  let checks = enabled_checks(&repo, &env());
+
+  assert_eq!(checks.len(), 1);
+  assert!(checks[0].faulted);
+  assert_eq!(
+    checks[0].lines,
+    [
+      "quick check: artifact: 2 to fix",
+      "  unit's deploy step web builds or reads a checkout (bun install); move that work to a [[build.step]]",
+      "  unit names the runtime ruby, which the policy does not carry",
+    ]
+  );
+  assert_eq!(check_steps(&repo, None), [static_quick_check()]);
+
+  let dir = checkout(&[("testbed.toml", step)]);
+  let repo = repository(&dir);
+
+  assert!(enabled_checks(&repo, &env()).is_empty());
+  assert!(check_steps(&repo, None).is_empty());
 }
 
 // "a test file is made up, recorded input and installed packages are somebody else's"

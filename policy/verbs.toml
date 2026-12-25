@@ -214,9 +214,10 @@ check opening with its repository's name, and the last lines naming each failed 
 failed steps (docs/checks.md). Exits 2 where a checkout could not be read, before anything runs,
 and 75 where the placed machine could not be reached.
 
-quick         every quick check the declaration enables; with --all the close's pre-check: those
-              checks, the language check, and the workspace's formatting and lints over the whole
-              branch, the changed-paths filter ignored and --since naming its base (docs/checks.md)
+quick         every quick check the declaration enables, and artifact where it has [artifact]; with
+              --all the close's pre-check: those checks, the language check, and the workspace's
+              formatting and lints over the whole branch, the changed-paths filter ignored and --since
+              naming its base (docs/checks.md)
 static        the static check a deployment's gate passes, alone: the quick checks, the declared
               steps the change since --since reaches, then the workspace's formatting and lints; no
               test runs

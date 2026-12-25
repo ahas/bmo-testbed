@@ -23,6 +23,13 @@ pub struct QuickChecks {
   pub rules: RulesWords,
   pub names: NamesWords,
   pub plugged: PluggedWords,
+  pub artifact: ArtifactWords,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactWords {
+  pub clean: String,
 }
 
 #[derive(Debug, Deserialize)]

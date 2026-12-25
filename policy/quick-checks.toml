@@ -449,3 +449,7 @@ comments = ["#", "//", "*"]
 import = '^(import |from \S+ import )'
 import_whole = '[^(]$'
 import_end = """[;)]$|from ['"]"""
+
+# What `pack` would refuse of a declaration with `[artifact]`; its faults are the sentences of artifacts.toml.
+[artifact]
+clean = "the declaration holds nothing a pack refuses"
