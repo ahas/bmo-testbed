@@ -17,7 +17,7 @@
 - **업스트림입니다.** 하네스는 다른 것을 아무것도 띄우지 않은 상태에서 MCP 서버와 `bmo-testbed` 스킬을 통해 이를
   첫 진입점으로 삼습니다.
 - **다른 저장소에는 의존하지 않습니다.** 예외는 기반 라이브러리인 `bmo-text`, `bmo-console-face`,
-  `bmo-app-service`, `bmo-app-transport`, `bmo-secret-shapes`, 그리고 테스트에서만 쓰는 `bmo-app-testing`뿐입니다.
+  `bmo-app-call`, `bmo-app-service`, `bmo-app-transport`, `bmo-secret-shapes`, 그리고 테스트에서만 쓰는 `bmo-app-testing`뿐입니다.
 
 ## 문서
 

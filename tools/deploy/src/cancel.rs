@@ -9,9 +9,9 @@ use bmo_testbed_record::Record;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::call::Answer;
 use crate::deployment::{Ground, deployed_from, filled, hexadecimal, shaped, still_active, what_it_said};
 use crate::following::newest;
+use bmo_app_call::Answer;
 
 /// The arguments `testbed/deploy_cancel`'s schema states.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -53,13 +53,13 @@ pub fn cancel(arguments: &CancelArguments, ground: &Ground) -> Answer {
   else {
     // A commit a call left for a deployment already standing is carried by that one.
     if let Some(carrier) = left_for(&turn, commit) {
-      return Answer::error(fill_marks(
+      return Answer::refusal(fill_marks(
         &said.cancel_carried,
         &[("repository", &repository), ("commit", commit), ("unit", &carrier)],
       ));
     }
 
-    return Answer::error(fill_marks(
+    return Answer::refusal(fill_marks(
       &said.cancel_none,
       &[("repository", &repository), ("commit", commit)],
     ));
@@ -74,7 +74,7 @@ pub fn cancel(arguments: &CancelArguments, ground: &Ground) -> Answer {
   let ran = match verb.output() {
     Ok(ran) => ran,
     Err(why) => {
-      return Answer::error(fill_marks(
+      return Answer::refusal(fill_marks(
         &said.not_started,
         &[("binary", &ground.testbed.to_string_lossy()), ("why", &why.to_string())],
       ));
@@ -85,7 +85,7 @@ pub fn cancel(arguments: &CancelArguments, ground: &Ground) -> Answer {
     let said_there =
       what_it_said(&String::from_utf8_lossy(&ran.stdout), &String::from_utf8_lossy(&ran.stderr));
 
-    return Answer::error(fill_marks(&said.cancel_refused, &[("unit", &unit), ("said", &said_there)]));
+    return Answer::refusal(fill_marks(&said.cancel_refused, &[("unit", &unit), ("said", &said_there)]));
   }
 
   // The deployment reads the mark at its next look and ends; the unit is asked until it has.
@@ -93,7 +93,7 @@ pub fn cancel(arguments: &CancelArguments, ground: &Ground) -> Answer {
     match still_active(ground, &unit) {
       Ok(true) => std::thread::sleep(ground.poll),
       Ok(false) => break,
-      Err(why) => return Answer::error(fill_marks(&said.unasked, &[("unit", &unit), ("why", &why)])),
+      Err(why) => return Answer::refusal(fill_marks(&said.unasked, &[("unit", &unit), ("why", &why)])),
     }
   }
 
@@ -112,7 +112,7 @@ pub fn cancel(arguments: &CancelArguments, ground: &Ground) -> Answer {
         ("why", why),
       ],
     )),
-    Ok(Some(_)) => Answer::error(fill_marks(&said.cancel_begun, &[("unit", &unit)])),
-    Err(why) => Answer::error(fill_marks(&said.cancel_unread, &[("unit", &unit), ("why", &why)])),
+    Ok(Some(_)) => Answer::refusal(fill_marks(&said.cancel_begun, &[("unit", &unit)])),
+    Err(why) => Answer::refusal(fill_marks(&said.cancel_unread, &[("unit", &unit), ("why", &why)])),
   }
 }

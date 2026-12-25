@@ -17,7 +17,8 @@ use bmo_testbed_core::policy::deploy_tool::DEPLOY_TOOL;
 use bmo_testbed_core::policy::fill_marks;
 use serde_json::{Value, json};
 
-pub use call::{Answer, Asked, Content, Handed, read_handed};
+pub use bmo_app_call::{Answer, Asked, Content, Handed};
+pub use call::read_handed;
 pub use cancel::{CancelArguments, cancel, read_cancel_arguments};
 pub use checkout::{find_checkout, same_name};
 pub use deployment::{
@@ -37,13 +38,13 @@ fn answered<T>(
 ) -> Answer {
   match read(arguments) {
     Ok(arguments) => act(&arguments),
-    Err(why) => Answer::error(why),
+    Err(why) => Answer::refusal(why),
   }
 }
 
 /// What a request is answered with on standard output, or why it is answered with none: a kind the tool
 /// does not serve, which the host takes as a failed call.
-pub fn answer(handed: &Handed, ground: &Ground) -> Result<Value, String> {
+pub fn answer(handed: &Handed<Option<Value>>, ground: &Ground) -> Result<Value, String> {
   let said = &DEPLOY_TOOL.lines;
   let entries = &DEPLOY_TOOL.entries;
 
@@ -53,9 +54,14 @@ pub fn answer(handed: &Handed, ground: &Ground) -> Result<Value, String> {
       arguments,
       first_asked_at,
     } => {
+      let first_asked_at = first_asked_at.map(|at| i64::try_from(at).unwrap_or(i64::MAX));
       // Who marks a deployment first or cancels one is the session's holder, as its record names it.
       let ground = Ground {
-        asker: handed.session["holderName"].as_str().map(str::to_owned),
+        asker: handed
+          .session
+          .as_ref()
+          .and_then(|record| record["holderName"].as_str())
+          .map(str::to_owned),
         ..ground.clone()
       };
       let ground = &ground;
@@ -85,7 +91,7 @@ pub fn answer(handed: &Handed, ground: &Ground) -> Result<Value, String> {
           }
           asked if asked == entries.history_set => unchanged("set"),
           asked if asked == entries.history_remove => unchanged("remove"),
-          asked => Answer::error(fill_marks(
+          asked => Answer::refusal(fill_marks(
             &said.other_entry,
             &[("ours", &entries.all().join(", ")), ("asked", asked)],
           )),

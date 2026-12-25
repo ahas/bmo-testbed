@@ -5,8 +5,8 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::call::Answer;
 use crate::deployment::{Ground, Start, deployed_from, filled, hexadecimal, shaped, started};
+use bmo_app_call::Answer;
 
 /// The arguments `testbed/deploy_rollback`'s schema states.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

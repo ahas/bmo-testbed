@@ -22,7 +22,7 @@ language_ledger = "docs/language-ledger.json"
 # reading of a console manifest through the layer's own release the console probe runs, the SDK's
 # service skeleton, its transport, whose road a same-machine call takes by the socket beside a port, the
 # checks of that road its tests share, and bmo-chat's secret shapes, which the install's tests hold a token it makes to.
-base_libraries = ["bmo-text", "bmo-console-face", "bmo-app-service", "bmo-app-transport", "bmo-app-testing", "bmo-secret-shapes"]
+base_libraries = ["bmo-text", "bmo-console-face", "bmo-app-call", "bmo-app-service", "bmo-app-transport", "bmo-app-testing", "bmo-secret-shapes"]
 
 # The repository whose root holds the shared versions the manifests and the lock hold to.
 [check.shared_versions]

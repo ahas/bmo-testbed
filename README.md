@@ -18,7 +18,7 @@ and a release-based deployment of a repository onto the machine it runs on.
 - **It is an upstream:** a harness takes it as its first entry point through its MCP server and the
   `bmo-testbed` skill, with nothing else running.
 - **It depends on no other repository** but the base libraries `bmo-text`, `bmo-console-face`,
-  `bmo-app-service`, `bmo-app-transport`, `bmo-secret-shapes` and, for tests, `bmo-app-testing`.
+  `bmo-app-call`, `bmo-app-service`, `bmo-app-transport`, `bmo-secret-shapes` and, for tests, `bmo-app-testing`.
 
 ## Documents
 

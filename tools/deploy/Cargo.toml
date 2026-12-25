@@ -15,6 +15,7 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
+bmo-app-call.workspace = true
 bmo-testbed-client = { path = "../../client", default-features = false }
 bmo-testbed-core = { path = "../../core" }
 bmo-testbed-deploy = { path = "../../deploy" }

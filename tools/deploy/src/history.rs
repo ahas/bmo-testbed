@@ -9,8 +9,8 @@ use bmo_testbed_record::Record;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::call::Answer;
 use crate::deployment::{Ground, filled, shaped};
+use bmo_app_call::Answer;
 
 /// The arguments `testbed/deploy_history`'s schema states.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -41,11 +41,11 @@ pub fn history(arguments: &HistoryArguments, ground: &Ground) -> Answer {
   match read {
     Ok(lines) if lines.is_empty() => Answer::text(none_line(repository)),
     Ok(lines) => Answer::text(lines.join("\n")),
-    Err(why) => Answer::error(fill_marks(&VERBS.history.unread, &[("why", &why)])),
+    Err(why) => Answer::refusal(fill_marks(&VERBS.history.unread, &[("why", &why)])),
   }
 }
 
 /// A change asked of the history by the word given, `set` or `remove`: refused whatever it is handed.
 pub fn unchanged(asked: &str) -> Answer {
-  Answer::error(fill_marks(&VERBS.history.unchanged, &[("asked", asked)]))
+  Answer::refusal(fill_marks(&VERBS.history.unchanged, &[("asked", asked)]))
 }

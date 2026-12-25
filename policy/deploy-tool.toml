@@ -2,9 +2,6 @@
 # answers, how it follows a deployment to its end, and the lines it answers with. A session reads the lines, so they
 # are English. Each `{name}` is filled in with what it names.
 
-# The tool host's call protocol the tool speaks.
-protocol = 1
-
 # The entries the tool answers, by their full names, as its manifest declares them.
 [entries]
 deploy = "testbed/deploy"

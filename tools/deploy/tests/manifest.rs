@@ -43,7 +43,7 @@ fn the_manifest_names_the_tool_for_its_folder_and_runs_the_crates_binary() {
   let binary = text(&crate_manifest["bin"][0], &["name"]);
 
   assert_eq!(text(&manifest, &["tool", "name"]), folder().file_name().unwrap().to_str().unwrap());
-  assert_eq!(manifest["tool"]["protocol"].as_integer(), Some(i64::from(DEPLOY_TOOL.protocol)));
+  assert_eq!(manifest["tool"]["protocol"].as_integer(), Some(i64::from(bmo_app_call::PROTOCOL)));
   assert_eq!(text(&manifest, &["tool", "language"]), "rust");
   assert_eq!(words(&manifest["tool"]["run"]), [binary]);
   assert!(manifest["tool"].get("timeout").is_none());

@@ -22,9 +22,9 @@ use bmo_testbed_suite::dependents::registry_path;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::call::Answer;
 use crate::checkout::find_checkout;
 use crate::following::{Course, newest, of_commit, of_repository};
+use bmo_app_call::Answer;
 
 /// The testbed's binary, found on the path where the release's own does not stand.
 pub const TESTBED: &str = "bmo-testbed";
@@ -288,12 +288,12 @@ pub fn outcome(
       );
     }
 
-    return Answer::error(format!("{}\n{}", fill_marks(&said.not_written, &[("unit", unit)]), journal()));
+    return Answer::refusal(format!("{}\n{}", fill_marks(&said.not_written, &[("unit", unit)]), journal()));
   }
 
   let recorded = after.map_or_else(|| said.nothing_recorded.clone(), |record| record.commit.clone());
 
-  Answer::error(format!(
+  Answer::refusal(format!(
     "{}\n{}",
     fill_marks(&said.not_live, &[("unit", unit), ("recorded", &recorded), ("commit", commit.trim())]),
     journal()
@@ -375,7 +375,7 @@ pub fn recorded(
       ],
     );
 
-    return Answer::error(format!("{line}\n{}\n{}", said.journal_heading, journal()));
+    return Answer::refusal(format!("{line}\n{}\n{}", said.journal_heading, journal()));
   }
 
   if let Some(live) = &deployment.contained_in {
@@ -460,7 +460,7 @@ fn follow(
           &contains,
         );
       }
-      Err(why) => return Answer::error(fill_marks(&said.unasked, &[("unit", &unit), ("why", &why)])),
+      Err(why) => return Answer::refusal(fill_marks(&said.unasked, &[("unit", &unit), ("why", &why)])),
     }
   }
 }
@@ -530,11 +530,11 @@ fn attach(repository: &str, commit: &str, places: &DeployPlaces, ground: &Ground
 
   match found {
     Ok(Some(deployment)) => following(Course::of(&record, deployment), None, commit, places),
-    Ok(None) => Start::Answered(Answer::error(fill_marks(
+    Ok(None) => Start::Answered(Answer::refusal(fill_marks(
       &said.attach_none,
       &[("repository", repository), ("commit", commit)],
     ))),
-    Err(why) => Start::Answered(Answer::error(fill_marks(
+    Err(why) => Start::Answered(Answer::refusal(fill_marks(
       &said.attach_unread,
       &[("path", &record.to_string_lossy()), ("why", &why)],
     ))),
@@ -604,7 +604,7 @@ pub fn asked_before(
   let ticket = standing_ticket(repository, asked, places, ground);
   let read = Record::open_file(&record);
   let unread = |why: String| {
-    Answer::error(fill_marks(
+    Answer::refusal(fill_marks(
       &DEPLOY_TOOL.lines.attach_unread,
       &[("path", &record.to_string_lossy()), ("why", &why)],
     ))
@@ -675,7 +675,7 @@ fn not_found(repository: &str, commit: &str, places: &DeployPlaces, ground: &Gro
   match live {
     Some(record) => unchanged(commit, Some(&record), &record.commit, &said.no_unit_named, None),
     None => {
-      Answer::error(fill_marks(&said.taken_up_none, &[("repository", repository), ("commit", commit)]))
+      Answer::refusal(fill_marks(&said.taken_up_none, &[("repository", repository), ("commit", commit)]))
     }
   }
 }
@@ -720,7 +720,7 @@ fn raise(
   let ran = match verb.output() {
     Ok(ran) => ran,
     Err(why) => {
-      return Start::Answered(Answer::error(fill_marks(
+      return Start::Answered(Answer::refusal(fill_marks(
         &said.not_started,
         &[("binary", &ground.testbed.to_string_lossy()), ("why", &why.to_string())],
       )));
@@ -731,7 +731,7 @@ fn raise(
     let said_there =
       what_it_said(&String::from_utf8_lossy(&ran.stdout), &String::from_utf8_lossy(&ran.stderr));
 
-    return Start::Answered(Answer::error(fill_marks(
+    return Start::Answered(Answer::refusal(fill_marks(
       &said.not_raised,
       &[("unit", unit), ("said", &said_there)],
     )));
@@ -750,10 +750,10 @@ pub fn deploy(arguments: &Arguments, ground: &Ground) -> Answer {
 /// The checkout the registry names for the repository and the places its declaration deploys into, or the
 /// refusal saying why there are none.
 pub fn deployed_from(repository: &str, ground: &Ground) -> Result<(Repository, DeployPlaces), Answer> {
-  let registry = registry_path(&ground.data_root(), &ground.env).map_err(Answer::error)?;
-  let repo = find_checkout(repository, &registry, &ground.env).map_err(Answer::error)?;
+  let registry = registry_path(&ground.data_root(), &ground.env).map_err(Answer::refusal)?;
+  let repo = find_checkout(repository, &registry, &ground.env).map_err(Answer::refusal)?;
   let places = DeployPlaces::of(&repo, &ground.env).map_err(|why| {
-    Answer::error(fill_marks(
+    Answer::refusal(fill_marks(
       &DEPLOY_TOOL.lines.no_deploy,
       &[("repository", &repo.name()), ("root", &repo.root.to_string_lossy()), ("why", &why)],
     ))
@@ -836,7 +836,7 @@ pub fn started(
   let ran = match verb.output() {
     Ok(ran) => ran,
     Err(why) => {
-      return Start::Answered(Answer::error(fill_marks(
+      return Start::Answered(Answer::refusal(fill_marks(
         &said.not_started,
         &[("binary", &ground.testbed.to_string_lossy()), ("why", &why.to_string())],
       )));
@@ -847,7 +847,7 @@ pub fn started(
   let code = ran.status.code();
 
   if code == Some(i32::from(REFUSED_EXIT_CODE)) {
-    return Start::Answered(Answer::error(fill_marks(
+    return Start::Answered(Answer::refusal(fill_marks(
       &said.refused,
       &[("said", &what_it_said(&out, &err))],
     )));
@@ -856,7 +856,7 @@ pub fn started(
   if code != Some(0) {
     let code = code.map_or_else(|| said.no_code.clone(), |code| code.to_string());
 
-    return Start::Answered(Answer::error(fill_marks(
+    return Start::Answered(Answer::refusal(fill_marks(
       &said.failed,
       &[("code", &code), ("said", &what_it_said(&out, &err))],
     )));
@@ -866,7 +866,7 @@ pub fn started(
     return Start::Answered(Answer::text(capped(&out)));
   };
   let Some(unit) = unit_of(&out) else {
-    return Start::Answered(Answer::error(fill_marks(
+    return Start::Answered(Answer::refusal(fill_marks(
       &said.no_unit,
       &[("said", &what_it_said(&out, &err))],
     )));

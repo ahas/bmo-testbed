@@ -36,6 +36,8 @@ bmo-text = { path = "../../base/text", default-features = false }
 axum = { version = "0.8.9", features = ["macros", "multipart", "ws"] }
 # The application SDK's service skeleton, a base library: the refusal the HTTP service answers its failures in.
 bmo-app-service = { path = "../../base/app-sdk/crates/service" }
+# The tool host's call protocol, which the hosted deploy tool speaks.
+bmo-app-call = { path = "../../base/app-sdk/crates/call" }
 # The road between units of one machine: the socket beside a port.
 bmo-app-transport = { path = "../../base/app-sdk/crates/transport" }
 # The road checks a service's tests share.

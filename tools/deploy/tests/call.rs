@@ -1,19 +1,22 @@
 //! The request the tool host hands the executable and the answer it reads back (bmo-pocket's
 //! `docs/mcp-host.md`, 「A call」): protocol 1, a call of the one entry, and an answer of text pieces.
 
-use deploy_tool::{Asked, read_handed};
+use deploy_tool::read_handed;
 use serde_json::json;
 
 use crate::stand::{call, env, registry, text, tool};
 
-// "a call is read with its entry and arguments, the record and the sockets beside it passed over"
+// "the record beside a call is read where it stands, and a request without one still reads"
 #[test]
-fn a_call_is_read_with_its_entry_and_arguments() {
+fn a_request_reads_with_or_without_its_record() {
   let request = call(json!({ "repository": "agency", "commit": "abc1234", "why": "Ship it" }));
-  let handed = read_handed(request.to_string().as_bytes()).unwrap();
 
-  assert_eq!(handed.protocol, 1);
-  assert!(matches!(&handed.asked, Asked::Call { entry, .. } if entry == "testbed/deploy"));
+  assert!(read_handed(request.to_string().as_bytes()).unwrap().session.is_some());
+
+  let listed =
+    read_handed(json!({ "protocol": 1, "kind": "resources_list" }).to_string().as_bytes()).unwrap();
+
+  assert_eq!(listed.session, None);
 }
 
 // "a request in another protocol does not read"

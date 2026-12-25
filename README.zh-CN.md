@@ -12,7 +12,7 @@
   HTTP 服务、`mcp` 启动的 harness 插件、托管部署工具以及它们查询的放置端点，构成了它的全部边界
   （`docs/boundary.md`），路由和工具列于 `docs/openapi.json`。
 - **它是上游：** harness 在不运行任何其他东西的情况下，通过它的 MCP 服务器和 `bmo-testbed` 技能把它作为第一个入口。
-- **它不依赖任何其他仓库，** 只有基础库 `bmo-text`、`bmo-console-face`、`bmo-app-service`、`bmo-app-transport`、`bmo-secret-shapes`，以及仅供测试使用的 `bmo-app-testing`
+- **它不依赖任何其他仓库，** 只有基础库 `bmo-text`、`bmo-console-face`、`bmo-app-call`、`bmo-app-service`、`bmo-app-transport`、`bmo-secret-shapes`，以及仅供测试使用的 `bmo-app-testing`
   除外。
 
 ## 文档

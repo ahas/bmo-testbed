@@ -111,7 +111,6 @@ impl Entries {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeployTool {
-  pub protocol: u32,
   pub entries: Entries,
   pub numbers: Numbers,
   pub lines: Lines,

@@ -14,9 +14,9 @@ use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::call::Answer;
 use crate::checkout::same_name;
 use crate::deployment::{Arguments, Ground, Start, asked_before, deployed_from, filled, shaped, start};
+use bmo_app_call::Answer;
 
 /// The arguments `testbed/deploy_waiting`'s schema states.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -149,18 +149,18 @@ fn put_waiting(arguments: &WaitingArguments, since: Option<i64>, ground: &Ground
   let said = &DEPLOY_TOOL.lines;
   let registry = match registry_path(&ground.data_root(), &ground.env) {
     Ok(registry) => registry,
-    Err(why) => return Answer::error(why),
+    Err(why) => return Answer::refusal(why),
   };
   let path = registry.to_string_lossy();
 
   if !registry.exists() {
-    return Answer::error(fill_marks(&said.no_registry, &[("path", &path)]));
+    return Answer::refusal(fill_marks(&said.no_registry, &[("path", &path)]));
   }
 
   let checkouts = match read_registry(&registry, &ground.env) {
     Ok(checkouts) => checkouts,
     Err(fault) => {
-      return Answer::error(fill_marks(&said.registry, &[("path", &path), ("why", &fault.why)]));
+      return Answer::refusal(fill_marks(&said.registry, &[("path", &path), ("why", &fault.why)]));
     }
   };
   let mut names: Vec<String> = Vec::new();
@@ -227,5 +227,5 @@ fn put_waiting(arguments: &WaitingArguments, since: Option<i64>, ground: &Ground
 
   let text = lines.join("\n");
 
-  if is_error { Answer::error(text) } else { Answer::text(text) }
+  if is_error { Answer::refusal(text) } else { Answer::text(text) }
 }
