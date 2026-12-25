@@ -238,8 +238,8 @@ pub struct VerbGround<'a> {
   pub handed: Handed<'a>,
 }
 
-/// What a run came to: the code it ends with, its wait and its time where it ran here or moved there from
-/// this machine's line, and where it ran here, its log and the test run its witness kept.
+/// What a run came to: the code it ends with, its wait and its time where it ran here or waited on both
+/// machines, and where it ran here, its log and the test run its witness kept.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RunOutcome {
   pub code: u8,

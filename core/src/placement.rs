@@ -62,8 +62,8 @@ pub struct SetAsk<'a> {
 /// The code a change check over several checkouts ends with where a placement refuses it.
 pub const SET_REFUSED_EXIT_CODE: u8 = 1;
 
-/// A run that ended elsewhere: its exit code, and its wait and run where it left this machine's line to go
-/// there, both zero otherwise.
+/// A run that ended elsewhere: its exit code, and its wait and run where it waited on this machine too, both
+/// zero otherwise.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EndedThere {
   pub code: u8,

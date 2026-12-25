@@ -409,8 +409,8 @@ flowchart TD
   by name. A line that names a run's log names one that stands: a run whose log went names none.
 - **Every heavy command says how long it waited and how long it ran.**
 - **A caller that wants them written down names a file in `BMO_TESTBED_TIMES`:** every turn taken
-  under it adds one line there: the command, its lane, its wait and its run. A run that left this machine's
-  line for the placed machine adds its line too, its wait lasting until its turn there came. A static check
+  under it adds one line there: the command, its lane, its wait and its run. A run that waits on both
+  machines and goes to the placed one adds its line too, its wait lasting until its turn there came. A static check
   reads its steps' waits back that way.
 - **Every turn taken is remembered by its repository and command,** under `testbed/turn-runs/` in the data
   root, whatever checkout it ran in: what it waited and ran, whether it ran in a short command's seat, and when
