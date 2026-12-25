@@ -54,7 +54,10 @@ pub fn answer(handed: &Handed<Option<Value>>, ground: &Ground) -> Result<Value, 
       arguments,
       first_asked_at,
     } => {
-      let first_asked_at = first_asked_at.map(|at| i64::try_from(at).unwrap_or(i64::MAX));
+      let first_asked_at = first_asked_at
+        .map(i64::try_from)
+        .transpose()
+        .map_err(|why| fill_marks(&said.request, &[("why", &why.to_string())]))?;
       // Who marks a deployment first or cancels one is the session's holder, as its record names it.
       let ground = Ground {
         asker: handed
