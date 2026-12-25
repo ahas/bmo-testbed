@@ -375,8 +375,8 @@
   `allowed`, terms holding a name as part of themselves, set aside first. A finding names the file and the
   line, never the name. Where the variable is unset the check passes and says the names were not checked;
   a list that does not read fails it.
-- **`plugged`:** no code or settings file of the checkout names a service outside the core. A finding names
-  the file, the line and the name.
+- **`plugged`:** no code, settings file or agent instruction of the checkout names a service outside the
+  core. A finding names the file, the line and the name.
   - **The outside names** come from the set the checkout stands in, two folders above its root: each
     `[[repository]]` of `presets.toml` whose folder is under `services/`, `tools/` or `apps/`, and each
     folder there holding a `testbed.toml` or a `tool.toml`, less the repositories `[preset.core]` names in
@@ -387,7 +387,8 @@
   - **A name that is an ordinary word too,** as the policy lists them, is found only as `bmo-<name>` or
     `bmo_<name>`, `service:<name>`, `<NAME>_ADDRESS`, a `<name>/…` path right after a quote, the quoted value of a
     `unit`, `namespace`, `service` or `repository` field or list, and a `bmo/<name>_…` tool inside quotes.
-  - **Unread:** test files, recorded input, installed packages, submodules, Markdown, SQL, lock files,
+  - **Agent instructions** are the Markdown under `prompts/` and `tools/` at the root and every `SKILL.md`.
+  - **Unread:** test files, recorded input, installed packages, submodules, other Markdown, SQL, lock files,
     licences and notices, the language ledger, the generated API document, files marked as generated, and what
     `[check.plugged] except` names; `[check.plugged] allow` takes its texts out first
     (`docs/declaration.md`).

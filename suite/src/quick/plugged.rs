@@ -1,6 +1,6 @@
-//! The plugged check (docs/checks.md, 「The quick checks」): no code or settings file of a core repository
-//! names a service that plugs into the core. The names are read from the set the checkout stands in, so a
-//! new service is caught with no change here.
+//! The plugged check (docs/checks.md, 「The quick checks」): no code, settings file or agent instruction of a
+//! core repository names a service that plugs into the core. The names are read from the set the checkout
+//! stands in, so a new service is caught with no change here.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -158,6 +158,13 @@ fn set_aside(text: String, allowed: &[&str]) -> String {
   })
 }
 
+fn globs(patterns: &[String]) -> Result<Vec<glob::Pattern>, String> {
+  patterns
+    .iter()
+    .map(|one| glob::Pattern::new(one).map_err(|why| why.to_string()))
+    .collect()
+}
+
 /// The check over the checkout at `root`, with what its declaration's `check` table sets aside; an error
 /// where the set's presets file does not read.
 pub fn checkout_plugged_names(root: &Path, check: &Check) -> Result<Plugged, String> {
@@ -180,11 +187,8 @@ pub fn checkout_plugged_names(root: &Path, check: &Check) -> Result<Plugged, Str
   }
 
   let sought = Sought::new(words, &outside_names(words, &presets)?)?;
-  let skipped: Vec<glob::Pattern> = words
-    .skipped
-    .iter()
-    .map(|one| glob::Pattern::new(one).map_err(|why| why.to_string()))
-    .collect::<Result<_, _>>()?;
+  let instructions = globs(&words.instructions)?;
+  let skipped = globs(&words.skipped)?;
   let mut allowed: Vec<&str> = check.plugged.allow.iter().map(|one| one.text.as_str()).collect();
 
   allowed.sort_by_key(|one| std::cmp::Reverse(one.len()));
@@ -192,7 +196,7 @@ pub fn checkout_plugged_names(root: &Path, check: &Check) -> Result<Plugged, Str
   let read = |path: &str| {
     !is_recorded(path)
       && !is_test_file(path)
-      && !skipped.iter().any(|one| one.matches(path))
+      && (instructions.iter().any(|one| one.matches(path)) || !skipped.iter().any(|one| one.matches(path)))
       && !check.plugged.except.iter().any(|one| Path::new(path).starts_with(one))
       && check.language_ledger.as_deref() != Some(Path::new(path))
   };

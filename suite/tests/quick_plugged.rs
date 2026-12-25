@@ -193,6 +193,7 @@ fn what_the_declaration_sets_aside_and_what_is_no_code_is_left_unread() {
       ("testbed.toml", declared),
       ("src/home.rs", "// ~/kept/bmo-node\n// zorblat\n"),
       ("prompts/say.txt", "zorblat\n"),
+      ("prompts/say.md", "zorblat\n"),
       ("tests/a.rs", "zorblat\n"),
       ("docs/a.md", "zorblat\n"),
       ("Cargo.lock", "zorblat\n"),
@@ -204,6 +205,31 @@ fn what_the_declaration_sets_aside_and_what_is_no_code_is_left_unread() {
   assert_eq!(
     checked(&root).lines[1..],
     ["  src/home.rs:2: names zorblat, which is no part of the core"]
+  );
+}
+
+#[test]
+fn the_markdown_an_agent_is_given_is_read_and_other_documents_are_not() {
+  let (_set, root) = set(
+    Some(PRESETS),
+    &[
+      ("SKILL.md", "zorblat\n"),
+      ("docs/a.md", "zorblat\n"),
+      ("prompts/a.md", "zorblat\n"),
+      ("tools/x/manual.md", "zorblat\n"),
+    ],
+  );
+  let mut found = checked(&root).lines.split_off(1);
+
+  found.sort();
+
+  assert_eq!(
+    found,
+    [
+      "  SKILL.md:1: names zorblat, which is no part of the core",
+      "  prompts/a.md:1: names zorblat, which is no part of the core",
+      "  tools/x/manual.md:1: names zorblat, which is no part of the core"
+    ]
   );
 }
 

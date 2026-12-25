@@ -391,6 +391,8 @@ common_forms = [
   # A tool of the service's, inside quotes.
   '''["'`](?:[^"'`\n]*[^A-Za-z0-9"'`\n])?bmo/(?P<name>{word})_''',
 ]
+# The instructions and tool manuals an agent is given, read though `skipped` matches them.
+instructions = ["prompts/**/*.md", "tools/**/*.md", "**/SKILL.md"]
 # Files that are neither code nor settings, or are made from them: documents, lock files, licences and
 # notices, the language ledger, the generated API document and SQL.
 skipped = [
