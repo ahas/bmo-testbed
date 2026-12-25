@@ -385,10 +385,10 @@
   - **A name that is no ordinary word** is found as a word in any case, with `-`, `_`, a space or nothing
     between its parts; anything but an ASCII letter or digit bounds a word.
   - **A name that is an ordinary word too,** as the policy lists them, is found only as `bmo-<name>` or
-    `bmo_<name>`, `service:<name>`, `<NAME>_ADDRESS`, a `<name>/…` path right after a quote, the value of a
+    `bmo_<name>`, `service:<name>`, `<NAME>_ADDRESS`, a `<name>/…` path right after a quote, the quoted value of a
     `unit`, `namespace`, `service` or `repository` field or list, and a `bmo/<name>_…` tool inside quotes.
   - **Unread:** test files, recorded input, installed packages, submodules, Markdown, SQL, lock files,
-    licences, the language ledger, the generated API document, files marked as generated, and what
+    licences and notices, the language ledger, the generated API document, files marked as generated, and what
     `[check.plugged] except` names; `[check.plugged] allow` takes its texts out first
     (`docs/declaration.md`).
 - **`quick` runs every enabled one** and prints a line for each, ending non-zero where any failed.

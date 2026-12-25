@@ -163,7 +163,7 @@ fn a_name_that_is_an_ordinary_word_is_found_only_in_the_forms_that_name_the_serv
     assert_eq!(names_found(line), [format!("1 {name}")], "{line}");
   }
 
-  assert_eq!(names_found("repositories = [\n  \"console\",\n  \"voice\",\n]\n"), ["3 voice"]);
+  assert_eq!(names_found("repositories = [\n  \"console\",\n  # the second\n  \"voice\",\n]\n"), ["4 voice"]);
 
   let passed = [
     "bmo-node-link",
@@ -193,6 +193,7 @@ fn what_the_declaration_sets_aside_and_what_is_no_code_is_left_unread() {
       ("tests/a.rs", "zorblat\n"),
       ("docs/a.md", "zorblat\n"),
       ("Cargo.lock", "zorblat\n"),
+      ("NOTICE", "zorblat\n"),
       ("src/made.ts", "// @generated\nzorblat\n"),
     ],
   );
