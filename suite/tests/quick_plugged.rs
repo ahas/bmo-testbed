@@ -234,6 +234,23 @@ fn the_markdown_an_agent_is_given_is_read_and_other_documents_are_not() {
 }
 
 #[test]
+fn all_the_markdown_of_a_skill_folder_is_read() {
+  let (_set, root) = set(
+    Some(PRESETS),
+    &[
+      ("skills/a/SKILL.md", "plain\n"),
+      ("skills/a/references/deep/x.md", "zorblat\n"),
+      ("skills/b/references/x.md", "zorblat\n"),
+    ],
+  );
+
+  assert_eq!(
+    checked(&root).lines[1..],
+    ["  skills/a/references/deep/x.md:1: names zorblat, which is no part of the core"]
+  );
+}
+
+#[test]
 fn a_path_left_unread_that_does_not_stand_is_a_fault() {
   let declared = "testbed = 0\n[check.plugged]\nexcept = [\"gone\"]\n";
   let (_set, root) = set(Some(PRESETS), &[("testbed.toml", declared)]);

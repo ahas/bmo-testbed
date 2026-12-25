@@ -387,7 +387,8 @@
   - **A name that is an ordinary word too,** as the policy lists them, is found only as `bmo-<name>` or
     `bmo_<name>`, `service:<name>`, `<NAME>_ADDRESS`, a `<name>/…` path right after a quote, the quoted value of a
     `unit`, `namespace`, `service` or `repository` field or list, and a `bmo/<name>_…` tool inside quotes.
-  - **Agent instructions** are the Markdown under `prompts/` and `tools/` at the root and every `SKILL.md`.
+  - **Agent instructions** are the Markdown under `prompts/` and `tools/` at the root, every `SKILL.md`, and all
+    Markdown under a folder below the root that holds one.
   - **Unread:** test files, recorded input, installed packages, submodules, other Markdown, SQL, lock files,
     licences and notices, the language ledger, the generated API document, files marked as generated, and what
     `[check.plugged] except` names; `[check.plugged] allow` takes its texts out first

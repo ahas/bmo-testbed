@@ -165,6 +165,24 @@ fn globs(patterns: &[String]) -> Result<Vec<glob::Pattern>, String> {
     .collect()
 }
 
+// The folders a skill file stands in; the root is none, else every document of the checkout would be one.
+fn skill_folders<'a>(words: &PluggedWords, files: &'a [String]) -> BTreeSet<&'a Path> {
+  files
+    .iter()
+    .map(Path::new)
+    .filter(|path| path.file_name().is_some_and(|name| name == words.skill_file.as_str()))
+    .filter_map(Path::parent)
+    .filter(|folder| !folder.as_os_str().is_empty())
+    .collect()
+}
+
+fn is_skill_document(skills: &BTreeSet<&Path>, path: &str) -> bool {
+  let path = Path::new(path);
+
+  path.extension().is_some_and(|extension| extension == "md")
+    && path.ancestors().skip(1).any(|folder| skills.contains(folder))
+}
+
 /// The check over the checkout at `root`, with what its declaration's `check` table sets aside; an error
 /// where the set's presets file does not read.
 pub fn checkout_plugged_names(root: &Path, check: &Check) -> Result<Plugged, String> {
@@ -193,16 +211,20 @@ pub fn checkout_plugged_names(root: &Path, check: &Check) -> Result<Plugged, Str
 
   allowed.sort_by_key(|one| std::cmp::Reverse(one.len()));
 
+  let files = checkout_own_files(root, |_| true);
+  let skills = skill_folders(words, &files);
   let read = |path: &str| {
     !is_recorded(path)
       && !is_test_file(path)
-      && (instructions.iter().any(|one| one.matches(path)) || !skipped.iter().any(|one| one.matches(path)))
+      && (instructions.iter().any(|one| one.matches(path))
+        || is_skill_document(&skills, path)
+        || !skipped.iter().any(|one| one.matches(path)))
       && !check.plugged.except.iter().any(|one| Path::new(path).starts_with(one))
       && check.language_ledger.as_deref() != Some(Path::new(path))
   };
 
-  for path in checkout_own_files(root, read) {
-    let Some(text) = read_utf8(root, &path) else { continue };
+  for path in files.iter().filter(|path| read(path)) {
+    let Some(text) = read_utf8(root, path) else { continue };
 
     if marked_generated(text.as_bytes()) {
       continue;

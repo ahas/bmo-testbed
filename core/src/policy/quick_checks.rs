@@ -59,6 +59,7 @@ pub struct PluggedWords {
   pub word_form: String,
   pub common_forms: Vec<String>,
   pub instructions: Vec<String>,
+  pub skill_file: String,
   pub skipped: Vec<String>,
 }
 

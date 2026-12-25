@@ -393,6 +393,8 @@ common_forms = [
 ]
 # The instructions and tool manuals an agent is given, read though `skipped` matches them.
 instructions = ["prompts/**/*.md", "tools/**/*.md", "**/SKILL.md"]
+# The file that makes a folder below the root a skill's: all Markdown under it is instructions too.
+skill_file = "SKILL.md"
 # Files that are neither code nor settings, or are made from them: documents, lock files, licences and
 # notices, the language ledger, the generated API document and SQL.
 skipped = [
