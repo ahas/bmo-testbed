@@ -1,7 +1,7 @@
 //! The placed machine's disk and benches: the prune's reading of its free disk against the settings' floor,
 //! sending `placed-disk-low` for each disk below it, as one comes below and again only each due span; the
-//! prune that removes, and a disk refusal just before it passes the run on, sweeping that machine's superseded
-//! benches there, every tree whose place stands nowhere here taken away while standing places and a run's own
+//! prune that is no dry run, and a disk refusal just before it passes the run on, sweeping that machine's
+//! superseded benches there, every tree whose place stands nowhere here taken away while standing places and a run's own
 //! bench stay, a placed run's end, a dry run and a seat refusal sweeping nothing, and the sweep's read of the
 //! compile cache, telling its lack once and again only each due span and forgetting it when the cache is found
 //! again, and telling once a cache that stays broken there.
@@ -97,7 +97,7 @@ fn placed_disk_low_goes_out_as_a_disk_comes_below_its_floor_and_again_only_each_
   assert_eq!(sent(), 3, "below again");
 }
 
-// "A placed machine's superseded benches go when this machine's prune removes ... A run does not wait for the
+// "A placed machine's superseded benches go at this machine's prune ... A run does not wait for the
 // sweep ... every tree under the runs' bench root, or under one repository's folder of the deployments',
 // standing at a place this machine lays trees at whose counterpart no longer stands here is taken away ... A
 // tree a run there could still be reading stands at a checkout or tree that stands here, so the sweep leaves
@@ -197,7 +197,7 @@ fn the_prune_and_no_placed_run_takes_the_benches_whose_places_stand_nowhere_here
 // "neither does one whose disk stands below the settings' free floor: ... one reading below the floor passes the
 // run on, the line saying why naming the disk, its source and its free space ... Where no machine of the order
 // takes the run, it runs where it was started"; "one reading below the floor first sweeps the benches there ...
-// and then passes the run on" and "when this machine's prune removes, and when its disk turns a run away
+// and then passes the run on" and "at this machine's prune, and when its disk turns a run away
 // ... once before the caller passes a run on for a disk there reading below the settings' free floor ... the
 // caller sweeps the bench roots there": the machine that took a run while its disk had room refuses the next
 // one below the floor, and the refusal itself sweeps: the bench of a place that vanished goes while the one

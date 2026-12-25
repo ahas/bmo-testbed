@@ -814,9 +814,7 @@ pub fn prune(args: &PruneArgs) -> u8 {
   let mut answer = prune_in(args, &root, &deployments, &PRUNE.trim_command, ceiling, &hook);
 
   if let Some(machine) = machine {
-    let dry_run = args.dry_run || answer.code == REFUSED_EXIT_CODE;
-
-    answer.out.extend(prune_placed(&machine, &root, dry_run, &hook));
+    answer.out.extend(prune_placed(&machine, &root, args.dry_run, &hook));
   }
 
   answer.print()

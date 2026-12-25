@@ -1755,10 +1755,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   A removal that fails is said on a line and fails nothing. The directory that machine's build root kept
   for a removed bench is then the directory of a checkout that no longer exists, which its prune takes
   away (`docs/deploy.md`, 「The Cargo build directory」).
-- **A placed machine's superseded benches go when this machine's prune removes, and when its disk turns a run
-  away.** A run does not wait for the sweep. Each time the caller's `prune` removes (not on `--dry-run`, with
-  `--all`, or where it is not due or refused), and once before the caller passes a run on for a disk there
-  reading below the settings' free floor (「Placement」), the caller sweeps the bench roots there: every tree
+- **A placed machine's superseded benches go at this machine's prune, and when its disk turns a run away.**
+  A run does not wait for the sweep. Each time the caller's `prune` is due (not on `--dry-run` or with
+  `--all`), and once before the caller passes a run on for a disk there reading below the settings' free floor (「Placement」), the caller sweeps the bench roots there: every tree
   under the runs' bench root, or under one repository's folder of the deployments', standing at a place this
   machine lays trees at whose counterpart no longer stands here is taken away, the trees it took said on a
   line. A slot of the close benches goes whole, and only where none of the repositories under it stands here
