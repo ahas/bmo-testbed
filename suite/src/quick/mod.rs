@@ -19,6 +19,7 @@ pub mod language;
 pub mod layout;
 pub mod names;
 pub mod personal_data;
+pub mod plugged;
 pub mod rules;
 pub mod shared_packages;
 pub mod shared_versions;
@@ -257,6 +258,25 @@ pub fn names_check(repo: &Repository, env: &Env) -> Checked {
   }
 }
 
+/// The outside services' names over the checkout's code and settings; where the set's presets file does not
+/// stand, no name is looked for and the check says so.
+pub fn plugged_check(repo: &Repository) -> Checked {
+  let words = &QUICK_CHECKS.plugged;
+  let name = QuickCheck::Plugged.name();
+
+  match plugged::checkout_plugged_names(&repo.root, &repo.declaration.check) {
+    Ok(found) => {
+      let clean = match &found.unchecked {
+        Some(presets) => fill_marks(&words.unchecked, &[("path", presets)]),
+        None => counted(&words.clean, found.read.paths),
+      };
+
+      Checked::of(name, &found.read.findings, &clean)
+    }
+    Err(why) => Checked::of(name, &[why], ""),
+  }
+}
+
 /// One quick check over the checkout, whether or not the declaration enables it.
 pub fn quick_check(check: QuickCheck, repo: &Repository, env: &Env) -> Checked {
   match check {
@@ -270,6 +290,7 @@ pub fn quick_check(check: QuickCheck, repo: &Repository, env: &Env) -> Checked {
     QuickCheck::PersonalData => personal_data_check(repo),
     QuickCheck::Rules => rules_check(repo),
     QuickCheck::Names => names_check(repo, env),
+    QuickCheck::Plugged => plugged_check(repo),
   }
 }
 

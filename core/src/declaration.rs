@@ -291,6 +291,7 @@ pub enum QuickCheck {
   PersonalData,
   Rules,
   Names,
+  Plugged,
 }
 
 impl QuickCheck {
@@ -307,7 +308,8 @@ impl QuickCheck {
       | Self::SharedVersions
       | Self::PersonalData
       | Self::Rules
-      | Self::Names => None,
+      | Self::Names
+      | Self::Plugged => None,
     }
   }
 
@@ -324,6 +326,7 @@ impl QuickCheck {
       Self::PersonalData => "personal-data",
       Self::Rules => "rules",
       Self::Names => "names",
+      Self::Plugged => "plugged",
     }
   }
 }
@@ -353,6 +356,9 @@ pub struct Check {
   /// is none.
   #[serde(default)]
   pub personal_data_allowed: Vec<String>,
+  /// `[check.plugged]`, what the `plugged` check sets aside.
+  #[serde(default)]
+  pub plugged: Plugged,
   /// The same upstream repositories as the top level, for a declaration that keeps its dependency words
   /// together; a declaration naming both adds them.
   #[serde(default)]
@@ -383,6 +389,26 @@ impl Default for Check {
   fn default() -> Self {
     empty()
   }
+}
+
+/// `[check.plugged]`: what the `plugged` check sets aside in this repository.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Plugged {
+  /// Texts taken out of a file before a name is looked for in it.
+  #[serde(default)]
+  pub allow: Vec<Allowance>,
+  /// The files and folders the check leaves unread, from the repository's root.
+  #[serde(default)]
+  pub except: Vec<PathBuf>,
+}
+
+/// One text `plugged` lets stand, and why.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Allowance {
+  pub text: String,
+  pub why: String,
 }
 
 /// `[[check.rule]]`: one code rule read off the files alone.
@@ -823,6 +849,18 @@ impl Declaration {
           &[("name", QuickCheck::SharedVersions.name()), ("input", "shared_versions.repository")],
         ),
       ));
+    }
+
+    for allowance in &self.check.plugged.allow {
+      if allowance.text.is_empty() {
+        return Some(("check.plugged.allow", why.empty_allowance.clone()));
+      }
+
+      if allowance.why.trim().is_empty() {
+        let said = fill_marks(&why.no_allowance_reason, &[("text", &allowance.text)]);
+
+        return Some(("check.plugged.allow", said));
+      }
     }
 
     if let Some(broken) = self.broken_rule() {

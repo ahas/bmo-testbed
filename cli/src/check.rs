@@ -1076,6 +1076,7 @@ pub fn checked_part(part: CheckPart, repo: &Repository, env: &Env, base: &Path) 
     CheckPart::PersonalData => QuickCheck::PersonalData,
     CheckPart::Rules => QuickCheck::Rules,
     CheckPart::Names => QuickCheck::Names,
+    CheckPart::Plugged => QuickCheck::Plugged,
     CheckPart::SharedVersions { .. } => QuickCheck::SharedVersions,
     CheckPart::Dashes { .. } => QuickCheck::Dashes,
   };

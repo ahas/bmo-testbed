@@ -26,7 +26,7 @@ fn line_count(bytes: &[u8]) -> usize {
   bytes.split_inclusive(|byte| *byte == b'\n').count()
 }
 
-fn marked_generated(bytes: &[u8]) -> bool {
+pub(crate) fn marked_generated(bytes: &[u8]) -> bool {
   let left_out = &MEASURES.left_out;
 
   bytes.split_inclusive(|byte| *byte == b'\n').take(left_out.head_lines).any(|line| {

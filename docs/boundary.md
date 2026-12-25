@@ -545,7 +545,7 @@ bmo-testbed check --checkout <path>[@<rev>]… [--whole] [--leave-browser] [--lo
 bmo-testbed check quick [--language]
 bmo-testbed check quick --all [--since <commit>]
 bmo-testbed check static [--since <commit>]
-bmo-testbed check wording|layout|dependencies|cargo-profile|personal-data|rules|names|shared-versions
+bmo-testbed check wording|layout|dependencies|cargo-profile|personal-data|rules|names|plugged|shared-versions
 bmo-testbed check shared-versions --report
 bmo-testbed check language [--kinds] [--settle] [<prefix>]
 bmo-testbed check dashes <file…> [--write]

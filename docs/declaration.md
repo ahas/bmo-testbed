@@ -16,7 +16,7 @@
 - **What keys ask of each other is held as the file is read,** and a declaration breaking it is
   refused naming the key: a language or a quick check the testbed has no member for, a quick check
   without the input it reads, an exception to the shared versions naming neither a line nor a version or
-  with no reason, a format toolchain that is not one name, a deploy root without its data root, a test
+  with no reason, a text `plugged` lets stand that is empty or has no reason, a format toolchain that is not one name, a deploy root without its data root, a test
   database naming only one of its migrations and its migrate command, a silence limit of no seconds, a
   `[[test.reads]]` table naming no test file or no path, and two steps of one table under the same id.
   Whether a path exists is asked by the verb that reads it, not here.
@@ -90,7 +90,7 @@ inside one directory and `**` crosses them.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `quick` | list of strings | `[]` | The quick checks run: any of `wording`, `dashes`, `language` (or `korean`, the same check), `layout`, `dependencies`, `cargo-profile`, `shared-versions`, `personal-data`, `rules` (which needs a `[[check.rule]]`), `names` |
+| `quick` | list of strings | `[]` | The quick checks run: any of `wording`, `dashes`, `language` (or `korean`, the same check), `layout`, `dependencies`, `cargo-profile`, `shared-versions`, `personal-data`, `rules` (which needs a `[[check.rule]]`), `names`, `plugged` |
 | `wording_document` | path | none | The document holding the banned terms and their allowed uses; required by `wording` |
 | `wording_files` | list of globs | every file | The files `wording` holds to the document |
 | `personal_data_allowed` | list of strings | `[]` | What `personal-data` lets stand in this repository: a finding whose matched text holds one of these is none |
@@ -159,6 +159,15 @@ does not read, are refused.
 | `except` | list of globs | `[]` | The files among them the rule leaves alone |
 | `line` | string | none | A regular expression no line of the files may match; a rule with none refuses the files themselves |
 | `why` | string | required | How a fault is mended, said with each finding |
+
+### `[check.plugged]`: what the `plugged` check sets aside
+
+Read by the `plugged` quick check (`docs/checks.md`, 「The quick checks」).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `allow` | list of tables | `[]` | Each a `text` taken out of every file before a name is looked for, and `why` it stands, in English; both required and neither empty |
+| `except` | list of paths | `[]` | The files and folders left unread; a path that does not stand is a fault |
 
 ### `[[check.step]]`: one static step each, in order
 

@@ -24,6 +24,21 @@ fn declared(rest: &str) -> String {
   format!("testbed = {}\n{rest}", own_major())
 }
 
+#[test]
+fn a_text_plugged_lets_stand_needs_its_reason() {
+  let why = refused(&declared("[check.plugged]\nallow = [{ text = \"held\", why = \" \" }]\n"));
+
+  assert!(why.contains("held") && why.contains("gives no reason"), "{why}");
+
+  let missing = refused(&declared("[check.plugged]\nallow = [{ text = \"held\" }]\n"));
+
+  assert!(missing.contains("why"), "{missing}");
+
+  let empty = refused(&declared("[check.plugged]\nallow = [{ text = \"\", why = \"x\" }]\n"));
+
+  assert!(empty.contains("empty"), "{empty}");
+}
+
 fn checkout() -> tempfile::TempDir {
   let dir = tempfile::tempdir().unwrap();
   let made = Command::new("git")

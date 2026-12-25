@@ -187,7 +187,7 @@ check = """
 usage: {verb} check [--since <commit> | <file…>] [--log <path>] [--json]
        {verb} check --checkout <path>[@<rev>]… [--log <path>] [--json]
        {verb} check quick | wording | layout | dependencies | cargo-profile | personal-data | shared-versions
-       {verb} check rules | names
+       {verb} check rules | names | plugged
        {verb} check quick --all [--since <commit>]
        {verb} check static [--since <commit>]
        {verb} check shared-versions --report
@@ -220,7 +220,7 @@ quick         every quick check the declaration enables; with --all the close's 
 static        the static check a deployment's gate passes, alone: the quick checks, the declared
               steps the change since --since reaches, then the workspace's formatting and lints; no
               test runs
-wording, layout, dependencies, cargo-profile, personal-data, rules, names, shared-versions, language
+wording, layout, dependencies, cargo-profile, personal-data, rules, names, plugged, shared-versions, language
               that check alone
 shared-versions --report  every checkout of the machine's registry held to the shared versions, each
               with its own exceptions, a line each; changes nothing

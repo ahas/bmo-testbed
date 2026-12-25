@@ -74,6 +74,9 @@ bad_line = "the rule {id} reads lines for \"{pattern}\", which is no regular exp
 # {name} is the crate an exception to the shared versions is for.
 no_reason = "the exception for {name} gives no reason"
 empty_exception = "the exception for {name} names neither the line written instead nor the versions locked instead"
+# A text `plugged` is told to let stand: {text} is that text.
+empty_allowance = "an allowed text is empty"
+no_allowance_reason = "the allowed text {text} gives no reason"
 # The console's ready read: how the verb is to be told the console answers.
 no_ready = "the console names how it answers ready: ready_url or ready_port"
 two_ready = "the console names one way to answer ready, ready_url or ready_port, not both"

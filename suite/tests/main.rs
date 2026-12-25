@@ -24,6 +24,7 @@ mod quick_language;
 mod quick_layout;
 mod quick_names;
 mod quick_personal_data;
+mod quick_plugged;
 mod quick_rules;
 mod quick_shared_versions;
 mod quick_source;

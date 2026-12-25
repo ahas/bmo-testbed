@@ -347,3 +347,53 @@ unchecked = "{variable} names no list; the names were not checked"
 hit = "{path}:{line}: a listed name"
 # The reader's own account would quote the list, so only the line it stopped at is said.
 not_list = "{path}:{line}: does not read as a list of names"
+
+[plugged]
+clean = "no outside service is named over {count} files"
+unchecked = "{path} does not stand, so no outside name was checked"
+# {name} is the outside service's name a line of {path} holds.
+hit = "{path}:{line}: names {name}, which is no part of the core"
+gone = "except names {path}, which does not stand"
+not_presets = "{path} does not read as a presets file: {why}"
+# The set's presets file, in the folder two above the checkout's root. The outside names are read from it and
+# from the folders beside it.
+presets = "presets.toml"
+# The preset whose repositories are the core, whose names are no outside name.
+core_preset = "core"
+# The set's folders whose repositories are outside services, and the files that make a folder of one of them
+# a service or a tool though the presets list no row for it.
+folders = ["services", "tools", "apps"]
+manifests = ["testbed.toml", "tool.toml"]
+# Taken off the front of a repository's name.
+prefix = "bmo-"
+# Names that are ordinary words too, found only in the forms of `common_forms`. A name not listed is found
+# as a word wherever it stands, so a new service is never passed over in silence.
+common = [
+  "approval", "artifact", "calendar", "drive", "ear", "eye", "face", "house", "mail", "news", "node", "note",
+  "paint", "project", "release", "remote", "research", "review", "schedule", "site", "song", "update", "voice",
+  "work", "writer",
+]
+# Each form is a regular expression read over a whole file, whose group `name` is the name found.
+# {loose} is the name in any case with `-`, `_`, a space or nothing between its parts.
+word_form = '(?im)(?:^|[^a-z0-9])(?P<name>{loose})(?:$|[^a-z0-9])'
+# {word} is the name as it is written, {upper} as an environment variable writes it.
+common_forms = [
+  # A repository's name.
+  '(?m)(?:^|[^A-Za-z0-9_-])bmo[-_](?P<name>{word})(?:$|[^A-Za-z0-9_-])',
+  # A service's subject.
+  '(?m)(?:^|[^A-Za-z0-9])service:(?P<name>{word})(?:$|[^A-Za-z0-9_-])',
+  # The variable holding a service's address.
+  '(?m)(?:^|[^A-Za-z0-9])(?P<name>{upper})_ADDRESS(?:$|[^A-Za-z0-9])',
+  # A path or a tool under the service's namespace, right after a quote.
+  '''["'`](?P<name>{word})/[A-Za-z]''',
+  # The value of a field naming a unit, a namespace, a service or a repository, or one of its list.
+  '''(?m)(?:^|[^A-Za-z0-9_-])(?:units?|namespaces?|services?|repository|repositories)["']?\s*[:=]\s*(?:\[\s*(?:["'`][^"'`\n]*["'`]\s*,\s*)*)?["'`](?P<name>{word})["'`]''',
+  # A tool of the service's, inside quotes.
+  '''["'`](?:[^"'`\n]*[^A-Za-z0-9"'`\n])?bmo/(?P<name>{word})_''',
+]
+# Files that are neither code nor settings, or are made from them: documents, lock files, licences, the
+# language ledger, the generated API document and SQL.
+skipped = [
+  "**/*.md", "**/*.sql", "**/*.lock", "**/bun.lockb", "**/package-lock.json", "**/pnpm-lock.yaml", "**/go.sum",
+  "**/LICENSE*", "**/language-ledger.json", "**/openapi*.json",
+]

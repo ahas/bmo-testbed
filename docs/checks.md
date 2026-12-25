@@ -375,6 +375,22 @@
   `allowed`, terms holding a name as part of themselves, set aside first. A finding names the file and the
   line, never the name. Where the variable is unset the check passes and says the names were not checked;
   a list that does not read fails it.
+- **`plugged`:** no code or settings file of the checkout names a service outside the core. A finding names
+  the file, the line and the name.
+  - **The outside names** come from the set the checkout stands in, two folders above its root: each
+    `[[repository]]` of `presets.toml` whose folder is under `services/`, `tools/` or `apps/`, and each
+    folder there holding a `testbed.toml` or a `tool.toml`, less the repositories `[preset.core]` names in
+    `units` and `clone`, each without its `bmo-`. A new service is caught with no change to the check. Where
+    no `presets.toml` stands there, the check passes and says no name was checked.
+  - **A name that is no ordinary word** is found as a word in any case, with `-`, `_`, a space or nothing
+    between its parts; anything but an ASCII letter or digit bounds a word.
+  - **A name that is an ordinary word too,** as the policy lists them, is found only as `bmo-<name>` or
+    `bmo_<name>`, `service:<name>`, `<NAME>_ADDRESS`, a `<name>/…` path right after a quote, the value of a
+    `unit`, `namespace`, `service` or `repository` field or list, and a `bmo/<name>_…` tool inside quotes.
+  - **Unread:** test files, recorded input, installed packages, submodules, Markdown, SQL, lock files,
+    licences, the language ledger, the generated API document, files marked as generated, and what
+    `[check.plugged] except` names; `[check.plugged] allow` takes its texts out first
+    (`docs/declaration.md`).
 - **`quick` runs every enabled one** and prints a line for each, ending non-zero where any failed.
 
 ## The close's pre-check: `check quick --all`

@@ -671,6 +671,8 @@ pub enum CheckPart {
   Rules,
   /// The names the list `BMO_NAMES_LIST` names, held out of every file.
   Names,
+  /// The names of the services outside the core, held out of code and settings.
+  Plugged,
   /// The manifests and locks held to the shared versions; `--report` holds every checkout of the
   /// machine's registry to them instead.
   SharedVersions {
@@ -917,6 +919,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     "personal-data",
     "rules",
     "names",
+    "plugged",
     "shared-versions",
     "language",
     "dashes",

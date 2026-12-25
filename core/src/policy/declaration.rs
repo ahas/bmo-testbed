@@ -85,6 +85,8 @@ pub struct WhyWords {
   pub bad_line: String,
   pub no_reason: String,
   pub empty_exception: String,
+  pub empty_allowance: String,
+  pub no_allowance_reason: String,
   pub no_ready: String,
   pub two_ready: String,
   pub zero_port: String,

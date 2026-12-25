@@ -21,6 +21,7 @@ pub struct QuickChecks {
   pub personal_data: PersonalDataWords,
   pub rules: RulesWords,
   pub names: NamesWords,
+  pub plugged: PluggedWords,
 }
 
 #[derive(Debug, Deserialize)]
@@ -39,6 +40,25 @@ pub struct NamesWords {
   pub unchecked: String,
   pub hit: String,
   pub not_list: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluggedWords {
+  pub clean: String,
+  pub unchecked: String,
+  pub hit: String,
+  pub gone: String,
+  pub not_presets: String,
+  pub presets: String,
+  pub core_preset: String,
+  pub folders: Vec<String>,
+  pub manifests: Vec<String>,
+  pub prefix: String,
+  pub common: Vec<String>,
+  pub word_form: String,
+  pub common_forms: Vec<String>,
+  pub skipped: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
