@@ -478,6 +478,20 @@ impl Both {
     serde_json::from_slice::<Value>(&text).ok()?["seen"]["asked_at"].as_i64()
   }
 
+  // How long the run has stood in this machine's line, over two looks at the placed machine.
+  fn waited_here_for_two_looks(&self) -> Duration {
+    until(
+      "waiting here",
+      || !read_queue(&self.here_lock()).waiting.is_empty(),
+      Duration::from_secs(60),
+    );
+
+    let stood = Instant::now();
+
+    self.looks_again();
+    stood.elapsed()
+  }
+
   // Waited until the placed machine has been asked twice more, so one look was acted on in full.
   pub(super) fn looks_again(&self) {
     for _ in 0..2 {
@@ -492,6 +506,16 @@ impl Both {
 
     fill_marks(&LANES.placed.running, &[("machine", "machine-2"), ("bench", &bench.to_string_lossy())])
   }
+}
+
+// The one wait and run written for a moved run: its wait no shorter than the one seen here.
+fn assert_one_time(file: &Path, command: &str, waited: Duration) {
+  let times = read_turn_times(file);
+
+  assert_eq!(times.len(), 1, "{times:?}");
+  assert_eq!(times[0].command, command);
+  assert!(times[0].waited_seconds >= waited.as_secs_f64(), "{times:?}");
+  assert!(times[0].ran_seconds > 0.0, "{times:?}");
 }
 
 // The stand-in `ssh` with the far side's turns at a lock of their own, `first` run on each line before it.
@@ -526,6 +550,33 @@ fn a_run_waiting_here_moves_once_the_placed_machine_has_a_seat_and_runs_there_on
   assert!(done.err.contains(&both.running_there()), "{}", done.err);
   assert_eq!(both.ran_lines(), 1);
   assert!(both.dir.join("bench/gone").exists(), "the moved run waited on a sweep: {}", done.err);
+}
+
+// "a moved run's `--json` answer holds the wait it had here and its run there apart"
+#[test]
+fn a_moved_run_answers_its_wait_and_its_run_under_json() {
+  let both = Both::new([&LANES.placed.here, "machine-2"], &far_apart(""));
+  let here = holding(&both.here_lock(), Lane::Wide);
+  let far = holding(&both.far_lock(), Lane::Wide);
+  let run = testbed(&both.repo, &both.dir, &["run", "--json", "--adapter", "plain", "--", "true"])
+    .env("HOME", &both.dir)
+    .env("BMO_TESTBED_SEATS", "1")
+    .env(MOVE_PACE_VARIABLE, "50")
+    .spawn()
+    .expect("the binary starts");
+  let waited = both.waited_here_for_two_looks();
+
+  drop(far);
+
+  let done = finished(run);
+
+  drop(here);
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+
+  let answer: Value = serde_json::from_str(done.out.lines().last().unwrap()).unwrap();
+
+  assert!(answer["waitedMs"].as_i64().unwrap() >= waited.as_millis() as i64, "{answer}");
+  assert!(answer["spentMs"].as_i64().unwrap() > 0, "{answer}");
 }
 
 // "the run stays where the placed machine's memory is short of what it needs"
@@ -613,7 +664,16 @@ fn a_run_whose_connection_breaks_after_it_went_runs_here_once() {
   let both = Both::new(["machine-2", &LANES.placed.here], &breaks);
   // The seat here is held until the connection has broken, so the run goes there first.
   let here = holding(&both.here_lock(), Lane::Wide);
-  let run = both.start(&both.marking(), "0");
+  let times = both.dir.join("times");
+  let run =
+    testbed(&both.repo, &both.dir, &["run", "--adapter", "plain", "--", "sh", "-c", &both.marking()])
+      .env("HOME", &both.dir)
+      .env("BMO_TESTBED_SEATS", "1")
+      .env("BMO_TESTBED_SEAT_FREE_GB", "0")
+      .env("BMO_TESTBED_TIMES", &times)
+      .env(MOVE_PACE_VARIABLE, "50")
+      .spawn()
+      .expect("the binary starts");
 
   until("the connection broken", || both.dir.join("broke").exists(), Duration::from_secs(60));
   drop(here);
@@ -626,6 +686,8 @@ fn a_run_whose_connection_breaks_after_it_went_runs_here_once() {
 
   assert!(done.err.contains(&broke), "{}", done.err);
   assert_eq!(both.ran_lines(), 1);
+  // The lost run there and the run here each leave their own.
+  assert_eq!(read_turn_times(&times).len(), 2);
 }
 
 // "a run whose checkout holds a file `local_files` names is not moved"
@@ -689,7 +751,8 @@ fn a_placed_machine_whose_answer_does_not_read_is_rested_before_it_is_asked_agai
 // "a run that moved ends on the far side's code and prints no result of its own", a compiling Cargo command
 #[test]
 fn a_cargo_command_waiting_here_moves_and_answers_for_the_far_run_alone() {
-  let both = Both::new([&LANES.placed.here, "machine-2"], &far_apart(""));
+  let both = Both::new([&LANES.placed.here, "machine-2"], &far_apart("unset BMO_TESTBED_TIMES"));
+  let times = both.dir.join("times");
 
   std::fs::create_dir_all(both.repo.join("src")).unwrap();
   std::fs::write(
@@ -706,11 +769,12 @@ fn a_cargo_command_waiting_here_moves_and_answers_for_the_far_run_alone() {
   command
     .env("HOME", &both.dir)
     .env("BMO_TESTBED_SEATS", "1")
+    .env("BMO_TESTBED_TIMES", &times)
     .env(MOVE_PACE_VARIABLE, "50");
 
   let run = with_toolchain(&mut command).spawn().expect("the binary starts");
+  let waited = both.waited_here_for_two_looks();
 
-  both.looks_again();
   drop(far);
 
   let done = finished(run);
@@ -720,14 +784,16 @@ fn a_cargo_command_waiting_here_moves_and_answers_for_the_far_run_alone() {
   assert_eq!(done.code, 101, "{}\n{}", done.out, done.err);
   assert!(done.err.contains("running on machine-2"), "{}", done.err);
   assert_eq!(done.err.matches("cargo check waited").count(), 1, "{}", done.err);
+  assert_one_time(&times, "cargo check", waited);
 }
 
 // "a step moves and runs there once, its code coming back, and the words handed over hold no address of this
 // machine's database server"
 #[test]
 fn a_step_waiting_here_moves_and_is_handed_the_database_server_of_the_machine_it_runs_on() {
-  let far =
-    far_apart("export BMO_TEST_POSTGRES=far-server\nprintf '%s\\n' \"$*\" >> \"$BMO_DATA_DIR/lines\"");
+  let far = far_apart(
+    "unset BMO_TESTBED_TIMES; export BMO_TEST_POSTGRES=far-server\nprintf '%s\\n' \"$*\" >> \"$BMO_DATA_DIR/lines\"",
+  );
   let both = Both::new([&LANES.placed.here, "machine-2"], &far);
   let here = holding(&both.here_lock(), Lane::Wide);
   let far = holding(&both.far_lock(), Lane::Wide);
@@ -740,11 +806,13 @@ fn a_step_waiting_here_moves_and_is_handed_the_database_server_of_the_machine_it
   .env("HOME", &both.dir)
   .env("BMO_TESTBED_SEATS", "1")
   .env("BMO_TEST_POSTGRES", "here-server")
+  .env("BMO_TESTBED_TIMES", both.dir.join("times"))
   .env(MOVE_PACE_VARIABLE, "50")
   .spawn()
   .expect("the binary starts");
 
-  both.looks_again();
+  let waited = both.waited_here_for_two_looks();
+
   drop(far);
 
   let done = finished(run);
@@ -756,6 +824,7 @@ fn a_step_waiting_here_moves_and_is_handed_the_database_server_of_the_machine_it
   assert_eq!(std::fs::read_to_string(both.marker()).unwrap(), "far-server\n");
   assert!(handed.contains(" step ") && handed.contains("--database"), "{handed}");
   assert!(!handed.contains("here-server"), "{handed}");
+  assert_one_time(&both.dir.join("times"), "a-step", waited);
 }
 
 // "a moved Cargo command is handed the database server of the machine it runs on, never this one's"

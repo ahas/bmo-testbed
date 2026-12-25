@@ -11,14 +11,15 @@ use std::time::{Duration, Instant};
 
 use bmo_testbed_core::memory_gate::PeakRecord;
 use bmo_testbed_core::placement::{
-  PlaceAsk, PlacedRun, lane_closed, lane_takes, read_placed, takes_short_run,
+  EndedThere, PlaceAsk, PlacedRun, lane_closed, lane_takes, read_placed, takes_short_run,
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  Env, Race, Side, TurnEntry, leading_number, lock_path, read_queue, seat_free_bytes, short_lock_path,
+  Env, Race, Side, TurnEntry, leading_number, lock_path, read_queue, record_turn_times, seat_free_bytes,
+  short_lock_path,
 };
 
 use super::bench::{git, kept_outside_copy, place_in_checkout};
@@ -71,13 +72,15 @@ impl MachinePlacement {
   }
 
   /// The run waited for on both machines: `here` stands it in this machine's line, under the race it is handed,
-  /// on the calling thread. The code it ended with there, or none where `here` ran it.
-  pub(super) fn moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<u8> {
+  /// on the calling thread. How it ended there, or none where `here` ran it. A run that went there has its
+  /// wait, up to when it was settled for there, and its run written for whoever times it.
+  pub(super) fn moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
     if kept_outside_copy(ask) {
       here(&Race::default());
       return None;
     }
 
+    let started = Instant::now();
     let race = Race::default();
     let pace = Pace::of(ask.env);
     // A short run a short command's seat here takes now is not sent off before it stands.
@@ -98,11 +101,27 @@ impl MachinePlacement {
       mover.join().unwrap_or(Raced::Stayed)
     });
 
-    match went {
-      _ if race.side() == Some(Side::Here) => None,
-      Raced::Ended(code) => Some(code),
+    if race.side() == Some(Side::Here) {
+      return None;
+    }
+
+    let times = race.settled_at().filter(|_| went != Raced::Stayed).map(|settled| {
+      let waited = settled.duration_since(started).as_secs_f64();
+      let ran = settled.elapsed().as_secs_f64();
+      let name = ask.turn.map_or_else(|| ask.command.join(" "), str::to_owned);
+
+      record_turn_times(ask.env, &name, ask.lane, waited, ran);
+      (waited, ran)
+    });
+
+    match (went, times) {
+      (Raced::Ended(code), Some((waited_seconds, ran_seconds))) => Some(EndedThere {
+        code,
+        waited_seconds,
+        ran_seconds,
+      }),
       // The connection broke under it there, so it starts again from its beginning here.
-      Raced::Broken | Raced::Stayed => {
+      _ => {
         here(&Race::default());
         None
       }

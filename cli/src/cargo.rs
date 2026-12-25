@@ -70,7 +70,7 @@ pub fn cargo(words: &[String]) -> u8 {
     let ended =
       placement_of(&env, &root).place_moving(&ask, &mut |race| ran = run_cargo_moving(&root, words, race));
 
-    return ended.unwrap_or(ran);
+    return ended.map_or(ran, |there| there.code);
   }
 
   run_cargo(&root, words)

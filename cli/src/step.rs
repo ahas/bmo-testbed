@@ -1,13 +1,11 @@
 //! `step`: one step of a change check that waits for a lane's turn, run at the checkout's top as the check runs
 //! it, on whichever machine has a seat for it first (docs/boundary.md, 「`step`」).
 
-use std::time::Instant;
-
 use bmo_testbed_core::placement::{PlaceAsk, runs_here};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, Side, process_env, record_turn_times};
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, process_env, record_turn_times};
 use bmo_testbed_suite::check::{DATABASE_VARIABLE, step_words};
 use bmo_testbed_suite::static_check::{CheckStep, TimedRun, spawn_step_moving};
 use bmo_testbed_suite::test_server::{test_postgres, test_server_settled};
@@ -43,9 +41,7 @@ pub fn step(args: StepArgs) -> u8 {
   let words: Vec<String> =
     std::iter::once(BINARY.to_owned()).chain(step_words(&step, &args.name, lane)).collect();
   let movable = !names_this_machine(&step, &env);
-  let started = Instant::now();
   let mut done: Option<TimedRun> = None;
-  let mut moved_after = None;
   let mut here = |race: &Race| {
     if args.database {
       if let Err(why) = test_server_settled() {
@@ -57,10 +53,6 @@ pub fn step(args: StepArgs) -> u8 {
     }
 
     done = Some(spawn_step_moving(&root, &step, &Stop::default(), race));
-
-    if race.side() == Some(Side::There) {
-      moved_after = Some(started.elapsed().as_secs_f64());
-    }
   };
   let elsewhere = if runs_here(&env) || !movable {
     here(&Race::default());
@@ -86,13 +78,8 @@ pub fn step(args: StepArgs) -> u8 {
     }
   };
 
-  if let Some(code) = elsewhere {
-    let seconds = started.elapsed().as_secs_f64();
-    let waited = moved_after.unwrap_or(0.0);
-
-    record_turn_times(&env, &args.name, lane, waited, seconds - waited);
-
-    return code;
+  if let Some(there) = elsewhere {
+    return there.code;
   }
 
   let Some(done) = done else { return NOT_RUN_EXIT_CODE };

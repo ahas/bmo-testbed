@@ -12,7 +12,7 @@ use std::mem::discriminant;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -532,16 +532,21 @@ pub enum Side {
 
 /// Which side such a run runs on, settled once for both.
 #[derive(Clone, Debug, Default)]
-pub struct Race(Arc<OnceLock<Side>>);
+pub struct Race(Arc<OnceLock<(Side, Instant)>>);
 
 impl Race {
   /// Settles the run for `side` where nothing has yet; whether it is that side's.
   pub fn claim(&self, side: Side) -> bool {
-    *self.0.get_or_init(|| side) == side
+    self.0.get_or_init(|| (side, Instant::now())).0 == side
   }
 
   pub fn side(&self) -> Option<Side> {
-    self.0.get().copied()
+    self.0.get().map(|(side, _)| *side)
+  }
+
+  /// When the run was settled for a side.
+  pub fn settled_at(&self) -> Option<Instant> {
+    self.0.get().map(|(_, at)| *at)
   }
 }
 

@@ -98,11 +98,11 @@ pub fn suite(args: SuiteArgs) -> u8 {
       begun: None,
     };
 
-    if let Some(code) = placement_of(&env, &repo.root).place_moving(&place, &mut here) {
+    if let Some(there) = placement_of(&env, &repo.root).place_moving(&place, &mut here) {
       if args.json {
-        println!("{}", command_run(code, None, 0.0, 0.0, None));
+        println!("{}", command_run(there.code, None, there.waited_seconds, there.ran_seconds, None));
       }
-      return code;
+      return there.code;
     }
   }
 

@@ -17,8 +17,8 @@ use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::missing::MACHINE_VARIABLE;
 use bmo_testbed_core::placement::{
-  Closed, Fill, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, Placement, SetAsk, lane_closed, lane_taken,
-  lane_takes, machine_loaded, takes_short_run,
+  Closed, EndedThere, Fill, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, Placement, SetAsk, lane_closed,
+  lane_taken, lane_takes, machine_loaded, takes_short_run,
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -1677,12 +1677,12 @@ impl Placement for MachinePlacement {
     self.settings.set_steps_move()
   }
 
-  fn place_moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<u8> {
+  fn place_moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
     if self.waits_on_both() {
       return self.moving(ask, here);
     }
 
-    let ended = self.place(ask);
+    let ended = self.place(ask).map(EndedThere::untimed);
 
     if ended.is_none() {
       here(&Race::default());

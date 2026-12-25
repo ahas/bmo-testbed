@@ -153,7 +153,7 @@ bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [-
   its exit code too, and it ends by the signal that ended the command where one did. Its wait for a turn and
   its run are written into the file `BMO_TESTBED_TIMES` names.
 - While it waits it may move to the placed machine as a `run` does, and runs there as this verb on the same
-  words. **`--database` hands the command the address of the suite's database server of the machine it runs
+  words. Its wait and run are then those a moved run has (「The environment」, `BMO_TESTBED_TIMES`). **`--database` hands the command the address of the suite's database server of the machine it runs
   on,** started there first, as `BMO_TEST_POSTGRES`; an address is never among the words.
 - A command or a `--env` value naming an absolute path, or a path under this machine's home, stays here.
 
@@ -1084,7 +1084,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_NEXT` | the turn | `1` stands the caller next after the front |
 | `BMO_TESTBED_HEARD` | the turn | Set by a holder watching its command for silence: a file of its own. A watch under it touches the file while its own command writes, which the holder counts as its command writing |
 | `BMO_TESTBED_WAIT_WRITER_MS` | `wait log` | How often it looks for the log's writer, in milliseconds, over the wait policy's; anything that is not a whole number means the policy's |
-| `BMO_TESTBED_TIMES` | the turn | A file each turn taken adds a line to: the command, its lane, its wait and its run |
+| `BMO_TESTBED_TIMES` | the turn | A file each turn taken adds a line to: the command, its lane, its wait and its run. A run that left this machine's line for the placed machine adds one too, its wait lasting until its turn there came and its run the rest |
 | `BMO_TEST_PARALLEL` | the turn, the suite | The wide lane's width; set by the turn for a language's runner, to the holder's share |
 | `CLAUDE_PID` | the turn, `deploy`, `install` | The process of the harness whose call the caller runs in: a caller with one is inside a harness's call, its holder is watched, and `deploy` refuses it; `install` hands a first deployment on without it (`docs/install.md`, 「Deploying」) |
 | `BMO_INDEX` | `install` | The index checkout, where `--index` names none |
@@ -1396,7 +1396,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   `exitCode`, `logPath` (the absolute path of the log here: for a run placed elsewhere the copy brought
   here, and empty where it could not be brought),
   `waitedMs`, `spentMs`, and `testRunId` (the test run it wrote, or null for a check or a run placed
-  elsewhere).
+  elsewhere). A run that moved from this machine's line to the placed machine answers its wait and its run as
+  `BMO_TESTBED_TIMES` has them; any other run placed elsewhere answers 0 for both.
 
 ### The event stream
 

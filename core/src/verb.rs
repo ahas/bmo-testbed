@@ -238,8 +238,8 @@ pub struct VerbGround<'a> {
   pub handed: Handed<'a>,
 }
 
-/// What a run came to: the code it ends with, and where it ran here, its log, its wait, its time and the
-/// test run its witness kept.
+/// What a run came to: the code it ends with, its wait and its time where it ran here or moved there from
+/// this machine's line, and where it ran here, its log and the test run its witness kept.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RunOutcome {
   pub code: u8,
@@ -344,8 +344,12 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
       begun,
     };
 
-    if let Some(code) = ground.place.place_moving(&ask, &mut here) {
-      return RunOutcome::ended(code);
+    if let Some(there) = ground.place.place_moving(&ask, &mut here) {
+      return RunOutcome {
+        waited_seconds: there.waited_seconds,
+        seconds: there.ran_seconds,
+        ..RunOutcome::ended(there.code)
+      };
     }
   }
 

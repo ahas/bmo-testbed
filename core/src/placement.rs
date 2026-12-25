@@ -62,14 +62,33 @@ pub struct SetAsk<'a> {
 /// The code a change check over several checkouts ends with where a placement refuses it.
 pub const SET_REFUSED_EXIT_CODE: u8 = 1;
 
+/// A run that ended elsewhere: its exit code, and its wait and run where it left this machine's line to go
+/// there, both zero otherwise.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EndedThere {
+  pub code: u8,
+  pub waited_seconds: f64,
+  pub ran_seconds: f64,
+}
+
+impl EndedThere {
+  /// A run that ended with `code` and was not timed.
+  pub fn untimed(code: u8) -> Self {
+    Self {
+      code,
+      ..Self::default()
+    }
+  }
+}
+
 /// Where a run goes.
 pub trait Placement {
   /// A run that takes its turn here through `here`, which stands it in this machine's line under the race it is
-  /// handed, and may wait elsewhere meanwhile: the exit code it ended with there, or none where `here` ran it.
+  /// handed, and may wait elsewhere meanwhile: how it ended there, or none where `here` ran it.
   /// `here` may be called again, with a new race, where the run came back. A placement that moves no waiting run
   /// places it as `place` does, before it stands.
-  fn place_moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<u8> {
-    let ended = self.place(ask);
+  fn place_moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
+    let ended = self.place(ask).map(EndedThere::untimed);
 
     if ended.is_none() {
       here(&Race::default());
