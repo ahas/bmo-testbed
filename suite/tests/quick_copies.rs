@@ -117,3 +117,24 @@ fn a_missing_registry_is_said() {
 
   assert!(said.len() == 1 && said[0].contains("copies were not looked for"), "{said:?}");
 }
+
+// "a run moved from a checkout changed beside this one is no copy, though its main still holds it"
+#[test]
+fn a_run_moved_from_a_checkout_of_the_same_set_is_not_told() {
+  let dir = tempfile::tempdir().unwrap();
+  let moved = code("moved", 10);
+  let base = committed(&dir.path().join("base"), "base", &[]);
+  let service = committed(&dir.path().join("service"), "service", &[("src/moved.rs", &moved)]);
+  let env = registry(dir.path(), &["base", "service"]);
+
+  write(&base.root, "src/moved.rs", &moved);
+  std::fs::remove_file(service.root.join("src/moved.rs")).unwrap();
+
+  let changes = [&base, &service].map(|repository| Change {
+    repository,
+    since: "main",
+  });
+
+  assert!(added_copies(&changes, &env).is_empty());
+  assert_eq!(added_copies(&changes[..1], &env).len(), 1);
+}

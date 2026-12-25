@@ -29,7 +29,9 @@ use bmo_testbed_suite::check::{
 };
 use bmo_testbed_suite::consumers::Changed;
 use bmo_testbed_suite::own_binary::running_testbed;
-use bmo_testbed_suite::quick::copies::{Change, Report as CopiesReport, added_copies, copies_report};
+use bmo_testbed_suite::quick::copies::{
+  Change, Count, Group, Report as CopiesReport, added_copies, copies_report,
+};
 use bmo_testbed_suite::quick::language::{language_report, settle};
 use bmo_testbed_suite::quick::shared_versions::{
   SET_SHARED_VARIABLE, moves_shared_versions, shared_versions_report,
@@ -1132,7 +1134,8 @@ pub fn checked_part(part: CheckPart, repo: &Repository, env: &Env, base: &Path) 
   }
 }
 
-// The lines repeated across the machine's repositories: the counts, then the largest groups with their files.
+// The lines repeated across the machine's repositories: the counts, then the largest groups with their files,
+// as many as fit under the ceiling and the rest counted.
 fn measured(env: &Env, json: bool) -> Said {
   let words = &bmo_testbed_core::policy::quick_checks::QUICK_CHECKS.copies;
   let mut report = match copies_report(env) {
@@ -1145,13 +1148,28 @@ fn measured(env: &Env, json: bool) -> Said {
       };
     }
   };
-
-  report.groups.truncate(words.most_groups);
-
+  let all = report.groups.len();
+  let ceiling = Cut::new("", "");
   let out = if json {
+    let written = |groups: &[Group]| serde_json::to_string(groups).unwrap_or_default();
+    let kept = cap_items(&report.groups, written, ceiling).kept.len();
+
+    report.groups.truncate(kept);
+    report.left = all - kept;
+
     vec![serde_json::to_string(&report).unwrap_or_default()]
   } else {
-    copy_lines(&report)
+    let blocks: Vec<String> = report.groups.iter().take(words.most_groups).map(group_lines).collect();
+    let kept = cap_items(&blocks, |kept: &[String]| kept.join("\n"), ceiling).kept;
+    let mut out = count_lines(&report);
+
+    out.extend_from_slice(kept);
+
+    if all > kept.len() {
+      out.push(fill_shown(&words.report_left, &[("count", &(all - kept.len()))]));
+    }
+
+    out
   };
 
   Said {
@@ -1160,57 +1178,51 @@ fn measured(env: &Env, json: bool) -> Said {
   }
 }
 
-fn copy_lines(report: &CopiesReport) -> Vec<String> {
+fn count_lines(report: &CopiesReport) -> Vec<String> {
   let words = &bmo_testbed_core::policy::quick_checks::QUICK_CHECKS.copies;
-  let kind = |test: bool| if test { words.report_test.as_str() } else { "product" };
-  let total = |test: bool| {
-    let count = if test { &report.test } else { &report.product };
-
+  let total = |kind: &str, count: &Count| {
     fill_shown(
       &words.report_total,
-      &[("kind", &kind(test)), ("repeated", &count.repeated), ("total", &count.total)],
+      &[("kind", &kind), ("repeated", &count.repeated), ("total", &count.total)],
     )
   };
-  let mut lines = vec![total(false), total(true)];
+  let mut lines =
+    vec![total(&words.report_product, &report.product), total(&words.report_test, &report.test)];
 
   lines.extend(report.unread.iter().map(|what| fill_marks(&words.report_unread, &[("what", what)])));
 
-  let mut groups = Vec::new();
+  lines
+}
 
-  for group in &report.groups {
-    groups.push(fill_shown(
-      &words.report_group,
-      &[("lines", &group.lines), ("kind", &kind(group.test)), ("count", &group.places.len())],
-    ));
-    groups.extend(group.places.iter().take(words.most_places).map(|place| {
-      fill_shown(
-        &words.report_place,
-        &[
-          ("repository", &place.repository),
-          ("path", &place.path),
-          ("from", &place.from),
-          ("to", &place.to),
-        ],
-      )
-    }));
+// One group's line and a line for each of its files.
+fn group_lines(group: &Group) -> String {
+  let words = &bmo_testbed_core::policy::quick_checks::QUICK_CHECKS.copies;
+  let kind = if group.test { &words.report_test } else { &words.report_product };
+  let head = fill_shown(
+    &words.report_group,
+    &[("lines", &group.lines), ("kind", kind), ("count", &group.places.len())],
+  );
+  let mut lines = vec![head];
 
-    if group.places.len() > words.most_places {
-      let more = group.places.len() - words.most_places;
+  lines.extend(group.places.iter().take(words.most_places).map(|place| {
+    fill_shown(
+      &words.report_place,
+      &[
+        ("repository", &place.repository),
+        ("path", &place.path),
+        ("from", &place.from),
+        ("to", &place.to),
+      ],
+    )
+  }));
 
-      groups.push(fill_shown(&words.report_more_places, &[("count", &more)]));
-    }
+  if group.places.len() > words.most_places {
+    let more = group.places.len() - words.most_places;
+
+    lines.push(fill_shown(&words.report_more_places, &[("count", &more)]));
   }
 
-  let capped = cap_items(
-    &groups,
-    |kept: &[String]| kept.join("\n"),
-    Cut::new(&words.report_unit, &words.report_how),
-  );
-
-  lines.extend_from_slice(capped.kept);
-  lines.extend(capped.note);
-
-  lines
+  lines.join("\n")
 }
 
 // Every checkout of the machine's registry held to the shared versions: a line each, cut to whole lines

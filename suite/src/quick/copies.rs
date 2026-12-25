@@ -309,6 +309,8 @@ pub struct Report {
   pub product: Count,
   pub test: Count,
   pub groups: Vec<Group>,
+  /// The groups an answer leaves out, the smallest.
+  pub left: usize,
   pub unread: Vec<String>,
 }
 

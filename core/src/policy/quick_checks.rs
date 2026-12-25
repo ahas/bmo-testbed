@@ -174,14 +174,14 @@ pub struct CopiesWords {
   pub more_told: String,
   pub report_total: String,
   pub report_group: String,
+  pub report_product: String,
   pub report_test: String,
   pub report_place: String,
   pub report_more_places: String,
   pub report_unread: String,
   pub most_groups: usize,
   pub most_places: usize,
-  pub report_unit: String,
-  pub report_how: String,
+  pub report_left: String,
 }
 
 #[derive(Debug, Deserialize)]

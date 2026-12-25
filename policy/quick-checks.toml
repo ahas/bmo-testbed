@@ -425,14 +425,14 @@ most_told = 20
 more_told = "notice: {count} more run(s) this change adds stand in another repository too"
 report_total = "{kind} lines: {repeated} of {total} stand in another repository too"
 report_group = "{lines} {kind} lines in {count} files"
+report_product = "product"
 report_test = "test"
 report_place = "  {repository} {path}:{from}-{to}"
 report_more_places = "  and {count} more"
 report_unread = "not read: {what}"
 most_groups = 30
 most_places = 8
-report_unit = "lines"
-report_how = "read them all with --json"
+report_left = "{count} smaller group(s) not listed"
 
 # A language's comment starts, and how an import is told: the line opening one, whether it ends there, and
 # the line ending one that runs on.

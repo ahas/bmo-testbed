@@ -398,8 +398,8 @@
 ## Code repeated across repositories
 
 - **A change is told the copies it adds.** `check` says one line opening `notice: ` for each run of lines a
-  change adds that another repository already holds, naming that repository and file. It never fails a check
-  and needs no key of any declaration.
+  change adds that another repository already holds, naming that repository and file, as many as the policy
+  tells and the rest counted. It never fails a check and needs no key of any declaration.
 - **A copy** is a run of compared lines, as long as the policy's window, standing in two repositories.
   Compared are the lines of the policy's languages with blanks, comments and imports dropped; a generated or
   vendored file, a submodule's file and a file a declaration's `[check.shared_versions] exclude` reaches are
@@ -412,7 +412,8 @@
 - **It is looked for by the call itself,** before the run is placed, since a placed machine holds no
   registry. Where no registry can be read, one line says copies were not looked for.
 - **`check copies --report`** measures every repository of the registry: the repeated and the compared lines,
-  product and test apart, then the largest groups with their files; `--json` gives the structure. The lines of
+  product and test apart, then the largest groups with their files, the smaller ones counted; `--json` gives
+  the structure, with as many groups as fit under the answer's ceiling. The lines of
   a base library count as repeated while another repository still keeps a copy of them.
 
 ## The close's pre-check: `check quick --all`
