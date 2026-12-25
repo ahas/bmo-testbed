@@ -163,7 +163,10 @@ fn a_name_that_is_an_ordinary_word_is_found_only_in_the_forms_that_name_the_serv
     assert_eq!(names_found(line), [format!("1 {name}")], "{line}");
   }
 
-  assert_eq!(names_found("repositories = [\n  \"console\",\n  # the second\n  \"voice\",\n]\n"), ["4 voice"]);
+  assert_eq!(
+    names_found("repositories = [\n  \"console\",\n  # the second\n  \"voice\",\n]\n"),
+    ["4 voice"]
+  );
 
   let passed = [
     "bmo-node-link",
