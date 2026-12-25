@@ -29,6 +29,7 @@ use bmo_testbed_suite::check::{
 };
 use bmo_testbed_suite::consumers::Changed;
 use bmo_testbed_suite::own_binary::running_testbed;
+use bmo_testbed_suite::quick::copies::{Change, Report as CopiesReport, added_copies, copies_report};
 use bmo_testbed_suite::quick::language::{language_report, settle};
 use bmo_testbed_suite::quick::shared_versions::{
   SET_SHARED_VARIABLE, moves_shared_versions, shared_versions_report,
@@ -75,6 +76,20 @@ pub fn check(args: CheckArgs) -> u8 {
       set_change(&args.checkouts, &scope, args.log, args.json, &env)
     }
     None => {
+      let since = args.since.clone().unwrap_or_else(|| default_since(&repo));
+
+      // A since that names no commit is refused by the check itself.
+      if let Some(since) = commit_named(&repo.root, &since) {
+        tell_copies(
+          &[Change {
+            repository: &repo,
+            since: &since,
+          }],
+          args.json,
+          &env,
+        );
+      }
+
       let refused = quick_refusal(&repo, &env, false);
       // A change the quick checks refuse is checked here: sending it elsewhere would only delay the answer.
       let placed = refused
@@ -85,6 +100,16 @@ pub fn check(args: CheckArgs) -> u8 {
       placed.unwrap_or_else(|| change(args.since, args.files, args.log, args.json, &repo, refused))
     }
   }
+}
+
+// The runs of lines the changes add that another repository already holds, said by the call the job made: a
+// placed machine holds neither the registry nor the other checkouts.
+fn tell_copies(changes: &[Change<'_>], json: bool, env: &Env) {
+  if env.get(PLACED_VARIABLE).is_some_and(|value| !value.is_empty()) {
+    return;
+  }
+
+  added_copies(changes, env).iter().for_each(|line| say_line(line, json));
 }
 
 // What the quick checks say where they find a fault, read before anything else of a change check is done;
@@ -352,6 +377,11 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       return REFUSED_EXIT_CODE;
     }
   };
+  let changes: Vec<Change<'_>> =
+    read.iter().map(|(repository, since)| Change { repository, since }).collect();
+
+  tell_copies(&changes, json, env);
+
   // Read over every checkout given, before the refusals cut the set.
   let shared = match set_shared_word(&read, &shared_movers(&read, &scope.shared_from, env)) {
     Ok(word) => word,
@@ -1067,6 +1097,7 @@ pub fn checked_part(part: CheckPart, repo: &Repository, env: &Env, base: &Path) 
       return printed(&checks);
     }
     CheckPart::Quick { .. } => return quick_all(repo, env),
+    CheckPart::Copies { json, .. } => return measured(env, *json),
     CheckPart::Static { since } => return static_alone(repo, since.as_deref()),
     CheckPart::Wording => QuickCheck::Wording,
     CheckPart::Layout => QuickCheck::Layout,
@@ -1099,6 +1130,87 @@ pub fn checked_part(part: CheckPart, repo: &Repository, env: &Env, base: &Path) 
     CheckPart::SharedVersions { report: true } => reported(repo, env),
     _ => printed(&[quick_check(named, repo, env)]),
   }
+}
+
+// The lines repeated across the machine's repositories: the counts, then the largest groups with their files.
+fn measured(env: &Env, json: bool) -> Said {
+  let words = &bmo_testbed_core::policy::quick_checks::QUICK_CHECKS.copies;
+  let mut report = match copies_report(env) {
+    Ok(report) => report,
+    Err(why) => {
+      return Said {
+        err: vec![why],
+        code: REFUSED_EXIT_CODE,
+        ..Said::default()
+      };
+    }
+  };
+
+  report.groups.truncate(words.most_groups);
+
+  let out = if json {
+    vec![serde_json::to_string(&report).unwrap_or_default()]
+  } else {
+    copy_lines(&report)
+  };
+
+  Said {
+    out,
+    ..Said::default()
+  }
+}
+
+fn copy_lines(report: &CopiesReport) -> Vec<String> {
+  let words = &bmo_testbed_core::policy::quick_checks::QUICK_CHECKS.copies;
+  let kind = |test: bool| if test { words.report_test.as_str() } else { "product" };
+  let total = |test: bool| {
+    let count = if test { &report.test } else { &report.product };
+
+    fill_shown(
+      &words.report_total,
+      &[("kind", &kind(test)), ("repeated", &count.repeated), ("total", &count.total)],
+    )
+  };
+  let mut lines = vec![total(false), total(true)];
+
+  lines.extend(report.unread.iter().map(|what| fill_marks(&words.report_unread, &[("what", what)])));
+
+  let mut groups = Vec::new();
+
+  for group in &report.groups {
+    groups.push(fill_shown(
+      &words.report_group,
+      &[("lines", &group.lines), ("kind", &kind(group.test)), ("count", &group.places.len())],
+    ));
+    groups.extend(group.places.iter().take(words.most_places).map(|place| {
+      fill_shown(
+        &words.report_place,
+        &[
+          ("repository", &place.repository),
+          ("path", &place.path),
+          ("from", &place.from),
+          ("to", &place.to),
+        ],
+      )
+    }));
+
+    if group.places.len() > words.most_places {
+      let more = group.places.len() - words.most_places;
+
+      groups.push(fill_shown(&words.report_more_places, &[("count", &more)]));
+    }
+  }
+
+  let capped = cap_items(
+    &groups,
+    |kept: &[String]| kept.join("\n"),
+    Cut::new(&words.report_unit, &words.report_how),
+  );
+
+  lines.extend_from_slice(capped.kept);
+  lines.extend(capped.note);
+
+  lines
 }
 
 // Every checkout of the machine's registry held to the shared versions: a line each, cut to whole lines

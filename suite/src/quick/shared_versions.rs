@@ -13,6 +13,7 @@
 //! only what it means; a lock by the TOML reader; a version by the semver reader.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -150,18 +151,35 @@ pub fn shared_checkout(repository: &str, env: &Env) -> Result<Repository, String
 
 // What a git command run in the checkout at `root` prints, or what it said where it fails.
 fn git_in(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+  git_fed(root, args, None)
+}
+
+/// `git_in`, with `input` handed to the command on its standard input.
+pub(super) fn git_fed(root: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
   let mut command = Command::new("git");
 
   for variable in GIT_PLACE_VARIABLES {
     command.env_remove(variable);
   }
 
-  let done = command
+  let mut child = command
     .args(args)
     .current_dir(root)
-    .stdin(Stdio::null())
-    .output()
+    .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
     .map_err(|why| why.to_string())?;
+  let stdin = child.stdin.take();
+  // Written beside the reading, since git answers while it is still being handed its input.
+  let done = std::thread::scope(|scope| {
+    if let (Some(mut stdin), Some(input)) = (stdin, input) {
+      scope.spawn(move || stdin.write_all(input));
+    }
+
+    child.wait_with_output()
+  })
+  .map_err(|why| why.to_string())?;
 
   if done.status.success() {
     Ok(done.stdout)

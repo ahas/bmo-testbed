@@ -17,7 +17,7 @@
 - **アップストリームです。** ハーネスは他に何も動かしていない状態で、MCP サーバーと `bmo-testbed` スキルを通じて
   これを最初の入口とします。
 - **他のリポジトリには依存しません。** 例外は基盤ライブラリの `bmo-text`、`bmo-console-face`、`bmo-app-service`、`bmo-app-transport`、
-  `bmo-secret-shapes` だけです。
+  `bmo-secret-shapes`、テストに限り `bmo-app-testing` だけです。
 
 ## ドキュメント
 

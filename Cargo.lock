@@ -297,6 +297,7 @@ dependencies = [
  "reqwest",
  "serde",
  "tokio",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]
@@ -319,6 +320,16 @@ dependencies = [
  "bmo-chain",
  "reqwest",
  "serde",
+ "tokio",
+]
+
+[[package]]
+name = "bmo-app-testing"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "bmo-app-transport",
+ "serde_json",
  "tokio",
 ]
 
@@ -437,6 +448,7 @@ dependencies = [
 name = "bmo-testbed-core"
 version = "0.0.0"
 dependencies = [
+ "bmo-text",
  "chrono",
  "glob",
  "libc",
@@ -537,6 +549,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "bmo-app-service",
+ "bmo-app-testing",
  "bmo-app-transport",
  "bmo-testbed-client",
  "bmo-testbed-core",

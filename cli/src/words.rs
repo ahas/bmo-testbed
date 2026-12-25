@@ -679,6 +679,13 @@ pub enum CheckPart {
     #[arg(long)]
     report: bool,
   },
+  /// The lines repeated across the repositories of the machine's registry, measured.
+  Copies {
+    #[arg(long, required = true)]
+    report: bool,
+    #[arg(long)]
+    json: bool,
+  },
   /// The lines that are not English; `korean` names it as well.
   #[command(alias = "korean")]
   Language {

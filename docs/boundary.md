@@ -547,6 +547,7 @@ bmo-testbed check quick --all [--since <commit>]
 bmo-testbed check static [--since <commit>]
 bmo-testbed check wording|layout|dependencies|cargo-profile|personal-data|rules|names|plugged|shared-versions
 bmo-testbed check shared-versions --report
+bmo-testbed check copies --report [--json]
 bmo-testbed check language [--kinds] [--settle] [<prefix>]
 bmo-testbed check dashes <file…> [--write]
 ```
@@ -571,6 +572,11 @@ bmo-testbed check dashes <file…> [--write]
   A code file the change took or grew past the measure of a file's length, and a test run grown past the
   measure of its time, are told on lines opening `notice: ` ahead of those two, which change no exit code and
   no member.
+- **Added copies** are told before anything else, with `--checkout` too, a line opening `notice: ` for each
+  run of lines the change adds that another repository already holds (`docs/checks.md`, 「Code repeated
+  across repositories」); with `--json` they are on standard error. They change no exit code and no member.
+- **`copies --report`** measures the lines repeated across the repositories of the machine's registry and
+  exits 0, or 2 where the registry cannot be read.
 - **`--checkout`**, given once or more, is the change check over several checkouts (`docs/checks.md`,
   「The change check over several checkouts」): each checkout read from the directory the verb runs in, its
   since after an `@` where given, each planned by its own declaration, the steps that read the tree alone run
@@ -1106,7 +1112,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_GO` | the turn | Set by `placed --go` for the run it starts: the file standing once the caller says go, until which a turn holds its seat. Set empty for that run's setup, whose turns neither say they came nor wait |
 | `BMO_TESTBED_CLOSE_BENCH` | the Cargo verb | Set by the placement on the `placed` it runs in a close bench: `1`. A Cargo command finding it marks its build directory as a close bench's (`docs/deploy.md`, 「The Cargo build directory」) |
 | `BMO_TESTBED_MACHINE` | every run of a command | Set by the placing machine on the `placed` it runs there: the name it knows that machine by, which a missing command is said with (`docs/testbed.md`, 「The result」). Where unset, the machine's host name |
-| `BMO_TESTBED_CHECKOUTS` | `dependents`, `deploy`, `prune`, `check --checkout`, `check shared-versions`, `nightly`, the hosted deploy tool | The machine's registry of checkouts, over the data root's `testbed/checkouts.toml` |
+| `BMO_TESTBED_CHECKOUTS` | `dependents`, `deploy`, `prune`, `check`, `check shared-versions`, `check copies`, `nightly`, the hosted deploy tool | The machine's registry of checkouts, over the data root's `testbed/checkouts.toml` |
 | `BMO_TESTBED_EVENT_HOOK` | every verb that sends events | The event hook, over the declaration's, and the hook for a verb run outside a repository |
 | `RECEIVER_ADDRESS` | `notice` | The receiver's base address, over the one `<data root>/env/receiver.env` names |
 | `RECEIVER_TOKEN` | `notice` | The receiver's old bearer token, optional, over the one `<data root>/env/receiver.env` names; asked with only after the receiver refuses the testbed's key |

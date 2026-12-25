@@ -1123,3 +1123,27 @@ fn the_rules_and_names_parts_run_alone() {
   assert_eq!(names.code, 0, "{}", names.err);
   assert!(names.out.contains("the names were not checked"), "{}", names.out);
 }
+
+// "the change check says the copy a change adds that another repository holds, and ends as it would without"
+#[test]
+fn the_change_check_says_an_added_copy_and_ends_as_it_would_without() {
+  let dir = tempfile::tempdir().unwrap();
+  let (own, other) = (dir.path().join("own"), dir.path().join("other"));
+  let code: String = (0..10).map(|line| format!("let value_{line} = read_value({line});\n")).collect();
+
+  checkout(&own, "testbed = 0\nname = \"own\"\n");
+  checkout(&other, "testbed = 0\nname = \"other\"\n");
+  std::fs::write(other.join("held.rs"), &code).unwrap();
+  git(&other, &["add", "."]);
+  git(&other, &["commit", "-q", "-m", "held"]);
+  std::fs::write(dir.path().join("checkouts.toml"), "checkouts = [\"own\", \"other\"]\n").unwrap();
+  std::fs::write(own.join("added.rs"), &code).unwrap();
+
+  let run = |registry: &str| {
+    ran(testbed(&own, dir.path(), &["check"]).env("BMO_TESTBED_CHECKOUTS", dir.path().join(registry)))
+  };
+  let (told, untold) = (run("checkouts.toml"), run("none.toml"));
+
+  assert!(told.out.contains("notice: own: added.rs:1-10"), "{}{}", told.out, told.err);
+  assert_eq!(told.code, untold.code, "{}{}", told.out, told.err);
+}

@@ -16,6 +16,7 @@ pub struct QuickChecks {
   pub language: LanguageWords,
   pub cargo_profile: CargoProfileWords,
   pub shared_versions: SharedVersionsWords,
+  pub copies: CopiesWords,
   pub layout: Layout,
   pub dependencies: Dependencies,
   pub personal_data: PersonalDataWords,
@@ -150,6 +151,47 @@ pub struct Dependencies {
   pub clean: String,
   pub foreign: String,
   pub guarded: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopiesWords {
+  pub window: usize,
+  pub long_lines: usize,
+  pub long_chars: usize,
+  pub header_chars: usize,
+  pub skip: String,
+  pub test: String,
+  pub generated: String,
+  pub block_opens: Vec<String>,
+  pub block_closes: Vec<String>,
+  pub languages: Vec<CopyLanguage>,
+  pub no_registry: String,
+  pub unread_registry: String,
+  pub unlooked: String,
+  pub told: String,
+  pub most_told: usize,
+  pub more_told: String,
+  pub report_total: String,
+  pub report_group: String,
+  pub report_test: String,
+  pub report_place: String,
+  pub report_more_places: String,
+  pub report_unread: String,
+  pub most_groups: usize,
+  pub most_places: usize,
+  pub report_unit: String,
+  pub report_how: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyLanguage {
+  pub extensions: Vec<String>,
+  pub comments: Vec<String>,
+  pub import: String,
+  pub import_whole: String,
+  pub import_end: String,
 }
 
 #[derive(Debug, Deserialize)]

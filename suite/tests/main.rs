@@ -18,6 +18,7 @@ mod outside_change;
 mod prune;
 mod quick;
 mod quick_cargo_profile;
+mod quick_copies;
 mod quick_dashes;
 mod quick_dependencies;
 mod quick_language;

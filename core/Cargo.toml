@@ -10,6 +10,7 @@ license.workspace = true
 autotests = false
 
 [dependencies]
+bmo-text.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 glob.workspace = true
 libc.workspace = true

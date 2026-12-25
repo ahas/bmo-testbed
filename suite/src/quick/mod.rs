@@ -12,6 +12,7 @@ use bmo_testbed_core::policy::quick_checks::QUICK_CHECKS;
 use bmo_testbed_core::turn::Env;
 
 pub mod cargo_profile;
+pub mod copies;
 pub mod dashes;
 pub mod dependencies;
 pub mod files;

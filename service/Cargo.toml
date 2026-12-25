@@ -23,7 +23,8 @@ strum.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-# The road beside a port, stood and checked by the road test.
+# The road checks, and the client of the road beside a port, for the road test.
+bmo-app-testing.workspace = true
 bmo-app-transport.workspace = true
 bmo-testbed-client = { path = "../client" }
 reqwest.workspace = true
