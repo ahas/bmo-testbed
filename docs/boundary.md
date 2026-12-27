@@ -202,7 +202,8 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
   deployments in the order the line will serve them, those waiting for their deploy root's turn included where they will reach it
   (`docs/deploy.md`, 「The deployment line」), each naming its repository, commit and unit, how long ago it
   asked, `first, by <who>: <why>` where it is marked first, and `for its repository's turn` where it waits
-  for its deploy root's turn; then a line for the placed machine the settings name, where they
+  for its deploy root's turn; then a `held:` line for each hold a deployment past the line waits on, naming the
+  deployment, the hold, the repository declaring it and what its command said; then a line for the placed machine the settings name, where they
   name one: whether it answers, with when its outage began where one stands, and where it does, the
   commit its testbed is built from and whether that is this machine's live testbed release, `current` or
   `behind` naming the live one, the machine's own answer possibly one asked a short while before (「The placed
@@ -223,7 +224,8 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
     in the order their tickets stand), `holder` (the first of `holders`, or null where no seat is held)
     and `waiting` (a
     list of deployment tickets, in the order they will be served, those waiting for their deploy root's
-    turn included), each waiting ticket with `waitsFor` beside its fields: `line` where it stands in the
+    turn included) and `held` (a list of the deployments a hold keeps, each a ticket with `holds`, a list of
+    holds as the deployment member's `held` names them), each waiting ticket with `waitsFor` beside its fields: `line` where it stands in the
     line, `root` where it waits for its deploy root's turn.
 - **A deployment ticket** carries `words` (what the line names it by, its repository, short commit and
   unit), `repository`, `commit` (the whole commit; the short one where a testbed of an earlier revision
@@ -738,14 +740,15 @@ bmo-testbed nightly [--when-due] [--dry-run]
 ### `deploy`
 
 ```
-bmo-testbed deploy [--commit <sha>] [--message <why>] [--dry-run] [--no-check] [--before-start <command>] [--force-live] [--local-commit] [--first <why> [--by <who>]]
+bmo-testbed deploy [--commit <sha>] [--message <why>] [--dry-run] [--no-check] [--before-start <command>] [--force-live] [--local-commit] [--first <why>] [--urgent <why>] [--by <who>]
+bmo-testbed deploy urgent <unit> --why <why> [--by <who>]
 bmo-testbed deploy first <unit> --why <why> [--by <who>]
 bmo-testbed deploy cancel <unit> --why <why> [--by <who>]
-bmo-testbed deploy rollback --commit <sha> --why <why> [--by <who>]
+bmo-testbed deploy rollback --commit <sha> --why <why> [--urgent <why>] [--by <who>]
 bmo-testbed deploy history [--repository <name>] [--limit <n>]
 bmo-testbed deploy history set|remove [<anything>…]
 bmo-testbed deploy remove [--yes]
-bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
+bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run] [--urgent <why> [--by <who>]]
 ```
 
 - Puts the commit live (`docs/deploy.md`). `--message` is the reason the deploy is made, written into
@@ -766,9 +769,11 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   still under way waits, before the line, until that one has ended, so one deployment of a deploy root
   runs at a time.
   `--dry-run` says in the caller's own process what it would do, changes nothing and starts no unit.
-  `--force-live` is read and given no effect: a deployment proceeds at once past a declared `quiet`,
-  and every unit drains what it holds at its stop (`docs/deploy.md`, 「What the deploy run does, in
-  order」).
+  `--force-live` is read and given no effect: no declared `quiet` is asked, and every unit drains what it
+  holds at its stop (`docs/deploy.md`, 「What the deploy run does, in order」).
+  A deployment a declared hold keeps waits before it swaps releases, saying what it waits on; `--urgent`
+  waits on no hold, for the English reason given, and so does every deployment ahead of it for its
+  repository's turn (`docs/deploy.md`, 「A deployment that waits on a hold」).
   A commit is deployed where the remote's main branch or a `release/<major>.<minor>` branch holds it, or
   where a release tag names it and any branch of the remote holds it; any other is refused.
   `--local-commit` puts it live all the same, saying one warning line naming the commit and where it
@@ -777,11 +782,15 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   `--first` marks the deployment first in the deployment line, with the English reason given: it goes
   ahead of every deployment waiting there, never ahead of the one holding it, and those marked first
   go in the order they were marked (`docs/deploy.md`, 「The deployment line」). `--by` names who marked
-  it, the account the verb runs as where none is given.
+  it first or urgent, the account the verb runs as where none is given.
 - `deploy --artifact` puts the release an artifact holds live, as `docs/artifacts.md` 「A deployment from an
   artifact」 states: its digest, signature and floor checked first, then the deployment from the release onward, with
   no fetch, gate or build. It exits 0 where the release went live, 1 where it failed or was rolled back, and 2 where
   it refuses the artifact, with nothing changed.
+- `deploy urgent` makes a deployment that waits, on a hold or for its turn, wait on no hold, by its unit, with
+  every one ahead of it for its repository's turn. It prints one line naming the unit, who and why, and exits
+  0. It refuses with 2 a harness's shell, a name that is no deployment unit, a unit that is not running and one
+  already urgent.
 - `deploy first` raises a deployment already waiting, before the line or in it, to first, by its unit,
   with the English reason `--why` gives and who `--by` names, the account the verb runs as where none is
   given. It prints one line naming the unit, who and why, and exits 0. It refuses with 2 a unit that is
@@ -1153,8 +1162,9 @@ verb's own name, and each noun takes what that verb takes.
 - `[check]` with `[[check.step]]`: the quick checks enabled and their inputs, the toolchain the
   workspace's formatting runs on, and the static steps;
 - `[build]` with `[[build.step]]`: the release build;
-- `[deploy]` with `[[deploy.step]]`, `[deploy.console]` and `[deploy.backup]`: the deploy tree, data root,
-  env links, units, health, declared steps, the console screen the deployment probes and backups;
+- `[deploy]` with `[[deploy.step]]`, `[[deploy.hold]]`, `[[deploy.lean]]`, `[deploy.console]` and
+  `[deploy.backup]`: the deploy tree, data root, env links, units, health, declared steps, the holds a
+  deployment waits on and who joins them, the console screen the deployment probes and backups;
 - `[console]`: the browser console the `test console` verb runs against — the commands that bring it
   up and take it down, the one ready read of URL or port, and an optional restart; the ready read
   alone means the console stands elsewhere;
@@ -1218,7 +1228,7 @@ keep (`docs/deploy.md`, 「The unit links」).
 
   | Event | `detail` |
   |---|---|
-  | `deployed` | `commit`, `message` (the reason, the commit's subject where none was given), `previous`, `flaky` (tests with `test` and `unit`), `warnings` (lines), `rollback` (with `by` and `why` where the deployment was `deploy rollback`'s, else null) |
+  | `deployed` | `commit`, `message` (the reason, the commit's subject where none was given), `previous`, `flaky` (tests with `test` and `unit`), `warnings` (lines), `rollback` (with `by` and `why` where the deployment was `deploy rollback`'s, else null), `urgent` (with `by` and `why` where it was urgent, else null) |
   | `deploy-failed` | `commit`, `stage`, `reason`, `rolled_back` (boolean), `journal` |
   | `deploy-rolled-back` | `failed_commit`, `back_to`, `reason`, `answers` (boolean), `journal` |
   | `backup-upload-failed` | `backups`, each with `name`, `step` and `said` |
@@ -1383,7 +1393,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **Deployment:** `id`, `repositoryName` (string or null), `unitName` (the deployment's unit, or
   null), `pid`, `commit` (string or null), `state`, `plan` (the stages it means to pass), `stages`
   (each with `stage` and `startedAt`), `steps`, `rolledBack` (boolean), `rollback` (with `by` and `why`
-  where `deploy rollback` asked it, else null), `containedIn` (the live commit, already containing the commit
+  where `deploy rollback` asked it, else null), `urgent` (with `by` and `why` where it waits on no hold, else
+  null), `held` (a list, each with `id`, `repository`, `said` and `since`; empty where it waits on no hold),
+  `containedIn` (the live commit, already containing the commit
   asked for, where the deployment laid nothing down, else null), `stoppedFor` (string or null), `reason`
   (string or null), `startedAt`, `endedAt` (null while it runs).
   - Its `state` is `running`, then one of `live`, `rolled-back`, `failed`, `stopped`, `killed` or `lost`. A
@@ -1463,7 +1475,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   tool」). It serves no resources. Each entry has its own input schema and manual beside the manifest, and
   each schema takes no argument but those named here.
 - **`testbed/deploy`** puts a commit live. Its arguments are `repository`, `commit` and `why`, strings and
-  required, `dry_run` and `attach`, booleans, and `first`, a string. Its manual, `manual.md`, says how a
+  required, `dry_run` and `attach`, booleans, and `first` and `urgent`, strings. Its manual, `manual.md`, says how a
   supervisor calls it and when: the waiting deployments read first, a repository put live once no related
   work is left, and what is done once a deployment went live or did not.
   `attach` starts nothing and answers the outcome of the newest deployment of the commit the testbed's
@@ -1478,12 +1490,16 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   `repository`, `commit` and `why`, strings and required.
 - **`testbed/deploy_rollback`** takes a repository back to a release that still stands, through `deploy
   rollback`, and follows it as `testbed/deploy` follows a deployment (`docs/deploy.md`, 「A repository taken
-  back: `deploy_rollback`」). Its arguments are `repository`, `commit` and `why`, strings and required.
+  back: `deploy_rollback`」). Its arguments are `repository`, `commit` and `why`, strings and required, and
+  `urgent`, a string.
 - **`testbed/deploy_history`** reads the deploy history as `deploy history` prints it. Its arguments are
   `repository`, a string, and `limit`, a whole number. It is read-only, reached by `call`.
 - **`testbed/deploy_history_set` and `testbed/deploy_history_remove`** take any arguments and refuse every
   call: the deploy history is the system's record, which nobody may change (`docs/deploy.md`, 「The deploy
   history: `deploy_history`」). Both are read-only, reached by `call`.
+- **A deployment a hold keeps** answers at once, unless the call asked `attach` or `urgent`: a first line
+  beginning `held:`, what it waits on, that it goes out by itself and how to call it urgently or wait for it,
+  not marked an error.
 - **Its answers** are text. A deployment that went live answers a first line beginning `live:`, naming the
   commit and its subject, and a rollback's second line begins `rollback by`. A deployment that laid nothing
   down answers a first line beginning `unchanged:`, never `live:` for the commit asked, then `live:` naming the

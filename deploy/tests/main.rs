@@ -10,6 +10,7 @@ mod deployment;
 mod expansion;
 mod going_back;
 mod history;
+mod hold;
 mod line;
 mod own_units;
 mod progress;

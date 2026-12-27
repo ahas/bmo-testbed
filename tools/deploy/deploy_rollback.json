@@ -17,6 +17,11 @@
       "type": "string",
       "minLength": 1,
       "description": "Why the repository is taken back, in English. It is written into the deployment record and the history."
+    },
+    "urgent": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Wait on no hold, with this reason in English why going back cannot wait."
     }
   }
 }

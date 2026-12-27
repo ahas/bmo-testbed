@@ -15,6 +15,9 @@ pub struct RollbackArguments {
   pub repository: String,
   pub commit: String,
   pub why: String,
+  /// Why the rollback waits on no hold, where it does not.
+  #[serde(default)]
+  pub urgent: Option<String>,
 }
 
 /// The arguments read off a call, or why they do not read.
@@ -25,6 +28,7 @@ pub fn read_rollback_arguments(arguments: &Value) -> Result<RollbackArguments, S
     ("repository", Some(&read.repository)),
     ("commit", Some(&read.commit)),
     ("why", Some(&read.why)),
+    ("urgent", read.urgent.as_ref()),
   ])?;
   hexadecimal(&read.commit)?;
   Ok(read)
@@ -47,10 +51,11 @@ pub fn rollback(arguments: &RollbackArguments, ground: &Ground) -> Answer {
       format!("--commit={commit}"),
       format!("--why={}", arguments.why.trim()),
     ])
+    .args(arguments.urgent.as_deref().map(|why| format!("--urgent={}", why.trim())))
     .args(ground.asker.as_deref().map(|asker| format!("--by={asker}")))
     .current_dir(&repo.root);
 
   let start: Start = started(verb, false, commit, &places, ground);
 
-  start.answer(ground)
+  start.through_holds(arguments.urgent.is_some()).answer(ground)
 }

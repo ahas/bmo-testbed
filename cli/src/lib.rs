@@ -573,6 +573,7 @@ fn run_deploy(args: DeployArgs) -> u8 {
     Some(DeployWord::Commit(flags)) => deploy::deploy(&flags),
     Some(DeployWord::Backups) => deploy::backups(),
     Some(DeployWord::First(args)) => deploy::raise_first(&args),
+    Some(DeployWord::Urgent(args)) => deploy::urgent(&args),
     Some(DeployWord::Cancel(args)) => deploy::cancel(&args),
     Some(DeployWord::Rollback(args)) => deploy::rollback(&args),
     Some(DeployWord::History(args)) => deploy_history::history(&args),

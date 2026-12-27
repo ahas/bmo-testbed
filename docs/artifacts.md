@@ -78,6 +78,8 @@ One JSON object beside the artifact:
   run does, in order」): the data root and backup checks, the deployment line, the backup, then the release
   laid, the steps before the flip, the flip, the restart, the wait for the services to stay up and the steps
   after it, with the same record, events and rollback.
+- **It waits on the holds** before the steps before the flip and again after them (`docs/deploy.md`, 「A
+  deployment that waits on a hold」).
 - **It leaves out what a release from source needs:** no fetch and no commit picked from a checkout, no gate,
   no build tree and no build; the release is the artifact unpacked under `deploy-releases/<commit's first
   twelve>`, its declaration read from the `testbed.toml` it carries.

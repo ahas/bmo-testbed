@@ -73,6 +73,14 @@
               "null"
             ]
           },
+          "held": {
+            "default": [],
+            "description": "The holds the deployment waits on now; empty where it waits on none.",
+            "items": {
+              "$ref": "#/components/schemas/DeploymentHold"
+            },
+            "type": "array"
+          },
           "id": {
             "format": "int64",
             "type": "integer"
@@ -151,6 +159,18 @@
               "string",
               "null"
             ]
+          },
+          "urgent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeploymentUrgent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Who made the deployment urgent and why, so it waits on no hold; none for every other deployment."
           }
         },
         "required": [
@@ -165,11 +185,42 @@
           "steps",
           "rolledBack",
           "rollback",
+          "urgent",
+          "held",
           "containedIn",
           "stoppedFor",
           "reason",
           "startedAt",
           "endedAt"
+        ],
+        "type": "object"
+      },
+      "DeploymentHold": {
+        "description": "One hold a deployment waits on.",
+        "properties": {
+          "id": {
+            "description": "The hold's declared id.",
+            "type": "string"
+          },
+          "repository": {
+            "description": "The repository declaring it.",
+            "type": "string"
+          },
+          "said": {
+            "description": "What its command said, or why it could not tell.",
+            "type": "string"
+          },
+          "since": {
+            "description": "Since when the deployment has waited on it, epoch milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "repository",
+          "said",
+          "since"
         ],
         "type": "object"
       },
@@ -331,6 +382,22 @@
           "spentMs",
           "startedAt",
           "endedAt"
+        ],
+        "type": "object"
+      },
+      "DeploymentUrgent": {
+        "description": "Who made a deployment urgent, and why.",
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "by",
+          "why"
         ],
         "type": "object"
       },

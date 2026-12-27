@@ -363,6 +363,12 @@ pub struct Deployment {
   /// every other deployment.
   #[serde(default)]
   pub rollback: Option<DeploymentRollback>,
+  /// Who made the deployment urgent and why, so it waits on no hold; none for every other deployment.
+  #[serde(default)]
+  pub urgent: Option<DeploymentUrgent>,
+  /// The holds the deployment waits on now; empty where it waits on none.
+  #[serde(default)]
+  pub held: Vec<DeploymentHold>,
   /// The live commit, which already contains the deployment's own, where it laid nothing down; none for every
   /// other deployment.
   #[serde(default)]
@@ -372,6 +378,26 @@ pub struct Deployment {
   pub reason: Option<String>,
   pub started_at: i64,
   pub ended_at: Option<i64>,
+}
+
+/// Who made a deployment urgent, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DeploymentUrgent {
+  pub by: String,
+  pub why: String,
+}
+
+/// One hold a deployment waits on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DeploymentHold {
+  /// The hold's declared id.
+  pub id: String,
+  /// The repository declaring it.
+  pub repository: String,
+  /// What its command said, or why it could not tell.
+  pub said: String,
+  /// Since when the deployment has waited on it, epoch milliseconds.
+  pub since: i64,
 }
 
 /// Who asked a deployment that took a repository back, and why.

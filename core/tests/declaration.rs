@@ -249,6 +249,15 @@ command = "bin/example warm"
 phase = "after-health"
 timeout_seconds = 60
 
+[[deploy.hold]]
+id = "session"
+command = "bin/example sessions"
+repositories = ["example", "example-web"]
+
+[[deploy.lean]]
+hold = "session"
+repositories = ["example-store"]
+
 [[deploy.step]]
 id = "withdraw"
 command = "bin/example withdraw"
@@ -328,6 +337,12 @@ timeout_seconds = 5
       .collect::<Vec<_>>(),
     [(Phase::BeforeFlip, None), (Phase::AfterHealth, Some(60)), (Phase::Removal, None)]
   );
+  let hold = &declaration.deploy.holds[0];
+
+  assert_eq!((hold.id.as_str(), hold.command.as_str()), ("session", "bin/example sessions"));
+  assert_eq!(hold.repositories, ["example", "example-web"]);
+  assert_eq!(declaration.deploy.leans[0].hold, "session");
+  assert_eq!(declaration.deploy.leans[0].repositories, ["example-store"]);
   assert_eq!(declaration.deploy.backup.as_ref().unwrap().keep, 2);
   assert_eq!(declaration.runner.placement.as_deref(), Some("http://placement.invalid/place"));
   assert_eq!(declaration.runner.local_files, [PathBuf::from(".env.local")]);
@@ -473,9 +488,12 @@ fn two_steps_of_one_table_under_the_same_id_are_refused_naming_the_table_and_the
   let step =
     |table: &str, id: &str, extra: &str| format!("[[{table}]]\nid = \"{id}\"\ncommand = \"true\"\n{extra}");
 
-  for (table, extra) in
-    [("check.step", ""), ("build.step", ""), ("deploy.step", "phase = \"before-flip\"\n")]
-  {
+  for (table, extra) in [
+    ("check.step", ""),
+    ("build.step", ""),
+    ("deploy.step", "phase = \"before-flip\"\n"),
+    ("deploy.hold", "repositories = []\n"),
+  ] {
     let text = declared(&format!("{}{}", step(table, "same", extra), step(table, "same", extra)));
     let refusal = refused(&text);
     assert!(refusal.contains(table), "{refusal}");

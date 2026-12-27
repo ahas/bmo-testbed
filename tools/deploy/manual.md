@@ -15,11 +15,16 @@ shell, and never by hand.
   items the batch carries.
 - A commit refused as not merged is merged into main first, and main's commit is then deployed.
 - A deployment of the same commit already under way is followed, not started again.
-- `first` with an English reason puts an urgent deployment ahead of the line's waiting ones.
+- `first` with an English reason puts a deployment ahead of the line's waiting ones.
+- `urgent` with an English reason waits on no hold. Use it only for what cannot wait: it restarts what a hold
+  keeps standing. On a commit already deploying or waiting, it makes that deployment urgent and waits for it.
 - `dry_run: true` says what would happen and changes nothing.
 - The tool host's restart ends no `--async` call: the deployment goes on, and the call, taken up again, wakes you
   with its outcome without starting anything. Where the answer says no deployment was found, call again. A call
   without `--async` is answered as failed at the restart: call again with `attach: true` to read the outcome.
+- A repository may declare when it must not restart. A deployment such a hold keeps answers at once, its first
+  line beginning `held:` and not marked `isError`: what it waits on, that it goes out by itself, and how to put it
+  out now. Its outcome then reaches you as agency's deployment notice; `attach: true` waits for it.
 - The answer's first line begins `live:` for a deployment that went live. It begins `unchanged:` where nothing
   was laid down because the live commit already contains the one asked: its `live:` line names that live commit,
   and an older release is gone back to with `testbed/deploy_rollback`, never by deploying an older commit.

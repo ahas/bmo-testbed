@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use bmo_testbed_client::DeploymentHold;
 use bmo_testbed_core::declaration::same_name;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
@@ -27,6 +28,7 @@ use bmo_testbed_core::verb::age;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::progress::{DEPLOY_PROGRESS, deploy_progress_at};
 use crate::tree::short;
 
 /// The line's lock under the testbed data root's `locks/`.
@@ -40,6 +42,9 @@ pub const FIRST_MARKS: &str = "deploy-line.first";
 /// The folder beside the line's lock holding the cancel mark of each waiting deployment cancelled, a file for
 /// each, named by its unit.
 pub const CANCEL_MARKS: &str = "deploy-line.cancel";
+/// The folder beside the line's lock holding the urgent mark of each deployment that waits on no hold, a file for
+/// each, named by its unit.
+pub const URGENT_MARKS: &str = "deploy-line.urgent";
 /// The folder beside the line's lock holding the passed mark of each deployment no cancel reaches any more, a file
 /// for each, named by its unit and naming the unit that carries its commit: its own once it has begun, another
 /// deployment's once that one took its commit.
@@ -332,6 +337,15 @@ pub enum WaitsFor {
   Root,
 }
 
+/// A deployment past the line that a hold keeps before it swaps releases.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Held {
+  #[serde(flatten)]
+  pub ticket: DeployTicket,
+  pub holds: Vec<DeploymentHold>,
+}
+
 /// A waiting deployment as the line will serve it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -350,6 +364,28 @@ pub struct Served {
   /// The first of `holders`, none where no seat is held.
   pub holder: Option<DeployTicket>,
   pub waiting: Vec<Waiting>,
+  /// The deployments of the enrolled deploy roots a hold keeps.
+  pub held: Vec<Held>,
+}
+
+// The deployment holding each enrolled deploy root's turn that the root's progress record says is waiting on a
+// hold, its run standing.
+fn held_deployments(lock: &Path) -> Vec<Held> {
+  enrolled_turns(lock)
+    .iter()
+    .filter_map(|turn| {
+      let progress = deploy_progress_at(&turn.with_file_name(DEPLOY_PROGRESS))?;
+
+      if progress.held.is_empty() || !progress.process_standing() {
+        return None;
+      }
+
+      Some(Held {
+        ticket: standing(turn).holder().cloned()?,
+        holds: progress.held,
+      })
+    })
+    .collect()
 }
 
 // Whether two tickets stand for one deployment: by their units where both name one, else by their processes.
@@ -485,6 +521,7 @@ pub fn served(lock: &Path) -> Served {
     holder: line.holder().cloned(),
     holders: line.holders,
     waiting,
+    held: held_deployments(lock),
   }
 }
 
@@ -512,6 +549,19 @@ pub fn status_lines(lock: &Path, now: i64) -> Vec<String> {
     };
 
     fill_marks(&said.waiting, &[("at", &(at + 1).to_string()), ("who", &who)])
+  }));
+  lines.extend(line.held.iter().flat_map(|held| {
+    held.holds.iter().map(|hold| {
+      fill_marks(
+        &said.held,
+        &[
+          ("who", &ticket_line(&held.ticket)),
+          ("id", &hold.id),
+          ("repository", &hold.repository),
+          ("said", &hold.said),
+        ],
+      )
+    })
   }));
   lines
 }
@@ -707,6 +757,93 @@ pub fn cancel_taken(lock: &Path, unit: &str) {
   if plain_unit(unit) {
     let _ = std::fs::remove_file(cancels_of(lock).join(format!("{unit}.json")));
   }
+}
+
+// The folder of urgent marks beside a line's lock.
+fn urgents_of(lock: &Path) -> PathBuf {
+  lock.with_file_name(URGENT_MARKS)
+}
+
+/// The urgent mark left for a unit under the line's lock, none where none was: what a held deployment reads at
+/// each ask, left standing until its deployment ends.
+pub fn urgent_left(lock: &Path, unit: &str) -> Option<FirstMark> {
+  if !plain_unit(unit) {
+    return None;
+  }
+
+  serde_json::from_str(&std::fs::read_to_string(urgents_of(lock).join(format!("{unit}.json"))).ok()?).ok()
+}
+
+/// The urgent mark left for a unit taken away, once its deployment has ended.
+pub fn urgent_taken(lock: &Path, unit: &str) {
+  if plain_unit(unit) {
+    let _ = std::fs::remove_file(urgents_of(lock).join(format!("{unit}.json")));
+  }
+}
+
+/// Every deployment standing ahead of `unit` for the deploy root's turn marked urgent, all of them where the unit
+/// does not stand there yet: an urgent deployment behind a held one would otherwise wait on its hold.
+pub fn mark_urgent_ahead(
+  lock: &Path,
+  turn: &Path,
+  unit: Option<&str>,
+  mark: &FirstMark,
+) -> Result<(), String> {
+  let root = standing(turn);
+
+  root
+    .holders
+    .iter()
+    .chain(&root.waiting)
+    .filter_map(|ticket| ticket.unit.as_deref())
+    .take_while(|ahead| Some(*ahead) != unit)
+    .filter(|ahead| plain_unit(ahead))
+    .try_for_each(|ahead| write_mark(&urgents_of(lock), ahead, mark))
+}
+
+/// A deployment under way or waiting made urgent by its unit (docs/deploy.md, 「A deployment that waits on a
+/// hold」), with every one ahead of it for its repository's turn: the line saying so, or why it is refused, with
+/// nothing written. Marks of units no longer running are taken away first.
+pub fn make_urgent(ask: &MarkAsk<'_>) -> Result<String, String> {
+  let said = &DEPLOY.hold;
+  let unit = ask.unit;
+  let named = |line: &str| fill_marks(line, &[("unit", unit)]);
+
+  if !plain_unit(unit) {
+    return Err(named(&said.urgent_unit));
+  }
+
+  let marks = urgents_of(ask.line);
+
+  clear_gone(&marks, ask.running);
+
+  if urgent_left(ask.line, unit).is_some() {
+    return Err(named(&said.urgent_already));
+  }
+
+  if !(ask.running)(unit) {
+    return Err(named(&said.urgent_not_running));
+  }
+
+  let turn = enrolled_turns(ask.line).into_iter().find(|turn| {
+    let root = standing(turn);
+
+    root
+      .holders
+      .iter()
+      .chain(&root.waiting)
+      .any(|ticket| ticket.unit.as_deref() == Some(unit))
+  });
+  let written = turn
+    .map_or(Ok(()), |turn| mark_urgent_ahead(ask.line, &turn, Some(unit), &ask.mark))
+    .and_then(|()| write_mark(&marks, unit, &ask.mark));
+
+  written.map_err(|why| fill_marks(&said.urgent_unwritten, &[("unit", unit), ("why", &why)]))?;
+
+  Ok(fill_marks(
+    &said.made_urgent,
+    &[("unit", unit), ("by", &ask.mark.by), ("why", &ask.mark.why)],
+  ))
 }
 
 /// A waiting deployment raised to first by its unit (docs/deploy.md, 「The deployment line」): the line saying

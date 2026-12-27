@@ -220,9 +220,27 @@ step that fails stops the deployment with every service untouched.
 | `health` | command | none | Answers 0 once the `bot` service is healthy; asked until it does, the unit gives up starting or `health_wait_seconds` pass (`docs/deploy.md`, 「What the deploy run does, in order」), each ask waited for until it ends or the bound passes |
 | `health_wait_seconds` | integer | the testbed's policy, 600 | How long the wait for the `health` may last, after a restart and again after a rollback's; where it passes before the health answers, the deployment rolls back and fails |
 | `stay_up_seconds` | integer | none | Read and given no effect: the `bot` service is up once its health answers and it is read running |
-| `quiet` | command | none | Read and given no effect: a deployment proceeds at once, and every unit drains what it holds at its stop (`docs/deploy.md`, 「What the deploy run does, in order」) |
+| `quiet` | command | none | Read and given no effect: no deployment asks it, and every unit drains what it holds at its stop (`docs/deploy.md`, 「What the deploy run does, in order」) |
 | `quiet_wait_seconds` | integer | none | Read and given no effect |
 | `gate` | boolean | `true` | Run the static check and the suite before deploying |
+
+### `[[deploy.hold]]`: when a restart has to wait
+
+While the command answers that it holds, a deployment of any repository the hold names waits before it
+swaps releases (`docs/deploy.md`, 「A deployment that waits on a hold」).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `id` | string | required | Names the hold; unlike every other hold of the declaration |
+| `command` | command | required | Run by the shell in this repository's live release. Exit 0 holds nothing, exit 1 holds, what it prints saying why; anything else, or no answer in time, is unknown |
+| `repositories` | list of names | required | The repositories that wait while it holds, this one among them only where named |
+
+### `[[deploy.lean]]`: who joins a hold with this repository
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `hold` | string | required | The `id` of a hold, whichever repository declares it |
+| `repositories` | list of names | required | Where this repository is in that hold, these are too, and so on along their own leans |
 
 ### `[[deploy.step]]`: one declared step each, in order
 

@@ -9,6 +9,7 @@ mod earlier_release;
 mod failing;
 mod gate_left_out;
 mod going_live;
+mod holding;
 mod waiting;
 
 use std::cell::{Cell, RefCell};
@@ -170,6 +171,17 @@ fn held_gate() -> (HeldGate, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sen
     has_begun,
     go,
   )
+}
+
+// The first line out of the channel given holding one of the words given, waiting until the moment given; none
+// where the channel closes or the moment passes first.
+fn heard_until(
+  heard: &std::sync::mpsc::Receiver<String>,
+  words: &[&str],
+  until: Instant,
+) -> Option<String> {
+  std::iter::from_fn(|| heard.recv_timeout(until.saturating_duration_since(Instant::now())).ok())
+    .find(|line| words.iter().any(|word| line.contains(word)))
 }
 
 // A repository with a remote, its declaration deploying a binary its build step makes and a `bot` service,

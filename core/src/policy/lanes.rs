@@ -251,6 +251,7 @@ pub struct StatusWords {
   pub holding: String,
   pub nobody: String,
   pub waiting: String,
+  pub held: String,
   pub age: String,
   pub front: String,
   pub next: String,

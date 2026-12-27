@@ -8,6 +8,7 @@ use std::future::Future;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::process::Output;
 use std::time::Duration;
 
 use bmo_testbed_core::policy::deploy::DEPLOY;
@@ -104,34 +105,34 @@ impl Drop for GroupEnd {
   }
 }
 
-/// One ask of the health command, run by the shell in `cwd` in a process group of its own: whether it
-/// answered 0, and what it said of itself. The ask is waited for until the command ends; dropped before
-/// that, it ends the command's whole group.
-pub async fn ask_health(line: String, cwd: PathBuf) -> (bool, String) {
-  let mut ask = command(&shell_words(&line), Some(&cwd));
+/// A command line run by the shell in `cwd` in a process group of its own, waited for until it ends: its
+/// status and output, or why it could not be run. Dropped before that, it ends the command's whole group.
+pub async fn group_output(line: &str, cwd: &Path) -> Result<Output, std::io::Error> {
+  let mut ask = command(&shell_words(line), Some(cwd));
 
   ask
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::piped())
     .process_group(0);
 
-  let child = match ask.spawn() {
-    Ok(child) => child,
-    Err(why) => return (false, fill_shown(&DEPLOY.boot.not_run, &[("why", &why)])),
-  };
+  let child = ask.spawn()?;
   let mut group = GroupEnd(i32::try_from(child.id()).ok());
   // The command is waited for on a thread of its own, which the runtime counts as work under way: a clock
   // paused under a test moves on only once the command has ended, never past one still running. Where the
-  // ask is dropped first, the group's end ends the command and the thread with it.
+  // wait is dropped first, the group's end ends the command and the thread with it.
   let done = tokio::task::spawn_blocking(move || child.wait_with_output()).await;
 
   // The command ended and nothing holds its output any more, so nothing of its group is left to end.
   group.0 = None;
+  done.map_err(std::io::Error::other)?
+}
 
-  match done {
+/// One ask of the health command, run as `group_output` runs one: whether it answered 0, and what it said of
+/// itself.
+pub async fn ask_health(line: String, cwd: PathBuf) -> (bool, String) {
+  match group_output(&line, &cwd).await {
     Err(why) => (false, fill_shown(&DEPLOY.boot.not_run, &[("why", &why)])),
-    Ok(Err(why)) => (false, fill_shown(&DEPLOY.boot.not_run, &[("why", &why)])),
-    Ok(Ok(done)) => {
+    Ok(done) => {
       let code = done.status.code().map_or_else(|| DEPLOY.boot.a_signal.clone(), |code| code.to_string());
       let said =
         format!("{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));

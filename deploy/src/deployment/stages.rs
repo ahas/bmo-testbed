@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use bmo_testbed_client::{DeploymentHold, DeploymentUrgent};
 use bmo_testbed_core::declaration::Phase;
 use bmo_testbed_core::events::Event;
 use bmo_testbed_core::policy::deploy::DEPLOY;
@@ -23,7 +24,8 @@ use crate::backup::{BackupPlan, BackupTaken, take_backup};
 use crate::console::probe;
 use crate::expansion::expansion_tree;
 use crate::going_back::held_after;
-use crate::line::LineHeld;
+use crate::hold::{HoldTeller, HoldWatch};
+use crate::line::{FirstMark, LineHeld, urgent_left};
 use crate::progress::{Outcome, Part, Stage};
 use crate::release::{Preparing, flip, live_release, logged_before, prepare, release_dir};
 use crate::remove::remove_tree;
@@ -93,7 +95,21 @@ impl Laying<'_> {
     let changed = self.release_stage(release, live.as_deref(), whole)?;
 
     drop(line);
+
+    // The holds are waited on past the line, so other repositories' deployments go by meanwhile, and asked again
+    // once the steps before the flip have run.
+    let repository = self.repo.name();
+    let mut holds = HoldWatch::new(
+      &repository,
+      &self.ask.checkouts,
+      self.env,
+      self.ask.hold_pace,
+      self.urgent.borrow().is_some(),
+    );
+
+    holds.wait(self).await;
     self.before_flip_stage(release)?;
+    holds.wait(self).await;
 
     let record = self.record_stage(&backup)?;
 
@@ -531,8 +547,7 @@ impl Laying<'_> {
     Ok(())
   }
 
-  // 8. The record, written just before the flip, and nothing between the build and it: a deployment waits no
-  // longer for work to stop, since every unit drains what it holds at its stop.
+  // 8. The record, written just before the flip.
   fn record_stage(&self, backup: &str) -> Result<DeployRecord, u8> {
     let said = &DEPLOY.run;
     let ask = self.ask;
@@ -1108,7 +1123,46 @@ impl Laying<'_> {
         "flaky": flaky.iter().map(|(test, unit)| json!({ "test": test, "unit": unit })).collect::<Vec<_>>(),
         "warnings": warnings,
         "rollback": ask.rollback.as_ref().map(|asked| json!({ "by": asked.by, "why": asked.why })),
+        "urgent": self.urgent.borrow().as_ref().map(|asked| json!({ "by": asked.by, "why": asked.why })),
       }),
     });
+  }
+}
+
+impl HoldTeller for Laying<'_> {
+  fn say(&self, line: &str) {
+    Laying::say(self, line);
+  }
+
+  fn warn(&self, line: String) {
+    Laying::warn(self, line);
+  }
+
+  fn held(&self, holds: &[DeploymentHold]) {
+    if let Some(progress) = &self.progress {
+      progress.held(holds);
+    }
+  }
+
+  fn urgent_mark(&self) -> Option<FirstMark> {
+    let line = self.ask.line.as_ref()?;
+
+    urgent_left(&line.lock, self.ask.unit.as_deref()?)
+  }
+
+  fn made_urgent(&self, urgent: &DeploymentUrgent) {
+    self.urgent.replace(Some(urgent.clone()));
+
+    if let Some(progress) = &self.progress {
+      progress.urgent(urgent);
+    }
+  }
+
+  fn now_ms(&self) -> i64 {
+    self.hands.now_ms()
+  }
+
+  fn unit(&self) -> Option<&str> {
+    self.ask.unit.as_deref()
   }
 }

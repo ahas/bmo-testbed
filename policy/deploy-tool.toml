@@ -58,6 +58,16 @@ refused = "the deploy verb refused: {said}"
 # A waiting deployment of the commit the call would raise to first (docs/deploy.md, 「The hosted deploy tool」):
 # {unit} its unit, {said} what the raise said.
 not_raised = "the deployment waiting as {unit} could not be raised to first: {said}"
+not_urgent = "the deployment in {unit} could not be made urgent: {said}"
+# What a call answers of a deployment a hold keeps, without waiting for it: {unit} the deployment's unit,
+# {ahead} the unit ahead of it for its repository's turn, {id} a hold's id, {repository} the one declaring it
+# and {said} what its command said.
+held = "held: {unit} waits before it swaps releases, so it is not live yet"
+held_behind = "held: {unit} waits its turn behind {ahead}, which waits before it swaps releases, so neither is live yet"
+held_on = "waits on the hold {id} of {repository}: {said}"
+held_goes = "it goes out by itself once no hold stands"
+held_urgent = "to put it out now: call testbed/deploy with the same repository, commit and why, and urgent saying why it cannot wait, in English"
+held_attach = "to wait for its outcome: call testbed/deploy with the same repository, commit and why, and attach true"
 failed = "the deploy verb ended with exit code {code}: {said}"
 # The exit code of a verb a signal ended.
 no_code = "none, a signal ended it"

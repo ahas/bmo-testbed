@@ -52,6 +52,8 @@ fn deployment(pid: i64, started_at: i64, state: DeploymentState) -> Deployment {
     started_at,
     ended_at: None,
     rollback: None,
+    urgent: None,
+    held: Vec::new(),
     contained_in: None,
   }
 }

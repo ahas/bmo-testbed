@@ -28,7 +28,7 @@ use bmo_testbed_deploy::deployment::{
   LaidUnits, Machine, Passed, SuitePassed, deploy as deploy_run, iso, passed_before,
 };
 use bmo_testbed_deploy::line::{
-  CancelMark, DeployLine, DeployTicket, FirstMark, MarkAsk, RootTurn, cancel_waiting,
+  CancelMark, DeployLine, DeployTicket, FirstMark, MarkAsk, RootTurn, cancel_waiting, make_urgent,
   raise_first as raise_first_in_line,
 };
 use bmo_testbed_deploy::progress::DEPLOY_PROGRESS_VARIABLE;
@@ -44,6 +44,7 @@ use bmo_testbed_deploy::upload::{
   AwsHands, BackupNames, Remote, send_backups, upload_failed_detail, upload_failed_summary,
 };
 use bmo_testbed_record::Record;
+use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use bmo_testbed_suite::log::{FailedTest, failed_tests_of, failures_of, standing_text};
 use bmo_testbed_suite::once_more::run_judged;
 use bmo_testbed_suite::quick::shared_versions::find_shared;
@@ -716,6 +717,7 @@ pub fn deploy(args: &DeployFlags) -> u8 {
     local_commit: args.local_commit,
     unit,
     first: args.first.as_deref().map(|why| FirstMark::now(&who(args.by.as_deref(), &env), why)),
+    urgent: args.urgent.as_deref().map(|why| FirstMark::now(&who(args.by.as_deref(), &env), why)),
     ..DeployAsk::default()
   };
 
@@ -750,6 +752,7 @@ pub fn rollback(args: &RollbackArgs) -> u8 {
       by: who(args.by.as_deref(), &env),
       why: args.why.clone(),
     }),
+    urgent: args.urgent.as_deref().map(|why| FirstMark::now(&who(args.by.as_deref(), &env), why)),
     ..DeployAsk::default()
   };
 
@@ -817,6 +820,7 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
     }),
     root_poll: None,
     retry: retry_pauses(),
+    checkouts: registered(env),
     ..ask
   };
   let no_check = ask.no_check;
@@ -839,6 +843,21 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
   };
 
   runtime.block_on(deploy_run(repo, places, &ask, env, gate, &Machine, &hook))
+}
+
+// The checkouts of the machine's registry, whose live releases declare the holds; a registry that does not read
+// is said, and no hold is asked.
+fn registered(env: &Env) -> Vec<PathBuf> {
+  let read = registry_path(&data_root(), env).and_then(|path| {
+    read_registry(&path, env).map_err(|fault| {
+      fill_marks(&DEPLOY.hold.unregistered, &[("file", &path.to_string_lossy()), ("why", &fault.why)])
+    })
+  });
+
+  read.unwrap_or_else(|why| {
+    println!("{}", fill_marks(&DEPLOY.run.warning, &[("warning", &why)]));
+    Vec::new()
+  })
 }
 
 // What a call that would start a deployment finds already standing for its commit (docs/deploy.md, 「The
@@ -892,6 +911,7 @@ fn asked_again(args: &DeployFlags, repo: &Repository, places: &DeployPlaces, env
     && args.before_start.is_none()
     && !args.no_check
     && args.first.is_none()
+    && args.urgent.is_none()
     && !args.local_commit
   {
     let turn = RootTurn::under(&places.deploy_root).lock;
@@ -931,7 +951,7 @@ fn asked_again(args: &DeployFlags, repo: &Repository, places: &DeployPlaces, env
 
 // The call attached to the deployment standing for its commit: raised to first where it asks so, the raise's
 // own line said whether it took or not, since one holding the line or marked first already is followed as it
-// stands; then the line naming the unit it follows. Exits 0.
+// stands; made urgent where it asks so, that line said too; then the line naming the unit it follows. Exits 0.
 fn attach(args: &DeployFlags, standing: &DeployTicket, env: &Env) -> u8 {
   let unit = standing.unit.as_deref().unwrap_or_default();
 
@@ -939,6 +959,14 @@ fn attach(args: &DeployFlags, standing: &DeployTicket, env: &Env) -> u8 {
     let mark = FirstMark::now(&who(args.by.as_deref(), env), why);
 
     match mark_unit(unit, mark, raise_first_in_line) {
+      Ok(line) | Err(line) => println!("{line}"),
+    }
+  }
+
+  if let Some(why) = &args.urgent {
+    let mark = FirstMark::now(&who(args.by.as_deref(), env), why);
+
+    match mark_unit(unit, mark, make_urgent) {
       Ok(line) | Err(line) => println!("{line}"),
     }
   }
@@ -1016,6 +1044,24 @@ pub fn raise_first(args: &FirstArgs) -> u8 {
     FirstMark::now(&who(args.by.as_deref(), &env), &args.why),
     raise_first_in_line,
   ) {
+    Ok(line) => {
+      println!("{line}");
+      0
+    }
+    Err(why) => refused(&why),
+  }
+}
+
+/// `deploy urgent`: a deployment made to wait on no hold by its unit (docs/deploy.md, 「A deployment that waits on
+/// a hold」); refused from a harness's shell, and a refusal exits 2.
+pub fn urgent(args: &FirstArgs) -> u8 {
+  let env = process_env();
+
+  if harness_pid(&env).is_some() {
+    return refused(&DEPLOY.hold.urgent_harness);
+  }
+
+  match mark_unit(&args.unit, FirstMark::now(&who(args.by.as_deref(), &env), &args.why), make_urgent) {
     Ok(line) => {
       println!("{line}");
       0
@@ -1112,6 +1158,9 @@ fn from_artifact(archive: &std::path::Path, args: &DeployFlags, env: &bmo_testbe
     archive: archive.to_path_buf(),
     message: args.message.clone(),
     dry_run: args.dry_run,
+    urgent: args.urgent.as_deref().map(|why| FirstMark::now(&who(args.by.as_deref(), env), why)),
+    checkouts: registered(env),
+    hold_pace: None,
   };
   let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
     Ok(runtime) => runtime,

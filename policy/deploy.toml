@@ -63,6 +63,12 @@ line_bound_minutes = 720
 # that breaks under the placed machine」): one try more than the pauses those minutes hold.
 retry_pause_seconds = 60
 retry_minutes = 30
+# How often a deployment a hold keeps asks again, in seconds; how long one ask of a hold's command may take; and
+# how many asks running a hold may answer neither 0 nor 1 before the deployment goes on without it
+# (docs/deploy.md, 「A deployment that waits on a hold」).
+hold_poll_seconds = 5
+hold_ask_seconds = 10
+hold_unknown_asks = 6
 
 # What the deploy run says as it goes (docs/deploy.md, 「What the deploy run does, in order」): {commit} a
 # short commit, {release}, {path}, {dir} and {data} places, {unit} and {name} units, {said} and {why}
@@ -520,3 +526,26 @@ files_joiner = ", "
 reading_failed = "{why}"
 no_field = "the manifest's reading holds no {field}"
 layer_differs = "the manifest names the layer {found} where the release vendors the layer's release {wanted}"
+
+# What a deployment says of the holds it waits on and of an urgent one (docs/deploy.md, 「A deployment that waits
+# on a hold」): {id} a hold's id, {repository} the repository declaring it, {said} what its command said, {unit}
+# the deployment's unit, {by} who made it urgent and {why} why.
+[hold]
+holding = "waiting on the hold {id} of {repository}: {said}"
+goes_by_itself = "it goes out by itself once no hold stands"
+how_urgent = "; to put it out now: deploy urgent {unit} --why <why>"
+released = "no hold keeps it any more, after {seconds}s; going on"
+urgent = "urgent, asked by {by}: {why}; no hold is waited for"
+given_up = "the hold {id} of {repository} could not tell {asks} asks running, so the deployment goes on without it: {said}"
+unread = "{file} does not read, so its holds are not asked: {why}"
+exit = "it ended on exit {code}: {said}"
+signal = "a signal ended it: {said}"
+unanswered = "no answer in {seconds}s"
+not_run = "it could not be run: {why}"
+made_urgent = "{unit} made urgent by {by}: {why}; neither it nor a deployment ahead of it in its repository's turn waits on a hold"
+urgent_unit = "{unit} names no deployment unit"
+urgent_already = "{unit} is urgent already"
+urgent_not_running = "{unit} is no running deployment unit, so nothing waits under it"
+urgent_unwritten = "the urgent mark of {unit} could not be written: {why}"
+urgent_harness = "deploy urgent is refused from a harness's shell; a session puts an urgent commit live through the hosted tool testbed/deploy with urgent"
+unregistered = "the checkout registry {file} does not read, so no hold is asked: {why}"

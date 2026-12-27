@@ -540,6 +540,12 @@ pub struct Deploy {
   /// `[[deploy.step]]`, in order.
   #[serde(rename = "step", default)]
   pub steps: Vec<DeployStep>,
+  /// `[[deploy.hold]]`, in order.
+  #[serde(rename = "hold", default)]
+  pub holds: Vec<DeployHold>,
+  /// `[[deploy.lean]]`, in order.
+  #[serde(rename = "lean", default)]
+  pub leans: Vec<DeployLean>,
   /// `[deploy.console]`: the console screen the repository brings, whose face the deployment probes; none
   /// brings none.
   pub console: Option<DeployConsole>,
@@ -594,6 +600,23 @@ pub struct DeployStep {
   /// Read and given no effect: nothing the testbed runs has a span it must end within.
   #[serde(default)]
   pub timeout_seconds: Option<u64>,
+}
+
+/// One hold of `[[deploy.hold]]`: a command saying whether the repositories it names may not restart now.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeployHold {
+  pub id: String,
+  pub command: String,
+  pub repositories: Vec<String>,
+}
+
+/// One lean of `[[deploy.lean]]`: where this repository is in the hold named, the repositories it names are too.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeployLean {
+  pub hold: String,
+  pub repositories: Vec<String>,
 }
 
 /// `[deploy.console]`: the console screen a repository's service brings (docs/deploy.md, 「The console
@@ -707,6 +730,12 @@ impl Step for CheckRule {
 }
 
 impl Step for CheckStep {
+  fn id(&self) -> &str {
+    &self.id
+  }
+}
+
+impl Step for DeployHold {
   fn id(&self) -> &str {
     &self.id
   }
@@ -912,6 +941,7 @@ impl Declaration {
       ("check.step", shared_id(&self.check.steps)),
       ("build.step", shared_id(&self.build.steps)),
       ("deploy.step", shared_id(&self.deploy.steps)),
+      ("deploy.hold", shared_id(&self.deploy.holds)),
     ];
 
     shared

@@ -27,6 +27,7 @@ pub struct UsageWords {
   pub nightly: String,
   pub deploy: String,
   pub deploy_first: String,
+  pub deploy_urgent: String,
   pub deploy_cancel: String,
   pub remove: String,
   pub deploy_history: String,
@@ -76,6 +77,7 @@ pub struct HistoryWords {
   pub lost: String,
   pub nothing_laid: String,
   pub rollback: String,
+  pub urgent: String,
 }
 
 #[derive(Debug, Deserialize)]

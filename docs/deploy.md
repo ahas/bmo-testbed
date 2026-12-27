@@ -632,6 +632,36 @@ flowchart TD
     same `locks/`, so `status` reads every deploy root that has had a deployment without knowing any
     repository. A deploy root with no ticket standing adds nothing.
 
+## A deployment that waits on a hold
+
+- **A repository declares when it, or what it leans on, must not restart** (`docs/declaration.md`,
+  `[[deploy.hold]]`): a command, and the repositories that wait while it answers that it holds. A repository
+  named there names in turn who joins it (`[[deploy.lean]]`), followed to the end, so each repository says only
+  what it calls itself.
+- **The holds are read off what is live:** the `testbed.toml` of the live release of every checkout the
+  machine's registry names (`docs/suite.md`, 「The dependents of a major change」), one for each deploy tree,
+  read afresh at every ask. A checkout that deploys nothing or has nothing live holds nothing; a registry or a
+  declaration that does not read is a warning, once, and the deployment goes on without it.
+- **A command is run only where the deploying repository is one its hold reaches,** in the live release that
+  declares it. Exit 0 holds nothing; exit 1 holds, what it printed saying why; anything else, a signal, a
+  command that cannot be run or one still running after the policy's time for an ask is unknown, and is ended
+  with every process it started.
+- **The deployment waits twice,** after its build and after its steps before the flip, past the deployment
+  line, so deployments of other repositories go by, and holding its deploy root's turn. It asks every few
+  seconds, the policy's, until no hold keeps it. A hold unknown for the policy's asks running is given up with
+  a warning and does not keep that deployment again while it stays unknown. A rollback waits as a deployment
+  does; the rollback a failed deployment makes of itself waits on nothing.
+- **It says what it waits on** as that changes and at the line's pace: each hold with what its command said,
+  that it goes out by itself, and the `deploy urgent` call that puts it out now. The progress record, the
+  testbed's record and `status` carry the same.
+- **An urgent deployment waits on nothing:** `deploy --urgent <why>`, `deploy rollback --urgent <why>`, or
+  `deploy urgent <unit> --why <why>` for one already standing. The mark, who made it and why, is left beside the
+  line in `deploy-line.urgent/`, read at every ask and taken away as the deployment ends; every deployment
+  ahead of it for its repository's turn is marked with it, so it does not stand behind a held one. Who and why
+  are kept in the deployment's record. The line's order is what `--first` makes it.
+- **A deployment from an artifact** waits the same way, says it in its own output and takes `--urgent`; it has
+  no unit, so `deploy urgent` does not reach it.
+
 ## A connection that breaks under the placed machine
 
 - **Each command there is first tried again by itself** where its connection is refused or breaks
@@ -698,6 +728,7 @@ flowchart TD
   | `why` | string, required | Why the deploy is made, in English, handed to the verb as `--message` |
   | `dry_run` | boolean, optional | Say what the deployment would do, changing nothing and starting no unit |
   | `attach` | boolean, optional | Start nothing: answer the outcome of the newest deployment of the commit the record holds, following it to its end where it still runs |
+| `urgent` | string, optional | Wait on no hold, with this English reason (「A deployment that waits on a hold」). Where a deployment of the same repository and commit already stands, the call makes that one urgent with `deploy urgent` and follows it to its end |
 | `first` | string, optional | Mark the deployment first in the deployment line, with this English reason, the session's holder named as who marked it (「The deployment line」). Where a deployment of the same repository and commit already waits, for its deploy root's turn or in the line, the call raises that one and follows it instead of starting another |
 
 - **The checkout comes from the machine's registry** (`docs/suite.md`, 「The dependents of a major
@@ -748,6 +779,10 @@ flowchart TD
   deployment, rollbacks aside, not ended before `first_asked_at`, of the commit, or else of a commit carrying
   it. Where neither is found it answers `unchanged:` where the commit live is or carries the one asked, and
   otherwise an error saying to call again.
+- **A held deployment is answered at once.** Where the deployment a call follows waits on a hold, or has no
+  record yet and waits its turn behind one that does, the call ends with a first line `held:`, what it waits
+  on, that it goes out by itself and how to call for it urgently or to wait for it, not marked an error. A call
+  with `attach` or `urgent` follows it to its end. `deploy_waiting` and `deploy_rollback` answer the same way.
 - **What it answers:**
   - **live:** where the record's deployment went live, a first line `live:` with the commit and its
     subject, then a line `rollback by` with who asked it and why where the deployment was a rollback, then the commit live before the call began where the call started the deployment, the
@@ -838,6 +873,7 @@ flowchart TD
 - **It takes one repository back to a release that still stands,** as `deploy rollback` does (「Going back:
   `deploy rollback`」): its arguments are `repository`, `commit` and `why`, strings and required, read as
   `testbed/deploy` reads them, `why` an English sentence written into the record and the history.
+- **Its `urgent`,** a string it may take too, goes to the verb as `--urgent`.
 - **It runs `deploy rollback`** in the checkout with the commit, the reason and `--by` naming the session
   record's `holderName`, in the environment `testbed/deploy` runs the verb in, then follows the deployment it
   started to its end as `testbed/deploy` follows one.
@@ -972,10 +1008,11 @@ flowchart TD
    noted. `bin/built-from` is written last. A
    build that fails stops the deployment with every service untouched, its line naming the step and
    the exit code it ended on, or the connection where that broke (「A connection that breaks under the
-   placed machine」). The deployment line is let go here.
+   placed machine」). The deployment line is let go here, and the holds are waited on (「A deployment that waits
+   on a hold」).
 7. **The steps before the flip,** declared under `[deploy]` with that phase: each runs in the release;
-   one that fails stops the deployment with nothing flipped. A declaration's `quiet` command is read
-   and given no effect: the deployment goes on at once.
+   one that fails stops the deployment with nothing flipped. The holds are then asked again. A declaration's
+   `quiet` command is read and given no effect.
 8. **Record it** in `deployed.json` and `deployed.log` under the deploy root. The record names the repository by its
    declared name and, beside the commit, its subject, when it was laid down and the backup, the reason the deploy was made and
    the deployed version: the reason is `--message` where the caller gave one, else the commit's
@@ -1154,6 +1191,9 @@ flowchart TD
   code (`docs/checks.md`, 「The static check」). Steps are named by their declared
   English ids. A declared step the static check left out as repeating the Cargo workspace check is
   written as passed, exit 0 with no wait and no run (`docs/checks.md`, 「The static check」).
+- **While it waits on a hold** the record names each in `held` (the hold's id, the repository declaring it,
+  what it said and since when), and an urgent one names `urgent` (who and why); `held` is empty once it waits
+  no longer.
 - **It ends with an outcome:** `live`, `rolled-back`, `failed`, or `stopped` where nothing went live by
   the run's own judgement, with the reason beside it. A run that laid nothing down because the live commit
   already contains the one asked for ends `live` with `containedIn` naming the live commit (「The deployment

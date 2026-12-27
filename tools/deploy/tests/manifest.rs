@@ -165,7 +165,7 @@ fn the_other_entries_schemas_state_the_arguments_the_executable_reads() {
   assert_eq!(properties(&cancel), ["commit", "repository", "why"]);
   assert_eq!(cancel["required"], json!(["repository", "commit", "why"]));
   assert_eq!(cancel["properties"]["commit"]["pattern"], schema()["properties"]["commit"]["pattern"]);
-  assert_eq!(properties(&rollback), ["commit", "repository", "why"]);
+  assert_eq!(properties(&rollback), ["commit", "repository", "urgent", "why"]);
   assert_eq!(rollback["required"], json!(["repository", "commit", "why"]));
   assert_eq!(rollback["properties"]["commit"]["pattern"], schema()["properties"]["commit"]["pattern"]);
   assert_eq!(properties(&history), ["limit", "repository"]);
@@ -224,7 +224,7 @@ fn the_schema_states_the_arguments_the_executable_reads() {
 
   assert_eq!(schema["type"], "object");
   assert_eq!(schema["additionalProperties"], false);
-  assert_eq!(properties, ["attach", "commit", "dry_run", "first", "repository", "why"]);
+  assert_eq!(properties, ["attach", "commit", "dry_run", "first", "repository", "urgent", "why"]);
   assert_eq!(schema["required"], json!(["repository", "commit", "why"]));
   assert_eq!(
     schema["properties"]["commit"]["pattern"],

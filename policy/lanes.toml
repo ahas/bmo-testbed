@@ -399,6 +399,9 @@ lane = "{lane} ({width} threads):"
 holding = "  holding it: {who}"
 nobody = "nobody"
 waiting = "  waiting {at}: {who}"
+# A deployment a hold keeps, past the deployment line: {who} as a ticket names it, {id} the hold, {repository}
+# the one declaring it and {said} what its command said.
+held = "  held: {who} on the hold {id} of {repository}: {said}"
 # How long ago an entry asked, or its turn came.
 age = " ({seconds}s)"
 front = " (at the front)"

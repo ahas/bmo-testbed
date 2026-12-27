@@ -1,6 +1,6 @@
 //! The deploy history (docs/deploy.md, 「The deploy history: `deploy_history`」; docs/boundary.md, `deploy`): the
 //! machine's deployments as the testbed's record keeps them, newest first, one a line: when each started, its
-//! repository, its commit, how it stands, who asked a rollback and why, and the sentence beside its outcome. The
+//! repository, its commit, how it stands, who asked a rollback or made it urgent and why, and the sentence beside its outcome. The
 //! record is the system's, so nothing here writes it.
 
 use bmo_testbed_client::{Deployment, DeploymentState, PageQuery};
@@ -93,6 +93,11 @@ pub fn line_of(deployment: &Deployment) -> String {
     .as_ref()
     .map(|asked| fill_marks(&said.rollback, &[("by", &asked.by), ("why", &asked.why)]))
     .unwrap_or_default();
+  let urgent = deployment
+    .urgent
+    .as_ref()
+    .map(|asked| fill_marks(&said.urgent, &[("by", &asked.by), ("why", &asked.why)]))
+    .unwrap_or_default();
   let reason = deployment
     .reason
     .as_deref()
@@ -100,5 +105,5 @@ pub fn line_of(deployment: &Deployment) -> String {
     .map(|reason| format!(" · {reason}"))
     .unwrap_or_default();
 
-  format!("{started} {} {commit} {state}{rollback}{reason}", repository_of(deployment))
+  format!("{started} {} {commit} {state}{rollback}{urgent}{reason}", repository_of(deployment))
 }

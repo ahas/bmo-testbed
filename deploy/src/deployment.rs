@@ -15,7 +15,7 @@ mod gate;
 mod machine;
 mod stages;
 
-use bmo_testbed_client::DeploymentRollback;
+use bmo_testbed_client::{DeploymentRollback, DeploymentUrgent};
 use bmo_testbed_core::cargo_lock::align_path_packages;
 use bmo_testbed_core::declaration::{Declaration, DeployStep, Repository, same_name};
 use bmo_testbed_core::events::{Event, Hook};
@@ -46,6 +46,7 @@ use crate::expansion::{
   committed_trees, expansion_folder, expansion_tree, lay_outside_trees, link_releases, put_build_tree,
 };
 use crate::going_back::{held_from, release_stands, standing_releases, unreadable_migrations};
+use crate::hold::{HoldPace, urgent_of};
 use crate::line::{DeployLine, DeployTicket, FirstMark, RootTurn, waiting_tickets};
 use crate::progress::{
   DeployRun, DeployStart, Outcome, Part, Stage, begin_deploy, deploy_progress_at, deploy_progress_path,
@@ -178,6 +179,15 @@ pub struct DeployAsk {
   /// The mark putting the deployment first in the line, who made it and why (docs/deploy.md, 「The deployment
   /// line」); none stands it first come.
   pub first: Option<FirstMark>,
+  /// The mark making the deployment urgent, who made it and why: it waits on no hold, and neither does a
+  /// deployment ahead of it for its deploy root's turn; none waits where a hold stands.
+  pub urgent: Option<FirstMark>,
+  /// The checkouts of the machine's registry, whose live releases declare the holds (docs/deploy.md, 「A
+  /// deployment that waits on a hold」); none asks no hold.
+  pub checkouts: Vec<PathBuf>,
+  /// How often a held deployment asks again and how long one ask may take; none is the policy's. A test sets
+  /// it short.
+  pub hold_pace: Option<HoldPace>,
   /// How often a deployment waiting for its deploy root's turn looks (docs/deploy.md, 「The deployment
   /// line」); none is the lanes' pace. A test sets it short.
   pub root_poll: Option<Duration>,
@@ -225,6 +235,10 @@ struct Laying<'a> {
   rolling_back: std::cell::Cell<bool>,
   // The step after the health that failed the deployment, where one did.
   step_failed: std::cell::RefCell<Option<String>>,
+  /// Who made the run urgent, where it was asked so or marked while it waited.
+  urgent: std::cell::RefCell<Option<DeploymentUrgent>>,
+  /// The testbed's environment the run was handed, which the holds' places are read by.
+  env: &'a Env,
   warnings: std::cell::RefCell<Vec<String>>,
 }
 
@@ -1136,6 +1150,7 @@ pub async fn deploy(
 
       crate::line::cancel_taken(&line.lock, unit);
       crate::line::passed_taken(&line.lock, unit);
+      crate::line::urgent_taken(&line.lock, unit);
     }
   }
 
@@ -1262,6 +1277,8 @@ async fn laid(
     restarted_at: std::cell::Cell::new(0),
     rolling_back: std::cell::Cell::new(false),
     step_failed: std::cell::RefCell::new(None),
+    urgent: std::cell::RefCell::new(ask.urgent.as_ref().map(urgent_of)),
+    env,
     warnings: std::cell::RefCell::new(Vec::new()),
   };
 
@@ -1460,6 +1477,20 @@ async fn laid(
   // The deploy root's turn enrolled beside the line, so the line's service order reads who waits for it.
   if taken_now && let Some(line) = &ask.line {
     line.enrol(&root.lock);
+
+    // Every deployment ahead of an urgent one for this turn waits on no hold either, or it would stand behind it.
+    if let Some(mark) = &ask.urgent
+      && let Err(why) = crate::line::mark_urgent_ahead(&line.lock, &root.lock, ask.unit.as_deref(), mark)
+    {
+      run.warn(fill_marks(
+        &DEPLOY.hold.urgent_unwritten,
+        &[("unit", ask.unit.as_deref().unwrap_or_default()), ("why", &why)],
+      ));
+    }
+  }
+
+  if let Some(urgent) = run.urgent.borrow().as_ref() {
+    run.say(&fill_marks(&DEPLOY.hold.urgent, &[("by", &urgent.by), ("why", &urgent.why)]));
   }
 
   // What this deployment would lay down went live while it waited, by another deployment of the deploy root, and
@@ -1688,6 +1719,7 @@ async fn laid(
       repository: Some(repo.name()),
       record: ask.record.clone(),
       rollback: ask.rollback.clone(),
+      urgent: run.urgent.borrow().clone(),
     },
     now_ms,
   ));

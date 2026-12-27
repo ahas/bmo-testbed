@@ -41,6 +41,32 @@ pub struct Numbers {
   pub line_bound_minutes: u64,
   pub retry_pause_seconds: u64,
   pub retry_minutes: u64,
+  pub hold_poll_seconds: u64,
+  pub hold_ask_seconds: u64,
+  pub hold_unknown_asks: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoldWords {
+  pub holding: String,
+  pub goes_by_itself: String,
+  pub how_urgent: String,
+  pub released: String,
+  pub urgent: String,
+  pub given_up: String,
+  pub unread: String,
+  pub exit: String,
+  pub signal: String,
+  pub unanswered: String,
+  pub not_run: String,
+  pub made_urgent: String,
+  pub urgent_unit: String,
+  pub urgent_already: String,
+  pub urgent_not_running: String,
+  pub urgent_unwritten: String,
+  pub urgent_harness: String,
+  pub unregistered: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -329,6 +355,7 @@ pub struct Deploy {
   pub rollback: RollbackWords,
   pub numbers: Numbers,
   pub run: RunWords,
+  pub hold: HoldWords,
   pub adopt: AdoptWords,
   pub boot: BootWords,
   pub expansion: ExpansionWords,

@@ -21,7 +21,8 @@ hold: never through the shell, and only commits you may put live.
 
 - A line for each repository, in name order: `<repository>: live: ...` where it went live,
   `<repository>: unchanged: ...` where nothing was laid down, `<repository>: not live: ...` with why where it
-  did not, `nothing waits` where its head is live or only its lock followed, or why it was passed over.
+  did not, `<repository>: held: ...` where a hold keeps its deployment, which goes out by itself and is not waited
+  for, `nothing waits` where its head is live or only its lock followed, or why it was passed over.
 - The answer is marked `isError` true where any deployment did not go live. Handle each repository as
   `testbed/deploy`'s manual says for a deployment that went live or did not.
 - The tool host's restart ends no `--async` call: every deployment was started first and goes on, and the call,

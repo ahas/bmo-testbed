@@ -288,7 +288,7 @@ none failed but one did not run; a second round meeting one at work is refused w
             today, its window has not passed, and no round started since it
 --dry-run   say for each repository whether it would run or be skipped, and run nothing"""
 deploy = """
-usage: {verb} deploy [--commit <sha>] [--message <why>] [--dry-run] [--no-check] [--before-start <command>] [--force-live] [--local-commit] [--first <why> [--by <who>]]
+usage: {verb} deploy [--commit <sha>] [--message <why>] [--dry-run] [--no-check] [--before-start <command>] [--force-live] [--local-commit] [--first <why>] [--urgent <why>] [--by <who>]
 
 Puts a commit of the repository live (docs/deploy.md): the checkout's HEAD, or the commit named,
 gated by the static check and the suite, backed up, built into a release of its own, flipped onto,
@@ -302,13 +302,15 @@ deployment's unit it starts one, prints its name and how to read its journal, an
 --dry-run       say what would be done, here, and change nothing
 --no-check      leave the gate out, where the caller already ran it
 --before-start  a command run between the bot service's stop and its start
---force-live    read and given no effect: a deployment proceeds at once, and every unit drains what
-                it holds at its stop
+--force-live    read and given no effect: no declared quiet is asked, and every unit drains what it
+                holds at its stop
 --local-commit  put the commit live all the same though it is not merged into main or a release
                 branch, or stands on no branch of the remote, said on a warning
 --first         go ahead of every deployment waiting in the deployment line, never ahead of the one
                 holding it, for the English reason given
---by            who marks it first; the account this runs as where none is named"""
+--urgent        wait on no hold, for the English reason given; so does every deployment ahead of it
+                for its repository's turn
+--by            who marks it first or urgent; the account this runs as where none is named"""
 deploy_first = """
 usage: {verb} deploy first <unit> --why <why> [--by <who>]
 
@@ -329,6 +331,16 @@ deploy tree, the data root kept. Planned by default, each act printed planned; -
 a harness's shell and for a repository that deploys nothing.
 """
 
+deploy_urgent = """
+usage: {verb} deploy urgent <unit> --why <why> [--by <who>]
+
+Makes a deployment that waits, on a hold or for its turn, wait on no hold, by its unit (docs/deploy.md,
+「A deployment that waits on a hold」), and with it every deployment ahead of it for its repository's
+turn. Prints one line naming the unit, who and why, and exits 0; exits 2 from a harness's shell, for a
+unit that is not a running deployment unit and for one already urgent.
+
+--why  why it waits on no hold, in English
+--by   who makes it urgent; the account this runs as where none is named"""
 deploy_cancel = """
 usage: {verb} deploy cancel <unit> --why <why> [--by <who>]
 
@@ -599,6 +611,8 @@ killed = "killed"
 lost = "lost"
 # What a deployment that took its repository back adds to its line: {by} who asked, {why} why.
 rollback = " · rollback by {by}: {why}"
+# What an urgent deployment adds to its line.
+urgent = " · urgent by {by}: {why}"
 
 # What `passed` says (docs/boundary.md, 「The verbs」): {id} the test run, {commit} a short commit, {when}
 # when it began, {checkout} where it ran, {log} its log, {named} the commit as given.

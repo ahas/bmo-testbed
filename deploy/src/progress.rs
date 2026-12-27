@@ -15,8 +15,8 @@
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_client::{
-  Deployment, DeploymentRollback, DeploymentStage, DeploymentState, DeploymentStep, StageName, StepPart,
-  StepState, StopCode,
+  Deployment, DeploymentHold, DeploymentRollback, DeploymentStage, DeploymentState, DeploymentStep,
+  DeploymentUrgent, StageName, StepPart, StepState, StopCode,
 };
 use bmo_testbed_core::process::{process_mark, process_named};
 use bmo_testbed_record::{Record, say_unwritten};
@@ -174,6 +174,12 @@ pub struct DeployProgress {
   /// Who asked and why, where the run takes its repository back to a release that still stands.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub rollback: Option<DeploymentRollback>,
+  /// Who made the run urgent and why, where it waits on no hold.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub urgent: Option<DeploymentUrgent>,
+  /// The holds the run waits on now.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub held: Vec<DeploymentHold>,
   /// The live commit, which already contains the commit asked for, where the run laid nothing down.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub contained_in: Option<String>,
@@ -246,6 +252,8 @@ pub struct DeployStart {
   pub record: Option<PathBuf>,
   /// Who asked and why, where the run takes its repository back to a release that still stands.
   pub rollback: Option<DeploymentRollback>,
+  /// Who made it urgent and why, where it was asked so.
+  pub urgent: Option<DeploymentUrgent>,
 }
 
 /// One run's hold on the record. Every change goes to the record the run began or carried on, read afresh,
@@ -374,6 +382,16 @@ impl DeployRun {
     self.change(|record| record.commit = Some(commit.to_owned()));
   }
 
+  /// The holds the run waits on now, none once it waits no longer.
+  pub fn held(&self, holds: &[DeploymentHold]) {
+    self.change(|record| record.held = holds.to_vec());
+  }
+
+  /// The run was made urgent.
+  pub fn urgent(&self, urgent: &DeploymentUrgent) {
+    self.change(|record| record.urgent = Some(urgent.clone()));
+  }
+
   /// The commit that was live before was put back.
   pub fn rolled_back(&self) {
     self.change(|record| record.rolled_back = true);
@@ -417,6 +435,7 @@ impl DeployRun {
 
       record.running = None;
       record.ahead.clear();
+      record.held.clear();
       record.ending = Some(Ending {
         outcome,
         at,
@@ -465,6 +484,8 @@ pub fn begin_deploy(path: &Path, start: &DeployStart, now: fn() -> i64) -> Deplo
     refused: false,
     repository: start.repository.clone(),
     rollback: start.rollback.clone(),
+    urgent: start.urgent.clone(),
+    held: vec![],
     contained_in: None,
     ending: None,
   };
@@ -601,6 +622,8 @@ pub fn deployment_member(progress: &DeployProgress) -> Deployment {
     steps: ended.chain(running).chain(ahead).collect(),
     rolled_back: progress.rolled_back,
     rollback: progress.rollback.clone(),
+    urgent: progress.urgent.clone(),
+    held: progress.held.clone(),
     contained_in: progress.contained_in.clone(),
     stopped_for: stopped_for(progress),
     reason: progress.ending.as_ref().and_then(|ending| ending.why.clone()),

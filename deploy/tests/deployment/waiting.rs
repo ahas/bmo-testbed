@@ -83,17 +83,6 @@ fn a_deployment_whose_wait_in_the_line_passes_its_bound_goes_on_beside_the_holde
   assert!(scene.deploy_dir().exists(), "{}", said(&hands));
 }
 
-// The first line out of the channel given holding one of the words given, waiting until the moment given; none
-// where the channel closes or the moment passes first.
-fn heard_until(
-  heard: &std::sync::mpsc::Receiver<String>,
-  words: &[&str],
-  until: Instant,
-) -> Option<String> {
-  std::iter::from_fn(|| heard.recv_timeout(until.saturating_duration_since(Instant::now())).ok())
-    .find(|line| words.iter().any(|word| line.contains(word)))
-}
-
 // "One deployment of a deploy root runs at a time ... waits there until that one has ended, however long that
 // takes"; "While it waits it says so, at once ... naming the deployment it waits behind"
 #[test]
@@ -449,6 +438,8 @@ impl Scene {
       started_at: now,
       ended_at: Some(now),
       rollback: None,
+      urgent: None,
+      held: Vec::new(),
       contained_in: None,
     };
 
@@ -792,6 +783,8 @@ fn a_release_the_testbeds_record_holds_under_way_outlasts_a_later_deployments_pr
       started_at: Machine.now_ms(),
       ended_at: None,
       rollback: None,
+      urgent: None,
+      held: Vec::new(),
       contained_in: None,
     })
     .unwrap();

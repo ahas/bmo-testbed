@@ -194,6 +194,7 @@ fn put_waiting(arguments: &WaitingArguments, since: Option<i64>, ground: &Ground
             dry_run: None,
             attach: None,
             first: None,
+            urgent: None,
           },
           ground,
         )),

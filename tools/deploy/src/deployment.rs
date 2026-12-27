@@ -14,7 +14,10 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::turn::{Env, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::deployment::DeployPlaces;
-use bmo_testbed_deploy::line::{DeployLine, DeployTicket, RootTurn, later_left, standing, waiting_ticket};
+use bmo_testbed_deploy::line::{
+  DeployLine, DeployTicket, RootTurn, later_left, standing, urgent_left, waiting_ticket,
+};
+use bmo_testbed_deploy::progress::deploy_progress_at;
 use bmo_testbed_deploy::tree::{DeployRecord, read_deploy_record};
 use bmo_testbed_deploy::unit::{DEPLOY_UNIT_MARKER, DEPLOY_UNIT_PREFIX};
 use bmo_testbed_record::{Record, record_path};
@@ -56,6 +59,9 @@ pub struct Arguments {
   /// Why the deployment goes first in the deployment line, where it does.
   #[serde(default)]
   pub first: Option<String>,
+  /// Why the deployment waits on no hold, where it does not.
+  #[serde(default)]
+  pub urgent: Option<String>,
 }
 
 /// The arguments read off a call, or why they do not read.
@@ -67,6 +73,7 @@ pub fn read_arguments(arguments: &Value) -> Result<Arguments, String> {
     ("commit", Some(&read.commit)),
     ("why", Some(&read.why)),
     ("first", read.first.as_ref()),
+    ("urgent", read.urgent.as_ref()),
   ])?;
   hexadecimal(&read.commit)?;
   Ok(read)
@@ -407,7 +414,43 @@ pub fn recorded(
   Answer::text(lines.join("\n"))
 }
 
-// The deployment followed through the record until it has ended, however long that takes, and answered.
+// The answer of a deployment a hold keeps, where it is followed only that far.
+fn held_answer(course: &Course, places: &DeployPlaces) -> Option<Answer> {
+  let said = &DEPLOY_TOOL.lines;
+  let (first, holds) = match course.deployment() {
+    Some(deployment) => {
+      let unit = deployment.unit_name.as_deref().unwrap_or(&said.no_unit_named);
+
+      (fill_marks(&said.held, &[("unit", unit)]), deployment.held.clone())
+    }
+    // One with no record yet waits for its repository's turn, behind the deployment the progress record names.
+    None => {
+      let unit = course.unit()?;
+      let ahead = deploy_progress_at(&places.progress).filter(|ahead| ahead.process_standing())?;
+      let ahead_unit = ahead.unit.as_deref().filter(|ahead| *ahead != unit)?;
+
+      (fill_marks(&said.held_behind, &[("unit", unit), ("ahead", ahead_unit)]), ahead.held)
+    }
+  };
+
+  if holds.is_empty() {
+    return None;
+  }
+
+  let mut lines = vec![first];
+
+  lines.extend(holds.iter().map(|hold| {
+    fill_marks(
+      &said.held_on,
+      &[("id", &hold.id), ("repository", &hold.repository), ("said", &hold.said)],
+    )
+  }));
+  lines.extend([said.held_goes.clone(), said.held_urgent.clone(), said.held_attach.clone()]);
+  Some(Answer::text(lines.join("\n")))
+}
+
+// The deployment followed through the record until it has ended, or, where the call does not wait out a hold,
+// until a hold keeps it, and answered.
 // The unit is asked each turn as well: where it has ended and the record, read once more, holds no ending of
 // it, the deployment record is judged instead.
 fn follow(
@@ -415,6 +458,7 @@ fn follow(
   begun: Begun<'_>,
   commit: &str,
   places: &DeployPlaces,
+  through_holds: bool,
   ground: &Ground,
 ) -> Answer {
   let said = &DEPLOY_TOOL.lines;
@@ -426,6 +470,10 @@ fn follow(
 
     if let Some(ended) = course.ended() {
       return recorded(ended, begun, read_deploy_record(&places.record).as_ref(), &journal);
+    }
+
+    if !through_holds && let Some(held) = held_answer(&course, places) {
+      return held;
     }
 
     let Some(unit) = course.unit().map(str::to_owned) else {
@@ -466,23 +514,26 @@ fn follow(
 }
 
 /// A deployment a call has started or found and follows to its end: its course through the record, whether the
-/// call started it with the deployment record as it stood before, its commit and its places.
+/// call started it with the deployment record as it stood before, its commit, its places and whether the call
+/// waits out a hold.
 pub struct Followed {
   course: Course,
   started: Option<Option<DeployRecord>>,
   commit: String,
   places: DeployPlaces,
+  through_holds: bool,
 }
 
 impl Followed {
-  /// The deployment followed until it has ended, however long that takes, and what came of it.
+  /// The deployment followed until it has ended, however long that takes, and what came of it; or, where a hold
+  /// keeps it and the call does not wait holds out, what it waits on.
   pub fn answer(self, ground: &Ground) -> Answer {
     let begun = match &self.started {
       Some(before) => Begun::Started(before.as_ref()),
       None => Begun::Attached,
     };
 
-    follow(self.course, begun, &self.commit, &self.places, ground)
+    follow(self.course, begun, &self.commit, &self.places, self.through_holds, ground)
   }
 }
 
@@ -493,6 +544,16 @@ pub enum Start {
 }
 
 impl Start {
+  /// The same, waiting out a hold where `waits` says so.
+  #[must_use]
+  pub fn through_holds(mut self, waits: bool) -> Self {
+    if let Self::Follow(followed) = &mut self {
+      followed.through_holds |= waits;
+    }
+
+    self
+  }
+
   /// What the call answers: the deployment it follows waited out, or the answer it already has.
   pub fn answer(self, ground: &Ground) -> Answer {
     match self {
@@ -514,6 +575,7 @@ fn following(
     started,
     commit: commit.to_owned(),
     places: places.clone(),
+    through_holds: false,
   }))
 }
 
@@ -691,54 +753,95 @@ pub fn deploy_taken_up(arguments: &Arguments, since: i64, ground: &Ground) -> An
   let commit = arguments.commit.trim();
 
   match asked_before(&repository, Some(commit), since, &places, ground) {
-    Ok(Some(start)) => start.answer(ground),
+    Ok(Some(start)) => start
+      .through_holds(arguments.attach.unwrap_or(false) || arguments.urgent.is_some())
+      .answer(ground),
     Ok(None) => not_found(&repository, commit, &places, ground),
     Err(answer) => answer,
   }
 }
 
-// The deployment waiting as the unit raised to first by the deploy verb's `deploy first`, then followed to its
-// end as a deployment the call started would be; or why the raise was refused.
-fn raise(
+// The deploy verb asked to raise the deployment in the unit to first, or to make it urgent; what the call
+// answers where it refuses or cannot be run.
+fn ask_of_unit(word: &str, unit: &str, why: &str, root: &Path, ground: &Ground) -> Result<(), Answer> {
+  let said = &DEPLOY_TOOL.lines;
+  let mut verb = ground.command(&ground.testbed);
+
+  verb
+    .args(["deploy".to_owned(), word.to_owned(), unit.to_owned(), format!("--why={why}")])
+    .args(ground.asker.as_deref().map(|asker| format!("--by={asker}")))
+    .current_dir(root);
+
+  let ran = verb.output().map_err(|why| {
+    Answer::refusal(fill_marks(
+      &said.not_started,
+      &[("binary", &ground.testbed.to_string_lossy()), ("why", &why.to_string())],
+    ))
+  })?;
+
+  if ran.status.success() {
+    return Ok(());
+  }
+
+  let said_there =
+    what_it_said(&String::from_utf8_lossy(&ran.stdout), &String::from_utf8_lossy(&ran.stderr));
+  let refused = if word == "urgent" { &said.not_urgent } else { &said.not_raised };
+
+  Err(Answer::refusal(fill_marks(refused, &[("unit", unit), ("said", &said_there)])))
+}
+
+// The deployment in the unit followed from the record's last event on.
+fn following_unit(mut course: Course, unit: &str, commit: &str, places: &DeployPlaces) -> Start {
+  course.run_in(unit);
+  following(course, None, commit, places)
+}
+
+// The unit of the deployment of the repository and commit that stands already: the one under way the record
+// holds, else one waiting for its deploy root's turn or in the line.
+fn standing_unit(repository: &str, commit: &str, places: &DeployPlaces, ground: &Ground) -> Option<String> {
+  under_way(repository, commit, ground).and_then(|running| running.unit_name).or_else(|| {
+    let line = DeployLine::under(&ground.data_root()).lock;
+    let turn = RootTurn::under(&places.deploy_root).lock;
+
+    waiting_ticket(&[&line, &turn], repository, commit).and_then(|waiting| waiting.unit)
+  })
+}
+
+// The deployment standing for the commit made to wait on no hold, raised to first as well where asked so and it
+// waits unmarked, and followed to its end.
+fn released(
   unit: &str,
   why: &str,
-  root: &Path,
+  first: Option<&str>,
+  repo: &Repository,
   commit: &str,
   places: &DeployPlaces,
   ground: &Ground,
 ) -> Start {
-  let said = &DEPLOY_TOOL.lines;
-  // The record's last event is taken before the raise, so none of the deployment's is missed.
-  let mut course = Course::before_start(&ground.record());
-  let mut verb = ground.command(&ground.testbed);
-
-  verb
-    .args(["deploy".to_owned(), "first".to_owned(), unit.to_owned(), format!("--why={why}")])
-    .args(ground.asker.as_deref().map(|asker| format!("--by={asker}")))
-    .current_dir(root);
-
-  let ran = match verb.output() {
-    Ok(ran) => ran,
-    Err(why) => {
-      return Start::Answered(Answer::refusal(fill_marks(
-        &said.not_started,
-        &[("binary", &ground.testbed.to_string_lossy()), ("why", &why.to_string())],
-      )));
-    }
+  // The record's last event is taken before the verb runs, so none of the deployment's is missed.
+  let course = match under_way(&repo.name(), commit, ground) {
+    Some(running) => Course::of(&ground.record(), running),
+    None => Course::before_start(&ground.record()),
   };
+  let line = DeployLine::under(&ground.data_root()).lock;
+  let turn = RootTurn::under(&places.deploy_root).lock;
+  let unmarked =
+    waiting_ticket(&[&line, &turn], &repo.name(), commit).is_some_and(|waiting| waiting.first.is_none());
 
-  if !ran.status.success() {
-    let said_there =
-      what_it_said(&String::from_utf8_lossy(&ran.stdout), &String::from_utf8_lossy(&ran.stderr));
-
-    return Start::Answered(Answer::refusal(fill_marks(
-      &said.not_raised,
-      &[("unit", unit), ("said", &said_there)],
-    )));
+  if let Some(first) = first
+    && unmarked
+    && let Err(answer) = ask_of_unit("first", unit, first, &repo.root, ground)
+  {
+    return Start::Answered(answer);
   }
 
-  course.run_in(unit);
-  following(course, None, commit, places)
+  if urgent_left(&line, unit).is_none()
+    && let Err(answer) = ask_of_unit("urgent", unit, why, &repo.root, ground)
+  {
+    return Start::Answered(answer);
+  }
+
+  following_unit(course, unit, commit, places).through_holds(true)
 }
 
 /// One call: the commit put live from the checkout the registry names for the repository, and what came of
@@ -772,9 +875,18 @@ pub fn start(arguments: &Arguments, ground: &Ground) -> Start {
   let commit = arguments.commit.trim();
   let dry_run = arguments.dry_run.unwrap_or(false);
   let first = arguments.first.as_deref().map(str::trim);
+  let urgent = arguments.urgent.as_deref().map(str::trim);
+
+  // Before anything that only follows: an urgent call on a held deployment lets it go.
+  if !dry_run
+    && let Some(why) = urgent
+    && let Some(unit) = standing_unit(&repo.name(), commit, &places, ground)
+  {
+    return released(&unit, why, first, &repo, commit, &places, ground);
+  }
 
   if arguments.attach.unwrap_or(false) {
-    return attach(&repo.name(), commit, &places, ground);
+    return attach(&repo.name(), commit, &places, ground).through_holds(true);
   }
 
   if !dry_run && let Some(running) = under_way(&repo.name(), commit, ground) {
@@ -790,15 +902,17 @@ pub fn start(arguments: &Arguments, ground: &Ground) -> Start {
     if let Some(waiting) = waiting_ticket(&[&line, &turn], &repo.name(), commit)
       && let Some(unit) = &waiting.unit
     {
-      // One marked first already only needs following.
-      if waiting.first.is_some() {
-        let mut course = Course::before_start(&ground.record());
+      // The record's last event is taken before the raise, so none of the deployment's is missed.
+      let course = Course::before_start(&ground.record());
 
-        course.run_in(unit);
-        return following(course, None, commit, &places);
+      // One marked first already only needs following.
+      if waiting.first.is_none()
+        && let Err(answer) = ask_of_unit("first", unit, why, &repo.root, ground)
+      {
+        return Start::Answered(answer);
       }
 
-      return raise(unit, why, &repo.root, commit, &places, ground);
+      return following_unit(course, unit, commit, &places);
     }
   }
 
@@ -812,10 +926,11 @@ pub fn start(arguments: &Arguments, ground: &Ground) -> Start {
     ])
     .args(dry_run.then_some("--dry-run"))
     .args(first.map(|why| format!("--first={why}")))
-    .args(first.and(ground.asker.as_deref()).map(|asker| format!("--by={asker}")))
+    .args(urgent.map(|why| format!("--urgent={why}")))
+    .args(first.or(urgent).and(ground.asker.as_deref()).map(|asker| format!("--by={asker}")))
     .current_dir(&repo.root);
 
-  started(verb, dry_run, commit, &places, ground)
+  started(verb, dry_run, commit, &places, ground).through_holds(urgent.is_some())
 }
 
 /// A deployment the deploy verb was asked to start, followed from the record's last event before it ran, the

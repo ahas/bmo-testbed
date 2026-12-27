@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use base64::Engine;
+use bmo_testbed_client::{DeploymentHold, DeploymentUrgent};
 use bmo_testbed_core::declaration::{Phase, Repository};
 use bmo_testbed_core::policy::artifacts::ARTIFACTS;
 use bmo_testbed_core::policy::deploy::DEPLOY;
@@ -16,6 +17,8 @@ use sha2::{Digest, Sha256};
 
 use crate::boot::{HealthWatch, wait_for_health};
 use crate::deployment::{DeployPlaces, unit_files};
+use crate::hold::{HoldPace, HoldTeller, HoldWatch, urgent_of};
+use crate::line::FirstMark;
 use crate::pack::version_parts;
 use crate::release::{flip, live_release, put_link, release_dir};
 use crate::tree::{
@@ -28,6 +31,41 @@ pub struct ArtifactAsk {
   pub archive: PathBuf,
   pub message: Option<String>,
   pub dry_run: bool,
+  /// Who made it urgent and why, so it waits on no hold.
+  pub urgent: Option<FirstMark>,
+  /// The checkouts of the machine's registry, whose live releases declare the holds.
+  pub checkouts: Vec<PathBuf>,
+  /// How often a held deployment asks again; none is the policy's. A test sets it short.
+  pub hold_pace: Option<HoldPace>,
+}
+
+// A deployment from an artifact keeps no record and has no unit, so it hears no urgent mark and says alone.
+struct Saying<'a>(&'a dyn Fn(&str));
+
+impl HoldTeller for Saying<'_> {
+  fn say(&self, line: &str) {
+    (self.0)(line);
+  }
+
+  fn warn(&self, line: String) {
+    (self.0)(&fill_marks(&DEPLOY.run.warning, &[("warning", &line)]));
+  }
+
+  fn held(&self, _: &[DeploymentHold]) {}
+
+  fn urgent_mark(&self) -> Option<FirstMark> {
+    None
+  }
+
+  fn made_urgent(&self, _: &DeploymentUrgent) {}
+
+  fn now_ms(&self) -> i64 {
+    chrono::Utc::now().timestamp_millis()
+  }
+
+  fn unit(&self) -> Option<&str> {
+    None
+  }
 }
 
 fn said(line: &str, values: &[(&str, &str)]) -> String {
@@ -255,9 +293,21 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
     }
   };
 
+  let urgent = ask.urgent.as_ref().map(urgent_of);
+  let teller = Saying(say);
+  let mut holds = HoldWatch::new(&name, &ask.checkouts, env, ask.hold_pace, urgent.is_some());
+
+  if let Some(urgent) = &urgent {
+    say(&said(&DEPLOY.hold.urgent, &[("by", &urgent.by), ("why", &urgent.why)]));
+  }
+
+  holds.wait(&teller).await;
+
   for one in deploy.steps.iter().filter(|one| one.phase == Phase::BeforeFlip) {
     step(&one.id, &one.command, &release)?;
   }
+
+  holds.wait(&teller).await;
 
   // The flip and the record, the live release kept to flip back to.
   let live = live_release(&places.deploy_dir);
@@ -280,7 +330,15 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
 
   write_deploy_record(&places.record, &record).map_err(|why| why.to_string())?;
 
-  let line = format!("{} {} {} {}\n", record.at, record.commit, record.backup, record.subject);
+  let logged = urgent.map_or_else(
+    || record.subject.clone(),
+    |urgent| {
+      let asked = said(&DEPLOY.hold.urgent, &[("by", &urgent.by), ("why", &urgent.why)]);
+
+      format!("{} ({asked})", record.subject)
+    },
+  );
+  let line = format!("{} {} {} {}\n", record.at, record.commit, record.backup, logged);
   let _ = std::fs::OpenOptions::new()
     .create(true)
     .append(true)

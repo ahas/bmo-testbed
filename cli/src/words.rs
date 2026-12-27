@@ -140,6 +140,7 @@ pub struct DeployArgs {
 }
 
 #[derive(Debug, Args)]
+#[command(group(clap::ArgGroup::new("marked").args(["first", "urgent"]).multiple(true)))]
 pub struct DeployFlags {
   #[arg(long, value_parser = named)]
   pub commit: Option<String>,
@@ -152,7 +153,7 @@ pub struct DeployFlags {
   pub no_check: bool,
   #[arg(long, value_parser = named)]
   pub before_start: Option<String>,
-  /// Read and given no effect: a deployment proceeds at once, and every unit drains what it holds at its stop.
+  /// Read and given no effect: no `quiet` is asked, and every unit drains what it holds at its stop.
   #[arg(long)]
   pub force_live: bool,
   /// Put the commit live all the same though it is not merged or not pushed, said on a warning.
@@ -161,8 +162,11 @@ pub struct DeployFlags {
   /// Mark the deployment first in the deployment line, with this English reason.
   #[arg(long, value_parser = named)]
   pub first: Option<String>,
-  /// Who marks it first; the account the verb runs as where none is named.
-  #[arg(long, value_parser = named, requires = "first")]
+  /// Wait on no hold, for this English reason.
+  #[arg(long, value_parser = named)]
+  pub urgent: Option<String>,
+  /// Who marks it first or urgent; the account the verb runs as where none is named.
+  #[arg(long, value_parser = named, requires = "marked")]
   pub by: Option<String>,
   /// An artifact to put live in place of a commit of the checkout (docs/artifacts.md).
   #[arg(
@@ -172,15 +176,16 @@ pub struct DeployFlags {
   pub artifact: Option<std::path::PathBuf>,
 }
 
-/// `deploy first`: a waiting deployment raised to first in the deployment line, by its unit.
+/// `deploy first` and `deploy urgent`: a deployment named by its unit, raised to first in the deployment line or
+/// made to wait on no hold.
 #[derive(Debug, Args)]
 pub struct FirstArgs {
   #[arg(value_parser = named)]
   pub unit: String,
-  /// Why it goes first, in English.
+  /// Why, in English.
   #[arg(long, value_parser = named)]
   pub why: String,
-  /// Who raises it; the account the verb runs as where none is named.
+  /// Who asks it; the account the verb runs as where none is named.
   #[arg(long, value_parser = named)]
   pub by: Option<String>,
 }
@@ -206,6 +211,9 @@ pub struct RollbackArgs {
   /// Why it is taken back, in English.
   #[arg(long, value_parser = named)]
   pub why: String,
+  /// Wait on no hold, for this English reason.
+  #[arg(long, value_parser = named)]
+  pub urgent: Option<String>,
   /// Who asks it; the account the verb runs as where none is named.
   #[arg(long, value_parser = named)]
   pub by: Option<String>,
@@ -219,6 +227,8 @@ pub enum DeployWord {
   Backups,
   /// A waiting deployment raised to first in the deployment line.
   First(FirstArgs),
+  /// A deployment made to wait on no hold.
+  Urgent(FirstArgs),
   /// A waiting deployment cancelled before its gate.
   Cancel(CancelArgs),
   /// The repository taken back to a release that still stands.
@@ -980,6 +990,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
         .mut_subcommand("commit", |word| word.override_help(usage(&said.deploy)))
         .mut_subcommand("backups", |word| word.override_help(usage(&said.backups)))
         .mut_subcommand("first", |word| word.override_help(usage(&said.deploy_first)))
+        .mut_subcommand("urgent", |word| word.override_help(usage(&said.deploy_urgent)))
         .mut_subcommand("cancel", |word| word.override_help(usage(&said.deploy_cancel)))
         .mut_subcommand("history", |word| word.override_help(usage(&said.deploy_history)))
     })

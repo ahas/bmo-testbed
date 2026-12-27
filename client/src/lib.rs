@@ -12,8 +12,9 @@ mod queries;
 pub use client::{ClientFailure, TestbedClient};
 pub use error::{ErrorCode, WireError};
 pub use members::{
-  CommandRun, Deployment, DeploymentRollback, DeploymentStage, DeploymentState, DeploymentStep, Event,
-  EventKind, Health, LaneName, LogLine, OutsideRepository, Page, Queue, QueueEntry, Restart, SeenCheckout,
-  StageName, StepPart, StepState, StopCode, TestRun, TestRunKind, TestRunState, WaitingFor,
+  CommandRun, Deployment, DeploymentHold, DeploymentRollback, DeploymentStage, DeploymentState,
+  DeploymentStep, DeploymentUrgent, Event, EventKind, Health, LaneName, LogLine, OutsideRepository, Page,
+  Queue, QueueEntry, Restart, SeenCheckout, StageName, StepPart, StepState, StopCode, TestRun, TestRunKind,
+  TestRunState, WaitingFor,
 };
 pub use queries::{EventsQuery, PageQuery, RestartsQuery, TestRunsQuery};

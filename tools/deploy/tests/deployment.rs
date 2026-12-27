@@ -371,6 +371,7 @@ fn the_unit_is_waited_on_while_it_is_active() {
     dry_run: None,
     attach: None,
     first: None,
+    urgent: None,
   };
   let count = dir.path().join("asked");
 

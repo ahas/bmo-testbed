@@ -26,6 +26,8 @@ fn deployment(state: DeploymentState, reason: Option<&str>) -> Deployment {
     started_at: 0,
     ended_at: None,
     rollback: None,
+    urgent: None,
+    held: Vec::new(),
     contained_in: None,
   }
 }
@@ -36,6 +38,8 @@ fn a_deployment_is_one_line_of_its_repository_commit_state_and_reason() {
   let failed = line_of(&deployment(DeploymentState::Failed, Some("the suite ended with exit 1")));
   // A deployment that laid nothing down names that, never live.
   let unchanged = line_of(&Deployment {
+    urgent: None,
+    held: Vec::new(),
     contained_in: Some("fedcba9876543210fedcba9876543210fedcba98".to_owned()),
     ..deployment(DeploymentState::Live, Some("nothing was laid down"))
   });

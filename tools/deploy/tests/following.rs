@@ -11,7 +11,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{LazyLock, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
-use bmo_testbed_client::{Deployment, DeploymentState, StopCode};
+use bmo_testbed_client::{Deployment, DeploymentHold, DeploymentState, StopCode};
 use bmo_testbed_core::turn::Env;
 use bmo_testbed_deploy::line::{DeployTicket, RootTurn, leave_later};
 use bmo_testbed_deploy::tree::DeployRecord;
@@ -54,6 +54,8 @@ pub fn deployment(state: DeploymentState, nth: i64) -> Deployment {
     started_at: *NOW_MS + nth,
     ended_at: None,
     rollback: None,
+    urgent: None,
+    held: Vec::new(),
     contained_in: None,
   }
 }
@@ -181,6 +183,7 @@ fn asked(attach: Option<bool>) -> Arguments {
     dry_run: None,
     attach,
     first: None,
+    urgent: None,
   }
 }
 
@@ -267,6 +270,8 @@ fn a_deployment_that_laid_nothing_down_answers_the_commit_live() {
   let live = "fedcba9876543210fedcba9876543210fedcba98";
   let unchanged = Deployment {
     id: 7,
+    urgent: None,
+    held: Vec::new(),
     contained_in: Some(live.to_owned()),
     ..deployment(DeploymentState::Live, 1)
   };
@@ -673,4 +678,95 @@ fn a_resume_from_before_the_window_finds_the_deployment_by_its_unit() {
   let ended = course.ended().expect("the deployment is found past the window");
 
   assert_eq!((ended.id, ended.state), (2, DeploymentState::Failed));
+}
+
+fn held_on_a_session(nth: i64) -> Deployment {
+  Deployment {
+    held: vec![DeploymentHold {
+      id: "session".to_owned(),
+      repository: "sample".to_owned(),
+      said: "two rooms busy".to_owned(),
+      since: *NOW_MS,
+    }],
+    ..deployment(DeploymentState::Running, nth)
+  }
+}
+
+// "a deployment a hold keeps answers before it ends; attach waits it out"
+#[test]
+fn a_held_deployment_is_answered_at_once_and_attach_waits_for_its_end() {
+  let stand = Stand::new(&format!("echo '{HANDED_OFF}'"));
+  let ground = stand.ground();
+  let _ending = stand.ending();
+
+  stand.write(&held_on_a_session(1));
+
+  let answer = Pending::start(&ground, asked(None)).answer();
+  let said = answer.plain();
+
+  assert!(!answer.is_error, "{said}");
+  assert!(said.starts_with(&format!("held: {UNIT} ")), "{said}");
+  assert!(said.contains("waits on the hold session of sample: two rooms busy"), "{said}");
+
+  let attached = Pending::start(&ground, asked(Some(true)));
+
+  stand.write(&Deployment {
+    state: DeploymentState::Live,
+    ended_at: Some(*NOW_MS + 2),
+    ..deployment(DeploymentState::Live, 1)
+  });
+
+  let said = attached.answer().plain();
+
+  assert!(said.starts_with("live: "), "{said}");
+}
+
+// "an urgent call on a held deployment makes it urgent and waits for its end"
+#[test]
+fn an_urgent_call_releases_the_held_deployment_and_follows_it() {
+  let stand = Stand::new("mkdir -p \"$STAND_LOG\"\necho \"$2\" >> \"$STAND_LOG/runs\"");
+  let ground = stand.ground();
+  let _ending = stand.ending();
+
+  stand.write(&held_on_a_session(1));
+
+  let call = Pending::start(
+    &ground,
+    Arguments {
+      urgent: Some("a broken page".to_owned()),
+      ..asked(None)
+    },
+  );
+
+  until(|| stand.asked());
+  assert_eq!(logged(stand.dir.path(), "runs"), "urgent\n");
+  assert!(logged(stand.dir.path(), "words").contains("--why=a broken page"));
+  stand.write(&Deployment {
+    state: DeploymentState::Live,
+    ended_at: Some(*NOW_MS + 2),
+    ..deployment(DeploymentState::Live, 1)
+  });
+  assert!(call.answer().plain().starts_with("live: "));
+}
+
+// "a commit waiting behind a held deployment answers at once, naming the one ahead"
+#[test]
+fn a_commit_behind_a_held_deployment_is_answered_with_what_holds_the_one_ahead() {
+  let stand = Stand::new(&format!("echo '{HANDED_OFF}'"));
+  let ground = stand.ground();
+  let _ending = stand.ending();
+  let progress = json!({
+    "unit": "bmo-deploy-1",
+    "pid": std::process::id(),
+    "commit": "fedcba9876543210fedcba9876543210fedcba98",
+    "startedAt": *NOW_MS,
+    "held": [{ "id": "session", "repository": "sample", "said": "two rooms busy", "since": *NOW_MS }],
+  });
+
+  write(&stand.dir.path().join("agency-deploy/deploy-progress.json"), &progress.to_string());
+
+  let said = Pending::start(&ground, asked(None)).answer().plain();
+
+  assert!(said.starts_with(&format!("held: {UNIT} waits its turn behind bmo-deploy-1,")), "{said}");
+  assert!(said.contains("two rooms busy"), "{said}");
 }

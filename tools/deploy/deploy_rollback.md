@@ -10,6 +10,8 @@ use `testbed/deploy` may call it; the shell's `deploy rollback` refuses an agent
 - `commit` names a release that still stands; `why` is English. You are recorded as who asked.
 - It runs on the deployment's own road, waiting its turn like any deployment, with no gate, and with no build where
   the release is whole. Every unit of the repository is restarted together. The call waits until it has ended.
+- A hold keeps a rollback as it keeps a deployment, and the call then answers `held:` at once. `urgent` with an
+  English reason waits on no hold.
 
 ## The answer
 

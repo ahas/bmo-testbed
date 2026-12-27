@@ -64,6 +64,8 @@ fn ended(dir: &Path, stopped_for: StopCode) {
     started_at: now,
     ended_at: Some(now),
     rollback: None,
+    urgent: None,
+    held: Vec::new(),
     contained_in: None,
   };
 
