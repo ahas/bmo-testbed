@@ -250,12 +250,12 @@ phase = "after-health"
 timeout_seconds = 60
 
 [[deploy.hold]]
-id = "session"
-command = "bin/example sessions"
+id = "export"
+command = "bin/example exports"
 repositories = ["example", "example-web"]
 
 [[deploy.lean]]
-hold = "session"
+hold = "export"
 repositories = ["example-store"]
 
 [[deploy.step]]
@@ -339,9 +339,9 @@ timeout_seconds = 5
   );
   let hold = &declaration.deploy.holds[0];
 
-  assert_eq!((hold.id.as_str(), hold.command.as_str()), ("session", "bin/example sessions"));
+  assert_eq!((hold.id.as_str(), hold.command.as_str()), ("export", "bin/example exports"));
   assert_eq!(hold.repositories, ["example", "example-web"]);
-  assert_eq!(declaration.deploy.leans[0].hold, "session");
+  assert_eq!(declaration.deploy.leans[0].hold, "export");
   assert_eq!(declaration.deploy.leans[0].repositories, ["example-store"]);
   assert_eq!(declaration.deploy.backup.as_ref().unwrap().keep, 2);
   assert_eq!(declaration.runner.placement.as_deref(), Some("http://placement.invalid/place"));

@@ -91,11 +91,11 @@ impl Machine {
 }
 
 fn hold(command: &str, repositories: &str) -> String {
-  format!("\n[[deploy.hold]]\nid = \"session\"\ncommand = '{command}'\nrepositories = [{repositories}]\n")
+  format!("\n[[deploy.hold]]\nid = \"export\"\ncommand = '{command}'\nrepositories = [{repositories}]\n")
 }
 
 fn lean(repositories: &str) -> String {
-  format!("\n[[deploy.lean]]\nhold = \"session\"\nrepositories = [{repositories}]\n")
+  format!("\n[[deploy.lean]]\nhold = \"export\"\nrepositories = [{repositories}]\n")
 }
 
 fn wait(machine: &Machine, repository: &str, ask: Duration, waits: usize) -> Heard {
@@ -142,7 +142,7 @@ fn a_hold_reaches_along_the_leans_and_asks_nothing_for_an_unrelated_repository()
   assert_eq!(held.len(), 2, "{held:?}");
   assert_eq!(
     (held[0][0].id.as_str(), held[0][0].repository.as_str(), held[0][0].said.as_str()),
-    ("session", "alpha", "busy")
+    ("export", "alpha", "busy")
   );
   assert!(held[1].is_empty());
 }

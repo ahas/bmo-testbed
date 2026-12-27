@@ -584,6 +584,8 @@ fn following(
 fn attach(repository: &str, commit: &str, places: &DeployPlaces, ground: &Ground) -> Start {
   let said = &DEPLOY_TOOL.lines;
   let record = ground.record();
+  // Taken before the lookups, so none of a queued deployment's events is missed.
+  let course = Course::before_start(&record);
   let found = Record::open_file(&record).and_then(|read| {
     newest(&read, |deployment| {
       of_repository(deployment, repository) && of_commit(deployment, commit)
@@ -592,10 +594,14 @@ fn attach(repository: &str, commit: &str, places: &DeployPlaces, ground: &Ground
 
   match found {
     Ok(Some(deployment)) => following(Course::of(&record, deployment), None, commit, places),
-    Ok(None) => Start::Answered(Answer::refusal(fill_marks(
-      &said.attach_none,
-      &[("repository", repository), ("commit", commit)],
-    ))),
+    // One still waiting for its turn has no record yet.
+    Ok(None) => match standing_unit(repository, commit, places, ground) {
+      Some(unit) => following_unit(course, &unit, commit, places),
+      None => Start::Answered(Answer::refusal(fill_marks(
+        &said.attach_none,
+        &[("repository", repository), ("commit", commit)],
+      ))),
+    },
     Err(why) => Start::Answered(Answer::refusal(fill_marks(
       &said.attach_unread,
       &[("path", &record.to_string_lossy()), ("why", &why)],

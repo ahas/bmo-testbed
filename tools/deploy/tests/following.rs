@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bmo_testbed_client::{Deployment, DeploymentHold, DeploymentState, StopCode};
 use bmo_testbed_core::turn::Env;
-use bmo_testbed_deploy::line::{DeployTicket, RootTurn, leave_later};
+use bmo_testbed_deploy::line::{DeployLine, DeployTicket, RootTurn, leave_later};
 use bmo_testbed_deploy::tree::DeployRecord;
 use bmo_testbed_record::{Record, record_path};
 use deploy_tool::{Answer, Arguments, Begun, Course, Ground, deploy, recorded};
@@ -680,12 +680,12 @@ fn a_resume_from_before_the_window_finds_the_deployment_by_its_unit() {
   assert_eq!((ended.id, ended.state), (2, DeploymentState::Failed));
 }
 
-fn held_on_a_session(nth: i64) -> Deployment {
+fn held_on_an_export(nth: i64) -> Deployment {
   Deployment {
     held: vec![DeploymentHold {
-      id: "session".to_owned(),
+      id: "export".to_owned(),
       repository: "sample".to_owned(),
-      said: "two rooms busy".to_owned(),
+      said: "an export is running".to_owned(),
       since: *NOW_MS,
     }],
     ..deployment(DeploymentState::Running, nth)
@@ -699,14 +699,14 @@ fn a_held_deployment_is_answered_at_once_and_attach_waits_for_its_end() {
   let ground = stand.ground();
   let _ending = stand.ending();
 
-  stand.write(&held_on_a_session(1));
+  stand.write(&held_on_an_export(1));
 
   let answer = Pending::start(&ground, asked(None)).answer();
   let said = answer.plain();
 
   assert!(!answer.is_error, "{said}");
   assert!(said.starts_with(&format!("held: {UNIT} ")), "{said}");
-  assert!(said.contains("waits on the hold session of sample: two rooms busy"), "{said}");
+  assert!(said.contains("waits on the hold export of sample: an export is running"), "{said}");
 
   let attached = Pending::start(&ground, asked(Some(true)));
 
@@ -728,7 +728,7 @@ fn an_urgent_call_releases_the_held_deployment_and_follows_it() {
   let ground = stand.ground();
   let _ending = stand.ending();
 
-  stand.write(&held_on_a_session(1));
+  stand.write(&held_on_an_export(1));
 
   let call = Pending::start(
     &ground,
@@ -760,7 +760,7 @@ fn a_commit_behind_a_held_deployment_is_answered_with_what_holds_the_one_ahead()
     "pid": std::process::id(),
     "commit": "fedcba9876543210fedcba9876543210fedcba98",
     "startedAt": *NOW_MS,
-    "held": [{ "id": "session", "repository": "sample", "said": "two rooms busy", "since": *NOW_MS }],
+    "held": [{ "id": "export", "repository": "sample", "said": "an export is running", "since": *NOW_MS }],
   });
 
   write(&stand.dir.path().join("agency-deploy/deploy-progress.json"), &progress.to_string());
@@ -768,5 +768,42 @@ fn a_commit_behind_a_held_deployment_is_answered_with_what_holds_the_one_ahead()
   let said = Pending::start(&ground, asked(None)).answer().plain();
 
   assert!(said.starts_with(&format!("held: {UNIT} waits its turn behind bmo-deploy-1,")), "{said}");
-  assert!(said.contains("two rooms busy"), "{said}");
+  assert!(said.contains("an export is running"), "{said}");
+
+  // It has no record yet, and `attach` still follows it to its end.
+  let line = DeployLine {
+    lock: stand.dir.path().join("data/locks/deploy-line.lock"),
+    bound: Duration::from_secs(3600),
+    say_every: Duration::from_millis(5),
+    poll: Some(Duration::from_millis(5)),
+    seats: 1,
+  };
+  let holder = line.take(&DeployTicket::asked("bmo-other", "fedcba987654", None), &|_| {}).unwrap();
+  let waiting = DeployTicket::asked("bmo-agency", "0123456789ab", Some(UNIT));
+
+  std::thread::scope(|scope| {
+    let (told, heard) = mpsc::channel();
+
+    scope.spawn(|| {
+      let say = move |said: &str| {
+        let _ = told.send(said.to_owned());
+      };
+
+      drop(line.take(&waiting, &say));
+    });
+    heard.recv_timeout(Duration::from_secs(60)).unwrap();
+
+    let attached = Pending::start(&ground, asked(Some(true)));
+
+    stand.write(&Deployment {
+      state: DeploymentState::Live,
+      ended_at: Some(*NOW_MS + 2),
+      ..deployment(DeploymentState::Live, 1)
+    });
+
+    let said = attached.answer().plain();
+
+    drop(holder);
+    assert!(said.starts_with("live: "), "{said}");
+  });
 }

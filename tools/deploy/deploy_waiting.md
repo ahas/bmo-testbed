@@ -8,7 +8,8 @@ hold: never through the shell, and only commits you may put live.
 ## The call
 
 - `bmo use testbed/deploy_waiting --async --room <room> --agent <you> --json '{"why": "Batch carrying #4100 and
-  #4101"}'`. Call it with `--async`: it waits for every deployment it starts.
+  #4101"}'`. Call it with `--async`: it waits for every deployment it starts, but not
+  for one a hold keeps.
 - `why` is English and names the items the batch carries.
 - `dry_run: true` lists what waits, each repository with its live commit and its main branch's head, and starts
   nothing. Read it first: every repository it lists goes live, so call it only when none of them is held by related
@@ -23,7 +24,7 @@ hold: never through the shell, and only commits you may put live.
   `<repository>: unchanged: ...` where nothing was laid down, `<repository>: not live: ...` with why where it
   did not, `<repository>: held: ...` where a hold keeps its deployment, which goes out by itself and is not waited
   for, `nothing waits` where its head is live or only its lock followed, or why it was passed over.
-- The answer is marked `isError` true where any deployment did not go live. Handle each repository as
+- The answer is marked `isError` true where any deployment failed or was refused; a held one is no error. Handle each repository as
   `testbed/deploy`'s manual says for a deployment that went live or did not.
 - The tool host's restart ends no `--async` call: every deployment was started first and goes on, and the call,
   taken up again, wakes you with what came of each without starting anything; a repository it never started
