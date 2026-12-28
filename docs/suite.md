@@ -375,7 +375,9 @@
   - The tree stands at the checkout's own absolute path inside `full-check` beside the repository's
     deploy tree, as the build tree stands inside `deploy-expand`, so every tree laid for it stands inside
     that folder at its own path; a repository that declares no deploy root keeps it inside `tree` in its
-    own folder below. `BMO_FULL_CHECK_DIR` names the tree itself where it is set. A folder that is itself
+    own folder below. `BMO_FULL_CHECK_DIR` names the tree itself where it is set. A tree an interrupted run
+    left cut off is taken away and made again; a folder git does not know at a place the variable names is
+    left as it is. A folder that is itself
     a worktree is taken away before the tree is made inside it. A tree
     standing there that another repository laid, as when a merged repository takes over a deploy root, is
     taken away and laid again from this repository, since its history holds none of this one's commits.

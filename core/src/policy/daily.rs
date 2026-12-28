@@ -8,6 +8,7 @@ use serde::Deserialize;
 pub struct TreeWords {
   pub not_moved: String,
   pub not_made: String,
+  pub not_cleared: String,
   pub setup_failed: String,
 }
 

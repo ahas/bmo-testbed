@@ -160,7 +160,7 @@ fn its_tree_is_made_at_the_head_moved_with_leftovers_cleared_and_set_up_each_tim
 
   let first = git(&repo, &["rev-parse", "main"]);
 
-  prepare_tree(&repo, &first, &tree, root.path(), &setup).unwrap();
+  prepare_tree(&repo, &first, &tree, true, root.path(), &setup).unwrap();
   assert_eq!(git(&tree, &["rev-parse", "HEAD"]), first);
   assert_eq!(std::fs::read_to_string(tree.join("a.ts")).unwrap(), "one\n");
 
@@ -172,7 +172,7 @@ fn its_tree_is_made_at_the_head_moved_with_leftovers_cleared_and_set_up_each_tim
 
   let second = git(&repo, &["rev-parse", "main"]);
 
-  prepare_tree(&repo, &second, &tree, root.path(), &setup).unwrap();
+  prepare_tree(&repo, &second, &tree, true, root.path(), &setup).unwrap();
   assert_eq!(git(&tree, &["rev-parse", "HEAD"]), second);
   assert!(!tree.join("left-by-a-run.txt").exists());
   assert_eq!(*set_up.borrow(), [tree.clone(), tree.clone()]);
@@ -195,14 +195,70 @@ fn a_tree_another_repository_laid_is_laid_again_from_this_one() {
   }
 
   let theirs = git(&before, &["rev-parse", "main"]);
-  prepare_tree(&before, &theirs, &tree, root.path(), &|_| Ok(())).unwrap();
+  prepare_tree(&before, &theirs, &tree, true, root.path(), &|_| Ok(())).unwrap();
 
   let ours = git(&repo, &["rev-parse", "main"]);
-  prepare_tree(&repo, &ours, &tree, root.path(), &|_| Ok(())).unwrap();
+  prepare_tree(&repo, &ours, &tree, true, root.path(), &|_| Ok(())).unwrap();
 
   assert_eq!(git(&tree, &["rev-parse", "HEAD"]), ours);
   assert!(tree.join("new.ts").exists());
   assert!(!tree.join("old.ts").exists());
+}
+
+// A repository of two commits, the run's own tree standing on the first.
+fn a_tree_on_the_first_of_two_commits(root: &Path) -> (PathBuf, PathBuf, String) {
+  let repo = root.join("repo");
+  let tree = root.join("full-check");
+
+  std::fs::create_dir_all(&repo).unwrap();
+  git(&repo, &["init", "-q", "-b", "main"]);
+  std::fs::write(repo.join("a.ts"), "one\n").unwrap();
+  git(&repo, &["add", "."]);
+  git(&repo, &["commit", "-q", "-m", "one"]);
+  prepare_tree(&repo, &git(&repo, &["rev-parse", "main"]), &tree, true, root, &|_| Ok(())).unwrap();
+  std::fs::write(repo.join("a.ts"), "two\n").unwrap();
+  git(&repo, &["commit", "-q", "-am", "two"]);
+
+  let second = git(&repo, &["rev-parse", "main"]);
+
+  (repo, tree, second)
+}
+
+#[test]
+fn a_folder_of_its_own_left_without_git_is_made_again() {
+  let root = tempfile::tempdir().unwrap();
+  let (repo, tree, second) = a_tree_on_the_first_of_two_commits(root.path());
+
+  std::fs::remove_file(tree.join(".git")).unwrap();
+  prepare_tree(&repo, &second, &tree, true, root.path(), &|_| Ok(())).unwrap();
+
+  assert_eq!(git(&tree, &["rev-parse", "HEAD"]), second);
+  assert_eq!(std::fs::read_to_string(tree.join("a.ts")).unwrap(), "two\n");
+}
+
+#[test]
+fn a_folder_without_git_at_a_named_place_keeps_its_files() {
+  let root = tempfile::tempdir().unwrap();
+  let (repo, tree, second) = a_tree_on_the_first_of_two_commits(root.path());
+
+  std::fs::remove_file(tree.join(".git")).unwrap();
+
+  assert!(prepare_tree(&repo, &second, &tree, false, root.path(), &|_| Ok(())).is_err());
+  assert_eq!(std::fs::read_to_string(tree.join("a.ts")).unwrap(), "one\n");
+}
+
+#[test]
+fn a_worktree_left_locked_mid_write_is_made_again() {
+  let root = tempfile::tempdir().unwrap();
+  let (repo, tree, second) = a_tree_on_the_first_of_two_commits(root.path());
+  let admin = PathBuf::from(git(&tree, &["rev-parse", "--absolute-git-dir"]));
+
+  std::fs::write(admin.join("index.lock"), "").unwrap();
+  std::fs::write(admin.join("locked"), "initializing").unwrap();
+  prepare_tree(&repo, &second, &tree, false, root.path(), &|_| Ok(())).unwrap();
+
+  assert_eq!(git(&tree, &["rev-parse", "HEAD"]), second);
+  assert_eq!(std::fs::read_to_string(tree.join("a.ts")).unwrap(), "two\n");
 }
 
 // "a run that fails before its first unit writes why into its log": a tree that could not be set up.

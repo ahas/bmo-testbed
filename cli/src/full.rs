@@ -271,13 +271,55 @@ pub fn run_full(hands: &impl FullHands, main: &str, log: &str) -> (u8, FullOutco
   (1, FullOutcome::SuiteFailed)
 }
 
+/// A tree an interrupted run left cut off taken away, so it is made again: a worktree whose index lock was
+/// left standing, or, only where `own` says the folder is the run's own choice, a folder with files and no
+/// `.git`. Any other folder is left as it stands.
+pub fn discard_cut_off_tree(tree: &Path, own: bool) -> Result<(), String> {
+  let mark = tree.join(".git");
+
+  if mark.is_file() {
+    let lock = run_quiet(
+      &words(["git", "rev-parse", "--path-format=absolute", "--git-path", "index.lock"]),
+      Some(tree),
+    );
+
+    if !lock.ok || !Path::new(&lock.out).exists() {
+      return Ok(());
+    }
+
+    if let Some(repository) = common_dir(tree) {
+      let at = tree.to_string_lossy();
+
+      // Forced twice: git holds a worktree it was still making locked.
+      locked(&repository, || {
+        run_quiet(&words(["git", "worktree", "remove", "--force", "--force", &at]), Some(&repository))
+      });
+    }
+  } else if !own || mark.exists() || !std::fs::read_dir(tree).is_ok_and(|mut held| held.next().is_some()) {
+    return Ok(());
+  }
+
+  if !tree.exists() {
+    return Ok(());
+  }
+
+  std::fs::remove_dir_all(tree).map_err(|why| {
+    fill_marks(
+      &DAILY.tree.not_cleared,
+      &[("tree", &tree.to_string_lossy()), ("said", &why.to_string())],
+    )
+  })
+}
+
 /// A tree put on a commit of the repository at `source`: made as a detached worktree where it is not there
 /// yet, moved to the commit where it is, with whatever an earlier run left untracked cleared, ignored files
-/// staying; its submodules forced onto their pins; and set up by `setup`.
+/// staying; its submodules forced onto their pins; and set up by `setup`. A tree left cut off is made again, `own`
+/// saying as for `discard_cut_off_tree` whose folder it is.
 pub fn prepare_tree(
   source: &Path,
   commit: &str,
   tree: &Path,
+  own: bool,
   data_root: &Path,
   setup: &dyn Fn(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -297,6 +339,8 @@ pub fn prepare_tree(
     }
   }
 
+  discard_cut_off_tree(tree, own)?;
+
   if tree.join(".git").exists() {
     let moved = run_quiet(&words(["git", "checkout", "-q", "--force", "--detach", commit]), Some(tree));
 
@@ -312,7 +356,10 @@ pub fn prepare_tree(
     locked(source, || run_quiet(&words(["git", "worktree", "prune"]), Some(source)));
 
     let made = locked(source, || {
-      run_quiet(&words(["git", "worktree", "add", "--force", "--detach", &at, commit]), Some(source))
+      run_quiet(
+        &words(["git", "worktree", "add", "--force", "--force", "--detach", &at, commit]),
+        Some(source),
+      )
     });
 
     if !made.ok {
@@ -373,6 +420,8 @@ pub fn own_tree(repo: &Repository, env: &Env, data_root: &Path) -> Result<PathBu
 pub(crate) struct Machine {
   pub(crate) source: PathBuf,
   pub(crate) tree: PathBuf,
+  /// Whether the tree stands where the run itself chose, not where a variable named another place.
+  pub(crate) own: bool,
   pub(crate) log: PathBuf,
   pub(crate) main: String,
   pub(crate) hook: Hook,
@@ -410,7 +459,13 @@ impl FullHands for Machine {
       clear_mirror_folder(&folder, &data_root, &run)?;
     }
 
-    prepare_tree(&self.source, commit, &self.tree, &data_root, &|tree| {
+    if let Ok(held) = std::fs::read_dir(sibling_store(&self.tree)) {
+      for entry in held.flatten().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())) {
+        discard_cut_off_tree(&entry.path(), self.own)?;
+      }
+    }
+
+    prepare_tree(&self.source, commit, &self.tree, self.own, &data_root, &|tree| {
       let repo = self.tree_repository()?;
       let store = TreeStore {
         store: &sibling_store(tree),
@@ -523,6 +578,8 @@ pub fn full(args: &FullArgs) -> u8 {
       }
     },
   };
+  // The unit is always handed the variable, so the variable alone does not tell whose place the tree is.
+  let own = own_tree(&repo, &env, &data_root()).is_ok_and(|chosen| chosen == tree);
   let now = now_ms();
 
   if deploy_unit_of_process().is_none() {
@@ -592,6 +649,7 @@ pub fn full(args: &FullArgs) -> u8 {
   let machine = Machine {
     source: repo.root.clone(),
     tree,
+    own,
     log: log.clone(),
     main: repo.declaration.check.main.clone(),
     hook: Hook::of(Some(&repo), &env),

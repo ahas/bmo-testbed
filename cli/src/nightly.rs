@@ -760,6 +760,7 @@ impl NightlyHands for Here {
       machine: Machine {
         source: repo.root.clone(),
         tree,
+        own: true,
         log: log.clone(),
         main: repo.declaration.check.main.clone(),
         hook: Hook::of(None, &self.env),

@@ -219,8 +219,9 @@ fn common_dir(dir: &Path, run: CommandRun<'_>) -> Option<PathBuf> {
 // A build tree that is not the source's taken away through the repository it does belong to, so its
 // registration there goes with it; what git cannot take away goes through the guarded removal.
 fn discard_build_tree(tree: &Path, data_root: &Path, run: CommandRun<'_>) -> Result<(), String> {
-  let removed =
-    locked(tree, || git(run, &["worktree", "remove", "--force", &tree.to_string_lossy()], tree));
+  let removed = locked(tree, || {
+    git(run, &["worktree", "remove", "--force", "--force", &tree.to_string_lossy()], tree)
+  });
 
   if removed.ok && !tree.exists() {
     return Ok(());
@@ -270,7 +271,11 @@ pub fn put_build_tree(build: &BuildTree<'_>, run: CommandRun<'_>) -> Result<(), 
     // name it thinks it already has; the prune forgets only registrations whose directory is gone.
     locked(build.source, || git(run, &["worktree", "prune"], build.source));
     locked(build.source, || {
-      git(run, &["worktree", "add", "--detach", &tree.to_string_lossy(), build.head], build.source)
+      git(
+        run,
+        &["worktree", "add", "--force", "--force", "--detach", &tree.to_string_lossy(), build.head],
+        build.source,
+      )
     })
   };
 
@@ -481,7 +486,16 @@ pub fn outside_roots_at(
   let added = locked(checkout, || {
     git(
       run,
-      &["worktree", "add", "--quiet", "--detach", &reading.to_string_lossy(), commit],
+      &[
+        "worktree",
+        "add",
+        "--quiet",
+        "--force",
+        "--force",
+        "--detach",
+        &reading.to_string_lossy(),
+        commit,
+      ],
       checkout,
     )
   });
@@ -521,7 +535,7 @@ fn take_reading_away(
   }
 
   locked(checkout, || {
-    git(run, &["worktree", "remove", "--force", &reading.to_string_lossy()], checkout)
+    git(run, &["worktree", "remove", "--force", "--force", &reading.to_string_lossy()], checkout)
   });
 
   if std::fs::symlink_metadata(reading).is_ok() {

@@ -7,6 +7,7 @@
 # A tree that was there could not be moved to {commit}, or one that was not could not be made at it.
 not_moved = "the check tree {tree} could not be moved to {commit}: {said}"
 not_made = "the check tree {tree} could not be made at {commit}: {said}"
+not_cleared = "the cut-off tree {tree} could not be taken away: {said}"
 # A declared setup step that failed in the tree.
 setup_failed = "the tree's setup `{command}` failed: {said}"
 
