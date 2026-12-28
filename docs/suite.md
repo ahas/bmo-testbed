@@ -264,10 +264,12 @@
     setting nor the workers, so it is started without it. The settings and the version each one needs are
     listed under `[server]` in `policy/suite.toml`.
   - A run, or a change check about to run crate tests, that finds the server answering with settings
-    other than these restarts it, but only where it runs as the `bmo-test-postgres` unit, no other session
+    other than these, or running a program file since removed or replaced, restarts it, but only where it runs as the `bmo-test-postgres` unit, no other session
     is connected to it and no other run's fence stands. Otherwise the run uses it as it stands and says
-    so, and the first later run that finds it idle restarts it. A file asking for its template never
-    restarts it.
+    so, and the first later run that finds it idle restarts it. A replaced server that cannot count its
+    sessions is taken to hold none. A file asking for its template never restarts it.
+  - A cluster made by another major version than the installed PostgreSQL is thrown away and made again
+    before the server starts; where either version cannot be read, it is left as it is.
   - The suite names it in `BMO_TEST_POSTGRES` for every process it starts. Naming another address
     there before the run puts the run on that server instead, which the suite then neither makes nor
     starts.

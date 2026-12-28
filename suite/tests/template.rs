@@ -3,6 +3,7 @@
 //! migrate command, with its functions and its note, and dropped with its pool.
 
 use std::os::unix::fs::PermissionsExt as _;
+use std::process::Command;
 
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::{SUITE, ServerSetting};
@@ -10,7 +11,7 @@ use bmo_testbed_suite::template::{
   connect, drop_set, execute, is_database_name, make_once, orphaned, pool_held, standing, superseded,
 };
 use bmo_testbed_suite::test_server::{
-  StandWait, keep_private, pool_prefix, settings_query, test_server_up,
+  StandWait, cluster_outdated, keep_private, pool_prefix, program_replaced, settings_query, test_server_up,
 };
 use sqlx::Connection as _;
 
@@ -30,6 +31,53 @@ fn the_server_s_folder_is_the_account_s_alone() {
     keep_private(&folder).unwrap();
     assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
   }
+}
+
+#[test]
+fn a_server_whose_program_file_was_removed_is_read_as_replaced() {
+  let dir = tempfile::tempdir().unwrap();
+  let program = dir.path().join("sleep");
+
+  // Copied by a child, so no descriptor of this process holds it open for writing.
+  assert!(Command::new("cp").arg("/bin/sleep").arg(&program).status().unwrap().success());
+
+  let mut server = Command::new(&program).arg("60").spawn().unwrap();
+
+  std::fs::write(dir.path().join("postmaster.pid"), format!("{}\n", server.id())).unwrap();
+
+  let before = program_replaced(dir.path());
+
+  std::fs::remove_file(&program).unwrap();
+
+  let after = program_replaced(dir.path());
+
+  server.kill().unwrap();
+  server.wait().unwrap();
+  assert!(!before && after, "{before} {after}");
+}
+
+// The cluster is thrown away only on two versions that were both read and differ.
+#[test]
+fn a_cluster_is_outdated_only_where_both_versions_are_read_and_differ() {
+  let data = tempfile::tempdir().unwrap();
+  let installed = "postgres (PostgreSQL) 18.1 (Ubuntu 18.1-1)\n";
+  let marked = data.path().join("PG_VERSION");
+
+  assert!(!cluster_outdated(data.path(), installed));
+
+  std::fs::write(&marked, "17\n").unwrap();
+  assert!(cluster_outdated(data.path(), installed));
+  assert!(cluster_outdated(data.path(), "postgres (PostgreSQL) 19beta1"));
+
+  for unread in ["", "postgres 18.1", "postgres (PostgreSQL) devel"] {
+    assert!(!cluster_outdated(data.path(), unread), "{unread}");
+  }
+
+  std::fs::write(&marked, "18\n").unwrap();
+  assert!(!cluster_outdated(data.path(), installed));
+
+  std::fs::write(&marked, "unreadable\n").unwrap();
+  assert!(!cluster_outdated(data.path(), installed));
 }
 
 #[test]

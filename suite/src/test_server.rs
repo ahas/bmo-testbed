@@ -163,6 +163,30 @@ fn ran(command: &mut Command) -> Result<String, String> {
   }
 }
 
+/// Whether the server holding the cluster at `data` runs a program file since removed or replaced.
+pub fn program_replaced(data: &Path) -> bool {
+  std::fs::read_to_string(data.join("postmaster.pid"))
+    .ok()
+    .and_then(|held| held.lines().next()?.trim().parse::<u32>().ok())
+    .and_then(|pid| std::fs::read_link(format!("/proc/{pid}/exe")).ok())
+    .is_some_and(|program| program.to_string_lossy().ends_with(" (deleted)"))
+}
+
+fn leading_number(text: &str) -> Option<u32> {
+  text.split(|one: char| !one.is_ascii_digit()).next()?.parse().ok()
+}
+
+/// Whether the cluster at `data` was made by another major version than that of the `postgres` whose
+/// `--version` said `installed`; not where either version cannot be read.
+pub fn cluster_outdated(data: &Path, installed: &str) -> bool {
+  let made = std::fs::read_to_string(data.join("PG_VERSION"))
+    .ok()
+    .and_then(|read| read.trim().parse::<u32>().ok());
+  let runs = installed.split_once("(PostgreSQL) ").and_then(|(_, version)| leading_number(version));
+
+  made.zip(runs).is_some_and(|(made, runs)| made != runs)
+}
+
 /// A wait for another run standing the test server up (docs/suite.md, 「The test database」), which says so once
 /// every `every` milliseconds of it; the moments are handed in, so a test sets them.
 pub struct StandWait {
@@ -256,8 +280,35 @@ impl OwnServer {
     }
   }
 
+  // A replaced program is read before any query, which such a server may fail.
+  fn stale(&self) -> Result<bool, String> {
+    Ok(program_replaced(&self.data) || !self.settings_stand()?)
+  }
+
+  // A replaced server that cannot count its sessions is taken to hold none.
   fn in_use(&self) -> Result<bool, String> {
-    self.asked(OTHER_SESSIONS).map(|said| said != "0")
+    match self.asked(OTHER_SESSIONS) {
+      Ok(said) => Ok(said != "0"),
+      Err(_) if program_replaced(&self.data) => Ok(false),
+      Err(why) => Err(why),
+    }
+  }
+
+  // A cluster another major version made is set aside as a making cut short, which the making clears. Only
+  // with the stand lock held and no server on it.
+  fn retire_outdated(&self) -> Result<(), String> {
+    let Ok(installed) = ran(Command::new(self.program("postgres")).arg("--version")) else {
+      return Ok(());
+    };
+
+    if coming_up() || !cluster_outdated(&self.data, &installed) {
+      return Ok(());
+    }
+
+    let aside = self.dir.join("data.making");
+    let _ = std::fs::remove_dir_all(&aside);
+
+    std::fs::rename(&self.data, &aside).map_err(|why| why.to_string())
   }
 
   // Another run standing the server up is waited out, however long it takes, said once a minute.
@@ -287,6 +338,8 @@ impl OwnServer {
   // Made where it was never made, started as the transient unit and asked until it answers, with the stand
   // lock held.
   fn start(&self) -> Result<(), String> {
+    self.retire_outdated()?;
+
     // Made under another name and put in place only whole, so a making cut short is never taken for the
     // cluster.
     if !self.data.join("PG_VERSION").exists() {
@@ -411,8 +464,9 @@ pub fn handed_test_server(env: &Env, dir: &Path) -> Vec<(String, String)> {
 }
 
 /// The server answering as `test_server_up` stands it, and then, where it is the suite's own unit answering
-/// with settings other than its own, restarted onto them; but only while no other session is connected to it
-/// and no other run's fence stands, and otherwise used as it stands, said once.
+/// with settings other than its own or running a program file since replaced, restarted; but only while no
+/// other session is connected to it and no other run's fence stands, and otherwise used as it stands, said
+/// once.
 pub fn test_server_settled() -> Result<(), String> {
   test_server_up()?;
 
@@ -422,7 +476,7 @@ pub fn test_server_settled() -> Result<(), String> {
 
   let own = OwnServer::here()?;
 
-  if !coming_up() || own.settings_stand()? {
+  if !coming_up() || !own.stale()? {
     return Ok(());
   }
 
@@ -435,7 +489,7 @@ pub fn test_server_settled() -> Result<(), String> {
 
 // With the stand lock held: another run may have restarted it meanwhile.
 fn settle(own: &OwnServer) -> Result<(), String> {
-  if !coming_up() || own.settings_stand()? {
+  if !coming_up() || !own.stale()? {
     return Ok(());
   }
 
