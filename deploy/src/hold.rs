@@ -7,16 +7,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bmo_testbed_client::{DeploymentHold, DeploymentUrgent};
-use bmo_testbed_core::declaration::{Declaration, DeployHold, DeployLean, Repository, same_name};
-use bmo_testbed_core::policy::declaration::DECLARATION;
+use bmo_testbed_core::declaration::{DeployHold, same_name};
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::turn::Env;
 use tokio::time::Instant;
 
 use crate::boot::group_output;
-use crate::deployment::DeployPlaces;
 use crate::line::FirstMark;
+use crate::live::{LiveRelease, live_releases};
 use crate::unit::first_chars;
 
 /// Who made a deployment urgent and why, as its record keeps it.
@@ -62,14 +61,6 @@ enum Answered {
   Free,
   Holds(String),
   Unknown(String),
-}
-
-// What one live release declares of the holds.
-struct Declared {
-  repository: String,
-  release: PathBuf,
-  holds: Vec<DeployHold>,
-  leans: Vec<DeployLean>,
 }
 
 /// One deployment's waits on the holds: what it knows of them carries from each wait to the next.
@@ -163,18 +154,19 @@ impl<'a> HoldWatch<'a> {
 
   // Every hold keeping the deployment now, each since the wait first met it.
   async fn ask_all(&mut self, before: &[DeploymentHold], teller: &dyn HoldTeller) -> Vec<DeploymentHold> {
-    let declared = self.declared(teller);
+    let (checkouts, env) = (self.checkouts, self.env);
+    let declared = live_releases(checkouts, env, &mut |file, why| self.unreadable(file, why, teller));
     let limit = DEPLOY.numbers.hold_unknown_asks;
     let mut standing = Vec::new();
 
     for one in &declared {
-      for hold in &one.holds {
+      for hold in &one.declaration.deploy.holds {
         if !reaches(hold, &declared, &self.repository) {
           continue;
         }
 
-        let key = (one.repository.clone(), hold.id.clone());
-        let said = match ask(&hold.command, &one.release, self.pace.ask).await {
+        let key = (one.name.clone(), hold.id.clone());
+        let said = match ask(&hold.command, &one.tree, self.pace.ask).await {
           Answered::Free => {
             self.unknown.remove(&key);
             continue;
@@ -193,7 +185,7 @@ impl<'a> HoldWatch<'a> {
                 &DEPLOY.hold.given_up,
                 &[
                   ("id", &hold.id),
-                  ("repository", &one.repository),
+                  ("repository", &one.name),
                   ("asks", &limit.to_string()),
                   ("said", &why),
                 ],
@@ -209,7 +201,7 @@ impl<'a> HoldWatch<'a> {
         };
         let mut held = DeploymentHold {
           id: hold.id.clone(),
-          repository: one.repository.clone(),
+          repository: one.name.clone(),
           said,
           since: 0,
         };
@@ -223,50 +215,6 @@ impl<'a> HoldWatch<'a> {
     }
 
     standing
-  }
-
-  // What the live release of each checkout of the registry declares, one for each deploy tree, read afresh so
-  // a repository put live while the deployment waits is read by its new release.
-  fn declared(&mut self, teller: &dyn HoldTeller) -> Vec<Declared> {
-    let mut trees = BTreeSet::new();
-    let mut declared = Vec::new();
-
-    for checkout in self.checkouts {
-      let repository = match Repository::read(checkout) {
-        Ok(repository) => repository,
-        Err(why) => {
-          self.unreadable(&checkout.join(&DECLARATION.file), &why.0, teller);
-          continue;
-        }
-      };
-      // A repository that deploys nothing has no live release to hold anything.
-      let Ok(places) = DeployPlaces::of(&repository, self.env) else {
-        continue;
-      };
-
-      if !trees.insert(places.deploy_dir.clone()) {
-        continue;
-      }
-
-      let file = places.deploy_dir.join(&DECLARATION.file);
-      let read = match std::fs::read_to_string(&file) {
-        Ok(text) => Declaration::parse(&file.to_string_lossy(), &text).map_err(|refusal| refusal.0),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-        Err(error) => Err(error.to_string()),
-      };
-
-      match read {
-        Ok(live) => declared.push(Declared {
-          repository: live.name.clone().unwrap_or_else(|| repository.name()),
-          release: places.deploy_dir,
-          holds: live.deploy.holds,
-          leans: live.deploy.leans,
-        }),
-        Err(why) => self.unreadable(&file, &why, teller),
-      }
-    }
-
-    declared
   }
 
   // A declaration that does not read, warned of once a deployment.
@@ -297,15 +245,15 @@ fn say_held(held: &[DeploymentHold], teller: &dyn HoldTeller) {
 }
 
 // Whether the hold names the repository, itself or along the leans of the repositories it names.
-fn reaches(hold: &DeployHold, declared: &[Declared], repository: &str) -> bool {
+fn reaches(hold: &DeployHold, declared: &[LiveRelease], repository: &str) -> bool {
   let mut names: Vec<&str> = hold.repositories.iter().map(String::as_str).collect();
   let mut at = 0;
 
   while let Some(&name) = names.get(at) {
     let leaning = declared
       .iter()
-      .filter(|one| same_name(&one.repository, name))
-      .flat_map(|one| &one.leans)
+      .filter(|one| same_name(&one.name, name))
+      .flat_map(|one| &one.declaration.deploy.leans)
       .filter(|lean| lean.hold == hold.id)
       .flat_map(|lean| &lean.repositories);
 

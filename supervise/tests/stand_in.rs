@@ -77,6 +77,26 @@ fn show_and_is_active_print_as_systemd() {
   assert_eq!(out, "ActiveState=active\nSubState=running\nMainPID=42\nNRestarts=0\nExecMainStatus=0");
 }
 
+// "show answers when a unit last became active, and nothing for one that never did"
+#[test]
+fn show_says_when_a_unit_became_active() {
+  let mut running = UnitState::loaded("a.service", "A", true);
+
+  running.active_since_ms = 1_700_000_000_900;
+
+  let never = UnitState::loaded("b.service", "B", true);
+  let asked = words(&["--user", "show", "--timestamp=unix", "-p", "Id,ActiveEnterTimestamp", "a", "b"]);
+  let answer = Answer {
+    states: vec![running, never],
+    ..Answer::ok()
+  };
+
+  assert_eq!(
+    systemctl_said(&asked, &answer).1,
+    "Id=a.service\nActiveEnterTimestamp=@1700000000\n\nId=b.service\nActiveEnterTimestamp="
+  );
+}
+
 // "journalctl prints the last lines of the units' logs in the order they were written"
 #[test]
 fn journalctl_prints_the_last_lines() {

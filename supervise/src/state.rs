@@ -85,6 +85,14 @@ impl UnitState {
     matches!(self.active_state.as_str(), "active" | "activating" | "deactivating")
   }
 
+  // The form `--timestamp=unix` prints, the one form the set asks for.
+  fn active_enter_timestamp(&self) -> String {
+    match self.active_since_ms {
+      0 => String::new(),
+      since => format!("@{}", since / 1000),
+    }
+  }
+
   /// The unit's properties as `systemctl show` prints them, in its own names.
   pub fn properties(&self) -> Vec<(&'static str, String)> {
     vec![
@@ -98,6 +106,7 @@ impl UnitState {
       ("NRestarts", self.n_restarts.to_string()),
       ("ExecMainStatus", self.exec_main_status.to_string()),
       ("UnitFileState", self.unit_file_state.clone()),
+      ("ActiveEnterTimestamp", self.active_enter_timestamp()),
     ]
   }
 }

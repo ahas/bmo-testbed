@@ -79,6 +79,9 @@ pub struct Systemctl {
   pub signal: Option<String>,
   #[arg(long)]
   pub plain: bool,
+  /// Read and not applied: a time is always printed in the `unix` form.
+  #[arg(long)]
+  pub timestamp: Option<String>,
   #[arg(long)]
   pub no_legend: bool,
   pub verb: String,

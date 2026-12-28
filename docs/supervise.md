@@ -163,7 +163,7 @@ continued lines, quoting and the specifiers `%h`, `%u`, `%U`, `%t`, `%n`, `%N`, 
 | `reset-failed` | A failed unit read as inactive, its start limit counted from nothing |
 | `kill` (`--signal`) | The signal sent as the unit's `KillMode` says |
 | `is-active`, `is-enabled`, `is-failed` | The state a line each, nothing with `--quiet`, ending with 0 where any unit named is so and 3 (`is-active`) or 1 otherwise |
-| `show` (`--property`, `--value`) | `Name=value` a line, a block a unit: `Id`, `Description`, `LoadState`, `ActiveState`, `SubState`, `Result`, `MainPID`, `NRestarts`, `ExecMainStatus` and `UnitFileState` |
+| `show` (`--property`, `--value`, `--timestamp`) | `Name=value` a line, a block a unit: `Id`, `Description`, `LoadState`, `ActiveState`, `SubState`, `Result`, `MainPID`, `NRestarts`, `ExecMainStatus`, `UnitFileState` and `ActiveEnterTimestamp`, a time always written `@<seconds>` as `--timestamp=unix` asks |
 | `status`, `list-units` | A short account of each unit; `status` ends with 3 where one is not active |
 | `show-environment` | The environment every unit starts from |
 

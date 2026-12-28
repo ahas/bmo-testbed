@@ -72,6 +72,15 @@ retry_minutes = 30
 hold_poll_seconds = 5
 hold_ask_seconds = 10
 hold_unknown_asks = 6
+# Another service's restart as the excuse for a step that failed after the health: how long before the failed
+# try a unit may have become active and still excuse it, how many times systemd may have brought a unit back
+# before it is one that crashes over and over, how long a deployment waits for restarting services in all, and
+# how often it looks, in seconds. A unit that declares no health counts as back once it has been active for
+# `other_start_seconds`.
+other_start_seconds = 30
+other_falls = 3
+other_wait_seconds = 180
+other_poll_seconds = 2
 
 # What the deploy run says as it goes (docs/deploy.md, 「What the deploy run does, in order」): {commit} a
 # short commit, {release}, {path}, {dir} and {data} places, {unit} and {name} units, {said} and {why}

@@ -45,6 +45,10 @@ pub struct Numbers {
   pub hold_poll_seconds: u64,
   pub hold_ask_seconds: u64,
   pub hold_unknown_asks: u32,
+  pub other_start_seconds: u64,
+  pub other_falls: u32,
+  pub other_wait_seconds: u64,
+  pub other_poll_seconds: u64,
 }
 
 #[derive(Debug, Deserialize)]
