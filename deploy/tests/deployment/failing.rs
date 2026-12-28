@@ -3,6 +3,7 @@
 //! major change running the dependents.
 
 use super::*;
+use bmo_testbed_core::policy::fill_shown;
 
 // A gate that counts the dependent runs it is asked for.
 #[derive(Default)]
@@ -41,6 +42,24 @@ fn a_gate_that_fails_puts_nothing_live() {
   assert_eq!(scene.endings(), ["deploy-failed ended"]);
   assert_eq!(events[0]["detail"]["stage"], "check");
   assert!(events[0]["detail"]["reason"].as_str().unwrap().contains("a.test.ts"));
+}
+
+// The first name stands on the line whose leading space the runner trims away.
+#[test]
+fn a_refusal_of_an_unclean_tree_names_the_first_file_whole() {
+  let scene = Scene::new();
+  let changed = "units/app.service";
+  let kept = std::fs::read_to_string(scene.source.join(changed)).unwrap();
+
+  scene.write(changed, &format!("{kept}# edited\n"));
+
+  let hands = Hands::default();
+
+  assert_eq!(scene.run(&hands), 2, "{}", said(&hands));
+
+  let refusal = fill_shown(&DEPLOY.tree.dirty, &[("named", &changed), ("rest", &"")]);
+
+  assert!(said(&hands).contains(&refusal), "{}", said(&hands));
 }
 
 // "a service that does not come up is rolled back onto the release that was live before"

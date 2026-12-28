@@ -1312,8 +1312,9 @@ async fn laid(
       .git(&["status", "--porcelain", "--untracked-files=no"], source)
       .out
       .lines()
-      .filter_map(|line| line.get(3..))
-      .map(str::to_owned)
+      // The status letters may lose their leading space to the runner's trim, so no column is counted.
+      .filter_map(|line| line.trim_start().split_once(' '))
+      .map(|(_, name)| name.trim_start().to_owned())
       .collect()
   } else {
     Vec::new()
