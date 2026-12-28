@@ -6,11 +6,10 @@
 
 use std::path::Path;
 
-use bmo_testbed_core::events::{EVENT_HOOK_VARIABLE, Hook};
-use bmo_testbed_core::turn::Env;
-
 use crate::env_file::assigned;
-use crate::words::BINARY;
+use crate::events::{EVENT_HOOK_VARIABLE, Hook};
+use crate::turn::Env;
+use crate::verb::BINARY;
 
 /// The machine's testbed environment file, under the data root.
 pub const MACHINE_ENV_FILE: &str = "env/testbed.env";
@@ -30,7 +29,7 @@ pub fn machine_hook(data_root: &Path, env: &Env) -> Hook {
 
 /// The hook that hands an event to the running binary's `notice` (docs/boundary.md, 「`notice`」): its path quoted
 /// as one shell word, then the verb. None where the running program is not the testbed's binary, such as a test
-/// harness calling the placement in its own process, or its path cannot be read or quoted.
+/// harness calling the testbed in its own process, or its path cannot be read or quoted.
 pub fn notice_hook() -> Option<String> {
   let binary = std::env::current_exe().ok()?;
 

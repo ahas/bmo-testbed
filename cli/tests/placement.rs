@@ -26,11 +26,12 @@ use axum::routing::{get, post};
 use bmo_testbed_cli::cargo::{placed_disk, prune_placed};
 use bmo_testbed_cli::deploy::{PlacedGate, brings_testbed};
 use bmo_testbed_cli::placement::{
-  BenchFor, CACHE_MISSING_DIR, MACHINE_ENV_FILE, MOVE_PACE_VARIABLE, MachinePlacement, MachineSettings,
-  MachineState, Ordered, PlacementState, ReadyBench, STANDING_VARIABLE, machine_hook, reachable_remote,
+  BenchFor, CACHE_MISSING_DIR, MOVE_PACE_VARIABLE, MachinePlacement, MachineSettings, MachineState,
+  Ordered, PlacementState, ReadyBench, STANDING_VARIABLE, reachable_remote,
 };
 use bmo_testbed_core::declaration::Declaration;
 use bmo_testbed_core::events::Hook;
+use bmo_testbed_core::machine_hook::{MACHINE_ENV_FILE, machine_hook};
 use bmo_testbed_core::missing::{MACHINE_VARIABLE, missing_line, missing_lines};
 use bmo_testbed_core::placement::{
   LOADED_EXIT_CODE, LOADED_VARIABLE, PlaceAsk, PlacedRun, Placement, read_placed,

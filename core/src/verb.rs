@@ -169,6 +169,8 @@ pub const HOME_VARIABLE: &str = "HOME";
 
 /// The variable naming the data root over the one under the account's home.
 pub const DATA_ROOT_VARIABLE: &str = "BMO_DATA_DIR";
+/// The testbed's binary.
+pub const BINARY: &str = "bmo-testbed";
 
 /// What the binary refuses to start on, before any verb runs: the line naming `BMO_DATA_DIR` and `HOME` where
 /// this process's environment names neither, since every verb keeps its logs, locks and record under the data

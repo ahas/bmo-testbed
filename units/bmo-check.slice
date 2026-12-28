@@ -1,5 +1,5 @@
 [Unit]
-Description=Checks: every check step's fence
+Description=Checks: every check step's fence and every run's scope
 # docs/deploy.md, 「The slices」. Every line its units write carries this slice in the journal.
 
 [Install]

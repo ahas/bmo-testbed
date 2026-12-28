@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{Event, Hook};
+use bmo_testbed_core::machine_hook::machine_hook;
 use bmo_testbed_core::missing::MACHINE_VARIABLE;
 use bmo_testbed_core::placement::{
   Closed, EndedThere, Fill, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, Placement, SetAsk, lane_closed,
@@ -53,7 +54,6 @@ mod far_release;
 pub mod git_ignored;
 mod hold;
 mod http;
-mod machine_hook;
 mod mover;
 mod outage;
 mod settings;
@@ -74,7 +74,6 @@ use far_log::{Copying, KeptThere, dropped};
 pub use far_release::{LiveRelease, MachineState, PLACED_TESTBED_LOCK, running_deploy_tree};
 pub use hold::BenchHold;
 pub use http::HttpPlacement;
-pub use machine_hook::{MACHINE_ENV_FILE, machine_hook, notice_hook};
 pub use mover::MOVE_PACE_VARIABLE;
 pub use outage::{OUTAGE_DIR, Outage, RELEASE_FAILED_DIR, ReleaseFailure};
 pub use settings::{FAR_UNIT_DIR, FarDisk, MachineSettings, Ordered, PLACEMENT_SETTINGS, PlacementState};

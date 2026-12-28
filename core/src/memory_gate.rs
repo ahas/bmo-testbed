@@ -12,7 +12,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::command_record::{CommandKey, keep_record};
-use crate::memory::{machine_available_bytes, proc_number};
+use crate::memory::{CGROUP_ROOT, machine_available_bytes, proc_number};
 use crate::over_line::{moved_into, wide_full};
 use crate::policy::lanes::LANES;
 use crate::queue::{QueueTicket, queue_tickets};
@@ -495,9 +495,52 @@ fn entry_of(ticket: &QueueTicket) -> Option<TurnEntry> {
   serde_json::from_str(&ticket.holder).ok()
 }
 
-// The `some avg10` of the kernel's memory pressure, a line of `name=value` words no library of ours reads.
 fn memory_pressure() -> Option<f64> {
-  std::fs::read_to_string("/proc/pressure/memory")
+  unheld_pressure(Path::new("/proc/pressure/memory"), Path::new(CGROUP_ROOT))
+}
+
+/// The memory pressure the gate goes by: the machine's, read from `machine`, or, where a group under `root` is
+/// held to a `memory.high`, the largest of the groups beside the held ones. A held group stalls on its own
+/// limit, which says nothing of the room the others have, and pressures cannot be subtracted.
+pub fn unheld_pressure(machine: &Path, root: &Path) -> Option<f64> {
+  beside_held(root).unwrap_or_else(|| some_avg10(machine))
+}
+
+// None where nothing in the group is held; else the largest pressure of what stands beside the held groups.
+fn beside_held(group: &Path) -> Option<Option<f64>> {
+  if std::fs::read_to_string(group.join("memory.high")).is_ok_and(|high| high.trim() != "max") {
+    return Some(None);
+  }
+
+  let below: Vec<(PathBuf, Option<Option<f64>>)> = subgroups(group)
+    .map(|child| {
+      let held = beside_held(&child);
+
+      (child, held)
+    })
+    .collect();
+
+  below.iter().any(|(_, held)| held.is_some()).then(|| {
+    below
+      .into_iter()
+      .filter_map(|(child, held)| held.unwrap_or_else(|| some_avg10(&child.join("memory.pressure"))))
+      .reduce(f64::max)
+  })
+}
+
+/// The groups directly under a group; none for one that has gone.
+pub(crate) fn subgroups(group: &Path) -> impl Iterator<Item = PathBuf> {
+  std::fs::read_dir(group)
+    .into_iter()
+    .flatten()
+    .flatten()
+    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+    .map(|entry| entry.path())
+}
+
+// The `some avg10` of a kernel pressure file, a line of `name=value` words no library of ours reads.
+fn some_avg10(file: &Path) -> Option<f64> {
+  std::fs::read_to_string(file)
     .ok()?
     .lines()
     .find_map(|line| line.strip_prefix("some "))?

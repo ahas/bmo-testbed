@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::declaration::{Repository, glob_matches};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::{SUITE, ServerSetting};
+use bmo_testbed_core::process::user_bus;
 use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
 use bmo_testbed_core::turn::Env;
 
@@ -123,7 +124,7 @@ const OTHER_SESSIONS: &str =
 fn coming_up() -> bool {
   Command::new("systemctl")
     .args(["--user", "is-active", OWN_UNIT])
-    .envs(crate::fence::user_bus())
+    .envs(user_bus())
     .stdin(Stdio::null())
     .stderr(Stdio::null())
     .output()
@@ -138,7 +139,7 @@ fn other_fence_stands() -> bool {
   Command::new("systemctl")
     .args(["--user", "list-units", "--plain", "--no-legend"])
     .arg(fence_units())
-    .envs(crate::fence::user_bus())
+    .envs(user_bus())
     .stdin(Stdio::null())
     .stderr(Stdio::null())
     .output()
@@ -375,7 +376,7 @@ impl OwnServer {
       .arg("-k")
       .arg(&self.socket)
       .env_clear()
-      .envs(crate::fence::user_bus());
+      .envs(user_bus());
 
     for setting in SUITE.server.settings_for(self.major()?) {
       start.args(["-c", &format!("{}={}", setting.name, setting.value)]);
@@ -499,10 +500,6 @@ fn settle(own: &OwnServer) -> Result<(), String> {
   }
 
   eprintln!("{}", SUITE.lines.server_restarting);
-  ran(
-    Command::new("systemctl")
-      .args(["--user", "stop", OWN_UNIT])
-      .envs(crate::fence::user_bus()),
-  )?;
+  ran(Command::new("systemctl").args(["--user", "stop", OWN_UNIT]).envs(user_bus()))?;
   own.start()
 }

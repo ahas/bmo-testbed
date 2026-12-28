@@ -9,17 +9,19 @@ use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 use bmo_testbed_core::declaration::Test;
+use bmo_testbed_core::placement::DEPLOY_UNIT_VARIABLE;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::turn::machine_width;
 use bmo_testbed_suite::fence::{
-  ClearSeams, FenceLimits, FenceSeams, SUITE_SLICE, clear_fence, fence_call, fence_limits, fence_suite,
-  fence_unit, fence_units, fenced_build_jobs, other_fence_listed,
+  ClearSeams, FenceLimits, FenceSeams, SUITE_SLICE, clear_fence, fence_call, fence_limits, fence_run,
+  fence_suite, fence_unit, fence_units, fenced_build_jobs, other_fence_listed,
 };
 use bmo_testbed_suite::run::{
   SuiteWords, SweepCount, ask_of, file_groups, holds_browser, runner_of, script_runner, sweep_ending,
   unit_account, verdict_line,
 };
+use bmo_testbed_suite::step_fence::{CHECK_SLICE, step_limits};
 use bmo_testbed_suite::sweep::{SweepPlan, largest_first, sweep};
 use bmo_testbed_suite::unit::UnitRun;
 
@@ -636,6 +638,8 @@ mod fence {
     calls: Vec<Vec<String>>,
     offered: usize,
     paused: usize,
+    stands: String,
+    deployment: Option<String>,
   }
 
   fn manager(runtime: &Path, moves_after: usize) -> Manager {
@@ -648,6 +652,8 @@ mod fence {
       calls: Vec::new(),
       offered: 0,
       paused: 0,
+      stands: "0::/user.slice/app.slice/terminal.service\n".to_owned(),
+      deployment: None,
     }
   }
 
@@ -657,7 +663,10 @@ mod fence {
     }
 
     fn env(&self) -> Vec<(String, String)> {
-      vec![("XDG_RUNTIME_DIR".to_owned(), self.runtime.to_string_lossy().into_owned())]
+      let runtime = ("XDG_RUNTIME_DIR".to_owned(), self.runtime.to_string_lossy().into_owned());
+      let deployment = self.deployment.clone().map(|unit| (DEPLOY_UNIT_VARIABLE.to_owned(), unit));
+
+      std::iter::once(runtime).chain(deployment).collect()
     }
 
     fn call(&mut self, command: &[String], _: &[(String, String)]) -> (bool, String) {
@@ -671,7 +680,7 @@ mod fence {
       if self.looks > self.moves_after {
         format!("0::/user.slice/app.slice/{}\n", self.calls.last().unwrap()[8])
       } else {
-        "0::/user.slice/app.slice/terminal.service\n".to_owned()
+        self.stands.clone()
       }
     }
 
@@ -789,6 +798,38 @@ mod fence {
     );
     assert!(run.calls.is_empty());
     assert_eq!(run.offered, 1);
+  }
+
+  #[test]
+  fn moves_a_run_into_a_scope_of_its_own_under_a_check_step_s_limits() {
+    let runtime = reachable_runtime();
+    let mut run = manager(runtime.path(), 1);
+
+    fence_run(&mut run);
+
+    assert_eq!(run.calls, [fence_call("bmo-run-4242.scope", CHECK_SLICE, 4242, step_limits())]);
+  }
+
+  // What is already counted in a testbed scope is not moved, nor what a deployment runs.
+  #[test]
+  fn leaves_a_run_that_is_fenced_already_or_a_deployment_s_where_it_stands() {
+    let runtime = reachable_runtime();
+
+    for scope in ["bmo-run-7.scope", "bmo-check-7-0.scope", "bmo-suite-7.scope"] {
+      let mut run = manager(runtime.path(), 1);
+
+      run.stands = format!("0::/user.slice/bmo.slice/{scope}\n");
+      fence_run(&mut run);
+
+      assert!(run.calls.is_empty(), "{scope}");
+    }
+
+    let mut run = manager(runtime.path(), 1);
+
+    run.deployment = Some("bmo-deploy-9".to_owned());
+    fence_run(&mut run);
+
+    assert!(run.calls.is_empty());
   }
 
   // "says what the manager answered where it refused the scope"

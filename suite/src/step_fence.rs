@@ -21,9 +21,12 @@ use crate::fence::{FenceLimits, FenceSeams, LiveFence, attach_call, start_scope,
 /// The slice every step's fence runs in, one of this repository's `units/` (docs/deploy.md, 「The slices」).
 pub const CHECK_SLICE: &str = "bmo-check.slice";
 
+/// The start of the name of every step's scope.
+pub const STEP_MARK: &str = "bmo-check-";
+
 /// The scope of the `count`th fence the process `pid` opened.
 pub fn step_unit(pid: u32, count: u64) -> String {
-  format!("bmo-check-{pid}-{count}.scope")
+  format!("{STEP_MARK}{pid}-{count}.scope")
 }
 
 /// What a step's fence holds it to, as the policy keeps it.

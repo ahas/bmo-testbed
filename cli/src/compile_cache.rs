@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bmo_testbed_backup::outcome::Voice as _;
 use bmo_testbed_core::events::Event;
+use bmo_testbed_core::machine_hook::machine_hook;
 use bmo_testbed_core::policy::compile_cache::COMPILE_CACHE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::{LockWait, take_lock};
@@ -22,7 +23,6 @@ use bmo_testbed_suite::crates::{account_home, cargo_target_root, on_path};
 use serde::Deserialize;
 
 use crate::backup::{Printed, output_is_journal};
-use crate::placement::machine_hook;
 
 /// The variable capping every wait of this verb, in milliseconds, so a test waits out no real bound.
 pub const WAIT_VARIABLE: &str = "BMO_TESTBED_COMPILE_CACHE_WAIT_MS";

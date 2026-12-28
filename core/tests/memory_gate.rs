@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use bmo_testbed_core::memory::proc_number;
 use bmo_testbed_core::memory_gate::{
   PeakRecord, Readings, Running, Seated, Verdict, judge, running, short_gives_way, short_still_to_take,
-  still_to_take,
+  still_to_take, unheld_pressure,
 };
+use bmo_testbed_core::memory_held::{Holder, Stall, holders};
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::own_process_mark;
 use bmo_testbed_core::queue::now_ms;
@@ -470,4 +471,110 @@ fn a_short_command_gives_way_to_a_large_waiter_that_only_the_short_ones_keep_out
   std::fs::remove_file(ticket).unwrap();
 
   assert!(had_soon(next).had());
+}
+
+fn group(root: &Path, name: &str, files: &[(&str, &str)]) {
+  let dir = root.join(name);
+
+  std::fs::create_dir_all(&dir).unwrap();
+
+  for (file, text) in files {
+    std::fs::write(dir.join(file), text).unwrap();
+  }
+}
+
+#[test]
+fn the_pressure_of_a_held_group_is_left_out() {
+  let dir = tempfile::tempdir().unwrap();
+  let (root, machine) = (dir.path().join("cgroup"), dir.path().join("pressure"));
+  let stalled = "some avg10=60.00 avg60=1.00 avg300=0.00 total=1\n";
+  let calm = "some avg10=2.00 avg60=1.00 avg300=0.00 total=1\n";
+
+  std::fs::write(&machine, stalled).unwrap();
+  group(&root, "slice", &[("memory.high", "max\n"), ("memory.pressure", stalled)]);
+  group(&root, "slice/large", &[("memory.high", "max\n"), ("memory.pressure", stalled)]);
+  group(&root, "other", &[("memory.pressure", calm)]);
+
+  assert_eq!(unheld_pressure(&machine, &root), Some(60.0));
+
+  std::fs::write(root.join("slice/large/memory.high"), "1048576\n").unwrap();
+  group(&root, "slice/small", &[("memory.pressure", calm)]);
+
+  assert_eq!(unheld_pressure(&machine, &root), Some(2.0));
+}
+
+#[test]
+fn a_stall_is_told_once_after_its_span_and_again_only_as_a_new_one() {
+  let dir = tempfile::tempdir().unwrap();
+  let stall = Stall::of(dir.path());
+  let gate = &LANES.memory_gate;
+  let step = gate.held_gap_seconds as i64 * 1000;
+  let span = gate.held_tell_seconds as i64 * 1000;
+  let began = now_ms();
+  let told = |from: i64| -> Vec<Option<i64>> {
+    (0..=span / step).map(|look| stall.looked(from + look * step)).collect()
+  };
+  let once = |from: i64| {
+    let mut answers = vec![None; (span / step) as usize];
+
+    answers.push(Some(from));
+    answers
+  };
+
+  assert_eq!(told(began), once(began));
+  assert_eq!(stall.looked(began + span + 1), None);
+
+  let again = began + span + 1 + step + 1;
+
+  assert_eq!(told(again), once(again));
+}
+
+#[test]
+fn the_groups_holding_the_most_are_named_with_their_largest_program() {
+  let dir = tempfile::tempdir().unwrap();
+  let (root, proc) = (dir.path().join("cgroup"), dir.path().join("proc"));
+  let counted = |name: &str, anon: u64, file: u64, swap: u64| {
+    let stat = format!("anon {anon}\nfile {file}\nshmem 1\n");
+
+    group(
+      &root,
+      name,
+      &[
+        ("memory.current", "0\n"),
+        ("memory.stat", &stat),
+        ("memory.swap.current", &format!("{swap}\n")),
+      ],
+    );
+  };
+
+  counted("system.slice", 9000, 0, 0);
+  counted("system.slice/cache.service", 10, 9000, 0);
+  counted("system.slice/session.service", 500, 0, 200);
+  counted("system.slice/small.scope", 50, 0, 0);
+  group(&root, "system.slice/session.service/run", &[("cgroup.procs", "11\n12\n")]);
+  group(&proc, "11", &[("status", "RssAnon:\t10 kB\n"), ("comm", "shell\n")]);
+  group(&proc, "12", &[("status", "RssAnon:\t900 kB\n"), ("comm", "browser\n")]);
+
+  let found = holders(&root, &proc, 2);
+
+  assert_eq!(
+    found,
+    [
+      Holder {
+        unit: "session.service".to_owned(),
+        memory_bytes: 501,
+        swap_bytes: 200,
+        program: "browser".to_owned(),
+        pid: 12,
+        group: root.join("system.slice/session.service"),
+        ..Holder::default()
+      },
+      Holder {
+        unit: "small.scope".to_owned(),
+        memory_bytes: 51,
+        group: root.join("system.slice/small.scope"),
+        ..Holder::default()
+      },
+    ]
+  );
 }

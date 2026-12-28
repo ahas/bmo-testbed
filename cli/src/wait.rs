@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use bmo_testbed_client::TestRunState;
+use bmo_testbed_core::env_file::assigned;
 use bmo_testbed_core::identity::{own_key, refuses_credential};
 use bmo_testbed_core::logs::shown_log;
 use bmo_testbed_core::policy::fill_marks;
@@ -23,7 +24,6 @@ use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_record::Record;
 use serde_json::Value;
 
-use crate::env_file::assigned;
 use crate::words::{WaitArgs, WaitWord};
 
 /// The code of a log wait whose writer ended without what was waited for.

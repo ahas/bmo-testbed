@@ -5,6 +5,7 @@ use std::io::Read as _;
 use std::path::Path;
 use std::time::Duration;
 
+use bmo_testbed_core::env_file::assigned;
 use bmo_testbed_core::events::unhooked_line;
 use bmo_testbed_core::identity::{own_key, refuses_credential};
 use bmo_testbed_core::policy::events::{EVENTS, Notice};
@@ -12,8 +13,6 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::turn::{Env, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use serde_json::{Map, Value, json};
-
-use crate::env_file::assigned;
 
 fn policy() -> &'static Notice {
   &EVENTS.notice

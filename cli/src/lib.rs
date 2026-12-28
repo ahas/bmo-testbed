@@ -17,7 +17,6 @@ pub mod delete_log;
 pub mod dependents;
 pub mod deploy;
 pub mod deploy_history;
-pub mod env_file;
 pub mod full;
 pub mod identity;
 pub mod imports;
@@ -64,6 +63,7 @@ use bmo_testbed_core::verb::{self, REFUSED_EXIT_CODE, RunWords, VerbGround, data
 use bmo_testbed_suite::check::DATABASE_VARIABLE;
 use bmo_testbed_suite::crate_tests;
 use bmo_testbed_suite::dependents::CHECKOUTS_VARIABLE;
+use bmo_testbed_suite::fence::{LiveFence, fence_run};
 use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout, setup_lines};
 use bmo_testbed_suite::test_server::{handed_test_server, test_postgres, test_server_settled};
 
@@ -423,6 +423,8 @@ fn placed(args: PlacedArgs) -> u8 {
 }
 
 fn run(args: RunArgs) -> u8 {
+  fence_run(&mut LiveFence);
+
   let env = process_env();
   let cwd = std::env::current_dir().unwrap_or_default();
   let place = placement_of(&env, &cwd);

@@ -72,6 +72,20 @@ pub struct MemoryGateNumbers {
   pub keep_days: u64,
   pub thrashing_percent: u64,
   pub pass_seconds: u64,
+  pub held_tell_seconds: u64,
+  pub held_gap_seconds: u64,
+  pub held_groups: usize,
+  pub held_describe_seconds: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeldWords {
+  pub summary: String,
+  pub short: String,
+  pub thrashing: String,
+  pub group: String,
+  pub unread: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -315,6 +329,7 @@ pub struct Lanes {
   pub connection: ConnectionNumbers,
   pub memory_limits: MemoryLimitNumbers,
   pub memory_gate: MemoryGateNumbers,
+  pub held: HeldWords,
   pub mover: MoverNumbers,
   pub short_runs: ShortRunNumbers,
   pub waiting: WaitingWords,

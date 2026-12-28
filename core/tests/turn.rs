@@ -10,8 +10,10 @@ use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::events::EVENT_HOOK_VARIABLE;
 use bmo_testbed_core::file_runs::{FileRecords, FileSeconds};
 use bmo_testbed_core::memory_gate::PeakRecord;
+use bmo_testbed_core::memory_held::{HELD_DIR, HELD_EVENT};
 use bmo_testbed_core::placement::{LOADED_VARIABLE, PlaceAsk, lane_fill, takes_short_run};
 use bmo_testbed_core::places::Places;
 use bmo_testbed_core::policy::fill_marks;
@@ -1524,4 +1526,77 @@ fn a_reason_written_again_keeps_the_ticket_s_place_and_the_moment_it_was_first_s
 
   drop(holder);
   drop(large.join().unwrap());
+}
+
+#[test]
+fn a_line_stalled_for_memory_is_told_with_what_holds_it_unless_a_waiter_started() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let events = dir.path().join("events");
+  let mark = dir.path().join(HELD_DIR).join("since");
+  let hook = format!("sh -c 'cat >> {0}; echo >> {0}'", events.display());
+  let asked = |command: &'static str, free: u64| {
+    let (lock, mut env) = (lock.clone(), seated(2, free));
+
+    env.insert(EVENT_HOOK_VARIABLE.to_owned(), hook.clone());
+    move || {
+      take_turn(&TurnAsk {
+        command: command.to_owned(),
+        ..ask(&lock, env)
+      })
+    }
+  };
+  let stalled_long = || {
+    let span = LANES.memory_gate.held_tell_seconds as i64 * 1000;
+
+    std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+    std::fs::write(&mark, (now_ms() - span - 1000).to_string()).unwrap();
+  };
+  let told = || std::fs::read_to_string(&events).unwrap_or_default();
+
+  stalled_long();
+
+  let holder = asked("holder", 1)();
+
+  assert!(holder.had() && !mark.exists(), "a waiter that starts ends the stall");
+
+  let first = std::thread::spawn(asked("first", 1_000_000));
+
+  until("the stall's mark", || mark.exists());
+  a_while();
+  assert_eq!(told(), "");
+
+  stalled_long();
+  until("the stall to be told", || told().ends_with('\n'));
+  a_while();
+
+  let said = told();
+  let event: serde_json::Value = serde_json::from_str(said.trim()).expect("told once");
+  let largest = event["detail"]["groups"][0]["unit"].as_str().unwrap();
+
+  assert_eq!(event["event"], HELD_EVENT);
+  assert_eq!(event["detail"]["waiting"], 1);
+  assert!(event["summary"].as_str().unwrap().contains(largest), "{said}");
+
+  drop(holder);
+  assert!(first.join().unwrap().had());
+}
+
+#[test]
+fn a_short_command_s_start_and_move_leave_a_stall_standing() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let mut env = machine(&lock, 2);
+  let checkout = repository(dir.path());
+  let mark = dir.path().join(HELD_DIR).join("since");
+
+  env.insert(OVERRUN_VARIABLE.to_owned(), "0".to_owned());
+  kept(&env, &checkout, "quick", 1, None);
+  std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+  std::fs::write(&mark, now_ms().to_string()).unwrap();
+
+  let turn = take_turn(&of_command(&lock, env.clone(), &checkout, "quick"));
+
+  until("it to move", || read_queue(&over_lock_path(&env)).holders.len() == 1);
+  assert!(turn.had() && mark.exists());
 }

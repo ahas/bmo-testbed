@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::command_record::CommandKey;
 use crate::languages::{FrontEnd, LANGUAGES, front_end_of};
 use crate::memory_gate::{Caller, Measuring, PeakRecord, Verdict};
+use crate::memory_held::{Stall, Telling};
 use crate::over_line::Seat;
 use crate::placement::PLACED_VARIABLE;
 use crate::places::{Chain, Places};
@@ -31,6 +32,7 @@ use crate::queue::{
 use crate::short_run::{Invocation, expectation, narrows_tests};
 use crate::stop::Stop;
 use crate::turn_runs::{Timing, TurnRuns};
+use crate::verb::data_root_of;
 
 /// The exit code of a command that did not run because its turn did not come.
 pub const NOT_RUN_EXIT_CODE: u8 = 75;
@@ -623,6 +625,8 @@ pub struct Holding {
   measuring: Measuring,
   seat: Seat,
   watching: Option<Arc<AtomicBool>>,
+  // Waited for after the seats are let go, so a telling under way holds no seat.
+  _telling: Telling,
 }
 
 impl Drop for Holding {
@@ -932,8 +936,22 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     path: ask.path.as_deref(),
     entry: &entry,
   };
+  let stall = data_root_of(env).ok().map(|root| Stall::of(&root));
+  let telling = Cell::new(Telling::default());
   let spare = || {
     verdict.set(caller.verdict());
+
+    if matches!(verdict.get(), Verdict::Short { .. } | Verdict::Thrashing { .. })
+      && let Some(stall) = &stall
+      && let Some(since) = stall.looked(now_ms())
+    {
+      let waiting_in = match &ask.path {
+        Some(path) => vec![path.clone()],
+        None => lines(env).into_iter().map(|line| line.path).collect(),
+      };
+
+      telling.set(stall.tell(env, since, verdict.get(), waiting_in));
+    }
 
     match verdict.get() {
       Verdict::Start => Spare::Start,
@@ -1046,6 +1064,11 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     };
   };
 
+  // A short command has a seat of its own while the bigger ones may still stand still for memory.
+  if let Some(stall) = stall.as_ref().filter(|_| !front && !short) {
+    stall.ended();
+  }
+
   let record = TurnEntry {
     since: Some(now_ms()),
     ..entry
@@ -1096,6 +1119,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
         Seat::kept(taken)
       },
       watching: job.map(watch_harness),
+      _telling: telling.take(),
     },
   }
 }

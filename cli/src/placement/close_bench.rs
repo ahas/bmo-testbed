@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::machine_hook::machine_hook;
 use bmo_testbed_core::placement::{PLACED_HERE, PLACED_VARIABLE, SetAsk};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -23,7 +24,7 @@ use crate::own::CALLED_FROM_VARIABLE;
 
 use super::{
   BenchFor, MachinePlacement, MachineSettings, PLACEMENT_SETTINGS, ReadyBench, SETUP_ALONE, SharedCopy,
-  Stood, machine_hook, path_from, running_deploy_tree, standing_every, tie,
+  Stood, path_from, running_deploy_tree, standing_every, tie,
 };
 
 // The folder under the data root holding the slots' locks, one folder a machine and one a repository in it.

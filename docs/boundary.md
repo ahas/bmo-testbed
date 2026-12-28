@@ -1207,6 +1207,8 @@ keep (`docs/deploy.md`, 「The unit links」).
   unquoted, and nothing else of the file. No declaration's hook takes them.
 - **The nightly round's event is the machine's too** (`docs/suite.md`, 「The nightly round」): it goes to the
   machine's own hook, as the placed machine's do, whatever repositories the round ran.
+- **A stalled line's event is the machine's too** (`docs/testbed.md`, 「Memory」): the line is every
+  repository's, so `memory-line-held` goes to the machine's own hook.
 - **Where neither names a hook, the machine's events go to the owner's supervisor:** the hook is
   then the running testbed binary's own `notice` (「`notice`」); a program that calls the placement in its
   own process, such as a test harness, has none, and the event is its line. An outage of the placed machine, or its testbed
@@ -1259,6 +1261,7 @@ keep (`docs/deploy.md`, 「The unit links」).
   | `placed-disk-low` | `machine` (the placed machine's label), `floor_bytes`, `disks`, each with `path` (as the settings name it), `source` (the filesystem's source, the drive itself for a WSL drive mount) and `free_bytes`. Sent once as a disk there comes to stand below the floor, and again only every two hours one stays below |
   | `placed-compile-cache-missing` | `machine` (the placed machine's label), `program` (the compile cache's program name). Sent once as the sweep of the benches finds that program off the search path there, and again only every two hours it stays off (「The placed machine」) |
   | `placed-compile-cache-broken` | `machine` (the placed machine's label), `said` (what that machine's `compile-cache` wrote of what stays broken). Sent once as the sweep of the benches finds that written there, and again only once a sweep has found it gone (「The placed machine」) |
+  | `memory-line-held` | `since` (when the stall began, RFC 3339), `waiting` (how many tickets wait), `needed_bytes`, `available_bytes` and `remaining_bytes` (what the waiter needs, the machine has and the running commands may still take; null where the machine is thrashing), `pressure_percent` (null unless it is), `groups` (those holding the most memory, each with `unit`, `description`, `memory_bytes`, `swap_bytes`, `program` and `pid`, the program its largest by name). Sent once a stall |
   | `disk-trim-failed` | `path` (the build directory the trim was run on), `said` |
   | `full-suite-failed` | `head`, `log`, `step` (the failing setup or static step, or null), `verdict` (the line saying what failed), `failures`, each with `unit` and `package` |
   | `nightly-suites-failed` | `repositories` (how many the round read, the folders passed over left out), `passed`, `skipped` (each a repository's name), `failed`, each with `repository`, `root`, `commit` (or null), `outcome` (`failed`, `not-run` or `passed-again`), `verdict`, `step` (or null), `log` (or null) and `failures`, each with `unit` and `package`. A `passed-again` repository passed on its second run: it stands in `passed` as well, and its `verdict`, `step`, `log` and `failures` are its first run's. Sent once a round has ended where any repository did not pass at its first run |

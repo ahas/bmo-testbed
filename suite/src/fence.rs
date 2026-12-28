@@ -7,10 +7,16 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use bmo_testbed_core::placement::DEPLOY_UNIT_VARIABLE;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
-use bmo_testbed_core::process::command_line;
+use bmo_testbed_core::process::{command_line, user_bus};
 use bmo_testbed_core::turn::leading_number;
+
+use crate::step_fence::{CHECK_SLICE, STEP_MARK, step_limits};
+
+/// The start of the name of the scope a testbed run stands in.
+pub const RUN_MARK: &str = "bmo-run-";
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -129,21 +135,6 @@ pub fn fence_call(unit: &str, slice: &str, pid: u32, limits: FenceLimits) -> Vec
 
   call.push("0".to_owned());
   call
-}
-
-/// The environment a call to the user's service manager is handed: the runtime directory named where it is
-/// missing, and the disabled bus address taken off.
-pub fn user_bus() -> Vec<(String, String)> {
-  let mut env: Vec<(String, String)> = std::env::vars()
-    .filter(|(name, value)| !(name == "DBUS_SESSION_BUS_ADDRESS" && value == "disabled:"))
-    .collect();
-
-  if !env.iter().any(|(name, value)| name == "XDG_RUNTIME_DIR" && !value.is_empty()) {
-    // SAFETY: getuid reads the process's own user and cannot fail.
-    env.push(("XDG_RUNTIME_DIR".to_owned(), format!("/run/user/{}", unsafe { libc::getuid() })));
-  }
-
-  env
 }
 
 /// Why the manager cannot be reached from such an environment, or none where it can.
@@ -267,6 +258,32 @@ pub fn fence_suite(limits: FenceLimits, seams: &mut dyn FenceSeams) -> String {
       ("tasks", &limits.tasks.to_string()),
     ],
   )
+}
+
+/// The scope of the testbed run with this process id.
+pub fn run_unit(pid: u32) -> String {
+  format!("{RUN_MARK}{pid}.scope")
+}
+
+/// Moves a testbed run into a scope of its own in the check slice, under a check step's limits, so what it
+/// takes counts there and not against whoever asked for it. A run already in a testbed scope stays, as does a
+/// deployment's, and one the manager gives no scope goes on where it stands.
+pub fn fence_run(seams: &mut dyn FenceSeams) {
+  let env = seams.env();
+  let deployment = env.iter().any(|(name, value)| name == DEPLOY_UNIT_VARIABLE && !value.is_empty());
+  let pid = seams.pid();
+
+  if deployment || fenced(&seams.cgroup(pid)) || user_bus_refusal(&env).is_some() {
+    return;
+  }
+
+  let _ = start_scope(&run_unit(pid), CHECK_SLICE, pid, step_limits(), &env, seams);
+}
+
+fn fenced(cgroup: &str) -> bool {
+  cgroup.lines().flat_map(|line| line.split('/')).any(|part| {
+    part.ends_with(".scope") && [RUN_MARK, STEP_MARK, FENCE_MARK].iter().any(|mark| part.starts_with(mark))
+  })
 }
 
 /// Asks the manager for the scope `unit` in `slice` around the process `pid`, and waits, briefly and bounded,

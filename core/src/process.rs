@@ -355,3 +355,18 @@ pub fn command_line(pid: i64) -> Option<String> {
 
   (!words.is_empty()).then(|| words.join(" "))
 }
+
+/// The environment a call to the user's service manager is handed: the runtime directory named where it is
+/// missing, and the disabled bus address taken off.
+pub fn user_bus() -> Vec<(String, String)> {
+  let mut env: Vec<(String, String)> = std::env::vars()
+    .filter(|(name, value)| !(name == "DBUS_SESSION_BUS_ADDRESS" && value == "disabled:"))
+    .collect();
+
+  if !env.iter().any(|(name, value)| name == "XDG_RUNTIME_DIR" && !value.is_empty()) {
+    // SAFETY: getuid reads the process's own user and cannot fail.
+    env.push(("XDG_RUNTIME_DIR".to_owned(), format!("/run/user/{}", unsafe { libc::getuid() })));
+  }
+
+  env
+}

@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use bmo_testbed_core::policy::static_check::STATIC_CHECK;
-use bmo_testbed_suite::fence::{FenceSeams, LiveFence, user_bus, user_bus_refusal};
+use bmo_testbed_core::process::user_bus;
+use bmo_testbed_suite::fence::{FenceSeams, LiveFence, user_bus_refusal};
 use bmo_testbed_suite::step_fence::{CHECK_SLICE, StepFence, step_limits, step_unit};
 
 // A manager that answers as told, which moves the keeper into a scope that stands nowhere on the machine.

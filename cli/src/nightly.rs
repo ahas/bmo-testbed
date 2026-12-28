@@ -13,7 +13,9 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::env_file::assigned;
 use bmo_testbed_core::events::{Event, Hook};
+use bmo_testbed_core::machine_hook::{MACHINE_ENV_FILE, machine_hook};
 use bmo_testbed_core::policy::declaration::DECLARATION;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::nightly::NIGHTLY;
@@ -31,9 +33,7 @@ use bmo_testbed_suite::set::{SetRead, read_set};
 use chrono::{DateTime, NaiveTime, TimeZone};
 use serde_json::{Value, json};
 
-use crate::env_file::assigned;
 use crate::full::{FullHands, Machine, Round, own_tree, read_start, run_full, runs_folder, write_start};
-use crate::placement::{MACHINE_ENV_FILE, machine_hook};
 use crate::words::NightlyArgs;
 
 /// What a round's unit is called by where it is started by hand; the timer's service is `bmo-nightly-suites`.

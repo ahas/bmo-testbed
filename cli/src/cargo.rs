@@ -30,6 +30,7 @@ use bmo_testbed_suite::cargo::{run_cargo, run_cargo_moving, turn_name};
 use bmo_testbed_suite::ceiling::{Ceiling, CeilingPlan, CeilingSetting, Enforcement, Keepers};
 use bmo_testbed_suite::crates::cargo_target_root;
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
+use bmo_testbed_suite::fence::{LiveFence, fence_run};
 use bmo_testbed_suite::prune::{
   DAY_MS, HOUR_MS, MINUTE_MS, OVER_SENT_MARK_NAME, PLACED_LOW_SENT_MARK_NAME, PRUNED_MARK_NAME, PrunePlan,
   TRIMMED_MARK_NAME, directory_bytes, disk_free_bytes, keeps_access_times, mark, marked_at, plan_clear,
@@ -46,6 +47,8 @@ use crate::words::{BINARY, PruneArgs};
 /// first where the machine's placement sends it elsewhere (docs/testbed.md, 「A run on another machine」), and
 /// runs there as this same verb of that machine's testbed.
 pub fn cargo(words: &[String]) -> u8 {
+  fence_run(&mut LiveFence);
+
   let here = std::env::current_dir().unwrap_or_default();
   let root = root_of(&here).unwrap_or(here);
   let env = process_env();

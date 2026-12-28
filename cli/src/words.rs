@@ -21,7 +21,7 @@ use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use crate::wait::WRITER_GONE_EXIT_CODE;
 
 /// The binary's name, as its usage names it.
-pub const BINARY: &str = "bmo-testbed";
+pub use bmo_testbed_core::verb::BINARY;
 
 #[derive(Debug, Parser)]
 #[command(name = BINARY, disable_version_flag = true, subcommand_required = true, arg_required_else_help = true)]

@@ -123,6 +123,22 @@ thrashing_percent = 10
 # For how long from the moment a waiter is first short of memory the waiters behind it that fit may start before
 # it; past that nobody passes it, so it starts as the running commands end.
 pass_seconds = 120
+# A line refused for memory for `held_tell_seconds` is told once (docs/testbed.md, 「Memory」), a mark no waiter
+# has refreshed for `held_gap_seconds` being a new stall; the telling names the `held_groups` groups holding the
+# most, each given `held_describe_seconds` to be described.
+held_tell_seconds = 300
+held_gap_seconds = 60
+held_groups = 5
+held_describe_seconds = 5
+
+# What a stalled line is told with: {why} either `short` or `thrashing`, amounts in gigabytes, {group} the group
+# holding the most, or `unread`.
+[held]
+summary = "the testbed's line has waited {minutes} minutes for memory, {waiting} waiting: {why}; most is held by {group}"
+short = "{needed} GB needed and {available} GB available"
+thrashing = "memory pressure {percent}%"
+group = "{unit}, {memory} GB and {swap} GB swapped, its largest program {program} (pid {pid})"
+unread = "no group that could be read"
 
 # What keeps a command short: the seats of its own such commands run in, and the longest one of its kept runs
 # may have run, in seconds, a type check's runs having seconds of their own, and the most memory one may have

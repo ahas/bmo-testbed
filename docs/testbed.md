@@ -377,8 +377,10 @@ flowchart TD
      one would start by these rules were no short command running, their memory and what they still have to
      take left out.
   3. It starts where no seat of any line is held, so a lone command always runs.
-  4. It waits while the machine is thrashing: the `some avg10` of `/proc/pressure/memory` at or above
-     `thrashing_percent` in the lane policy, ten.
+  4. It waits while the machine is thrashing: the memory pressure, a `some avg10`, at or above
+     `thrashing_percent` in the lane policy, ten. The pressure is that of `/proc/pressure/memory`, or, where
+     a control group is held to a `memory.high`, the largest of the groups beside the held ones, since a held
+     group stalls on its own limit and pressures cannot be subtracted.
   5. It starts where the memory available, as the kernel's `MemAvailable` says it, less what the running
      commands still have to take, is at least the larger of what it is expected to take and
      `seat_free_gigabytes` in the lane policy, four.
@@ -402,6 +404,15 @@ flowchart TD
 - **The machine's memory is the reading, not the ceiling of the unit the caller stands in,** since a
   close's heavy work stands in fences of its own outside the caller's unit: a suite run (`docs/suite.md`,
   「A fence of its own」) and every check step (`docs/checks.md`, 「The static check」).
+- **A `run` and a Cargo verb stand in a scope of their own,** `bmo-run-<pid>.scope` in `bmo-check.slice`,
+  under a check step's ceilings, so what they take counts there and not against whoever asked. One already
+  in a run's, a check step's or a suite run's scope stays there, as does a deployment's, and one the service
+  manager gives no scope runs where it is.
+- **A line stalled for memory is told.** The stall begins when a waiter is refused for memory, short or
+  thrashing, and ends when any waiter but a deployment starts; one no waiter has looked at for
+  `held_gap_seconds`, a minute, is over too. Once it has stood `held_tell_seconds`, five minutes, one waiter
+  sends `memory-line-held` to the machine's event hook (`docs/boundary.md`, 「Events」), once a stall, naming
+  the groups that hold the most memory. Its mark is `testbed/memory-held/` under the data root.
 - **What a command holding a seat takes is measured while it holds it:** the anonymous and swapped memory
   of every process under its holder, summed, or under the holding thread alone where one process holds
   several seats. The largest sum is its peak, kept by repository, folder and command under the data root's
