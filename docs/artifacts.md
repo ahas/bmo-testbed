@@ -75,9 +75,11 @@ One JSON object beside the artifact:
 ## A deployment from an artifact
 
 - **It is a deployment as the source road's is from the release onward** (`docs/deploy.md`, 「What the deploy
-  run does, in order」): the data root and backup checks, the deployment line, the backup, then the release
+  run does, in order」): the data root and backup checks, the deploy root's turn, the backup, then the release
   laid, the steps before the flip, the flip, the restart, the wait for the services to stay up and the steps
   after it, with the same record, events and rollback.
+- **It waits for the deploy root's turn, not in the deployment line** (`docs/deploy.md`, 「The deployment
+  line」): it has no gate and no build to take a seat for, and it holds the turn to its end.
 - **It waits on the holds** before the steps before the flip and again after them (`docs/deploy.md`, 「A
   deployment that waits on a hold」).
 - **It leaves out what a release from source needs:** no fetch and no commit picked from a checkout, no gate,

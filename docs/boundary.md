@@ -787,8 +787,8 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run] [--urgent <wh
   go in the order they were marked (`docs/deploy.md`, 「The deployment line」). `--by` names who marked
   it first or urgent, the account the verb runs as where none is given.
 - `deploy --artifact` puts the release an artifact holds live, as `docs/artifacts.md` 「A deployment from an
-  artifact」 states: its digest, signature and floor checked first, then the deployment from the release onward, with
-  no fetch, gate or build. It exits 0 where the release went live, 1 where it failed or was rolled back, and 2 where
+  artifact」 states: its digest, signature and floor checked first, then, once its deploy root's turn comes, which
+  it waits for with no bound, the deployment from the release onward, with no fetch, gate or build. It exits 0 where the release went live, 1 where it failed or was rolled back, and 2 where
   it refuses the artifact, with nothing changed.
 - `deploy urgent` makes a deployment that waits, on a hold or for its turn, wait on no hold, by its unit, with
   every one ahead of it for its repository's turn. It prints one line naming the unit, who and why, and exits

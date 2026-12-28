@@ -1161,6 +1161,8 @@ fn from_artifact(archive: &std::path::Path, args: &DeployFlags, env: &bmo_testbe
     urgent: args.urgent.as_deref().map(|why| FirstMark::now(&who(args.by.as_deref(), env), why)),
     checkouts: registered(env),
     hold_pace: None,
+    root_poll: None,
+    line: DeployLine::under(&data_root()).lock,
   };
   let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
     Ok(runtime) => runtime,

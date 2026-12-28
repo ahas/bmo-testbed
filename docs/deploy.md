@@ -433,7 +433,8 @@ flowchart TD
   its deploy root's turn, the lock `deploy-run.lock` under the deploy root, the first to ask going
   first, and holds it to its end, whatever its outcome; one whose process dies lets go with it. A
   deployment whose deploy root has a deployment under way waits there until that one has ended, however
-  long that takes, with no bound. Two
+  long that takes, with no bound. A deployment from an artifact takes the same turn though it stands in no
+  line; its ticket carries no commit, so no other deployment lays its release down in its place. Two
   deployments of one deploy root side by side would each read the live release before the other's
   flip, write over each other's progress record, prune each other's release and flip over each
   other, so the later one waits and goes on from what the earlier one left live.
@@ -659,8 +660,9 @@ flowchart TD
   line in `deploy-line.urgent/`, read at every ask and taken away as the deployment ends; every deployment
   ahead of it for its repository's turn is marked with it, so it does not stand behind a held one. Who and why
   are kept in the deployment's record. The line's order is what `--first` makes it.
-- **A deployment from an artifact** waits the same way, says it in its own output and takes `--urgent`; it has
-  no unit, so `deploy urgent` does not reach it.
+- **A deployment from an artifact** waits the same way, holding its deploy root's turn as it does, says it in its
+  own output and takes `--urgent`; it has no unit, so `deploy urgent` does not reach it, neither by its own name
+  nor through an urgent deployment behind it.
 
 ## A connection that breaks under the placed machine
 

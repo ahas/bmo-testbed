@@ -3,6 +3,7 @@
 
 mod adopt;
 mod again;
+mod artifact_deploy;
 mod backup;
 mod boot;
 mod console;

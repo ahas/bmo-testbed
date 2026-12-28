@@ -1,10 +1,11 @@
-//! A deployment from an artifact (docs/artifacts.md, 「A deployment from an artifact」): the artifact checked, its
-//! release laid under the deploy root, the steps before the flip, the flip and the record, the units linked and
-//! restarted, the health waited for and the steps after it, and the live release flipped back to where any of the
-//! last fail. Nothing is fetched, gated or built.
+//! A deployment from an artifact (docs/artifacts.md, 「A deployment from an artifact」): the artifact checked, the
+//! deploy root's turn taken, its release laid under that root, the steps before the flip, the flip and the record,
+//! the units linked and restarted, the health waited for and the steps after it, and the live release flipped back
+//! to where any of the last fail. Nothing is fetched, gated or built.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use base64::Engine;
 use bmo_testbed_client::{DeploymentHold, DeploymentUrgent};
@@ -18,7 +19,7 @@ use sha2::{Digest, Sha256};
 use crate::boot::{HealthWatch, wait_for_health};
 use crate::deployment::{DeployPlaces, unit_files};
 use crate::hold::{HoldPace, HoldTeller, HoldWatch, urgent_of};
-use crate::line::FirstMark;
+use crate::line::{DeployTicket, FirstMark, RootTurn, mark_urgent_ahead};
 use crate::pack::version_parts;
 use crate::release::{flip, live_release, put_link, release_dir};
 use crate::tree::{
@@ -37,6 +38,10 @@ pub struct ArtifactAsk {
   pub checkouts: Vec<PathBuf>,
   /// How often a held deployment asks again; none is the policy's. A test sets it short.
   pub hold_pace: Option<HoldPace>,
+  /// How often a deployment waiting for its deploy root's turn looks; none is the lanes' pace. A test sets it short.
+  pub root_poll: Option<Duration>,
+  /// The deployment line's lock, beside which an urgent deployment marks those ahead of it.
+  pub line: PathBuf,
 }
 
 // A deployment from an artifact keeps no record and has no unit, so it hears no urgent mark and says alone.
@@ -244,6 +249,28 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
     return Ok(said(&words.planned, &[("name", &name), ("version", &version), ("release", &shown)]));
   }
 
+  let urgent = ask.urgent.as_ref().map(urgent_of);
+  let teller = Saying(say);
+  let root = RootTurn {
+    poll: ask.root_poll,
+    ..RootTurn::under(&places.deploy_root)
+  };
+  // No commit, so no other deployment lays this release down in its place.
+  let ticket = DeployTicket {
+    root: Some(places.deploy_root.to_string_lossy().into_owned()),
+    commit: None,
+    ..DeployTicket::asked(&name, &commit, None)
+  };
+
+  if let Some(mark) = &ask.urgent
+    && let Err(why) = mark_urgent_ahead(&ask.line, &root.lock, None, mark)
+  {
+    teller.warn(fill_marks(&DEPLOY.hold.urgent_unwritten, &[("unit", &name), ("why", &why)]));
+  }
+
+  // Held to the end, so a rollback runs under it too.
+  let _turn = root.take(&ticket, &|line| say(line));
+
   // The release laid afresh from the artifact, its env links made into the data root.
   let _ = std::fs::remove_dir_all(&release);
   std::fs::create_dir_all(&release).map_err(|why| format!("{shown}: {why}"))?;
@@ -293,8 +320,6 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
     }
   };
 
-  let urgent = ask.urgent.as_ref().map(urgent_of);
-  let teller = Saying(say);
   let mut holds = HoldWatch::new(&name, &ask.checkouts, env, ask.hold_pace, urgent.is_some());
 
   if let Some(urgent) = &urgent {
