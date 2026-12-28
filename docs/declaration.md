@@ -251,6 +251,11 @@ swaps releases (`docs/deploy.md`, 「A deployment that waits on a hold」).
 | `phase` | string | required | `before-flip`: after the build, before the record and the flip, a failure stops the deployment; `after-health`: once the `bot` service is up and the console probe passed, a failure fails the deployment, which rolls back as a service that did not come up does; `removal`: never in a deployment, only when the repository is taken off the machine, from the live release before its units go, a failure said and the removal going on (`docs/deploy.md`, 「Taking a repository off: `deploy remove`」) |
 | `timeout_seconds` | integer | none | Read and given no effect: a step runs until it ends |
 
+An `after-health` step that calls another service's command first asks whether the command is there and whether
+it knows the verb (`<command> <verb> --help`), and where either is not so it exits 0, skipping the call: a machine
+may lack that service or hold an older one, and a step that does not ask rolls back a healthy deployment. A
+command that knows the verb and fails at its work fails the step as any other does.
+
 ### `[deploy.console]`: the console screen the repository brings
 
 The table's presence says the repository's service brings a screen to a console, a bundle under bmo-ui's
