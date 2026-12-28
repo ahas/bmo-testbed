@@ -173,10 +173,14 @@ fn fake_bun(dir: &Path, report: &str) -> String {
   use std::os::unix::fs::PermissionsExt as _;
 
   let bun = dir.join("bun");
-  let script = format!(
-    "#!/bin/sh\nfor word; do case $word in --reporter-outfile=*) printf '%s' '{report}' > \"${{word#*=}}\";; \
-     esac; done\necho ran\nexit 3\n"
-  );
+  let write = if report.is_empty() {
+    String::new()
+  } else {
+    format!(
+      "for word; do case $word in --reporter-outfile=*) printf '%s' '{report}' > \"${{word#*=}}\";; esac; done\n"
+    )
+  };
+  let script = format!("#!/bin/sh\n{write}echo ran\nexit 3\n");
 
   std::fs::write(&bun, script).unwrap();
   std::fs::set_permissions(&bun, std::fs::Permissions::from_mode(0o755)).unwrap();

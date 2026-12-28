@@ -694,11 +694,7 @@ pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race
   let Some(lane) = step.lane else {
     let silence = step.watched.then(|| Silence::at(root));
 
-    let mut env = process_env();
-
-    env.extend(step.env.iter().cloned());
-
-    let timing = TimeReport::of(&env, &cwd, &step.command);
+    let timing = TimeReport::of(&process_env(), &cwd, &step.command);
     let command = timing.as_ref().map_or(step.command.as_slice(), TimeReport::command);
     let done = run_fenced(&step.id, command, &cwd, &step.env, silence, stop);
 
@@ -722,11 +718,7 @@ pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race
         silence: Some(silence),
         stop,
       };
-      let mut env = process_env();
-
-      env.extend(step.env.iter().cloned());
-
-      let timing = TimeReport::of(&env, &cwd, &step.command);
+      let timing = TimeReport::of(&process_env(), &cwd, &step.command);
       let command = timing.as_ref().map_or(step.command.as_slice(), TimeReport::command);
       let done = output_of(command, &cwd, &step.env, times, held, watched, joined);
 
