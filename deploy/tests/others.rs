@@ -43,6 +43,10 @@ struct Machine {
 
 impl Machine {
   fn new(health: Option<&str>, states: &[State]) -> Self {
+    Self::marked("bot", health, states)
+  }
+
+  fn marked(mark: &str, health: Option<&str>, states: &[State]) -> Self {
     let dir = tempfile::tempdir().unwrap();
     let units = dir.path().join("units");
 
@@ -71,7 +75,7 @@ impl Machine {
 
         let file = tree.join(format!("{name}.service"));
 
-        std::fs::write(&file, "[Install]\nX-BMO-Deploy=bot\n").unwrap();
+        std::fs::write(&file, format!("[Install]\nX-BMO-Deploy={mark}\n")).unwrap();
         std::os::unix::fs::symlink(&file, units.join(format!("{name}.service"))).unwrap();
         checkout
       })
@@ -169,6 +173,16 @@ async fn a_service_with_no_health_is_back_once_it_has_been_active_long_enough() 
 
   assert_eq!(machine.judge(LONG, 1).await, [Verdict::TryAgain]);
   // Four looks: the fourth is the first to find it active for thirty seconds.
+  assert_eq!(machine.now_ms.get(), NOW_MS + 40_000);
+}
+
+#[tokio::test]
+async fn a_unit_the_health_does_not_speak_for_is_back_by_its_age_alone() {
+  let mut machine = Machine::marked("restart", Some("true"), &[active(NOW - 5)]);
+
+  machine.step_ms = 10_000;
+
+  assert_eq!(machine.judge(LONG, 1).await, [Verdict::TryAgain]);
   assert_eq!(machine.now_ms.get(), NOW_MS + 40_000);
 }
 

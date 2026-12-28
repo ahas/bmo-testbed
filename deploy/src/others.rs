@@ -208,27 +208,31 @@ impl<'a> Others<'a> {
       .iter()
       .filter(|release| release.tree != self.own_tree)
       .flat_map(|release| {
-        links.iter().filter(|link| restarts(release, &link.target)).map(|link| Other {
-          unit: link.name.clone(),
-          health: release.declaration.deploy.health.clone(),
-          tree: release.tree.clone(),
+        links.iter().filter_map(|link| {
+          let mark = restarted_as(release, &link.target)?;
+          // The declared health speaks for the `bot` unit alone.
+          let health = release.declaration.deploy.health.clone().filter(|_| mark == UnitMark::Bot);
+
+          Some(Other {
+            unit: link.name.clone(),
+            health,
+            tree: release.tree.clone(),
+          })
         })
       })
       .collect()
   }
 }
 
-// Whether the unit file is a service of the release that a deployment of it restarts.
-fn restarts(release: &LiveRelease, file: &Path) -> bool {
-  let Ok(path) = file.strip_prefix(&release.tree) else {
-    return false;
-  };
+// The mark under which a deployment of the release restarts the unit file's service, none where it does not.
+fn restarted_as(release: &LiveRelease, file: &Path) -> Option<UnitMark> {
+  let path = file.strip_prefix(&release.tree).ok()?;
   let tracked = [path.to_string_lossy().into_owned()];
   let read = |_: &str| std::fs::read_to_string(file).unwrap_or_default();
 
   [UnitMark::Bot, UnitMark::Restart, UnitMark::Binary]
     .into_iter()
-    .any(|mark| !marked_units(&tracked, &read, ".service", mark).is_empty())
+    .find(|&mark| !marked_units(&tracked, &read, ".service", mark).is_empty())
 }
 
 // The units as the service manager holds them, by their ids; none where it would not say.
