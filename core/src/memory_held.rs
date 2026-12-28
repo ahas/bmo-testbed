@@ -146,7 +146,13 @@ pub fn holders(root: &Path, proc: &Path, most: usize) -> Vec<Holder> {
 
 // Whether the group or one below it accounts for memory; the deepest that do are kept.
 fn accounted(group: &Path, found: &mut Vec<Holder>) -> bool {
-  let below = subgroups(group).fold(false, |below, child| accounted(&child, found) || below);
+  let mut below = false;
+
+  // Every child is walked, so none is skipped once one has been found to account.
+  for child in subgroups(group) {
+    below |= accounted(&child, found);
+  }
+
   let counted = group.join("memory.current").is_file();
 
   if counted && !below {
