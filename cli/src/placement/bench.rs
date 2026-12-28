@@ -168,7 +168,12 @@ pub(super) fn another_shared_copy(tree: &Path, place: &str, shared: &[SharedCopy
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BenchTree {
   /// A tree copied as it stands in its checkout, open files and all: what a run reads.
-  AsItStands { tree: PathBuf, place: String },
+  AsItStands {
+    tree: PathBuf,
+    place: String,
+    /// Whether the copy is made a git repository there, so git lists its files as it does here.
+    repository: bool,
+  },
   /// A repository put at a commit the way the bench is, its untracked files taken away: what a deployment
   /// reads, since it builds committed trees only (docs/deploy.md, 「The releases」).
   Committed {
@@ -411,8 +416,12 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
   }
 
   for laid_tree in &source.trees {
-    let (tree, place) = match laid_tree {
-      BenchTree::AsItStands { tree, place } => (tree, place),
+    let (tree, place, repository) = match laid_tree {
+      BenchTree::AsItStands {
+        tree,
+        place,
+        repository,
+      } => (tree, place, *repository),
       BenchTree::Committed {
         repository,
         remote,
@@ -435,7 +444,13 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
         continue;
       }
     };
-    let made = ssh(format!("mkdir -p {}", far_path(place)));
+    let path = far_path(place);
+    let init = if repository {
+      format!(" && {{ test -d {path}/.git || git init -q {path}; }}")
+    } else {
+      String::new()
+    };
+    let made = ssh(format!("mkdir -p {path}{init}"));
 
     if !succeeded(&made) {
       return Err(failed(&said_of.failed, &made));
@@ -449,7 +464,7 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
       .filter_map(|(file, _)| file.strip_prefix(&format!("{place}/")))
       .map(|relative| format!("/{relative}*"))
       .collect();
-    // The copy of a tree there holds no repository, so what it keeps is what git ignores in the tree here.
+    // What the copy keeps is what git ignores in the tree here, never what a repository there ignores.
     rsync_over(pauses, &ssh_command, tree, &bench.at(place), &kept, &[]).map_err(|said| {
       fill_marks(&said_of.tree_uncopied, &[("tree", &tree.to_string_lossy()), ("said", &said)])
     })?;
@@ -537,6 +552,7 @@ impl BenchFor<'_> {
       Self::Run | Self::Close(_) => Ok(BenchTree::AsItStands {
         tree: tree.to_path_buf(),
         place: self.place(tree, checkout, settings, home)?,
+        repository: matches!(self, Self::Run),
       }),
       Self::Deployment(_) => {
         let committed = committed_tree(tree, checkout)?;

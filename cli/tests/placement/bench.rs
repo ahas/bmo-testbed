@@ -380,6 +380,46 @@ fn a_sibling_tree_the_tests_read_is_laid_over_what_an_earlier_run_left_and_one_a
   assert_eq!(std::fs::read_to_string(copy.join("releases/pinned.tgz")).unwrap(), "the release");
 }
 
+// "a run's copy of an outside tree is a repository without commits": git in a folder of the copy lists what it
+// lists here and answers the copy's place as the top, over a copy an earlier run left without a repository, and
+// again once it has one.
+#[test]
+fn a_run_s_copy_of_a_sibling_tree_is_a_repository_git_lists_its_files_in() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let sibling = dir.join("sibling");
+  let ssh = dir.join("ssh");
+  let copy = dir.join("bench/sibling");
+  let reads = format!(
+    "cd ../sibling/src && test \"$(git ls-files -co --exclude-standard | sort | tr '\\n' ' ')\" = \
+     'tracked untracked ' && test \"$(git rev-parse --show-toplevel)\" = '{}'",
+    copy.display()
+  );
+
+  install(SSH, &ssh);
+  settle_there(&dir, &ssh);
+  checkout(&repo, "testbed = 0\n\n[test]\nsibling_trees = [\"../sibling\"]\n");
+  checkout(&sibling, "testbed = 0\nname = \"sibling-base\"\n");
+  std::fs::create_dir_all(sibling.join("src")).unwrap();
+  std::fs::write(sibling.join(".gitignore"), "built\n").unwrap();
+  std::fs::write(sibling.join("src/tracked"), "tracked").unwrap();
+  git(&sibling, &["add", "."]);
+  git(&sibling, &["commit", "-q", "-m", "source"]);
+  std::fs::write(sibling.join("src/untracked"), "untracked").unwrap();
+  std::fs::write(sibling.join("src/built"), "built here").unwrap();
+  std::fs::create_dir_all(copy.join("src")).unwrap();
+  std::fs::write(copy.join("src/built"), "built there").unwrap();
+
+  for _ in 0..2 {
+    let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", &reads]);
+
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  }
+
+  assert_eq!(std::fs::read_to_string(copy.join("src/built")).unwrap(), "built there");
+}
+
 // "a sibling tree that is a link is laid at the place of the path it is named by": a test reading through the
 // link reads there what it reads here.
 #[test]

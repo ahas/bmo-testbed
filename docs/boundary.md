@@ -1730,7 +1730,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   place. A sibling tree that is a link is laid at the place of the path it is named by, not the link's
   target, as a tree a manifest names is. A sibling tree that does not stand here fails the step,
   naming it. For a run it copies each tree as it stands, the same way as the open files but for what
-  the copy there keeps, which is what git ignores in the tree here, since the copy holds no
+  the copy there keeps, which is what git ignores in the tree here; the copy is made a repository
+  without commits, so git lists its files there too, while a close's check's copy holds no
   repository; a tree no git repository holds fails the step, since no ignore rules say what to leave
   out of it. For a deployment it lays no working tree: the
   repository holding each tree is made ready at its place as the bench is, from its own reachable

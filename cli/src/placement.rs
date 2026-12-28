@@ -741,6 +741,7 @@ impl MachinePlacement {
         shared_apart = Some(BenchTree::AsItStands {
           tree: there.root,
           place: copy.place.clone(),
+          repository: false,
         });
       } else {
         trees.push(there.root);

@@ -576,8 +576,9 @@ flowchart TD
   and those alone are left out. So an untracked file a `!` line takes back reaches the bench, and a file
   deleted here is deleted there. What the bench's own git ignores there stays, such as an installed
   package or a build's output, whether or not the checkout here holds it. The copy of an outside tree
-  there holds no repository, so it keeps what git ignores in the tree here, and the rest of it is what
-  the tree holds here. A tree that no git repository holds has no ignore rules to read, and the run
+  there keeps what git ignores in the tree here, and the rest of it is what the tree holds here. A run's
+  copy is a repository without commits, so git lists its files there; a close's check's copy holds no
+  repository. A tree that no git repository holds has no ignore rules to read, and the run
   ends as not run on a line naming it rather than copying it whole.
 - **The command runs where the caller stands in its checkout:** a run started in a folder below the
   checkout's top runs in the same folder of the bench, so a package script, a test path or a language
