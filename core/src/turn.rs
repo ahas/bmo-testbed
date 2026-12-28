@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::command_record::CommandKey;
+use crate::languages::{FrontEnd, LANGUAGES, front_end_of};
 use crate::memory_gate::{Caller, Measuring, PeakRecord, Verdict};
 use crate::placement::PLACED_VARIABLE;
 use crate::policy::fill_marks;
@@ -163,12 +164,18 @@ pub(crate) fn lines(env: &Env) -> Vec<Line> {
 }
 
 /// Whether a command's records show it to be short: it has run before, none of its kept runs ran past the
-/// policy's seconds, and no peak of it kept is past the policy's gigabytes.
-pub fn short_command(runs: &TurnRuns, peaks: &PeakRecord) -> bool {
+/// policy's seconds, a type check's own where it is one, and no peak of it kept is past the policy's gigabytes.
+pub fn short_command(command: &str, runs: &TurnRuns, peaks: &PeakRecord) -> bool {
   let kept = runs.runs();
+  let type_check = shlex::split(command).and_then(|words| front_end_of(&LANGUAGES, &words));
+  let seconds = if type_check == Some(FrontEnd::TypeCheck) {
+    LANES.short_runs.type_check_seconds
+  } else {
+    LANES.short_runs.seconds
+  };
 
   !kept.is_empty()
-    && kept.iter().all(|run| run.ran_seconds <= LANES.short_runs.seconds as f64)
+    && kept.iter().all(|run| run.ran_seconds <= seconds as f64)
     && peaks.expected_bytes().is_none_or(|bytes| bytes <= LANES.short_runs.gigabytes << 30)
 }
 
@@ -839,7 +846,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     && key
       .as_ref()
       .zip(peaks.as_ref())
-      .is_some_and(|(key, peaks)| short_command(&TurnRuns::keyed(key), peaks));
+      .is_some_and(|(key, peaks)| short_command(&ask.command, &TurnRuns::keyed(key), peaks));
   // The line stood in; a turn's share of the width stays that of one seat of the lane asked for.
   let (line_path, line_seats, deployment_seat) = if short {
     let path = short_lock_path(env);

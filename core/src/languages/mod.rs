@@ -20,6 +20,13 @@ pub use cargo::{
 };
 pub use node::Node;
 
+/// A front-end command that takes gigabytes: one that checks types, or one that builds what a browser loads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrontEnd {
+  TypeCheck,
+  Build,
+}
+
 /// What a run's output adds up to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tally {
@@ -54,6 +61,11 @@ pub trait Language: Sync {
   /// shell split them. Only a heavy command is claimed: a claimed one is refused outside the testbed and
   /// queued behind every run on the machine.
   fn claims(&self, program: &str, args: &[String]) -> bool;
+  /// What the command is where it is a type check or a front-end build, read as `claims` reads it; none for any
+  /// other command, and for a language that runs neither.
+  fn front_end(&self, _program: &str, _args: &[String]) -> Option<FrontEnd> {
+    None
+  }
   /// The command handed the machine's width through the runner's own handle; a number the command already
   /// names is left as it stands.
   fn widen(&self, command: &[String], width: usize) -> Widened;
@@ -230,6 +242,13 @@ pub fn program_words(command: &[String]) -> Option<(String, Vec<String>)> {
   let at = command.iter().position(|word| !assignment(word) && base(word) != "env")?;
 
   Some((base(&command[at]), command[at + 1..].to_vec()))
+}
+
+/// What a command is where one of the languages reads it as a type check or a front-end build.
+pub fn front_end_of(languages: &[&dyn Language], command: &[String]) -> Option<FrontEnd> {
+  let (program, args) = program_words(command)?;
+
+  languages.iter().find_map(|one| one.front_end(&program, &args))
 }
 
 /// The language a command is run by: the one named, else the first that claims it, else the plain one. A

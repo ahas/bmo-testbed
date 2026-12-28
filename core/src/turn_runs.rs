@@ -29,7 +29,7 @@ struct Kept {
   runs: Vec<TurnRun>,
 }
 
-/// The file keeping the last turns of one command in one repository, whatever checkout it ran in.
+/// The file keeping the last turns of one command in one folder of a repository, whatever checkout it ran in.
 #[derive(Debug)]
 pub struct TurnRuns {
   file: PathBuf,

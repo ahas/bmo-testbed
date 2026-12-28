@@ -40,6 +40,10 @@ fn a_heavy_command_is_found_wherever_the_shell_puts_it() {
   );
   assert_eq!(words_of("bash -c 'npm test'").as_deref(), Some("npm test"));
   assert_eq!(words_of("echo $(bun run build)").as_deref(), Some("bun run build"));
+  assert_eq!(
+    words_of("cargo fmt --all --check && bunx tsc --noEmit").as_deref(),
+    Some("bunx tsc --noEmit")
+  );
   assert_eq!(words_of("eval 'cargo build'").as_deref(), Some("cargo build"));
   assert_eq!(words_of("T='cargo test'; $T -p core").as_deref(), Some("cargo test -p core"));
   assert_eq!(words_of("export C=cargo; \"$C\" check").as_deref(), Some("cargo check"));
@@ -54,7 +58,7 @@ fn a_light_command_a_run_of_the_testbed_and_one_taking_the_turn_itself_are_let_t
     "/deploy/bin/bmo-testbed run --narrow -- cargo test",
     "bun test --parallel server/a.test.ts",
     "bun test --parallel server/sample.test.ts > /tmp/sample.log 2>&1",
-    "cargo fmt --all --check && bunx tsc --noEmit",
+    "cargo fmt --all --check",
     "bun scripts/cargo.ts clippy --workspace",
     "tool cargo test -p core",
     "/deploy/bin/tool --quiet cargo test",

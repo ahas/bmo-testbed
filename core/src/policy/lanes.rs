@@ -79,6 +79,7 @@ pub struct MemoryGateNumbers {
 pub struct ShortRunNumbers {
   pub seats: usize,
   pub seconds: u64,
+  pub type_check_seconds: u64,
   pub gigabytes: u64,
 }
 

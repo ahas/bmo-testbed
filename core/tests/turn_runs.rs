@@ -1,9 +1,10 @@
 //! A turn's wait and run (docs/testbed.md, 「The result」): kept by repository and command however short it was.
 
 use std::path::Path;
+use std::process::Command;
 
 use bmo_testbed_core::turn::{Env, Lane, SEAT_FREE_VARIABLE, TurnAsk, take_turn};
-use bmo_testbed_core::turn_runs::TurnRuns;
+use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
 fn checkout(dir: &Path, name: &str) -> String {
   let root = dir.join(name);
@@ -40,4 +41,29 @@ fn a_turn_too_short_to_be_measured_is_kept_and_another_checkout_of_its_repositor
   assert_eq!(runs.len(), 1);
   assert!(runs[0].ran_seconds < 3.0, "{runs:?}");
   assert!(!runs[0].short);
+}
+
+#[test]
+fn the_same_command_keeps_its_runs_apart_by_folder_and_checkouts_share_each_folder_s() {
+  let dir = tempfile::tempdir().unwrap();
+  let env = Env::from([("BMO_DATA_DIR".to_owned(), dir.path().to_string_lossy().into_owned())]);
+  let folder = |name: &str, under: &str| {
+    let root = checkout(dir.path(), name);
+
+    assert!(Command::new("git").args(["init", "-q", &root]).status().unwrap().success());
+    std::fs::create_dir_all(Path::new(&root).join(under)).unwrap();
+    Path::new(&root).join(under).to_string_lossy().into_owned()
+  };
+  let kept = |folder: &str| TurnRuns::of(&env, folder, "a check").unwrap().runs().len();
+
+  TurnRuns::of(&env, &folder("one", "web"), "a check").unwrap().keep(TurnRun {
+    waited_seconds: 0.0,
+    ran_seconds: 1.0,
+    short: false,
+    ended: 0,
+  });
+
+  assert_eq!(kept(&folder("two", "web")), 1);
+  assert_eq!(kept(&folder("two", "tool")), 0);
+  assert_eq!(kept(&folder("two", "")), 0);
 }

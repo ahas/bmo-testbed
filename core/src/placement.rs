@@ -292,7 +292,7 @@ pub fn takes_short_run(ask: &PlaceAsk<'_>) -> bool {
   };
   let lock = short_lock_path(env);
 
-  short_command(&TurnRuns::keyed(&key), &PeakRecord::keyed(&key))
+  short_command(command, &TurnRuns::keyed(&key), &PeakRecord::keyed(&key))
     && lane_seats_held(&lock) < LANES.short_runs.seats
     && read_queue(&lock).waiting.is_empty()
     && machine_loaded(env).is_none()

@@ -63,10 +63,10 @@ flowchart TD
   narrow one with `--narrow`: the `run` verb (`docs/boundary.md`).
 - **Which commands are heavy** is each language's own answer (「Languages」): a build or test run of
   Cargo, a `bun test` over more than one file, a directory, a name that may match several or a
-  browser test, a package script that tests, checks or builds, `node --test`, Vitest, Jest and
-  Playwright.
+  browser test, a package script that tests, checks or builds, a type check, a front-end build,
+  `node --test`, Vitest, Jest and Playwright.
 - **What is not heavy:** a `bun test` of one named test file that opens no browser, run once or again
-  and again with `--rerun-each`, a type check run by hand, the quick checks, a format check, and Cargo's
+  and again with `--rerun-each`, the quick checks, a format check, and Cargo's
   reading verbs. Queuing a one-second check behind a three-minute suite costs a harness more than the memory it
   saves.
 - **A close's heavy commands take their seats as any caller's do,** standing next after the front, whether
@@ -101,7 +101,8 @@ flowchart TD
   (「Memory」) keeps them from running the machine out of memory.
 - **A short command has a line of its own,** with `seats` of `[short_runs]` in the lane policy, two, whichever
   of the two lanes it asks for, so it never waits behind the heavy commands of either. A command is short where
-  the same repository has run it before, none of its kept turns (「The result」) ran past `seconds`, ten, and no
+  the same repository has run it before in the same folder, none of its kept turns (「The result」) ran past
+  `seconds`, ten, or `type_check_seconds`, twenty, for a command a language reads as a type check, and no
   peak kept of it (「Memory」) is past `gigabytes`, two; a command too short to have been measured passes, and
   one never run, a deployment's and a turn handed a lock of its own stand in the lane asked for. So does a
   seat a close holds through its check, which its own kept turns say nothing about.
@@ -360,7 +361,7 @@ flowchart TD
   「A fence of its own」) and every check step (`docs/checks.md`, 「The static check」).
 - **What a command holding a seat takes is measured while it holds it:** the anonymous and swapped memory
   of every process under its holder, summed, or under the holding thread alone where one process holds
-  several seats. The largest sum is its peak, kept by repository and command under the data root's
+  several seats. The largest sum is its peak, kept by repository, folder and command under the data root's
   `testbed/memory-peaks/`, the last ten; the largest of them is what its next run is expected to take, and
   stands on its ticket as it waits.
 - **A command the kernel killed for want of memory runs again,** at most four runs in all: before each
@@ -412,8 +413,8 @@ flowchart TD
   under it adds one line there: the command, its lane, its wait and its run. A run that waits on both
   machines and goes to the placed one adds its line too, its wait lasting until its turn there came. A static check
   reads its steps' waits back that way.
-- **Every turn taken is remembered by its repository and command,** under `testbed/turn-runs/` in the data
-  root, whatever checkout it ran in: what it waited and ran, whether it ran in a short command's seat, and when
+- **Every turn taken is remembered by its repository, its folder from the checkout's top and its command,**
+  under `testbed/turn-runs/` in the data root, whatever checkout it ran in: what it waited and ran, whether it ran in a short command's seat, and when
   it ended, however short it was, the last ten. A record no run has written for thirty days is taken away.
 
 ## A run on another machine
@@ -669,7 +670,13 @@ flowchart TD
     with the place it names. A command names its toolchain with a leading `+`, and `fmt` runs that
     toolchain's rustfmt;
   - `node`: package scripts that test, check or build under npm, pnpm, yarn or bun; `node --test`;
-    Vitest; Jest. Its test files are named `*.test.js`, `*.test.mjs` and `*.test.cjs`, run by
+    Vitest; Jest; type checks and front-end builds, which it tells apart. A type check is `tsc`,
+    `vue-tsc`, `nuxi` or `nuxt` `typecheck`, `astro check` or a script named `typecheck`, `type-check` or
+    `check:types`; a build is `nuxi` or `nuxt` `build`, `generate` or `analyze`, `vite build`, `astro
+    build` or a script named `build` or `bundle`, each name with any suffix after `:`, `-` or `_`. A tool
+    is read run directly, through `npx`, `bunx`, `pnpx`, `bun x`, `exec` or `dlx`, or named to `bun`,
+    `yarn` or `pnpm`. `bun build`, a watching command and a `tsc` asked only for its version, its help,
+    its configuration or a new one are none of these. Its test files are named `*.test.js`, `*.test.mjs` and `*.test.cjs`, run by
     `node --test`, and it runs a project's script with `npm run`. Its root configuration is
     `package.json`, `package-lock.json` and `tsconfig.json`, and its lockfile `package-lock.json`;
   - `browser`: Playwright, and a `bun test` file under a `browser` directory, which it runs as bun

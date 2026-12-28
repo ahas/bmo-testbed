@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use bmo_testbed_core::languages::{
-  Browser, Bun, Cargo, LANGUAGES, Language, Node, PLAIN, Tally, TestProgress, cargo_named_component,
-  cargo_placeable, failures_of_log, language_for, program_words, run_folder, tally_of_log,
+  Browser, Bun, Cargo, FrontEnd, LANGUAGES, Language, Node, PLAIN, Tally, TestProgress,
+  cargo_named_component, cargo_placeable, failures_of_log, language_for, program_words, run_folder,
+  tally_of_log,
 };
 use bmo_testbed_core::policy::lanes::LANES;
 
@@ -324,10 +325,79 @@ fn node_claims_package_scripts_that_test_check_or_build_node_test_vitest_and_jes
 fn node_leaves_light_scripts_and_bun_s_own_test_runner_alone() {
   assert!(!claims(&Node, "npm", &["run", "lint"]));
   assert!(!claims(&Node, "npm", &["install"]));
-  assert!(!claims(&Node, "bun", &["run", "typecheck"]));
   assert!(!claims(&Node, "bun", &["test"]));
   assert!(!claims(&Node, "node", &["server.js"]));
-  assert!(!claims(&Node, "npx", &["tsc"]));
+}
+
+#[test]
+fn node_claims_type_checks_and_front_end_builds_and_says_which_each_is() {
+  let read = |line: &str| {
+    let command = words(&line.split(' ').collect::<Vec<_>>());
+    let (program, args) = program_words(&command).unwrap();
+
+    assert_eq!(Node.claims(&program, &args), Node.front_end(&program, &args).is_some(), "{line}");
+    Node.front_end(&program, &args)
+  };
+
+  for line in [
+    "tsc --noEmit -p tsconfig.json",
+    "npx -p typescript tsc",
+    "bunx vue-tsc@2 --noEmit",
+    "nuxi typecheck",
+    "pnpm exec nuxt typecheck",
+    "astro check",
+    "bun x tsc",
+    "bun run typecheck",
+    "bun typecheck",
+    "npm --prefix web run type-check",
+    "yarn check:types",
+    "pnpm -C client typecheck:web",
+  ] {
+    assert_eq!(read(line), Some(FrontEnd::TypeCheck), "{line}");
+  }
+
+  for line in [
+    "vite build",
+    "bunx --bun vite build",
+    "nuxi generate",
+    "yarn dlx nuxi analyze",
+    "npm exec -- nuxt build",
+    "astro build",
+    "bun run vite build",
+    "bun run bundle",
+    "bun build:web",
+    "pnpm build",
+    "npm run build -w web",
+  ] {
+    assert_eq!(read(line), Some(FrontEnd::Build), "{line}");
+  }
+
+  for line in [
+    "vite",
+    "npx vite preview",
+    "nuxi dev",
+    "nuxi prepare",
+    "bun run dev",
+    "bun build index.ts",
+    "tsc --version",
+    "npx tsc --init",
+    "tsc --showConfig",
+    "tsc --help",
+    "tsc --watch",
+    "vue-tsc -w",
+    "vite build --watch",
+    "bun run build --watch",
+    "yarn typecheck -w",
+    "bun --watch run build",
+  ] {
+    assert_eq!(read(line), None, "{line}");
+  }
+
+  for script in ["test:unit", "check", "check:hub"] {
+    let args = words(&["run", script]);
+
+    assert!(Node.claims("bun", &args) && Node.front_end("bun", &args).is_none(), "{script}");
+  }
 }
 
 // "hands each runner the width its own way, leaving a number already named"

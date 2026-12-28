@@ -125,10 +125,12 @@ thrashing_percent = 10
 pass_seconds = 120
 
 # What keeps a command short: the seats of its own such commands run in, and the longest one of its kept runs
-# may have run, in seconds, and the most memory one may have held, in gigabytes.
+# may have run, in seconds, a type check's runs having seconds of their own, and the most memory one may have
+# held, in gigabytes.
 [short_runs]
 seats = 2
 seconds = 10
+type_check_seconds = 20
 gigabytes = 2
 
 [waiting]

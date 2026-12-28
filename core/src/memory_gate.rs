@@ -1,5 +1,5 @@
 //! The machine's memory and the seats (docs/testbed.md, 「Memory」): what a command holding a seat takes,
-//! its peak measured while it holds it, kept by its repository and command and read back as what its next run
+//! its peak measured while it holds it, kept by its repository, folder and command and read back as what its next run
 //! is expected to take; and whether the machine can start one more beside what the running ones still have to
 //! take.
 
@@ -16,7 +16,7 @@ use crate::policy::lanes::LANES;
 use crate::queue::{QueueTicket, queue_tickets};
 use crate::turn::{Env, Lane, Line, TurnEntry, descendants_of, lane_seats_held, lines, seat_free_bytes};
 
-/// The file keeping the last peaks of one command in one repository, whatever checkout it ran in.
+/// The file keeping the last peaks of one command in one folder of a repository, whatever checkout it ran in.
 #[derive(Debug)]
 pub struct PeakRecord {
   file: PathBuf,

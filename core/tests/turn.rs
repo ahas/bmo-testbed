@@ -861,6 +861,50 @@ fn a_command_not_shown_to_be_short_and_a_lane_s_own_turn_stand_in_the_wide_lane(
 }
 
 #[test]
+fn a_type_check_counts_as_short_up_to_its_own_seconds_and_no_other_command_does() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let env = machine(&lock, 1);
+  let checkout = repository(dir.path());
+  let between = LANES.short_runs.type_check_seconds;
+  let gigabytes = LANES.short_runs.gigabytes << 30;
+
+  assert!(between > LANES.short_runs.seconds);
+  kept(&env, &checkout, "bun run typecheck", between, None);
+  kept(&env, &checkout, "bun run test", between, None);
+  kept(&env, &checkout, "bunx tsc", between, Some(gigabytes + 1));
+  kept(&env, &checkout, "npx vue-tsc", between + 1, None);
+
+  let full = take_turn(&ask(&lock, env.clone()));
+  let short = command_aside(&lock, &env, &checkout, "bun run typecheck");
+
+  until("the type check's turn", || short.is_finished());
+  assert_eq!(
+    read_queue(&short_lock_path(&env))
+      .holders
+      .iter()
+      .map(|one| one.command.as_str())
+      .collect::<Vec<_>>(),
+    ["bun run typecheck"]
+  );
+  drop((short.join().unwrap(), full));
+
+  for command in ["bun run test", "bunx tsc", "npx vue-tsc"] {
+    let turn = take_turn(&of_command(&lock, env.clone(), &checkout, command));
+
+    assert_eq!(
+      read_queue(&lock)
+        .holders
+        .iter()
+        .map(|one| (one.command.as_str(), one.short))
+        .collect::<Vec<_>>(),
+      [(command, false)]
+    );
+    drop(turn);
+  }
+}
+
+#[test]
 fn a_command_started_inside_a_short_seat_runs_at_once_in_a_full_wide_lane() {
   let dir = tempfile::tempdir().unwrap();
   let lock = lock_in(dir.path());

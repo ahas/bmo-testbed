@@ -1,4 +1,5 @@
-//! The records kept for one command of one repository, whatever checkout it runs in: where each stands, how it
+//! The records kept for one command of one repository run in one folder of it, whatever checkout it runs in: where
+//! each stands, how it
 //! is written, and when one no run writes any more is taken away (docs/testbed.md, 「Memory」).
 
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use crate::digest::digest_of;
 use crate::turn::Env;
 use crate::verb::data_root_of;
 
-/// One command of one repository, as its records are named.
+/// One command of one repository in one folder, as its records are named.
 #[derive(Debug)]
 pub struct CommandKey {
   root: PathBuf,
@@ -20,12 +21,17 @@ pub struct CommandKey {
 }
 
 impl CommandKey {
-  /// The key of `command` run in `checkout`, under the data root `env` names; none where `env` names no data
+  /// The key of `command` run in the folder `checkout`, under the data root `env` names; none where `env` names no data
   /// root or the checkout's declaration does not read.
   pub fn of(env: &Env, checkout: &str, command: &str) -> Option<Self> {
     let root = data_root_of(env).ok()?;
-    let repository = Repository::read(Path::new(checkout)).ok()?.name();
-    let digest = digest_of(format!("{repository}\0{command}").as_bytes()).ok()?.sha256;
+    let read = Repository::read(Path::new(checkout)).ok()?;
+    let repository = read.name();
+    let named = match folder_under(&read.root, Path::new(checkout)) {
+      Some(folder) => format!("{repository}\0{command}\0{folder}"),
+      None => format!("{repository}\0{command}"),
+    };
+    let digest = digest_of(named.as_bytes()).ok()?.sha256;
 
     Some(Self {
       root,
@@ -39,6 +45,14 @@ impl CommandKey {
   pub(crate) fn file_in(&self, folder: &str) -> PathBuf {
     self.root.join("testbed").join(folder).join(&self.digest)
   }
+}
+
+// The folder a run stands in as a path from the checkout's top; none at the top. Git names the top with every
+// link resolved, so both are resolved before they are compared.
+fn folder_under(top: &Path, folder: &Path) -> Option<String> {
+  let under = folder.canonicalize().ok()?.strip_prefix(top.canonicalize().ok()?).ok()?.to_path_buf();
+
+  (!under.as_os_str().is_empty()).then(|| under.to_string_lossy().into_owned())
 }
 
 /// A record written whole in place of the one before, and the records beside it no run has written for

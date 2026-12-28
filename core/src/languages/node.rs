@@ -1,24 +1,32 @@
 //! Node.js and the package managers: a package script that tests, checks or builds, under npm, pnpm, yarn
-//! or bun; `node --test`; Vitest and Jest, run directly or through a package manager's runner. A package
-//! script's own runners are read by every language at once, so this reads only Node's, Vitest's and
-//! Jest's summaries.
+//! or bun; `node --test`; Vitest and Jest, and the front-end tools that check types or build, run directly or
+//! through a package manager's runner. A package script's own runners are read by every language at once, so
+//! this reads only Node's, Vitest's and Jest's summaries.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{Language, Tally, Widened, names_option, pattern, sum_of};
+use super::{FrontEnd, Language, Tally, Widened, names_flag, names_option, pattern, sum_of};
 
 pub struct Node;
 
 const MANAGERS: [&str; 4] = ["npm", "pnpm", "yarn", "bun"];
 const LAUNCHERS: [&str; 3] = ["npx", "bunx", "pnpx"];
 const RUNNERS: [&str; 2] = ["vitest", "jest"];
+// The options of a manager that take the word after them.
+const VALUED: [&str; 8] = ["-C", "--dir", "--prefix", "--filter", "-F", "--cwd", "-w", "--workspace"];
+const PACKAGE_OPTIONS: [&str; 2] = ["-p", "--package"];
+// The options under which `tsc` only says something or writes its configuration.
+const TSC_ASKING: [&str; 6] = ["--version", "-v", "--help", "-h", "--init", "--showConfig"];
 
-// A package script that is a run of tests, a check or a build, by its name: `test`, `check:hub`, `build`,
-// `test-e2e`.
-static HEAVY_SCRIPT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(test|check|build)([:\-_].*)?$"));
+// A package script that is a run of tests or a check, by its name: `test`, `check:hub`, `test-e2e`.
+static HEAVY_SCRIPT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(test|check)([:\-_].*)?$"));
+// A package script that checks types or builds, by its name: `typecheck`, `check:types`, `build:web`.
+static TYPE_CHECK_SCRIPT: LazyLock<Regex> =
+  LazyLock::new(|| pattern(r"^(typecheck|type-check|check:types)([:\-_].*)?$"));
+static BUILD_SCRIPT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(build|bundle)([:\-_].*)?$"));
 
 // node --test's closing comments, Vitest's and Jest's tests line, each a count.
 static NODE_PASS: LazyLock<Regex> = LazyLock::new(|| pattern(r"^# pass (\d+)$"));
@@ -41,7 +49,6 @@ static TAP_FAILED: LazyLock<Regex> = LazyLock::new(|| pattern(r"^not ok \d+ - (.
 
 // The words left once a manager's options are passed: `-C dir`, `--prefix dir`, `--filter pkg`.
 fn past_options(args: &[String]) -> Vec<&str> {
-  const VALUED: [&str; 8] = ["-C", "--dir", "--prefix", "--filter", "-F", "--cwd", "-w", "--workspace"];
   let mut rest = vec![];
   let mut at = 0;
 
@@ -59,6 +66,119 @@ fn past_options(args: &[String]) -> Vec<&str> {
   }
 
   rest
+}
+
+// The first word past the options, each of those `valued` with its value, and the words after it as written.
+fn first_word<'a>(args: &'a [String], valued: &[&str]) -> Option<(&'a str, &'a [String])> {
+  let mut at = 0;
+
+  while let Some(word) = args.get(at) {
+    if !word.starts_with('-') {
+      return Some((word, &args[at + 1..]));
+    }
+
+    at += if valued.contains(&word.as_str()) { 2 } else { 1 };
+  }
+
+  None
+}
+
+// A type check or a front-end build a command starts, and whether it goes on watching.
+struct FrontCall {
+  kind: FrontEnd,
+  watches: bool,
+}
+
+// The call of `kind` handed `words`, `watch_options` naming what keeps it watching among them.
+fn call(kind: FrontEnd, words: &[String], watch_options: &[&str]) -> FrontCall {
+  FrontCall {
+    kind,
+    watches: watch_options.iter().any(|option| names_flag(words, option)),
+  }
+}
+
+// A front-end tool by the name it is started by, a version after `@` left off.
+fn tool_call(word: &str, words: &[String]) -> Option<FrontCall> {
+  let tool = word.split_once('@').map_or(word, |(name, _)| name);
+  let subcommand = || first_word(words, &VALUED).map(|(word, _)| word);
+  let kind = match tool {
+    "tsc" | "vue-tsc" => {
+      (!words.iter().any(|word| TSC_ASKING.contains(&word.as_str()))).then_some(FrontEnd::TypeCheck)
+    }
+    "nuxi" | "nuxt" => match subcommand()? {
+      "typecheck" => Some(FrontEnd::TypeCheck),
+      "build" | "generate" | "analyze" => Some(FrontEnd::Build),
+      _ => None,
+    },
+    "astro" => match subcommand()? {
+      "check" => Some(FrontEnd::TypeCheck),
+      "build" => Some(FrontEnd::Build),
+      _ => None,
+    },
+    "vite" => (subcommand()? == "build").then_some(FrontEnd::Build),
+    _ => None,
+  }?;
+
+  Some(call(kind, words, &["--watch", "-w"]))
+}
+
+// The tool a launcher, or a manager's `exec`, `dlx` or `x`, is handed.
+fn launched(args: &[String]) -> Option<FrontCall> {
+  let (tool, words) = first_word(args, &[&VALUED[..], &PACKAGE_OPTIONS[..]].concat())?;
+
+  tool_call(tool, words)
+}
+
+// A package script whose name says it checks types or builds. npm's `-w` names a workspace.
+fn script_call(program: &str, name: &str, words: &[String]) -> Option<FrontCall> {
+  let kind = if TYPE_CHECK_SCRIPT.is_match(name) {
+    FrontEnd::TypeCheck
+  } else if BUILD_SCRIPT.is_match(name) {
+    FrontEnd::Build
+  } else {
+    return None;
+  };
+  let watch_options: &[&str] = if program == "npm" { &["--watch"] } else { &["--watch", "-w"] };
+
+  Some(call(kind, words, watch_options))
+}
+
+// What a package manager starts: a script of the package, or a tool installed in it. `bun build` is bun's own.
+fn managed(program: &str, args: &[String]) -> Option<FrontCall> {
+  let (head, after) = first_word(args, &VALUED)?;
+  let named = |name: &str, words: &[String]| {
+    let tool = if program == "npm" { None } else { tool_call(name, words) };
+
+    tool.or_else(|| script_call(program, name, words))
+  };
+
+  match (program, head) {
+    (_, "run" | "run-script") => {
+      let (name, words) = first_word(after, &VALUED)?;
+
+      named(name, words)
+    }
+    ("bun", "x") => launched(after),
+    ("npm" | "pnpm" | "yarn", "exec" | "dlx") => launched(after),
+    ("npm", _) | ("bun", "build") => None,
+    _ => named(head, after),
+  }
+}
+
+fn front_call(program: &str, args: &[String]) -> Option<FrontCall> {
+  let found = if LAUNCHERS.contains(&program) {
+    launched(args)
+  } else if MANAGERS.contains(&program) {
+    managed(program, args)
+  } else {
+    tool_call(program, args)
+  }?;
+
+  // `--watch` may stand on the manager's side too, as in `bun --watch run build`.
+  Some(FrontCall {
+    watches: found.watches || names_flag(args, "--watch"),
+    ..found
+  })
 }
 
 // Whether a launcher or `pnpm exec` starts Vitest or Jest.
@@ -94,6 +214,10 @@ impl Language for Node {
       return true;
     }
 
+    if let Some(front) = front_call(program, args) {
+      return !front.watches;
+    }
+
     let words = past_options(args);
 
     if launches_runner(program, &words) {
@@ -110,6 +234,10 @@ impl Language for Node {
       // yarn and pnpm run a script named as the first word.
       first => (program == "yarn" || program == "pnpm") && HEAVY_SCRIPT.is_match(first.unwrap_or(&"")),
     }
+  }
+
+  fn front_end(&self, program: &str, args: &[String]) -> Option<FrontEnd> {
+    front_call(program, args).filter(|front| !front.watches).map(|front| front.kind)
   }
 
   fn widen(&self, command: &[String], width: usize) -> Widened {
