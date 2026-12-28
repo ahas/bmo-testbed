@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -25,8 +24,15 @@ pub fn write(path: &Path, text: &str) {
 pub fn script(bin: &Path, name: &str, body: &str) -> PathBuf {
   let path = bin.join(name);
 
-  write(&path, &format!("#!/bin/sh\n{body}\n"));
-  std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+  let text = bin.join(format!("{name}.text"));
+
+  write(&text, &format!("#!/bin/sh\n{body}\n"));
+
+  // Put in place by a child, so no descriptor of this process holds the program open for writing.
+  let installed = Command::new("install").args(["-m", "755"]).arg(&text).arg(&path).status().unwrap();
+
+  assert!(installed.success(), "{installed}");
+  std::fs::remove_file(&text).unwrap();
   path
 }
 

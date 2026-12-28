@@ -2,7 +2,6 @@
 //! (docs/deploy.md, 「What it refuses」), and the transient unit a deploy run stands in (「Where a
 //! deployment runs」).
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::policy::deploy::DEPLOY;
@@ -157,10 +156,19 @@ for word in \"$@\"; do case \"$word\" in --unit=*) unit=\"${{word#--unit=}}\";; 
 ",
       standing = standing.display()
     );
-    let program = dir.path().join("systemd-run");
+    let text = dir.path().join("systemd-run.text");
 
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(&text, script).unwrap();
+
+    // Put in place by a child, so no descriptor of this process holds the program open for writing.
+    let installed = std::process::Command::new("install")
+      .args(["-m", "755"])
+      .arg(&text)
+      .arg(dir.path().join("systemd-run"))
+      .status()
+      .unwrap();
+
+    assert!(installed.success(), "{installed}");
 
     Self { dir }
   }
