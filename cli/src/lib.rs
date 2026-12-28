@@ -27,6 +27,7 @@ pub mod notice;
 pub mod nouns;
 pub mod own;
 pub mod pack;
+mod package_script;
 pub mod placement;
 pub mod recorded;
 mod removed_names;
@@ -66,7 +67,7 @@ use bmo_testbed_suite::dependents::CHECKOUTS_VARIABLE;
 use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout, setup_lines};
 use bmo_testbed_suite::test_server::{handed_test_server, test_postgres, test_server_settled};
 
-use crate::classify::{TakesTurn, answer, heavy_command};
+use crate::classify::{TakesTurn, answer, heavy_command, holds_build};
 use crate::placement::{HttpPlacement, MachinePlacement, MachineSettings, MachineState, Ordered};
 use crate::recorded::{Recorded, command_run};
 use crate::words::{
@@ -429,6 +430,7 @@ fn run(args: RunArgs) -> u8 {
   let witness = Recorded::commands(&root);
   let outcome = verb::run(
     &RunWords {
+      stays: holds_build(&args.command, &LANGUAGES, &cwd),
       command: args.command,
       narrow: args.narrow,
       adapter: args.adapter,
@@ -515,7 +517,8 @@ fn classify(args: ClassifyArgs) -> u8 {
     }
   }
 
-  let heavy = heavy_command(&args.line, &LANGUAGES, &takes_turn);
+  let folder = std::env::current_dir().ok();
+  let heavy = heavy_command(&args.line, &LANGUAGES, &takes_turn, folder.as_deref());
   let (said, code) = answer(heavy.as_ref(), args.json);
 
   println!("{said}");

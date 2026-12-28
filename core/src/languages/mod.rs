@@ -18,7 +18,7 @@ pub use bun::Bun;
 pub use cargo::{
   Cargo, compiles as cargo_compiles, named_component as cargo_named_component, placeable as cargo_placeable,
 };
-pub use node::Node;
+pub use node::{Node, ScriptCall, package_script as node_package_script};
 
 /// A front-end command that takes gigabytes: one that checks types, or one that builds what a browser loads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

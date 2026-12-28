@@ -32,6 +32,8 @@ pub struct RunWords {
   pub adapter: Option<String>,
   /// The lines go to standard error, so the binary's standard output carries the outcome alone.
   pub json: bool,
+  /// The command writes files read on this machine, so it is never placed on another.
+  pub stays: bool,
 }
 
 impl RunWords {
@@ -331,7 +333,7 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
   let mut ran = None;
   let mut here = |race: &Race| ran = Some(run_in_testbed(&run_ask, race));
 
-  if runs_here(&env) {
+  if runs_here(&env) || words.stays {
     here(&Race::default());
   } else {
     let ask = PlaceAsk {

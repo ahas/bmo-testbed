@@ -18,6 +18,10 @@ const RUNNERS: [&str; 2] = ["vitest", "jest"];
 // The options of a manager that take the word after them.
 const VALUED: [&str; 8] = ["-C", "--dir", "--prefix", "--filter", "-F", "--cwd", "-w", "--workspace"];
 const PACKAGE_OPTIONS: [&str; 2] = ["-p", "--package"];
+// The options of a manager that name the folder it runs in, and those that leave the folder to the workspace.
+const FOLDER_OPTIONS: [&str; 4] = ["--cwd", "-C", "--dir", "--prefix"];
+const ELSEWHERE_OPTIONS: [&str; 7] =
+  ["--filter", "-F", "--workspace", "-w", "--workspaces", "-r", "--recursive"];
 // The options under which `tsc` only says something or writes its configuration.
 const TSC_ASKING: [&str; 6] = ["--version", "-v", "--help", "-h", "--init", "--showConfig"];
 
@@ -129,8 +133,88 @@ fn launched(args: &[String]) -> Option<FrontCall> {
   tool_call(tool, words)
 }
 
-// A package script whose name says it checks types or builds. npm's `-w` names a workspace up to `--` and is the
-// script's own after it.
+// The options `manager` takes with their value: only npm's `-w` takes one, pnpm's being a bare flag.
+fn valued_by(manager: &str) -> Vec<&'static str> {
+  VALUED.into_iter().filter(|option| manager == "npm" || *option != "-w").collect()
+}
+
+// Whether the words a manager hands a script keep it watching. npm's `-w` names a workspace up to `--` and is
+// the script's own after it.
+fn keeps_watching(manager: &str, words: &[String]) -> bool {
+  let own = if manager == "npm" {
+    words.iter().position(|word| word == "--").map_or(&[][..], |at| &words[at..])
+  } else {
+    words
+  };
+
+  names_flag(words, "--watch") || names_flag(own, "-w")
+}
+
+// The folders a manager's options name, in order; none where they leave the folder to the workspace.
+fn folders_named(options: &[String]) -> Option<Vec<String>> {
+  let mut folders = vec![];
+  let mut words = options.iter();
+
+  while let Some(word) = words.next() {
+    let (option, joined) =
+      word.split_once('=').map_or((word.as_str(), None), |(one, value)| (one, Some(value)));
+
+    if ELSEWHERE_OPTIONS.contains(&option) {
+      return None;
+    }
+
+    if FOLDER_OPTIONS.contains(&option) {
+      folders.extend(joined.map(str::to_owned).or_else(|| words.next().cloned()));
+    }
+  }
+
+  Some(folders)
+}
+
+/// A package script a command runs whose name says nothing of what it does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptCall {
+  pub name: String,
+  /// The folders the manager's options name, each from the one before; none where the command does not say
+  /// which folder the script runs in.
+  pub folders: Option<Vec<String>>,
+}
+
+/// The package script a manager's command runs, where no name rule reads it and it does not go on watching.
+pub fn package_script(program: &str, args: &[String]) -> Option<ScriptCall> {
+  if !MANAGERS.contains(&program) {
+    return None;
+  }
+
+  let valued = valued_by(program);
+  let (head, after) = first_word(args, &valued)?;
+  let (name, words) = match (program, head) {
+    (_, "run" | "run-script") => first_word(after, &valued)?,
+    ("npm", _) | ("bun", "build" | "test" | "x") | (_, "exec" | "dlx") => return None,
+    _ => (head, after),
+  };
+  let named = [&HEAVY_SCRIPT, &TYPE_CHECK_SCRIPT, &BUILD_SCRIPT]
+    .iter()
+    .any(|rule| rule.is_match(name));
+
+  if named || names_flag(args, "--watch") || keeps_watching(program, words) {
+    return None;
+  }
+
+  // npm reads its own options on either side of the script's name, up to `--`; the others before it alone.
+  let options = if program == "npm" {
+    args.split(|word| word == "--").next().unwrap_or_default()
+  } else {
+    &args[..args.len() - words.len() - 1]
+  };
+
+  Some(ScriptCall {
+    name: name.to_owned(),
+    folders: folders_named(options),
+  })
+}
+
+// A package script whose name says it checks types or builds.
 fn script_call(program: &str, name: &str, words: &[String]) -> Option<FrontCall> {
   let kind = if TYPE_CHECK_SCRIPT.is_match(name) {
     FrontEnd::TypeCheck
@@ -139,23 +223,15 @@ fn script_call(program: &str, name: &str, words: &[String]) -> Option<FrontCall>
   } else {
     return None;
   };
-  if program != "npm" {
-    return Some(call(kind, words, &["--watch", "-w"]));
-  }
-
-  let scripts_own = words.iter().position(|word| word == "--").map_or(&[][..], |at| &words[at..]);
-  let found = call(kind, words, &["--watch"]);
-
   Some(FrontCall {
-    watches: found.watches || names_flag(scripts_own, "-w"),
-    ..found
+    kind,
+    watches: keeps_watching(program, words),
   })
 }
 
 // What a package manager starts: a script of the package, or a tool installed in it. `bun build` is bun's own.
 fn managed(program: &str, args: &[String]) -> Option<FrontCall> {
-  // Only npm's `-w` takes a value: pnpm's is a bare flag.
-  let valued: Vec<&str> = VALUED.into_iter().filter(|option| program == "npm" || *option != "-w").collect();
+  let valued = valued_by(program);
   let (head, after) = first_word(args, &valued)?;
   let named = |name: &str, words: &[String]| {
     let tool = if program == "npm" { None } else { tool_call(name, words) };

@@ -720,6 +720,33 @@ fn a_run_holding_a_local_file_waits_here_though_the_placed_machine_has_a_seat() 
   assert_eq!(both.ran_lines(), 1);
 }
 
+// What a build writes stays where it ran; a type check writes nothing and moves as any run does.
+#[test]
+fn a_front_end_build_waits_here_though_the_placed_machine_has_a_seat_and_a_type_check_goes_there() {
+  let both = Both::new([&LANES.placed.here, "machine-2"], &far_apart(""));
+  let here = holding(&both.here_lock(), Lane::Wide);
+  let build = both.start(&format!("{}; true || vite build", both.marking()), "0");
+
+  until(
+    "waiting here",
+    || !read_queue(&both.here_lock()).waiting.is_empty(),
+    Duration::from_secs(60),
+  );
+  assert_eq!(both.looked_at(), None);
+
+  let check = finished(both.start(&format!("{}; true || tsc", both.marking()), "0"));
+
+  assert_eq!(check.code, 0, "{}\n{}", check.out, check.err);
+  assert!(check.err.contains(&both.running_there()), "{}", check.err);
+  drop(here);
+
+  let built = finished(build);
+
+  assert_eq!(built.code, 0, "{}\n{}", built.out, built.err);
+  assert!(!built.err.contains(&both.running_there()), "{}", built.err);
+  assert_eq!(both.ran_lines(), 2);
+}
+
 // "a try that failed rests before the next": a placed machine whose answer does not read is not asked again at
 // every look
 #[test]

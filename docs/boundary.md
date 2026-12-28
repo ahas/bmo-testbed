@@ -279,12 +279,14 @@ bmo-testbed classify [--json] [--takes-turn <command>]… <shell line>
 
 - Reads one shell line, given whole as one word, as the shell splits it (`docs/testbed.md`, 「A shell
   hook sends a harness's heavy command to it」), and answers whether it holds a heavy command started
-  outside the testbed.
+  outside the testbed. A package script the line runs is read from the `package.json` it belongs to, from
+  the directory the verb runs in.
 - **`--takes-turn`** names a command that takes the turn itself, as its program and the words it opens
   with, one shell line, say `"tool cargo"`; a command opening that way is let through, with
   everything after it in the same command. It may be given again.
 - Thin: `light`; or `heavy <language>` and, on the next line, the line to run instead: the running
-  binary's `run --` followed by the heavy command's words, quoted as the shell reads them.
+  binary's `run --` followed by the heavy command's words, quoted as the shell reads them; `run --narrow --`
+  where all that command holds are front-end type checks and builds.
 - **`--json`:** `heavy` (boolean), `language` (string or null), `command` (the heavy command's words, or
   null), `instead` (the line to run instead, or null).
 - Exits 0 for light, 1 for heavy, 2 where its words do not read. A line the parser cannot read is light.

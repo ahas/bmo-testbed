@@ -25,12 +25,16 @@ pub struct Command {
   pub words: Vec<String>,
   /// The files its redirects name, as written; none of them is an argument of the program.
   pub redirects: Vec<String>,
+  /// The subshells it stands in, outermost first, each by a number of its own.
+  pub subshells: Vec<usize>,
 }
 
 /// The text a command substitution or a process substitution runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Substitution {
   pub text: String,
+  /// The place among the line's commands of the one whose words hold it.
+  pub command: usize,
 }
 
 /// A command line read: its simple commands in order, and the substitutions standing in their words.
@@ -66,10 +70,11 @@ fn is_operator(token: Option<&Token>, wanted: &str) -> bool {
 }
 
 // One simple command ended: kept where it holds anything.
-fn end_command(current: &mut Command, read: &mut Split) {
-  let done = std::mem::take(current);
+fn end_command(current: &mut Command, subshells: &[usize], read: &mut Split) {
+  let mut done = std::mem::take(current);
 
   if !done.words.is_empty() || !done.redirects.is_empty() {
+    done.subshells = subshells.to_vec();
     read.commands.push(done);
   }
 }
@@ -84,6 +89,8 @@ pub fn split(text: &str) -> Split {
   let mut read = Split::default();
   let mut current = Command::default();
   let mut pending: Option<Pending> = None;
+  let mut subshells = vec![];
+  let mut opened = 0;
   let mut at = 0;
 
   while at < tokens.len() {
@@ -104,7 +111,11 @@ pub fn split(text: &str) -> Split {
           Some(Pending::File) => current.redirects.push(word.clone()),
           Some(Pending::Duplicate) => {}
           None => {
-            read.inner.extend(substitutions(word));
+            let command = read.commands.len();
+
+            read
+              .inner
+              .extend(substitutions(word).into_iter().map(|one| Substitution { command, ..one }));
             current.words.push(word.clone());
           }
         }
@@ -126,6 +137,7 @@ pub fn split(text: &str) -> Split {
 
           read.inner.push(Substitution {
             text: text[inside_from..inside_to].to_owned(),
+            command: read.commands.len(),
           });
           current.words.push(text[byte(span.start.index)..word_to].to_owned());
           at = close + 1;
@@ -160,8 +172,15 @@ pub fn split(text: &str) -> Split {
 
           pending = Some(if duplicates { Pending::Duplicate } else { Pending::File });
         } else {
-          end_command(&mut current, &mut read);
+          end_command(&mut current, &subshells, &mut read);
           pending = None;
+
+          if op == "(" {
+            opened += 1;
+            subshells.push(opened);
+          } else if op == ")" {
+            subshells.pop();
+          }
         }
 
         at += 1;
@@ -169,7 +188,7 @@ pub fn split(text: &str) -> Split {
     }
   }
 
-  end_command(&mut current, &mut read);
+  end_command(&mut current, &subshells, &mut read);
 
   read
 }
@@ -205,7 +224,10 @@ pub fn substitutions(word: &str) -> Vec<Substitution> {
     for piece in pieces {
       match &piece.piece {
         WordPiece::CommandSubstitution(text) | WordPiece::BackquotedCommandSubstitution(text) => {
-          found.push(Substitution { text: text.clone() });
+          found.push(Substitution {
+            text: text.clone(),
+            command: 0,
+          });
         }
         WordPiece::DoubleQuotedSequence(inner) | WordPiece::GettextDoubleQuotedSequence(inner) => {
           walk(inner, found);

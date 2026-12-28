@@ -3,6 +3,8 @@
 //! it in the testbed, and a light one, a run of the testbed and a command taking the turn itself let
 //! through.
 
+use std::path::Path;
+
 use bmo_testbed_cli::classify::{Heavy, TakesTurn, heavy_command, instead};
 use bmo_testbed_core::languages::LANGUAGES;
 use bmo_testbed_core::policy::verbs::VERBS;
@@ -10,7 +12,17 @@ use bmo_testbed_core::policy::verbs::VERBS;
 use crate::stand::{ran, testbed};
 
 fn heavy(line: &str) -> Option<Heavy> {
-  heavy_command(line, &LANGUAGES, &[TakesTurn::read("tool cargo").unwrap()])
+  heavy_in(Path::new("/nonexistent"), line)
+}
+
+fn heavy_in(folder: &Path, line: &str) -> Option<Heavy> {
+  heavy_command(line, &LANGUAGES, &[TakesTurn::read("tool cargo").unwrap()], Some(folder))
+}
+
+fn manifest(folder: &Path, scripts: serde_json::Value) {
+  std::fs::create_dir_all(folder).unwrap();
+  std::fs::write(folder.join("package.json"), serde_json::json!({ "scripts": scripts }).to_string())
+    .unwrap();
 }
 
 fn words_of(line: &str) -> Option<String> {
@@ -78,6 +90,7 @@ fn the_line_to_run_instead_is_the_testbeds_own_run_of_the_same_words() {
   let line = instead(&Heavy {
     language: "cargo",
     command: ["cargo", "test", "--", "a b"].map(str::to_owned).to_vec(),
+    holds: vec![None],
   });
 
   assert!(line.ends_with(" run -- cargo test -- 'a b'"), "{line}");
@@ -111,4 +124,83 @@ fn the_binary_answers_thin_or_as_json_with_its_code() {
   assert_eq!(taken.code, 0);
   assert_eq!(classify(&["--takes-turn", "'open", "ls"]).code, 2);
   assert_eq!(classify(&[]).code, 2);
+}
+
+#[test]
+fn a_package_script_the_names_say_nothing_of_is_read_by_its_text_in_the_folder_it_runs_in() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = std::fs::canonicalize(dir.path()).unwrap();
+
+  manifest(
+    &root,
+    serde_json::json!({
+      "module": "vite build", "generate": "nuxi generate", "again": "bun run module",
+      "test": "bun test", "build": "nuxi build",
+    }),
+  );
+  manifest(
+    &root.join("client"),
+    serde_json::json!({ "generate": "openapi-typescript api.json", "dev": "nuxi dev" }),
+  );
+  std::fs::create_dir_all(root.join("src")).unwrap();
+
+  let found = |line: &str| heavy_in(&root, line).map(|heavy| heavy.command.join(" "));
+
+  for (line, command) in [
+    ("bun run module", "bun run module"),
+    ("npm run generate", "npm run generate"),
+    ("bun run again", "bun run again"),
+    ("cd src && yarn module", "yarn module"),
+    ("cd client && bun run generate; cd .. && bun run generate", "bun run generate"),
+    ("(cd client && bun run dev); bun run module", "bun run module"),
+    ("cd client && cd .. && echo $(pnpm module)", "pnpm module"),
+    ("npm run generate --prefix . ", "npm run generate --prefix ."),
+  ] {
+    assert_eq!(found(line).as_deref(), Some(command), "{line}");
+  }
+
+  for line in [
+    "cd client && bun run generate",
+    "bun --cwd client run generate",
+    "bun run --cwd=client generate",
+    "npm --prefix client run generate",
+    "bun run dev --cwd client",
+    "cd client && bun run dev",
+    "cd - && bun run module",
+    "cd \"$SOMEWHERE\" && bun run module",
+    "pnpm --filter web run module",
+    "bun run module --watch",
+    "npm run module -- -w",
+    "bun test a.test.ts",
+    "bun build index.ts",
+    "bun run build --watch",
+    "bun run missing",
+  ] {
+    assert_eq!(found(line), None, "{line}");
+  }
+}
+
+#[test]
+fn the_line_to_run_instead_names_the_narrow_lane_where_all_it_holds_are_front_end_commands() {
+  let dir = tempfile::tempdir().unwrap();
+
+  manifest(
+    dir.path(),
+    serde_json::json!({ "module": "vue-tsc && vite build", "all": "vite build && cargo build" }),
+  );
+
+  let narrow = |line: &str| instead(&heavy_in(dir.path(), line).unwrap()).contains(" run --narrow -- ");
+
+  for line in [
+    "bun run typecheck",
+    "bun run build",
+    "bun run module",
+    "bun run typecheck && cargo test",
+  ] {
+    assert!(narrow(line), "{line}");
+  }
+
+  for line in ["cargo test", "bun run test", "bun run all"] {
+    assert!(!narrow(line), "{line}");
+  }
 }

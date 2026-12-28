@@ -86,6 +86,7 @@ pub struct ClassifyWords {
   pub light: String,
   pub heavy: String,
   pub instead: String,
+  pub instead_narrow: String,
   pub unread: String,
   pub depth_most: usize,
 }

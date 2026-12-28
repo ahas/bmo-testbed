@@ -79,8 +79,14 @@ flowchart TD
   variable the line itself assigned is read as its value, and text run as a command (a string handed
   to `eval`, `source` or a shell's `-c`, a command substitution in the command position) is read as a
   command too. A line the parser cannot read is no command at all.
+- **A package script whose name says nothing is read by its text,** taken from the nearest `package.json`
+  at or above the folder it runs in: the hook's own folder, moved by the line's `cd` and by the manager's
+  `--cwd`, `-C`, `--dir` or `--prefix`. A script holding a heavy command makes the command that runs it
+  heavy. Where the folder cannot be told (`cd -`, a variable the line did not assign, `--filter`,
+  `--workspace`) or no manifest holds the script, the name alone judges.
 - **A heavy command started outside the testbed is refused by the hook,** and the answer names the
-  line to run instead: the same command after the testbed's `run` and `--`.
+  line to run instead: the same command after the testbed's `run` and `--`, with `--narrow` where all it
+  holds are front-end type checks and builds.
 - **What is let through:** a light command no language claims, a run of the testbed itself, and a
   command the hook's own consumer names as one that takes the turn itself (`--takes-turn`).
 
@@ -481,6 +487,8 @@ flowchart TD
   than running it here (`docs/boundary.md`, 「Placement」). Once it ends there, this machine's record holds
   each checkout's run too, so `passed --check` here answers it.
 - **What stays here, whatever the order says:**
+  - a `run` holding a front-end build, in its words, its shell's `-c` text or a package script the names
+    say nothing of, since the files it writes would not come back;
   - a run started inside a turn already held, since its holder's seat is here and it stands in it;
   - a run inside a deployment's or a whole run's unit, since those hold their own place in this
     machine's line, and a deployment's own heavy work goes to the placed machine by its own rule
