@@ -14,6 +14,7 @@ use crate::policy::lanes::LANES;
 use crate::policy::verbs::VERBS;
 use crate::queue::now_ms;
 use crate::run::{Handed, RunAsk, begun_line, run_in_testbed};
+use crate::short_run::Invocation;
 use crate::silence::Silence;
 use crate::turn::{
   Env, Lane, NOT_RUN_EXIT_CODE, Race, TurnAsk, TurnEntry, WaitReason, gigabytes, lane_width, lock_path,
@@ -318,6 +319,10 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
     cwd: cwd.clone(),
     turn: TurnAsk {
       command: turn_command.clone(),
+      invocation: Some(Invocation {
+        words: words.command.clone(),
+        dir: cwd.clone(),
+      }),
       lane: words.lane(),
       say: &say,
       path: None,
@@ -343,6 +348,7 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
       cwd: cwd.clone(),
       env: &env,
       turn: Some(&turn_command),
+      invocation: run_ask.turn.invocation.as_ref(),
       begun,
     };
 

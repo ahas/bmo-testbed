@@ -21,6 +21,7 @@ fn ask<'a>(command: &'a [String], env: &'a Env) -> PlaceAsk<'a> {
     cwd: "/checkout/sub".into(),
     env,
     turn: None,
+    invocation: None,
     begun: None,
   }
 }

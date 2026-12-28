@@ -114,6 +114,7 @@ fn hand(setting: &Value) -> Value {
   while !stop.exists() {
     let held = take_turn(&TurnAsk {
       command: format!("{} by hand", setting["name"].as_str().unwrap()),
+      invocation: None,
       lane: Lane::Wide,
       say: &quiet,
       path: None,
@@ -293,6 +294,7 @@ fn holds_the_wide_lane_and_lets_a_deployment_at_the_front_in_before_the_next() {
   ]);
   let in_its_seat = take_turn(&TurnAsk {
     command: "another deployment's check".to_owned(),
+    invocation: None,
     lane: Lane::Wide,
     say: &quiet,
     path: Some(lock.clone()),
@@ -308,6 +310,7 @@ fn holds_the_wide_lane_and_lets_a_deployment_at_the_front_in_before_the_next() {
     let deployment = scope.spawn(|| {
       let turn = take_turn(&TurnAsk {
         command: "the deployment's check".to_owned(),
+        invocation: None,
         lane: Lane::Wide,
         say: &quiet,
         path: Some(lock.clone()),

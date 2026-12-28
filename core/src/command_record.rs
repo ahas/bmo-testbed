@@ -58,6 +58,14 @@ fn folder_under(top: &Path, folder: &Path) -> Option<String> {
 /// A record written whole in place of the one before, and the records beside it no run has written for
 /// `keep_days` days taken away.
 pub fn keep_record(file: &Path, text: &str, keep_days: u64) {
+  let Some(dir) = file.parent() else { return };
+
+  write_record(file, text);
+  prune(dir, keep_days, SystemTime::now());
+}
+
+/// A record written whole in place of the one before.
+pub(crate) fn write_record(file: &Path, text: &str) {
   static WRITES: AtomicU64 = AtomicU64::new(0);
 
   let Some(dir) = file.parent() else { return };
@@ -67,11 +75,10 @@ pub fn keep_record(file: &Path, text: &str, keep_days: u64) {
   let _ = std::fs::create_dir_all(dir)
     .and_then(|()| std::fs::write(&written, text))
     .and_then(|()| std::fs::rename(&written, file));
-
-  prune(dir, keep_days, SystemTime::now());
 }
 
-fn prune(dir: &Path, keep_days: u64, now: SystemTime) {
+/// The records of a folder no run has written for `keep_days` days taken away.
+pub(crate) fn prune(dir: &Path, keep_days: u64, now: SystemTime) {
   let keep = Duration::from_secs(keep_days * 24 * 60 * 60);
 
   for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {

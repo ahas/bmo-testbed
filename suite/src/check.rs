@@ -13,6 +13,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::declaration::{QuickCheck, Repository, Test, glob_matches};
+use bmo_testbed_core::file_runs::TimeReport;
 use bmo_testbed_core::languages::{LANGUAGES, TestProgress, failures_of_log, tally_of_log};
 use bmo_testbed_core::logs::{logs_dir, run_stamp};
 use bmo_testbed_core::policy::declaration::DECLARATION;
@@ -21,6 +22,7 @@ use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::Silence;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TurnAsk, process_env, take_turn_until};
@@ -1695,8 +1697,13 @@ pub fn run_step(root: &Path, step: &Step, stop: &Stop) -> TimedRun {
     return spawn_step_until(root, &watched, stop);
   }
 
+  let dir = root.join(&step.step.dir);
   let ask = TurnAsk {
     command: step.step.command.join(" "),
+    invocation: Some(Invocation {
+      words: step.step.command.clone(),
+      dir: dir.clone(),
+    }),
     lane: Lane::Wide,
     say: &|line| eprintln!("{line}"),
     path: None,
@@ -1722,14 +1729,13 @@ pub fn run_step(root: &Path, step: &Step, stop: &Stop) -> TimedRun {
 
   handed.extend(turn.held_variable().map(|(name, value)| (name.to_owned(), value)));
 
-  let mut done = run_fenced(
-    &step.name,
-    &step.step.command,
-    &root.join(&step.step.dir),
-    &handed,
-    Some(Silence::at(root)),
-    stop,
-  );
+  let timing = TimeReport::of(&ask.env, &dir, &step.step.command);
+  let command = timing.as_ref().map_or(step.step.command.as_slice(), TimeReport::command);
+  let mut done = run_fenced(&step.name, command, &dir, &handed, Some(Silence::at(root)), stop);
+
+  if let Some(timing) = timing {
+    timing.keep(turn.peak_bytes());
+  }
 
   done.waited_seconds += turn.waited_seconds();
   done

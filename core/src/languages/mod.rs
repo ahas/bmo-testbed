@@ -43,6 +43,30 @@ pub struct Widened {
   pub env: BTreeMap<String, String>,
 }
 
+/// The test files a command names, each as the command writes it, and how many of them run at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedTests {
+  pub files: Vec<String>,
+  pub at_once: AtOnce,
+}
+
+/// How many of a command's test files run side by side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtOnce {
+  One,
+  /// Side by side, the number left to the testbed or the runner.
+  Unnamed,
+  Named(usize),
+}
+
+/// One test file as a runner's time report holds it: its path from the folder the run stands in, and its
+/// seconds where the run says how long the whole file takes; none for a file that failed or ran no test.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReportedFile {
+  pub file: String,
+  pub seconds: Option<f64>,
+}
+
 /// What a line of a runner's output says of one test while the tests run (docs/suite.md, 「How long a unit
 /// and a test may run」).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +125,25 @@ pub trait Language: Sync {
   /// The words that hand its runner a per-test limit of `seconds`, laid after the caller's `words`; none where
   /// the runner takes no such limit or the caller's words already name one.
   fn per_test_limit(&self, _words: &[String], _seconds: u64) -> Vec<String> {
+    Vec::new()
+  }
+  /// The test files the command names, run from `dir`; none where the command is not this language's run of
+  /// named files, or does not run each of them whole.
+  fn named_tests(&self, _command: &[String], _dir: &Path) -> Option<NamedTests> {
+    None
+  }
+  /// Whether the command runs every test of each file it reaches once and unmeasured by anything else, so a
+  /// file's time under it is the file's own; false for a command that is not this language's test run.
+  fn times_whole_files(&self, _command: &[String]) -> bool {
+    false
+  }
+  /// The command with its runner writing a time report to `report`; none where it times no whole files, or the
+  /// caller's words already choose what the runner reports.
+  fn timed_command(&self, _command: &[String], _report: &Path) -> Option<Vec<String>> {
+    None
+  }
+  /// The test files a time report holds; none for a report that does not read.
+  fn reported_files(&self, _report: &str) -> Vec<ReportedFile> {
     Vec::new()
   }
   /// One line of its runner's output read as a test still running or a test ended; none for any other line,
@@ -249,6 +292,20 @@ pub fn front_end_of(languages: &[&dyn Language], command: &[String]) -> Option<F
   let (program, args) = program_words(command)?;
 
   languages.iter().find_map(|one| one.front_end(&program, &args))
+}
+
+/// The test files a command names, as the first language that reads it so.
+pub fn named_tests_of(languages: &[&dyn Language], command: &[String], dir: &Path) -> Option<NamedTests> {
+  languages.iter().find_map(|one| one.named_tests(command, dir))
+}
+
+/// The command writing its time report to `report`, with the language that reads the report.
+pub fn timed_command_of(
+  languages: &[&'static dyn Language],
+  command: &[String],
+  report: &Path,
+) -> Option<(&'static dyn Language, Vec<String>)> {
+  languages.iter().find_map(|one| Some((*one, one.timed_command(command, report)?)))
 }
 
 /// The language a command is run by: the one named, else the first that claims it, else the plain one. A

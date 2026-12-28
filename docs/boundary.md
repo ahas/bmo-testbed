@@ -65,8 +65,10 @@ bmo-testbed run [--narrow] [--adapter <name>] [--json] -- <command…>
   the turn however long the line takes and running the command until it ends, or until it neither writes
   to its log nor works for the silence limit. `--guard <seconds>` and `--wait <seconds>` are read and given no
   effect.
-- A command its kept runs show to be short waits for a short command's seat instead of the lane's
-  (`docs/testbed.md`, 「The lanes」).
+- A command its kept runs, or for one never run its test files' kept runs, show to be short waits for a
+  short command's seat instead of the lane's (`docs/testbed.md`, 「The lanes」).
+- A `bun test` that chooses no reporter of its own is started with a JUnit report asked for beside what it
+  was given; its output and exit code are unchanged (`docs/testbed.md`, 「The result」).
 - Placed first where the machine's placement sends it elsewhere (「Placement」), unless inside a held turn or
   it holds a front-end build.
 - Where the caller names no `BMO_TEST_POSTGRES`, hands the command the address of the suite's own test
@@ -1099,7 +1101,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_ALLOW_UNSIGNED_ARTIFACTS` | `deploy --artifact` | Set to `1`, an artifact whose manifest carries no signature is deployed; any other value or none refuses it |
 | `HOME` | the acts that read a place under the home | The account's home. Read only where a place stands under it, each refusing on a line naming it where it is unset or empty: a declared, registry or nightly set path beginning `~/`, the data root where `BMO_DATA_DIR` names none, a placed machine's benches, the supervisor's unit directory where `XDG_CONFIG_HOME` names none and its units' `%h`, a deployment's unit directory likewise, the data backup, `pack`'s cache, `install` and `upgrade`. The toolchain's home is the password database's, and `HOME`'s where it names none; a process that finds neither stops on the line naming `HOME`. Where neither it nor `BMO_DATA_DIR` names a data root, the binary and the hosted deploy tool refuse to start, naming both |
 | `BMO_NAMES_LIST` | the `names` quick check | A TOML file of the names no file of a checkout may hold (`docs/checks.md`, 「The quick checks」); unset, the check passes and says the names were not checked |
-| `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs, the record, the commands' memory peaks, the consumer check's passes and what stays broken of the compile cache under `testbed/`, locks under `locks/`, the data backup's, the dedupe's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
+| `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs, the record, the commands' memory peaks, each test file's kept runs under `file-runs/` and the time reports being written under `reports/`, the consumer check's passes and what stays broken of the compile cache under `testbed/`, locks under `locks/`, the data backup's, the dedupe's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
 | `TMPDIR` | the turn | Where the lane locks stand. Default `/tmp` |
 | `BMO_TESTBED_LOCK` | the turn | Another first wide seat's lock, the further seats, the narrow lane's and the short commands' beside it |
 | `BMO_TESTBED_SEATS` | the turn | The wide lane's seats, over the lane policy's; anything that is not a positive whole number means the policy's |

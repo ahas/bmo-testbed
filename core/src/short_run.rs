@@ -1,0 +1,90 @@
+//! Whether a turn's command is a short one, and the memory it is expected to take (docs/testbed.md, 「The
+//! lanes」): by its own kept runs, and for a command never run by the kept runs of the test files it names.
+
+use std::path::PathBuf;
+
+use crate::command_record::CommandKey;
+use crate::file_runs::{FileRecords, KnownFile};
+use crate::languages::{AtOnce, LANGUAGES, named_tests_of};
+use crate::memory_gate::PeakRecord;
+use crate::policy::lanes::LANES;
+use crate::turn::{Env, Lane, Seats, lane_width, machine_threads, short_command};
+use crate::turn_runs::TurnRuns;
+
+/// The words a turn runs and the folder they run in.
+#[derive(Clone, Debug)]
+pub struct Invocation {
+  pub words: Vec<String>,
+  pub dir: PathBuf,
+}
+
+/// What a command is expected to be before it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Expectation {
+  pub short: bool,
+  pub expected_bytes: Option<u64>,
+}
+
+/// A command with kept runs of its own is judged by them; one with none is short where every test file it
+/// names is known and together they stay within a short command's bounds.
+pub(crate) fn expectation(
+  env: &Env,
+  lane: Lane,
+  key: &CommandKey,
+  command: &str,
+  invocation: Option<&Invocation>,
+) -> Expectation {
+  let runs = TurnRuns::keyed(key);
+  let peaks = PeakRecord::keyed(key);
+
+  if runs.runs().is_empty()
+    && let Some(files) = invocation.and_then(|invocation| of_files(env, lane, invocation))
+  {
+    return files;
+  }
+
+  Expectation {
+    short: short_command(command, &runs, &peaks),
+    expected_bytes: peaks.expected_bytes(),
+  }
+}
+
+// What the named test files add up to, where that is a short command; none otherwise.
+fn of_files(env: &Env, lane: Lane, invocation: &Invocation) -> Option<Expectation> {
+  let named = named_tests_of(&LANGUAGES, &invocation.words, &invocation.dir)?;
+  let records = FileRecords::of(env, &invocation.dir)?;
+  let known: Vec<KnownFile> = named.files.iter().map(|file| records.known(file)).collect::<Option<_>>()?;
+  // A number left unnamed is taken low for the time and high for the memory.
+  let (for_time, for_memory) = match named.at_once {
+    AtOnce::One => (1, 1),
+    AtOnce::Named(count) => (count.max(1), count.max(1)),
+    AtOnce::Unnamed => {
+      let seat = Seats {
+        held: 1,
+        of: lane.seats(env),
+      };
+
+      (seat.width(lane_width(lane, env, machine_threads())), machine_threads())
+    }
+  };
+  let total: f64 = known.iter().map(|file| file.seconds).sum();
+  let longest = known.iter().map(|file| file.seconds).fold(0.0, f64::max);
+  let at_once = for_time.min(known.len());
+  let seconds = if at_once <= 1 {
+    total
+  } else {
+    longest.max(total / f64::from(u32::try_from(at_once).unwrap_or(u32::MAX)))
+  };
+  let expected_bytes =
+    known.iter().map(|file| file.bytes).collect::<Option<Vec<u64>>>().map(|mut bytes| {
+      bytes.sort_unstable_by(|one, other| other.cmp(one));
+      bytes.iter().take(for_memory).sum::<u64>()
+    });
+  let short = seconds <= LANES.short_runs.seconds as f64
+    && expected_bytes.is_none_or(|bytes| bytes <= LANES.short_runs.gigabytes << 30);
+
+  short.then_some(Expectation {
+    short,
+    expected_bytes,
+  })
+}

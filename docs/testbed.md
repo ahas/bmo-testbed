@@ -106,12 +106,27 @@ flowchart TD
   line of the same waits for minutes. A few seats side by side keep the threads busy; the memory gate
   (「Memory」) keeps them from running the machine out of memory.
 - **A short command has a line of its own,** with `seats` of `[short_runs]` in the lane policy, two, whichever
-  of the two lanes it asks for, so it never waits behind the heavy commands of either. A command is short where
-  the same repository has run it before in the same folder, none of its kept turns (「The result」) ran past
+  of the two lanes it asks for, so it never waits behind the heavy commands of either. A command the same
+  repository has run before in the same folder is short where none of its kept turns (「The result」) ran past
   `seconds`, ten, or `type_check_seconds`, twenty, for a command a language reads as a type check, and no
-  peak kept of it (「Memory」) is past `gigabytes`, two; a command too short to have been measured passes, and
-  one never run, a deployment's and a turn handed a lock of its own stand in the lane asked for. So does a
-  seat a close holds through its check, which its own kept turns say nothing about.
+  peak kept of it (「Memory」) is past `gigabytes`, two; a command too short to have been measured passes. A
+  deployment's and a turn handed a lock of its own stand in the lane asked for. So does a seat a close holds
+  through its check, which its own kept turns say nothing about.
+- **A command never run is judged by the test files it names,** a `bun test` over files that stand: it is
+  short where every one has kept runs, together they are expected to take at most `seconds` and, as far as
+  they were measured, at most `gigabytes`. One after another the times add up and the memory is the largest
+  file's; with `--parallel` the time is the longer of the longest file and the sum over the number at once,
+  and the memory is the sum of that many of the largest. A file whose memory was never measured leaves the
+  command's expected memory unsaid. Anything else stands in the lane asked for: a folder, a file that is
+  not there, no file at all, or words under which a file does not run whole (`-t`, `--test-name-pattern`,
+  `--rerun-each`, `--shard`, `--coverage`, `--watch` and the like).
+- **Each test file's runs are kept** by repository and path from the checkout's top, under the data root's
+  `testbed/file-runs/`, the last `kept_file_runs`, ten: its seconds, the peak of the command that ran it
+  where one was measured, whether it ran alone, and when. A file's time is the longest of its last
+  `recent_file_runs`, three; its memory the largest peak of its last three runs alone, else the smallest peak
+  of the commands that held it. A `run`, a check's step and a change check's test files read them off the
+  runner's time report; a suite keeps the seconds of each test file that passed. A file that failed or ran
+  no test is not kept, and a report or record that does not read says nothing.
 - **Why a narrow lane beside it:** a front-end build keeps two or three threads busy for a minute and
   takes three to six gigabytes, so it stands apart, two at a time, out of the wide lane's line.
 - **Each lane has one queue,** in the order asked, with its own front; each seat is a lock of its own
@@ -414,6 +429,9 @@ flowchart TD
 - **The whole output goes to the log,** under `testbed/` in the data root, one file per run, never to
   the caller's screen. Logs older than a week go when the next run starts, and `delete-log` removes one
   by name. A line that names a run's log names one that stands: a run whose log went names none.
+- **A test run whose runner writes a time report is started asking for one,** unless the command chooses a
+  reporter itself; its output and exit code are the command's own, and the report is removed once read
+  (「The lanes」).
 - **Every heavy command says how long it waited and how long it ran.**
 - **A caller that wants them written down names a file in `BMO_TESTBED_TIMES`:** every turn taken
   under it adds one line there: the command, its lane, its wait and its run. A run that waits on both
@@ -645,6 +663,9 @@ flowchart TD
   - for a language whose runner reads a configuration file of its own from the folder it starts in,
     that file's name, which decides the folder its test files run from (`docs/suite.md`, 「Which
     files run」);
+  - for a language whose runner writes a time report, the test files a command names and how many run at
+    once, whether it runs each file whole, the command that writes the report, and the report read as each
+    file's seconds;
   - for a language that runs package scripts, the command that runs a project's script;
   - for a language whose runner stands in a directory under the account's home, that directory, which a
     unit that runs its suites puts on `PATH`;

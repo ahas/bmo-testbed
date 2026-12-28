@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
+use crate::short_run::Invocation;
 use crate::silence::{HUNG_EXIT_CODE, Waited, speak_for_holder};
 use crate::stop::Stop;
 use crate::turn::{
@@ -392,6 +393,8 @@ pub struct MachineHands<'a> {
   pub lane: Lane,
   pub checkout: String,
   pub env: Env,
+  /// The words the command runs and the folder they run in, where their test files may show it to be short.
+  pub invocation: Option<Invocation>,
   pub start: &'a mut dyn FnMut(&TestbedTurn) -> RunEnd,
   /// A fence the command stands in that this process does not, by its group's path: a check step's own.
   pub command_fence: Option<String>,
@@ -415,6 +418,7 @@ impl<'a> MachineHands<'a> {
       lane,
       checkout,
       env,
+      invocation: None,
       start,
       command_fence: None,
       stop: Stop::default(),
@@ -434,6 +438,7 @@ impl HeavyHands for MachineHands<'_> {
 
     let ask = TurnAsk {
       command: self.what.clone(),
+      invocation: self.invocation.clone(),
       lane: self.lane,
       say: &say,
       path: None,

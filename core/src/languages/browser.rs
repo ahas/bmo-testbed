@@ -3,12 +3,13 @@
 //! hundred megabytes, so Playwright is handed a quarter of the width.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use super::bun::{Bun, browser_path, test_paths};
-use super::{Language, Tally, Widened, names_option, pattern, sum_of};
+use super::{Language, NamedTests, ReportedFile, Tally, Widened, names_option, pattern, sum_of};
 
 pub struct Browser;
 
@@ -70,6 +71,22 @@ impl Language for Browser {
       .split('\n')
       .filter_map(|line| FAILED.captures(line).map(|found| found[1].to_owned()))
       .collect()
+  }
+
+  fn named_tests(&self, command: &[String], dir: &Path) -> Option<NamedTests> {
+    Bun.named_tests(command, dir)
+  }
+
+  fn times_whole_files(&self, command: &[String]) -> bool {
+    Bun.times_whole_files(command)
+  }
+
+  fn timed_command(&self, command: &[String], report: &Path) -> Option<Vec<String>> {
+    Bun.timed_command(command, report)
+  }
+
+  fn reported_files(&self, report: &str) -> Vec<ReportedFile> {
+    Bun.reported_files(report)
   }
 
   // A browser test file is a `bun test` file, run as bun runs it, from where bun's configuration stands.

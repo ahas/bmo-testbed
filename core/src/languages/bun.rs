@@ -3,11 +3,15 @@
 //! browser file is the browser language's.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{Language, Tally, Widened, names_flag, pattern, sum_of};
+use super::{
+  AtOnce, Language, NamedTests, ReportedFile, Tally, Widened, names_flag, names_option, pattern,
+  program_words, sum_of,
+};
 
 pub struct Bun;
 
@@ -25,6 +29,32 @@ const VALUED: [&str; 11] = [
   "--max-concurrency",
   "--shard",
 ];
+
+// The options under which a file's run is not the whole file once: they choose some of its tests, repeat or
+// split them, slow them down, never end, or run from another folder.
+const PARTIAL: [&str; 9] = [
+  "--test-name-pattern",
+  "--rerun-each",
+  "--shard",
+  "--coverage",
+  "--watch",
+  "--hot",
+  "--only",
+  "--changed",
+  "--cwd",
+];
+
+// The words of a `bun test` after `test`; none for any other command.
+fn test_words(command: &[String]) -> Option<Vec<String>> {
+  let (program, mut args) = program_words(command)?;
+
+  (program == "bun" && args.first().map(String::as_str) == Some("test")).then(|| args.split_off(1))
+}
+
+// bun reads `-t` with its value joined to it too.
+fn partial(words: &[String]) -> bool {
+  names_option(words, &PARTIAL) || words.iter().any(|word| word.starts_with("-t"))
+}
 
 /// The paths a `bun test` names, past its options and their values.
 pub(crate) fn test_paths(args: &[String]) -> Vec<&String> {
@@ -146,6 +176,73 @@ impl Language for Bun {
     let errors = sum_of(output, &ERRORS).unwrap_or(0);
 
     if given == counted && errors == 0 { files } else { Vec::new() }
+  }
+
+  fn named_tests(&self, command: &[String], dir: &Path) -> Option<NamedTests> {
+    let words = test_words(command).filter(|words| !partial(words))?;
+    let mut files: Vec<String> = Vec::new();
+
+    for path in test_paths(&words) {
+      if !dir.join(path).is_file() {
+        return None;
+      }
+
+      if !files.contains(path) {
+        files.push(path.clone());
+      }
+    }
+
+    let at_once = words.iter().fold(AtOnce::One, |at_once, word| match word.strip_prefix("--parallel") {
+      Some("") => AtOnce::Unnamed,
+      Some(value) => value
+        .strip_prefix('=')
+        .and_then(|count| count.parse().ok())
+        .map_or(at_once, AtOnce::Named),
+      None => at_once,
+    });
+
+    (!files.is_empty()).then_some(NamedTests { files, at_once })
+  }
+
+  fn times_whole_files(&self, command: &[String]) -> bool {
+    test_words(command).is_some_and(|words| !partial(&words))
+  }
+
+  fn timed_command(&self, command: &[String], report: &Path) -> Option<Vec<String>> {
+    let words = test_words(command)?;
+
+    if !self.times_whole_files(command) || names_option(&words, &["--reporter", "--reporter-outfile"]) {
+      return None;
+    }
+
+    let mut timed = command.to_vec();
+    let after_test = command.len() - words.len();
+
+    timed.splice(
+      after_test..after_test,
+      ["--reporter=junit".to_owned(), format!("--reporter-outfile={}", report.display())],
+    );
+    Some(timed)
+  }
+
+  // The outermost suite of each file holds its whole time, its loading included.
+  fn reported_files(&self, report: &str) -> Vec<ReportedFile> {
+    let Ok(document) = roxmltree::Document::parse(report) else { return Vec::new() };
+
+    document
+      .root_element()
+      .children()
+      .filter(|node| node.has_tag_name("testsuite"))
+      .filter_map(|suite| {
+        let count = |name: &str| suite.attribute(name).and_then(|value| value.parse::<u64>().ok());
+        let whole = count("failures") == Some(0) && count("skipped")? < count("tests")?;
+
+        Some(ReportedFile {
+          file: suite.attribute("file")?.to_owned(),
+          seconds: suite.attribute("time").and_then(|time| time.parse().ok()).filter(|_| whole),
+        })
+      })
+      .collect()
   }
 
   fn test_naming(&self) -> &'static [&'static str] {

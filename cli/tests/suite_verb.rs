@@ -164,6 +164,7 @@ fn a_run_whose_turn_does_not_come_runs_nothing() {
   let lock = dir.path().join("testbed.lock");
   let holder = take_turn(&TurnAsk {
     command: "the close".to_owned(),
+    invocation: None,
     lane: Lane::Wide,
     say: &|_| {},
     path: Some(lock.clone()),

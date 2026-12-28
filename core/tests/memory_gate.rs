@@ -106,6 +106,7 @@ fn holding_memory() -> Child {
 fn turn(lock: &Path, env: Env, checkout: &str) -> TestbedTurn {
   take_turn(&TurnAsk {
     command: "a check".to_owned(),
+    invocation: None,
     lane: Lane::Wide,
     say: &|_| {},
     path: Some(lock.to_path_buf()),
@@ -317,6 +318,7 @@ impl Lines {
     std::thread::spawn(move || {
       take_turn(&TurnAsk {
         command: command.to_owned(),
+        invocation: None,
         lane: Lane::Wide,
         say: &|_| {},
         path: None,

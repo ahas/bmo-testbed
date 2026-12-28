@@ -80,6 +80,8 @@ percent-encoding = "2.3.2"
 regex = "1.11.1"
 # The harness plugin's MCP server, on standard input and output.
 rmcp = { version = "3.5.0", default-features = false, features = ["server", "transport-io"] }
+# A runner's JUnit time report, read for each test file's seconds.
+roxmltree = "0.21.1"
 # The record, one SQLite file every verb writes and the service reads, on the SQLite sqlx builds too.
 rusqlite = { version = "0.32.1", features = ["bundled"] }
 # The JSON Schemas of the members, the tools' inputs and outputs and the OpenAPI document.

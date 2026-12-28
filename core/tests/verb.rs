@@ -96,6 +96,7 @@ fn placed(env: &Env) -> PlaceAsk<'_> {
     cwd: std::env::temp_dir(),
     env,
     turn: None,
+    invocation: None,
     begun: None,
   }
 }

@@ -13,7 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::declaration::{Repository, Test, glob_matches};
-use bmo_testbed_core::languages::{Cargo, Language, run_folder};
+use bmo_testbed_core::file_runs::{FileRecords, FileSeconds};
+use bmo_testbed_core::languages::{Cargo, LANGUAGES, Language, run_folder};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::queue::now_ms;
@@ -445,6 +446,7 @@ pub fn run_saying(repo: &Repository, ask: &SuiteAsk, heard: &(dyn Fn(&str) + Syn
   let turn = turn::take_turn_moving(
     &TurnAsk {
       command: turn_command.clone(),
+      invocation: None,
       lane: Lane::Wide,
       say,
       path: None,
@@ -772,6 +774,27 @@ fn run_held(
   let ran_once_more: Mutex<Vec<UnitOnceMore>> = Mutex::new(Vec::new());
   // The tests the units skipped, by the counts their own output gives.
   let skipped = AtomicU64::new(0);
+  // What each test file that passed took, kept once the sweep has ended.
+  let file_seconds: Mutex<Vec<FileSeconds>> = Mutex::new(Vec::new());
+  let time_of = |file: &String, command: &UnitCommand, ran: &UnitRun| {
+    let tested = !units.project_units.contains_key(file)
+      && !units.tool_units.contains_key(file)
+      && !units.crate_units.contains_key(file);
+    let line: Vec<String> =
+      std::iter::once(command.program.clone()).chain(command.args.iter().cloned()).collect();
+
+    if tested
+      && ran.code == 0
+      && tally_of(&ran.output).pass > 0
+      && LANGUAGES.iter().any(|one| one.times_whole_files(&line))
+      && let Ok(mut file_seconds) = file_seconds.lock()
+    {
+      file_seconds.push(FileSeconds {
+        file: file.clone(),
+        seconds: ran.seconds,
+      });
+    }
+  };
   let file_run = |file: &String| -> i32 {
     let no_check = match (units.project_units.get(file), units.tool_units.get(file)) {
       (Some(project), _) if !project.check => {
@@ -796,10 +819,13 @@ fn run_held(
       return 1;
     }
 
-    let ran = run_unit(&UnitCommand {
+    let unit = UnitCommand {
       silence,
       ..commands.unit_command(file)
-    });
+    };
+    let ran = run_unit(&unit);
+
+    time_of(file, &unit, &ran);
 
     if ran.code == 0 || !ask.again {
       skipped.fetch_add(tally_of(&ran.output).skip, Ordering::Relaxed);
@@ -817,7 +843,10 @@ fn run_held(
       fill_marks(&SUITE.again.once_more, &[("mark", &SUITE.lines.mark), ("unit", file), ("what", &what)])
     ));
 
-    let second = run_unit(&UnitCommand { silence, ..command });
+    let unit = UnitCommand { silence, ..command };
+    let second = run_unit(&unit);
+
+    time_of(file, &unit, &second);
 
     skipped.fetch_add(tally_of(&second.output).skip, Ordering::Relaxed);
     say(&unit_account(file, &second));
@@ -858,6 +887,12 @@ fn run_held(
     },
     &file_run,
   );
+  if let Some(records) = FileRecords::of(env, root)
+    && let Ok(file_seconds) = file_seconds.lock()
+  {
+    records.keep(&file_seconds, None, true);
+  }
+
   let failed: Vec<&str> = files
     .iter()
     .zip(&codes)

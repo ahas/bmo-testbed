@@ -126,12 +126,15 @@ pass_seconds = 120
 
 # What keeps a command short: the seats of its own such commands run in, and the longest one of its kept runs
 # may have run, in seconds, a type check's runs having seconds of their own, and the most memory one may have
-# held, in gigabytes.
+# held, in gigabytes. A command never run is judged by its test files: each keeps its last `kept_file_runs`
+# runs, its time the longest of the last `recent_file_runs` and its memory the largest of as many runs alone.
 [short_runs]
 seats = 2
 seconds = 10
 type_check_seconds = 20
 gigabytes = 2
+kept_file_runs = 10
+recent_file_runs = 3
 
 [waiting]
 # Said every half minute while a {command} waits for {lane}, {seconds} so far, {ahead} standing ahead of

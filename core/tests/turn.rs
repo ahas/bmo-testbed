@@ -10,14 +10,16 @@ use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::file_runs::{FileRecords, FileSeconds};
 use bmo_testbed_core::memory_gate::PeakRecord;
-use bmo_testbed_core::placement::{LOADED_VARIABLE, lane_fill};
+use bmo_testbed_core::placement::{LOADED_VARIABLE, PlaceAsk, lane_fill, takes_short_run};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::own_process_mark;
 use bmo_testbed_core::queue::{
   HeldSeats, LockWait, Rank, SeatWait, Spare, WaitOn, now_ms, queue_tickets, take_lock, take_seats,
 };
+use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
   Env, FRONT_VARIABLE, HELD_VARIABLE, Lane, Race, SEAT_FREE_VARIABLE, SEATS_VARIABLE, Seats, Side,
@@ -135,6 +137,7 @@ fn ask(lock: &Path, mut env: Env) -> TurnAsk<'static> {
 
   TurnAsk {
     command: "a check".to_owned(),
+    invocation: None,
     lane: Lane::Wide,
     say: &|_| {},
     path: Some(lock.to_path_buf()),
@@ -786,6 +789,7 @@ fn kept(env: &Env, checkout: &str, command: &str, seconds: u64, peak: Option<u64
 fn of_command(lock: &Path, env: Env, checkout: &str, command: &str) -> TurnAsk<'static> {
   TurnAsk {
     command: command.to_owned(),
+    invocation: None,
     checkout: checkout.to_owned(),
     path: None,
     ..ask(lock, env)
@@ -829,6 +833,104 @@ fn a_short_command_has_a_seat_at_once_while_the_wide_lane_is_full_and_waited_for
   drop((quick, first));
   assert!(waiter.join().unwrap().had());
   drop(second);
+}
+
+// A turn of `bun test` over `files` of the checkout, a command never run before.
+fn of_files(lock: &Path, env: &Env, checkout: &str, words: &[&str]) -> TurnAsk<'static> {
+  let words: Vec<String> = ["bun", "test"].iter().chain(words).map(|word| (*word).to_owned()).collect();
+
+  TurnAsk {
+    invocation: Some(Invocation {
+      words: words.clone(),
+      dir: PathBuf::from(checkout),
+    }),
+    ..of_command(lock, env.clone(), checkout, &words.join(" "))
+  }
+}
+
+// One kept run of each file alone, its seconds and its peak.
+fn known_files(env: &Env, checkout: &str, files: &[(&str, f64, u64)]) {
+  let records = FileRecords::of(env, Path::new(checkout)).unwrap();
+
+  for (file, seconds, bytes) in files {
+    std::fs::write(Path::new(checkout).join(file), "").unwrap();
+
+    let one = FileSeconds {
+      file: (*file).to_owned(),
+      seconds: *seconds,
+    };
+
+    records.keep(&[one], Some(*bytes), true);
+  }
+}
+
+#[test]
+fn a_command_never_run_is_short_by_the_files_it_names() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let mut env = machine(&lock, 1);
+  let checkout = repository(dir.path());
+
+  env.insert(LOADED_VARIABLE.to_owned(), "1000000".to_owned());
+  known_files(&env, &checkout, &[("a.test.ts", 4.0, 100), ("b.test.ts", 5.0, 200)]);
+
+  let full = take_turn(&ask(&lock, env.clone()));
+  let waiter = aside(&lock, env.clone());
+
+  until("the waiter's ticket", || queue_tickets(&lock).len() == 2);
+
+  let new = of_files(&lock, &env, &checkout, &["a.test.ts", "./b.test.ts"]);
+
+  assert!(takes_short_run(&PlaceAsk {
+    command: &new.invocation.as_ref().unwrap().words,
+    adapter: None,
+    lane: Lane::Wide,
+    cwd: PathBuf::from(&checkout),
+    env: &env,
+    turn: Some(&new.command),
+    invocation: new.invocation.as_ref(),
+    begun: None,
+  }));
+
+  let turn = take_turn(&new);
+  let holders = read_queue(&short_lock_path(&env)).holders;
+
+  assert_eq!(
+    holders.iter().map(|one| (one.short, one.expected_bytes)).collect::<Vec<_>>(),
+    [(true, Some(200))]
+  );
+  drop((turn, full));
+  assert!(waiter.join().unwrap().had());
+}
+
+#[test]
+fn files_unknown_long_or_large_together_and_a_command_s_own_long_run_stand_in_the_wide_lane() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let env = machine(&lock, 1);
+  let checkout = repository(dir.path());
+  let half = LANES.short_runs.gigabytes << 29;
+
+  known_files(
+    &env,
+    &checkout,
+    &[("a.test.ts", 6.0, half + 1), ("b.test.ts", 6.0, half + 1), ("c.test.ts", 1.0, 100)],
+  );
+  std::fs::write(Path::new(&checkout).join("new.test.ts"), "").unwrap();
+  kept(&env, &checkout, "bun test c.test.ts", LANES.short_runs.seconds + 1, None);
+
+  let stands_short = |words: &[&str]| {
+    let turn = take_turn(&of_files(&lock, &env, &checkout, words));
+
+    assert!(turn.had());
+    !read_queue(&short_lock_path(&env)).holders.is_empty()
+  };
+
+  assert!(stands_short(&["a.test.ts"]));
+  assert!(!stands_short(&["a.test.ts", "new.test.ts"]), "a file never run");
+  assert!(!stands_short(&["a.test.ts", "b.test.ts"]), "too long one after another");
+  assert!(!stands_short(&["--parallel=2", "a.test.ts", "b.test.ts"]), "too large side by side");
+  assert!(!stands_short(&["c.test.ts"]), "its own kept run was long");
 }
 
 #[test]
@@ -1202,6 +1304,7 @@ fn named(lock: &Path, env: Env, command: &str) -> JoinHandle<TestbedTurn> {
   std::thread::spawn(move || {
     take_turn(&TurnAsk {
       command,
+      invocation: None,
       ..ask(&lock, env)
     })
   })

@@ -95,6 +95,7 @@ pub fn suite(args: SuiteArgs) -> u8 {
       cwd: std::env::current_dir().unwrap_or_default(),
       env: &env,
       turn: None,
+      invocation: None,
       begun: None,
     };
 

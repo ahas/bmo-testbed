@@ -63,6 +63,7 @@ pub fn cargo(words: &[String]) -> u8 {
       cwd: root.clone(),
       env: &env,
       turn: Some(&turn),
+      invocation: None,
       begun: None,
     };
 

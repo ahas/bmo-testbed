@@ -179,6 +179,7 @@ fn the_status_names_the_holder_of_each_seat_held() {
   let seat = |command: &str| {
     take_turn(&TurnAsk {
       command: command.to_owned(),
+      invocation: None,
       lane: Lane::Wide,
       say: &|_| {},
       path: Some(dir.path().join("testbed.lock")),
@@ -249,6 +250,7 @@ fn the_status_says_by_its_code_whether_the_machine_takes_a_wide_run_and_why_not(
 
   let held = take_turn(&TurnAsk {
     command: "a check".to_owned(),
+    invocation: None,
     lane: Lane::Wide,
     say: &|_| {},
     path: Some(dir.path().join("testbed.lock")),

@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::file_runs::FileRecords;
 use bmo_testbed_core::languages::{LANGUAGES, Language, PLAIN, Tally};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -28,6 +29,7 @@ fn ask<'a>(dir: &Path, command: &[&str], languages: &'a [&'static dyn Language])
     cwd: dir.to_path_buf(),
     turn: TurnAsk {
       command: command.join(" "),
+      invocation: None,
       lane: Lane::Wide,
       say: &quiet,
       path: Some(dir.join("testbed.lock")),
@@ -164,4 +166,39 @@ fn nothing_runs_where_the_turn_does_not_come_and_it_says_so() {
   assert_eq!(result.exit_code(), NOT_RUN_EXIT_CODE);
 
   drop(holder);
+}
+
+// A stand-in `bun` in `dir`, which writes `report` where it is asked for one, says what ran and ends on 3.
+fn fake_bun(dir: &Path, report: &str) -> String {
+  use std::os::unix::fs::PermissionsExt as _;
+
+  let bun = dir.join("bun");
+  let script = format!(
+    "#!/bin/sh\nfor word; do case $word in --reporter-outfile=*) printf '%s' '{report}' > \"${{word#*=}}\";; \
+     esac; done\necho ran\nexit 3\n"
+  );
+
+  std::fs::write(&bun, script).unwrap();
+  std::fs::set_permissions(&bun, std::fs::Permissions::from_mode(0o755)).unwrap();
+  std::fs::write(dir.join("testbed.toml"), "testbed = 0\nname = \"sample\"\n").unwrap();
+  std::fs::write(dir.join("a.test.ts"), "").unwrap();
+  bun.to_string_lossy().into_owned()
+}
+
+#[test]
+fn a_test_run_s_report_is_kept_by_file_and_a_run_that_writes_none_keeps_nothing() {
+  let report = r#"<testsuites><testsuite file="a.test.ts" tests="1" failures="0" skipped="0" time="1.5"/></testsuites>"#;
+
+  for (written, known) in [(report, Some(1.5)), ("", None)] {
+    let dir = tempfile::tempdir().unwrap();
+    let bun = fake_bun(dir.path(), written);
+    let asked = ask(dir.path(), &[&bun, "test", "a.test.ts"], &LANGUAGES);
+    let result = run(&asked);
+    let records = FileRecords::of(&asked.turn.env, dir.path()).unwrap();
+
+    assert_eq!(result.code, Some(3));
+    assert_eq!(std::fs::read_to_string(result.log.as_ref().unwrap()).unwrap(), "ran\n");
+    assert_eq!(records.known("a.test.ts").map(|file| file.seconds), known);
+    assert_eq!(std::fs::read_dir(dir.path().join("testbed/reports")).unwrap().count(), 0);
+  }
 }

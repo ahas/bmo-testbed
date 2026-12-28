@@ -205,6 +205,7 @@ fn the_placed_run_is_running_once_the_far_side_says_its_turn_came() {
       cwd: dir.clone(),
       env: &env,
       turn: None,
+      invocation: None,
       begun: None,
     },
     &dir,
@@ -619,6 +620,7 @@ fn a_run_this_side_wins_first_is_let_go_there_without_running() {
   // The one seat there held, so the run waits in the line there.
   let holder = take_turn(&TurnAsk {
     command: "a holder there".to_owned(),
+    invocation: None,
     lane: Lane::Wide,
     say: &|_| {},
     path: Some(far.clone()),
@@ -664,6 +666,7 @@ fn a_run_that_ends_there_before_its_turn_is_still_run_here() {
 
   let here = TurnAsk {
     command: "a check here".to_owned(),
+    invocation: None,
     lane: Lane::Wide,
     say: &|_| {},
     path: Some(dir.join("testbed.lock")),

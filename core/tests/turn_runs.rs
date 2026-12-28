@@ -24,6 +24,7 @@ fn a_turn_too_short_to_be_measured_is_kept_and_another_checkout_of_its_repositor
 
   let turn = take_turn(&TurnAsk {
     command: "a check".to_owned(),
+    invocation: None,
     lane: Lane::Wide,
     say: &|_| {},
     path: Some(dir.path().join("testbed.lock")),

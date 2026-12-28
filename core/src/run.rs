@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Instant, SystemTime};
 
+use crate::file_runs::TimeReport;
 use crate::languages::{Language, PLAIN, Tally, failures_of_log, tally_of_log};
 use crate::logs::{prune_logs, run_stamp};
 use crate::missing::{machine_name, missing_line, push_line, unstarted_line};
@@ -212,7 +213,9 @@ pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, St
   let env = &ask.turn.env;
   let width = turn.width(lane_width(ask.turn.lane, env, machine_threads()));
   let widened = ask.language.widen(&ask.command, width);
-  let Some((program, args)) = widened.command.split_first() else {
+  let timing = TimeReport::of(env, &ask.cwd, &widened.command);
+  let command = timing.as_ref().map_or(widened.command.as_slice(), TimeReport::command);
+  let Some((program, args)) = command.split_first() else {
     tell_ended(RunVerdict::NotRun, None);
     return Ok(not_run());
   };
@@ -241,6 +244,11 @@ pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, St
   }
 
   let waited = watch.wait(&mut child, &ask.turn.command);
+
+  if let Some(timing) = timing {
+    timing.keep(turn.peak_bytes());
+  }
+
   let code = waited.code();
   let mut text = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
 

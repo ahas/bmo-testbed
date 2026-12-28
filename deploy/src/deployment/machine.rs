@@ -100,6 +100,7 @@ impl DeployHands for Machine {
     let turn = ask.lane.map(|lane| {
       take_turn(&TurnAsk {
         command: ask.id.clone(),
+        invocation: None,
         lane,
         say: &say,
         path: None,

@@ -381,6 +381,7 @@ impl<'a> WideStretch<'a> {
 
     let turn = turn::take_lane_turn(&TurnAsk {
       command: CLOSE_LINE.stretch.command.clone(),
+      invocation: None,
       lane: Lane::Wide,
       say: self.say,
       path: self.path.clone(),

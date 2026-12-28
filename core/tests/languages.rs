@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use bmo_testbed_core::languages::{
-  Browser, Bun, Cargo, FrontEnd, LANGUAGES, Language, Node, PLAIN, Tally, TestProgress,
-  cargo_named_component, cargo_placeable, failures_of_log, language_for, program_words, run_folder,
-  tally_of_log,
+  AtOnce, Browser, Bun, Cargo, FrontEnd, LANGUAGES, Language, NamedTests, Node, PLAIN, Tally, TestProgress,
+  cargo_named_component, cargo_placeable, failures_of_log, language_for, named_tests_of, program_words,
+  run_folder, tally_of_log, timed_command_of,
 };
 use bmo_testbed_core::policy::lanes::LANES;
 
@@ -643,4 +643,86 @@ fn the_runners_own_times_are_summed_and_an_output_naming_none_has_none() {
   assert_eq!(Cargo.test_seconds(&bun), None);
   assert_eq!(Bun.test_seconds(&cargo), None);
   assert_eq!(Node.test_seconds(&bun), None);
+}
+
+#[test]
+fn a_time_report_gives_each_whole_file_its_outermost_suite_s_seconds() {
+  let report = r#"<testsuites time="9">
+    <testsuite name="a.test.ts" file="a.test.ts" tests="2" failures="0" skipped="1" time="1.5">
+      <testsuite name="in" file="a.test.ts" tests="2" failures="0" skipped="1" time="0.2"/>
+    </testsuite>
+    <testsuite file="sub/skipped.test.ts" tests="2" failures="0" skipped="2" time="0.1"/>
+    <testsuite file="failed.test.ts" tests="1" failures="1" skipped="0" time="0.1"/>
+  </testsuites>"#;
+  let read: Vec<(String, Option<f64>)> =
+    Bun.reported_files(report).into_iter().map(|one| (one.file, one.seconds)).collect();
+
+  assert_eq!(
+    read,
+    [
+      ("a.test.ts".to_owned(), Some(1.5)),
+      ("sub/skipped.test.ts".to_owned(), None),
+      ("failed.test.ts".to_owned(), None)
+    ]
+  );
+  assert!(Bun.reported_files("<testsuites").is_empty());
+}
+
+#[test]
+fn only_a_run_of_whole_files_that_exist_is_known_by_its_files() {
+  let dir = tempfile::tempdir().unwrap();
+
+  std::fs::create_dir_all(dir.path().join("tests/browser")).unwrap();
+
+  for file in ["a.test.ts", "tests/browser/b.test.ts"] {
+    std::fs::write(dir.path().join(file), "").unwrap();
+  }
+
+  let named = |command: &[&str]| named_tests_of(&LANGUAGES, &words(command), dir.path());
+
+  assert_eq!(
+    named(&["env", "A=1", "bun", "test", "--timeout", "0", "a.test.ts", "tests/browser/b.test.ts"]),
+    Some(NamedTests {
+      files: words(&["a.test.ts", "tests/browser/b.test.ts"]),
+      at_once: AtOnce::One,
+    })
+  );
+  assert_eq!(named(&["bun", "test", "--parallel=3", "a.test.ts"]).unwrap().at_once, AtOnce::Named(3));
+
+  for unknown in [
+    &["bun", "test"][..],
+    &["bun", "test", "tests"],
+    &["bun", "test", "a.test.ts", "gone.test.ts"],
+    &["bun", "test", "-t", "adds", "a.test.ts"],
+    &["bun", "test", "--test-name-pattern=adds", "a.test.ts"],
+    &["bun", "test", "--rerun-each", "3", "a.test.ts"],
+    &["bun", "test", "--shard=1/2", "a.test.ts"],
+    &["bun", "test", "--coverage", "a.test.ts"],
+    &["bun", "test", "--watch", "a.test.ts"],
+    &["bun", "run", "test"],
+  ] {
+    assert_eq!(named(unknown), None, "{unknown:?}");
+  }
+}
+
+#[test]
+fn a_time_report_is_asked_for_only_where_the_caller_chose_none_and_the_files_run_whole() {
+  let asked = |command: &[&str]| {
+    timed_command_of(&LANGUAGES, &words(command), Path::new("/r.xml")).map(|(_, command)| command)
+  };
+
+  assert_eq!(
+    asked(&["bun", "test", "--parallel", "tests"]),
+    Some(words(&[
+      "bun",
+      "test",
+      "--reporter=junit",
+      "--reporter-outfile=/r.xml",
+      "--parallel",
+      "tests"
+    ]))
+  );
+  assert_eq!(asked(&["bun", "test", "--reporter=dots", "a.test.ts"]), None);
+  assert_eq!(asked(&["bun", "test", "-t", "adds", "a.test.ts"]), None);
+  assert_eq!(asked(&["cargo", "test"]), None);
 }

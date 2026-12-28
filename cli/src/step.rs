@@ -4,6 +4,7 @@
 use bmo_testbed_core::placement::{PlaceAsk, runs_here};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::verbs::VERBS;
+use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, process_env, record_turn_times};
 use bmo_testbed_suite::check::{DATABASE_VARIABLE, step_words};
@@ -41,6 +42,10 @@ pub fn step(args: StepArgs) -> u8 {
   let words: Vec<String> =
     std::iter::once(BINARY.to_owned()).chain(step_words(&step, &args.name, lane)).collect();
   let movable = !names_this_machine(&step, &env);
+  let invocation = Invocation {
+    words: step.command.clone(),
+    dir: root.join(&step.dir),
+  };
   let mut done: Option<TimedRun> = None;
   let mut here = |race: &Race| {
     if args.database {
@@ -68,6 +73,7 @@ pub fn step(args: StepArgs) -> u8 {
         cwd: root.clone(),
         env: &env,
         turn: Some(&args.name),
+        invocation: Some(&invocation),
         begun: None,
       };
 

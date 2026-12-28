@@ -7,12 +7,14 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use bmo_testbed_core::declaration::{self, Repository, glob_matches};
+use bmo_testbed_core::file_runs::TimeReport;
 use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, gigabytes, run_in_turn};
 use bmo_testbed_core::missing::{machine_name, missing_line, push_line, unstarted_line};
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::static_check::STATIC_CHECK;
+use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
@@ -692,7 +694,19 @@ pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race
   let Some(lane) = step.lane else {
     let silence = step.watched.then(|| Silence::at(root));
 
-    return run_fenced(&step.id, &step.command, &cwd, &step.env, silence, stop);
+    let mut env = process_env();
+
+    env.extend(step.env.iter().cloned());
+
+    let timing = TimeReport::of(&env, &cwd, &step.command);
+    let command = timing.as_ref().map_or(step.command.as_slice(), TimeReport::command);
+    let done = run_fenced(&step.id, command, &cwd, &step.env, silence, stop);
+
+    if let Some(timing) = timing {
+      timing.keep(None);
+    }
+
+    return done;
   };
   let silence = Silence::at(root);
   let fence = StepFence::open_for(&step.id);
@@ -708,7 +722,17 @@ pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race
         silence: Some(silence),
         stop,
       };
-      let done = output_of(&step.command, &cwd, &step.env, times, held, watched, joined);
+      let mut env = process_env();
+
+      env.extend(step.env.iter().cloned());
+
+      let timing = TimeReport::of(&env, &cwd, &step.command);
+      let command = timing.as_ref().map_or(step.command.as_slice(), TimeReport::command);
+      let done = output_of(command, &cwd, &step.env, times, held, watched, joined);
+
+      if let Some(timing) = timing {
+        timing.keep(turn.peak_bytes());
+      }
 
       output.push_str(&done.output);
       signal = done.end.signal;
@@ -726,6 +750,10 @@ pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race
     let mut hands =
       MachineHands::new(step.id.clone(), lane, root.to_string_lossy().into_owned(), env, &mut start);
 
+    hands.invocation = Some(Invocation {
+      words: step.command.clone(),
+      dir: cwd.clone(),
+    });
     hands.command_fence = fence.as_ref().map(|fence| fence.group.clone());
     hands.stop = stop.clone();
     hands.race = race.clone();

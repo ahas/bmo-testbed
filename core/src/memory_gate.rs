@@ -5,7 +5,8 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -66,6 +67,8 @@ static SEATS_HELD: AtomicUsize = AtomicUsize::new(0);
 /// seat among this process's own whether or not there is a record to keep.
 pub(crate) struct Measuring {
   watch: Option<(mpsc::Sender<()>, JoinHandle<()>)>,
+  // The largest sum seen so far, 0 before the first.
+  peak: Arc<AtomicU64>,
 }
 
 impl Measuring {
@@ -75,23 +78,25 @@ impl Measuring {
 
     // SAFETY: asks for the calling thread's own number.
     let thread = unsafe { libc::gettid() };
+    let peak = Arc::new(AtomicU64::new(0));
     let watch = record.map(|record| {
+      let seen = Arc::clone(&peak);
       let (stop, stopped) = mpsc::channel::<()>();
       let watcher = std::thread::spawn(move || {
         let look = Duration::from_secs(LANES.memory_gate.look_seconds);
-        let mut peak = None;
-
         loop {
           let ended = stopped.recv_timeout(look) != Err(RecvTimeoutError::Timeout);
 
-          peak = peak.max(held_bytes(thread));
+          seen.fetch_max(held_bytes(thread).unwrap_or(0), Ordering::Relaxed);
 
           if ended {
             break;
           }
         }
 
-        if let Some(peak) = peak {
+        let peak = seen.load(Ordering::Relaxed);
+
+        if peak > 0 {
           record.keep(peak);
         }
       });
@@ -99,7 +104,12 @@ impl Measuring {
       (stop, watcher)
     });
 
-    Self { watch }
+    Self { watch, peak }
+  }
+
+  /// The largest the seat's command was seen to hold; none before a look found one.
+  pub(crate) fn peak(&self) -> Option<u64> {
+    Some(self.peak.load(Ordering::Relaxed)).filter(|peak| *peak > 0)
   }
 }
 

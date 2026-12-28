@@ -7,6 +7,7 @@ use super::*;
 pub(super) fn holding(lock: &Path, lane: Lane) -> TestbedTurn {
   take_lane_turn(&TurnAsk {
     command: "a holder".to_owned(),
+    invocation: None,
     lane,
     say: &|_| {},
     path: None,

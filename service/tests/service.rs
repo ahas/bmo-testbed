@@ -248,6 +248,7 @@ async fn the_lanes_answer_as_they_stand_and_a_change_is_an_event() {
   let env = rooted(served.dir.path(), [("BMO_TESTBED_SCOPE".to_owned(), "scope-9".to_owned())]);
   let turn = take_turn(&TurnAsk {
     command: "a check".to_owned(),
+    invocation: None,
     lane: Lane::Wide,
     say: &|_| {},
     path: Some(lock),
@@ -304,6 +305,7 @@ async fn a_run_placed_elsewhere_answers_in_its_lanes_placed_runs() {
       cwd: "/checkout".into(),
       env: &env,
       turn: None,
+      invocation: None,
       begun: None,
     },
     std::path::Path::new("/checkout"),
@@ -390,6 +392,7 @@ async fn a_lane_change_the_record_could_not_take_is_written_by_the_next_look() {
 
   let turn = take_turn(&TurnAsk {
     command: "a check".to_owned(),
+    invocation: None,
     lane: Lane::Wide,
     say: &|_| {},
     path: Some(lock),

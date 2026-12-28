@@ -26,6 +26,7 @@ use crate::process::{own_process_mark, process_alive, process_named};
 use crate::queue::{
   HeldSeats, LockWait, Look, Rank, SeatWait, Spare, holder_record_path, now_ms, queue_tickets, take_seats,
 };
+use crate::short_run::{Invocation, expectation};
 use crate::stop::Stop;
 use crate::turn_runs::{Timing, TurnRuns};
 
@@ -518,6 +519,8 @@ pub fn stands_next(env: &Env) -> bool {
 pub struct TurnAsk<'a> {
   /// The command, as the line names it.
   pub command: String,
+  /// The words the turn runs and the folder they run in, where their test files may show them to be short.
+  pub invocation: Option<Invocation>,
   pub lane: Lane,
   pub say: &'a dyn Fn(&str),
   /// The lock, for a test; the lane's own otherwise.
@@ -584,7 +587,7 @@ pub struct Holding {
   seats: Seats,
   // Both dropped before the seats, so the turn and its peak are kept before the next taker asks.
   _timing: Option<Box<Timing>>,
-  _measuring: Measuring,
+  measuring: Measuring,
   _seats: HeldSeats,
   watching: Option<Arc<AtomicBool>>,
 }
@@ -625,6 +628,14 @@ impl TestbedTurn {
       Self::Inside { seats } => seats.width(lane_width),
       Self::Own { held, .. } => held.seats.width(lane_width),
       Self::Queued { .. } | Self::Moved { .. } => lane_width,
+    }
+  }
+
+  /// The largest the command held, as far as it was seen; none inside a caller's turn.
+  pub fn peak_bytes(&self) -> Option<u64> {
+    match self {
+      Self::Own { held, .. } => held.measuring.peak(),
+      _ => None,
     }
   }
 
@@ -840,13 +851,10 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   let notice = ask.notice_seconds.unwrap_or(LANES.numbers.notice_seconds as f64);
   let me = i64::from(std::process::id());
   let key = CommandKey::of(env, &ask.checkout, &ask.command);
-  let peaks = key.as_ref().map(PeakRecord::keyed);
-  let short = may_be_short
-    && !front
-    && key
-      .as_ref()
-      .zip(peaks.as_ref())
-      .is_some_and(|(key, peaks)| short_command(&ask.command, &TurnRuns::keyed(key), peaks));
+  let may_be_short = may_be_short && !front;
+  let invocation = ask.invocation.as_ref().filter(|_| may_be_short);
+  let expected = key.as_ref().map(|key| expectation(env, ask.lane, key, &ask.command, invocation));
+  let short = may_be_short && expected.is_some_and(|expected| expected.short);
   // The line stood in; a turn's share of the width stays that of one seat of the lane asked for.
   let (line_path, line_seats, deployment_seat) = if short {
     let path = short_lock_path(env);
@@ -869,7 +877,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     front,
     next,
     short,
-    expected_bytes: peaks.as_ref().and_then(PeakRecord::expected_bytes),
+    expected_bytes: expected.and_then(|expected| expected.expected_bytes),
     why: None,
   };
   // The wait goes on until the turn comes; only a gone harness ends it, since nobody is left to run what it
@@ -1035,7 +1043,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
       _timing: key
         .as_ref()
         .map(|key| Box::new(Timing::start(TurnRuns::keyed(key), waited_seconds, short))),
-      _measuring: Measuring::start(peaks),
+      measuring: Measuring::start(key.as_ref().map(PeakRecord::keyed)),
       _seats: taken,
       watching: job.map(watch_harness),
     },

@@ -168,6 +168,7 @@ fn placed_change(
     cwd: called_from(),
     env,
     turn: None,
+    invocation: None,
     begun: None,
   })
 }
@@ -489,6 +490,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
         cwd: base.clone(),
         env,
         turn: None,
+        invocation: None,
         begun: None,
       },
       checkouts: &roots,
