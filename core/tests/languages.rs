@@ -352,6 +352,7 @@ fn node_claims_type_checks_and_front_end_builds_and_says_which_each_is() {
     "npm --prefix web run type-check",
     "yarn check:types",
     "pnpm -C client typecheck:web",
+    "pnpm -w typecheck",
   ] {
     assert_eq!(read(line), Some(FrontEnd::TypeCheck), "{line}");
   }
@@ -388,6 +389,7 @@ fn node_claims_type_checks_and_front_end_builds_and_says_which_each_is() {
     "vite build --watch",
     "bun run build --watch",
     "yarn typecheck -w",
+    "npm run typecheck -- -w",
     "bun --watch run build",
   ] {
     assert_eq!(read(line), None, "{line}");

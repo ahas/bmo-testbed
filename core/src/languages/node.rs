@@ -129,7 +129,8 @@ fn launched(args: &[String]) -> Option<FrontCall> {
   tool_call(tool, words)
 }
 
-// A package script whose name says it checks types or builds. npm's `-w` names a workspace.
+// A package script whose name says it checks types or builds. npm's `-w` names a workspace up to `--` and is the
+// script's own after it.
 fn script_call(program: &str, name: &str, words: &[String]) -> Option<FrontCall> {
   let kind = if TYPE_CHECK_SCRIPT.is_match(name) {
     FrontEnd::TypeCheck
@@ -138,14 +139,24 @@ fn script_call(program: &str, name: &str, words: &[String]) -> Option<FrontCall>
   } else {
     return None;
   };
-  let watch_options: &[&str] = if program == "npm" { &["--watch"] } else { &["--watch", "-w"] };
+  if program != "npm" {
+    return Some(call(kind, words, &["--watch", "-w"]));
+  }
 
-  Some(call(kind, words, watch_options))
+  let scripts_own = words.iter().position(|word| word == "--").map_or(&[][..], |at| &words[at..]);
+  let found = call(kind, words, &["--watch"]);
+
+  Some(FrontCall {
+    watches: found.watches || names_flag(scripts_own, "-w"),
+    ..found
+  })
 }
 
 // What a package manager starts: a script of the package, or a tool installed in it. `bun build` is bun's own.
 fn managed(program: &str, args: &[String]) -> Option<FrontCall> {
-  let (head, after) = first_word(args, &VALUED)?;
+  // Only npm's `-w` takes a value: pnpm's is a bare flag.
+  let valued: Vec<&str> = VALUED.into_iter().filter(|option| program == "npm" || *option != "-w").collect();
+  let (head, after) = first_word(args, &valued)?;
   let named = |name: &str, words: &[String]| {
     let tool = if program == "npm" { None } else { tool_call(name, words) };
 
@@ -154,7 +165,7 @@ fn managed(program: &str, args: &[String]) -> Option<FrontCall> {
 
   match (program, head) {
     (_, "run" | "run-script") => {
-      let (name, words) = first_word(after, &VALUED)?;
+      let (name, words) = first_word(after, &valued)?;
 
       named(name, words)
     }

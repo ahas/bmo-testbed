@@ -1,6 +1,6 @@
 //! The records kept for one command of one repository run in one folder of it, whatever checkout it runs in: where
-//! each stands, how it
-//! is written, and when one no run writes any more is taken away (docs/testbed.md, 「Memory」).
+//! each stands, how it is written, and when one no run writes any more is taken away (docs/testbed.md,
+//! 「Memory」).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
