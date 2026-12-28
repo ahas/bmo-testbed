@@ -465,8 +465,8 @@ flowchart TD
   here, never a run that fell back because the placed machine was away. A run that waits on both machines
   (below) is in this machine's line already: a placed machine that does not answer or cannot be made ready
   leaves it there.
-- **What can be placed:** a `run` of a heavy command, in either lane, a Bun test, a type check, a
-  package script or a browser test among them; a whole run of the suite; `test`, `check` and `clippy`
+- **What can be placed:** a `run` of a heavy command holding no front-end build, in either lane, a Bun
+  test, a type check, a package script or a browser test among them; a whole run of the suite; `test`, `check` and `clippy`
   through `bmo-testbed cargo`, which run there as the same verb of that machine's testbed; and the change
   check, `bmo-testbed check` with no part named, which, under an order not naming both machines, is placed
   whole and runs there as that machine's

@@ -67,7 +67,8 @@ bmo-testbed run [--narrow] [--adapter <name>] [--json] -- <command…>
   effect.
 - A command its kept runs show to be short waits for a short command's seat instead of the lane's
   (`docs/testbed.md`, 「The lanes」).
-- Placed first where the machine's placement sends it elsewhere (「Placement」), unless inside a held turn.
+- Placed first where the machine's placement sends it elsewhere (「Placement」), unless inside a held turn or
+  it holds a front-end build.
 - Where the caller names no `BMO_TEST_POSTGRES`, hands the command the address of the suite's own test
   server (`docs/suite.md`, 「The test database」): a repository declaring a test database has it stood up
   first, and where it does not stand says why on standard error and hands nothing; any other repository is

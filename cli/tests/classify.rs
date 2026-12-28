@@ -140,7 +140,7 @@ fn a_package_script_the_names_say_nothing_of_is_read_by_its_text_in_the_folder_i
   );
   manifest(
     &root.join("client"),
-    serde_json::json!({ "generate": "openapi-typescript api.json", "dev": "nuxi dev" }),
+    serde_json::json!({ "generate": "openapi-typescript api.json", "dev": "nuxi dev", "site": "astro build" }),
   );
   std::fs::create_dir_all(root.join("src")).unwrap();
 
@@ -150,6 +150,8 @@ fn a_package_script_the_names_say_nothing_of_is_read_by_its_text_in_the_folder_i
     ("bun run module", "bun run module"),
     ("npm run generate", "npm run generate"),
     ("bun run again", "bun run again"),
+    ("bun --cwd client run site", "bun --cwd client run site"),
+    ("bun run --cwd=client site", "bun run --cwd=client site"),
     ("cd src && yarn module", "yarn module"),
     ("cd client && bun run generate; cd .. && bun run generate", "bun run generate"),
     ("(cd client && bun run dev); bun run module", "bun run module"),
