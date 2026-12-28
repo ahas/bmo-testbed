@@ -20,8 +20,12 @@ use crate::boot::{HealthWatch, wait_for_health};
 use crate::deployment::{DeployPlaces, unit_files};
 use crate::hold::{HoldPace, HoldTeller, HoldWatch, urgent_of};
 use crate::line::{DeployTicket, FirstMark, RootTurn, mark_urgent_ahead};
+use crate::others::{Judging, Others};
 use crate::pack::version_parts;
 use crate::release::{flip, live_release, put_link, release_dir};
+use crate::restart_turn::{RestartTurn, Restarting};
+use crate::rollback::with_waited;
+use crate::run::run_quiet;
 use crate::tree::{
   DeployRecord, UnitMark, base_name, link_units, marked_units, read_deploy_record, root_held_by_other,
   set_aside_plain_units, timer_service, unit_links, units_to_link, write_deploy_record,
@@ -42,6 +46,8 @@ pub struct ArtifactAsk {
   pub root_poll: Option<Duration>,
   /// The deployment line's lock, beside which an urgent deployment marks those ahead of it.
   pub line: PathBuf,
+  /// The machine's restart turn the run holds from its steps before the flip to its end; none takes none.
+  pub restart: Option<RestartTurn>,
 }
 
 // A deployment from an artifact keeps no record and has no unit, so it hears no urgent mark and says alone.
@@ -326,13 +332,16 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
     say(&said(&DEPLOY.hold.urgent, &[("by", &urgent.by), ("why", &urgent.why)]));
   }
 
-  holds.wait(&teller).await;
+  let mut restarting = Restarting::new(ask.restart.as_ref());
+  let restart_ticket = || DeployTicket::asked(&name, &commit, None);
+
+  restarting.wait(&mut holds, &teller, &restart_ticket).await;
 
   for one in deploy.steps.iter().filter(|one| one.phase == Phase::BeforeFlip) {
     step(&one.id, &one.command, &release)?;
   }
 
-  holds.wait(&teller).await;
+  restarting.wait(&mut holds, &teller, &restart_ticket).await;
 
   // The flip and the record, the live release kept to flip back to.
   let live = live_release(&places.deploy_dir);
@@ -463,8 +472,22 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
     }
   }
 
+  let run = |line: &[String]| run_quiet(line, Some(deploy_dir));
+  let now_ms = || teller.now_ms();
+  let judging = Judging {
+    run: &run,
+    now_ms: &now_ms,
+    say,
+  };
+  let mut others = Others::new(deploy_dir, &ask.checkouts, env, &places.unit_dir, None);
+
   for one in deploy.steps.iter().filter(|one| one.phase == Phase::AfterHealth) {
-    step(&one.id, &one.command, deploy_dir).map_err(back)?;
+    let named = fill_marks(&DEPLOY.run.step_named, &[("step", &one.id)]);
+
+    others
+      .retried(&judging, &named, async || step(&one.id, &one.command, deploy_dir))
+      .await
+      .map_err(|failed| back(with_waited(failed.why, failed.waited_for.as_deref())))?;
   }
 
   Ok(said(&words.live, &[("name", &name), ("version", &version)]))

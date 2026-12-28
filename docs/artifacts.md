@@ -82,6 +82,9 @@ One JSON object beside the artifact:
   line」): it has no gate and no build to take a seat for, and it holds the turn to its end.
 - **It waits on the holds** before the steps before the flip and again after them (`docs/deploy.md`, 「A
   deployment that waits on a hold」).
+- **It holds the restart turn,** taken after its deploy root's, from before the steps before the flip to its
+  end, and runs a step after the health again where another service was restarting (`docs/deploy.md`, 「The
+  restart turn」, 「A step that fails while another service restarts」).
 - **It leaves out what a release from source needs:** no fetch and no commit picked from a checkout, no gate,
   no build tree and no build; the release is the artifact unpacked under `deploy-releases/<commit's first
   twelve>`, its declaration read from the `testbed.toml` it carries.

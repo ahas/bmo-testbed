@@ -147,6 +147,11 @@ impl<'a> HoldWatch<'a> {
     }
   }
 
+  /// Whether the deployment was asked or made urgent.
+  pub fn urgent(&self) -> bool {
+    self.urgent
+  }
+
   /// Whether nothing keeps the deployment at this moment: it is urgent, or one ask finds no hold standing.
   pub async fn clear(&mut self, teller: &dyn HoldTeller) -> bool {
     self.urgent || self.ask_all(&[], teller).await.is_empty()

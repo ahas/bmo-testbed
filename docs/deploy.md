@@ -651,6 +651,25 @@ flowchart TD
 - **A run carried on inside its deploy root's running deployment takes no turn** (「The deployment line」), since it
   would wait on the run that carries it.
 
+## A step that fails while another service restarts
+
+- **A console probe or a step after the health that fails is judged before it fails the deployment.** The
+  turn cannot see a restart made outside a deployment, or a service still starting after the one that restarted
+  it has ended.
+- **The other services are read off the service manager:** the units every other live release links into its own
+  deploy tree and marks `bot`, `restart` or `binary`.
+- **A unit excuses the failure** where it is starting or stopping, or became active no earlier than the policy's
+  seconds, 30, before the failed try began. One systemd has brought back more than the policy's times, 3, is
+  crashing over and over and excuses nothing, and one start of a unit excuses one retry.
+- **Where none does, the fault is the release's own** and the deployment fails at once.
+- **Otherwise the deployment says which units it waits for,** waits until each is active and back, then runs that
+  probe or step again, and that one alone. A `bot` unit is back once its release's declared health answers; any
+  other unit, and one whose release declares no health, once it has been active for the same 30 seconds.
+- **One limit, the policy's seconds, 180, spans the deployment's whole run of the probe and the steps,** from the
+  first failure excused. Past it the deployment fails as it otherwise would, its reason naming the units waited
+  for.
+- **So a probe and a step after the health are written to be safe to run again.**
+
 ## A deployment that waits on a hold
 
 - **A repository declares when it, or what it leans on, must not restart** (`docs/declaration.md`,
@@ -1064,9 +1083,11 @@ flowchart TD
 11. **Probe the console face,** where the declaration brings a console screen (`docs/declaration.md`,
     `[deploy.console]`): the probe asks the service as a console would, point by point, and the first
     point it refuses fails the deployment, which says the point and rolls back as a service that did not
-    come up does (「The console probe」, 「Rollback」).
+    come up does (「The console probe」, 「Rollback」). A refusal while another service restarts is probed again
+    (「A step that fails while another service restarts」).
 12. **The steps after the health,** declared with that phase, in order, each run until it ends. One that
-    fails fails the deployment: the deploy output says the step, its exit and what it said, the steps after
+    fails while another service restarts runs again (「A step that fails while another service restarts」); one
+    that fails for good fails the deployment: the deploy output says the step, its exit and what it said, the steps after
     it are not run, and the deployment rolls back as a service that did not come up does (「Rollback」),
     since what the release declares it needs once it is up did not happen. A step is written to do only
     what is due, so the next deployment runs it again from where it stands. The restart turn is let go after the
@@ -1256,7 +1277,8 @@ flowchart TD
 
 - **When:** a unit cannot be started or restarted, the `bot` service gives up starting before its health
   answers, its health has not answered when the wait's bound passes, it is not read running once it came
-  up, the console probe refuses it, or a step after the health fails. A repository with no `bot` service
+  up, the console probe refuses it, or a step after the health fails, the last two for good (「A step that fails
+  while another service restarts」). A repository with no `bot` service
   has nothing to restart, so a probe or a step after the health that fails there fails the deployment with
   the tree left on the new release, and the output says so.
 - **What the deploy output says first,** so the reason survives the rollback: what was waited for and

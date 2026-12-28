@@ -44,6 +44,8 @@ pub struct FailedDeploy {
   pub unit: String,
   /// The step after the health that failed, or the point the console probe refused, where that is why.
   pub step: Option<String>,
+  /// The units still restarting when the wait for them ran out, where that ended a step or the probe.
+  pub waited_for: Option<String>,
 }
 
 /// The deploy tree put back on a commit's release, as the deployment itself would have flipped it.
@@ -190,12 +192,20 @@ pub fn journal_command(failed: &FailedDeploy) -> String {
   format!("journalctl --user -u {} -n {}", failed.unit, DEPLOY.numbers.journal_lines)
 }
 
+/// The reason given, saying what was waited for where a wait ran out.
+pub fn with_waited(reason: String, waited_for: Option<&str>) -> String {
+  match waited_for {
+    Some(names) => fill_marks(&DEPLOY.rollback.waited, &[("reason", &reason), ("names", names)]),
+    None => reason,
+  }
+}
+
 /// Why the deployment failed, in one line.
 pub fn failure_line(failed: &FailedDeploy) -> String {
   let words = &DEPLOY.rollback;
   let commit = short(&failed.commit);
 
-  match failed.failure {
+  let line = match failed.failure {
     BootFailure::RestartRefused => fill_marks(&words.restart_refused, &[("commit", &commit)]),
     BootFailure::NotAnswering => fill_marks(&words.not_answering, &[("commit", &commit)]),
     BootFailure::RanOut => fill_marks(&words.ran_out, &[("commit", &commit)]),
@@ -208,7 +218,9 @@ pub fn failure_line(failed: &FailedDeploy) -> String {
       &words.console_refused,
       &[("commit", &commit), ("point", failed.step.as_deref().unwrap_or_default())],
     ),
-  }
+  };
+
+  with_waited(line, failed.waited_for.as_deref())
 }
 
 /// The account of the failed deployment the deploy output and the `deploy-failed` event carry: first why,
@@ -247,28 +259,30 @@ pub fn rolled_back_detail(failed: &FailedDeploy, outcome: &Rollback) -> Option<V
     return None;
   };
 
+  let reason = match failed.failure {
+    BootFailure::StepFailed => fill_marks(
+      &DEPLOY.rollback.step_reason,
+      &[
+        ("commit", &short(&failed.commit)),
+        ("back", &short(to)),
+        ("step", failed.step.as_deref().unwrap_or_default()),
+      ],
+    ),
+    BootFailure::ConsoleRefused => fill_marks(
+      &DEPLOY.rollback.console_reason,
+      &[
+        ("commit", &short(&failed.commit)),
+        ("back", &short(to)),
+        ("point", failed.step.as_deref().unwrap_or_default()),
+      ],
+    ),
+    _ => fill_marks(&DEPLOY.rollback.reason, &[("commit", &short(&failed.commit)), ("back", &short(to))]),
+  };
+
   Some(json!({
     "failed_commit": failed.commit,
     "back_to": to,
-    "reason": match failed.failure {
-      BootFailure::StepFailed => fill_marks(
-        &DEPLOY.rollback.step_reason,
-        &[
-          ("commit", &short(&failed.commit)),
-          ("back", &short(to)),
-          ("step", failed.step.as_deref().unwrap_or_default()),
-        ],
-      ),
-      BootFailure::ConsoleRefused => fill_marks(
-        &DEPLOY.rollback.console_reason,
-        &[
-          ("commit", &short(&failed.commit)),
-          ("back", &short(to)),
-          ("point", failed.step.as_deref().unwrap_or_default()),
-        ],
-      ),
-      _ => fill_marks(&DEPLOY.rollback.reason, &[("commit", &short(&failed.commit)), ("back", &short(to))]),
-    },
+    "reason": with_waited(reason, failed.waited_for.as_deref()),
     "answers": answers,
     "journal": journal_command(failed),
   }))

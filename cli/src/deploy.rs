@@ -1165,6 +1165,7 @@ fn from_artifact(archive: &std::path::Path, args: &DeployFlags, env: &bmo_testbe
     hold_pace: None,
     root_poll: None,
     line: DeployLine::under(&data_root()).lock,
+    restart: Some(RestartTurn::under(&data_root())),
   };
   let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
     Ok(runtime) => runtime,

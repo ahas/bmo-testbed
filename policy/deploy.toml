@@ -31,6 +31,10 @@ step_reason = "rolled back after a failed deployment: the step {step} after the 
 console_refused = "deployment failed: the console probe refused {commit} at {point}."
 console_reason = "rolled back after a failed deployment: the console probe refused {commit} at {point}, so it is back on the earlier release {back}"
 
+# Any of the reasons above where the wait for restarting services ran out: {reason} is that reason, {names} the
+# units waited for.
+waited = "{reason} (waited for {names}, which did not come back in time)"
+
 # The deployment's fixed counts and limits.
 [numbers]
 # How many dirty files a refusal of an unclean tree names before it says how many more there are.
@@ -86,6 +90,11 @@ other_poll_seconds = 2
 # short commit, {release}, {path}, {dir} and {data} places, {unit} and {name} units, {said} and {why}
 # what a command or a call came to, {code} an exit code, {step} a step's id.
 [run]
+# A step after the health or the console probe failed while another service was restarting: {what} is one of the
+# two names below, {names} the units waited for.
+others_waiting = "{what} failed while {names} was restarting; waiting for it to be back to run it again."
+step_named = "the step {step}"
+probe_named = "the console probe"
 refused = "refused: {why}"
 no_deploy = "the declaration names no [deploy] root and data root, so this repository deploys nothing"
 harness = "a harness's shell does not deploy: CLAUDE_PID names a harness's process, and a deployment outlives every harness's call"

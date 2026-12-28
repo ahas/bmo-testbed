@@ -23,6 +23,7 @@ pub struct RollbackWords {
   pub step_reason: String,
   pub console_refused: String,
   pub console_reason: String,
+  pub waited: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -77,6 +78,9 @@ pub struct HoldWords {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunWords {
+  pub others_waiting: String,
+  pub step_named: String,
+  pub probe_named: String,
   pub refused: String,
   pub no_deploy: String,
   pub harness: String,

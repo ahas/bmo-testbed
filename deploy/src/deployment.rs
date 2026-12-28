@@ -48,6 +48,7 @@ use crate::expansion::{
 use crate::going_back::{held_from, release_stands, standing_releases, unreadable_migrations};
 use crate::hold::{HoldPace, urgent_of};
 use crate::line::{DeployLine, DeployTicket, FirstMark, RootTurn, waiting_tickets};
+use crate::others::OthersPace;
 use crate::progress::{
   DeployRun, DeployStart, Outcome, Part, Stage, begin_deploy, deploy_progress_at, deploy_progress_path,
 };
@@ -180,6 +181,9 @@ pub struct DeployAsk {
   /// The machine's restart turn the run holds from its steps before the flip to the end of its steps after the
   /// health (docs/deploy.md, 「The restart turn」); none takes none.
   pub restart: Option<RestartTurn>,
+  /// The times and counts a failed step is judged by (docs/deploy.md, 「A step that fails while another service
+  /// restarts」); none is the policy's. A test sets them short.
+  pub others_pace: Option<OthersPace>,
   /// The mark putting the deployment first in the line, who made it and why (docs/deploy.md, 「The deployment
   /// line」); none stands it first come.
   pub first: Option<FirstMark>,
@@ -239,6 +243,8 @@ struct Laying<'a> {
   rolling_back: std::cell::Cell<bool>,
   // The step after the health that failed the deployment, where one did.
   step_failed: std::cell::RefCell<Option<String>>,
+  // The units a failed step or probe was waiting for when the limit passed, where one was.
+  waited_for: std::cell::RefCell<Option<String>>,
   /// Who made the run urgent, where it was asked so or marked while it waited.
   urgent: std::cell::RefCell<Option<DeploymentUrgent>>,
   /// The testbed's environment the run was handed, which the holds' places are read by.
@@ -928,6 +934,7 @@ impl<'a> Laying<'a> {
       before_start: self.ask.before_start.is_some(),
       unit: bot.to_owned(),
       step: self.step_failed.borrow().clone(),
+      waited_for: self.waited_for.borrow().clone(),
     };
     let said = |line: &str| self.say(line);
     let git = |args: &[&str], cwd: &Path| self.git(args, cwd);
@@ -1281,6 +1288,7 @@ async fn laid(
     restarted_at: std::cell::Cell::new(0),
     rolling_back: std::cell::Cell::new(false),
     step_failed: std::cell::RefCell::new(None),
+    waited_for: std::cell::RefCell::new(None),
     urgent: std::cell::RefCell::new(ask.urgent.as_ref().map(urgent_of)),
     env,
     warnings: std::cell::RefCell::new(Vec::new()),

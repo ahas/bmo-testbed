@@ -9,7 +9,6 @@ use bmo_testbed_core::events::Event;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
 use bmo_testbed_core::policy::fill_marks;
-use bmo_testbed_core::queue::HeldLock;
 use bmo_testbed_core::turn::Env;
 use bmo_testbed_core::verb::data_root_of;
 use bmo_testbed_record::{GatePass, Record, say_unwritten};
@@ -27,11 +26,12 @@ use crate::expansion::expansion_tree;
 use crate::going_back::held_after;
 use crate::hold::{HoldTeller, HoldWatch};
 use crate::line::{DeployTicket, FirstMark, LineHeld, urgent_left};
+use crate::others::{Failed, Judging, Others};
 use crate::progress::{Outcome, Part, Stage};
 use crate::release::{Preparing, flip, live_release, logged_before, prepare, release_dir};
 use crate::remove::remove_tree;
-use crate::restart_turn::RestartTurn;
-use crate::rollback::BootFailure;
+use crate::restart_turn::Restarting;
+use crate::rollback::{BootFailure, with_waited};
 use crate::run::shell_words;
 use crate::tree::{
   DeployRecord, UnitLink, UnitMark, UnitRelink, backup_name, backup_stamp, base_name, binary_restarts,
@@ -113,12 +113,12 @@ impl Laying<'_> {
     );
 
     // A run carried inside its own root's running deployment would wait on its parent.
-    let mut restart = self.ask.restart.as_ref().filter(|_| !carried);
-    let mut turn = None;
+    let mut restarting = Restarting::new(self.ask.restart.as_ref().filter(|_| !carried));
+    let ticket = || DeployTicket::asked(&self.repo.name(), &self.commit, self.ask.unit.as_deref());
 
-    self.wait_to_restart(&mut holds, &mut restart, &mut turn).await;
+    restarting.wait(&mut holds, self, &ticket).await;
     self.before_flip_stage(release)?;
-    self.wait_to_restart(&mut holds, &mut restart, &mut turn).await;
+    restarting.wait(&mut holds, self, &ticket).await;
 
     let record = self.record_stage(&backup)?;
 
@@ -129,43 +129,11 @@ impl Laying<'_> {
 
     self.retire_stage(&linked.retired);
     self.after_stage(&service, release, &record, env).await?;
-    drop(turn);
+    drop(restarting);
     self.prune_stage(release, live);
     self.placed_stage(gate, &linked.files, release);
     self.finish_stage(&backup, &flaky);
     Ok(())
-  }
-
-  // Waits until no hold keeps the deployment and takes the restart turn, holding the turn over no wait on a hold.
-  // A turn whose bound passed is stood for no more.
-  async fn wait_to_restart(
-    &self,
-    holds: &mut HoldWatch<'_>,
-    restart: &mut Option<&RestartTurn>,
-    turn: &mut Option<HeldLock>,
-  ) {
-    loop {
-      if turn.is_none() {
-        holds.wait(self).await;
-
-        let Some(wanted) = *restart else { return };
-        let ticket = DeployTicket::asked(&self.repo.name(), &self.commit, self.ask.unit.as_deref());
-        let urgent = self.urgent.borrow().is_some();
-
-        *turn = wanted.take(&ticket, urgent, &|line| self.say(line));
-
-        if turn.is_none() {
-          *restart = None;
-          continue;
-        }
-      }
-
-      if holds.clear(self).await {
-        return;
-      }
-
-      *turn = None;
-    }
   }
 
   // The deploy tree still a directory, taken into the release layout first.
@@ -965,8 +933,9 @@ impl Laying<'_> {
     }
   }
 
-  // 11. The console face probed, then the steps after the health: either failing fails the deployment, which
-  // rolls back where a service stands to restart (docs/deploy.md, 「The console probe」, 「Rollback」).
+  // 11. The console face probed, then the steps after the health: either failing by its own fault fails the
+  // deployment, which rolls back where a service stands to restart (docs/deploy.md, 「The console probe」,
+  // 「A step that fails while another service restarts」, 「Rollback」).
   async fn after_stage(
     &self,
     service: &Service,
@@ -985,18 +954,43 @@ impl Laying<'_> {
 
     self.stage(Stage::After);
 
-    if let Some(console) = &repo.declaration.deploy.console {
-      let say = |line: &str| self.say(line);
+    let run = |line: &[String]| self.hands.run(line, &self.places.source);
+    let now_ms = || self.hands.now_ms();
+    let say = |line: &str| self.say(line);
+    let judging = Judging {
+      run: &run,
+      now_ms: &now_ms,
+      say: &say,
+    };
+    let mut others = Others::new(
+      &self.places.deploy_dir,
+      &ask.checkouts,
+      self.env,
+      &self.places.unit_dir,
+      ask.others_pace,
+    );
 
+    if let Some(console) = &repo.declaration.deploy.console {
       let pinned = pinned_layer(repo, ask, env);
       let fit = match data_root_of(env) {
         Ok(root) => root.join(&DEPLOY.console.fit_file),
         Err(why) => return Err(self.failed(Stage::After, why, Outcome::Failed)),
       };
 
-      if let Err(refusal) = probe(&console.reach, release, &fit, &pinned, self.hands.console(), &say).await
+      let probed = others
+        .retried(&judging, &DEPLOY.run.probe_named, async || {
+          probe(&console.reach, release, &fit, &pinned, self.hands.console(), &say).await
+        })
+        .await;
+
+      if let Err(Failed {
+        why: refusal,
+        waited_for,
+      }) = probed
       {
         let line = refusal.said();
+
+        self.waited_for.replace(waited_for.clone());
 
         return Err(match bot {
           Some(bot) => {
@@ -1004,19 +998,32 @@ impl Laying<'_> {
             self.step_failed.replace(Some(refusal.point.clone()));
             self.boot_failed(BootFailure::ConsoleRefused, bot, record, release, bound_units).await
           }
-          None => self.failed(Stage::After, line, Outcome::Failed),
+          None => self.failed(Stage::After, with_waited(line, waited_for.as_deref()), Outcome::Failed),
         });
       }
     }
 
     for step in repo.declaration.deploy.steps.iter().filter(|step| step.phase == Phase::AfterHealth) {
-      let ran = self.declared_step(step, release);
+      let named = fill_marks(&said.step_named, &[("step", &step.id)]);
+      let tried = others
+        .retried(&judging, &named, async || {
+          let ran = self.declared_step(step, release);
 
-      if ran.code != 0 {
+          if ran.code == 0 { Ok(()) } else { Err(ran) }
+        })
+        .await;
+
+      if let Err(Failed {
+        why: ran,
+        waited_for,
+      }) = tried
+      {
         let line = fill_marks(
           &said.after_failed,
           &[("step", &step.id), ("code", &ran.code.to_string()), ("said", &ran.said)],
         );
+
+        self.waited_for.replace(waited_for.clone());
 
         return Err(match bot {
           Some(bot) => {
@@ -1024,7 +1031,7 @@ impl Laying<'_> {
             self.step_failed.replace(Some(step.id.clone()));
             self.boot_failed(BootFailure::StepFailed, bot, record, release, bound_units).await
           }
-          None => self.failed(Stage::After, line, Outcome::Failed),
+          None => self.failed(Stage::After, with_waited(line, waited_for.as_deref()), Outcome::Failed),
         });
       }
     }

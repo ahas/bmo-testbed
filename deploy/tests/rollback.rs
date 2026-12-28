@@ -165,6 +165,7 @@ fn failure(live: &str, failed: &str) -> FailedDeploy {
     before_start: false,
     unit: "app.service".to_owned(),
     step: None,
+    waited_for: None,
   }
 }
 
@@ -480,6 +481,7 @@ async fn a_step_after_the_health_that_fails_rolls_the_deployment_back_and_names_
   let failed = FailedDeploy {
     failure: BootFailure::StepFailed,
     step: Some("register-tool".to_owned()),
+    waited_for: None,
     ..failure(&at.live, &at.failed)
   };
   let outcome = roll_back(&failed, &mut at.tree(&quiet), &Services::new()).await;

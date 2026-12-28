@@ -9,6 +9,7 @@ use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::queue::{HeldLock, LockWait, Rank, now_ms, take_lock};
 
+use crate::hold::{HoldTeller, HoldWatch};
 use crate::line::{DeployTicket, standing};
 
 /// The restart turn's lock under the testbed data root's `locks/`.
@@ -93,6 +94,49 @@ impl RestartTurn {
     }
 
     Some(held)
+  }
+}
+
+/// One deployment's hold on the restart turn, given up as it is dropped.
+pub struct Restarting<'a> {
+  // None where the deployment takes no turn, or stands for one no more.
+  wanted: Option<&'a RestartTurn>,
+  held: Option<HeldLock>,
+}
+
+impl<'a> Restarting<'a> {
+  pub fn new(wanted: Option<&'a RestartTurn>) -> Self {
+    Self { wanted, held: None }
+  }
+
+  /// Waits until no hold keeps the deployment and takes the restart turn, holding the turn over no wait on a
+  /// hold. A turn whose bound passed is stood for no more.
+  pub async fn wait(
+    &mut self,
+    holds: &mut HoldWatch<'_>,
+    teller: &dyn HoldTeller,
+    ticket: &dyn Fn() -> DeployTicket,
+  ) {
+    loop {
+      if self.held.is_none() {
+        holds.wait(teller).await;
+
+        let Some(wanted) = self.wanted else { return };
+
+        self.held = wanted.take(&ticket(), holds.urgent(), &|line| teller.say(line));
+
+        if self.held.is_none() {
+          self.wanted = None;
+          continue;
+        }
+      }
+
+      if holds.clear(teller).await {
+        return;
+      }
+
+      self.held = None;
+    }
   }
 }
 

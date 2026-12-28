@@ -774,6 +774,10 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run] [--urgent <wh
   From its steps before the flip to the end of its steps after the health, or of its rollback, one deployment
   on the machine is under way at a time, the next one saying whom it waits behind (`docs/deploy.md`, 「The
   restart turn」).
+  A console probe or a step after the health that fails while another repository's service is restarting waits
+  for it and runs again before the deployment counts as failed; where the wait runs out, the reason its record
+  and events carry names the units waited for (`docs/deploy.md`, 「A step that fails while another service
+  restarts」).
   `--dry-run` says in the caller's own process what it would do, changes nothing and starts no unit.
   `--force-live` is read and given no effect: no declared `quiet` is asked, and every unit drains what it
   holds at its stop (`docs/deploy.md`, 「What the deploy run does, in order」).

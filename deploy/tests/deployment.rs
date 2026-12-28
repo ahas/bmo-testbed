@@ -59,6 +59,8 @@ struct Hands {
   refuse_restart: bool,
   /// Whether systemd holds the `bot` service as one that gave up starting.
   gives_up: bool,
+  /// What a `show` asking for units by their ids answers: other repositories' units.
+  others: String,
   /// The service's console face the probe asks, where the declaration brings a console screen.
   console: Option<Face>,
   /// Where each line said is told as well, for a test reading the run while it runs.
@@ -77,7 +79,9 @@ impl DeployHands for Hands {
         Ran {
           ok: !refused,
           code: Some(i32::from(refused)),
-          out: if asked.starts_with("show ") && self.gives_up {
+          out: if asked.starts_with("show ") && asked.contains(" Id,") {
+            self.others.clone()
+          } else if asked.starts_with("show ") && self.gives_up {
             "ActiveState=failed\nSubState=failed\nMainPID=0\nNRestarts=0\nExecMainStatus=1".to_owned()
           } else if asked.starts_with("show ") {
             "ActiveState=active\nSubState=running\nMainPID=42\nNRestarts=0\nExecMainStatus=0".to_owned()

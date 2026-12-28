@@ -1,11 +1,13 @@
 //! Whether a step that failed did so because another repository's service was restarting: read off the units
-//! the other live releases restart, as the service manager holds them.
+//! the other live releases restart, as the service manager holds them, and the step run again where one was
+//! (docs/deploy.md, 「A step that fails while another service restarts」).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bmo_testbed_core::policy::deploy::DEPLOY;
+use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::turn::Env;
 use tokio::time::Instant;
 
@@ -48,6 +50,20 @@ pub enum Verdict {
   OwnFault,
   /// The limit passed with these units still not back.
   RanOut(Vec<String>),
+}
+
+/// What a judged try reaches the machine through.
+pub struct Judging<'a> {
+  pub run: &'a dyn Fn(&[String]) -> Ran,
+  pub now_ms: &'a dyn Fn() -> i64,
+  pub say: &'a dyn Fn(&str),
+}
+
+/// A try that failed for good, with the units the limit passed waiting for, where it did.
+#[derive(Debug)]
+pub struct Failed<E> {
+  pub why: E,
+  pub waited_for: Option<String>,
 }
 
 // A unit another repository's release restarts, with what says it is back.
@@ -101,6 +117,34 @@ impl<'a> Others<'a> {
       pace: pace.unwrap_or_default(),
       used: BTreeSet::new(),
       deadline: None,
+    }
+  }
+
+  /// Makes the try named `what`, and again each time it fails while another service was restarting.
+  pub async fn retried<T, E>(
+    &mut self,
+    hands: &Judging<'_>,
+    what: &str,
+    mut attempt: impl AsyncFnMut() -> Result<T, E>,
+  ) -> Result<T, Failed<E>> {
+    loop {
+      let began_ms = (hands.now_ms)();
+      let why = match attempt().await {
+        Ok(done) => return Ok(done),
+        Err(why) => why,
+      };
+      let waiting = |names: &[String]| {
+        let names = names.join(", ");
+
+        (hands.say)(&fill_marks(&DEPLOY.run.others_waiting, &[("what", what), ("names", &names)]));
+      };
+      let waited_for = match self.judge(hands.run, hands.now_ms, began_ms, &waiting).await {
+        Verdict::TryAgain => continue,
+        Verdict::OwnFault => None,
+        Verdict::RanOut(names) => Some(names.join(", ")),
+      };
+
+      return Err(Failed { why, waited_for });
     }
   }
 

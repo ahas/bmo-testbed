@@ -248,7 +248,7 @@ swaps releases (`docs/deploy.md`, 「A deployment that waits on a hold」).
 |---|---|---|---|
 | `id` | string | required | The step's English id |
 | `command` | command | required | What it runs, from the release |
-| `phase` | string | required | `before-flip`: after the build, before the record and the flip, a failure stops the deployment; `after-health`: once the `bot` service is up and the console probe passed, a failure fails the deployment, which rolls back as a service that did not come up does; `removal`: never in a deployment, only when the repository is taken off the machine, from the live release before its units go, a failure said and the removal going on (`docs/deploy.md`, 「Taking a repository off: `deploy remove`」) |
+| `phase` | string | required | `before-flip`: after the build, before the record and the flip, a failure stops the deployment; `after-health`: once the `bot` service is up and the console probe passed, a failure fails the deployment, which rolls back as a service that did not come up does, and one while another service restarts runs the step again, so it must be safe to repeat (`docs/deploy.md`, 「A step that fails while another service restarts」); `removal`: never in a deployment, only when the repository is taken off the machine, from the live release before its units go, a failure said and the removal going on (`docs/deploy.md`, 「Taking a repository off: `deploy remove`」) |
 | `timeout_seconds` | integer | none | Read and given no effect: a step runs until it ends |
 
 An `after-health` step that calls another service's command first asks whether the command is there and whether
