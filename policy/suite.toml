@@ -251,6 +251,8 @@ totals = "  {pass} passed, {fail} failed, {skip} skipped"
 # languages named, or before them, of its last lines.
 more = "  … {count} more line(s) in the log"
 earlier = "  … {count} earlier line(s) in the log"
+# Under a passing step whose output counts skipped tests: {count} them.
+skipped = "  {count} test(s) skipped"
 # A failing check's log kept apart from the next run's: {path} the copy. The copy is named as the log with
 # `kept_mark` before its extension.
 # The browser files a check leaves for a later one, and a step that passed only when run once more.

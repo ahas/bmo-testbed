@@ -318,6 +318,37 @@ fn a_passing_run_says_each_step_went_through_and_what_the_log_verb_read_of_the_t
   )));
 }
 
+#[test]
+fn a_passing_step_says_how_many_tests_it_skipped_and_nothing_where_it_skipped_none() {
+  let (dir, base) = checkout();
+  let planned = plan(
+    &repo(dir.path()),
+    &CheckAsk {
+      since: Some(base),
+      files: vec![],
+    },
+  )
+  .unwrap();
+  let said = |skipped: u64| {
+    run_check(dir.path(), &planned, &dir.path().join("check.log"), &|_, step| {
+      if step.tests {
+        ran(0, &format!(" 3 pass\n {skipped} skip\n 0 fail\n"))
+      } else {
+        ran(0, "fine\n")
+      }
+    })
+    .lines
+  };
+  let line = fill_shown(&SUITE.check.skipped, &[("count", &2)]);
+  let lines = said(2);
+
+  assert!(lines.contains(&line), "{lines:?}");
+
+  let lines = said(0);
+
+  assert!(lines.iter().all(|one| !one.ends_with("test(s) skipped")), "{lines:?}");
+}
+
 // "where no language names anything, its last lines", as many as the policy names, those left to the log
 // counted in a line of their own
 #[test]

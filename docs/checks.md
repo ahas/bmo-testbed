@@ -527,6 +527,8 @@
   another, named by the checkout and by when the run started, so a later run never writes over the log an
   earlier one named. What it prints is a line per step with its outcome and times,
   and the tests' totals and failures as the `log` verb reads them where test files ran.
+- **A passing step says what it skipped:** where the step's output counts skipped tests, an indented line
+  under its step line gives their number.
 - **Under a failing step stands what failed,** read out of the step's own output by every language at once,
   for a crate's tests, a project's or a tool's check and a static step alike: its totals where a language
   reads them, then what the languages name, each failed test with the lines its panic left under it and each

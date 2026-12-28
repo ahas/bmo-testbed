@@ -574,7 +574,8 @@ bmo-testbed check dashes <file…> [--write]
   run's unit and a placed machine, it is placed first where the machine's placement sends it elsewhere
   (「Placement」) and runs there as that testbed's change check with the same `--since`, `--json` and
   files; `--log` then names nothing here, and the log written there is brought here once the check ended,
-  its `log:` line naming the copy (「The placed machine」). Under a failing step it prints
+  its `log:` line naming the copy (「The placed machine」). Under a passing step whose output counts skipped
+  tests it says how many, on an indented line. Under a failing step it prints
   what failed in that step's output, and a failing check's log is kept apart beside the log, its path on a
   line opening `failing log kept:` before the last line, `log:` (`docs/checks.md`, 「The change check」).
   A code file the change took or grew past the measure of a file's length, and a test run grown past the

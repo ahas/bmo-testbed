@@ -184,6 +184,7 @@ pub struct CheckWords {
   pub totals: String,
   pub more: String,
   pub earlier: String,
+  pub skipped: String,
   pub kept: String,
   pub kept_mark: String,
   pub no_turn: String,

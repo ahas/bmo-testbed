@@ -1017,6 +1017,12 @@ impl<'a> CheckGoing<'a> {
 
     if done.code == 0 {
       self.timed(step, &done);
+
+      let skipped = tally_of_log(&LANGUAGES, &done.output).map_or(0, |tally| tally.skip);
+
+      if skipped > 0 {
+        self.said(say, fill_shown(&words.skipped, &[("count", &skipped)]));
+      }
     }
 
     if done.code != 0 {
