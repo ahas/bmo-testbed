@@ -359,3 +359,61 @@ fn reads_a_units_hash_off_its_file_name() {
   assert_eq!(unit_hash("integration-a111111111111111"), Some("a111111111111111"));
   assert_eq!(unit_hash("service-core"), None);
 }
+
+// One build of a library and a binary handed back, as Cargo keeps each unit whole under `build/`.
+fn folder_build(builds: &Builds, library: &str, binary: &str) -> String {
+  let profile = builds.build_root.join("debug");
+  let out = |hash: &str| profile.join("build/service-core").join(hash).join("out");
+  let rlib = out(library).join(format!("libservice_core-{library}.rlib"));
+  let built = out(binary).join("service-core");
+  let handed = builds.target_dir.join("debug/service-core");
+
+  for file in [&rlib, &built] {
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, "x").unwrap();
+  }
+
+  std::fs::create_dir_all(handed.parent().unwrap()).unwrap();
+  let _ = std::fs::remove_file(&handed);
+  std::fs::hard_link(&built, &handed).unwrap();
+
+  [("lib", rlib), ("bin", handed)]
+    .map(|(kind, file)| {
+      json!({
+        "reason": "compiler-artifact",
+        "package_id": format!("path+file://{}/crates/service-core#0.1.0", builds.root.display()),
+        "target": { "kind": [kind], "name": "service-core" },
+        "profile": { "test": false },
+        "filenames": [file],
+        "executable": null,
+      })
+      .to_string()
+    })
+    .join("\n")
+}
+
+#[test]
+fn units_kept_whole_are_read_from_the_report_and_the_earlier_ones_removed_by_the_next_build() {
+  let scene = Scene::new();
+  let builds = scene.builds("work");
+  let first = folder_build(&builds, "1111111111111111", "a111111111111111");
+  let mut named: Vec<String> = built_units(&builds, &first).into_iter().map(|one| one.unit).collect();
+
+  named.sort();
+  assert_eq!(named, ["debug:1111111111111111", "debug:a111111111111111"]);
+
+  remove_superseded(&builds, WRAPPER, &first, &mut |_| ());
+  remove_superseded(
+    &builds,
+    WRAPPER,
+    &folder_build(&builds, "2222222222222222", "a222222222222222"),
+    &mut |_| (),
+  );
+
+  let units = builds.build_root.join("debug/build/service-core");
+
+  assert!(!units.join("1111111111111111").exists());
+  assert!(!units.join("a111111111111111").exists());
+  assert!(units.join("2222222222222222").exists());
+  assert!(units.join("a222222222222222").exists());
+}

@@ -1487,6 +1487,9 @@ flowchart TD
   place, with the generation it was built in. The removal takes Cargo's build lock only where no build
   holds it at that moment, leaving what it found to the next build otherwise; it stands in no queue of
   its own, and never fails its build.
+- **Both of Cargo's layouts are read:** the prune, the removal after a build and the forgetting of a moved
+  sibling find a unit by the hash in its names under `.fingerprint/`, `deps/` and `build/`, and as the folder
+  `build/<package>/<hash>/`.
 - **The prune,** the `prune` verb, run every five minutes by `bmo-cargo-prune.timer` in `bmo-upkeep.slice`
   where one is due (below),
   holding Cargo's own build lock in every profile directory of the build root and of each checkout's

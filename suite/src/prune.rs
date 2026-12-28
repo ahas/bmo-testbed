@@ -414,13 +414,12 @@ fn stray_targets(root: &Path) -> Vec<PathBuf> {
   strays
 }
 
-/// The profile directories of the build directory: each one holding fingerprints, outside `checkouts/`.
+/// The profile directories of the build directory, outside `checkouts/`: each one holding fingerprints, or, where
+/// Cargo keeps a unit whole under `build/`, that folder beside Cargo's build lock.
 pub fn profile_dirs(root: &Path) -> Vec<PathBuf> {
   let mut dirs: Vec<PathBuf> = entries_of(root)
     .iter()
-    .filter(|entry| {
-      is_dir(entry) && name_of(entry) != "checkouts" && entry.path().join(".fingerprint").exists()
-    })
+    .filter(|entry| is_dir(entry) && name_of(entry) != "checkouts" && is_profile_dir(&entry.path()))
     .map(DirEntry::path)
     .collect();
 
@@ -428,33 +427,107 @@ pub fn profile_dirs(root: &Path) -> Vec<PathBuf> {
   dirs
 }
 
-/// One path of a profile directory Cargo names by a unit hash.
-pub(crate) struct UnitEntry {
-  pub hash: String,
-  /// The unit directory it stands in, or `""` for the profile directory itself.
-  pub dir: &'static str,
-  pub entry: DirEntry,
+fn is_profile_dir(dir: &Path) -> bool {
+  dir.join(".fingerprint").exists()
+    || (dir.join("build").exists() && dir.join(CARGO_BUILD_LOCK_NAME).exists())
 }
 
-/// Every path in the profile directory Cargo names by a unit hash: those of its unit directories, and the files
-/// a build handed back into the profile directory itself under one.
-pub(crate) fn unit_entries(profile: &Path) -> Vec<UnitEntry> {
-  let mut found = Vec::new();
-  let mut push = |dir: &'static str, entry: DirEntry| {
-    if let Some(hash) = unit_hash(&name_of(&entry)).map(str::to_owned) {
-      found.push(UnitEntry { hash, dir, entry });
-    }
-  };
+/// One unit folder of the layout that keeps a unit whole: `build/<package>/<hash>`.
+pub(crate) struct UnitFolder {
+  pub package: String,
+  pub hash: String,
+  pub path: PathBuf,
+}
 
-  for dir in UNIT_DIRS {
-    for entry in entries_of(&profile.join(dir)) {
-      push(dir, entry);
+pub(crate) fn unit_folders(profile: &Path) -> Vec<UnitFolder> {
+  let mut found = Vec::new();
+
+  for package in entries_of(&profile.join("build")) {
+    let name = name_of(&package);
+
+    // A name carrying a hash is a unit's own folder in the other layout.
+    if unit_hash(&name).is_some() {
+      continue;
+    }
+
+    for unit in entries_of(&package.path()) {
+      let hash = name_of(&unit);
+
+      if is_dir(&unit) && is_hash(&hash) {
+        found.push(UnitFolder {
+          package: name.clone(),
+          hash,
+          path: unit.path(),
+        });
+      }
     }
   }
 
+  found
+}
+
+/// Whether a name is a unit's sixteen hex digits and nothing else.
+pub(crate) fn is_hash(name: &str) -> bool {
+  name.len() == 16 && name.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// One path of a profile directory Cargo names by a unit hash.
+pub(crate) struct UnitEntry {
+  pub hash: String,
+  pub path: PathBuf,
+  /// Whether it stands in the profile directory itself, handed back there by a build.
+  pub handed: bool,
+  pub package: Option<String>,
+  pub fingerprint: Option<PathBuf>,
+}
+
+/// Every path in the profile directory Cargo names by a unit hash: those of its unit directories, its unit
+/// folders, and the files a build handed back into the profile directory itself under one.
+pub(crate) fn unit_entries(profile: &Path) -> Vec<UnitEntry> {
+  let mut found = Vec::new();
+
+  for dir in UNIT_DIRS {
+    for entry in entries_of(&profile.join(dir)) {
+      let name = name_of(&entry);
+      let Some(hash) = unit_hash(&name) else { continue };
+      let records = dir == ".fingerprint" && is_dir(&entry);
+
+      found.push(UnitEntry {
+        hash: hash.to_owned(),
+        path: entry.path(),
+        handed: false,
+        package: records.then(|| name[..name.len() - hash.len() - 1].to_owned()),
+        fingerprint: records.then(|| entry.path()),
+      });
+    }
+  }
+
+  for folder in unit_folders(profile) {
+    let fingerprint = folder.path.join("fingerprint");
+
+    found.push(UnitEntry {
+      hash: folder.hash,
+      handed: false,
+      package: Some(folder.package),
+      fingerprint: fingerprint.is_dir().then_some(fingerprint),
+      path: folder.path,
+    });
+  }
+
   for entry in entries_of(profile) {
-    if !is_dir(&entry) && !name_of(&entry).starts_with('.') {
-      push("", entry);
+    let name = name_of(&entry);
+
+    if !is_dir(&entry)
+      && !name.starts_with('.')
+      && let Some(hash) = unit_hash(&name)
+    {
+      found.push(UnitEntry {
+        hash: hash.to_owned(),
+        path: entry.path(),
+        handed: true,
+        package: None,
+        fingerprint: None,
+      });
     }
   }
 
@@ -521,22 +594,23 @@ fn plan_profile(profile: &Path, cutoffs: Cutoffs, standing: &Standing, plan: &mu
       built: i64::MIN,
       live: false,
     });
-    let held = std::fs::symlink_metadata(&path).ok();
-
+    walk(&path, &mut |_, held| {
+      unit.live |= held.is_file() && standing.live_inodes.contains(&held.ino());
+    });
     unit.used = unit.used.max(last_use(&path));
     unit.built = unit.built.max(last_change(&path));
-    unit.live |= held.is_some_and(|held| held.is_file() && standing.live_inodes.contains(&held.ino()));
     unit.paths.push(path);
   };
 
   for found in unit_entries(profile) {
-    add(&found.hash, found.entry.path());
+    add(&found.hash, found.path);
 
-    if found.dir == ".fingerprint" && is_dir(&found.entry) {
-      let name = name_of(&found.entry);
+    if let Some(dir) = found.fingerprint {
+      fingerprints.insert(found.hash.clone(), read_fingerprint(&dir));
+    }
 
-      fingerprints.insert(found.hash.clone(), read_fingerprint(&found.entry.path()));
-      packages.insert(found.hash.clone(), name[..name.len() - found.hash.len() - 1].to_owned());
+    if let Some(package) = found.package {
+      packages.insert(found.hash, package);
     }
   }
 

@@ -158,9 +158,15 @@ fn tracked_manifests(top: &Path) -> Vec<PathBuf> {
 }
 
 /// Cargo's record of each named package forgotten in a checkout's directory under the build root: every entry of
-/// a `.fingerprint` folder named for one of them, the package's name and a hash, in every profile.
+/// a `.fingerprint` folder named for one of them, the package's name and a hash, and the `fingerprint` of every
+/// unit under `build/<package>/`, in every profile.
 pub fn forget(target: &Path, names: &BTreeSet<String>) {
-  for records in fingerprint_folders(target, FINGERPRINT_DEPTH) {
+  for records in record_folders(target, FINGERPRINT_DEPTH) {
+    if records.file_name().is_some_and(|name| name == "build") {
+      forget_units(&records, names);
+      continue;
+    }
+
     let Ok(entries) = std::fs::read_dir(&records) else {
       continue;
     };
@@ -175,6 +181,18 @@ pub fn forget(target: &Path, names: &BTreeSet<String>) {
   }
 }
 
+fn forget_units(build: &Path, names: &BTreeSet<String>) {
+  for package in names {
+    let Ok(units) = std::fs::read_dir(build.join(package)) else {
+      continue;
+    };
+
+    for unit in units.flatten() {
+      let _ = std::fs::remove_dir_all(unit.path().join("fingerprint"));
+    }
+  }
+}
+
 /// Whether an entry of Cargo's records is the package's: its name, a dash and a hash of hexadecimal digits.
 pub fn of_package(entry: &str, package: &str) -> bool {
   entry
@@ -183,7 +201,8 @@ pub fn of_package(entry: &str, package: &str) -> bool {
     .is_some_and(|hash| !hash.is_empty() && hash.chars().all(|digit| digit.is_ascii_hexdigit()))
 }
 
-fn fingerprint_folders(folder: &Path, depth: usize) -> Vec<PathBuf> {
+// The `.fingerprint` and `build` folders of every profile under `folder`.
+fn record_folders(folder: &Path, depth: usize) -> Vec<PathBuf> {
   let Ok(entries) = std::fs::read_dir(folder) else {
     return Vec::new();
   };
@@ -196,10 +215,10 @@ fn fingerprint_folders(folder: &Path, depth: usize) -> Vec<PathBuf> {
       continue;
     }
 
-    if entry.file_name() == ".fingerprint" {
+    if entry.file_name() == ".fingerprint" || entry.file_name() == "build" {
       found.push(entry.path());
     } else if depth > 1 {
-      found.extend(fingerprint_folders(&entry.path(), depth - 1));
+      found.extend(record_folders(&entry.path(), depth - 1));
     }
   }
 

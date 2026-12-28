@@ -155,3 +155,28 @@ fn a_package_named_is_forgotten_in_every_profile() {
     assert!(!target.path().join(profile).join(".fingerprint/lib-chain-abc123").exists(), "{profile}");
   }
 }
+
+#[test]
+fn a_named_package_s_unit_folders_lose_their_fingerprints_alone() {
+  let target = tempfile::tempdir().unwrap();
+  let profiles = ["debug", "x86_64-unknown-linux-gnu/debug"];
+  let unit = |profile: &str, package: &str| {
+    target.path().join(profile).join("build").join(package).join("0123456789abcdef")
+  };
+
+  for profile in profiles {
+    for package in ["lib-chain", "lib-chain-extra"] {
+      for inside in ["fingerprint", "out"] {
+        std::fs::create_dir_all(unit(profile, package).join(inside)).unwrap();
+      }
+    }
+  }
+
+  forget(target.path(), &BTreeSet::from(["lib-chain".to_owned()]));
+
+  for profile in profiles {
+    assert!(!unit(profile, "lib-chain").join("fingerprint").exists(), "{profile}");
+    assert!(unit(profile, "lib-chain").join("out").exists(), "{profile}");
+    assert!(unit(profile, "lib-chain-extra").join("fingerprint").exists(), "{profile}");
+  }
+}

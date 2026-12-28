@@ -7,7 +7,7 @@
 //! are the prune's.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs::File;
+use std::fs::{DirEntry, File};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::crates::{checkout_target_dir, resolved, workspace_crates};
-use crate::prune::entries_of;
+use crate::prune::{entries_of, is_hash, unit_entries, unit_folders};
 
 /// The message format a build that is swept asks Cargo for: its JSON on standard output, its diagnostics on
 /// standard error as a person reads them.
@@ -184,8 +184,17 @@ fn unit_of_file(builds: &Builds, path: &Path, crate_name: &str) -> Option<String
     let parts = parts_of(in_build);
     let at = parts.iter().position(|part| UNIT_DIRS.contains(&part.as_str()));
 
+    let hash = at.and_then(|at| {
+      parts.get(at + 1).and_then(|name| unit_hash(name)).or_else(|| {
+        parts
+          .get(at + 2)
+          .map(String::as_str)
+          .filter(|name| parts[at] == "build" && is_hash(name))
+      })
+    });
+
     if let Some(at) = at.filter(|at| *at > 0)
-      && let Some(hash) = parts.get(at + 1).and_then(|name| unit_hash(name))
+      && let Some(hash) = hash
       && !parts.iter().any(|part| part == "checkouts")
     {
       return Some(format!("{}:{hash}", joined(&parts[..at])));
@@ -195,16 +204,23 @@ fn unit_of_file(builds: &Builds, path: &Path, crate_name: &str) -> Option<String
   let in_target = path.strip_prefix(&builds.target_dir).ok()?;
   let profile = in_target.parent().unwrap_or(Path::new(""));
   let handed = std::fs::symlink_metadata(path).ok()?;
-  let deps = builds.build_root.join(profile).join("deps");
-
-  entries_of(&deps).into_iter().find_map(|entry| {
+  let held = builds.build_root.join(profile);
+  let same = |entry: &DirEntry| entry.metadata().is_ok_and(|found| found.ino() == handed.ino());
+  let named = entries_of(&held.join("deps")).into_iter().find_map(|entry| {
     let name = entry.file_name().to_string_lossy().into_owned();
     let hash = unit_hash(&name)?;
-    let same = entry.metadata().is_ok_and(|held| held.ino() == handed.ino());
 
-    (name.starts_with(&format!("{crate_name}-")) && same)
-      .then(|| format!("{}:{hash}", joined(&parts_of(profile))))
-  })
+    (name.starts_with(&format!("{crate_name}-")) && same(&entry)).then(|| hash.to_owned())
+  });
+  // A unit folder's files carry no hash in their names, so the file itself alone tells which unit built it.
+  let hash = named.or_else(|| {
+    unit_folders(&held)
+      .into_iter()
+      .find(|folder| entries_of(&folder.path.join("out")).iter().any(same))
+      .map(|folder| folder.hash)
+  })?;
+
+  Some(format!("{}:{hash}", joined(&parts_of(profile))))
 }
 
 // Every unit Cargo's JSON report names as compiled or found fresh; any other line is passed over.
@@ -454,7 +470,7 @@ fn split_unit(unit: &str) -> (&str, &str) {
   unit.rsplit_once(':').unwrap_or(("", unit))
 }
 
-/// Every path in the build directory carrying one of `units`' hashes in its profile directory.
+/// Every path in the build directory's unit directories and unit folders that is one of `units`'.
 pub fn swept_paths(build_root: &Path, units: &[String]) -> Vec<PathBuf> {
   let mut by_profile: BTreeMap<&str, HashSet<&str>> = BTreeMap::new();
 
@@ -467,13 +483,10 @@ pub fn swept_paths(build_root: &Path, units: &[String]) -> Vec<PathBuf> {
   let mut paths: Vec<PathBuf> = by_profile
     .iter()
     .flat_map(|(profile, hashes)| {
-      UNIT_DIRS.iter().flat_map(move |dir| {
-        entries_of(&build_root.join(profile).join(dir)).into_iter().filter_map(move |entry| {
-          let name = entry.file_name().to_string_lossy().into_owned();
-
-          unit_hash(&name).is_some_and(|hash| hashes.contains(hash)).then(|| entry.path())
-        })
-      })
+      unit_entries(&build_root.join(profile))
+        .into_iter()
+        .filter(|found| !found.handed && hashes.contains(found.hash.as_str()))
+        .map(|found| found.path)
     })
     .collect();
 

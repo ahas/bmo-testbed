@@ -753,3 +753,69 @@ fn a_deployment_s_checkout_counts_its_spans_back_from_its_last_build_and_a_runni
       .any(|path| path.starts_with(&running_current) || path.starts_with(&running_moved))
   );
 }
+
+// A unit kept whole under `build/<package>/`: its fingerprint, naming the units it was built from, and its
+// library under `out/`, all dated `at`.
+fn folder_unit(profile: &Path, index: u64, package: &str, at: i64, built_from: &[&Unit]) -> Unit {
+  let hash = format!("{index:016x}");
+  let folder = profile.join("build").join(package).join(&hash);
+  let fingerprint = folder.join("fingerprint");
+  let deps: Vec<String> = built_from
+    .iter()
+    .map(|one| format!("[1,\"{}\",false,{}]", one.name, one.value))
+    .collect();
+
+  write(&fingerprint.join(format!("lib-{package}")), &hex_of(value_of(index)), at);
+  write(
+    &fingerprint.join(format!("lib-{package}.json")),
+    &format!("{{\"rustc\":1,\"deps\":[{}]}}", deps.join(",")),
+    at,
+  );
+  write(&folder.join("out").join(format!("lib{package}.rlib")), package, at);
+  date_dirs(&folder, at);
+
+  Unit {
+    name: package.to_owned(),
+    hash,
+    value: value_of(index),
+  }
+}
+
+#[test]
+fn a_prune_reads_units_kept_whole_under_their_package() {
+  let scratch = tempfile::tempdir().unwrap();
+  let now = now();
+  let old = now - (PRUNE.older_than_days + 1) * DAY_MS;
+  let unrecorded = now - (PRUNE.own_grace_hours + 1) * HOUR_MS;
+  let root = scratch.path().join("one");
+  let profile = root.join("debug");
+  let live = scratch.path().join("live-checkout");
+
+  std::fs::create_dir_all(&live).unwrap();
+  write(&profile.join(CARGO_BUILD_LOCK_NAME), "", old);
+
+  let alone = folder_unit(&profile, 1, "alone", old, &[]);
+  let under_recent = folder_unit(&profile, 2, "under_recent", old, &[]);
+  let recent_top = folder_unit(&profile, 3, "recent_top", now - HOUR_MS, &[&under_recent]);
+  let linked = folder_unit(&profile, 4, "linked", old, &[]);
+  let named = folder_unit(&profile, 5, "own", old, &[]);
+  let unnamed = folder_unit(&profile, 6, "own", unrecorded, &[]);
+  let folder = |unit: &Unit| profile.join("build").join(&unit.name).join(&unit.hash);
+  let checkout = root.join("checkouts").join(checkout_target_name(&live));
+
+  std::fs::create_dir_all(checkout.join("debug")).unwrap();
+  std::fs::hard_link(folder(&linked).join("out/liblinked.rlib"), checkout.join("debug/liblinked.rlib"))
+    .unwrap();
+  write(&checkout.join(CHECKOUT_RECORD_NAME), &live.to_string_lossy(), old);
+  write(
+    &checkout.join(BUILT_UNITS_NAME),
+    &format!("{{\"shape\":{{\"units\":[\"debug:{}\"]}}}}", named.hash),
+    old,
+  );
+
+  let plan = plan_prune(&root, now);
+  let gone = sorted(plan.units.iter().flat_map(|unit| unit.paths.clone()).collect());
+
+  assert_eq!(gone, sorted(vec![folder(&alone), folder(&unnamed)]));
+  assert!(folder(&recent_top).exists());
+}

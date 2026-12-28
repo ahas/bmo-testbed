@@ -354,10 +354,8 @@ fn units_of(profile: &Path, dir: &Path, gone: &Gone) -> Vec<Candidate> {
   let mut units: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
 
   for found in unit_entries(profile) {
-    let path = found.entry.path();
-
-    if !gone.holds(&path) {
-      units.entry(found.hash).or_default().push(path);
+    if !gone.holds(&found.path) {
+      units.entry(found.hash).or_default().push(found.path);
     }
   }
 
