@@ -10,6 +10,7 @@ mod failing;
 mod gate_left_out;
 mod going_live;
 mod holding;
+mod restarting;
 mod waiting;
 
 use std::cell::{Cell, RefCell};

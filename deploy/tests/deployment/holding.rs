@@ -13,7 +13,7 @@ const UNIT: &str = "bmo-deploy-1-1";
 const LATER_UNIT: &str = "bmo-deploy-2-2";
 
 // The scene with a live release declaring a hold of its own repository, and the file the hold stands on.
-fn held_scene() -> (Scene, PathBuf) {
+pub(super) fn held_scene() -> (Scene, PathBuf) {
   let scene = Scene::new();
   let held = scene.at("held");
 
@@ -37,7 +37,7 @@ fn declare_hold(scene: &Scene, version: &str, command: &str) {
   );
 }
 
-fn asking(scene: &Scene, unit: Option<&str>) -> DeployAsk {
+pub(super) fn asking(scene: &Scene, unit: Option<&str>) -> DeployAsk {
   DeployAsk {
     checkouts: vec![scene.source.clone()],
     hold_pace: Some(HoldPace {
@@ -54,7 +54,7 @@ fn asking(scene: &Scene, unit: Option<&str>) -> DeployAsk {
   }
 }
 
-fn live(scene: &Scene) -> String {
+pub(super) fn live(scene: &Scene) -> String {
   read_deploy_record(&scene.at("live/deployed.json")).unwrap().commit
 }
 
@@ -64,7 +64,7 @@ fn progress(scene: &Scene) -> bmo_testbed_deploy::progress::DeployProgress {
 }
 
 // A deployment run on a thread of its own, its lines heard as it says them.
-fn deploying<'scope>(
+pub(super) fn deploying<'scope>(
   scope: &'scope std::thread::Scope<'scope, '_>,
   scene: &'scope Scene,
   ask: DeployAsk,
@@ -83,7 +83,7 @@ fn deploying<'scope>(
   (running, heard)
 }
 
-fn hears(heard: &mpsc::Receiver<String>, words: &str) {
+pub(super) fn hears(heard: &mpsc::Receiver<String>, words: &str) {
   let line = heard_until(heard, &[words], Instant::now() + Duration::from_secs(60));
 
   assert!(line.is_some(), "never said: {words}");

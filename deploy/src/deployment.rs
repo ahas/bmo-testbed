@@ -56,6 +56,7 @@ use crate::release::{
   primary_checkout, prune, put_link, release_dir, release_holding, stands_built,
 };
 use crate::remove::git_tree_above;
+use crate::restart_turn::RestartTurn;
 use crate::rollback::{
   BootFailure, DeployTree, FailedDeploy, Rollback, deploy_failure_notice, failure_line, journal_command,
   roll_back, rolled_back_detail,
@@ -176,6 +177,9 @@ pub struct DeployAsk {
   /// The deployment line the run stands in from its gate to the end of its build (docs/deploy.md, 「The
   /// deployment line」); none stands in none.
   pub line: Option<DeployLine>,
+  /// The machine's restart turn the run holds from its steps before the flip to the end of its steps after the
+  /// health (docs/deploy.md, 「The restart turn」); none takes none.
+  pub restart: Option<RestartTurn>,
   /// The mark putting the deployment first in the line, who made it and why (docs/deploy.md, 「The deployment
   /// line」); none stands it first come.
   pub first: Option<FirstMark>,
@@ -1743,6 +1747,7 @@ async fn laid(
     links: &links,
     relinks: &relinks,
     whole,
+    carried,
   };
 
   match run.lay_down(gate, line, &judged, env).await {

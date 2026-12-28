@@ -9,6 +9,7 @@ use bmo_testbed_core::events::Event;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::queue::HeldLock;
 use bmo_testbed_core::turn::Env;
 use bmo_testbed_core::verb::data_root_of;
 use bmo_testbed_record::{GatePass, Record, say_unwritten};
@@ -25,10 +26,11 @@ use crate::console::probe;
 use crate::expansion::expansion_tree;
 use crate::going_back::held_after;
 use crate::hold::{HoldTeller, HoldWatch};
-use crate::line::{FirstMark, LineHeld, urgent_left};
+use crate::line::{DeployTicket, FirstMark, LineHeld, urgent_left};
 use crate::progress::{Outcome, Part, Stage};
 use crate::release::{Preparing, flip, live_release, logged_before, prepare, release_dir};
 use crate::remove::remove_tree;
+use crate::restart_turn::RestartTurn;
 use crate::rollback::BootFailure;
 use crate::run::shell_words;
 use crate::tree::{
@@ -45,6 +47,8 @@ pub(super) struct Judged<'a> {
   pub(super) relinks: &'a [UnitRelink],
   /// Whether a rollback takes the release as it stands.
   pub(super) whole: bool,
+  /// Whether the run carries on the one whose unit it stands in, which holds the turns already.
+  pub(super) carried: bool,
 }
 
 // The commit's units as their marks name them, once linked.
@@ -78,6 +82,7 @@ impl Laying<'_> {
       links,
       relinks,
       whole,
+      carried,
     } = judged;
 
     self.adopt_stage()?;
@@ -107,9 +112,13 @@ impl Laying<'_> {
       self.urgent.borrow().is_some(),
     );
 
-    holds.wait(self).await;
+    // A run carried inside its own root's running deployment would wait on its parent.
+    let mut restart = self.ask.restart.as_ref().filter(|_| !carried);
+    let mut turn = None;
+
+    self.wait_to_restart(&mut holds, &mut restart, &mut turn).await;
     self.before_flip_stage(release)?;
-    holds.wait(self).await;
+    self.wait_to_restart(&mut holds, &mut restart, &mut turn).await;
 
     let record = self.record_stage(&backup)?;
 
@@ -120,10 +129,43 @@ impl Laying<'_> {
 
     self.retire_stage(&linked.retired);
     self.after_stage(&service, release, &record, env).await?;
+    drop(turn);
     self.prune_stage(release, live);
     self.placed_stage(gate, &linked.files, release);
     self.finish_stage(&backup, &flaky);
     Ok(())
+  }
+
+  // Waits until no hold keeps the deployment and takes the restart turn, holding the turn over no wait on a hold.
+  // A turn whose bound passed is stood for no more.
+  async fn wait_to_restart(
+    &self,
+    holds: &mut HoldWatch<'_>,
+    restart: &mut Option<&RestartTurn>,
+    turn: &mut Option<HeldLock>,
+  ) {
+    loop {
+      if turn.is_none() {
+        holds.wait(self).await;
+
+        let Some(wanted) = *restart else { return };
+        let ticket = DeployTicket::asked(&self.repo.name(), &self.commit, self.ask.unit.as_deref());
+        let urgent = self.urgent.borrow().is_some();
+
+        *turn = wanted.take(&ticket, urgent, &|line| self.say(line));
+
+        if turn.is_none() {
+          *restart = None;
+          continue;
+        }
+      }
+
+      if holds.clear(self).await {
+        return;
+      }
+
+      *turn = None;
+    }
   }
 
   // The deploy tree still a directory, taken into the release layout first.

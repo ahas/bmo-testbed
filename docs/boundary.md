@@ -771,6 +771,9 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run] [--urgent <wh
   (`docs/deploy.md`, 「The deployment line」). A deployment of a repository whose earlier deployment is
   still under way waits, before the line, until that one has ended, so one deployment of a deploy root
   runs at a time.
+  From its steps before the flip to the end of its steps after the health, or of its rollback, one deployment
+  on the machine is under way at a time, the next one saying whom it waits behind (`docs/deploy.md`, 「The
+  restart turn」).
   `--dry-run` says in the caller's own process what it would do, changes nothing and starts no unit.
   `--force-live` is read and given no effect: no declared `quiet` is asked, and every unit drains what it
   holds at its stop (`docs/deploy.md`, 「What the deploy run does, in order」).

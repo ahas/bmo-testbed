@@ -58,6 +58,9 @@ line_say_seconds = 60
 # How long a deployment waits in the deployment line before it goes on beside the holder, in minutes; far past
 # what a whole batch of deployments takes.
 line_bound_minutes = 720
+# How long a deployment waits for the restart turn before it goes on without it, in minutes: past a health wait,
+# the steps after it and a rollback's own wait (docs/deploy.md, 「The restart turn」).
+restart_bound_minutes = 30
 # The pause between the tries of a deployment's work on the placed machine that does not answer or whose
 # connection broke under it, in seconds, and the minutes of pauses the tries span (docs/deploy.md, 「A connection
 # that breaks under the placed machine」): one try more than the pauses those minutes hold.
@@ -108,6 +111,11 @@ line_nobody = "nobody"
 # deployment under way it waits behind, or `line_nobody`.
 root_waiting = "waiting for the deployment of this repository under way to end ({seconds}s so far): {holder}"
 root_taken = "the deployment of this repository under way ended; its turn came after {seconds}s"
+# The restart turn (docs/deploy.md, 「The restart turn」): {seconds} and {minutes} how long it waited, {holder} the
+# deployment holding the turn, or `line_nobody`.
+restart_waiting = "waiting for another deployment's restart to end ({seconds}s so far): {holder}"
+restart_taken = "the restart turn came after {seconds}s"
+restart_bound = "waited {minutes} minutes for the restart turn, its bound; going on without it beside {holder}"
 # A deployment waiting for this deploy root's turn asks for a commit that carries the one in hand, so that one
 # is put live in its place (docs/deploy.md, 「The deployment line」): {commit} the commit in hand, {later} the
 # commit taken, both short.

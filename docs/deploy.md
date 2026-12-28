@@ -415,8 +415,10 @@ flowchart TD
   D -- yes --> H[gate, backup, release, build]
   G --> H
   H --> I[lets the line go]
-  I --> J[steps before the flip to the end, its own outcome]
-  J --> K[lets its deploy root's turn go]
+  I --> T[the restart turn, once no hold keeps it]
+  T --> J[steps before the flip to the steps after the health]
+  J --> U[lets the restart turn go, then ends with its own outcome]
+  U --> K[lets its deploy root's turn go]
 ```
 
 - **The deployment line has a seat for each machine that builds deployments:** one, and two where the
@@ -633,6 +635,22 @@ flowchart TD
     same `locks/`, so `status` reads every deploy root that has had a deployment without knowing any
     repository. A deploy root with no ticket standing adds nothing.
 
+## The restart turn
+
+- **One deployment on the machine restarts at a time,** whatever repository it is of: the lock
+  `deploy-restart.lock` under the testbed data root's `locks/`. A deployment holds it from before its steps
+  before the flip to the end of its steps after the health, or, where it fails in between, to the end of its
+  rollback, so no deployment restarts a service while another one calls it. The line is let go before, so
+  gates and builds go on meanwhile.
+- **While it waits it says so,** at once and then at the line's pace, naming the deployment holding the turn. An
+  urgent deployment stands ahead of every other one waiting.
+- **It is never held over a wait on a hold.** A deployment waits on its holds first, then takes the turn and asks
+  the holds again; where one stands by then, it lets the turn go and starts over.
+- **The wait has a bound and never fails the deployment.** Once it has waited the policy's minutes, 30, it says
+  so on a line naming the holder and goes on without the turn.
+- **A run carried on inside its deploy root's running deployment takes no turn** (「The deployment line」), since it
+  would wait on the run that carries it.
+
 ## A deployment that waits on a hold
 
 - **A repository declares when it, or what it leans on, must not restart** (`docs/declaration.md`,
@@ -648,15 +666,15 @@ flowchart TD
   command that cannot be run or one still running after the policy's time for an ask is unknown, and is ended
   with every process it started.
 - **The deployment waits twice,** after its build and after its steps before the flip, past the deployment
-  line, so deployments of other repositories go by, and holding its deploy root's turn. It asks every few
-  seconds, the policy's, until no hold keeps it. A hold unknown for the policy's asks running is given up with
-  a warning and does not keep that deployment again while it stays unknown. A rollback waits as a deployment
-  does; the rollback a failed deployment makes of itself waits on nothing.
+  line, so deployments of other repositories go by, and holding its deploy root's turn but never the restart
+  turn (「The restart turn」). It asks every few seconds, the policy's, until no hold keeps it. A hold unknown
+  for the policy's asks running is given up with a warning and does not keep that deployment again while it
+  stays unknown. A rollback waits as a deployment does; the rollback a failed deployment makes of itself waits on nothing.
 - **It says what it waits on** as that changes and at the line's pace: each hold with what its command said,
   that it goes out by itself, and the `deploy urgent` call that puts it out now. The progress record, the
   testbed's record and `status` carry the same.
-- **An urgent deployment waits on nothing:** `deploy --urgent <why>`, `deploy rollback --urgent <why>`, or
-  `deploy urgent <unit> --why <why>` for one already standing. The mark, who made it and why, is left beside the
+- **An urgent deployment waits on no hold,** and stands ahead for the restart turn: `deploy --urgent <why>`,
+  `deploy rollback --urgent <why>`, or `deploy urgent <unit> --why <why>` for one already standing. The mark, who made it and why, is left beside the
   line in `deploy-line.urgent/`, read at every ask and taken away as the deployment ends; every deployment
   ahead of it for its repository's turn is marked with it, so it does not stand behind a held one. Who and why
   are kept in the deployment's record. The line's order is what `--first` makes it.
@@ -1010,11 +1028,11 @@ flowchart TD
    noted. `bin/built-from` is written last. A
    build that fails stops the deployment with every service untouched, its line naming the step and
    the exit code it ended on, or the connection where that broke (「A connection that breaks under the
-   placed machine」). The deployment line is let go here, and the holds are waited on (「A deployment that waits
-   on a hold」).
+   placed machine」). The deployment line is let go here, the holds are waited on (「A deployment that waits
+   on a hold」) and the restart turn is taken (「The restart turn」).
 7. **The steps before the flip,** declared under `[deploy]` with that phase: each runs in the release;
-   one that fails stops the deployment with nothing flipped. The holds are then asked again. A declaration's
-   `quiet` command is read and given no effect.
+   one that fails stops the deployment with nothing flipped. The holds are then asked again, the restart turn
+   let go where one stands. A declaration's `quiet` command is read and given no effect.
 8. **Record it** in `deployed.json` and `deployed.log` under the deploy root. The record names the repository by its
    declared name and, beside the commit, its subject, when it was laid down and the backup, the reason the deploy was made and
    the deployed version: the reason is `--message` where the caller gave one, else the commit's
@@ -1051,7 +1069,8 @@ flowchart TD
     fails fails the deployment: the deploy output says the step, its exit and what it said, the steps after
     it are not run, and the deployment rolls back as a service that did not come up does (「Rollback」),
     since what the release declares it needs once it is up did not happen. A step is written to do only
-    what is due, so the next deployment runs it again from where it stands.
+    what is due, so the next deployment runs it again from where it stands. The restart turn is let go after the
+    last of them.
 13. **Prune the releases.** A release that cannot be removed is a warning.
 14. **Lay the placed machine's units,** where the settings name a placed machine and the release marks
     units for it (「The unit links」). What fails there is a warning.
@@ -1244,7 +1263,8 @@ flowchart TD
   what the last ask heard; the unit as systemd holds it, its state, its main process, its restarts and
   last exit status; the machine's load and its pressure stalls; the tail of the service's journal since
   the restart.
-- **The deployment rolls back to the release that was live before,** at once:
+- **The deployment rolls back to the release that was live before,** at once, keeping the restart turn until
+  the rollback has ended:
   1. stops the service that did not come up;
   2. flips the deploy tree back onto that release, which a deployment never prunes, and relinks the
      dangling unit links, with no setup and no build;

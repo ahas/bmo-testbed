@@ -34,6 +34,7 @@ use bmo_testbed_deploy::line::{
 use bmo_testbed_deploy::progress::DEPLOY_PROGRESS_VARIABLE;
 use bmo_testbed_deploy::release::primary_checkout;
 use bmo_testbed_deploy::removal::{self, RemovalHands};
+use bmo_testbed_deploy::restart_turn::RestartTurn;
 use bmo_testbed_deploy::run::run_quiet;
 use bmo_testbed_deploy::tree::{commit_standing, short, tree_fault};
 use bmo_testbed_deploy::unit::{
@@ -818,6 +819,7 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
       seats: if MachinePlacement::named(&data_root(), env).is_some() { 2 } else { 1 },
       ..DeployLine::under(&data_root())
     }),
+    restart: Some(RestartTurn::under(&data_root())),
     root_poll: None,
     retry: retry_pauses(),
     checkouts: registered(env),

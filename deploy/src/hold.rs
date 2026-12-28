@@ -156,6 +156,11 @@ impl<'a> HoldWatch<'a> {
     }
   }
 
+  /// Whether nothing keeps the deployment at this moment: it is urgent, or one ask finds no hold standing.
+  pub async fn clear(&mut self, teller: &dyn HoldTeller) -> bool {
+    self.urgent || self.ask_all(&[], teller).await.is_empty()
+  }
+
   // Every hold keeping the deployment now, each since the wait first met it.
   async fn ask_all(&mut self, before: &[DeploymentHold], teller: &dyn HoldTeller) -> Vec<DeploymentHold> {
     let declared = self.declared(teller);
