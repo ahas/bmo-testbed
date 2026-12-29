@@ -1,11 +1,13 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 
 use bmo_testbed_core::cargo_lock::{
   Aligned, Alignment, Declined, Mend, PathMove, align_path_packages, holds_lock, mend_lock,
-  moved_externals, path_moves,
+  line_of, moved_externals, path_moves, take_versions,
 };
 use bmo_testbed_core::policy::suite::SUITE;
+use semver::Version;
 
 use crate::stand::words;
 
@@ -559,4 +561,50 @@ fn a_package_that_left_or_entered_has_not_moved_and_one_replaced_has() {
     moved(&lock("0.1.0", &(REGISTRY.to_owned() + &registered("sample-registry", "2.0.0")))).is_empty()
   );
   assert_eq!(moved(&lock("0.1.0", &REGISTRY.replace("1.0.0", "1.0.1"))), ["sample-registry"]);
+}
+
+fn version(text: &str) -> Version {
+  Version::parse(text).unwrap()
+}
+
+fn table(name: &str, held: &str) -> BTreeMap<String, Vec<Version>> {
+  BTreeMap::from([(name.to_owned(), vec![version(held)])])
+}
+
+#[test]
+fn a_lock_is_brought_to_the_tables_version_and_what_the_table_does_not_name_is_answered() {
+  let dir = tempfile::tempdir().unwrap();
+  let (app, home) = growing_workspace(dir.path(), "1", Some("1.0.0"));
+
+  let taken =
+    take_versions(&app, &cargo_at(&home), &table("sample-new", "1.1.0"), &BTreeSet::new()).unwrap();
+
+  assert_eq!(taken.unheld, []);
+  assert_eq!(taken.off_table, [("sample-unused".to_owned(), version("1.0.0"))]);
+
+  let lock = std::fs::read_to_string(app.join("Cargo.lock")).unwrap();
+
+  assert!(lock.contains("name = \"sample-new\"\nversion = \"1.1.0\""), "{lock}");
+}
+
+#[test]
+fn a_version_no_resolution_takes_is_answered_and_a_failed_resolution_leaves_the_lock() {
+  let dir = tempfile::tempdir().unwrap();
+  let (app, home) = growing_workspace(dir.path(), "=1.0.0", Some("1.0.0"));
+  let without = BTreeSet::from([("sample-unused".to_owned(), line_of(&version("1.0.0")))]);
+
+  let taken = take_versions(&app, &cargo_at(&home), &table("sample-new", "1.1.0"), &without).unwrap();
+
+  assert_eq!(taken.unheld.len(), 1);
+  assert_eq!(taken.unheld[0].found, version("1.0.0"));
+  assert!(taken.said.is_some());
+
+  let held = std::fs::read_to_string(app.join("Cargo.lock")).unwrap();
+
+  require(dir.path(), "sample-absent", "1");
+
+  let failed = take_versions(&app, &cargo_at(&home), &table("sample-new", "1.0.0"), &BTreeSet::new());
+
+  assert!(failed.unwrap_err().contains("sample-absent"));
+  assert_eq!(std::fs::read_to_string(app.join("Cargo.lock")).unwrap(), held);
 }

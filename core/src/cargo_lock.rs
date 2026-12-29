@@ -17,8 +17,10 @@ use std::process::{Command, Stdio};
 
 use semver::Version;
 use toml::{Table, Value};
+use toml_edit::{ArrayOfTables, DocumentMut, Item};
 
 use crate::policy::dependents::DEPENDENTS;
+use crate::policy::quick_checks::QUICK_CHECKS;
 use crate::policy::suite::SUITE;
 use crate::policy::{fill_marks, fill_shown};
 
@@ -564,18 +566,13 @@ pub fn moved_externals(before: &str, after: &str) -> Option<Vec<String>> {
   Some(entered.intersection(&left).map(|name| (*name).to_owned()).collect())
 }
 
-// Whether Cargo holds the two versions to one line: the same up to the first number that is not zero.
+// Whether Cargo holds the two versions to one line.
 fn same_line(one: &str, other: &str) -> bool {
   let (Ok(one), Ok(other)) = (Version::parse(one), Version::parse(other)) else {
     return false;
   };
-  let line = |version: &Version| match (version.major, version.minor) {
-    (0, 0) => (0, 0, version.patch),
-    (0, minor) => (0, minor, 0),
-    (major, _) => (major, 0, 0),
-  };
 
-  line(&one) == line(&other)
+  line_of(&one) == line_of(&other)
 }
 
 // A package that entered the lock and has to be taken to another version, and the versions to try in order.
@@ -925,4 +922,247 @@ pub fn mend_lock(dir: &Path, cargo: &dyn Fn() -> Command, references: &[&str]) -
       unmendable(&lock, why)
     }
   }
+}
+
+/// The semver line of a version, the same for every version Cargo holds to one line: the numbers up to the
+/// first that is not zero.
+pub fn line_of(version: &Version) -> (u64, u64, u64) {
+  match (version.major, version.minor) {
+    (0, 0) => (0, 0, version.patch),
+    (0, minor) => (0, minor, 0),
+    (major, _) => (major, 0, 0),
+  }
+}
+
+/// The versions registry packages are held to: for each crate, one version a line.
+pub type Versions = BTreeMap<String, Vec<Version>>;
+
+/// A registry package of a lock that stands at another version than the table's on its line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unheld {
+  pub name: String,
+  pub found: Version,
+  pub wanted: Version,
+}
+
+/// What holding a lock to the table left: the registry packages on a line the table does not name, and those
+/// Cargo would not move to the table's version, with what it said of the first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Taken {
+  pub off_table: Vec<(String, Version)>,
+  pub unheld: Vec<Unheld>,
+  pub said: Option<String>,
+}
+
+fn registry_packages(lock: &Table) -> Vec<(&str, Version, &str)> {
+  lock
+    .get("package")
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+    .filter_map(|package| {
+      let field = |key: &str| package.get(key)?.as_str();
+      let source = field("source").filter(|source| is_registry(source))?;
+
+      Some((field("name")?, Version::parse(field("version")?).ok()?, source))
+    })
+    .collect()
+}
+
+fn is_registry(source: &str) -> bool {
+  QUICK_CHECKS.shared_versions.registry_sources.iter().any(|start| source.starts_with(start.as_str()))
+}
+
+fn wanted_of<'a>(table: &'a Versions, name: &str, version: &Version) -> Option<&'a Version> {
+  table.get(name)?.iter().find(|one| line_of(one) == line_of(version))
+}
+
+// Cargo run for its effect on the lock, and where it fails everything it said.
+fn run_whole(dir: &Path, cargo: &dyn Fn() -> Command, args: &[&str]) -> Result<(), String> {
+  let words = &SUITE.cargo;
+  let done = cargo()
+    .args(args)
+    .current_dir(dir)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .output()
+    .map_err(|why| fill_shown(&words.path_unstarted, &[("road", &words.path_online), ("why", &why)]))?;
+
+  if done.status.success() {
+    Ok(())
+  } else {
+    Err(String::from_utf8_lossy(&done.stderr).trim().to_owned())
+  }
+}
+
+// The lock `found` as Cargo is handed it: every package by name, version and source alone, a registry package
+// on a line the table names at the table's version, the lines `seeds` adds among them.
+fn seeded(
+  found: &Table,
+  table: &Versions,
+  seeds: &BTreeMap<(String, (u64, u64, u64)), String>,
+  without: &BTreeSet<(String, (u64, u64, u64))>,
+) -> String {
+  let mut packages: BTreeSet<(String, String, Option<String>)> = BTreeSet::new();
+  let mut lines = BTreeSet::new();
+
+  for package in found.get("package").and_then(Value::as_array).into_iter().flatten() {
+    let field = |key: &str| package.get(key).and_then(Value::as_str);
+    let (Some(name), Some(version)) = (field("name"), field("version")) else {
+      continue;
+    };
+    let source = field("source");
+    let held = match (source.filter(|source| is_registry(source)), Version::parse(version)) {
+      (Some(_), Ok(parsed)) => {
+        let line = (name.to_owned(), line_of(&parsed));
+
+        if without.contains(&line) {
+          continue;
+        }
+
+        lines.insert(line);
+        wanted_of(table, name, &parsed).map_or_else(|| version.to_owned(), Version::to_string)
+      }
+      _ => version.to_owned(),
+    };
+
+    packages.insert((name.to_owned(), held, source.map(str::to_owned)));
+  }
+
+  for ((name, line), source) in seeds {
+    if !lines.contains(&(name.clone(), *line))
+      && let Some(wanted) = table.get(name).and_then(|held| held.iter().find(|one| line_of(one) == *line))
+    {
+      packages.insert((name.clone(), wanted.to_string(), Some(source.clone())));
+    }
+  }
+
+  let mut listed = ArrayOfTables::new();
+
+  for (name, version, source) in packages {
+    let mut package = toml_edit::Table::new();
+
+    package.insert("name", toml_edit::value(name));
+    package.insert("version", toml_edit::value(version));
+
+    if let Some(source) = source {
+      package.insert("source", toml_edit::value(source));
+    }
+
+    listed.push(package);
+  }
+
+  let mut lock = DocumentMut::new();
+
+  if let Some(format) = found.get("version").and_then(Value::as_integer) {
+    lock.insert("version", toml_edit::value(format));
+  }
+
+  lock.insert("package", Item::ArrayOfTables(listed));
+  lock.to_string()
+}
+
+// What the lock as it now reads leaves of the table.
+fn measured(lock: &str, table: &Versions) -> Option<(Taken, Vec<(String, Version, String)>)> {
+  let lock: Table = lock.parse().ok()?;
+  let mut taken = Taken::default();
+  let mut unheld = Vec::new();
+
+  for (name, version, source) in registry_packages(&lock) {
+    match wanted_of(table, name, &version) {
+      None => taken.off_table.push((name.to_owned(), version)),
+      Some(wanted) if !wanted.cmp_precedence(&version).is_eq() => {
+        unheld.push((name.to_owned(), version.clone(), source.to_owned()));
+        taken.unheld.push(Unheld {
+          name: name.to_owned(),
+          found: version,
+          wanted: wanted.clone(),
+        });
+      }
+      Some(_) => {}
+    }
+  }
+
+  Some((taken, unheld))
+}
+
+/// The lock of the workspace `dir` stands in brought to the table: every registry package on a line the table
+/// names takes the table's version, the lines the lock does not hold yet among them once Cargo asks for them,
+/// and a line in `without` is not held over from the lock. What the table does not reach is answered beside;
+/// where Cargo cannot resolve, the lock stands byte for byte as it was found and everything Cargo said is the
+/// error.
+pub fn take_versions(
+  dir: &Path,
+  cargo: &dyn Fn() -> Command,
+  table: &Versions,
+  without: &BTreeSet<(String, (u64, u64, u64))>,
+) -> Result<Taken, String> {
+  let words = &DEPENDENTS.mend;
+  let lock = lock_of(dir, cargo)?;
+  let found = std::fs::read(&lock).map_err(|why| fill_shown(&words.unread, &[("why", &why)]))?;
+  let taken = hold_to(dir, cargo, table, without, &lock, &found);
+
+  if taken.is_err() {
+    let _ = std::fs::write(&lock, &found);
+  }
+
+  taken
+}
+
+fn hold_to(
+  dir: &Path,
+  cargo: &dyn Fn() -> Command,
+  table: &Versions,
+  without: &BTreeSet<(String, (u64, u64, u64))>,
+  lock: &Path,
+  found: &[u8],
+) -> Result<Taken, String> {
+  let words = &DEPENDENTS.mend;
+  let unread = |why: std::io::Error| fill_shown(&words.unread, &[("why", &why)]);
+  let found: Table = String::from_utf8_lossy(found).parse().map_err(|_| words.unparsed.clone())?;
+  let read = || {
+    let text = std::fs::read_to_string(lock).map_err(unread)?;
+
+    measured(&text, table).ok_or_else(|| words.unparsed.clone())
+  };
+  let mut seeds = BTreeMap::new();
+
+  let (mut taken, mut unheld) = loop {
+    std::fs::write(lock, seeded(&found, table, &seeds, without)).map_err(unread)?;
+    run_whole(dir, cargo, &WORKSPACE)?;
+
+    let (taken, unheld) = read()?;
+    let grown = unheld.iter().fold(false, |grown, (name, version, source)| {
+      seeds.insert((name.clone(), line_of(version)), source.clone()).is_none() || grown
+    });
+
+    if !grown {
+      break (taken, unheld);
+    }
+  };
+
+  // A seed Cargo passed over, as one of a version written with other build metadata, is pinned by name.
+  let mut tried = BTreeSet::new();
+  let mut said = None;
+
+  while let Some((name, version, _)) =
+    unheld.iter().find(|one| !tried.contains(&(one.0.clone(), one.1.clone()))).cloned()
+  {
+    tried.insert((name.clone(), version.clone()));
+
+    let Some(wanted) = wanted_of(table, &name, &version) else {
+      continue;
+    };
+    let spec = format!("{name}@{version}");
+
+    if let Err(why) = run_whole(dir, cargo, &["update", "-p", &spec, "--precise", &wanted.to_string()]) {
+      said.get_or_insert(why);
+      continue;
+    }
+
+    (taken, unheld) = read()?;
+  }
+
+  taken.said = said;
+  Ok(taken)
 }

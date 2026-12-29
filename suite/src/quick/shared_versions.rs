@@ -17,6 +17,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use bmo_testbed_core::cargo_lock::line_of;
 use bmo_testbed_core::declaration::{Repository, SharedException, glob_matches};
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::placement::PLACED_VARIABLE;
@@ -523,13 +524,6 @@ pub(super) struct LockedPackage {
   pub(super) source: Option<String>,
 }
 
-// Whether two versions are on one semver line: the same major, or below 1 the same minor, or below 0.1
-// the same patch.
-fn one_line(left: &Version, right: &Version) -> bool {
-  left.major == right.major
-    && (left.major > 0 || (left.minor == right.minor && (left.minor > 0 || left.patch == right.patch)))
-}
-
 // The faults of one lock's registry packages against the snapshot, but where an exception names the
 // version; how many it read; and the versions of each crate it holds.
 fn hold_lock(
@@ -558,7 +552,7 @@ fn hold_lock(
     else {
       continue;
     };
-    let Some(wanted) = versions.iter().find(|one| one_line(one, &version)) else {
+    let Some(wanted) = versions.iter().find(|one| line_of(one) == line_of(&version)) else {
       continue;
     };
 
