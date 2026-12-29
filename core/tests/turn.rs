@@ -4,7 +4,7 @@
 //! queue, a deployment's own seat beside them, and a command beside a running one only while memory is spare.
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
@@ -32,7 +32,7 @@ use bmo_testbed_core::turn::{
 };
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
-use crate::stand::gone_harness;
+use crate::stand::{PATIENCE, TakenDown, gone_harness, until};
 
 fn lock_in(dir: &Path) -> PathBuf {
   dir.join("testbed.lock")
@@ -123,10 +123,10 @@ fn a_waiter_waits_until_the_holder_lets_go_however_long_that_takes() {
     })
   };
 
+  until("the waiter's ticket", || queue_tickets(&lock).iter().any(|one| one.holder == "waiter"));
   std::thread::sleep(Duration::from_millis(200));
 
   assert!(!waiter.is_finished());
-  assert!(queue_tickets(&lock).iter().any(|one| one.holder == "waiter"));
 
   drop(held);
 
@@ -233,15 +233,6 @@ fn aside(lock: &Path, env: Env) -> JoinHandle<TestbedTurn> {
   std::thread::spawn(move || take_turn(&ask(&lock, env)))
 }
 
-fn until(what: &str, holds: impl Fn() -> bool) {
-  let began = Instant::now();
-
-  while !holds() {
-    assert!(began.elapsed() < Duration::from_secs(10), "waited too long for {what}");
-    std::thread::sleep(Duration::from_millis(5));
-  }
-}
-
 // Long enough for a waiter that could take a seat to have taken it.
 fn a_while() {
   std::thread::sleep(Duration::from_millis(200));
@@ -326,13 +317,13 @@ fn a_seated_ticket_stands_ahead_of_nobody_and_the_unseated_ones_keep_their_order
 
   drop(first);
 
-  assert_eq!(taken.recv_timeout(Duration::from_secs(10)).unwrap(), "third");
+  assert_eq!(taken.recv_timeout(PATIENCE).unwrap(), "third");
   a_while();
   assert!(taken.try_recv().is_err(), "the fourth waits while both seats are held");
 
   drop(second);
 
-  assert_eq!(taken.recv_timeout(Duration::from_secs(10)).unwrap(), "fourth");
+  assert_eq!(taken.recv_timeout(PATIENCE).unwrap(), "fourth");
   assert!(third.join().unwrap().is_some() && fourth.join().unwrap().is_some());
 }
 
@@ -518,18 +509,20 @@ fn seat_holder_stand_in() {
   let held = take_turn(&ask(Path::new(&lock), seated(1, 0)));
 
   assert!(held.had());
-  std::thread::sleep(Duration::from_secs(60));
+  std::thread::sleep(Duration::from_secs(600));
   drop(held);
 }
 
-fn holding_process(lock: &Path) -> Child {
-  Command::new(std::env::current_exe().unwrap())
-    .args(["--exact", "turn::seat_holder_stand_in", "--nocapture", "--test-threads", "1"])
-    .env(HOLD, lock)
-    .stdout(Stdio::null())
-    .stderr(Stdio::null())
-    .spawn()
-    .unwrap()
+fn holding_process(lock: &Path) -> TakenDown {
+  TakenDown(
+    Command::new(std::env::current_exe().unwrap())
+      .args(["--exact", "turn::seat_holder_stand_in", "--nocapture", "--test-threads", "1"])
+      .env(HOLD, lock)
+      .stdout(Stdio::null())
+      .stderr(Stdio::null())
+      .spawn()
+      .unwrap(),
+  )
 }
 
 // "a holder process that dies lets its seats go with it ... and the next in line takes it"
@@ -538,7 +531,7 @@ fn a_seat_whose_holder_dies_is_taken_by_the_next() {
   let dir = tempfile::tempdir().unwrap();
   let lock = lock_in(dir.path());
   let mut holding = holding_process(&lock);
-  let pid = i64::from(holding.id());
+  let pid = i64::from(holding.0.id());
 
   until("the stand-in's seat", || read_queue(&lock).holder().is_some_and(|one| one.pid == pid));
 
@@ -547,8 +540,8 @@ fn a_seat_whose_holder_dies_is_taken_by_the_next() {
   a_while();
   assert!(!next.is_finished());
 
-  holding.kill().unwrap();
-  holding.wait().unwrap();
+  holding.0.kill().unwrap();
+  holding.0.wait().unwrap();
 
   assert!(next.join().unwrap().had());
 }
@@ -559,7 +552,7 @@ fn a_command_under_a_narrow_seat_runs_at_once_in_a_full_wide_lane() {
   let dir = tempfile::tempdir().unwrap();
   let lock = lock_in(dir.path());
   let mut holding = holding_process(&lock);
-  let pid = i64::from(holding.id());
+  let pid = i64::from(holding.0.id());
 
   until("the stand-in's wide seat", || {
     read_queue(&lock).holder().is_some_and(|one| one.pid == pid)
@@ -577,8 +570,8 @@ fn a_command_under_a_narrow_seat_runs_at_once_in_a_full_wide_lane() {
   let wide = aside_in(&lock, Lane::Wide, env);
 
   until("the turn inside", || wide.is_finished());
-  holding.kill().unwrap();
-  holding.wait().unwrap();
+  holding.0.kill().unwrap();
+  holding.0.wait().unwrap();
 
   assert!(matches!(
     wide.join().unwrap(),
@@ -1108,6 +1101,7 @@ fn a_test_takes_its_checkout_s_place_and_goes_ahead_of_what_asked_since_one_alon
 
   Places::of(&env, &checkout).unwrap().ran(stood, 0.0, 1.0, now_ms());
 
+  let asked_at = Instant::now();
   let tests = ["one.test.ts", "two.test.ts"].map(|file| {
     let (lock, env, checkout) = (lock.clone(), env.clone(), checkout.clone());
 
@@ -1134,7 +1128,11 @@ fn a_test_takes_its_checkout_s_place_and_goes_ahead_of_what_asked_since_one_alon
   let (first, second) = if first.is_finished() { (first, second) } else { (second, first) };
   let first = first.join().unwrap();
 
-  assert!(first.waited_seconds() < 20.0, "the wait is counted from the asking");
+  // Counted from the place, the wait would be the place's thirty seconds longer than this test has seen.
+  assert!(
+    first.waited_seconds() <= asked_at.elapsed().as_secs_f64(),
+    "the wait is counted from the asking"
+  );
   drop(first);
   drop(later.join().unwrap());
   drop(second.join().unwrap());
@@ -1253,7 +1251,7 @@ fn a_command_started_inside_a_short_seat_runs_at_once_in_a_full_wide_lane() {
   kept(&env, &checkout, "quick", 1, None);
 
   let mut holding = holding_process(&lock);
-  let pid = i64::from(holding.id());
+  let pid = i64::from(holding.0.id());
 
   until("the stand-in's wide seat", || {
     read_queue(&lock).holder().is_some_and(|one| one.pid == pid)
@@ -1267,8 +1265,8 @@ fn a_command_started_inside_a_short_seat_runs_at_once_in_a_full_wide_lane() {
   let under = command_aside(&lock, &env, &checkout, "new");
 
   until("the turn inside", || under.is_finished());
-  holding.kill().unwrap();
-  holding.wait().unwrap();
+  holding.0.kill().unwrap();
+  holding.0.wait().unwrap();
 
   assert!(matches!(
     under.join().unwrap(),
@@ -1391,7 +1389,7 @@ fn no_second_waiter_is_judged_until_the_first_one_judged_is_marked_seated() {
     Spare::Start
   });
 
-  judging.recv_timeout(Duration::from_secs(10)).unwrap();
+  judging.recv_timeout(PATIENCE).unwrap();
 
   let asked_of_second = Arc::new(AtomicBool::new(false));
   let second = {

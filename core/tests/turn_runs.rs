@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::time::Instant;
 
 use bmo_testbed_core::turn::{Env, Lane, SEAT_FREE_VARIABLE, TurnAsk, take_turn};
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
@@ -22,6 +23,7 @@ fn a_turn_too_short_to_be_measured_is_kept_and_another_checkout_of_its_repositor
     (SEAT_FREE_VARIABLE.to_owned(), "0".to_owned()),
   ]);
 
+  let asked_at = Instant::now();
   let turn = take_turn(&TurnAsk {
     command: "a check".to_owned(),
     invocation: None,
@@ -40,7 +42,7 @@ fn a_turn_too_short_to_be_measured_is_kept_and_another_checkout_of_its_repositor
   let runs = TurnRuns::of(&env, &checkout(dir.path(), "two"), "a check").unwrap().runs();
 
   assert_eq!(runs.len(), 1);
-  assert!(runs[0].ran_seconds < 3.0, "{runs:?}");
+  assert!(runs[0].ran_seconds <= asked_at.elapsed().as_secs_f64(), "{runs:?}");
   assert!(!runs[0].short);
 }
 

@@ -3,8 +3,7 @@
 //! entry that carries no mark is read by the moment it was stood, and a process that ended and stands only
 //! because nothing has collected it has ended.
 
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Command, Stdio};
 
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::{
@@ -12,6 +11,8 @@ use bmo_testbed_core::process::{
   process_state,
 };
 use bmo_testbed_core::queue::now_ms;
+
+use crate::stand::{TakenDown, until};
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
 const GONE_PID: i64 = u32::MAX as i64;
@@ -21,16 +22,6 @@ fn slack_ms() -> i64 {
   i64::try_from(LANES.numbers.process_start_slack_seconds)
     .unwrap_or(i64::MAX)
     .saturating_mul(1000)
-}
-
-// A bounded wait on a condition.
-fn until(what: &str, condition: impl Fn() -> bool) {
-  let began = Instant::now();
-
-  while !condition() {
-    assert!(began.elapsed() < Duration::from_secs(20), "{what} never came");
-    std::thread::sleep(Duration::from_millis(10));
-  }
 }
 
 // Whether the kernel holds a record of the process saying it has ended and waits to be collected. The test
@@ -46,14 +37,16 @@ fn left_uncollected(pid: i64) -> bool {
 
 // A child standing until it is killed: the test ends it and leaves it uncollected, so the machine holds
 // its record for the test to read, and collects it once it has read what it was for.
-fn standing_child() -> Child {
-  Command::new("sleep")
-    .arg("30")
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null())
-    .spawn()
-    .unwrap()
+fn standing_child() -> TakenDown {
+  TakenDown(
+    Command::new("sleep")
+      .arg("600")
+      .stdin(Stdio::null())
+      .stdout(Stdio::null())
+      .stderr(Stdio::null())
+      .spawn()
+      .unwrap(),
+  )
 }
 
 // "a process number is the entry's process only while the entry's own process stands behind it"
@@ -95,10 +88,10 @@ fn a_number_taken_up_by_a_later_process_is_not_the_entry_s_process() {
 #[test]
 fn a_process_ended_and_left_uncollected_is_not_standing() {
   let mut child = standing_child();
-  let pid = i64::from(child.id());
+  let pid = i64::from(child.0.id());
   let mark = process_mark(pid).expect("the child stands as it is spawned");
 
-  child.kill().unwrap();
+  child.0.kill().unwrap();
   until("the child to end and stand uncollected", || left_uncollected(pid));
 
   // The number is still the child's and still carries its mark; the process behind it has ended.
@@ -107,7 +100,7 @@ fn a_process_ended_and_left_uncollected_is_not_standing() {
   assert!(!process_named(pid, Some(mark.as_str()), now_ms()));
 
   // Collected here, so the test leaves nothing standing once it has read what it was for.
-  child.wait().unwrap();
+  child.0.wait().unwrap();
 }
 
 // "where the machine saw its process go it is killed; where the machine has restarted since the entry was

@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bmo_testbed_core::close_line::{
   CloseLine, CloseLineAsk, CloseStand, LineOf, WideStretch, close_line_checkouts, read_close_line,
@@ -24,7 +24,7 @@ use bmo_testbed_core::turn::{
 };
 use serde_json::{Value, json};
 
-use crate::stand::PATIENCE;
+use crate::stand::until;
 
 const ROLE: &str = "BMO_CLOSE_LINE_ROLE";
 const SETTING: &str = "BMO_CLOSE_LINE_SETTING";
@@ -34,16 +34,6 @@ fn quiet(_: &str) {}
 
 fn sleep_ms(ms: u64) {
   std::thread::sleep(Duration::from_millis(ms));
-}
-
-// A bounded wait on a condition, `what` naming it where it never comes.
-fn until(what: &str, mut condition: impl FnMut() -> bool) {
-  let began = Instant::now();
-
-  while !condition() {
-    assert!(began.elapsed() < PATIENCE, "waited in vain for {what}");
-    std::thread::sleep(POLL);
-  }
 }
 
 // A process a test started, taken down with the test however it ends.

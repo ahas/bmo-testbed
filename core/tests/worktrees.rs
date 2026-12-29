@@ -4,10 +4,11 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
 
 use bmo_testbed_core::queue::try_flock;
 use bmo_testbed_core::worktrees::locked;
+
+use crate::stand::{PATIENCE, until};
 
 fn git(dir: &Path, args: &[&str]) {
   let done = Command::new("git")
@@ -47,21 +48,25 @@ fn work_waits_for_the_repository_s_lock_from_the_checkout_and_from_a_worktree_of
   let lock = checkout.join(".git/bmo-worktrees.lock");
 
   for from in [checkout, worktree] {
-    let held = try_flock(&lock).unwrap();
+    let mut held = None;
+
+    // A child another test spawns can hold a copy of the lock's descriptor for a moment past its release.
+    until("the lock to be free", || {
+      held = try_flock(&lock);
+      held.is_some()
+    });
+
     let (done, finished) = mpsc::channel();
+    let work = std::thread::spawn(move || locked(&from, || done.send(())));
 
-    std::thread::spawn(move || locked(&from, || done.send(())));
-
-    let deadline = Instant::now() + Duration::from_secs(30);
-
-    while !waited_for(&lock) {
+    until("the work to come to the lock", || {
       assert!(finished.try_recv().is_err(), "it went past a lock somebody else holds");
-      assert!(Instant::now() < deadline, "it never came to the lock");
-      std::thread::yield_now();
-    }
+      waited_for(&lock)
+    });
 
     drop(held);
-    finished.recv_timeout(Duration::from_secs(30)).unwrap();
+    finished.recv_timeout(PATIENCE).unwrap();
+    work.join().unwrap().unwrap();
   }
 }
 

@@ -11,6 +11,8 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::{end_tree, process_alive};
 use bmo_testbed_core::turn::{Env, Lane};
 
+use crate::stand::{TakenDown, until};
+
 // An environment whose data root is `data`, with the settings file holding `text` where one is given.
 fn env_with(data: &Path, text: Option<&str>) -> Env {
   if let Some(text) = text {
@@ -138,27 +140,31 @@ fn a_fill_is_read_off_its_line_and_weighed_as_its_share_of_its_own_seats() {
 
 #[test]
 fn a_tree_ended_takes_the_process_and_every_one_below_it() {
-  let mut parent = std::process::Command::new("sh")
-    .args(["-c", "sleep 600 & sleep 600 & wait"])
-    .spawn()
-    .unwrap();
-  let pid = i64::from(parent.id());
+  let mut parent = TakenDown(
+    std::process::Command::new("sh")
+      .args(["-c", "sleep 600 & sleep 600 & wait"])
+      .spawn()
+      .unwrap(),
+  );
+  let pid = i64::from(parent.0.id());
+  let mut children: Vec<i64> = Vec::new();
 
-  std::thread::sleep(std::time::Duration::from_millis(300));
-
-  let children: Vec<i64> = std::fs::read_dir(format!("/proc/{pid}/task"))
-    .unwrap()
-    .flatten()
-    .filter_map(|task| std::fs::read_to_string(task.path().join("children")).ok())
-    .flat_map(|children| {
-      children.split_whitespace().filter_map(|child| child.parse().ok()).collect::<Vec<i64>>()
-    })
-    .collect();
-
-  assert_eq!(children.len(), 2, "two sleeps stand under the shell");
+  until("two sleeps under the shell", || {
+    children = std::fs::read_dir(format!("/proc/{pid}/task"))
+      .unwrap()
+      .flatten()
+      .filter_map(|task| std::fs::read_to_string(task.path().join("children")).ok())
+      .flat_map(|children| {
+        children.split_whitespace().filter_map(|child| child.parse().ok()).collect::<Vec<i64>>()
+      })
+      .collect();
+    children.len() == 2
+  });
 
   end_tree(pid);
-  let _ = parent.wait();
+  let _ = parent.0.wait();
 
-  assert!(children.iter().all(|child| !process_alive(*child)), "every process below it is ended");
+  until("every process below it to be gone", || {
+    children.iter().all(|child| !process_alive(*child))
+  });
 }

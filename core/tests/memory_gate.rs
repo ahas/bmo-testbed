@@ -2,9 +2,9 @@
 //! its next run takes, and measured while it holds its seat; and the gate's verdict on one more command.
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bmo_testbed_core::memory::proc_number;
 use bmo_testbed_core::memory_gate::{
@@ -21,6 +21,8 @@ use bmo_testbed_core::turn::{
   over_lock_path, read_queue, take_turn,
 };
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
+
+use crate::stand::{TakenDown, until};
 
 fn env_in(data: &Path) -> Env {
   Env::from([
@@ -84,11 +86,11 @@ fn memory_holder_stand_in() {
 
   let held = vec![1u8; HELD_BYTES as usize];
 
-  std::thread::sleep(Duration::from_secs(60));
+  std::thread::sleep(Duration::from_secs(600));
   drop(std::hint::black_box(held));
 }
 
-fn holding_memory() -> Child {
+fn holding_memory() -> TakenDown {
   let child = Command::new(std::env::current_exe().unwrap())
     .args(["--exact", "memory_gate::memory_holder_stand_in", "--test-threads", "1"])
     .env(HOLD, "1")
@@ -97,12 +99,11 @@ fn holding_memory() -> Child {
     .spawn()
     .unwrap();
   let status = format!("/proc/{}/status", child.id());
-  let began = Instant::now();
+  let child = TakenDown(child);
 
-  while proc_number(Path::new(&status), "RssAnon").unwrap_or(0) * 1024 < HELD_BYTES {
-    assert!(began.elapsed() < Duration::from_secs(10), "waited too long for the stand-in's memory");
-    std::thread::sleep(Duration::from_millis(5));
-  }
+  until("the stand-in's memory", || {
+    proc_number(Path::new(&status), "RssAnon").unwrap_or(0) * 1024 >= HELD_BYTES
+  });
 
   child
 }
@@ -130,8 +131,8 @@ fn a_seat_let_go_keeps_its_command_s_peak_and_the_next_ticket_carries_it() {
   let mut child = holding_memory();
 
   drop(first);
-  child.kill().unwrap();
-  child.wait().unwrap();
+  child.0.kill().unwrap();
+  child.0.wait().unwrap();
 
   let second = turn(&lock, env_in(dir.path()), &checkout);
   let expected = read_queue(&lock).holder().and_then(|holder| holder.expected_bytes);
@@ -151,8 +152,8 @@ fn a_seat_let_go_keeps_the_peak_seen_since_its_tests_started() {
   let mut child = holding_memory();
 
   drop(first);
-  child.kill().unwrap();
-  child.wait().unwrap();
+  child.0.kill().unwrap();
+  child.0.wait().unwrap();
 
   let kept = PeakRecord::of_tests(&env, &checkout, "a check").unwrap().expected_bytes();
 
@@ -186,18 +187,13 @@ fn expected_once_tests_run(tests: Option<u64>) -> Option<u64> {
   assert_eq!(seated(&lock).1, Some(8 * GB));
 
   let mut child = holding_memory();
-  let began = Instant::now();
-
   // A peak told means a look has seen the child and settled the ticket.
-  while first.peak_bytes().is_none() {
-    assert!(began.elapsed() < Duration::from_secs(10), "waited too long for a look");
-    std::thread::sleep(Duration::from_millis(50));
-  }
+  until("a look", || first.peak_bytes().is_some());
 
   let (_, expected) = seated(&lock);
 
-  child.kill().unwrap();
-  child.wait().unwrap();
+  child.0.kill().unwrap();
+  child.0.wait().unwrap();
   drop(first);
   expected
 }
@@ -554,12 +550,7 @@ impl Lines {
 
 #[track_caller]
 fn had_soon(turn: JoinHandle<TestbedTurn>) -> TestbedTurn {
-  let began = Instant::now();
-
-  while !turn.is_finished() {
-    assert!(began.elapsed() < Duration::from_secs(10), "waited too long for the turn");
-    std::thread::sleep(Duration::from_millis(5));
-  }
+  until("the turn", || turn.is_finished());
 
   turn.join().unwrap()
 }
@@ -578,12 +569,7 @@ fn a_short_command_does_not_give_way_to_a_wide_waiter_the_moved_ones_keep_out() 
 
   let wide = had_soon(lines.take("wide"));
   let moved = had_soon(overrunning.take("quick"));
-  let began = Instant::now();
-
-  while read_queue(&over_lock_path(&lines.env)).holders.is_empty() {
-    assert!(began.elapsed() < Duration::from_secs(10), "waited too long for the move");
-    std::thread::sleep(Duration::from_millis(5));
-  }
+  until("the move", || !read_queue(&over_lock_path(&lines.env)).holders.is_empty());
 
   let waiter = lines.take("other");
 

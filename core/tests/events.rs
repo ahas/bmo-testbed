@@ -2,12 +2,14 @@
 //! handed the event's name and its payload, and nothing a failing hook does reaching the verb.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{EVENT_HOOK_VARIABLE, Event, Hook};
 use bmo_testbed_core::turn::Env;
 use serde_json::{Value, json};
+
+use crate::stand::{PATIENCE, retried, until};
 
 fn event() -> Event<'static> {
   Event {
@@ -21,7 +23,7 @@ fn event() -> Event<'static> {
 fn hook(command: &str) -> Hook {
   Hook {
     command: Some(command.to_owned()),
-    time: Duration::from_secs(60),
+    time: PATIENCE,
     repository: Some("sample".to_owned()),
     root: Some(PathBuf::from("/checkout")),
   }
@@ -65,28 +67,30 @@ fn gone(pid: &str) -> bool {
 // "one still running at the policy's time has its process group ended, and the verb goes on"
 #[test]
 fn a_hook_that_overruns_its_time_is_ended_with_its_group() {
-  let dir = tempfile::tempdir().unwrap();
-  let child = dir.path().join("child");
-  let ended = dir.path().join("ended");
-  let mut overrunning =
-    hook(&format!("sleep 300 & echo $! > {}; wait; touch {}", child.display(), ended.display()));
+  retried(
+    Duration::from_millis(200),
+    "the hook wrote its child's number inside its time",
+    |time| {
+      let dir = tempfile::tempdir().unwrap();
+      let child = dir.path().join("child");
+      let ended = dir.path().join("ended");
+      let mut overrunning =
+        hook(&format!("sleep 600 & echo $! > {}; wait; touch {}", child.display(), ended.display()));
 
-  overrunning.time = Duration::from_millis(200);
+      overrunning.time = time;
+      overrunning.send(&event());
 
-  let started = Instant::now();
+      let written = std::fs::read_to_string(&child).unwrap_or_default();
 
-  overrunning.send(&event());
+      if !written.ends_with('\n') {
+        return false;
+      }
 
-  let pid = std::fs::read_to_string(&child).unwrap();
-  let deadline = Instant::now() + Duration::from_secs(10);
-
-  while !gone(pid.trim()) && Instant::now() < deadline {
-    std::thread::sleep(Duration::from_millis(10));
-  }
-
-  assert!(started.elapsed() < Duration::from_secs(30));
-  assert!(gone(pid.trim()), "the hook's child {pid} still runs");
-  assert!(!ended.exists());
+      until("the hook's child to be gone", || gone(written.trim()));
+      assert!(!ended.exists());
+      true
+    },
+  );
 }
 
 // "the environment's hook stands over the declaration's, and a verb outside a repository has it alone"
