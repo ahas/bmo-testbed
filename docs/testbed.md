@@ -69,8 +69,8 @@ flowchart TD
   and again with `--rerun-each`, the quick checks, a format check, and Cargo's
   reading verbs. Queuing a one-second check behind a three-minute suite costs a harness more than the memory it
   saves.
-- **A close's heavy commands take their seats as any caller's do,** standing next after the front, whether
-  it checks before it stands in its repository's close line or inside it (「The close line」).
+- **A close's heavy commands take their seats as any caller's do,** standing next after the front, its
+  checks run while it stands in its repository's close line (「The close line」).
 
 ## A shell hook sends a harness's heavy command to it
 
@@ -244,27 +244,26 @@ flowchart TD
   every clone and every worktree of one repository shares it. A checkout whose declaration names none,
   or does not read, is keyed by its common git directory, which its worktrees share and a separate clone
   does not.
-- **A close checks outside the line and holds it to land.** It rebases and checks first, then takes the line
-  and fetches again: where main stands as it checked, it pushes and lets the line go; where main moved, it
-  lets the line go and rebases and checks again, which narrows to what moved (`docs/checks.md`, 「The change
-  check over several checkouts」). One pushed past three times keeps the line through its check, so it lands.
+- **A close stands in the lines of all its repositories at once,** so two closes are in one order in every
+  line they share, and closes sharing none never wait for each other.
+- **A close checks while it waits** (`docs/boundary.md`, 「`close-queue`」). Each stands on the commit of the
+  close just ahead of it in each line, or on the remote's main where none is ahead, so a close that lands leaves
+  the checks behind it as they were. A close whose check passed takes its lines' locks once it is first in every
+  one of them, all or none.
+- **A close may step aside** where what it stands on fails it: it leaves its lines, is told once the closes that
+  were ahead of it have left, and stands again at the back.
 - **A deployment takes a passed whole suite of its commit as its own.** A whole suite is a
   test run in the record of the machine it ran on, with the commit and whether the tree was clean as it
   began; where it passed, the deployment's gate runs its static check and leaves its suite out
   (`docs/deploy.md`, 「What the deploy run does, in order」, step 3), so the suite runs once per commit.
 - **A close waits its turn out** while its harness lives, and leaves the line once its harness is gone.
-- **A close that did not land keeps its place.** A checkout that asks for its repository's line again within
-  thirty minutes of its close last standing there stands as of the moment it first asked, ahead of every close
-  that asked after it, though never ahead of the one holding the line. A close that says it landed
-  (`docs/boundary.md`, 「`close-line`」) gives the place up.
 - **While it waits it says where it stands** every thirty seconds: how many closes stand ahead and
   which one holds the line.
 - What a close does inside its turn is its consumer's; the testbed supplies the line, the hold on the
   wide lane and the status.
 - **A close run outside the testbed holds its line through the `close-line` verb** (`docs/boundary.md`), whose
   process holds the line until the close lets it go, so the line goes the moment that process ends.
-- **Several lines are taken in one order,** the order of their lock files' names, whatever order a holder
-  names them in, so two holders of lines they share never each hold a line the other waits for.
+- **`status` tells a close still checking from one waiting for its turn** (`docs/boundary.md`, 「`status`」).
 
 ## Waiting never fails a command
 

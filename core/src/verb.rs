@@ -145,6 +145,11 @@ pub fn status_lines(close_line: Option<&Path>) -> Vec<String> {
       || said.nobody.clone(),
       |holder| close_entry_line(holder, holder.since.unwrap_or(holder.asked), now),
     )));
+    lines.extend(line.checking.iter().enumerate().map(|(at, entry)| {
+      let who = close_entry_line(entry, entry.asked, now);
+
+      fill_marks(&said.checking, &[("at", &(at + 1).to_string()), ("who", &who)])
+    }));
     lines.extend(
       line
         .waiting

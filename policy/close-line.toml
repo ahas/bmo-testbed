@@ -12,21 +12,30 @@ pid = "pid {pid}"
 
 # What the `close-line` verb says (docs/boundary.md, 「`close-line`」): the line it prints once every line is
 # held, {count} how many and {checkouts} their checkouts; a path naming no checkout; and its harness gone
-# before every line came. `done` is the word the verb reads on its standard input from a close that landed.
+# before every line came.
 [hold]
 held = "close line: holding {count}: {checkouts}"
 joiner = ", "
 not_a_checkout = "close-line: {path} names no checkout of a git repository"
-done = "done"
 gone = "close line: the harness this close ran for is gone before every line came; nothing is held"
+
+# What the `close-queue` verb says on standard error (docs/boundary.md, 「`close-queue`」): a path naming no
+# checkout; two checkouts of one repository, {path} the later; a line of its standard input that does not read or
+# names no checkout it was given, {why} which; its harness gone; and, {ahead} closes to go, what a close that
+# stepped aside waits for.
+[queue]
+not_a_checkout = "close-queue: {path} names no checkout of a git repository"
+same_repository = "close-queue: {path} is a second checkout of one repository"
+unread = "close-queue: standard input does not read: {why}"
+unknown_checkout = "{checkout} is no checkout this verb was given"
+gone = "close line: the harness this close ran for is gone; it has left its lines"
+aside = "close line: stood aside, waiting ({seconds}s so far) for {ahead} ahead to leave"
 
 # How often a close waiting for the line says where it stands; and the line's lock file name, its
 # repository's name made safe for a file and cut to `lock_name_chars` from the front, then that many hex
-# digits of the whole name's digest. A checkout's place in the line is kept `keep_seconds` after its close last
-# stood there, for a close that stopped before it landed.
+# digits of the whole name's digest.
 [numbers]
 notice_seconds = 30
-keep_seconds = 1800
 lock_name_chars = 64
 lock_digest_chars = 12
 

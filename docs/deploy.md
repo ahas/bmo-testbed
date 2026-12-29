@@ -1766,7 +1766,7 @@ flowchart TD
     the directory of a checkout a program built there is running from; the directory of a checkout whose
     command holds a seat of the machine's turn or waits for one, as a whole suite holds one from its build
     through its last crate's tests, so the test binaries a run has built and not yet started stay however long
-    ago its directory was last read; the directory of a checkout whose close holds or waits for its
+    ago its directory was last read; the directory of a checkout whose close stands in its
     repository's close line (`docs/testbed.md`, 「The close line」); and nothing outside the profile
     directories, so each live checkout keeps its directory, its records and its locks.
   - **A placed machine keeps no record of the deployments whose builds it carries;** there a

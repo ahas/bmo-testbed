@@ -45,6 +45,7 @@ impl From<&CloseEntry> for CloseLineEntry {
 #[derive(Serialize)]
 struct CloseLineAnswer {
   holder: Option<CloseLineEntry>,
+  checking: Vec<CloseLineEntry>,
   waiting: Vec<CloseLineEntry>,
 }
 
@@ -74,6 +75,7 @@ pub fn status_json(
     placement,
     close_line: close_line.map(read_close_line).map(|line| CloseLineAnswer {
       holder: line.holder.as_ref().map(CloseLineEntry::from),
+      checking: line.checking.iter().map(CloseLineEntry::from).collect(),
       waiting: line.waiting.iter().map(CloseLineEntry::from).collect(),
     }),
     deploy_line: served(&DeployLine::under(data_root).lock),

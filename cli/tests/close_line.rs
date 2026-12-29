@@ -1,12 +1,16 @@
-//! The `close-line` verb (docs/boundary.md, 「`close-line`」): what only the running binary shows, the line it
-//! prints once every close line is held, the holder the status then names, and its letting go once its input ends.
+//! The `close-line` and `close-queue` verbs (docs/boundary.md): what only the running binary shows, the lines
+//! held, what a close is told while it checks, and their letting go.
 
 use std::io::{BufRead, BufReader, Write};
-use std::process::Stdio;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 
-use bmo_testbed_core::close_line::close_line_path;
+use bmo_testbed_core::close_line::{close_line_path, read_close_line};
 use bmo_testbed_core::policy::close_line::CLOSE_LINE;
 use bmo_testbed_core::policy::fill_marks;
+use serde_json::{Value, json};
 
 use crate::stand::{checkout, finished, ran, testbed};
 
@@ -68,32 +72,237 @@ fn every_named_line_is_held_in_lock_order_until_the_input_ends() {
   }
 }
 
-// "A line `done` on its standard input says the close landed": only then is the checkout's place given up.
-#[test]
-fn a_checkout_s_place_is_given_up_only_where_the_close_says_done() {
-  let dir = tempfile::tempdir().unwrap();
-  let repo = dir.path().join("repo");
+// A `close-queue` over the named checkouts under `dir`, spoken with a line at a time.
+struct Queued {
+  run: Child,
+  heard: Receiver<Value>,
+  dir: PathBuf,
+}
 
-  checkout(&repo, "testbed = 0\n");
+impl Queued {
+  fn start(dir: &Path, checkouts: &[&str]) -> Self {
+    let args: Vec<&str> = std::iter::once("close-queue")
+      .chain(checkouts.iter().flat_map(|checkout| ["--checkout", checkout]))
+      .collect();
+    let mut run = testbed(dir, dir, &args).stdin(Stdio::piped()).spawn().expect("the verb starts");
+    let out = BufReader::new(run.stdout.take().expect("its output"));
+    let (say, heard) = mpsc::channel();
 
-  let lock = close_line_path(dir.path(), &repo).expect("a close line");
-  let places = std::path::PathBuf::from(format!("{}.stood", lock.display()));
-  let kept_after = |said: &str| {
-    let mut holder = testbed(&repo, dir.path(), &["close-line", "--checkout", "."])
-      .stdin(Stdio::piped())
-      .spawn()
-      .expect("the verb starts");
+    std::thread::spawn(move || {
+      for line in out.lines().map_while(Result::ok) {
+        if say.send(serde_json::from_str(&line).expect("a JSON line")).is_err() {
+          break;
+        }
+      }
+    });
 
-    holder.stdin.take().expect("its input").write_all(said.as_bytes()).expect("written");
+    Self {
+      run,
+      heard,
+      dir: dir.to_path_buf(),
+    }
+  }
 
-    let ended = finished(holder);
+  fn say(&mut self, line: Value) {
+    writeln!(self.run.stdin.as_mut().expect("its input"), "{line}").expect("written");
+  }
+
+  fn stands(&mut self, checkout: &str, commit: &str) {
+    let checkout = self.dir.join(checkout);
+
+    self.say(json!({ "stands": { "checkout": checkout, "commit": commit } }));
+  }
+
+  // The next line the verb says under `word`, others passed over.
+  fn next(&self, word: &str) -> Value {
+    loop {
+      let line = self.heard.recv_timeout(Duration::from_secs(20)).expect("the queue answers");
+
+      if let Some(said) = line.get(word) {
+        return said.clone();
+      }
+    }
+  }
+
+  // Nothing under `word` within a few of the verb's looks.
+  fn says_no(&self, word: &str) {
+    let until = Instant::now() + Duration::from_millis(600);
+
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+      if let Ok(line) = self.heard.recv_timeout(left) {
+        assert_eq!(line.get(word), None, "{line}");
+      }
+    }
+  }
+
+  fn end(mut self) {
+    self.say(json!({ "ended": {} }));
+
+    let ended = finished(self.run);
 
     assert_eq!(ended.code, 0, "{}", ended.err);
-    std::fs::read_dir(&places).expect("the line's places").count()
-  };
+  }
+}
 
-  assert_eq!(kept_after(""), 1);
-  assert_eq!(kept_after(&format!("{}\n", CLOSE_LINE.hold.done)), 0);
+fn repositories(dir: &Path, names: &[&str]) {
+  for name in names {
+    checkout(&dir.join(name), "testbed = 0\n");
+  }
+}
+
+// "held is said only to a close first in every line": one behind a close of two repositories passes its check
+// first and is held once that one ends, while one sharing no repository is held at once; and the status tells the
+// checking close from the waiting one.
+#[test]
+fn a_close_behind_is_held_only_once_the_one_ahead_ends() {
+  let dir = tempfile::tempdir().unwrap();
+
+  repositories(dir.path(), &["shop", "ledger", "other"]);
+
+  let mut long = Queued::start(dir.path(), &["shop", "ledger"]);
+
+  long.stands("shop", "a1");
+  long.stands("ledger", "a2");
+  long.next("onto");
+
+  let mut short = Queued::start(dir.path(), &["shop"]);
+  let onto = short.next("onto");
+
+  assert_eq!(onto["commit"], "a1");
+  assert_eq!(onto["from"], json!(dir.path().join("shop")));
+  assert_eq!(onto["alsoHolds"].as_array().map(Vec::len), Some(2));
+  short.stands("shop", "b");
+  short.say(json!({ "checked": true }));
+  short.says_no("held");
+
+  let status = close_line_at(&dir.path().join("shop"), dir.path());
+
+  assert_eq!(status["checking"][0]["pid"], i64::from(long.run.id()), "{status}");
+  assert_eq!(status["waiting"][0]["pid"], i64::from(short.run.id()), "{status}");
+
+  let mut apart = Queued::start(dir.path(), &["other"]);
+
+  apart.stands("other", "c");
+  apart.say(json!({ "checked": true }));
+  assert_eq!(apart.next("held"), true);
+  apart.end();
+
+  long.say(json!({ "checked": true }));
+  assert_eq!(long.next("held"), true);
+  long.end();
+  assert_eq!(short.next("onto")["commit"], Value::Null);
+  assert_eq!(short.next("held"), true);
+  short.end();
+}
+
+// "A close may step aside": told clear once those ahead have left, it stands again at the back and is told what
+// it stands on anew.
+#[test]
+fn a_close_stood_aside_is_told_clear_and_stands_again() {
+  let dir = tempfile::tempdir().unwrap();
+
+  repositories(dir.path(), &["shop"]);
+
+  let mut ahead = Queued::start(dir.path(), &["shop"]);
+
+  ahead.stands("shop", "a");
+  ahead.next("onto");
+
+  let mut behind = Queued::start(dir.path(), &["shop"]);
+
+  assert_eq!(behind.next("onto")["commit"], "a");
+  behind.stands("shop", "b");
+  behind.say(json!({ "aside": true }));
+  behind.says_no("clear");
+  ahead.end();
+  assert_eq!(behind.next("clear"), true);
+  behind.stands("shop", "c");
+  assert_eq!(behind.next("onto")["commit"], Value::Null);
+  behind.say(json!({ "checked": true }));
+  assert_eq!(behind.next("held"), true);
+  behind.end();
+}
+
+// "It undoes `checked` and lets held locks go, the place kept": a holder that stands anew keeps the one behind out
+// until it is held again, and one whose input ends without a word leaves its line.
+#[test]
+fn a_holder_standing_anew_keeps_its_place_until_its_input_ends() {
+  let dir = tempfile::tempdir().unwrap();
+
+  repositories(dir.path(), &["shop"]);
+
+  let mut ahead = Queued::start(dir.path(), &["shop"]);
+
+  ahead.stands("shop", "a");
+  ahead.say(json!({ "checked": true }));
+  assert_eq!(ahead.next("held"), true);
+
+  let mut behind = Queued::start(dir.path(), &["shop"]);
+
+  assert_eq!(behind.next("onto")["commit"], "a");
+  behind.stands("shop", "b");
+  behind.say(json!({ "checked": true }));
+  ahead.stands("shop", "a2");
+  behind.says_no("held");
+  ahead.say(json!({ "checked": true }));
+  assert_eq!(ahead.next("held"), true);
+
+  drop(ahead.run.stdin.take());
+  assert_eq!(finished(ahead.run).code, 0);
+  while behind.next("onto")["commit"] != Value::Null {}
+  assert_eq!(behind.next("held"), true);
+  behind.end();
+}
+
+// "It stands in every line at once": a push by hand over two repositories and a close over the same two, the
+// close asking between, never each hold a line the other waits for.
+#[test]
+fn a_push_by_hand_and_a_close_of_the_same_repositories_both_finish() {
+  let dir = tempfile::tempdir().unwrap();
+
+  repositories(dir.path(), &["shop", "ledger"]);
+
+  let mut first = Queued::start(dir.path(), &["ledger"]);
+
+  first.stands("ledger", "a");
+  first.next("onto");
+
+  let args = ["close-line", "--checkout", "shop", "--checkout", "ledger"];
+  let mut hand = testbed(dir.path(), dir.path(), &args)
+    .stdin(Stdio::piped())
+    .spawn()
+    .expect("the verb starts");
+
+  until_waiting(&dir.path().join("shop"), dir.path(), hand.id());
+
+  let mut close = Queued::start(dir.path(), &["shop", "ledger"]);
+
+  close.stands("shop", "b1");
+  close.stands("ledger", "b2");
+  close.say(json!({ "checked": true }));
+  first.end();
+
+  let mut said = String::new();
+
+  BufReader::new(hand.stdout.as_mut().expect("its output"))
+    .read_line(&mut said)
+    .expect("a line");
+  assert!(!said.is_empty());
+  drop(hand.stdin.take());
+  assert_eq!(finished(hand).code, 0);
+  assert_eq!(close.next("held"), true);
+  close.end();
+}
+
+// A bounded wait for a process to stand waiting in the close line of the repository at `repo`.
+fn until_waiting(repo: &Path, data: &Path, pid: u32) {
+  let lock = close_line_path(data, repo).expect("a close line");
+  let began = Instant::now();
+
+  while !read_close_line(&lock).waiting.iter().any(|one| one.pid == i64::from(pid)) {
+    assert!(began.elapsed() < Duration::from_secs(10), "never stood in the line");
+    std::thread::sleep(Duration::from_millis(10));
+  }
 }
 
 // "a path naming no checkout of a git repository is refused with 2, the line naming it"

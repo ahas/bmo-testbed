@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, UNIX_EPOCH};
 
-use bmo_testbed_core::close_line::{CloseLineAsk, close_line_path, read_close_line, take_close_line};
+use bmo_testbed_core::close_line::{
+  CloseLineAsk, LineOf, close_line_path, read_close_line, take_close_line,
+};
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_suite::ceiling::{
@@ -480,7 +482,7 @@ fn a_checkout_whose_command_holds_the_turn_stays_however_long_ago_it_was_read() 
 fn stand_waiter(lock: &Path, checkout: &Path, waiter: u32) {
   let queue = PathBuf::from(format!("{}.queue", lock.display()));
   let entry = serde_json::json!({
-    "checkout": checkout, "command": "check", "asked": now(), "pid": waiter,
+    "checkout": checkout, "command": "check", "asked": now(), "pid": waiter, "checked": false,
   });
 
   std::fs::create_dir_all(&queue).unwrap();
@@ -488,8 +490,8 @@ fn stand_waiter(lock: &Path, checkout: &Path, waiter: u32) {
 }
 
 // "It never removes ... the directory of a checkout whose command ... waits for one; the directory of a checkout
-// whose close holds or waits for its repository's close line": over its ceiling, the holder's, the close line
-// waiter's and the turn waiter's stay, and only the idle checkout's goes.
+// whose close stands in its repository's close line": over its ceiling, the holder's, the checking close's and
+// the turn waiter's stay, and only the idle checkout's goes.
 #[test]
 fn the_checkouts_in_a_close_line_or_waiting_for_the_turn_stay_and_only_the_idle_one_goes() {
   let scratch = tempfile::tempdir().unwrap();
@@ -517,13 +519,15 @@ fn the_checkouts_in_a_close_line_or_waiting_for_the_turn_stay_and_only_the_idle_
   std::fs::create_dir_all(line.parent().unwrap()).unwrap();
 
   let held = take_close_line(&CloseLineAsk {
-    path: line.clone(),
+    lines: vec![LineOf {
+      lock: line.clone(),
+      repository: "holding".to_owned(),
+      checkout: built_in[0].0.to_string_lossy().into_owned(),
+    }],
     env: HashMap::new(),
-    checkout: built_in[0].0.to_string_lossy().into_owned(),
     say: &|_| {},
     notice_seconds: None,
     poll: None,
-    keep_seconds: None,
     watch: false,
   })
   .unwrap();
@@ -539,7 +543,9 @@ fn the_checkouts_in_a_close_line_or_waiting_for_the_turn_stay_and_only_the_idle_
   });
 
   std::fs::write(dir.join("lane-short.lock.holder"), short.to_string()).unwrap();
-  assert_eq!(read_close_line(&line).waiting.len(), 1);
+  let lined = read_close_line(&line);
+
+  assert_eq!((lined.checking.len(), lined.waiting.len()), (1, 0));
 
   let keepers = Keepers::read(&root, &env, &data, None, &[]);
   let enforcement = enforce(&root, 0, &keepers, true);

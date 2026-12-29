@@ -510,6 +510,8 @@ machine_not_in_order = "not in the placement order"
 # An outage the runs placed there remember, {since} when it began, as `machine_unreached` names it.
 machine_outage = "; out since {since}"
 close_line = "the close line:"
+# A close standing in that line with its check still to pass.
+checking = "  checking {at}: {who}"
 # The deployment line's heading (docs/deploy.md, 「The deployment line」).
 deploy_line = "the deployment line:"
 # Said after a waiting deployment that waits for its deploy root's turn rather than in the line.

@@ -17,7 +17,6 @@ pub struct LineWords {
 #[serde(deny_unknown_fields)]
 pub struct LineNumbers {
   pub notice_seconds: u64,
-  pub keep_seconds: u64,
   pub lock_name_chars: usize,
   pub lock_digest_chars: usize,
 }
@@ -37,7 +36,17 @@ pub struct HoldWords {
   pub joiner: String,
   pub not_a_checkout: String,
   pub gone: String,
-  pub done: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueueWords {
+  pub not_a_checkout: String,
+  pub same_repository: String,
+  pub unread: String,
+  pub unknown_checkout: String,
+  pub gone: String,
+  pub aside: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -45,6 +54,7 @@ pub struct HoldWords {
 pub struct CloseLine {
   pub line: LineWords,
   pub hold: HoldWords,
+  pub queue: QueueWords,
   pub numbers: LineNumbers,
   pub stretch: StretchWords,
 }

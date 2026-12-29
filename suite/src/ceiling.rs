@@ -117,7 +117,7 @@ pub enum HeldBy {
   Program,
   /// A command run in the checkout holds a seat of the machine's turn or waits for one.
   Turn,
-  /// A close of the checkout holds its repository's close line or waits for it.
+  /// A close of the checkout stands in its repository's close line.
   CloseLine,
 }
 

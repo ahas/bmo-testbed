@@ -38,6 +38,7 @@ pub enum Verb {
   CrateTests(CrateTestsArgs),
   Status(StatusArgs),
   CloseLine(CloseLineArgs),
+  CloseQueue(CloseLineArgs),
   Classify(ClassifyArgs),
   Suite(SuiteArgs),
   Dependents(DependentsArgs),
@@ -423,10 +424,10 @@ pub struct StatusArgs {
   pub narrow: bool,
 }
 
-/// `close-line`: the close lines of the named checkouts' repositories, held until standard input ends.
+/// `close-line` and `close-queue`: the checkouts whose repositories' close lines are stood in.
 #[derive(Debug, Args)]
 pub struct CloseLineArgs {
-  /// A checkout whose repository's close line is held, given once for each.
+  /// A checkout whose repository's close line is stood in, given once for each.
   #[arg(long = "checkout", value_name = "PATH", required = true, value_parser = named)]
   pub checkouts: Vec<String>,
 }
@@ -966,6 +967,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     })
     .mut_subcommand("status", |verb| verb.override_help(usage(&said.status)))
     .mut_subcommand("close-line", |verb| verb.override_help(usage(&said.close_line)))
+    .mut_subcommand("close-queue", |verb| verb.override_help(usage(&said.close_queue)))
     .mut_subcommand("classify", |verb| verb.override_help(usage(&said.classify)))
     .mut_subcommand("suite", |verb| verb.override_help(usage(&said.suite)))
     .mut_subcommand("dependents", |verb| verb.override_help(usage(&said.dependents)))

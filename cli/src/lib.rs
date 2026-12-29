@@ -669,6 +669,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
     }
     Verb::Status(args) => status(args.json),
     Verb::CloseLine(args) => close_line::close_line(&args),
+    Verb::CloseQueue(args) => close_line::close_queue(&args),
     Verb::Classify(args) => classify(args),
     Verb::Suite(args) => suite::suite(args),
     Verb::Dependents(args) => dependents::dependents(&args),

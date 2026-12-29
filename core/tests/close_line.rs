@@ -9,7 +9,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::close_line::{
-  CloseLine, CloseLineAsk, WideStretch, read_close_line, take_close_line,
+  CloseLine, CloseLineAsk, CloseStand, LineOf, WideStretch, close_line_checkouts, read_close_line,
+  take_close_line,
 };
 use bmo_testbed_core::policy::close_line::CLOSE_LINE;
 use bmo_testbed_core::policy::fill_marks;
@@ -51,18 +52,24 @@ fn rooted<const N: usize>(setting: &Value, more: [(String, String); N]) -> Env {
   env
 }
 
+fn line_at(lock: PathBuf, checkout: &str) -> Vec<LineOf> {
+  vec![LineOf {
+    lock,
+    repository: "shop".to_owned(),
+    checkout: checkout.to_owned(),
+  }]
+}
+
 // One close: it stands in the line, reads main, holds the wide lane through each part of its check standing
 // next, reads main again and moves it one on, and prints what it saw as one line.
 fn close(setting: &Value) -> Value {
   let asked = now_ms();
   let turn = take_close_line(&CloseLineAsk {
-    path: PathBuf::from(setting["line"].as_str().unwrap()),
+    lines: line_at(PathBuf::from(setting["line"].as_str().unwrap()), ""),
     env: rooted(setting, []),
-    checkout: String::new(),
     say: &quiet,
     notice_seconds: None,
     poll: Some(POLL),
-    keep_seconds: None,
     watch: false,
   })
   .expect("a close whose harness lives is had its turn");
@@ -346,13 +353,11 @@ fn leaves_the_line_once_its_harness_is_gone() {
   let dir = tempfile::tempdir().unwrap();
   let path = dir.path().join("close.lock");
   let holder = take_close_line(&CloseLineAsk {
-    path: path.clone(),
+    lines: line_at(path.clone(), "/checkout"),
     env: Env::from([("BMO_TESTBED_SCOPE".to_owned(), "place-4".to_owned())]),
-    checkout: "/checkout".to_owned(),
     say: &quiet,
     notice_seconds: None,
     poll: Some(POLL),
-    keep_seconds: None,
     watch: false,
   })
   .unwrap();
@@ -365,13 +370,11 @@ fn leaves_the_line_once_its_harness_is_gone() {
   std::thread::scope(|scope| {
     let waiting = scope.spawn(|| {
       take_close_line(&CloseLineAsk {
-        path: path.clone(),
+        lines: line_at(path.clone(), ""),
         env: Env::from([("CLAUDE_PID".to_owned(), harness_pid.clone())]),
-        checkout: String::new(),
         say: &keep,
         notice_seconds: Some(0.05),
         poll: Some(POLL),
-        keep_seconds: None,
         watch: false,
       })
       .is_none()
@@ -391,63 +394,93 @@ fn leaves_the_line_once_its_harness_is_gone() {
   assert_eq!(read_close_line(&path), CloseLine::default());
 }
 
-// "A close that did not land keeps its place": one whose harness went while it waited comes back ahead of a close
-// that asked after it, and behind it once the span it is kept for has passed.
+// The lines of one close, each a repository's lock under `dir`, its checkout named after the close.
+fn lines(dir: &Path, close: &str, repositories: &[&str]) -> Vec<LineOf> {
+  repositories
+    .iter()
+    .map(|repository| LineOf {
+      lock: dir.join(format!("{repository}.lock")),
+      repository: (*repository).to_owned(),
+      checkout: format!("{close}/{repository}"),
+    })
+    .collect()
+}
+
+fn order_in(line: &Path) -> Vec<String> {
+  read_close_line(line).checking.into_iter().map(|entry| entry.checkout).collect()
+}
+
+// "a close standing in a line is found by the prune", a checking one among them, before any lock was taken.
 #[test]
-fn a_close_that_stopped_comes_back_to_its_place_until_the_span_has_passed() {
-  for (keep, order) in [(None, ["returned", "later"]), (Some(0.0), ["later", "returned"])] {
+fn a_checking_close_is_among_the_close_line_checkouts() {
+  let data = tempfile::tempdir().unwrap();
+  let locks = data.path().join("locks");
+
+  std::fs::create_dir(&locks).unwrap();
+
+  let _stand = CloseStand::stand(&lines(&locks, "first", &["shop"]), &Env::new(), Some(false));
+
+  assert_eq!(close_line_checkouts(data.path()), ["first/shop"]);
+}
+
+// "A close stands in the lines of all its repositories at once": closes sharing repositories, standing at the
+// same moment, are in one order in every line they share.
+#[test]
+fn closes_standing_at_once_are_in_one_order_in_every_line() {
+  for _ in 0..20 {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("close.lock");
-    let checkout = dir.path().join("checkout");
+    let barrier = std::sync::Barrier::new(2);
+    let stand = |close: &str, repositories: &[&str]| {
+      let lines = lines(dir.path(), close, repositories);
 
-    assert!(Command::new("git").arg("init").arg("-q").arg(&checkout).status().unwrap().success());
-
-    let take = |checkout: &str, env: Env, keep_seconds: Option<f64>| {
-      take_close_line(&CloseLineAsk {
-        path: path.clone(),
-        env,
-        checkout: checkout.to_owned(),
-        say: &quiet,
-        notice_seconds: Some(0.05),
-        poll: Some(POLL),
-        keep_seconds,
-        watch: false,
-      })
+      barrier.wait();
+      CloseStand::stand(&lines, &Env::new(), Some(false))
     };
-    let stopping = checkout.to_string_lossy().into_owned();
-    let holder = take("", Env::new(), None).unwrap();
-    let mut job = Command::new("sleep").arg("30").stdin(Stdio::null()).spawn().unwrap();
-    let env = Env::from([("CLAUDE_PID".to_owned(), job.id().to_string())]);
-    let came = std::sync::Mutex::new(Vec::new());
+    let _stands = std::thread::scope(|scope| {
+      let first = scope.spawn(|| stand("first", &["shop", "ledger"]));
+      let second = scope.spawn(|| stand("second", &["ledger", "shop"]));
 
-    std::thread::scope(|scope| {
-      let stopped = scope.spawn(|| take(&stopping, env, None).is_none());
-
-      until(|| queue_tickets(&path).len() == 2);
-      let _ = job.kill();
-      let _ = job.wait();
-      assert!(stopped.join().unwrap());
-
-      let stood = now_ms();
-
-      until(|| now_ms() > stood);
-      scope.spawn(|| {
-        let _turn = take("", Env::new(), None).unwrap();
-
-        came.lock().unwrap().push("later");
-      });
-      until(|| queue_tickets(&path).len() == 2);
-      scope.spawn(|| {
-        let _turn = take(&stopping, Env::new(), keep).unwrap();
-
-        came.lock().unwrap().push("returned");
-      });
-      until(|| queue_tickets(&path).len() == 3);
-      drop(holder);
+      (first.join().unwrap(), second.join().unwrap())
     });
+    let closes = |repository: &str| -> Vec<String> {
+      order_in(&dir.path().join(format!("{repository}.lock")))
+        .iter()
+        .map(|checkout| checkout.split('/').next().unwrap().to_owned())
+        .collect()
+    };
 
-    assert_eq!(*came.lock().unwrap(), order, "{keep:?}");
+    assert_eq!(closes("shop"), closes("ledger"));
   }
+}
+
+// "Each stands on the commit of the close just ahead of it": nothing is said until that close has a commit; one
+// that gives up leaves the commit before it, and one that lands leaves the remote's main.
+#[test]
+fn a_close_stands_on_the_commit_just_ahead_of_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let stand =
+    |close: &str| CloseStand::stand(&lines(dir.path(), close, &["shop"]), &Env::new(), Some(false));
+  let mut first = stand("first");
+  let mut second = stand("second");
+  let third = stand("third");
+  let onto = |close: &CloseStand| close.onto(0).map(|onto| (onto.commit, onto.from));
+
+  assert_eq!(onto(&first), Some((None, None)));
+  assert_eq!(onto(&third), None);
+
+  first.stands(0, "a".to_owned());
+  second.stands(0, "b".to_owned());
+
+  let on = |commit: &str, from: &str| Some((Some(commit.to_owned()), Some(format!("{from}/shop"))));
+
+  assert_eq!(onto(&third), on("b", "second"));
+  drop(second);
+  assert_eq!(onto(&third), on("a", "first"));
+
+  first.checked();
+  assert!(first.try_hold());
+  drop(first);
+  assert_eq!(onto(&third), Some((None, None)));
 }
 
 // "an entry that carries the machine's mark for its process is nobody's once a later process holds the

@@ -324,6 +324,7 @@ pub struct StatusWords {
   pub machine_not_in_order: String,
   pub machine_outage: String,
   pub close_line: String,
+  pub checking: String,
   pub deploy_line: String,
   pub for_root: String,
 }

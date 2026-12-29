@@ -12,6 +12,7 @@ crate-tests  the suite's own: a crate's test binaries written down as Cargo runs
           from that record
 status    each lane and the repository's close line: who holds it, and who waits behind
 close-line  the close lines of the named checkouts' repositories, held until standard input ends
+close-queue  the same lines stood in by a close that checks while it waits its turn
 classify  whether a shell line holds a heavy command started outside the testbed
 suite     the repository's units, every one or those a change reaches
 dependents  the checkouts that build on this repository, listed or each one's suite run
@@ -85,17 +86,26 @@ close line of the repository it is run in (docs/testbed.md).
 close_line = """
 usage: {verb} close-line --checkout <path>…
 
-Holds the close line of each named checkout's repository for a close run outside the testbed. It
-takes the lines one after another in the order of their lock files' names, waiting for each however
-long the line takes and saying where it stands on standard error; once every line is held it prints
-one line on standard output and holds them until its standard input ends, then lets them go. A line
-`done` on its standard input says the close landed; without it each checkout keeps its place in its
-line for its next close.
+Holds the close line of each named checkout's repository for a push by hand. It stands in every line
+at once, waits however long they take, saying where it stands on standard error, and takes them all
+once it is first in each; it then prints one line on standard output and holds them until its standard
+input ends, then lets them go.
 
 --checkout  a checkout whose repository's close line is held, given once for each
 
 Where the harness it runs for goes away before every line comes, it lets go what it holds and ends
 with exit code 75."""
+close_queue = """
+usage: {verb} close-queue --checkout <path>…
+
+Stands a close in the close line of each named checkout's repository, all at once, and speaks with it
+while it checks: one JSON object to a line, on standard output what to stand on and when the lines are
+held, on standard input where the close stands (docs/boundary.md, 「`close-queue`」). It ends once its
+standard input ends or the close says it has ended, leaving its lines.
+
+--checkout  a checkout the close lands, one to a repository, given once for each
+
+Where the harness it runs for goes away it leaves its lines and ends with exit code 75."""
 classify = """
 usage: {verb} classify [--json] [--takes-turn <command>]… <shell line>
 

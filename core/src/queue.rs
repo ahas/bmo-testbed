@@ -116,6 +116,8 @@ fn ticket_standing(name: &str, body: &str) -> bool {
 /// A ticket as the queue holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueueTicket {
+  /// The name it sorts by, which tells it from every other ticket of its queue.
+  pub name: String,
   /// The process standing it.
   pub pid: i64,
   /// The name its taker stands under; empty where it gave none.
@@ -214,6 +216,7 @@ pub fn queue_tickets(path: &Path) -> Vec<QueueTicket> {
       next: name.starts_with(NEXT_MARK),
       seated: seated(&lines),
       passable: passable(&lines),
+      name,
     });
   }
 
@@ -246,6 +249,48 @@ fn ticket_ahead(queue: &Path, ticket: &str, for_seats: bool) -> Option<String> {
   }
 
   None
+}
+
+// The lock on `file`, waited for.
+fn flock_waited(file: &File) -> std::io::Result<()> {
+  // SAFETY: the descriptor is the open file's own, and flock reads nothing else.
+  match unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } {
+    0 => Ok(()),
+    _ => Err(std::io::Error::last_os_error()),
+  }
+}
+
+/// One taker's tickets in the queues of several locks, each under its own words, stood as one: under the lock at
+/// `gate`, so no other such stand comes between them, and under one name whose moment is later than that of every
+/// ticket in those queues. Two takers so standing are in one order in every queue they share.
+pub(crate) fn stand_together(gate: &Path, stands: &[(&Path, String)]) -> Vec<PathBuf> {
+  let queues: Vec<PathBuf> = stands.iter().map(|(path, _)| queue_dir_of(path)).collect();
+
+  for queue in &queues {
+    let _ = std::fs::create_dir_all(queue);
+  }
+
+  let gate = OpenOptions::new().append(true).create(true).open(gate);
+  let _held = gate.and_then(|file| flock_waited(&file).map(|()| file));
+  let latest = queues
+    .iter()
+    .filter_map(|queue| sorted_names(queue))
+    .flatten()
+    .map(|name| ticket_moment(&name))
+    .max()
+    .unwrap_or(0);
+  let name = ticket_name(Rank::Ordinary, Some(now_ms().max(latest + 1)));
+
+  queues
+    .iter()
+    .zip(stands)
+    .map(|(queue, (_, words))| {
+      let ticket = queue.join(&name);
+      let _ = stand_ticket(&ticket, words);
+
+      ticket
+    })
+    .collect()
 }
 
 /// Asked once a wait has run out, with the name of the taker it waits behind: a later moment to wait until,

@@ -242,8 +242,9 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
     `command`, `checkout`, `lane` and `startedAt`, epoch milliseconds or null);
   - `placement`: how the settings stand: `placed` where they name a placed machine, `paused` where they name
     no `destination`, `none` where no settings file stands, and `unread` where it does not read;
-  - `closeLine`: the repository's close line, with `holder` (a close entry or null) and `waiting` (a
-    list of close entries, in the order they will be served), or null outside a repository.
+  - `closeLine`: the repository's close line, with `holder` (a close entry or null), `checking` (a list of
+    close entries whose check has still to pass) and `waiting` (a list of close entries waiting for their turn,
+    in the order they will be served), each list in the line's order, or null outside a repository.
   - `deployLine`: the deployment line, with `holders` (a list of deployment tickets, one for each seat held,
     in the order their tickets stand), `holder` (the first of `holders`, or null where no seat is held)
     and `waiting` (a
@@ -278,22 +279,46 @@ bmo-testbed close-line --checkout <path>…
 ```
 
 - **Holds the close line of each named checkout's repository** (`docs/testbed.md`, 「The close line」) for a
-  close run outside the testbed, from the moment every line is its own until its standard input ends. A path is
+  push by hand, from the moment every line is its own until its standard input ends. A path is
   read from the directory the verb runs in, given once for each checkout; checkouts of one repository, clones and
   worktrees alike, stand in its one line once.
-- **The lines are taken one after another in the order of their lock files' names,** whatever order the
-  checkouts are named in, each waited for however long the line takes, the waiting said every thirty seconds
-  on standard error as a close waiting for its line says it.
+- **It stands in every line at once** and takes them all once it is first in each, waiting however long that
+  takes and saying where it stands every thirty seconds on standard error.
 - **Once every line is held** it prints one line on standard output naming how many it holds and their
   checkouts, and holds them until its standard input is closed or ends; it then lets every line go and exits 0.
-- **A line `done` on its standard input says the close landed.** Without it each checkout's place in its line is
-  kept for its next close (`docs/testbed.md`, 「The close line」).
 - **The lines are held by its process alone,** so they go the moment it ends, however it ends. Its harness's
   process, named in `CLAUDE_PID`, is watched as a close's is: once it is gone the verb is ended and its lines
   go with it.
-- Exits 0 once it has let its lines go, 75 where its harness went away before every line came, the lines it
-  already held let go and nothing printed on standard output, and 2 where no checkout is given or a path names
-  no checkout of a git repository, the line naming the path.
+- Exits 0 once it has let its lines go, 75 where its harness went away before every line came, nothing printed
+  on standard output, and 2 where no checkout is given or a path names no checkout of a git repository, the line
+  naming the path.
+
+### `close-queue`
+
+```
+bmo-testbed close-queue --checkout <path>…
+```
+
+- **Stands one close in the close line of each named checkout's repository,** all at once, one checkout to a
+  repository (`docs/testbed.md`, 「The close line」). The close starts it as it begins and keeps it until it ends.
+- **Both sides write one JSON object to a line.** A `checkout` is the absolute path of a checkout the verb was
+  given; a `commit` is a commit id.
+
+  | From | Line | Meaning |
+  |---|---|---|
+  | verb | `{"onto":{"checkout","commit","from","alsoHolds"}}` | What to stand on in that checkout, said again whenever it changes: `commit` of the close just ahead and `from` its checkout, both null where none is ahead and the remote's main is meant; `alsoHolds` names the repositories the closes ahead in that line hold, a repository by its declaration's `name`, else its common git directory. Nothing is said while the close just ahead has said no commit. |
+  | verb | `{"clear":true}` | After `aside`: every close that was ahead has left. |
+  | verb | `{"held":true}` | The close is first in every line and holds them all, so it may push. |
+  | close | `{"stands":{"checkout","commit"}}` | The commit that checkout stands on once rebased. It undoes `checked` and lets held locks go, the place kept. After `aside` the close stands again at the back of every line with no commit, and is told `onto` anew. |
+  | close | `{"checked":true}` | The check passed. One said before every checkout has a commit is ignored, so it is said again. |
+  | close | `{"aside":true}` | The close leaves its lines. |
+  | close | `{"ended":{…}}` | The close has ended; the verb leaves the lines and exits. |
+
+- **It says where it stands** every thirty seconds on standard error while the close waits.
+- **It leaves its lines** once its standard input ends or its harness's process, named in `CLAUDE_PID`, is gone.
+- Exits 0 after `ended` or the end of its input, 75 where its harness went away, and 2 where no checkout is
+  given, a path names no checkout of a git repository, two name one repository, or a line of its input does not
+  read, the line on standard error saying which.
 
 ### `classify`
 
@@ -1306,7 +1331,7 @@ keep (`docs/deploy.md`, 「The unit links」).
   | `dedupe-failed` | `failures`, one line each naming a file or the index and what it said, the lines past the policy's count folded into one |
   | `compile-cache-broken` | `said`, what was wrong with the compile cache and what the restart came to. Sent once, until a run has found the cache healthy (「`compile-cache`」) |
   | `releases-pinned` | `releases`, each with `release` and `processes`, each with `pid`, `unit` and `command` |
-  | `cargo-target-over-ceiling` | `bytes` (what the directory holds once the prune's enforcement is done), `ceiling_bytes`, `holders`, each with `path`, `by` (`build-lock` for a profile directory whose build lock a build holds, `deployment` for the directory of a running deployment's checkout or build tree, `program` for a checkout's directory a program built there runs from, `turn` for the directory of a checkout whose command holds or waits for a seat of the machine's turn, or `close-line` for the directory of a checkout whose close holds or waits for its repository's close line) and `bytes`. Sent only where the enforcement could not bring the directory under its ceiling: once as it comes to stand over, and again only every two hours it stays over |
+  | `cargo-target-over-ceiling` | `bytes` (what the directory holds once the prune's enforcement is done), `ceiling_bytes`, `holders`, each with `path`, `by` (`build-lock` for a profile directory whose build lock a build holds, `deployment` for the directory of a running deployment's checkout or build tree, `program` for a checkout's directory a program built there runs from, `turn` for the directory of a checkout whose command holds or waits for a seat of the machine's turn, or `close-line` for the directory of a checkout whose close stands in its repository's close line) and `bytes`. Sent only where the enforcement could not bring the directory under its ceiling: once as it comes to stand over, and again only every two hours it stays over |
   | `placed-unreachable` | `machine` (that placed machine's label), `since` (when the outage began, RFC 3339), `command` (the words of the run that told it), `said` (what `ssh` said). Sent once for each machine's outage, by the first run that found that placed machine not answering and passed on (「The placed machine」) |
   | `placed-recovered` | `machine`, `since` (when the outage began). Sent once that placed machine answers again after an outage `placed-unreachable` told, by the one process that finds it so |
   | `placed-release-failed` | `machine`, `command`, `live` (the live testbed release's commit), `far` (the commit the testbed there names, or null), `said` (what bringing it came to). Sent once for each machine and live release, by the first run whose placed machine answers but whose testbed could not be brought to that release; that run and every one after it passes on down the order. A run that finds the testbed there at the live release clears this, so a failure after it is sent again (「The placed machine」) |

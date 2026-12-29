@@ -292,7 +292,7 @@ fn the_status_prints_the_close_line_of_the_repository_it_is_run_in() {
     serde_json::from_str(&run_in(dir.path(), &["status", "--json"]).out).expect("the status reads as JSON");
 
   assert!(inside.out.contains(&LANES.status.close_line), "{}", inside.out);
-  assert_eq!(json["closeLine"], serde_json::json!({ "holder": null, "waiting": [] }));
+  assert_eq!(json["closeLine"], serde_json::json!({ "holder": null, "checking": [], "waiting": [] }));
   assert_eq!(json["queues"]["items"][0]["name"], "wide");
   assert_eq!(json["queues"]["items"][1]["name"], "narrow");
   assert!(json["queues"]["items"][0]["waiting"].is_array());

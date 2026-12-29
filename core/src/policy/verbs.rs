@@ -10,6 +10,7 @@ pub struct UsageWords {
   pub run: String,
   pub status: String,
   pub close_line: String,
+  pub close_queue: String,
   pub classify: String,
   pub suite: String,
   pub dependents: String,

@@ -11,7 +11,6 @@ use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::cargo_lock::{Mend, mend_lock};
-use bmo_testbed_core::close_line::CloseTurn;
 use bmo_testbed_core::declaration::{QuickCheck, Repository};
 use bmo_testbed_core::languages::{LANGUAGES, failures_of_log};
 use bmo_testbed_core::main_branch::MainBranch;
@@ -1234,7 +1233,7 @@ enum Pushed {
 fn push_lock(ask: &ConsumerAsk<'_>, registry: &Path, source: &Source) -> Result<Pushed, String> {
   let checkout = source.checkout.to_string_lossy().into_owned();
   let lines = lines_to_take(ask.data_root, &source.checkout, std::slice::from_ref(&checkout))?;
-  let Some(turns) = take_lines(&lines, ask.env, &|line| (ask.say)(line)) else {
+  let Some(_turn) = take_lines(lines, ask.env, &|line| (ask.say)(line)) else {
     return Ok(Pushed::NotRun);
   };
   let Some(folder) = take_folder(ask)? else {
@@ -1244,13 +1243,7 @@ fn push_lock(ask: &ConsumerAsk<'_>, registry: &Path, source: &Source) -> Result<
   let main = MainBranch::new(&source.root, &repository.declaration.check.main);
   let reached = affected_consumers(ask.changed, registry, ask.env).map_err(|fault| fault.to_string())?;
   let mut laid = Laid::new(ask, reached, folder, Locks::of(ask.changed));
-  let pushed = laid.push(&source.name, &main, registry);
-
-  if matches!(pushed, Ok(Pushed::Line(_))) {
-    turns.into_iter().for_each(CloseTurn::done);
-  }
-
-  pushed
+  laid.push(&source.name, &main, registry)
 }
 
 impl Laid<'_> {
