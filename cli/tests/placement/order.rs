@@ -314,7 +314,7 @@ fn even_placement(dir: &Path, ssh: &Path) -> PlacedMachines {
       ssh: vec![ssh.to_string_lossy().into_owned()],
       testbed: "bmo-testbed".to_owned(),
       cargo_target: dir.join("cargo-target").to_string_lossy().into_owned(),
-      disk_free_gigabytes: None,
+      disk_free_gigabytes: Some(0.0),
       disk_paths: Vec::new(),
       after_seconds: None,
       listed: false,

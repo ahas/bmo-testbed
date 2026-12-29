@@ -38,10 +38,17 @@ fn machine(dir: &Path, at: usize, far: Far) -> MachinePlacement {
 
   let filled = "*'status --fill'*) echo '0 3'; exit 0 ;; *'status --free'*) exit 1 ;;";
   let down = format!("*) echo >> '{}'; exit 255 ;;", dir.join(format!("asked-{label}")).display());
+  // Hangs until the test lets it go; the guard ends a real hang alone, and leaves `waited-out` saying so.
+  let hung = format!(
+    "*) n=0; while [ ! -e '{go}' ] && [ $n -lt 1200 ]; do sleep 0.1; n=$((n+1)); done; \
+     [ -e '{go}' ] || echo > '{out}'; exit 255 ;;",
+    go = dir.join("let-go").display(),
+    out = dir.join("waited-out").display(),
+  );
   let case = match far {
     Far::Takes | Far::LowDisk => "",
     Far::Down => &down,
-    Far::Hung => "*) sleep 600 ;;",
+    Far::Hung => &hung,
     Far::Loaded => "*'status --fill'*|*'status --free'*) echo 'loaded'; exit 3 ;;",
     Far::Full => "*'status --fill'*) echo '3 3'; exit 0 ;; *'status --free'*) exit 1 ;;",
     Far::Filled => filled,
@@ -172,10 +179,12 @@ fn an_even_choice_of_one_two_or_five_takes_the_least_full_and_asks_them_all_at_o
 fn a_machine_that_hangs_keeps_no_run_from_another() {
   let (_held, dir) = scene();
   let placement = fleet(&dir, &[Far::Hung, Far::Takes]);
-  let asked = Instant::now();
+  let ran = run_on(&dir, &placement);
+  let waited_out = dir.join("waited-out").exists();
 
-  assert_eq!(run_on(&dir, &placement), (Some(7), "machine-3\n".to_owned()));
-  assert!(asked.elapsed() < Duration::from_secs(8), "{:?}", asked.elapsed());
+  std::fs::write(dir.join("let-go"), "").unwrap();
+  assert_eq!(ran, (Some(7), "machine-3\n".to_owned()));
+  assert!(!waited_out, "the run waited for the hanging machine's answer");
 }
 
 #[test]
@@ -270,7 +279,7 @@ impl Waiting {
 
       install(&text, &ssh);
       settings.push_str(&format!(
-        "[[machines]]\nmachine = \"machine-{}\"\ndestination = \"stand\"\nbench = \"{}\"\nssh = [\"{}\"]\ntestbed = \"{}\"\n{}",
+        "[[machines]]\nmachine = \"machine-{}\"\ndestination = \"stand\"\nbench = \"{}\"\nssh = [\"{}\"]\ntestbed = \"{}\"\ndisk_free_gigabytes = 0.0\n{}",
         at + 2,
         dir.join(format!("bench-{at}")).display(),
         ssh.display(),

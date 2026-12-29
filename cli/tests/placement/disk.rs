@@ -335,7 +335,7 @@ fn a_machine_turned_away_for_a_disk_below_its_floor_sweeps_its_benches_before_pa
   std::fs::create_dir_all(dir.join("kept")).unwrap();
 
   // The disk falls below the floor: the next run is turned away, and the turning sweeps.
-  let below = std::fs::read_to_string(&settings).unwrap()
+  let below = std::fs::read_to_string(&settings).unwrap().replace("disk_free_gigabytes = 0.0\n", "")
     + &format!("disk_free_gigabytes = 1000000000.0\ndisk_paths = [\"{}\"]\n", dir.to_string_lossy());
 
   std::fs::write(&settings, below).unwrap();

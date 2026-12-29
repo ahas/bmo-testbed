@@ -93,7 +93,7 @@ fn says_still_running(err: &str, machine: &str) -> bool {
 }
 
 // The settings naming this machine as the placed one, reached through the stand-in `ssh`, with the bench
-// root and the testbed binary under the directory given.
+// root and the testbed binary under the directory given; no disk floor, so this disk's fill decides nothing.
 fn settle(dir: &Path, ssh: &Path, destination: &str) {
   let env = dir.join("env");
 
@@ -101,7 +101,7 @@ fn settle(dir: &Path, ssh: &Path, destination: &str) {
   std::fs::write(
     env.join("placement.toml"),
     format!(
-      "machine = \"machine-2\"\ndestination = \"{destination}\"\nbench = \"{}\"\nssh = [\"{}\"]\ntestbed = \"{}\"\n",
+      "machine = \"machine-2\"\ndestination = \"{destination}\"\nbench = \"{}\"\nssh = [\"{}\"]\ntestbed = \"{}\"\ndisk_free_gigabytes = 0.0\n",
       dir.join("bench").display(),
       ssh.display(),
       env!("CARGO_BIN_EXE_bmo-testbed"),
@@ -178,7 +178,7 @@ fn released(dir: &Path, far: Option<&str>, live: Option<&str>) -> MachinePlaceme
       ssh: vec![ssh.to_string_lossy().into_owned()],
       testbed: bin.join("bmo-testbed").to_string_lossy().into_owned(),
       cargo_target: dir.join("cargo-target").to_string_lossy().into_owned(),
-      disk_free_gigabytes: None,
+      disk_free_gigabytes: Some(0.0),
       disk_paths: Vec::new(),
       after_seconds: None,
       listed: false,

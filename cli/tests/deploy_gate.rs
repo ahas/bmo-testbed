@@ -291,7 +291,7 @@ fn carrying_the_testbed(ssh: impl Fn(&Path) -> String) -> Scene {
     scene.data.join("env/placement.toml"),
     format!(
       "machine = \"machine-2\"\ndestination = \"stand\"\nssh = [\"{ssh}\"]\nbench = \"{bench}\"\n\
-       deploy_bench = \"{bench}\"\ncargo_target = \"{bench}\"\n",
+       deploy_bench = \"{bench}\"\ncargo_target = \"{bench}\"\ndisk_free_gigabytes = 0.0\n",
       ssh = far_ssh.display(),
       bench = scene.dir.path().join("bench").display(),
     ),
@@ -471,7 +471,7 @@ fn a_deployment_whose_first_placed_machine_is_off_passes_its_gate_on_the_second(
   let machine = |label: &str, ssh: &Path| {
     format!(
       "[[machines]]\nmachine = \"{label}\"\ndestination = \"stand\"\nssh = [\"{ssh}\"]\n\
-       bench = \"{bench}\"\ndeploy_bench = \"{bench}\"\ncargo_target = \"{bench}\"\ntestbed = \"{testbed}\"\n",
+       bench = \"{bench}\"\ndeploy_bench = \"{bench}\"\ncargo_target = \"{bench}\"\ntestbed = \"{testbed}\"\ndisk_free_gigabytes = 0.0\n",
       ssh = ssh.display(),
       bench = dir.join(label).display(),
       testbed = env!("CARGO_BIN_EXE_bmo-testbed"),

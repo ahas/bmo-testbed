@@ -313,7 +313,7 @@ impl Apart {
       &file,
       format!(
         "{top}order = [{named}]\n[[machines]]\nmachine = \"machine-3\"\ndestination = \"stand\"\n\
-         bench = \"{}\"\nssh = [\"{}\"]\ntestbed = \"{}\"\nconsumer_bench = \"{}\"\n",
+         bench = \"{}\"\nssh = [\"{}\"]\ntestbed = \"{}\"\nconsumer_bench = \"{}\"\ndisk_free_gigabytes = 0.0\n",
         self.dir.join("bench-3").display(),
         ssh.display(),
         env!("CARGO_BIN_EXE_bmo-testbed"),
