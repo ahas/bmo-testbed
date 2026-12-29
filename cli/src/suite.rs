@@ -32,7 +32,7 @@ use serde_json::json;
 
 use crate::own::run_own;
 use crate::placement_of;
-use crate::recorded::{command_run, suite_record};
+use crate::recorded::{command_run, part_times, suite_record};
 use crate::said::Said;
 use crate::words::{
   BINARY, CountArgs, LogArgs, PassedArgs, SuiteArgs, TemplateArgs, TemplateWord, ToolchainArgs,
@@ -102,7 +102,10 @@ pub fn suite(args: SuiteArgs) -> u8 {
 
     if let Some(there) = placement_of(&env, &repo.root).place_moving(&place, &mut here) {
       if args.json {
-        println!("{}", command_run(there.code, None, there.waited_seconds, there.ran_seconds, None));
+        println!(
+          "{}",
+          command_run(there.code, None, there.waited_seconds, there.ran_seconds, None, Vec::new())
+        );
       }
       return there.code;
     }
@@ -114,7 +117,14 @@ pub fn suite(args: SuiteArgs) -> u8 {
   if args.json {
     println!(
       "{}",
-      command_run(ended.code, ended.log.as_deref(), ended.waited_seconds, ended.seconds, ended.test_run)
+      command_run(
+        ended.code,
+        ended.log.as_deref(),
+        ended.waited_seconds,
+        ended.seconds,
+        ended.test_run,
+        part_times(&ended.parts)
+      )
     );
   }
 

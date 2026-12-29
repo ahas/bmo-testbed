@@ -680,6 +680,9 @@ pub enum CheckPart {
     /// Leave out a declared step the deployment's build runs next.
     #[arg(long)]
     deploying: bool,
+    /// Print one command run with each step's time on standard output.
+    #[arg(long)]
+    json: bool,
   },
   Wording,
   Layout,

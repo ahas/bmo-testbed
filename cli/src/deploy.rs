@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bmo_testbed_client::{CommandRun, DeploymentRollback, PageQuery, TestRun, TestRunState};
+use bmo_testbed_client::{CommandRun, DeploymentRollback, PageQuery, PartTime, TestRun, TestRunState};
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{Event, Hook};
+use bmo_testbed_core::machine_hook::machine_hook;
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::missing::missing_lines;
 use bmo_testbed_core::policy::deploy::DEPLOY;
@@ -59,7 +60,7 @@ use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 use crate::placement::{
   BenchFor, FarEnd, MachinePlacement, Ordered, PLACEMENT_VARIABLE, PlacedMachines, ReadyBench,
 };
-use crate::recorded::suite_record;
+use crate::recorded::{part_times, suite_record};
 use crate::suite::repository;
 use crate::words::{BINARY, CancelArgs, DeployFlags, FirstArgs, RemoveArgs, RollbackArgs};
 
@@ -141,12 +142,17 @@ impl SuiteGate<'_> {
   // The static check, then the suite where it is asked, in the tree the gate judges.
   fn judged(&self, repo: &Repository, ask: &GateAsk<'_>) -> GateOutcome {
     let mut steps = Vec::new();
+    let mut parts = Vec::new();
     let failed = run_static_check(
       &repo.root,
       &deploying_steps(repo, ask.since),
       &mut |text| eprint!("{text}"),
       &spawn_step,
       &mut |done| {
+        parts.push(PartTime {
+          name: done.id.clone(),
+          millis: ((done.waited_seconds + done.ran_seconds) * 1000.0).round() as i64,
+        });
         steps.push(GateStep {
           name: done.id.clone(),
           code: i64::from(done.code),
@@ -161,6 +167,7 @@ impl SuiteGate<'_> {
         passed: false,
         reason: fell.line,
         steps,
+        parts,
         ..GateOutcome::default()
       };
     }
@@ -169,6 +176,7 @@ impl SuiteGate<'_> {
       return GateOutcome {
         passed: true,
         steps,
+        parts,
         ..GateOutcome::default()
       };
     }
@@ -191,6 +199,14 @@ impl SuiteGate<'_> {
     let (ended, flaky) = run_judged(repo, &judged, &data_root(), self.hook);
     let code = ended.code;
 
+    if ended.waited_seconds > 0.0 {
+      parts.push(PartTime {
+        name: DEPLOY.run.turn_wait_part.clone(),
+        millis: (ended.waited_seconds * 1000.0).round() as i64,
+      });
+    }
+
+    parts.extend(part_times(&ended.parts));
     steps.push(GateStep {
       name: OwnStep::Tests.name().to_owned(),
       code: i64::from(code),
@@ -203,6 +219,7 @@ impl SuiteGate<'_> {
       reason: suite_reason(i64::from(code), ended.log.as_deref()),
       flaky: flaky.tests.iter().map(|one| (one.test.clone(), one.file.clone())).collect(),
       steps,
+      parts,
       ..GateOutcome::default()
     }
   }
@@ -400,6 +417,29 @@ struct FarStep {
   brought: Vec<PathBuf>,
 }
 
+// Where a check that ran long is told: the machine's own hook, naming the repository it checked.
+fn slow_hook(repo: &Repository, env: &Env) -> Hook {
+  Hook {
+    repository: Some(repo.name()),
+    root: Some(repo.root.clone()),
+    ..machine_hook(&data_root(), env)
+  }
+}
+
+// The parts a `--json` run there ended on; none where its last line is no command run.
+fn far_parts(ran: &FarStep) -> Vec<PartTime> {
+  let named = ran.last_line.as_deref().and_then(|line| serde_json::from_str::<CommandRun>(line).ok());
+  let Some(run) = named else {
+    return Vec::new();
+  };
+  let waited = (run.waited_ms > 0 && ran.step.name == OwnStep::Tests.name()).then(|| PartTime {
+    name: DEPLOY.run.turn_wait_part.clone(),
+    millis: run.waited_ms,
+  });
+
+  waited.into_iter().chain(run.parts).collect()
+}
+
 // The reason a gate's suite ended as it did: its exit, and where it failed the tests its log names as failed
 // and the log itself, where one stands to be read (docs/deploy.md, 「What the deploy run does, in order」).
 fn suite_reason(code: i64, log: Option<&Path>) -> String {
@@ -538,11 +578,10 @@ impl PlacedGate {
   // of the whole suite on the commit, each as that machine's own verb in the bench.
   fn judged_there(&self, bench: &ReadyBench, ask: &GateAsk<'_>) -> GateOutcome {
     let since = ask.since.iter().flat_map(|since| ["--since".to_owned(), (*since).to_owned()]);
-    let check = [self.testbed(), "check".to_owned(), "static".to_owned(), "--deploying".to_owned()]
-      .into_iter()
-      .chain(since.clone())
-      .collect::<Vec<_>>();
+    let check = ["check", "static", "--deploying", "--json"].into_iter().map(str::to_owned);
+    let check = std::iter::once(self.testbed()).chain(check).chain(since.clone()).collect::<Vec<_>>();
     let checked = self.step(bench, "check", &check, true);
+    let mut parts = far_parts(&checked);
     let mut steps = vec![checked.step];
 
     if checked.broken {
@@ -557,6 +596,7 @@ impl PlacedGate {
           checked.brought.first().map(PathBuf::as_path),
         ),
         steps,
+        parts,
         ..GateOutcome::default()
       };
     }
@@ -569,6 +609,7 @@ impl PlacedGate {
       return GateOutcome {
         passed: true,
         steps,
+        parts,
         suite_passed,
         ..GateOutcome::default()
       };
@@ -589,12 +630,14 @@ impl PlacedGate {
     let code = ran.step.code;
     let log = self.suite_log(&ran);
 
+    parts.extend(far_parts(&ran));
     steps.push(ran.step);
 
     GateOutcome {
       passed: code == 0,
       reason: suite_reason(code, log.as_deref()),
       steps,
+      parts,
       ..GateOutcome::default()
     }
   }
@@ -1022,6 +1065,7 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
     root_poll: None,
     retry: retry_pauses(),
     checkouts: registered(env),
+    slow_hook: Some(slow_hook(repo, env)),
     ..ask
   };
   let no_check = ask.no_check;

@@ -1,6 +1,7 @@
 //! The stages of a deployment from the release layout on, one method each, run in their order under the turns
 //! the run holds (docs/deploy.md, 「What the deploy run does, in order」).
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_client::{DeploymentHold, DeploymentUrgent};
@@ -14,6 +15,7 @@ use bmo_testbed_core::verb::data_root_of;
 use bmo_testbed_record::{GatePass, Record, say_unwritten};
 use serde_json::json;
 
+use super::slow_check::{CheckTime, tell_slow_check};
 use super::{
   Gate, GateAsk, GateFooting, LaidUnits, Laying, StepAsk, SuitePassed, gate_ground, gate_left_out_before,
   gate_passed, iso, listed, major_change, none_earlier, passed_suite, pinned_layer, suite_left_out,
@@ -212,6 +214,7 @@ impl Laying<'_> {
     } else if ask.no_check || !repo.declaration.deploy.gate {
       self.say(&said.gate_left_out);
     } else {
+      let began = self.hands.now_ms();
       // The gate on this machine reads the commit's committed trees, never the checkout's working tree: the
       // build tree put at the commit with its outside trees laid at their committed heads, set up by the steps
       // the commit declares so a fresh tree holds the packages its check needs (docs/deploy.md, 「What the deploy
@@ -255,6 +258,7 @@ impl Laying<'_> {
           .and_then(|data_root| gate_passed(data_root, &ground_of(footing), self.hands.now_ms()))
       };
 
+      let timed = RefCell::new(CheckTime::default());
       // The gate is asked again while the connection to its machine breaks under it, every try's steps written.
       let (passed, tries) = self.tried(
         &said.gate_work,
@@ -278,10 +282,20 @@ impl Laying<'_> {
             self.step_done(&step.name, None, step.code, step.waited_seconds, step.ran_seconds);
           }
 
+          let mut timed = timed.borrow_mut();
+
+          timed.stepped_seconds +=
+            passed.steps.iter().map(|step| step.waited_seconds + step.ran_seconds).sum::<f64>();
+          timed.parts.extend(passed.parts.iter().cloned());
+
           passed
         },
         |passed| passed.broken.then(|| passed.reason.clone()),
       );
+
+      let mut timed = timed.into_inner();
+
+      timed.whole_seconds = (self.hands.now_ms() - began) as f64 / 1000.0;
 
       if let Some(found) = &passed.suite_passed {
         self.say(&suite_left_out(found));
@@ -308,12 +322,17 @@ impl Laying<'_> {
           passed.reason
         };
 
-        return Err(self.failed(
+        let code = self.failed(
           Stage::Check,
           fill_marks(&said.gate_failed, &[("commit", &shown), ("reason", &reason)]),
           Outcome::Stopped,
-        ));
+        );
+
+        tell_slow_check(ask.slow_hook.as_ref(), &commit, &timed);
+        return Err(code);
       }
+
+      tell_slow_check(ask.slow_hook.as_ref(), &commit, &timed);
 
       for (test, unit) in &passed.flaky {
         self.say(&fill_marks(&said.flaky, &[("test", test), ("unit", unit)]));

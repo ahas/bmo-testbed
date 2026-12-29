@@ -144,16 +144,21 @@ fn code(event: &str) -> String {
   fill_marks(&policy().code, &[("event", event)])
 }
 
-/// The instruction the receiver queues for an event: said as `fact`, under the event's code as its kind and summary,
+/// The instruction the receiver queues for an event: said as `fact`, under the event's code as its summary and as its
+/// kind, the repository's name after it where the payload names one, since the receiver keeps one notice of a kind,
 /// and published by the testbed. It names no room and no agent, so the receiver puts it in the private room of the
 /// default answerer's account.
 fn instruction(event: &str, fact: Value) -> Value {
   let said = policy();
+  let kind = match fact.get("repository").and_then(Value::as_str).filter(|name| !name.is_empty()) {
+    Some(repository) => format!("{}:{repository}", code(event)),
+    None => code(event),
+  };
 
   json!({
     "said": { "fact": fact },
     "sort": said.sort,
-    "kind": code(event),
+    "kind": kind,
     "summary": code(event),
     "publisher": said.publisher,
   })

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use bmo_testbed_client::{CommandRun, SeenCheckout, TestRun, TestRunKind, TestRunState};
+use bmo_testbed_client::{CommandRun, PartTime, SeenCheckout, TestRun, TestRunKind, TestRunState};
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::placement::DEPLOY_UNIT_VARIABLE;
 use bmo_testbed_core::queue::now_ms;
@@ -215,6 +215,17 @@ pub fn suite_record(data_root: &Path, repo: &Repository, command: String) -> Sui
   }
 }
 
+/// A run's timed steps as the parts its answer carries.
+pub fn part_times(times: &[StepTime]) -> Vec<PartTime> {
+  times
+    .iter()
+    .map(|one| PartTime {
+      name: one.step.clone(),
+      millis: i64::try_from(one.took.as_millis()).unwrap_or(i64::MAX),
+    })
+    .collect()
+}
+
 /// A verb's outcome as the one command run its `--json` prints: its code, its log, its wait and its time.
 pub fn command_run(
   code: u8,
@@ -222,6 +233,7 @@ pub fn command_run(
   waited_seconds: f64,
   seconds: f64,
   test_run: Option<i64>,
+  parts: Vec<PartTime>,
 ) -> String {
   let run = CommandRun {
     exit_code: i64::from(code),
@@ -229,6 +241,7 @@ pub fn command_run(
     waited_ms: (waited_seconds * 1000.0).round() as i64,
     spent_ms: (seconds * 1000.0).round() as i64,
     test_run_id: test_run,
+    parts,
   };
 
   serde_json::to_string(&run).unwrap_or_default()

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use bmo_testbed_client::TestRun;
+use bmo_testbed_client::{PartTime, TestRun};
 use bmo_testbed_core::declaration::Declaration;
 use bmo_testbed_core::logs::shown_log;
 use bmo_testbed_core::policy::deploy::DEPLOY;
@@ -90,6 +90,8 @@ pub struct GateOutcome {
   pub unprovided: bool,
   pub flaky: Vec<(String, String)>,
   pub steps: Vec<GateStep>,
+  /// What the parts inside the steps took: each static step, each unit of the suite and its build.
+  pub parts: Vec<PartTime>,
   pub suite_passed: Option<SuitePassed>,
   /// What the gate stood on, where it could tell; a pass is written on it.
   pub footing: Option<GateFooting>,

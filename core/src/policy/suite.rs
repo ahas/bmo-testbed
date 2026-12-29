@@ -120,6 +120,7 @@ pub struct LineWords {
   pub tests: String,
   pub library_tests: String,
   pub binaries: String,
+  pub build_part: String,
   pub plan: String,
   pub no_browser: String,
 }

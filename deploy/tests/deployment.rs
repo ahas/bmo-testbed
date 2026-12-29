@@ -11,10 +11,12 @@ mod gate_left_out;
 mod going_live;
 mod holding;
 mod restarting;
+mod slow_check;
 mod waiting;
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_client::{
@@ -65,6 +67,8 @@ struct Hands {
   console: Option<Face>,
   /// Where each line said is told as well, for a test reading the run while it runs.
   told: Option<std::sync::mpsc::Sender<String>>,
+  /// How far the clock the deployment reads has been moved on.
+  late_ms: std::sync::Arc<AtomicI64>,
 }
 
 impl DeployHands for Hands {
@@ -115,7 +119,7 @@ impl DeployHands for Hands {
   }
 
   fn now_ms(&self) -> i64 {
-    Machine.now_ms()
+    Machine.now_ms() + self.late_ms.load(Ordering::Relaxed)
   }
 
   fn live_processes(&self) -> Option<Vec<LiveProcess>> {

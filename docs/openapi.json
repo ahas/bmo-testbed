@@ -23,6 +23,13 @@
           "logPath": {
             "type": "string"
           },
+          "parts": {
+            "description": "What each part of the run took, where the verb times its parts: a suite's units and its build before them,\na static check's steps.",
+            "items": {
+              "$ref": "#/components/schemas/PartTime"
+            },
+            "type": "array"
+          },
           "spentMs": {
             "format": "int64",
             "type": "integer"
@@ -592,6 +599,23 @@
           "repository",
           "commit",
           "open"
+        ],
+        "type": "object"
+      },
+      "PartTime": {
+        "description": "What one named part of a run took.",
+        "properties": {
+          "millis": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "millis"
         ],
         "type": "object"
       },

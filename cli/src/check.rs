@@ -24,7 +24,7 @@ use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 use bmo_testbed_record::{Record, say_unwritten};
 use bmo_testbed_suite::check::{
-  CheckAsk, CheckPlan, PassedGround, SetAsking, SetMember, Step, default_log, default_set_log,
+  CheckAsk, CheckPlan, PassedGround, SetAsking, SetMember, Step, StepTime, default_log, default_set_log,
   default_since, passed_ground, plan, plan_over, run_check, run_set, run_standing, run_step,
   run_step_apart,
 };
@@ -51,7 +51,7 @@ use bmo_testbed_suite::workspace::git_lines;
 use crate::consumers::{ConsumerRun, ConsumersChecked, worse};
 use crate::own::{called_from, run_own};
 use crate::placement::close_here;
-use crate::recorded::{Recorded, Standing, command_run, earlier_times, keep_times};
+use crate::recorded::{Recorded, Standing, command_run, earlier_times, keep_times, part_times};
 use crate::said::Said;
 use crate::seen_outside::{Located, commit_named, located, outside_since, seen_trees};
 use crate::suite::repository;
@@ -894,7 +894,7 @@ fn set_here(
   if json {
     let seconds = started.elapsed().as_secs_f64();
 
-    println!("{}", command_run(code, Some(&log), checked.waited_seconds, seconds, None));
+    println!("{}", command_run(code, Some(&log), checked.waited_seconds, seconds, None, Vec::new()));
   }
 
   code
@@ -943,13 +943,35 @@ fn quick_all(repo: &Repository, env: &Env) -> Said {
 
 // The static check a deployment's gate passes, alone: the steps the change since the commit reaches, each run
 // to its end and said as it ends; 1 where one failed.
-fn static_alone(repo: &Repository, steps: &[CheckStep]) -> Said {
-  let failed = run_static_check(&repo.root, steps, &mut |text| eprint!("{text}"), &spawn_step, &mut |_| {});
+fn static_alone(repo: &Repository, steps: &[CheckStep], json: bool) -> Said {
+  let started = Instant::now();
+  let mut waited = 0.0;
+  let mut times = Vec::new();
+  let failed =
+    run_static_check(&repo.root, steps, &mut |text| eprint!("{text}"), &spawn_step, &mut |done| {
+      waited += done.waited_seconds;
+      times.push(StepTime {
+        step: done.id.clone(),
+        took: Duration::try_from_secs_f64(done.waited_seconds + done.ran_seconds).unwrap_or_default(),
+      });
+    });
+  let code = failed.as_ref().map_or(0, |fell| if fell.unprovided { NOT_RUN_EXIT_CODE } else { 1 });
+
+  if !json {
+    return Said {
+      out: failed.into_iter().map(|fell| fell.line).collect(),
+      code,
+      ..Said::default()
+    };
+  }
+
+  // Standard output holds the one command run alone.
+  let answer = command_run(code, None, waited, started.elapsed().as_secs_f64(), None, part_times(&times));
 
   Said {
-    code: failed.as_ref().map_or(0, |fell| if fell.unprovided { NOT_RUN_EXIT_CODE } else { 1 }),
-    out: failed.into_iter().map(|fell| fell.line).collect(),
-    ..Said::default()
+    out: vec![answer],
+    err: failed.into_iter().map(|fell| fell.line).collect(),
+    code,
   }
 }
 
@@ -1028,7 +1050,10 @@ fn change(
   if json {
     let seconds = started.elapsed().as_secs_f64();
 
-    println!("{}", command_run(checked.code, Some(&log), checked.waited_seconds, seconds, None));
+    println!(
+      "{}",
+      command_run(checked.code, Some(&log), checked.waited_seconds, seconds, None, Vec::new())
+    );
   }
 
   checked.code
@@ -1094,7 +1119,10 @@ fn not_ready(lines: &[String], json: bool, started: Instant) -> u8 {
   }
 
   if json {
-    println!("{}", command_run(NOT_RUN_EXIT_CODE, None, 0.0, started.elapsed().as_secs_f64(), None));
+    println!(
+      "{}",
+      command_run(NOT_RUN_EXIT_CODE, None, 0.0, started.elapsed().as_secs_f64(), None, Vec::new())
+    );
   }
 
   NOT_RUN_EXIT_CODE
@@ -1138,10 +1166,14 @@ pub fn checked_part(part: CheckPart, repo: &Repository, env: &Env, base: &Path) 
     }
     CheckPart::Quick { .. } => return quick_all(repo, env),
     CheckPart::Copies { json, .. } => return measured(env, *json),
-    CheckPart::Static { since, deploying } => {
+    CheckPart::Static {
+      since,
+      deploying,
+      json,
+    } => {
       let steps = if *deploying { deploying_steps } else { check_steps };
 
-      return static_alone(repo, &steps(repo, since.as_deref()));
+      return static_alone(repo, &steps(repo, since.as_deref()), *json);
     }
     CheckPart::Wording => QuickCheck::Wording,
     CheckPart::Layout => QuickCheck::Layout,

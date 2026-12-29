@@ -30,6 +30,7 @@ pub struct RollbackWords {
 #[serde(deny_unknown_fields)]
 pub struct Numbers {
   pub dirty_shown: usize,
+  pub slow_check_seconds: u64,
   pub failed_tests_shown: usize,
   pub quoted_chars: usize,
   pub command_chars: usize,
@@ -158,6 +159,9 @@ pub struct RunWords {
   pub gate_more_tests: String,
   pub gate_tests_joiner: String,
   pub gate_log: String,
+  pub slow_check: String,
+  pub slow_check_part: String,
+  pub turn_wait_part: String,
   pub suite_left_out: String,
   pub on: String,
   pub gate_passed_before: String,

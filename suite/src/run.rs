@@ -3,6 +3,7 @@
 //! its own, inside the machine's turn and a fence of its own, each unit's result written out as it ends and the
 //! run's last line always its verdict.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::Write as _;
@@ -25,6 +26,7 @@ use bmo_testbed_core::turn::{self, Lane, NOT_RUN_EXIT_CODE, Race, TestbedTurn, T
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 
 use crate::cargo::{HeldLock, cargo_verb_line};
+use crate::check::StepTime;
 use crate::crate_tests::{RunRecord, binaries_once_more, read_record, runner_config, write_down};
 use crate::crates::{
   CrateDeclaration, cargo_environment, crate_build_args, library_tests_build_args, set_by_cargo,
@@ -92,6 +94,8 @@ pub struct SuiteEnded {
   pub seconds: f64,
   pub test_run: Option<i64>,
   pub once_more: Vec<UnitOnceMore>,
+  /// What the build before the units and each unit took, a unit run once more taking both runs.
+  pub parts: Vec<StepTime>,
 }
 
 /// A unit that failed and ran once more: the tests its first run named as failing, and whether its second
@@ -471,7 +475,7 @@ pub fn run_saying(repo: &Repository, ask: &SuiteAsk, heard: &(dyn Fn(&str) + Syn
     }),
     _ => None,
   };
-  let (code, once_more) = run_held(repo, ask, selected, &turn, turn_command, &env, say);
+  let (code, once_more, parts) = run_held(repo, ask, selected, &turn, turn_command, &env, say);
 
   if let (Some(record), Some(id), Some((path, _))) = (ask.record.as_ref(), test_run, log.as_ref()) {
     let tally = tally_of(&std::fs::read_to_string(path).unwrap_or_default());
@@ -497,6 +501,7 @@ pub fn run_saying(repo: &Repository, ask: &SuiteAsk, heard: &(dyn Fn(&str) + Syn
     seconds: started.elapsed().as_secs_f64(),
     test_run,
     once_more,
+    parts,
     ..ended(code)
   }
 }
@@ -550,7 +555,7 @@ fn run_held(
   turn_command: &str,
   env: &HashMap<String, String>,
   say: &(dyn Fn(&str) + Sync),
-) -> (u8, Vec<UnitOnceMore>) {
+) -> (u8, Vec<UnitOnceMore>, Vec<StepTime>) {
   let root = repo.root.as_path();
   let test = &repo.declaration.test;
   let limits = fence_limits(test.memory_gb, env.get("BMO_SUITE_MEMORY_GB").map(String::as_str));
@@ -657,7 +662,9 @@ fn run_held(
 
   // What the run's Rust stands on, built once before any guard is counted, through the repository's Cargo verb,
   // which removes what the build superseded; the code each build ended with.
+  let build_took: Cell<Duration> = Cell::new(Duration::ZERO);
   let prebuild = |building: &dyn Fn(&str) -> String, args: Vec<String>| -> i32 {
+    let started = Instant::now();
     let line = cargo_verb_line(&args);
     let built = Command::new(&line[0])
       .args(&line[1..])
@@ -670,6 +677,7 @@ fn run_held(
       Err(why) => (127, why.to_string()),
     };
 
+    build_took.set(build_took.get() + started.elapsed());
     say(&format!("{}\n{said}", building(&code.to_string())));
     code
   };
@@ -813,6 +821,7 @@ fn run_held(
       });
     }
   };
+  let unit_times: Mutex<Vec<StepTime>> = Mutex::new(Vec::new());
   let file_run = |file: &String| -> i32 {
     let no_check = match (units.project_units.get(file), units.tool_units.get(file)) {
       (Some(project), _) if !project.check => {
@@ -844,10 +853,19 @@ fn run_held(
     let ran = run_unit(&unit);
 
     time_of(file, &unit, &ran);
+    let took = |seconds: f64| {
+      if let Ok(mut unit_times) = unit_times.lock() {
+        unit_times.push(StepTime {
+          step: file.clone(),
+          took: Duration::try_from_secs_f64(seconds).unwrap_or_default(),
+        });
+      }
+    };
 
     if ran.code == 0 || !ask.again {
       skipped.fetch_add(tally_of(&ran.output).skip, Ordering::Relaxed);
       say(&unit_account(file, &ran));
+      took(ran.seconds);
 
       return ran.code;
     }
@@ -865,6 +883,7 @@ fn run_held(
     let second = run_unit(&unit);
 
     time_of(file, &unit, &second);
+    took(ran.seconds + second.seconds);
 
     skipped.fetch_add(tally_of(&second.output).skip, Ordering::Relaxed);
     say(&unit_account(file, &second));
@@ -953,7 +972,17 @@ fn run_held(
   say(&format!("\n{}", verdict_line(ok, took(), &note)));
   turn::record_turn_times(env, turn_command, Lane::Wide, turn.waited_seconds(), took());
 
-  (code, ran_once_more.into_inner().unwrap_or_default())
+  let built = build_took.get();
+  let parts = (built > Duration::ZERO)
+    .then(|| StepTime {
+      step: SUITE.lines.build_part.clone(),
+      took: built,
+    })
+    .into_iter()
+    .chain(unit_times.into_inner().unwrap_or_default())
+    .collect();
+
+  (code, ran_once_more.into_inner().unwrap_or_default(), parts)
 }
 
 // The crates, the projects of their own and the tools a run checks, each also by the unit name it runs under.

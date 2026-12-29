@@ -14,7 +14,7 @@ pub use error::{ErrorCode, WireError};
 pub use members::{
   CommandRun, Deployment, DeploymentHold, DeploymentRollback, DeploymentStage, DeploymentState,
   DeploymentStep, DeploymentUrgent, Event, EventKind, Health, LaneName, LogLine, OutsideRepository, Page,
-  Queue, QueueEntry, Restart, SeenCheckout, StageName, StepPart, StepState, StopCode, TestRun, TestRunKind,
-  TestRunState, WaitingFor,
+  PartTime, Queue, QueueEntry, Restart, SeenCheckout, StageName, StepPart, StepState, StopCode, TestRun,
+  TestRunKind, TestRunState, WaitingFor,
 };
 pub use queries::{EventsQuery, PageQuery, RestartsQuery, TestRunsQuery};

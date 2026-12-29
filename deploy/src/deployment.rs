@@ -14,6 +14,7 @@ use std::time::Duration;
 
 mod gate;
 mod machine;
+mod slow_check;
 mod stages;
 
 use bmo_testbed_client::{DeploymentRollback, DeploymentUrgent};
@@ -210,6 +211,8 @@ pub struct DeployAsk {
   /// The GNU C library version of the machine the release runs on, which a binary built on the placed machine
   /// may ask for no more than (docs/deploy.md, 「Where a deployment runs」); none reads this machine's.
   pub c_library: Option<String>,
+  /// The hook a check that ran long is told to, the machine's own and naming the repository; none tells none.
+  pub slow_hook: Option<Hook>,
 }
 
 /// A moment, epoch milliseconds, as an ISO 8601 time in UTC.

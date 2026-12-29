@@ -169,6 +169,8 @@ building = "building {what} of {crate}: exit {code}"
 tests = "the tests"
 library_tests = "the libraries' own tests"
 binaries = "the binaries"
+# The part of a run's times the builds before its units took.
+build_part = "the build before the units"
 # The plan, {browser} the declared browser globs or `no_browser`.
 plan = "{count} files, {width} at a time, the browser files ({browser}) one at a time beside them, and the projects of their own, the tools checked by their manifest and the crates one at a time in a lane of their own"
 no_browser = "none declared"

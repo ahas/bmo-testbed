@@ -456,7 +456,8 @@ fn run(args: RunArgs) -> u8 {
         outcome.log.as_deref(),
         outcome.waited_seconds,
         outcome.seconds,
-        outcome.test_run
+        outcome.test_run,
+        Vec::new()
       )
     );
   }

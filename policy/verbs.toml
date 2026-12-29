@@ -192,7 +192,7 @@ usage: {verb} check [--since <commit> | <file…>] [--log <path>] [--json]
        {verb} check quick | wording | layout | dependencies | cargo-profile | personal-data | shared-versions
        {verb} check rules | names | plugged
        {verb} check quick --all [--since <commit>]
-       {verb} check static [--since <commit>] [--deploying]
+       {verb} check static [--since <commit>] [--deploying] [--json]
        {verb} check shared-versions --report
        {verb} check language [--kinds] [--settle] [<prefix>]
        {verb} check dashes <file…> [--write]

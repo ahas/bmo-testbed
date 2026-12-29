@@ -306,6 +306,14 @@ fn a_test_file_runs_from_the_folder_of_its_runner_s_configuration() {
 
   assert_eq!(answer.exit_code, 0);
   assert!(
+    answer
+      .parts
+      .iter()
+      .any(|part| part.name == "tests/ts/unit/reads.test.ts" && part.millis > 0),
+    "{:?}",
+    answer.parts
+  );
+  assert!(
     std::fs::read_to_string(&answer.log_path)
       .unwrap()
       .contains("tests/ts/unit/reads.test.ts")
@@ -759,4 +767,30 @@ fn a_repository_with_no_packages_runs_only_what_the_change_reaches() {
 
   assert!(unknown.err.lines().any(|line| line == said), "{}", unknown.err);
   assert_eq!(verdict_of(&unknown.err), Some(passed("1").as_str()), "{}", unknown.err);
+}
+
+// The placed gate reads each step's time off this line, so standard output holds it alone, a failure included.
+#[test]
+fn the_static_check_asked_json_answers_one_command_run_with_each_step_s_time() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(
+    &repo,
+    "testbed = 0\n\n[[check.step]]\nid = \"passes\"\ncommand = \"true\"\n\n[[check.step]]\nid = \"fails\"\n\
+     command = \"false\"\n",
+  );
+
+  let command = testbed(&repo, &dir.path().join("data"), &["check", "static", "--json"])
+    .spawn()
+    .unwrap();
+  let done = ended(command);
+  let answer: CommandRun = serde_json::from_str(done.out.trim()).expect("one command run");
+
+  assert_eq!((done.code, answer.exit_code), (1, 1), "{}", done.err);
+  assert!(done.err.contains("fails"), "{}", done.err);
+  assert_eq!(
+    answer.parts.iter().map(|part| part.name.as_str()).collect::<Vec<_>>(),
+    ["passes", "fails"]
+  );
 }

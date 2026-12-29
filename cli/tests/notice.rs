@@ -166,6 +166,30 @@ fn a_notice_not_queued_says_why_and_leaves_the_event_on_standard_error() {
   assert_eq!(refusing.noticed().len(), 1, "a payload that does not read is not sent");
 }
 
+// The receiver keeps one notice of a kind, so each repository's is a kind of its own.
+#[test]
+fn an_event_of_a_repository_is_queued_under_a_kind_naming_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let receiver = ReceiverStand::answering(201);
+
+  receiver.written_under(&dir.join("data"), TOKEN);
+
+  for repository in ["one", "two"] {
+    let mut told = payload();
+
+    told["repository"] = json!(repository);
+
+    let run = noticed(&dir, "placed-unreachable", &told.to_string(), &[]);
+
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+  }
+
+  let kinds: Vec<Value> = receiver.noticed().into_iter().map(|one| one.body["kind"].clone()).collect();
+
+  assert_eq!(kinds, ["testbed:placed-unreachable:one", "testbed:placed-unreachable:two"]);
+}
+
 const KEY: &str = "stand-key";
 const OLD: &str = "stand-old-token";
 

@@ -585,7 +585,7 @@ bmo-testbed check [--since <commit>] [--log <path>] [--json] [<file…>]
 bmo-testbed check --checkout <path>[@<rev>]… [--whole] [--leave-browser] [--log <path>] [--json]
 bmo-testbed check quick [--language]
 bmo-testbed check quick --all [--since <commit>]
-bmo-testbed check static [--since <commit>] [--deploying]
+bmo-testbed check static [--since <commit>] [--deploying] [--json]
 bmo-testbed check wording|layout|dependencies|cargo-profile|personal-data|rules|names|plugged|shared-versions
 bmo-testbed check shared-versions --report
 bmo-testbed check copies --report [--json]
@@ -663,8 +663,9 @@ bmo-testbed check dashes <file…> [--write]
   the quick checks, the declared steps the change since the commit reaches, then the workspace's formatting
   and lints, and no test; a declared step that only repeats those formatting and lints is left out, said in
   one line and counted as passed, and every other step not owed says why in one line. **`--deploying`**
-  leaves out a declared step the deployment's build runs next. It exits 1 where a step failed. A deployment
-  whose gate stands on a placed machine runs it there before the suite, with `--deploying` (「The placed
+  leaves out a declared step the deployment's build runs next. **`--json`** prints on standard output one command
+  run (「Members」) with each step's time, everything else on standard error. It exits 1 where a step failed. A deployment
+  whose gate stands on a placed machine runs it there before the suite, with `--deploying` and `--json` (「The placed
   machine」).
 - **`check quick --all`** is the close's pre-check (`docs/checks.md`, 「The close's pre-check:
   `check quick --all`): every enabled quick check, the language check whether or not the declaration
@@ -1089,10 +1090,10 @@ bmo-testbed notice <event>
   receiver's `docs/api.md`, 「Instructions」). It names no agent either, so the receiver puts it in the
   private room of the default answerer's account and queues it for the agent that answers that room.
   The instruction is said as a fact: `code`, `testbed:` and the event's name, with the payload's fields
-  standing beside it. Its `sort` is `notice`, its `kind` and `summary` the code, and its `publisher`
-  `testbed`. It names no `cause`, so it is a room reply that opens the supervisor's turn as soon as it
+  standing beside it. Its `sort` is `notice`, its `summary` the code, its `kind` the code and, where the
+  payload names a repository, `:` and that name, and its `publisher` `testbed`. It names no `cause`, so it is a room reply that opens the supervisor's turn as soon as it
   is queued. The receiver keeps one pending instruction of a kind in a room, so a newer notice of the
-  same event replaces one not yet said.
+  same event of the same repository replaces one not yet said.
 - **The receiver is found as its own tools find it:** `RECEIVER_ADDRESS` from the environment, else
   from `<data root>/env/receiver.env`, which the receiver writes as it is deployed. It is read out of
   that file as the machine's hook is read out of its own (「Events」), and nothing else of the file. The
@@ -1254,6 +1255,8 @@ keep (`docs/deploy.md`, 「The unit links」).
   (`docs/deploy.md`, 「The Cargo build directory」). The testbed reads that one variable out of the file as
   the service manager reads it, the last line assigning it, its value trimmed and a value in quotes
   unquoted, and nothing else of the file. No declaration's hook takes them.
+- **A slow check's event goes to the machine's hook too,** though its payload names the repository
+  checked: it asks the owner's supervisor to act, not the repository's consumer.
 - **The nightly round's event is the machine's too** (`docs/suite.md`, 「The nightly round」): it goes to the
   machine's own hook, as a placed machine's do, whatever repositories the round ran.
 - **A stalled line's event is the machine's too** (`docs/testbed.md`, 「Memory」): the line is every
@@ -1315,6 +1318,7 @@ keep (`docs/deploy.md`, 「The unit links」).
   | `full-suite-failed` | `head`, `log`, `step` (the failing setup or static step, or null), `verdict` (the line saying what failed), `failures`, each with `unit` and `package` |
   | `nightly-suites-failed` | `repositories` (how many the round read, the folders passed over left out), `passed`, `skipped` (each a repository's name), `failed`, each with `repository`, `root`, `commit` (or null), `outcome` (`failed`, `not-run` or `passed-again`), `verdict`, `step` (or null), `log` (or null) and `failures`, each with `unit` and `package`. A `passed-again` repository passed on its second run: it stands in `passed` as well, and its `verdict`, `step`, `log` and `failures` are its first run's. Sent once a round has ended where any repository did not pass at its first run |
   | `suite-flaky` | `tests`, each with `test` and `unit`, `units`, `log` |
+  | `deploy-check-slow` | `minutes` (from the start of the deployment's check to the gate's answer), `limit_minutes`, `longest`, each with `name` and `seconds`, the three parts that took longest, `preparation_seconds` (the time outside the gate's steps). Sent once by a deployment whose check ran past the policy's time, passed or not, to the machine's own hook with `repository` and `root` named |
 
 ## The record
 
@@ -1484,7 +1488,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   here, and empty where it could not be brought),
   `waitedMs`, `spentMs`, and `testRunId` (the test run it wrote, or null for a check or a run placed
   elsewhere). A run that waited on several machines and went to a placed one answers its wait and its run as
-  `BMO_TESTBED_TIMES` has them; a run placed without waiting here answers 0 for both.
+  `BMO_TESTBED_TIMES` has them; a run placed without waiting here answers 0 for both. `parts`, on a
+  `suite` run here and on `check static`, lists what each part took as `name` and `millis`: each unit of a
+  suite and the build before them, each step of a static check. It is left out where there is none.
 
 ### The event stream
 

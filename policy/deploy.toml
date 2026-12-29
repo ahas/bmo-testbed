@@ -39,6 +39,8 @@ waited = "{reason} (waited for {names}, which did not come back in time)"
 [numbers]
 # How many dirty files a refusal of an unclean tree names before it says how many more there are.
 dirty_shown = 10
+# How long a deployment's check may run, from its start to the gate's answer, before it is told as slow.
+slow_check_seconds = 450
 # How many characters of what a failed command printed a line quotes.
 quoted_chars = 300
 # How many characters of a live process's command line a pinned release's account carries.
@@ -209,6 +211,12 @@ gate_failed_tests = "{reason}; failed: {tests}"
 gate_more_tests = "{tests} and {count} more"
 gate_tests_joiner = ", "
 gate_log = "{reason}; its log is {log}"
+# A check told as slow: {minutes} it took, {limit} the policy's, {longest} the parts that took longest, each the
+# line below, and {preparation} the seconds outside the gate's steps. `turn_wait_part` names the part a suite
+# waited for the machine's turn.
+slow_check = "the check of {repository} at {commit} took {minutes} minutes, past {limit}; longest: {longest}; {preparation} s of preparation"
+slow_check_part = "{name} {seconds} s"
+turn_wait_part = "waiting for the machine's turn"
 # The gate's suite left out for a passed run of the whole suite on the commit: {id} the test run, {commit} a
 # short commit, {when} when it began, {checkout} where it ran, {on} the line below or nothing, {log} its log.
 suite_left_out = "the suite is left out: test run {id} passed the whole suite on {commit} from a clean tree, begun {when} in {checkout}{on}; its log is {log}"

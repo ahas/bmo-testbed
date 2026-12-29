@@ -438,4 +438,16 @@ pub struct CommandRun {
   pub spent_ms: i64,
   /// The test run it wrote; null for a check, and for a run placed elsewhere.
   pub test_run_id: Option<i64>,
+  /// What each part of the run took, where the verb times its parts: a suite's units and its build before them,
+  /// a static check's steps.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub parts: Vec<PartTime>,
+}
+
+/// What one named part of a run took.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PartTime {
+  pub name: String,
+  pub millis: i64,
 }

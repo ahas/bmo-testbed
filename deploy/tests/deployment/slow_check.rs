@@ -1,0 +1,92 @@
+//! A check that runs past the policy's time is told once, whether the gate passed or not, and the deployment
+//! goes on as it would have.
+
+use std::sync::Arc;
+
+use bmo_testbed_client::PartTime;
+
+use super::*;
+
+// A gate that takes as long as it is told on the deployment's clock, then passes or fails.
+struct Took {
+  late_ms: Arc<AtomicI64>,
+  minutes: i64,
+  passed: bool,
+}
+
+impl Gate for Took {
+  fn pass(&self, _: &GateAsk<'_>) -> GateOutcome {
+    self.late_ms.fetch_add(self.minutes * 60 * 1000, Ordering::Relaxed);
+
+    let part = |name: &str, seconds: i64| PartTime {
+      name: name.to_owned(),
+      millis: seconds * 1000,
+    };
+
+    GateOutcome {
+      passed: self.passed,
+      reason: "failed".to_owned(),
+      parts: vec![part("lint", 5), part("app/", 400), part("build", 90), part("web/", 200)],
+      ..GateOutcome::default()
+    }
+  }
+}
+
+// The deployment run with its slow check told to the scene's hook, the gate taking the minutes given.
+fn run_taking(scene: &Scene, minutes: i64, passed: bool) -> u8 {
+  let hands = Hands::default();
+  let gate = Took {
+    late_ms: Arc::clone(&hands.late_ms),
+    minutes,
+    passed,
+  };
+  let ask = DeployAsk {
+    slow_hook: Some(scene.hook()),
+    ..DeployAsk::default()
+  };
+
+  scene.run_with(&ask, &gate, &hands, &scene.env())
+}
+
+fn slow(scene: &Scene) -> Vec<Value> {
+  scene
+    .events()
+    .into_iter()
+    .filter(|event| event["event"] == "deploy-check-slow")
+    .collect()
+}
+
+#[test]
+fn a_check_past_the_limit_is_told_once_with_its_longest_parts_and_the_commit_goes_live() {
+  let scene = Scene::new();
+
+  assert_eq!(run_taking(&scene, 12, true), 0);
+
+  let [event] = slow(&scene).try_into().unwrap();
+
+  assert_eq!(event["repository"], "sample");
+  assert_eq!(event["detail"]["minutes"], 12.0);
+  assert_eq!(
+    event["detail"]["longest"],
+    serde_json::json!([
+      { "name": "app/", "seconds": 400 },
+      { "name": "web/", "seconds": 200 },
+      { "name": "build", "seconds": 90 },
+    ])
+  );
+  assert!(scene.names().contains(&"deployed".to_owned()), "{:?}", scene.names());
+}
+
+#[test]
+fn a_check_within_the_limit_is_not_told_and_a_slow_failed_one_is_told_once() {
+  let scene = Scene::new();
+
+  assert_eq!(run_taking(&scene, 6, true), 0);
+  assert!(slow(&scene).is_empty(), "{:?}", scene.names());
+
+  scene.declare("v2", "true");
+  scene.push("second");
+
+  assert_ne!(run_taking(&scene, 12, false), 0);
+  assert_eq!(slow(&scene).len(), 1, "{:?}", scene.names());
+}

@@ -973,6 +973,9 @@ flowchart TD
    leaves it out where the caller already ran it, and so does a declaration with `gate = false`. The
    deployment asks the gate through a hand of its own, which the binary answers with the suite's
    static check and run, so a test stands in for it.
+   - **A check that runs long is told.** Where the time from the start of the check to the gate's answer
+     passes the policy's, the deployment sends `deploy-check-slow` to the machine's hook
+     (`docs/boundary.md`, 「Events」), and goes on as it would have.
    - **The whole gate is left out where it already passed on the same ground.** A gate that passes is
      written into this machine's record (`docs/boundary.md`, 「The record」) by the deployment itself:
      the repository, the commit, the commit the range began at (none where nothing was live), the head
