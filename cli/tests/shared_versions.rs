@@ -35,6 +35,14 @@ fn registry(root: &Path) {
   put(root, &format!("registry/index/sa/mp/{CRATE}"), &index);
   put(
     root,
+    "registry/index/sa/mp/sample-toml",
+    &format!(
+      "{{\"name\":\"sample-toml\",\"vers\":\"1.2.0+spec-1.1.0\",\"deps\":[],\"cksum\":\"{}\",\"features\":{{}},\"yanked\":false}}\n",
+      "0".repeat(64)
+    ),
+  );
+  put(
+    root,
     ".cargo/config.toml",
     &format!(
       "[source.crates-io]\nreplace-with = \"fixture\"\n\n[source.fixture]\nlocal-registry = {:?}\n",
@@ -52,7 +60,7 @@ fn repository(root: &Path, name: &str, declared: &str, asks: &str) -> PathBuf {
     &repo,
     "testbed.toml",
     &format!(
-      "testbed = 0\nname = \"{name}\"\n\n[check.shared_versions]\nrepository = \"shared\"\n{declared}"
+      "testbed = 0\nname = \"{name}\"\n\n[check]\nquick = [\"shared-versions\"]\n\n[check.shared_versions]\nrepository = \"shared\"\n{declared}"
     ),
   );
   put(
@@ -194,4 +202,41 @@ fn take_brings_a_checkout_to_the_table_and_keeps_the_version_its_exception_names
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert!(locked(&app, "1.1.0"));
   assert!(locked(&kept, "1.0.0"));
+}
+
+#[test]
+fn what_a_move_writes_passes_the_check_with_an_exception_line_and_a_version_with_build_metadata() {
+  let (_held, root) = scratch();
+  let declared = "\n[check.shared_versions.exceptions.sample-rt]\nreason = \"sample\"\nline = 'sample-rt = { version = \"1.0.0\", default-features = false }'\n";
+  let repos = [
+    repository(&root, "shared", "", ""),
+    repository(&root, "app", declared, "sample-toml = \"1\"\n"),
+  ];
+
+  register(&root, &["shared", "app"]);
+
+  let done = shared_versions(
+    &root,
+    &[
+      "move",
+      "sample-rt@1.1.0",
+      "sample-toml@1.2.0",
+      "--checkout",
+      "shared",
+      "--checkout",
+      "app",
+    ],
+  );
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+
+  for repo in &repos {
+    git(repo, &["commit", "-qam", "moved"]);
+  }
+
+  for repo in &repos {
+    let checked = ran(&mut testbed(repo, &root.join("data"), &["check", "shared-versions"]));
+
+    assert_eq!(checked.code, 0, "{}\n{}", checked.out, checked.err);
+  }
 }

@@ -895,3 +895,7 @@ wrote = "{name}: wrote {path}"
 unchanged = "every checkout given already holds to the shared versions"
 off_table = "{name}: {crate} {found} is in no shared version; bring it in with shared-versions move"
 moved = "moved {crate}: {found} to {wanted}"
+left_without = "{name}: its main holds {crate} {found}, a line --without leaves out"
+# A cut answer: what its lines count and how to read the rest.
+unit = "lines"
+how = "run it again over fewer checkouts, or with --json"

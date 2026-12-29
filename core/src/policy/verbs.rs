@@ -88,6 +88,9 @@ pub struct SharedVerbWords {
   pub unchanged: String,
   pub off_table: String,
   pub moved: String,
+  pub left_without: String,
+  pub unit: String,
+  pub how: String,
 }
 
 #[derive(Debug, Deserialize)]

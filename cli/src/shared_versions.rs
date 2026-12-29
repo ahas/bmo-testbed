@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use bmo_testbed_core::answer::{Cut, cap_items};
 use bmo_testbed_core::cargo_lock::{Taken, Versions, line_of, registry_versions, take_versions};
 use bmo_testbed_core::declaration::{Repository, SharedException, SharedVersions};
 use bmo_testbed_core::policy::fill_marks;
@@ -33,9 +34,11 @@ const ROUNDS: usize = 8;
 /// A semver line of a crate: its name and the line of its versions.
 type Line = (String, (u64, u64, u64));
 
-/// What a move is told to hold to: versions by crate, and the lines the new table leaves out.
+/// What a solve is told to hold to: whether it moves the table, versions by crate, and the lines the new table
+/// leaves out.
 #[derive(Debug, Default)]
 struct Asked {
+  moving: bool,
   named: BTreeMap<String, Version>,
   without: BTreeSet<Line>,
 }
@@ -84,13 +87,28 @@ pub fn shared_versions(args: &SharedVersionsArgs) -> u8 {
     } => moved(specs, without, checkouts, &env, args.json),
   };
 
-  done
-    .unwrap_or_else(|err| Said {
-      err,
-      code: REFUSED_EXIT_CODE,
-      ..Said::default()
-    })
-    .print()
+  let mut said = done.unwrap_or_else(|err| Said {
+    err,
+    code: REFUSED_EXIT_CODE,
+    ..Said::default()
+  });
+
+  if !args.json {
+    said.out = cut(said.out);
+  }
+
+  said.err = cut(said.err);
+  said.print()
+}
+
+// The lines that fit a verb's answer, the cut said.
+fn cut(lines: Vec<String>) -> Vec<String> {
+  let render = |kept: &[String]| kept.join("\n");
+  let capped = cap_items(&lines, render, Cut::new(&words().unit, &words().how));
+  let mut kept = capped.kept.to_vec();
+
+  kept.extend(capped.note);
+  kept
 }
 
 fn words() -> &'static bmo_testbed_core::policy::verbs::SharedVerbWords {
@@ -283,16 +301,29 @@ fn table_for(given: &Given, table: &Versions) -> Versions {
   table
 }
 
-fn lines_for(given: &Given, lines: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+// The lines a checkout's manifests are held to: its exceptions' lines stand in, which a move takes to the
+// table's versions as it does the shared ones.
+fn lines_for(
+  given: &Given,
+  lines: &BTreeMap<String, String>,
+  table: &Versions,
+  asked: &Asked,
+) -> Result<BTreeMap<String, String>, Refused> {
   let mut lines = lines.clone();
 
   for (name, exception) in &given.declared.exceptions {
-    if let Some(line) = exception.line.as_deref().and_then(|line| exception_line(name, line).ok()) {
-      lines.insert(name.clone(), line);
+    let Some(mut line) = exception.line.as_deref().and_then(|line| exception_line(name, line).ok()) else {
+      continue;
+    };
+
+    if asked.moving {
+      line = line_at(&line, name, table, &asked.named).map_err(|why| vec![why])?;
     }
+
+    lines.insert(name.clone(), line);
   }
 
-  lines
+  Ok(lines)
 }
 
 // Every manifest of every given checkout brought to its lines, then every lock to its table. Manifests come
@@ -306,7 +337,7 @@ fn solve(
   let mut refused = Vec::new();
 
   for given in &ground.given {
-    let lines = lines_for(given, lines);
+    let lines = lines_for(given, lines, table, asked)?;
 
     for manifest in laid::manifests(&given.files, &given.declared.exclude) {
       let path = given.tree.join(manifest);
@@ -545,7 +576,10 @@ fn line_named(word: &str, text: &str) -> Result<(u64, u64, u64), Refused> {
 }
 
 fn asked(specs: &[String], without: &[String]) -> Result<Asked, Refused> {
-  let mut asked = Asked::default();
+  let mut asked = Asked {
+    moving: true,
+    ..Asked::default()
+  };
 
   for word in specs {
     let (name, version) = spec(word)?;
@@ -661,20 +695,21 @@ fn lines_at(shared: &Shared, table: &Versions, asked: &Asked) -> Result<BTreeMap
     .collect()
 }
 
-// The registry versions every given lock holds as solved, and every other holder's main does.
-fn in_use(ground: &Ground) -> Result<BTreeSet<Line>, Refused> {
-  let mut used: BTreeSet<Line> = ground
+// The registry versions every given lock holds as solved, and every other holder's main does, by line: the
+// given locks' where both hold one.
+fn in_use(ground: &Ground) -> Result<BTreeMap<Line, Version>, Refused> {
+  let mut used: BTreeMap<Line, Version> = ground
     .holders
     .iter()
     .flat_map(|holder| &holder.held)
-    .map(|(name, version)| (name.clone(), line_of(version)))
+    .map(|(name, version)| ((name.clone(), line_of(version)), version.clone()))
     .collect();
 
   for given in &ground.given {
     for lock in laid::locks(&given.files, &given.declared.exclude) {
       let versions = registry_versions(&read(&given.tree.join(lock))?).unwrap_or_default();
 
-      used.extend(versions.into_iter().map(|(name, version)| (name, line_of(&version))));
+      used.extend(versions.into_iter().map(|(name, version)| ((name, line_of(&version)), version)));
     }
   }
 
@@ -682,7 +717,7 @@ fn in_use(ground: &Ground) -> Result<BTreeSet<Line>, Refused> {
 }
 
 // Each holder not given whose main stands at another version of a line the move changes.
-fn left_behind(ground: &Ground, old: &Versions, new: &Versions) -> Vec<String> {
+fn left_behind(ground: &Ground, old: &Versions, new: &Versions, without: &BTreeSet<Line>) -> Vec<String> {
   let at = |table: &Versions, name: &str, version: &Version| {
     table
       .get(name)
@@ -692,6 +727,14 @@ fn left_behind(ground: &Ground, old: &Versions, new: &Versions) -> Vec<String> {
 
   for holder in &ground.holders {
     for (name, version) in &holder.held {
+      if without.contains(&(name.clone(), line_of(version))) {
+        behind.insert(fill_marks(
+          &words().left_without,
+          &[("name", &holder.name), ("crate", name), ("found", &version.to_string())],
+        ));
+        continue;
+      }
+
       let Some(wanted) = at(new, name, version) else {
         continue;
       };
@@ -783,8 +826,19 @@ fn moved(
 
   let used = in_use(&ground)?;
 
+  // A lock's own words for a version, its build metadata among them, are what the check reads the table by.
   for (name, versions) in &mut table {
-    versions.retain(|one| used.contains(&(name.clone(), line_of(one))));
+    versions.retain_mut(|one| {
+      let Some(held) = used.get(&(name.clone(), line_of(one))) else {
+        return false;
+      };
+
+      if held.cmp_precedence(one).is_eq() {
+        *one = held.clone();
+      }
+
+      true
+    });
   }
 
   table.retain(|_, versions| {
@@ -792,7 +846,7 @@ fn moved(
     !versions.is_empty()
   });
 
-  let mut behind = left_behind(&ground, &shared.snapshot, &table);
+  let mut behind = left_behind(&ground, &shared.snapshot, &table, &asked.without);
 
   if !behind.is_empty() {
     behind.push(words().left_out.clone());

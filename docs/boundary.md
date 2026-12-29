@@ -1425,11 +1425,11 @@ bmo-testbed shared-versions move [<crate>@<version>]… [--without <crate>@<line
   versions held, the `--without` lines left out. A named crate's requirement that does not take its version
   is raised to it, a listed line and an exception's line follow the table, and a line nobody holds leaves it.
 - **A registered checkout left out** that declares the same shared repository refuses the move where its main
-  branch holds another version of a line the move changes.
+  branch holds another version of a line the move changes, or a line `--without` leaves out.
 - **Resolution** is Cargo's, in a scratch tree under the data root that lays every registered checkout at its
   place, a given one's working tree and every other's main, so a path dependency reads what is being moved.
 - **Every file or none:** where one checkout does not resolve, or an entry cannot be written mechanically,
-  nothing is written, Cargo's words are said whole and the verb exits 1.
+  nothing is written, Cargo's words are said and the verb exits 2.
 
 ### `identity`
 
@@ -1574,7 +1574,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_TIED` | the turn, `placed` | Set by `placed --tied` for the setup steps and the command it starts: its process number, the machine's mark for that process and its data root. A process carrying it is part of that run, and a turn finding its `placed` gone is not taken: the wait in line and the wait for the go end, exit 75. What still carries the mark of a gone `placed` is ended by a waiter's notice or the timed prune (`docs/testbed.md`, 「A holder that dies lets go」) |
 | `BMO_TESTBED_CLOSE_BENCH` | the Cargo verb | Set by the placement on the `placed` it runs in a close bench: `1`. A Cargo command finding it marks its build directory as a close bench's (`docs/deploy.md`, 「The Cargo build directory」) |
 | `BMO_TESTBED_MACHINE` | every run of a command, `placed` | Set by the placing machine on the `placed` it runs there: the name it knows that machine by, which a missing command is said with (`docs/testbed.md`, 「The result」). Where unset, the machine's host name. A `placed` run handed none is given that host name, so a run finding it was started by a placement |
-| `BMO_TESTBED_CHECKOUTS` | `dependents`, `deploy`, `prune`, `check`, `check shared-versions`, `check copies`, `nightly`, the hosted deploy tool | The machine's registry of checkouts, over the data root's `testbed/checkouts.toml` |
+| `BMO_TESTBED_CHECKOUTS` | `dependents`, `deploy`, `prune`, `check`, `check shared-versions`, `check copies`, `shared-versions`, `nightly`, the hosted deploy tool | The machine's registry of checkouts, over the data root's `testbed/checkouts.toml` |
 | `BMO_TESTBED_EVENT_HOOK` | every verb that sends events | The event hook, over the declaration's, and the hook for a verb run outside a repository |
 | `RECEIVER_ADDRESS` | `notice` | The receiver's base address, over the one `<data root>/env/receiver.env` names |
 | `RECEIVER_TOKEN` | `notice` | The receiver's old bearer token, optional, over the one `<data root>/env/receiver.env` names; asked with only after the receiver refuses the testbed's key |
