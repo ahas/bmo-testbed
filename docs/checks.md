@@ -750,7 +750,7 @@
   there, whose progress lines are said here, whose passes are kept here as they come and whose log is brought
   here. Where what comes back is no result of the consumers', the check is built here from its beginning:
   the machine out of reach, the trees unsent, a testbed there that does not know the words, a broken
-  connection or an answer that does not read.
+  connection, a log that cannot be brought or an answer that does not read.
 - **Each consumer's lock is mended first:** path packages and dependency entries follow the manifests, a
   package may enter or leave, one that enters takes a version the changed repositories' locks hold, and no
   locked registry or git package moves. A mended lock is said on one line and holds to the shared versions

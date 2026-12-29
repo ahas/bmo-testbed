@@ -183,12 +183,23 @@ fn what_passed_on_the_placed_machine_is_kept_here_with_the_turn_it_waited_for() 
   let apart = Apart::new();
 
   changed(&apart.dir, "used/src/lib.rs", PASSING);
+
+  let first = checked(&apart.dir, &apart.base);
+
+  assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+
+  // `front` alone changes, so `app` stays passed and only `front` is left to build.
+  std::fs::write(apart.dir.join("front/src/lib.rs"), "pub use app::origin;\npub fn more() {}\n").unwrap();
+  git(&apart.dir.join("front"), &["commit", "-q", "-am", "more"]);
+  std::fs::remove_dir_all(apart.dir.join("data/testbed/turn-runs")).unwrap();
   apart.placed([&LANES.placed.here, "machine-2"], 1, "");
 
   let before = apart.turn_runs().runs().len();
   let (there, waited) = apart.moved();
 
   assert_eq!(there.code, 0, "{}\n{}", there.out, there.err);
+  assert_eq!(there.out.matches("consumers: ok app, already checked").count(), 1, "{}", there.out);
+  assert!(there.out.contains("consumers: ok front\n"), "{}", there.out);
 
   let runs = apart.turn_runs().runs();
 

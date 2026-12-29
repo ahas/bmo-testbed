@@ -200,7 +200,7 @@ fn consumers_of(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
   checked_in_turn(ask, &selected, &names, notices)
 }
 
-pub(crate) fn say_already(ask: &ConsumerAsk<'_>, name: &str) {
+fn say_already(ask: &ConsumerAsk<'_>, name: &str) {
   (ask.say)(&fill_marks(&DEPENDENTS.consumers.already_passed, &[("name", name)]));
 }
 

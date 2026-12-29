@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::consumer_passes::Passes;
 use crate::consumers::{
   ConsumerAsk, ConsumersChecked, LOCK, Outcome, build_planned, checked_here, ended, in_reading_order,
-  recorded_folder, say_already, told_unread, unbuilt_line,
+  recorded_folder, told_unread, unbuilt_line,
 };
 use crate::own::called_from;
 use crate::placement::{ConsumerTrees, MachinePlacement, PLACEMENT_VARIABLE, ReadyBench, Sending};
@@ -230,13 +230,6 @@ impl There {
     let built = self.built.take().filter(|_| !self.garbled)?;
     let log = machine.bring_run_log(&built.log.to_string_lossy())?;
 
-    // Those passed there before are told here as they are where they are built here.
-    for name in self.consumers.iter().map(|one| &one.name) {
-      if !self.passed.contains(name) && self.passes.covers(name) {
-        say_already(ask, name);
-      }
-    }
-
     let mut checked = ended(
       ask.changed,
       &self.consumers,
@@ -367,11 +360,14 @@ pub(crate) fn checked_on_both(
   }
 
   if ask.stop.raised() {
-    let passed = sent.map(|sent| sent.passed).unwrap_or_default();
-    let unbuilt: Vec<&str> = names.iter().copied().filter(|name| !passed.contains(*name)).collect();
+    let passed =
+      |name: &str| sent.as_ref().is_some_and(|sent| sent.passed.contains(name) || sent.passes.covers(name));
+    let unbuilt: Vec<&str> = names.iter().copied().filter(|name| !passed(name)).collect();
     let mut lines = notices;
 
-    lines.push(unbuilt_line(&unbuilt));
+    if !unbuilt.is_empty() {
+      lines.push(unbuilt_line(&unbuilt));
+    }
     return Ok(ConsumersChecked {
       code: NOT_RUN_EXIT_CODE,
       lines,
