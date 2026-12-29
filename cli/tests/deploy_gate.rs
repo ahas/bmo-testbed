@@ -144,6 +144,8 @@ data_root = "{runtime}"
         log_path: self.suite_log().display().to_string(),
         started_at,
         ended_at: None,
+        steps: Vec::new(),
+        long_tests: Vec::new(),
       })
       .unwrap();
     let end = TestRunEnd {

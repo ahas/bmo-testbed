@@ -253,6 +253,36 @@ pub struct TestRun {
   pub log_path: String,
   pub started_at: i64,
   pub ended_at: Option<i64>,
+  /// The steps of a change check in the order they began; empty for any other run.
+  #[serde(default)]
+  pub steps: Vec<TestStep>,
+  /// The tests that ran long, the longest first.
+  #[serde(default)]
+  pub long_tests: Vec<LongTest>,
+}
+
+/// One step of a change check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TestStep {
+  pub name: String,
+  pub state: StepState,
+  pub exit_code: Option<i64>,
+  pub waited_ms: Option<i64>,
+  pub spent_ms: Option<i64>,
+  pub started_at: Option<i64>,
+  pub ended_at: Option<i64>,
+}
+
+/// One test that ran long.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LongTest {
+  pub name: String,
+  /// What it took, or for one still running how long it has run.
+  pub seconds: i64,
+  /// When a test still running began, epoch milliseconds; null once it ended.
+  pub running_since: Option<i64>,
 }
 
 /// The stages a deployment passes, in the order it passes them; a rollback is never planned.

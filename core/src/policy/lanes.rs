@@ -156,6 +156,7 @@ pub struct SettledWords {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlacedWords {
+  pub heard: String,
   pub local: String,
   pub failed: String,
   pub unpushed: String,

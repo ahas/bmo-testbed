@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use bmo_testbed_core::languages::{
-  AtOnce, Browser, Bun, Cargo, FrontEnd, LANGUAGES, Language, NamedTests, Node, PLAIN, Tally, TestProgress,
-  cargo_named_component, cargo_placeable, failures_of_log, language_for, named_tests_of, program_words,
-  run_folder, tally_of_log, test_run_of, timed_command_of,
+  AtOnce, Browser, Bun, Cargo, FrontEnd, LANGUAGES, Language, NamedTests, Node, PLAIN, Tally, TestClock,
+  TestProgress, cargo_named_component, cargo_placeable, failures_of_log, language_for, named_tests_of,
+  program_words, run_folder, tally_of_log, test_run_of, timed_command_of,
 };
 use bmo_testbed_core::policy::lanes::LANES;
 
@@ -207,7 +207,8 @@ fn cargo_reads_a_test_still_running_and_a_test_s_result_out_of_the_harness_s_lin
     assert_eq!(
       Cargo.test_progress(&format!("test server::job_resume::retries ... {result}")),
       Some(TestProgress::Ended {
-        test: "server::job_resume::retries".to_owned()
+        test: "server::job_resume::retries".to_owned(),
+        seconds: None
       })
     );
   }
@@ -794,4 +795,25 @@ fn a_test_run_is_told_from_a_build_and_a_check() {
   for line in ["cargo build", "cargo clippy", "npm run build", "npm run typecheck", "sh -c true"] {
     assert!(!runs(line), "{line}");
   }
+}
+
+// Bun says each test's time on its result line; only one past the policy's seconds is kept as long, and a
+// Cargo test first heard of as still running keeps being timed until its result.
+#[test]
+fn a_long_test_is_read_off_the_runners_lines() {
+  let mut clock = TestClock::default();
+
+  assert_eq!(clock.read("(pass) quick one [12.50ms]"), None);
+
+  let long = clock.read("(fail) slow one [42.10s]").expect("a long test");
+
+  assert_eq!((long.name.as_str(), long.seconds, long.since), ("slow one", 42, None));
+
+  let running = clock.read("test a::slow has been running for over 60 seconds").expect("still running");
+
+  assert!(running.since.is_some() && running.seconds >= 60);
+
+  let ended = clock.read("test a::slow ... ok").expect("its end");
+
+  assert!(ended.since.is_none() && ended.seconds >= 60);
 }

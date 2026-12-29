@@ -11,6 +11,8 @@ placed    the far side of a run placed on this machine: the setup, then the comm
 crate-tests  the suite's own: a crate's test binaries written down as Cargo runs them, or run
           from that record
 status    each lane and the repository's close line: who holds it, and who waits behind
+runs      the test runs of checkouts or of a deployment unit, running and ended, with their
+          steps and long tests
 close-line  the close lines of the named checkouts' repositories, held until standard input ends
 close-queue  the same lines stood in by a close that checks while it waits its turn
 closes    the closes this machine recorded, what each spent checking and waiting, and their totals
@@ -72,6 +74,17 @@ a file, that file names the log as the command starts, and `wait log` on it foll
 
 Where the harness it runs for goes away before the turn comes, nothing runs and it ends with exit
 code 75."""
+runs = """
+usage: {verb} runs --checkout <path>… | --unit <unit> [--since <ms>] [--json]
+
+The test runs this machine's record holds for the named checkouts, or for a deployment's unit,
+newest first: every one still running, and those that ended, each with the steps of a change
+check and the tests that ran long. It runs and changes nothing.
+
+--checkout  a checkout, given once for each
+--unit      the unit a deployment runs in
+--since     leave out the ended runs begun before this moment, epoch milliseconds
+--json      one page of test runs (docs/boundary.md)"""
 status = """
 usage: {verb} status [--json | --free [--narrow] | --fill [--narrow]]
 
@@ -777,3 +790,10 @@ landed = "landed"
 refused = "refused"
 unit = "closes"
 how = "ask for fewer days with --days."
+
+[runs]
+run = "{id} {kind} {state} {checkout}: {command} (log {log})"
+step = "  step {name}: {state}, waited {waited}s, ran {ran}s"
+long_test = "  long test {name}: {seconds}s"
+none = "no test run stands"
+no_checkout = "{word} is no checkout"

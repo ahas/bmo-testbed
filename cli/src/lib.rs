@@ -34,6 +34,7 @@ pub mod placement;
 pub mod recorded;
 mod removed_names;
 pub mod runner;
+pub mod runs;
 pub mod said;
 mod seen_outside;
 pub mod serve;
@@ -762,6 +763,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
       }
     }
     Verb::Status(args) => status(args.json),
+    Verb::Runs(args) => runs::runs(&args).print(),
     Verb::CloseLine(args) => close_line::close_line(&args),
     Verb::CloseQueue(args) => close_line::close_queue(&args),
     Verb::Closes(args) => closes::closes(&args, &data_root()).print(),

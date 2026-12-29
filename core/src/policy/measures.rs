@@ -19,6 +19,9 @@ pub struct Numbers {
   pub grown_percent: u64,
   pub file_notices: usize,
   pub slow_steps: usize,
+  pub long_tests_kept: usize,
+  pub long_test_seconds: i64,
+  pub heard_poll_ms: u64,
 }
 
 #[derive(Debug, Deserialize)]

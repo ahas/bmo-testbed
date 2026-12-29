@@ -4,8 +4,10 @@
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
+use std::io::{BufRead as _, BufReader};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use bmo_testbed_core::declaration::Repository;
@@ -13,10 +15,12 @@ use bmo_testbed_core::machine_hook::machine_hook;
 use bmo_testbed_core::placement::{PLACED_HERE, PLACED_VARIABLE, SetAsk};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::queue::{HeldSeats, LockWait, Rank, SeatWait, Spare, now_ms, take_seats};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::home_of;
+use bmo_testbed_core::witness::{Marked, TELL_VARIABLE, marker_of};
 use bmo_testbed_deploy::expansion::normalize;
 use bmo_testbed_suite::setup::setup_lines;
 
@@ -326,7 +330,7 @@ impl MachinePlacement {
 
     for (checkout, bench) in ask.checkouts.iter().zip(&benches).skip(1) {
       if Repository::read(checkout).is_ok_and(|repo| !setup_lines(&repo).is_empty()) {
-        let code = self.run_in_place(bench, &[SETUP_ALONE.to_owned()], ask.stop)?;
+        let code = self.run_in_place(bench, &[SETUP_ALONE.to_owned()], ask)?;
 
         if code != 0 {
           return Ok(Some(code));
@@ -334,11 +338,13 @@ impl MachinePlacement {
       }
     }
 
-    self.run_in_place(&benches[0], &words, ask.stop).map(Some)
+    self.run_in_place(&benches[0], &words, ask).map(Some)
   }
 
   // The words run in a bench of this machine through the `placed` verb, its output this process's own.
-  fn run_in_place(&self, bench: &ReadyBench, words: &[String], stop: &Stop) -> Result<u8, String> {
+  fn run_in_place(&self, bench: &ReadyBench, words: &[String], ask: &SetAsk<'_>) -> Result<u8, String> {
+    let stop = ask.stop;
+
     if stop.raised() {
       return Ok(NOT_RUN_EXIT_CODE);
     }
@@ -349,7 +355,11 @@ impl MachinePlacement {
     // checkout rather than the bench.
     let mut command = self.ssh();
 
-    command.arg(line).env_remove(CALLED_FROM_VARIABLE).stdin(Stdio::piped());
+    command
+      .arg(line)
+      .env_remove(CALLED_FROM_VARIABLE)
+      .env(TELL_VARIABLE, "1")
+      .stdin(Stdio::piped());
 
     // Read off the settings as saved: this placement's own name no other machine.
     if PlacementSettings::read(&self.data_root)
@@ -359,14 +369,61 @@ impl MachinePlacement {
       command.env(PLACED_VARIABLE, PLACED_HERE);
     }
 
-    let mut child = command.spawn().map_err(failed)?;
-    let status = tie::waited(&mut child, (stop, self.beat)).map_err(failed)?;
+    // Its standard error goes to a file of this run's own and never a pipe: a process the run leaves running
+    // would hold a pipe open, and reading it would wait for that process.
+    let said = std::env::temp_dir().join(format!("bmo-testbed-bench-errors-{}", std::process::id()));
+    let errors = std::fs::File::create(&said).map_err(failed)?;
+    let mut child = command.stderr(errors).spawn().map_err(failed)?;
+    let (ended, ending) = mpsc::channel::<()>();
+    let heard = ask.heard;
+    let status = std::thread::scope(|scope| {
+      let said = &said;
+
+      scope.spawn(move || hear_in_place(said, &ending, heard));
+
+      let status = tie::waited(&mut child, (stop, self.beat));
+
+      drop(ended);
+      status
+    });
+    let _ = std::fs::remove_file(&said);
+    let status = status.map_err(failed)?;
 
     if stop.raised() && !status.success() {
       return Ok(NOT_RUN_EXIT_CODE);
     }
 
     Ok(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1))
+  }
+}
+
+// The bench run's standard error passed on as it is written, but for the lines telling its steps and long
+// tests, until `ending` says the run has ended and what it wrote has been read.
+fn hear_in_place(said: &Path, ending: &mpsc::Receiver<()>, heard: &(dyn Fn(Marked) + Sync)) {
+  let every = Duration::from_millis(MEASURES.numbers.heard_poll_ms);
+  let Ok(file) = std::fs::File::open(said) else { return };
+  let mut from = BufReader::new(file);
+  let mut line = Vec::new();
+  let mut to = std::io::stderr();
+
+  loop {
+    let over = !matches!(ending.recv_timeout(every), Err(RecvTimeoutError::Timeout));
+
+    // A line still being written stays in `line` until its end has come.
+    while from.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) && (over || line.ends_with(b"\n")) {
+      match marker_of(&String::from_utf8_lossy(&line)) {
+        Some(marked) => heard(marked),
+        None => {
+          let _ = to.write_all(&line).and_then(|()| to.flush());
+        }
+      }
+
+      line.clear();
+    }
+
+    if over {
+      break;
+    }
   }
 }
 

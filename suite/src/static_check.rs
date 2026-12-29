@@ -2,18 +2,25 @@
 //! (docs/checks.md, 「The static check」 and 「Which tests a change runs」). The change check and a
 //! deployment's static check each ask here, so the two cannot check differently.
 
+use std::collections::HashMap;
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 use bmo_testbed_core::declaration::{self, Repository, glob_matches};
 use bmo_testbed_core::file_runs::TimeReport;
+use bmo_testbed_core::languages::TestClock;
 use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, run_in_turn};
 use bmo_testbed_core::missing::{machine_name, missing_line, missing_lines, push_line, unstarted_line};
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::static_check::STATIC_CHECK;
+use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
 use bmo_testbed_core::step_fence::{StepFence, Stepped, over_ceiling_line, start_in};
@@ -22,6 +29,7 @@ use bmo_testbed_core::turn::{
   Lane, NOT_RUN_EXIT_CODE, Race, TURN_TIMES_VARIABLE, TestbedTurn, process_env, read_turn_times,
   times_words,
 };
+use bmo_testbed_core::witness::{LongSeen, Progress, marker_of};
 
 use crate::cargo::cargo_verb_line;
 use crate::crates::{CrateDeclaration, missing_programs, workspace_crates};
@@ -52,6 +60,8 @@ pub struct CheckStep {
   pub left_out: Option<LeftOut>,
   /// The programs the machine running it needs on its PATH; the step is not started where one is missing.
   pub programs: Vec<String>,
+  /// Told the long tests the command's output names, while it runs.
+  pub heard: Option<Arc<Progress>>,
 }
 
 /// Why a step is left out.
@@ -81,6 +91,7 @@ impl CheckStep {
       watched: false,
       left_out: None,
       programs: Vec::new(),
+      heard: None,
     }
   }
 
@@ -106,6 +117,7 @@ impl CheckStep {
       watched: false,
       left_out: None,
       programs: step.programs.clone(),
+      heard: None,
     }
   }
 }
@@ -400,7 +412,13 @@ impl TimedRun {
 
 /// A testbed's `step` verb run at the root, which takes the step's turn and watches its command itself, on
 /// whichever machine has a seat for it first: its waits read back as the step's, ended once `stop` is raised.
-pub fn spawn_step_apart(root: &Path, line: &[String], env: &[(String, String)], stop: &Stop) -> TimedRun {
+pub fn spawn_step_apart(
+  root: &Path,
+  line: &[String],
+  env: &[(String, String)],
+  stop: &Stop,
+  heard: Option<&Progress>,
+) -> TimedRun {
   timed(|times| {
     output_of(
       line,
@@ -411,6 +429,7 @@ pub fn spawn_step_apart(root: &Path, line: &[String], env: &[(String, String)], 
       Watched {
         silence: None,
         stop,
+        heard,
       },
       None,
     )
@@ -462,6 +481,108 @@ struct Outcome {
 struct Watched<'a> {
   silence: Option<Silence>,
   stop: &'a Stop,
+  // Told the long tests the output names while the command runs.
+  heard: Option<&'a Progress>,
+}
+
+// One of a running command's output files, read on as it grows.
+struct Tail {
+  path: PathBuf,
+  at: u64,
+  partial: Vec<u8>,
+  clock: TestClock,
+  // The tests a testbed under the command told as still running.
+  told: HashMap<String, LongSeen>,
+}
+
+impl Tail {
+  fn of(path: &Path) -> Self {
+    Self {
+      path: path.to_path_buf(),
+      at: 0,
+      partial: Vec::new(),
+      clock: TestClock::default(),
+      told: HashMap::new(),
+    }
+  }
+
+  // The tests still open once the command has ended, ended there.
+  fn close(&mut self, heard: &Progress) {
+    let now = now_ms();
+    let told = self.told.drain().map(|(_, test)| LongSeen {
+      seconds: test.seconds_at(now),
+      since: None,
+      ..test
+    });
+
+    self.clock.left().into_iter().chain(told).for_each(|test| heard.long(test));
+  }
+
+  // Every whole line written since the last read, each long test it names handed on: a test named by a line
+  // of the output, or by the line a testbed under the command tells its caller on.
+  fn read(&mut self, heard: &Progress) {
+    let Ok(mut file) = std::fs::File::open(&self.path) else { return };
+
+    if file.seek(SeekFrom::Start(self.at)).is_err() {
+      return;
+    }
+
+    self.at += file.read_to_end(&mut self.partial).unwrap_or(0) as u64;
+
+    while let Some(end) = self.partial.iter().position(|byte| *byte == b'\n') {
+      let line = String::from_utf8_lossy(&self.partial[..end]).into_owned();
+
+      self.partial.drain(..=end);
+
+      match marker_of(&line) {
+        Some(marked) => {
+          for test in marked.long_tests {
+            if test.since.is_some() {
+              self.told.insert(test.name.clone(), test.clone());
+            } else {
+              self.told.remove(&test.name);
+            }
+
+            heard.long(test);
+          }
+        }
+        None => {
+          if let Some(test) = self.clock.read(&line) {
+            heard.long(test);
+          }
+        }
+      }
+    }
+  }
+}
+
+// What `wait` answers, the files read for `heard` as they grow and once more after it has answered.
+fn tailed<T>(files: [&Path; 2], heard: Option<&Progress>, wait: impl FnOnce() -> T) -> T {
+  let Some(heard) = heard else { return wait() };
+  let every = Duration::from_millis(MEASURES.numbers.heard_poll_ms);
+  let (ended, ending) = mpsc::channel::<()>();
+
+  std::thread::scope(|scope| {
+    scope.spawn(move || {
+      let mut tails = files.map(Tail::of);
+
+      loop {
+        let over = !matches!(ending.recv_timeout(every), Err(RecvTimeoutError::Timeout));
+
+        tails.iter_mut().for_each(|tail| tail.read(heard));
+
+        if over {
+          tails.iter_mut().for_each(|tail| tail.close(heard));
+          break;
+        }
+      }
+    });
+
+    let waited = wait();
+
+    drop(ended);
+    waited
+  })
 }
 
 // A command started with its output taken, `times` the file its heavy commands write their waits into, and
@@ -477,7 +598,11 @@ fn output_of(
   watched: Watched<'_>,
   step: Option<Stepped<'_>>,
 ) -> Outcome {
-  let Watched { silence, stop } = watched;
+  let Watched {
+    silence,
+    stop,
+    heard,
+  } = watched;
 
   if stop.raised() {
     return Outcome {
@@ -514,9 +639,14 @@ fn output_of(
 
       start_in(&mut started, step)
     })
-    .map(|mut child| watch.wait(&mut child, &command.join(" ")));
+    .map(|mut child| tailed([&said, &failed], heard, || watch.wait(&mut child, &command.join(" "))));
   let taken = |path: &Path| String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned();
   let mut output = format!("{}{}", taken(&said), taken(&failed));
+
+  // The lines a testbed under the command told its caller on are no part of what the command said.
+  if heard.is_some() {
+    output = output.split_inclusive('\n').filter(|line| marker_of(line).is_none()).collect();
+  }
 
   let _ = std::fs::remove_file(&said);
   let _ = std::fs::remove_file(&failed);
@@ -582,6 +712,7 @@ pub fn run_timed(
       Watched {
         silence,
         stop: &stop,
+        heard: None,
       },
       None,
     )
@@ -598,6 +729,7 @@ pub fn run_fenced(
   env: &[(String, String)],
   silence: Option<Silence>,
   stop: &Stop,
+  heard: Option<&Progress>,
 ) -> TimedRun {
   let fence = StepFence::open_for(name);
   let mut done = timed(|times| {
@@ -606,7 +738,19 @@ pub fn run_fenced(
       fence: fence.as_ref(),
     };
 
-    output_of(command, cwd, env, times, None, Watched { silence, stop }, Some(step))
+    output_of(
+      command,
+      cwd,
+      env,
+      times,
+      None,
+      Watched {
+        silence,
+        stop,
+        heard,
+      },
+      Some(step),
+    )
   });
 
   if done.code != 0
@@ -805,7 +949,7 @@ pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race
 
     let timing = TimeReport::of(&process_env(), &cwd, &step.command);
     let command = timing.as_ref().map_or(step.command.as_slice(), TimeReport::command);
-    let done = run_fenced(&step.id, command, &cwd, &step.env, silence, stop);
+    let done = run_fenced(&step.id, command, &cwd, &step.env, silence, stop, step.heard.as_deref());
 
     if let Some(timing) = timing {
       timing.keep(None);
@@ -829,6 +973,7 @@ pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race
       let watched = Watched {
         silence: Some(silence),
         stop,
+        heard: step.heard.as_deref(),
       };
       let timing = TimeReport::of(&process_env(), &cwd, &step.command);
       let command = timing.as_ref().map_or(step.command.as_slice(), TimeReport::command);

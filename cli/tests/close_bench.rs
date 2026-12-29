@@ -439,3 +439,51 @@ fn a_consumer_that_does_not_build_ends_the_step_under_way_in_the_close_bench() {
   assert!(!done.out.contains("check FAILED: shared"), "{}", done.out);
   assert!(!process_alive(std::fs::read_to_string(&long).unwrap().trim().parse().unwrap()));
 }
+
+// A close's check in its bench is followed under the closing checkout while it runs: the step looks, from
+// inside, at what `runs` answers for that checkout, and no line of the following reaches the caller.
+#[test]
+fn a_close_in_its_bench_shows_its_running_step_under_the_closing_checkout() {
+  let (_dir, home) = home();
+  let at = home.join("jobs/a/app");
+  let script = format!(
+    "echo 'test a::slow has been running for over 60 seconds'\n\
+     for i in $(seq 200); do\n\
+     '{bin}' runs --checkout '{at}' --json > \"$HOME/seen\"\n\
+     grep -q '\"state\":\"running\",\"exitCode\"' \"$HOME/seen\" && grep -q 'a::slow' \"$HOME/seen\" && exit 0\n\
+     sleep 0.05\n\
+     done\n\
+     exit 1\n",
+    bin = env!("CARGO_BIN_EXE_bmo-testbed"),
+    at = at.display(),
+  );
+
+  write(&home, "look.sh", &script);
+
+  let base = repository(
+    &home,
+    "app",
+    "testbed = 0\nname = \"app\"\n\n[[check.step]]\nid = \"at\"\ncommand = \"sh $HOME/look.sh\"\n",
+  );
+
+  job(&home, "a", "app");
+
+  let done = ran(&mut closing(&home, &at, &base));
+
+  passed(&done);
+  assert!(
+    !format!("{}{}", done.out, done.err).contains("testbed-heard"),
+    "{}\n{}",
+    done.out,
+    done.err
+  );
+
+  let after = ran(&mut testbed(&at, &home, &["runs", "--checkout", "."]));
+
+  assert!(
+    after.out.contains("check passed") && after.out.contains("step at: ended"),
+    "{}",
+    after.out
+  );
+  assert!(!after.out.contains(" running "), "{}", after.out);
+}

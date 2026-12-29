@@ -39,6 +39,7 @@ pub enum Verb {
   Step(StepArgs),
   CrateTests(CrateTestsArgs),
   Status(StatusArgs),
+  Runs(RunsArgs),
   CloseLine(CloseLineArgs),
   CloseQueue(CloseLineArgs),
   Closes(ClosesArgs),
@@ -431,6 +432,22 @@ pub struct RunArgs {
   /// The command, after `--`.
   #[arg(last = true, required = true, num_args = 1..)]
   pub command: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+#[command(group(clap::ArgGroup::new("asked").required(true).args(["checkouts", "unit"])))]
+pub struct RunsArgs {
+  /// A checkout whose test runs are asked for; named again for each.
+  #[arg(long = "checkout", value_name = "PATH")]
+  pub checkouts: Vec<String>,
+  /// The deployment unit whose test runs are asked for.
+  #[arg(long)]
+  pub unit: Option<String>,
+  /// Leave out the ended runs begun before this moment, epoch milliseconds.
+  #[arg(long)]
+  pub since: Option<i64>,
+  #[arg(long)]
+  pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -1008,6 +1025,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
   let command = Words::command()
     .override_help(usage(&said.binary))
     .mut_subcommand("run", |verb| verb.override_help(usage(&said.run)))
+    .mut_subcommand("runs", |verb| verb.override_help(usage(&said.runs)))
     .mut_subcommand("placed", |verb| verb.override_help(usage(&said.placed)))
     .mut_subcommand("runner", |verb| verb.override_help(usage(&said.runner)))
     .mut_subcommand("crate-tests", |verb| {

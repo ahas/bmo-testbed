@@ -2,8 +2,8 @@
 //! verb writes and the HTTP service reads. It holds the test runs, the deployments with their log lines,
 //! the restarts, the gates' passes a deployment reads, the test times a change check reads, the closes,
 //! and an event for each change of the members among them, each member kept in the shape the client answers
-//! it in. Every write that makes or changes a member writes its event in the same transaction, so the stream
-//! never tells of a change the collections do not hold. As it is written to, the record is matched to the
+//! it in. Every write that makes or changes a member writes its event in the same transaction, a running test
+//! run's steps and long tests alone excepted, so the stream never tells of a change the collections do not hold. As it is written to, the record is matched to the
 //! machine's processes: a test run or a deployment its own process never ended is ended there, with its own
 //! event.
 //!
@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bmo_testbed_client::{
-  Deployment, DeploymentState, Event, EventKind, LogLine, Page, PageQuery, Restart, RestartsQuery,
-  SeenCheckout, TestRun, TestRunState, TestRunsQuery,
+  Deployment, DeploymentState, Event, EventKind, LogLine, LongTest, Page, PageQuery, Restart,
+  RestartsQuery, SeenCheckout, StepState, TestRun, TestRunState, TestRunsQuery, TestStep,
 };
 use bmo_testbed_core::declaration::name_forms;
 use bmo_testbed_core::policy::fill_marks;
@@ -24,6 +24,7 @@ use bmo_testbed_core::process::{
   ProcessLoss, boot_mark, boot_started_ms, process_loss, process_mark, process_named,
 };
 use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_core::witness::{LongSeen, StepSeen};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -226,6 +227,10 @@ fn text_of(member: &impl Serialize) -> Result<String, String> {
 /// A test run as it reads now: one still running whose process is gone is gone, until the next writing
 /// matches it to the machine and ends it; one whose log no longer stands names no log.
 fn test_run_now(mut run: TestRun, process_start: Option<&str>) -> TestRun {
+  if run.state == TestRunState::Running {
+    time_long_tests(&mut run, now_ms());
+  }
+
   if run.state == TestRunState::Running && !process_named(run.pid, process_start, run.started_at) {
     run.state = TestRunState::Gone;
   }
@@ -349,6 +354,82 @@ impl Record {
     })
   }
 
+  /// What a running test run has seen of its steps and long tests, written over what stood; no event, and
+  /// nothing for a run that has ended.
+  pub fn progress_test_run(
+    &mut self,
+    id: i64,
+    steps: &[StepSeen],
+    long_tests: &[LongSeen],
+  ) -> Result<(), String> {
+    self.writing(|transaction| {
+      let Some(standing) = read_test_run(transaction, id)? else {
+        return Ok(());
+      };
+
+      if standing.run.state != TestRunState::Running {
+        return Ok(());
+      }
+
+      let steps = steps.iter().map(step_member).collect();
+      let long_tests = long_tests
+        .iter()
+        .map(|one| LongTest {
+          name: one.name.clone(),
+          seconds: one.seconds,
+          running_since: one.since,
+        })
+        .collect();
+
+      write_test_run(
+        transaction,
+        &TestRun {
+          steps,
+          long_tests,
+          ..standing.run
+        },
+      )
+    })
+  }
+
+  /// The test runs of these checkouts and those in this unit, newest first: every one still running, and those
+  /// begun at `since` or later, as many as a page holds at most.
+  pub fn test_runs_of(
+    &self,
+    checkouts: &[String],
+    unit: Option<&str>,
+    since: Option<i64>,
+  ) -> Result<Page<TestRun>, String> {
+    let limit = limit_of(None);
+    let checkouts = text_of(&checkouts)?;
+    let mut statement = self
+      .connection
+      .prepare(
+        "SELECT member, process_start FROM test_runs
+          WHERE (checkout IN (SELECT value FROM json_each(?1)) OR json_extract(member, '$.unitName') = ?2)
+            AND (?3 IS NULL OR started_at >= ?3 OR json_extract(member, '$.state') = 'running')
+          ORDER BY (json_extract(member, '$.state') = 'running') DESC, id DESC LIMIT ?4",
+      )
+      .map_err(failed)?;
+    let rows = statement
+      .query_map(params![checkouts, unit, since, limit + 1], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+      })
+      .map_err(failed)?;
+    let mut items = Vec::new();
+
+    for row in rows {
+      let (member, process_start) = row.map_err(failed)?;
+
+      items.push(run_row(&member, process_start.as_deref())?.now());
+    }
+
+    let more = items.len() > limit as usize;
+
+    items.truncate(limit as usize);
+    Ok(Page { items, more })
+  }
+
   /// A test run ended with its state and counts, with its `test-run.ended` event. A run the record no
   /// longer holds is none.
   pub fn end_test_run(&mut self, id: i64, end: &TestRunEnd) -> Result<Option<TestRun>, String> {
@@ -356,7 +437,7 @@ impl Record {
       let Some(standing) = read_test_run(transaction, id)? else {
         return Ok(None);
       };
-      let ended = TestRun {
+      let mut ended = TestRun {
         state: end.state,
         passed_count: end.passed_count,
         failed_count: end.failed_count,
@@ -364,6 +445,12 @@ impl Record {
         ended_at: Some(end.ended_at),
         ..standing.run
       };
+
+      time_long_tests(&mut ended, end.ended_at);
+
+      for test in &mut ended.long_tests {
+        test.running_since = None;
+      }
 
       write_test_run(transaction, &ended)?;
       post(transaction, EventKind::TestRunEnded, &ended)?;
@@ -1031,6 +1118,27 @@ pub struct TestRunEnd {
   pub ended_at: i64,
 }
 
+// A test still running has run since it began.
+fn time_long_tests(run: &mut TestRun, now: i64) {
+  for test in &mut run.long_tests {
+    if let Some(since) = test.running_since {
+      test.seconds = test.seconds.max((now - since) / 1000);
+    }
+  }
+}
+
+fn step_member(step: &StepSeen) -> TestStep {
+  TestStep {
+    name: step.name.clone(),
+    state: if step.ended_at.is_some() { StepState::Ended } else { StepState::Running },
+    exit_code: step.exit_code,
+    waited_ms: step.waited_ms,
+    spent_ms: step.spent_ms,
+    started_at: Some(step.started_at),
+    ended_at: step.ended_at,
+  }
+}
+
 /// A test run as the record holds it: the member, beside the machine's mark for the process that is to end
 /// it, which no route answers.
 struct RunRow {
@@ -1142,11 +1250,20 @@ fn reconcile_runs(transaction: &Transaction<'_>, now: i64) -> Result<(), String>
     .collect();
 
   for row in gone {
-    let ended = TestRun {
+    let mut ended = TestRun {
       state: run_loss(row.process_start.as_deref(), row.run.started_at),
       ended_at: Some(now),
       ..row.run
     };
+
+    // A run the machine saw go had its long tests running until now; after a restart nothing says how long.
+    if ended.state == TestRunState::Killed {
+      time_long_tests(&mut ended, now);
+    }
+
+    for test in &mut ended.long_tests {
+      test.running_since = None;
+    }
 
     write_test_run(transaction, &ended)?;
     post(transaction, EventKind::TestRunEnded, &ended)?;

@@ -27,6 +27,7 @@ use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
   FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, Race, process_env, stands_at_front, stands_next,
 };
+use bmo_testbed_core::witness::marker_of;
 use bmo_testbed_deploy::expansion::{Reach, normalize, outside_roots, outside_roots_at};
 use bmo_testbed_suite::cargo::CACHE_PROGRAM;
 use bmo_testbed_suite::check::DATABASE_VARIABLE;
@@ -209,6 +210,7 @@ fn passed_on(
   moving: Option<&tie::Moving<'_>>,
   mut begun: impl FnMut(&Path),
 ) {
+  let heard = placed.and_then(PlacedRun::heard);
   let mut from = BufReader::new(from);
   let mut line = Vec::new();
   let mut to = std::io::stderr();
@@ -224,6 +226,13 @@ fn passed_on(
       } else if let Some(placed) = placed {
         placed.turn_came();
       }
+    } else if let Some(heard) = heard
+      && let Some(marked) = marker_of(&String::from_utf8_lossy(&line))
+    {
+      heard(marked);
+    } else if marker_of(&String::from_utf8_lossy(&line)).is_some() {
+      // A step's telling goes on to whoever reads it as it comes, kept back by nothing.
+      let _ = to.write_all(&line).and_then(|()| to.flush());
     } else if let Some(far) = says_begun(&line) {
       // A log begun before the run went, a setup's own, is of a run that may never go.
       if moving.is_none_or(tie::Moving::went) {
@@ -1585,7 +1594,7 @@ impl MachinePlacement {
 
     let first = ask.checkouts.first()?;
     let machine = self.settings.label();
-    let placed = PlacedRun::stand(&ask.run, first, machine);
+    let placed = PlacedRun::stand(&ask.run, first, machine).hearing(ask.heard);
     // A close's check takes slots of the close benches, held until the run ends.
     let slots = if stands_next(ask.run.env) {
       match self.close_slots(ask.checkouts, ask.stop) {

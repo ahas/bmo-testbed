@@ -492,6 +492,7 @@ fn a_running_step_is_said_to_run_on_until_it_ends() {
       watched: false,
       left_out: None,
       programs: Vec::new(),
+      heard: None,
     },
     again: Again::Never,
     tests: false,

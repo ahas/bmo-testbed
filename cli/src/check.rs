@@ -3,7 +3,7 @@
 //! checks are the suite crate's; this is the verb's side of them.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -12,7 +12,9 @@ use bmo_testbed_client::{SeenCheckout, TestRunKind};
 use bmo_testbed_core::answer::{Cut, cap_items};
 use bmo_testbed_core::declaration::{QuickCheck, Repository, root_of};
 use bmo_testbed_core::logs::{logs_dir, prune_logs};
-use bmo_testbed_core::placement::{PLACED_VARIABLE, PlaceAsk, SetAsk, kept_by_caller, runs_here};
+use bmo_testbed_core::placement::{
+  PLACED_HERE, PLACED_VARIABLE, PlaceAsk, SetAsk, kept_by_caller, runs_here,
+};
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::suite::SUITE;
@@ -22,7 +24,9 @@ use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env, stands_next};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
-use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
+use bmo_testbed_core::witness::{
+  LongSeen, Marked, RunBegun, RunEnded, RunVerdict, RunWitness, StepSeen, TELL_VARIABLE, marker_line,
+};
 use bmo_testbed_record::{Record, say_unwritten};
 use bmo_testbed_suite::check::{
   CheckAsk, CheckPlan, DATABASE_VARIABLE, PassedGround, SetAsking, SetMember, Step, StepTime, default_log,
@@ -505,7 +509,11 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
         json,
       ))
       .collect();
+    let followed = Followed::default();
     let far = |paths: &[String]| {
+      // Each laying begins its runs afresh: what an earlier one saw stood on that machine's ground.
+      followed.leave(&read);
+
       if close {
         match look(&read, scope, env) {
           Ok(again) => *looked.borrow_mut() = again,
@@ -529,11 +537,21 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
         words.push("--leave-browser".to_owned());
       }
 
+      {
+        let looked = looked.borrow();
+
+        *followed.stood.lock().unwrap_or_else(PoisonError::into_inner) =
+          (looked.seen.clone(), looked.stood.clone());
+      }
+
       words
     };
+    let started = command.join(" ");
+    let heard = |marked: Marked| followed.heard(&read, &started, env, marked);
     let stops = consumers.as_ref().map(ConsumerRun::stops).unwrap_or_default();
     let programs = programs_of(&looked.borrow().plans);
     let ask = SetAsk {
+      heard: &heard,
       run: PlaceAsk {
         command: &command,
         adapter: None,
@@ -576,31 +594,22 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       // The run there is recorded there alone, and a reader here asks this machine's record.
       let command = command.join(" ");
       let Looked { seen, stood, .. } = looked.into_inner();
+      let mut rows = followed.rows.into_inner().unwrap_or_else(PoisonError::into_inner);
 
       for ((repo, _), stood) in read.iter().zip(stood) {
-        let record = Recorded {
-          data_root: data_root(),
-          kind: TestRunKind::Check,
-          repository_name: Some(repo.name()),
-          set: Some(seen.clone()),
-        };
+        let record = elsewhere_record(repo, &seen);
 
-        record.ended_elsewhere(
-          &RunBegun {
-            command: &command,
-            checkout: &repo.root,
-            log: Path::new(""),
-            started_at,
-            env,
-            whole: true,
-          },
-          stood,
-          code,
-        );
+        match rows.remove(&repo.name()) {
+          Some(id) => record.closed_elsewhere(id, code),
+          None => record.ended_elsewhere(&begun_elsewhere(repo, &command, started_at, env), stood, code),
+        }
       }
 
       return code;
     }
+
+    // Runs begun for one that came to no end elsewhere end before this machine writes its own.
+    followed.leave(&read);
   }
 
   let Looked {
@@ -609,6 +618,79 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
 
   name_set_shared(&mut plans, shared.as_deref());
   set_here(read, plans, seen, consumers, log, json, env)
+}
+
+// Whether this run is for a caller that keeps its runs too: run on a placed machine, or in a bench for a
+// caller that asked.
+fn tells(env: &Env) -> bool {
+  env.contains_key(TELL_VARIABLE)
+    || env.get(PLACED_VARIABLE).is_some_and(|value| !value.is_empty() && value != PLACED_HERE)
+}
+
+// The record of one checkout's run elsewhere.
+fn elsewhere_record(repo: &Repository, seen: &[SeenCheckout]) -> Recorded {
+  Recorded {
+    data_root: data_root(),
+    kind: TestRunKind::Check,
+    repository_name: Some(repo.name()),
+    set: Some(seen.to_vec()),
+  }
+}
+
+fn begun_elsewhere<'a>(
+  repo: &'a Repository,
+  command: &'a str,
+  started_at: i64,
+  env: &'a Env,
+) -> RunBegun<'a> {
+  RunBegun {
+    command,
+    checkout: &repo.root,
+    log: Path::new(""),
+    started_at,
+    env,
+    whole: true,
+  }
+}
+
+// The runs a set placed elsewhere is followed by here: what each checkout stood on as it was laid, and the
+// run begun for each repository the far side has told of.
+#[derive(Default)]
+struct Followed {
+  stood: Mutex<(Vec<SeenCheckout>, Vec<Standing>)>,
+  rows: Mutex<HashMap<String, i64>>,
+}
+
+impl Followed {
+  fn heard(&self, read: &[(Repository, String)], command: &str, env: &Env, marked: Marked) {
+    let stood = self.stood.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(name) = marked.repository else { return };
+    let Some(at) = read.iter().position(|(repo, _)| repo.name() == name) else { return };
+    let Some(standing) = stood.1.get(at) else { return };
+    let record = elsewhere_record(&read[at].0, &stood.0);
+    let mut rows = self.rows.lock().unwrap_or_else(PoisonError::into_inner);
+    let id = rows.get(&name).copied().or_else(|| {
+      let begun = begun_elsewhere(&read[at].0, command, now_ms(), env);
+      let id = record.began_elsewhere(&begun, standing.clone())?;
+
+      rows.insert(name, id);
+      Some(id)
+    });
+
+    if let Some(id) = id {
+      record.progressed(id, &marked.steps, &marked.long_tests);
+    }
+  }
+
+  fn leave(&self, read: &[(Repository, String)]) {
+    let mut rows = self.rows.lock().unwrap_or_else(PoisonError::into_inner);
+
+    for (repo, _) in read {
+      if let Some(id) = rows.remove(&repo.name()) {
+        elsewhere_record(repo, &[]).closed_elsewhere(id, NOT_RUN_EXIT_CODE);
+      }
+    }
+  }
 }
 
 // The consumer check of the set's changes, started beside it.
@@ -642,13 +724,27 @@ fn said_consumers(checked: ConsumersChecked, json: bool) -> u8 {
 struct Deferred {
   record: Arc<Recorded>,
   passed: Option<HeldPasses>,
+  // The repository a placed run tells its caller of; none where no caller follows it.
+  told: Option<String>,
 }
 
 type HeldPasses = Arc<Mutex<Vec<(Arc<Recorded>, i64, RunEnded)>>>;
 
 impl RunWitness for Deferred {
   fn began(&self, run: &RunBegun<'_>) -> Option<i64> {
+    if let Some(repository) = &self.told {
+      eprintln!("{}", marker_line(Some(repository), &[], &[]));
+    }
+
     self.record.began(run)
+  }
+
+  fn progressed(&self, id: i64, steps: &[StepSeen], long_tests: &[LongSeen]) {
+    if let Some(repository) = &self.told {
+      eprintln!("{}", marker_line(Some(repository), steps, long_tests));
+    }
+
+    self.record.progressed(id, steps, long_tests);
   }
 
   fn ended(&self, id: i64, run: &RunEnded) {
@@ -879,6 +975,7 @@ fn set_here(
           set: Some(seen.clone()),
         }),
         passed: passes.clone(),
+        told: tells(env).then(|| repo.name()),
       })
     },
     &mut |line| {

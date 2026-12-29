@@ -13,8 +13,8 @@ pub use client::{ClientFailure, TestbedClient};
 pub use error::{ErrorCode, WireError};
 pub use members::{
   CommandRun, Deployment, DeploymentHold, DeploymentRollback, DeploymentStage, DeploymentState,
-  DeploymentStep, DeploymentUrgent, Event, EventKind, Health, LaneName, LogLine, OutsideRepository, Page,
-  PartTime, Queue, QueueEntry, Restart, SeenCheckout, StageName, StepPart, StepState, StopCode, TestRun,
-  TestRunKind, TestRunState, WaitingFor,
+  DeploymentStep, DeploymentUrgent, Event, EventKind, Health, LaneName, LogLine, LongTest,
+  OutsideRepository, Page, PartTime, Queue, QueueEntry, Restart, SeenCheckout, StageName, StepPart,
+  StepState, StopCode, TestRun, TestRunKind, TestRunState, TestStep, WaitingFor,
 };
 pub use queries::{EventsQuery, PageQuery, RestartsQuery, TestRunsQuery};

@@ -14,7 +14,7 @@ use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, SEATS_VARIABLE};
-use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
+use bmo_testbed_core::witness::{LongSeen, RunBegun, RunEnded, RunVerdict, RunWitness, StepSeen};
 use bmo_testbed_suite::check::{CheckAsk, SetChecked, SetMember, SetStops, Step, plan, run_set, run_step};
 use bmo_testbed_suite::static_check::TimedRun;
 
@@ -751,4 +751,60 @@ fn a_step_missing_a_program_leaves_the_set_not_run_and_the_other_checkout_runs_t
     "{:?}",
     checked.lines
   );
+}
+
+// The steps of the run as its witness last heard them.
+#[derive(Clone, Default)]
+struct Steps(Arc<Mutex<Vec<StepSeen>>>);
+
+impl RunWitness for Steps {
+  fn began(&self, _: &RunBegun<'_>) -> Option<i64> {
+    Some(1)
+  }
+
+  fn ended(&self, _: i64, _: &RunEnded) {}
+
+  fn progressed(&self, _: i64, steps: &[StepSeen], _: &[LongSeen]) {
+    *self.0.lock().unwrap() = steps.to_vec();
+  }
+}
+
+// A step stands open with its witness while it runs, and ends there too where the set's stop ended it.
+#[test]
+fn a_step_is_told_as_it_opens_and_as_it_ends_a_stopped_one_too() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+
+  let declared = "[[check.step]]\nid = \"own-step\"\ncommand = \"x\"\n";
+  let set = members(&data, &[checkout(&dir.path().join("alpha"), "alpha", declared)]);
+  let steps = Steps::default();
+  let open: Mutex<Vec<bool>> = Mutex::default();
+
+  run_set(
+    &set,
+    &data.join("set.log"),
+    &seats(1),
+    &SetStops::default(),
+    &|_, _, _| {
+      open
+        .lock()
+        .unwrap()
+        .push(steps.0.lock().unwrap().iter().any(|step| step.ended_at.is_none()));
+      TimedRun {
+        stopped: true,
+        ..ran(1, "")
+      }
+    },
+    &|_| Box::new(steps.clone()),
+    &mut |_| {},
+  );
+
+  assert_eq!(*open.lock().unwrap(), [true]);
+
+  let seen = steps.0.lock().unwrap();
+
+  assert_eq!(seen.len(), 1);
+  assert_eq!((seen[0].exit_code, seen[0].ended_at.is_some()), (Some(1), true));
 }

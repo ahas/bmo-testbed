@@ -13,7 +13,7 @@ use bmo_testbed_core::placement::DEPLOY_UNIT_VARIABLE;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::turn::{NOT_RUN_EXIT_CODE, scope_of};
 use bmo_testbed_core::verb::local_path;
-use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
+use bmo_testbed_core::witness::{LongSeen, RunBegun, RunEnded, RunVerdict, RunWitness, StepSeen};
 use bmo_testbed_record::{Record, TestRunEnd, TestTime, say_unwritten};
 use bmo_testbed_suite::check::StepTime;
 use bmo_testbed_suite::run::SuiteRecord;
@@ -107,6 +107,7 @@ pub fn keep_times(data_root: &Path, repo: &Repository, stood: &Standing, times: 
 
 /// What a checkout stands on: its commit, and whether its tracked files stand unchanged against it, each none
 /// where git cannot tell.
+#[derive(Clone)]
 pub struct Standing {
   commit: Option<String>,
   clean: Option<bool>,
@@ -129,9 +130,18 @@ impl Recorded {
   /// A run that has already ended on another machine with the code given, written with what its checkout
   /// stood on as it was placed; it keeps no log and counts nothing.
   pub fn ended_elsewhere(&self, run: &RunBegun<'_>, stood: Standing, code: u8) {
-    let Some(id) = self.begin(run, stood) else {
-      return;
-    };
+    if let Some(id) = self.begin(run, stood) {
+      self.closed_elsewhere(id, code);
+    }
+  }
+
+  /// A run begun for one going elsewhere, with what its checkout stood on as it was placed; it keeps no log.
+  pub fn began_elsewhere(&self, run: &RunBegun<'_>, stood: Standing) -> Option<i64> {
+    self.begin(run, stood)
+  }
+
+  /// A run that ran elsewhere ended with the code its set came to; it counts nothing.
+  pub fn closed_elsewhere(&self, id: i64, code: u8) {
     let verdict = match code {
       0 => RunVerdict::Passed,
       NOT_RUN_EXIT_CODE => RunVerdict::NotRun,
@@ -171,6 +181,8 @@ impl Recorded {
       log_path: run.log.to_string_lossy().into_owned(),
       started_at: run.started_at,
       ended_at: None,
+      steps: Vec::new(),
+      long_tests: Vec::new(),
     };
 
     self.written(|record| record.begin_test_run(&begun)).map(|run| run.id)
@@ -197,6 +209,10 @@ impl RunWitness for Recorded {
     };
 
     self.written(|record| record.end_test_run(id, &end));
+  }
+
+  fn progressed(&self, id: i64, steps: &[StepSeen], long_tests: &[LongSeen]) {
+    self.written(|record| record.progress_test_run(id, steps, long_tests));
   }
 }
 

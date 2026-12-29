@@ -207,6 +207,7 @@ impl Language for Cargo {
 
     RESULT.captures(line).map(|found| TestProgress::Ended {
       test: found[1].to_owned(),
+      seconds: None,
     })
   }
 

@@ -58,6 +58,8 @@ impl Scene {
         log_path: log.display().to_string(),
         started_at,
         ended_at: None,
+        steps: Vec::new(),
+        long_tests: Vec::new(),
       })
       .unwrap();
     let end = TestRunEnd {
@@ -236,6 +238,8 @@ fn a_passed_run_the_gate_found_on_its_machine_is_named_with_the_machine() {
     log_path: "/far/suite.log".to_owned(),
     started_at: 0,
     ended_at: Some(1),
+    steps: Vec::new(),
+    long_tests: Vec::new(),
   };
   let gate = Asked {
     passed_there: Some(SuitePassed {

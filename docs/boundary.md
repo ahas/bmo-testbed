@@ -200,6 +200,8 @@ bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [-
   **`--database` hands the command the address of the suite's database server of the machine it runs on,**
   started there first, as `BMO_TEST_POSTGRES`; an address is never among the words. Where that server
   does not stand, the command is not started, the line says why and the verb exits 75.
+- Handed `--env BMO_TESTBED_TELL_RUNS=1`, which its command never sees, it says each long test of the command on
+  a line of its standard error as it is heard of, which the check that started it takes off its output.
 - Its command, its `--env` values and its `--dir` are judged for the paths they name (「Placement」): the step
   stays here where one names what only this machine holds. Where the order names the runners, a command
   starting with this testbed's own path goes under the name `bmo-testbed`.
@@ -318,6 +320,18 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
   takes none it prints one line saying why and ends on the code of that reason: 1 where every seat is held or
   waited for, 3 where the machine is loaded past its share. With `--narrow`, the same of the narrow lane. Every
   machine a placement order names is asked this, of the run's lane, before the run goes (「Placement」).
+
+### `runs`
+
+```
+bmo-testbed runs --checkout <path>… | --unit <unit> [--since <ms>] [--json]
+```
+
+The test runs this machine's record holds for the named checkouts, or for the unit a deployment runs in,
+newest first, as many as a page holds: every one still running, however long ago it began, and those ended
+that began at `--since` or later. A running run's steps and long tests stand as they have come so far.
+`--json` prints one page of **Test run** members (「Members」). It runs and changes nothing. A path that is no
+checkout exits 2.
 
 ### `close-line`
 
@@ -781,7 +795,8 @@ bmo-testbed check dashes <file…> [--write]
   several checkouts」); **`--whole`**, given with `--checkout` alone, checks every change whole. A set placed
   elsewhere is handed what the placing machine read in `--ground <json>`, a word that is the testbed's own,
   and each checkout that moved the shared versions in `--shared-from <place>`, its place among the
-  `--checkout`s, the testbed's own too.
+  `--checkout`s, the testbed's own too. A set run on a placed machine, or in a close bench, says each
+  checkout's steps and long tests on lines of its standard error that the placing run takes off it.
   **`--leave-browser`**, given with `--checkout` alone, leaves the browser test files owed for a later check.
 - **`check quick --language`** runs the enabled quick checks and the language check, declared or not.
 - **`static`** is the static check a deployment's gate passes, alone (`docs/checks.md`, 「The static check」):
@@ -1340,6 +1355,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_PLACED_ASK_MS` | every run that may be placed, `status` | How long a question of a placed machine is given, in milliseconds, over the lane policy's `ask_seconds`; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_PLACED_GRACE_MS` | every run that may be placed | How long the machines still to answer are waited for once one takes a run, and a tie to a run that never went is given to end, in milliseconds, over the lane policy's `survey_grace_milliseconds`; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_COMPILE_CACHE_WAIT_MS` | `compile-cache` | A cap on each of its waits, in milliseconds, over the compile cache policy's; anything that is not a whole number means the policy's |
+| `BMO_TESTBED_TELL_RUNS` | `check --checkout`, `step` | Set for a run whose caller takes its steps and long tests off its standard error: a close's bench run has it in its environment, and a `step` is handed it as `--env`, which its command never sees. The testbed's own |
 | `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`, and a run finding it is never placed again, and its `status` asks no placed machine; `here` in a close's bench of this machine where a set's heavy steps move, and a run finding that may still move (「The close's benches」). Set by a caller, it keeps the run here, which says so (「Placement」) |
 | `BMO_TESTBED_MOVE_PACE_MS` | a run that waits on several machines | How long it waits before it looks at a placed machine, unless that machine's `after_seconds` is named, and between two looks, in milliseconds, a quarter of the head start and a twelfth of the rest after a failed try, over the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_GO` | the turn | Set by `placed --go` for the run it starts: the file standing once the caller says go, until which a turn holds its seat. Set empty for that run's setup, whose turns neither say they came nor wait |
@@ -1498,7 +1514,11 @@ keep (`docs/deploy.md`, 「The unit links」).
   machine it runs on, a change check over several checkouts among them: its test runs stand in the record of
   the machine that ran its steps, each naming its checkout as it stands there. A change check over several
   checkouts placed elsewhere is also written on the machine that placed it, one kind-`check` run per
-  checkout, as it ended there.
+  checkout, as it ended there. Such a run begins as the check there begins the checkout's own, takes its
+  steps and long tests as they come from there, its moments on this machine's clock, and ends with the code
+  the whole set came to; one whose set came to no end there ends `not-run`.
+- **A running test run takes its steps and long tests as they come,** a change check's and a suite's alike,
+  with no event of its own.
 - **A test run carries what it ran on, read as its turn comes:** the checkout's `HEAD`, whether the
   checkout's tracked files stood unchanged against it (`git status --porcelain --untracked-files=no`
   answering nothing), and whether it was a run of the whole suite. A deployment's gate reads them to
@@ -1619,8 +1639,15 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   run, as one line), `scope` (string or null), `unitName` (the unit it runs in, from `BMO_DEPLOY_UNIT`,
   or null), `pid`, `state`, `passedCount`, `failedCount`, `skippedCount`, `logPath` (empty once
   the log no longer stands, removed by the prune or by `delete-log`), `startedAt`,
-  `endedAt` (null while it runs). `whole` and `clean` are null for a run written before the record held
-  them.
+  `endedAt` (null while it runs), `steps` and `longTests`. `whole` and `clean` are null for a run written
+  before the record held them, and both lists are empty for one.
+  - `steps` are a change check's steps in the order they began, each with `name`, `state` (`running` or
+    `ended`), `exitCode`, `waitedMs`, `spentMs`, `startedAt` and `endedAt` (the first three null until it
+    ended). A run of any other kind has none, and a step left out as covered is none.
+  - `longTests` are the tests that ran long, the longest first and no more than the policy keeps, each with
+    `name`, `seconds` and `runningSince` (null once it ended; until then `seconds` is how long it has run).
+    A test is timed where its runner names it: Cargo's once it has run for over 60 seconds, bun's from the
+    time on its result line past the policy's seconds.
   - Its `state` is `running`, then one of `passed`, `failed`, `not-run`, `killed` or `lost`. A run whose
     process went without ending it is ended `killed` where the machine saw it go, and `lost` where the
     machine has restarted since the run was written (`docs/testbed.md`, 「A holder that dies lets go」);

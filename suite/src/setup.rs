@@ -213,6 +213,7 @@ pub fn run_setup_line(root: &Path, line: &str, say: &(dyn Fn(&str) + Sync)) -> L
       watched: true,
       left_out: None,
       programs: Vec::new(),
+      heard: None,
     },
     tests: false,
     again: Again::Never,

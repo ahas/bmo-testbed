@@ -7,6 +7,7 @@ use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, Race, process_env, record_turn_times};
+use bmo_testbed_core::witness::{Progress, TELL_VARIABLE, marker_line};
 use bmo_testbed_suite::check::{DATABASE_VARIABLE, step_words};
 use bmo_testbed_suite::crates::missing_programs;
 use bmo_testbed_suite::own_binary::running_testbed;
@@ -25,17 +26,22 @@ pub fn step(args: StepArgs) -> u8 {
 
   env.extend(args.env.iter().cloned());
 
+  // The caller's asking to be told, which is no part of what the command is handed.
+  let (asked, handed): (Vec<_>, Vec<_>) =
+    args.env.iter().cloned().partition(|(name, _)| name == TELL_VARIABLE);
   let mut step = CheckStep {
     id: args.name.clone(),
     dir: args.dir.clone(),
     command: args.command.clone(),
-    env: args.env.clone(),
+    env: handed,
     lane: Some(lane),
     heavy: true,
     retry_out_of_memory: args.retry_out_of_memory,
     watched: true,
     left_out: None,
     programs: args.programs.clone(),
+    heard: (!asked.is_empty())
+      .then(|| Progress::new(|_, long_tests| eprintln!("{}", marker_line(None, &[], long_tests)))),
   };
 
   // The words that run it elsewhere ask for the server there rather than name this machine's.

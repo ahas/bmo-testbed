@@ -254,6 +254,7 @@ fn a_set_passes_a_machine_that_is_down_and_runs_once_on_the_next() {
     },
     checkouts: &checkouts,
     words: &words,
+    heard: &|_| {},
     stop: &Stop::default(),
   };
 

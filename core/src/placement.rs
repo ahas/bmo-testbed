@@ -23,6 +23,7 @@ use crate::turn::{
   Env, HELD_VARIABLE, Lane, Race, TurnEntry, lane_seats_held, leading_number, lock_path, machine_threads,
   read_queue, scope_of, short_lock_path, stands_at_front, stands_next,
 };
+use crate::witness::Marked;
 
 /// The variable a deployment's or a whole run's unit is named by inside it.
 pub const DEPLOY_UNIT_VARIABLE: &str = "BMO_DEPLOY_UNIT";
@@ -60,6 +61,8 @@ pub struct SetAsk<'a> {
   /// The testbed's words, after its binary, that run the set there, handed each checkout's path from the first
   /// checkout's place there, in the order of `checkouts`.
   pub words: &'a dyn Fn(&[String]) -> Vec<String>,
+  /// Told what the run elsewhere says of each checkout's steps and long tests.
+  pub heard: &'a (dyn Fn(Marked) + Sync),
   /// Raised where the check has already failed: the set is then let go wherever it waits or runs, and ends as
   /// not run.
   pub stop: &'a Stop,
@@ -539,6 +542,7 @@ fn placed_stands(file: &Path, placed: &PlacedEntry) -> bool {
 /// the run: a file that cannot be written leaves the run unnamed here, and it goes all the same.
 pub struct PlacedRun<'a> {
   begun: Option<&'a (dyn Fn(&Path) + Sync)>,
+  heard: Option<&'a (dyn Fn(Marked) + Sync)>,
   file: PathBuf,
   placed: PlacedEntry,
   came: AtomicBool,
@@ -578,6 +582,7 @@ impl<'a> PlacedRun<'a> {
 
     let run = Self {
       begun: ask.begun,
+      heard: None,
       file: dir.join(format!("{asked:015}-{counter:06}-{pid}")),
       placed,
       came: AtomicBool::new(false),
@@ -590,6 +595,17 @@ impl<'a> PlacedRun<'a> {
 
   fn write(&self, placed: &PlacedEntry) {
     let _ = std::fs::write(&self.file, serde_json::to_string(placed).unwrap_or_default());
+  }
+
+  /// The run, what it says of its steps and long tests told to `heard`.
+  pub fn hearing(mut self, heard: &'a (dyn Fn(Marked) + Sync)) -> Self {
+    self.heard = Some(heard);
+    self
+  }
+
+  /// Whom the run's steps and long tests are told to, where its asker keeps them.
+  pub fn heard(&self) -> Option<&'a (dyn Fn(Marked) + Sync)> {
+    self.heard
   }
 
   /// Whom the run's asker named to tell its log to, where it named one.

@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bmo_testbed_core::declaration::{Declaration, Repository};
@@ -12,6 +13,7 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::static_check::STATIC_CHECK;
 use bmo_testbed_core::silence::{HUNG_EXIT_CODE, Silence};
 use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, TURN_TIMES_VARIABLE, times_words};
+use bmo_testbed_core::witness::{LongSeen, Progress, marker_line};
 use bmo_testbed_suite::cargo::cargo_invocation;
 use bmo_testbed_suite::crates::CrateDeclaration;
 use bmo_testbed_suite::static_check::{
@@ -951,5 +953,59 @@ command = "cargo clippy --workspace --all-targets --features x -- -D warnings"
         )
       )
     );
+  }
+}
+
+mod hearing_long_tests {
+  use super::*;
+
+  // A long test is heard while its command still runs, one told on a testbed's own line too, and that line is
+  // no part of the command's output: the command ends only once both were heard.
+  #[test]
+  fn a_long_test_is_heard_before_its_command_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("heard");
+    let names = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (seen, mark) = (Arc::clone(&names), file.clone());
+    let heard = Progress::new(move |_, long_tests| {
+      *seen.lock().unwrap() = long_tests.iter().map(|test| test.name.clone()).collect();
+
+      if long_tests.len() == 2 {
+        std::fs::write(&mark, "").unwrap();
+      }
+    });
+    let below = marker_line(
+      None,
+      &[],
+      &[LongSeen {
+        name: "below".to_owned(),
+        seconds: 61,
+        since: None,
+      }],
+    );
+    let script = "echo 'test own has been running for over 60 seconds'; printf '%s\\n' \"$BELOW\" >&2; \
+                  for i in $(seq 500); do [ -e heard ] && exit 0; sleep 0.02; done; exit 1";
+    let step = CheckStep {
+      id: "slow".to_owned(),
+      dir: PathBuf::from("."),
+      command: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
+      env: vec![("BELOW".to_owned(), below)],
+      lane: None,
+      heavy: true,
+      retry_out_of_memory: false,
+      watched: false,
+      left_out: None,
+      programs: Vec::new(),
+      heard: Some(heard),
+    };
+    let done = spawn_step(dir.path(), &step);
+
+    assert_eq!(done.code, 0, "{}", done.output);
+    assert!(done.output.contains("test own has been running") && !done.output.contains("below"));
+
+    let mut heard_of = names.lock().unwrap().clone();
+
+    heard_of.sort();
+    assert_eq!(heard_of, ["below", "own"]);
   }
 }

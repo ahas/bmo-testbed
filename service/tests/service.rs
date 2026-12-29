@@ -125,6 +125,8 @@ fn test_run(dir: &std::path::Path, checkout: &str) -> TestRun {
     log_path: log.display().to_string(),
     started_at: now_ms(),
     ended_at: None,
+    steps: Vec::new(),
+    long_tests: Vec::new(),
   }
 }
 

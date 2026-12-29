@@ -576,6 +576,33 @@
         ],
         "type": "object"
       },
+      "LongTest": {
+        "description": "One test that ran long.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "runningSince": {
+            "description": "When a test still running began, epoch milliseconds; null once it ended.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "seconds": {
+            "description": "What it took, or for one still running how long it has run.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "seconds",
+          "runningSince"
+        ],
+        "type": "object"
+      },
       "OutsideRepository": {
         "description": "One repository outside a checkout that its build or its tests read, as a check saw it.",
         "properties": {
@@ -999,6 +1026,14 @@
           "logPath": {
             "type": "string"
           },
+          "longTests": {
+            "default": [],
+            "description": "The tests that ran long, the longest first.",
+            "items": {
+              "$ref": "#/components/schemas/LongTest"
+            },
+            "type": "array"
+          },
           "passedCount": {
             "format": "int64",
             "type": "integer"
@@ -1040,6 +1075,14 @@
           "state": {
             "$ref": "#/components/schemas/TestRunState"
           },
+          "steps": {
+            "default": [],
+            "description": "The steps of a change check in the order they began; empty for any other run.",
+            "items": {
+              "$ref": "#/components/schemas/TestStep"
+            },
+            "type": "array"
+          },
           "unitName": {
             "description": "The unit it runs in, where it runs in one.",
             "type": [
@@ -1074,7 +1117,9 @@
           "skippedCount",
           "logPath",
           "startedAt",
-          "endedAt"
+          "endedAt",
+          "steps",
+          "longTests"
         ],
         "type": "object"
       },
@@ -1145,6 +1190,62 @@
             "type": "string"
           }
         ]
+      },
+      "TestStep": {
+        "description": "One step of a change check.",
+        "properties": {
+          "endedAt": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "exitCode": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "spentMs": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/StepState"
+          },
+          "waitedMs": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "exitCode",
+          "waitedMs",
+          "spentMs",
+          "startedAt",
+          "endedAt"
+        ],
+        "type": "object"
       },
       "WaitingFor": {
         "description": "Why a waiter of a lane waits.",
@@ -1754,6 +1855,7 @@
     "step",
     "crate-tests",
     "status",
+    "runs",
     "close-line",
     "close-queue",
     "closes",

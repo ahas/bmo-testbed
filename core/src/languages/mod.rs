@@ -3,8 +3,12 @@
 //! the harness guard all ask that list.
 
 use crate::missing::missing_lines;
-use std::collections::BTreeMap;
+use crate::policy::measures::MEASURES;
+use crate::queue::now_ms;
+use crate::witness::LongSeen;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 
@@ -73,8 +77,57 @@ pub struct ReportedFile {
 pub enum TestProgress {
   /// The test, by its name, is still running and has run for at least these seconds.
   Running { test: String, seconds: u64 },
-  /// The test, by its name, has its result.
-  Ended { test: String },
+  /// The test, by its name, has its result, with its seconds where the line says them.
+  Ended { test: String, seconds: Option<u64> },
+}
+
+/// The long tests read off one stream of a run's output as its lines come.
+#[derive(Default)]
+pub struct TestClock {
+  running: HashMap<String, Instant>,
+}
+
+impl TestClock {
+  /// Every test still open as its stream ends, ended there: a test whose command was ended says no result.
+  pub fn left(&mut self) -> Vec<LongSeen> {
+    self
+      .running
+      .drain()
+      .map(|(name, began)| LongSeen {
+        name,
+        seconds: i64::try_from(began.elapsed().as_secs()).unwrap_or(i64::MAX),
+        since: None,
+      })
+      .collect()
+  }
+
+  /// What a line says of a long test: one still running past the runner's own mark, or one that ended past
+  /// the policy's seconds, timed from when it was first heard of where its result line says no time.
+  pub fn read(&mut self, line: &str) -> Option<LongSeen> {
+    match LANGUAGES.iter().find_map(|language| language.test_progress(line))? {
+      TestProgress::Running { test, seconds } => {
+        let began = Instant::now().checked_sub(Duration::from_secs(seconds)).unwrap_or_else(Instant::now);
+        let ran = i64::try_from(self.running.entry(test.clone()).or_insert(began).elapsed().as_secs())
+          .unwrap_or(i64::MAX);
+
+        Some(LongSeen {
+          name: test,
+          seconds: ran,
+          since: Some(now_ms() - ran * 1000),
+        })
+      }
+      TestProgress::Ended { test, seconds } => {
+        let timed = self.running.remove(&test).map(|began| began.elapsed().as_secs());
+        let seconds = i64::try_from(seconds.or(timed)?).ok()?;
+
+        (timed.is_some() || seconds >= MEASURES.numbers.long_test_seconds).then_some(LongSeen {
+          name: test,
+          seconds,
+          since: None,
+        })
+      }
+    }
+  }
 }
 
 /// One language the testbed runs.

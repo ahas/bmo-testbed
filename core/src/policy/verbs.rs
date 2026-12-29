@@ -5,11 +5,22 @@ use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct RunsWords {
+  pub run: String,
+  pub step: String,
+  pub long_test: String,
+  pub none: String,
+  pub no_checkout: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UsageWords {
   pub binary: String,
   pub run: String,
   pub runner: String,
   pub status: String,
+  pub runs: String,
   pub close_line: String,
   pub close_queue: String,
   pub closes: String,
@@ -294,6 +305,7 @@ pub struct ClosesWords {
 pub struct Verbs {
   pub closes: ClosesWords,
   pub usage: UsageWords,
+  pub runs: RunsWords,
   pub classify: ClassifyWords,
   pub account: AccountWords,
   pub own: OwnWords,

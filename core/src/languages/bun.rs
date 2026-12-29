@@ -9,8 +9,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::{
-  AtOnce, Language, NamedTests, ReportedFile, Tally, Widened, names_flag, names_option, pattern,
-  program_words, sum_of,
+  AtOnce, Language, NamedTests, ReportedFile, Tally, TestProgress, Widened, names_flag, names_option,
+  pattern, program_words, sum_of,
 };
 
 pub struct Bun;
@@ -84,6 +84,8 @@ static FAIL: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*([\d,]+) fail$"));
 static SKIP: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*([\d,]+) (?:skip|todo)$"));
 static TOOK: LazyLock<Regex> =
   LazyLock::new(|| pattern(r"^Ran [\d,]+ tests? across [\d,]+ files?\. .*\[([\d.]+)(ms|s)\]\s*$"));
+static RESULT_TIMED: LazyLock<Regex> =
+  LazyLock::new(|| pattern(r"^\((?:pass|fail)\) (.+?) \[([\d.]+)(ms|s)\]$"));
 static FAILED: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$"));
 // The heading bun writes above what one test file said, and its count of errors outside any test.
 static FILE_HEADING: LazyLock<Regex> =
@@ -137,6 +139,17 @@ impl Language for Bun {
       pass: pass.unwrap_or(0),
       fail: fail.unwrap_or(0),
       skip: skip.unwrap_or(0),
+    })
+  }
+
+  fn test_progress(&self, line: &str) -> Option<TestProgress> {
+    let found = RESULT_TIMED.captures(line.trim_end())?;
+    let took = found[2].parse::<f64>().ok()?;
+    let seconds = if &found[3] == "ms" { took / 1000.0 } else { took };
+
+    Some(TestProgress::Ended {
+      test: found[1].to_owned(),
+      seconds: Some(seconds as u64),
     })
   }
 

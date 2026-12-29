@@ -7,6 +7,11 @@ test_seconds = 300
 grown_percent = 20
 file_notices = 10
 slow_steps = 3
+# The tests a run's record keeps as long: the longest so many of those past so many seconds.
+long_tests_kept = 20
+long_test_seconds = 10
+# How often the output of a running command is read for its long tests, in milliseconds.
+heard_poll_ms = 200
 
 # What leaves a file out: a mark of a generated file among its first {head_lines} lines, in any case, or a
 # folder of somebody else's code above it.

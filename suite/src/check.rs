@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -31,7 +32,7 @@ use bmo_testbed_core::turn::{
   BACK_ON_VARIABLE, Env, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, TurnAsk, process_env, take_turn_until,
 };
 use bmo_testbed_core::verb::local_path;
-use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
+use bmo_testbed_core::witness::{Progress, RunBegun, RunEnded, RunVerdict, RunWitness, TELL_VARIABLE};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -264,6 +265,7 @@ fn plain(dir: &str, command: Vec<String>, env: Vec<(String, String)>) -> CheckSt
     watched: false,
     left_out: None,
     programs: Vec::new(),
+    heard: None,
   }
 }
 
@@ -753,6 +755,13 @@ fn attempt(
   }
 }
 
+fn hearing(progress: Option<&Arc<Progress>>, step: &Step) -> Step {
+  let mut step = step.clone();
+
+  step.step.heard = progress.cloned();
+  step
+}
+
 impl CheckGoing<'_> {
   fn record_flaky(&self, step: &Step, second: &SecondRun) {
     let Some(data_root) = &self.plan.flaky_record else { return };
@@ -854,6 +863,8 @@ pub struct CheckGoing<'a> {
   raises: Vec<Stop>,
   // Whether the stop left a step of its plan without a result.
   cut: bool,
+  // Told each step as it opens and ends, and the long tests under it; none where no run is kept.
+  progress: Option<Arc<Progress>>,
 }
 
 impl<'a> CheckGoing<'a> {
@@ -878,6 +889,7 @@ impl<'a> CheckGoing<'a> {
       set_stop: None,
       raises: Vec::new(),
       cut: false,
+      progress: None,
     };
 
     let left = (!plan.left.is_empty()).then(|| {
@@ -929,8 +941,9 @@ impl<'a> CheckGoing<'a> {
         Some(said) => Attempt::failed(said),
         None => {
           let (root, plan) = (self.root.clone(), self.plan);
+          let step_heard = self.hearing(step);
 
-          attempt(&root, &plan.changed, step, run, &mut |first| self.failed_once(step, first, say))
+          attempt(&root, &plan.changed, &step_heard, run, &mut |first| self.failed_once(step, first, say))
         }
       };
 
@@ -955,6 +968,7 @@ impl<'a> CheckGoing<'a> {
     }
 
     let (root, changed) = (self.root.clone(), &self.plan.changed);
+    let progress = self.progress.clone();
     let going = Mutex::new((self, say));
     let strand = |steps: Vec<&Step>| {
       for step in steps {
@@ -970,7 +984,7 @@ impl<'a> CheckGoing<'a> {
           }
         }
 
-        let ran = attempt(&root, changed, step, run, &mut |first| {
+        let ran = attempt(&root, changed, &hearing(progress.as_ref(), step), run, &mut |first| {
           let (check, say) = &mut *held(&going);
 
           check.failed_once(step, first, &mut |line| say(line));
@@ -985,6 +999,11 @@ impl<'a> CheckGoing<'a> {
       scope.spawn(|| strand(cargo));
       strand(rest);
     });
+  }
+
+  // The step handed what hears its long tests.
+  fn hearing(&self, step: &Step) -> Step {
+    hearing(self.progress.as_ref(), step)
   }
 
   // Whether a step of this checkout has failed.
@@ -1005,7 +1024,13 @@ impl<'a> CheckGoing<'a> {
   fn opens(&mut self, step: &Step, say: &mut dyn FnMut(&str)) -> bool {
     self.gone += 1;
 
-    let Some(LeftOut::Covered(by)) = step.step.left_out else { return true };
+    let Some(LeftOut::Covered(by)) = step.step.left_out else {
+      if let Some(progress) = &self.progress {
+        progress.opened(&step.name);
+      }
+
+      return true;
+    };
     let left_out = fill_shown(&SUITE.check.left_out, &[("name", &step.name), ("by", &by.name())]);
 
     self.written.push_str(&format!("{left_out}\n"));
@@ -1035,6 +1060,10 @@ impl<'a> CheckGoing<'a> {
   fn record(&mut self, step: &Step, ran: Attempt, say: &mut dyn FnMut(&str)) {
     let words = &SUITE.check;
     let Attempt { done, flaky } = ran;
+
+    if let Some(progress) = &self.progress {
+      progress.closed(&step.name, done.code, done.waited_seconds, done.ran_seconds);
+    }
 
     self.tested |= step.tests;
 
@@ -1368,7 +1397,7 @@ pub fn run_set(
   env: &Env,
   stops: &SetStops,
   run: &(dyn Fn(&Path, &Step, &Stop) -> TimedRun + Sync),
-  witness_of: &(dyn Fn(&Repository) -> Box<dyn RunWitness + Send> + Sync),
+  witness_of: &(dyn Fn(&Repository) -> Box<dyn RunWitness + Send + Sync> + Sync),
   say: &mut (dyn FnMut(&str) + Send),
 ) -> SetChecked {
   let shared = SetShared::new(log, members.len(), stops.clone(), say);
@@ -1454,7 +1483,7 @@ struct SetGoing<'a> {
   at: usize,
   repository: String,
   going: CheckGoing<'a>,
-  witness: Box<dyn RunWitness + Send>,
+  witness: Arc<dyn RunWitness + Send + Sync>,
   begun: Option<i64>,
 }
 
@@ -1464,12 +1493,12 @@ impl<'a> SetGoing<'a> {
     at: usize,
     member: &'a SetMember,
     shared: &SetShared<'_>,
-    witness_of: &(dyn Fn(&Repository) -> Box<dyn RunWitness + Send> + Sync),
+    witness_of: &(dyn Fn(&Repository) -> Box<dyn RunWitness + Send + Sync> + Sync),
     env: &Env,
     log: &Path,
   ) -> Self {
     let repository = member.repo.name();
-    let witness = witness_of(&member.repo);
+    let witness: Arc<dyn RunWitness + Send + Sync> = Arc::from(witness_of(&member.repo));
     let begun = witness.began(&RunBegun {
       command: &member.command,
       checkout: &member.repo.root,
@@ -1483,6 +1512,11 @@ impl<'a> SetGoing<'a> {
       shared.tell(&named, line)
     });
 
+    going.progress = begun.map(|id| {
+      let witness = Arc::clone(&witness);
+
+      Progress::new(move |steps, long_tests| witness.progressed(id, steps, long_tests))
+    });
     going.set_stop = Some(shared.stop.clone());
     going.raises = vec![shared.failure.clone()];
 
@@ -1796,6 +1830,11 @@ pub fn step_words(step: &CheckStep, name: &str, lane: Lane) -> Vec<String> {
   }
 
   words.extend(step.programs.iter().map(|program| format!("--program={program}")));
+  if step.heard.is_some() {
+    // As a variable's value, which a testbed that does not know it takes all the same.
+    words.push(format!("--env={TELL_VARIABLE}=1"));
+  }
+
   words.push("--".to_owned());
   words.extend(step.command.iter().cloned());
   words
@@ -1815,7 +1854,7 @@ pub fn run_step_apart(testbed: &Path, root: &Path, step: &Step, stop: &Stop) -> 
     .chain(step_words(&step.step, &name, lane))
     .collect();
 
-  spawn_step_apart(root, &line, &step.step.env, stop)
+  spawn_step_apart(root, &line, &step.step.env, stop, step.step.heard.as_deref())
 }
 
 /// One step run in the checkout at `root`, ended or left unrun once `stop` is raised: the test files in the machine's wide lane, waiting for its turn as
@@ -1873,7 +1912,8 @@ pub fn run_step(root: &Path, step: &Step, stop: &Stop) -> TimedRun {
 
   let timing = TimeReport::of(&ask.env, &dir, &step.step.command);
   let command = timing.as_ref().map_or(step.step.command.as_slice(), TimeReport::command);
-  let mut done = run_fenced(&step.name, command, &dir, &handed, Some(Silence::at(root)), stop);
+  let heard = step.step.heard.as_deref();
+  let mut done = run_fenced(&step.name, command, &dir, &handed, Some(Silence::at(root)), stop, heard);
 
   if let Some(timing) = timing {
     timing.keep(turn.peak_bytes());

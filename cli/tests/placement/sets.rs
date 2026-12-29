@@ -558,3 +558,64 @@ fn a_set_goes_to_a_machine_with_every_program_and_otherwise_each_step_to_its_own
     assert_eq!(ran_on, expected, "{}\n{}", done.out, done.err);
   }
 }
+
+// A placed set is followed here while it runs there: its step, looking from inside, finds itself open under
+// the checkout that placed it. A connection that breaks under it leaves no run standing as running.
+#[test]
+fn a_placed_set_is_followed_here_as_it_runs_and_a_broken_connection_leaves_nothing_running() {
+  for breaks in [false, true] {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(dir.path()).unwrap();
+    let alpha = dir.join("work/alpha");
+    let ssh = dir.join("ssh");
+    let look = format!(
+      "for i in $(seq 200); do\n\
+       '{bin}' runs --checkout '{at}' --json > \"{seen}\"\n\
+       grep -q '\"state\":\"running\",\"exitCode\"' \"{seen}\" && exit 0\n\
+       sleep 0.05\n\
+       done\n\
+       exit 1\n",
+      bin = env!("CARGO_BIN_EXE_bmo-testbed"),
+      at = alpha.display(),
+      seen = dir.join("seen").display(),
+    );
+
+    std::fs::write(dir.join("look.sh"), look).unwrap();
+
+    let script = if breaks {
+      SSH.replacen(
+        "shift\nexec sh -c \"$*\"",
+        "shift\ncase \"$*\" in *\" placed \"*) sh -c \"$*\"; exit 255 ;; esac\nexec sh -c \"$*\"",
+        1,
+      )
+    } else {
+      SSH.to_owned()
+    };
+
+    install(&script, &ssh);
+    settle(&dir, &ssh, "stand");
+    checkout(
+      &alpha,
+      &format!(
+        "testbed = 0\n\n[[check.step]]\nid = \"look\"\ncommand = \"sh {}\"\n",
+        dir.join("look.sh").display()
+      ),
+    );
+
+    let done = on_machine(&alpha, &dir, &["check", "--checkout", "."]);
+
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert!(
+      !format!("{}{}", done.out, done.err).contains("testbed-heard"),
+      "{}\n{}",
+      done.out,
+      done.err
+    );
+
+    let after = on_machine(&alpha, &dir, &["runs", "--checkout", "."]);
+
+    assert!(after.out.contains("step look: ended"), "{}", after.out);
+    assert!(!after.out.contains("check running"), "{}", after.out);
+    assert_eq!(after.out.contains("check not-run"), breaks, "{}", after.out);
+  }
+}

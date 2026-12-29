@@ -213,6 +213,8 @@ nobody = "nobody holding it"
 # A heavy run placed on another machine (docs/testbed.md, 「A run on another machine」), {machine} the
 # machine the placement endpoint named.
 [placed]
+# What opens the line a run tells its caller its steps and long tests on.
+heard = "testbed-heard: "
 # A close's check that waits because every close bench of a repository is held, {repository} its name and
 # {machine} the machine.
 close_waiting = "testbed: waiting for a close bench of {repository} on {machine}"

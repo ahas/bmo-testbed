@@ -19,11 +19,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use bmo_testbed_core::languages::{Language, TestProgress};
+use bmo_testbed_core::languages::{Language, TestClock, TestProgress};
 use bmo_testbed_core::missing::{machine_name, missing_line, push_line, unstarted_line};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::silence::{HUNG_EXIT_CODE, Output, Silence, Waited, Watch};
+use bmo_testbed_core::witness::Progress;
 
 /// The per-test limit the run keeps over a unit whose runner keeps none (docs/suite.md, 「How long a unit and a
 /// test may run」): the language whose runner's lines say a test is still running, and the limit.
@@ -49,7 +50,7 @@ fn heard_line(per_test: &PerTest, running: &Running, line: &[u8]) {
 
       running.entry(test).or_insert(began);
     }
-    TestProgress::Ended { test } => {
+    TestProgress::Ended { test, .. } => {
       running.remove(&test);
     }
   }
@@ -68,6 +69,8 @@ pub struct UnitCommand {
   pub silence: Silence,
   /// The per-test limit the run keeps over it, where its runner keeps none of its own.
   pub per_test: Option<PerTest>,
+  /// Told the long tests its output names, as they come.
+  pub heard: Option<Arc<Progress>>,
 }
 
 impl UnitCommand {
@@ -83,6 +86,7 @@ impl UnitCommand {
       home,
       silence: Silence::default(),
       per_test: None,
+      heard: None,
     }
   }
 }
@@ -110,12 +114,14 @@ fn gather(
   mut stream: impl Read + AsRawFd + Send + 'static,
   heard: Arc<AtomicU64>,
   reading: Option<(PerTest, Running)>,
+  progress: Option<Arc<Progress>>,
 ) -> Gathered {
   let pipe = std::fs::read_link(format!("/proc/self/fd/{}", stream.as_raw_fd())).ok();
   let reader = std::thread::spawn(move || {
     let mut bytes = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
     let mut line_start = 0;
+    let mut clock = TestClock::default();
 
     while let Ok(read) = stream.read(&mut chunk) {
       if read == 0 {
@@ -125,12 +131,27 @@ fn gather(
       heard.fetch_add(read as u64, Ordering::Relaxed);
       bytes.extend_from_slice(&chunk[..read]);
 
-      if let Some((per_test, running)) = &reading {
-        while let Some(end) = bytes[line_start..].iter().position(|byte| *byte == b'\n') {
-          heard_line(per_test, running, &bytes[line_start..line_start + end]);
-          line_start += end + 1;
+      while (reading.is_some() || progress.is_some())
+        && let Some(end) = bytes[line_start..].iter().position(|byte| *byte == b'\n')
+      {
+        let line = &bytes[line_start..line_start + end];
+
+        if let Some((per_test, running)) = &reading {
+          heard_line(per_test, running, line);
         }
+
+        if let Some(progress) = &progress
+          && let Some(long) = clock.read(&String::from_utf8_lossy(line))
+        {
+          progress.long(long);
+        }
+
+        line_start += end + 1;
       }
+    }
+
+    if let Some(progress) = &progress {
+      clock.left().into_iter().for_each(|long| progress.long(long));
     }
 
     bytes
@@ -279,8 +300,13 @@ pub fn run_unit(unit: &UnitCommand) -> UnitRun {
     }
   };
   let leader = child.id();
-  let out = gather(child.stdout.take().expect("the output is piped"), Arc::clone(&heard), reading.clone());
-  let err = gather(child.stderr.take().expect("the errors are piped"), heard, reading);
+  let out = gather(
+    child.stdout.take().expect("the output is piped"),
+    Arc::clone(&heard),
+    reading.clone(),
+    unit.heard.clone(),
+  );
+  let err = gather(child.stderr.take().expect("the errors are piped"), heard, reading, unit.heard.clone());
   let (unit_ended, ending) = mpsc::channel::<()>();
   let keeper = unit
     .per_test

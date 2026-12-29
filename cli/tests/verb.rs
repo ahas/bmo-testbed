@@ -423,3 +423,30 @@ fn a_step_and_a_cargo_test_whose_server_does_not_stand_start_nothing() {
 
   assert!(!repo.join("ran").exists());
 }
+
+// A step run for a caller that keeps its long tests tells each on a line of its own as it is heard of.
+#[test]
+fn a_step_asked_to_tell_its_long_tests_says_them_on_standard_error() {
+  let dir = tempfile::tempdir().unwrap();
+  let line = "echo 'test a::slow has been running for over 60 seconds'; sleep 0.5";
+  let done = crate::stand::ran(&mut crate::stand::testbed(
+    dir.path(),
+    dir.path(),
+    &[
+      "step",
+      "--name",
+      "t",
+      "--dir",
+      ".",
+      "--env=BMO_TESTBED_TELL_RUNS=1",
+      "--",
+      "sh",
+      "-c",
+      line,
+    ],
+  ));
+  let told = done.err.lines().find_map(bmo_testbed_core::witness::marker_of).expect("a told line");
+
+  assert_eq!(done.code, 0, "{}", done.err);
+  assert_eq!(told.long_tests[0].name, "a::slow");
+}

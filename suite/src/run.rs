@@ -24,7 +24,7 @@ use bmo_testbed_core::run::log_name;
 use bmo_testbed_core::silence::Silence;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{self, Lane, NOT_RUN_EXIT_CODE, Race, TestbedTurn, TurnAsk};
-use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
+use bmo_testbed_core::witness::{Progress, RunBegun, RunEnded, RunVerdict, RunWitness};
 
 use crate::cargo::{HeldLock, cargo_verb_line};
 use crate::check::StepTime;
@@ -477,7 +477,12 @@ pub fn run_saying(repo: &Repository, ask: &SuiteAsk, heard: &(dyn Fn(&str) + Syn
     }),
     _ => None,
   };
-  let (code, once_more, parts) = run_held(repo, ask, selected, &turn, turn_command, &env, say);
+  let heard = ask.record.as_ref().zip(test_run).map(|(record, id)| {
+    let witness = Arc::clone(&record.witness);
+
+    Progress::new(move |steps, long_tests| witness.progressed(id, steps, long_tests))
+  });
+  let (code, once_more, parts) = run_held(repo, ask, selected, (&turn, turn_command), &env, heard, say);
 
   if let (Some(record), Some(id), Some((path, _))) = (ask.record.as_ref(), test_run, log.as_ref()) {
     let tally = tally_of(&std::fs::read_to_string(path).unwrap_or_default());
@@ -553,9 +558,10 @@ fn run_held(
   repo: &Repository,
   ask: &SuiteAsk,
   selected: Option<(Layout, Selection)>,
-  turn: &TestbedTurn,
-  turn_command: &str,
+  // The turn held and the command it was asked under.
+  (turn, turn_command): (&TestbedTurn, &str),
   env: &HashMap<String, String>,
+  heard: Option<Arc<Progress>>,
   say: &(dyn Fn(&str) + Sync),
 ) -> (u8, Vec<UnitOnceMore>, Vec<StepTime>) {
   let root = repo.root.as_path();
@@ -861,6 +867,7 @@ fn run_held(
 
     let unit = UnitCommand {
       silence,
+      heard: heard.clone(),
       ..commands.unit_command(file)
     };
     let ran = run_unit(&unit);
@@ -892,7 +899,11 @@ fn run_held(
       fill_marks(&SUITE.again.once_more, &[("mark", &SUITE.lines.mark), ("unit", file), ("what", &what)])
     ));
 
-    let unit = UnitCommand { silence, ..command };
+    let unit = UnitCommand {
+      silence,
+      heard: heard.clone(),
+      ..command
+    };
     let second = run_unit(&unit);
 
     time_of(file, &unit, &second);
@@ -1155,6 +1166,7 @@ impl UnitCommands<'_> {
       env,
       home: Some(home),
       silence: Silence::default(),
+      heard: None,
       per_test: Some(PerTest {
         language: &Cargo,
         limit: Duration::from_secs(self.per_test_seconds),
@@ -1212,6 +1224,7 @@ impl UnitCommands<'_> {
         home: None,
         silence: Silence::default(),
         per_test: None,
+        heard: None,
       };
     }
 

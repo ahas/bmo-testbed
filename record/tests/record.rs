@@ -5,10 +5,11 @@
 use std::path::Path;
 
 use bmo_testbed_client::{
-  Deployment, DeploymentState, EventKind, PageQuery, RestartsQuery, SeenCheckout, TestRun, TestRunKind,
-  TestRunState, TestRunsQuery,
+  Deployment, DeploymentState, EventKind, PageQuery, RestartsQuery, SeenCheckout, StepState, TestRun,
+  TestRunKind, TestRunState, TestRunsQuery,
 };
 use bmo_testbed_core::policy::record::RECORD;
+use bmo_testbed_core::witness::{LongSeen, StepSeen};
 use bmo_testbed_record::{
   CloseOutcome, CloseRecord, CloseRound, ClosedRepository, EventsRead, GateGround, GatePass, Record,
   RoundOnto, RoundOutcome, TestRunEnd, TestTime, record_path,
@@ -35,6 +36,8 @@ fn test_run(checkout: &str, pid: i64) -> TestRun {
     log_path: "/logs/one.log".to_owned(),
     started_at: bmo_testbed_core::queue::now_ms(),
     ended_at: Some(1),
+    steps: Vec::new(),
+    long_tests: Vec::new(),
   }
 }
 
@@ -1198,4 +1201,77 @@ fn a_close_reads_back_as_written_until_it_is_past_the_days_kept() {
   record.write_close(&close, old).unwrap();
 
   assert_eq!(read(&record, 0).len(), 2);
+}
+
+// A running run takes its steps and long tests as they come and answers them by checkout or unit; an ended one
+// takes no more, and a run written before the record held them reads with none.
+#[test]
+fn a_running_run_answers_its_steps_and_long_tests_by_checkout_and_unit() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut record = Record::open(dir.path()).unwrap();
+  let pid = i64::from(std::process::id());
+  let now = bmo_testbed_core::queue::now_ms();
+  let run = record
+    .begin_test_run(&TestRun {
+      unit_name: Some("deploy-unit".to_owned()),
+      ..test_run("/work/one", pid)
+    })
+    .unwrap();
+  let step = StepSeen {
+    name: "lint".to_owned(),
+    exit_code: None,
+    waited_ms: None,
+    spent_ms: None,
+    started_at: now,
+    ended_at: None,
+  };
+  let slow = LongSeen {
+    name: "a::slow".to_owned(),
+    seconds: 60,
+    since: Some(now - 90_000),
+  };
+
+  record.progress_test_run(run.id, &[step], &[slow]).unwrap();
+
+  let asked = ["/work/one".to_owned()];
+
+  for page in [
+    record.test_runs_of(&asked, None, None).unwrap(),
+    record.test_runs_of(&[], Some("deploy-unit"), Some(now + 60_000)).unwrap(),
+  ] {
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].steps[0].state, StepState::Running);
+    assert!(page.items[0].long_tests[0].seconds >= 90);
+  }
+
+  assert!(record.test_runs_of(&["/work/two".to_owned()], None, None).unwrap().items.is_empty());
+
+  record
+    .end_test_run(
+      run.id,
+      &TestRunEnd {
+        state: TestRunState::Passed,
+        passed_count: 1,
+        failed_count: 0,
+        skipped_count: 0,
+        ended_at: now + 1,
+      },
+    )
+    .unwrap();
+  record.progress_test_run(run.id, &[], &[]).unwrap();
+
+  let ended = record.test_run(run.id).unwrap().unwrap();
+
+  assert_eq!((ended.steps.len(), ended.long_tests[0].running_since), (1, None));
+  assert!(record.test_runs_of(&asked, None, Some(now + 60_000)).unwrap().items.is_empty());
+
+  let mut older = serde_json::to_value(&ended).unwrap();
+  let fields = older.as_object_mut().unwrap();
+
+  fields.remove("steps");
+  fields.remove("longTests");
+
+  let older: TestRun = serde_json::from_value(older).unwrap();
+
+  assert!(older.steps.is_empty() && older.long_tests.is_empty());
 }
