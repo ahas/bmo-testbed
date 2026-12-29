@@ -24,6 +24,18 @@ pub struct RunnerNumbers {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct SendNumbers {
+  /// A run waiting this long for a seat is sent to the runners as well.
+  pub after_seconds: u64,
+  /// The past run time one share is given.
+  pub share_seconds: u64,
+  pub most_shares: u64,
+  /// A claimed run is given up no sooner than this.
+  pub least_limit_seconds: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RunnerWords {
   pub unread_plan: String,
   pub no_job: String,
@@ -41,6 +53,7 @@ pub struct RunnerWords {
 #[serde(deny_unknown_fields)]
 pub struct Runners {
   pub runner: RunnerNumbers,
+  pub send: SendNumbers,
   pub words: RunnerWords,
 }
 

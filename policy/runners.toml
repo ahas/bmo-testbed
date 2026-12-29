@@ -24,6 +24,14 @@ withheld = [
 # What every command is handed: a runner runs one job, so its one seat has the whole width.
 set = { BMO_TESTBED_SEATS = "1" }
 
+# When a waiting run goes to the runners too, and how it is split. A job of a warm cache stands about half
+# a minute before its command and builds for one more, so shares past four gain nothing.
+[send]
+after_seconds = 30
+share_seconds = 60
+most_shares = 4
+least_limit_seconds = 600
+
 [words]
 unread_plan = "runner: the plan {path} does not read: {why}"
 no_job = "runner: the plan holds no job {job}"
