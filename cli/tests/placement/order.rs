@@ -310,6 +310,7 @@ fn even_placement(dir: &Path, ssh: &Path) -> MachinePlacement {
       bench: dir.join("bench").to_string_lossy().into_owned(),
       deploy_bench: dir.join("deploy-bench").to_string_lossy().into_owned(),
       close_bench: "~/close-bench".to_owned(),
+      consumer_bench: dir.join("consumer-bench").to_string_lossy().into_owned(),
       ssh: vec![ssh.to_string_lossy().into_owned()],
       testbed: "bmo-testbed".to_owned(),
       cargo_target: dir.join("cargo-target").to_string_lossy().into_owned(),

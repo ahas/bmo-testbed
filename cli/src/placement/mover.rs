@@ -33,11 +33,13 @@ pub const MOVE_PACE_VARIABLE: &str = "BMO_TESTBED_MOVE_PACE_MS";
 /// What takes the standard output of a run sent there, a line at a time.
 pub type Sink = dyn Fn(&[u8]) + Sync;
 
+/// Makes the bench ready and the words run in it; none where the run cannot go, which it says itself.
+pub type Made<'a> = dyn Fn(&Race) -> Option<(ReadyBench, Vec<String>)> + Sync + 'a;
+
 /// What a run waiting on both machines sends there.
 pub struct Sending<'a> {
-  /// The bench made ready and the words run in it, asked as a seat there is seen; none where the run cannot go,
-  /// which it says itself.
-  pub made: &'a (dyn Fn(&Race) -> Option<(ReadyBench, Vec<String>)> + Sync),
+  /// Asked as a seat there is seen.
+  pub made: &'a Made<'a>,
   /// Whether the bench's setup runs before the words.
   pub setup: bool,
   pub stop: &'a Stop,
@@ -172,7 +174,7 @@ impl MachinePlacement {
 
     if send_first && self.goes_first(ask) {
       let placed = PlacedRun::stand(ask, &checkout_of(&ask.cwd), self.settings.label());
-      let went = self.sent(ask, sending, race, &placed);
+      let went = self.sent(sending, race, &placed);
 
       if went != Raced::Stayed {
         return went;
@@ -188,7 +190,7 @@ impl MachinePlacement {
 
       if let Some(entry) = waiting.filter(|_| Instant::now() >= next) {
         match self.looked(ask, race, &entry, pace) {
-          Some(Ok(placed)) => match self.sent(ask, sending, race, &placed) {
+          Some(Ok(placed)) => match self.sent(sending, race, &placed) {
             Raced::Stayed => next = Instant::now() + pace.rest,
             went => return went,
           },
@@ -292,7 +294,7 @@ impl MachinePlacement {
   }
 
   // The run sent to its bench there, to start once its seat there is had; its placed entry goes as it returns.
-  fn sent(&self, ask: &PlaceAsk<'_>, sending: &Sending<'_>, race: &Race, placed: &PlacedRun<'_>) -> Raced {
+  fn sent(&self, sending: &Sending<'_>, race: &Race, placed: &PlacedRun<'_>) -> Raced {
     let Some((bench, words)) = (sending.made)(race) else { return Raced::Stayed };
 
     if race.side().is_some() {

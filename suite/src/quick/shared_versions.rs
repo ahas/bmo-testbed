@@ -271,6 +271,15 @@ fn reads_laid_copies(env: &Env) -> bool {
 /// The shared versions of `repository`: as `HEAD` of the set's checkout that moved them holds them, else as
 /// the checkout the registry lists under that name has them on its main branch.
 pub fn find_shared(repository: &str, env: &Env) -> Result<Shared, String> {
+  let (checkout, text) = shared_text(repository, env)?;
+  let path = checkout.root.join(&words().file);
+
+  read_shared(&text)
+    .map_err(|why| fill_marks(&words().not_shared, &[("path", &path.to_string_lossy()), ("why", &why)]))
+}
+
+/// The checkout holding the shared versions of `repository` as `find_shared` reads them, and their file's text.
+pub fn shared_text(repository: &str, env: &Env) -> Result<(Repository, String), String> {
   let moved = set_shared_checkout(repository, env)?;
   let in_set = moved.is_some();
   let checkout = match moved {
@@ -289,7 +298,7 @@ pub fn find_shared(repository: &str, env: &Env) -> Result<Shared, String> {
     main_shared_text(&checkout)?
   };
 
-  read_shared(&text).map_err(|why| fill_marks(&words().not_shared, &[("path", &shown), ("why", &why)]))
+  Ok((checkout, text))
 }
 
 /// One way a checkout differs from the shared versions.

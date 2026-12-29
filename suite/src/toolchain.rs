@@ -12,6 +12,9 @@ use bmo_testbed_core::policy::suite::SUITE;
 
 use crate::crates::{on_path, toolchain_environment};
 
+/// The files at a checkout's root by which it pins the Rust toolchain it is built with.
+pub const TOOLCHAIN_FILES: [&str; 2] = ["rust-toolchain", "rust-toolchain.toml"];
+
 /// One language's toolchain: its name, and what its command printed, none where the command did not start or
 /// did not end 0.
 #[derive(Debug, Clone, PartialEq, Eq)]

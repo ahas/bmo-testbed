@@ -8,6 +8,7 @@ mod deploy_bench;
 mod disk;
 mod endpoint;
 mod gate;
+mod held_trees;
 mod order;
 mod outage;
 mod placed_verb;
@@ -167,6 +168,7 @@ fn released(dir: &Path, far: Option<&str>, live: Option<&str>) -> MachinePlaceme
       bench: dir.join("bench").to_string_lossy().into_owned(),
       deploy_bench: dir.join("deploy-bench").to_string_lossy().into_owned(),
       close_bench: "~/close-bench".to_owned(),
+      consumer_bench: dir.join("consumer-bench").to_string_lossy().into_owned(),
       ssh: vec![ssh.to_string_lossy().into_owned()],
       testbed: bin.join("bmo-testbed").to_string_lossy().into_owned(),
       cargo_target: dir.join("cargo-target").to_string_lossy().into_owned(),

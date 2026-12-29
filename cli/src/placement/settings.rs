@@ -30,6 +30,9 @@ pub struct MachineSettings {
   /// close's benches」).
   #[serde(default = "MachineSettings::close_bench")]
   pub close_bench: String,
+  /// The root there of the trees a consumer check is built from (docs/boundary.md, 「`dependents`」).
+  #[serde(default = "MachineSettings::consumer_bench")]
+  pub consumer_bench: String,
   #[serde(default = "Bench::ssh")]
   pub ssh: Vec<String>,
   #[serde(default = "MachineSettings::testbed")]
@@ -166,6 +169,10 @@ impl MachineSettings {
 
   fn close_bench() -> String {
     "~/.local/share/bmo/close-bench".to_owned()
+  }
+
+  fn consumer_bench() -> String {
+    "~/.local/share/bmo/consumer-bench".to_owned()
   }
 
   pub(super) fn testbed() -> String {

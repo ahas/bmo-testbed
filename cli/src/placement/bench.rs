@@ -304,6 +304,27 @@ struct AtCommit<'a> {
   clean: bool,
 }
 
+// The commit pushed from the repository here to the bench branch of the repository at `place` there.
+pub(super) fn pushed(
+  bench: &Bench,
+  ssh_command: &str,
+  pauses: &[Duration],
+  repository: &Path,
+  commit: &str,
+  place: &str,
+) -> std::io::Result<Output> {
+  tried(pauses, None, PUSH_BROKE, || {
+    Command::new("git")
+      .args(["push", "-q", "--force"])
+      .arg(bench.at(place))
+      .arg(format!("{commit}:refs/heads/{BENCH_BRANCH}"))
+      .current_dir(repository)
+      .env("GIT_SSH_COMMAND", ssh_command)
+      .stdin(Stdio::null())
+      .output()
+  })
+}
+
 // The repository put at its commit at its place there, through `ssh`; the line saying what failed where a
 // step did.
 fn put_at_commit(
@@ -332,19 +353,10 @@ fn put_at_commit(
     return Err(failed(&said_of.failed, &made));
   }
 
-  let pushed = tried(pauses, None, PUSH_BROKE, || {
-    Command::new("git")
-      .args(["push", "-q", "--force"])
-      .arg(bench.at(at.place))
-      .arg(format!("{}:refs/heads/{BENCH_BRANCH}", at.commit))
-      .current_dir(at.repository)
-      .env("GIT_SSH_COMMAND", ssh_command)
-      .stdin(Stdio::null())
-      .output()
-  });
+  let sent = pushed(bench, ssh_command, pauses, at.repository, at.commit, at.place);
 
-  if !succeeded(&pushed) {
-    return Err(failed(&said_of.unpushed, &pushed));
+  if !succeeded(&sent) {
+    return Err(failed(&said_of.unpushed, &sent));
   }
 
   let clean = if at.clean { " && git clean -qfdx" } else { "" };

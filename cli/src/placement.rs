@@ -53,6 +53,7 @@ mod far_log;
 mod far_prune;
 mod far_release;
 pub mod git_ignored;
+mod held_trees;
 mod hold;
 mod http;
 mod mover;
@@ -73,9 +74,10 @@ pub use close_bench::{Slot, close_here};
 use connection::{RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connect_pauses, connecting, tried};
 use far_log::{Copying, KeptThere, dropped};
 pub use far_release::{DiskState, LiveRelease, MachineState, PLACED_TESTBED_LOCK, running_deploy_tree};
+pub use held_trees::ConsumerTrees;
 pub use hold::BenchHold;
 pub use http::HttpPlacement;
-pub use mover::{MOVE_PACE_VARIABLE, Sending, Sink};
+pub use mover::{MOVE_PACE_VARIABLE, Made, Sending, Sink};
 pub use outage::{OUTAGE_DIR, Outage, RELEASE_FAILED_DIR, ReleaseFailure};
 pub use settings::{FAR_UNIT_DIR, FarDisk, MachineSettings, Ordered, PLACEMENT_SETTINGS, PlacementState};
 use settings::{Mount, Mounts};
@@ -234,8 +236,9 @@ fn passed_on(
 }
 
 // The far run's standard output passed on to this process's as it comes, line by line, each failing log a line
-// names as kept there noted in `kept`; or handed as it stands to what `moving` has take it. Writing on stops once standard output refuses, and the stream is still
-// read to its end, so the far side never stalls on a full pipe.
+// names as kept there noted in `kept`; or handed as it stands to what `moving` has take it. Writing on stops
+// once standard output refuses, and the stream is still read to its end, so the far side never stalls on a full
+// pipe.
 fn passed_out(from: impl Read, kept: &KeptThere, moving: Option<&tie::Moving<'_>>) {
   let mut from = BufReader::new(from);
   let mut line = Vec::new();

@@ -1323,7 +1323,7 @@ fn git_succeeds(at: &Path, args: &[&str]) -> bool {
 
 // The commit held by the repository at `at` the tree is a worktree of, fetched from the checkout holding it
 // where it is not: a change made in a clone of its own.
-fn hold_commit(source: &Source, at: &Path, commit: &str) -> Result<(), String> {
+pub(crate) fn hold_commit(source: &Source, at: &Path, commit: &str) -> Result<(), String> {
   let held = format!("{commit}^{{commit}}");
 
   if git_succeeds(at, &["cat-file", "-e", &held]) {
