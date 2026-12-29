@@ -406,22 +406,28 @@ fn hear_in_place(said: &Path, ending: &mpsc::Receiver<()>, heard: &(dyn Fn(Marke
   let mut line = Vec::new();
   let mut to = std::io::stderr();
 
+  let mut pass_on = |line: &[u8]| match marker_of(&String::from_utf8_lossy(line)) {
+    Some(marked) => heard(marked),
+    None => {
+      let _ = to.write_all(line).and_then(|()| to.flush());
+    }
+  };
+
   loop {
     let over = !matches!(ending.recv_timeout(every), Err(RecvTimeoutError::Timeout));
 
     // A line still being written stays in `line` until its end has come.
     while from.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) && (over || line.ends_with(b"\n")) {
-      match marker_of(&String::from_utf8_lossy(&line)) {
-        Some(marked) => heard(marked),
-        None => {
-          let _ = to.write_all(&line).and_then(|()| to.flush());
-        }
-      }
-
+      pass_on(&line);
       line.clear();
     }
 
     if over {
+      // Words the run ended on without ending their line.
+      if !line.is_empty() {
+        pass_on(&line);
+      }
+
       break;
     }
   }
