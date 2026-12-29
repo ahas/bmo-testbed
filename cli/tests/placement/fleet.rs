@@ -446,3 +446,25 @@ fn a_machine_with_a_long_wait_of_its_own_is_neither_sent_to_first_nor_moved_to_e
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert_eq!(waiting.ran(), "machine-3\n", "{}", done.err);
 }
+
+#[test]
+fn an_even_waiting_run_goes_to_the_least_full_of_the_machines_with_room() {
+  let filled = |at: usize| {
+    let taken = if at == 0 { 2 } else { 1 };
+
+    format!("*'status --fill'*) sleep 0.3; echo '{taken} 3'; exit 0 ;;")
+  };
+  let now = |_: usize| "after_seconds = 0\n".to_owned();
+  let waiting = Waiting::new(2, false, &filled, &now);
+  let file = waiting.dir.join("env/placement.toml");
+  let settings = std::fs::read_to_string(&file).unwrap();
+
+  std::fs::write(&file, format!("balance = \"even\"\n{settings}")).unwrap();
+
+  let here = waiting.here();
+  let done = finished(waiting.start());
+
+  drop(here);
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(waiting.ran(), "machine-3\n", "{}", done.err);
+}

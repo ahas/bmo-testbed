@@ -162,8 +162,8 @@ pub(super) fn waited_moving(
 
   drop(tie);
 
-  // A run that lost its race was never told to go, so a tie that hangs is ended rather than waited for.
-  if moving.is_some_and(|moving| !moving.went() && moving.settled()) {
+  // A run that never went was never told to go, so a tie that hangs is ended rather than waited for.
+  if moving.is_some_and(|moving| !moving.went()) {
     let until = Instant::now() + Duration::from_millis(LANES.connection.survey_grace_milliseconds);
 
     while child.try_wait()?.is_none() {

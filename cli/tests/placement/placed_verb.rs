@@ -696,3 +696,32 @@ fn a_connection_broken_after_go_hands_the_run_back() {
   // 255 is `ssh`'s own code for a connection broken under a run.
   assert_eq!(sent(&placement, &bench, &taking_a_turn("exit 255"), &Race::default()), Raced::Broken);
 }
+
+#[test]
+fn a_run_stopped_while_it_waits_on_a_tie_that_hangs_comes_back() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let (placement, bench, _) = racing(&dir);
+
+  install("#!/bin/sh\nsleep 600\n", &dir.join("ssh"));
+
+  let stop = Stop::default();
+  let sending = Sending {
+    made: &|_, _, _| None,
+    setup: true,
+    stop: &stop,
+    out: None,
+  };
+  let race = Race::default();
+  let began = std::time::Instant::now();
+  let went = std::thread::scope(|scope| {
+    scope.spawn(|| {
+      std::thread::sleep(Duration::from_millis(200));
+      stop.raise();
+    });
+    placement.run_racing(&bench, &[], &sending, None, &Default::default(), (&race, 0))
+  });
+
+  assert_eq!(went, Raced::Stayed);
+  assert!(began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
+}
