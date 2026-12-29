@@ -80,15 +80,18 @@ pub struct Ceiling {
   pub setting: CeilingSetting,
   /// What the filesystem holding the directory leaves it with the room still free.
   pub fits: u64,
-  /// The free space the ceiling always leaves, the policy's.
+  /// The free space the ceiling always leaves: the policy's, or more where a placement floor asks for it.
   pub room: u64,
 }
 
 impl Ceiling {
   /// The ceiling of a directory holding `held` on a filesystem where this account may write `free` more: the
-  /// setting, never more than what leaves the policy's room free there.
-  pub fn of(setting: CeilingSetting, held: u64, free: u64) -> Self {
-    let room = PRUNE.ceiling_room_gigabytes.saturating_mul(GIGABYTE);
+  /// setting, never more than what leaves the room free there, the room the policy's or, where this machine is
+  /// placed on under a `floor` in bytes, that floor and the policy's margin, the larger.
+  pub fn of(setting: CeilingSetting, held: u64, free: u64, floor: Option<u64>) -> Self {
+    let margin = PRUNE.placed_disk_margin_gigabytes.saturating_mul(GIGABYTE);
+    let policy = PRUNE.ceiling_room_gigabytes.saturating_mul(GIGABYTE);
+    let room = floor.map_or(policy, |floor| policy.max(floor.saturating_add(margin)));
     let fits = held.saturating_add(free).saturating_sub(room);
 
     Self {

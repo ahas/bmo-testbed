@@ -192,6 +192,8 @@ pub struct PlacedWords {
   pub disk_low: String,
   pub disk_unread: String,
   pub disk_unread_whole: String,
+  pub floor_unlaid: String,
+  pub prune_unstarted: String,
   pub linger_unenabled: String,
   pub trees_gone: String,
   pub trees_unread: String,

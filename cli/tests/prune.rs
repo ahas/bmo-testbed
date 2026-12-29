@@ -22,7 +22,7 @@ use bmo_testbed_deploy::expansion::{build_target, expansion_tree};
 use bmo_testbed_deploy::progress::{DeployRun, DeployStart, Outcome, begin_deploy};
 use bmo_testbed_suite::ceiling::CeilingSetting;
 use bmo_testbed_suite::crates::{CHECKOUT_RECORD_NAME, checkout_target_name};
-use bmo_testbed_suite::prune::{HOUR_MS, OVER_SENT_MARK_NAME};
+use bmo_testbed_suite::prune::{HOUR_MS, OVER_SENT_MARK_NAME, PLACED_FLOOR_NAME, PRUNED_MARK_NAME, mark};
 use bmo_testbed_suite::superseded::CARGO_BUILD_LOCK_NAME;
 use serde_json::Value;
 
@@ -48,6 +48,7 @@ fn policy_ceiling() -> CeilingAsk<'static> {
   CeilingAsk {
     setting: CeilingSetting::of(&HashMap::new()),
     free: &roomy_disk,
+    floor: None,
   }
 }
 
@@ -60,6 +61,7 @@ fn no_room() -> CeilingAsk<'static> {
       deployments: None,
     },
     free: &roomy_disk,
+    floor: None,
   }
 }
 
@@ -342,6 +344,33 @@ fn a_prune_waiting_for_its_due_runs_only_over_its_ceiling_or_once_its_span_has_p
 
   assert_eq!(not_due(&when_due, &root, no_room(), now), None, "over its ceiling");
   assert!(prune_words(&["--when-due", "--all"]).is_err());
+}
+
+// "prunes only where the directory holds more than its ceiling", the ceiling leaving free "the floor laid at its
+// build root ... and the prune policy's margin"
+#[test]
+fn a_placement_floor_laid_at_the_build_root_makes_a_prune_due_sooner() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().join("target");
+  let when_due = prune_words(&["--when-due"]).unwrap();
+  let sixty_free = |_: &Path| 60 * 1_000_000_000;
+  let due = || {
+    let ceiling = CeilingAsk {
+      free: &sixty_free,
+      ..CeilingAsk::of(&HashMap::new(), &root)
+    };
+
+    not_due(&when_due, &root, ceiling, now_ms()).is_none()
+  };
+
+  write(&root.join("debug/deps/unit-0123456789abcdef.rlib"), "built");
+  mark(&root.join(PRUNED_MARK_NAME));
+
+  assert!(!due(), "no floor laid");
+
+  write(&root.join(PLACED_FLOOR_NAME), "50000000000\n");
+
+  assert!(due(), "less than the floor and its margin free");
 }
 
 // "Where sudo refuses, or the disk takes no trim, the prune says what was said on a line and sends a

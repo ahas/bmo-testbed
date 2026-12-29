@@ -33,8 +33,8 @@ use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use bmo_testbed_suite::fence::{LiveFence, fence_run};
 use bmo_testbed_suite::prune::{
   DAY_MS, HOUR_MS, MINUTE_MS, OVER_SENT_MARK_NAME, PLACED_LOW_SENT_MARK_NAME, PRUNED_MARK_NAME, PrunePlan,
-  TRIMMED_MARK_NAME, directory_bytes, disk_free_bytes, keeps_access_times, mark, marked_at, plan_clear,
-  plan_prune, take_prune_locks,
+  TRIMMED_MARK_NAME, directory_bytes, disk_free_bytes, keeps_access_times, mark, marked_at, placed_floor,
+  plan_clear, plan_prune, take_prune_locks,
 };
 use serde_json::json;
 
@@ -298,14 +298,18 @@ pub struct CeilingAsk<'a> {
   pub setting: CeilingSetting,
   /// What the filesystem holding a path has free for this account, in bytes.
   pub free: &'a dyn Fn(&Path) -> u64,
+  /// The placement floor laid at the build root, in bytes.
+  pub floor: Option<u64>,
 }
 
 impl CeilingAsk<'static> {
-  /// The ceiling the environment sets, against the free space the disk itself answers.
-  pub fn of(env: &Env) -> Self {
+  /// The ceiling the environment sets, against the free space the disk itself answers and the floor laid at
+  /// `root`.
+  pub fn of(env: &Env, root: &Path) -> Self {
     Self {
       setting: CeilingSetting::of(env),
       free: &disk_free_bytes,
+      floor: placed_floor(root),
     }
   }
 }
@@ -335,6 +339,7 @@ fn prune_shared(
   let CeilingAsk {
     setting,
     free: free_of,
+    floor,
   } = ceiling;
   let said = &VERBS.prune;
   let shown = root.to_string_lossy();
@@ -376,7 +381,7 @@ fn prune_shared(
     CeilingPlan::of(
       root,
       &planned.paths(),
-      Ceiling::of(setting, held, free),
+      Ceiling::of(setting, held, free, floor),
       held,
       now,
       &passed_lately(now),
@@ -607,7 +612,11 @@ fn trim_when_due(args: &PruneArgs, root: &Path, trim: &[String], hook: &Hook) ->
 /// exist or holds no mark of a prune, its last prune ended the prune policy's span ago or more, or the directory or
 /// its deployments' checkouts hold more than their ceilings.
 pub fn not_due(args: &PruneArgs, root: &Path, ceiling: CeilingAsk<'_>, now: i64) -> Option<String> {
-  let CeilingAsk { setting, free } = ceiling;
+  let CeilingAsk {
+    setting,
+    free,
+    floor,
+  } = ceiling;
 
   if !args.when_due || !root.exists() {
     return None;
@@ -620,7 +629,7 @@ pub fn not_due(args: &PruneArgs, root: &Path, ceiling: CeilingAsk<'_>, now: i64)
   }
 
   let held = directory_bytes(root);
-  let ceiling = Ceiling::of(setting, held, free(root));
+  let ceiling = Ceiling::of(setting, held, free(root), floor);
   let shown = gigabytes(ceiling.bytes);
   // The deployments' checkouts are read only where the machine sets them a ceiling of their own.
   let over = held > ceiling.bytes
@@ -684,9 +693,9 @@ pub fn prune_in(
 }
 
 /// The placed machine's free disk read against its floor (docs/deploy.md, 「The Cargo build directory」): what
-/// the prune says of it, and, where `send` holds, a `placed-disk-low` event to the hook naming each disk there
-/// below the floor where the event is due by its mark at the build root `root`, the mark taken away where every
-/// disk there read and none stands below.
+/// the prune says of it, and, where `send` holds, its prune there started where its build disk stands below, and
+/// a `placed-disk-low` event to the hook naming each disk there below the floor where the event is due by its mark
+/// at the build root `root`, the mark taken away where every disk there read and none stands below.
 pub fn placed_disk(machine: &MachinePlacement, root: &Path, send: bool, hook: &Hook) -> Vec<String> {
   let said = &VERBS.prune;
   let label = machine.settings.label();
@@ -700,6 +709,10 @@ pub fn placed_disk(machine: &MachinePlacement, root: &Path, send: bool, hook: &H
       return lines;
     }
   };
+  if send {
+    machine.keep_disk_room(&readings);
+  }
+
   let mut low: Vec<(String, FarDisk)> = Vec::new();
   let mut every_read = true;
 
@@ -762,11 +775,12 @@ pub fn placed_disk(machine: &MachinePlacement, root: &Path, send: bool, hook: &H
   lines
 }
 
-/// What a prune does on the placed machine once its build directory here is pruned: the benches there whose
-/// places stand nowhere here swept, unless `dry_run` holds, and then its free disk read as `placed_disk`
-/// reads it, so the reading follows what the sweep freed.
+/// What a prune does on the placed machine once its build directory here is pruned: unless `dry_run` holds, the
+/// floor laid at the build root there and the benches there whose places stand nowhere here swept; then its free
+/// disk read as `placed_disk` reads it, so the reading follows what the sweep freed.
 pub fn prune_placed(machine: &MachinePlacement, root: &Path, dry_run: bool, hook: &Hook) -> Vec<String> {
   if !dry_run {
+    machine.lay_disk_floor();
     machine.sweep_benches();
   }
 
@@ -780,7 +794,7 @@ pub fn prune_placed(machine: &MachinePlacement, root: &Path, dry_run: bool, hook
 pub fn prune(args: &PruneArgs) -> u8 {
   let env = process_env();
   let root = cargo_target_root();
-  let ceiling = CeilingAsk::of(&env);
+  let ceiling = CeilingAsk::of(&env, &root);
 
   if let Some(line) = not_due(args, &root, ceiling, now_ms()) {
     forget_sent(&root.join(OVER_SENT_MARK_NAME));

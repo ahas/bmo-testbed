@@ -41,7 +41,8 @@ fn refusing_ssh(dir: &Path, rules: &[(&str, usize)]) -> PathBuf {
   install(
     &format!(
       "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) shift 2 ;; -*) shift ;; *) break ;; esac; done\n\
-       shift\n{cases}exec sh -c \"$*\"\n"
+       shift\n\
+       case \"$*\" in *bmo-cargo-prune.service*) exit 0 ;; esac\n{cases}exec sh -c \"$*\"\n"
     ),
     &ssh,
   );
@@ -307,7 +308,8 @@ fn counting_ssh(dir: &Path, then: &str) -> Vec<String> {
   install(
     &format!(
       "#!/bin/sh\necho asked >> '{calls}'\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) shift 2 ;; -*) shift ;; \
-       *) break ;; esac; done\nshift\n{then}\n"
+       *) break ;; esac; done\nshift\n\
+       case \"$*\" in *bmo-cargo-prune.service*) exit 0 ;; esac\n{then}\n"
     ),
     &ssh,
   );

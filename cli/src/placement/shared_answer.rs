@@ -121,6 +121,7 @@ impl MachinePlacement {
     };
     let floor = self.settings.disk_floor_bytes();
     let disk_room = self.disk_free().map_or(true, |disks| {
+      self.keep_disk_room(&disks);
       disks.iter().all(|(_, disk)| disk.as_ref().is_none_or(|disk| disk.free_bytes >= floor))
     });
     let seen = Seen {

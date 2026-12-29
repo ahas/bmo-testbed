@@ -50,6 +50,7 @@ mod bench;
 mod close_bench;
 pub mod connection;
 mod far_log;
+mod far_prune;
 mod far_release;
 pub mod git_ignored;
 mod hold;
@@ -466,13 +467,16 @@ impl MachinePlacement {
       return false;
     }
 
-    let Some(low) = self.disk_below_floor() else {
+    let (readings, low) = self.disk_below_floor();
+    let Some(low) = low else {
+      self.keep_disk_room(&readings);
       return true;
     };
 
     // A sweep only ever takes space away, so the machine a run passes on from for want of it is the one
     // that gains most by sweeping before it says so (docs/boundary.md, 「The placed machine」).
     self.sweep_benches();
+    self.keep_disk_room(&readings);
 
     eprintln!(
       "{}",
@@ -482,11 +486,11 @@ impl MachinePlacement {
     false
   }
 
-  // The line naming a disk of the machine below the settings' free floor, none where every disk that reads
-  // stands at or above it. A disk whose free space does not read is said on a line and counts as above, and
-  // so does every one at once where the reading itself does not come: the machine is never refused on a
-  // figure it does not have (docs/boundary.md, 「Placement」).
-  fn disk_below_floor(&self) -> Option<String> {
+  // What the machine's disks read, and the line naming one below the settings' free floor, no line where every
+  // disk that reads stands at or above it. A disk whose free space does not read is said on a line and counts
+  // as above, and so does every one at once where the reading itself does not come: the machine is never
+  // refused on a figure it does not have (docs/boundary.md, 「Placement」).
+  fn disk_below_floor(&self) -> (Vec<(String, Option<FarDisk>)>, Option<String>) {
     let readings = match self.disk_free() {
       Ok(readings) => readings,
       Err(said) => {
@@ -497,17 +501,17 @@ impl MachinePlacement {
             &[("machine", self.settings.label()), ("said", &said)]
           )
         );
-        return None;
+        return (Vec::new(), None);
       }
     };
     let floor = self.settings.disk_floor_bytes();
     let mut low = None;
 
-    for (path, disk) in readings {
+    for (path, disk) in &readings {
       let Some(disk) = disk else {
         eprintln!(
           "{}",
-          fill_marks(&LANES.placed.disk_unread, &[("path", &path), ("machine", self.settings.label())])
+          fill_marks(&LANES.placed.disk_unread, &[("path", path), ("machine", self.settings.label())])
         );
         continue;
       };
@@ -516,7 +520,7 @@ impl MachinePlacement {
         low = Some(fill_marks(
           &LANES.placed.disk_low,
           &[
-            ("path", &path),
+            ("path", path),
             ("source", &disk.source),
             ("free", &gigabytes(disk.free_bytes)),
             ("floor", &gigabytes(floor)),
@@ -525,7 +529,7 @@ impl MachinePlacement {
       }
     }
 
-    low
+    (readings, low)
   }
 
   /// What the machine's `status --free` said of the lane. An answer that does not come, or comes with a code

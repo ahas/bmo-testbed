@@ -49,7 +49,7 @@ use bmo_testbed_core::turn::{
   take_lane_turn,
 };
 use bmo_testbed_deploy::deployment::{BuildAsk, Gate, GateAsk, GateFault, Passed, none_earlier};
-use bmo_testbed_suite::prune::{HOUR_MS, PLACED_LOW_SENT_MARK_NAME};
+use bmo_testbed_suite::prune::{HOUR_MS, PLACED_FLOOR_NAME, PLACED_LOW_SENT_MARK_NAME};
 use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 
@@ -59,9 +59,11 @@ use crate::stand::{
 
 // A stand-in `ssh` that runs the line it is handed on this machine, past its options and its destination,
 // the way git and rsync hand it theirs; the far side is a machine no load makes loaded, so the load of the
-// machine running the tests decides nothing of where a run goes.
+// machine running the tests decides nothing of where a run goes. A line starting the prune's unit does nothing
+// unless `STAND_SYSTEMCTL` says a stand-in `systemctl` stands there.
 const SSH: &str = r#"#!/bin/sh
 export BMO_TESTBED_LOADED_PERCENT=1000000
+case "$*" in *bmo-cargo-prune.service*) [ -n "$STAND_SYSTEMCTL" ] || exit 0 ;; esac
 while [ $# -gt 0 ]; do
   case "$1" in
     -o|-p|-i|-l|-F) shift 2 ;;

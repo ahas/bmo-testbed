@@ -6,7 +6,101 @@
 //! compile cache, telling its lack once and again only each due span and forgetting it when the cache is found
 //! again, and telling once a cache that stays broken there.
 
+use super::settings::far_home;
 use super::*;
+
+// "The placement floor is laid at the placed machine's build root ... by each whole prune of the machine that places
+// on it, dry runs excepted"
+#[test]
+fn a_whole_prune_lays_the_settings_floor_at_the_build_root_there() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut machine = released(&dir, None, None);
+  let hook = writing_hook(&dir);
+  let laid = dir.join("cargo-target").join(PLACED_FLOOR_NAME);
+  let held = || std::fs::read_to_string(&laid).unwrap().trim().to_owned();
+
+  machine.settings.ssh = vec![far_home(&dir).to_string_lossy().into_owned()];
+  machine.settings.disk_free_gigabytes = Some(2.0);
+  prune_placed(&machine, &dir, true, &hook);
+
+  assert!(!laid.exists(), "a dry run laid the floor");
+
+  prune_placed(&machine, &dir, false, &hook);
+
+  assert_eq!(held(), "2000000000");
+
+  machine.settings.disk_free_gigabytes = Some(1.0);
+  prune_placed(&machine, &dir, false, &hook);
+
+  assert_eq!(held(), "1000000000");
+}
+
+// "That machine's prune is also started at once ... where its build disk is seen below the floor ... once as the disk
+// comes below, again each due span it stays below"
+#[test]
+fn the_prune_there_starts_as_the_build_disk_comes_below_the_floor() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut machine = released(&dir, None, None);
+  let started = || std::fs::read_to_string(dir.join("systemctl.log")).unwrap_or_default();
+  let once = "--user start --no-block bmo-cargo-prune.service\n";
+
+  install("#!/bin/sh\n", &dir.join("far/bin/bmo-testbed"));
+  std::fs::create_dir_all(&machine.settings.cargo_target).unwrap();
+  machine.settings.ssh = vec![far_home(&dir).to_string_lossy().into_owned()];
+  // A floor no disk reaches.
+  machine.settings.disk_free_gigabytes = Some(1e9);
+
+  assert!(!machine.takes_run(Lane::Wide, true));
+  assert_eq!(started(), once);
+  assert_eq!(
+    std::fs::read_to_string(dir.join("cargo-target").join(PLACED_FLOOR_NAME))
+      .unwrap()
+      .trim(),
+    machine.settings.disk_floor_bytes().to_string()
+  );
+
+  assert!(!machine.takes_run(Lane::Wide, true));
+  assert_eq!(started(), once, "started again within the span");
+
+  machine.settings.disk_free_gigabytes = Some(0.0);
+
+  assert!(machine.takes_run(Lane::Wide, true));
+
+  machine.settings.disk_free_gigabytes = Some(1e9);
+  machine.takes_run(Lane::Wide, true);
+
+  assert_eq!(started(), once.repeat(2), "below again");
+}
+
+// "and not for another disk the settings name"
+#[test]
+fn a_low_disk_beside_the_build_disk_starts_no_prune_there() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut machine = released(&dir, None, None);
+  let answering = dir.join("answering-ssh");
+  let asked = dir.join("asked");
+
+  install(
+    &format!(
+      "#!/bin/sh\necho \"$*\" >> '{}'\n\
+       printf '%s\\n' '{{\"filesystems\": [{{\"source\": \"/dev/sdd\", \"avail\": 435000000000}}]}}'\n\
+       printf '%s\\n' '{{\"filesystems\": [{{\"source\": \"C:\", \"avail\": 12000000000}}]}}'\n",
+      asked.display()
+    ),
+    &answering,
+  );
+  machine.settings.ssh = vec![answering.to_string_lossy().into_owned()];
+  machine.settings.disk_paths = vec!["/mnt/c".to_owned()];
+
+  placed_disk(&machine, &dir, true, &writing_hook(&dir));
+
+  let asked = std::fs::read_to_string(asked).unwrap();
+
+  assert!(asked.contains("findmnt") && !asked.contains("bmo-cargo-prune"), "{asked}");
+}
 
 // "A disk below the floor sends placed-disk-low ... The event names the machine, the floor, and each disk below
 // it by its path, its source ... and its free space"; "A path whose free space does not read is said on a line";

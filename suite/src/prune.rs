@@ -49,6 +49,15 @@ pub const OVER_SENT_MARK_NAME: &str = ".over-ceiling-sent";
 /// only while a disk of the placed machine stays below its floor.
 pub const PLACED_LOW_SENT_MARK_NAME: &str = ".placed-disk-low-sent";
 
+/// The file at the build root holding, in whole bytes, the free disk a machine placing runs on this one asks of it
+/// (docs/deploy.md, 「The Cargo build directory」).
+pub const PLACED_FLOOR_NAME: &str = ".placed-disk-floor";
+
+/// The placement floor laid at the build root `root`; none where no file stands there or it does not read.
+pub fn placed_floor(root: &Path) -> Option<u64> {
+  std::fs::read_to_string(root.join(PLACED_FLOOR_NAME)).ok()?.trim().parse().ok()
+}
+
 /// When the mark at `path` was last written, in milliseconds since the epoch; none where it stands nowhere.
 pub fn marked_at(path: &Path) -> Option<i64> {
   let modified = std::fs::metadata(path).ok()?.modified().ok()?;

@@ -705,7 +705,9 @@ bmo-testbed prune --all
 - Then sweeps the superseded benches of the placed machine the settings name and reads its free disk, the
   host drive a virtual disk stands on among it, and sends `placed-disk-low` where a disk there stands below
   the floor, once as one comes to stand below and again only every two hours one stays below (「The placed
-  machine」); a dry run sweeps nothing, and `--all` neither sweeps nor reads.
+  machine」); a dry run sweeps nothing, and `--all` neither sweeps nor reads. Where it is no dry run, it also lays
+  that floor at the build root there and starts the prune there where the build disk stands below it
+  (`docs/deploy.md`, 「The Cargo build directory」).
 - Given `--when-due`, as its timer runs it, prunes only where the directory holds more than its ceiling, the
   deployments' checkouts more than theirs, or its last prune ended two hours ago or more, and otherwise says
   on one line what it holds of its ceiling and ends with 0, having removed, trimmed and read nothing more
@@ -1159,7 +1161,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_BACKUP_DIR` | `deploy`, `backups` | Another backup directory, over the declaration's |
 | `BMO_BACKUP_SNAPSHOT_DIR` | the declared snapshot and verify commands | Set by the backup: the directory to write into or read from |
 | `BMO_CARGO_TARGET_DIR` | `cargo`, `prune`, `compile-cache`, the suite | The shared Cargo build directory. Default `$HOME/.local/share/bmo/cargo-target` |
-| `BMO_CARGO_TARGET_CEILING_GB` | `prune` | The shared Cargo build directory's ceiling, in gigabytes of a thousand million bytes, never more than its filesystem can hold with the prune policy's room left free; anything that is not a positive whole number means the policy's, 200 (`docs/deploy.md`, 「The Cargo build directory」) |
+| `BMO_CARGO_TARGET_CEILING_GB` | `prune` | The shared Cargo build directory's ceiling, in gigabytes of a thousand million bytes, never more than its filesystem can hold with the prune policy's room left free, or on a placed machine the floor laid there and the policy's margin where that is more; anything that is not a positive whole number means the policy's, 200 (`docs/deploy.md`, 「The Cargo build directory」) |
 | `BMO_CARGO_TARGET_DEPLOYMENT_CEILING_GB` | `prune` | The deployments' checkouts' own ceiling under the shared Cargo build directory, in gigabytes of a thousand million bytes, which the prune holds them to by least recent read; anything that is not a positive whole number means the policy's, 0, which sets none and leaves them to `BMO_CARGO_TARGET_CEILING_GB` alone, which takes from them after every working checkout (`docs/deploy.md`, 「The Cargo build directory」) |
 | `XDG_CONFIG_HOME` | `deploy` | Where the user units are installed |
 
@@ -1583,8 +1585,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   the disks there — the build directory's and each the settings name (「The placed machine」) — are read with
   the lane answer before the bench is made ready, and one reading below the floor first sweeps the benches
   there (「The placed machine」), which gives space back to the machine turned away for want of it, and then
-  passes the run on; the line saying why naming the disk, its source and its free space, while a disk whose
-  free space does not read counts as above the floor. This machine's own disk stops nothing. Where no
+  passes the run on, and where the build directory's disk is the low one that machine's prune is started
+  (`docs/deploy.md`, 「The Cargo build directory」); the line saying why naming the disk, its source and its free
+  space, while a disk whose free space does not read counts as above the floor. This machine's own disk stops nothing. Where no
   machine of the order takes the run, it runs where it was started. A placed machine whose testbed is not
   this machine's live testbed release is brought to it (「The placed machine」); one that cannot be reached,
   whose testbed cannot be brought there, or whose
@@ -1667,7 +1670,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   | `ssh` | list of strings | `["ssh"]` | The `ssh` program and its options |
   | `testbed` | string | `~/.local/share/bmo-testbed/deploy/bin/bmo-testbed` | The testbed binary there, its `built-from` beside it; the testbed's deployment copies its release's binary of the same name and its `built-from` onto them |
   | `cargo_target` | string | `~/.local/share/bmo/cargo-target` | That machine's shared Cargo build directory; a deployment's build is read back from the bench's own directory under it, the one that machine's Cargo verb builds in (`docs/deploy.md`, 「The Cargo build directory」) |
-  | `disk_free_gigabytes` | number | 50, the prune policy's | The free space, in gigabytes of a thousand million bytes, below which a disk of that machine sends `placed-disk-low` from this machine's prune and takes no placed run (「Placement」; `docs/deploy.md`, 「The Cargo build directory」). Not negative |
+  | `disk_free_gigabytes` | number | 50, the prune policy's | The free space, in gigabytes of a thousand million bytes, below which a disk of that machine sends `placed-disk-low` from this machine's prune and takes no placed run. It is also laid at the build root there, whose prune then leaves it and the prune policy's margin free where that is more than its own room, and a build disk seen below it starts that prune (「Placement」; `docs/deploy.md`, 「The Cargo build directory」). Not negative |
   | `disk_paths` | list of strings | none | Paths on that machine whose disks' free space the prune reads beside `cargo_target`'s. A machine on a virtual disk names the mount of the host drive the disk file stands on, `/mnt/c` for a WSL machine whose disk file is on `C:`, since the virtual disk's own free space says nothing of that drive |
   | `order` | list of strings | the placed machine, then `local`; `local` alone where placement is paused | The machines a run that can be placed goes to, first choice first (「Placement」): the placed machine by its label, `machine` or else `destination`, and this machine as `local`. Each at most once and none other; an empty list does not read. A deployment's gate and release build go to the placed machine whatever it says |
   | `combined_order` | list of strings | the placed machine alone; `local` alone where placement is paused | The machines a change check over several checkouts goes to, first choice first, read as `order` is (「Placement」). Left at its default the set never runs on this machine and waits in the placed machine's line; naming `local` lets the set fall to this machine as `order` lets a run |

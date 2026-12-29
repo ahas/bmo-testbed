@@ -305,7 +305,8 @@ fn carrying_the_testbed(ssh: impl Fn(&Path) -> String) -> Scene {
 // destination, the line runs there.
 fn far_home_ssh(dir: &Path) -> String {
   format!(
-    "#!/bin/sh\nwhile [ \"$1\" = -o ]; do shift 2; done\nshift\nexport HOME='{}'\nexec sh -c \"$*\"\n",
+    "#!/bin/sh\nwhile [ \"$1\" = -o ]; do shift 2; done\nshift\n\
+     case \"$*\" in *bmo-cargo-prune.service*) exit 0 ;; esac\nexport HOME='{}'\nexec sh -c \"$*\"\n",
     dir.join("far-home").display()
   )
 }

@@ -291,6 +291,11 @@ cache_broken_event = "The compile cache on the placed machine {machine} is broke
 disk_low = "disk {path} on {source}: {free} free, below the {floor} floor"
 disk_unread = "testbed: the free space of {path} on {machine} does not read, so its disk counts as above the floor"
 disk_unread_whole = "testbed: the free space of the disks on {machine} could not be read ({said}), so they count as above the floor"
+# Where the floor could not be laid at the build root of the placed machine, or its prune there could not be started
+# for a disk below the floor (docs/deploy.md, 「The Cargo build directory」): {machine} the machine, {said} what it
+# answered.
+floor_unlaid = "testbed: the disk floor could not be laid on {machine}, so its own prune keeps the room it kept before: {said}"
+prune_unstarted = "testbed: the prune on {machine} could not be started for its low disk: {said}"
 # Where the laid units' linger could not be turned on for the account there (docs/deploy.md,
 # 「The unit links」): {machine} the machine, {said} what it answered.
 linger_unenabled = "testbed: linger could not be turned on for the account on {machine}, so its laid timers may not stand past the connection that started them: {said}"

@@ -1648,6 +1648,15 @@ flowchart TD
     free: what the directory holds and the free space this account may write, less that room. On a disk
     whose free space is below that room for other reasons, the ceiling falls with it, to nothing at worst,
     and the prune then takes everything it may.
+  - **On the placed machine the room is the placement floor and a margin** where that is more than the 50 GB: the
+    floor laid at its build root (below) and the prune policy's margin, 30 GB, so a prune there does not stop at
+    the floor the machine placing runs on it asks for. A build root holding no floor keeps the 50 GB.
+- **The placement floor is laid at the placed machine's build root,** in `.placed-disk-floor`, in bytes, by each
+  whole prune of the machine that places on it, dry runs excepted, since that machine's timed prune cannot read
+  the settings here. **That machine's prune is also started at once, `bmo-cargo-prune.service`, where its build
+  disk is seen below the floor,** by a placed run's reading, a reading of its state and this machine's prune: once
+  as the disk comes below, again each due span it stays below, and not for another disk the settings name, which
+  the prune frees nothing on directly.
 - **The deployments' checkouts may have a tighter ceiling of their own where the machine sets one:**
   `BMO_CARGO_TARGET_DEPLOYMENT_CEILING_GB`, in gigabytes of a thousand million bytes, read as the ceiling
   is, and the prune policy's where the environment names no positive whole number. The policy's is 0, which

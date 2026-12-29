@@ -6,14 +6,14 @@ use super::*;
 
 // A stand-in `ssh` whose far side is a home of its own under the directory given, with `systemctl` and
 // `loginctl` there that write down each line they are asked and answer 0.
-fn far_home(dir: &Path) -> std::path::PathBuf {
+pub(super) fn far_home(dir: &Path) -> std::path::PathBuf {
   let ssh = dir.join("far-ssh");
   let bin = dir.join("far-bin");
 
   std::fs::create_dir_all(&bin).unwrap();
   install(
     &format!(
-      "#!/bin/sh\nexport HOME='{home}'\nexport PATH='{bin}':\"$PATH\"\nexec '{ssh}' \"$@\"\n",
+      "#!/bin/sh\nexport HOME='{home}'\nexport PATH='{bin}':\"$PATH\"\nexport STAND_SYSTEMCTL=1\nexec '{ssh}' \"$@\"\n",
       home = dir.join("far-home").display(),
       bin = bin.display(),
       ssh = dir.join("ssh").display(),

@@ -41,6 +41,10 @@ passed_hours = 6
 # them.
 ceiling_room_gigabytes = 50
 
+# What the ceiling leaves free beyond the placement floor on a machine another one places runs on, in gigabytes of a
+# thousand million bytes: room for the builds between two timed prunes, so the disk does not end a prune at the floor.
+placed_disk_margin_gigabytes = 30
+
 # The deployments' checkouts' own ceiling where `BMO_CARGO_TARGET_DEPLOYMENT_CEILING_GB` names none, in gigabytes
 # of a thousand million bytes; 0 sets none, which leaves them to the build directory's ceiling alone, since
 # whatever a prune takes from a deployment's checkout its next deployment compiles again from cold.

@@ -172,6 +172,7 @@ fn ceiling_of(bytes: u64, deployments: Option<u64>, held: u64) -> Ceiling {
     },
     held,
     bytes.saturating_add(PRUNE.ceiling_room_gigabytes * GIGABYTE),
+    None,
   )
 }
 
@@ -193,6 +194,33 @@ fn enforce_with(
 
   CeilingPlan::of(root, &[], ceiling_of(ceiling, deployments, held), held, now(), &[])
     .enforce(keepers, remove)
+}
+
+// "On the placed machine the room is the placement floor and a margin where that is more than the 50 GB ... A build
+// root holding no floor keeps the 50 GB"
+#[test]
+fn a_placement_floor_leaves_the_floor_and_a_margin_free() {
+  let policy = CeilingSetting::of(&HashMap::new());
+  let room = |floor: Option<u64>| {
+    Ceiling::of(policy, 100 * GIGABYTE, 1000 * GIGABYTE, floor.map(|floor| floor * GIGABYTE)).room
+      / GIGABYTE
+  };
+
+  assert_eq!([room(None), room(Some(50)), room(Some(100)), room(Some(0))], [50, 80, 130, 50]);
+  assert_eq!(
+    Ceiling::of(policy, 100 * GIGABYTE, 100 * GIGABYTE, Some(50 * GIGABYTE)).bytes,
+    120 * GIGABYTE
+  );
+
+  let small = CeilingSetting {
+    bytes: 10 * GIGABYTE,
+    ..policy
+  };
+
+  assert_eq!(
+    Ceiling::of(small, 100 * GIGABYTE, 100 * GIGABYTE, Some(50 * GIGABYTE)).bytes,
+    small.bytes
+  );
 }
 
 // "Its ceiling is a setting of the machine: BMO_CARGO_TARGET_CEILING_GB ... and 200 where the environment names
@@ -224,11 +252,11 @@ fn the_ceiling_is_its_setting_and_never_more_than_its_filesystem_leaves_with_the
 
   assert_eq!(CeilingSetting::of(&HashMap::new()), policy);
 
-  let roomy = Ceiling::of(policy, 100 * GIGABYTE, 1000 * GIGABYTE);
+  let roomy = Ceiling::of(policy, 100 * GIGABYTE, 1000 * GIGABYTE, None);
 
   assert_eq!((roomy.bytes, roomy.fits, roomy.room), (policy.bytes, 1100 * GIGABYTE - room, room));
-  assert_eq!(Ceiling::of(policy, 100 * GIGABYTE, 100 * GIGABYTE).bytes, 200 * GIGABYTE - room);
-  assert_eq!(Ceiling::of(policy, 10 * GIGABYTE, 10 * GIGABYTE).bytes, 0);
+  assert_eq!(Ceiling::of(policy, 100 * GIGABYTE, 100 * GIGABYTE, None).bytes, 200 * GIGABYTE - room);
+  assert_eq!(Ceiling::of(policy, 10 * GIGABYTE, 10 * GIGABYTE, None).bytes, 0);
 
   // On the filesystem the test stands on, however large the setting.
   let scratch = tempfile::tempdir().unwrap();
@@ -240,7 +268,7 @@ fn the_ceiling_is_its_setting_and_never_more_than_its_filesystem_leaves_with_the
     deployments: None,
   };
 
-  assert!(Ceiling::of(any, held, free).bytes <= (held + free).saturating_sub(room));
+  assert!(Ceiling::of(any, held, free, None).bytes <= (held + free).saturating_sub(room));
 }
 
 // Under its ceiling the prune removes no more than its rules do.
