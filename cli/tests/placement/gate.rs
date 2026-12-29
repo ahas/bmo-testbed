@@ -480,6 +480,17 @@ fn every_machine_away_answers_broken_naming_each_and_a_skipped_one_is_asked_no_b
 
   assert!(failed_on(&built, "machine-3"), "{built:?}");
 
+  // With the one left to ask away and another skipped for its C library, the build runs here.
+  let mut left = far_machine(&dir, "machine-6", 0);
+
+  away(&mut left, &dir);
+
+  let mut skipping = gates(vec![far_machine(&dir, "machine-2", 0), left], false);
+
+  skipping.here_in_order = false;
+
+  assert_eq!(built_of(&skipping, &dir, &["machine-2".to_owned()]), None);
+
   let mut machines = vec![far_machine(&dir, "machine-4", 0), far_machine(&dir, "machine-5", 0)];
 
   for machine in &mut machines {
@@ -495,4 +506,17 @@ fn every_machine_away_answers_broken_naming_each_and_a_skipped_one_is_asked_no_b
 
   assert!(!judged.passed && judged.broken, "{judged:?}");
   assert_eq!(judged.reason, broke);
+}
+
+// "a machine that ... connection breaks under the work passes it to the next": a build no gate was passed
+// before, dropped by the first machine's connection, runs on the second.
+#[test]
+fn a_build_the_connection_breaks_under_moves_to_the_next_machine() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let machines =
+    vec![far_machine(&dir, "machine-2", usize::from(u8::MAX)), far_machine(&dir, "machine-3", 0)];
+  let built = built_of(&gate_over(&dir, "true", machines), &dir, &[]);
+
+  assert!(failed_on(&built, "machine-3"), "{built:?}");
 }

@@ -423,6 +423,29 @@ fn a_build_that_asked_a_newer_c_library_keeps_that_machine_alone_from_the_next_o
   assert_eq!(*gate.built.borrow(), ["machine-2", "machine-3", "machine-3"]);
 }
 
+// "A record naming no machine is read as the first machine's": with that one machine alone, no build is asked.
+#[test]
+fn a_record_naming_no_machine_keeps_the_only_machine_from_the_build() {
+  let scene = Scene::over_an_outside_tree();
+  let gate = BuiltAgainstACLibrary::default();
+  let hands = Hands::default();
+  let ask = DeployAsk {
+    record: Some(scene.at("data")),
+    c_library: Some("2.0".to_owned()),
+    ..DeployAsk::default()
+  };
+
+  std::fs::create_dir_all(scene.at("live")).unwrap();
+  std::fs::write(
+    scene.at("live/deploy-built-here.json"),
+    r#"{"cLibrary":"2.0","binaries":["app (glibc 9.9)"]}"#,
+  )
+  .unwrap();
+
+  assert_eq!(scene.run_with(&ask, &gate, &hands, &scene.env()), 0, "{}", said(&hands));
+  assert!(gate.built.borrow().is_empty(), "{}", said(&hands));
+}
+
 // "one on this machine's own seat passes them on this machine": the release build runs here too.
 #[test]
 fn a_deployment_on_this_machine_s_seat_of_the_line_builds_here() {

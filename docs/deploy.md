@@ -348,7 +348,8 @@
   machine's C library and the binaries named; while this machine has that library still, the repository's next
   deployments ask that machine for no build, and with every machine so kept they run the release build here from
   the start, saying so on a line. A build a machine makes that runs here as it came lets its mark go. A record
-  naming no machine is read as the first machine's.
+  naming no machine is read as the first machine's. Where every machine still to be asked breaks or does not
+  answer and another is so kept, the build runs here, whatever the order says.
   The declared `[build]` steps, which write into the release and read the data
   root, run where the deployment runs, as does everything after the build. **The gate and the build never
   run on this machine where the settings name placed machines, unless the deployment holds this machine's

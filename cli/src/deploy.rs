@@ -692,6 +692,13 @@ impl Gate for PlacedGates<'_> {
     match built {
       Ok((at, built)) => Some(built.map(|()| self.label(at).to_owned())),
       Err(unplaced) if self.comes_here("build", &unplaced.broke) => None,
+      // A machine skipped for its C library has its build here anyway, so the others being away keeps nothing.
+      Err(unplaced) if !ask.skipped.is_empty() => {
+        let values = [("machine", &*self.named(&unplaced.broke)), ("said", &self.broke(&unplaced.broke))];
+
+        eprintln!("{}", fill_marks(&LANES.placed.skipped_instead, &values));
+        None
+      }
       Err(unplaced) => Some(Err(GateFault::Broken(self.broke(&unplaced.broke)))),
     }
   }
