@@ -619,7 +619,7 @@ fn unrun_verdict() -> String {
 // The machine's testbed answering its own verbs, but for a suite, which runs nothing and names its log.
 fn unrun_suite(dir: &Path, machine: &mut MachinePlacement) {
   let wrapper = dir.join("unrun-testbed");
-  let far_log = dir.join("far-home/far-suite.log");
+  let far_log = dir.join("unrun-suite.log");
 
   install(
     &format!(
@@ -664,7 +664,7 @@ fn a_placed_suite_that_ran_nothing_is_said_by_its_verdict_and_the_gate_comes_her
   unrun_suite(&dir, &mut gate.machines[0].machine);
 
   let outcome = passed_with_suite(&gate, &dir);
-  let brought = dir.join("data/testbed/placed/machine-2/far-suite.log");
+  let brought = dir.join("data/testbed/placed/machine-2/unrun-suite.log");
   let said = &DEPLOY.run;
   let unrun = fill_marks(
     &said.gate_unrun,
@@ -697,4 +697,20 @@ fn a_suite_that_ran_nothing_passes_the_gate_to_the_next_machine() {
 
   assert!(judged.passed && !judged.broken, "{judged:?}");
   assert_eq!(judged_on(&judged), Some("machine-3"));
+}
+
+#[test]
+fn a_suite_that_ran_nothing_ends_the_gate_on_its_reason_though_another_machine_is_away() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut first = far_machine(&dir, "machine-2", 0);
+  let mut second = far_machine(&dir, "machine-3", 0);
+
+  away(&mut first, &dir);
+  unrun_suite(&dir, &mut second);
+
+  let judged = passed_with_suite(&gate_over(&dir, "true", vec![first, second]), &dir);
+
+  assert!(!judged.passed && !judged.broken, "{judged:?}");
+  assert!(judged.reason.contains(&unrun_verdict()), "{judged:?}");
 }

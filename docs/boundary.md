@@ -889,7 +889,7 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run] [--urgent <wh
   deployment of its commit failed in its gate while it waited or where it was cancelled while it waited.
   Its refusals exit 2 in the caller's own process, among them a commit whose newest ended deployment failed in its gate while the main branch still
   stands on it, unless it is asked with `--first` or `--no-check` (`docs/deploy.md`, 「The deployment
-  line」).
+  line」); a gate that ended on a suite which ran nothing is not counted as failed for either.
   Deployments started together each run in their own unit and pass their gate and their build one after
   the other, in the order they asked, through the deployment line under the data root's `locks/`
   (`docs/deploy.md`, 「The deployment line」). A deployment of a repository whose earlier deployment is

@@ -749,7 +749,7 @@ flowchart TD
   fails, ends its stage at once with its own exit code, as the build's line names it.
 - **A placed machine that runs nothing of the gate's suite passes the whole gate on,** as where its test
   server does not stand (`docs/suite.md`, 「The test database」): the next placed machine takes it, and where
-  none is left and none broke, it runs here if the order names this machine, and otherwise the stage fails at
+  none is left it runs here if the order names this machine, and otherwise the stage fails at
   once with that machine's reason, with no further try.
 - **A run that is no deployment's is not tried there again:** it passes on down the order, to the next
   machine that takes it or here (`docs/boundary.md`, 「The placed machine」).

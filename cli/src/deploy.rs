@@ -253,9 +253,10 @@ pub struct PlacedGate {
 
 /// A deployment's gate and build on the placed machines the settings name, nothing of it run here while one of
 /// them does it: from the machine of the line's seat on, a machine that does not answer or whose connection
-/// breaks passes the work to the next, which starts it over; a check, suite or build that fails there is not
-/// passed on. A machine lacking a program of the static check is passed over, and where every one is and none
-/// broke, the gate comes here. Where every one broke, the work comes here if the placement order names this machine and
+/// breaks passes the work to the next, which starts it over, as does one whose gate's suite ran nothing; a check,
+/// suite or build that fails there is not passed on. A machine lacking a program of the static check is passed
+/// over, and where every one is and none broke, the gate comes here. Where every one broke, the work comes here if
+/// the placement order names this machine and
 /// answers broken otherwise, which the run tries again (docs/deploy.md, 「A connection that breaks under the
 /// placed machine」).
 pub struct PlacedGates<'a> {
@@ -882,12 +883,12 @@ impl Gate for PlacedGates<'_> {
 
         judged
       }
-      // None broke, so trying again would find the same: the gate comes here or ends on what the last one said.
+      // Trying again would find a machine that could not run it as before, whatever broke beside it: the gate
+      // comes here or ends on what that one said.
       Err(Unplaced {
-        broke,
         unrun: Some((at, judged)),
         ..
-      }) if broke.is_empty() => {
+      }) => {
         if self.here_in_order {
           self.say_unrun(&LANES.placed.unrun_here, at, &judged.reason);
           self.here.pass(ask)
