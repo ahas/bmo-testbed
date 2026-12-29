@@ -3,7 +3,7 @@
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bmo_testbed_cli::placement::runners::{Seats, shares, splits, words_for_runner};
+use bmo_testbed_cli::placement::runners::{Seats, names_home, shares, splits, trees};
 use bmo_testbed_core::turn_runs::TurnRun;
 
 use super::*;
@@ -94,28 +94,34 @@ fn the_share_reaches_the_command_inside_a_step() {
   assert!(done.out.contains("share=2/3"), "{}{}", done.out, done.err);
 }
 
-// "a check's step names this machine's testbed by its path; a runner is handed it by name, and any other path
-// of the home keeps the run here"
+// "a command naming a path of this machine's home stays here"
 #[test]
-fn a_check_s_test_step_is_split_and_names_no_path_of_this_machine() {
-  let home = std::path::Path::new("/home/one");
-  let step = |last: &str| {
-    [
-      "bmo-testbed",
-      "step",
-      "--name=cargo test",
-      "--dir=.",
-      "--",
-      "/home/one/bin/bmo-testbed",
-      "cargo",
-      "test",
-      last,
-    ]
-    .map(str::to_owned)
-  };
-  let words = words_for_runner(&step("--locked"), home).unwrap();
+fn a_command_naming_a_path_of_the_home_is_known() {
+  let home = std::path::Path::new("/srv/one");
+  let words = |last: &str| ["bmo-testbed", "cargo", "test", last].map(str::to_owned);
 
-  assert_eq!(words[5], "bmo-testbed");
-  assert!(splits(&words));
-  assert_eq!(words_for_runner(&step("--manifest-path=/home/one/x"), home), None);
+  assert!(names_home(&words("--manifest-path=/srv/one/x"), home));
+  assert!(!names_home(&words("--locked"), home));
+}
+
+// "a sibling tree is placed where the checkout names it, whatever a link there points to"
+#[test]
+fn a_linked_sibling_tree_is_placed_by_the_path_it_is_named_by() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = std::fs::canonicalize(dir.path()).unwrap();
+  let (kept, work) = (root.join("kept/lib"), root.join("work/services/main"));
+
+  checkout(&kept, "testbed = 0\n");
+  checkout(&work, "testbed = 0\n\n[test]\nsibling_trees = [\"../../base/lib\"]\n");
+  std::fs::create_dir_all(root.join("work/base")).unwrap();
+  std::os::unix::fs::symlink(&kept, root.join("work/base/lib")).unwrap();
+
+  for repo in [&kept, &work] {
+    git(repo, &["remote", "add", "origin", "https://github.com/one/open.git"]);
+  }
+
+  let placed: Vec<(std::path::PathBuf, String)> =
+    trees(&work, &root).unwrap().into_iter().map(|tree| (tree.top, tree.at)).collect();
+
+  assert_eq!(placed, [(work, "services/main".to_owned()), (kept, "base/lib".to_owned())]);
 }

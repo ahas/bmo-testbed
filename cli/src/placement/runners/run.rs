@@ -19,7 +19,7 @@ use bmo_testbed_deploy::release::{built_from, live_release_real};
 use serde::Serialize;
 use tokio::runtime::Runtime;
 
-use super::plan::{Tree, mean_seconds, shares, splits, tools, trees, words_for_runner};
+use super::plan::{Tree, mean_seconds, names_home, shares, splits, tools, trees};
 use super::{
   BINARY_ASSET, Cleared, Fault, Github, Plan, PlanJob, PlanRepository, PlanTestbed, Rest, Run, Screen,
   Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, git_line, released, rest, rest_of, resting,
@@ -208,8 +208,11 @@ impl RunnerPlacement {
     race: &Race,
     runtime: &Runtime,
   ) -> Result<Option<(Github, Sent)>, Unsent> {
-    let words = words_for_runner(&words_there(BINARY, ask), &self.home)
-      .ok_or_else(|| RUNNERS.words.local_path.clone())?;
+    let words = words_there(BINARY, ask);
+
+    if names_home(&words, &self.home) {
+      return Err(Unsent::Held(RUNNERS.words.local_path.clone()));
+    }
 
     // A runner's output is one stream, and it holds no database server.
     if words

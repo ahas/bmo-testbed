@@ -12,27 +12,11 @@ use bmo_testbed_deploy::expansion::{Reach, normalize, outside_trees};
 
 use super::{PlanTools, git_line};
 
-/// The words as a runner can run them: each program that is a testbed of this machine written by its name,
-/// since the runner has its own; none where another word names a path under the home.
-pub fn words_for_runner(words: &[String], home: &Path) -> Option<Vec<String>> {
+/// Whether a word names a path under the home, which no runner holds.
+pub fn names_home(words: &[String], home: &Path) -> bool {
   let home = format!("{}/", home.display());
-  let mut program = true;
 
-  words
-    .iter()
-    .map(|word| {
-      let path = Path::new(word);
-      let testbed = program && path.is_absolute() && path.file_name().is_some_and(|name| name == BINARY);
-
-      program = word == "--";
-
-      if testbed {
-        return Some(BINARY.to_owned());
-      }
-
-      (!word.contains(&home)).then(|| word.clone())
-    })
-    .collect()
+  words.iter().any(|word| word.contains(&home))
 }
 
 /// Whether the words split into shares: the testbed's own `cargo test` and `suite`, wrapped or not, since

@@ -89,7 +89,8 @@ impl Cleared {
     let commit = commit_of(checkout, &files, Some(&snapshot.commit))?;
     let spec = format!("+{commit}:refs/heads/{BENCH_BRANCH}");
 
-    push(checkout, to, &spec)?;
+    // Only its time ends a push: one GitHub took while this side gave up would leave a run nobody cancels.
+    ended_by(LetGo::default(), || push(checkout, to, &spec))?;
 
     Ok(commit)
   }
@@ -193,7 +194,7 @@ impl Uploaded {
     let name = format!("refs/bmo-bench/{}-{}", std::process::id(), now().as_nanos());
     let spec = format!("{}:{name}", snapshot.commit);
 
-    push(&snapshot.checkout, to, &spec)?;
+    ended_by(LetGo::default(), || push(&snapshot.checkout, to, &spec))?;
 
     Ok(Some(Self {
       checkout: snapshot.checkout.clone(),

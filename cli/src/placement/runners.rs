@@ -16,19 +16,20 @@ pub use binary::{BINARY_ASSET, BINARY_BRANCH, Unbuilt, released, tag, url};
 pub use clean::{Cleared, Screen};
 pub use github::{Artifact, Fault, Github, Job, Run, Slug, Step};
 pub use outage::{REST_DIR, Rest, rest, rest_of, resting};
-pub use plan::{Tree, mean_seconds, shares, splits, trees, words_for_runner};
+pub use plan::{Tree, mean_seconds, names_home, shares, splits, trees};
 pub use run::{RunnerPlacement, RunnersState};
 pub use seats::Seats;
 pub use snapshot::{Snapshot, Uploaded, snapshot};
 
 use std::cell::RefCell;
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::runners::RUNNERS;
+use bmo_testbed_core::stop::Stop;
 use bmo_testbed_suite::consumers::GIT_PLACE_VARIABLES;
 
 use super::{LetGo, connection};
@@ -89,9 +90,16 @@ fn alone(data_root: &Path, name: &str) -> std::io::Result<File> {
 
   let file = File::create(locks.join(format!("{name}.lock")))?;
 
-  file.lock()?;
-
-  Ok(file)
+  loop {
+    match file.try_lock() {
+      Ok(()) => return Ok(file),
+      Err(TryLockError::Error(why)) => return Err(why),
+      Err(TryLockError::WouldBlock) if ENDED.with_borrow(LetGo::raised) => {
+        return Err(std::io::ErrorKind::Interrupted.into());
+      }
+      Err(TryLockError::WouldBlock) => std::thread::sleep(Stop::look_every()),
+    }
+  }
 }
 
 fn git_line(dir: &Path, args: &[&str]) -> Result<String, String> {

@@ -7,7 +7,7 @@ use std::time::Duration;
 use bmo_testbed_core::policy::runners::{BINARY_WORKFLOW, PLAN_PATH, RUNNERS};
 use bmo_testbed_core::queue::now_ms;
 
-use super::{Fault, Github, Slug, ended_by, push};
+use super::{Fault, Github, Slug, alone, ended_by, push};
 use crate::placement::LetGo;
 
 /// The branch a push to which starts the build.
@@ -60,9 +60,7 @@ pub async fn released(
 
   std::fs::create_dir_all(&marks).map_err(unmade)?;
 
-  let lock = std::fs::File::create(marks.join("lock")).map_err(unmade)?;
-
-  lock.lock().map_err(unmade)?;
+  let _alone = alone(data_root, "runners-binary").map_err(unmade)?;
 
   let mark = marks.join(commit);
   let started = std::fs::read_to_string(&mark).ok().and_then(|text| text.trim().parse::<i64>().ok());
