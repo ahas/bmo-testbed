@@ -298,9 +298,14 @@ impl Waiting {
   }
 
   fn start(&self) -> std::process::Child {
-    let line = format!("echo \"${{BMO_TESTBED_MACHINE:-here}}\" >> {}", self.dir.join("marker").display());
+    self.start_line(&format!(
+      "echo \"${{BMO_TESTBED_MACHINE:-here}}\" >> {}",
+      self.dir.join("marker").display()
+    ))
+  }
 
-    testbed(&self.repo, &self.dir, &["run", "--adapter", "plain", "--", "sh", "-c", &line])
+  fn start_line(&self, line: &str) -> std::process::Child {
+    testbed(&self.repo, &self.dir, &["run", "--adapter", "plain", "--", "sh", "-c", line])
       .env("HOME", &self.dir)
       .env_remove("BMO_TESTBED_MACHINE")
       .env("BMO_TESTBED_SEATS", "1")
@@ -467,4 +472,55 @@ fn an_even_waiting_run_goes_to_the_least_full_of_the_machines_with_room() {
   drop(here);
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert_eq!(waiting.ran(), "machine-3\n", "{}", done.err);
+}
+
+// Lets every held command go, a failed assertion's too.
+struct Released(PathBuf);
+
+impl Drop for Released {
+  fn drop(&mut self) {
+    let _ = std::fs::write(&self.0, "");
+  }
+}
+
+#[test]
+fn twice_as_many_commands_as_seats_each_run_once_with_one_two_or_five_machines() {
+  for count in [1, 2, 5] {
+    let waiting = Waiting::new(count, true, &plain, &plain);
+    let released = Released(waiting.dir.join("release"));
+    // This machine and each placed one has a seat; a command holds its seat until the release.
+    let seats = count + 1;
+    let runs: Vec<_> = (0..seats * 2)
+      .map(|number| {
+        waiting.start_line(&format!(
+          "echo \"{number} ${{BMO_TESTBED_MACHINE:-here}}\" >> {marker}; n=0; \
+           while [ ! -e {release} ] && [ $n -lt 1200 ]; do sleep 0.1; n=$((n+1)); done",
+          marker = waiting.dir.join("marker").display(),
+          release = released.0.display(),
+        ))
+      })
+      .collect();
+
+    until("every seat taken", || waiting.ran().lines().count() >= seats, Duration::from_secs(90));
+    drop(released);
+
+    for run in runs {
+      let done = finished(run);
+
+      assert_eq!(done.code, 0, "{count}\n{}\n{}", done.out, done.err);
+    }
+
+    let ran = waiting.ran();
+    let mut numbers: Vec<usize> =
+      ran.lines().map(|line| line.split_once(' ').unwrap().0.parse().unwrap()).collect();
+
+    numbers.sort_unstable();
+    assert_eq!(numbers, (0..seats * 2).collect::<Vec<_>>(), "{count}\n{ran}");
+
+    for at in 0..count {
+      let machine = format!(" machine-{}", at + 2);
+
+      assert!(ran.lines().any(|line| line.ends_with(&machine)), "{count}\n{ran}");
+    }
+  }
 }
