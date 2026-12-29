@@ -33,6 +33,11 @@ after_seconds = 30
 share_seconds = 60
 most_shares = 8
 least_limit_seconds = 600
+start_seconds = 300
+rest_seconds = 600
+unfit_rest_seconds = 86400
+binary_seconds = 2700
+cancel_looks = 6
 
 # The one commit a checkout with open files or unpushed commits goes up as.
 [snapshot]
@@ -51,6 +56,7 @@ name_sections = ["[private]", "[hosts]"]
 api = "https://api.github.com"
 agent = "bmo-testbed"
 request_seconds = 60
+git_seconds = 180
 look_seconds = 10
 most_artifact_bytes = 67108864
 
@@ -88,3 +94,20 @@ partial = "fewer than the {total} listed came"
 bad_name = "name {at} is not a pattern"
 the_plan = "the plan"
 no_plan = "no plan was read for this run"
+sent = "run on GitHub Actions' runners: {url}"
+held = "not sent to the runners: {why}"
+off = "the runners rest: {why}"
+lost = "the run on the runners was lost, run again here: {why}"
+rested = "the runners rest until {until}: {why}"
+lacking = "a runner lacks a program the run needs"
+slow_start = "the jobs did not start within {seconds} seconds"
+overdue = "the run did not end within {seconds} seconds"
+unpushed_since = "--since {rev} names a commit GitHub's main does not hold"
+status_line = "runners: {held} of {concurrent} seats in use"
+status_resting = "runners rest until {until}: {why}"
+far_apart = "the checkout and its sibling trees share no folder under the home"
+no_rust = "rustc says no version here"
+unreleased = "this testbed runs from no live release"
+ended_early = "the run ended before its jobs reached their command"
+incomplete = "not every job's result came back whole"
+local_path = "the command names a path of this machine"

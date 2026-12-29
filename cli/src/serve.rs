@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::placement::runners::RunnersState;
 use bmo_testbed_client::PageQuery;
 use bmo_testbed_core::close_line::{CloseEntry, read_close_line};
 use bmo_testbed_core::policy::fill_marks;
@@ -57,6 +58,7 @@ struct StatusAnswer {
   placement: &'static str,
   close_line: Option<CloseLineAnswer>,
   deploy_line: Served,
+  runners: Option<RunnersState>,
 }
 
 /// Both lanes as `GET /queues` answers them, the placed machines as given, how the placement settings stand, the
@@ -68,6 +70,7 @@ pub fn status_json(
   close_line: Option<&Path>,
   machines: Vec<MachineState>,
   placement: &'static str,
+  runners: Option<RunnersState>,
 ) -> String {
   let answer = StatusAnswer {
     queues: queue_page(env, &PageQuery::default()),
@@ -79,6 +82,7 @@ pub fn status_json(
       waiting: line.waiting.iter().map(CloseLineEntry::from).collect(),
     }),
     deploy_line: served(&DeployLine::under(data_root).lock),
+    runners,
   };
 
   serde_json::to_string_pretty(&answer).unwrap_or_default()

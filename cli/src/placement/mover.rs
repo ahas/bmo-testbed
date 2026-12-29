@@ -118,6 +118,9 @@ impl PlacedMachines {
       stop: &never,
       out: None,
     };
+    // A caller sending words of its own reads the machine the race went to, so the runners take only the
+    // checkout sent as it is.
+    let runners = self.runners.as_ref().filter(|_| sending.is_none() && !takes_short_run(ask));
     let sending = sending.unwrap_or(&of_checkout);
     let started = Instant::now();
     let pace = Pace::of(ask.env);
@@ -128,6 +131,13 @@ impl PlacedMachines {
       let (stand, stood) = mpsc::channel::<()>();
       let went = std::thread::scope(|scope| {
         let mover = scope.spawn(|| self.raced(ask, sending, &order, &race, &pace, stand));
+        let runners = runners.filter(|_| order.contains(&Ordered::Runners)).map(|runners| {
+          let (at, race) = (self.machines.len(), &race);
+
+          scope.spawn(move || {
+            runners.follow(at, ask, race, &|after| waiting_here(ask).filter(|entry| waited(entry) >= after))
+          })
+        });
 
         // Over once the mover drops its end, or once the run sent first has had its head start.
         let _ = stood.recv_timeout(pace.head_start);
@@ -138,7 +148,10 @@ impl PlacedMachines {
 
         // Settled whatever `here` did, so the mover ends.
         race.claim(Side::Here);
-        mover.join().unwrap_or(Raced::Stayed)
+        let went = mover.join().unwrap_or(Raced::Stayed);
+        let there = runners.and_then(|thread| thread.join().ok()).unwrap_or(Raced::Stayed);
+
+        if there == Raced::Stayed { went } else { there }
       });
       let Some(Side::There(at)) = race.side() else { return None };
       let settled = race.settled_at().filter(|_| went != Raced::Stayed);
@@ -162,7 +175,9 @@ impl PlacedMachines {
         }
       }
 
-      order.retain(|ordered| *ordered != Ordered::Placed(at));
+      let lost = if at == self.machines.len() { Ordered::Runners } else { Ordered::Placed(at) };
+
+      order.retain(|ordered| *ordered != lost);
     }
 
     here(&Race::default());
@@ -187,6 +202,7 @@ impl PlacedMachines {
       order: self.order.clone(),
       combined_order: self.combined_order.clone(),
       even: self.even,
+      runners: None,
     }
   }
 

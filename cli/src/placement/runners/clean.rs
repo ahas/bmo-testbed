@@ -70,6 +70,11 @@ impl Screen {
     Ok(Self { names })
   }
 
+  /// What a plan sent alone holds.
+  pub fn read_plan(&self, plan: &str, allowed: &[String]) -> Vec<String> {
+    self.read(&RUNNERS.words.the_plan, plan, allowed, false)
+  }
+
   // What the text holds, each finding naming `place`; `allowed` is what the repository declares no personal
   // data.
   fn read(&self, place: &str, text: &str, allowed: &[String], digests: bool) -> Vec<String> {

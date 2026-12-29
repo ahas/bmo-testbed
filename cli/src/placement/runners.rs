@@ -2,20 +2,50 @@
 //! into a commit the runners can fetch, everything that would go up checked before any of it is pushed, and
 //! GitHub asked over its REST API.
 
+mod binary;
 mod clean;
 mod github;
+mod outage;
+mod plan;
+mod run;
+mod seats;
 mod snapshot;
 
+pub use crate::runner::{Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools};
+pub use binary::{BINARY_ASSET, BINARY_BRANCH, Unbuilt, released, tag, url};
 pub use clean::{Cleared, Screen};
 pub use github::{Artifact, Fault, Github, Job, Run, Slug, Step};
+pub use outage::{REST_DIR, Rest, rest, rest_of, resting};
+pub use plan::{Tree, mean_seconds, shares, splits, trees, words_for_runner};
+pub use run::{RunnerPlacement, RunnersState};
+pub use seats::Seats;
 pub use snapshot::{Snapshot, Uploaded, snapshot};
 
+use std::cell::RefCell;
+use std::fs::File;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_suite::consumers::GIT_PLACE_VARIABLES;
+
+use super::{LetGo, connection};
+
+thread_local! {
+  // What lets go of this thread's git commands before their time is up.
+  static ENDED: RefCell<LetGo> = RefCell::new(LetGo::default());
+}
+
+/// `work` with every git command it runs on this thread ended once `let_go` is raised.
+fn ended_by<T>(let_go: LetGo, work: impl FnOnce() -> T) -> T {
+  let before = ENDED.replace(let_go);
+  let done = work();
+
+  ENDED.set(before);
+  done
+}
 
 // Git run in `dir` under the variables given, none that would name another repository inherited; what it wrote,
 // or the line saying what it said.
@@ -33,13 +63,35 @@ fn git(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<Vec<u8>, Stri
   let failed = |said: &str| {
     fill_marks(&RUNNERS.words.git_failed, &[("command", args.first().unwrap_or(&"")), ("said", said)])
   };
-  let done = command.envs(envs.iter().copied()).output().map_err(|why| failed(&why.to_string()))?;
+  // Bounded, so a remote that stops answering never holds a run that has ended elsewhere.
+  let until = Instant::now() + Duration::from_secs(RUNNERS.github.git_seconds);
+  let bound = ENDED.with_borrow(Clone::clone).or(LetGo::when(move || Instant::now() >= until));
+  let done = connection::output(command.envs(envs.iter().copied()), None, &bound)
+    .map_err(|why| failed(&why.to_string()))?;
 
   if done.status.success() {
     Ok(done.stdout)
   } else {
     Err(failed(String::from_utf8_lossy(&done.stderr).trim()))
   }
+}
+
+fn push(dir: &Path, to: &str, spec: &str) -> Result<(), String> {
+  git(dir, &["push", "--quiet", "--no-verify", to, spec], &[]).map(drop)
+}
+
+// The lock named `name` under the data root, waited for and held while the file stands open: one process at a
+// time pushes a branch, since two forced pushes of one ref can be refused.
+fn alone(data_root: &Path, name: &str) -> std::io::Result<File> {
+  let locks = data_root.join("locks");
+
+  std::fs::create_dir_all(&locks)?;
+
+  let file = File::create(locks.join(format!("{name}.lock")))?;
+
+  file.lock()?;
+
+  Ok(file)
 }
 
 fn git_line(dir: &Path, args: &[&str]) -> Result<String, String> {

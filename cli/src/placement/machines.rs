@@ -19,6 +19,7 @@ use bmo_testbed_suite::crates::missing_programs;
 use super::bench::kept_outside_copy;
 use super::connection::connect_pauses;
 use super::mover::Pace;
+use super::runners::RunnerPlacement;
 use super::survey::{Answers, survey, surveyed_lacking};
 use super::{
   Answered, LetGo, MachinePlacement, MachineState, Ordered, PlacementSettings, running_deploy_tree,
@@ -34,6 +35,8 @@ pub struct PlacedMachines {
   pub combined_order: Vec<Ordered>,
   /// Whether a run goes to the least full machine of its order rather than the first that takes it.
   pub even: bool,
+  /// GitHub Actions' runners, where the settings have them.
+  pub runners: Option<RunnerPlacement>,
 }
 
 impl PlacedMachines {
@@ -56,6 +59,10 @@ impl PlacedMachines {
     let order = settings.order()?;
     let combined_order = settings.combined_order()?;
     let even = settings.even();
+    let runners = settings
+      .runners
+      .as_ref()
+      .map(|runners| RunnerPlacement::of(runners, data_root, &home, hook(data_root)));
     let machines = settings
       .machines
       .into_iter()
@@ -75,6 +82,7 @@ impl PlacedMachines {
       order,
       combined_order,
       even,
+      runners,
     })
   }
 

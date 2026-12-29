@@ -73,6 +73,7 @@ use bmo_testbed_suite::share;
 use bmo_testbed_suite::test_server::{handed_test_server, test_postgres, test_server_settled};
 
 use crate::classify::{TakesTurn, answer, heavy_command, holds_build};
+use crate::placement::runners::{RunnerPlacement, RunnersState};
 use crate::placement::{
   HttpPlacement, MachineState, Ordered, PlacedMachines, PlacementSettings, named_paths,
 };
@@ -496,8 +497,10 @@ fn status(json: bool) -> u8 {
   // `status`, the one a placing machine asks here among them, asks none onward.
   let placed_here = env.get(PLACED_VARIABLE).is_some_and(|value| !value.is_empty() && value != PLACED_HERE);
   let named = if placed_here { None } else { PlacedMachines::named(&data_root(), &env) };
-  let machines: Vec<MachineState> = match named.transpose() {
-    Ok(placed) => placed.map(|placed| placed.states()).unwrap_or_default(),
+  let (machines, runners): (Vec<MachineState>, _) = match named.transpose() {
+    Ok(placed) => placed
+      .map(|placed| (placed.states(), placed.runners.as_ref().map(RunnerPlacement::state)))
+      .unwrap_or_default(),
     Err(why) => {
       eprintln!("{why}");
       return REFUSED_EXIT_CODE;
@@ -508,7 +511,7 @@ fn status(json: bool) -> u8 {
   if json {
     println!(
       "{}",
-      serve::status_json(&env, &data_root(), close_line.as_deref(), machines, placement.word())
+      serve::status_json(&env, &data_root(), close_line.as_deref(), machines, placement.word(), runners)
     );
   } else {
     for line in verb::status_lines(close_line.as_deref()) {
@@ -523,6 +526,10 @@ fn status(json: bool) -> u8 {
 
     for machine in &machines {
       println!("{}", machine.line());
+    }
+
+    for line in runners.iter().flat_map(RunnersState::lines) {
+      println!("{line}");
     }
 
     if let Some(line) = placement.line(&data_root()) {

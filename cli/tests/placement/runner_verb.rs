@@ -49,7 +49,7 @@ fn job(dir: &Path, script: &str, programs: &[&str]) -> (Ran, JobResult, String) 
       placed(side_url, side_commit, "base/side"),
     ],
     main: "services/main".to_owned(),
-    cache_key: "key".to_owned(),
+    cache: "key".to_owned(),
     tools: PlanTools {
       rust: "1.0.0".to_owned(),
       bun: "1.0.0".to_owned(),

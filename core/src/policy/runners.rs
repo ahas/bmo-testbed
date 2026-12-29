@@ -40,6 +40,16 @@ pub struct SendNumbers {
   pub most_shares: u64,
   /// A claimed run is given up no sooner than this.
   pub least_limit_seconds: u64,
+  /// A run whose jobs have not all started by now is given up.
+  pub start_seconds: u64,
+  /// How long the runners rest after GitHub refused or a push failed.
+  pub rest_seconds: u64,
+  /// How long a repository rests after a runner lacked a program it needs.
+  pub unfit_rest_seconds: u64,
+  /// How long a build of the runners' binary is waited for before another is started.
+  pub binary_seconds: u64,
+  /// How often a run cancelled before GitHub lists it is looked for.
+  pub cancel_looks: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,6 +88,23 @@ pub struct RunnerWords {
   pub unwhole: String,
   pub too_large: String,
   pub partial: String,
+  pub sent: String,
+  pub held: String,
+  pub off: String,
+  pub lost: String,
+  pub rested: String,
+  pub lacking: String,
+  pub slow_start: String,
+  pub overdue: String,
+  pub unpushed_since: String,
+  pub status_line: String,
+  pub status_resting: String,
+  pub far_apart: String,
+  pub no_rust: String,
+  pub unreleased: String,
+  pub ended_early: String,
+  pub incomplete: String,
+  pub local_path: String,
 }
 
 /// The files whose lines of public digests look like secrets: in them the one shape is not read.
@@ -100,6 +127,8 @@ pub struct GithubNumbers {
   /// The name a request says it comes from, which GitHub asks of every one.
   pub agent: String,
   pub request_seconds: u64,
+  /// The most one git command of the sender's is waited for.
+  pub git_seconds: u64,
   /// The pause between two looks at a run.
   pub look_seconds: u64,
   /// The most bytes of one answer, or of one file of an artifact, read.

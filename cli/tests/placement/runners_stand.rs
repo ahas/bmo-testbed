@@ -1,0 +1,413 @@
+//! A checkout, a testbed release and a stand-in GitHub for the runs sent to the runners.
+
+use std::io::{Cursor, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::{Path as Part, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use bmo_testbed_cli::placement::runners::RunnerPlacement;
+use serde_json::{Value, json};
+use zip::write::SimpleFileOptions;
+
+use bmo_testbed_core::stop::Stop;
+use bmo_testbed_core::turn::take_turn_moving;
+
+use super::*;
+
+/// How the stand-in answers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ways {
+  /// Every job reaches its command; the last ends with this code and the others with 0.
+  Ends(i32),
+  /// A job's result is of another share than it was asked.
+  OtherShare,
+  /// The run ends with its command's step skipped.
+  Skipped,
+  /// The jobs never reach their command.
+  Preparing,
+  /// The run ends with no result.
+  Resultless,
+  /// A runner lacks a program.
+  Lacking,
+  Refusing,
+  Unbuilt,
+}
+
+pub(super) struct Hub {
+  ways: Ways,
+  remote: PathBuf,
+  pub asked: AtomicUsize,
+  pub cancelled: AtomicUsize,
+  pub removed: AtomicUsize,
+  pub releases: AtomicUsize,
+  /// Told once the stand-in has been asked for the run's jobs, or for its results.
+  told: Mutex<Option<mpsc::Sender<()>>>,
+}
+
+impl Hub {
+  fn tell(&self) {
+    if let Some(told) = self.told.lock().unwrap().take() {
+      let _ = told.send(());
+    }
+  }
+
+  fn plan(&self) -> Value {
+    let plan = git(&self.remote, &["show", "bmo-bench:plan.json"]);
+
+    serde_json::from_str(&plan).unwrap()
+  }
+}
+
+async fn repository(State(hub): State<Arc<Hub>>, Part(name): Part<String>) -> Response {
+  hub.asked.fetch_add(1, Ordering::SeqCst);
+
+  if hub.ways == Ways::Refusing {
+    hub.tell();
+    return StatusCode::FORBIDDEN.into_response();
+  }
+
+  axum::Json(json!({"full_name": format!("one/{name}"), "private": false})).into_response()
+}
+
+async fn release(State(hub): State<Arc<Hub>>) -> Response {
+  hub.releases.fetch_add(1, Ordering::SeqCst);
+
+  if hub.ways == Ways::Unbuilt {
+    hub.tell();
+    return StatusCode::NOT_FOUND.into_response();
+  }
+
+  axum::Json(json!({"assets": [{"name": "bmo-testbed"}]})).into_response()
+}
+
+async fn runs(
+  State(hub): State<Arc<Hub>>,
+  Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+  let status = if matches!(hub.ways, Ways::Preparing) { "in_progress" } else { "completed" };
+
+  axum::Json(json!({"workflow_runs": [run(&query["head_sha"], status)]})).into_response()
+}
+
+fn run(commit: &str, status: &str) -> Value {
+  json!({"id": 7, "status": status, "conclusion": null, "html_url": "https://example.org/run/7",
+    "head_sha": commit, "head_branch": "bmo-bench", "head_repository": {"full_name": "one/open"},
+    "event": "push", "path": ".github/workflows/bench.yml"})
+}
+
+async fn one_run(State(_): State<Arc<Hub>>) -> Response {
+  axum::Json(run("", "completed")).into_response()
+}
+
+async fn jobs(State(hub): State<Arc<Hub>>) -> Response {
+  let count = hub.plan()["jobs"].as_array().unwrap().len();
+  let step = if hub.ways == Ways::Preparing {
+    hub.tell();
+    "queued"
+  } else {
+    "completed"
+  };
+  let conclusion = (hub.ways == Ways::Skipped).then(|| {
+    hub.tell();
+    "skipped"
+  });
+  let jobs: Vec<Value> = (0..count)
+    .map(|at| {
+      json!({"name": format!("bench {at}"), "status": "in_progress", "conclusion": null,
+      "steps": [{"name": "run", "status": step, "conclusion": conclusion}]})
+    })
+    .collect();
+
+  axum::Json(json!({"total_count": count, "jobs": jobs})).into_response()
+}
+
+async fn artifacts(State(hub): State<Arc<Hub>>) -> Response {
+  let count = if hub.ways == Ways::Resultless {
+    0
+  } else {
+    hub.plan()["jobs"].as_array().unwrap().len()
+  };
+  let listed: Vec<Value> = (0..count).map(|at| json!({"id": at, "name": format!("result-{at}")})).collect();
+
+  hub.tell();
+  axum::Json(json!({"total_count": count, "artifacts": listed})).into_response()
+}
+
+async fn archive(State(hub): State<Arc<Hub>>, Part(at): Part<usize>) -> Response {
+  let plan = hub.plan();
+  let jobs = plan["jobs"].as_array().unwrap();
+  let lacking = hub.ways == Ways::Lacking;
+  let code = match hub.ways {
+    Ways::Ends(code) if at + 1 == jobs.len() => code,
+    _ => 0,
+  };
+  let share = if hub.ways == Ways::OtherShare { json!("9/9") } else { jobs[at]["share"].clone() };
+  let commits: Vec<Value> = plan["repositories"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|one| json!([one["at"], one["commit"]]))
+    .collect();
+  let result = json!({"ran": !lacking, "lacks_program": lacking, "code": code, "why": null, "share": share,
+    "commits": commits, "testbed": plan["testbed"]["commit"], "tools": [], "prepare_seconds": 1.0,
+    "run_seconds": 1.0, "lowest_free_bytes": 1});
+  let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+
+  for (name, text) in [("result.json", result.to_string()), ("output.log", "said there\n".to_owned())] {
+    zip.start_file(name, SimpleFileOptions::default()).unwrap();
+    zip.write_all(text.as_bytes()).unwrap();
+  }
+
+  zip.finish().unwrap().into_inner().into_response()
+}
+
+async fn removed(State(hub): State<Arc<Hub>>) -> StatusCode {
+  hub.removed.fetch_add(1, Ordering::SeqCst);
+  StatusCode::NO_CONTENT
+}
+
+async fn cancelled(State(hub): State<Arc<Hub>>) -> StatusCode {
+  hub.cancelled.fetch_add(1, Ordering::SeqCst);
+  StatusCode::ACCEPTED
+}
+
+struct Held {
+  free: PathBuf,
+  child: std::process::Child,
+}
+
+impl Drop for Held {
+  fn drop(&mut self) {
+    std::fs::write(&self.free, "").unwrap();
+    let _ = self.child.wait();
+  }
+}
+
+pub(super) struct Stand {
+  _dir: tempfile::TempDir,
+  pub root: PathBuf,
+  pub work: PathBuf,
+  pub remote: PathBuf,
+  pub testbed: PathBuf,
+  pub hub: Arc<Hub>,
+  told_at: Mutex<mpsc::Receiver<()>>,
+  pub api: String,
+}
+
+pub(super) fn stand(ways: Ways) -> Stand {
+  let dir = tempfile::tempdir().unwrap();
+  let root = std::fs::canonicalize(dir.path()).unwrap();
+  let seed = root.join("seed");
+
+  checkout(&seed, "testbed = 0\n");
+  std::fs::write(seed.join("Cargo.lock"), "version = 4\n").unwrap();
+  git(&seed, &["add", "."]);
+  git(&seed, &["commit", "-q", "-m", "lock"]);
+  git(&root, &["clone", "-q", "--bare", "seed", "remote.git"]);
+  git(&root, &["clone", "-q", "--bare", "seed", "testbed.git"]);
+  git(&root, &["clone", "-q", "remote.git", "work"]);
+
+  let (remote, testbed, work) = (root.join("remote.git"), root.join("testbed.git"), root.join("work"));
+  // The testbed's own release, on a commit of its repository.
+  let release = root.join("deploy-releases/aaaaaaaaaaaa");
+
+  git(&root, &["clone", "-q", "testbed.git", "deploy-releases/aaaaaaaaaaaa"]);
+  git(&release, &["remote", "set-url", "origin", "https://github.com/one/testbed.git"]);
+  std::fs::create_dir_all(release.join("bin")).unwrap();
+  std::fs::write(release.join("bin/built-from"), git(&release, &["rev-parse", "HEAD"])).unwrap();
+  std::os::unix::fs::symlink("deploy-releases/aaaaaaaaaaaa", root.join("deploy")).unwrap();
+
+  // Both repositories are read and pushed here in place of GitHub.
+  git(&work, &["remote", "set-url", "origin", "https://github.com/one/open.git"]);
+
+  for (at, name) in [(&remote, "open"), (&testbed, "testbed")] {
+    let key = format!("url.{}.insteadOf", at.display());
+
+    git(&work, &["config", &key, &format!("https://github.com/one/{name}.git")]);
+  }
+
+  std::fs::write(root.join("token"), "test-token\n").unwrap();
+
+  let (tell, told) = mpsc::channel();
+  let hub = Arc::new(Hub {
+    ways,
+    remote: remote.clone(),
+    asked: AtomicUsize::new(0),
+    cancelled: AtomicUsize::new(0),
+    removed: AtomicUsize::new(0),
+    releases: AtomicUsize::new(0),
+    told: Mutex::new(Some(tell)),
+  });
+  let api = served(Arc::clone(&hub));
+
+  Stand {
+    _dir: dir,
+    root,
+    work,
+    remote,
+    testbed,
+    hub,
+    told_at: Mutex::new(told),
+    api,
+  }
+}
+
+fn served(hub: Arc<Hub>) -> String {
+  let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+  let api = format!("http://{}", listener.local_addr().unwrap());
+
+  listener.set_nonblocking(true).unwrap();
+  std::thread::spawn(move || {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+
+    runtime.block_on(async move {
+      let runs_at = "/repos/one/open/actions/runs";
+      let router = Router::new()
+        .route("/repos/one/{name}", get(repository))
+        .route("/repos/one/testbed/releases/tags/{tag}", get(release))
+        .route(runs_at, get(runs))
+        .route(&format!("{runs_at}/7"), get(one_run))
+        .route(&format!("{runs_at}/7/jobs"), get(jobs))
+        .route(&format!("{runs_at}/7/artifacts"), get(artifacts))
+        .route(&format!("{runs_at}/7/cancel"), post(cancelled))
+        .route("/repos/one/open/actions/artifacts/{at}/zip", get(archive))
+        .route("/repos/one/open/actions/artifacts/{at}", delete(removed))
+        .with_state(hub);
+      let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+
+      axum::serve(listener, router).await.unwrap();
+    });
+  });
+  api
+}
+
+impl Stand {
+  pub fn runners(&self) -> RunnerPlacement {
+    RunnerPlacement {
+      concurrent: 4,
+      after: Duration::from_millis(1),
+      look: Duration::from_millis(20),
+      start_limit: Duration::from_secs(60),
+      names_file: None,
+      token_file: Some(self.root.join("token")),
+      data_root: self.root.clone(),
+      home: self.root.clone(),
+      deploy_tree: Some(self.root.join("deploy")),
+      api: self.api.clone(),
+      hook: writing_hook(&self.root),
+    }
+  }
+
+  /// One run whose seat here another holds until `free` says so, or the stand-in has been asked what settles
+  /// it: what it ended with elsewhere, and how often it ran here.
+  pub fn run(&self, free: impl FnOnce() + Send) -> (Option<u8>, usize) {
+    self.run_of(&["sh", "-c", "exit 0"], free)
+  }
+
+  pub fn run_of(&self, words: &[&str], free: impl FnOnce() + Send) -> (Option<u8>, usize) {
+    let lock = self.root.join("testbed.lock");
+    let held = self.held(&lock);
+    let mut env = data_env(&self.root);
+
+    for (name, value) in [
+      ("BMO_TESTBED_LOCK", lock.to_str().unwrap()),
+      ("BMO_TESTBED_SEATS", "1"),
+      ("BMO_TESTBED_SEAT_FREE_GB", "0"),
+    ] {
+      env.insert(name.to_owned(), value.to_owned());
+    }
+
+    env.insert(MOVE_PACE_VARIABLE.to_owned(), "20".to_owned());
+
+    let placement = PlacedMachines {
+      machines: Vec::new(),
+      order: vec![Ordered::Here, Ordered::Runners],
+      combined_order: Vec::new(),
+      even: false,
+      runners: Some(self.runners()),
+    };
+    let command: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+    let ask = PlaceAsk {
+      command: &command,
+      adapter: Some("plain"),
+      lane: Lane::Wide,
+      programs: &[],
+      cwd: self.work.clone(),
+      env: &env,
+      turn: Some("a check"),
+      invocation: None,
+      begun: None,
+    };
+    let mut ran = 0;
+
+    let ended = std::thread::scope(|scope| {
+      scope.spawn(move || {
+        free();
+        drop(held);
+      });
+      placement.place_moving(&ask, &mut |race| {
+        let turn = TurnAsk {
+          command: "a check".to_owned(),
+          invocation: None,
+          lane: Lane::Wide,
+          say: &|_| {},
+          path: None,
+          env: env.clone(),
+          checkout: self.work.to_string_lossy().into_owned(),
+          poll: Some(Duration::from_millis(10)),
+          notice_seconds: None,
+        };
+
+        if take_turn_moving(&turn, &Stop::default(), race).had() {
+          ran += 1;
+        }
+      })
+    });
+
+    // A run with a short past is taken for a short command and never sent.
+    let _ = std::fs::remove_dir_all(self.root.join("testbed/turn-runs"));
+
+    (ended.map(|ended| ended.code), ran)
+  }
+
+  // The one seat here held by a process of its own, since a line never shows a waiter its own holder's.
+  fn held(&self, lock: &Path) -> Held {
+    let free = self.root.join("free");
+    let _ = std::fs::remove_file(&free);
+    // With no past of its own the holder is never taken for a short command, which holds another line.
+    let _ = std::fs::remove_dir_all(self.root.join("holder"));
+    let line = format!("until [ -e '{}' ]; do sleep 0.02; done", free.display());
+    let mut command = testbed(
+      &self.work,
+      &self.root.join("holder"),
+      &["run", "--adapter", "plain", "--", "sh", "-c", &line],
+    );
+    let child = command
+      .env("BMO_TESTBED_LOCK", lock)
+      .env("BMO_TESTBED_SEATS", "1")
+      .env("HOME", &self.root)
+      .spawn()
+      .unwrap();
+
+    until("the seat is held", || !read_queue(lock).holders.is_empty(), Duration::from_secs(60));
+    Held { free, child }
+  }
+
+  pub fn told(&self) {
+    self.told_at.lock().unwrap().recv_timeout(Duration::from_secs(60)).unwrap();
+  }
+
+  pub fn bench(&self) -> String {
+    git(&self.remote, &["for-each-ref", "--format=%(objectname)", "refs/heads/bmo-bench"])
+  }
+
+  pub fn events(&self) -> String {
+    std::fs::read_to_string(self.root.join("events")).unwrap_or_default()
+  }
+}

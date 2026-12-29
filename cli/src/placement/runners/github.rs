@@ -126,6 +126,18 @@ pub struct Job {
 pub struct Step {
   pub name: String,
   pub status: String,
+  #[serde(default)]
+  pub conclusion: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Release {
+  assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+  name: String,
 }
 
 #[derive(Deserialize)]
@@ -338,6 +350,17 @@ impl Github {
     let path = format!("/repos/{slug}/actions/artifacts/{artifact}");
 
     succeeded(self.sent(Method::DELETE, &path, None).await?).map(|_| ())
+  }
+
+  /// Whether the release tagged `tag` stands with a file named `asset`.
+  pub async fn release_asset(&self, slug: &Slug, tag: &str, asset: &str) -> Result<bool, Fault> {
+    let found: Result<Release, Fault> = self.read(&format!("/repos/{slug}/releases/tags/{tag}")).await;
+
+    match found {
+      Ok(release) => Ok(release.assets.iter().any(|one| one.name == asset)),
+      Err(Fault::Refused(404)) => Ok(false),
+      Err(why) => Err(why),
+    }
   }
 
   /// Asks a run to stop; one that has ended already needs no stopping.

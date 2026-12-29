@@ -1,0 +1,85 @@
+//! A run waiting here and sent to the runners is taken once, by one side.
+
+use std::sync::atomic::Ordering;
+
+use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
+
+use super::runners_stand::{Stand, Ways, stand};
+use super::*;
+
+// "the runners won: their code is the run's, nothing ran here, and the results are taken away there"
+#[test]
+fn a_run_the_runners_take_first_ends_with_their_code_and_never_runs_here() {
+  let stand = stand(Ways::Ends(5));
+  let (ended, here) = stand.run(|| stand.told());
+
+  assert_eq!((ended, here), (Some(5), 0));
+  assert_eq!(stand.hub.removed.load(Ordering::SeqCst), 1);
+  assert!(!stand.bench().is_empty());
+}
+
+// "this computer won while the jobs were still preparing: the run there is cancelled"
+#[test]
+fn a_run_taken_here_while_the_runners_prepare_is_cancelled_there() {
+  let stand = stand(Ways::Preparing);
+  let (ended, here) = stand.run(|| stand.told());
+
+  assert_eq!((ended, here), (None, 1));
+  assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 1);
+}
+
+// "a result that comes back in part runs the run again from its beginning, once, and is not sent again"
+#[test]
+fn a_run_whose_results_do_not_come_back_whole_runs_once_more_here() {
+  let stand = stand(Ways::Resultless);
+  let (ended, here) = stand.run(|| stand.told());
+
+  assert_eq!((ended, here), (None, 1));
+  assert_eq!(stand.hub.asked.load(Ordering::SeqCst), 2);
+}
+
+// The stand's checkout with runs of "a check" long enough to be split in two.
+fn split(ways: Ways) -> Stand {
+  let stand = stand(ways);
+  let runs = TurnRuns::of(&data_env(&stand.root), &stand.work.to_string_lossy(), "a check").unwrap();
+
+  runs.keep(TurnRun {
+    waited_seconds: 0.0,
+    ran_seconds: 90.0,
+    short: false,
+    ended: 1,
+  });
+  stand
+}
+
+const TESTS: &[&str] = &["bmo-testbed", "cargo", "test"];
+
+// "a run of tests goes in shares, and the first code that is not 0 is its code"
+#[test]
+fn a_split_run_ends_with_the_first_failing_share_s_code() {
+  let stand = split(Ways::Ends(3));
+
+  assert_eq!(stand.run_of(TESTS, || stand.told()), (Some(3), 0));
+
+  let plan = git(&stand.remote, &["show", "bmo-bench:plan.json"]);
+
+  assert!(plan.contains(r#""share":"1/2""#) && plan.contains(r#""share":"2/2""#), "{plan}");
+  assert_eq!(stand.hub.removed.load(Ordering::SeqCst), 2);
+}
+
+// "a result of another share than asked is no result: the run runs again here"
+#[test]
+fn a_result_of_another_share_runs_the_run_again_here() {
+  let stand = split(Ways::OtherShare);
+
+  assert_eq!(stand.run_of(TESTS, || stand.told()), (None, 1));
+}
+
+// "a job whose command's step was skipped never claims the run"
+#[test]
+fn a_run_that_skipped_its_command_leaves_the_run_waiting_here() {
+  let stand = stand(Ways::Skipped);
+
+  assert_eq!(stand.run(|| stand.told()), (None, 1));
+  assert_eq!(stand.hub.removed.load(Ordering::SeqCst), 0);
+}

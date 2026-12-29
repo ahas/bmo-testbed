@@ -1,0 +1,184 @@
+//! A run as the runners are handed it: its words, its shares and the repositories placed under the bench,
+//! each at the path that lets a checkout reach its siblings by the paths it names them by here.
+
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::policy::runners::RUNNERS;
+use bmo_testbed_core::turn_runs::TurnRun;
+use bmo_testbed_core::verb::BINARY;
+use bmo_testbed_deploy::expansion::{Reach, normalize, outside_trees};
+
+use super::{PlanTools, git_line};
+
+/// The words as a runner can run them: each program that is a testbed of this machine written by its name,
+/// since the runner has its own; none where another word names a path under the home.
+pub fn words_for_runner(words: &[String], home: &Path) -> Option<Vec<String>> {
+  let home = format!("{}/", home.display());
+  let mut program = true;
+
+  words
+    .iter()
+    .map(|word| {
+      let path = Path::new(word);
+      let testbed = program && path.is_absolute() && path.file_name().is_some_and(|name| name == BINARY);
+
+      program = word == "--";
+
+      if testbed {
+        return Some(BINARY.to_owned());
+      }
+
+      (!word.contains(&home)).then(|| word.clone())
+    })
+    .collect()
+}
+
+/// Whether the words split into shares: the testbed's own `cargo test` and `suite`, wrapped or not, since
+/// they alone read the share they are handed.
+pub fn splits(words: &[String]) -> bool {
+  let mut words = words;
+
+  while let [first, verb, rest @ ..] = words {
+    if first != BINARY || !["step", "run"].contains(&verb.as_str()) {
+      break;
+    }
+
+    let Some(at) = rest.iter().position(|word| word == "--") else { return false };
+
+    words = &rest[at + 1..];
+  }
+
+  match words {
+    [first, verb, ..] if first == BINARY && verb == "suite" => true,
+    [first, verb, sub, rest @ ..] if first == BINARY && verb == "cargo" => {
+      (sub == "test" || sub == "t")
+        && !rest
+          .iter()
+          .take_while(|word| *word != "--")
+          .any(|word| word == "--doc" || word == "--no-run")
+    }
+    _ => false,
+  }
+}
+
+/// How many shares a split run is given by its past runs' time.
+pub fn shares(past: &[TurnRun]) -> u64 {
+  mean_seconds(past)
+    .map_or(1.0, |mean| (mean / RUNNERS.send.share_seconds as f64).ceil())
+    .clamp(1.0, RUNNERS.send.most_shares as f64) as u64
+}
+
+/// The mean time the past runs ran; none where there is none.
+pub fn mean_seconds(past: &[TurnRun]) -> Option<f64> {
+  let total: f64 = past.iter().map(|run| run.ran_seconds).sum();
+
+  (!past.is_empty()).then(|| total / past.len() as f64)
+}
+
+/// One repository placed under the bench.
+#[derive(Debug)]
+pub struct Tree {
+  pub top: PathBuf,
+  /// Its folder under the bench.
+  pub at: String,
+  pub origin: String,
+  /// What its declaration says is no personal data.
+  pub allowed: Vec<String>,
+}
+
+/// The checkout and every tree outside it a run reads, the checkout first. A layout that would take a folder
+/// above the home into the bench is refused.
+pub fn trees(checkout: &Path, home: &Path) -> Result<Vec<Tree>, String> {
+  let repo = Repository::read(checkout).ok();
+  let mut named = outside_trees(checkout, checkout, Reach::Chained)?;
+
+  named.extend(
+    repo
+      .iter()
+      .flat_map(|repo| &repo.declaration.test.sibling_trees)
+      .map(|tree| checkout.join(tree)),
+  );
+
+  // Each tree's repository, at the path it is named by here, a link among them left as it is.
+  let mut tops: Vec<(PathBuf, PathBuf)> = vec![(checkout.to_path_buf(), checkout.to_path_buf())];
+
+  for named in named.iter().map(|tree| normalize(tree)) {
+    let unread = |why: std::io::Error| format!("{}: {why}", named.display());
+    let real = std::fs::canonicalize(&named).map_err(unread)?;
+    let top = PathBuf::from(git_line(&real, &["rev-parse", "--show-toplevel"])?);
+
+    if top == checkout {
+      continue;
+    }
+
+    let within = real.strip_prefix(&top).map_err(|why| why.to_string())?.components().count();
+    let at = named.ancestors().nth(within).unwrap_or(&named).to_path_buf();
+
+    if !tops.iter().any(|(_, placed)| *placed == at) {
+      tops.push((top, at));
+    }
+  }
+
+  let mut shared = checkout.parent().unwrap_or(checkout).to_path_buf();
+
+  for (_, at) in &tops {
+    while !at.parent().unwrap_or(at).starts_with(&shared) {
+      shared.pop();
+    }
+  }
+
+  if home.starts_with(&shared) && home != shared {
+    return Err(RUNNERS.words.far_apart.clone());
+  }
+
+  tops
+    .into_iter()
+    .map(|(top, named)| {
+      let at = named.strip_prefix(&shared).map_err(|why| why.to_string())?;
+      let at = at
+        .components()
+        .filter_map(|part| match part {
+          Component::Normal(name) => name.to_str(),
+          _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+      let origin = git_line(&top, &["config", "--get", "remote.origin.url"])?;
+      let allowed = Repository::read(&top)
+        .map(|repo| repo.declaration.check.personal_data_allowed)
+        .unwrap_or_default();
+
+      Ok(Tree {
+        top,
+        at,
+        origin,
+        allowed,
+      })
+    })
+    .collect()
+}
+
+/// The tools of this machine the runner installs, and the dependency cache's key.
+pub fn tools(checkout: &Path) -> Result<(PlanTools, String), String> {
+  let version = |program: &str| {
+    let done = Command::new(program)
+      .arg("--version")
+      .current_dir(checkout)
+      .stdin(Stdio::null())
+      .output()
+      .ok()
+      .filter(|done| done.status.success())?;
+
+    Some(String::from_utf8_lossy(&done.stdout).trim().to_owned())
+  };
+  let rust = version("rustc")
+    .and_then(|said| said.split_whitespace().nth(1).map(str::to_owned))
+    .ok_or_else(|| RUNNERS.words.no_rust.clone())?;
+  let bun = version("bun").unwrap_or_else(|| "latest".to_owned());
+  let lock = git_line(checkout, &["hash-object", "Cargo.lock"]).unwrap_or_default();
+  let cache = format!("runner-{rust}-{}", lock.get(..16).unwrap_or_default());
+
+  Ok((PlanTools { rust, bun }, cache))
+}

@@ -17,9 +17,14 @@ mod outage;
 mod placed_verb;
 mod release;
 mod runner_verb;
+mod runners_binary;
 mod runners_clean;
 mod runners_github;
+mod runners_outage;
+mod runners_race;
+mod runners_seats;
 mod runners_snapshot;
+mod runners_stand;
 mod sets;
 mod settings;
 
@@ -219,6 +224,7 @@ fn placed(machines: Vec<MachinePlacement>) -> PlacedMachines {
     combined_order: every,
     machines,
     even: false,
+    runners: None,
   }
 }
 

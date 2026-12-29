@@ -840,7 +840,7 @@ fn links_only(folder: &Path) -> bool {
 // until no new tree turns up. A tree reached that way is built as a dependency, whose dev-dependencies Cargo
 // never reads, so those are not followed. The checkout is what is read: `tree`'s own manifests resolve
 // nothing until the trees they name stand. A named reach follows nothing.
-fn outside_trees(tree: &Path, checkout: &Path, reach: Reach) -> Result<Vec<PathBuf>, String> {
+pub fn outside_trees(tree: &Path, checkout: &Path, reach: Reach) -> Result<Vec<PathBuf>, String> {
   if !tree.join("Cargo.toml").exists() {
     return Ok(Vec::new());
   }

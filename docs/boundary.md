@@ -274,6 +274,9 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
     `command`, `checkout`, `lane` and `startedAt`, epoch milliseconds or null);
   - `placement`: how the settings stand: `placed` where they name a placed machine or the runners, `paused` where they name
     neither, `none` where no settings file stands, and `unread` where it does not read;
+  - `runners`: GitHub Actions' runners as this machine sends to them, with `seatsHeld`, `concurrent` and
+    `resting` (each rest with `repository`, null where every one rests, `why` and `until`, epoch milliseconds),
+    or null where no `[runners]` table stands. Without `--json` it is a line, and a line for each rest;
   - `closeLine`: the repository's close line, with `holder` (a close entry or null), `checking` (a list of
     close entries whose check has still to pass) and `waiting` (a list of close entries waiting for their turn,
     in the order they will be served), each list in the line's order, or null outside a repository.
@@ -1435,6 +1438,7 @@ keep (`docs/deploy.md`, 「The unit links」).
   | `placed-unreachable` | `machine` (that placed machine's label), `since` (when the outage began, RFC 3339), `command` (the words of the run that told it), `said` (what `ssh` said). Sent once for each machine's outage, by the first run that found that placed machine not answering and passed on (「The placed machine」) |
   | `placed-recovered` | `machine`, `since` (when the outage began). Sent once that placed machine answers again after an outage `placed-unreachable` told, by the one process that finds it so |
   | `placed-release-failed` | `machine`, `command`, `live` (the live testbed release's commit), `far` (the commit the testbed there names, or null), `said` (what bringing it came to). Sent once for each machine and live release, by the first run whose placed machine answers but whose testbed could not be brought to that release; that run and every one after it passes on down the order. A run that finds the testbed there at the live release clears this, so a failure after it is sent again (「The placed machine」) |
+  | `runners-resting` | `repository` (the one resting alone, or null for every one), `why`, `until` (when the rest ends). Sent once as a rest of that scope begins (「Placement」) |
   | `placed-disk-low` | `machine` (that placed machine's label), `floor_bytes`, `disks`, each with `path` (as the settings name it), `source` (the filesystem's source, the drive itself for a WSL drive mount) and `free_bytes`. Sent once as a disk there comes to stand below the floor, and again only every two hours one stays below |
   | `placed-compile-cache-missing` | `machine` (that placed machine's label), `program` (the compile cache's program name). Sent once as the sweep of the benches finds that program off the search path there, and again only every two hours it stays off (「The placed machine」) |
   | `placed-compile-cache-broken` | `machine` (that placed machine's label), `said` (what that machine's `compile-cache` wrote of what stays broken). Sent once as the sweep of the benches finds that written there, and again only once a sweep has found it gone (「The placed machine」) |
@@ -1915,7 +1919,19 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   reads as if the runners did not exist. `runners` stands in the order for a place a run goes to only while it
   waits here too, never in place of this machine. With no placed machine, an order naming `local` and
   `runners` is placement all the same: it is not paused, a change check over several checkouts runs here, and
-  each of its heavy steps waits on its own. No release sends a run to the runners yet. A checkout goes up as its own commit where
+  each of its heavy steps waits on its own. A run made as the checkout stands, waiting here
+  `after_seconds`, is pushed to the runners and runs there once every job of it stands at its command; a seat
+  freed earlier takes it and cancels the run there. The run stands in its line under the address of the run
+  there, and its output comes back once it has ended. A caller sending words of its own, a `suite --json`,
+  a run on a database server, a command naming a path under the home, and a testbed running from no live release send nothing. The testbed's own `cargo test`
+  and `suite` are split into shares by their past run time, within the free seats and eight; anything else is
+  one job. A job's exit code is trusted as one from this machine; a result that does not come back whole, or
+  of other commits, share or testbed, runs the run again from its beginning without the runners. After GitHub
+  refused (403, 429) or was not reached, a push failed or the jobs did not start in five minutes, the runners
+  rest ten minutes; a repository whose runner lacks a program it needs rests a day. Each rest sends
+  `runners-resting` once, and a run meanwhile goes as with no runners. The runners' testbed binary is the
+  release `runner-<commit>` of the testbed's repository, built there by one push where it is missing, and no
+  run is sent until it stands. A checkout goes up as its own commit where
   nothing is open and GitHub's main holds it, else as one commit of its whole tree under a neutral author and
   message; every line and new path it adds to that main is read for personal data, secret shapes and the listed
   names first, a changed file that is not text counts as a finding, and any finding keeps the run here. Only

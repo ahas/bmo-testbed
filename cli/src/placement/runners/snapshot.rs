@@ -8,8 +8,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::runners::{BENCH_WORKFLOW, BENCH_WORKFLOW_PATH, PLAN_PATH, RUNNERS};
 
-use super::{Cleared, git, git_line};
+use super::{Cleared, ended_by, git, git_line, push};
 use crate::placement::BENCH_BRANCH;
+use crate::placement::LetGo;
 
 /// The commit a checkout goes up as.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,40 +85,56 @@ impl Cleared {
     let snapshot = self.snapshot();
     let checkout = &snapshot.checkout;
     let plan = self.plan().ok_or_else(|| RUNNERS.words.no_plan.clone())?;
-    let unwritten = |why: std::io::Error| fill_marks(&RUNNERS.words.no_index, &[("why", &why.to_string())]);
-    let dir = tempfile::tempdir().map_err(unwritten)?;
-    let index = dir.path().join("index").to_string_lossy().into_owned();
-    let under = [("GIT_INDEX_FILE", index.as_str())];
-
-    for (path, text) in [(BENCH_WORKFLOW_PATH, BENCH_WORKFLOW), (PLAN_PATH, plan)] {
-      let file = dir.path().join("file");
-
-      std::fs::write(&file, text).map_err(unwritten)?;
-
-      let file = file.to_string_lossy();
-      let blob = git_line(checkout, &["hash-object", "-w", "--no-filters", &file])?;
-      let entry = format!("100644,{blob},{path}");
-
-      git(checkout, &["update-index", "--add", "--cacheinfo", &entry], &under)?;
-    }
-
-    let tree = String::from_utf8_lossy(&git(checkout, &["write-tree"], &under)?).trim().to_owned();
-    let commit = neutral_commit(checkout, &tree, &snapshot.commit)?;
+    let files = [(BENCH_WORKFLOW_PATH, BENCH_WORKFLOW), (PLAN_PATH, plan)];
+    let commit = commit_of(checkout, &files, Some(&snapshot.commit))?;
     let spec = format!("+{commit}:refs/heads/{BENCH_BRANCH}");
 
-    git(checkout, &["push", "--quiet", "--no-verify", to, &spec], &[])?;
+    push(checkout, to, &spec)?;
 
     Ok(commit)
   }
 }
 
+/// A commit of the files given alone, on `parent` where one is named, made in the
+/// repository at `checkout` without touching its index or refs.
+pub(super) fn commit_of(
+  checkout: &Path,
+  files: &[(&str, &str)],
+  parent: Option<&str>,
+) -> Result<String, String> {
+  let unwritten = |why: std::io::Error| fill_marks(&RUNNERS.words.no_index, &[("why", &why.to_string())]);
+  let dir = tempfile::tempdir().map_err(unwritten)?;
+  let index = dir.path().join("index").to_string_lossy().into_owned();
+  let under = [("GIT_INDEX_FILE", index.as_str())];
+
+  for (path, text) in files {
+    let file = dir.path().join("file");
+
+    std::fs::write(&file, text).map_err(unwritten)?;
+
+    let file = file.to_string_lossy();
+    let blob = git_line(checkout, &["hash-object", "-w", "--no-filters", &file])?;
+    let entry = format!("100644,{blob},{path}");
+
+    git(checkout, &["update-index", "--add", "--cacheinfo", &entry], &under)?;
+  }
+
+  let tree = String::from_utf8_lossy(&git(checkout, &["write-tree"], &under)?).trim().to_owned();
+
+  neutral_commit(checkout, &tree, parent)
+}
+
 // A commit saying nothing of who made it or where, in UTC.
-fn neutral_commit(checkout: &Path, tree: &str, parent: &str) -> Result<String, String> {
+fn neutral_commit(checkout: &Path, tree: &str, parent: Option<&str>) -> Result<String, String> {
   let words = &RUNNERS.snapshot;
   let date = format!("@{} +0000", now().as_secs());
+  let mut asked = vec!["commit-tree", tree, "-m", &words.message];
+
+  asked.extend(parent.into_iter().flat_map(|parent| ["-p", parent]));
+
   let commit = git(
     checkout,
-    &["commit-tree", tree, "-p", parent, "-m", &words.message],
+    &asked,
     &[
       ("GIT_AUTHOR_NAME", &words.name),
       ("GIT_AUTHOR_EMAIL", &words.email),
@@ -148,7 +165,7 @@ fn committed(checkout: &Path, fork: &str) -> Result<String, String> {
 
   let tree = String::from_utf8_lossy(&git(checkout, &["write-tree"], &under)?).trim().to_owned();
 
-  neutral_commit(checkout, &tree, fork)
+  neutral_commit(checkout, &tree, Some(fork))
 }
 
 fn now() -> std::time::Duration {
@@ -176,7 +193,7 @@ impl Uploaded {
     let name = format!("refs/bmo-bench/{}-{}", std::process::id(), now().as_nanos());
     let spec = format!("{}:{name}", snapshot.commit);
 
-    git(&snapshot.checkout, &["push", "--quiet", "--no-verify", to, &spec], &[])?;
+    push(&snapshot.checkout, to, &spec)?;
 
     Ok(Some(Self {
       checkout: snapshot.checkout.clone(),
@@ -190,7 +207,10 @@ impl Drop for Uploaded {
   fn drop(&mut self) {
     let gone = format!(":{}", self.name);
 
-    if let Err(why) = git(&self.checkout, &["push", "--quiet", "--no-verify", &self.to, &gone], &[]) {
+    // Taken away even where the run that pushed it was let go.
+    let removed = ended_by(LetGo::default(), || push(&self.checkout, &self.to, &gone));
+
+    if let Err(why) = removed {
       eprintln!("{}", fill_marks(&RUNNERS.words.unremoved, &[("name", &self.name), ("why", &why)]));
     }
   }

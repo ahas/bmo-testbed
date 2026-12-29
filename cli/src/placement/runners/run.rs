@@ -1,0 +1,693 @@
+//! One run waiting here sent to the runners as well (docs/boundary.md, 「GitHub Actions' runners」): made into
+//! commits and a plan, checked, pushed, and claimed once every job is at its command. Whatever fails before
+//! that leaves the run waiting as it was; whatever fails after it runs it again from its beginning here.
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
+use std::time::{Duration, Instant};
+
+use bmo_testbed_core::events::Hook;
+use bmo_testbed_core::placement::{PlaceAsk, PlacedRun};
+use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::runners::{BENCH_WORKFLOW_PATH, RUNNERS};
+use bmo_testbed_core::stop::Stop;
+use bmo_testbed_core::turn::{Race, Side, TurnEntry};
+use bmo_testbed_core::turn_runs::TurnRuns;
+use bmo_testbed_core::verb::BINARY;
+use bmo_testbed_deploy::release::{built_from, live_release_real};
+use serde::Serialize;
+use tokio::runtime::Runtime;
+
+use super::plan::{Tree, mean_seconds, shares, splits, tools, trees, words_for_runner};
+use super::{
+  BINARY_ASSET, Cleared, Fault, Github, Plan, PlanJob, PlanRepository, PlanTestbed, Rest, Run, Screen,
+  Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, git_line, released, rest, rest_of, resting,
+  snapshot, tag, url,
+};
+use crate::placement::{BENCH_BRANCH, LetGo, Raced, RunnerSettings, standing, words_there};
+
+/// The runners as `status` reads them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RunnersState {
+  #[serde(rename = "seatsHeld")]
+  pub seats_held: u64,
+  pub concurrent: u64,
+  pub resting: Vec<Rest>,
+}
+
+impl RunnersState {
+  /// The lines `status` says of them.
+  pub fn lines(&self) -> Vec<String> {
+    let words = &RUNNERS.words;
+    let held = self.seats_held.to_string();
+    let concurrent = self.concurrent.to_string();
+    let mut lines = vec![fill_marks(&words.status_line, &[("held", &held), ("concurrent", &concurrent)])];
+
+    lines.extend(self.resting.iter().map(|rest| {
+      let why = rest
+        .repository
+        .as_ref()
+        .map_or_else(|| rest.why.clone(), |name| format!("{name}: {}", rest.why));
+
+      fill_marks(&words.status_resting, &[("until", &rest.ends()), ("why", &why)])
+    }));
+    lines
+  }
+}
+
+/// How this machine sends runs to the runners.
+#[derive(Clone, Debug)]
+pub struct RunnerPlacement {
+  pub concurrent: u64,
+  /// How long a run waits here before it is sent.
+  pub after: Duration,
+  pub look: Duration,
+  /// How long every job is waited for to reach its command.
+  pub start_limit: Duration,
+  pub names_file: Option<PathBuf>,
+  pub token_file: Option<PathBuf>,
+  pub data_root: PathBuf,
+  pub home: PathBuf,
+  /// The testbed's own deploy tree, whose live release the runners run; none where it runs from none.
+  pub deploy_tree: Option<PathBuf>,
+  pub api: String,
+  pub hook: Hook,
+}
+
+// Why a run did not go.
+enum Unsent {
+  /// It stays here for this run.
+  Held(String),
+  /// The runners rest, `repository` alone where one is named.
+  Rest(Option<Slug>, String),
+  /// No seat is free now.
+  Full,
+}
+
+impl From<String> for Unsent {
+  fn from(why: String) -> Self {
+    Self::Held(why)
+  }
+}
+
+impl From<Fault> for Unsent {
+  fn from(fault: Fault) -> Self {
+    match fault {
+      Fault::Refused(403 | 429) | Fault::Unreached(_) => Self::Rest(None, fault.to_string()),
+      _ => Self::Held(fault.to_string()),
+    }
+  }
+}
+
+// A run started there.
+struct Sent {
+  slug: Slug,
+  commit: String,
+  plan: Plan,
+  limit: Duration,
+  // Both held while the run stands.
+  _seats: Seats,
+  _uploaded: Vec<Uploaded>,
+}
+
+impl RunnerPlacement {
+  pub fn of(settings: &RunnerSettings, data_root: &Path, home: &Path, hook: Hook) -> Self {
+    let expanded =
+      |file: &String| file.strip_prefix("~/").map_or_else(|| PathBuf::from(file), |rest| home.join(rest));
+
+    Self {
+      concurrent: settings.concurrent,
+      after: Duration::from_secs(settings.after_seconds),
+      look: Duration::from_secs(RUNNERS.github.look_seconds),
+      start_limit: Duration::from_secs(RUNNERS.send.start_seconds),
+      names_file: settings.names_file.as_ref().map(expanded),
+      token_file: settings.token_file.as_ref().map(expanded),
+      data_root: data_root.to_path_buf(),
+      home: home.to_path_buf(),
+      deploy_tree: crate::placement::running_deploy_tree(),
+      api: RUNNERS.github.api.clone(),
+      hook,
+    }
+  }
+
+  /// Their seats and rests as they stand now.
+  pub fn state(&self) -> RunnersState {
+    RunnersState {
+      seats_held: Seats::held(&self.data_root, self.concurrent),
+      concurrent: self.concurrent,
+      resting: resting(&self.data_root),
+    }
+  }
+
+  /// The thread beside the line here: once `waits` says the run has waited long enough, it is sent, and
+  /// claimed for the place `at` in the race.
+  pub(crate) fn follow(
+    &self,
+    at: usize,
+    ask: &PlaceAsk<'_>,
+    race: &Race,
+    waits: &(dyn Fn(Duration) -> Option<TurnEntry> + Sync),
+  ) -> Raced {
+    let pause = Stop::look_every().min(self.look);
+    let mut runtime = None;
+
+    while race.side().is_none() {
+      if rest_of(&self.data_root, None).is_some() {
+        return Raced::Stayed;
+      }
+
+      let Some(waiting) = waits(self.after) else {
+        std::thread::sleep(pause);
+        continue;
+      };
+
+      let runtime = match &runtime {
+        Some(runtime) => runtime,
+        None => match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+          Ok(built) => runtime.insert(built),
+          Err(_) => return Raced::Stayed,
+        },
+      };
+
+      let let_go = {
+        let race = race.clone();
+
+        LetGo::when(move || race.side().is_some())
+      };
+
+      match ended_by(let_go, || self.send(ask, &waiting, race, runtime)) {
+        // Whatever failed once the run was settled elsewhere failed for that.
+        Err(_) if race.side().is_some() => return Raced::Stayed,
+        Ok(Some((github, sent))) => return self.followed(at, ask, race, runtime, &github, &sent),
+        Ok(None) => return Raced::Stayed,
+        Err(Unsent::Full) => std::thread::sleep(self.look),
+        Err(Unsent::Held(why)) => {
+          eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &why)]));
+          return Raced::Stayed;
+        }
+        Err(Unsent::Rest(repository, why)) => {
+          self.rest(repository.as_ref(), &why, RUNNERS.send.rest_seconds);
+          return Raced::Stayed;
+        }
+      }
+    }
+
+    Raced::Stayed
+  }
+
+  fn rest(&self, repository: Option<&Slug>, why: &str, seconds: u64) {
+    rest(&self.data_root, &self.hook, repository, why, Duration::from_secs(seconds));
+  }
+
+  // The run pushed to the runners; none where this side or another took it meanwhile.
+  fn send(
+    &self,
+    ask: &PlaceAsk<'_>,
+    waiting: &TurnEntry,
+    race: &Race,
+    runtime: &Runtime,
+  ) -> Result<Option<(Github, Sent)>, Unsent> {
+    let words = words_for_runner(&words_there(BINARY, ask), &self.home)
+      .ok_or_else(|| RUNNERS.words.local_path.clone())?;
+
+    // A runner's output is one stream, and it holds no database server.
+    if words
+      .iter()
+      .take_while(|word| *word != "--")
+      .any(|word| word == "--json" || word == "--database")
+    {
+      return Ok(None);
+    }
+
+    let checkout = PathBuf::from(git_line(&ask.cwd, &["rev-parse", "--show-toplevel"])?);
+    let within = git_line(&ask.cwd, &["rev-parse", "--show-prefix"])?;
+    let within = Some(within.trim_end_matches('/').to_owned()).filter(|dir| !dir.is_empty());
+    // Its past runs are kept under the name it waits by.
+    let past =
+      TurnRuns::of(ask.env, &waiting.checkout, &waiting.command).map_or_else(Vec::new, |runs| runs.runs());
+    let wanted = if splits(&words) { shares(&past) } else { 1 };
+    let seats = Seats::take(&self.data_root, self.concurrent, wanted).ok_or(Unsent::Full)?;
+    let trees = trees(&checkout, &self.home)?;
+    let main = &trees[0];
+    let slug = Slug::of(&main.origin).ok_or_else(|| RUNNERS.words.elsewhere.clone())?;
+
+    if rest_of(&self.data_root, Some(&slug)).is_some() {
+      return Ok(None);
+    }
+
+    let release = self
+      .deploy_tree
+      .as_deref()
+      .and_then(live_release_real)
+      .ok_or_else(|| RUNNERS.words.unreleased.clone())?;
+    let testbed_commit = built_from(&release).ok_or_else(|| RUNNERS.words.unreleased.clone())?;
+    let testbed_origin = git_line(&release, &["config", "--get", "remote.origin.url"])?;
+    let github = Github::new(&self.api, Github::token(self.token_file.as_deref())?);
+    let remotes: Vec<&str> =
+      trees.iter().map(|tree| tree.origin.as_str()).chain([testbed_origin.as_str()]).collect();
+    let mut slugs = unless_settled(runtime, race, github.all_public(&remotes))??;
+    let testbed = slugs.pop().ok_or_else(|| RUNNERS.words.unreleased.clone())?;
+    let (tools, cache) = tools(&checkout)?;
+    let screen = Screen::reading(self.names_file.as_deref())?;
+    let planned_testbed = PlanTestbed {
+      commit: testbed_commit.clone(),
+      release: url(&testbed, &testbed_commit),
+    };
+
+    if !self.built(
+      race,
+      runtime,
+      &github,
+      &testbed,
+      &release,
+      (&testbed_origin, &planned_testbed, &tools),
+      &screen,
+      main,
+    )? {
+      return Ok(None);
+    }
+
+    let snapshots = trees
+      .iter()
+      .map(|tree| snapshot(&tree.top, &tree.origin))
+      .collect::<Result<Vec<Snapshot>, String>>()?;
+
+    if let Some(rev) = since(&words)
+      && !snapshots[0].holds(&rev)
+    {
+      return Err(Unsent::Held(fill_marks(&RUNNERS.words.unpushed_since, &[("rev", &rev)])));
+    }
+
+    let repositories = trees
+      .iter()
+      .zip(&snapshots)
+      .zip(&slugs)
+      .map(|((tree, snapshot), slug)| PlanRepository {
+        url: slug.url(),
+        commit: snapshot.commit.clone(),
+        at: tree.at.clone(),
+      })
+      .collect();
+    let count = seats.count();
+    let jobs = (1..=count)
+      .map(|index| PlanJob {
+        command: pinned(&words, &checkout),
+        share: (count > 1).then(|| format!("{index}/{count}")),
+        dir: within.clone(),
+      })
+      .collect();
+    let plan = Plan {
+      testbed: planned_testbed,
+      repositories,
+      main: main.at.clone(),
+      cache,
+      tools,
+      programs: ask.programs.to_vec(),
+      jobs,
+    };
+    let text = serde_json::to_string(&plan).map_err(|why| why.to_string())?;
+    let mut cleared = Vec::with_capacity(trees.len());
+
+    for (at, (tree, snapshot)) in trees.iter().zip(snapshots).enumerate() {
+      let plan = (at == 0).then_some(text.as_str());
+
+      cleared.push(screen.clear(snapshot, &tree.allowed, plan, &[]).map_err(|found| found.join("; "))?);
+    }
+
+    if race.side().is_some() {
+      return Ok(None);
+    }
+
+    let pushed = |why: String| Unsent::Rest(None, why);
+    let mut uploaded = Vec::new();
+
+    for (tree, cleared) in trees.iter().zip(&cleared).skip(1) {
+      uploaded.extend(Uploaded::of(cleared, &tree.origin).map_err(pushed)?);
+    }
+
+    let commit = {
+      let _alone = alone(&self.data_root, &format!("runner-bench-{}", slug.to_string().replace('/', "_")))
+        .map_err(|why| Unsent::Held(why.to_string()))?;
+
+      Cleared::start(&cleared[0], &main.origin).map_err(pushed)?
+    };
+    let mean = mean_seconds(&past).unwrap_or_default();
+    let limit = Duration::from_secs_f64((mean * 3.0).max(RUNNERS.send.least_limit_seconds as f64));
+
+    Ok(Some((
+      github,
+      Sent {
+        slug,
+        commit,
+        plan,
+        limit,
+        _seats: seats,
+        _uploaded: uploaded,
+      },
+    )))
+  }
+
+  // Whether the runners' binary of the live testbed release stands; its build is started where it does not.
+  #[allow(clippy::too_many_arguments)]
+  fn built(
+    &self,
+    race: &Race,
+    runtime: &Runtime,
+    github: &Github,
+    testbed: &Slug,
+    release: &Path,
+    (origin, planned, tools): (&str, &PlanTestbed, &super::PlanTools),
+    screen: &Screen,
+    from: &Tree,
+  ) -> Result<bool, Unsent> {
+    let (tag, commit) = (tag(&planned.commit), &planned.commit);
+
+    // The testbed's trees are read only where a build has to be asked for.
+    if unless_settled(runtime, race, github.release_asset(testbed, &tag, BINARY_ASSET))?? {
+      return Ok(true);
+    }
+
+    let repositories = trees(release, &self.home)?;
+    let snapshots = repositories
+      .iter()
+      .map(|tree| git_line(&tree.top, &["rev-parse", "HEAD"]))
+      .collect::<Result<Vec<String>, String>>()?;
+    let placed = repositories
+      .iter()
+      .zip(snapshots)
+      .map(|(tree, commit)| {
+        let slug = Slug::of(&tree.origin).ok_or_else(|| RUNNERS.words.elsewhere.clone())?;
+
+        Ok(PlanRepository {
+          url: slug.url(),
+          commit,
+          at: tree.at.clone(),
+        })
+      })
+      .collect::<Result<Vec<_>, String>>()?;
+    let plan = Plan {
+      testbed: PlanTestbed {
+        commit: planned.commit.clone(),
+        release: planned.release.clone(),
+      },
+      main: repositories[0].at.clone(),
+      repositories: placed,
+      cache: String::new(),
+      tools: super::PlanTools {
+        rust: tools.rust.clone(),
+        bun: tools.bun.clone(),
+      },
+      programs: Vec::new(),
+      jobs: Vec::new(),
+    };
+    let text = serde_json::to_string(&plan).map_err(|why| why.to_string())?;
+    let found = screen.read_plan(&text, &repositories[0].allowed);
+
+    if !found.is_empty() {
+      return Err(Unsent::Held(found.join("; ")));
+    }
+
+    let asked = released(github, testbed, commit, &self.data_root, (&from.top, origin, &text));
+
+    runtime.block_on(asked).map_err(|unbuilt| match unbuilt {
+      Unbuilt::Github(fault) => fault.into(),
+      Unbuilt::Push(why) => Unsent::Rest(None, why),
+    })
+  }
+}
+
+// What GitHub answers, given up once the run is settled.
+fn unless_settled<T>(runtime: &Runtime, race: &Race, asked: impl Future<Output = T>) -> Result<T, Unsent> {
+  runtime.block_on(async {
+    let settled = async {
+      while race.side().is_none() {
+        tokio::time::sleep(Stop::look_every()).await;
+      }
+    };
+
+    tokio::select! {
+      answered = asked => Ok(answered),
+      () = settled => Err(Unsent::Held(String::new())),
+    }
+  })
+}
+
+// The words with a `--since` naming a revision here replaced by the commit it names.
+fn pinned(words: &[String], checkout: &Path) -> Vec<String> {
+  let commit = |rev: &str| {
+    git_line(checkout, &["rev-parse", "--verify", &format!("{rev}^{{commit}}")])
+      .unwrap_or_else(|_| rev.to_owned())
+  };
+  let mut after_since = false;
+
+  words
+    .iter()
+    .map(|word| {
+      if std::mem::replace(&mut after_since, word == "--since") {
+        return commit(word);
+      }
+
+      word
+        .strip_prefix("--since=")
+        .map_or_else(|| word.clone(), |rev| format!("--since={}", commit(rev)))
+    })
+    .collect()
+}
+
+// The revision the words are compared since, where they name one.
+fn since(words: &[String]) -> Option<String> {
+  words.iter().enumerate().find_map(|(at, word)| {
+    if word == "--since" {
+      words.get(at + 1).cloned()
+    } else {
+      word.strip_prefix("--since=").map(str::to_owned)
+    }
+  })
+}
+
+// What following a run there came to.
+enum Lost {
+  Quiet(String),
+  Rest(Option<Slug>, String, u64),
+}
+
+impl From<Fault> for Lost {
+  fn from(fault: Fault) -> Self {
+    match fault {
+      Fault::Refused(403 | 429) => Self::Rest(None, fault.to_string(), RUNNERS.send.rest_seconds),
+      _ => Self::Quiet(fault.to_string()),
+    }
+  }
+}
+
+impl RunnerPlacement {
+  // The run there looked at until every job is at its command and then until it ends.
+  fn followed(
+    &self,
+    at: usize,
+    ask: &PlaceAsk<'_>,
+    race: &Race,
+    runtime: &Runtime,
+    github: &Github,
+    sent: &Sent,
+  ) -> Raced {
+    let began = Instant::now();
+    let mut found = None;
+
+    let run = loop {
+      if race.side().is_some() {
+        self.called_off(runtime, github, sent, found);
+        return Raced::Stayed;
+      }
+
+      match runtime.block_on(self.started(github, sent)) {
+        Ok((run, at_command)) => {
+          found = run.as_ref().map(|run| run.id);
+
+          if at_command && let Some(run) = run {
+            break run;
+          }
+
+          if run.is_some_and(|run| run.status == "completed") {
+            eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &RUNNERS.words.ended_early)]));
+            return Raced::Stayed;
+          }
+        }
+        Err(Lost::Rest(repository, why, seconds)) => {
+          self.rest(repository.as_ref(), &why, seconds);
+          self.called_off(runtime, github, sent, found);
+          return Raced::Stayed;
+        }
+        Err(Lost::Quiet(_)) => {}
+      }
+
+      if began.elapsed() >= self.start_limit {
+        let seconds = self.start_limit.as_secs().to_string();
+
+        self.rest(
+          None,
+          &fill_marks(&RUNNERS.words.slow_start, &[("seconds", &seconds)]),
+          RUNNERS.send.rest_seconds,
+        );
+        self.called_off(runtime, github, sent, found);
+        return Raced::Stayed;
+      }
+
+      std::thread::sleep(self.look);
+    };
+
+    if !race.claim(Side::There(at)) {
+      self.called_off(runtime, github, sent, Some(run.id));
+      return Raced::Stayed;
+    }
+
+    eprintln!("{}", fill_marks(&RUNNERS.words.sent, &[("url", &run.html_url)]));
+
+    let checkout =
+      git_line(&ask.cwd, &["rev-parse", "--show-toplevel"]).map_or_else(|_| ask.cwd.clone(), PathBuf::from);
+    // The entry in the line names the run there, for whoever reads the line.
+    let placed = PlacedRun::stand(ask, &checkout, &format!("GitHub {}", run.html_url));
+
+    placed.turn_came();
+
+    let heard = AtomicU64::new(0);
+    let came = standing("GitHub", &heard, &|| true, || self.ended(runtime, github, sent, run.id));
+
+    match came {
+      Ok((code, output)) => {
+        let mut stdout = std::io::stdout().lock();
+        let _ = stdout.write_all(output.as_bytes()).and_then(|()| stdout.flush());
+
+        Raced::Ended(code)
+      }
+      Err(lost) => {
+        let why = match lost {
+          Lost::Quiet(why) => why,
+          Lost::Rest(repository, why, seconds) => {
+            self.rest(repository.as_ref(), &why, seconds);
+            why
+          }
+        };
+
+        eprintln!("{}", fill_marks(&RUNNERS.words.lost, &[("why", &why)]));
+        Raced::Broken
+      }
+    }
+  }
+
+  // The run of the push where GitHub lists it, and whether every job is at its command.
+  async fn started(&self, github: &Github, sent: &Sent) -> Result<(Option<Run>, bool), Lost> {
+    let found = github.run_of(&sent.slug, &sent.commit, BENCH_BRANCH, BENCH_WORKFLOW_PATH).await?;
+    let Some(run) = found else { return Ok((None, false)) };
+    let jobs = github.jobs(&sent.slug, run.id).await?;
+    let at_command = (0..sent.plan.jobs.len()).all(|index| {
+      let name = format!("bench {index}");
+
+      jobs.iter().any(|job| {
+        job.name == name
+          && job.steps.iter().any(|step| {
+            step.name == "run"
+              && ["in_progress", "completed"].contains(&step.status.as_str())
+              && step.conclusion.as_deref() != Some("skipped")
+          })
+      })
+    });
+
+    Ok((Some(run), at_command))
+  }
+
+  // A run no longer wanted, cancelled; one GitHub does not list yet is looked for a few times.
+  fn called_off(&self, runtime: &Runtime, github: &Github, sent: &Sent, run: Option<u64>) {
+    let listed = run.or_else(|| {
+      (0..RUNNERS.send.cancel_looks).find_map(|_| {
+        std::thread::sleep(self.look);
+
+        let asked = github.run_of(&sent.slug, &sent.commit, BENCH_BRANCH, BENCH_WORKFLOW_PATH);
+
+        runtime.block_on(asked).ok().flatten().map(|run| run.id)
+      })
+    });
+
+    if let Some(run) = listed
+      && let Err(why) = runtime.block_on(github.cancel(&sent.slug, run))
+    {
+      eprintln!("{why}");
+    }
+  }
+
+  // The claimed run waited for to its end, and its code and output, shares in their order.
+  fn ended(&self, runtime: &Runtime, github: &Github, sent: &Sent, run: u64) -> Result<(u8, String), Lost> {
+    let claimed = Instant::now();
+    let overdue = || {
+      let seconds = sent.limit.as_secs().to_string();
+
+      Lost::Quiet(fill_marks(&RUNNERS.words.overdue, &[("seconds", &seconds)]))
+    };
+
+    loop {
+      match runtime.block_on(github.run(&sent.slug, run)) {
+        Ok(found) if found.status == "completed" => break,
+        Ok(_) | Err(Fault::Unreached(_)) => {}
+        Err(fault) => {
+          let _ = runtime.block_on(github.cancel(&sent.slug, run));
+
+          return Err(fault.into());
+        }
+      }
+
+      if claimed.elapsed() >= sent.limit {
+        let _ = runtime.block_on(github.cancel(&sent.slug, run));
+
+        return Err(overdue());
+      }
+
+      std::thread::sleep(self.look);
+    }
+
+    runtime.block_on(self.results(github, sent, run))
+  }
+
+  // A job's code stands where its result is of the commits, share and testbed the plan sent.
+  async fn results(&self, github: &Github, sent: &Sent, run: u64) -> Result<(u8, String), Lost> {
+    let artifacts = github.artifacts(&sent.slug, run).await?;
+    let commits: Vec<(String, String)> =
+      sent.plan.repositories.iter().map(|one| (one.at.clone(), one.commit.clone())).collect();
+    let mut output = String::new();
+    let mut code = 0;
+
+    for (index, job) in sent.plan.jobs.iter().enumerate() {
+      let name = format!("result-{index}");
+      let partial = || Lost::Quiet(RUNNERS.words.incomplete.clone());
+      let artifact = artifacts.iter().find(|one| one.name == name).ok_or_else(partial)?;
+      let (result, said) = github.result(&sent.slug, artifact.id).await?;
+
+      if result.lacks_program {
+        let why = result.why.unwrap_or_else(|| RUNNERS.words.lacking.clone());
+
+        return Err(Lost::Rest(Some(sent.slug.clone()), why, RUNNERS.send.unfit_rest_seconds));
+      }
+
+      let ours = result.share == job.share
+        && result.commits == commits
+        && result.testbed == sent.plan.testbed.commit;
+      let ran = result.code.filter(|_| result.ran && ours).ok_or_else(|| {
+        Lost::Quiet(result.why.clone().unwrap_or_else(|| RUNNERS.words.incomplete.clone()))
+      })?;
+
+      output.push_str(&said);
+
+      if code == 0 {
+        code = u8::try_from(ran).unwrap_or(1);
+      }
+    }
+
+    for artifact in &artifacts {
+      if let Err(why) = github.remove_artifact(&sent.slug, artifact.id).await {
+        eprintln!("{why}");
+      }
+    }
+
+    Ok((code, output))
+  }
+}

@@ -34,7 +34,7 @@ pub struct Plan {
   /// The `at` of the repository each command runs in.
   pub main: String,
   /// The key of the dependency cache.
-  pub cache_key: String,
+  pub cache: String,
   pub tools: PlanTools,
   /// Programs a job needs on the runner.
   #[serde(default)]
@@ -82,6 +82,9 @@ pub struct PlanJob {
 pub struct JobResult {
   /// Whether the command ran to its own end; a runner unfit for it says why instead.
   pub ran: bool,
+  /// The runner is unfit for want of a program, which holds for every run of this repository.
+  #[serde(default)]
+  pub lacks_program: bool,
   pub code: Option<i32>,
   pub why: Option<String>,
   pub share: Option<String>,
@@ -125,9 +128,11 @@ pub fn runner(args: &RunnerArgs) -> u8 {
   }
 
   let began = Instant::now();
+  let lacks_program = plan.programs.iter().any(|program| on_path(program).is_none());
   let unfit = fitness(&plan, &bench).and_then(|()| place(&plan, &bench));
   let mut result = JobResult {
     ran: false,
+    lacks_program,
     code: None,
     why: unfit.err(),
     share: job.share.clone(),

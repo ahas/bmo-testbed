@@ -1482,26 +1482,7 @@ impl MachinePlacement {
   // The words that run `ask` there: a verb of this binary, the suite's, as the same verb of the testbed there,
   // anything else as a run of its own there.
   fn far_words(&self, ask: &PlaceAsk<'_>) -> Vec<String> {
-    let mut words = vec![self.settings.testbed.clone()];
-
-    if ask.command.first().is_some_and(|first| first == BINARY) {
-      words.extend(ask.command.iter().skip(1).cloned());
-      return words;
-    }
-
-    words.push("run".to_owned());
-
-    if ask.lane == Lane::Narrow {
-      words.push("--narrow".to_owned());
-    }
-
-    if let Some(adapter) = ask.adapter {
-      words.extend(["--adapter".to_owned(), adapter.to_owned()]);
-    }
-
-    words.push("--".to_owned());
-    words.extend(ask.command.iter().cloned());
-    words
+    words_there(&self.settings.testbed, ask)
   }
 
   // The words run in the bench: the code they ended with there, or none where the connection broke under them,
@@ -1673,4 +1654,29 @@ pub fn path_from(from: &str, to: &str) -> String {
     .collect();
 
   if parts.is_empty() { ".".to_owned() } else { parts.join("/") }
+}
+
+// The words the testbed named `testbed` somewhere else runs the run by: its own verb, or `run` around the
+// command of another program.
+fn words_there(testbed: &str, ask: &PlaceAsk<'_>) -> Vec<String> {
+  let mut words = vec![testbed.to_owned()];
+
+  if ask.command.first().is_some_and(|first| first == BINARY) {
+    words.extend(ask.command.iter().skip(1).cloned());
+    return words;
+  }
+
+  words.push("run".to_owned());
+
+  if ask.lane == Lane::Narrow {
+    words.push("--narrow".to_owned());
+  }
+
+  if let Some(adapter) = ask.adapter {
+    words.extend(["--adapter".to_owned(), adapter.to_owned()]);
+  }
+
+  words.push("--".to_owned());
+  words.extend(ask.command.iter().cloned());
+  words
 }
