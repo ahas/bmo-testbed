@@ -1,6 +1,7 @@
 //! The machine's memory and the seats (docs/testbed.md, 「Memory」): what a command holding a seat takes,
 //! its peak measured while it holds it, kept by its repository, folder and command and read back as what its next run
-//! is expected to take; and whether the machine can start one more beside what the running ones still have to
+//! is expected to take, lowered to what it took once its tests had started as soon as they start again; and
+//! whether the machine can start one more beside what the running ones still have to
 //! take.
 
 use std::collections::BTreeMap;
@@ -12,10 +13,11 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::command_record::{CommandKey, keep_record};
+use crate::languages::LANGUAGES;
 use crate::memory::{CGROUP_ROOT, machine_available_bytes, proc_number};
 use crate::over_line::{moved_into, wide_full};
 use crate::policy::lanes::LANES;
-use crate::queue::{QueueTicket, queue_tickets};
+use crate::queue::{QueueTicket, queue_tickets, reword_ticket};
 use crate::turn::{Env, Lane, Line, TurnEntry, descendants_of, lane_seats_held, lines, seat_free_bytes};
 
 /// The file keeping the last peaks of one command in one folder of a repository, whatever checkout it ran in.
@@ -30,9 +32,20 @@ impl PeakRecord {
     CommandKey::of(env, checkout, command).map(|key| Self::keyed(&key))
   }
 
+  /// The record of the peaks `command` run in `checkout` was seen to hold from the start of its tests on.
+  pub fn of_tests(env: &Env, checkout: &str, command: &str) -> Option<Self> {
+    CommandKey::of(env, checkout, command).map(|key| Self::keyed_tests(&key))
+  }
+
   pub(crate) fn keyed(key: &CommandKey) -> Self {
     Self {
       file: key.file_in("memory-peaks"),
+    }
+  }
+
+  pub(crate) fn keyed_tests(key: &CommandKey) -> Self {
+    Self {
+      file: key.file_in("test-peaks"),
     }
   }
 
@@ -64,7 +77,15 @@ impl PeakRecord {
 // The seats this process holds now.
 static SEATS_HELD: AtomicUsize = AtomicUsize::new(0);
 
-/// One seat's measuring, from the seat taken until it is dropped, when the peak seen is kept. It counts the
+/// What one seat's measuring keeps: the peaks of the whole run and of its tests, and the seat's ticket where
+/// its expectation is lowered once the tests start.
+pub(crate) struct Records {
+  pub whole: PeakRecord,
+  pub tests: PeakRecord,
+  pub lowered: Option<PathBuf>,
+}
+
+/// One seat's measuring, from the seat taken until it is dropped, when the peaks seen are kept. It counts the
 /// seat among this process's own whether or not there is a record to keep.
 pub(crate) struct Measuring {
   watch: Option<(mpsc::Sender<()>, JoinHandle<()>)>,
@@ -74,33 +95,16 @@ pub(crate) struct Measuring {
 
 impl Measuring {
   /// Started on the thread that took the seat, which starts the command.
-  pub(crate) fn start(record: Option<PeakRecord>) -> Self {
+  pub(crate) fn start(records: Option<Records>) -> Self {
     SEATS_HELD.fetch_add(1, Ordering::Relaxed);
 
     // SAFETY: asks for the calling thread's own number.
     let thread = unsafe { libc::gettid() };
     let peak = Arc::new(AtomicU64::new(0));
-    let watch = record.map(|record| {
+    let watch = records.map(|records| {
       let seen = Arc::clone(&peak);
       let (stop, stopped) = mpsc::channel::<()>();
-      let watcher = std::thread::spawn(move || {
-        let look = Duration::from_secs(LANES.memory_gate.look_seconds);
-        loop {
-          let ended = stopped.recv_timeout(look) != Err(RecvTimeoutError::Timeout);
-
-          seen.fetch_max(held_bytes(thread).unwrap_or(0), Ordering::Relaxed);
-
-          if ended {
-            break;
-          }
-        }
-
-        let peak = seen.load(Ordering::Relaxed);
-
-        if peak > 0 {
-          record.keep(peak);
-        }
-      });
+      let watcher = std::thread::spawn(move || watch_seat(thread, &records, &seen, &stopped));
 
       (stop, watcher)
     });
@@ -126,15 +130,81 @@ impl Drop for Measuring {
   }
 }
 
-// What the seat taken on `thread` holds now: this process's whole tree where it holds one seat, and only what
-// that thread started where it holds more. None while no command stands under it.
-fn held_bytes(thread: libc::pid_t) -> Option<u64> {
+// Looks at what the seat taken on `thread` holds until told to stop, then keeps the peaks seen. The tests once
+// seen are taken to run to the end, so a build after them counts into their peak.
+fn watch_seat(thread: libc::pid_t, records: &Records, seen: &AtomicU64, stopped: &mpsc::Receiver<()>) {
+  let look = Duration::from_secs(LANES.memory_gate.look_seconds);
+  let mut test_peak = None;
+
+  loop {
+    let ended = stopped.recv_timeout(look) != Err(RecvTimeoutError::Timeout);
+    let (below, held) = held_processes(thread);
+    let held = held.unwrap_or(0);
+
+    if test_peak.is_none() && below.into_iter().any(runs_tests) {
+      test_peak = Some(0);
+
+      if let Some(ticket) = &records.lowered
+        && let Some(expected) = records.tests.expected_bytes()
+      {
+        lower_expected(ticket, expected);
+      }
+    }
+
+    test_peak = test_peak.map(|peak: u64| peak.max(held));
+    // Last, so a peak told means the look that saw it has settled the ticket.
+    seen.fetch_max(held, Ordering::Relaxed);
+
+    if ended {
+      break;
+    }
+  }
+
+  for (record, peak) in [(&records.whole, Some(seen.load(Ordering::Relaxed))), (&records.tests, test_peak)]
+  {
+    if let Some(peak) = peak.filter(|peak| *peak > 0) {
+      record.keep(peak);
+    }
+  }
+}
+
+// The processes of the seat taken on `thread` and what they hold now: this process's whole tree where it holds
+// one seat, and only what that thread started where it holds more. No bytes while no command stands under it.
+fn held_processes(thread: libc::pid_t) -> (Vec<i64>, Option<u64>) {
   let me = i64::from(std::process::id());
   let alone = SEATS_HELD.load(Ordering::Relaxed) <= 1;
   let below = if alone { descendants_of(me) } else { started_by(me, thread) };
-  let under: u64 = below.into_iter().map(|pid| process_bytes(pid, &HELD_FIELDS)).sum();
+  let under: u64 = below.iter().map(|pid| process_bytes(*pid, &HELD_FIELDS)).sum();
+  let held = (under > 0).then(|| under + if alone { process_bytes(me, &HELD_FIELDS) } else { 0 });
 
-  (under > 0).then(|| under + if alone { process_bytes(me, &HELD_FIELDS) } else { 0 })
+  (below, held)
+}
+
+// Whether a language reads the process as running tests; one gone or not ours to read runs none.
+fn runs_tests(pid: i64) -> bool {
+  let process = PathBuf::from(format!("/proc/{pid}"));
+  let Ok(program) = std::fs::read_link(process.join("exe")) else { return false };
+  let words: Vec<String> = std::fs::read(process.join("cmdline"))
+    .unwrap_or_default()
+    .split(|byte| *byte == 0)
+    .map(|word| String::from_utf8_lossy(word).into_owned())
+    .collect();
+
+  LANGUAGES.iter().any(|language| language.runs_tests(&program, &words))
+}
+
+// A seated ticket's expectation brought down to `bytes` where it stands above; one that does not read is left.
+fn lower_expected(ticket: &Path, bytes: u64) {
+  let entry = std::fs::read_to_string(ticket)
+    .ok()
+    .and_then(|text| serde_json::from_str::<TurnEntry>(text.lines().next()?).ok());
+  let Some(mut entry) = entry else { return };
+
+  entry.expected_bytes = entry.expected_bytes.map(|expected| expected.min(bytes));
+
+  if let Ok(words) = serde_json::to_string(&entry) {
+    reword_ticket(ticket, &words);
+  }
 }
 
 // The processes a thread of `pid` started, and every process under them.

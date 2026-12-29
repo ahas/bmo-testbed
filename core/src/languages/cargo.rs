@@ -209,6 +209,17 @@ impl Language for Cargo {
     })
   }
 
+  // Cargo builds a test binary into a `deps` folder, named by its target and the unit's hash of 16 hex digits.
+  fn runs_tests(&self, program: &Path, _: &[String]) -> bool {
+    let in_deps = program.parent().and_then(Path::file_name).is_some_and(|folder| folder == "deps");
+    let hashed = program
+      .file_name()
+      .and_then(|name| name.to_str()?.rsplit_once('-'))
+      .is_some_and(|(_, hash)| hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+
+    in_deps && hashed
+  }
+
   // A test binary ends its output on the harness's `test result:` line; the tests it failed are the ones
   // whose own result line said so above it.
   fn failed_tests(&self, output: &str) -> Option<Vec<String>> {

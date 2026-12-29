@@ -156,6 +156,11 @@ pub trait Language: Sync {
   fn test_progress(&self, _line: &str) -> Option<TestProgress> {
     None
   }
+  /// Whether a running process, by its program's path and its command's words, is its runner running tests
+  /// already built; false for a language whose processes say so of none.
+  fn runs_tests(&self, _program: &Path, _words: &[String]) -> bool {
+    false
+  }
   /// The test files its runner's output names as holding a failed test, each once and as the output writes
   /// it; none where the output holds a failure it gives no file, so that running only the files named would
   /// leave a failure out, and none for a language whose runner names no files.

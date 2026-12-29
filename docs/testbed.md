@@ -393,9 +393,9 @@ flowchart TD
   holds the gate's lock, `bmo-testbed-gate.lock` beside the wide lane's first seat, so no two waiters count the
   same memory as free. A waiter that finds it held looks again at its next look; a deployment never takes it.
 - **What the running commands still have to take** is summed by holding process: what its seats' commands
-  are expected to take, a command never measured taken as `seat_free_gigabytes`, less the anonymous memory
-  its tree holds resident, and never less than nothing. Swapped out memory is wanted back, so it is still
-  to take.
+  are expected to take as their tickets say, a command never measured taken as `seat_free_gigabytes`, less the
+  anonymous memory its tree holds resident, and never less than nothing. Swapped out memory is wanted back, so
+  it is still to take.
 - **`BMO_TESTBED_SEAT_FREE_GB` names another amount** than `seat_free_gigabytes` for a machine or a test.
   A reading the machine does not give keeps nobody out. A turn handed a lock of its own reads that lock's
   queue alone.
@@ -418,6 +418,11 @@ flowchart TD
   several seats. The largest sum is its peak, kept by repository, folder and command under the data root's
   `testbed/memory-peaks/`, the last ten; the largest of them is what its next run is expected to take, and
   stands on its ticket as it waits.
+- **A command's expectation drops once its tests start.** The first look that finds a process under the holder
+  running tests (「Languages」) begins a second peak, taken to the end of the run and kept the same way under
+  `testbed/test-peaks/`. That look lowers the seat's ticket to the largest of the second peaks kept before,
+  where that is below what the ticket says, so the build's share is no longer counted as still to take. A
+  command whose tests were never measured keeps its expectation, as does a short command.
 - **A command the kernel killed for want of memory runs again,** at most four runs in all: before each
   further run the testbed waits at least thirty seconds, then until six gigabytes are free, however long
   that takes, saying every minute that it still waits. The Cargo
@@ -689,6 +694,8 @@ flowchart TD
     browser file (`docs/suite.md`, 「How long a unit and a test may run」);
   - for a language whose runner says, while a test runs, that the test has been running long, that line
     read as the test and how long it had run, and its result line read as the test ended;
+  - for a language that runs tests, whether a running process, by its program's path and its words, is its
+    runner running tests already built (「Memory」);
   - for a language whose runner names, in its output, the test files that held a failed test, those
     files, and for one whose runner ends its output on a result of its own, the tests that result names
     as failed, none where no result stands, with the words that run only those tests, each matched by

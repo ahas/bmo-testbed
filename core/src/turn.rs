@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command_record::CommandKey;
 use crate::languages::{FrontEnd, LANGUAGES, front_end_of};
-use crate::memory_gate::{Caller, Measuring, PeakRecord, Verdict};
+use crate::memory_gate::{Caller, Measuring, PeakRecord, Records, Verdict};
 use crate::memory_held::{Stall, Telling};
 use crate::over_line::Seat;
 use crate::placement::PLACED_VARIABLE;
@@ -1095,6 +1095,13 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     };
   }
 
+  // A short command's seat may move to the over line, so its ticket is left as it was taken.
+  let records = key.as_ref().map(|key| Records {
+    whole: PeakRecord::keyed(key),
+    tests: PeakRecord::keyed_tests(key),
+    lowered: (!short).then(|| taken.ticket().to_path_buf()),
+  });
+
   TestbedTurn::Own {
     waited_seconds,
     held: Holding {
@@ -1107,7 +1114,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
         .map(|key| Box::new(Timing::start(TurnRuns::keyed(key), waited_seconds, short))),
       _place: places
         .map(|places| Chain::start(places, asked, inherited.map_or(0.0, |place| place.ran_seconds))),
-      measuring: Measuring::start(key.as_ref().map(PeakRecord::keyed)),
+      measuring: Measuring::start(records),
       seat: if short {
         let limit = env
           .get(OVERRUN_VARIABLE)

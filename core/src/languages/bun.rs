@@ -96,6 +96,10 @@ pub(crate) fn browser_path(path: &str) -> bool {
 }
 
 impl Language for Bun {
+  fn runs_tests(&self, _: &Path, words: &[String]) -> bool {
+    test_words(words).is_some()
+  }
+
   fn name(&self) -> &'static str {
     "bun"
   }

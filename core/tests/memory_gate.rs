@@ -14,7 +14,7 @@ use bmo_testbed_core::memory_gate::{
 use bmo_testbed_core::memory_held::{Holder, Stall, holders};
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::own_process_mark;
-use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_core::queue::{QueueTicket, now_ms, queue_tickets};
 use bmo_testbed_core::turn::{
   Env, Lane, OVERRUN_VARIABLE, SEAT_FREE_VARIABLE, SEATS_VARIABLE, TestbedTurn, TurnAsk, TurnEntry,
   over_lock_path, read_queue, take_turn,
@@ -140,6 +140,76 @@ fn a_seat_let_go_keeps_its_command_s_peak_and_the_next_ticket_carries_it() {
 }
 
 const GB: u64 = 1 << 30;
+
+#[test]
+fn a_seat_let_go_keeps_the_peak_seen_since_its_tests_started() {
+  let dir = tempfile::tempdir().unwrap();
+  let env = env_in(dir.path());
+  let checkout = checkout(dir.path(), "one");
+  let first = turn(&dir.path().join("testbed.lock"), env.clone(), &checkout);
+  let mut child = holding_memory();
+
+  drop(first);
+  child.kill().unwrap();
+  child.wait().unwrap();
+
+  let kept = PeakRecord::of_tests(&env, &checkout, "a check").unwrap().expected_bytes();
+
+  assert!(kept.is_some_and(|bytes| bytes >= HELD_BYTES), "{kept:?}");
+}
+
+// The seated ticket of the one seat at `lock`, and what it expects its command to take.
+fn seated(lock: &Path) -> (QueueTicket, Option<u64>) {
+  let ticket = queue_tickets(lock).into_iter().find(|ticket| ticket.seated).unwrap();
+  let entry: TurnEntry = serde_json::from_str(&ticket.holder).unwrap();
+
+  (ticket, entry.expected_bytes)
+}
+
+// A command expected to take 8 GB whose tests start while it holds its seat, having taken `tests` once they had
+// started before: what its ticket expects after the look that saw them.
+fn expected_once_tests_run(tests: Option<u64>) -> Option<u64> {
+  let dir = tempfile::tempdir().unwrap();
+  let env = env_in(dir.path());
+  let lock = dir.path().join("testbed.lock");
+  let checkout = checkout(dir.path(), "one");
+
+  PeakRecord::of(&env, &checkout, "a check").unwrap().keep(8 * GB);
+
+  if let Some(bytes) = tests {
+    PeakRecord::of_tests(&env, &checkout, "a check").unwrap().keep(bytes);
+  }
+
+  let first = turn(&lock, env, &checkout);
+
+  assert_eq!(seated(&lock).1, Some(8 * GB));
+
+  let mut child = holding_memory();
+  let began = Instant::now();
+
+  // A peak told means a look has seen the child and settled the ticket.
+  while first.peak_bytes().is_none() {
+    assert!(began.elapsed() < Duration::from_secs(10), "waited too long for a look");
+    std::thread::sleep(Duration::from_millis(50));
+  }
+
+  let (_, expected) = seated(&lock);
+
+  child.kill().unwrap();
+  child.wait().unwrap();
+  drop(first);
+  expected
+}
+
+#[test]
+fn tests_starting_lower_the_seated_ticket_to_what_they_took_before() {
+  assert_eq!(expected_once_tests_run(Some(GB)), Some(GB));
+}
+
+#[test]
+fn tests_never_measured_leave_the_expectation() {
+  assert_eq!(expected_once_tests_run(None), Some(8 * GB));
+}
 
 // Readings every rule of which lets the command start.
 fn calm() -> Readings {

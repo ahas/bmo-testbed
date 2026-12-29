@@ -752,3 +752,29 @@ fn a_run_of_named_test_files_or_a_filtered_cargo_test_runs_chosen_tests() {
     assert!(!narrows(whole), "{whole:?}");
   }
 }
+
+#[test]
+fn a_built_test_binary_and_a_bun_test_are_read_as_tests_running() {
+  let runs = |program: &str, command: &[&str]| {
+    LANGUAGES
+      .iter()
+      .any(|language| language.runs_tests(Path::new(program), &words(command)))
+  };
+  let test_binary = "/build/target/debug/deps/memory_gate-0123456789abcdef";
+
+  assert!(runs(test_binary, &[test_binary]));
+  assert!(runs("/tools/bin/bun", &["bun", "test", "one.test.ts"]));
+
+  for (program, command) in [
+    (
+      "/build/target/debug/build/sample-0123456789abcdef/build-script-build",
+      "build-script-build",
+    ),
+    ("/toolchains/stable/bin/rustc", "rustc"),
+    ("/build/target/debug/sample", "sample"),
+  ] {
+    assert!(!runs(program, &[command]), "{program}");
+  }
+
+  assert!(!runs("/tools/bin/bun", &["bun", "run", "check"]));
+}

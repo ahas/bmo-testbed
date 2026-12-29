@@ -428,6 +428,11 @@ impl HeldSeats {
   pub fn seat(&self) -> &Path {
     &self.seat
   }
+
+  /// The ticket the seat is counted by, standing while it is held.
+  pub(crate) fn ticket(&self) -> &Path {
+    &self.ticket
+  }
 }
 
 impl Drop for HeldSeats {
@@ -450,7 +455,7 @@ fn enter_gate(gate: Option<&Path>) -> Option<Option<File>> {
 }
 
 // A ticket's words replaced, the marks under them kept.
-fn reword_ticket(ticket: &Path, words: &str) {
+pub(crate) fn reword_ticket(ticket: &Path, words: &str) {
   let Ok(text) = std::fs::read_to_string(ticket) else { return };
   let marks = text.find('\n').map_or("", |at| &text[at..]);
   let _ = stand_ticket(ticket, &format!("{words}{marks}"));
