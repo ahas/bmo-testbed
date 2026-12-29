@@ -1,6 +1,7 @@
 //! A second run of a failed step goes back to the machine its first ran on, into the bench as that run left it
 //! (docs/boundary.md, 「Placement」). Where that machine cannot take it, it goes by the order without it.
 
+use std::sync::atomic::AtomicU64;
 use std::time::Instant;
 
 use bmo_testbed_core::placement::{EndedThere, PlaceAsk, PlacedRun, Placement as _};
@@ -10,7 +11,7 @@ use bmo_testbed_core::turn::{Race, Side};
 use bmo_testbed_suite::crates::missing_programs;
 
 use super::mover::{Sending, checkout_of, record_sent};
-use super::{Laying, MachinePlacement, Ordered, PlacedMachines, Raced};
+use super::{Laying, MachinePlacement, Ordered, PlacedMachines, Raced, standing};
 
 impl PlacedMachines {
   // The run asked to go back on `back`, a placed machine's name or the orders' word for this one.
@@ -82,7 +83,10 @@ impl PlacedMachines {
     let race = Race::default();
     let started = Instant::now();
     let placed = PlacedRun::stand(ask, &checkout_of(&ask.cwd), machine.settings.label());
-    let went = machine.sent(at, &sending, &race, &placed);
+    // No line of this machine speaks for a run waiting there alone, and a silent step is ended as hung.
+    let went = standing(machine.settings.label(), &AtomicU64::new(0), &|| race.side().is_none(), || {
+      machine.sent(at, &sending, &race, &placed)
+    });
 
     if went == Raced::Stayed || race.side() != Some(Side::There(at)) {
       return None;

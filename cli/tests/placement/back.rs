@@ -1,7 +1,7 @@
 //! A second run of a failed step: it goes back to the machine its first ran on, into the bench as that run left
 //! it, and by the order only where that machine cannot take it.
 
-use super::order::{Both, far_apart};
+use super::order::{Both, far_apart, holding};
 use super::*;
 
 fn order(both: &Both, names: &str) {
@@ -105,6 +105,46 @@ fn a_run_sent_straight_to_a_placed_machine_writes_its_line_with_no_wait() {
 
   assert_eq!(times.len(), 1, "{times:?}");
   assert_eq!((times[0].machine.as_deref(), times[0].waited_seconds), (Some("machine-2"), 0.0));
+}
+
+#[test]
+fn a_second_run_waiting_for_the_machine_it_goes_back_to_says_so_and_waits_there() {
+  let both = Both::new([&LANES.placed.here, "machine-2"], &far());
+  let far_seat = holding(&both.far_lock(), Lane::Wide);
+  let mut run =
+    testbed(&both.repo, &both.dir, &["run", "--adapter", "plain", "--", "sh", "-c", &both.marking()])
+      .env("HOME", &both.dir)
+      .env("BMO_TESTBED_SEATS", "1")
+      .env(STANDING_VARIABLE, "50")
+      .env(BACK_ON_VARIABLE, "machine-2")
+      .spawn()
+      .expect("the binary starts");
+  let errors = run.stderr.take().unwrap();
+  let (heard, lines) = std::sync::mpsc::channel::<String>();
+  let reading = std::thread::spawn(move || {
+    for line in std::io::BufRead::lines(std::io::BufReader::new(errors)).map_while(Result::ok) {
+      let _ = heard.send(line);
+    }
+  });
+  let waiting = fill_marks(
+    LANES.placed.still_running.split("{seconds}").next().unwrap(),
+    &[("machine", "machine-2")],
+  );
+
+  // Said while the seat there is still held, though one here is free.
+  while !lines
+    .recv_timeout(Duration::from_secs(60))
+    .expect("a line while it waits")
+    .starts_with(&waiting)
+  {}
+
+  assert_eq!(both.ran_lines(), 0);
+  drop(far_seat);
+
+  let done = finished(run);
+
+  reading.join().unwrap();
+  assert_eq!((done.code, both.ran_lines()), (0, 1), "{}", done.out);
 }
 
 // What an open file of the checkout became on the bench is left as the first run laid it, the setup not run
