@@ -563,7 +563,7 @@ fn run_held(
     Ok(share) => share,
     Err(why) => {
       say(&why);
-      return (2, Vec::new());
+      return (2, Vec::new(), Vec::new());
     }
   };
   let limits = fence_limits(test.memory_gb, env.get("BMO_SUITE_MEMORY_GB").map(String::as_str));
