@@ -1,0 +1,169 @@
+//! Several placed machines together: every one asked at once, the ones that are down, loaded or short of disk
+//! passed over alone, the run going once to one that takes it, waiting in the last line where none does, and the
+//! least full chosen where the placement is even.
+
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Far {
+  Takes,
+  Down,
+  Hung,
+  Loaded,
+  LowDisk,
+  Full,
+}
+
+// A stand-in `ssh` on a far side of its own, `case` answering the lines it names before any runs there.
+fn far_ssh(dir: &Path, name: &str, case: &str) -> String {
+  let ssh = dir.join(name);
+  let text =
+    dropping_ssh(dir, 0).replacen("exec sh -c", &format!("case \"$*\" in {case} esac\nexec sh -c"), 1);
+
+  install(&text, &ssh);
+  ssh.to_string_lossy().into_owned()
+}
+
+fn machine(dir: &Path, at: usize, far: Far) -> MachinePlacement {
+  let label = format!("machine-{}", at + 2);
+  let mut machine = listed(dir, &label);
+
+  machine.settings.testbed = env!("CARGO_BIN_EXE_bmo-testbed").to_owned();
+
+  let case = match far {
+    Far::Takes | Far::LowDisk => "",
+    Far::Down => "*) exit 255 ;;",
+    Far::Hung => "*) sleep 600 ;;",
+    Far::Loaded => "*'status --fill'*|*'status --free'*) echo 'loaded'; exit 3 ;;",
+    Far::Full => "*'status --fill'*) echo '3 3'; exit 0 ;; *'status --free'*) exit 1 ;;",
+  };
+
+  machine.settings.ssh = vec![far_ssh(dir, &format!("ssh-{label}"), case)];
+
+  if far == Far::LowDisk {
+    machine.settings.disk_paths = vec![dir.to_string_lossy().into_owned()];
+    machine.settings.disk_free_gigabytes = Some(1e9);
+  }
+
+  machine
+}
+
+fn fleet(dir: &Path, fars: &[Far]) -> PlacedMachines {
+  placed(fars.iter().enumerate().map(|(at, far)| machine(dir, at, *far)).collect())
+}
+
+// This machine's lanes empty under the directory, and no load making it loaded.
+fn here(dir: &Path) -> Env {
+  let mut env = data_env(dir);
+
+  env.insert("BMO_TESTBED_LOCK".to_owned(), dir.join("here.lock").to_string_lossy().into_owned());
+  env.insert(LOADED_VARIABLE.to_owned(), "100000000".to_owned());
+  env
+}
+
+// The run placed, and the machines it ran on, one a line.
+fn run_on(dir: &Path, placement: &PlacedMachines) -> (Option<u8>, String) {
+  let marker = dir.join("marker");
+  let command = vec![
+    "sh".to_owned(),
+    "-c".to_owned(),
+    format!("echo \"$BMO_TESTBED_MACHINE\" >> '{}'; exit 7", marker.display()),
+  ];
+  let env = here(dir);
+  let ask = PlaceAsk {
+    command: &command,
+    adapter: Some("plain"),
+    lane: Lane::Wide,
+    cwd: dir.join("repo"),
+    env: &env,
+    turn: None,
+    invocation: None,
+    begun: None,
+  };
+  let code = placement.place(&ask);
+
+  (code, std::fs::read_to_string(marker).unwrap_or_default())
+}
+
+fn scene() -> (tempfile::TempDir, PathBuf) {
+  let held = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(held.path()).unwrap();
+
+  checkout(&dir.join("repo"), "testbed = 0\n");
+  (held, dir)
+}
+
+fn outage_stands(dir: &Path, label: &str) -> bool {
+  dir.join("data/testbed/placed-outage").join(label).exists()
+}
+
+#[test]
+fn only_the_machines_down_loaded_or_short_of_disk_are_passed_over_and_the_run_goes_once() {
+  let fleets: [&[Far]; 5] = [
+    &[Far::Takes],
+    &[Far::Down, Far::Takes],
+    &[Far::Loaded, Far::Takes],
+    &[Far::LowDisk, Far::Takes],
+    &[Far::Down, Far::Loaded, Far::LowDisk, Far::Takes, Far::Loaded],
+  ];
+
+  for fars in fleets {
+    let (_held, dir) = scene();
+    let takes = fars.iter().position(|far| *far == Far::Takes).unwrap();
+    let ran = run_on(&dir, &fleet(&dir, fars));
+
+    assert_eq!(ran, (Some(7), format!("machine-{}\n", takes + 2)));
+
+    for (at, far) in fars.iter().enumerate() {
+      assert_eq!(outage_stands(&dir, &format!("machine-{}", at + 2)), *far == Far::Down, "machine {at}");
+    }
+  }
+}
+
+#[test]
+fn where_no_machine_takes_the_run_it_waits_in_the_line_of_the_last_one_not_loaded() {
+  let (_held, dir) = scene();
+  let mut placement = fleet(&dir, &[Far::Full, Far::Full, Far::Loaded]);
+
+  placement.order = placement.combined_order.clone();
+
+  assert_eq!(run_on(&dir, &placement), (Some(7), "machine-3\n".to_owned()));
+}
+
+// A machine that answers only its fill, after `after` seconds.
+fn filled(dir: &Path, at: usize, fill: &str, after: &str) -> MachinePlacement {
+  let mut machine = machine(dir, at, Far::Takes);
+  let case = format!("*'status --fill'*) sleep {after}; echo '{fill}'; exit 0 ;;");
+
+  machine.settings.ssh = vec![far_ssh(dir, &format!("ssh-fill-{at}"), &case)];
+  machine
+}
+
+fn every(placement: &PlacedMachines) -> Vec<Ordered> {
+  placement.combined_order.clone()
+}
+
+#[test]
+fn an_even_choice_of_one_two_or_five_takes_the_least_full_and_asks_them_all_at_once() {
+  for fills in [&["2 3"][..], &["2 3", "1 3"], &["3 3", "2 3", "2 3", "1 3", "2 3"]] {
+    let (_held, dir) = scene();
+    let machines = fills.iter().enumerate().map(|(at, fill)| filled(&dir, at, fill, "0.5")).collect();
+    let placement = placed(machines);
+    let least = fills.iter().position(|fill| fill.starts_with('1')).unwrap_or(0);
+    let asked = Instant::now();
+    let chosen = placement.least_full(&every(&placement), &here(&dir), Lane::Wide);
+
+    assert_eq!(chosen, Some(Ordered::Placed(least)));
+    assert!(asked.elapsed() < Duration::from_millis(1500), "{:?}", asked.elapsed());
+  }
+}
+
+#[test]
+fn a_machine_that_hangs_keeps_no_run_from_another() {
+  let (_held, dir) = scene();
+  let placement = fleet(&dir, &[Far::Hung, Far::Takes]);
+  let asked = Instant::now();
+
+  assert_eq!(run_on(&dir, &placement), (Some(7), "machine-3\n".to_owned()));
+  assert!(asked.elapsed() < Duration::from_secs(8), "{:?}", asked.elapsed());
+}

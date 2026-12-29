@@ -184,7 +184,7 @@ impl MachinePlacement {
 
   // The close benches alone swept, for this machine, whose other bench roots may hold another machine's.
   pub(super) fn sweep_close(&self) {
-    let listed = self.ssh().arg(format!("{{ {} true; }}", self.close_listing())).output();
+    let listed = self.ran_there(&format!("{{ {} true; }}", self.close_listing()));
 
     if !succeeded(&listed) {
       eprintln!(

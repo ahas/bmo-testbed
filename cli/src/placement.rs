@@ -16,9 +16,7 @@ use std::time::Duration;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::missing::MACHINE_VARIABLE;
-use bmo_testbed_core::placement::{
-  Closed, Fill, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, SetAsk, lane_takes,
-};
+use bmo_testbed_core::placement::{Closed, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, SetAsk, lane_takes};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::quick_checks::QUICK_CHECKS;
@@ -57,6 +55,7 @@ mod mover;
 mod outage;
 mod settings;
 mod shared_answer;
+mod survey;
 mod sweep;
 mod tie;
 
@@ -68,7 +67,8 @@ use bench::{
   reaching, said, shell_line, succeeded,
 };
 pub use close_bench::{Slot, close_here};
-use connection::{RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connecting, tried};
+pub use connection::LetGo;
+use connection::{RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connecting, held, output, tried};
 use far_log::{Copying, KeptThere, dropped};
 pub use far_release::{DiskState, LiveRelease, MachineState, PLACED_TESTBED_LOCK, running_deploy_tree};
 pub use held_trees::ConsumerTrees;
@@ -81,6 +81,7 @@ pub use settings::{
   FAR_UNIT_DIR, FarDisk, MachineSettings, Ordered, PLACEMENT_SETTINGS, PlacementSettings, PlacementState,
 };
 use settings::{Mount, Mounts};
+pub use survey::Answered;
 
 /// The variable naming the placement endpoint over the declaration's.
 pub const PLACEMENT_VARIABLE: &str = "BMO_TESTBED_PLACEMENT";
@@ -271,6 +272,7 @@ struct FarLane {
 
 /// The placed machine, a member of the placement type: every run goes there over `ssh`, as the testbed's
 /// `placed` verb in a bench copy of the checkout.
+#[derive(Clone)]
 pub struct MachinePlacement {
   pub settings: MachineSettings,
   pub home: PathBuf,
@@ -285,6 +287,8 @@ pub struct MachinePlacement {
   pub hook: Hook,
   /// The pauses between the tries of a command there whose connection is refused or breaks.
   pub pauses: Vec<Duration>,
+  /// Whether the calls there are no longer waited for.
+  pub let_go: LetGo,
 }
 
 /// Why the binaries were not read back: the line saying so, and whether the connection broke under it.
@@ -324,6 +328,14 @@ pub struct FarRun {
 }
 
 impl MachinePlacement {
+  // This machine's placement, its calls let go also once `let_go` is raised.
+  fn letting_go(&self, let_go: LetGo) -> Self {
+    Self {
+      let_go: self.let_go.or(let_go),
+      ..self.clone()
+    }
+  }
+
   // Whether the benches stand on this machine, which names no destination and is reached by its own shell.
   fn on_this_machine(&self) -> bool {
     self.settings.destination.is_none()
@@ -341,14 +353,29 @@ impl MachinePlacement {
     command
   }
 
+  // The bytes laid over a file of the machine, as `laid_over` lays them.
+  fn laid_over(
+    &self,
+    destination: &str,
+    file: &str,
+    bytes: &[u8],
+    mode: Option<&str>,
+  ) -> std::io::Result<Output> {
+    laid_over((&self.pauses, &self.let_go), &self.settings.ssh, destination, file, bytes, mode)
+  }
+
   // The line run there and read back, tried again where the connection is refused or breaks.
   fn ran_there(&self, line: &str) -> std::io::Result<Output> {
-    tried(&self.pauses, None, SSH_BROKE, || self.ssh().arg(line).output())
+    tried(&self.pauses, None, SSH_BROKE, &self.let_go, || {
+      output(self.ssh().arg(line), None, &self.let_go)
+    })
   }
 
   // Whether the machine takes a command at all, tried again only for as long as that question is given.
   fn probed(&self) -> std::io::Result<Output> {
-    tried(&self.pauses, Some(ask_within()), SSH_BROKE, || self.ssh().arg("true").output())
+    tried(&self.pauses, Some(ask_within()), SSH_BROKE, &self.let_go, || {
+      output(self.ssh().arg("true"), None, &self.let_go)
+    })
   }
 
   /// The units a release marks for this machine laid there (docs/deploy.md, 「The unit links」): each written
@@ -366,7 +393,7 @@ impl MachinePlacement {
     for (name, text) in units {
       let file = format!("{FAR_UNIT_DIR}/{name}");
       let destination = self.settings.destination();
-      let laid = laid_over(&self.pauses, &self.settings.ssh, destination, &file, text.as_bytes(), None);
+      let laid = self.laid_over(destination, &file, text.as_bytes(), None);
 
       if !succeeded(&laid) {
         return Err(said(&laid));
@@ -457,6 +484,10 @@ impl MachinePlacement {
   pub fn takes_run(&self, lane: Lane, last: bool) -> bool {
     let FarLane { closed, said } = self.asked_lane(lane);
 
+    if self.let_go.raised() {
+      return false;
+    }
+
     if !lane_takes(closed, last) {
       eprintln!(
         "{}",
@@ -467,6 +498,9 @@ impl MachinePlacement {
 
     let (readings, low) = self.disk_below_floor();
     let Some(low) = low else {
+      if self.let_go.raised() {
+        return false;
+      }
       self.keep_disk_room(&readings);
       return true;
     };
@@ -491,6 +525,7 @@ impl MachinePlacement {
   fn disk_below_floor(&self) -> (Vec<(String, Option<FarDisk>)>, Option<String>) {
     let readings = match self.disk_free() {
       Ok(readings) => readings,
+      Err(_) if self.let_go.raised() => return (Vec::new(), None),
       Err(said) => {
         eprintln!(
           "{}",
@@ -550,39 +585,6 @@ impl MachinePlacement {
         Some(_) | None => Some(Closed::Seats),
       },
       said,
-    }
-  }
-
-  /// How full the placed machine's lane stands, as its `status --fill` answers; a machine whose testbed does not
-  /// answer that yet is read from its `status --free`, a free seat counted as an empty lane and a full one as a
-  /// full lane, so it still takes runs until it is brought to the live release. None where it is loaded or does
-  /// not answer.
-  fn far_fill(&self, lane: Lane) -> Option<Fill> {
-    let narrow = if lane == Lane::Narrow { " --narrow" } else { "" };
-    let asked = self.ran_there(&format!("{} status --fill{narrow}", self.settings.testbed)).ok()?;
-
-    if asked.status.code() == Some(i32::from(LOADED_EXIT_CODE)) {
-      return None;
-    }
-
-    if asked.status.success()
-      && let Some(fill) = Fill::read(&String::from_utf8_lossy(&asked.stdout))
-    {
-      return Some(fill);
-    }
-
-    match self.asked_lane(lane).closed {
-      None => Some(Fill {
-        taken: 0,
-        seats: 1,
-        memory: None,
-      }),
-      Some(Closed::Seats) => Some(Fill {
-        taken: 1,
-        seats: 1,
-        memory: None,
-      }),
-      Some(Closed::Loaded(..)) => None,
     }
   }
 
@@ -786,6 +788,7 @@ impl MachinePlacement {
       trees,
       laid,
       pauses: &self.pauses,
+      let_go: &self.let_go,
     };
 
     // Read before the copy, so a tree moving under it shows as moved afterwards.
@@ -1109,7 +1112,7 @@ impl MachinePlacement {
   ) -> FarRun {
     let setup = setup && !bench.hold.as_ref().is_some_and(BenchHold::shared);
     let line = self.placed_line(bench, words, setup, moving.is_some());
-    let let_go = || stop.raised() || moving.is_some_and(tie::Moving::settled);
+    let let_go = || stop.raised() || self.let_go.raised() || moving.is_some_and(tie::Moving::settled);
     let going = || {
       if let Some(hold) = &bench.hold {
         hold.set_up_ended();
@@ -1134,6 +1137,7 @@ impl MachinePlacement {
     let (code, kept) = again(
       &self.pauses,
       None,
+      &self.let_go,
       || {
         let kept = KeptThere::default();
 
@@ -1330,7 +1334,7 @@ impl MachinePlacement {
   /// process's; what they printed on standard output where they ended 0, none otherwise.
   pub fn read(&self, bench: &ReadyBench, words: &[String]) -> Option<String> {
     let line = self.placed_line(bench, words, false, false);
-    let done = tried(&self.pauses, None, SSH_BROKE, || {
+    let done = tried(&self.pauses, None, SSH_BROKE, &self.let_go, || {
       let mut child = self
         .ssh()
         .arg(&line)
@@ -1347,7 +1351,7 @@ impl MachinePlacement {
           scope.spawn(|| passed_on(far_errors, None, None, None, |_| {}));
         }
 
-        child.wait_with_output()
+        held(child, None, &self.let_go)
       })
     })
     .ok()?;
@@ -1393,17 +1397,18 @@ impl MachinePlacement {
 
     // Every binary over one connection.
     let ssh_command = shell_line(&connecting(&self.settings.ssh));
-    let fetched = tried(&self.pauses, None, RSYNC_BROKE, || {
-      Command::new("rsync")
+    let fetched = tried(&self.pauses, None, RSYNC_BROKE, &self.let_go, || {
+      let mut rsync = Command::new("rsync");
+
+      rsync
         .args(["-a", "-e", &ssh_command])
         .args(
           binaries
             .iter()
             .map(|binary| format!("{}:{built}/{binary}", self.settings.destination())),
         )
-        .arg(format!("{}/", into.display()))
-        .stdin(Stdio::null())
-        .output()
+        .arg(format!("{}/", into.display()));
+      output(&mut rsync, None, &self.let_go)
     });
 
     if succeeded(&fetched) {

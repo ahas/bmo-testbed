@@ -1,6 +1,7 @@
 //! The placed machines together, the one member of the placement type that walks the settings' orders
 //! (docs/boundary.md, 「Placement」). What one machine does is its `MachinePlacement`'s.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use bmo_testbed_core::events::Hook;
@@ -14,7 +15,8 @@ use bmo_testbed_core::verb::home_of;
 
 use super::bench::kept_outside_copy;
 use super::connection::connect_pauses;
-use super::{MachinePlacement, Ordered, PlacementSettings, running_deploy_tree};
+use super::survey::{Answers, survey};
+use super::{Answered, LetGo, MachinePlacement, Ordered, PlacementSettings, running_deploy_tree};
 
 /// Every placed machine the settings name, with the orders they are walked in.
 pub struct PlacedMachines {
@@ -58,6 +60,7 @@ impl PlacedMachines {
         data_root: data_root.to_path_buf(),
         hook: hook(data_root),
         pauses: connect_pauses(),
+        let_go: LetGo::default(),
       })
       .collect();
 
@@ -70,59 +73,153 @@ impl PlacedMachines {
   }
 
   /// The machine of `order` whose lane stands least full, each read as its share of its own seats and the first
-  /// of the order taken where two stand alike. A placed machine that is loaded, or does not answer, is passed
-  /// over; this machine, loaded, only for a placed machine with a seat free, since a run waiting in another
-  /// machine's line starts no sooner than one waiting here. None where every machine is passed over, and then
-  /// the run runs here (docs/boundary.md, 「Placement」).
+  /// of the order taken where two stand alike, every placed one asked at once. A placed machine that is loaded is
+  /// passed over, as one that had not answered when the choice was made, and one not reached reads as a full
+  /// lane; this machine, loaded, is passed over only for a placed machine with a seat free, since a run waiting
+  /// in another machine's line starts no sooner than one waiting here. None where every machine is passed over,
+  /// and then the run runs here (docs/boundary.md, 「Placement」).
   pub fn least_full(&self, order: &[Ordered], env: &Env, lane: Lane) -> Option<Ordered> {
+    self.weighed(order, env, lane).0
+  }
+
+  // The choice `least_full` makes, with what the placed machines answered.
+  fn weighed(&self, order: &[Ordered], env: &Env, lane: Lane) -> (Option<Ordered>, Answers) {
+    let here = order
+      .contains(&Ordered::Here)
+      .then(|| (lane_taken(env, lane), machine_loaded(env).is_some()));
+    let fill_of = |answer: &Answered| match answer {
+      Answered::Free(fill) | Answered::Full(fill) => Some(*fill),
+      Answered::Unreached(_) => Some(Fill {
+        taken: 1,
+        seats: 1,
+        memory: None,
+      }),
+      Answered::Loaded(_) => None,
+    };
+    // Settled once an empty lane stands before every machine still to answer, since none can be less full.
+    let unbeaten = |answers: &Answers| {
+      for ordered in order {
+        match ordered {
+          Ordered::Here => {
+            if here.is_some_and(|(fill, loaded)| fill.taken == 0 && !loaded) {
+              return true;
+            }
+          }
+          Ordered::Placed(at) => match answers.get(at) {
+            None => return false,
+            Some(answer) => {
+              if fill_of(answer).is_some_and(|fill| fill.taken == 0) {
+                return true;
+              }
+            }
+          },
+        }
+      }
+
+      true
+    };
+    let answers = survey(&self.asked(order), lane, unbeaten);
     let read: Vec<(Fill, Ordered)> = order
       .iter()
       .filter_map(|ordered| {
         let fill = match ordered {
-          Ordered::Here => lane_taken(env, lane),
-          Ordered::Placed(at) => self.machines[*at].far_fill(lane)?,
+          Ordered::Here => here?.0,
+          Ordered::Placed(at) => fill_of(answers.get(at)?)?,
         };
 
         Some((fill, *ordered))
       })
       .collect();
     let free_there = read.iter().any(|(fill, ordered)| *ordered != Ordered::Here && fill.free());
-    let here_passed = free_there && machine_loaded(env).is_some();
+    let here_passed = free_there && here.is_some_and(|(_, loaded)| loaded);
 
-    read
+    let least = read
       .into_iter()
       .filter(|(_, ordered)| !(here_passed && *ordered == Ordered::Here))
       .reduce(|least, next| if next.0.less_than(&least.0) { next } else { least })
-      .map(|(_, ordered)| ordered)
+      .map(|(_, ordered)| ordered);
+
+    (least, answers)
   }
 
-  // The work sent down `order` as `send` sends it to one machine, told whether that one stands last in it; the
-  // code it ended with there, or none where it stays here.
+  // The placed machines `order` names, each with its place in the settings.
+  fn asked(&self, order: &[Ordered]) -> Vec<(usize, &MachinePlacement)> {
+    order
+      .iter()
+      .filter_map(|ordered| match ordered {
+        Ordered::Placed(at) => Some((*at, &self.machines[*at])),
+        Ordered::Here => None,
+      })
+      .collect()
+  }
+
+  // The work sent down `order` as `send` sends it to one machine, told whether that one takes it though every
+  // seat is held, and whether another place that answers is left to go to; the code it ended with there, or none
+  // where it stays here. A machine that does not take it is left out and the choice made again.
   fn walked(
     &self,
     order: &[Ordered],
-    env: &Env,
-    lane: Lane,
-    send: impl Fn(&MachinePlacement, bool) -> Option<u8>,
+    ask: &PlaceAsk<'_>,
+    send: impl Fn(&MachinePlacement, bool, bool) -> Option<u8>,
   ) -> Option<u8> {
-    if self.even {
-      return match self.least_full(order, env, lane) {
-        Some(Ordered::Placed(at)) => send(&self.machines[at], true),
-        Some(Ordered::Here) | None => None,
-      };
-    }
+    let here_too = order.contains(&Ordered::Here);
+    let mut left = order.to_vec();
+    let mut told = BTreeSet::new();
 
+    loop {
+      let (at, last, answers) = if self.even {
+        match self.weighed(&left, ask.env, ask.lane) {
+          (Some(Ordered::Placed(at)), answers) => (at, true, answers),
+          _ => return None,
+        }
+      } else {
+        // Nothing past this machine is gone to while it takes the run.
+        let reach = match left.iter().position(|ordered| *ordered == Ordered::Here) {
+          Some(here) if lane_closed(ask.env, ask.lane).is_none() => &left[..=here],
+          _ => &left[..],
+        };
+
+        if self.asked(reach).len() <= 1 {
+          return self.in_turn(reach, ask, here_too, &send);
+        }
+
+        self.chosen(reach, ask, &mut told)?
+      };
+
+      left.retain(|ordered| *ordered != Ordered::Placed(at));
+
+      let another = here_too
+        || self
+          .asked(&left)
+          .iter()
+          .any(|(other, _)| matches!(answers.get(other), Some(Answered::Free(_) | Answered::Full(_))));
+
+      if let Some(code) = send(&self.machines[at], last, another) {
+        return Some(code);
+      }
+    }
+  }
+
+  // Each place of `order` tried in turn, none asked before it is gone to: with one placed machine there is
+  // nothing to choose between.
+  fn in_turn(
+    &self,
+    order: &[Ordered],
+    ask: &PlaceAsk<'_>,
+    here_too: bool,
+    send: &impl Fn(&MachinePlacement, bool, bool) -> Option<u8>,
+  ) -> Option<u8> {
     for (at, ordered) in order.iter().enumerate() {
       let stands_last = at + 1 == order.len();
 
       match ordered {
         Ordered::Here => {
-          if lane_takes(lane_closed(env, lane), stands_last) {
+          if lane_takes(lane_closed(ask.env, ask.lane), stands_last) {
             return None;
           }
         }
         Ordered::Placed(machine) => {
-          if let Some(code) = send(&self.machines[*machine], stands_last) {
+          if let Some(code) = send(&self.machines[*machine], stands_last, here_too || !stands_last) {
             return Some(code);
           }
         }
@@ -140,6 +237,63 @@ impl PlacedMachines {
     });
 
     first.filter(|_| self.moves())
+  }
+
+  // The machine of `order` a run goes to, of two placed ones and more: the first that takes it now, else the
+  // last that is not loaded, in whose line it waits, said with `true`; none where that is this machine or there
+  // is none. Each machine passed over is said once, however often the choice is made.
+  fn chosen(
+    &self,
+    order: &[Ordered],
+    ask: &PlaceAsk<'_>,
+    told: &mut BTreeSet<usize>,
+  ) -> Option<(usize, bool, Answers)> {
+    let closed = lane_closed(ask.env, ask.lane);
+    let here_free = closed.is_none();
+    let here_waits = lane_takes(closed, true);
+    let answers = survey(&self.asked(order), ask.lane, |answers| {
+      for ordered in order {
+        match ordered {
+          Ordered::Here if here_free => return true,
+          Ordered::Here => {}
+          Ordered::Placed(at) => match answers.get(at) {
+            None => return false,
+            Some(Answered::Free(_)) => return true,
+            Some(_) => {}
+          },
+        }
+      }
+
+      true
+    });
+    let free = order.iter().position(|ordered| match ordered {
+      Ordered::Here => here_free,
+      Ordered::Placed(at) => matches!(answers.get(at), Some(Answered::Free(_))),
+    });
+    let goes = free.or_else(|| {
+      order.iter().rposition(|ordered| match ordered {
+        Ordered::Here => here_waits,
+        Ordered::Placed(at) => matches!(answers.get(at), Some(Answered::Full(_))),
+      })
+    });
+    // Those before a free one were passed for it; with none free, every other one is.
+    let passed = order.iter().enumerate().filter(|(place, _)| match free {
+      Some(free) => *place < free,
+      None => Some(*place) != goes,
+    });
+
+    for (_, ordered) in passed {
+      if let Ordered::Placed(at) = ordered
+        && told.insert(*at)
+      {
+        self.machines[*at].passed(ask, answers.get(at));
+      }
+    }
+
+    match order[goes?] {
+      Ordered::Placed(at) => Some((at, free.is_none(), answers)),
+      Ordered::Here => None,
+    }
   }
 
   // Whether a run waiting on both is sent to the machine at `at` before it stands here: where the way it
@@ -193,12 +347,8 @@ impl Placement for PlacedMachines {
       return None;
     }
 
-    let here_too = self.order.contains(&Ordered::Here);
-
     // A bench others run in at another state is not gone to while the run has another place to go.
-    self.walked(&self.order, ask.env, ask.lane, |machine, last| {
-      machine.placed(ask, last, here_too || !last)
-    })
+    self.walked(&self.order, ask, |machine, last, another| machine.placed(ask, last, another))
   }
 
   /// The set walks `combined_order` as a run walks `order`: by default the placed machines alone, so the set
@@ -209,8 +359,6 @@ impl Placement for PlacedMachines {
       return None;
     }
 
-    self.walked(&self.combined_order, ask.run.env, ask.run.lane, |machine, last| {
-      machine.placed_set(ask, last)
-    })
+    self.walked(&self.combined_order, &ask.run, |machine, last, _| machine.placed_set(ask, last))
   }
 }

@@ -43,6 +43,7 @@ struct Payload<'a> {
 }
 
 /// Where events go: the hook, its time, and the repository and tree they happen in.
+#[derive(Clone)]
 pub struct Hook {
   pub command: Option<String>,
   /// How long the hook is waited for before its process group is ended.

@@ -1,6 +1,5 @@
 //! A bench on the far machine: what a run is for, where its copy of the checkout stands and how it is made ready.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
@@ -12,7 +11,7 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_deploy::expansion::committed_tree;
 use serde::Deserialize;
 
-use super::connection::{PUSH_BROKE, RSYNC_BROKE, SSH_BROKE, connecting, tried};
+use super::connection::{LetGo, PUSH_BROKE, RSYNC_BROKE, SSH_BROKE, connecting, output, tried};
 use super::{BENCH_BRANCH, BenchHold, MachineSettings, Slot, Stood, git_ignored};
 
 /// Where the caller's copy of its checkout stands on the placed machine.
@@ -146,6 +145,8 @@ pub struct BenchSource<'a> {
   pub laid: Vec<(String, String)>,
   /// The pauses between the tries of a copy whose connection is refused or breaks.
   pub pauses: &'a [Duration],
+  /// Whether the calls making it are no longer waited for.
+  pub let_go: &'a LetGo,
 }
 
 /// A repository holding shared versions, and the place there of the checkout the registry finds it by.
@@ -211,9 +212,10 @@ pub(super) fn reaching(ssh: &[String], destination: &str) -> Vec<String> {
 // The bytes written to a file on the far machine through one `ssh` command reading them from its input: into a
 // file beside it named by the far shell's process, given the octal `mode` where one is named, then renamed over
 // it, so a run there reading the file reads the whole of one content or the other, and a process running the
-// file there goes on with the one it started.
+// file there goes on with the one it started. It is renamed only where every byte arrived, since a call let go
+// ends its input early.
 pub(super) fn laid_over(
-  pauses: &[Duration],
+  (pauses, let_go): (&[Duration], &LetGo),
   ssh: &[String],
   destination: &str,
   file: &str,
@@ -222,34 +224,25 @@ pub(super) fn laid_over(
 ) -> std::io::Result<Output> {
   let far = far_path(file);
   let moded = mode.map_or_else(String::new, |mode| format!("chmod {mode} {far}.$$ && "));
-  let line = format!("cat > {far}.$$ && {moded}mv -f {far}.$$ {far}");
+  let line = format!(
+    "cat > {far}.$$ && {{ [ $(wc -c < {far}.$$) -eq {length} ] || {{ echo {short} >&2; false; }}; }} && \
+     {moded}mv -f {far}.$$ {far} || {{ rm -f {far}.$$; exit 1; }}",
+    length = bytes.len(),
+    short = quoted(&LANES.placed.cut_short),
+  );
   let words = reaching(ssh, destination);
   let (program, options) = words.split_at(1);
 
-  tried(pauses, None, SSH_BROKE, || {
-    fed(
+  tried(pauses, None, SSH_BROKE, let_go, || {
+    output(
       Command::new(&program[0])
         .args(options)
         .args((!destination.is_empty()).then_some(destination))
         .arg(&line),
-      bytes,
+      Some(bytes),
+      let_go,
     )
   })
-}
-
-// The command run with the bytes on its input. The input is closed before the wait, which ends the command's
-// reading, and the command is waited on whether or not the writing went through; a command that failed is
-// answered as it ended, since a refused connection also breaks the pipe it was being written through.
-fn fed(command: &mut Command, input: &[u8]) -> std::io::Result<Output> {
-  let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-  let written = child.stdin.take().map_or(Ok(()), |mut pipe| pipe.write_all(input));
-  let done = child.wait_with_output()?;
-
-  if done.status.success() {
-    written?;
-  }
-
-  Ok(done)
 }
 
 // A tree copied over with `rsync`, the `.git` directory, each path git ignores in it here and each pattern
@@ -261,7 +254,7 @@ fn fed(command: &mut Command, input: &[u8]) -> std::io::Result<Output> {
 // may be older than that build, and carried over it would make the build count the file as built already, or
 // set back a file the bench's checkout has just written.
 fn rsync_over(
-  pauses: &[Duration],
+  (pauses, let_go): (&[Duration], &LetGo),
   ssh_command: &str,
   from: &Path,
   to: &str,
@@ -278,14 +271,15 @@ fn rsync_over(
     .collect::<Vec<Vec<u8>>>()
     .concat();
 
-  let done = tried(pauses, None, RSYNC_BROKE, || {
-    fed(
+  let done = tried(pauses, None, RSYNC_BROKE, let_go, || {
+    output(
       Command::new("rsync")
         .args(["-a", "--no-times", "--checksum", "--delete"])
         .args(["--exclude", ".git", "--from0", "--filter=. -", "-e", ssh_command])
         .arg(format!("{}/", from.display()))
         .arg(format!("{to}/")),
-      &rules,
+      Some(&rules),
+      let_go,
     )
   });
 
@@ -306,22 +300,23 @@ struct AtCommit<'a> {
 
 // The commit pushed from the repository here to the bench branch of the repository at `place` there.
 pub(super) fn pushed(
+  (pauses, let_go): (&[Duration], &LetGo),
   bench: &Bench,
   ssh_command: &str,
-  pauses: &[Duration],
   repository: &Path,
   commit: &str,
   place: &str,
 ) -> std::io::Result<Output> {
-  tried(pauses, None, PUSH_BROKE, || {
-    Command::new("git")
+  tried(pauses, None, PUSH_BROKE, let_go, || {
+    let mut push = Command::new("git");
+
+    push
       .args(["push", "-q", "--force"])
       .arg(bench.at(place))
       .arg(format!("{commit}:refs/heads/{BENCH_BRANCH}"))
       .current_dir(repository)
-      .env("GIT_SSH_COMMAND", ssh_command)
-      .stdin(Stdio::null())
-      .output()
+      .env("GIT_SSH_COMMAND", ssh_command);
+    output(&mut push, None, let_go)
   })
 }
 
@@ -331,7 +326,7 @@ fn put_at_commit(
   bench: &Bench,
   ssh: &dyn Fn(String) -> std::io::Result<Output>,
   ssh_command: &str,
-  pauses: &[Duration],
+  (pauses, let_go): (&[Duration], &LetGo),
   at: &AtCommit<'_>,
 ) -> Result<(), String> {
   let said_of = &LANES.placed;
@@ -353,7 +348,7 @@ fn put_at_commit(
     return Err(failed(&said_of.failed, &made));
   }
 
-  let sent = pushed(bench, ssh_command, pauses, at.repository, at.commit, at.place);
+  let sent = pushed((pauses, let_go), bench, ssh_command, at.repository, at.commit, at.place);
 
   if !succeeded(&sent) {
     return Err(failed(&said_of.unpushed, &sent));
@@ -383,15 +378,17 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
   let words = reaching(&bench.ssh, &bench.destination);
   let ssh_command = shell_line(&words);
   let (program, options) = words.split_at(1);
-  let pauses = source.pauses;
+  let road = (source.pauses, source.let_go);
+  let (pauses, let_go) = road;
   let ssh = |line: String| {
-    tried(pauses, None, SSH_BROKE, || {
-      Command::new(&program[0])
+    tried(pauses, None, SSH_BROKE, let_go, || {
+      let mut command = Command::new(&program[0]);
+
+      command
         .args(options)
         .args((!bench.destination.is_empty()).then_some(&bench.destination))
-        .arg(&line)
-        .stdin(Stdio::null())
-        .output()
+        .arg(&line);
+      output(&mut command, None, let_go)
     })
   };
 
@@ -401,7 +398,7 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
     bench,
     &ssh,
     &ssh_command,
-    pauses,
+    road,
     &AtCommit {
       repository: checkout,
       remote: source.remote,
@@ -423,7 +420,7 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
 
     let protected = listed.map(|done| git_ignored::listed(&done.stdout)).unwrap_or_default();
 
-    rsync_over(pauses, &ssh_command, checkout, &bench.at(&bench.path), &[], &protected)
+    rsync_over(road, &ssh_command, checkout, &bench.at(&bench.path), &[], &protected)
       .map_err(|said| fill_marks(&said_of.uncopied, &[("said", &said)]))?;
   }
 
@@ -444,7 +441,7 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
           bench,
           &ssh,
           &ssh_command,
-          pauses,
+          road,
           &AtCommit {
             repository,
             remote,
@@ -477,13 +474,13 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
       .map(|relative| format!("/{relative}*"))
       .collect();
     // What the copy keeps is what git ignores in the tree here, never what a repository there ignores.
-    rsync_over(pauses, &ssh_command, tree, &bench.at(place), &kept, &[]).map_err(|said| {
+    rsync_over(road, &ssh_command, tree, &bench.at(place), &kept, &[]).map_err(|said| {
       fill_marks(&said_of.tree_uncopied, &[("tree", &tree.to_string_lossy()), ("said", &said)])
     })?;
   }
 
   for (file, text) in &source.laid {
-    let laid = laid_over(pauses, &bench.ssh, &bench.destination, file, text.as_bytes(), None);
+    let laid = laid_over(road, &bench.ssh, &bench.destination, file, text.as_bytes(), None);
 
     if !succeeded(&laid) {
       return Err(fill_marks(&said_of.file_unlaid, &[("file", file), ("said", &said(&laid))]));

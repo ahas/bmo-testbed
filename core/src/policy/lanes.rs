@@ -61,6 +61,7 @@ pub struct ConnectionNumbers {
   pub share_seconds: u64,
   pub share_wait_seconds: u64,
   pub share_poll_milliseconds: u64,
+  pub survey_grace_milliseconds: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -190,6 +191,8 @@ pub struct PlacedWords {
   pub close_moved: String,
   pub this_machine: String,
   pub file_unlaid: String,
+  pub cut_short: String,
+  pub let_go: String,
   pub unfetched: String,
   pub broken: String,
   pub broke: String,

@@ -7,10 +7,11 @@ use std::time::Duration;
 use bmo_testbed_core::placement::{Fill, LOADED_EXIT_CODE};
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
+use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::Lane;
 use serde::{Deserialize, Serialize};
 
-use super::connection::{SSH_BROKE, ask_within, tried};
+use super::connection::{SSH_BROKE, ask_within, output, tried};
 use super::{FarDisk, MachinePlacement, far_path, said};
 
 /// The directory under the data root the shared answers stand in.
@@ -80,7 +81,11 @@ impl MachinePlacement {
 
     let answer = self.asked_answer();
 
-    self.keep(&answer);
+    // A call let go says nothing of the machine.
+    if !self.let_go.raised() {
+      self.keep(&answer);
+    }
+
     answer
   }
 
@@ -159,18 +164,20 @@ impl MachinePlacement {
   fn answer_lock(&self) -> Option<HeldLock> {
     let numbers = &LANES.connection;
     let locks = self.data_root.join("locks");
+    let poll = Duration::from_millis(numbers.share_poll_milliseconds).min(Stop::look_every());
+    let deadline = now_ms() + i64::try_from(numbers.share_wait_seconds).unwrap_or(i64::MAX / 2000) * 1000;
+    let mut wait_on = |_: Option<&str>| {
+      (!self.let_go.raised() && now_ms() < deadline).then(|| now_ms() + poll.as_millis() as i64)
+    };
     let wait = LockWait {
       holder: format!("asking {} for its status ({})", self.settings.label(), std::process::id()),
-      poll: Some(Duration::from_millis(numbers.share_poll_milliseconds)),
+      wait_on: Some(&mut wait_on),
+      poll: Some(poll),
       ..LockWait::default()
     };
 
     std::fs::create_dir_all(&locks).ok()?;
-    take_lock(
-      &locks.join(format!("placed-state-{}.lock", self.settings.label())),
-      numbers.share_wait_seconds as f64,
-      wait,
-    )
+    take_lock(&locks.join(format!("placed-state-{}.lock", self.settings.label())), 0.0, wait)
   }
 
   fn asked_under(&self) -> AskedUnder {
@@ -217,7 +224,9 @@ impl MachinePlacement {
       self.disks_line(),
       far_path(&self.far_built_from_file())
     );
-    let read = tried(&self.pauses, Some(ask_within()), SSH_BROKE, || self.ssh().arg(&line).output());
+    let read = tried(&self.pauses, Some(ask_within()), SSH_BROKE, &self.let_go, || {
+      output(self.ssh().arg(&line), None, &self.let_go)
+    });
     // `ssh` ends with 255 of its own where it could not reach the machine; any other end is the machine's answer.
     let reached = read.as_ref().is_ok_and(|done| done.status.code() != Some(255));
 

@@ -698,13 +698,14 @@
 - **Where `order` and `combined_order` both name both machines, the set runs on this machine** with each
   heavy step moving on its own as the check of one checkout's does (「The change check」); a close's runs so in
   its benches here.
-- **Otherwise, where the settings name a placed machine, it runs there alone** (`docs/boundary.md`, 「Placement」,
-  `combined_order`): the whole set goes there as one run, every checkout laid in one bench at the place it
-  has under this machine's home, so the checkouts stand there as they stand to one another here and a path
-  one names to another resolves there as it does here. While that machine is calm it waits in its line however
-  long that takes, and it runs on this machine where the placed machine's settings name this machine in
-  `combined_order` or where the placed machine is loaded past its share. Where the settings name no placed
-  machine, the set runs on this machine, each checkout where it stands.
+- **Otherwise, where the settings name a placed machine, it runs on one of them** (`docs/boundary.md`,
+  「Placement」, `combined_order`): the whole set goes there as one run, every checkout laid in one bench at the
+  place it has under this machine's home, so the checkouts stand there as they stand to one another here and a
+  path one names to another resolves there as it does here. Where every machine of the order is full it waits
+  in the line of one however long that takes, and it runs on this machine where `combined_order` names this
+  machine and comes to it, or where no machine of the order takes it, each loaded past its share, short of disk
+  or out of reach. Where the settings name no placed machine, the set runs on this machine, each checkout where
+  it stands.
 - **Every line of a checkout's check names its repository:** the heading of its change, each step's line
   as the step ends, printed as it ends, what failed under a failing step, the line a running step says every
   minute, and its own log's line, each opening with the name of the repository its declaration gives. Where

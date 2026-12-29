@@ -92,6 +92,8 @@ ask_seconds = 10
 share_seconds = 15
 share_wait_seconds = 30
 share_poll_milliseconds = 50
+# How long every other machine is still waited for once one has answered that it takes a run.
+survey_grace_milliseconds = 1000
 
 # How a command killed for want of memory is run again (docs/testbed.md, 「Memory」): how long it waits
 # before it looks at the memory at all, how many gigabytes have to be available, how often it looks, and
@@ -257,8 +259,7 @@ order_paused = "order names {name}, but the settings name no destination, so pla
 # The status line where the settings at {file} name no destination (docs/boundary.md, 「The placed machine」).
 paused = "placement: paused, {file} names no destination; every run runs on this machine"
 unreached = "testbed: the placed machine {machine} cannot be reached ({said})"
-# A run the order sends to the placed machine before another finds it takes no run now, {why} the line its
-# `status --free` gave, or `no_answer` where it gave none; the run goes on to the next machine in the order.
+# A run passes a placed machine that takes no run now, {why} the line it gave, or `no_answer` where it gave none; the run goes on to the next machine in the order.
 full = "testbed: {machine} takes no run now ({why}); going on to the next machine in the order"
 no_answer = "no answer saying it takes one"
 # What `status --free` says where the machine takes no run of the lane now: every seat held or waited for; or the
@@ -279,6 +280,9 @@ tree_uncopied = "the tree {tree} could not be copied: {said}"
 # {why} what reading it said.
 sibling_absent = "the sibling tree {tree} the declaration names does not stand here: {why}"
 file_unlaid = "the file {file} could not be laid there: {said}"
+# What a file laid there says where not every byte of it arrived, and a call let go before it answered.
+cut_short = "the file arrived cut short"
+let_go = "it was let go before it answered"
 unfetched = "the binaries could not be read back from {machine}: {said}"
 broken = "the connection to it broke"
 # The same, as a deployment's work there names it, {machine} the machine.

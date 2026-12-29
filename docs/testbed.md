@@ -499,12 +499,12 @@ flowchart TD
   not answer, the run stays on the machine it was started on.
 - **The settings put the machines in order,** this machine among them (`docs/boundary.md`, 「The placed
   machine」, `order`). A run that can be placed goes to the first machine in the order that takes a run now:
-  a seat of its lane free with nobody waiting for one, or every seat held or waited for while the machine
-  stands last in the order (a run that waits on both machines, below, stands in this machine's line beside
-  it), and the machine not loaded either way (below). It falls to the next only where the
-  machine takes none, and a run no machine of the order takes runs where it was started, in this machine's
-  line. So the order says whose seats are used first, where a run waits behind a machine that is merely full,
-  and where a loaded machine sends it back instead.
+  a seat of its lane free with nobody waiting for one, and the machine not loaded (below). Where none does, it
+  waits in the line of the last one in the order that answered and is not loaded (a run that waits on both
+  machines, below, stands in this machine's line beside the one there), and a run no machine of the order takes
+  runs where it was started, in this machine's line. Several placed machines are asked at once, and one slow to
+  answer is passed over (`docs/boundary.md`, 「Placement」). So the order says whose seats are used first, where
+  a run waits behind a machine that is merely full, and where a loaded machine sends it back instead.
 - **Under an order naming both machines, a `run`, a `suite`, a compiling Cargo command and the consumer check
   (`docs/checks.md`, 「The consumer check」) waiting here look at the placed machine.** A thread beside the line looks once the run has waited three seconds, then every
   five, one waiter of this machine at a time in the order they asked, sharing the placed machine's answer for a
@@ -527,12 +527,10 @@ flowchart TD
   reads its own load; the placed machine answers for its own through `status --free`, whose code names the
   reason and whose line the caller passes on. A run already placed on a machine keeps its seat there whatever
   its load becomes.
-- **A placed machine is never passed over for being out of reach or behind:** a run that comes to it
-  waits for it to answer and brings its testbed to the live release (below), and where neither can be
-  had it ends as not run rather than running here. What runs on this machine is what the order sends
-  here, never a run that fell back because the placed machine was away. A run that waits on both machines
-  (below) is in this machine's line already: a placed machine that does not answer or cannot be made ready
-  leaves it there.
+- **A placed machine out of reach or behind is passed over:** a run that comes to one that does not answer, or
+  whose testbed cannot be brought to the live release (below), goes on to the rest of the order, and runs where
+  it was started where no machine takes it. A run that waits on both machines (below) is in this machine's line
+  already: a placed machine that does not answer or cannot be made ready leaves it there.
 - **What can be placed:** a `run` of a heavy command holding no front-end build, in either lane, a Bun
   test, a type check, a package script or a browser test among them; a whole run of the suite; the consumer
   check of a change; `test`, `check` and `clippy`
@@ -549,9 +547,9 @@ flowchart TD
   check over several checkouts」): every checkout laid in one bench there at the place it has under this
   machine's home, the set run there as that machine's change check, its checkouts sharing the wide seats of
   that machine's line. It goes
-  by the settings' `combined_order`, whose default is the placed machine alone, so a placed machine with
-  every seat of the lane held or waited for is waited for in its line all the same; a loaded placed machine
-  turns the set away and it is checked here, where it was started. It runs here too where that order names
+  by the settings' `combined_order`, whose default is every placed machine and not this one, so where every
+  one of them has every seat of the lane held or waited for, the set waits in the line of one all the same;
+  where none takes it, loaded or out of reach, it is checked here, where it was started. It runs here too where that order names
   this machine or the settings name no placed machine at all, and the placement endpoint refuses it rather
   than running it here (`docs/boundary.md`, 「Placement」). Once it ends there, this machine's record holds
   each checkout's run too, so `passed --check` here answers it.

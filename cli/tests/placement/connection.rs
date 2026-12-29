@@ -7,10 +7,10 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output};
 use std::sync::{Arc, Barrier};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bmo_testbed_cli::placement::connection::{SSH_BROKE, tried};
-use bmo_testbed_cli::placement::{Bench, BenchFor, BenchSource, FarEnd, ReadyBench, ready_bench};
+use bmo_testbed_cli::placement::{Bench, BenchFor, BenchSource, FarEnd, LetGo, ReadyBench, ready_bench};
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_deploy::deployment::{BuildAsk, Gate, GateFault};
@@ -74,7 +74,7 @@ fn a_broken_connection_is_tried_again_within_its_tries_and_time_and_any_other_en
   let pauses = [Duration::ZERO; 3];
   let run = |within, codes: &[i32]| {
     let mut asked = 0;
-    let done = tried(&pauses, within, SSH_BROKE, || {
+    let done = tried(&pauses, within, SSH_BROKE, &LetGo::default(), || {
       asked += 1;
       ended(codes[(asked - 1).min(codes.len() - 1)], &format!("try {asked}"))
     })
@@ -88,7 +88,8 @@ fn a_broken_connection_is_tried_again_within_its_tries_and_time_and_any_other_en
   assert_eq!(run(None, &[255]), (4, Some(255), "try 4".to_owned()));
 
   let mut asked = 0;
-  let _ = tried(&[Duration::from_secs(600)], Some(Duration::from_secs(1)), SSH_BROKE, || {
+  let once = [Duration::from_secs(600)];
+  let _ = tried(&once, Some(Duration::from_secs(1)), SSH_BROKE, &LetGo::default(), || {
     asked += 1;
     ended(255, "")
   });
@@ -151,6 +152,7 @@ fn a_file_refused_while_it_is_written_says_what_ssh_said() {
     trees: Vec::new(),
     laid: vec![(dir.join("laid").to_string_lossy().into_owned(), "x".repeat(4 << 20))],
     pauses: &[],
+    let_go: &LetGo::default(),
   };
   let said = ready_bench(&bench, &source).unwrap_err();
 
@@ -445,4 +447,61 @@ fn bringing_the_testbed_there_to_a_release_drops_the_shared_answer() {
   machine.bring_testbed(&release.join("bmo-testbed"), LIVE).unwrap();
 
   assert_eq!(machine.state().release.as_deref(), Some(LIVE));
+}
+
+// A stand-in `ssh` that hangs on the lines holding `words`, in a process of its own below its shell, and runs
+// every other line here.
+fn hanging_ssh(dir: &Path, words: &str) -> PathBuf {
+  let ssh = dir.join("ssh");
+
+  install(
+    &format!(
+      "#!/bin/sh\nwhile [ \"$1\" = -o ]; do shift 2; done\nshift\ncase \"$*\" in *'{words}'*) sleep 600; exit 0 ;; esac\nexec sh -c \"$*\"\n"
+    ),
+    &ssh,
+  );
+  ssh
+}
+
+#[test]
+fn a_call_to_a_machine_that_hangs_comes_back_once_it_is_let_go() {
+  let (_held, dir) = scene();
+  let mut machine = released(&dir, None, None);
+  let asked = Instant::now();
+
+  hanging_ssh(&dir, "true");
+  machine.pauses = vec![Duration::from_secs(600)];
+  machine.let_go = LetGo::when(move || asked.elapsed() > Duration::from_millis(300));
+
+  assert!(machine.answers().is_err());
+  assert!(asked.elapsed() < Duration::from_secs(60), "{:?}", asked.elapsed());
+  assert_eq!(machine.state().outage_since, None, "a call let go says nothing of the machine");
+}
+
+#[test]
+fn a_copy_cut_short_leaves_the_file_there_as_it_stood() {
+  let (_held, dir) = scene();
+  let mut machine = released(&dir, None, None);
+  let release = dir.join("release/bin");
+  let there = Path::new(&machine.settings.testbed).to_path_buf();
+  let ssh = dir.join("ssh");
+
+  std::fs::create_dir_all(&release).unwrap();
+  install(super::RUNS, &release.join("bmo-testbed"));
+  std::fs::write(release.join("built-from"), format!("{LIVE}\n")).unwrap();
+  std::fs::write(&there, "as it stood").unwrap();
+  install(
+    "#!/bin/sh\nwhile [ \"$1\" = -o ]; do shift 2; done\nshift\ncase \"$*\" in 'cat > '*) head -c 3 | sh -c \"$*\"; exit ;; esac\nexec sh -c \"$*\"\n",
+    &ssh,
+  );
+  machine.pauses = Vec::new();
+
+  let said = machine.bring_testbed(&release.join("bmo-testbed"), LIVE).unwrap_err();
+
+  assert!(said.contains(&LANES.placed.cut_short), "{said}");
+  assert_eq!(std::fs::read_to_string(&there).unwrap(), "as it stood");
+
+  let left: Vec<_> = std::fs::read_dir(there.parent().unwrap()).unwrap().flatten().collect();
+
+  assert_eq!(left.len(), 1, "nothing is left beside it: {left:?}");
 }

@@ -9,7 +9,8 @@ use bmo_testbed_core::events::Event;
 use bmo_testbed_core::placement::PlaceAsk;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
-use bmo_testbed_core::queue::{HeldLock, LockWait, take_lock};
+use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
+use bmo_testbed_core::stop::Stop;
 use bmo_testbed_deploy::release::{built_from, link_of, live_release_real};
 use bmo_testbed_deploy::tree::{BUILT_FROM, short};
 use serde::Serialize;
@@ -17,7 +18,7 @@ use serde_json::json;
 
 use super::outage::{Outage, ReleaseFailure};
 use super::shared_answer::Answer;
-use super::{MachinePlacement, far_path, gigabytes, laid_over, said, succeeded};
+use super::{Answered, MachinePlacement, far_path, gigabytes, said, succeeded};
 
 /// The lock every bringing of a placed machine's testbed to a release holds, under the data root's `locks/`, its
 /// label added for a machine of a `[[machines]]` table.
@@ -211,13 +212,21 @@ impl MachinePlacement {
     };
     let lock = locks.join(name);
     let seconds = LANES.numbers.placed_lock_seconds;
+    let poll = Stop::look_every();
+    let deadline = now_ms() + i64::try_from(seconds).unwrap_or(i64::MAX / 2000) * 1000;
+    // Asked from the start, so the wait ends once the call is let go.
+    let mut wait_on = |_: Option<&str>| {
+      (!self.let_go.raised() && now_ms() < deadline).then(|| now_ms() + poll.as_millis() as i64)
+    };
     let wait = LockWait {
       holder: format!("bringing the testbed on {} ({})", self.settings.label(), std::process::id()),
+      wait_on: Some(&mut wait_on),
+      poll: Some(poll),
       ..LockWait::default()
     };
     let _ = std::fs::create_dir_all(&locks);
 
-    take_lock(&lock, seconds as f64, wait).ok_or_else(|| {
+    take_lock(&lock, 0.0, wait).ok_or_else(|| {
       fill_marks(
         &LANES.placed.lock_unheld,
         &[("file", &lock.to_string_lossy()), ("seconds", &seconds.to_string())],
@@ -264,7 +273,7 @@ impl MachinePlacement {
 
     let lay = |from: &Path, to: &str, mode: Option<&str>| {
       let bytes = std::fs::read(from).map_err(|why| unwritten(to, &why.to_string()))?;
-      let laid = laid_over(&self.pauses, &self.settings.ssh, self.settings.destination(), to, &bytes, mode);
+      let laid = self.laid_over(self.settings.destination(), to, &bytes, mode);
 
       if succeeded(&laid) { Ok(()) } else { Err(unwritten(to, &said(&laid))) }
     };
@@ -337,7 +346,10 @@ impl MachinePlacement {
     let outage = Outage::of(&self.data_root, self.settings.label());
 
     if !succeeded(&probed) {
-      outage.begun();
+      if !self.let_go.raised() {
+        outage.begun();
+      }
+
       return Err(said(&probed));
     }
 
@@ -367,7 +379,10 @@ impl MachinePlacement {
         }
         Err(why) => match self.answers() {
           Ok(()) => {
-            self.release_failed(ask, &why);
+            if !self.let_go.raised() {
+              self.release_failed(ask, &why);
+            }
+
             return false;
           }
           Err(said) => said,
@@ -376,8 +391,33 @@ impl MachinePlacement {
       Err(said) => said,
     };
 
-    self.passed_unreached(ask, &unanswered);
+    if !self.let_go.raised() {
+      self.passed_unreached(ask, &unanswered);
+    }
+
     false
+  }
+
+  // A machine a run is not sent to for what it answered of the lane, said as it would be had the run gone to it;
+  // one that had not answered when the choice was made is one that did not answer.
+  pub(super) fn passed(&self, ask: &PlaceAsk<'_>, answered: Option<&Answered>) {
+    let full = |why: &str| {
+      let values = [("machine", self.settings.label()), ("why", why)];
+
+      eprintln!("{}", fill_marks(&LANES.placed.full, &values));
+    };
+    let unreached = |said: &str| {
+      Outage::of(&self.data_root, self.settings.label()).begun();
+      self.passed_unreached(ask, said);
+    };
+
+    match answered {
+      Some(Answered::Full(_)) => full(&LANES.placed.seats_taken),
+      Some(Answered::Loaded(line)) => full(line),
+      Some(Answered::Unreached(said)) => unreached(said),
+      None => unreached(&LANES.placed.no_answer),
+      Some(Answered::Free(_)) => {}
+    }
   }
 
   // A run whose machine did not answer: its line, and the event of the outage where no run told it before.

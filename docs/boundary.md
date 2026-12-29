@@ -1592,28 +1592,33 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   `check` and `clippy` (`docs/testbed.md`, 「A run on another machine」, which also names the runs that
   stay here and why). The consumer check of a change check moves to the placed machine the settings name
   where their order names both, and never to an endpoint (`docs/checks.md`, 「The consumer check」).
-- **The placed machine's settings put the machines in order** (「The placed machine」, `order`): the
-  placed machine and this machine, `local`. A run goes to the first in the order that takes a run now, a
-  seat of its lane free, nobody waiting for one and the machine not loaded (`docs/testbed.md`, 「A run on
-  another machine」), and falls to the next only where the machine takes none. This machine's seats are
-  read from its lanes and its load from its kernel; the placed machine is asked its `status --free`, of the
-  run's lane, before its bench is made ready; an answer that does not say the machine takes one counts as one
-  saying every seat is held or waited for, the line it gave saying why passed on. A machine full of seats takes
-  the run only where it stands last in the order, and then waits for it in its line (a run that waits on both
-  machines, below, stands in this machine's line beside it); a machine loaded past its
-  share takes none wherever it stands, and neither does one whose disk stands below the settings' free floor:
-  the disks there — the build directory's and each the settings name (「The placed machine」) — are read with
-  the lane answer before the bench is made ready, and one reading below the floor first sweeps the benches
-  there (「The placed machine」), which gives space back to the machine turned away for want of it, and then
-  passes the run on, and where the build directory's disk is the low one that machine's prune is started
-  (`docs/deploy.md`, 「The Cargo build directory」); the line saying why naming the disk, its source and its free
-  space, while a disk whose free space does not read counts as above the floor. This machine's own disk stops nothing. Where no
-  machine of the order takes the run, it runs where it was started. A placed machine whose testbed is not
-  this machine's live testbed release is brought to it (「The placed machine」); one that cannot be reached,
-  whose testbed cannot be brought there, or whose
-  connection breaks under the run passes the run on down the order, and the
-  first run that finds it not answering sends an event (「Events」). The placement endpoint chooses
-  for itself and is told nothing of the order.
+- **The settings put the machines in order** (「The placed machine」, `order`): each placed machine and this
+  machine, `local`. A run goes to the first in the order that takes a run now, a seat of its lane free, nobody
+  waiting for one and the machine not loaded (`docs/testbed.md`, 「A run on another machine」). Where none does,
+  it waits in the line of the last in the order that answered and is not loaded, this machine among them.
+- **With one placed machine left to go to, it is not asked before the run is its turn;** with two and more they
+  are all asked at once, their `status --fill` of the run's lane, this machine's seats and load read from its
+  lanes and its kernel. The choice is made once no answer still to come can change it; a second after a placed
+  machine first answers that it takes the run, so one slow to answer holds nothing back; or after the time the
+  connection's question is given at the latest. The calls still out are let go. A machine passed over is said
+  once: one full or loaded on the line that it takes no run now, one that did not answer by then as one that
+  cannot be reached, which begins its outage (「Events」). A machine before this one in the order that takes a
+  run keeps the machines after this one from being asked.
+- **The machine chosen is then asked its `status --free`, of the run's lane, before its bench is made ready;**
+  an answer that does not say the machine takes one counts as one saying every seat is held or waited for, the
+  line it gave saying why passed on. A machine loaded past its share takes none wherever it stands, and neither
+  does one whose disk stands below the settings' free floor: the disks there — the build directory's and each
+  the settings name (「The placed machine」) — are read with the lane answer, and one reading below the floor
+  first sweeps the benches there (「The placed machine」), which gives space back to the machine turned away for
+  want of it, and then passes the run on, and where the build directory's disk is the low one that machine's
+  prune is started (`docs/deploy.md`, 「The Cargo build directory」); the line saying why naming the disk, its source and its free space,
+  while a disk whose free space does not read counts as above the floor. This machine's own disk stops nothing.
+- **A machine that does not take the run is left out and the choice made again among the rest;** where no
+  machine of the order takes it, it runs where it was started. A placed machine whose testbed is not this
+  machine's live testbed release is brought to it (「The placed machine」); one that cannot be reached, whose
+  testbed cannot be brought there, or whose connection breaks under the run passes the run on, and the first run
+  that finds it not answering sends an event (「Events」). The placement endpoint chooses for itself and is told
+  nothing of the order.
 - **Where the order names both machines, a `run`, a `suite` and a compiling Cargo command wait on both at
   once,** never in the placed machine's line alone. Where the way the run chooses a machine, by the order or
   by `even`, names the placed one, and that one has a seat free, takes the run and has the memory it needs, it
@@ -1626,26 +1631,27 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **With `balance` set to `even` in the settings, a run goes to the least full machine instead:** each machine of
   its order is read for how full its lane stands — its seats held and the runs waiting for one, beside its seats,
   the calm seats among them while it is calm (`docs/testbed.md`, 「This machine's lane settings」) — this machine
-  from its own lanes and the placed machine from its `status --fill`, each weighed as its share of its own seats,
-  so the machines share the runs whatever their sizes. A placed machine that is loaded, or does not answer, is
-  passed over; this machine, loaded, only for a placed machine with a seat free, since a run waiting in another
-  machine's line starts no sooner than one waiting here; two that stand alike go to the first of the order; and
-  a change check, a set and a run that names one machine alone wait in the line of the machine they go to. A
-  placed machine whose testbed does not answer `--fill` yet is read from its `status --free`, a free seat as
-  an empty lane and a full one as a full lane, until it is brought to the live release. Where every machine is
-  passed over, the run runs where it was started. A set chooses among `combined_order` the same way.
+  from its own lanes and every placed machine at once from its `status --fill`, each weighed as its share of its
+  own seats, so the machines share the runs whatever their sizes. A placed machine that is loaded, or had not
+  answered when the choice was made (as above), is passed over, and one that cannot be reached weighs as a full
+  lane; this machine, loaded, is passed over only for a placed machine with a seat free, since a run waiting in
+  another machine's line starts no sooner than one waiting here; two that stand alike go to the first of the
+  order; and a change check, a set and a run that names one machine alone wait in the line of the machine they
+  go to. A placed machine whose testbed does not answer `--fill` yet is read from its `status --free`, a free
+  seat as an empty lane and a full one as a full lane, until it is brought to the live release. Where every
+  machine is passed over, the run runs where it was started. A set chooses among `combined_order` the same way.
 - **Where the order names both machines, a change check is not placed whole:** it runs here, its test files'
   steps and the steps naming a lane as `step` verbs and its Cargo commands as the Cargo verb, each waiting on
   both machines on its own. A change check over several checkouts does so where `order` and `combined_order`
   both name both; a close's runs so in its benches here (「The close's benches」).
 - **Otherwise a change check over several checkouts is placed as one set** wherever the settings name a placed
-  machine that takes it. It walks the placed machine's `combined_order` (「The placed machine」), whose default
-  is the placed machine alone, so while that machine is calm it waits in its line however long that takes, and
-  the set goes on to the machines that order names after it as any run walks `order`, a loaded machine or one
-  whose disk stands below the free floor turning it away as any run. Where the
-  machine cannot be reached, or its testbed cannot be brought to the live release, the set passes on down
-  `combined_order`, on the line naming the machine, as any placed run does. It runs here only where
-  `combined_order` names `local` and the walk comes to it.
+  machine that takes it. It walks `combined_order` (「The placed machine」), whose default is every placed machine
+  and not this one, as any run walks `order`: the first that takes it now, else the line of the last that
+  answered and is not loaded, however long that takes; a loaded machine or one whose disk stands below the free
+  floor turns it away as any run. Where a machine cannot be reached, or its testbed cannot be brought to the
+  live release, the set passes on to the rest of `combined_order`, on the line naming the machine, as any placed
+  run does. It runs here only where `combined_order` names `local` and the walk comes to it, or where no machine
+  of it takes the set.
 - **A testbed whose settings name no placed machine runs the set here,** in this machine's own turn, as the
   change check over every checkout by its path, the same check a placed machine runs; so does a set kept
   here by a variable or a file (below) where no placed machine is named.

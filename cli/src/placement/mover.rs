@@ -21,7 +21,7 @@ use bmo_testbed_core::turn::{
 };
 
 use super::bench::{git, kept_outside_copy, place_in_checkout};
-use super::{BenchFor, MachinePlacement, Raced, ReadyBench, standing};
+use super::{Answered, BenchFor, MachinePlacement, Raced, ReadyBench, standing};
 
 /// The variable naming the pace of a run looking at the placed machine, in milliseconds, over the lanes
 /// policy's: how long it waits before it looks and between two looks, a quarter of the head start a run sent
@@ -213,9 +213,11 @@ impl MachinePlacement {
       .and_then(|peaks| peaks.expected_bytes());
     let needed = expected.unwrap_or(0).max(seat_free_bytes(ask.env));
 
-    self
-      .far_fill(ask.lane)
-      .is_some_and(|fill| fill.memory.is_none_or(|bytes| bytes >= needed))
+    match self.answered(ask.lane) {
+      Answered::Free(fill) | Answered::Full(fill) => fill.memory.is_none_or(|bytes| bytes >= needed),
+      Answered::Unreached(_) => true,
+      Answered::Loaded(_) => false,
+    }
   }
 
   // This process's own ticket where it stands waiting in a line of the lane here, under the run's turn where it

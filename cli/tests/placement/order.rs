@@ -328,6 +328,7 @@ fn even_placement(dir: &Path, ssh: &Path) -> PlacedMachines {
       root: None,
     },
     pauses: Vec::new(),
+    let_go: LetGo::default(),
   }])
 }
 

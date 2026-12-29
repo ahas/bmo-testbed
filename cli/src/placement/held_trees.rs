@@ -227,7 +227,7 @@ impl MachinePlacement {
   fn lay_in(&self, folder: &str, file: &str, bytes: &[u8]) -> Result<(), String> {
     let file = format!("{folder}/{file}");
     let destination = self.settings.destination();
-    let laid = laid_over(&self.pauses, &self.settings.ssh, destination, &file, bytes, None);
+    let laid = laid_over((&self.pauses, &self.let_go), &self.settings.ssh, destination, &file, bytes, None);
 
     if !succeeded(&laid) {
       return Err(fill_marks(&LANES.placed.file_unlaid, &[("file", &file), ("said", &said(&laid))]));
@@ -319,7 +319,7 @@ impl MachinePlacement {
       hold_commit(source, &source.root, &source.commit)?;
 
       let bench = self.settings.as_bench(place.clone());
-      let sent = pushed(&bench, &ssh_command, &self.pauses, &source.root, &source.commit, place);
+      let sent = pushed((&self.pauses, &self.let_go), &bench, &ssh_command, &source.root, &source.commit, place);
 
       if !succeeded(&sent) {
         return Err(fill_marks(&LANES.placed.unpushed, &[("said", &said(&sent))]));

@@ -11,7 +11,7 @@ use futures_util::StreamExt as _;
 use serde::Serialize;
 use sse_stream::SseStream;
 
-use super::connection::connect_pauses;
+use super::connection::{LetGo, connect_pauses};
 use super::{
   Answer, BenchSource, Ended, OUTPUT_EVENT, RESULT_EVENT, dropped, git, kept_outside_copy,
   place_in_checkout, reachable_remote, ready_bench, says_begun, says_turn_came, standing,
@@ -129,6 +129,7 @@ impl HttpPlacement {
           trees: Vec::new(),
           laid: Vec::new(),
           pauses: &pauses,
+          let_go: &LetGo::default(),
         };
 
         if let Err(said) = ready_bench(&bench, &source) {

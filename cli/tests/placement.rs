@@ -8,6 +8,7 @@ mod consumers;
 mod deploy_bench;
 mod disk;
 mod endpoint;
+mod fleet;
 mod gate;
 mod held_trees;
 mod order;
@@ -28,7 +29,7 @@ use axum::routing::{get, post};
 use bmo_testbed_cli::cargo::{placed_disk, prune_placed};
 use bmo_testbed_cli::deploy::{PlacedGate, brings_testbed};
 use bmo_testbed_cli::placement::{
-  BenchFor, CACHE_MISSING_DIR, MOVE_PACE_VARIABLE, MachinePlacement, MachineSettings, MachineState,
+  BenchFor, CACHE_MISSING_DIR, LetGo, MOVE_PACE_VARIABLE, MachinePlacement, MachineSettings, MachineState,
   Ordered, PlacedMachines, PlacementSettings, PlacementState, ReadyBench, ReleaseFailure,
   STANDING_VARIABLE, reachable_remote,
 };
@@ -189,12 +190,13 @@ fn released(dir: &Path, far: Option<&str>, live: Option<&str>) -> MachinePlaceme
       root: None,
     },
     pauses: Vec::new(),
+    let_go: LetGo::default(),
   }
 }
 
 // The placement of `machine` alone, ahead of this machine, as settings naming it and no order read.
 fn alone(machine: &MachinePlacement) -> PlacedMachines {
-  placed(vec![copy_of(machine)])
+  placed(vec![machine.clone()])
 }
 
 // The placement of these machines in the order given, then this machine, as settings naming them and no order
@@ -217,22 +219,6 @@ fn listed(dir: &Path, label: &str) -> MachinePlacement {
   machine.settings.machine = Some(label.to_owned());
   machine.settings.listed = true;
   machine
-}
-
-fn copy_of(machine: &MachinePlacement) -> MachinePlacement {
-  MachinePlacement {
-    settings: machine.settings.clone(),
-    home: machine.home.clone(),
-    deploy_tree: machine.deploy_tree.clone(),
-    data_root: machine.data_root.clone(),
-    hook: Hook {
-      command: machine.hook.command.clone(),
-      time: machine.hook.time,
-      repository: machine.hook.repository.clone(),
-      root: machine.hook.root.clone(),
-    },
-    pauses: machine.pauses.clone(),
-  }
 }
 
 const LIVE: &str = "1111111111111111111111111111111111111111";
