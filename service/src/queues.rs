@@ -23,7 +23,7 @@ fn entry_on(entry: &TurnEntry, machine: Option<&str>) -> QueueEntry {
     checkout: entry.checkout.clone(),
     command: entry.command.clone(),
     pid: entry.pid,
-    asked_at: entry.asked,
+    asked_at: entry.came.unwrap_or(entry.asked),
     held_at: entry.since,
     machine: machine.map(str::to_owned),
     kept: false,
