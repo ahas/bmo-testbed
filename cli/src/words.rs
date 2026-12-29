@@ -34,6 +34,8 @@ pub struct Words {
 pub enum Verb {
   Run(RunArgs),
   Placed(PlacedArgs),
+  #[command(hide = true)]
+  Runner(RunnerArgs),
   Step(StepArgs),
   CrateTests(CrateTestsArgs),
   Status(StatusArgs),
@@ -325,6 +327,12 @@ pub enum CrateTestsWord {
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     args: Vec<String>,
   },
+  /// Cargo's runner for one share of a run: the share's tests of the binary it is handed.
+  Share {
+    executable: String,
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    args: Vec<String>,
+  },
   /// Every test binary the record holds for the package, run to its end.
   Run {
     record: PathBuf,
@@ -359,6 +367,19 @@ pub struct PlacedArgs {
   /// The command, after `--`.
   #[arg(last = true, required = true, num_args = 1..)]
   pub command: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct RunnerArgs {
+  /// The plan the pushed commit holds.
+  #[arg(long, value_name = "PATH")]
+  pub plan: PathBuf,
+  /// The job of the plan, counted from 0.
+  #[arg(long, value_name = "NUMBER")]
+  pub job: usize,
+  /// The folder the output and the result are written to.
+  #[arg(long, value_name = "PATH")]
+  pub out: PathBuf,
 }
 
 #[derive(Debug, Args)]
@@ -980,8 +1001,9 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     .override_help(usage(&said.binary))
     .mut_subcommand("run", |verb| verb.override_help(usage(&said.run)))
     .mut_subcommand("placed", |verb| verb.override_help(usage(&said.placed)))
+    .mut_subcommand("runner", |verb| verb.override_help(usage(&said.runner)))
     .mut_subcommand("crate-tests", |verb| {
-      ["record", "run"]
+      ["record", "run", "share"]
         .iter()
         .fold(verb.override_help(usage(&said.crate_tests)), |verb, word| {
           verb.mut_subcommand(word, |word| word.override_help(usage(&said.crate_tests)))

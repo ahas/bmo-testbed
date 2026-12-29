@@ -20,6 +20,8 @@ path = "src/main.rs"
 [dependencies]
 # The road this service answers on beside its port, and the road its calls take.
 bmo-app-transport = { workspace = true, features = ["serve"] }
+# The secret shapes a runner takes out of what a job said.
+bmo-secret-shapes.workspace = true
 bmo-testbed-backup = { path = "../backup" }
 bmo-testbed-client = { path = "../client" }
 bmo-testbed-core = { path = "../core" }

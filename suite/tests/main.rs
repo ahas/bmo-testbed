@@ -34,6 +34,7 @@ mod quick_wording;
 mod selection;
 mod set;
 mod setup;
+mod share;
 mod shared_files;
 mod shared_units;
 mod stand;

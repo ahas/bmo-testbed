@@ -26,11 +26,13 @@ use bmo_testbed_core::turn::{
 };
 
 use crate::compile_cache::{GATE_DIR_NAME, place_refusing_wrapper, place_wrapper};
+use crate::crate_tests::share_config;
 use crate::crates::{
   cargo_environment, cargo_program, cargo_target_root, checkout_target_dir, on_path, put_in_place,
   set_by_cargo, shared_environment,
 };
-use crate::own_binary::testbed_line;
+use crate::own_binary::{running_testbed, testbed_line};
+use crate::share::Share;
 use crate::shared_units::Sharing;
 use crate::superseded::{Builds, remove_superseded, reporting_args};
 use crate::test_server::handed_test_server;
@@ -364,7 +366,16 @@ pub fn run_own_build(root: &Path, args: &[String]) -> u8 {
 fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build: bool) -> u8 {
   provide_named_component(args, &mut |line| eprintln!("{line}"));
 
-  let invocation = cargo_invocation(root, args);
+  let share = match Share::from_env() {
+    Ok(share) => share,
+    Err(why) => {
+      eprintln!("{why}");
+      return 2;
+    }
+  };
+  let words =
+    share.map_or_else(|| args.to_vec(), |share| share.cargo_words(args, &share_config(&running_testbed())));
+  let invocation = cargo_invocation(root, &words);
 
   let compiling = compiles(args);
   let sharing = Sharing::of(&invocation, root, args).filter(|_| compiling);

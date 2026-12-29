@@ -1,0 +1,98 @@
+# Runs the jobs of plan.json, one a runner. The commit holding this file holds the plan, and its parent is
+# the commit under test.
+name: bench
+
+on:
+  push:
+    branches: [bmo-bench]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.read.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - id: read
+        run: echo "jobs=$(jq -c '[range(.jobs | length)]' plan.json)" >> "$GITHUB_OUTPUT"
+
+  bench:
+    needs: plan
+    name: bench ${{ matrix.job }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: session
+        run: |
+          sudo loginctl enable-linger "$USER"
+          runtime="/run/user/$(id -u)"
+          timeout 30 sh -c "until [ -S '$runtime/bus' ]; do sleep 1; done"
+          echo "XDG_RUNTIME_DIR=$runtime" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime/bus" >> "$GITHUB_ENV"
+      - name: packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y mold libpq-dev sccache
+      - name: rust
+        run: |
+          version="$(jq -r .tools.rust plan.json)"
+          rustup toolchain install "$version" --profile minimal --component clippy,rustfmt
+          rustup default "$version"
+      - id: plan
+        run: |
+          echo "bun=$(jq -r .tools.bun plan.json)" >> "$GITHUB_OUTPUT"
+          echo "cache=$(jq -r .cache_key plan.json)" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: ${{ steps.plan.outputs.bun }}
+      - name: testbed
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL --retry 3 "$(jq -r .testbed.release plan.json)" -o "$HOME/.local/bin/bmo-testbed"
+          chmod +x "$HOME/.local/bin/bmo-testbed"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - id: cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          # The registry, and the store of registry units beside the checkouts' own build directories.
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.local/share/bmo/cargo-target/debug
+          key: ${{ steps.plan.outputs.cache }}
+      - name: run
+        run: bmo-testbed runner --plan plan.json --job ${{ matrix.job }} --out out
+      - if: always() && matrix.job == 0 && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.local/share/bmo/cargo-target/debug
+          key: ${{ steps.plan.outputs.cache }}
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: result-${{ matrix.job }}
+          path: out/
+          retention-days: 1

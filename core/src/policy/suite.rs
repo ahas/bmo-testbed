@@ -161,6 +161,12 @@ pub struct CrateTestsWords {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ShareWords {
+  pub unread: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EndingWords {
   pub summary: String,
   pub failed_files: String,
@@ -309,6 +315,7 @@ pub struct Suite {
   pub lines: LineWords,
   pub file: FileWords,
   pub crate_tests: CrateTestsWords,
+  pub share: ShareWords,
   pub ending: EndingWords,
   pub check: CheckWords,
   pub setup: SetupWords,

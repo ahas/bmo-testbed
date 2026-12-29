@@ -47,6 +47,7 @@ stripped = [
   "BMO_DEPLOY_UNIT",
   "BMO_TESTBED_EVENT_HOOK",
   "BMO_TESTBED_FRONT",
+  "BMO_TESTBED_SHARE",
   "BMO_UNIT",
 ]
 
@@ -219,6 +220,10 @@ none = "no test binary of {package} was written down, so it has no tests to run"
 unread = "the record of test binaries {record} does not read: {why}"
 unwritten = "the record of test binaries {record} could not be written: {why}"
 unstarted = "{executable} could not be started: {why}"
+
+# A run split into shares (docs/suite.md, 「A share of a run」): a share that does not read.
+[share]
+unread = "BMO_TESTBED_SHARE is <index>/<count> from 1, not {value}"
 
 # What the sweep came to, and the verdict the run ends on.
 [ending]

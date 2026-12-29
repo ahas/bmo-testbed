@@ -1,0 +1,32 @@
+# Runs on GitHub Actions' free runners (docs/boundary.md, 「`runner`」): the numbers and the words.
+
+[runner]
+# The folder under the home directory the plan's repositories are placed under.
+bench = "bench"
+# Free disk below this, in gigabytes, leaves the runner unfit for the job.
+free_disk_gigabytes = 2
+disk_look_seconds = 5
+# The variables of the workflow's own job no command of a plan is handed: its tokens, and the files that
+# change the steps after it.
+withheld_prefixes = ["ACTIONS_"]
+withheld = [
+  "GITHUB_TOKEN",
+  "GH_TOKEN",
+  "GITHUB_ENV",
+  "GITHUB_PATH",
+  "GITHUB_OUTPUT",
+  "GITHUB_STATE",
+  "GITHUB_STEP_SUMMARY",
+]
+
+[words]
+unread_plan = "runner: the plan {path} does not read: {why}"
+no_job = "runner: the plan holds no job {job}"
+no_home = "runner: HOME names no folder to stand the bench under"
+outside = "runner: {at} is not a folder under the bench"
+no_program = "the program {program} is not on the runner"
+no_disk = "the runner has {free} bytes of disk free, below the floor"
+unplaced = "{url} at {commit} could not be placed: {why}"
+unstarted = "the command could not be started: {why}"
+not_run = "the run was not run here: the checkout's setup or its turn failed"
+unwritten = "runner: {path} could not be written: {why}"

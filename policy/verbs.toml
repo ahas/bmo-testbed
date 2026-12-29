@@ -454,15 +454,23 @@ are never placed again, and this verb ends with their code.
 --tied      everything it runs ended once its standard input ends, which the caller holds open
 --checkout  a checkout the run knows here, the bench and each tree copied beside it; named once each
 --dir       the folder of the bench the command runs in, from its top; exits 2 where the bench holds none"""
+runner = """
+usage: {verb} runner --plan <file> --job <number> --out <folder>
+
+One job of a plan run on a GitHub Actions runner: the plan's repositories placed under ~/bench at their
+commits, the job's command run there, its output with every secret shape taken out and its result written
+to the folder. Exits with the command's code, or 75 where the runner could not run it."""
 crate_tests = """
 usage: {verb} crate-tests record <record> <executable> [<argument>…]
        {verb} crate-tests run <record> <package>
+       {verb} crate-tests share <executable> [<argument>…]
 
 The suite's own two halves of a crate's tests (docs/boundary.md). record is Cargo's runner while the
 suite builds: it runs nothing, writes the executable, its arguments, its folder and the variables
 Cargo set for it into the record as one line, and exits 0. run runs every executable the record
 names for the package, in order, each to its end, from its folder and with its variables, and exits
-with the first failing one's code."""
+with the first failing one's code. share is Cargo's runner for one share of a run, named by
+BMO_TESTBED_SHARE: it runs the share's tests of the executable."""
 serve = """
 usage: {verb} serve [--listen <address>] [--token <token>]
 

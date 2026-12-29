@@ -25,6 +25,7 @@ mod passed;
 mod placement;
 mod plugin;
 mod prune;
+mod share;
 mod shell;
 mod stand;
 mod suite_verb;

@@ -1,0 +1,111 @@
+//! One job of a plan as a runner runs it (docs/boundary.md, 「`runner`」).
+
+use std::path::Path;
+
+use bmo_testbed_cli::runner::{JobResult, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools};
+
+use crate::stand::{Ran, checkout, ended, git, testbed, words};
+
+fn committed(dir: &Path) -> String {
+  let done = std::process::Command::new("git")
+    .arg("-C")
+    .arg(dir)
+    .args(["rev-parse", "HEAD"])
+    .output()
+    .unwrap();
+
+  String::from_utf8(done.stdout).unwrap().trim().to_owned()
+}
+
+fn repository(dir: &Path, file: &str, holds: &str) -> (String, String) {
+  checkout(dir, "testbed = 0\n");
+  std::fs::write(dir.join(file), holds).unwrap();
+  git(dir, &["add", "."]);
+  git(dir, &["commit", "-q", "-m", "word"]);
+  (format!("file://{}", dir.display()), committed(dir))
+}
+
+// The job of a plan of two repositories whose command stands in one and reads the other, run by the binary
+// with a home of its own.
+fn job(dir: &Path, script: &str, programs: &[&str]) -> (Ran, JobResult, String) {
+  let (main_url, main_commit) = repository(&dir.join("main"), "own", "own\n");
+  let (side_url, side_commit) = repository(&dir.join("side"), "word", "beside\n");
+  let placed = |url: String, commit: String, at: &str| PlanRepository {
+    url,
+    commit,
+    at: at.to_owned(),
+  };
+  let plan = Plan {
+    testbed: PlanTestbed {
+      commit: "0".repeat(40),
+      release: "https://example.org/bmo-testbed".to_owned(),
+    },
+    repositories: vec![
+      placed(main_url, main_commit, "services/main"),
+      placed(side_url, side_commit, "base/side"),
+    ],
+    main: "services/main".to_owned(),
+    cache_key: "key".to_owned(),
+    tools: PlanTools {
+      rust: "1.0.0".to_owned(),
+      bun: "1.0.0".to_owned(),
+    },
+    programs: words(programs),
+    jobs: vec![PlanJob {
+      command: words(&["sh", "-c", script]),
+      share: Some("2/3".to_owned()),
+      dir: None,
+    }],
+  };
+  let home = dir.join("home");
+
+  std::fs::create_dir_all(&home).unwrap();
+  std::fs::write(dir.join("plan.json"), serde_json::to_string(&plan).unwrap()).unwrap();
+
+  let mut command = testbed(dir, &dir.join("data"), &["runner", "--plan", "plan.json", "--job", "0"]);
+
+  command
+    .args(["--out", "out"])
+    .env("HOME", &home)
+    .env("GITHUB_TOKEN", "withheld-value")
+    .env("ACTIONS_RUNTIME_TOKEN", "withheld-value");
+  std::os::unix::process::CommandExt::process_group(&mut command, 0);
+
+  let done = ended(command.spawn().unwrap());
+  let result = std::fs::read_to_string(dir.join("out/result.json")).unwrap();
+  let output = std::fs::read_to_string(dir.join("out/output.log")).unwrap();
+
+  (done, serde_json::from_str(&result).unwrap(), output)
+}
+
+#[test]
+fn a_job_runs_beside_its_siblings_and_its_output_holds_no_secret() {
+  let dir = tempfile::tempdir().unwrap();
+  // Put together here, so this file holds no run of the shape.
+  let token = format!("ghp_{}", "a1B2".repeat(9));
+  let script = format!(
+    "cat ../../base/side/word; echo {token} >&2; echo \"held [$GITHUB_TOKEN$ACTIONS_RUNTIME_TOKEN] share $BMO_TESTBED_SHARE\"; exit 3"
+  );
+
+  let (done, result, output) = job(dir.path(), &script, &[]);
+
+  assert_eq!(done.code, 3, "{}\n{output}", done.err);
+  assert_eq!((result.ran, result.code, result.share.as_deref()), (true, Some(3), Some("2/3")), "{output}");
+  assert_eq!(result.commits.len(), 2);
+  assert!(output.contains("beside\n"), "{output}");
+  assert!(output.contains("held [] share 2/3"), "{output}");
+  assert!(!output.contains(&token), "{output}");
+  assert!(!done.out.contains("beside") && !done.err.contains(&token), "{}\n{}", done.out, done.err);
+}
+
+#[test]
+fn a_runner_lacking_a_program_is_unfit_and_runs_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+
+  let (done, result, output) = job(dir.path(), "echo ran", &["no-such-program-5909"]);
+
+  assert_eq!(done.code, 75, "{}", done.err);
+  assert_eq!((result.ran, result.code), (false, None));
+  assert!(result.why.unwrap().contains("no-such-program-5909"));
+  assert_eq!(output, "");
+}

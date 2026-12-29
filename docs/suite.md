@@ -116,6 +116,16 @@
   runs the code of the checkout it stands in. A crate's own integration tests have its binaries built
   by Cargo with them.
 
+## A share of a run
+
+`BMO_TESTBED_SHARE` splits a run's tests over several machines, the shares together running each once.
+
+- **`cargo test`** runs through Cargo with `crate-tests share` as its runner, which asks each test binary
+  for its tests' names and runs those whose hash falls to the share. The documentation tests, and a binary
+  that lists no tests, are the first share's; a command asking the documentation tests alone is not split.
+- **`suite`** gives each test file, project and tool to one share by the hash of its path, and keeps every
+  crate in every share, its tests split by their names.
+
 ## One run at a time on a machine
 
 - **A run takes the testbed's wide lane before it starts,** waiting for it however long the line takes

@@ -1,0 +1,46 @@
+//! What a run on GitHub Actions' runners says and keeps to (`policy/runners.toml`), and the two workflows
+//! that run there, carried in the binary.
+
+use serde::Deserialize;
+
+/// The workflow running a plan's jobs, committed as `.github/workflows/bench.yml` onto the bench branch.
+pub const BENCH_WORKFLOW: &str =
+  include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../policy/runners/bench.yml"));
+
+/// The workflow building the testbed's binary for the runners and publishing it as a prerelease.
+pub const BINARY_WORKFLOW: &str =
+  include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../policy/runners/binary.yml"));
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerNumbers {
+  pub bench: String,
+  pub free_disk_gigabytes: u64,
+  pub disk_look_seconds: u64,
+  pub withheld_prefixes: Vec<String>,
+  pub withheld: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerWords {
+  pub unread_plan: String,
+  pub no_job: String,
+  pub no_home: String,
+  pub outside: String,
+  pub no_program: String,
+  pub no_disk: String,
+  pub unplaced: String,
+  pub unstarted: String,
+  pub not_run: String,
+  pub unwritten: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Runners {
+  pub runner: RunnerNumbers,
+  pub words: RunnerWords,
+}
+
+super::part!(pub RUNNERS: Runners = "runners.toml");

@@ -30,6 +30,7 @@ pub mod run;
 pub mod selection;
 pub mod set;
 pub mod setup;
+pub mod share;
 mod shared_files;
 pub mod shared_units;
 pub mod static_check;

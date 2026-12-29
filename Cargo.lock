@@ -414,6 +414,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "bmo-app-transport",
+ "bmo-secret-shapes",
  "bmo-testbed-backup",
  "bmo-testbed-client",
  "bmo-testbed-core",

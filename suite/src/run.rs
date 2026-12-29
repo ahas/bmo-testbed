@@ -38,6 +38,7 @@ use crate::own_binary::{running_testbed, testbed_line};
 use crate::selection::{
   ChangedPaths, Layout, Selection, changed_paths, select_packages, selected_tests, selection_lines,
 };
+use crate::share::{SHARE_VARIABLE, Share};
 use crate::sweep::{SweepPlan, largest_first, sweep};
 use crate::test_server::{template_name, test_postgres, test_server_settled};
 use crate::tool_checks::{CheckedTool, package_check};
@@ -558,6 +559,13 @@ fn run_held(
 ) -> (u8, Vec<UnitOnceMore>, Vec<StepTime>) {
   let root = repo.root.as_path();
   let test = &repo.declaration.test;
+  let share = match Share::from_env() {
+    Ok(share) => share,
+    Err(why) => {
+      say(&why);
+      return (2, Vec::new());
+    }
+  };
   let limits = fence_limits(test.memory_gb, env.get("BMO_SUITE_MEMORY_GB").map(String::as_str));
 
   say(&fence_suite(limits, &mut LiveFence));
@@ -634,7 +642,7 @@ fn run_held(
       (&whole, None)
     }
   };
-  let units = chosen_units(repo, ask, layout, marked);
+  let units = chosen_units(repo, ask, layout, marked, share);
   // The words naming test files by a part of their path: every picked word but one naming a unit.
   let file_words: Vec<&String> = ask
     .picked
@@ -721,6 +729,7 @@ fn run_held(
   }
   .into_iter()
   .filter(|file| ask.picked.is_empty() || file_words.iter().any(|part| file.contains(part.as_str())))
+  .filter(|file| share.is_none_or(|share| share.holds(file)))
   .collect();
 
   // Only for a run that starts a TypeScript test: the shared target directory has one lock, which another
@@ -1004,7 +1013,15 @@ fn unit_of(dir: &str) -> String {
   format!("{dir}/")
 }
 
-fn chosen_units(repo: &Repository, ask: &SuiteAsk, layout: &Layout, marked: Option<&Selection>) -> Units {
+// A share of a run holds each crate, whose tests it splits by their names, and of the projects and tools those
+// whose directory falls to it.
+fn chosen_units(
+  repo: &Repository,
+  ask: &SuiteAsk,
+  layout: &Layout,
+  marked: Option<&Selection>,
+  share: Option<Share>,
+) -> Units {
   let reached_crates: Vec<CrateDeclaration> = layout
     .crates
     .iter()
@@ -1061,6 +1078,9 @@ fn chosen_units(repo: &Repository, ask: &SuiteAsk, layout: &Layout, marked: Opti
       &ask.picked,
     ),
   };
+  let held = |dir: &str| share.is_none_or(|share| share.holds(&unit_of(dir)));
+  let projects: Vec<OwnProject> = projects.into_iter().filter(|one| held(&one.dir)).collect();
+  let tools: Vec<CheckedTool> = tools.into_iter().filter(|one| held(&one.dir)).collect();
   let crate_units = crates.iter().map(|one| (unit_of(&one.dir), one.clone())).collect();
   let project_units = projects.iter().map(|one| (unit_of(&one.dir), one.clone())).collect();
   let tool_units = tools.iter().map(|one| (unit_of(&one.dir), one.clone())).collect();
@@ -1119,6 +1139,7 @@ impl UnitCommands<'_> {
     let mut env = self.unit_env();
 
     env.extend(self.cargo_env.iter().cloned());
+    env.extend(std::env::var(SHARE_VARIABLE).ok().map(|share| (SHARE_VARIABLE.to_owned(), share)));
     env.push(("HOME".to_owned(), home.to_string_lossy().into_owned()));
 
     UnitCommand {

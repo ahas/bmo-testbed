@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 
 use bmo_testbed_core::languages::{Cargo, Language};
 use bmo_testbed_core::policy::fill_shown;
@@ -13,6 +13,7 @@ use bmo_testbed_core::policy::suite::SUITE;
 use serde::{Deserialize, Serialize};
 
 use crate::crates::set_by_cargo;
+use crate::share::{SHARE_VARIABLE, Share};
 
 /// The library path Cargo hands a binary it runs, beside the variables it sets for the binary's package.
 const LIBRARY_PATH: &str = "LD_LIBRARY_PATH";
@@ -91,14 +92,19 @@ impl Drop for RunRecord {
 
 /// The `--config` words making the testbed's `crate-tests record` Cargo's runner, writing into `record`.
 pub fn runner_config(testbed: &Path, record: &Path) -> String {
-  let runner: toml_edit::Array = [
-    testbed.to_string_lossy().into_owned(),
-    "crate-tests".to_owned(),
-    "record".to_owned(),
-    record.to_string_lossy().into_owned(),
-  ]
-  .into_iter()
-  .collect();
+  config_of(testbed, &["record", &record.to_string_lossy()])
+}
+
+/// The `--config` words making the testbed's `crate-tests share` Cargo's runner.
+pub fn share_config(testbed: &Path) -> String {
+  config_of(testbed, &["share"])
+}
+
+fn config_of(testbed: &Path, words: &[&str]) -> String {
+  let runner: toml_edit::Array = [testbed.to_string_lossy().into_owned(), "crate-tests".to_owned()]
+    .into_iter()
+    .chain(words.iter().map(|word| (*word).to_owned()))
+    .collect();
 
   format!("{RUNNER_KEY}={runner}")
 }
@@ -149,22 +155,31 @@ fn running_line(binary: &TestBinary) -> String {
 }
 
 // A binary run to its end from its folder with its variables over this process's own, its output passed through;
-// the code it ended with, a signal that ended it read as the shell reads it. The line naming it goes to the
+// the code it ended with. The line naming it goes to the
 // output the harness writes its results to, so each binary's results stand under it.
-fn run_one(binary: &TestBinary) -> i32 {
+fn run_one(binary: &TestBinary, share: Option<Share>) -> i32 {
+  let prepared = |command: &mut Command| {
+    command
+      .current_dir(&binary.dir)
+      .envs(&binary.env)
+      .env_remove(SHARE_VARIABLE)
+      .stdin(Stdio::null());
+  };
+  let words = match share {
+    Some(share) => share.binary_words(&binary.executable, &binary.args, &prepared),
+    None => Some(binary.args.clone()),
+  };
+  let Some(words) = words else { return 0 };
+
   println!("{}", running_line(binary));
 
-  let ran = Command::new(&binary.executable)
-    .args(&binary.args)
-    .current_dir(&binary.dir)
-    .envs(&binary.env)
-    .stdin(Stdio::null())
-    .status();
+  let mut command = Command::new(&binary.executable);
 
-  match ran {
-    Ok(status) => status
-      .code()
-      .unwrap_or_else(|| 128 + std::os::unix::process::ExitStatusExt::signal(&status).unwrap_or(0)),
+  command.args(words);
+  prepared(&mut command);
+
+  match command.status() {
+    Ok(status) => exit_code(status),
     Err(why) => {
       eprintln!(
         "{}",
@@ -173,6 +188,13 @@ fn run_one(binary: &TestBinary) -> i32 {
       1
     }
   }
+}
+
+/// The code a binary ended with, a signal that ended it read as the shell reads it.
+pub(crate) fn exit_code(status: ExitStatus) -> i32 {
+  status
+    .code()
+    .unwrap_or_else(|| 128 + std::os::unix::process::ExitStatusExt::signal(&status).unwrap_or(0))
 }
 
 /// `crate-tests run`: every binary the record holds for `package`, each to its end; the first failing one's code.
@@ -194,9 +216,16 @@ pub fn run(record: &Path, package: &str) -> u8 {
     return 0;
   }
 
+  let share = match Share::from_env() {
+    Ok(share) => share,
+    Err(why) => {
+      eprintln!("{why}");
+      return 2;
+    }
+  };
   let first_failure = own
     .into_iter()
-    .map(run_one)
+    .map(|binary| run_one(binary, share))
     .fold(0, |first, code| if first == 0 { code } else { first });
 
   u8::try_from(first_failure).unwrap_or(1)

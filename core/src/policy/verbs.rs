@@ -8,6 +8,7 @@ use serde::Deserialize;
 pub struct UsageWords {
   pub binary: String,
   pub run: String,
+  pub runner: String,
   pub status: String,
   pub close_line: String,
   pub close_queue: String,

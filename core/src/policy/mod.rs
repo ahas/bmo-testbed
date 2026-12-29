@@ -28,6 +28,7 @@ pub mod plugin;
 pub mod prune;
 pub mod quick_checks;
 pub mod record;
+pub mod runners;
 pub mod service;
 pub mod static_check;
 pub mod suite;

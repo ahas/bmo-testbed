@@ -33,6 +33,7 @@ mod package_script;
 pub mod placement;
 pub mod recorded;
 mod removed_names;
+pub mod runner;
 pub mod said;
 mod seen_outside;
 pub mod serve;
@@ -68,6 +69,7 @@ use bmo_testbed_suite::crate_tests;
 use bmo_testbed_suite::dependents::CHECKOUTS_VARIABLE;
 use bmo_testbed_suite::fence::{LiveFence, fence_run};
 use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout, setup_lines};
+use bmo_testbed_suite::share;
 use bmo_testbed_suite::test_server::{handed_test_server, test_postgres, test_server_settled};
 
 use crate::classify::{TakesTurn, answer, heavy_command, holds_build};
@@ -560,6 +562,7 @@ pub fn openapi_document() -> String {
   // `nouns` is the protocol's word and `test` the platform's name for verbs already listed.
   let verbs: Vec<&str> = command
     .get_subcommands()
+    .filter(|verb| !verb.is_hide_set())
     .map(clap::Command::get_name)
     .filter(|name| !matches!(*name, "nouns" | "test"))
     .collect();
@@ -650,6 +653,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
   match words.verb {
     Verb::Run(args) => run(args),
     Verb::Placed(args) => placed(args),
+    Verb::Runner(args) => runner::runner(&args),
     Verb::Step(args) => step::step(args),
     Verb::CrateTests(args) => match args.word {
       CrateTestsWord::Record {
@@ -658,6 +662,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
         args,
       } => crate_tests::record(&record, executable, args),
       CrateTestsWord::Run { record, package } => crate_tests::run(&record, &package),
+      CrateTestsWord::Share { executable, args } => share::run_share(&executable, &args),
     },
     Verb::Status(args) if args.fill => {
       let lane = if args.narrow { Lane::Narrow } else { Lane::Wide };

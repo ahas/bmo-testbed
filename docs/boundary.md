@@ -150,6 +150,27 @@ bmo-testbed placed [--setup] [--tied [--go]] [--database] [--checkout <path>…]
   any program. A testbed verb among them takes its own turn here.
 - Exits 2 where its words do not read (no `--`, no command) or the bench holds no folder `--dir` names.
 
+### `runner`
+
+```
+bmo-testbed runner --plan <file> --job <number> --out <folder>
+```
+
+- One job of a plan on a GitHub Actions runner, run by the workflow a plan is pushed with. Hidden from the
+  usage list: nothing on a person's machine runs it.
+- **The plan** is JSON: `testbed` (`commit`, `release`), `repositories` (each `url`, `commit` and `at`, a
+  folder under `~/bench`), `main` (the `at` the commands run in), `cache_key`, `tools` (`rust`, `bun`),
+  `programs` and `jobs` (each `command`, and optionally `share` and `dir`).
+- Every repository is placed under `~/bench` at its commit with its whole history and `origin/main`, and
+  the job's command runs through `placed --setup`, with the share as `BMO_TESTBED_SHARE` and without the
+  workflow's tokens and command files.
+- **`<folder>/output.log`** holds what the command said, every secret shape taken out, and nothing of it
+  is printed. **`<folder>/result.json`** holds `ran`, `code`, `why`, `share`, `commits`, `testbed`,
+  `tools`, `prepare_seconds`, `run_seconds` and `lowest_free_bytes`.
+- Ends with the command's code; 75 where the runner could not run it, `ran` false and `why` saying so: a
+  program of the plan missing, too little disk, a repository that could not be placed, or a setup that
+  failed; 2 where the plan does not read or holds no such job.
+
 ### `step`
 
 ```
@@ -179,6 +200,7 @@ bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [-
 ```
 bmo-testbed crate-tests record <record> <executable> [<argument>…]
 bmo-testbed crate-tests run <record> <package>
+bmo-testbed crate-tests share <executable> [<argument>…]
 ```
 
 - The suite's own two halves of a crate's tests (`docs/suite.md`, 「Heavy units run in a lane of one」).
@@ -192,6 +214,9 @@ bmo-testbed crate-tests run <record> <package>
   harness writes its results. Exits 0 where every one
   passed or there is none, saying so where there is none; the first failing one's code otherwise, or 1
   where one could not be started; and 1 where the record does not read.
+- **`share`** is Cargo's runner for one share of a run (`docs/suite.md`, 「A share of a run」): it runs the
+  tests of the executable that fall to the share `BMO_TESTBED_SHARE` names and ends with its code, 0 where
+  none falls to it, or runs it whole where the variable names no share.
 - Exits 2 where its words do not read.
 
 ### `status`
@@ -1296,6 +1321,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TEST_TEMPLATE_URL` | the declared migrate command | Set by `template make`: the database to migrate |
 | `BMO_TEST_HOME` | a consumer's code under test | Set by a consumer's own tests where they stand in a home of their own: that home. A process that carries it is a test |
 | `BMO_FULL_CHECK_DIR` | `full` | The daily whole run's tree |
+| `BMO_TESTBED_SHARE` | `cargo`, `suite`, `crate-tests` | `<index>/<count>` from 1: the share of the run's tests to run (`docs/suite.md`, 「A share of a run」). Anything else that is not empty is refused |
 | `BMO_TESTBED_SET_SHARED` | `check quick`, `check shared-versions` | The checkouts of a set whose commit moved the shared versions, paths joined by `:`; set by `check --checkout` for the quick checks of its set |
 | `BMO_TESTBED_SET` | `nightly` | The set's folder, the index's, whose repositories directly in its group folders the nightly round reads as a release does, over the one the machine's testbed environment file names; none names no set |
 | `BMO_TESTBED_SET_WITH` | `nightly` | The set's checkouts kept outside its folder, paths joined by `:`, over the one the machine's testbed environment file names |
