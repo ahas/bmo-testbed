@@ -10,7 +10,7 @@ use bmo_testbed_suite::quick::tailored::{added_tailored, tailored_report};
 use crate::stand::{git, write};
 
 fn committed(root: &Path, files: &[(&str, &str)]) -> Repository {
-  write(root, "testbed.toml", "testbed = 0\nname = \"own\"\n");
+  write(root, "testbed.toml", "testbed = 0\nname = \"own\"\n\n[check]\nquick = [\"tailored\"]\n");
 
   for (path, text) in files {
     write(root, path, text);
@@ -51,6 +51,26 @@ fn a_change_is_told_the_comparison_it_adds_alone() {
       "notice: tailored: own: src/added.rs:1: this change adds a comparison of a name with fixed text: if model.name.as_str() == \"some\" {}"
     ]
   );
+}
+
+// "a repository that does not turn the notice on is told nothing, and may still ask for the report"
+#[test]
+fn a_repository_saying_nothing_is_told_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut own = committed(dir.path(), &[]);
+
+  write(&own.root, "testbed.toml", "testbed = 0\nname = \"own\"\n");
+  own = Repository::read(&own.root).unwrap();
+  write(&own.root, "src/added.ts", "if (lang === 'xx') pick()\n");
+
+  assert!(
+    added_tailored(&[Change {
+      repository: &own,
+      since: "main"
+    }])
+    .is_empty()
+  );
+  assert_eq!(tailored_report(&own).len(), 1);
 }
 
 // "each shape of comparison is found, and a name that is none of the policy's is not"

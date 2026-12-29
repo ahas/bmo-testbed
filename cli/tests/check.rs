@@ -361,7 +361,7 @@ fn a_tailored_notice_changes_no_exit_code() {
   let dir = tempfile::tempdir().unwrap();
   let repo = dir.path().join("repo");
 
-  checkout(&repo, "testbed = 0\n");
+  checkout(&repo, "testbed = 0\n\n[check]\nquick = [\"tailored\"]\n");
 
   let run = || ran(&mut testbed(&repo, &dir.path().join("data"), &["check"]));
   let before = run();

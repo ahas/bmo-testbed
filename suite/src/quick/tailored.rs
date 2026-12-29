@@ -1,13 +1,13 @@
 //! Lines comparing a name with fixed text (docs/checks.md, 「Lines tailored to one」): a language, a model,
-//! a platform, a user and the like, as the policy names them. A change is told those it adds; the report lists
-//! those a checkout holds.
+//! a platform, a user and the like, as the policy names them. A change of a checkout that turns it on is told
+//! those it adds; the report lists those any checkout holds.
 //!
 //! The files are those copies compares, test files and recorded input aside, their lines read as text.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::declaration::{QuickCheck, Repository};
 use bmo_testbed_core::policy::quick_checks::{QUICK_CHECKS, TailoredWords};
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use regex::Regex;
@@ -132,14 +132,18 @@ fn added(change: &Change<'_>) -> Result<Vec<Line>, String> {
   Ok(lines)
 }
 
-/// A line telling of each such line a change adds. It refuses nothing, so what keeps it from looking is said
-/// as a line too.
+/// A line telling of each such line a change adds to a checkout whose quick checks name `tailored`. It refuses
+/// nothing, so what keeps it from looking is said as a line too.
 pub fn added_tailored(changes: &[Change<'_>]) -> Vec<String> {
   let words = words();
   let mut said = Vec::new();
   let mut told = Vec::new();
 
   for change in changes {
+    if !change.repository.declaration.check.quick.contains(&QuickCheck::Tailored) {
+      continue;
+    }
+
     let own = change.repository.name();
 
     match added(change) {

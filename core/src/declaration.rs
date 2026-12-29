@@ -292,6 +292,8 @@ pub enum QuickCheck {
   Rules,
   Names,
   Plugged,
+  /// Refuses nothing: it turns on the notice of the lines a change adds.
+  Tailored,
 }
 
 impl QuickCheck {
@@ -309,7 +311,8 @@ impl QuickCheck {
       | Self::PersonalData
       | Self::Rules
       | Self::Names
-      | Self::Plugged => None,
+      | Self::Plugged
+      | Self::Tailored => None,
     }
   }
 
@@ -327,6 +330,7 @@ impl QuickCheck {
       Self::Rules => "rules",
       Self::Names => "names",
       Self::Plugged => "plugged",
+      Self::Tailored => "tailored",
     }
   }
 }

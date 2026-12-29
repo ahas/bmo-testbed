@@ -231,6 +231,7 @@ pub struct TailoredWords {
   pub unwrapped: String,
   pub literal: String,
   pub comparisons: Vec<String>,
+  pub clean: String,
   pub told: String,
   pub most_told: usize,
   pub most_chars: usize,

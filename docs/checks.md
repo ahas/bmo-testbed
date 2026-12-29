@@ -484,9 +484,10 @@
 
 ## Lines tailored to one
 
-- **A change is told the lines it adds that compare a name with fixed text.** `check` says one line opening
-  `notice: tailored: ` for each, as many as the policy tells and the rest counted. It never fails a check and
-  needs no key of any declaration.
+- **A change is told the lines it adds that compare a name with fixed text,** where the checkout's
+  declaration names `tailored` in its quick checks; a repository saying nothing is told nothing. `check` says
+  one line opening `notice: tailored: ` for each, as many as the policy tells and the rest counted. It never
+  fails a check, and as a quick check it finds no fault.
 - **What is seen:** on one line, a name whose last word the policy lists (a language, locale, country, region,
   currency, time zone, model, provider, maker, platform, operating system, messenger, user, account or
   organisation), compared with quoted text holding a letter by equality, a prefix, suffix or containment
@@ -496,7 +497,8 @@
 - **Files** are those copies compares, test files and recorded input aside. **Added** is a line that, its
   blanks normalised, no compared file of the commit the change is read since holds, so a moved line is none.
 - **It is looked for by the call itself,** before the run is placed, as copies are.
-- **`check tailored --report`** lists every such line of the checkout it runs in; `--json` gives them as a list.
+- **`check tailored --report`** lists every such line of the checkout it runs in, whatever its
+  declaration names; `--json` gives them as a list.
 
 ## The close's pre-check: `check quick --all`
 

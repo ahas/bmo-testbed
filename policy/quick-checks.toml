@@ -474,6 +474,7 @@ comparisons = [
   '''{name}\.(?:starts_with|ends_with|startsWith|endsWith|startswith|endswith|includes|contains|equals|eq_ignore_ascii_case)\(\s*{literal}''',
   '''\[\s*["'`][^\]]*\]\.(?:includes|contains)\(\s*&?{name}''',
 ]
+clean = "told on the lines a change adds"
 told = "notice: tailored: {own}: {file}:{line}: this change adds a comparison of a name with fixed text: {text}"
 most_told = 20
 # How much of a told line is quoted.

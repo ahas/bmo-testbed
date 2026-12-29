@@ -297,6 +297,7 @@ pub fn quick_check(check: QuickCheck, repo: &Repository, env: &Env) -> Checked {
     QuickCheck::Rules => rules_check(repo),
     QuickCheck::Names => names_check(repo, env),
     QuickCheck::Plugged => plugged_check(repo),
+    QuickCheck::Tailored => Checked::of(check.name(), &[], &QUICK_CHECKS.tailored.clean),
   }
 }
 
