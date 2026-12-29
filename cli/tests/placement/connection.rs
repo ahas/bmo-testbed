@@ -20,7 +20,7 @@ use bmo_testbed_suite::crates::checkout_target_name;
 use serde_json::json;
 
 use super::{FAR, LIVE, bringing, dropping_ssh, on_machine, placed, released, settle};
-use crate::stand::{checkout, git, install};
+use crate::stand::{checkout, git, install, ran, testbed};
 
 const REFUSED: &str = "Connection closed by stand";
 
@@ -593,4 +593,32 @@ fn status_says_of_each_machine_whether_it_takes_a_run_why_not_and_what_it_runs()
       assert!(state.line().contains("cargo test (wide, /work/one)"), "{}", state.line());
     }
   }
+}
+
+// "With `BMO_TESTBED_PLACED` set to anything but `here` ... no placed machine is asked or listed"
+#[test]
+fn the_status_a_placed_machine_is_asked_asks_no_machine_onward() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let asked = dir.join("asked");
+  let ssh = dir.join("marking-ssh");
+
+  install(&format!("#!/bin/sh\ntouch '{}'\nexit 255\n", asked.display()), &ssh);
+  settle(&dir, &ssh, "stand");
+
+  let status = |placed: &str| {
+    ran(
+      testbed(&dir, &dir, &["status", "--json"])
+        .env("HOME", &dir)
+        .env("BMO_TESTBED_PLACED", placed),
+    )
+  };
+  let there = status("1");
+
+  assert!(there.out.contains("\"machines\": []"), "{}", there.out);
+  assert!(!asked.exists());
+
+  status("here");
+
+  assert!(asked.exists());
 }

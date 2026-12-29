@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bmo_testbed_client::{LaneName, Page, Queue};
-use bmo_testbed_core::placement::{Fill, LOADED_EXIT_CODE};
+use bmo_testbed_core::placement::{Fill, LOADED_EXIT_CODE, PLACED_VARIABLE};
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
 use bmo_testbed_core::stop::Stop;
@@ -276,7 +276,7 @@ impl MachinePlacement {
     let testbed = &self.settings.testbed;
     let line = format!(
       "{}; echo {RELEASE_MARK}; cat {}; echo {FREE_MARK}; {testbed} status --free; echo {CODE_MARK}$?; \
-       {testbed} status --fill; echo {STATUS_MARK}; {testbed} status --json",
+       {testbed} status --fill; echo {STATUS_MARK}; {PLACED_VARIABLE}=1 {testbed} status --json",
       self.disks_line(),
       far_path(&self.far_built_from_file())
     );

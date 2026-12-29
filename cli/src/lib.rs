@@ -469,8 +469,11 @@ fn status(json: bool) -> u8 {
   let close_line = close_line_path(&data_root(), &cwd);
 
   let env = process_env();
-  // The placed machines the settings name, read over `ssh` (docs/boundary.md, 「`status`」).
-  let machines: Vec<MachineState> = match PlacedMachines::named(&data_root(), &env).transpose() {
+  // The placed machines the settings name, read over `ssh` (docs/boundary.md, 「`status`」); a placed run's own
+  // `status`, the one a placing machine asks here among them, asks none onward.
+  let placed_here = env.get(PLACED_VARIABLE).is_some_and(|value| !value.is_empty() && value != PLACED_HERE);
+  let named = if placed_here { None } else { PlacedMachines::named(&data_root(), &env) };
+  let machines: Vec<MachineState> = match named.transpose() {
     Ok(placed) => placed.map(|placed| placed.states()).unwrap_or_default(),
     Err(why) => {
       eprintln!("{why}");

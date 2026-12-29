@@ -219,7 +219,10 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
   for, not in the placement `order`, or each disk there below the floor with its path, source, free space and the
   floor. A part the machine did not answer is left out, and its answer may be one asked a short while before
   (「The placed machine」). In place of those lines stands one saying placement is paused where the settings name
-  no `destination`, or that they do not read, naming the file (「The placed machine」). Exits 0.
+  no `destination`, or that they do not read, naming the file (「The placed machine」). With `BMO_TESTBED_PLACED`
+  set to anything but `here`, as a placing machine sets it on the `status` it asks of a machine, no placed
+  machine is asked or listed, so machines that place on each other do not ask in a circle. A machine not in the
+  `order` may still take a change check that `combined_order` sends it. Exits 0.
 - **`--json`** prints one object:
   - `queues`: the page of both lanes exactly as `GET /queues` answers it (「Members」);
   - `machines`: one object for each placed machine the settings name, in their order, none where they name
@@ -1162,7 +1165,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_PLACED_STANDING_MS` | every placed run, `placed` | How often a placed run whose output has not come back says it still runs there, and how often the `placed` verb says its command still works while none of its output passes, in milliseconds, over the lane policy's; anything that is not a positive whole number means the policy's |
 | `BMO_TESTBED_PLACED_PAUSE_MS` | every command a run or a deployment runs on the placed machine, `status` | The pause between the tries of a command whose connection is refused or breaks, in milliseconds, over each of the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_COMPILE_CACHE_WAIT_MS` | `compile-cache` | A cap on each of its waits, in milliseconds, over the compile cache policy's; anything that is not a whole number means the policy's |
-| `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`, and a run finding it is never placed again; `here` in a close's bench of this machine where a set's heavy steps move, and a run finding that may still move (「The close's benches」) |
+| `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`, and a run finding it is never placed again, and its `status` asks no placed machine; `here` in a close's bench of this machine where a set's heavy steps move, and a run finding that may still move (「The close's benches」) |
 | `BMO_TESTBED_MOVE_PACE_MS` | a run that waits on several machines | How long it waits before it looks at a placed machine, unless that machine's `after_seconds` is named, and between two looks, in milliseconds, a quarter of the head start and a twelfth of the rest after a failed try, over the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_GO` | the turn | Set by `placed --go` for the run it starts: the file standing once the caller says go, until which a turn holds its seat. Set empty for that run's setup, whose turns neither say they came nor wait |
 | `BMO_TESTBED_CLOSE_BENCH` | the Cargo verb | Set by the placement on the `placed` it runs in a close bench: `1`. A Cargo command finding it marks its build directory as a close bench's (`docs/deploy.md`, 「The Cargo build directory」) |
