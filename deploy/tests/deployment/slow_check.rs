@@ -65,7 +65,10 @@ fn a_check_past_the_limit_is_told_once_with_its_longest_parts_and_the_commit_goe
   let [event] = slow(&scene).try_into().unwrap();
 
   assert_eq!(event["repository"], "sample");
-  assert_eq!(event["detail"]["minutes"], 12.0);
+  // The deployment's own work before the gate is real time on top of the gate's.
+  let minutes = event["detail"]["minutes"].as_f64().unwrap();
+
+  assert!((12.0..13.0).contains(&minutes), "{minutes}");
   assert_eq!(
     event["detail"]["longest"],
     serde_json::json!([

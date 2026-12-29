@@ -426,18 +426,31 @@ fn slow_hook(repo: &Repository, env: &Env) -> Hook {
   }
 }
 
-// The parts a `--json` run there ended on; none where its last line is no command run.
+// Where the time of one step there went: the parts its `--json` run named, its suite's wait for that machine's
+// turn, and what passed outside that run, which is the bench being set up; the step itself where it ended on no
+// command run.
 fn far_parts(ran: &FarStep) -> Vec<PartTime> {
+  let whole = (ran.step.ran_seconds * 1000.0).round() as i64;
+  let part = |name: &str, millis: i64| PartTime {
+    name: name.to_owned(),
+    millis,
+  };
   let named = ran.last_line.as_deref().and_then(|line| serde_json::from_str::<CommandRun>(line).ok());
   let Some(run) = named else {
-    return Vec::new();
+    return vec![part(&ran.step.name, whole)];
   };
-  let waited = (run.waited_ms > 0 && ran.step.name == OwnStep::Tests.name()).then(|| PartTime {
-    name: DEPLOY.run.turn_wait_part.clone(),
-    millis: run.waited_ms,
-  });
+  // A suite's wait stands apart from its run; a static check's time holds its steps' waits already.
+  let waited = if ran.step.name == OwnStep::Tests.name() { run.waited_ms } else { 0 };
+  let outside = whole - run.spent_ms - waited;
+  let said = &DEPLOY.run;
+  let around = [(&said.turn_wait_part, waited), (&said.far_setup_part, outside)];
 
-  waited.into_iter().chain(run.parts).collect()
+  around
+    .into_iter()
+    .filter(|(_, millis)| *millis > 0)
+    .map(|(name, millis)| part(name, millis))
+    .chain(run.parts)
+    .collect()
 }
 
 // The reason a gate's suite ended as it did: its exit, and where it failed the tests its log names as failed
@@ -585,7 +598,10 @@ impl PlacedGate {
     let mut steps = vec![checked.step];
 
     if checked.broken {
-      return self.broken(steps);
+      return GateOutcome {
+        parts,
+        ..self.broken(steps)
+      };
     }
 
     if steps[0].code != 0 {
@@ -623,8 +639,12 @@ impl PlacedGate {
     let ran = self.step(bench, OwnStep::Tests.name(), &suite, false);
 
     if ran.broken {
+      parts.extend(far_parts(&ran));
       steps.push(ran.step);
-      return self.broken(steps);
+      return GateOutcome {
+        parts,
+        ..self.broken(steps)
+      };
     }
 
     let code = ran.step.code;

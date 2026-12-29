@@ -9,9 +9,6 @@ use serde_json::json;
 
 use crate::tree::short;
 
-/// How many of the parts that took longest the event names.
-const LONGEST: usize = 3;
-
 /// What a deployment's check came to in time: the whole of it from its start to the gate's answer, the steps
 /// the gate ran one after another, and the parts inside them.
 #[derive(Debug, Default)]
@@ -30,20 +27,27 @@ pub(super) fn tell_slow_check(hook: Option<&Hook>, commit: &str, time: &CheckTim
   let mut longest: Vec<&PartTime> = time.parts.iter().collect();
 
   longest.sort_by_key(|part| std::cmp::Reverse(part.millis));
-  longest.truncate(LONGEST);
+  longest.truncate(DEPLOY.numbers.slow_check_parts);
 
   let said = &DEPLOY.run;
   let repository = hook.repository.clone().unwrap_or_default();
   let minutes = in_minutes(time.whole_seconds);
   let preparation = (time.whole_seconds - time.stepped_seconds).max(0.0).round() as i64;
+  let longest: Vec<(&str, i64)> = longest
+    .iter()
+    .map(|part| (part.name.as_str(), (part.millis as f64 / 1000.0).round() as i64))
+    .collect();
   let named: Vec<String> = longest
     .iter()
-    .map(|part| {
-      let seconds = (part.millis as f64 / 1000.0).round().to_string();
-
-      fill_marks(&said.slow_check_part, &[("name", &part.name), ("seconds", &seconds)])
+    .map(|(name, seconds)| {
+      fill_marks(&said.slow_check_part, &[("name", name), ("seconds", &seconds.to_string())])
     })
     .collect();
+  let listed = if named.is_empty() {
+    String::new()
+  } else {
+    fill_marks(&said.slow_check_longest, &[("parts", &named.join(&said.gate_tests_joiner))])
+  };
 
   hook.send(&Event {
     name: "deploy-check-slow",
@@ -55,14 +59,17 @@ pub(super) fn tell_slow_check(hook: Option<&Hook>, commit: &str, time: &CheckTim
         ("commit", &short(commit)),
         ("minutes", &minutes.to_string()),
         ("limit", &in_minutes(limit as f64).to_string()),
-        ("longest", &named.join(&said.gate_tests_joiner)),
+        ("longest", &listed),
         ("preparation", &preparation.to_string()),
       ],
     ),
     detail: json!({
       "minutes": minutes,
       "limit_minutes": in_minutes(limit as f64),
-      "longest": longest.iter().map(|part| json!({ "name": part.name, "seconds": part.millis / 1000 })).collect::<Vec<_>>(),
+      "longest": longest
+        .iter()
+        .map(|(name, seconds)| json!({ "name": name, "seconds": seconds }))
+        .collect::<Vec<_>>(),
       "preparation_seconds": preparation,
     }),
   });
