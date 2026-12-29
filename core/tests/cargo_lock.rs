@@ -303,6 +303,56 @@ fn registered(name: &str, version: &str) -> String {
   )
 }
 
+// One version of a package of the fixture registry, and what it asks for.
+type Release<'a> = (&'a str, &'a [(&'a str, &'a str)]);
+
+// Adds the package `name` at `releases` to the fixture registry's index.
+fn publish(root: &Path, name: &str, releases: &[Release<'_>]) {
+  let index: String = releases
+    .iter()
+    .map(|(version, needs)| {
+      let deps = needs
+        .iter()
+        .map(|(on, requirement)| {
+          format!(
+            "{{\"name\":\"{on}\",\"req\":\"{requirement}\",\"features\":[],\"optional\":false,\"default_features\":true,\"target\":null,\"kind\":\"normal\"}}"
+          )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+
+      format!(
+        "{{\"name\":\"{name}\",\"vers\":\"{version}\",\"deps\":[{deps}],\"cksum\":\"{UNFETCHED_SUM}\",\"features\":{{}},\"yanked\":false}}\n"
+      )
+    })
+    .collect();
+
+  std::fs::write(root.join("registry/index/sa/mp").join(name), index).unwrap();
+}
+
+// Adds `requirement` of `name` to the dependency's manifest, which holds its dependencies last.
+fn require(root: &Path, name: &str, requirement: &str) {
+  let manifest = root.join("dep/Cargo.toml");
+  let mut text = std::fs::read_to_string(&manifest).unwrap();
+
+  if !text.contains("[dependencies]") {
+    text.push_str("\n[dependencies]\n");
+  }
+
+  std::fs::write(manifest, format!("{text}{name} = \"{requirement}\"\n")).unwrap();
+}
+
+// Has the application's lock hold the dependency's dependency on `name` at `version`.
+fn hold(app: &Path, name: &str, version: &str) {
+  let lock = std::fs::read_to_string(app.join("Cargo.lock")).unwrap();
+  let lock = lock.replace(
+    "name = \"sample-dep\"\nversion = \"0.1.0\"\n",
+    &format!("name = \"sample-dep\"\nversion = \"0.1.0\"\ndependencies = [\n \"{name}\",\n]\n"),
+  );
+
+  std::fs::write(app.join("Cargo.lock"), lock + &registered(name, version)).unwrap();
+}
+
 // The workspace of `unfetched_workspace`, its registry also naming `sample-new` at 1.0.0 and 1.1.0, its dependency
 // now asking for `requirement` of it, and its lock holding `held` of it where given.
 fn growing_workspace(
@@ -311,30 +361,147 @@ fn growing_workspace(
   held: Option<&str>,
 ) -> (std::path::PathBuf, std::path::PathBuf) {
   let (app, home) = unfetched_workspace(root);
-  let index = ["1.0.0", "1.1.0"]
-    .map(|version| {
-      format!(
-        "{{\"name\":\"sample-new\",\"vers\":\"{version}\",\"deps\":[],\"cksum\":\"{UNFETCHED_SUM}\",\"features\":{{}},\"yanked\":false}}\n"
-      )
-    })
-    .concat();
-  let manifest = root.join("dep/Cargo.toml");
-  let text = std::fs::read_to_string(&manifest).unwrap();
 
-  std::fs::write(root.join("registry/index/sa/mp/sample-new"), index).unwrap();
-  std::fs::write(manifest, format!("{text}\n[dependencies]\nsample-new = \"{requirement}\"\n")).unwrap();
+  publish(root, "sample-new", &[("1.0.0", &[]), ("1.1.0", &[])]);
+  require(root, "sample-new", requirement);
 
   if let Some(held) = held {
-    let lock = std::fs::read_to_string(app.join("Cargo.lock")).unwrap();
-    let lock = lock.replace(
-      "name = \"sample-dep\"\nversion = \"0.1.0\"\n",
-      "name = \"sample-dep\"\nversion = \"0.1.0\"\ndependencies = [\n \"sample-new\",\n]\n",
-    );
-
-    std::fs::write(app.join("Cargo.lock"), lock + &registered("sample-new", held)).unwrap();
+    hold(&app, "sample-new", held);
   }
 
   (app, home)
+}
+
+// A reference lock holding those registry packages.
+fn reference(packages: &[(&str, &str)]) -> String {
+  packages
+    .iter()
+    .fold(HEADER.to_owned(), |lock, (name, version)| lock + &registered(name, version))
+}
+
+// The lock of `app` mended against `references`: what entered or left it, and the lock as it then stands.
+fn mended(app: &Path, home: &Path, references: &str) -> (Vec<String>, String) {
+  let mend = mend_lock(app, &cargo_at(home), &[references]);
+  let Mend::Mended(mended) = mend else { panic!("not mended: {mend:?}") };
+
+  (mended.packages, std::fs::read_to_string(app.join("Cargo.lock")).unwrap())
+}
+
+#[test]
+fn a_locked_package_a_new_one_pushes_up_goes_back_to_its_version() {
+  for referenced in ["1.0.0", "1.1.0"] {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, home) = unfetched_workspace(dir.path());
+
+    publish(
+      dir.path(),
+      "sample-new",
+      &[("1.0.0", &[("sample-shared", "^1.0")]), ("1.1.0", &[("sample-shared", "^1.1")])],
+    );
+    publish(dir.path(), "sample-shared", &[("1.0.0", &[]), ("1.1.0", &[])]);
+    require(dir.path(), "sample-new", "1");
+    require(dir.path(), "sample-shared", "1");
+    hold(&app, "sample-shared", "1.0.0");
+
+    let reference = reference(&[("sample-new", "1.0.0"), ("sample-shared", referenced)]);
+    let (packages, lock) = mended(&app, &home, &reference);
+
+    assert_eq!(packages, ["sample-new 1.0.0 added"]);
+    assert!(lock.contains("name = \"sample-shared\"\nversion = \"1.0.0\""), "{lock}");
+  }
+}
+
+#[test]
+fn one_line_of_a_package_locked_on_two_goes_back_when_a_new_package_pushes_it_up() {
+  for referenced in ["0.5.0", "0.5.1"] {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, home) = unfetched_workspace(dir.path());
+
+    publish(
+      dir.path(),
+      "sample-new",
+      &[("1.0.0", &[("sample-lines", "^0.5")]), ("1.1.0", &[("sample-lines", "^0.5.1")])],
+    );
+    publish(dir.path(), "sample-lines", &[("0.5.0", &[]), ("0.5.1", &[]), ("0.9.0", &[])]);
+    require(dir.path(), "sample-new", "1");
+    require(dir.path(), "sample-lines", "0.5");
+
+    let manifest = dir.path().join("dep/Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+
+    std::fs::write(
+      manifest,
+      format!("{text}sample-nine = {{ package = \"sample-lines\", version = \"0.9\" }}\n"),
+    )
+    .unwrap();
+
+    let lock = std::fs::read_to_string(app.join("Cargo.lock")).unwrap().replace(
+      "name = \"sample-dep\"\nversion = \"0.1.0\"\n",
+      "name = \"sample-dep\"\nversion = \"0.1.0\"\ndependencies = [\n \"sample-lines 0.5.0\",\n \"sample-lines 0.9.0\",\n]\n",
+    );
+    let lines = registered("sample-lines", "0.5.0") + &registered("sample-lines", "0.9.0");
+
+    std::fs::write(app.join("Cargo.lock"), lock + &lines).unwrap();
+
+    let reference =
+      reference(&[("sample-new", "1.0.0"), ("sample-lines", referenced), ("sample-lines", "0.9.0")]);
+    let (packages, lock) = mended(&app, &home, &reference);
+
+    assert_eq!(packages, ["sample-new 1.0.0 added"]);
+
+    for version in ["0.5.0", "0.9.0"] {
+      assert!(lock.contains(&format!("name = \"sample-lines\"\nversion = \"{version}\"")), "{lock}");
+    }
+  }
+}
+
+#[test]
+fn a_new_package_goes_down_to_an_older_line_its_requirement_allows() {
+  let dir = tempfile::tempdir().unwrap();
+  let (app, home) = unfetched_workspace(dir.path());
+
+  publish(dir.path(), "sample-new", &[("0.4.0", &[]), ("0.5.0", &[])]);
+  require(dir.path(), "sample-new", ">=0.4, <0.6");
+
+  let (packages, _) = mended(&app, &home, &reference(&[("sample-new", "0.4.0")]));
+
+  assert_eq!(packages, ["sample-new 0.4.0 added"]);
+}
+
+#[test]
+fn what_a_newer_version_brings_in_leaves_with_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let (app, home) = unfetched_workspace(dir.path());
+
+  publish(dir.path(), "sample-new", &[("1.0.0", &[]), ("1.1.0", &[("sample-under", "1")])]);
+  publish(dir.path(), "sample-under", &[("1.0.0", &[("sample-deep", "1")])]);
+  publish(dir.path(), "sample-deep", &[("1.0.0", &[])]);
+  require(dir.path(), "sample-new", "1");
+
+  let (packages, lock) = mended(&app, &home, &reference(&[("sample-new", "1.0.0")]));
+
+  assert_eq!(packages, ["sample-new 1.0.0 added"]);
+  assert!(!lock.contains("sample-under") && !lock.contains("sample-deep"), "{lock}");
+}
+
+#[test]
+fn a_package_no_reference_holds_is_refused_with_its_way_in_and_the_lock_left_byte_for_byte() {
+  let dir = tempfile::tempdir().unwrap();
+  let (app, home) = unfetched_workspace(dir.path());
+
+  publish(dir.path(), "sample-new", &[("1.0.0", &[("sample-under", "1")])]);
+  publish(dir.path(), "sample-under", &[("1.0.0", &[])]);
+  require(dir.path(), "sample-new", "1");
+
+  let held = std::fs::read_to_string(app.join("Cargo.lock")).unwrap();
+  let mend = mend_lock(&app, &cargo_at(&home), &[&reference(&[("sample-new", "1.0.0")])]);
+  let Mend::Unmendable(left) = &mend else { panic!("not refused: {mend:?}") };
+
+  for named in ["sample-under", "sample-new", "sample-dep"] {
+    assert!(left.why.contains(named), "{}", left.why);
+  }
+
+  assert_eq!(std::fs::read_to_string(app.join("Cargo.lock")).unwrap(), held);
 }
 
 #[test]

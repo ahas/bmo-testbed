@@ -64,7 +64,13 @@ pub struct MendWords {
   pub unparsed: String,
   pub unparsed_reference: String,
   pub moved: String,
+  pub moved_entry: String,
   pub off_reference: String,
+  pub unpinned: String,
+  pub circling: String,
+  pub step: String,
+  pub step_joiner: String,
+  pub stray_joiner: String,
 }
 
 #[derive(Debug, Deserialize)]

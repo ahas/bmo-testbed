@@ -762,9 +762,12 @@
   the machine out of reach, the trees unsent, a testbed there that does not know the words, a broken
   connection, a log that cannot be brought or an answer that does not read.
 - **Each consumer's lock is mended first:** path packages and dependency entries follow the manifests, a
-  package may enter or leave, one that enters takes a version the changed repositories' locks hold, and no
-  locked registry or git package moves. A mended lock is said on one line and holds to the shared versions
-  where the consumer's declaration checks them. The consumer's own checkout is never written.
+  package may enter or leave, and no locked registry or git package moves. One that enters at a newer version
+  is taken to a version the changed repositories' locks hold, and what the newer one brought in leaves with
+  it; a locked package the resolution pushed up goes back to its version. The mending is refused only where
+  no such version fits, naming each package and its way in from a path package. A mended lock is said on one
+  line and holds to the shared versions where the consumer's declaration checks them. The consumer's own
+  checkout is never written.
 - **Then its own packages are compiled,** `cargo check --all-targets --locked`, and no test runs. The
   consumers of a check take one turn of the wide lane and build one after another, each after those it reads,
   in the build directory of its folder (`docs/deploy.md`, 「The Cargo build directory」). Checks in different

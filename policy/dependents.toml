@@ -67,8 +67,15 @@ unmendable = "cargo: {lock}: lock cannot be mended: {why}"
 unread = "the lock could not be read: {why}"
 unparsed = "it does not read as a lock"
 unparsed_reference = "a changed repository's lock does not read as a lock"
-moved = "it would move locked packages: {names}"
-off_reference = "{name} {version} would enter it, and the changed repositories' locks hold no version to take in its place"
+moved = "it would move locked packages: {entries}"
+moved_entry = "{name} to {version}, through {way}"
+off_reference = "{name} {version} would enter it through {way}, and the changed repositories' locks hold no version to take in its place"
+unpinned = "{name} {version} would enter it through {way}, and cargo does not take it to {wanted}: {said}"
+circling = "{name} {version} would enter it through {way}, and taking it to {wanted} only has the versions push each other out"
+# A package's way into a lock, from a path package down to it, and several packages on one line.
+step = "{name} {version}"
+step_joiner = " > "
+stray_joiner = "; "
 
 # `dependents --locks`: each consumer's mended lock committed onto its remote's main.
 [locks]

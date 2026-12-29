@@ -10,7 +10,8 @@
 //!
 //! A consumer's lock is mended and kept instead (`mend_lock`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -577,32 +578,151 @@ fn same_line(one: &str, other: &str) -> bool {
   line(&one) == line(&other)
 }
 
-// A package that entered the lock at a version no reference lock holds, and the version of its line one does.
+// A package that entered the lock and has to be taken to another version, and the versions to try in order.
 struct Stray {
   name: String,
   version: String,
-  wanted: Option<String>,
+  candidates: Vec<String>,
 }
 
+// The entries of `after` to take back: one that replaced a locked version of its line goes back to that
+// version, and one at a version no reference lock holds goes to a version one does, its line and then the
+// newest first.
 fn strays(before: &Externals, after: &Externals, references: &[Externals]) -> Vec<Stray> {
+  let left = beyond(before, after);
+
   beyond(after, before)
     .into_iter()
     .filter_map(|(name, version, source)| {
-      let held: BTreeSet<&str> = references
+      let pushed = left
         .iter()
-        .filter_map(|reference| reference.get(name))
-        .flatten()
-        .filter(|(_, from)| from == source)
-        .map(|(version, _)| version.as_str())
-        .collect();
+        .find(|(one, was, from)| *one == name && *from == source && same_line(was, version));
+      let candidates = match pushed {
+        Some((_, was, _)) => vec![(*was).to_owned()],
+        None => {
+          let held: BTreeSet<&str> = references
+            .iter()
+            .filter_map(|reference| reference.get(name))
+            .flatten()
+            .filter(|(_, from)| from == source)
+            .map(|(version, _)| version.as_str())
+            .collect();
 
-      (!held.contains(version)).then(|| Stray {
+          if held.contains(version) {
+            return None;
+          }
+
+          let mut held: Vec<&str> = held.into_iter().collect();
+
+          held.sort_by_cached_key(|held| Reverse((same_line(held, version), Version::parse(held).ok())));
+          held.into_iter().map(str::to_owned).collect()
+        }
+      };
+
+      Some(Stray {
         name: name.to_owned(),
         version: version.to_owned(),
-        wanted: held.into_iter().find(|held| same_line(held, version)).map(str::to_owned),
+        candidates,
       })
     })
     .collect()
+}
+
+// The shortest way through a lock's dependencies from a path package down to `package`, both ends included;
+// the package alone where no path package depends on it.
+fn arrival<'a>(every: &[&'a Table], package: Locked<'a>) -> Vec<Locked<'a>> {
+  let mut seen = BTreeSet::from([(package.name, package.version)]);
+  let mut next = VecDeque::from([vec![package]]);
+
+  while let Some(way) = next.pop_front() {
+    let Some(&top) = way.last() else { continue };
+
+    for holder in every {
+      if !dependency_words(holder).any(|word| names_package(word, top)) {
+        continue;
+      }
+
+      let Some(one) = locked(holder) else { continue };
+
+      if !seen.insert((one.name, one.version)) {
+        continue;
+      }
+
+      let mut longer = way.clone();
+
+      longer.push(one);
+
+      if !holder.contains_key("source") {
+        longer.reverse();
+        return longer;
+      }
+
+      next.push_back(longer);
+    }
+  }
+
+  vec![package]
+}
+
+// Every package of a lock. None where the packages do not read as tables.
+fn every_package(lock: &Table) -> Option<Vec<&Table>> {
+  let (sourced, paths) = split_packages(lock)?;
+
+  Some(sourced.into_iter().chain(paths.into_iter().map(|(_, package)| package)).collect())
+}
+
+fn way_shown(way: &[Locked<'_>]) -> String {
+  let words = &DEPENDENTS.mend;
+
+  way
+    .iter()
+    .map(|one| fill_marks(&words.step, &[("name", one.name), ("version", one.version)]))
+    .collect::<Vec<_>>()
+    .join(&words.step_joiner)
+}
+
+// Why a stray was not taken to another version.
+#[derive(Clone)]
+enum Kept {
+  // Cargo refused its first candidate, saying this.
+  Refused(String),
+  // A candidate only brought the lock back to one already tried.
+  Circling,
+}
+
+// What refuses a lock none of whose strays could be taken elsewhere: each stray that no other one brought in,
+// with its way in. `strays` holds each with its way and why it stayed.
+fn refusal(strays: &[(&Stray, Vec<Locked<'_>>, Option<Kept>)]) -> String {
+  let words = &DEPENDENTS.mend;
+  let is_stray = |one: &Locked<'_>| {
+    strays.iter().any(|(stray, ..)| stray.name == one.name && stray.version == one.version)
+  };
+
+  strays
+    .iter()
+    .filter(|(_, way, _)| !way.iter().rev().skip(1).any(is_stray))
+    .map(|(stray, way, kept)| {
+      let way = way_shown(way);
+      let wanted = stray.candidates.first().map(String::as_str).unwrap_or_default();
+      let (line, said) = match kept {
+        None => (&words.off_reference, ""),
+        Some(Kept::Refused(said)) => (&words.unpinned, said.as_str()),
+        Some(Kept::Circling) => (&words.circling, ""),
+      };
+
+      fill_marks(
+        line,
+        &[
+          ("name", &stray.name),
+          ("version", &stray.version),
+          ("way", &way),
+          ("wanted", wanted),
+          ("said", said),
+        ],
+      )
+    })
+    .collect::<Vec<_>>()
+    .join(&words.stray_joiner)
 }
 
 /// A lock brought to what its workspace builds against, and the packages that entered or left it.
@@ -651,8 +771,37 @@ impl Mend {
   }
 }
 
-// The lock at `lock`, found as `found`, resolved against its manifests and its new packages taken to the
-// versions the reference locks hold; the packages that entered or left it, or why it cannot be.
+// The first stray, in the order given, one of whose candidates Cargo takes to a lock not tried before: true
+// where one did, the lock then rewritten. Otherwise the lock stands as `held` and each stray says why it stayed.
+fn pin_one(
+  dir: &Path,
+  lock: &Path,
+  held: &str,
+  cargo: &dyn Fn() -> Command,
+  strays: &mut [(&Stray, Vec<Locked<'_>>, Option<Kept>)],
+  seen: &BTreeSet<String>,
+) -> bool {
+  for (stray, _, kept) in strays {
+    let spec = format!("{}@{}", stray.name, stray.version);
+
+    for wanted in &stray.candidates {
+      let update = ["update", "-p", &spec, "--precise", wanted];
+      let failed = resolve_by_road(dir, &[], lock, held.as_bytes(), cargo, &update);
+      let why = match failed {
+        Some(said) => Kept::Refused(said),
+        None if std::fs::read_to_string(lock).is_ok_and(|now| !seen.contains(&now)) => return true,
+        None => Kept::Circling,
+      };
+
+      let _ = std::fs::write(lock, held);
+      kept.get_or_insert(why);
+    }
+  }
+
+  false
+}
+
+// The lock at `lock`, found as `found`, resolved against its manifests and its strays taken back; the packages that entered or left it, or why it cannot be.
 fn mend(
   dir: &Path,
   lock: &Path,
@@ -664,6 +813,7 @@ fn mend(
   let unread = |why: &str| fill_marks(&words.unread, &[("why", why)]);
   let read = || std::fs::read_to_string(lock).map_err(|why| unread(&why.to_string()));
   let parsed = |text: &str| externals(text).ok_or_else(|| words.unparsed.clone());
+  let tabled = |text: &str| text.parse::<Table>().map_err(|_| words.unparsed.clone());
   let references = references
     .iter()
     .map(|text| externals(text).ok_or_else(|| words.unparsed_reference.clone()))
@@ -686,47 +836,50 @@ fn mend(
       break;
     }
 
-    let off = |stray: &Stray| {
-      fill_marks(&words.off_reference, &[("name", &stray.name), ("version", &stray.version)])
-    };
+    seen.insert(held.clone());
 
-    if let Some(stray) = strays.iter().find(|stray| stray.wanted.is_none()) {
-      return Err(off(stray));
-    }
+    let table = tabled(&held)?;
+    let every = every_package(&table).ok_or_else(|| words.unparsed.clone())?;
+    let mut ways: Vec<_> = strays
+      .iter()
+      .map(|stray| {
+        let package = Locked {
+          name: &stray.name,
+          version: &stray.version,
+        };
 
-    if !seen.insert(held.clone()) {
-      return Err(off(&strays[0]));
-    }
+        (stray, arrival(&every, package), None)
+      })
+      .collect();
 
-    // One pin may have to wait for another, so a failed one passes the turn to the next.
-    let mut failed = None;
-    let pinned = strays.iter().any(|stray| {
-      let spec = format!("{}@{}", stray.name, stray.version);
-      let wanted = stray.wanted.as_deref().unwrap_or_default();
-      let update = ["update", "-p", &spec, "--precise", wanted];
+    // A pin near the workspace takes with it what its package alone brought in.
+    ways.sort_by_key(|(_, way, _)| way.len());
 
-      failed = resolve_by_road(dir, &[], lock, held.as_bytes(), cargo, &update);
-
-      if failed.is_some() {
-        let _ = std::fs::write(lock, &held);
-      }
-
-      failed.is_none()
-    });
-
-    if !pinned {
-      return Err(failed.unwrap_or_else(|| off(&strays[0])));
+    if !pin_one(dir, lock, &held, cargo, &mut ways, &seen) {
+      return Err(refusal(&ways));
     }
   }
 
   let after_text = read()?;
   let moved = moved_externals(&before_text, &after_text).unwrap_or_default();
+  let after = parsed(&after_text)?;
 
   if !moved.is_empty() {
-    return Err(fill_marks(&words.moved, &[("names", &moved.join(", "))]));
+    let table = tabled(&after_text)?;
+    let every = every_package(&table).ok_or_else(|| words.unparsed.clone())?;
+    let entries: Vec<String> = beyond(&after, &before)
+      .into_iter()
+      .filter(|(name, ..)| moved.iter().any(|one| one == name))
+      .map(|(name, version, _)| {
+        let way = way_shown(&arrival(&every, Locked { name, version }));
+
+        fill_marks(&words.moved_entry, &[("name", name), ("version", version), ("way", &way)])
+      })
+      .collect();
+
+    return Err(fill_marks(&words.moved, &[("entries", &entries.join(&words.stray_joiner))]));
   }
 
-  let after = parsed(&after_text)?;
   let named = |line: &str, entries: Vec<(&str, &str, &str)>| {
     entries
       .into_iter()
@@ -741,9 +894,11 @@ fn mend(
 
 /// The lock of the workspace `dir` stands in brought to its manifests and left so: path packages and
 /// dependency entries follow, a package may enter or leave, and no locked package from a registry or a git
-/// source moves to another version. One that enters takes a version the `references`, the texts of the changed
-/// repositories' locks, hold. Offline, or online where the machine's cache cannot answer. Where it cannot be
-/// done, the lock stands byte for byte as it was found.
+/// source moves to another version. One that enters at a newer version is taken to a version the `references`,
+/// the texts of the changed repositories' locks, hold, and what that newer version brought in leaves with it;
+/// a locked package the resolution pushed up goes back to its version. Offline, or online where the machine's
+/// cache cannot answer. It is refused only where no such version fits, naming each package and its way in from
+/// a path package, and the lock then stands byte for byte as it was found.
 pub fn mend_lock(dir: &Path, cargo: &dyn Fn() -> Command, references: &[&str]) -> Mend {
   let unmendable = |lock: &Path, why: String| {
     Mend::Unmendable(Unmendable {
