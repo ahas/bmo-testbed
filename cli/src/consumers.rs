@@ -30,6 +30,7 @@ use bmo_testbed_suite::cargo::{shared_invocation, turn_command};
 use bmo_testbed_suite::check::{SetStops, default_log, kept_log};
 use bmo_testbed_suite::consumers::{Changed, Consumer, Reached, Source, Unread, affected_consumers};
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
+use bmo_testbed_suite::quick::shared_versions::find_shared;
 use bmo_testbed_suite::quick::shared_versions_check;
 use bmo_testbed_suite::static_check::OwnPackages;
 use serde::{Deserialize, Serialize};
@@ -748,6 +749,14 @@ impl<'a> Laid<'a> {
 
     if !repository.declaration.check.quick.contains(&QuickCheck::SharedVersions) {
       return Ok(());
+    }
+
+    // Shared versions another machine cannot find are its fault, not the consumer's.
+    if self.store.is_some()
+      && let Some(declared) = &repository.declaration.check.shared_versions
+      && let Err(why) = find_shared(&declared.repository, self.ask.env)
+    {
+      return Err(self.machine_fault(why));
     }
 
     let checked = shared_versions_check(&repository, self.ask.env);

@@ -610,8 +610,7 @@ fn content_that_passed_is_not_built_again_and_a_failure_is_never_kept() {
   }
 }
 
-// A store as a machine the change is not on holds it, a clone of each repository at its own path, with the
-// originals taken away afterwards.
+// A store as a machine the change is not on holds it, a clone of each repository at its own path.
 fn stored(dir: &Path) -> PathBuf {
   let store = dir.join("store");
 
@@ -620,7 +619,6 @@ fn stored(dir: &Path) -> PathBuf {
 
     std::fs::create_dir_all(&at).unwrap();
     git(dir, &["clone", "-q", "--no-checkout", name, &at.to_string_lossy()]);
-    std::fs::rename(dir.join(name), dir.join(format!("{name}.gone"))).unwrap();
   }
 
   store
@@ -651,14 +649,26 @@ fn plan(dir: &Path, base: &str) -> serde_json::Value {
   })
 }
 
-// `dependents --build` of `plan` in `store`, on a data root of its own that registers nothing.
-fn built_there(dir: &Path, store: &Path, plan: &serde_json::Value) -> (Ran, Vec<serde_json::Value>) {
+// So that nothing but the store can be read.
+fn take_originals_away(dir: &Path) {
+  for name in ["shared", "app", "front"] {
+    std::fs::rename(dir.join(name), dir.join(format!("{name}.gone"))).unwrap();
+  }
+}
+
+// `dependents --build` of `plan` in `store`, on the data root `data`.
+fn built_there(
+  dir: &Path,
+  store: &Path,
+  data: &str,
+  plan: &serde_json::Value,
+) -> (Ran, Vec<serde_json::Value>) {
   let file = dir.join("plan.json");
 
   std::fs::write(&file, plan.to_string()).unwrap();
 
   let done = ran(
-    testbed(store, &dir.join("there"), &["dependents", "--build", &file.to_string_lossy()])
+    testbed(store, &dir.join(data), &["dependents", "--build", &file.to_string_lossy()])
       .env("BMO_CARGO_TARGET_DIR", dir.join("target-there")),
   );
   let events = done.out.lines().map(|line| serde_json::from_str(line).expect(line)).collect();
@@ -677,7 +687,10 @@ fn a_planned_check_built_over_clones_answers_as_the_check_here_does() {
   let here = checked(&dir, &base);
   let failed = here.out.lines().find(|line| line.starts_with("check FAILED: app: ")).expect(&here.out);
   let store = stored(&dir);
-  let (done, events) = built_there(&dir, &store, &planned);
+
+  take_originals_away(&dir);
+
+  let (done, events) = built_there(&dir, &store, "there", &planned);
   let ended = events.last().expect(&done.err);
 
   assert_eq!((done.code, ended["event"].as_str()), (1, Some("ended")), "{}\n{}", done.out, done.err);
@@ -694,7 +707,7 @@ fn a_planned_check_built_over_clones_answers_as_the_check_here_does() {
 
   planned["passed"] = serde_json::json!(["app", "front"]);
 
-  let (done, events) = built_there(&dir, &store, &planned);
+  let (done, events) = built_there(&dir, &store, "there", &planned);
 
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert_eq!(events.last().unwrap()["outcomes"]["app"], "passed", "{}", done.out);
@@ -713,9 +726,35 @@ fn a_planned_check_whose_commit_was_not_sent_is_not_made() {
 
   planned["sources"][0]["commit"] = serde_json::json!("0".repeat(40));
 
-  let (done, events) = built_there(&dir, &store, &planned);
+  let (done, events) = built_there(&dir, &store, "there", &planned);
 
   assert_ne!(done.code, 0, "{}\n{}", done.out, done.err);
   assert!(events.iter().all(|event| event["event"] != "ended"), "{}", done.out);
   assert!(!done.out.contains("check FAILED"), "{}", done.out);
+}
+
+#[test]
+fn a_planned_check_and_the_checks_of_its_own_machine_share_the_consumers_folders() {
+  let (_held, dir) = scratch();
+  let base = machine(&dir);
+  let added = |name: &str| format!("{POINT}\npub fn {name}() {{}}\n");
+
+  changed(&dir, "used/src/lib.rs", &added("one"));
+
+  let first = checked(&dir, &base);
+
+  assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+
+  let planned = plan(&dir, &base);
+  let store = stored(&dir);
+  let (done, _) = built_there(&dir, &store, "data", &planned);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+
+  changed(&dir, "used/src/lib.rs", &added("two"));
+
+  let after = checked(&dir, &base);
+
+  assert_eq!(after.code, 0, "{}\n{}", after.out, after.err);
+  assert!(after.out.contains("consumers: ok front\n"), "{}", after.out);
 }
