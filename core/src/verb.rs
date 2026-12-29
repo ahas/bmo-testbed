@@ -61,6 +61,7 @@ fn entry_line(entry: &TurnEntry, now: i64) -> String {
     if entry.front { said.front.clone() } else { String::new() },
     if entry.next { said.next.clone() } else { String::new() },
     if entry.short { said.short.clone() } else { String::new() },
+    if entry.over { said.over.clone() } else { String::new() },
     entry.why.filter(|_| entry.since.is_none()).map(why_words).unwrap_or_default(),
   ]
   .concat()

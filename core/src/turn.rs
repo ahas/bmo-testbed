@@ -19,12 +19,13 @@ use serde::{Deserialize, Serialize};
 use crate::command_record::CommandKey;
 use crate::languages::{FrontEnd, LANGUAGES, front_end_of};
 use crate::memory_gate::{Caller, Measuring, PeakRecord, Verdict};
+use crate::over_line::Seat;
 use crate::placement::PLACED_VARIABLE;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::process::{own_process_mark, process_alive, process_named};
 use crate::queue::{
-  HeldSeats, LockWait, Look, Rank, SeatWait, Spare, holder_record_path, now_ms, queue_tickets, take_seats,
+  LockWait, Look, Rank, SeatWait, Spare, holder_record_path, now_ms, queue_tickets, take_seats,
 };
 use crate::short_run::{Invocation, expectation};
 use crate::stop::Stop;
@@ -109,6 +110,9 @@ fn named<'a>(env: &'a Env, name: &str) -> Option<&'a str> {
   env.get(name).map(String::as_str).filter(|value| !value.is_empty())
 }
 
+/// The variable naming the seconds a short command keeps a short command's seat, over the policy's.
+pub const OVERRUN_VARIABLE: &str = "BMO_TESTBED_OVERRUN_SECONDS";
+
 /// A lane's lock: the wide lane's in the machine's temporary directory, `BMO_TESTBED_LOCK` naming another,
 /// and the narrow lane's beside it.
 pub fn lock_path(env: &Env, lane: Lane) -> PathBuf {
@@ -132,6 +136,11 @@ pub fn short_lock_path(env: &Env) -> PathBuf {
   beside(&lock_path(env, Lane::Wide), "-short.lock")
 }
 
+/// The lock of the first seat of the short commands that ran past their time, beside the wide lane's.
+pub fn over_lock_path(env: &Env) -> PathBuf {
+  beside(&lock_path(env, Lane::Wide), "-over.lock")
+}
+
 // The lock standing beside `path` whose name ends in `ending` in place of `.lock`.
 fn beside(path: &Path, ending: &str) -> PathBuf {
   let text = path.to_string_lossy();
@@ -147,7 +156,8 @@ pub(crate) struct Line {
   pub short: bool,
 }
 
-/// Every line of the machine's turn: the lanes', then the short commands'.
+/// Every line of the machine's turn: the lanes', the short commands', then that of the short commands past
+/// their time.
 pub(crate) fn lines(env: &Env) -> Vec<Line> {
   Lane::ALL
     .map(|lane| Line {
@@ -156,11 +166,18 @@ pub(crate) fn lines(env: &Env) -> Vec<Line> {
       short: false,
     })
     .into_iter()
-    .chain([Line {
-      path: short_lock_path(env),
-      seats: LANES.short_runs.seats,
-      short: true,
-    }])
+    .chain([
+      Line {
+        path: short_lock_path(env),
+        seats: LANES.short_runs.seats,
+        short: true,
+      },
+      Line {
+        path: over_lock_path(env),
+        seats: LANES.short_runs.over_seats,
+        short: false,
+      },
+    ])
     .collect()
 }
 
@@ -168,16 +185,22 @@ pub(crate) fn lines(env: &Env) -> Vec<Line> {
 /// policy's seconds, a type check's own where it is one, and no peak of it kept is past the policy's gigabytes.
 pub fn short_command(command: &str, runs: &TurnRuns, peaks: &PeakRecord) -> bool {
   let kept = runs.runs();
-  let type_check = shlex::split(command).and_then(|words| front_end_of(&LANGUAGES, &words));
-  let seconds = if type_check == Some(FrontEnd::TypeCheck) {
-    LANES.short_runs.type_check_seconds
-  } else {
-    LANES.short_runs.seconds
-  };
+  let seconds = short_seconds(command);
 
   !kept.is_empty()
     && kept.iter().all(|run| run.ran_seconds <= seconds as f64)
     && peaks.expected_bytes().is_none_or(|bytes| bytes <= LANES.short_runs.gigabytes << 30)
+}
+
+// The longest a short command runs, a type check's own where it is one.
+fn short_seconds(command: &str) -> u64 {
+  let type_check = shlex::split(command).and_then(|words| front_end_of(&LANGUAGES, &words));
+
+  if type_check == Some(FrontEnd::TypeCheck) {
+    LANES.short_runs.type_check_seconds
+  } else {
+    LANES.short_runs.seconds
+  }
 }
 
 /// A lane's seats from its first one's lock: that lock, then each further seat's beside it, `-seat2.lock`
@@ -298,6 +321,7 @@ impl WaitReason {
   fn of(verdict: Verdict) -> Self {
     match verdict {
       Verdict::Start | Verdict::Yield => Self::Behind,
+      Verdict::Full => Self::Full,
       Verdict::Thrashing { percent } => Self::Thrashing {
         percent: percent.round() as u64,
       },
@@ -339,6 +363,9 @@ pub struct TurnEntry {
   /// It stands in the short commands' line.
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub short: bool,
+  /// It was taken for short, ran past its time and holds a seat of the line for those.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub over: bool,
   /// The bytes of memory its command is expected to take, where its runs have been measured.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub expected_bytes: Option<u64>,
@@ -417,7 +444,7 @@ fn holders_words(holders: &[TurnEntry], nobody: &str) -> String {
 
 // The record a holder wrote beside its seat: its holder, where the process it names still stands. One
 // whose process is gone is nobody's, and is taken away.
-fn read_holder_record(path: &Path) -> Option<TurnEntry> {
+pub(crate) fn read_holder_record(path: &Path) -> Option<TurnEntry> {
   let record = holder_record_path(path);
   let entry: TurnEntry = serde_json::from_str(&std::fs::read_to_string(&record).ok()?).ok()?;
 
@@ -455,7 +482,7 @@ pub fn read_queue(path: &Path) -> TestbedQueue {
 }
 
 /// A lane as its readers see it: its own line, and for the wide lane the short commands' holders and waiters
-/// after its own.
+/// after its own, those past their time last.
 pub fn read_lane(env: &Env, lane: Lane) -> TestbedQueue {
   let mut queue = read_queue(&lock_path(env, lane));
 
@@ -464,6 +491,8 @@ pub fn read_lane(env: &Env, lane: Lane) -> TestbedQueue {
 
     queue.holders.extend(short.holders);
     queue.waiting.extend(short.waiting);
+    // Read after the short line, so a command moving between the two is never missed.
+    queue.holders.extend(read_queue(&over_lock_path(env)).holders);
   }
 
   queue
@@ -476,7 +505,7 @@ fn held_in_another_lane(asked: Lane, env: &Env) -> bool {
     .into_iter()
     .filter(|lane| *lane != asked)
     .map(|lane| lock_path(env, lane))
-    .chain([short_lock_path(env)])
+    .chain([short_lock_path(env), over_lock_path(env)])
     .any(|path| seats_held_by_caller(&standing_seats(&path), env) > 0)
 }
 
@@ -580,15 +609,14 @@ pub enum TestbedTurn {
   },
 }
 
-/// A lane's seats held by this process, let go when dropped: the turn's wait and run kept, their records
-/// taken away, the watch on its harness stopped, and the seats let go.
+/// A lane's seats held by this process, let go when dropped: the watch on its harness stopped, their records
+/// taken away, the turn's wait and run kept, and the seats let go.
 pub struct Holding {
-  paths: Vec<PathBuf>,
   seats: Seats,
   // Both dropped before the seats, so the turn and its peak are kept before the next taker asks.
   _timing: Option<Box<Timing>>,
   measuring: Measuring,
-  _seats: HeldSeats,
+  seat: Seat,
   watching: Option<Arc<AtomicBool>>,
 }
 
@@ -598,11 +626,7 @@ impl Drop for Holding {
       watching.store(false, Ordering::Relaxed);
     }
 
-    for path in &self.paths {
-      if read_holder_record(path).is_some_and(|record| record.pid == i64::from(std::process::id())) {
-        let _ = std::fs::remove_file(holder_record_path(path));
-      }
-    }
+    self.seat.forget();
   }
 }
 
@@ -727,7 +751,7 @@ pub(crate) fn gigabytes(bytes: u64) -> String {
 // What the gate's verdict adds to a waiter's line: the memory it waits for, or nothing.
 fn memory_words(verdict: Verdict) -> String {
   match verdict {
-    Verdict::Start | Verdict::Yield => String::new(),
+    Verdict::Start | Verdict::Yield | Verdict::Full => String::new(),
     Verdict::Thrashing { percent } => {
       fill_marks(&LANES.waiting.thrashing, &[("percent", &format!("{percent:.1}"))])
     }
@@ -877,6 +901,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     front,
     next,
     short,
+    over: false,
     expected_bytes: expected.and_then(|expected| expected.expected_bytes),
     why: None,
   };
@@ -897,7 +922,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
 
     match verdict.get() {
       Verdict::Start => Spare::Start,
-      Verdict::Yield | Verdict::Thrashing { .. } => Spare::Wait,
+      Verdict::Yield | Verdict::Full | Verdict::Thrashing { .. } => Spare::Wait,
       Verdict::Short { .. } => Spare::Short,
     }
   };
@@ -943,6 +968,11 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
 
     if let Some(hold) = hold {
       end_overdue_holders(&line_seats, hold);
+
+      // A command that ran past a short one's time keeps a wide waiter out as a wide holder does.
+      if !short && ask.lane == Lane::Wide && ask.path.is_none() {
+        end_overdue_holders(&seat_paths(&over_lock_path(env), LANES.short_runs.over_seats), hold);
+      }
     }
 
     let line = waiting_line(ask, short, &read_queue(&line_path), (now - asked) as f64 / 1000.0);
@@ -1004,12 +1034,8 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     since: Some(now_ms()),
     ..entry
   };
-  let record = serde_json::to_string(&record).unwrap_or_default();
-  let paths = vec![taken.seat().to_path_buf()];
-
-  for seat in &paths {
-    let _ = std::fs::write(holder_record_path(seat), &record);
-  }
+  let path = taken.seat().to_path_buf();
+  let _ = std::fs::write(holder_record_path(&path), serde_json::to_string(&record).unwrap_or_default());
 
   let go = env.get(GO_VARIABLE).map(String::as_str);
 
@@ -1021,9 +1047,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   if let Some(go) = go.filter(|go| !go.is_empty())
     && !go_given(Path::new(go), stop, job)
   {
-    for seat in &paths {
-      let _ = std::fs::remove_file(holder_record_path(seat));
-    }
+    let _ = std::fs::remove_file(holder_record_path(&path));
 
     return TestbedTurn::Queued {
       waited_seconds,
@@ -1036,15 +1060,23 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     waited_seconds,
     held: Holding {
       seats: Seats {
-        held: paths.len(),
+        held: 1,
         of: seats.len(),
       },
-      paths,
       _timing: key
         .as_ref()
         .map(|key| Box::new(Timing::start(TurnRuns::keyed(key), waited_seconds, short))),
       measuring: Measuring::start(key.as_ref().map(PeakRecord::keyed)),
-      _seats: taken,
+      seat: if short {
+        let limit = env
+          .get(OVERRUN_VARIABLE)
+          .and_then(|given| leading_number(given))
+          .map_or_else(|| short_seconds(&ask.command), |given| given.max(0).unsigned_abs());
+
+        Seat::watched(taken, env.clone(), record, Duration::from_secs(limit))
+      } else {
+        Seat::kept(taken)
+      },
       watching: job.map(watch_harness),
     },
   }

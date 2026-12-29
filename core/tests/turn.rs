@@ -22,9 +22,10 @@ use bmo_testbed_core::queue::{
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  Env, FRONT_VARIABLE, HELD_VARIABLE, Lane, Race, SEAT_FREE_VARIABLE, SEATS_VARIABLE, Seats, Side,
-  TestbedTurn, TurnAsk, TurnEntry, WaitReason, lane_width, lock_path, read_queue, seat_paths,
-  short_lock_path, take_lane_turn, take_turn, take_turn_moving, take_turn_until,
+  Env, FRONT_VARIABLE, HELD_VARIABLE, Lane, OVERRUN_VARIABLE, Race, SEAT_FREE_VARIABLE, SEATS_VARIABLE,
+  Seats, Side, TestbedTurn, TurnAsk, TurnEntry, WaitReason, lane_width, lock_path, over_lock_path,
+  read_lane, read_queue, seat_paths, short_lock_path, take_lane_turn, take_turn, take_turn_moving,
+  take_turn_until,
 };
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
@@ -931,6 +932,65 @@ fn files_unknown_long_or_large_together_and_a_command_s_own_long_run_stand_in_th
   assert!(!stands_short(&["a.test.ts", "b.test.ts"]), "too long one after another");
   assert!(!stands_short(&["--parallel=2", "a.test.ts", "b.test.ts"]), "too large side by side");
   assert!(!stands_short(&["c.test.ts"]), "its own kept run was long");
+}
+
+#[test]
+fn short_commands_past_their_time_free_the_short_seats_and_count_against_the_wide_lane() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let env = machine(&lock, 2);
+  let checkout = repository(dir.path());
+  let mut overrunning = env.clone();
+
+  overrunning.insert(OVERRUN_VARIABLE.to_owned(), "0".to_owned());
+  kept(&env, &checkout, "quick", 1, None);
+
+  let moved = over_lock_path(&env);
+  let first = take_turn(&of_command(&lock, overrunning.clone(), &checkout, "quick"));
+  let second = take_turn(&of_command(&lock, overrunning, &checkout, "quick"));
+
+  until("both to move", || {
+    read_queue(&moved).holders.len() == 2 && read_queue(&short_lock_path(&env)).holders.is_empty()
+  });
+  assert!(read_lane(&env, Lane::Wide).holders.iter().all(|one| one.over
+    && !one.short
+    && one.expected_bytes == Some(LANES.numbers.seat_free_gigabytes << 30)));
+
+  let mut nested = env.clone();
+
+  nested.insert(HELD_VARIABLE.to_owned(), std::process::id().to_string());
+  assert!(matches!(
+    take_turn(&of_command(&lock, nested, &checkout, "nested")),
+    TestbedTurn::Inside { .. }
+  ));
+
+  let next = command_aside(&lock, &env, &checkout, "quick");
+
+  until("the next short command's turn", || next.is_finished());
+  assert_eq!(read_queue(&short_lock_path(&env)).holders.len(), 1);
+
+  let wide = take_turn(&of_command(&lock, env.clone(), &checkout, "wide"));
+  let mut front = env.clone();
+
+  front.insert(FRONT_VARIABLE.to_owned(), "1".to_owned());
+
+  let deployment = command_aside(&lock, &front, &checkout, "deployment");
+
+  until("the deployment's turn", || deployment.is_finished());
+
+  let waiter = command_aside(&lock, &env, &checkout, "waiting");
+
+  a_while();
+  assert!(!waiter.is_finished(), "two moved commands take both wide seats from a third");
+
+  drop(first);
+  a_while();
+  assert!(!waiter.is_finished(), "one wide command and one moved come to the two seats");
+
+  drop(second);
+  until("the waiter's turn", || waiter.is_finished());
+  assert!(queue_tickets(&moved).is_empty() && read_queue(&moved).holders.is_empty());
+  drop((wide, next.join(), deployment.join(), waiter.join()));
 }
 
 #[test]

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command_record::CommandKey;
 use crate::memory_gate::spare_bytes;
+use crate::over_line::moved_into;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::process::{own_process_mark, process_named};
@@ -270,13 +271,23 @@ impl Closed {
   }
 }
 
+// The short commands past their time, which take the wide lane's seats from it.
+fn moved_beside(env: &Env, lane: Lane) -> usize {
+  match lane {
+    Lane::Wide => moved_into(env),
+    Lane::Narrow => 0,
+  }
+}
+
 /// Why a lane of this machine takes no run now: every one of its own seats held or someone already waiting for
 /// one, or the machine loaded (docs/testbed.md, 「A run on another machine」); none where it takes one. The
 /// deployment's seat is never one such a run could take.
 pub fn lane_closed(env: &Env, lane: Lane) -> Option<Closed> {
   let lock = lock_path(env, lane);
 
-  if lane_seats_held(&lock) >= lane.seats(env) || !read_queue(&lock).waiting.is_empty() {
+  if lane_seats_held(&lock) + moved_beside(env, lane) >= lane.seats(env)
+    || !read_queue(&lock).waiting.is_empty()
+  {
     return Some(Closed::Seats);
   }
 
@@ -366,7 +377,7 @@ pub fn lane_taken(env: &Env, lane: Lane) -> Fill {
   let lock = lock_path(env, lane);
 
   Fill {
-    taken: lane_seats_held(&lock) + read_queue(&lock).waiting.len(),
+    taken: lane_seats_held(&lock) + moved_beside(env, lane) + read_queue(&lock).waiting.len(),
     seats: lane.seats(env),
     memory: None,
   }
@@ -520,6 +531,7 @@ impl<'a> PlacedRun<'a> {
         front: stands_at_front(ask.env),
         next: stands_next(ask.env),
         short: false,
+        over: false,
         expected_bytes: None,
       },
       machine: machine.to_owned(),

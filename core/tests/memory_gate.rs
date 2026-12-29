@@ -8,13 +8,15 @@ use std::time::{Duration, Instant};
 
 use bmo_testbed_core::memory::proc_number;
 use bmo_testbed_core::memory_gate::{
-  PeakRecord, Readings, Running, Seated, Verdict, judge, running, short_gives_way, still_to_take,
+  PeakRecord, Readings, Running, Seated, Verdict, judge, running, short_gives_way, short_still_to_take,
+  still_to_take,
 };
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::own_process_mark;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::turn::{
-  Env, Lane, SEAT_FREE_VARIABLE, SEATS_VARIABLE, TestbedTurn, TurnAsk, TurnEntry, read_queue, take_turn,
+  Env, Lane, OVERRUN_VARIABLE, SEAT_FREE_VARIABLE, SEATS_VARIABLE, TestbedTurn, TurnAsk, TurnEntry,
+  over_lock_path, read_queue, take_turn,
 };
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
@@ -149,7 +151,66 @@ fn calm() -> Readings {
     available: Some(20 * GB),
     remaining: 8 * GB,
     expected: None,
+    short_remaining: None,
   }
+}
+
+#[test]
+fn a_measured_short_command_starts_where_it_and_the_floor_fit_beside_the_other_short_ones() {
+  let tenths = |count: u64| count * GB / 10;
+  let short = Readings {
+    available: Some(tenths(149)),
+    remaining: tenths(126),
+    expected: Some(tenths(6)),
+    short_remaining: Some(0),
+    ..calm()
+  };
+
+  assert_eq!(judge(&short), Verdict::Start);
+  assert!(matches!(
+    judge(&Readings {
+      available: Some(tenths(45)),
+      ..short
+    }),
+    Verdict::Short { .. }
+  ));
+
+  for unchanged in [
+    Readings {
+      expected: None,
+      ..short
+    },
+    Readings {
+      short_remaining: None,
+      ..short
+    },
+  ] {
+    assert!(matches!(judge(&unchanged), Verdict::Short { .. }), "{unchanged:?}");
+  }
+}
+
+#[test]
+fn two_short_commands_never_count_the_same_memory() {
+  let seat = |expected, short| Seated { expected, short };
+  let second = |processes: &[(Vec<Seated>, u64)]| {
+    judge(&Readings {
+      available: Some(15 * GB / 2),
+      remaining: 12 * GB,
+      expected: Some(2 * GB),
+      short_remaining: Some(short_still_to_take(processes, 4 * GB)),
+      ..calm()
+    })
+  };
+  let large = (vec![seat(Some(12 * GB), false)], 0);
+
+  assert_eq!(second(std::slice::from_ref(&large)), Verdict::Start);
+  assert!(matches!(second(&[large, (vec![seat(Some(2 * GB), true)], 0)]), Verdict::Short { .. }));
+  // What a short command already holds is off what it still takes, unless its tree holds other seats too.
+  assert_eq!(short_still_to_take(&[(vec![seat(Some(2 * GB), true)], GB)], 4 * GB), GB);
+  assert_eq!(
+    short_still_to_take(&[(vec![seat(Some(2 * GB), true), seat(Some(8 * GB), false)], GB)], 4 * GB),
+    2 * GB
+  );
 }
 
 #[test]
@@ -360,6 +421,37 @@ fn had_soon(turn: JoinHandle<TestbedTurn>) -> TestbedTurn {
   }
 
   turn.join().unwrap()
+}
+
+#[test]
+fn a_short_command_does_not_give_way_to_a_wide_waiter_the_moved_ones_keep_out() {
+  let dir = tempfile::tempdir().unwrap();
+  let lines = Lines::in_dir(dir.path());
+  let mut overrunning = Lines {
+    lock: lines.lock.clone(),
+    env: lines.env.clone(),
+    checkout: lines.checkout.clone(),
+  };
+
+  overrunning.env.insert(OVERRUN_VARIABLE.to_owned(), "0".to_owned());
+
+  let wide = had_soon(lines.take("wide"));
+  let moved = had_soon(overrunning.take("quick"));
+  let began = Instant::now();
+
+  while read_queue(&over_lock_path(&lines.env)).holders.is_empty() {
+    assert!(began.elapsed() < Duration::from_secs(10), "waited too long for the move");
+    std::thread::sleep(Duration::from_millis(5));
+  }
+
+  let waiter = lines.take("other");
+
+  std::thread::sleep(Duration::from_millis(200));
+  assert!(!waiter.is_finished(), "one wide command and one moved come to the two seats");
+  assert!(had_soon(lines.take("quick")).had());
+
+  drop((wide, moved));
+  assert!(had_soon(waiter).had());
 }
 
 #[test]

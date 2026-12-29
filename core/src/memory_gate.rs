@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use crate::command_record::{CommandKey, keep_record};
 use crate::memory::{machine_available_bytes, proc_number};
+use crate::over_line::{moved_into, wide_full};
 use crate::policy::lanes::LANES;
 use crate::queue::{QueueTicket, queue_tickets};
 use crate::turn::{Env, Lane, Line, TurnEntry, descendants_of, lane_seats_held, lines, seat_free_bytes};
@@ -176,6 +177,8 @@ pub struct Readings {
   pub remaining: u64,
   /// What the caller's command is expected to take, where it has been measured.
   pub expected: Option<u64>,
+  /// What the running short commands still have to take, told for a short command's caller alone.
+  pub short_remaining: Option<u64>,
 }
 
 /// Whether a command starts now, and why it waits where it does not.
@@ -184,6 +187,8 @@ pub enum Verdict {
   #[default]
   Start,
   Yield,
+  /// Every wide seat is taken, counting the short commands past their time.
+  Full,
   Thrashing {
     percent: f64,
   },
@@ -217,6 +222,15 @@ pub fn judge(readings: &Readings) -> Verdict {
   }
 
   let needed = readings.expected.unwrap_or(0).max(readings.floor);
+
+  // A measured short command ends in seconds, long before the running large ones take what they still have
+  // to, so it starts beside them where it and the floor fit in what the other short ones leave.
+  if let (Some(available), Some(expected), Some(short)) =
+    (readings.available, readings.expected, readings.short_remaining)
+    && available.saturating_sub(short) >= expected.saturating_add(readings.floor)
+  {
+    return Verdict::Start;
+  }
 
   match readings.available {
     Some(available) if available.saturating_sub(readings.remaining) < needed => Verdict::Short {
@@ -277,6 +291,19 @@ pub fn running(processes: &[(Vec<Seated>, u64)], floor: u64, without_short: bool
   })
 }
 
+/// What the running short commands still have to take: a process holding short seats alone has its resident
+/// memory taken off, and one holding others beside them counts its short seats whole, since its tree cannot be
+/// split between them.
+pub fn short_still_to_take(processes: &[(Vec<Seated>, u64)], floor: u64) -> u64 {
+  processes.iter().fold(0u64, |sum, (seats, resident)| {
+    let short: Vec<Option<u64>> =
+      seats.iter().filter(|seat| seat.short).map(|seat| seat.expected).collect();
+    let resident = if short.len() == seats.len() { *resident } else { 0 };
+
+    sum.saturating_add(still_to_take(&short, resident, floor))
+  })
+}
+
 /// Whether a short command gives way to a waiter ahead of it, `front` and `expected` that waiter's own: only
 /// where the waiter would start on `readings` were no short command running among `processes`.
 pub fn short_gives_way(
@@ -293,6 +320,7 @@ pub fn short_gives_way(
     available: readings.available.map(|bytes| bytes.saturating_add(others.given_back)),
     remaining: others.remaining,
     expected,
+    short_remaining: None,
     ..*readings
   };
 
@@ -339,7 +367,14 @@ impl Caller<'_> {
       available: None,
       remaining: 0,
       expected: self.entry.expected_bytes,
+      short_remaining: None,
     };
+    let wide = self.lane == Lane::Wide && !self.entry.short && !self.entry.front && self.path.is_none();
+
+    // Ahead of the memory rules, which may be turned off.
+    if wide && wide_full(self.env) {
+      return Verdict::Full;
+    }
 
     if floor == 0 || readings.front {
       return judge(&readings);
@@ -366,7 +401,7 @@ impl Caller<'_> {
 
       // A lock handed to the caller is its own line, the only one read.
       if self.path.is_none() && at != own {
-        let waiter = first_waiter(line, at, &tickets).filter(|(theirs, _)| *theirs < mine);
+        let waiter = first_waiter(self.env, line, at, &tickets).filter(|(theirs, _)| *theirs < mine);
 
         ahead = ahead.into_iter().chain(waiter).min_by_key(|(theirs, _)| *theirs);
       }
@@ -379,6 +414,7 @@ impl Caller<'_> {
     readings.pressure = memory_pressure();
     readings.available = machine_available_bytes();
     readings.remaining = all.remaining;
+    readings.short_remaining = self.entry.short.then(|| short_still_to_take(&processes, floor));
     // A short command gives way only to a waiter that would start were no short command running; every
     // other caller to any waiter ahead.
     readings.yields = ahead.is_some_and(|(_, waiter)| {
@@ -444,12 +480,14 @@ pub fn spare_bytes(env: &Env) -> u64 {
 
 // The first waiter of a line that has a seat free for it, with where it stands; one that may be passed for want
 // of memory is not it.
-fn first_waiter(line: &Line, at: usize, tickets: &[QueueTicket]) -> Option<(Place, TurnEntry)> {
+fn first_waiter(env: &Env, line: &Line, at: usize, tickets: &[QueueTicket]) -> Option<(Place, TurnEntry)> {
   let first = tickets.iter().find(|ticket| !ticket.seated && !ticket.passable)?;
   let entry = entry_of(first)?;
   let theirs = place(first.front, first.next, entry.asked, first.pid, at);
 
-  (lane_seats_held(&line.path) < line.seats).then_some((theirs, entry))
+  let moved = if at == Lane::Wide as usize { moved_into(env) } else { 0 };
+
+  (lane_seats_held(&line.path) + moved < line.seats).then_some((theirs, entry))
 }
 
 // The entry a ticket stands under; none for a taker outside the testbed, which names itself in words.

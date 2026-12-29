@@ -83,6 +83,7 @@ pub struct ShortRunNumbers {
   pub gigabytes: u64,
   pub kept_file_runs: usize,
   pub recent_file_runs: usize,
+  pub over_seats: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -259,6 +260,7 @@ pub struct StatusWords {
   pub front: String,
   pub next: String,
   pub short: String,
+  pub over: String,
   pub why_full: String,
   pub why_behind: String,
   pub why_memory: String,

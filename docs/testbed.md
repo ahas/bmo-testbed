@@ -112,6 +112,14 @@ flowchart TD
   peak kept of it (「Memory」) is past `gigabytes`, two; a command too short to have been measured passes. A
   deployment's and a turn handed a lock of its own stand in the lane asked for. So does a seat a close holds
   through its check, which its own kept turns say nothing about.
+- **A short command past its time leaves its short command's seat,** still running: after `seconds`, or
+  `type_check_seconds` for a type check, of its turn (`BMO_TESTBED_OVERRUN_SECONDS` names another number for a
+  machine or a test) it takes a seat of a line of its own, `over_seats` in `[short_runs]`, eight, and only
+  then lets the short one go; while none is free it keeps the short one. There it no longer counts as short,
+  and it is expected to take at least `seat_free_gigabytes`.
+- **The wide lane starts that many fewer:** while its own running commands and those come to its seats, its
+  next one waits; with none of its own running it starts all the same, and a deployment's seat is not
+  touched by it. A run's placement counts them among the seats taken.
 - **A command never run is judged by the test files it names,** a `bun test` over files that stand: it is
   short where every one has kept runs, together they are expected to take at most `seconds` and, as far as
   they were measured, at most `gigabytes`. One after another the times add up and the memory is the largest
@@ -147,7 +155,8 @@ flowchart TD
   - `hold_minutes`: how long a run may hold a seat. A run waiting for one, each time it says where it stands, ends
     a holder that has held its seat that long, with every process below it, sent TERM and then KILL past the
     silence grace, and says so naming it: a run whose caller is long gone, or whose command hangs where silence
-    does not reach it, never keeps the line waiting. None by default.
+    does not reach it, never keeps the line waiting. A wide lane's waiter ends so a short command past its time
+    too. None by default.
 - **A placed machine reads its own,** so each machine's seats and limits are set where it stands.
 
 ## The turn
@@ -155,7 +164,8 @@ flowchart TD
 - **A seat is one lock in the machine's temporary directory.** The wide lane's first seat is
   `bmo-testbed.lock`, its further seats `bmo-testbed-seat2.lock` and on beside it, and the narrow
   lane's `bmo-testbed-narrow.lock` and `bmo-testbed-narrow-seat2.lock`, and the short commands'
-  `bmo-testbed-short.lock` and `bmo-testbed-short-seat2.lock`. A lane's deployment's seat stands beside its first seat
+  `bmo-testbed-short.lock` and `bmo-testbed-short-seat2.lock`, and those of the short commands past their time
+  `bmo-testbed-over.lock` and on. A lane's deployment's seat stands beside its first seat
   with `-front` before `.lock`: `bmo-testbed-front.lock` and `bmo-testbed-narrow-front.lock`.
   `BMO_TESTBED_LOCK` names another first wide seat, the
   rest beside it, which is how a test holds a turn of its own. A taker of the first seat's lock alone,
@@ -176,7 +186,7 @@ flowchart TD
   gone is read as nobody's and taken away.
 - **A command started inside a held turn runs at once.** The holder hands its children
   `BMO_TESTBED_HELD`, its own process number, and a command that finds that number holding a seat of
-  either lane, or a short command's, takes the turn as its own: in the holder's seats of its lane, else as
+  either lane, or a short command's, past its time or not, takes the turn as its own: in the holder's seats of its lane, else as
   one seat of the lane it asks for. So a deployment's suite, a build inside a static check and a package script's inner
   `cargo test` never wait behind the turn their own caller holds, and the two lanes never wait on each
   other. A turn handed a lock of its own looks at that lock's seats alone.
@@ -365,6 +375,11 @@ flowchart TD
   5. It starts where the memory available, as the kernel's `MemAvailable` says it, less what the running
      commands still have to take, is at least the larger of what it is expected to take and
      `seat_free_gigabytes` in the lane policy, four.
+  6. A short command whose memory was measured starts besides where the memory available, less what the other
+     running short commands still have to take, is at least what it is expected to take and
+     `seat_free_gigabytes` together: it ends long before the large ones take the rest.
+- **Ahead of all of these a full wide lane keeps its next command waiting** (「The lanes」), the memory gate on
+  or off.
 - **One waiter on the machine is judged at a time:** from the judgement until its ticket is marked seated it
   holds the gate's lock, `bmo-testbed-gate.lock` beside the wide lane's first seat, so no two waiters count the
   same memory as free. A waiter that finds it held looks again at its next look; a deployment never takes it.

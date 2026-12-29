@@ -128,6 +128,7 @@ pass_seconds = 120
 # may have run, in seconds, a type check's runs having seconds of their own, and the most memory one may have
 # held, in gigabytes. A command never run is judged by its test files: each keeps its last `kept_file_runs`
 # runs, its time the longest of the last `recent_file_runs` and its memory the largest of as many runs alone.
+# A short command running past its time moves to one of `over_seats` seats of a line of its own.
 [short_runs]
 seats = 2
 seconds = 10
@@ -135,6 +136,7 @@ type_check_seconds = 20
 gigabytes = 2
 kept_file_runs = 10
 recent_file_runs = 3
+over_seats = 8
 
 [waiting]
 # Said every half minute while a {command} waits for {lane}, {seconds} so far, {ahead} standing ahead of
@@ -412,6 +414,7 @@ age = " ({seconds}s)"
 front = " (at the front)"
 next = " (next after the front)"
 short = " (a short command)"
+over = " (a short command past its time)"
 # Why a waiter waits, after its entry: {needed} by this command and {available} on the machine in gigabytes,
 # {remaining} the running commands may still take; {percent} the memory pressure of a thrashing machine.
 why_full = " (waiting: every seat is held)"

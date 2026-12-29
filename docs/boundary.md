@@ -195,7 +195,8 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
   machine through it (「Placement」).
 - Prints each lane, its width, a `holding it:` line for each seat held, naming its holder, or one
   saying nobody, its waiters in order with their age and their front and next marks, the short commands'
-  holders and waiters after the wide lane's own and marked `(a short command)`, each waiter with why it
+  holders and waiters after the wide lane's own and marked `(a short command)`, the holders of the short
+  commands past their time last and marked `(a short command past its time)`, each waiter with why it
   waits once it has looked for a seat, with the gigabytes it needs, those free and those the running commands
   may still take where memory is short, and a `placed on`
   line for each run this machine placed elsewhere in that lane (「Placement」, 「A run placed elsewhere
@@ -1103,13 +1104,14 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_NAMES_LIST` | the `names` quick check | A TOML file of the names no file of a checkout may hold (`docs/checks.md`, 「The quick checks」); unset, the check passes and says the names were not checked |
 | `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs, the record, the commands' memory peaks, each test file's kept runs under `file-runs/` and the time reports being written under `reports/`, the consumer check's passes and what stays broken of the compile cache under `testbed/`, locks under `locks/`, the data backup's, the dedupe's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
 | `TMPDIR` | the turn | Where the lane locks stand. Default `/tmp` |
-| `BMO_TESTBED_LOCK` | the turn | Another first wide seat's lock, the further seats, the narrow lane's and the short commands' beside it |
+| `BMO_TESTBED_LOCK` | the turn | Another first wide seat's lock, the further seats, the narrow lane's, the short commands' and that of the short commands past their time (`-over.lock`) beside it |
 | `BMO_TESTBED_SEATS` | the turn | The wide lane's seats, over the lane policy's; anything that is not a positive whole number means the policy's |
 | `BMO_TESTBED_SEAT_FREE_GB` | the turn | The gigabytes of memory a command beside a running one needs at least, and one never measured is taken to use, over the lane policy's; `0` turns the memory gate off; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_LOADED_PERCENT` | the placement, `status --free` | The share of the machine's threads, in percent, at or above which its load figure, the larger of the last-minute and last-five-minute averages, makes it loaded, over the lane policy's; anything that is not a whole number of 0 or more means the policy's |
-| `BMO_TESTBED_HELD` | the turn | Set by a holder for its children: its process number. A command finding it holding a seat of either lane, or a short command's, runs at once: in the holder's seats of its lane, else as one seat of its own lane |
+| `BMO_TESTBED_HELD` | the turn | Set by a holder for its children: its process number. A command finding it holding a seat of either lane, or a short command's, past its time or not, runs at once: in the holder's seats of its lane, else as one seat of its own lane |
 | `BMO_TESTBED_FRONT` | the turn | `1` stands the caller at the front, unless it is inside a harness's call |
 | `BMO_TESTBED_NEXT` | the turn | `1` stands the caller next after the front |
+| `BMO_TESTBED_OVERRUN_SECONDS` | the turn | The seconds of its turn after which a short command leaves its short command's seat, over the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_HEARD` | the turn | Set by a holder watching its command for silence: a file of its own. A watch under it touches the file while its own command writes, which the holder counts as its command writing |
 | `BMO_TESTBED_WAIT_WRITER_MS` | `wait log` | How often it looks for the log's writer, in milliseconds, over the wait policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_TIMES` | the turn | A file each turn taken adds a line to: the command, its lane, its wait and its run. A run that waits on both machines and goes to the placed one adds one too, its wait lasting from when it was asked until its turn there came and its run the rest |
@@ -1367,7 +1369,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **Queue:** `name` (`wide` or `narrow`), `width` (integer, the lane's whole width, which a holder of
   every seat runs on), `holders` (a list of queue entries, one for each seat held, in the seats'
   order, the lane's deployment's seat last, so a holder of several seats stands in it once for each; the
-  wide lane's lists the short commands' holders after these, and its `waiting` their waiters after its own),
+  wide lane's lists the short commands' holders after these, then those of the short commands past their
+  time, and its `waiting` the short commands' waiters after its own),
   `holder` (the first of `holders`,
   or null where no seat is held), `waiting` (a list of queue entries, in the order they will be
   served), `placed` (a list of queue entries, one for each run of this lane this machine placed on

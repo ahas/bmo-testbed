@@ -462,6 +462,28 @@ fn mark_ticket(ticket: &Path, mark: &str) {
   let _ = file.and_then(|mut file| std::io::Write::write_all(&mut file, format!("\n{mark}").as_bytes()));
 }
 
+/// The first of `seats` free now, taken without waiting, its ticket standing in the first one's queue under
+/// `words` and marked seated from the moment it stands; none where every one is held.
+pub(crate) fn take_free_seat(seats: &[PathBuf], words: &str) -> Option<HeldSeats> {
+  for seat in seats {
+    let _ = OpenOptions::new().append(true).create(true).open(seat);
+  }
+
+  let queue = queue_dir_of(seats.first()?);
+  let _ = std::fs::create_dir_all(&queue);
+  let open: Vec<&Path> = seats.iter().map(PathBuf::as_path).collect();
+  let (seat, file) = free_seat(&open)?;
+  let ticket = queue.join(ticket_name(Rank::Ordinary, None));
+
+  stand_ticket(&ticket, &format!("{words}\n{SEATED_MARK}")).ok()?;
+
+  Some(HeldSeats {
+    seat,
+    _file: file,
+    ticket,
+  })
+}
+
 /// One of a lane's seats, the first of them the lane's queue's lock, or none where none could be had within
 /// the wait: for a taker given the lane's deployment's seat, that seat first. Only the first ticket neither seated
 /// nor passed for want of memory takes a seat.
