@@ -111,7 +111,7 @@ fn preloads(configuration: &Path) -> Vec<String> {
 
 // The test files a narrowed project owes: all of them where the change moves what they all stand on, or else
 // each changed itself, declared to read a changed path, or loading a changed file.
-fn narrowed_tests(
+pub(crate) fn narrowed_tests(
   repo: &Repository,
   layout: &Layout,
   graph: &mut ImportGraph,

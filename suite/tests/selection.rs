@@ -14,8 +14,8 @@ use bmo_testbed_suite::imports::{Loads, module_loads};
 use bmo_testbed_suite::log::failed_files_of;
 use bmo_testbed_suite::resolution::{Closure, ImportGraph, WorkspacePackage};
 use bmo_testbed_suite::selection::{
-  ChangedPaths, Layout, MarkReason, Selection, changed_paths, import_graph, select_crates, select_packages,
-  selected_tests, selection_lines, tracked_paths,
+  ChangedPaths, Layout, MarkReason, Selection, ToolReason, changed_paths, import_graph, select_crates,
+  select_packages, selected_tests, selection_lines, tracked_paths,
 };
 use bmo_testbed_suite::tool_checks::CheckedTool;
 use bmo_testbed_suite::touched::touched;
@@ -406,7 +406,7 @@ impl Fixture {
   }
 
   fn select(&self, changed: &[&str]) -> Selection {
-    select_packages(self.root(), &self.layout, &words(changed))
+    select_packages(&self.repo(), &self.layout, &words(changed))
   }
 
   // Every marked package with the first reason it was marked for.
@@ -558,7 +558,7 @@ mod the_rule {
 
     let node_layout = Layout::of_checkout(&node.repo()).unwrap();
     let by_node =
-      |path: &str| first_reasons(select_packages(node.root(), &node_layout, &words(&[path])).marked);
+      |path: &str| first_reasons(select_packages(&node.repo(), &node_layout, &words(&[path])).marked);
     let unclaimed = |path: &str| MarkReason::Unclaimed {
       path: path.to_owned(),
     };
@@ -784,7 +784,7 @@ mod the_crates {
   fn a_crate_s_path_marks_no_package_as_unclaimed_only_the_one_whose_runs_name_that_crate() {
     let fixture = Fixture::new();
     let layout = with_crates(&fixture);
-    let selection = select_packages(fixture.root(), &layout, &words(&["crates/alpha/src/lib.rs"]));
+    let selection = select_packages(&fixture.repo(), &layout, &words(&["crates/alpha/src/lib.rs"]));
 
     assert_eq!(names(&selection.crates), ["alpha", "beta"]);
     assert_eq!(
@@ -797,7 +797,7 @@ mod the_crates {
       ])
     );
     assert!(
-      !select_packages(fixture.root(), &layout, &words(&["crates/gamma/src/lib.rs"]))
+      !select_packages(&fixture.repo(), &layout, &words(&["crates/gamma/src/lib.rs"]))
         .marked
         .contains_key("@sample/bot")
     );
@@ -820,7 +820,7 @@ mod the_crates {
     });
 
     let selection = select_packages(
-      fixture.root(),
+      &fixture.repo(),
       &layout,
       &words(&["tools/delta/src/lib.rs", "tools/delta/tool.toml"]),
     );
@@ -839,7 +839,7 @@ mod the_crates {
     let layout = with_crates(&fixture);
     let lines = selection_lines(
       &layout,
-      &select_packages(fixture.root(), &layout, &words(&["crates/beta/src/lib.rs"])),
+      &select_packages(&fixture.repo(), &layout, &words(&["crates/beta/src/lib.rs"])),
     );
     let said = &SUITE.selection;
 
@@ -1055,7 +1055,7 @@ mod a_project_of_its_own {
 
     assert_eq!(layout.projects[0].members, ["tools/bench/verbs"]);
 
-    let inside = select_packages(dir.path(), &layout, &words(&["tools/bench/verbs/verb.ts"]));
+    let inside = select_packages(&repo(dir.path()), &layout, &words(&["tools/bench/verbs/verb.ts"]));
 
     assert!(inside.projects.is_empty(), "{:?}", inside.projects);
     assert_eq!(names(&inside.marked), ["@sample/bench", "@sample/checks"]);
@@ -1068,7 +1068,7 @@ mod a_project_of_its_own {
       ["tools/bench/verbs/verb.test.ts"]
     );
 
-    let beside = select_packages(dir.path(), &layout, &words(&["tools/bench/src/bench.ts"]));
+    let beside = select_packages(&repo(dir.path()), &layout, &words(&["tools/bench/src/bench.ts"]));
 
     assert_eq!(
       beside.projects,
@@ -1104,10 +1104,10 @@ mod a_project_of_its_own {
       ),
       ("client/bun.lock", "{}"),
       ("docs/api.json", "{}"),
-      ("docs/notes.md", "notes\n"),
+      ("docs/notes.txt", "notes\n"),
     ]);
     let layout = Layout::of_checkout(&repo(dir.path())).unwrap();
-    let read = select_packages(dir.path(), &layout, &words(&["docs/api.json"]));
+    let read = select_packages(&repo(dir.path()), &layout, &words(&["docs/api.json"]));
 
     assert_eq!(layout.projects[0].reads, ["docs/api.json"]);
     assert_eq!(read.projects, BTreeMap::from([("client".to_owned(), "docs/api.json".to_owned())]));
@@ -1117,7 +1117,7 @@ mod a_project_of_its_own {
       &[("dir", "client"), ("path", "docs/api.json")]
     )));
 
-    let other = select_packages(dir.path(), &layout, &words(&["docs/notes.md"]));
+    let other = select_packages(&repo(dir.path()), &layout, &words(&["docs/notes.txt"]));
 
     assert!(other.projects.is_empty());
     assert_eq!(names(&other.marked), ["@sample/util"]);
@@ -1226,6 +1226,142 @@ mod a_project_narrowed_to_its_touched_tests {
   }
 }
 
+mod a_repository_with_no_packages {
+  use super::*;
+
+  // A project of its own, a tool over one crate, one over none it names, and code naming two documents.
+  const FILES: [(&str, &str); 12] = [
+    (
+      "testbed.toml",
+      "testbed = 0\n\n[test]\nlanguages = [\"bun\"]\n\n[tools]\ndir = \"tools\"\n",
+    ),
+    ("client/package.json", r#"{ "name": "client", "bmo": { "reads": ["docs/api.md"] } }"#),
+    ("client/bun.lock", "{}"),
+    ("client/page.ts", "export const page = 1;\n"),
+    (
+      "server/src/lib.rs",
+      "const GUIDE: &str = include_str!(\"../../docs/guide/named.md\");\n",
+    ),
+    ("tools/one/tool.toml", "[tool]\ncheck = 'cargo test -p server --test main one::'\n"),
+    ("tools/two/tool.toml", "[tool]\ncheck = 'cargo test -p other'\n"),
+    ("README.md", "read me\n"),
+    ("docs/api.md", "api\n"),
+    ("docs/guide/named.md", "guide\n"),
+    ("docs/openapi.json", "{}"),
+    ("relations.toml", "\n"),
+  ];
+
+  fn krate(dir: &str, name: &str) -> CrateDeclaration {
+    CrateDeclaration {
+      dir: dir.to_owned(),
+      name: name.to_owned(),
+      dependencies: Vec::new(),
+      reads: Vec::new(),
+      binaries: Vec::new(),
+      library: true,
+      tests: Vec::new(),
+    }
+  }
+
+  fn select(crates: Vec<CrateDeclaration>, changed: &[&str]) -> Selection {
+    let dir = scratch(&FILES);
+
+    git(dir.path(), &["add", "-A"]);
+
+    let repo = repo(dir.path());
+    let mut all = vec![krate("server", "server"), krate("other", "other")];
+
+    all.extend(crates);
+    select_packages(&repo, &Layout::of_parts(&repo, all), &words(changed))
+  }
+
+  #[test]
+  fn screens_and_documents_mark_no_crate_and_no_tool_with_or_without_a_crate_at_the_root() {
+    for root in [vec![], vec![krate("", "root")]] {
+      let selection = select(root, &["client/page.ts", "README.md", "docs/api.md"]);
+
+      assert_eq!(selection.unknown, None);
+      assert_eq!(names(&selection.crates), Vec::<&str>::new());
+      assert_eq!(names(&selection.tools), Vec::<&str>::new());
+      assert_eq!(names(&selection.projects), ["client"]);
+    }
+  }
+
+  #[test]
+  fn a_document_code_names_marks_that_code_s_unit_and_the_tools_running_it() {
+    let selection = select(vec![], &["docs/guide/named.md"]);
+
+    assert_eq!(names(&selection.crates), ["server"]);
+    assert_eq!(
+      selection.tools,
+      BTreeMap::from([("tools/one".to_owned(), ToolReason::Runs("server".to_owned()))])
+    );
+  }
+
+  #[test]
+  fn a_path_nothing_says_the_reach_of_is_named() {
+    for path in ["relations.toml", "docs/openapi.json"] {
+      assert_eq!(select(vec![], &["client/page.ts", path]).unknown.as_deref(), Some(path));
+    }
+  }
+
+  #[test]
+  fn a_tool_is_marked_by_the_crate_its_command_names_and_by_any_where_it_names_none() {
+    let marked = |check: &str, changed: &str| {
+      let tool = CheckedTool {
+        dir: "tools/t".to_owned(),
+        check: Ok(check.to_owned()),
+      };
+      let crates = [krate("server", "server"), krate("other", "other")];
+
+      tool.crate_run(&crates, &BTreeMap::from([(changed.to_owned(), ())])).is_some()
+    };
+
+    for named in ["cargo test -p server", "cargo test --package server", "cargo test --package=server"] {
+      assert!(marked(named, "server"), "{named}");
+      assert!(!marked(named, "other"), "{named}");
+    }
+
+    for unnamed in [
+      "cargo test",
+      "mkdir -p out && cargo test",
+      "cargo test -p server; cargo build",
+      "x=$(cargo test)",
+    ] {
+      assert!(marked(unnamed, "other"), "{unnamed}");
+    }
+
+    assert!(!marked("python3 -m unittest", "other"));
+  }
+
+  #[test]
+  fn a_project_whose_test_loads_a_file_outside_it_is_marked_by_that_file() {
+    let dir = scratch(&[
+      ("testbed.toml", BUN),
+      (
+        "app/package.json",
+        r#"{ "name": "app", "scripts": { "typecheck": "tsc" }, "bmo": { "tests": ["*.test.ts"], "static": "typecheck" } }"#,
+      ),
+      ("app/bun.lock", "{}"),
+      ("app/one.test.ts", "import \"../shared/words\";\n"),
+      ("shared/words.ts", "export const word = 1;\n"),
+      ("shared/other.ts", "export const other = 1;\n"),
+    ]);
+
+    git(dir.path(), &["add", "-A"]);
+
+    let repo = repo(dir.path());
+    let layout = Layout::of_parts(&repo, Vec::new());
+    let projects = |changed: &str| select_packages(&repo, &layout, &words(&[changed])).projects;
+
+    assert_eq!(
+      projects("shared/words.ts"),
+      BTreeMap::from([("app".to_owned(), "shared/words.ts".to_owned())])
+    );
+    assert!(projects("shared/other.ts").is_empty());
+  }
+}
+
 mod a_tool_checked_by_its_manifest {
   use super::*;
 
@@ -1293,11 +1429,11 @@ mod a_tool_checked_by_its_manifest {
   fn a_change_inside_it_marks_it_for_its_own_check_and_no_package_but_the_one_always_marked() {
     let (fixture, layout) = own();
     let selection =
-      select_packages(fixture.root(), &layout, &words(&["tools/scan/scan.py", "tools/scan/tool.toml"]));
+      select_packages(&fixture.repo(), &layout, &words(&["tools/scan/scan.py", "tools/scan/tool.toml"]));
 
     assert_eq!(
       selection.tools,
-      BTreeMap::from([("tools/scan".to_owned(), "tools/scan/scan.py".to_owned())])
+      BTreeMap::from([("tools/scan".to_owned(), ToolReason::Holds("tools/scan/scan.py".to_owned()))])
     );
     assert_eq!(names(&selection.marked), ["@sample/checks"]);
 
@@ -1314,7 +1450,7 @@ mod a_tool_checked_by_its_manifest {
   #[test]
   fn a_path_in_a_tool_folder_that_is_neither_one_still_marks_every_package_as_unclaimed() {
     let (fixture, layout) = own();
-    let selection = select_packages(fixture.root(), &layout, &words(&["tools/loose/notes.txt"]));
+    let selection = select_packages(&fixture.repo(), &layout, &words(&["tools/loose/notes.txt"]));
 
     assert!(selection.tools.is_empty());
     assert_eq!(names(&selection.marked), PACKAGES);
@@ -1515,7 +1651,7 @@ mod a_flaky_test_in_a_package_the_batch_does_not_reach {
         Ok(ChangedPaths::Paths(paths)) => paths,
         _ => panic!("unexpected changed_paths result"),
       };
-      let selection = select_packages(dir, &layout, &changed);
+      let selection = select_packages(&repo(dir), &layout, &changed);
       let tests = git_lines(dir, &["ls-files", "*.test.ts"]).unwrap();
       let ran = selected_tests(&layout, &selection, &tests);
       let run = Command::new("bun")

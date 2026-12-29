@@ -80,23 +80,33 @@ runs_loading = "runs {launched}, which loads {path}"
 dependent = "depends on {on}"
 always = "always"
 
+# What a change reaches where nothing declares it (docs/checks.md, 「Which tests a change runs」).
+# `documents` are the globs of the documents, which mark no unit but the ones naming or reading them;
+# `unsearched` the files never read for such a name, as git pathspecs; `root_crate` what is surely the own
+# of a crate standing at the workspace's root.
+[reach]
+documents = ["*.md", "docs/**/*.md"]
+unsearched = [":(exclude)*.md", ":(exclude)*.toml", ":(exclude,glob)**/package.json"]
+root_crate = ["src/**", "tests/**", "benches/**", "examples/**", "build.rs"]
+
 # What a selected run says first: {marked} of {packages}, then a line for every package, project of its
 # own, tool checked by its manifest and crate, marked or not, with the first reason and how many {more}
 # there were.
 [selection]
 heading = "selected {marked} of {packages} packages:"
-unmarked = "  -  {name}"
+unmarked = "  -  {name}: no changed path reaches it"
 marked = "  +  {name}: {reason}{more}"
 more = " (+{count} more)"
-project_unmarked = "  -  {dir}/ (its own project)"
+project_unmarked = "  -  {dir}/ (its own project): no changed path reaches it"
 project_marked = "  +  {dir}/ (its own project): holds {path}"
 project_reads = "  +  {dir}/ (its own project): reads {path}"
-tool_unmarked = "  -  {dir}/ (its manifest's check)"
+tool_unmarked = "  -  {dir}/ (its manifest's check): no changed path reaches it"
 tool_marked = "  +  {dir}/ (its manifest's check): holds {path}"
-crate_unmarked = "  -  {dir}/ (crate)"
+tool_runs = "  +  {dir}/ (its manifest's check): runs the crate {name}"
+crate_unmarked = "  -  {dir}/ (crate): no changed path reaches it"
 crate_marked = "  +  {dir}/ (crate): {reason}"
 changed = "{count} paths changed since {since}"
-no_packages = "this checkout declares no workspace packages, so there is nothing to select among and every file runs"
+unknown = "nothing says what {path} reaches, so everything runs"
 not_a_range = "--since {since} is not a commit this checkout can read a range from: {why}"
 commit_not_in_history = "the commit {since} is not in this checkout's history; running the whole suite instead"
 no_crates = "the Rust workspace's crates could not be read, so none of them is tested: {why}"

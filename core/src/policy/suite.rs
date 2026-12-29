@@ -41,6 +41,14 @@ pub struct ReasonWords {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Reach {
+  pub documents: Vec<String>,
+  pub unsearched: Vec<String>,
+  pub root_crate: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SelectionWords {
   pub heading: String,
   pub unmarked: String,
@@ -51,10 +59,11 @@ pub struct SelectionWords {
   pub project_reads: String,
   pub tool_unmarked: String,
   pub tool_marked: String,
+  pub tool_runs: String,
   pub crate_unmarked: String,
   pub crate_marked: String,
   pub changed: String,
-  pub no_packages: String,
+  pub unknown: String,
   pub not_a_range: String,
   pub commit_not_in_history: String,
   pub no_crates: String,
@@ -288,6 +297,7 @@ pub struct Suite {
   pub server: Server,
   pub run: RunWords,
   pub reasons: ReasonWords,
+  pub reach: Reach,
   pub selection: SelectionWords,
   pub template: TemplateWords,
   pub again: AgainWords,

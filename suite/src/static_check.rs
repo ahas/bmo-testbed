@@ -25,7 +25,7 @@ use bmo_testbed_core::turn::{
 use crate::cargo::cargo_verb_line;
 use crate::crates::{CrateDeclaration, missing_programs, workspace_crates};
 use crate::own_binary::testbed_line;
-use crate::selection::{ChangedPaths, Layout, changed_paths, select_crates};
+use crate::selection::{ChangedPaths, Layout, changed_paths, reach, reached_crates};
 use crate::step_fence::{StepFence, say_none};
 
 /// One command of the check, run in a directory of the tree being checked, with `env` over the caller's: in
@@ -259,7 +259,12 @@ pub fn cargo_selected(repo: &Repository, changed: Option<&[String]>) -> bool {
   let Some(changed) = changed else { return true };
 
   match workspace_crates(&repo.root) {
-    Ok(crates) => !select_crates(&Layout::of_parts(repo, crates), changed).is_empty(),
+    Ok(crates) => {
+      let layout = Layout::of_parts(repo, crates);
+      let reach = reach(&repo.root, &layout, changed);
+
+      reach.unknown.is_some() || !reached_crates(&layout, &reach).is_empty()
+    }
     Err(_) => true,
   }
 }

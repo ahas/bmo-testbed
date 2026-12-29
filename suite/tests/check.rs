@@ -1054,10 +1054,9 @@ fn a_service_checkout_s_change_runs_exactly_what_its_own_declaration_and_layout_
   let format = DeployStep::CargoFormat.name();
   let lint = DeployStep::CargoLint.name();
 
-  // A path of the crate standing at the root, its tests' shared module and a document no other unit holds
-  // are the root crate's own: the workspace formatted and linted, the declared lint that only repeats it
-  // left out, and the crate tested.
-  for file in ["src/lib.rs", "tests/support/mod.rs", "docs/service.md"] {
+  // A path of the crate standing at the root and its tests' shared module are the root crate's own: the
+  // workspace formatted and linted, the declared lint that only repeats it left out, and the crate tested.
+  for file in ["src/lib.rs", "tests/support/mod.rs"] {
     let planned = given(file);
 
     assert_eq!(names(&planned), [quick, "lint", format, lint, "cargo test"], "{file}");
@@ -1071,6 +1070,14 @@ fn a_service_checkout_s_change_runs_exactly_what_its_own_declaration_and_layout_
     assert_eq!(planned.touched.tested_crates, ["service"], "{file}");
     assert!(planned.touched.tests.is_empty(), "{file}");
   }
+
+  // A document no code names owes no formatting or lint of the workspace; the change check still tests the
+  // root crate holding it.
+  let document = given("docs/service.md");
+
+  assert_eq!(names(&document), [quick, "lint", "cargo test"]);
+  assert_eq!(document.steps[1].step.covered_by, None);
+  assert_eq!(document.touched.tested_crates, ["service"]);
 
   let tested = given("src/lib.rs");
 

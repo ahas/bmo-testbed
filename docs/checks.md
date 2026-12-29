@@ -51,7 +51,9 @@
   them run nowhere in the suite (`docs/suite.md`, 「Which files run」).
 - **A tool checked by its manifest** is a folder under the declared tools directory that no crate,
   package or project holds, declared by its own manifest, whose check command runs inside the folder.
-  A manifest that does not read, or names no check, fails the unit.
+  A manifest that does not read, or names no check, fails the unit. The selected suite marks it for a path
+  inside the folder, and for a marked crate its command runs `cargo` over: one of the packages that `cargo`
+  names, or any marked crate where it names none of the workspace's or the command cannot be read.
 - **The rule, over a set of changed paths:**
   1. **Owner:** a path inside a package's directory marks that package; the longest directory wins.
   2. **Root configuration:** a file at the root that a declared language names as its root
@@ -65,6 +67,14 @@
   5. **Dependents:** a package whose dependencies name a package marked by the rules above is marked in
      turn, until nothing more is marked. A mark by `reads` alone stops at the package that declared it.
   6. **Always:** every package declaring `always` is marked.
+- **A document,** a `*.md` at the root or under `docs/` that no crate folder, project, tool or package
+  holds, is no unit's path. The selected suite and the static check read in its place the tracked files
+  spelling its file name before a closing quote, markdown, TOML and `package.json` files aside; a `reads`
+  matching the document marks its reader besides.
+- **A repository declaring no workspace package** runs everything where a path is one nothing says the reach
+  of: outside every crate folder, project, tool, runner folder, declared test file, `reads` and root
+  configuration, and not the source, tests, benches, examples or build script of a crate at the root. The
+  run names the path.
 - **A path of a Cargo workspace marks crates:**
   - a path inside a crate's directory marks that crate;
   - a crate standing at the workspace's root holds every path that no other crate's directory holds and
@@ -88,7 +98,8 @@
   both marks both, each for its own check.
 - **The changed paths** are the commits of the range the caller names, with every file in the working
   tree that is modified or not yet tracked. With no range the run takes everything.
-- **The run says why.** Its first lines name every marked unit and the rule that marked it.
+- **The run says why.** Its first lines name every marked unit with the rule that marked it, and every unit
+  left out as one no changed path reaches.
 - **An import is followed** to the checkout's files, however deep, where it names one by:
   - a relative path;
   - the name of a workspace package, alone or with a subpath, read through the package's `exports` under

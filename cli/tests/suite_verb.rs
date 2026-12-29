@@ -720,3 +720,43 @@ fn the_crates_tests_run_from_one_build_with_what_cargo_would_hand_them() {
   assert!(second.contains("running 1 test\n"), "{}", done.err);
   assert!(!second.contains("holds"), "{}", done.err);
 }
+
+// A repository declaring no workspace package selects by what the change reaches: documents alone start no
+// unit, each left out with why, and a path nothing says the reach of starts them all.
+#[test]
+fn a_repository_with_no_packages_runs_only_what_the_change_reaches() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n\n[test]\nlanguages = [\"bun\"]\n\n[tools]\ndir = \"tools\"\n");
+  std::fs::create_dir_all(repo.join("tools/one")).unwrap();
+  std::fs::write(repo.join("tools/one/tool.toml"), "[tool]\ncheck = \"true\"\n").unwrap();
+  git(&repo, &["add", "-A"]);
+  git(&repo, &["commit", "-qm", "tool"]);
+
+  let suite_after = |path: &str| {
+    std::fs::write(repo.join(path), "changed\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", path]);
+
+    let mut command = testbed(&repo, dir.path(), &["suite", "--since", "HEAD~1"]);
+
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    ended(command.spawn().unwrap())
+  };
+  let passed =
+    |files: &str| verdict(&SUITE.ending.ok, &fill_marks(&SUITE.ending.all_passed, &[("files", files)]));
+
+  let documents = suite_after("README.md");
+  let left_out = fill_marks(&SUITE.selection.tool_unmarked, &[("dir", "tools/one")]);
+
+  assert_eq!(documents.code, 0, "{}", documents.err);
+  assert!(documents.err.lines().any(|line| line == left_out), "{}", documents.err);
+  assert_eq!(verdict_of(&documents.err), Some(passed("0").as_str()), "{}", documents.err);
+
+  let unknown = suite_after("settings.ini");
+  let said = fill_marks(&SUITE.selection.unknown, &[("path", "settings.ini")]);
+
+  assert!(unknown.err.lines().any(|line| line == said), "{}", unknown.err);
+  assert_eq!(verdict_of(&unknown.err), Some(passed("1").as_str()), "{}", unknown.err);
+}

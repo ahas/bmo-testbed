@@ -104,7 +104,7 @@ mod which_steps_a_change_owes {
     let space = Space::new();
     let start = space.head();
 
-    space.commit("packages/util/numbers.ts", "export const one = 2;\n");
+    space.commit("docs/notes.md", "notes\n");
     assert_eq!(ids(&check_steps(&space.repo(), Some(&start))), [DeployStep::Quick.name(), "types"]);
 
     space.commit("server/conversation.ts", "export const round = 2;\n");
@@ -146,7 +146,7 @@ mod which_steps_a_change_owes {
 
     let start = space.commit("crates/alpha/src/lib.rs", "pub fn one() -> u8 { 1 }\n");
 
-    space.commit("packages/util/numbers.ts", "export const one = 2;\n");
+    space.commit("docs/notes.md", "notes\n");
     assert_eq!(ids(&check_steps(&space.repo(), Some(&start))), [DeployStep::Quick.name(), "types"]);
 
     space.commit("crates/alpha/src/lib.rs", "pub fn one() -> u8 { 2 }\n");
@@ -719,7 +719,7 @@ command = "cargo clippy --workspace --all-targets --features x -- -D warnings"
   fn with_no_crate_marked_every_declared_step_runs_as_before() {
     let (space, start) = cargo_space();
 
-    space.commit("notes/readme.txt", "more notes\n");
+    space.commit("docs/readme.md", "more notes\n");
 
     let steps = check_steps(&space.repo(), Some(&start));
 
@@ -732,6 +732,19 @@ command = "cargo clippy --workspace --all-targets --features x -- -D warnings"
         ("rust-features", None)
       ]
     );
+  }
+
+  // A repository declaring no workspace package checks the whole workspace over a path nothing says the reach
+  // of.
+  #[test]
+  fn a_path_nothing_says_the_reach_of_owes_the_workspace_check() {
+    let (space, start) = cargo_space();
+
+    space.commit("settings.ini", "changed\n");
+
+    let owed = check_steps(&space.repo(), Some(&start));
+
+    assert!(owed.iter().any(|step| step.id == DeployStep::CargoLint.name()));
   }
 
   // "a Cargo command repeating the workspace check is read by its words"

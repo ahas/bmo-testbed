@@ -413,30 +413,7 @@ pub fn run_saying(repo: &Repository, ask: &SuiteAsk, heard: &(dyn Fn(&str) + Syn
         say(&fill_marks(&SUITE.selection.commit_not_in_history, &[("since", since)]));
         None
       }
-      Ok(ChangedPaths::Paths(changed)) => {
-        let layout = Layout::of_checkout(repo).unwrap_or_else(|why| {
-          say(&fill_marks(&SUITE.selection.no_crates, &[("why", &why)]));
-          Layout::of_parts(repo, Vec::new())
-        });
-
-        if layout.packages.is_empty() {
-          say(&SUITE.selection.no_packages);
-          None
-        } else {
-          let chosen = select_packages(root, &layout, &changed);
-
-          say(&fill_marks(
-            &SUITE.selection.changed,
-            &[("count", &changed.len().to_string()), ("since", since)],
-          ));
-
-          for line in selection_lines(&layout, &chosen) {
-            say(&line);
-          }
-
-          Some((layout, chosen))
-        }
-      }
+      Ok(ChangedPaths::Paths(changed)) => selection_of(repo, &changed, since, say),
     },
   };
 
@@ -522,6 +499,47 @@ pub fn run_saying(repo: &Repository, ask: &SuiteAsk, heard: &(dyn Fn(&str) + Syn
     once_more,
     ..ended(code)
   }
+}
+
+// What a selected run keeps of the change, its lines said; none where the whole suite runs instead: a path
+// nothing says the reach of, or crates that cannot be read where no package says what reaches them.
+fn selection_of(
+  repo: &Repository,
+  changed: &[String],
+  since: &str,
+  say: &(dyn Fn(&str) + Sync),
+) -> Option<(Layout, Selection)> {
+  let layout = match Layout::of_checkout(repo) {
+    Ok(layout) => layout,
+    Err(why) => {
+      let layout = Layout::of_parts(repo, Vec::new());
+
+      // The whole run reads the crates again and says why they cannot be.
+      if layout.packages.is_empty() {
+        return None;
+      }
+
+      say(&fill_marks(&SUITE.selection.no_crates, &[("why", &why)]));
+      layout
+    }
+  };
+  let chosen = select_packages(repo, &layout, changed);
+
+  if let Some(path) = &chosen.unknown {
+    say(&fill_marks(&SUITE.selection.unknown, &[("path", path)]));
+    return None;
+  }
+
+  say(&fill_marks(
+    &SUITE.selection.changed,
+    &[("count", &changed.len().to_string()), ("since", since)],
+  ));
+
+  for line in selection_lines(&layout, &chosen) {
+    say(&line);
+  }
+
+  Some((layout, chosen))
 }
 
 fn run_held(

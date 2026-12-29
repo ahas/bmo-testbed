@@ -3,6 +3,8 @@
 //! package and no project of its own holds, checked by the command the manifest names under the declared
 //! key. Each tool declares itself by its manifest; nothing here keeps a list of tools.
 
+use std::collections::BTreeMap;
+
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
@@ -36,6 +38,60 @@ impl CheckedTool {
 
     Ok((vec!["sh".to_owned(), "-c".to_owned(), check], Vec::new()))
   }
+
+  /// The first marked crate its check runs Cargo over: one a `cargo` of the command names by package, or any
+  /// marked one where a `cargo` there names none of the workspace's, or the command cannot be read.
+  pub fn crate_run<'a, T>(
+    &self,
+    crates: &[CrateDeclaration],
+    marked: &'a BTreeMap<String, T>,
+  ) -> Option<&'a str> {
+    let check = self.check.as_ref().ok()?;
+
+    if !check.contains("cargo") {
+      return None;
+    }
+
+    let any = marked.keys().next().map(String::as_str);
+    let Some(words) = shlex::split(check) else { return any };
+    let cargos: Vec<&[String]> = words.split(|word| word == "cargo").skip(1).collect();
+
+    if cargos.is_empty() {
+      return any;
+    }
+
+    for arguments in cargos {
+      let named = named_packages(arguments);
+      let known = |name: &&str| crates.iter().any(|one| one.name == *name);
+
+      if named.is_empty() || !named.iter().all(known) {
+        return any;
+      }
+
+      if let Some((name, _)) = named.iter().find_map(|name| marked.get_key_value(*name)) {
+        return Some(name);
+      }
+    }
+
+    None
+  }
+}
+
+// The packages a Cargo command's arguments name, up to the ones it hands the program it runs.
+fn named_packages(arguments: &[String]) -> Vec<&str> {
+  let mut words = arguments.iter().map(String::as_str).take_while(|word| *word != "--");
+  let mut named = Vec::new();
+
+  while let Some(word) = words.next() {
+    let name = match word {
+      "-p" | "--package" => words.next(),
+      _ => word.strip_prefix("--package=").or_else(|| word.strip_prefix("-p")),
+    };
+
+    named.extend(name.map(|name| name.split('@').next().unwrap_or(name)));
+  }
+
+  named
 }
 
 /// The check a package declares, run as a tool's is: inside the package's directory through `sh`. None
