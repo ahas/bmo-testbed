@@ -162,6 +162,27 @@ fn a_unit_compiled_before_its_dependency_was_compiled_again_is_not_given() {
 }
 
 #[test]
+fn a_build_that_built_no_registry_unit_gives_nothing() {
+  let machine = Machine::new();
+  let first = machine.checkout("first");
+
+  machine.built(&first, "dep", &[]);
+  first.give(&mut quiet);
+  std::fs::remove_dir_all(machine.store().join("debug")).unwrap();
+  first.give(&mut quiet);
+
+  assert!(!library(&machine.store(), "dep").exists());
+
+  File::open(fingerprint(&first.build_dir, "dep").join("lib"))
+    .unwrap()
+    .set_modified(std::time::SystemTime::now() + Duration::from_secs(60))
+    .unwrap();
+  first.give(&mut quiet);
+
+  assert!(library(&machine.store(), "dep").exists());
+}
+
+#[test]
 fn a_new_checkout_is_laid_links_and_the_times_cargo_judges_by() {
   let machine = Machine::new();
   let (first, second) = (machine.checkout("first"), machine.checkout("second"));

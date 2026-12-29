@@ -29,6 +29,9 @@ use crate::superseded::{CARGO_BUILD_LOCK_NAME, HeldBuildLock, UNIT_DIRS};
 /// The file in a checkout's build directory naming the packages it was last laid for.
 pub const LAID_NAME: &str = "shared-laid.json";
 
+/// The file in a checkout's build directory naming when the store was last given its units.
+pub const GIVEN_NAME: &str = "shared-given.json";
+
 /// The file in a unit's fingerprint directory naming its version and the versions it was built from.
 pub const VERSION_NAME: &str = "shared-unit.json";
 
@@ -510,8 +513,39 @@ impl Sharing {
     })
   }
 
-  fn record_path(&self) -> PathBuf {
-    self.build_dir.join(LAID_NAME)
+  // The record the build directory's file `name` holds, empty where none reads.
+  fn record(&self, name: &str) -> serde_json::Map<String, Value> {
+    std::fs::read_to_string(self.build_dir.join(name))
+      .ok()
+      .and_then(|text| serde_json::from_str(&text).ok())
+      .unwrap_or_default()
+  }
+
+  fn write_record(&self, name: &str, record: serde_json::Map<String, Value>, say: &mut dyn FnMut(&str)) {
+    let written = std::fs::write(self.build_dir.join(name), format!("{}\n", Value::Object(record)));
+
+    if let Err(why) = written {
+      say(&fill_shown(&SUITE.cargo.not_shared, &[("why", &why)]));
+    }
+  }
+
+  fn record_key(&self) -> String {
+    let shape: Vec<String> = self.profiles.iter().map(|one| one.to_string_lossy().into_owned()).collect();
+
+    format!("{}|{}", self.tree.display(), shape.join("|"))
+  }
+
+  // Whether a file Cargo writes as it builds a sourced unit is as new as `since`.
+  fn built_since(&self, sourced: &BTreeMap<String, BTreeSet<String>>, since: SystemTime) -> bool {
+    self.profiles.iter().any(|profile| {
+      unit_entries(&self.build_dir.join(profile))
+        .into_iter()
+        .filter(|unit| unit.package.as_ref().is_some_and(|package| sourced.contains_key(package)))
+        .filter_map(|unit| unit.fingerprint)
+        .flat_map(|fingerprint| entries_of(&fingerprint))
+        .filter(|file| name_of(file) != VERSION_NAME)
+        .any(|file| file.metadata().and_then(|held| held.modified()).is_ok_and(|at| at >= since))
+    })
   }
 
   /// The store's units the tree's lock can use laid into the build directory, where the lock's sourced packages
@@ -524,12 +558,8 @@ impl Sharing {
     hash.update(format!("{sourced:?}"));
 
     let digest = format!("{:x}", hash.finalize());
-    let shape: Vec<String> = self.profiles.iter().map(|one| one.to_string_lossy().into_owned()).collect();
-    let key = format!("{}|{}", self.tree.display(), shape.join("|"));
-    let mut record: serde_json::Map<String, Value> = std::fs::read_to_string(self.record_path())
-      .ok()
-      .and_then(|text| serde_json::from_str(&text).ok())
-      .unwrap_or_default();
+    let key = self.record_key();
+    let mut record = self.record(LAID_NAME);
     let standing = self.profiles.iter().all(|one| self.build_dir.join(one).join(FINGERPRINT_DIR).is_dir());
 
     if standing && record.get(&key).and_then(Value::as_str) == Some(digest.as_str()) {
@@ -581,12 +611,7 @@ impl Sharing {
 
     self.forget_dependents(&sourced, &ours, &theirs, &ids, fresh);
     record.insert(key, json!(digest));
-
-    let written = std::fs::write(self.record_path(), format!("{}\n", Value::Object(record)));
-
-    if let Err(why) = written {
-      say(&fill_shown(&SUITE.cargo.not_shared, &[("why", &why)]));
-    }
+    self.write_record(LAID_NAME, record, say);
   }
 
   // Cargo compares modification times, so a unit built from one that was replaced by an older file would look
@@ -640,9 +665,20 @@ impl Sharing {
   /// The build directory's finished registry units given to the store, each only where every unit it was built
   /// from stands there in the same version. A unit the build directory got from the store and Cargo then built
   /// again takes the store's place and takes the units built from the old one out. What it could not do it says
-  /// through `say`; it fails no build.
+  /// through `say`; it fails no build. Where no sourced unit was built since the last whole giving, it takes no
+  /// lock and reads no unit.
   pub fn give(&self, say: &mut dyn FnMut(&str)) {
     let Some(sourced) = sourced_packages(&self.tree) else { return };
+    let began = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    let key = self.record_key();
+    let mut record = self.record(GIVEN_NAME);
+    let given_at = record.get(&key).and_then(Value::as_u64).map(Duration::from_nanos);
+
+    if given_at.is_some_and(|at| !self.built_since(&sourced, SystemTime::UNIX_EPOCH + at)) {
+      return;
+    }
+
+    let mut whole = true;
     let Some(_locks) = self.locks() else { return };
     let ours = Units::read(&self.build_dir, &self.profiles);
     let mut theirs = Units::read(&self.store, &self.profiles);
@@ -688,8 +724,16 @@ impl Sharing {
         Ok(()) => {
           ids.insert(key, id);
         }
-        Err(why) => say(&fill_shown(&SUITE.cargo.not_shared, &[("why", &why)])),
+        Err(why) => {
+          whole = false;
+          say(&fill_shown(&SUITE.cargo.not_shared, &[("why", &why)]));
+        }
       }
+    }
+
+    if whole {
+      record.insert(key, json!(u64::try_from(began.as_nanos()).unwrap_or_default()));
+      self.write_record(GIVEN_NAME, record, say);
     }
   }
 }

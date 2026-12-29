@@ -1510,6 +1510,8 @@ flowchart TD
     where each of those stands in the store in that version. A unit the checkout got from the store and
     Cargo built again replaces the store's and takes the units built from the old one out; a unit the
     checkout built apart from the store's leaves the store's as it is.
+    A build that built no such unit since the last whole giving, recorded in the checkout's directory as
+    `shared-given.json`, takes no lock and reads no unit.
   - **A checkout is laid** before Cargo runs, where its lock's sourced packages or the command's profile
     directories differ from the last laying, recorded in its directory as `shared-laid.json`: every store
     unit of a sourced package whose dependencies are laid in the versions it names. A unit of the checkout
