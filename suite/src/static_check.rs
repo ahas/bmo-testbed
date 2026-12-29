@@ -25,6 +25,7 @@ use bmo_testbed_core::turn::{
 use crate::cargo::cargo_verb_line;
 use crate::crates::{CrateDeclaration, missing_programs, workspace_crates};
 use crate::own_binary::testbed_line;
+use crate::quick::empty_line;
 use crate::selection::{ChangedPaths, Layout, changed_paths, reach, reached_crates};
 use crate::step_fence::{StepFence, say_none};
 
@@ -301,7 +302,8 @@ fn every_step(repo: &Repository, changed: Option<&[String]>, within: Option<&[St
     .then(|| OwnPackages::of(&repo.root))
     .filter(OwnPackages::any);
   let selected = own.is_some() && cargo_selected(repo, changed) && cargo_selected(repo, within);
-  let quick = (!check.quick.is_empty() || repo.declaration.artifact.is_some()).then(quick_check);
+  let owed = !check.quick.is_empty() || repo.declaration.artifact.is_some() || empty_line::owed(&repo.root);
+  let quick = owed.then(quick_check);
   let declared = check.steps.iter().map(|step| {
     let reached = step_reached(step, changed) && step_reached(step, within);
     let covered = covered_by(step).filter(|_| selected).map(LeftOut::Covered);

@@ -21,6 +21,7 @@ mod quick_cargo_profile;
 mod quick_copies;
 mod quick_dashes;
 mod quick_dependencies;
+mod quick_empty_line;
 mod quick_language;
 mod quick_layout;
 mod quick_names;

@@ -457,3 +457,43 @@ import_end = """[;)]$|from ['"]"""
 # What `pack` would refuse of a declaration with `[artifact]`; its faults are the sentences of artifacts.toml.
 [artifact]
 clean = "the declaration holds nothing a pack refuses"
+
+# The empty-line check (docs/checks.md, 「The quick checks」). A finding names the file and the line and says how to
+# mend it.
+[empty_line]
+name = "empty-line"
+clean = "every empty place is drawn by EmptyState over {count} files"
+hit = "{path}:{line}: an empty place draws its own line: draw it with bmo-ui's EmptyState, hide an optional part together with its heading, or say why it differs in <!-- empty-line: reason --> right before it"
+moved = "{path}:{line}: {classes} moves EmptyState off the centre: give it equal side space alone (p-*, px-*, py-*), with borders and margins on a wrapping div, or say why in <!-- empty-line: reason --> right before it"
+no_reason = "{path}:{line}: the empty-line comment gives no reason: write why this place differs after the colon"
+stale = "{path}:{line}: the empty-line comment excuses nothing: remove it, or put it right before the element it is for"
+# The package whose repository, and every repository depending on it, owes the check, and the manifest's lists
+# read for that dependency.
+package = "bmo-ui"
+manifest = "package.json"
+package_lists = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
+screen_suffix = ".vue"
+# The component that draws an empty place; its own file is not read.
+component = "EmptyState"
+# A screen whose file name opens with this is an empty place whole; the component's own name is not held to it.
+empty_file_prefix = "Empty"
+# The slot a component is given its empty place in.
+empty_slot = "empty"
+# The elements that only dress words, the elements whose words are a line of their own, and those under which
+# an empty value of one field stands.
+inline_tags = ["span", "strong", "em", "b", "i", "br", "small", "code", "UIcon", "template"]
+block_tags = ["p", "li", "div"]
+passed_tags = ["dd"]
+# Classes of a line that says something failed rather than that nothing is there.
+excused_classes = ["text-error", "text-warning"]
+# The members that count what a list holds, and the names that say it holds nothing, in any case.
+counted = ["length", "size"]
+empty_names = ["empty", "isEmpty"]
+# The calls that translate a key, a key's shape, and the keys that say nothing is there.
+translators = ["t", "$t"]
+key_shape = '^[a-zA-Z][\w-]*(?:\.[\w-]+)+$'
+empty_key = '(?:^|\.)(?:no_[a-z_]+|[a-z_]+_(?:empty|none)|empty|none|nothing)$|\.empty\.'
+# A class that sets the component's line off the centre of its container.
+moved_class = '^(?:[\w-]+:)*!?-?(?:text-(?:start|left|end|right|justify)$|(?:ps|pe|pl|pr|ms|me|ml|mr|mx)-)'
+# The word opening the comment that says why a place differs.
+marker = "empty-line"

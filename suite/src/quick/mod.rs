@@ -1,7 +1,8 @@
 //! The quick checks of the static check (docs/checks.md, 「The quick checks」): the steps a change forgets
 //! rather than the behaviour it breaks, read off the tree of a checkout without running any of it. Each
-//! runs where the repository's declaration enables it, `artifact` excepted, which every declaration with
-//! `[artifact]` owes, and reads the paths the declaration names; each
+//! runs where the repository's declaration enables it, and reads the paths the declaration names, but two
+//! no declaration names: `artifact`, which every declaration with `[artifact]` owes, and `empty-line`,
+//! which every repository standing on `bmo-ui` owes. Each
 //! answers with what it read and a line per fault, which `report` writes the way the static check prints
 //! it.
 
@@ -17,6 +18,7 @@ pub mod cargo_profile;
 pub mod copies;
 pub mod dashes;
 pub mod dependencies;
+pub mod empty_line;
 pub mod files;
 pub mod language;
 pub mod layout;
@@ -307,8 +309,21 @@ fn artifact_check(repo: &Repository) -> Option<Checked> {
     .map(|_| Checked::of("artifact", &pack_refusals(repo), &QUICK_CHECKS.artifact.clean))
 }
 
+// Where each place with nothing in it draws its own line, owed by every repository standing on `bmo-ui` and
+// named by no `check.quick` word.
+fn empty_line_check(repo: &Repository) -> Option<Checked> {
+  let words = &QUICK_CHECKS.empty_line;
+  let (faults, clean) = match empty_line::checkout_empty_lines(&repo.root) {
+    Ok(None) => return None,
+    Ok(Some(found)) => (found.findings, counted(&words.clean, found.paths)),
+    Err(why) => (vec![why], String::new()),
+  };
+
+  Some(Checked::of(&words.name, &faults, &clean))
+}
+
 /// Every quick check the declaration enables, in the order it names them, then the `artifact` check where it
-/// has an `[artifact]` table.
+/// has an `[artifact]` table and the `empty-line` check where the repository stands on `bmo-ui`.
 pub fn enabled_checks(repo: &Repository, env: &Env) -> Vec<Checked> {
   repo
     .declaration
@@ -317,5 +332,6 @@ pub fn enabled_checks(repo: &Repository, env: &Env) -> Vec<Checked> {
     .iter()
     .map(|check| quick_check(*check, repo, env))
     .chain(artifact_check(repo))
+    .chain(empty_line_check(repo))
     .collect()
 }

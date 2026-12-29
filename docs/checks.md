@@ -226,8 +226,8 @@
 
 - **They read the tree without running any of it,** take seconds together, and are the failures a
   check meets most, so they run first. Each runs only where the repository's declaration enables it,
-  `artifact` excepted, and reads the paths the declaration names; the testbed ships no word list and no
-  ledger.
+  `artifact` and `empty-line` excepted, and reads the paths the declaration names; the testbed ships no
+  word list and no ledger.
 - **Recorded input and installed packages are never read:** a file under a `fixtures/` or a
   `node_modules/` folder holds words somebody else wrote. `rules` and `names` are not held to this: they
   read every file git tracks or would track, under either folder too, and a rule leaves out only what its
@@ -429,8 +429,34 @@
     (`docs/declaration.md`).
 - **`artifact`:** a declaration with an `[artifact]` table holds nothing `pack` refuses on reading it alone
   (`docs/artifacts.md`, 「What it refuses」). Every such declaration owes it; `check.quick` does not name it.
-- **`quick` runs every enabled one, and `artifact` where it is owed,** and prints a line for each, ending
-  non-zero where any failed.
+- **`empty-line`:** a place with nothing in it, a list or a whole page, is drawn by `bmo-ui`'s `EmptyState`,
+  and no screen draws its own line there. A repository owes it, with nothing declared, where one of its
+  `package.json` files is named `bmo-ui` or lists it as a dependency; any other repository is told nothing,
+  and a manifest that does not read is the check's one fault. A finding names the file, the line and how to
+  mend it.
+  - **What is read:** the template of every single-file component but test files, recorded input,
+    installed packages, submodules and `EmptyState`'s own file, by the tree-sitter HTML grammar, with oxc
+    for its conditions and interpolations. A line is a `p`, `li` or `div` holding nothing but words and
+    the elements that only dress them.
+  - **What is a fault:**
+    - the first line of a branch whose condition says nothing is there: a `length` or `size` compared as
+      none, or negated, a name `empty` or `isEmpty`, and the `v-else` or `v-else-if` after the opposite
+      condition. `a && b` needs one side to say so and `a || b` both; `!(a && b)` counts only where every
+      other part is true in the branch it stands in. A component with no condition of its own forgets the
+      branch around it;
+    - the first line in an `#empty` slot, and in a file whose name opens with `Empty`;
+    - a line that is one translation whose keys all say nothing is there: a last part `no_…`, `…_empty`,
+      `…_none`, `empty`, `none` or `nothing`, or a part `empty` before it;
+    - a line holding a `template` branch that says nothing is there;
+    - `EmptyState` with a class that aligns it or gives it space on one side alone, or `mx-`.
+  - **What passes:** what stands under a `dd`, a `span` on its own, a line classed `text-error` or
+    `text-warning`, and a branch `EmptyState` stands in.
+  - **A place that differs on purpose** says why in `<!-- empty-line: reason -->` right before the element.
+    A comment giving no reason, and one excusing nothing, are faults.
+  - **What it cannot see:** a condition and a key whose names do not say empty, a line a script's render
+    function draws, and an `EmptyState` drawn where its part should have been hidden.
+- **`quick` runs every enabled one, and `artifact` and `empty-line` where they are owed,** and prints a
+  line for each, ending non-zero where any failed.
 
 ## Code repeated across repositories
 
@@ -456,8 +482,8 @@
 ## The close's pre-check: `check quick --all`
 
 - **One call answers for the whole branch before a close:** `check quick --all`. It runs the enabled
-  quick checks, `artifact` where it is owed, the language check, and the Cargo workspace's own formatting and lints, and runs no
-  declared step and no test.
+  quick checks, `artifact` and `empty-line` where they are owed, the language check, and the Cargo
+  workspace's own formatting and lints, and runs no declared step and no test.
 - **The changed-paths filter is ignored, whole by design.** The quick checks read the whole tree as
   they always do; the language check is run even where the declaration does not enable it, held to its
   declared ledger or, where the declaration names none, to no ledger at all — which allows no line with
@@ -468,8 +494,8 @@
   checkout holds changes the answer none.
 - **What each part says is what the plain part says,** the formatting and lints saying their step lines
   as the static check says them. It ends 1 where anything failed and 0 where none did.
-- **`check quick` without `--all` is unchanged:** the enabled quick checks, `artifact` where it is owed, and
-  nothing else.
+- **`check quick` without `--all` is unchanged:** the enabled quick checks, `artifact` and `empty-line`
+  where they are owed, and nothing else.
 
 ## The change check
 

@@ -24,6 +24,36 @@ pub struct QuickChecks {
   pub names: NamesWords,
   pub plugged: PluggedWords,
   pub artifact: ArtifactWords,
+  pub empty_line: EmptyLineWords,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmptyLineWords {
+  pub name: String,
+  pub clean: String,
+  pub hit: String,
+  pub moved: String,
+  pub no_reason: String,
+  pub stale: String,
+  pub package: String,
+  pub manifest: String,
+  pub package_lists: Vec<String>,
+  pub screen_suffix: String,
+  pub component: String,
+  pub empty_file_prefix: String,
+  pub empty_slot: String,
+  pub inline_tags: Vec<String>,
+  pub block_tags: Vec<String>,
+  pub passed_tags: Vec<String>,
+  pub excused_classes: Vec<String>,
+  pub counted: Vec<String>,
+  pub empty_names: Vec<String>,
+  pub translators: Vec<String>,
+  pub key_shape: String,
+  pub empty_key: String,
+  pub moved_class: String,
+  pub marker: String,
 }
 
 #[derive(Debug, Deserialize)]

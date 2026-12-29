@@ -238,7 +238,7 @@ pub(crate) fn node_text<'t>(node: Node, text: &'t str) -> &'t str {
   text.get(node.byte_range()).unwrap_or_default()
 }
 
-fn children(node: Node<'_>) -> Vec<Node<'_>> {
+pub(crate) fn children(node: Node<'_>) -> Vec<Node<'_>> {
   let mut cursor = node.walk();
 
   node.children(&mut cursor).collect()
@@ -279,7 +279,7 @@ fn rust_reading(text: &str) -> Reading {
 }
 
 // The name of an element's tag, read off its opening tag.
-fn tag_name<'t>(element: Node, text: &'t str) -> Option<&'t str> {
+pub(crate) fn tag_name<'t>(element: Node, text: &'t str) -> Option<&'t str> {
   children(element)
     .into_iter()
     .find(|child| matches!(child.kind(), "start_tag" | "self_closing_tag"))
@@ -288,7 +288,7 @@ fn tag_name<'t>(element: Node, text: &'t str) -> Option<&'t str> {
 }
 
 // An attribute's name and its value's node, where it has one.
-fn attribute_parts<'t>(attribute: Node<'t>, text: &'t str) -> (&'t str, Option<Node<'t>>) {
+pub(crate) fn attribute_parts<'n, 't>(attribute: Node<'n>, text: &'t str) -> (&'t str, Option<Node<'n>>) {
   let mut name = "";
   let mut value = None;
 
@@ -316,20 +316,32 @@ fn expression_pieces(source: &str, offset: usize, text: &str) -> Vec<Piece> {
   script_reading(&format!("({source})"), false).moved(0, line_at(text, offset)).pieces
 }
 
-// The pieces between a template's tags: its words, cut at Vue's interpolations, whose expressions are read by
-// oxc. The HTML grammar knows no interpolation, so the stretch between two tags is cut at Vue's own delimiters.
-fn gap_pieces(text: &str, from: usize, to: usize, pieces: &mut Vec<Piece>) {
-  let words = |pieces: &mut Vec<Piece>, at: usize, until: usize| {
+/// A part of the text between two tags: words, or the source of one of Vue's interpolations, each at the
+/// offset it opens at.
+pub(crate) enum Gap<'t> {
+  Words(usize, &'t str),
+  Shown(usize, &'t str),
+}
+
+/// Whether a child of an element is text the HTML grammar reads between tags.
+pub(crate) fn is_text(node: Node) -> bool {
+  matches!(node.kind(), "text" | "entity" | "erroneous_end_tag" | "ERROR")
+}
+
+/// The parts of the stretch between two tags. The HTML grammar knows no interpolation, so it is cut at Vue's
+/// own delimiters.
+pub(crate) fn gap_parts<'t>(text: &'t str, from: usize, to: usize) -> Vec<Gap<'t>> {
+  let trimmed = |at: usize, until: usize| {
     let stretch = &text[at..until];
-    let trimmed = stretch.trim();
 
-    if !trimmed.is_empty() {
-      let lead = stretch.len() - stretch.trim_start().len();
+    (at + stretch.len() - stretch.trim_start().len(), stretch.trim())
+  };
+  let mut parts = Vec::new();
+  let words = |parts: &mut Vec<Gap<'t>>, at: usize, until: usize| {
+    let (at, said) = trimmed(at, until);
 
-      pieces.push(Piece {
-        line: line_at(text, at + lead),
-        text: trimmed.to_owned(),
-      });
+    if !said.is_empty() {
+      parts.push(Gap::Words(at, &text[at..at + said.len()]));
     }
   };
   let mut at = from;
@@ -339,16 +351,29 @@ fn gap_pieces(text: &str, from: usize, to: usize, pieces: &mut Vec<Piece>) {
       break;
     };
 
-    words(pieces, at, open);
+    words(&mut parts, at, open);
 
-    let source = &text[open + 2..close];
-    let lead = source.len() - source.trim_start().len();
+    let (lead, source) = trimmed(open + 2, close);
 
-    pieces.extend(expression_pieces(source.trim(), open + 2 + lead, text));
+    parts.push(Gap::Shown(lead, source));
     at = close + 2;
   }
 
-  words(pieces, at, to);
+  words(&mut parts, at, to);
+  parts
+}
+
+// The pieces between a template's tags: its words, and the literals of its interpolations, read by oxc.
+fn gap_pieces(text: &str, from: usize, to: usize, pieces: &mut Vec<Piece>) {
+  for part in gap_parts(text, from, to) {
+    match part {
+      Gap::Words(at, said) => pieces.push(Piece {
+        line: line_at(text, at),
+        text: said.to_owned(),
+      }),
+      Gap::Shown(at, source) => pieces.extend(expression_pieces(source, at, text)),
+    }
+  }
 }
 
 // Every piece of an element of the template: its attributes where `own_tag` says they are read, the words
@@ -357,7 +382,7 @@ fn template_pieces(element: Node, text: &str, own_tag: bool, pieces: &mut Vec<Pi
   let mut gap: Option<(usize, usize)> = None;
 
   for child in children(element) {
-    if matches!(child.kind(), "text" | "entity" | "erroneous_end_tag" | "ERROR") {
+    if is_text(child) {
       gap = Some((gap.map_or(child.start_byte(), |(from, _)| from), child.end_byte()));
       continue;
     }
