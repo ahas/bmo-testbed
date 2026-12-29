@@ -1143,7 +1143,7 @@ impl UnitCommands<'_> {
     }
 
     if let Some(tool) = self.units.tool_units.get(file)
-      && let Ok((command, handed_to_it)) = tool.command()
+      && let Ok((command, handed_to_it)) = tool.command(self.root)
       && let Some((program, args)) = command.split_first()
     {
       let mut env = base;

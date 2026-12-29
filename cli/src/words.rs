@@ -677,6 +677,9 @@ pub enum CheckPart {
   Static {
     #[arg(long)]
     since: Option<String>,
+    /// Leave out a declared step the deployment's build runs next.
+    #[arg(long)]
+    deploying: bool,
   },
   Wording,
   Layout,

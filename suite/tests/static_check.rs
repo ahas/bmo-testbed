@@ -15,8 +15,8 @@ use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, TURN_TIMES_VARIABLE, times
 use bmo_testbed_suite::cargo::cargo_invocation;
 use bmo_testbed_suite::crates::CrateDeclaration;
 use bmo_testbed_suite::static_check::{
-  CheckStep, OwnPackages, StepDone, TimedRun, cargo_format, cargo_lint, check_steps, quick_check,
-  run_static_check, run_timed, spawn_step, step_words,
+  CheckStep, LeftOut, OwnPackages, StepDone, TimedRun, cargo_format, cargo_lint, check_steps,
+  deploying_steps, quick_check, run_static_check, run_timed, spawn_step, step_words,
 };
 
 use crate::stand::{git, write};
@@ -91,8 +91,16 @@ impl Space {
   }
 }
 
+// The steps owed, by id: those left out for want of a change reaching them are not.
 fn ids(steps: &[CheckStep]) -> Vec<&str> {
-  steps.iter().map(|step| step.id.as_str()).collect()
+  owed(steps).into_iter().map(|step| step.id.as_str()).collect()
+}
+
+fn owed(steps: &[CheckStep]) -> Vec<&CheckStep> {
+  steps
+    .iter()
+    .filter(|step| matches!(step.left_out, None | Some(LeftOut::Covered(_))))
+    .collect()
 }
 
 mod which_steps_a_change_owes {
@@ -155,8 +163,8 @@ mod which_steps_a_change_owes {
 
     assert_eq!(ids(&steps), [DeployStep::Quick.name(), "types", "cargo format", "cargo lint"]);
     assert_eq!(
-      steps[2..],
-      [cargo_format(&OwnPackages::Workspace, None), cargo_lint(&OwnPackages::Workspace)]
+      owed(&steps)[2..],
+      [&cargo_format(&OwnPackages::Workspace, None), &cargo_lint(&OwnPackages::Workspace)]
     );
   }
 
@@ -260,6 +268,53 @@ mod a_step_naming_programs {
 
 mod running_the_check {
   use super::*;
+
+  #[test]
+  fn a_step_no_change_reaches_is_not_run_and_says_why_in_one_line() {
+    let space = Space::new();
+    let start = space.head();
+
+    space.commit("packages/util/numbers.ts", "export const one = 2;\n");
+
+    let steps = check_steps(&space.repo(), Some(&start));
+    let ran = RefCell::new(Vec::new());
+    let mut written = String::new();
+    let failed = run_static_check(
+      space.root(),
+      &steps,
+      &mut |text| written.push_str(text),
+      &|_, step| {
+        ran.borrow_mut().push(step.id.clone());
+        done(0, String::new())
+      },
+      &mut |_| {},
+    );
+    let said = fill_marks(&STATIC_CHECK.left_unreached, &[("name", "web-types")]);
+
+    assert_eq!(failed, None);
+    assert_eq!(*ran.borrow(), [DeployStep::Quick.name(), "types"]);
+    assert!(written.lines().any(|line| line == said), "{written}");
+  }
+
+  // A deployment's gate leaves out a step its build runs next, and no other.
+  #[test]
+  fn a_step_the_deployment_s_build_runs_next_is_left_out_of_its_gate() {
+    let declared = "testbed = 0\n\n[[check.step]]\nid = \"bundle\"\ndir = \"web\"\ncommand = \"true\"\n";
+    let left = |build: &str| {
+      let space = Space::with(&[
+        ("testbed.toml", &format!("{declared}\n[[build.step]]\n{build}\ncommand = \"true\"\n")),
+        ("web/app.ts", ""),
+      ]);
+      let gate = deploying_steps(&space.repo(), None);
+
+      assert_eq!(check_steps(&space.repo(), None)[0].left_out, None);
+      gate[0].left_out
+    };
+
+    assert_eq!(left("id = \"bundle\"\ndir = \"web\""), Some(LeftOut::Built));
+    assert_eq!(left("id = \"other\"\ndir = \"web\""), None);
+    assert_eq!(left("id = \"bundle\""), None);
+  }
 
   fn done(code: i32, output: String) -> TimedRun {
     TimedRun {
@@ -676,7 +731,12 @@ command = "cargo clippy --workspace --all-targets --features x -- -D warnings"
   }
 
   fn covering(steps: &[CheckStep]) -> Vec<(&str, Option<DeployStep>)> {
-    steps.iter().map(|step| (step.id.as_str(), step.covered_by)).collect()
+    let covered = |step: &CheckStep| match step.left_out {
+      Some(LeftOut::Covered(by)) => Some(by),
+      _ => None,
+    };
+
+    owed(steps).into_iter().map(|step| (step.id.as_str(), covered(step))).collect()
   }
 
   fn declared(command: &str) -> Declared {
@@ -742,9 +802,9 @@ command = "cargo clippy --workspace --all-targets --features x -- -D warnings"
 
     space.commit("settings.ini", "changed\n");
 
-    let owed = check_steps(&space.repo(), Some(&start));
+    let steps = check_steps(&space.repo(), Some(&start));
 
-    assert!(owed.iter().any(|step| step.id == DeployStep::CargoLint.name()));
+    assert!(ids(&steps).contains(&DeployStep::CargoLint.name()));
   }
 
   // "a Cargo command repeating the workspace check is read by its words"

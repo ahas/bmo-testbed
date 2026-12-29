@@ -7,6 +7,10 @@
 step = "{name} ({command} in {dir})"
 ended = "static check: {step}, {end}, {times}"
 left_out = "static check: {step} left out, the Cargo workspace check's {by} covers it"
+# A step not owed, {name} its id alone, since a declared command can run over several lines.
+left_built = "static check: {name} left out, the deployment's build runs it next"
+left_unreached = "static check: {name} left out, no changed path matches its `when`"
+left_no_crate = "static check: {name} left out, no changed path marks a crate"
 not_run = "static check: not run"
 not_had = "{mark} {step} did not get its turn within its wait; run this again at once"
 failed = "static check: FAILED, {step}, {end}"

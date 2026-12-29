@@ -956,7 +956,66 @@ mod fence {
 }
 
 mod cargo {
-  use bmo_testbed_suite::crates::checkout_target_dir;
+  use std::process::Command;
+
+  use bmo_testbed_suite::cargo::cargo_invocation;
+  use bmo_testbed_suite::crates::{checkout_target_dir, set_by_cargo};
+  use bmo_testbed_suite::tool_checks::CheckedTool;
+
+  use crate::stand::{words, write};
+
+  // The build directory of a scratch checkout, taken away with the test.
+  struct Built(std::path::PathBuf);
+
+  impl Drop for Built {
+    fn drop(&mut self) {
+      let _ = std::fs::remove_dir_all(&self.0);
+    }
+  }
+
+  #[test]
+  fn a_tool_s_check_uses_what_the_checkout_built_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _target = Built(checkout_target_dir(root));
+
+    write(
+      root,
+      "Cargo.toml",
+      "[package]\nname = \"sample\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    );
+    write(
+      root,
+      "Cargo.lock",
+      "version = 4\n\n[[package]]\nname = \"sample\"\nversion = \"0.0.0\"\n",
+    );
+    write(root, "src/lib.rs", "pub fn one() {}\n");
+    write(root, "tools/one/tool.toml", "");
+
+    let build = cargo_invocation(root, &words(&["test", "--locked", "--no-run"])).command(root).status();
+
+    assert!(build.unwrap().success());
+
+    let tool = CheckedTool {
+      dir: "tools/one".to_owned(),
+      check: Ok("cargo test --locked -p sample".to_owned()),
+    };
+    let (command, env) = tool.command(root).unwrap();
+    let mut check = Command::new(&command[0]);
+
+    for (name, _) in std::env::vars_os() {
+      if set_by_cargo(&name.to_string_lossy()) {
+        check.env_remove(name);
+      }
+    }
+
+    let done = check.args(&command[1..]).envs(env).current_dir(root.join(&tool.dir)).output().unwrap();
+    let said = String::from_utf8_lossy(&done.stderr);
+
+    assert!(done.status.success(), "{said}");
+    assert!(!said.contains("Compiling"), "{said}");
+    assert!(!root.join("target").exists());
+  }
 
   // Two checkouts of one directory name build apart, each under its own name and a hash of its whole path.
   #[test]

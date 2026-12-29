@@ -211,7 +211,7 @@ pub fn run_setup_line(root: &Path, line: &str, say: &(dyn Fn(&str) + Sync)) -> L
       heavy: false,
       retry_out_of_memory: false,
       watched: true,
-      covered_by: None,
+      left_out: None,
       programs: Vec::new(),
     },
     tests: false,

@@ -19,7 +19,9 @@ use bmo_testbed_suite::check::{
 };
 use bmo_testbed_suite::check_again::Again;
 use bmo_testbed_suite::outside_change::{Moved, lock_is_declared_read};
-use bmo_testbed_suite::static_check::{CheckStep, OwnPackages, TimedRun, cargo_format, cargo_lint};
+use bmo_testbed_suite::static_check::{
+  CheckStep, LeftOut, OwnPackages, TimedRun, cargo_format, cargo_lint,
+};
 
 use crate::stand::{git, write};
 
@@ -483,7 +485,7 @@ fn a_running_step_is_said_to_run_on_until_it_ends() {
       heavy: true,
       retry_out_of_memory: false,
       watched: false,
-      covered_by: None,
+      left_out: None,
       programs: Vec::new(),
     },
     again: Again::Never,
@@ -1060,7 +1062,7 @@ fn a_service_checkout_s_change_runs_exactly_what_its_own_declaration_and_layout_
     let planned = given(file);
 
     assert_eq!(names(&planned), [quick, "lint", format, lint, "cargo test"], "{file}");
-    assert_eq!(planned.steps[1].step.covered_by, Some(DeployStep::CargoLint), "{file}");
+    assert_eq!(planned.steps[1].step.left_out, Some(LeftOut::Covered(DeployStep::CargoLint)), "{file}");
     assert_eq!(
       planned.steps[2..4].iter().map(|step| step.step.clone()).collect::<Vec<_>>(),
       [cargo_format(&OwnPackages::Workspace, None), cargo_lint(&OwnPackages::Workspace)],
@@ -1076,7 +1078,7 @@ fn a_service_checkout_s_change_runs_exactly_what_its_own_declaration_and_layout_
   let document = given("docs/service.md");
 
   assert_eq!(names(&document), [quick, "lint", "cargo test"]);
-  assert_eq!(document.steps[1].step.covered_by, None);
+  assert_eq!(document.steps[1].step.left_out, None);
   assert_eq!(document.touched.tested_crates, ["service"]);
 
   let tested = given("src/lib.rs");
@@ -1104,7 +1106,7 @@ fn a_service_checkout_s_change_runs_exactly_what_its_own_declaration_and_layout_
   let harness = given("ts/agent/harness.ts");
 
   assert_eq!(names(&harness), [quick, "lint", "bun test in tests/ts", "ts/ check:types"]);
-  assert_eq!(harness.steps[1].step.covered_by, None);
+  assert_eq!(harness.steps[1].step.left_out, None);
   assert_eq!(harness.touched.tests, ["tests/ts/harness.test.ts"]);
   assert!(harness.touched.checked_crates.is_empty());
   assert_eq!(harness.steps.last().unwrap().step.command, ["bun", "run", "check:types"]);

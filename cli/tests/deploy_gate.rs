@@ -388,7 +388,7 @@ fn noting(file: &Path, name: &str, passes: bool) -> String {
   if passes {
     format!(
       "[[check.step]]\nid = \"notes\"\ncommand = \"echo begins {name} >> {file}\"\n\n\
-       [[build.step]]\nid = \"notes\"\ncommand = \"echo ends {name} >> {file}\"\n"
+       [[build.step]]\nid = \"notes-built\"\ncommand = \"echo ends {name} >> {file}\"\n"
     )
   } else {
     format!(

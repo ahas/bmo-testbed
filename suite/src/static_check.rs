@@ -47,11 +47,23 @@ pub struct CheckStep {
   /// Whether a step run where it stands, in no lane, is watched for silence and ended as hung where it
   /// writes nothing for the limit; a step in a lane always is.
   pub watched: bool,
-  /// The Cargo workspace check's own step a declared step only repeats, where that check runs: the step is
-  /// then left out, said in one line and counted as passed.
-  pub covered_by: Option<DeployStep>,
+  /// Why the step is not run, said in its one line; none where it runs.
+  pub left_out: Option<LeftOut>,
   /// The programs the machine running it needs on its PATH; the step is not started where one is missing.
   pub programs: Vec<String>,
+}
+
+/// Why a step is left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftOut {
+  /// It only repeats this step of the Cargo workspace check, which runs: counted as passed.
+  Covered(DeployStep),
+  /// The deployment's build runs it next.
+  Built,
+  /// No changed path matches its `when`.
+  Unreached,
+  /// No changed path marks a crate of the Cargo workspace.
+  NoCrate,
 }
 
 impl CheckStep {
@@ -66,7 +78,7 @@ impl CheckStep {
       heavy,
       retry_out_of_memory: false,
       watched: false,
-      covered_by: None,
+      left_out: None,
       programs: Vec::new(),
     }
   }
@@ -91,7 +103,7 @@ impl CheckStep {
       heavy: step.lane.is_some() || !step.reads_only,
       retry_out_of_memory: step.retry_out_of_memory,
       watched: false,
-      covered_by: None,
+      left_out: None,
       programs: step.programs.clone(),
     }
   }
@@ -277,34 +289,76 @@ pub fn step_reached(step: &declaration::CheckStep, changed: Option<&[String]>) -
   when.iter().any(|glob| changed.iter().any(|path| glob_matches(glob, path)))
 }
 
-// The repository's own steps, each declared one that only repeats the Cargo workspace check marked as covered
-// where `workspace_checked`.
-fn own_steps(
-  repo: &Repository,
-  changed: Option<&[String]>,
-  within: Option<&[String]>,
-  workspace_checked: bool,
-) -> Vec<CheckStep> {
+// Every step of the check for a change of `changed`, one left out saying why: the quick checks, the declared
+// steps, then the Cargo workspace's formatting and lints, each owed where a second set of paths, where one is
+// named, reaches it too.
+fn every_step(repo: &Repository, changed: Option<&[String]>, within: Option<&[String]>) -> Vec<CheckStep> {
   let check = &repo.declaration.check;
+  let own = repo
+    .root
+    .join("Cargo.toml")
+    .exists()
+    .then(|| OwnPackages::of(&repo.root))
+    .filter(OwnPackages::any);
+  let selected = own.is_some() && cargo_selected(repo, changed) && cargo_selected(repo, within);
   let quick = (!check.quick.is_empty() || repo.declaration.artifact.is_some()).then(quick_check);
-  let reached = |step: &&declaration::CheckStep| step_reached(step, changed) && step_reached(step, within);
-  let declared = check.steps.iter().filter(reached).map(|step| CheckStep {
-    covered_by: covered_by(step).filter(|_| workspace_checked),
-    ..CheckStep::declared(step)
+  let declared = check.steps.iter().map(|step| {
+    let reached = step_reached(step, changed) && step_reached(step, within);
+    let covered = covered_by(step).filter(|_| selected).map(LeftOut::Covered);
+
+    CheckStep {
+      left_out: if reached { covered } else { Some(LeftOut::Unreached) },
+      ..CheckStep::declared(step)
+    }
   });
+  let mut steps: Vec<CheckStep> = quick.into_iter().chain(declared).collect();
 
-  quick.into_iter().chain(declared).collect()
+  if let Some(own) = own {
+    let toolchain = check.format_toolchain.as_deref();
+    let left_out = (!selected).then_some(LeftOut::NoCrate);
+
+    steps
+      .extend([cargo_format(&own, toolchain), cargo_lint(&own)].map(|step| CheckStep { left_out, ..step }));
+  }
+
+  steps
 }
 
-/// The steps a change from `since` owes: the repository's own, then the formatting and lints of the Cargo
-/// workspace's own packages where a crate is marked, a declared step that only repeats them left out
-/// (docs/checks.md, 「The static check」).
+/// The steps of a change from `since`: the repository's own, then the formatting and lints of the Cargo
+/// workspace's own packages, each step not owed saying why it is left out (docs/checks.md, 「The static
+/// check」).
 pub fn check_steps(repo: &Repository, since: Option<&str>) -> Vec<CheckStep> {
-  static_steps(repo, changed_since(&repo.root, since).as_deref())
+  every_step(repo, changed_since(&repo.root, since).as_deref(), None)
 }
 
-/// The steps a change of `changed` owes, every path where none is named, as `check_steps` answers them: the
-/// change check asks here with the change it read.
+/// The steps of `check_steps` in a deployment's gate: a declared step the deployment's build runs next, under
+/// the same id in the same folder, is left out.
+pub fn deploying_steps(repo: &Repository, since: Option<&str>) -> Vec<CheckStep> {
+  let folder = |dir: &Option<PathBuf>| dir.clone().unwrap_or_else(|| PathBuf::from("."));
+  let built = |step: &CheckStep| {
+    repo.declaration.check.steps.iter().any(|declared| declared.id == step.id)
+      && repo
+        .declaration
+        .build
+        .steps
+        .iter()
+        .any(|build| build.id == step.id && folder(&build.dir) == step.dir)
+  };
+
+  check_steps(repo, since)
+    .into_iter()
+    .map(|step| match step.left_out {
+      None if built(&step) => CheckStep {
+        left_out: Some(LeftOut::Built),
+        ..step
+      },
+      _ => step,
+    })
+    .collect()
+}
+
+/// The steps a change of `changed` owes, every path where none is named: the change check asks here with the
+/// change it read, and lists no step it does not owe.
 pub fn static_steps(repo: &Repository, changed: Option<&[String]>) -> Vec<CheckStep> {
   static_steps_within(repo, changed, None)
 }
@@ -316,17 +370,9 @@ pub fn static_steps_within(
   changed: Option<&[String]>,
   within: Option<&[String]>,
 ) -> Vec<CheckStep> {
-  let own = (cargo_selected(repo, changed) && cargo_selected(repo, within))
-    .then(|| OwnPackages::of(&repo.root))
-    .filter(OwnPackages::any);
-  let mut steps = own_steps(repo, changed, within, own.is_some());
+  let mut steps = every_step(repo, changed, within);
 
-  if let Some(own) = own {
-    let toolchain = repo.declaration.check.format_toolchain.as_deref();
-
-    steps.extend([cargo_format(&own, toolchain), cargo_lint(&own)]);
-  }
-
+  steps.retain(|step| matches!(step.left_out, None | Some(LeftOut::Covered(_))));
   steps
 }
 
@@ -668,17 +714,23 @@ pub fn run_static_check(
   let mut unprovided: Option<Fell> = None;
 
   for step in steps {
-    if let Some(by) = step.covered_by {
-      told(&StepDone {
-        id: step.id.clone(),
-        code: 0,
-        waited_seconds: 0.0,
-        ran_seconds: 0.0,
-      });
-      write(&format!(
-        "{}\n",
-        fill_marks(&said.left_out, &[("step", &step_words(step)), ("by", by.name())])
-      ));
+    if let Some(why) = step.left_out {
+      let line = match why {
+        LeftOut::Covered(by) => {
+          told(&StepDone {
+            id: step.id.clone(),
+            code: 0,
+            waited_seconds: 0.0,
+            ran_seconds: 0.0,
+          });
+          fill_marks(&said.left_out, &[("step", &step_words(step)), ("by", by.name())])
+        }
+        LeftOut::Built => fill_marks(&said.left_built, &[("name", &step.id)]),
+        LeftOut::Unreached => fill_marks(&said.left_unreached, &[("name", &step.id)]),
+        LeftOut::NoCrate => fill_marks(&said.left_no_crate, &[("name", &step.id)]),
+      };
+
+      write(&format!("{line}\n"));
       continue;
     }
 

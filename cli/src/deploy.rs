@@ -53,7 +53,7 @@ use bmo_testbed_suite::log::{FailedTest, failed_tests_of, failures_of, standing_
 use bmo_testbed_suite::once_more::run_judged;
 use bmo_testbed_suite::quick::shared_versions::find_shared;
 use bmo_testbed_suite::run::{SuiteAsk, SuiteWords, ask_of};
-use bmo_testbed_suite::static_check::{check_steps, run_static_check, spawn_step};
+use bmo_testbed_suite::static_check::{deploying_steps, run_static_check, spawn_step};
 use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 
 use crate::placement::{
@@ -143,7 +143,7 @@ impl SuiteGate<'_> {
     let mut steps = Vec::new();
     let failed = run_static_check(
       &repo.root,
-      &check_steps(repo, ask.since),
+      &deploying_steps(repo, ask.since),
       &mut |text| eprint!("{text}"),
       &spawn_step,
       &mut |done| {
@@ -538,7 +538,7 @@ impl PlacedGate {
   // of the whole suite on the commit, each as that machine's own verb in the bench.
   fn judged_there(&self, bench: &ReadyBench, ask: &GateAsk<'_>) -> GateOutcome {
     let since = ask.since.iter().flat_map(|since| ["--since".to_owned(), (*since).to_owned()]);
-    let check = [self.testbed(), "check".to_owned(), "static".to_owned()]
+    let check = [self.testbed(), "check".to_owned(), "static".to_owned(), "--deploying".to_owned()]
       .into_iter()
       .chain(since.clone())
       .collect::<Vec<_>>();

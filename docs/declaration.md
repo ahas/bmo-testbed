@@ -194,6 +194,10 @@ only repeats them, such as `cargo fmt --all --check` or
 (`docs/checks.md`, 「The static check」 and 「The change check」). Where a change marks no crate, it
 runs as declared.
 
+A deployment's static check leaves out a step whose `id` and `dir` are both those of a `[[build.step]]`,
+saying the deployment's build runs it: the build runs before any service is touched, and a failure there
+stops the deployment. The close's check, the change check and the daily whole run run the step.
+
 ## `[build]`: building a release
 
 | Key | Type | Default | Meaning |

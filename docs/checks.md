@@ -177,6 +177,10 @@
   - **A step left out says so in one line,** naming the step and the workspace check's step that covers
     it, and counts as passed: exit 0, no wait and no run, in the steps a caller is told, a deployment's
     progress record and its times.
+  - **Every other step not owed says why in one line:** a declared step whose `when` no changed path
+    matches, the workspace's formatting and lints where no crate is marked, and in a deployment's gate a
+    step its build runs next (`docs/declaration.md`, 「`[[check.step]]`: one static step each, in order」).
+    None of them is told to a caller as a step, and the change check lists none.
 - **Cargo runs only through `bmo-testbed cargo`,** never plain `cargo`. The verb sets the shared build
   directory (`docs/deploy.md`, 「The Cargo build directory」) so dependencies compile once; a plain
   `cargo` lands in the checkout's own `target/`, which shares nothing and which the prune takes away.

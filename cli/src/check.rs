@@ -41,7 +41,8 @@ use bmo_testbed_suite::quick::shared_versions::{
 use bmo_testbed_suite::quick::{Checked, enabled_checks, language_check_whole, quick_check};
 use bmo_testbed_suite::setup::{Ready, Readying, ready_checkout, run_setup_line, setup_lines};
 use bmo_testbed_suite::static_check::{
-  OwnPackages, TimedRun, cargo_format, cargo_lint, check_steps, run_static_check, spawn_step,
+  CheckStep, OwnPackages, TimedRun, cargo_format, cargo_lint, check_steps, deploying_steps,
+  run_static_check, spawn_step,
 };
 use bmo_testbed_suite::test_server::test_server_settled;
 use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
@@ -942,14 +943,8 @@ fn quick_all(repo: &Repository, env: &Env) -> Said {
 
 // The static check a deployment's gate passes, alone: the steps the change since the commit reaches, each run
 // to its end and said as it ends; 1 where one failed.
-fn static_alone(repo: &Repository, since: Option<&str>) -> Said {
-  let failed = run_static_check(
-    &repo.root,
-    &check_steps(repo, since),
-    &mut |text| eprint!("{text}"),
-    &spawn_step,
-    &mut |_| {},
-  );
+fn static_alone(repo: &Repository, steps: &[CheckStep]) -> Said {
+  let failed = run_static_check(&repo.root, steps, &mut |text| eprint!("{text}"), &spawn_step, &mut |_| {});
 
   Said {
     code: failed.as_ref().map_or(0, |fell| if fell.unprovided { NOT_RUN_EXIT_CODE } else { 1 }),
@@ -1143,7 +1138,11 @@ pub fn checked_part(part: CheckPart, repo: &Repository, env: &Env, base: &Path) 
     }
     CheckPart::Quick { .. } => return quick_all(repo, env),
     CheckPart::Copies { json, .. } => return measured(env, *json),
-    CheckPart::Static { since } => return static_alone(repo, since.as_deref()),
+    CheckPart::Static { since, deploying } => {
+      let steps = if *deploying { deploying_steps } else { check_steps };
+
+      return static_alone(repo, &steps(repo, since.as_deref()));
+    }
     CheckPart::Wording => QuickCheck::Wording,
     CheckPart::Layout => QuickCheck::Layout,
     CheckPart::Dependencies => QuickCheck::Dependencies,

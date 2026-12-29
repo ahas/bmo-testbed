@@ -42,7 +42,7 @@ use crate::own_binary::testbed_line;
 use crate::run::{browser_file, file_groups, limit_words, script_runner};
 use crate::selection::{ChangedPaths, Layout, changed_paths, tracked_paths};
 use crate::static_check::{
-  CheckStep, TimedRun, quick_check, quick_check_with_language, run_fenced, spawn_step_apart,
+  CheckStep, LeftOut, TimedRun, quick_check, quick_check_with_language, run_fenced, spawn_step_apart,
   spawn_step_until, static_steps_within,
 };
 use crate::test_server::test_postgres;
@@ -256,7 +256,7 @@ fn plain(dir: &str, command: Vec<String>, env: Vec<(String, String)>) -> CheckSt
     heavy: true,
     retry_out_of_memory: false,
     watched: false,
-    covered_by: None,
+    left_out: None,
     programs: Vec::new(),
   }
 }
@@ -325,8 +325,8 @@ fn refusal(why: String) -> Vec<String> {
 }
 
 // A tool's own check in its folder; where its manifest gives it none to run, a step failing with the reason.
-fn tool_step(tool: &CheckedTool) -> Step {
-  let (command, env) = tool.command().unwrap_or_else(|why| (refusal(why), vec![]));
+fn tool_step(root: &Path, tool: &CheckedTool) -> Step {
+  let (command, env) = tool.command(root).unwrap_or_else(|why| (refusal(why), vec![]));
 
   Step {
     name: format!("{}/ check", tool.dir),
@@ -587,7 +587,7 @@ fn planned(repo: &Repository, ask: &CheckAsk, set: Option<SetAsking<'_>>) -> Res
   }
 
   for tool in &touched.tools {
-    steps.push(tool_step(tool));
+    steps.push(tool_step(&repo.root, tool));
   }
 
   let partial = !left.is_empty()
@@ -792,7 +792,7 @@ pub fn run_check_saying(
 /// checkout's steps that read it alone (`docs/checks.md`, 「The change check over several checkouts」). A step
 /// the Cargo workspace check covers runs nothing at all, and says so wherever it falls.
 fn runs_the_tree(step: &Step) -> bool {
-  step.step.covered_by.is_none() && step.step.heavy
+  step.step.left_out.is_none() && step.step.heavy
 }
 
 /// One checkout's check as it goes: its heading said and its log begun afresh, its steps run in groups, and its
@@ -964,7 +964,7 @@ impl<'a> CheckGoing<'a> {
   fn opens(&mut self, step: &Step, say: &mut dyn FnMut(&str)) -> bool {
     self.gone += 1;
 
-    let Some(by) = step.step.covered_by else { return true };
+    let Some(LeftOut::Covered(by)) = step.step.left_out else { return true };
     let left_out = fill_shown(&SUITE.check.left_out, &[("name", &step.name), ("by", &by.name())]);
 
     self.written.push_str(&format!("{left_out}\n"));

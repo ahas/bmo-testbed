@@ -4,11 +4,13 @@
 //! key. Each tool declares itself by its manifest; nothing here keeps a list of tools.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 
+use crate::cargo::build_environment;
 use crate::crates::{CrateDeclaration, owning_crate};
 use crate::files::checkout_files;
 use crate::workspace::{OwnProject, PackageDeclaration, own_project_of, owning_package};
@@ -31,12 +33,12 @@ impl CheckedTool {
     path.starts_with(&format!("{}/", self.dir))
   }
 
-  /// What its check runs, inside its folder through `sh`, and what it is handed. None where its manifest
-  /// gives it no check to run.
-  pub fn command(&self) -> Result<CheckCommand, String> {
+  /// What its check runs, inside its folder through `sh`, and what it is handed: the build environment of
+  /// the checkout at `root`. None where its manifest gives it no check to run.
+  pub fn command(&self, root: &Path) -> Result<CheckCommand, String> {
     let check = self.check.clone()?;
 
-    Ok((vec!["sh".to_owned(), "-c".to_owned(), check], Vec::new()))
+    Ok((vec!["sh".to_owned(), "-c".to_owned(), check], build_environment(root)))
   }
 
   /// The first marked crate its check runs Cargo over: one a `cargo` of the command names by package, or any

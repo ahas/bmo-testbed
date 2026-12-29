@@ -581,7 +581,7 @@ fn a_checkout_s_cargo_steps_run_beside_its_other_steps_and_each_is_logged_whole(
     let asked = asked.clone();
 
     move |_: &Path, step: &Step, _: &Stop| {
-      if step.step.heavy && step.step.covered_by.is_none() {
+      if step.step.heavy && step.step.left_out.is_none() {
         let cargo = step.name.starts_with("cargo ");
         let (seen, came) = &*asked;
         let mut seen = seen.lock().unwrap();
@@ -609,7 +609,7 @@ fn a_checkout_s_cargo_steps_run_beside_its_other_steps_and_each_is_logged_whole(
   assert_eq!(checked.code, 0, "{said:?}");
 
   for step in &set[0].plan.steps {
-    if step.step.covered_by.is_none() {
+    if step.step.left_out.is_none() {
       assert!(log.contains(&format!("output of {}", step.name)), "{}: {log}", step.name);
     }
   }

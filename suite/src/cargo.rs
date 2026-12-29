@@ -102,15 +102,22 @@ fn clippy_wrapper(root: &Path, cargo_home: &str) -> PathBuf {
   link
 }
 
+/// The environment the checkout at `root` builds in: Cargo's own and the machine's compile cache. A command
+/// handed it uses what the verbs built there before.
+pub fn build_environment(root: &Path) -> Vec<(String, String)> {
+  let mut env = cargo_environment(root);
+
+  env.extend(machine_build_cache(&process_env()));
+  env
+}
+
 /// A Cargo command as the verbs run it in the checkout at `root`. `clippy` runs as `cargo check` with the
 /// checkout's own clippy wrapper, since `cargo clippy` would name its own driver, one path in every checkout,
 /// and its lint arguments after `--` reach the driver the way `cargo clippy` hands them. What stands before
 /// `--` goes to `cargo check` as it stands, so `cargo clippy`'s own options, such as `--fix`, are refused
 /// there by Cargo.
 pub fn cargo_invocation(root: &Path, args: &[String]) -> CargoInvocation {
-  let mut env = cargo_environment(root);
-
-  env.extend(machine_build_cache(&process_env()));
+  let mut env = build_environment(root);
   let cargo_home = env
     .iter()
     .find(|(name, _)| name == "CARGO_HOME")

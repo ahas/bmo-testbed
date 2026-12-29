@@ -32,7 +32,7 @@ pub fn step(args: StepArgs) -> u8 {
     heavy: true,
     retry_out_of_memory: args.retry_out_of_memory,
     watched: true,
-    covered_by: None,
+    left_out: None,
     programs: args.programs.clone(),
   };
 

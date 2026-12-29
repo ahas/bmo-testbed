@@ -585,7 +585,7 @@ bmo-testbed check [--since <commit>] [--log <path>] [--json] [<file…>]
 bmo-testbed check --checkout <path>[@<rev>]… [--whole] [--leave-browser] [--log <path>] [--json]
 bmo-testbed check quick [--language]
 bmo-testbed check quick --all [--since <commit>]
-bmo-testbed check static [--since <commit>]
+bmo-testbed check static [--since <commit>] [--deploying]
 bmo-testbed check wording|layout|dependencies|cargo-profile|personal-data|rules|names|plugged|shared-versions
 bmo-testbed check shared-versions --report
 bmo-testbed check copies --report [--json]
@@ -662,8 +662,10 @@ bmo-testbed check dashes <file…> [--write]
 - **`static`** is the static check a deployment's gate passes, alone (`docs/checks.md`, 「The static check」):
   the quick checks, the declared steps the change since the commit reaches, then the workspace's formatting
   and lints, and no test; a declared step that only repeats those formatting and lints is left out, said in
-  one line and counted as passed. It exits 1 where a step failed. A deployment whose gate stands on a placed
-  machine runs it there before the suite (「The placed machine」).
+  one line and counted as passed, and every other step not owed says why in one line. **`--deploying`**
+  leaves out a declared step the deployment's build runs next. It exits 1 where a step failed. A deployment
+  whose gate stands on a placed machine runs it there before the suite, with `--deploying` (「The placed
+  machine」).
 - **`check quick --all`** is the close's pre-check (`docs/checks.md`, 「The close's pre-check:
   `check quick --all`): every enabled quick check, the language check whether or not the declaration
   enables it, and the Cargo workspace's own formatting and lints, over the whole branch and with the
