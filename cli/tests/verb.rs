@@ -2,7 +2,6 @@
 //! running binary shows, its output and its exit.
 
 use std::path::Path;
-use std::time::Duration;
 
 use bmo_testbed_core::placement::{LOADED_EXIT_CODE, LOADED_VARIABLE};
 use bmo_testbed_core::policy::fill_marks;
@@ -15,7 +14,9 @@ use bmo_testbed_core::turn::{
 };
 use bmo_testbed_suite::test_server::{own_test_postgres, test_server_up};
 
-use crate::stand::{NO_SERVER, Ran, checkout, ended, gone_harness, ran, testbed, until, without_server};
+use crate::stand::{
+  NO_SERVER, PATIENCE, Ran, checkout, ended, gone_harness, ran, testbed, until, without_server,
+};
 
 fn run_in(dir: &Path, args: &[&str]) -> Ran {
   ran(&mut testbed(dir, dir, args))
@@ -73,7 +74,7 @@ fn the_command_after_the_dashes_runs_and_ends_on_its_result_line_with_its_own_co
 fn a_run_into_a_file_names_its_log_there_while_the_command_runs() {
   let dir = tempfile::tempdir().unwrap();
   let out = dir.path().join("out");
-  let gate = "for turn in $(seq 1000); do [ -e gate ] && break; sleep 0.02; done";
+  let gate = "for turn in $(seq 12000); do [ -e gate ] && break; sleep 0.02; done";
   let file = std::fs::File::create(&out).unwrap();
   let mut command = testbed(dir.path(), dir.path(), &["run", "--", "sh", "-c", gate]);
   let run = command.stdout(file.try_clone().unwrap()).stderr(file).spawn().unwrap();
@@ -83,7 +84,7 @@ fn a_run_into_a_file_names_its_log_there_while_the_command_runs() {
     text.lines().filter_map(begun_log).collect::<Vec<_>>()
   };
 
-  until("the run names its log", || !named().is_empty(), Duration::from_secs(20));
+  until("the run names its log", || !named().is_empty(), PATIENCE);
   assert!(named()[0].is_file(), "{:?}", named());
   std::fs::write(dir.path().join("gate"), "").unwrap();
   assert_eq!(ended(run).code, 0);

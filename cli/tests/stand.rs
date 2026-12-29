@@ -2,9 +2,15 @@
 //! close line there, standing for no harness, inside no turn and placed nowhere unless the test names an
 //! endpoint; and a git checkout made for a test.
 
+use std::io::Read as _;
+use std::os::fd::{AsRawFd as _, FromRawFd as _};
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+/// How long a wait on a condition goes before its test fails, saying what it waited for.
+pub const PATIENCE: Duration = Duration::from_secs(240);
 
 /// How a run of the binary ended.
 pub struct Ran {
@@ -191,6 +197,52 @@ pub fn until(what: &str, condition: impl Fn() -> bool, within: Duration) {
   while !condition() {
     assert!(began.elapsed() < within, "never came: {what}");
     std::thread::sleep(Duration::from_millis(20));
+  }
+}
+
+/// The closes of a file by those that had it open for reading only, counted from the moment the watch is made.
+pub struct ReadCloses {
+  events: std::fs::File,
+  seen: usize,
+}
+
+impl ReadCloses {
+  pub fn of(file: &Path) -> Self {
+    let path = std::ffi::CString::new(file.as_os_str().as_bytes()).unwrap();
+    // SAFETY: the call takes flags and touches no memory of this process.
+    let raw = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+
+    assert!(raw >= 0, "no inotify: {}", std::io::Error::last_os_error());
+
+    // SAFETY: the descriptor was just opened and nothing else owns it.
+    let events = unsafe { std::fs::File::from_raw_fd(raw) };
+    // SAFETY: the path is a string ended by a nul that outlives the call.
+    let watch =
+      unsafe { libc::inotify_add_watch(events.as_raw_fd(), path.as_ptr(), libc::IN_CLOSE_NOWRITE) };
+
+    assert!(watch >= 0, "{}: not watched: {}", file.display(), std::io::Error::last_os_error());
+
+    Self { events, seen: 0 }
+  }
+
+  /// Waits until at least `times` closes were seen. The kernel merges equal events nobody has read yet, so the
+  /// count may run behind the closes and never ahead of them.
+  pub fn until_seen(&mut self, times: usize) {
+    let began = Instant::now();
+    let mut read = [0_u8; 4096];
+
+    while self.seen < times {
+      assert!(began.elapsed() < PATIENCE, "waited in vain for {times} reads, saw {}", self.seen);
+
+      match self.events.read(&mut read) {
+        // An event of a watched file carries no name, so each is the bare record.
+        Ok(length) => self.seen += length / std::mem::size_of::<libc::inotify_event>(),
+        Err(why) if why.kind() == std::io::ErrorKind::WouldBlock => {
+          std::thread::sleep(Duration::from_millis(5));
+        }
+        Err(why) => panic!("inotify not read: {why}"),
+      }
+    }
   }
 }
 

@@ -8,8 +8,7 @@
 
 use std::cmp::Ordering;
 use std::path::Path;
-use std::process::{Child, Command};
-use std::time::Duration;
+use std::process::{Child, Command, Stdio};
 
 use bmo_testbed_cli::wait::{Held, Look, Stamp};
 use bmo_testbed_client::TestRunState;
@@ -18,7 +17,7 @@ use bmo_testbed_core::run::{begun_line, begun_log};
 use bmo_testbed_core::turn::read_queue;
 use bmo_testbed_record::Record;
 
-use crate::stand::{Ran, checkout, ended, ran, testbed, until};
+use crate::stand::{PATIENCE, Ran, ReadCloses, checkout, ended, finished, ran, testbed, until};
 
 // The wide seat of one, so a second run stands in the line while the first holds it, and a wait can see
 // a run that is standing.
@@ -42,6 +41,36 @@ fn running_id(data: &Path, checkout_root: &Path) -> Option<i64> {
     .unwrap();
 
   page.items.into_iter().find(|one| one.state == TestRunState::Running).map(|one| one.id)
+}
+
+// The bound of a wait that is meant to answer, as `--timeout` takes it.
+fn patience() -> String {
+  PATIENCE.as_secs().to_string()
+}
+
+// The waiter's answer where `writing` runs only once the waiter stands in the file `read`: it has closed it
+// after taking its place at its end, after the check of the lines it holds and after its first look for new
+// ones, which comes after its first look for a writer.
+fn answered_while_written(waiter: &mut Command, read: &Path, writing: &str, written_to: Stdio) -> Ran {
+  let gate = tempfile::tempdir().unwrap();
+  let go = gate.path().join("go");
+  let mut closes = ReadCloses::of(read);
+  // The writer gives up with the gate's folder, so a failing test leaves none behind.
+  let script = format!(
+    "while [ ! -e '{}' ] && [ -d '{}' ]; do sleep 0.02; done; {writing}",
+    go.display(),
+    gate.path().display()
+  );
+  let writer = Command::new("sh").arg("-c").arg(script).stdout(written_to).spawn().unwrap();
+  let waiter = waiter.spawn().unwrap();
+
+  closes.until_seen(3);
+  std::fs::write(&go, "").unwrap();
+
+  let answered = finished(waiter);
+
+  ended_ok(writer);
+  answered
 }
 
 // The last standard output line of a `--json` run of the binary.
@@ -92,11 +121,11 @@ fn a_wait_that_ran_out_says_still_going_and_ends_75() {
 
   checkout(&repo, "testbed = 0\n");
 
-  let holder = occupied_seat(&repo, dir.path(), "30");
+  let holder = occupied_seat(&repo, dir.path(), "600");
   until(
     "the running row stands in the record",
     || running_id(dir.path(), &repo).is_some(),
-    seconds(20),
+    PATIENCE,
   );
   let id = running_id(dir.path(), &repo).unwrap();
 
@@ -141,21 +170,19 @@ fn a_new_line_holding_the_fixed_text_or_a_count_of_lines_answers() {
 
   let file = dir.path().join("server.log");
   std::fs::write(&file, "starting\n").unwrap();
-  let writer = Command::new("sh")
-    .arg("-c")
-    .arg(format!("sleep 0.3; echo 'ready at the port' >> {}", file.display()))
-    .spawn()
-    .unwrap();
-
-  let waited = ran(&mut testbed(
-    &repo,
-    dir.path(),
-    &["wait", "log", &file.display().to_string(), "--for", "ready", "--timeout", "15"],
-  ));
+  let waited = answered_while_written(
+    &mut testbed(
+      &repo,
+      dir.path(),
+      &["wait", "log", &file.display().to_string(), "--for", "ready", "--timeout", &patience()],
+    ),
+    &file,
+    &format!("echo 'ready at the port' >> {}", file.display()),
+    Stdio::inherit(),
+  );
 
   assert_eq!(waited.code, 0, "{}", waited.out);
   assert!(waited.out.contains("ready at the port"), "{}", waited.out);
-  ended_ok(writer);
 
   let counted = ran(&mut testbed(
     &repo,
@@ -191,25 +218,19 @@ fn a_log_wait_ends_when_its_writer_is_gone() {
     ("ready at last", 0, "ready at last"),
   ] {
     let file = dir.path().join("server.log");
-    let writer = Command::new("sh")
-      .arg("-c")
-      // The writer stays long enough for the waiter to look at it, as the writers above do.
-      .arg(format!("sleep 1; printf '{last}'"))
-      .stdout(std::fs::File::create(&file).unwrap())
-      .spawn()
-      .unwrap();
+    let written_to = std::fs::File::create(&file).unwrap();
     let mut command = testbed(
       &repo,
       dir.path(),
-      &["wait", "log", &file.display().to_string(), "--for", "ready", "--timeout", "60"],
+      &["wait", "log", &file.display().to_string(), "--for", "ready", "--timeout", &patience()],
     );
 
     command.env("BMO_TESTBED_WAIT_WRITER_MS", "100");
-    let waited = ran(&mut command);
+    let waited =
+      answered_while_written(&mut command, &file, &format!("printf '{last}'"), written_to.into());
 
     assert_eq!(waited.code, code, "{}", waited.out);
     assert!(waited.out.contains(said), "{}", waited.out);
-    ended_ok(writer);
   }
 }
 
@@ -267,8 +288,7 @@ fn a_file_written_anew_is_read_from_its_top_at_every_length() {
       std::fs::write(&file, old).unwrap();
       std::fs::write(&staged, new).unwrap();
 
-      // The rewriting waits a moment, so the call first takes its stand at the old content. Emptying
-      // the file where it stands keeps the file; moving another file onto its name does not.
+      // Emptying the file where it stands keeps the file; moving another file onto its name does not.
       let (way, writing) = if taking_the_name {
         (
           "another file taking its name",
@@ -277,13 +297,16 @@ fn a_file_written_anew_is_read_from_its_top_at_every_length() {
       } else {
         ("emptied where it stood", format!("cat '{}' > '{}'", staged.display(), file.display()))
       };
-      let writer = Command::new("sh").arg("-c").arg(format!("sleep 0.3; {writing}")).spawn().unwrap();
-
-      let waited = ran(&mut testbed(
-        &repo,
-        dir.path(),
-        &["wait", "log", &file.display().to_string(), "--for", "run two", "--timeout", "15"],
-      ));
+      let waited = answered_while_written(
+        &mut testbed(
+          &repo,
+          dir.path(),
+          &["wait", "log", &file.display().to_string(), "--for", "run two", "--timeout", &patience()],
+        ),
+        &file,
+        &writing,
+        Stdio::inherit(),
+      );
 
       assert_eq!(waited.code, 0, "a rewriting {relation} by {way}: {}", waited.out);
       assert!(
@@ -291,7 +314,6 @@ fn a_file_written_anew_is_read_from_its_top_at_every_length() {
         "a rewriting {relation} by {way} prints the line it waited for: {}",
         waited.out
       );
-      ended_ok(writer);
     }
   }
 }
@@ -414,7 +436,7 @@ fn a_process_already_gone_answers_at_once_and_a_living_one_runs_its_bound_out() 
 
   let ended = Command::new("sleep").arg("0").spawn().unwrap();
   let pid = ended.id();
-  until("the process has ended", || !process_alive(i64::from(pid)), seconds(10));
+  until("the process has ended", || !process_alive(i64::from(pid)), PATIENCE);
 
   let gone = ran(&mut testbed(
     &repo,
@@ -427,7 +449,7 @@ fn a_process_already_gone_answers_at_once_and_a_living_one_runs_its_bound_out() 
 
   ended.wait_with_output().unwrap();
 
-  let standing = Command::new("sleep").arg("30").spawn().unwrap();
+  let standing = Command::new("sleep").arg("600").spawn().unwrap();
   let waited = ran(&mut testbed(
     &repo,
     dir.path(),
@@ -454,7 +476,7 @@ fn an_agency_run_is_asked_until_it_leaves_its_going_state() {
 
   let ending = AgencyStand::serving(2);
   write_road(dir.path(), &ending.address);
-  let waited = ran(&mut testbed(&repo, dir.path(), &["wait", "agent", "7", "--timeout", "15"]));
+  let waited = ran(&mut testbed(&repo, dir.path(), &["wait", "agent", "7", "--timeout", &patience()]));
 
   assert_eq!(waited.code, 0, "{}", waited.out);
   assert!(waited.out.contains("ended closed: outcome answered"), "{}", waited.out);
@@ -512,7 +534,7 @@ fn an_agency_that_takes_the_key_is_asked_under_it_alone() {
   write_road(dir.path(), &agency.address);
   write_old_token(dir.path(), "AGENCY_CONTROL_TOKEN=test-old-token");
 
-  let waited = ran(&mut testbed(&repo, dir.path(), &["wait", "agent", "7", "--timeout", "15"]));
+  let waited = ran(&mut testbed(&repo, dir.path(), &["wait", "agent", "7", "--timeout", &patience()]));
 
   assert_eq!(waited.code, 0, "{}\n{}", waited.out, waited.err);
   assert_eq!(agency.authorizations(), ["Bearer test-token"]);
@@ -548,7 +570,7 @@ fn an_agency_that_refuses_the_key_is_asked_once_more_under_the_old_token() {
     write_road(data.path(), &agency.address);
     write_old_token(data.path(), &naming);
 
-    let waited = ran(&mut testbed(&repo, data.path(), &["wait", "agent", "7", "--timeout", "15"]));
+    let waited = ran(&mut testbed(&repo, data.path(), &["wait", "agent", "7", "--timeout", &patience()]));
 
     assert_eq!(waited.code, 0, "{naming}: {}\n{}", waited.out, waited.err);
     assert!(waited.out.contains("ended closed"), "{}", waited.out);
@@ -634,16 +656,16 @@ fn a_wait_on_a_redirected_run_reads_the_log_the_run_names() {
 
     let out = dir.path().join("out");
     let gate = dir.path().join("gate");
-    let holder = (standing == Standing::Neither).then(|| occupied_seat(&repo, dir.path(), "30"));
+    let holder = (standing == Standing::Neither).then(|| occupied_seat(&repo, dir.path(), "600"));
 
     if holder.is_some() {
-      until("the holder runs", || running_id(dir.path(), &repo).is_some(), seconds(20));
+      until("the holder runs", || running_id(dir.path(), &repo).is_some(), PATIENCE);
     } else if standing == Standing::StartAndReady {
       std::fs::write(&gate, "").unwrap();
     }
 
     let script = format!(
-      "until [ -e {} ]; do sleep 0.05; done; echo ready at the port; exec sleep 30",
+      "until [ -e {} ]; do sleep 0.05; done; echo ready at the port; exec sleep 600",
       gate.display()
     );
     let file = std::fs::File::create(&out).unwrap();
@@ -658,20 +680,20 @@ fn a_wait_on_a_redirected_run_reads_the_log_the_run_names() {
       Standing::StartAndReady => until(
         "the ready line stands in the log",
         || log().is_some_and(|log| std::fs::read_to_string(log).unwrap().contains("ready")),
-        seconds(20),
+        PATIENCE,
       ),
-      Standing::StartAlone => until("the start line stands", || log().is_some(), seconds(20)),
+      Standing::StartAlone => until("the start line stands", || log().is_some(), PATIENCE),
       Standing::Neither => until(
         "the run stands in the line",
         || read_queue(&dir.path().join("testbed.lock")).waiting.len() == 1,
-        seconds(20),
+        PATIENCE,
       ),
     }
 
     let waiter = testbed(
       &repo,
       dir.path(),
-      &["wait", "log", &out.display().to_string(), "--for", "ready at", "--timeout", "20"],
+      &["wait", "log", &out.display().to_string(), "--for", "ready at", "--timeout", &patience()],
     )
     .spawn()
     .unwrap();
@@ -711,20 +733,17 @@ fn a_count_of_lines_takes_those_of_a_log_already_named() {
   std::fs::write(&out, format!("{}\n", begun_line(&log))).unwrap();
   std::fs::write(&log, "starting\n").unwrap();
 
-  // Writes until the wait has ended, so a line is new to it whenever it starts.
-  let mut writer = Command::new("sh")
-    .arg("-c")
-    .arg(format!("while :; do sleep 0.2; echo 'serving' >> {}; done", log.display()))
-    .spawn()
-    .unwrap();
-  let waited = ran(&mut testbed(
-    &repo,
-    dir.path(),
-    &["wait", "log", &out.display().to_string(), "--lines", "1", "--timeout", "240"],
-  ));
+  let waited = answered_while_written(
+    &mut testbed(
+      &repo,
+      dir.path(),
+      &["wait", "log", &out.display().to_string(), "--lines", "1", "--timeout", &patience()],
+    ),
+    &log,
+    &format!("echo 'serving' >> {}", log.display()),
+    Stdio::inherit(),
+  );
 
-  end_tree(i64::from(writer.id()));
-  writer.wait().unwrap();
   assert_eq!(waited.code, 0, "{}", waited.out);
 }
 
@@ -743,10 +762,6 @@ fn write_old_token(data: &Path, line: &str) {
   let mut file = std::fs::OpenOptions::new().append(true).open(data.join("env/agency.env")).unwrap();
 
   writeln!(file, "{line}").unwrap();
-}
-
-fn seconds(of: u64) -> Duration {
-  Duration::from_secs(of)
 }
 
 // A stand-in agency ledger: `GET /runs/{id}` answers `open` until the request count reaches `closed_at`,

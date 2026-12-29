@@ -4,12 +4,13 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use bmo_testbed_core::policy::compile_cache::COMPILE_CACHE;
 use bmo_testbed_core::queue::try_flock;
 use bmo_testbed_suite::crates::account_home;
 
-use crate::stand::{Ran, ran, testbed};
+use crate::stand::{PATIENCE, Ran, ran, testbed};
 
 const SYSTEMCTL: &str = r#"#!/bin/sh
 shift
@@ -28,7 +29,7 @@ const SCCACHE: &str = r#"#!/bin/sh
 count() { cat "$STAND/$1" 2>/dev/null || echo 0; }
 case $1 in
   --show-stats)
-    test -e "$STAND/hung" && exec sleep 60
+    test -e "$STAND/hung" && exec sleep 600
     printf '{"cache_location":"Local disk: \\"%s\\"","cache_size":null,"effective_cache_mode":"ReadWrite","stats":{"cache_writes":%s,"cache_hits":{"counts":{"Rust":%s}}}}\n' \
       "$STORE" "$(count writes)" "$(count hits)"
     ;;
@@ -45,6 +46,12 @@ case $1 in
     ;;
 esac
 "#;
+
+// The verb has one cap over every wait of its own, so each run is handed the one its expected result needs: a
+// run meant to pass waits out nothing but, where a fault is found first, the wait that finds it; a run meant to
+// fail ends the same however soon its waits run out.
+const FOUND_WITHIN: Duration = Duration::from_secs(20);
+const FAILS_WITHIN: Duration = Duration::from_secs(2);
 
 struct Stand {
   scratch: tempfile::TempDir,
@@ -76,7 +83,7 @@ impl Stand {
     std::fs::write(self.path(name), "").unwrap();
   }
 
-  fn run(&self) -> Ran {
+  fn run(&self, cap: Duration) -> Ran {
     let dir = self.scratch.path();
     let path = std::env::var("PATH").unwrap();
     let mut command = testbed(dir, &self.path("data"), &["compile-cache"]);
@@ -84,7 +91,7 @@ impl Stand {
     command
       .env("PATH", format!("{}:{path}", self.path("bin").display()))
       .env("BMO_CARGO_TARGET_DIR", self.path("target"))
-      .env("BMO_TESTBED_COMPILE_CACHE_WAIT_MS", "2000")
+      .env("BMO_TESTBED_COMPILE_CACHE_WAIT_MS", cap.as_millis().to_string())
       .env("BMO_TESTBED_EVENT_HOOK", self.path("hook"))
       .env("STAND", dir)
       .env("STORE", account_home().join(&COMPILE_CACHE.store_dir));
@@ -123,7 +130,7 @@ fn install(script: &str, at: &Path) {
 #[test]
 fn a_cache_that_stores_and_finds_is_left_running() {
   let stand = Stand::new();
-  let printed = stand.run();
+  let printed = stand.run(PATIENCE);
 
   assert_eq!(printed.code, 0, "{}", printed.err);
   assert_eq!(stand.restarts(), 0, "{}", printed.out);
@@ -131,21 +138,26 @@ fn a_cache_that_stores_and_finds_is_left_running() {
 
 #[test]
 fn a_stopped_unit_and_a_cache_that_stores_nothing_or_never_answers_are_restarted() {
-  for fault in ["active", "broken", "hung"] {
-    let stand = Stand::new();
+  // Side by side, since a fault found by waiting takes its whole cap twice over.
+  std::thread::scope(|scope| {
+    for (fault, cap) in [("active", PATIENCE), ("broken", FOUND_WITHIN), ("hung", FOUND_WITHIN)] {
+      scope.spawn(move || {
+        let stand = Stand::new();
 
-    if fault == "active" {
-      std::fs::remove_file(stand.path(fault)).unwrap();
-    } else {
-      stand.set(fault);
+        if fault == "active" {
+          std::fs::remove_file(stand.path(fault)).unwrap();
+        } else {
+          stand.set(fault);
+        }
+
+        let printed = stand.run(cap);
+
+        assert_eq!(printed.code, 0, "{fault}: {}{}", printed.out, printed.err);
+        assert_eq!(stand.restarts(), 1, "{fault}");
+        assert!(stand.events().is_empty(), "{fault}");
+      });
     }
-
-    let printed = stand.run();
-
-    assert_eq!(printed.code, 0, "{fault}: {}{}", printed.out, printed.err);
-    assert_eq!(stand.restarts(), 1, "{fault}");
-    assert!(stand.events().is_empty(), "{fault}");
-  }
+  });
 }
 
 #[test]
@@ -156,7 +168,7 @@ fn a_compile_that_outlasts_the_wait_keeps_the_server_from_being_restarted() {
   std::fs::create_dir_all(stand.path("target/compile-cache")).unwrap();
 
   let _compiling = try_flock(&stand.path("target/compile-cache/in-use.lock")).unwrap();
-  let printed = stand.run();
+  let printed = stand.run(FAILS_WITHIN);
 
   assert_eq!(printed.code, 1, "{}{}", printed.out, printed.err);
   assert_eq!(stand.restarts(), 0);
@@ -171,7 +183,7 @@ fn what_stays_broken_is_told_once_until_it_has_been_healthy_again() {
   stand.set("stays-broken");
 
   for _ in 0..2 {
-    assert_eq!(stand.run().code, 1);
+    assert_eq!(stand.run(FAILS_WITHIN).code, 1);
   }
 
   let events = stand.events();
@@ -181,8 +193,8 @@ fn what_stays_broken_is_told_once_until_it_has_been_healthy_again() {
   assert!(!events[0]["detail"]["said"].as_str().unwrap().is_empty());
 
   std::fs::remove_file(stand.path("broken")).unwrap();
-  assert_eq!(stand.run().code, 0);
+  assert_eq!(stand.run(PATIENCE).code, 0);
   stand.set("broken");
-  assert_eq!(stand.run().code, 1);
+  assert_eq!(stand.run(FAILS_WITHIN).code, 1);
   assert_eq!(stand.events().len(), 2);
 }

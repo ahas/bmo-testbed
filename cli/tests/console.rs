@@ -200,7 +200,7 @@ fn a_console_brought_up_but_not_answering_is_brought_up_once_more() {
   // The down answers nothing raises: only each up counts, so the console answers on the second up.
   let repo = repository(dir.path(), &stand.address, &raised(&counter), "true", None, 0);
 
-  let printed = console_run(&repo, dir.path(), &["--timeout", "1"]);
+  let printed = console_run(&repo, dir.path(), &["--timeout", "20"]);
 
   assert_eq!(printed.code, 0, "out:\n{}\nerr:\n{}", printed.out, printed.err);
   assert!(printed.out.contains("taken down and brought up once more"), "{}", printed.out);

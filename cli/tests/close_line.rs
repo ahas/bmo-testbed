@@ -12,7 +12,7 @@ use bmo_testbed_core::policy::close_line::CLOSE_LINE;
 use bmo_testbed_core::policy::fill_marks;
 use serde_json::{Value, json};
 
-use crate::stand::{checkout, finished, ran, testbed};
+use crate::stand::{PATIENCE, checkout, finished, ran, testbed, until};
 
 // The close line of the repository at `repo`, as the status there names it.
 fn close_line_at(repo: &std::path::Path, data: &std::path::Path) -> serde_json::Value {
@@ -121,7 +121,7 @@ impl Queued {
   // The next line the verb says under `word`, others passed over.
   pub(crate) fn next(&self, word: &str) -> Value {
     loop {
-      let line = self.heard.recv_timeout(Duration::from_secs(20)).expect("the queue answers");
+      let line = self.heard.recv_timeout(PATIENCE).expect("the queue answers");
 
       if let Some(said) = line.get(word) {
         return said.clone();
@@ -302,12 +302,11 @@ fn a_push_by_hand_and_a_close_of_the_same_repositories_both_finish() {
 // A bounded wait for a process to stand waiting in the close line of the repository at `repo`.
 fn until_waiting(repo: &Path, data: &Path, pid: u32) {
   let lock = close_line_path(data, repo).expect("a close line");
-  let began = Instant::now();
-
-  while !read_close_line(&lock).waiting.iter().any(|one| one.pid == i64::from(pid)) {
-    assert!(began.elapsed() < Duration::from_secs(10), "never stood in the line");
-    std::thread::sleep(Duration::from_millis(10));
-  }
+  until(
+    "the process stands in the line",
+    || read_close_line(&lock).waiting.iter().any(|one| one.pid == i64::from(pid)),
+    PATIENCE,
+  );
 }
 
 // "A close that ended is recorded": an `ended` that reads is listed by `closes` with its totals, one that does not

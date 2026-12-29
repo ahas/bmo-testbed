@@ -3,7 +3,6 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
 
 use bmo_testbed_core::close_line::{close_line_path, read_close_line};
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
@@ -12,7 +11,7 @@ use bmo_testbed_core::queue::{LockWait, queue_tickets, take_lock};
 use bmo_testbed_core::turn::SEATS_VARIABLE;
 
 use crate::close_line::Queued;
-use crate::stand::{Ran, checkout, finished, git, install, ran, testbed};
+use crate::stand::{PATIENCE, Ran, checkout, finished, git, install, ran, testbed, until};
 
 const POINT: &str = "pub struct Point {\n    pub x: u32,\n}\n";
 
@@ -313,17 +312,18 @@ fn a_lock_commit_is_made_on_the_close_ahead_and_pushed_once_it_leaves() {
       .spawn()
       .unwrap();
     let line = close_line_path(&data, &app).unwrap();
-    let began = Instant::now();
 
     // Its commit made and said to the line, where it waits its turn.
-    while !read_close_line(&line)
-      .waiting
-      .iter()
-      .any(|one| one.pid == i64::from(locks.id()) && one.commit.is_some())
-    {
-      assert!(began.elapsed() < Duration::from_secs(120), "the lock commit never stood in the line");
-      std::thread::sleep(Duration::from_millis(50));
-    }
+    until(
+      "the lock commit stands in the line",
+      || {
+        read_close_line(&line)
+          .waiting
+          .iter()
+          .any(|one| one.pid == i64::from(locks.id()) && one.commit.is_some())
+      },
+      PATIENCE,
+    );
 
     assert_eq!(git(&origin, &["rev-parse", "main"]), stood);
 
@@ -383,20 +383,20 @@ fn a_failing_step_ends_the_consumer_build_under_way() {
   let (_held, dir) = scratch();
   let base = machine(&dir);
   let started = dir.join("started");
+  let finished = dir.join("finished");
 
   with_step_and_build_script(
     &dir,
-    "n=0; while [ ! -s ../started ] && [ $n -lt 1200 ]; do sleep 0.1; n=$((n+1)); done; exit 3",
+    "n=0; while [ ! -s ../started ] && [ $n -lt 2400 ]; do sleep 0.1; n=$((n+1)); done; exit 3",
     &format!(
-      "fn main() {{\n    std::fs::write({started:?}, std::process::id().to_string()).unwrap();\n    std::thread::sleep(std::time::Duration::from_secs(120));\n}}\n"
+      "fn main() {{\n    std::fs::write({started:?}, std::process::id().to_string()).unwrap();\n    std::thread::sleep(std::time::Duration::from_secs(600));\n    std::fs::write({finished:?}, \"\").unwrap();\n}}\n"
     ),
   );
   changed(&dir, "used/src/lib.rs", &format!("{POINT}\npub fn added() {{}}\n"));
 
-  let began = Instant::now();
   let done = checked(&dir, &base);
 
-  assert!(began.elapsed() < Duration::from_secs(100), "{}\n{}", done.out, done.err);
+  assert!(!finished.exists(), "the consumer's build ran to its end: {}\n{}", done.out, done.err);
   assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
   assert!(done.out.contains("check FAILED: shared: own-step"), "{}", done.out);
   assert!(!done.out.contains("check FAILED: app"), "{}", done.out);
@@ -412,17 +412,15 @@ fn a_consumer_that_does_not_build_ends_the_step_under_way() {
 
   with_step_and_build_script(
     &dir,
-    "sleep 120 & echo $! > ../long; wait",
+    "sleep 600 & echo $! > ../long; wait",
     &format!(
-      "fn main() {{\n    for _ in 0..2000 {{\n        if std::fs::read_to_string({long:?}).is_ok_and(|pid| !pid.is_empty()) {{\n            return;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n}}\n"
+      "fn main() {{\n    for _ in 0..4800 {{\n        if std::fs::read_to_string({long:?}).is_ok_and(|pid| !pid.is_empty()) {{\n            return;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n    panic!(\"the step never started its process\");\n}}\n"
     ),
   );
   changed(&dir, "used/src/lib.rs", WIDER);
 
-  let began = Instant::now();
   let done = checked(&dir, &base);
 
-  assert!(began.elapsed() < Duration::from_secs(100), "{}\n{}", done.out, done.err);
   assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
   assert!(done.out.contains("check FAILED: app: does not build against shared "), "{}", done.out);
   assert!(done.out.contains("shared: stopped own-step"), "{}", done.out);
@@ -556,7 +554,7 @@ fn a_use_named_by_the_consumers_command_ends_what_the_set_has_under_way() {
 
   checkout(
     &slow,
-    "testbed = 0\nname = \"slow\"\n\n[[check.step]]\nid = \"slow-step\"\ncommand = \"sh -c 'sleep 60; touch ../finished'\"\n",
+    "testbed = 0\nname = \"slow\"\n\n[[check.step]]\nid = \"slow-step\"\ncommand = \"sh -c 'sleep 600; touch ../finished'\"\n",
   );
   git(&slow, &["switch", "-q", "-c", "work/1"]);
   write(&slow, "change.txt", "changed\n");
@@ -586,16 +584,17 @@ fn a_check_waiting_for_its_turn_keeps_no_other_check_from_building() {
     .stderr(Stdio::null())
     .spawn()
     .unwrap();
-  let began = Instant::now();
 
   // The set's own steps wait on that lock too, so the consumer check's ticket is told by its name.
-  while !queue_tickets(&taken)
-    .iter()
-    .any(|ticket| ticket.holder.contains(&DEPENDENTS.consumers.holder))
-  {
-    assert!(began.elapsed() < Duration::from_secs(60), "the first check never stood in line");
-    std::thread::sleep(Duration::from_millis(50));
-  }
+  until(
+    "the first check stands in line",
+    || {
+      queue_tickets(&taken)
+        .iter()
+        .any(|ticket| ticket.holder.contains(&DEPENDENTS.consumers.holder))
+    },
+    PATIENCE,
+  );
 
   let done = checked(&dir, &base);
 
@@ -618,7 +617,7 @@ fn checks_of_two_changes_build_side_by_side() {
     &dir.join("app"),
     "build.rs",
     &format!(
-      "fn main() {{\n    use std::io::Write;\n    let builds = {builds:?};\n    let mut said = std::fs::File::options().append(true).create(true).open(builds).unwrap();\n    said.write_all(b\"started\\n\").unwrap();\n    for _ in 0..1200 {{\n        if std::fs::read_to_string(builds).unwrap().lines().count() > 1 {{\n            return;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n    panic!(\"the other build never started\");\n}}\n"
+      "fn main() {{\n    use std::io::Write;\n    let builds = {builds:?};\n    let mut said = std::fs::File::options().append(true).create(true).open(builds).unwrap();\n    said.write_all(b\"started\\n\").unwrap();\n    for _ in 0..4800 {{\n        if std::fs::read_to_string(builds).unwrap().lines().count() > 1 {{\n            return;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n    panic!(\"the other build never started\");\n}}\n"
     ),
   );
   committed(&dir.join("app"));

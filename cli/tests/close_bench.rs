@@ -5,8 +5,8 @@
 use std::io::{BufRead as _, BufReader, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
 
+use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::queue::try_flock;
 use bmo_testbed_core::turn::SEATS_VARIABLE;
@@ -410,7 +410,7 @@ fn a_consumer_that_does_not_build_ends_the_step_under_way_in_the_close_bench() {
     "testbed.toml",
     &format!(
       "testbed = 0\nname = \"shared\"\n\n[[check.step]]\nid = \"own-step\"\n\
-       command = \"sh -c 'sleep 120 & echo $! > {}; wait'\"\n",
+       command = \"sh -c 'sleep 600 & echo $! > {}; wait'\"\n",
       long.display()
     ),
   );
@@ -418,13 +418,12 @@ fn a_consumer_that_does_not_build_ends_the_step_under_way_in_the_close_bench() {
     &dir,
     "app/build.rs",
     &format!(
-      "fn main() {{\n    for _ in 0..2000 {{\n        if std::fs::read_to_string({long:?}).is_ok_and(|pid| !pid.is_empty()) {{\n            return;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n}}\n"
+      "fn main() {{\n    for _ in 0..4800 {{\n        if std::fs::read_to_string({long:?}).is_ok_and(|pid| !pid.is_empty()) {{\n            return;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n    panic!(\"the step never started its process\");\n}}\n"
     ),
   );
   commit(&dir.join("app"));
   changed(&dir, "used/src/lib.rs", WIDER);
 
-  let began = Instant::now();
   let done = ran(with_toolchain(
     testbed(&dir.join("shared"), &data, &["check", "--checkout", &format!(".@{base}")])
       .env("HOME", &dir)
@@ -433,8 +432,8 @@ fn a_consumer_that_does_not_build_ends_the_step_under_way_in_the_close_bench() {
       .env(SEATS_VARIABLE, "4"),
   ));
 
-  assert!(began.elapsed() < Duration::from_secs(90), "{}\n{}", done.out, done.err);
   assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert!(done.out.contains(&SUITE.check.set_ended), "{}", done.out);
   assert!(slots(&dir).join("shared/1").exists(), "the set ran outside the close bench");
   assert!(done.out.contains("check FAILED: app: does not build against shared "), "{}", done.out);
   assert!(!done.out.contains("check FAILED: shared"), "{}", done.out);

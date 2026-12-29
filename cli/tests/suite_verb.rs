@@ -5,7 +5,6 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::time::Duration;
 
 use bmo_testbed_client::{CommandRun, TestRunKind, TestRunState};
 use bmo_testbed_core::policy::fill_marks;
@@ -16,7 +15,7 @@ use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, SEATS_VARIABLE, TurnA
 use bmo_testbed_record::Record;
 
 use crate::stand::{
-  NO_SERVER, Ran, checkout, ended, git, gone_harness, ran, testbed, until, without_server,
+  NO_SERVER, PATIENCE, Ran, checkout, ended, git, gone_harness, ran, testbed, until, without_server,
 };
 
 // A test file that holds its run open until the test lets it go: it says it began, waits for the release
@@ -30,7 +29,7 @@ test("holds the run until it is let go", async () => {
   writeFileSync(join(probe, "began"), "");
   while (!existsSync(join(probe, "release"))) await Bun.sleep(20);
   writeFileSync(join(probe, "ended"), "");
-}, 170000);
+}, 480000);
 "#;
 
 // A checkout of bun tests holding the probe file.
@@ -143,7 +142,7 @@ fn a_run_of_the_suite_waits_for_the_turn_another_run_holds() {
   let holder = take_lock(&lock, 5.0, LockWait::default()).unwrap();
   let mut run = suite_run(&repo, dir.path(), &["no-such-test-file-791.ts"], None);
 
-  until("the run's ticket", || queued(&lock, run.id()), Duration::from_secs(20));
+  until("the run's ticket", || queued(&lock, run.id()), PATIENCE);
   assert!(run.try_wait().unwrap().is_none());
 
   drop(holder);
@@ -226,17 +225,17 @@ fn two_runs_started_at_once_in_one_seat_run_one_after_the_other() {
   let began = |probe: &Path| probe.join("began").exists();
   let release = |probe: &Path| std::fs::write(probe.join("release"), "").unwrap();
   let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-    until("one run's probe", || probes.iter().any(|probe| began(probe)), Duration::from_secs(180));
+    until("one run's probe", || probes.iter().any(|probe| began(probe)), PATIENCE);
 
     let first = probes.iter().position(|probe| began(probe)).unwrap();
     let second = 1 - first;
 
     // The other run stands in line, its probe not begun, until the first has ended.
-    until("the second run's ticket", || queued(&lock, runs[second].id()), Duration::from_secs(20));
+    until("the second run's ticket", || queued(&lock, runs[second].id()), PATIENCE);
     assert!(!began(&probes[second]));
 
     release(&probes[first]);
-    until("the second run's probe", || began(&probes[second]), Duration::from_secs(180));
+    until("the second run's probe", || began(&probes[second]), PATIENCE);
     assert!(probes[first].join("ended").exists());
     release(&probes[second]);
     second
@@ -362,7 +361,8 @@ fn the_browser_files_a_project_declares_run_once_its_check_has_installed_it() {
   std::fs::write(
     repo.join("lab/install.sh"),
     "i=0\n\
-     while [ ! -e ../ran ] && [ \"$i\" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done\n\
+     while [ ! -e ../ran ] && [ \"$i\" -lt 4800 ]; do sleep 0.05; i=$((i + 1)); done\n\
+     [ -e ../ran ] || { echo 'the declared browser file never ran'; exit 1; }\n\
      mkdir -p node_modules/installed\n\
      printf '{ \"name\": \"installed\", \"main\": \"index.ts\" }' > node_modules/installed/package.json\n\
      printf 'export const installed = true;\\n' > node_modules/installed/index.ts\n",

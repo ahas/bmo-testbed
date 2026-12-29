@@ -18,12 +18,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::task::JoinHandle;
 
-use crate::stand::{ran, testbed};
+use crate::stand::{PATIENCE, ran, testbed};
 
 const TOKEN: &str = "the-service-token";
-
-/// How long a test lets the server take to answer one request before it fails; a guard, never a wait.
-const PATIENCE: Duration = Duration::from_secs(60);
 
 // "the committed OpenAPI document is the one the code generates"
 #[test]
