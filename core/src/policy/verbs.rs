@@ -197,6 +197,8 @@ pub struct PassedWords {
   pub none: String,
   pub found_check: String,
   pub none_check: String,
+  pub found_last: String,
+  pub none_last: String,
   pub no_commit: String,
 }
 

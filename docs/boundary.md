@@ -440,7 +440,7 @@ bmo-testbed test console [--checkout <dir>] [--timeout <seconds>] [--restart] [-
 ### `passed`
 
 ```
-bmo-testbed passed [--commit <sha>] [--check] [--json]
+bmo-testbed passed [--commit <sha>] [--check | --last] [--json]
 ```
 
 - Answers from this machine's record (「The record」) the run of the repository's whole suite a
@@ -455,9 +455,12 @@ bmo-testbed passed [--commit <sha>] [--check] [--json]
   written
   before the record held the checkouts its set saw is none, whatever its state. It runs nothing and takes no
   turn. It answers the run a placed set left on this machine as it does one run here.
+- **With `--last`** it answers instead the newest test run of kind `suite` of the repository that is
+  `whole`, begun on the commit with `clean` true, whatever its `state`, `running` among them. It runs
+  nothing and takes no turn. It is not taken together with `--check`.
 - Prints one line naming the run: its id, the commit, when it began, its checkout and its log, or
-  `removed since the run` where the log no longer stands, and for
-  `--check` how many checkouts the set saw. **`--json`** prints the test run (「Members」) instead, whose
+  `removed since the run` where the log no longer stands, for
+  `--check` how many checkouts the set saw, and for `--last` its state. **`--json`** prints the test run (「Members」) instead, whose
   `set` names each checkout the set saw, its repository, its head and its since.
 - Exits 0 where such a run stands, 1 where none does, the line saying so, and 2 where its words or the
   declaration do not read or the commit names none.
@@ -855,6 +858,9 @@ bmo-testbed nightly [--when-due] [--dry-run]
   was not run or passed only on its second run. Run
   anywhere but its own unit, it starts that unit and ends; inside it, it runs to its end. It runs from any
   folder, inside a repository or not.
+- A round holds an exclusive `flock` on `locks/nightly-suites.lock` under the data root while it runs,
+  released however its process ends, so another program can tell by it whether a round is going. A dry
+  run does not take it.
 - **`--when-due`** starts a round only where it is due: the time of day `BMO_TESTBED_NIGHTLY_AT` names has
   come today, the policy's window since it has not passed, and no round started since it. Otherwise it
   says on one line why none starts and exits 0.

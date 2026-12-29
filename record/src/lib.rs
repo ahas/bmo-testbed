@@ -402,12 +402,18 @@ impl Record {
   }
 
   /// The run of a repository's whole suite a deployment's gate takes in place of its own (docs/deploy.md,
-  /// 「What the deploy run does, in order」): the newest test run of kind `suite` of the repository, whole,
-  /// begun on the commit from a clean tree however long ago, as it reads now, where it passed; none where
-  /// that run did not pass or none stands. A run whose commit, wholeness or tree the record does not hold
-  /// is none of them. The repository is its own whichever of its two names, with and without a leading
-  /// `bmo-`, its rows were written under.
+  /// 「What the deploy run does, in order」): the one `last_suite` answers, where it passed.
   pub fn passed_suite(&self, repository: &str, commit: &str) -> Result<Option<TestRun>, String> {
+    let run = self.last_suite(repository, commit)?;
+
+    Ok(run.filter(|run| run.state == TestRunState::Passed))
+  }
+
+  /// The newest test run of kind `suite` of the repository, whole, begun on the commit from a clean tree
+  /// however long ago, as it reads now, whatever its state. A run whose commit, wholeness or tree the record
+  /// does not hold is none of them. The repository is its own whichever of its two names, with and without a
+  /// leading `bmo-`, its rows were written under.
+  pub fn last_suite(&self, repository: &str, commit: &str) -> Result<Option<TestRun>, String> {
     let (prefixed, bare) = name_forms(repository);
     let member: Option<(String, Option<String>)> = self
       .connection
@@ -427,9 +433,8 @@ impl Record {
     let Some((member, process_start)) = member else {
       return Ok(None);
     };
-    let run = run_row(&member, process_start.as_deref())?.now();
 
-    Ok((run.state == TestRunState::Passed).then_some(run))
+    Ok(Some(run_row(&member, process_start.as_deref())?.now()))
   }
 
   /// The newest run of a change check over several checkouts of one repository begun on the commit from a

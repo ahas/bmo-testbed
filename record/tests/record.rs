@@ -673,6 +673,32 @@ fn the_passed_suite_is_the_newest_whole_clean_run_on_the_commit_where_it_passed(
   assert_eq!(passed(&record, "aaa"), None);
 }
 
+// "the newest whole clean suite run on a commit is answered whatever its state, while only a passed one is the
+// passed suite"
+#[test]
+fn the_last_suite_is_the_newest_whole_clean_run_on_the_commit_whatever_its_state() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut record = Record::open(dir.path()).unwrap();
+  let last = |record: &Record, commit: &str| {
+    record.last_suite("repository", commit).unwrap().map(|run| (run.id, run.state))
+  };
+
+  suite_run(&mut record, "aaa", Some(true), Some(true), 1_000, TestRunState::Passed);
+  let failed = suite_run(&mut record, "aaa", Some(true), Some(true), 500, TestRunState::Failed);
+
+  // Runs that are partial, unclean or unknown count for neither question.
+  for commit in ["aaa", "bbb"] {
+    suite_run(&mut record, commit, Some(false), Some(true), 100, TestRunState::Passed);
+    suite_run(&mut record, commit, Some(true), Some(false), 100, TestRunState::Passed);
+    suite_run(&mut record, commit, None, None, 100, TestRunState::Passed);
+  }
+
+  assert_eq!(last(&record, "aaa"), Some((failed, TestRunState::Failed)));
+  assert!(record.passed_suite("repository", "aaa").unwrap().is_none());
+  assert_eq!(last(&record, "bbb"), None);
+  assert!(record.passed_suite("repository", "bbb").unwrap().is_none());
+}
+
 // "A gate's pass ... the repository, the commit, the commit the gate's range began at, the heads of the
 // repositories laid beside the tree it judged": a pass is found on exactly its ground and from the moment asked.
 #[test]

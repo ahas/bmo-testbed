@@ -154,14 +154,15 @@ upstreams, each by its declared name and root (docs/suite.md, 「The dependents 
              this is run in, saying one JSON object a line
 """
 passed = """
-usage: {verb} passed [--commit <sha>] [--check] [--json]
+usage: {verb} passed [--commit <sha>] [--check | --last] [--json]
 
 Names the run of the repository's whole suite a deployment's gate takes in place of its own
 (docs/deploy.md): the newest one in this machine's record begun on the commit, from a checkout with no
 uncommitted changes to tracked files, however long ago it began while the record keeps it, where it
 passed. With --check it names instead the newest change check over several checkouts of the repository
 begun on the commit from a clean tree that recorded the checkouts it saw, which is what a close of
-several checkouts reads to know a checkout was already checked. It runs nothing.
+several checkouts reads to know a checkout was already checked. With --last it names the newest whole
+suite run so begun whatever its state, one still going among them. It runs nothing.
 Exits 0 where such a run stands and 1 where none does.
 
 --commit  the commit, the checkout's HEAD by default
@@ -641,12 +642,14 @@ rollback = " · rollback by {by}: {why}"
 urgent = " · urgent by {by}: {why}"
 
 # What `passed` says (docs/boundary.md, 「The verbs」): {id} the test run, {commit} a short commit, {when}
-# when it began, {checkout} where it ran, {log} its log, {named} the commit as given.
+# when it began, {checkout} where it ran, {log} its log, {state} where it stands, {named} the commit as given.
 [passed]
 found = "passed: test run {id} passed the whole suite on {commit} from a clean tree, begun {when} in {checkout}; its log is {log}"
 none = "passed: no run of the whole suite on {commit} from a clean tree passed in this machine's record"
 found_check = "passed: test run {id} passed the change check over {count} checkout(s) on {commit} from a clean tree, begun {when} in {checkout}; its log is {log}"
 none_check = "passed: no change check on {commit} from a clean tree passed in this machine's record"
+found_last = "passed: test run {id} is the newest run of the whole suite on {commit} from a clean tree, its state {state}, begun {when} in {checkout}; its log is {log}"
+none_last = "passed: no run of the whole suite on {commit} from a clean tree stands in this machine's record"
 no_commit = "passed: {named} names no commit of this checkout"
 
 # What `prune` says (docs/deploy.md, 「The Cargo build directory」): {root} the build directory, {what}

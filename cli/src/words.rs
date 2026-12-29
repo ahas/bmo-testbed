@@ -492,7 +492,7 @@ pub struct DependentsArgs {
   pub build: Option<String>,
 }
 
-/// `passed`: the passed run of the whole suite on a commit that this machine's record holds.
+/// `passed`: a run of the whole suite on a commit that this machine's record holds.
 #[derive(Debug, Args)]
 pub struct PassedArgs {
   #[arg(long)]
@@ -500,6 +500,9 @@ pub struct PassedArgs {
   /// Ask for a change check over several checkouts rather than the repository's whole suite.
   #[arg(long)]
   pub check: bool,
+  /// Ask for the newest whole suite run whatever its state, passed or not.
+  #[arg(long, conflicts_with = "check")]
+  pub last: bool,
   #[arg(long)]
   pub json: bool,
 }

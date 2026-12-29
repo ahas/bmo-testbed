@@ -44,7 +44,7 @@ fn end_code(state: &TestRunState) -> u8 {
 }
 
 /// A state as the device names it, the kebab-case the record's readers use.
-fn state_words(state: &TestRunState) -> &'static str {
+pub(crate) fn state_words(state: &TestRunState) -> &'static str {
   match state {
     TestRunState::Running => "running",
     TestRunState::Passed => "passed",

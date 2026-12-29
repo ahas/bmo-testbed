@@ -34,6 +34,7 @@ use crate::own::run_own;
 use crate::placement_of;
 use crate::recorded::{command_run, part_times, suite_record};
 use crate::said::Said;
+use crate::wait::state_words;
 use crate::words::{
   BINARY, CountArgs, LogArgs, PassedArgs, SuiteArgs, TemplateArgs, TemplateWord, ToolchainArgs,
 };
@@ -131,9 +132,9 @@ pub fn suite(args: SuiteArgs) -> u8 {
   ended.code
 }
 
-/// `passed`: the passed run of the repository's whole suite, or where `--check` says of its change check over
-/// several checkouts, on the commit, from a clean tree however long ago, that this machine's record holds; 0
-/// where it stands, 1 where none does.
+/// `passed`: the passed run of the repository's whole suite, where `--check` says of its change check over
+/// several checkouts, or where `--last` says the newest whole suite run whatever its state, on the commit, from
+/// a clean tree however long ago, that this machine's record holds; 0 where it stands, 1 where none does.
 pub fn passed(args: &PassedArgs) -> u8 {
   let said = &VERBS.passed;
   let repo = match repository() {
@@ -151,17 +152,19 @@ pub fn passed(args: &PassedArgs) -> u8 {
   };
   // The newest run of the kind asked, read from the record and never run again: a whole suite a deployment's
   // gate would take in place of its own, or the change check a close of several checkouts already made.
-  let standing = |record: Record| match args.check {
-    false => record.passed_suite(&repo.name(), &commit),
-    true => record.passed_check(&repo.name(), &commit),
+  let standing = |record: Record| match (args.check, args.last) {
+    (true, _) => record.passed_check(&repo.name(), &commit),
+    (false, true) => record.last_suite(&repo.name(), &commit),
+    (false, false) => record.passed_suite(&repo.name(), &commit),
   };
   let Some(run) = Record::open(&data_root()).and_then(standing).ok().flatten() else {
     println!(
       "{}",
       fill_marks(
-        match args.check {
-          false => &said.none,
-          true => &said.none_check,
+        match (args.check, args.last) {
+          (true, _) => &said.none_check,
+          (false, true) => &said.none_last,
+          (false, false) => &said.none,
         },
         &[("commit", &short(&commit))],
       )
@@ -190,10 +193,14 @@ pub fn passed(args: &PassedArgs) -> u8 {
     println!(
       "{}",
       fill_marks(
-        &said.found,
+        match args.last {
+          false => &said.found,
+          true => &said.found_last,
+        },
         &[
           ("id", &run.id.to_string()),
           ("commit", &short(&commit)),
+          ("state", state_words(&run.state)),
           ("when", &iso(run.started_at)),
           ("checkout", &run.checkout),
           ("log", &shown_log(&run.log_path)),
