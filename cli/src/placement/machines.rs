@@ -359,7 +359,7 @@ impl PlacedMachines {
     let mut told = false;
 
     while !left.is_empty() {
-      let (mut loaded, takes) = self.loaded_among(&left, ask.lane);
+      let (mut loaded, takes) = self.loaded_among(&left, ask.lane, false);
 
       if takes || loaded.is_empty() {
         let send = |machine: &MachinePlacement, last, another| machine.placed(ask, last, another);
@@ -368,7 +368,8 @@ impl PlacedMachines {
           return Some(code);
         }
 
-        let (since, _) = self.loaded_among(&left, ask.lane);
+        // Every answer is heard: one that takes the run may just have turned it away, beside a slower loaded one.
+        let (since, _) = self.loaded_among(&left, ask.lane, true);
 
         loaded.extend(since.into_iter().filter(|one| !loaded.contains(one)).collect::<Vec<_>>());
       }
@@ -390,10 +391,11 @@ impl PlacedMachines {
     None
   }
 
-  // The machines of `order` that answer they are loaded, and whether any other answers its fill.
-  fn loaded_among(&self, order: &[Ordered], lane: Lane) -> (Vec<Ordered>, bool) {
+  // The machines of `order` that answer they are loaded, and whether any other answers its fill, which ends the
+  // hearing unless `every` answer is asked for.
+  fn loaded_among(&self, order: &[Ordered], lane: Lane, every: bool) -> (Vec<Ordered>, bool) {
     let takes = |answer: &Answered| matches!(answer, Answered::Free(_) | Answered::Full(_));
-    let answers = survey(&self.asked(order), lane, |answers| answers.values().any(takes));
+    let answers = survey(&self.asked(order), lane, |answers| !every && answers.values().any(takes));
     let loaded = order
       .iter()
       .copied()

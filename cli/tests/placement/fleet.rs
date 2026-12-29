@@ -654,3 +654,48 @@ fn a_run_needing_a_program_waits_for_a_loaded_machine_that_has_it() {
     (Some(7), false, "machine-2\n".to_owned())
   );
 }
+
+// A step needing `sh`, which this machine has, waiting here: a machine that answers it lacks it, or that never
+// answers, is sent nothing and holds nothing back.
+#[test]
+fn a_waiting_step_is_not_moved_to_a_machine_that_lacks_its_program_or_hangs_on_the_question() {
+  for (answer, asks) in [("echo sh; exit 0", 2), ("sleep 600", 1)] {
+    let case =
+      move |_: usize| format!("*'command -v'*) echo asked >> \"$BMO_DATA_DIR/asked\"; {answer} ;;");
+    let waiting = Waiting::new(1, false, &case, &plain);
+    let here = waiting.here();
+    let marking = "echo \"${BMO_TESTBED_MACHINE:-here}\" >> \"$BMO_DATA_DIR/marker\"";
+    let run = testbed(
+      &waiting.repo,
+      &waiting.dir,
+      &["step", "--name", "native", "--dir", ".", "--program", "sh"],
+    )
+    .args(["--", "sh", "-c", marking])
+    .env("HOME", &waiting.dir)
+    .env_remove("BMO_TESTBED_MACHINE")
+    .env("BMO_TESTBED_SEATS", "1")
+    .env("BMO_TESTBED_SEAT_FREE_GB", "0")
+    .env(MOVE_PACE_VARIABLE, "50")
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .spawn()
+    .expect("the binary starts");
+
+    waiting.in_line();
+    until(
+      "the machine asked",
+      || std::fs::read_to_string(waiting.dir.join("asked")).is_ok_and(|text| text.lines().count() >= asks),
+      Duration::from_secs(60),
+    );
+
+    let freed = Instant::now();
+
+    drop(here);
+
+    let done = finished(run);
+
+    assert_eq!(done.code, 0, "{answer}\n{}\n{}", done.out, done.err);
+    assert_eq!(waiting.ran(), "here\n", "{answer}\n{}", done.err);
+    assert!(freed.elapsed() < Duration::from_secs(30), "{answer} {:?}", freed.elapsed());
+  }
+}

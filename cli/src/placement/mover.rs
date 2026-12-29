@@ -247,27 +247,26 @@ impl PlacedMachines {
       if let Some(entry) =
         waiting.filter(|_| Instant::now() >= next && !board.holds_back(at, pace.head_start))
       {
-        let pause = match machine.lacking(unasked) {
-          Err(_) => pace.rest,
+        match machine.lacking(unasked) {
           Ok(lacking) if !lacking.is_empty() => {
             machine.say_lacking(&lacking);
             return Raced::Stayed;
           }
-          Ok(_) => {
-            unasked = &[];
+          Ok(_) => unasked = &[],
+          // One not answering is looked at as ever, which tells of it; `ready_for` asks again before a send.
+          Err(_) => {}
+        }
 
-            match self.looked(at, ask, race, &entry, pace, board) {
-              Some(Ok(placed)) => match machine.sent(at, sending, race, &placed) {
-                Raced::Stayed => {
-                  board.left(at);
-                  pace.rest
-                }
-                went => return went,
-              },
-              Some(Err(())) => pace.rest,
-              None => pace.every,
+        let pause = match self.looked(at, ask, race, &entry, pace, board) {
+          Some(Ok(placed)) => match machine.sent(at, sending, race, &placed) {
+            Raced::Stayed => {
+              board.left(at);
+              pace.rest
             }
-          }
+            went => return went,
+          },
+          Some(Err(())) => pace.rest,
+          None => pace.every,
         };
 
         board.looked(at);
