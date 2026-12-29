@@ -744,7 +744,7 @@
 - **It ends 0 where every step of every checkout passed;** 1 where any failed, or where the placement
   refuses to run the set here; 2 where a checkout could not be read; and 75 where the set never ran because
   a placed machine could not be reached or brought to the live release, or was stopped from outside before
-  anything failed.
+  anything failed; 75 too where no step failed and one was not run for want of a program.
 
 ## The consumer check
 

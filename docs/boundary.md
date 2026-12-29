@@ -636,7 +636,8 @@ bmo-testbed check dashes <file…> [--write]
   or files. Every checkout is set up as the change check sets one up before any step of the set runs. It exits 1
   where any step failed or the placement refuses the set, 2 where a checkout does not read, and 75 where a
   placed machine could not be reached or brought to the live release, a checkout's setup failed, or the set
-  was stopped from outside before anything failed. Started outside a
+  was stopped from outside before anything failed, or no step failed and one was not run for want of a
+  program. Started outside a
   held turn, a deployment's or a whole run's unit and a placed machine, it goes where the settings'
   `combined_order` sends it (「Placement」) and runs there as that testbed's change check over the same
   checkouts, each named by its place from the first checkout's bench and its since by the commit itself;
