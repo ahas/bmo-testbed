@@ -420,7 +420,7 @@ flowchart TD
   in a run's, a check step's or a suite run's scope stays there, as does a deployment's, and one the service
   manager gives no scope runs where it is.
 - **A line stalled for memory is told.** The stall begins when a waiter is refused for memory, short or
-  thrashing, and ends when any waiter but a deployment starts; one no waiter has looked at for
+  thrashing, and ends when a waiter starts, a deployment, a short command and an own build aside; one no waiter has looked at for
   `held_gap_seconds`, a minute, is over too. Once it has stood `held_tell_seconds`, five minutes, one waiter
   sends `memory-line-held` to the machine's event hook (`docs/boundary.md`, 「Events」), once a stall, naming
   the groups that hold the most memory. Its mark is `testbed/memory-held/` under the data root.
@@ -676,8 +676,9 @@ flowchart TD
 ## Seeing the queue
 
 - **The `status` verb** prints each lane: its width, who holds each seat held and since when, a line
-  for each seat, or nobody, and who waits behind them in order, with the front and the next marked, the short
-  commands' holders and waiters after the wide lane's own and marked as short; each waiter with why it
+  for each seat, or nobody, and who waits behind them in order, with the front and the next marked, the own
+  builds' and the short
+  commands' holders and waiters after the wide lane's own, the short ones marked as short; each waiter with why it
   waits: every seat held, others ahead, memory short with what it needs, what is free and what the running
   commands may still take, or the machine's memory pressure; and
   each run this machine placed on another in that lane, waiting or running there; then the close line of
