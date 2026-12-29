@@ -134,7 +134,7 @@ inherit_optional = "{name} = { workspace = true, optional = true }"
 # The only keys an entry taking the workspace's line may hold.
 inherit_keys = ["workspace", "optional"]
 # A locked crate: {lock}, the crate {name} at {found} where the snapshot holds {wanted}.
-locked = "{lock}: {name} {found} where the snapshot holds {wanted}; run: bmo-testbed cargo update -p {name}@{found} --precise {wanted}"
+locked = "{lock}: {name} {found} where the snapshot holds {wanted}; run: bmo-testbed shared-versions take"
 # An exception of the declaration that does not stand: the crate {name}, a {version} it names, {why} its
 # line does not read.
 not_listed = "the exception for {name} is for a crate the shared versions list no line or version of"

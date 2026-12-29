@@ -376,8 +376,8 @@
   - **The lock:** every `Cargo.lock` the checkout tracks or holds new. A registry package whose name the
     snapshot lists, on a semver line the snapshot names, stands at the snapshot's version; one on another
     line passes. A package read from a path is no registry package and is not read, whatever version the
-    lock gives it. A fault names the lock, the crate, both versions and the Cargo verb's `update --precise`
-    line that moves it.
+    lock gives it. A fault names the lock, the crate, both versions and the `shared-versions take` that moves
+    it (`docs/boundary.md`, 「`shared-versions`」).
   - **The packages:** every `package.json` the checkout tracks or holds new, outside a `node_modules/` or a
     `fixtures/` folder, in each of its lists naming packages: `dependencies`, `devDependencies`,
     `peerDependencies`, `optionalDependencies`, `overrides` and `resolutions`. An entry naming a package the
