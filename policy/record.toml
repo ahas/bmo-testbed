@@ -6,7 +6,7 @@
 # The folder under the data root's testbed folder, which the logs' prune passes over, and the file in it.
 dir = "record"
 file = "record.sqlite"
-# Test runs, deployments, their log lines and restarts older than this many days go.
+# Test runs, deployments, their log lines and restarts, and closes older than this many days go.
 keep_days = 30
 # Events older than this many days go; a resume from before them is answered gone.
 event_window_days = 7

@@ -250,6 +250,7 @@ flowchart TD
   close just ahead of it in each line, or on the remote's main where none is ahead, so a close that lands leaves
   the checks behind it as they were. A close whose check passed takes its lines' locks once it is first in every
   one of them, all or none.
+- **A lock commit of `dependents --locks` stands in the line as a close does,** so it voids no check behind it.
 - **A close may step aside** where what it stands on fails it: it leaves its lines, is told once the closes that
   were ahead of it have left, and stands again at the back.
 - **A deployment takes a passed whole suite of its commit as its own.** A whole suite is a

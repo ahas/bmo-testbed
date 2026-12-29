@@ -13,6 +13,7 @@ crate-tests  the suite's own: a crate's test binaries written down as Cargo runs
 status    each lane and the repository's close line: who holds it, and who waits behind
 close-line  the close lines of the named checkouts' repositories, held until standard input ends
 close-queue  the same lines stood in by a close that checks while it waits its turn
+closes    the closes this machine recorded, what each spent checking and waiting, and their totals
 classify  whether a shell line holds a heavy command started outside the testbed
 suite     the repository's units, every one or those a change reaches
 dependents  the checkouts that build on this repository, listed or each one's suite run
@@ -106,6 +107,15 @@ standard input ends or the close says it has ended, leaving its lines.
 --checkout  a checkout the close lands, one to a repository, given once for each
 
 Where the harness it runs for goes away it leaves its lines and ends with exit code 75."""
+closes = """
+usage: {verb} closes [--days <n>] [--json]
+
+The closes this machine recorded, newest first, one line each: whether it landed, its repositories, how
+many checks it ran, how long they ran, and how long it waited for a seat inside them and in line. The
+last line totals them (docs/boundary.md, 「`closes`」).
+
+--days  only the closes of the last <n> days
+--json  the closes as recorded and their totals, as one JSON object"""
 classify = """
 usage: {verb} classify [--json] [--takes-turn <command>]… <shell line>
 
@@ -721,3 +731,15 @@ placed_unread = "  {path}: its free space does not read"
 placed_unreached = "  the placed machine cannot be reached ({said}), so its disk was not read"
 placed_disk = "{source} at {path} with {free} free"
 placed_low_summary = "The placed machine {machine} has less than {floor} free on {disks}."
+
+# What `closes` says: a line per close and the totals, {checked}, {seat} and {line} in seconds; none in the
+# days asked; the record unread, {why} why; and what a cut answer counts and how to ask for the rest.
+[closes]
+row = "{at} {outcome} {repositories}: {checks} check(s), checked {checked}s, waited {seat}s for a seat and {line}s in line"
+total = "{closes} close(s), {per} check(s) each: {checks} check(s), checked {checked}s, waited {seat}s for a seat and {line}s in line"
+none = "no close recorded in the last {days} day(s)"
+unread = "closes: the record does not read: {why}"
+landed = "landed"
+refused = "refused"
+unit = "closes"
+how = "ask for fewer days with --days."

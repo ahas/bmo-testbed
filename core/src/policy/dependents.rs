@@ -84,6 +84,7 @@ pub struct LockWords {
   pub current: String,
   pub left: String,
   pub unfetched: String,
+  pub moved: String,
   pub unmade: String,
 }
 

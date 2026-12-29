@@ -16,6 +16,7 @@ use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::queue::{now_ms, queue_tickets};
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, harness_pid, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
+use bmo_testbed_record::{CloseRecord, Record, say_unwritten};
 use serde::{Deserialize, Serialize};
 
 use crate::words::CloseLineArgs;
@@ -88,8 +89,8 @@ enum Heard {
   },
   Checked(bool),
   Aside(bool),
-  /// Its outcome, which ends the queue.
-  Ended(serde::de::IgnoredAny),
+  /// Its outcome, which ends the queue and is recorded.
+  Ended(serde_json::Value),
 }
 
 // What the queue says to the close.
@@ -105,6 +106,23 @@ fn tell(told: &Told<'_>) {
   let mut out = std::io::stdout();
   let _ = writeln!(out, "{}", serde_json::to_string(told).unwrap_or_default());
   let _ = out.flush();
+}
+
+// What acting on one of the close's lines came to.
+enum Acted {
+  GoesOn,
+  Ended(serde_json::Value),
+}
+
+// The ended close written into the record, which changes nothing of the close where it cannot be.
+fn record_close(data_root: &Path, ended: serde_json::Value) {
+  let written = serde_json::from_value::<CloseRecord>(ended)
+    .map_err(|why| why.to_string())
+    .and_then(|close| Record::open(data_root)?.write_close(&close, now_ms()));
+
+  if let Err(why) = written {
+    say_unwritten(&why);
+  }
 }
 
 // Where the close is: in its lines, with what it was last told it stands on in each, or stood aside, with the
@@ -138,7 +156,7 @@ impl Queue {
   }
 
   // One line of the close's, acted on; the words of why where it does not read.
-  fn hear(&mut self, line: &str) -> Result<bool, String> {
+  fn hear(&mut self, line: &str) -> Result<Acted, String> {
     let heard: Heard = serde_json::from_str(line).map_err(|why| why.to_string())?;
 
     match heard {
@@ -177,10 +195,10 @@ impl Queue {
         }
       }
       Heard::Checked(false) | Heard::Aside(false) => {}
-      Heard::Ended(_) => return Ok(false),
+      Heard::Ended(ended) => return Ok(Acted::Ended(ended)),
     }
 
-    Ok(true)
+    Ok(Acted::GoesOn)
   }
 
   // One look at the lines: what changed is told, what each stands on ahead of the locks being had.
@@ -293,8 +311,13 @@ pub fn close_queue(args: &CloseLineArgs) -> u8 {
     // Everything already said is acted on before the lines are looked at again.
     while let Some(line) = next {
       match queue.hear(&line) {
-        Ok(true) => next = heard.try_recv().ok(),
-        Ok(false) => return 0,
+        Ok(Acted::GoesOn) => next = heard.try_recv().ok(),
+        Ok(Acted::Ended(ended)) => {
+          // The lines are left first, so no close waits on the record.
+          drop(queue);
+          record_close(&data_root(), ended);
+          return 0;
+        }
         Err(why) => {
           eprintln!("{}", fill_marks(&words.unread, &[("why", &why)]));
           return REFUSED_EXIT_CODE;

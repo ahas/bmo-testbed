@@ -39,6 +39,7 @@ pub enum Verb {
   Status(StatusArgs),
   CloseLine(CloseLineArgs),
   CloseQueue(CloseLineArgs),
+  Closes(ClosesArgs),
   Classify(ClassifyArgs),
   Suite(SuiteArgs),
   Dependents(DependentsArgs),
@@ -422,6 +423,16 @@ pub struct StatusArgs {
   /// With `--free` or `--fill`, ask the narrow lane instead.
   #[arg(long)]
   pub narrow: bool,
+}
+
+/// `closes`: the closes the record holds, with their totals.
+#[derive(Debug, Args)]
+pub struct ClosesArgs {
+  /// How many days back, the record's whole span where none is named.
+  #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+  pub days: Option<i64>,
+  #[arg(long)]
+  pub json: bool,
 }
 
 /// `close-line` and `close-queue`: the checkouts whose repositories' close lines are stood in.
@@ -968,6 +979,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     .mut_subcommand("status", |verb| verb.override_help(usage(&said.status)))
     .mut_subcommand("close-line", |verb| verb.override_help(usage(&said.close_line)))
     .mut_subcommand("close-queue", |verb| verb.override_help(usage(&said.close_queue)))
+    .mut_subcommand("closes", |verb| verb.override_help(usage(&said.closes)))
     .mut_subcommand("classify", |verb| verb.override_help(usage(&said.classify)))
     .mut_subcommand("suite", |verb| verb.override_help(usage(&said.suite)))
     .mut_subcommand("dependents", |verb| verb.override_help(usage(&said.dependents)))

@@ -11,6 +11,7 @@ pub struct UsageWords {
   pub status: String,
   pub close_line: String,
   pub close_queue: String,
+  pub closes: String,
   pub classify: String,
   pub suite: String,
   pub dependents: String,
@@ -267,7 +268,21 @@ pub struct PruneWords {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ClosesWords {
+  pub row: String,
+  pub total: String,
+  pub none: String,
+  pub unread: String,
+  pub landed: String,
+  pub refused: String,
+  pub unit: String,
+  pub how: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Verbs {
+  pub closes: ClosesWords,
   pub usage: UsageWords,
   pub classify: ClassifyWords,
   pub account: AccountWords,

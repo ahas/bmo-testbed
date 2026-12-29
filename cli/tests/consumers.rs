@@ -5,12 +5,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::close_line::{close_line_path, read_close_line};
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::queue::{LockWait, queue_tickets, take_lock};
 use bmo_testbed_core::turn::SEATS_VARIABLE;
 
-use crate::stand::{Ran, checkout, git, install, ran, testbed};
+use crate::close_line::Queued;
+use crate::stand::{Ran, checkout, finished, git, install, ran, testbed};
 
 const POINT: &str = "pub struct Point {\n    pub x: u32,\n}\n";
 
@@ -278,6 +280,57 @@ fn a_lock_that_needs_nothing_gets_no_commit_and_a_refused_push_is_said() {
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert!(done.out.contains("locks: no consumer's lock needs a commit"), "{}", done.out);
   assert_eq!(git(&origin, &["rev-parse", "main"]), current);
+}
+
+// "A lock commit stands in the close line": behind a close of the consumer it is made on that close's commit and
+// pushed only once that close has left; where that close gives up, made again on main without its commit.
+#[test]
+fn a_lock_commit_is_made_on_the_close_ahead_and_pushed_once_it_leaves() {
+  for lands in [true, false] {
+    let (_held, dir) = scratch();
+    let (base, app, origin) = landed_over_a_stale_lock(&dir);
+    let (data, stood) = (dir.join("data"), git(&origin, &["rev-parse", "main"]));
+
+    write(&app, "ahead.txt", "ahead");
+
+    let ahead_commit = committed(&app);
+    let mut ahead = Queued::on(&dir, &data, &["app"]);
+
+    ahead.stands("app", &ahead_commit);
+    ahead.next("onto");
+
+    let word = format!(".@{base}");
+    let locks = testbed(&dir.join("shared"), &data, &["dependents", "--locks", "--checkout", &word])
+      .env("BMO_CARGO_TARGET_DIR", dir.join("target"))
+      .spawn()
+      .unwrap();
+    let line = close_line_path(&data, &app).unwrap();
+    let began = Instant::now();
+
+    // Its commit made and said to the line, where it waits its turn.
+    while !read_close_line(&line)
+      .waiting
+      .iter()
+      .any(|one| one.pid == i64::from(locks.id()) && one.commit.is_some())
+    {
+      assert!(began.elapsed() < Duration::from_secs(120), "the lock commit never stood in the line");
+      std::thread::sleep(Duration::from_millis(50));
+    }
+
+    assert_eq!(git(&origin, &["rev-parse", "main"]), stood);
+
+    if lands {
+      git(&app, &["push", "-q", "origin", "main"]);
+    }
+
+    ahead.end();
+
+    let done = finished(locks);
+
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert!(done.out.contains("locks: app: pushed "), "{}", done.out);
+    assert_eq!(git(&origin, &["rev-parse", "main~1"]), if lands { ahead_commit } else { stood });
+  }
 }
 
 #[test]

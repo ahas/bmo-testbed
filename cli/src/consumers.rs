@@ -11,6 +11,7 @@ use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::cargo_lock::{Mend, mend_lock};
+use bmo_testbed_core::close_line::close_line_of;
 use bmo_testbed_core::declaration::{QuickCheck, Repository};
 use bmo_testbed_core::languages::{LANGUAGES, failures_of_log};
 use bmo_testbed_core::main_branch::MainBranch;
@@ -35,9 +36,9 @@ use bmo_testbed_suite::shared_units::Sharing;
 use bmo_testbed_suite::static_check::OwnPackages;
 use serde::{Deserialize, Serialize};
 
-use crate::close_line::{lines_to_take, take_lines};
 use crate::consumer_passes::Passes;
 use crate::consumers_there::{BuildPlan, Built, Locks, NotBuilt, checked_on_both, machine_waited_on};
+use crate::lock_line::{Made, push_in_line};
 use crate::removed_names::check_removed_names;
 
 pub(crate) const LOCK: &str = "Cargo.lock";
@@ -1222,28 +1223,31 @@ fn mended_on_main(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
 }
 
 // What pushing one consumer's lock came to.
-enum Pushed {
+pub(crate) enum Pushed {
   Line(String),
   Left(String),
   NotRun,
 }
 
-// One consumer's lock committed onto its main, in that repository's close line and then a consumers folder,
-// the order a close takes them in; every tree is laid anew, another check having had the folder meanwhile.
+// One consumer's lock committed onto its main from that repository's close line, a consumers folder held only
+// while the commit is made.
 fn push_lock(ask: &ConsumerAsk<'_>, registry: &Path, source: &Source) -> Result<Pushed, String> {
-  let checkout = source.checkout.to_string_lossy().into_owned();
-  let lines = lines_to_take(ask.data_root, &source.checkout, std::slice::from_ref(&checkout))?;
-  let Some(_turn) = take_lines(lines, ask.env, &|line| (ask.say)(line)) else {
-    return Ok(Pushed::NotRun);
-  };
-  let Some(folder) = take_folder(ask)? else {
-    return Ok(Pushed::NotRun);
-  };
   let repository = Repository::read(&source.checkout).map_err(|refusal| refusal.to_string())?;
   let main = MainBranch::new(&source.root, &repository.declaration.check.main);
+  // Stood as the root, which holds every commit its trees make, for the close behind to fetch from.
+  let line = close_line_of(ask.data_root, &source.root)
+    .ok_or_else(|| format!("{} is no checkout of a git repository", source.root.display()))?;
+
+  // Selected once: a main of this machine's that has parted from the remote's since would leave the consumer out.
   let reached = affected_consumers(ask.changed, registry, ask.env).map_err(|fault| fault.to_string())?;
-  let mut laid = Laid::new(ask, reached, folder, Locks::of(ask.changed));
-  laid.push(&source.name, &main, registry)
+
+  push_in_line(line, ask.env, ask.stop, &|line| (ask.say)(line), &main, |base, from| {
+    let Some(folder) = take_folder(ask)? else {
+      return Ok(Made::Ends(Pushed::NotRun));
+    };
+
+    Laid::new(ask, reached.clone(), folder, Locks::of(ask.changed)).commit_lock(&source.name, registry, base, from)
+  })
 }
 
 impl Laid<'_> {
@@ -1270,61 +1274,73 @@ impl Laid<'_> {
     self.lay(At::Head, &|_| true)
   }
 
-  // The consumer's lock mended on its main and committed there, again on the new main where another commit got
-  // there first.
-  fn push(&mut self, name: &str, main: &MainBranch<'_>, registry: &Path) -> Result<Pushed, String> {
+  // The consumer's lock mended over `base` and committed there; `from` is a checkout holding that commit, where
+  // a close ahead made it.
+  fn commit_lock(
+    &mut self,
+    name: &str,
+    registry: &Path,
+    base: &str,
+    from: Option<&str>,
+  ) -> Result<Made, String> {
     let words = &DEPENDENTS.locks;
-    let mut refused = String::new();
+    let left = |why: String| Ok(Made::Ends(Pushed::Left(why)));
 
-    for _ in 0..words.attempts {
-      // Every main read again: a sibling may have moved while the line was waited for.
-      if self.reads_any(&fetch_registered(self.ask, registry)?) {
-        return Ok(Pushed::Left(words.unfetched.clone()));
-      }
-
-      self.lay_published()?;
-
-      let tree = self.tree(name)?;
-      let current = || Ok(Pushed::Line(fill_marks(&words.current, &[("name", name)])));
-      let mend = self.mend(&tree, At::Head);
-      let lock = match &mend {
-        Mend::Unneeded => return current(),
-        Mend::Unmendable(_) => return Ok(Pushed::Left(self.real(&mend.said().unwrap_or_default()))),
-        Mend::Mended(mended) => mended.lock.to_string_lossy().into_owned(),
-      };
-
-      // A lock the repository does not track is its builds' own.
-      if !git_succeeds(&tree, &["ls-files", "--error-unmatch", &lock]) {
-        return current();
-      }
-
-      if let Err(broke) = self.shared_versions(&tree) {
-        return Ok(Pushed::Left(broke.what));
-      }
-
-      let repositories: Vec<&str> = self.ask.changed.iter().map(|one| one.name.as_str()).collect();
-      let message = fill_marks(&words.message, &[("repositories", &repositories.join(", "))]);
-      let commit = git_said(&tree, &["commit", "--quiet", "-m", &message, "--", &lock])
-        .and_then(|_| git_said(&tree, &["rev-parse", "HEAD"]))?;
-      let stood = main.published_head()?;
-
-      match main.push(&commit) {
-        Ok(()) => {
-          return Ok(Pushed::Line(fill_marks(
-            &words.pushed,
-            &[("name", name), ("commit", &commit), ("lock", &self.real(&lock))],
-          )));
-        }
-        Err(why) => refused = why,
-      }
-
-      // A push no other commit got ahead of would be refused again.
-      if main.fetch().is_err() || main.published_head()? == stood {
-        break;
-      }
+    // Every main read again: a sibling may have moved while the line was waited for.
+    if self.reads_any(&fetch_registered(self.ask, registry)?) {
+      return left(words.unfetched.clone());
     }
 
-    Ok(Pushed::Left(refused))
+    self.lay_published()?;
+
+    let source = self.source(name)?;
+
+    if source.commit != base {
+      let held = format!("{base}^{{commit}}");
+
+      // A commit a close ahead has not pushed is on no branch, so it is fetched by its id.
+      if let Some(from) = from
+        && !git_succeeds(&source.root, &["cat-file", "-e", &held])
+      {
+        git_said(&source.root, &["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", from, base])?;
+      }
+
+      self
+        .sources
+        .iter_mut()
+        .filter(|one| one.name == name)
+        .for_each(|one| base.clone_into(&mut one.commit));
+      self.lay(At::Head, &|one| one.name == name)?;
+    }
+
+    let tree = self.tree(name)?;
+    let current = || Ok(Made::Ends(Pushed::Line(fill_marks(&words.current, &[("name", name)]))));
+    let mend = self.mend(&tree, At::Head);
+    let lock = match &mend {
+      Mend::Unneeded => return current(),
+      Mend::Unmendable(_) => return left(self.real(&mend.said().unwrap_or_default())),
+      Mend::Mended(mended) => mended.lock.to_string_lossy().into_owned(),
+    };
+
+    // A lock the repository does not track is its builds' own.
+    if !git_succeeds(&tree, &["ls-files", "--error-unmatch", &lock]) {
+      return current();
+    }
+
+    if let Err(broke) = self.shared_versions(&tree) {
+      return left(broke.what);
+    }
+
+    let repositories: Vec<&str> = self.ask.changed.iter().map(|one| one.name.as_str()).collect();
+    let message = fill_marks(&words.message, &[("repositories", &repositories.join(", "))]);
+    let commit = git_said(&tree, &["commit", "--quiet", "-m", &message, "--", &lock])
+      .and_then(|_| git_said(&tree, &["rev-parse", "HEAD"]))?;
+    let pushed = Pushed::Line(fill_marks(
+      &words.pushed,
+      &[("name", name), ("commit", &commit), ("lock", &self.real(&lock))],
+    ));
+
+    Ok(Made::Commit { commit, pushed })
   }
 }
 

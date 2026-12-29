@@ -1755,6 +1755,8 @@
     "crate-tests",
     "status",
     "close-line",
+    "close-queue",
+    "closes",
     "classify",
     "suite",
     "dependents",

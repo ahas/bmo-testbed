@@ -312,13 +312,45 @@ bmo-testbed close-queue --checkout <path>…
   | close | `{"stands":{"checkout","commit"}}` | The commit that checkout stands on once rebased. It undoes `checked` and lets held locks go, the place kept. After `aside` the close stands again at the back of every line with no commit, and is told `onto` anew. |
   | close | `{"checked":true}` | The check passed. One said before every checkout has a commit is ignored, so it is said again. |
   | close | `{"aside":true}` | The close leaves its lines. |
-  | close | `{"ended":{…}}` | The close has ended; the verb leaves the lines and exits. |
+  | close | `{"ended":{…}}` | The close has ended; the verb leaves the lines, records it and exits. |
 
+- **What `ended` carries** is the close as recorded (「The record」), times in epoch milliseconds and spans in
+  milliseconds:
+
+  ```json
+  {"outcome": "landed",
+   "repositories": [{"name": "…", "base": "…", "landed": "…"}],
+   "rounds": [{"onto": "main", "startedAt": 0, "endedAt": 0, "outcome": "passed", "spentMs": 0, "waitedMs": 0}],
+   "waitedMs": 0}
+  ```
+
+  `outcome` is `landed` or `refused`. Each repository names the commit the close's work stood on (`base`) and the
+  commit that landed (`landed`, null where none did). A round is one run of the close's check: `onto` is `main`,
+  or `ahead` where any of its repositories stood on a commit not yet landed; `outcome` is `passed`, `failed` or
+  `voided`; `spentMs` and `waitedMs` are the check's own `--json` answer, null where it gave none. The last
+  `waitedMs` is how long the close waited in line. An `ended` that does not read or cannot be written is said on
+  standard error and the verb still exits 0.
 - **It says where it stands** every thirty seconds on standard error while the close waits.
 - **It leaves its lines** once its standard input ends or its harness's process, named in `CLAUDE_PID`, is gone.
 - Exits 0 after `ended` or the end of its input, 75 where its harness went away, and 2 where no checkout is
   given, a path names no checkout of a git repository, two name one repository, or a line of its input does not
   read, the line on standard error saying which.
+
+### `closes`
+
+```
+bmo-testbed closes [--days <n>] [--json]
+```
+
+- **Lists the closes this machine recorded** (「The record」), newest first: of the last `--days` days, the
+  record's whole span where none is named. One line each says when it ended, whether it landed, its
+  repositories, how many checks it ran, how long they ran, and how long it waited for a seat inside them and
+  in line; the last line totals every close listed or cut, with the checks to a close.
+- **Check time** is each round's `spentMs` less its `waitedMs`, since a check's `spentMs` holds its wait.
+- **`--json`** prints one object: `closes` (each as `ended` carried it, with `at`, when it was recorded),
+  `left` (how many the answer's ceiling cut) and `totals` (`closes`, `checks`, `checkedMs`, `seatWaitedMs`,
+  `lineWaitedMs`, over every close asked for).
+- Exits 0, and 1 where the record does not read.
 
 ### `classify`
 
@@ -457,9 +489,11 @@ bmo-testbed dependents --build <file>
 - **`--locks`** is run once a change has reached its remotes' main, each `--checkout` naming a checkout
   of it and the commit that main stood at before it. It commits each mended lock onto the main of the
   repository reading a crate the change touched (`docs/checks.md`, 「The consumer check」): the lock
-  file alone, never forced, built on the remote's main and made again where another commit got there
-  first. A line says each commit pushed or why a lock was not.
-- It takes each such repository's close line, so its caller holds none of them.
+  file alone, never forced. A line says each commit pushed or why a lock was not.
+- **The commit stands in that repository's close line** (`docs/testbed.md`, 「The close line」): it is made on the
+  commit of the close just ahead, or on the remote's main where none is, made again where what it stands on
+  changes, and pushed once it is first and main is what it was made over. Its caller stands in none of those
+  lines, a close having said `ended` before it asks. A consumers folder is held only while the commit is made.
 - With `--locks` it exits 0 where every lock that needed a commit has it, 1 where one was not pushed
   or could not be mended, 75 where a line or a consumers folder was not had, and 2 where a
   `--checkout` does not read or names no commit.
@@ -1349,7 +1383,8 @@ keep (`docs/deploy.md`, 「The unit links」).
 
 - **What the verbs did is written into one record** on the machine, `record/record.sqlite` under the
   data root's `testbed/`, which every verb writes and the HTTP service reads: the test runs, the
-  deployments with their steps and log lines, the restarts, and the events of each.
+  deployments with their steps and log lines, the restarts, the events of each, and the closes, which
+  `close-queue` writes as each ends and `closes` reads; they are kept as long as test runs are.
 - **A test run** is written by every `run` that is not placed elsewhere, kind `command`, and by every
   `suite`, kind `suite`, a deployment's gate, the daily whole run and the nightly round among them. It is written once
   its turn has come and ended with its counts; a run ending not run from there on ends `not-run`. A change

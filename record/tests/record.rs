@@ -9,7 +9,10 @@ use bmo_testbed_client::{
   TestRunState, TestRunsQuery,
 };
 use bmo_testbed_core::policy::record::RECORD;
-use bmo_testbed_record::{EventsRead, GateGround, GatePass, Record, TestRunEnd, TestTime, record_path};
+use bmo_testbed_record::{
+  CloseOutcome, CloseRecord, CloseRound, ClosedRepository, EventsRead, GateGround, GatePass, Record,
+  RoundOnto, RoundOutcome, TestRunEnd, TestTime, record_path,
+};
 
 fn test_run(checkout: &str, pid: i64) -> TestRun {
   TestRun {
@@ -1129,4 +1132,44 @@ fn test_times_are_read_under_either_name_and_go_past_the_days_kept() {
 
   assert_eq!(record.test_times("sample").unwrap(), kept);
   assert_eq!(record.test_times("bmo-sample").unwrap(), kept);
+}
+
+// "A close is recorded and kept as long as the other records": read back as written, newest first from a moment,
+// and gone once a write finds it past the policy's days.
+#[test]
+fn a_close_reads_back_as_written_until_it_is_past_the_days_kept() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut record = Record::open(dir.path()).unwrap();
+  let close = CloseRecord {
+    outcome: CloseOutcome::Refused,
+    repositories: vec![ClosedRepository {
+      name: "shop".to_owned(),
+      base: "a".to_owned(),
+      landed: None,
+    }],
+    rounds: vec![CloseRound {
+      onto: RoundOnto::Ahead,
+      started_at: 1,
+      ended_at: 2,
+      outcome: RoundOutcome::Failed,
+      spent_ms: Some(5),
+      waited_ms: None,
+    }],
+    waited_ms: 3,
+  };
+  let now = bmo_testbed_core::queue::now_ms();
+  let old = now - (RECORD.keep_days + 1) * 24 * HOUR;
+  let read = |record: &Record, since: i64| -> Vec<(i64, CloseRecord)> {
+    record.closes(since).unwrap().into_iter().map(|one| (one.at, one.close)).collect()
+  };
+
+  record.write_close(&close, now - HOUR).unwrap();
+  record.write_close(&close, now).unwrap();
+
+  assert_eq!(read(&record, 0), [(now, close.clone()), (now - HOUR, close.clone())]);
+  assert_eq!(read(&record, now), [(now, close.clone())]);
+
+  record.write_close(&close, old).unwrap();
+
+  assert_eq!(read(&record, 0).len(), 2);
 }

@@ -1,6 +1,6 @@
 //! The record (docs/boundary.md, 「The record」): one SQLite file under the data root's `testbed/` that every
 //! verb writes and the HTTP service reads. It holds the test runs, the deployments with their log lines,
-//! the restarts, the gates' passes a deployment reads, the test times a change check reads,
+//! the restarts, the gates' passes a deployment reads, the test times a change check reads, the closes,
 //! and an event for each change of the members among them, each member kept in the shape the client answers
 //! it in. Every write that makes or changes a member writes its event in the same transaction, so the stream
 //! never tells of a change the collections do not hold. As it is written to, the record is matched to the
@@ -25,8 +25,8 @@ use bmo_testbed_core::process::{
 };
 use bmo_testbed_core::queue::now_ms;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -90,6 +90,11 @@ const SCHEMA: &str = "
     at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS test_times_by_repository ON test_times (repository);
+  CREATE TABLE IF NOT EXISTS closes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    member TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL,
@@ -97,6 +102,68 @@ const SCHEMA: &str = "
     data TEXT NOT NULL
   );
 ";
+
+/// One close as it said it ended (docs/boundary.md, 「`close-queue`」).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloseRecord {
+  pub outcome: CloseOutcome,
+  pub repositories: Vec<ClosedRepository>,
+  pub rounds: Vec<CloseRound>,
+  /// How long it waited in line.
+  pub waited_ms: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CloseOutcome {
+  Landed,
+  Refused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClosedRepository {
+  pub name: String,
+  /// The commit its work stood on as it ended, and the commit that landed, none where it did not.
+  pub base: String,
+  pub landed: Option<String>,
+}
+
+/// One run of the close's check.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloseRound {
+  pub onto: RoundOnto,
+  pub started_at: i64,
+  pub ended_at: i64,
+  pub outcome: RoundOutcome,
+  /// The check's own `spentMs` and `waitedMs`, none where it did not answer.
+  pub spent_ms: Option<i64>,
+  pub waited_ms: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoundOnto {
+  Main,
+  Ahead,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoundOutcome {
+  Passed,
+  Failed,
+  Voided,
+}
+
+/// A close as the record holds it, with when it was written.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RecordedClose {
+  pub at: i64,
+  #[serde(flatten)]
+  pub close: CloseRecord,
+}
 
 /// The record's file under a data root.
 pub fn record_path(data_root: &Path) -> PathBuf {
@@ -471,6 +538,40 @@ impl Record {
         .map_err(failed)?;
       Ok(())
     })
+  }
+
+  /// A close that ended, written at `at`; no event tells of it.
+  pub fn write_close(&mut self, close: &CloseRecord, at: i64) -> Result<(), String> {
+    let member = text_of(close)?;
+
+    self.writing(|transaction| {
+      transaction
+        .execute("INSERT INTO closes (at, member) VALUES (?1, ?2)", params![at, member])
+        .map_err(failed)?;
+      Ok(())
+    })
+  }
+
+  /// The closes written since a moment, newest first.
+  pub fn closes(&self, since: i64) -> Result<Vec<RecordedClose>, String> {
+    let mut statement = self
+      .connection
+      .prepare("SELECT at, member FROM closes WHERE at >= ?1 ORDER BY at DESC, id DESC")
+      .map_err(failed)?;
+    let rows = statement
+      .query_map(params![since], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
+      .map_err(failed)?;
+
+    rows
+      .map(|row| {
+        let (at, member) = row.map_err(failed)?;
+
+        Ok(RecordedClose {
+          at,
+          close: member_of(&member)?,
+        })
+      })
+      .collect()
   }
 
   /// What a passed change check's test steps took, written as they stand; no event tells of them.
@@ -1139,7 +1240,7 @@ fn post(transaction: &Transaction<'_>, kind: EventKind, data: &impl Serialize) -
 }
 
 // What has stood past the policy's days goes: test runs and deployments with their log lines and restarts, the
-// gates' passes, the test times, and the events past the window.
+// gates' passes, the test times, the closes, and the events past the window.
 fn prune(transaction: &Transaction<'_>, now: i64) -> Result<(), String> {
   let kept_from = now - RECORD.keep_days * DAY_MS;
   let window_from = now - RECORD.event_window_days * DAY_MS;
@@ -1152,6 +1253,7 @@ fn prune(transaction: &Transaction<'_>, now: i64) -> Result<(), String> {
        DELETE FROM deployments WHERE started_at < {kept_from};
        DELETE FROM gate_passes WHERE at < {kept_from};
        DELETE FROM test_times WHERE at < {kept_from};
+       DELETE FROM closes WHERE at < {kept_from};
        DELETE FROM events WHERE at < {window_from};"
     ))
     .map_err(failed)

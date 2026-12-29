@@ -73,7 +73,7 @@ fn every_named_line_is_held_in_lock_order_until_the_input_ends() {
 }
 
 // A `close-queue` over the named checkouts under `dir`, spoken with a line at a time.
-struct Queued {
+pub(crate) struct Queued {
   run: Child,
   heard: Receiver<Value>,
   dir: PathBuf,
@@ -81,10 +81,15 @@ struct Queued {
 
 impl Queued {
   fn start(dir: &Path, checkouts: &[&str]) -> Self {
+    Self::on(dir, dir, checkouts)
+  }
+
+  /// The verb run in `dir` on the data root `data`.
+  pub(crate) fn on(dir: &Path, data: &Path, checkouts: &[&str]) -> Self {
     let args: Vec<&str> = std::iter::once("close-queue")
       .chain(checkouts.iter().flat_map(|checkout| ["--checkout", checkout]))
       .collect();
-    let mut run = testbed(dir, dir, &args).stdin(Stdio::piped()).spawn().expect("the verb starts");
+    let mut run = testbed(dir, data, &args).stdin(Stdio::piped()).spawn().expect("the verb starts");
     let out = BufReader::new(run.stdout.take().expect("its output"));
     let (say, heard) = mpsc::channel();
 
@@ -107,14 +112,14 @@ impl Queued {
     writeln!(self.run.stdin.as_mut().expect("its input"), "{line}").expect("written");
   }
 
-  fn stands(&mut self, checkout: &str, commit: &str) {
+  pub(crate) fn stands(&mut self, checkout: &str, commit: &str) {
     let checkout = self.dir.join(checkout);
 
     self.say(json!({ "stands": { "checkout": checkout, "commit": commit } }));
   }
 
   // The next line the verb says under `word`, others passed over.
-  fn next(&self, word: &str) -> Value {
+  pub(crate) fn next(&self, word: &str) -> Value {
     loop {
       let line = self.heard.recv_timeout(Duration::from_secs(20)).expect("the queue answers");
 
@@ -135,7 +140,7 @@ impl Queued {
     }
   }
 
-  fn end(mut self) {
+  pub(crate) fn end(mut self) {
     self.say(json!({ "ended": {} }));
 
     let ended = finished(self.run);
@@ -303,6 +308,49 @@ fn until_waiting(repo: &Path, data: &Path, pid: u32) {
     assert!(began.elapsed() < Duration::from_secs(10), "never stood in the line");
     std::thread::sleep(Duration::from_millis(10));
   }
+}
+
+// "A close that ended is recorded": an `ended` that reads is listed by `closes` with its totals, one that does not
+// is said and changes nothing of the close.
+#[test]
+fn an_ended_close_is_listed_with_its_totals() {
+  let dir = tempfile::tempdir().unwrap();
+
+  repositories(dir.path(), &["shop"]);
+
+  let round = |outcome: &str, spent: Value, waited: Value| json!({ "onto": "main", "startedAt": 1, "endedAt": 2, "outcome": outcome, "spentMs": spent, "waitedMs": waited });
+  let ended = json!({ "ended": {
+    "outcome": "landed",
+    "repositories": [{ "name": "shop", "base": "a", "landed": "b" }],
+    "rounds": [round("voided", Value::Null, Value::Null), round("passed", json!(9000), json!(2000))],
+    "waitedMs": 4000,
+  }});
+
+  for (said, unread) in [(ended, false), (json!({ "ended": { "outcome": "lost" } }), true)] {
+    let mut close = Queued::start(dir.path(), &["shop"]);
+
+    close.say(said);
+
+    let done = finished(close.run);
+
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert_eq!(done.err.contains("record: not written"), unread, "{}", done.err);
+  }
+
+  let listed: Value =
+    serde_json::from_str(&ran(&mut testbed(dir.path(), dir.path(), &["closes", "--json"])).out)
+      .expect("the closes read");
+
+  assert_eq!(
+    listed["totals"],
+    json!({ "closes": 1, "checks": 2, "checkedMs": 7000, "seatWaitedMs": 2000, "lineWaitedMs": 4000 })
+  );
+  assert_eq!(listed["closes"][0]["repositories"][0]["landed"], "b");
+  assert!(
+    read_close_line(&close_line_path(dir.path(), &dir.path().join("shop")).unwrap())
+      .checking
+      .is_empty()
+  );
 }
 
 // "a path naming no checkout of a git repository is refused with 2, the line naming it"
