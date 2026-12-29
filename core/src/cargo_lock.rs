@@ -1078,8 +1078,11 @@ fn seeded(
   lock.to_string()
 }
 
+// A package that left the table's version: its name, the version it stands at and its source.
+type Astray = (String, Version, String);
+
 // What the lock as it now reads leaves of the table.
-fn measured(lock: &str, table: &Versions) -> Option<(Taken, Vec<(String, Version, String)>)> {
+fn measured(lock: &str, table: &Versions) -> Option<(Taken, Vec<Astray>)> {
   let lock: Table = lock.parse().ok()?;
   let mut taken = Taken::default();
   let mut unheld = Vec::new();

@@ -2089,6 +2089,7 @@
     "mcp",
     "notice",
     "identity",
+    "shared-versions",
     "install",
     "upgrade",
     "extension",
