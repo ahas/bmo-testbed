@@ -273,10 +273,13 @@ fn a_raised_stop_ends_the_command_with_everything_under_it() {
   let watch = Watch::new(Output::Files(Vec::new()), Silence::default()).stopped_by(&stop);
   let mut child = started(&format!("sleep 600 & echo $! > {}; wait", left.display()), &out, &watch, false);
   let slept = sleeping(&left);
-
-  stop.raise();
-
-  let waited = watch.wait(&mut child.0, "the stopped command");
+  let waited = std::thread::scope(|scope| {
+    scope.spawn(|| {
+      std::thread::sleep(Duration::from_millis(200));
+      stop.raise();
+    });
+    watch.wait(&mut child.0, "the stopped command")
+  });
 
   assert!(waited.stopped);
   until("what the command started to be gone", || !process_alive(slept));

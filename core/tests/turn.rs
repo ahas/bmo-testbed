@@ -127,6 +127,7 @@ fn a_waiter_waits_until_the_holder_lets_go_however_long_that_takes() {
   std::thread::sleep(Duration::from_millis(200));
 
   assert!(!waiter.is_finished());
+  assert!(queue_tickets(&lock).iter().any(|one| one.holder == "waiter"));
 
   drop(held);
 
@@ -1129,8 +1130,9 @@ fn a_test_takes_its_checkout_s_place_and_goes_ahead_of_what_asked_since_one_alon
   let first = first.join().unwrap();
 
   // Counted from the place, the wait would be the place's thirty seconds longer than this test has seen.
+  // The wait is read off a clock of whole milliseconds, so it may run one over.
   assert!(
-    first.waited_seconds() <= asked_at.elapsed().as_secs_f64(),
+    first.waited_seconds() <= asked_at.elapsed().as_secs_f64() + 0.001,
     "the wait is counted from the asking"
   );
   drop(first);

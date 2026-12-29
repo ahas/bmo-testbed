@@ -328,7 +328,8 @@ impl Watch {
         moved = Instant::now();
         speak_for_holder();
         self.say_working(what, wrote, &mut said);
-      } else if moved.elapsed() >= self.silence.limit {
+      // Silence is judged up to the reading alone: what came since it was taken has not been read yet.
+      } else if looked.duration_since(moved) >= self.silence.limit {
         let waiting = waiting_under(leader);
 
         self.end_whole(leader);
