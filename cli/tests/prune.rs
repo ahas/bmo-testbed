@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use bmo_testbed_cli::cargo::{CeilingAsk, Deployments, not_due, prune_in};
+use bmo_testbed_cli::cargo::{CeilingAsk, Deployments, not_due, prune_in, trim_then_not_due};
 use bmo_testbed_cli::words::{PruneArgs, Verb, read};
 use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::policy::fill_marks;
@@ -615,4 +615,35 @@ fn over_its_ceiling_a_prune_keeps_the_release_build_a_running_deployment_has_yet
 
   assert_eq!(after.code, 0);
   assert!(release_build.exists(), "{:?}", after.out);
+}
+
+#[test]
+fn a_timed_prune_that_is_not_due_still_takes_superseded_sessions_unless_it_only_says_or_clears() {
+  let scratch = tempfile::tempdir().unwrap();
+  let root = scratch.path().join("build");
+  let krate = root.join("debug/incremental/own-1");
+  let now = now_ms();
+
+  std::fs::create_dir_all(root.join("debug/.fingerprint")).unwrap();
+  write(&krate.join("s-1-r-svh/dep-graph.bin"), "old");
+  write(&krate.join("s-2-r-svh/dep-graph.bin"), "new");
+  mark(&root.join(PRUNED_MARK_NAME));
+
+  let run = |given: &[&str]| {
+    let args = prune_words(given).unwrap();
+
+    trim_then_not_due(&args, &root, &Deployments::default(), policy_ceiling(), now)
+  };
+
+  run(&["--all"]);
+
+  let (said, waits) = run(&["--when-due", "--dry-run"]);
+
+  assert_eq!((said.len(), waits.is_some()), (1, true));
+  assert!(krate.join("s-1-r-svh").exists());
+
+  let (said, waits) = run(&["--when-due"]);
+
+  assert_eq!((said.len(), waits.is_some()), (1, true));
+  assert!(!krate.join("s-1-r-svh").exists() && krate.join("s-2-r-svh").exists());
 }

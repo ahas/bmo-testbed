@@ -15,6 +15,7 @@ pub mod dependents;
 pub mod fence;
 pub mod files;
 pub mod imports;
+pub mod incremental;
 pub mod log;
 pub mod measures;
 pub mod moved_imports;

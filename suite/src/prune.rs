@@ -28,6 +28,9 @@ use crate::superseded::{
   BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME, HeldBuildLock, UNIT_DIRS, read_record, recorded_units, unit_hash,
 };
 
+/// The folder of the build directory holding each checkout's own build directory.
+pub(crate) const CHECKOUTS_DIR_NAME: &str = "checkouts";
+
 pub const HOUR_MS: i64 = 60 * 60 * 1000;
 
 pub const DAY_MS: i64 = 24 * HOUR_MS;
@@ -408,7 +411,7 @@ fn build_or_run_in(root: &Path) -> bool {
 /// its release build's own.
 fn stray_targets(root: &Path) -> Vec<PathBuf> {
   let shared = resolved(root);
-  let mut strays: Vec<PathBuf> = entries_of(&root.join("checkouts"))
+  let mut strays: Vec<PathBuf> = entries_of(&root.join(CHECKOUTS_DIR_NAME))
     .iter()
     .filter_map(|entry| {
       let recorded = recorded_checkout(&entry.path())?;
@@ -424,12 +427,27 @@ fn stray_targets(root: &Path) -> Vec<PathBuf> {
 }
 
 /// The profile directories of the build directory, outside `checkouts/`: each one holding fingerprints, or, where
-/// Cargo keeps a unit whole under `build/`, that folder beside Cargo's build lock.
+/// Cargo keeps a unit whole under `build/`, that folder beside Cargo's build lock. They stand in the build
+/// directory itself or, for a build of a named target, in that target's folder there.
 pub fn profile_dirs(root: &Path) -> Vec<PathBuf> {
   let mut dirs: Vec<PathBuf> = entries_of(root)
     .iter()
-    .filter(|entry| is_dir(entry) && name_of(entry) != "checkouts" && is_profile_dir(&entry.path()))
-    .map(DirEntry::path)
+    .filter(|entry| {
+      is_dir(entry) && ![CHECKOUTS_DIR_NAME, GATE_DIR_NAME].contains(&name_of(entry).as_str())
+    })
+    .flat_map(|entry| {
+      let path = entry.path();
+
+      if is_profile_dir(&path) {
+        return vec![path];
+      }
+
+      entries_of(&path)
+        .iter()
+        .filter(|inside| is_dir(inside) && is_profile_dir(&inside.path()))
+        .map(DirEntry::path)
+        .collect()
+    })
     .collect();
 
   dirs.sort();
@@ -587,7 +605,8 @@ impl Cutoffs {
   }
 }
 
-fn plan_profile(profile: &Path, cutoffs: Cutoffs, standing: &Standing, plan: &mut PrunePlan) {
+// `base` is the build directory the profile stands in, which the records name its profile from.
+fn plan_profile(base: &Path, profile: &Path, cutoffs: Cutoffs, standing: &Standing, plan: &mut PrunePlan) {
   let Cutoffs {
     unread: cutoff,
     incremental: incremental_cutoff,
@@ -652,8 +671,7 @@ fn plan_profile(profile: &Path, cutoffs: Cutoffs, standing: &Standing, plan: &mu
   // A checkout's own crates are the packages the records' units belong to. Their units stay while a record
   // names them or for the grace after they were built, however lately they were read; any other unit while it
   // was used within the span.
-  let profile_name =
-    profile.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+  let profile_name = profile.strip_prefix(base).unwrap_or(profile).to_string_lossy();
   let named = |hash: &str| standing.recorded.contains(&format!("{profile_name}:{hash}"));
   let own: HashSet<&String> =
     packages.iter().filter(|(hash, _)| named(hash)).map(|(_, package)| package).collect();
@@ -746,7 +764,7 @@ pub fn plan_prune(
     });
   };
 
-  for entry in entries_of(&root.join("checkouts")) {
+  for entry in entries_of(&root.join(CHECKOUTS_DIR_NAME)) {
     if !is_dir(&entry) {
       continue;
     }
@@ -776,7 +794,7 @@ pub fn plan_prune(
   let cutoffs = |at: i64| Cutoffs::back_from(at, older_than_ms, incremental_older_than_ms);
 
   for profile in profile_dirs(root).iter().filter(|profile| holds(held, profile)) {
-    plan_profile(profile, cutoffs(now), &standing, &mut plan);
+    plan_profile(root, profile, cutoffs(now), &standing, &mut plan);
   }
 
   // A live checkout builds in its own directory, so its files' standing there keeps none of them: what stays is
@@ -794,7 +812,7 @@ pub fn plan_prune(
     let counted_from = deployed.max(close_built_at(checkout, now)).map_or(now, |at| at.min(now));
 
     for profile in profile_dirs(checkout).iter().filter(|profile| holds(held, profile)) {
-      plan_profile(profile, cutoffs(counted_from), &within, &mut plan);
+      plan_profile(checkout, profile, cutoffs(counted_from), &within, &mut plan);
     }
   }
 
@@ -808,7 +826,7 @@ pub fn plan_prune(
 pub(crate) fn checkout_dirs(root: &Path, checkouts: &[PathBuf]) -> HashSet<PathBuf> {
   checkouts
     .iter()
-    .map(|checkout| root.join("checkouts").join(checkout_target_name(checkout)))
+    .map(|checkout| root.join(CHECKOUTS_DIR_NAME).join(checkout_target_name(checkout)))
     .collect()
 }
 
@@ -842,18 +860,20 @@ pub fn plan_clear(root: &Path, held: Option<&HashSet<PathBuf>>) -> PrunePlan {
   for entry in entries_of(root) {
     let path = entry.path();
 
-    if name_of(&entry) == "checkouts" {
+    if name_of(&entry) == CHECKOUTS_DIR_NAME {
       let checkouts = entries_of(&path).into_iter().map(|checkout| checkout.path());
 
       plan.checkouts.extend(checkouts.filter(|checkout| holds_every_profile(held, checkout)));
     } else if profiles.contains(&path) {
-      if holds(held, &path) {
-        plan.cleared.extend(
-          entries_of(&path)
-            .iter()
-            .filter(|inside| !is_cargo_lock(&name_of(inside)))
-            .map(DirEntry::path),
-        );
+      clear_profile(&path, held, &mut plan);
+    } else if profiles.iter().any(|profile| profile.starts_with(&path)) {
+      // A target's folder stays, its profile directories cleared as any other.
+      for inside in entries_of(&path).iter().map(DirEntry::path) {
+        if profiles.contains(&inside) {
+          clear_profile(&inside, held, &mut plan);
+        } else {
+          plan.cleared.push(inside);
+        }
       }
     } else if name_of(&entry) != GATE_DIR_NAME {
       plan.cleared.push(path);
@@ -861,6 +881,20 @@ pub fn plan_clear(root: &Path, held: Option<&HashSet<PathBuf>>) -> PrunePlan {
   }
 
   plan.measured()
+}
+
+// Everything in the profile directory but Cargo's lock files, where the prune holds its lock.
+fn clear_profile(profile: &Path, held: Option<&HashSet<PathBuf>>, plan: &mut PrunePlan) {
+  if !holds(held, profile) {
+    return;
+  }
+
+  plan.cleared.extend(
+    entries_of(profile)
+      .iter()
+      .filter(|inside| !is_cargo_lock(&name_of(inside)))
+      .map(DirEntry::path),
+  );
 }
 
 /// Whether the disk the build directory stands on keeps access times, which the whole prune is judged by.
@@ -914,7 +948,10 @@ pub fn take_prune_locks(root: &Path) -> PruneLocks {
     _locks: Vec::new(),
   };
   // Each checkout builds in a directory of its own, so its profile directories carry locks of their own.
-  let checkouts = entries_of(&root.join("checkouts")).into_iter().filter(is_dir).map(|entry| entry.path());
+  let checkouts = entries_of(&root.join(CHECKOUTS_DIR_NAME))
+    .into_iter()
+    .filter(is_dir)
+    .map(|entry| entry.path());
   let profiles = profile_dirs(root).into_iter().chain(checkouts.flat_map(|dir| profile_dirs(&dir)));
 
   for profile in profiles {

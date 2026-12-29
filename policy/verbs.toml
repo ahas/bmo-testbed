@@ -696,6 +696,10 @@ trim_waits = "prune: the filesystem holding {path} was last trimmed {minutes} mi
 # A prune run with --when-due that is not due: {held} what the directory holds, {ceiling} its ceiling, {minutes}
 # since the last prune ended.
 not_due = "prune: {root} holds {held} of its ceiling {ceiling} and was last pruned {minutes} minutes ago, so no prune is due"
+# The incremental state held down before the rest: {count} and {size} what went, {limit} the idle checkouts' limit
+# and {names} the checkouts whose state went whole.
+superseded = "prune: {count} incremental sessions and locks a later session superseded {verb}, about {size}"
+idle = "prune: idle checkouts' incremental state over {limit}, {count} checkouts' {verb} ({names}), about {size}"
 # A placed machine's free disk, each machine's lines in turn (docs/deploy.md, 「The Cargo build directory」): {machine} its label, {floor}
 # the floor, {path} a path as the settings name it, {source} the filesystem holding it by its source (the drive
 # itself for a WSL drive mount), {free} its free space, {said} what `ssh` said, and {disks} the disks below the

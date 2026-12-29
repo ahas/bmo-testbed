@@ -12,9 +12,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::queue::try_flock;
 use bmo_testbed_core::release_target::mark_release_target;
+use bmo_testbed_suite::ceiling::Keepers;
 use bmo_testbed_suite::crates::{
   CHECKOUT_RECORD_NAME, CLOSE_MARK_NAME, DEPLOYMENT_MARK_NAME, checkout_target_name,
 };
+use bmo_testbed_suite::incremental::{IncrementalTrim, Trimmed};
 use bmo_testbed_suite::prune::{
   DAY_MS, HOUR_MS, PrunePlan, UnitFingerprint, plan_clear, read_fingerprint, take_prune_locks,
 };
@@ -818,4 +820,156 @@ fn a_prune_reads_units_kept_whole_under_their_package() {
 
   assert_eq!(gone, sorted(vec![folder(&alone), folder(&unnamed)]));
   assert!(folder(&recent_top).exists());
+}
+
+// A recorded cross build's unit, a crate of the checkout's own, long unread, in a named target's folder.
+#[test]
+fn a_named_targets_profile_directory_is_pruned_as_any_other_and_keeps_what_a_record_names() {
+  let scratch = tempfile::tempdir().unwrap();
+  let now = now();
+  let old = now - (PRUNE.older_than_days + 1) * DAY_MS;
+  let root = scratch.path().join("build");
+  let dir = root.join("checkouts").join(checkout_target_name(scratch.path()));
+  let profile = dir.join("x86_64-pc-windows-gnu/release");
+  let recorded = unit(&profile, 1, "own", old, &[]);
+  let left = unit(&profile, 2, "own", old, &[]);
+  let stale = profile.join("incremental/own-0abc/s-old-a-b/dep-graph.bin");
+
+  write(&stale, "", old);
+  write(&dir.join(CHECKOUT_RECORD_NAME), &scratch.path().to_string_lossy(), old);
+  write(
+    &dir.join(BUILT_UNITS_NAME),
+    &format!(
+      r#"{{"shape":{{"at":0,"wrapper":"","generation":"","places":{{"one":"x86_64-pc-windows-gnu/release:{}"}}}}}}"#,
+      recorded.hash
+    ),
+    old,
+  );
+  date_dirs(&profile, old);
+
+  let pruned = plan_prune(&root, now);
+
+  assert!(pruned.paths().contains(&library(&profile, &left).as_path()), "{pruned:?}");
+  assert!(!pruned.paths().contains(&library(&profile, &recorded).as_path()), "{pruned:?}");
+  assert!(pruned.incremental.iter().any(|path| stale.starts_with(path)), "{pruned:?}");
+}
+
+#[test]
+fn a_named_targets_folder_a_build_holds_stays_through_a_prune_and_a_clear() {
+  let scratch = tempfile::tempdir().unwrap();
+  let now = now();
+  let old = now - (PRUNE.older_than_days + 1) * DAY_MS;
+  let root = scratch.path().join("build");
+  let profile = root.join("x86_64-pc-windows-gnu/release");
+  let made = unit(&profile, 1, "left_behind", old, &[]);
+
+  date_dirs(&profile, old);
+
+  let building = try_flock(&profile.join(CARGO_BUILD_LOCK_NAME)).unwrap();
+  let locks = take_prune_locks(&root);
+  let pruned = bmo_testbed_suite::prune::plan_prune(
+    &root,
+    PRUNE.older_than_days * DAY_MS,
+    now,
+    PRUNE.incremental_hours * HOUR_MS,
+    &[],
+    Some(&locks.held),
+  );
+  let cleared = plan_clear(&root, Some(&locks.held));
+
+  for plan in [&pruned, &cleared] {
+    let library = library(&profile, &made);
+
+    assert!(!plan.paths().iter().any(|path| library.starts_with(path)), "{plan:?}");
+  }
+
+  drop(building);
+}
+
+// One crate's session, finished unless `working`, with its lock, all written at `at`.
+fn session(profile: &Path, krate: &str, time: &str, rest: &str, bytes: usize, at: i64) -> PathBuf {
+  let dir = profile.join("incremental").join(krate).join(format!("s-{time}-r-{rest}"));
+
+  write(&dir.join("dep-graph.bin"), &"x".repeat(bytes), at);
+  write(&profile.join("incremental").join(krate).join(format!("s-{time}-r.lock")), "", at);
+  date_dirs(&dir, at);
+  dir
+}
+
+fn trim(root: &Path, now: i64, idle_limit: u64, keepers: &Keepers) -> Trimmed {
+  IncrementalTrim {
+    root,
+    now,
+    idle_limit,
+    keepers,
+    passed: &[],
+  }
+  .run(true)
+}
+
+#[test]
+fn a_crate_keeps_its_latest_finished_session_and_lock_alone_and_one_a_build_holds_is_left() {
+  let scratch = tempfile::tempdir().unwrap();
+  let now = now();
+  let root = scratch.path().join("build");
+  let (free, busy) = (root.join("debug"), root.join("release"));
+
+  for profile in [&free, &busy] {
+    std::fs::create_dir_all(profile.join(".fingerprint")).unwrap();
+    // Base 36: `zz` is earlier than `100`, though it sorts after it.
+    session(profile, "own-1", "zz", "svh", 1, now);
+    session(profile, "own-1", "100", "svh", 1, now);
+    session(profile, "own-1", "101", "working", 1, now);
+    session(profile, "unfinished-1", "100", "working", 1, now);
+  }
+
+  let _building = try_flock(&busy.join(CARGO_BUILD_LOCK_NAME)).unwrap();
+  let trimmed = trim(&root, now, u64::MAX, &Keepers::default());
+
+  assert_eq!(names_in(&free.join("incremental/own-1")), ["s-100-r-svh", "s-100-r.lock"]);
+  assert_eq!(names_in(&free.join("incremental/unfinished-1")).len(), 2);
+  assert_eq!(names_in(&busy.join("incremental/own-1")).len(), 6);
+  assert_eq!(trimmed.superseded, 4);
+}
+
+#[test]
+fn idle_checkouts_give_up_incremental_state_down_to_the_limit_and_one_lately_written_keeps_its_own() {
+  let scratch = tempfile::tempdir().unwrap();
+  let now = now();
+  let idle_at = now - (PRUNE.incremental_idle_hours + 1) * HOUR_MS;
+  let root = scratch.path().join("build");
+  let checkout = |name: &str, at: i64| {
+    let dir = root.join("checkouts").join(name);
+    let profile = dir.join("debug");
+
+    std::fs::create_dir_all(profile.join(".fingerprint")).unwrap();
+    // A superseded session, whose removal must not make the checkout look lately built.
+    session(&profile, "own-1", "1", "svh", 4096, at - HOUR_MS);
+    session(&profile, "own-1", "2", "svh", 4096, at);
+    dir
+  };
+  let older = checkout("older", idle_at - HOUR_MS);
+  let newer = checkout("newer", idle_at);
+  let held = checkout("held", idle_at - 2 * HOUR_MS);
+  let deployment = checkout("deployment", idle_at - 3 * HOUR_MS);
+  let fresh = checkout("fresh", now);
+
+  write(&deployment.join(DEPLOYMENT_MARK_NAME), "", now);
+
+  let keepers = Keepers {
+    turns: HashSet::from([held.clone()]),
+    ..Keepers::default()
+  };
+  let kept = |dir: &Path| dir.join("debug/incremental").exists();
+  // Room for three of the four idle checkouts' one block each.
+  let trimmed = trim(&root, now, 3 * 4096, &keepers);
+
+  assert_eq!(trimmed.idle, ["older"]);
+  assert!(!kept(&older));
+  assert!([&newer, &held, &deployment, &fresh].into_iter().all(|dir| kept(dir)));
+
+  let trimmed = trim(&root, now, 0, &keepers);
+
+  assert_eq!(trimmed.idle, ["newer", "deployment"]);
+  assert!(kept(&held) && kept(&fresh));
 }

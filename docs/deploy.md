@@ -1556,6 +1556,8 @@ flowchart TD
     span, a deployment's checkout's spans counted back from its last deployment's build (below). A build
     leaves a unit behind each time a crate of the checkout changes, so without this a checkout's directory
     grows with every build it has made;
+  - incremental state superseded or idle, before anything else and whether or not the rest is due
+    (「Incremental state」 below);
   - incremental state unchanged for three hours, or `--incremental-older-than` hours, at the build root
     and in each live checkout's directory, a deployment's checkout's counted back the same way;
   - the directory of a checkout that no longer exists, a deployment's bench removed among them, since no
@@ -1577,7 +1579,8 @@ flowchart TD
   builds in its bench's directory. Such a directory is read only when its repository deploys, so the
   prune's rules judge it by their spans counted back from the mark's time instead of from now: what the
   last deployment's builds read or wrote stays however long ago that was, and what only earlier
-  deployments' builds left goes once the span before the mark has passed it.
+  deployments' builds left goes once the span before the mark has passed it. The idle limit on incremental
+  state takes from it all the same (「Incremental state」 below).
   - **A lock that moved leaves a crate's whole incremental directory behind.** A crate's incremental state
     stands in a directory named by the crate's hash, which changes whenever a package the crate is built
     from moves, a sibling's path package among them; Cargo opens a new directory for the new hash and
@@ -1591,7 +1594,7 @@ flowchart TD
 - **A close bench keeps what its last close built there.** A run in a close bench (`docs/boundary.md`, 「The
   close's benches」) writes a mark of its own into the checkout's directory under the build root at every Cargo
   command, and for the prune policy's span, three days, the rules judge that directory by their spans counted
-  back from the mark's time.
+  back from the mark's time. The idle limit on incremental state takes from it all the same.
 - **The same prune takes the deployments' build trees' target directories** that have outlived their
   span (「The releases」). It finds the deploy roots through the machine's registry of checkouts
   (`docs/suite.md`, 「The dependents of a major change」): each checkout's declaration names its deploy
@@ -1599,12 +1602,27 @@ flowchart TD
   passed over; a checkout whose declaration does not read or deploys nothing names no deploy root. The
   removal is the guarded one (「What it refuses」), and `--all` and the spans of the build root do not
   change it.
+- **A profile directory stands in the build directory or in a named target's folder there,** as
+  `<target>/<profile>`, and in each checkout's directory the same way. The prune reads both, and `--all`
+  clears a target's folder as it does a profile directory, leaving its locks and what a build holds.
+- **Incremental state is held down by every prune but `--all`,** a timed one that is not due among them,
+  holding Cargo's build lock of the one profile directory it removes from and passing over one a build holds:
+  - a crate keeps its latest finished session and that session's lock alone; a crate with no finished
+    session is left as it stands;
+  - the checkouts none of whose sessions changed for an hour keep 20 GB of incremental state together (the
+    prune policy's). While they hold more, a checkout's state goes whole: the working checkouts' first, then
+    those that passed a check lately, then the close benches', the deployments' checkouts' last, each
+    kind's longest unchanged first;
+  - nothing goes from the directory a running deployment builds in, and no idle state of a checkout whose
+    command holds or waits for a seat of the machine's turn, whose close stands in a close line or whose
+    built program is running;
+  - the limit is each build directory's own, so each machine holds its own.
 - **A timed prune runs only where one is due.** The timer runs `prune --when-due`, which first reads what the
   directory holds against its ceiling and when the last prune ended, and prunes only where the directory
   holds more than its ceiling, the deployments' checkouts more than theirs where the machine sets one, or
   the last prune ended at least the prune policy's span ago, two hours. Otherwise it says on one line what
-  the directory holds of its ceiling and how long ago it was last pruned, takes no lock, removes nothing,
-  trims nothing and reads no placed machine.
+  the directory holds of its ceiling and how long ago it was last pruned, removes nothing but the
+  incremental state above, trims nothing and reads no placed machine.
   - **It is what bounds the directory between two whole prunes.** A day of many checkouts building at once
     fills the directory by gigabytes a minute, so a prune spaced hours apart would let it stand over its
     ceiling by as much as the disk has free. Read every five minutes, the directory stands over its ceiling
@@ -1612,7 +1630,8 @@ flowchart TD
     still run at least every two hours.
   - **Reading what the directory holds costs a walk of it,** seconds on a directory of a hundred gigabytes,
     with no lock held and at the slice's idle priority, so no build waits on it. Only a prune that is due
-    takes Cargo's build locks, which a build waits on while the prune holds them.
+    takes Cargo's build locks all together, which a build waits on while the prune holds them; the incremental
+    pass takes one profile directory's lock at a time, and only to remove from it.
   - **When the last prune ended is the modification time of a mark** the prune writes at the build root once
     it has pruned, a dry run excepted, whether timed or run by hand. A build root holding no mark is due.
 - **The filesystem is trimmed after a prune that is not a dry run where its last trim is old enough,** by the
@@ -1771,7 +1790,8 @@ flowchart TD
 - A path whose free space does not read is said on a line. A machine that cannot be reached is said on
   one line, and its disk is not read. A dry run reads and says the free space, sends nothing and leaves
   the mark as it stands.
-- **What it says:** how many units, incremental directories, loose files, checkout target directories and
+- **What it says:** first, where it took any, how many superseded incremental sessions and locks it removed
+  and which idle checkouts' incremental state, each with about how much disk; then how many units, incremental directories, loose files, checkout target directories and
   stray checkout `target/` directories it removed, about how much disk they held, the disk's free space
   before and after; then the ceiling and how it was computed, what the directory holds against it, and
   where it is over, how far, what each rule of the enforcement removed and about how much disk, what the

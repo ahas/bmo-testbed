@@ -722,6 +722,9 @@ bmo-testbed prune --all
   profile directory whose build lock a build holds and waiting for none, and removes the target directory of
   every deployment's build tree whose last deployment is three days old (`docs/deploy.md`, 「The
   releases」). Exits 2 for a unit span of a day or less or a disk that keeps no access times.
+- First, unless `--all` is given, takes the incremental sessions a later one superseded and holds the idle
+  checkouts' incremental state to its limit (`docs/deploy.md`, 「The Cargo build directory」); a dry run says
+  what it would take.
 - Then, while the directory holds more than its ceiling, `BMO_CARGO_TARGET_CEILING_GB` held to what its
   filesystem can hold, removes the rebuildable output its rules name by least recent read until it holds no
   more, and sends `cargo-target-over-ceiling` where it stays over, once as it comes to stand over and again
@@ -741,7 +744,8 @@ bmo-testbed prune --all
   (`docs/deploy.md`, 「The Cargo build directory」).
 - Given `--when-due`, as its timer runs it, prunes only where the directory holds more than its ceiling, the
   deployments' checkouts more than theirs, or its last prune ended two hours ago or more, and otherwise says
-  on one line what it holds of its ceiling and ends with 0, having removed, trimmed and read nothing more
+  on one line what it holds of its ceiling and ends with 0, having removed nothing but that incremental
+  state, and trimmed and read nothing more
   (`docs/deploy.md`, 「The Cargo build directory」).
 
 ### `full`

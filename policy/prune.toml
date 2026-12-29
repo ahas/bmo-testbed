@@ -14,6 +14,12 @@ relatime_days = 1
 # session is written as its build ends and never again, so its modification time says when it was made.
 incremental_hours = 3
 
+# How long a checkout's incremental state must have stood unchanged for the checkout to count as idle, in hours,
+# and the most the idle checkouts of one build directory keep of it together, in gigabytes of a thousand million
+# bytes (docs/deploy.md, 「The Cargo build directory」).
+incremental_idle_hours = 1
+incremental_idle_gigabytes = 20
+
 # How long a unit of a checkout's own crates that no record names is left alone after it was built, in
 # hours: a build that failed leaves such units, and its harness mends it and builds again within that.
 own_grace_hours = 12

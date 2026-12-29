@@ -207,25 +207,24 @@ impl Keepers {
       return Some((profile.clone(), HeldBy::BuildLock));
     }
 
-    let dir = &candidate.dir;
+    self.holder_of(&candidate.dir).map(|by| (candidate.dir.clone(), by))
+  }
 
+  /// What keeps the directory under the build root's `checkouts/` apart from its build locks.
+  pub(crate) fn holder_of(&self, dir: &Path) -> Option<HeldBy> {
     if self.deploying.contains(dir) {
-      return Some((dir.clone(), HeldBy::Deployment));
+      return Some(HeldBy::Deployment);
     }
 
     if self.turns.contains(dir) {
-      return Some((dir.clone(), HeldBy::Turn));
+      return Some(HeldBy::Turn);
     }
 
     if self.closing.contains(dir) {
-      return Some((dir.clone(), HeldBy::CloseLine));
+      return Some(HeldBy::CloseLine);
     }
 
-    self
-      .running
-      .iter()
-      .any(|exe| exe.starts_with(dir))
-      .then(|| (dir.clone(), HeldBy::Program))
+    self.running.iter().any(|exe| exe.starts_with(dir)).then_some(HeldBy::Program)
   }
 }
 
@@ -391,8 +390,8 @@ impl Rule for SharedUnits {
 }
 
 /// What a live checkout's directory is to the enforcement, in the order it takes from them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Kind {
   Working,
   /// A working checkout that passed a check lately, so it may be waiting to land.
   Passed,
@@ -403,13 +402,13 @@ enum Kind {
 
 // How the live checkouts' directories are told apart at `now`, `passed` the directories of those that passed a
 // check lately.
-struct Kinds {
-  now: i64,
-  passed: HashSet<PathBuf>,
+pub(crate) struct Kinds {
+  pub now: i64,
+  pub passed: HashSet<PathBuf>,
 }
 
 impl Kinds {
-  fn of(&self, dir: &Path) -> Kind {
+  pub(crate) fn of(&self, dir: &Path) -> Kind {
     if is_deployment_checkout(dir, self.now) {
       Kind::Deployment
     } else if close_built_at(dir, self.now).is_some() {

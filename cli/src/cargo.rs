@@ -31,6 +31,7 @@ use bmo_testbed_suite::ceiling::{Ceiling, CeilingPlan, CeilingSetting, Enforceme
 use bmo_testbed_suite::crates::cargo_target_root;
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use bmo_testbed_suite::fence::{LiveFence, fence_run};
+use bmo_testbed_suite::incremental::IncrementalTrim;
 use bmo_testbed_suite::prune::{
   DAY_MS, HOUR_MS, MINUTE_MS, OVER_SENT_MARK_NAME, PLACED_LOW_SENT_MARK_NAME, PRUNED_MARK_NAME, PrunePlan,
   TRIMMED_MARK_NAME, directory_bytes, disk_free_bytes, keeps_access_times, mark, marked_at, placed_floor,
@@ -648,6 +649,86 @@ pub fn not_due(args: &PruneArgs, root: &Path, ceiling: CeilingAsk<'_>, now: i64)
   })
 }
 
+// The incremental state held down (docs/deploy.md, 「The Cargo build directory」): what it says, nothing where it
+// took nothing. A clear takes none, and a prune that is to be refused removes nothing.
+fn trim_incremental(args: &PruneArgs, root: &Path, deployments: &Deployments, now: i64) -> Vec<String> {
+  if args.all || !root.exists() || spans_refused(args).is_some() || !keeps_access_times(root) {
+    return Vec::new();
+  }
+
+  let said = &VERBS.prune;
+  let verb = if args.dry_run { &said.dry } else { &said.removed };
+  let keepers = Keepers::read(root, &process_env(), &data_root(), None, &deployments.building());
+  let idle_limit = PRUNE.incremental_idle_gigabytes.saturating_mul(1_000_000_000);
+  let trimmed = IncrementalTrim {
+    root,
+    now,
+    idle_limit,
+    keepers: &keepers,
+    passed: &passed_lately(now),
+  }
+  .run(!args.dry_run);
+  let mut lines = Vec::new();
+
+  if trimmed.superseded > 0 {
+    lines.push(fill_marks(
+      &said.superseded,
+      &[
+        ("count", &trimmed.superseded.to_string()),
+        ("verb", verb),
+        ("size", &gigabytes(trimmed.superseded_bytes)),
+      ],
+    ));
+  }
+
+  if !trimmed.idle.is_empty() {
+    lines.push(fill_marks(
+      &said.idle,
+      &[
+        ("limit", &gigabytes(idle_limit)),
+        ("count", &trimmed.idle.len().to_string()),
+        ("verb", verb),
+        ("names", &trimmed.idle.join(", ")),
+        ("size", &gigabytes(trimmed.idle_bytes)),
+      ],
+    ));
+  }
+
+  lines
+}
+
+/// What every run of `prune` does at `now` before it is asked whether the rest is due, which `not_due` then
+/// answers: the incremental state of the build directory at `root` held down, and what it says of that.
+pub fn trim_then_not_due(
+  args: &PruneArgs,
+  root: &Path,
+  deployments: &Deployments,
+  ceiling: CeilingAsk<'_>,
+  now: i64,
+) -> (Vec<String>, Option<String>) {
+  (trim_incremental(args, root, deployments, now), not_due(args, root, ceiling, now))
+}
+
+fn spans(args: &PruneArgs) -> (f64, f64) {
+  (
+    args.older_than.unwrap_or(PRUNE.older_than_days as f64),
+    args.incremental_older_than.unwrap_or(PRUNE.incremental_hours as f64),
+  )
+}
+
+// Why the spans `args` names are refused, where they are.
+fn spans_refused(args: &PruneArgs) -> Option<String> {
+  let said = &VERBS.prune;
+  let (days, hours) = spans(args);
+
+  if !hours.is_finite() || hours <= 0.0 {
+    return Some(said.no_hours.clone());
+  }
+
+  (!days.is_finite() || days <= PRUNE.relatime_days as f64)
+    .then(|| fill_marks(&said.too_short, &[("days", &PRUNE.relatime_days.to_string())]))
+}
+
 /// `prune` over the build directory at `root`, its ceiling set to `ceiling`, and the build trees of `deployments`,
 /// then, unless it was a dry run, its mark written and the filesystem holding `root` trimmed with the command `trim`
 /// where its trim is due: what it says and the code it ends with.
@@ -659,23 +740,15 @@ pub fn prune_in(
   ceiling: CeilingAsk<'_>,
   hook: &Hook,
 ) -> Said {
-  let said = &VERBS.prune;
-  let refused = |line: String| Said {
-    err: vec![line],
-    code: REFUSED_EXIT_CODE,
-    ..Said::default()
-  };
-  let days = args.older_than.unwrap_or(PRUNE.older_than_days as f64);
-  let hours = args.incremental_older_than.unwrap_or(PRUNE.incremental_hours as f64);
-
-  if !hours.is_finite() || hours <= 0.0 {
-    return refused(said.no_hours.clone());
+  if let Some(line) = spans_refused(args) {
+    return Said {
+      err: vec![line],
+      code: REFUSED_EXIT_CODE,
+      ..Said::default()
+    };
   }
 
-  if !days.is_finite() || days <= PRUNE.relatime_days as f64 {
-    return refused(fill_marks(&said.too_short, &[("days", &PRUNE.relatime_days.to_string())]));
-  }
-
+  let (days, hours) = spans(args);
   let mut answer = prune_shared(args, root, (days, hours), ceiling, deployments, hook);
 
   if answer.code == REFUSED_EXIT_CODE {
@@ -821,16 +894,6 @@ pub fn prune(args: &PruneArgs) -> u8 {
   let root = cargo_target_root();
   let ceiling = CeilingAsk::of(&env, &root);
 
-  if let Some(line) = not_due(args, &root, ceiling, now_ms()) {
-    forget_sent(&root.join(OVER_SENT_MARK_NAME));
-
-    return Said {
-      out: vec![line],
-      ..Said::default()
-    }
-    .print();
-  }
-
   // Every placed machine's disk is pruned too where the settings name one, under the home `HOME` names there;
   // a prune that cannot name it refuses before it removes anything.
   let machine = if args.all {
@@ -854,7 +917,22 @@ pub fn prune(args: &PruneArgs) -> u8 {
   };
   let deployments = Deployments::of_registry(&registry, &env);
   let hook = Hook::of(repo.as_ref(), &env);
+  let (mut trimmed, waits) = trim_then_not_due(args, &root, &deployments, ceiling, now_ms());
+
+  if let Some(line) = waits {
+    forget_sent(&root.join(OVER_SENT_MARK_NAME));
+    trimmed.push(line);
+
+    return Said {
+      out: trimmed,
+      ..Said::default()
+    }
+    .print();
+  }
+
   let mut answer = prune_in(args, &root, &deployments, &PRUNE.trim_command, ceiling, &hook);
+
+  answer.out.splice(0..0, trimmed);
 
   if let Some(placed) = &machine {
     answer.out.extend(prune_machines(&placed.machines, &root, args.dry_run, &hook));
