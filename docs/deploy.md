@@ -1664,7 +1664,9 @@ flowchart TD
   holds more than its ceiling, the deployments' checkouts more than theirs where the machine sets one, or
   the last prune ended at least the prune policy's span ago, two hours. Otherwise it says on one line what
   the directory holds of its ceiling and how long ago it was last pruned, removes nothing but the
-  incremental state above, trims nothing and reads no placed machine.
+  incremental state above.
+  - **It keeps to this machine.** Due or not, it trims nothing and reaches no placed machine, so neither a long
+    trim nor a machine that does not answer holds back the next one.
   - **It is what bounds the directory between two whole prunes.** A day of many checkouts building at once
     fills the directory by gigabytes a minute, so a prune spaced hours apart would let it stand over its
     ceiling by as much as the disk has free. Read every five minutes, the directory stands over its ceiling
@@ -1676,12 +1678,11 @@ flowchart TD
     pass takes one profile directory's lock at a time, and only to remove from it.
   - **When the last prune ended is the modification time of a mark** the prune writes at the build root once
     it has pruned, a dry run excepted, whether timed or run by hand. A build root holding no mark is due.
-- **The filesystem is trimmed after a prune that is not a dry run where its last trim is old enough,** by the
-  prune itself and not by its timer: where the prune policy's trim span, two hours, has passed since the last
+- **The filesystem is trimmed after a prune run by hand that is not a dry run where its last trim is old
+  enough:** where the prune policy's trim span, two hours, has passed since the last
   trim began, or no trim is recorded, and after every `--all`. Otherwise the prune says on one line when the
-  filesystem was last trimmed. A trim takes every free block of the filesystem, whatever freed it, so a trim
-  every two hours gives back what every prune between freed, while a prune every few minutes never waits out
-  a trim that runs for minutes on a large disk. When the last trim began is the modification time of a
+  filesystem was last trimmed. A trim takes every free block of the filesystem, whatever freed it, so one
+  trim gives back what every prune before it freed. When the last trim began is the modification time of a
   second mark at the build root, written as the trim command starts, so a trim that failed is tried again at
   the same span. Once the removals are done and the build locks let go, the prune runs the prune policy's
   trim command, which runs `fstrim` through `sudo`, on the build root, and the free blocks of the filesystem
@@ -1689,20 +1690,23 @@ flowchart TD
   the disk file then shrinks on the host drive. Without the trim, the blocks a prune frees stay allocated
   in the disk file, so the host drive does not get them back.
   - **It belongs to the verb** because only the verb knows when its removals are done and says what came of
-    them. A placed machine's prune is the same verb on the same timer, so it trims its own disk too.
+    them.
   - **The trim needs root,** so it goes through `sudo` with no password prompt. Where `sudo` refuses, or the
     disk takes no trim, the prune says what was said on a line and sends a `disk-trim-failed` event naming
     the build root (`docs/boundary.md`, 「Events」); the prune's outcome does not change.
   - **A disk that has gone long untrimmed can take minutes,** and the prune waits for the trim to end.
+  - **One trim runs at a time.** The trim holds a lock on a file at the build root, handed to the trim command
+    as its standard input, so it stays held until the command ends even where the prune is killed first. A
+    prune finding it held says so and starts none, `--all` included, and a clear leaves the file standing.
   - A dry run, a refused prune and a build root that does not exist trim nothing.
 - **A lock a build holds is not waited for.** The prune asks for each lock once, says on a line which profile
   directory a build holds, and leaves it, and a checkout's directory holding it, to a later prune. A prune
   waiting on one lock while it held others would stall every build that needs those.
 - **`--dry-run`** says what it would remove, the build trees' target directories and what enforcing the
   ceiling would take with it, and trims nothing; it plans as though it held every build lock;
-  **`--all`** clears the whole directory but Cargo's lock files, what a build holds the lock over and the
-  compile cache's `compile-cache/`, which running builds compile through, run by hand only, and trims after
-  it.
+  **`--all`**, run by hand only, clears the whole directory but Cargo's lock files, what a build holds the lock
+  over, the trim's lock file and the compile cache's `compile-cache/`, which running builds compile through,
+  and trims after it.
 - **Its ceiling is a setting of the machine:** `BMO_CARGO_TARGET_CEILING_GB`, in gigabytes of a thousand
   million bytes, and 240 where the environment names no positive whole number (the prune policy's). The
   timed prune reads it from `env/testbed.env` as it reads the hook (below).
@@ -1725,8 +1729,8 @@ flowchart TD
     floor laid at its build root (below) and the prune policy's margin, 30 GB, so a prune there does not stop at
     the floor the machine placing runs on it asks for. A build root holding no floor keeps the 50 GB.
 - **The placement floor is laid at each placed machine's build root,** in `.placed-disk-floor`, in bytes, by each
-  whole prune of the machine that places on it, dry runs excepted, since that machine's timed prune cannot read
-  the settings here. **That machine's prune is also started at once, `bmo-cargo-prune.service`, where its build
+  prune run by hand on the machine that places on it, dry runs excepted, since that machine's timed prune cannot
+  read the settings here. **That machine's prune is also started at once, `bmo-cargo-prune.service`, where its build
   disk is seen below the floor,** by a placed run's reading, the reading a waiting run makes when looking to move there and this machine's prune: once
   as the disk comes below, again each due span it stays below, and not for another disk the settings name, which
   the prune frees nothing on directly.
@@ -1800,12 +1804,12 @@ flowchart TD
   stands by default. Its ceiling is that machine's own, the `BMO_CARGO_TARGET_CEILING_GB` its own
   `env/testbed.env` names, held to the filesystem there, as its build root is its own. Its events,
   `cargo-target-over-ceiling` among them, go to that machine's own hook,
-  or its own journal where it has none. The placing machine's prune takes away the benches there whose places
-  stand nowhere here, so this prune finds those checkouts gone and, with them, whole build directories
+  or its own journal where it has none. The placing machine's prune, run by hand, takes away the benches there whose
+  places stand nowhere here, so this prune finds those checkouts gone and, with them, whole build directories
   rather than units (`docs/boundary.md`, 「The placed machine」).
-- **Every placed machine's benches are swept and its free disk read here after every prune,** all machines at
-  once, where the settings name any, the sweep first so the reading follows what it freed; one that cannot be
-  reached keeps the others from nothing. A `--dry-run` sweeps nothing.
+- **Every placed machine's benches are swept and its free disk read here after every prune run by hand,** all
+  machines at once, where the settings name any, the sweep first so the reading follows what it freed; one that
+  cannot be reached keeps the others from nothing. A `--dry-run` sweeps nothing.
   For the reading, `findmnt`, through one `ssh` command, reads the filesystem holding that machine's build
   root and each path in the settings' `disk_paths`: its source and its free space.
 - **A machine on a virtual disk is warned by its host drive.** Where the machine's disk is a virtual one

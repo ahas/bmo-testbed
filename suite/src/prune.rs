@@ -45,6 +45,9 @@ pub const PRUNED_MARK_NAME: &str = ".prune-ended";
 /// The mark at the build root whose modification time says when the last trim of its filesystem began.
 pub const TRIMMED_MARK_NAME: &str = ".trim-began";
 
+/// The file at the build root a trim holds locked while it runs, so no second one starts.
+pub const TRIM_LOCK_NAME: &str = ".trim-lock";
+
 /// The mark at the build root whose modification time says when `cargo-target-over-ceiling` last went out for it,
 /// standing only while the directory stays over its ceiling.
 pub const OVER_SENT_MARK_NAME: &str = ".over-ceiling-sent";
@@ -888,7 +891,7 @@ pub fn plan_clear(root: &Path, held: Option<&HashSet<PathBuf>>) -> PrunePlan {
           plan.cleared.push(inside);
         }
       }
-    } else if name_of(&entry) != GATE_DIR_NAME {
+    } else if ![GATE_DIR_NAME, TRIM_LOCK_NAME].contains(&name_of(&entry).as_str()) {
       plan.cleared.push(path);
     }
   }

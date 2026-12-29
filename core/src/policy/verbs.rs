@@ -256,6 +256,7 @@ pub struct PruneWords {
   pub trim_failed: String,
   pub trim_failed_summary: String,
   pub trim_waits: String,
+  pub trim_running: String,
   pub not_due: String,
   pub superseded: String,
   pub idle: String,

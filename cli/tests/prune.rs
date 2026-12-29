@@ -10,7 +10,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use bmo_testbed_cli::cargo::{CeilingAsk, Deployments, not_due, prune_in, trim_then_not_due};
+use bmo_testbed_cli::cargo::{
+  CeilingAsk, Deployments, not_due, prune_in, trim_then_not_due, trim_when_due,
+};
 use bmo_testbed_cli::words::{PruneArgs, Verb, read};
 use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::policy::fill_marks;
@@ -22,11 +24,13 @@ use bmo_testbed_deploy::expansion::{build_target, expansion_tree};
 use bmo_testbed_deploy::progress::{DeployRun, DeployStart, Outcome, begin_deploy};
 use bmo_testbed_suite::ceiling::CeilingSetting;
 use bmo_testbed_suite::crates::{CHECKOUT_RECORD_NAME, checkout_target_name};
-use bmo_testbed_suite::prune::{HOUR_MS, OVER_SENT_MARK_NAME, PLACED_FLOOR_NAME, PRUNED_MARK_NAME, mark};
+use bmo_testbed_suite::prune::{
+  HOUR_MS, OVER_SENT_MARK_NAME, PLACED_FLOOR_NAME, PRUNED_MARK_NAME, TRIMMED_MARK_NAME, mark, marked_at,
+};
 use bmo_testbed_suite::superseded::CARGO_BUILD_LOCK_NAME;
 use serde_json::Value;
 
-use crate::stand::install;
+use crate::stand::{install, until};
 
 fn prune_words(given: &[&str]) -> Result<PruneArgs, clap::Error> {
   let words = ["bmo-testbed", "prune"].iter().chain(given).map(OsString::from);
@@ -646,4 +650,93 @@ fn a_timed_prune_that_is_not_due_still_takes_superseded_sessions_unless_it_only_
 
   assert_eq!((said.len(), waits.is_some()), (1, true));
   assert!(!krate.join("s-1-r-svh").exists() && krate.join("s-2-r-svh").exists());
+}
+
+// Lets the stand-in trim end as it is dropped, so a failed assertion leaves no thread waiting on it.
+struct Release(PathBuf);
+
+impl Drop for Release {
+  fn drop(&mut self) {
+    std::fs::write(&self.0, "").unwrap();
+  }
+}
+
+// A trim that records its call into `calls` under `dir`, then ends once `release` stands there.
+fn long_trim(dir: &Path) -> Vec<String> {
+  let at = dir.join("long-trim");
+
+  install(
+    &format!(
+      "#!/bin/sh\necho \"$1\" >> '{calls}'\nfor _ in $(seq 600); do\n  [ -e '{release}' ] && break\n  sleep 0.05\ndone\necho done\n",
+      calls = dir.join("calls").display(),
+      release = dir.join("release").display(),
+    ),
+    &at,
+  );
+
+  vec![at.to_string_lossy().into_owned()]
+}
+
+// The last trim's mark set back past its span, so only the lock keeps a second trim from starting.
+fn age_trim_mark(root: &Path) -> Option<i64> {
+  let marked = root.join(TRIMMED_MARK_NAME);
+  let past = Duration::from_millis((2 * PRUNE.trim_hours * HOUR_MS) as u64);
+
+  std::fs::File::create(&marked).unwrap().set_modified(SystemTime::now() - past).unwrap();
+  marked_at(&marked)
+}
+
+#[test]
+fn while_a_long_trim_runs_timed_prunes_go_on_and_no_second_trim_starts() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().join("target");
+  let trim = long_trim(dir.path());
+  let calls = || std::fs::read_to_string(dir.path().join("calls")).unwrap_or_default().lines().count();
+  let prune = |given: &[&str], ceiling| {
+    prune_in(&prune_words(given).unwrap(), &root, &Deployments::default(), &trim, ceiling, &no_hook())
+  };
+  let timed_prune_removes_a_unit = |name: &str| {
+    let unit = built_unit(&root.join("debug"), name);
+
+    assert_eq!(prune(&["--when-due"], no_room()).code, 0);
+    assert!(!unit.exists(), "{}", unit.display());
+  };
+  let running = fill_marks(&VERBS.prune.trim_running, &[("path", &root.to_string_lossy())]);
+
+  std::fs::create_dir_all(&root).unwrap();
+
+  std::thread::scope(|scope| {
+    let release = Release(dir.path().join("release"));
+    let first = scope.spawn(|| prune(&[], policy_ceiling()));
+
+    until("the trim to start", || calls() == 1, Duration::from_secs(20));
+
+    let marked = age_trim_mark(&root);
+
+    timed_prune_removes_a_unit("first");
+    timed_prune_removes_a_unit("second");
+
+    let second =
+      trim_when_due(&prune_words(&[]).unwrap(), &root, &trim, &no_hook()).expect("a line on the trim");
+
+    assert_eq!(second, running);
+    assert_eq!(marked_at(&root.join(TRIMMED_MARK_NAME)), marked);
+    assert_eq!(prune(&["--all"], policy_ceiling()).out.last(), Some(&running));
+    assert_eq!(calls(), 1);
+
+    drop(release);
+
+    let first = first.join().unwrap();
+
+    assert_eq!(first.code, 0);
+    assert_eq!(
+      first.out.last().unwrap(),
+      &fill_marks(&VERBS.prune.trimmed, &[("path", &root.to_string_lossy()), ("said", "done")])
+    );
+  });
+
+  age_trim_mark(&root);
+  timed_prune_removes_a_unit("third");
+
+  assert_eq!(calls(), 1, "a timed prune trims nothing even where a trim is due");
 }

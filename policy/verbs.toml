@@ -283,7 +283,8 @@ the target directory of every deployment's build tree last deployed more than {b
 ago (docs/deploy.md).
 
 --when-due                prunes only where the directory stands over its ceiling or its last
-                          prune ended {due_hours} hours ago or more, as its timer runs it
+                          prune ended {due_hours} hours ago or more, trimming no filesystem and
+                          reaching no placed machine, as its timer runs it
 --dry-run                 says what it would remove and removes nothing
 --older-than              days a unit no build read is kept, more than one (default {days})
 --incremental-older-than  hours unchanged incremental state is kept (default {hours})
@@ -718,6 +719,8 @@ trim_failed_summary = "The filesystem holding the shared Cargo build directory {
 # The trim held to its span (docs/deploy.md, 「The Cargo build directory」): {minutes} since the last trim began,
 # {hours} the span.
 trim_waits = "prune: the filesystem holding {path} was last trimmed {minutes} minutes ago, so it is trimmed again once {hours} hours have passed"
+# A trim asked while another holds the trim lock at {path}, the build root.
+trim_running = "prune: the filesystem holding {path} is being trimmed already, so no second trim starts"
 # A prune run with --when-due that is not due: {held} what the directory holds, {ceiling} its ceiling, {minutes}
 # since the last prune ended.
 not_due = "prune: {root} holds {held} of its ceiling {ceiling} and was last pruned {minutes} minutes ago, so no prune is due"

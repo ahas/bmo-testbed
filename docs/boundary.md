@@ -822,12 +822,14 @@ bmo-testbed prune --all
   more, and sends `cargo-target-over-ceiling` where it stays over, once as it comes to stand over and again
   only every two hours it stays over (`docs/deploy.md`, 「The Cargo build directory」); a dry run says what
   it would remove and how far over the directory stands, and `--all` enforces nothing.
-- Then, where its last trim began two hours ago or more, none is recorded or it ran with `--all`, trims the
-  filesystem holding the build directory with the prune policy's trim command, so the blocks it freed go back
+- Then, unless `--when-due` is given, where its last trim began two hours ago or more, none is recorded or it
+  ran with `--all`, trims the filesystem
+  holding the build directory with the prune policy's trim command, so the blocks it freed go back
   to the drive a virtual disk stands on, and sends `disk-trim-failed` where the trim does not run
-  (`docs/deploy.md`, 「The Cargo build directory」); a dry run trims nothing.
-- Then, on every placed machine the settings name at once, sweeps its superseded benches and reads its free disk,
-  the host drive a virtual disk stands on among it, and says each machine's lines in the settings' order; it sends
+  (`docs/deploy.md`, 「The Cargo build directory」). One trim runs at a time: while one does, a prune that would
+  trim says so instead. A dry run trims nothing.
+- Then, unless `--when-due` is given, on every placed machine the settings name at once, sweeps its superseded
+  benches and reads its free disk, the host drive a virtual disk stands on among it, and says each machine's lines in the settings' order; it sends
   `placed-disk-low` for a machine where a disk there stands below its floor, once as one comes to stand below and
   again only every two hours one stays below (「The placed machine」). A machine that cannot be reached is said
   so and keeps the others from nothing. A dry run sweeps nothing, and `--all` neither sweeps nor reads. Where it
@@ -837,8 +839,8 @@ bmo-testbed prune --all
 - Given `--when-due`, as its timer runs it, prunes only where the directory holds more than its ceiling, the
   deployments' checkouts more than theirs, or its last prune ended two hours ago or more, and otherwise says
   on one line what it holds of its ceiling and ends with 0, having removed nothing but that incremental
-  state, and trimmed and read nothing more
-  (`docs/deploy.md`, 「The Cargo build directory」).
+  state. With it the prune keeps to this machine: it trims nothing, reads no placement settings and reaches no
+  placed machine (`docs/deploy.md`, 「The Cargo build directory」).
 
 ### `full`
 
@@ -1987,8 +1989,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   for a removed bench is then the directory of a checkout that no longer exists, which its prune takes
   away (`docs/deploy.md`, 「The Cargo build directory」).
 - **A placed machine's superseded benches go at this machine's prune, and when its disk turns a run away.**
-  A run does not wait for the sweep. Each time the caller's `prune` is due (not on `--dry-run` or with
-  `--all`), and once before the caller passes a run on for a disk there reading below the settings' free floor (「Placement」), the caller sweeps the bench roots there: every tree
+  A run does not wait for the sweep. Each time the caller's `prune` runs without `--when-due` (not on
+  `--dry-run` or with `--all`), and once before the caller passes a run on for a disk there reading below the settings' free floor (「Placement」), the caller sweeps the
+  bench roots there: every tree
   under the runs' bench root, or under one repository's folder of the deployments', standing at a place this
   machine lays trees at whose counterpart no longer stands here is taken away, the trees it took said on a
   line. A slot of the close benches goes whole, and only where none of the repositories under it stands here

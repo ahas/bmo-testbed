@@ -67,12 +67,12 @@ deployment_ceiling_gigabytes = 0
 due_hours = 2
 
 # How long after the last trim began the prune trims its filesystem again, in hours: a trim takes every free
-# block whatever freed it, and runs for minutes on a large disk, so the frequent prunes share one.
+# block whatever freed it, and runs for minutes on a large disk, so prunes close together share one.
 trim_hours = 2
 
 
-# The trim run once a prune that is not a dry run is done, the build root handed to it as its last word
-# (docs/deploy.md, 「The Cargo build directory」): fstrim needs root, and `-n` keeps sudo from waiting on a
+# The trim run once a prune that is neither a dry run nor run with `--when-due` is done, the build root handed
+# to it as its last word (docs/deploy.md, 「The Cargo build directory」): fstrim needs root, and `-n` keeps sudo from waiting on a
 # password a timer cannot give.
 trim_command = ["sudo", "-n", "fstrim", "--verbose"]
 

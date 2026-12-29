@@ -8,6 +8,7 @@
 //! the enforcement and the locks are the suite crate's; this is the verbs' side of them.
 
 use std::collections::HashSet;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -19,7 +20,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
-use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_core::queue::{now_ms, try_flock};
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::deployment::DeployPlaces;
@@ -35,8 +36,8 @@ use bmo_testbed_suite::fence::{LiveFence, fence_run};
 use bmo_testbed_suite::incremental::IncrementalTrim;
 use bmo_testbed_suite::prune::{
   DAY_MS, HOUR_MS, MINUTE_MS, OVER_SENT_MARK_NAME, PLACED_LOW_SENT_MARK_NAME, PRUNED_MARK_NAME, PrunePlan,
-  TRIMMED_MARK_NAME, directory_bytes, disk_free_bytes, keeps_access_times, mark, marked_at, placed_floor,
-  plan_clear, plan_prune, take_prune_locks,
+  TRIM_LOCK_NAME, TRIMMED_MARK_NAME, directory_bytes, disk_free_bytes, keeps_access_times, mark, marked_at,
+  placed_floor, plan_clear, plan_prune, take_prune_locks,
 };
 use serde_json::json;
 
@@ -567,12 +568,13 @@ fn prune_build_targets(args: &PruneArgs, deployments: &Deployments, now: i64) ->
 
 /// The filesystem holding `root` trimmed with the command `trim`, `root` handed as its last word (docs/deploy.md,
 /// 「The Cargo build directory」): the line saying what the command said, and, where it did not run or failed, a
-/// `disk-trim-failed` event to the hook; nothing where `trim` names no command.
-pub fn trim_filesystem(root: &Path, trim: &[String], hook: &Hook) -> Option<String> {
+/// `disk-trim-failed` event to the hook; nothing where `trim` names no command. The command takes `lock` as its
+/// standard input, so the lock stays held until the trim ends, even where this process dies first.
+fn trim_filesystem(root: &Path, trim: &[String], lock: File, hook: &Hook) -> Option<String> {
   let said = &VERBS.prune;
   let shown = root.to_string_lossy();
   let (program, words) = trim.split_first()?;
-  let ran = Command::new(program).args(words).arg(root).stdin(Stdio::null()).output();
+  let ran = Command::new(program).args(words).arg(root).stdin(Stdio::from(lock)).output();
   let failure = match &ran {
     Ok(done) if done.status.success() => {
       let told = String::from_utf8_lossy(&done.stdout).trim().to_owned();
@@ -597,10 +599,13 @@ pub fn trim_filesystem(root: &Path, trim: &[String], hook: &Hook) -> Option<Stri
   Some(fill_marks(&said.trim_failed, &[("path", &shown), ("said", &failure)]))
 }
 
-// The filesystem holding `root` trimmed with the command `trim` where its last trim began the prune policy's span
-// ago or more, none is recorded or `args` clears the whole directory, its mark written as the trim begins; the line
-// saying when it was last trimmed otherwise.
-fn trim_when_due(args: &PruneArgs, root: &Path, trim: &[String], hook: &Hook) -> Option<String> {
+/// The filesystem holding `root` trimmed with the command `trim` where its last trim began the prune policy's span
+/// ago or more, none is recorded or `args` clears the whole directory, its mark written as the trim begins; the line
+/// saying when it was last trimmed otherwise, or that a trim is running, one at a time running at a build root.
+pub fn trim_when_due(args: &PruneArgs, root: &Path, trim: &[String], hook: &Hook) -> Option<String> {
+  let Some(lock) = try_flock(&root.join(TRIM_LOCK_NAME)) else {
+    return Some(fill_marks(&VERBS.prune.trim_running, &[("path", &root.to_string_lossy())]));
+  };
   let marked = root.join(TRIMMED_MARK_NAME);
   let since = marked_at(&marked).map(|began| now_ms() - began);
 
@@ -619,7 +624,7 @@ fn trim_when_due(args: &PruneArgs, root: &Path, trim: &[String], hook: &Hook) ->
   }
 
   mark(&marked);
-  trim_filesystem(root, trim, hook)
+  trim_filesystem(root, trim, lock, hook)
 }
 
 /// Where `args` asks for a prune only where one is due and none is at `now` (docs/deploy.md, 「The Cargo build
@@ -745,8 +750,9 @@ fn spans_refused(args: &PruneArgs) -> Option<String> {
 }
 
 /// `prune` over the build directory at `root`, its ceiling set to `ceiling`, and the build trees of `deployments`,
-/// then, unless it was a dry run, its mark written and the filesystem holding `root` trimmed with the command `trim`
-/// where its trim is due: what it says and the code it ends with.
+/// then, unless it was a dry run, its mark written and, unless `args` waits for a prune's due as the timer does, the
+/// filesystem holding `root` trimmed with the command `trim` where its trim is due: what it says and the code it
+/// ends with.
 pub fn prune_in(
   args: &PruneArgs,
   root: &Path,
@@ -774,7 +780,11 @@ pub fn prune_in(
 
   if !args.dry_run && root.exists() {
     mark(&root.join(PRUNED_MARK_NAME));
-    answer.out.extend(trim_when_due(args, root, trim, hook));
+
+    // A trim takes many minutes on a large disk, and the next timed prune does not start until this one ends.
+    if !args.when_due {
+      answer.out.extend(trim_when_due(args, root, trim, hook));
+    }
   }
 
   answer
@@ -901,17 +911,19 @@ pub fn prune_machines(
 }
 
 /// `prune` over the shared build directory and the build trees of the deployments the machine's registry
-/// names where it is due, the filesystem holding the build directory trimmed with the prune policy's command
-/// where its trim is due, then every placed machine's benches swept and its free disk read where the settings name
-/// any, its events to the hook the environment or the repository it is run in names.
+/// names where it is due. Unless it waits for its due as the timer does, the filesystem holding the build directory
+/// is then trimmed with the prune policy's command where its trim is due, and, unless it clears the directory whole,
+/// every placed machine's benches are swept and its free disk read where the settings name any. Its events go to the
+/// hook the environment or the repository it is run in names.
 pub fn prune(args: &PruneArgs) -> u8 {
   let env = process_env();
   let root = cargo_target_root();
   let ceiling = CeilingAsk::of(&env, &root);
 
   // Every placed machine's disk is pruned too where the settings name one, under the home `HOME` names there;
-  // a prune that cannot name it refuses before it removes anything.
-  let machine = if args.all {
+  // a prune that cannot name it refuses before it removes anything. A timed prune reaches no other machine, so
+  // none that does not answer holds it back.
+  let machine = if args.all || args.when_due {
     None
   } else {
     match PlacedMachines::named(&data_root(), &env).transpose() {

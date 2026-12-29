@@ -1,5 +1,5 @@
 //! The numbers of the prune of the shared Cargo build directory (docs/deploy.md, 「The Cargo build
-//! directory」): its spans, its ceiling, when a timed prune is due, the trim run after it and its span, and
+//! directory」): its spans, its ceiling, when a timed prune is due, the trim and its span, and
 //! the placed machine's disk floor.
 
 use serde::Deserialize;
