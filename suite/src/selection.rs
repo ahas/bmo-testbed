@@ -528,11 +528,13 @@ pub fn select_packages(repo: &Repository, layout: &Layout, changed: &[String]) -
       continue;
     }
 
-    let reached = changed.iter().find(|path| {
-      !narrowed_tests(repo, layout, &mut graph, project, narrowing, std::slice::from_ref(*path)).is_empty()
-    });
+    let mut owes =
+      |paths: &[String]| !narrowed_tests(repo, layout, &mut graph, project, narrowing, paths).is_empty();
 
-    if let Some(path) = reached {
+    // The whole change is asked first, so a project it owes nothing is read once and not once for every path.
+    if owes(changed)
+      && let Some(path) = changed.iter().find(|path| owes(std::slice::from_ref(*path)))
+    {
       selection.projects.insert(project.dir.clone(), path.clone());
     }
   }

@@ -1229,7 +1229,7 @@ mod a_project_narrowed_to_its_touched_tests {
 mod a_repository_with_no_packages {
   use super::*;
 
-  // A project of its own, a tool over one crate, one over none it names, and code naming two documents.
+  // A project of its own, a tool over each of two crates, and code naming one document.
   const FILES: [(&str, &str); 12] = [
     (
       "testbed.toml",
