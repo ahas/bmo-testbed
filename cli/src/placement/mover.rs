@@ -311,5 +311,5 @@ fn checkout_of(cwd: &Path) -> PathBuf {
 }
 
 fn waited(entry: &TurnEntry) -> Duration {
-  Duration::from_millis(u64::try_from(now_ms() - entry.asked).unwrap_or(0))
+  Duration::from_millis(u64::try_from(now_ms() - entry.came.unwrap_or(entry.asked)).unwrap_or(0))
 }

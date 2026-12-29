@@ -21,13 +21,14 @@ use crate::languages::{FrontEnd, LANGUAGES, front_end_of};
 use crate::memory_gate::{Caller, Measuring, PeakRecord, Verdict};
 use crate::over_line::Seat;
 use crate::placement::PLACED_VARIABLE;
+use crate::places::{Chain, Places};
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::process::{own_process_mark, process_alive, process_named};
 use crate::queue::{
   LockWait, Look, Rank, SeatWait, Spare, holder_record_path, now_ms, queue_tickets, take_seats,
 };
-use crate::short_run::{Invocation, expectation};
+use crate::short_run::{Invocation, expectation, narrows_tests};
 use crate::stop::Stop;
 use crate::turn_runs::{Timing, TurnRuns};
 
@@ -369,6 +370,9 @@ pub struct TurnEntry {
   /// The bytes of memory its command is expected to take, where its runs have been measured.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub expected_bytes: Option<u64>,
+  /// When it was really asked, where it stands in line as of an earlier moment.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub came: Option<i64>,
   /// Why it waits, as its last look found; none once its turn came, and before it first looked.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub why: Option<WaitReason>,
@@ -615,6 +619,7 @@ pub struct Holding {
   seats: Seats,
   // Both dropped before the seats, so the turn and its peak are kept before the next taker asks.
   _timing: Option<Box<Timing>>,
+  _place: Option<Chain>,
   measuring: Measuring,
   seat: Seat,
   watching: Option<Arc<AtomicBool>>,
@@ -888,8 +893,17 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   } else {
     (path, seats.clone(), Some(front_seat.as_path()))
   };
-  // Read after the key, which asks git, so the moment asked is the moment the ticket stands in line.
-  let asked = now_ms();
+  // A deployment's turn, a close's and one held for others neither keep a place nor take one.
+  let places = (may_be_short && !next).then(|| Places::of(env, &ask.checkout)).flatten();
+  // Read after the key and the place, which ask git, so the moment arrived is the moment the ticket is stood.
+  let arrived = now_ms();
+  let mark = own_process_mark();
+  let inherited = places
+    .as_ref()
+    .filter(|_| mark.is_some() && ask.invocation.as_ref().is_some_and(narrows_tests))
+    .and_then(|places| places.take(arrived));
+  // The place stood in; every wait and notice is counted from the arrival.
+  let asked = inherited.map_or(arrived, |place| place.stood);
   let entry = TurnEntry {
     scope: scope_of(env),
     checkout: ask.checkout.clone(),
@@ -897,12 +911,13 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     asked,
     since: None,
     pid: me,
-    process_start: own_process_mark(),
+    process_start: mark,
     front,
     next,
     short,
     over: false,
     expected_bytes: expected.and_then(|expected| expected.expected_bytes),
+    came: inherited.map(|_| arrived),
     why: None,
   };
   // The wait goes on until the turn comes; only a gone harness ends it, since nobody is left to run what it
@@ -952,7 +967,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   // A harness already gone when the turn is asked for is seen at once, not a notice later.
   let first_wait = if job.is_some_and(|job| !process_alive(job)) { 0.0 } else { notice };
   let look_ms = Stop::look_every().as_millis() as i64;
-  let mut next_notice = asked + (first_wait * 1000.0) as i64;
+  let mut next_notice = arrived + (first_wait * 1000.0) as i64;
   let mut wait_on = |_: Option<&str>| -> Option<i64> {
     let now = now_ms();
 
@@ -975,7 +990,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
       }
     }
 
-    let line = waiting_line(ask, short, &read_queue(&line_path), (now - asked) as f64 / 1000.0);
+    let line = waiting_line(ask, short, &read_queue(&line_path), (now - arrived) as f64 / 1000.0);
 
     // A seat taken up meanwhile leaves the last answer behind, so each notice starts it anew.
     (ask.say)(&(line + &memory_words(verdict.take())));
@@ -1000,6 +1015,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
           Rank::Ordinary
         },
         poll: ask.poll,
+        stood: inherited.map(|place| place.stood),
         ..LockWait::default()
       },
       deployment_seat,
@@ -1009,7 +1025,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
       gate: (!front).then_some(gate.as_path()),
     },
   );
-  let waited_seconds = (now_ms() - asked) as f64 / 1000.0;
+  let waited_seconds = (now_ms() - arrived) as f64 / 1000.0;
 
   // A seat that freed as the stop was raised is let go at once.
   let taken = held.filter(|_| !stop.raised());
@@ -1066,6 +1082,8 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
       _timing: key
         .as_ref()
         .map(|key| Box::new(Timing::start(TurnRuns::keyed(key), waited_seconds, short))),
+      _place: places
+        .map(|places| Chain::start(places, asked, inherited.map_or(0.0, |place| place.ran_seconds))),
       measuring: Measuring::start(key.as_ref().map(PeakRecord::keyed)),
       seat: if short {
         let limit = env

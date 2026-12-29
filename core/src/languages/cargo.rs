@@ -3,6 +3,7 @@
 //! is run with the environment it was given.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -100,6 +101,52 @@ fn panic_of<'a>(below: &[&'a str], test: &str) -> Vec<&'a str> {
     .collect()
 }
 
+// The options of `cargo test`, and of the test harness behind its `--`, that take the next word as a value.
+const VALUED: [&str; 23] = [
+  "-p",
+  "--package",
+  "--exclude",
+  "--test",
+  "--bin",
+  "--example",
+  "--bench",
+  "-F",
+  "--features",
+  "-j",
+  "--jobs",
+  "--target",
+  "--target-dir",
+  "--manifest-path",
+  "--profile",
+  "--color",
+  "--message-format",
+  "--config",
+  "-Z",
+  "--test-threads",
+  "--skip",
+  "--format",
+  "--logfile",
+];
+
+// Whether a `cargo test` names a filter: a word after the subcommand that is no option and no option's value.
+fn filtered_test(args: &[String]) -> bool {
+  let mut words = args.iter().skip_while(|word| word.starts_with('-') || word.starts_with('+'));
+
+  if !words.next().is_some_and(|sub| sub == "test" || sub == "t") {
+    return false;
+  }
+
+  while let Some(word) = words.next() {
+    if VALUED.contains(&word.as_str()) {
+      words.next();
+    } else if !word.starts_with('-') {
+      return true;
+    }
+  }
+
+  false
+}
+
 impl Language for Cargo {
   fn name(&self) -> &'static str {
     "cargo"
@@ -107,6 +154,10 @@ impl Language for Cargo {
 
   fn claims(&self, program: &str, args: &[String]) -> bool {
     program == "cargo" && compiles(args)
+  }
+
+  fn narrows_tests(&self, command: &[String], _: &Path) -> bool {
+    super::program_words(command).is_some_and(|(program, args)| program == "cargo" && filtered_test(&args))
   }
 
   fn widen(&self, command: &[String], width: usize) -> Widened {

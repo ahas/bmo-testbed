@@ -127,6 +127,11 @@ pub trait Language: Sync {
   fn per_test_limit(&self, _words: &[String], _seconds: u64) -> Vec<String> {
     Vec::new()
   }
+  /// Whether the command, run from `dir`, runs chosen tests of this language: test files it names, or a test
+  /// run with words filtering its tests.
+  fn narrows_tests(&self, _command: &[String], _dir: &Path) -> bool {
+    false
+  }
   /// The test files the command names, run from `dir`; none where the command is not this language's run of
   /// named files, or does not run each of them whole.
   fn named_tests(&self, _command: &[String], _dir: &Path) -> Option<NamedTests> {

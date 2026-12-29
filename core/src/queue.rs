@@ -499,7 +499,7 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
 
   let queue = queue_dir_of(seats.first()?);
   let _ = std::fs::create_dir_all(&queue);
-  let ticket = ticket_name(wait.lock.rank, None);
+  let ticket = ticket_name(wait.lock.rank, wait.lock.stood.filter(|_| wait.lock.rank == Rank::Ordinary));
   let ticket_path = queue.join(&ticket);
   let poll = wait.lock.poll.unwrap_or(Duration::from_millis(LANES.numbers.poll_milliseconds));
   let mut deadline = now_ms() + (wait_seconds.max(0.0) * 1000.0) as i64;

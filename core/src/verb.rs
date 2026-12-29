@@ -57,7 +57,7 @@ fn entry_line(entry: &TurnEntry, now: i64) -> String {
 
   [
     entry.words(),
-    age(entry.since.unwrap_or(entry.asked), now),
+    age(entry.since.or(entry.came).unwrap_or(entry.asked), now),
     if entry.front { said.front.clone() } else { String::new() },
     if entry.next { said.next.clone() } else { String::new() },
     if entry.short { said.short.clone() } else { String::new() },

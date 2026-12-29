@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use bmo_testbed_core::file_runs::{FileRecords, FileSeconds};
 use bmo_testbed_core::memory_gate::PeakRecord;
 use bmo_testbed_core::placement::{LOADED_VARIABLE, PlaceAsk, lane_fill, takes_short_run};
+use bmo_testbed_core::places::Places;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::own_process_mark;
@@ -991,6 +992,88 @@ fn short_commands_past_their_time_free_the_short_seats_and_count_against_the_wid
   until("the waiter's turn", || waiter.is_finished());
   assert!(queue_tickets(&moved).is_empty() && read_queue(&moved).holders.is_empty());
   drop((wide, next.join(), deployment.join(), waiter.join()));
+}
+
+#[test]
+fn a_test_takes_its_checkout_s_place_and_goes_ahead_of_what_asked_since_one_alone() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let env = machine(&lock, 1);
+  let checkout = repository(dir.path());
+
+  for file in ["one.test.ts", "two.test.ts"] {
+    std::fs::write(Path::new(&checkout).join(file), "").unwrap();
+  }
+
+  let holder = take_turn(&of_command(&lock, env.clone(), &checkout, "holder"));
+  let later = command_aside(&lock, &env, &checkout, "later");
+
+  until("the later command's ticket", || queue_tickets(&lock).len() == 2);
+
+  let stood = now_ms() - 30_000;
+
+  Places::of(&env, &checkout).unwrap().ran(stood, 0.0, 1.0, now_ms());
+
+  let tests = ["one.test.ts", "two.test.ts"].map(|file| {
+    let (lock, env, checkout) = (lock.clone(), env.clone(), checkout.clone());
+
+    std::thread::spawn(move || take_turn(&of_files(&lock, &env, &checkout, &[file])))
+  });
+
+  until("both tests' tickets", || queue_tickets(&lock).len() == 4);
+
+  // One process stands every ticket here, so they are read themselves rather than the line's readers.
+  let waiting: Vec<TurnEntry> = queue_tickets(&lock)
+    .iter()
+    .filter(|ticket| !ticket.seated)
+    .map(|ticket| serde_json::from_str(&ticket.holder).unwrap())
+    .collect();
+
+  assert_eq!(waiting.iter().filter(|one| one.asked == stood).count(), 1);
+  assert_eq!(waiting[0].asked, stood, "the test from the place stands ahead of the command");
+  assert!(waiting[0].came.is_some_and(|came| came > stood), "its ticket says when it really came");
+  drop(holder);
+  until("the placed test's turn", || tests.iter().any(JoinHandle::is_finished));
+  assert!(!later.is_finished());
+
+  let [first, second] = tests;
+  let (first, second) = if first.is_finished() { (first, second) } else { (second, first) };
+  let first = first.join().unwrap();
+
+  assert!(first.waited_seconds() < 20.0, "the wait is counted from the asking");
+  drop(first);
+  drop(later.join().unwrap());
+  drop(second.join().unwrap());
+}
+
+#[test]
+fn a_place_is_kept_only_while_its_turns_are_short_and_taken_once_and_soon() {
+  let dir = tempfile::tempdir().unwrap();
+  let env = machine(&lock_in(dir.path()), 1);
+  let checkout = repository(dir.path());
+  let places = Places::of(&env, &checkout).unwrap();
+  let numbers = &LANES.short_runs;
+  let run = numbers.place_run_seconds as f64;
+  let total = numbers.place_total_seconds as f64;
+  let now = now_ms();
+
+  places.ran(7, 0.0, run + 1.0, now);
+  assert_eq!(places.take(now), None, "a long turn");
+  places.ran(7, total, 1.0, now);
+  assert_eq!(places.take(now), None, "a long sum");
+  places.ran(7, 0.0, 1.0, now);
+  assert_eq!(places.take(now + numbers.place_seconds as i64 * 1000 + 1), None, "too late");
+  places.ran(7, 2.0, 1.0, now);
+  assert_eq!(places.take(now).map(|place| (place.stood, place.ran_seconds)), Some((7, 3.0)));
+  assert_eq!(places.take(now), None, "taken already");
+
+  // A command that is no test leaves the place where it is.
+  places.ran(7, 0.0, 1.0, now);
+
+  let turn = take_turn(&of_command(&lock_in(dir.path()), env.clone(), &checkout, "no test"));
+
+  assert!(turn.had());
+  assert!(places.take(now_ms()).is_some());
 }
 
 #[test]

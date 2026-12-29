@@ -532,6 +532,7 @@ impl<'a> PlacedRun<'a> {
         next: stands_next(ask.env),
         short: false,
         over: false,
+        came: None,
         expected_bytes: None,
       },
       machine: machine.to_owned(),

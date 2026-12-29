@@ -77,6 +77,21 @@ pub(crate) fn write_record(file: &Path, text: &str) {
     .and_then(|()| std::fs::rename(&written, file));
 }
 
+/// A record read and taken away in one step, so that of two readers at once one alone has it.
+pub(crate) fn take_record(file: &Path) -> Option<String> {
+  static TAKES: AtomicU64 = AtomicU64::new(0);
+
+  let taken =
+    file.with_file_name(format!(".{}-taken-{}", std::process::id(), TAKES.fetch_add(1, Ordering::Relaxed)));
+
+  std::fs::rename(file, &taken).ok()?;
+
+  let text = std::fs::read_to_string(&taken).ok();
+  let _ = std::fs::remove_file(&taken);
+
+  text
+}
+
 /// The records of a folder no run has written for `keep_days` days taken away.
 pub(crate) fn prune(dir: &Path, keep_days: u64, now: SystemTime) {
   let keep = Duration::from_secs(keep_days * 24 * 60 * 60);

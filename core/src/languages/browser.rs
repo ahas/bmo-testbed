@@ -73,6 +73,10 @@ impl Language for Browser {
       .collect()
   }
 
+  fn narrows_tests(&self, command: &[String], dir: &Path) -> bool {
+    Bun.narrows_tests(command, dir)
+  }
+
   fn named_tests(&self, command: &[String], dir: &Path) -> Option<NamedTests> {
     Bun.named_tests(command, dir)
   }

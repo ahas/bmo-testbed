@@ -18,6 +18,7 @@ use bmo_testbed_core::languages::{Cargo, Language as _, cargo_compiles as compil
 use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, run_in_turn};
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::suite::SUITE;
+use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
 use bmo_testbed_core::turn::{
   Env, Lane, NOT_RUN_EXIT_CODE, Race, Side, TestbedTurn, lane_width, machine_threads, process_env,
@@ -396,6 +397,10 @@ pub fn run_cargo_moving(root: &Path, args: &[String], race: &Race) -> u8 {
     &mut start_in,
   );
 
+  hands.invocation = Some(Invocation {
+    words: std::iter::once("cargo".to_owned()).chain(args.iter().cloned()).collect(),
+    dir: root.to_path_buf(),
+  });
   hands.race = race.clone();
   run_in_turn(&mut hands, &MemoryLimits::default(), &mut || {
     remove_superseded_after(root, args, &mut |line| eprintln!("{line}"));

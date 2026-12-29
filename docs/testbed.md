@@ -176,6 +176,13 @@ flowchart TD
   ahead of nobody either, so the waiters behind it that fit start; past that it keeps them waiting again
   until it starts. The first ticket neither seated nor passed so takes any free seat open to it, where the
   memory gate lets it.
+- **A job keeps its place for its next short test.** A turn of at most `place_run_seconds`, twenty, leaves
+  its checkout, under the data root's `testbed/places/`, when it first stood in line and how long it has run
+  from there, while that sum stays at most `place_total_seconds`, sixty; a longer one ends the place. A test
+  asked within `place_seconds`, sixty, of its end, naming test files or a `cargo test` with a filter, stands
+  as of that first moment, so it goes ahead of what asked since; one such caller alone takes it. Its wait and
+  its notices are counted from when it really asked. A deployment's turn, a close's and a turn held for others
+  neither leave a place nor take one.
 - **Each waiter's ticket says who it is:** the caller's opaque scope where `BMO_TESTBED_SCOPE` names
   one, its checkout, the command, its process and when it asked.
 - **A ticket stands and moves in one step each.** Its words are written beside the queue and renamed in, so

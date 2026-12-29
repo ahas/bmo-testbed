@@ -178,6 +178,10 @@ impl Language for Bun {
     if given == counted && errors == 0 { files } else { Vec::new() }
   }
 
+  fn narrows_tests(&self, command: &[String], dir: &Path) -> bool {
+    test_words(command).is_some_and(|words| test_paths(&words).iter().any(|path| dir.join(path).is_file()))
+  }
+
   fn named_tests(&self, command: &[String], dir: &Path) -> Option<NamedTests> {
     let words = test_words(command).filter(|words| !partial(words))?;
     let mut files: Vec<String> = Vec::new();

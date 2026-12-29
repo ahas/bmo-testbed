@@ -726,3 +726,29 @@ fn a_time_report_is_asked_for_only_where_the_caller_chose_none_and_the_files_run
   assert_eq!(asked(&["bun", "test", "-t", "adds", "a.test.ts"]), None);
   assert_eq!(asked(&["cargo", "test"]), None);
 }
+
+#[test]
+fn a_run_of_named_test_files_or_a_filtered_cargo_test_runs_chosen_tests() {
+  let dir = tempfile::tempdir().unwrap();
+
+  std::fs::write(dir.path().join("a.test.ts"), "").unwrap();
+
+  let narrows =
+    |command: &[&str]| LANGUAGES.iter().any(|one| one.narrows_tests(&words(command), dir.path()));
+
+  for chosen in [
+    &["bun", "test", "-t", "adds", "a.test.ts"][..],
+    &["cargo", "test", "adds"],
+    &["cargo", "test", "-p", "core", "--test", "main", "--", "turn::"],
+  ] {
+    assert!(narrows(chosen), "{chosen:?}");
+  }
+
+  for whole in [
+    &["bun", "test"][..],
+    &["cargo", "test", "-p", "core", "--test", "main", "--", "--test-threads", "4"],
+    &["cargo", "build", "adds"],
+  ] {
+    assert!(!narrows(whole), "{whole:?}");
+  }
+}

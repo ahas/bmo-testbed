@@ -84,6 +84,9 @@ pub struct ShortRunNumbers {
   pub kept_file_runs: usize,
   pub recent_file_runs: usize,
   pub over_seats: usize,
+  pub place_seconds: u64,
+  pub place_run_seconds: u64,
+  pub place_total_seconds: u64,
 }
 
 #[derive(Debug, Deserialize)]

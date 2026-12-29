@@ -25,6 +25,11 @@ pub struct Expectation {
   pub expected_bytes: Option<u64>,
 }
 
+/// Whether the turn runs chosen tests: test files by name, or a test run with a filter.
+pub(crate) fn narrows_tests(invocation: &Invocation) -> bool {
+  LANGUAGES.iter().any(|one| one.narrows_tests(&invocation.words, &invocation.dir))
+}
+
 /// A command with kept runs of its own is judged by them; one with none is short where every test file it
 /// names is known and together they stay within a short command's bounds.
 pub(crate) fn expectation(
