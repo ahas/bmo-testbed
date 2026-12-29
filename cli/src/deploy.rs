@@ -1207,7 +1207,8 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
   let no_check = ask.no_check;
   let suite = SuiteGate { repo, hook: &hook };
   let here: &dyn Gate = if no_check { &Passed } else { &suite };
-  let placed = placed.map(|placed| {
+  // With no machine named, the gate is this machine's own.
+  let placed = placed.filter(|placed| !placed.machines.is_empty()).map(|placed| {
     let here_in_order = placed.order.contains(&Ordered::Here);
     let machines = placed
       .machines

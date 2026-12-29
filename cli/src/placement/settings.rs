@@ -5,6 +5,7 @@ use std::path::Path;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::prune::PRUNE;
+use bmo_testbed_core::policy::runners::RUNNERS;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +57,35 @@ pub struct MachineSettings {
   pub listed: bool,
 }
 
+/// GitHub Actions' runners as the settings' `[runners]` table names them (docs/boundary.md, 「The placed
+/// machine」); no table, no runners.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerSettings {
+  /// The most runner jobs standing at once.
+  #[serde(default = "RunnerSettings::concurrent")]
+  pub concurrent: u64,
+  /// The seconds a run waits for a seat before it is sent to the runners as well.
+  #[serde(default = "RunnerSettings::after_seconds")]
+  pub after_seconds: u64,
+  /// A file of names, one to a line, none of which may be pushed.
+  #[serde(default)]
+  pub names_file: Option<String>,
+  /// The file holding the GitHub token; what `gh auth token` answers where none is named.
+  #[serde(default)]
+  pub token_file: Option<String>,
+}
+
+impl RunnerSettings {
+  fn concurrent() -> u64 {
+    RUNNERS.send.concurrent
+  }
+
+  fn after_seconds() -> u64 {
+    RUNNERS.send.after_seconds
+  }
+}
+
 /// The settings file: the machines it places, in the order it writes them, and how a run chooses among them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacementSettings {
@@ -64,8 +94,10 @@ pub struct PlacementSettings {
   pub own: MachineSettings,
   /// Every machine placed; none where placement is paused.
   pub machines: Vec<MachineSettings>,
+  /// The runners, where the file holds their table.
+  pub runners: Option<RunnerSettings>,
   /// The machines a run that can be placed goes to, first choice first, by name; every machine, then this one,
-  /// where none is named (docs/boundary.md, 「Placement」).
+  /// then the runners where their table stands, where none is named (docs/boundary.md, 「Placement」).
   order: Option<Vec<String>>,
   /// The machines a change check over several checkouts goes to, first choice first, by name; every placed
   /// machine where none is named (docs/boundary.md, 「Placement」).
@@ -76,11 +108,13 @@ pub struct PlacementSettings {
   balance: Option<String>,
 }
 
-/// A machine of the placement order: this one, or a placed machine by its place among the settings' machines.
+/// A place of the placement order: this machine, a placed machine by its place among the settings' machines,
+/// or GitHub Actions' runners, which take only a run that waits here too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ordered {
   Here,
   Placed(usize),
+  Runners,
 }
 
 /// The filesystem holding a disk path of the placed machine: its source, which for a WSL drive mount is the
@@ -193,6 +227,7 @@ impl PlacementSettings {
     let order = taken(&mut table, "order")?;
     let combined_order = taken(&mut table, "combined_order")?;
     let balance = taken(&mut table, "balance")?;
+    let runners: Option<RunnerSettings> = taken(&mut table, "runners")?;
     let own: MachineSettings = read_as(toml::Value::Table(table))?;
     let mut machines = Vec::with_capacity(listed.len() + 1);
 
@@ -226,14 +261,23 @@ impl PlacementSettings {
         return Err(fill_marks(&words.machine_here, &[("here", &words.here)]));
       }
 
+      if runners.is_some() && name == words.runners {
+        return Err(fill_marks(&words.machine_runners, &[("runners", &words.runners)]));
+      }
+
       if machines[..at].iter().any(|other| other.label() == name) {
         return Err(fill_marks(&words.machine_twice, &[("name", name)]));
       }
     }
 
+    if runners.as_ref().is_some_and(|runners| runners.concurrent == 0) {
+      return Err(words.no_concurrent.clone());
+    }
+
     let settings = Self {
       own,
       machines,
+      runners,
       order,
       combined_order,
       balance,
@@ -256,7 +300,13 @@ impl PlacementSettings {
   pub fn order(&self) -> Result<Vec<Ordered>, String> {
     match &self.order {
       Some(names) => self.ordered(names),
-      None => Ok(self.every_machine().chain([Ordered::Here]).collect()),
+      None => Ok(
+        self
+          .every_machine()
+          .chain([Ordered::Here])
+          .chain(self.runners.is_some().then_some(Ordered::Runners))
+          .collect(),
+      ),
     }
   }
 
@@ -265,28 +315,53 @@ impl PlacementSettings {
   /// falls to this machine.
   pub fn combined_order(&self) -> Result<Vec<Ordered>, String> {
     match &self.combined_order {
-      Some(names) => self.ordered(names),
-      None if self.paused() => Ok(vec![Ordered::Here]),
+      Some(names) => {
+        let order = self.ordered(names)?;
+
+        if order.contains(&Ordered::Runners) {
+          let words = &LANES.placed;
+
+          return Err(fill_marks(&words.combined_runners, &[("runners", &words.runners)]));
+        }
+
+        Ok(order)
+      }
+      None if self.machines.is_empty() => Ok(vec![Ordered::Here]),
       None => Ok(self.every_machine().collect()),
     }
   }
 
-  /// Whether `order` names this machine and a placed one both, the case work waits on the two at once in.
+  /// Whether `order` names this machine and another place both, the case work waits on them at once in.
   pub fn names_both(order: &[Ordered]) -> bool {
-    order.contains(&Ordered::Here) && order.iter().any(|ordered| matches!(ordered, Ordered::Placed(_)))
+    order.contains(&Ordered::Here) && order.iter().any(|ordered| *ordered != Ordered::Here)
   }
 
-  /// Whether a change check over several checkouts runs here with each heavy step waiting on this machine and a
-  /// placed one: both orders name both.
+  /// Whether a change check over several checkouts, walking `combined_order`, runs here with each heavy step
+  /// waiting on every place of `order`: both name this machine and another, or the set has this machine alone to
+  /// run on and `order` names the runners, which take its steps one by one.
+  pub fn steps_move(order: &[Ordered], combined_order: &[Ordered]) -> bool {
+    Self::names_both(order)
+      && (Self::names_both(combined_order)
+        || (order.contains(&Ordered::Runners) && combined_order == [Ordered::Here]))
+  }
+
+  /// `order` without the runners: the places a run can be sent to and wait in line at.
+  pub(super) fn machines_of(order: &[Ordered]) -> Vec<Ordered> {
+    order.iter().copied().filter(|ordered| *ordered != Ordered::Runners).collect()
+  }
+
+  /// Whether a change check over several checkouts runs here with its heavy steps waiting elsewhere too.
   pub fn set_steps_move(&self) -> bool {
-    self.combined_order().is_ok_and(|order| Self::names_both(&order))
-      && self.order().is_ok_and(|order| Self::names_both(&order))
+    self
+      .order()
+      .and_then(|order| Ok(Self::steps_move(&order, &self.combined_order()?)))
+      .unwrap_or(false)
   }
 
-  /// Whether placement is paused: the settings name no machine, so every run runs here, the rest of the file
-  /// read all the same (docs/boundary.md, 「The placed machine」).
+  /// Whether placement is paused: the settings name no machine and their order no runners, so every run runs
+  /// here, the rest of the file read all the same (docs/boundary.md, 「The placed machine」).
   pub fn paused(&self) -> bool {
-    self.machines.is_empty()
+    self.machines.is_empty() && !self.order().is_ok_and(|order| order.contains(&Ordered::Runners))
   }
 
   fn every_machine(&self) -> impl Iterator<Item = Ordered> {
@@ -307,7 +382,9 @@ impl PlacementSettings {
     for name in names {
       let ordered = if *name == words.here {
         Ordered::Here
-      } else if self.paused() {
+      } else if self.runners.is_some() && *name == words.runners {
+        Ordered::Runners
+      } else if self.machines.is_empty() {
         return Err(fill_marks(&words.order_paused, &[("name", name), ("here", &words.here)]));
       } else if let Some(at) = self.machines.iter().position(|machine| machine.label() == name) {
         Ordered::Placed(at)

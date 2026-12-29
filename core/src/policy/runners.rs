@@ -25,6 +25,8 @@ pub struct RunnerNumbers {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SendNumbers {
+  /// The most runner jobs standing at once, where the settings name no other.
+  pub concurrent: u64,
   /// A run waiting this long for a seat is sent to the runners as well.
   pub after_seconds: u64,
   /// The past run time one share is given.

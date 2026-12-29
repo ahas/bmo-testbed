@@ -251,6 +251,12 @@ machine_twice = "two placed machines are named {name}"
 # order does not read: it names no machine, names {name} more than once, or names {name}, which is neither the
 # label of a placed machine, {machine} listing them all, nor this machine's name {here}.
 here = "local"
+# The name an order gives GitHub Actions' runners where the settings hold a [runners] table, and why such a
+# file does not read: a placed machine bears the name, `combined_order` names it, or the table allows no job.
+runners = "runners"
+machine_runners = "a placed machine may not be named {runners}, which is GitHub Actions' runners"
+combined_runners = "combined_order may not name {runners}: a set's steps go to the runners one by one"
+no_concurrent = "runners: concurrent allows no job"
 order_empty = "order names no machine"
 order_twice = "order names {name} more than once"
 order_unknown = "order names {name}, which is neither a placed machine ({machine}) nor {here}"

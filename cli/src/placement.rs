@@ -83,6 +83,7 @@ pub use mover::{MOVE_PACE_VARIABLE, Made, Sending, Sink};
 pub use outage::{OUTAGE_DIR, Outage, RELEASE_FAILED_DIR, ReleaseFailure};
 pub use settings::{
   FAR_UNIT_DIR, FarDisk, MachineSettings, Ordered, PLACEMENT_SETTINGS, PlacementSettings, PlacementState,
+  RunnerSettings,
 };
 use settings::{Mount, Mounts};
 pub use shared_answer::Running;

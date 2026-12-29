@@ -272,8 +272,8 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
     none: `unreached`, `busy`, `full`, `diskLow` or `notInOrder`), `taken` and `seats` (its wide lane's seats held
     or waited for and all it has, null where not told) and `running` (each run holding a seat there, with
     `command`, `checkout`, `lane` and `startedAt`, epoch milliseconds or null);
-  - `placement`: how the settings stand: `placed` where they name a placed machine, `paused` where they name
-    no `destination`, `none` where no settings file stands, and `unread` where it does not read;
+  - `placement`: how the settings stand: `placed` where they name a placed machine or the runners, `paused` where they name
+    neither, `none` where no settings file stands, and `unread` where it does not read;
   - `closeLine`: the repository's close line, with `holder` (a close entry or null), `checking` (a list of
     close entries whose check has still to pass) and `waiting` (a list of close entries waiting for their turn,
     in the order they will be served), each list in the line's order, or null outside a repository.
@@ -1882,7 +1882,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   one more, in the order written. A table takes every key below but `order`, `combined_order` and `balance`,
   which stand at the top level for all of them, and it must name a `destination`. No two machines bear one
   label and none bears `local`; a file that breaks either rule, or holds a table naming no `destination`,
-  does not read.
+  does not read. A `[runners]` table stands apart from the machines (「GitHub Actions' runners」, below).
 
   | Key | Type | Default | Meaning |
   |---|---|---|---|
@@ -1898,19 +1898,31 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   | `disk_free_gigabytes` | number | 50, the prune policy's | The free space, in gigabytes of a thousand million bytes, below which a disk of that machine sends `placed-disk-low` from this machine's prune and takes no placed run. It is also laid at the build root there, whose prune then leaves it and the prune policy's margin free where that is more than its own room, and a build disk seen below it starts that prune (「Placement」; `docs/deploy.md`, 「The Cargo build directory」). Not negative |
   | `disk_paths` | list of strings | none | Paths on that machine whose disks' free space the prune reads beside `cargo_target`'s. A machine on a virtual disk names the mount of the host drive the disk file stands on, `/mnt/c` for a WSL machine whose disk file is on `C:`, since the virtual disk's own free space says nothing of that drive |
   | `after_seconds` | whole number | none: 3, and the machine sent to first | The seconds a run waits in this machine's line before it looks at that machine; a run that waits here too is not sent there before it stands here. For a machine that is slow to reach or to build on, so a short wait ends here first |
-  | `order` | list of strings | every placed machine as written, then `local`; `local` alone where placement is paused | The machines a run that can be placed goes to, first choice first (「Placement」): a placed machine by its label, `machine` or else `destination`, and this machine as `local`. Each at most once and none other; an empty list does not read. A machine it leaves out takes no run. A deployment's gate and release build go to the placed machines whatever it says, in the order written from the line's seat on (`docs/deploy.md`, 「Where a deployment runs」) |
-  | `combined_order` | list of strings | every placed machine as written; `local` alone where placement is paused | The machines a change check over several checkouts goes to, first choice first, read as `order` is (「Placement」). Left at its default the set never runs on this machine and waits in the last placed machine's line; naming `local` lets the set fall to this machine as `order` lets a run |
+  | `order` | list of strings | every placed machine as written, then `local`; `local` alone where placement is paused; then `runners` where the `[runners]` table stands | The machines a run that can be placed goes to, first choice first (「Placement」): a placed machine by its label, `machine` or else `destination`, this machine as `local`, and GitHub Actions' runners as `runners` where their table stands. Each at most once and none other; an empty list does not read. A machine it leaves out takes no run. A deployment's gate and release build go to the placed machines whatever it says, in the order written from the line's seat on (`docs/deploy.md`, 「Where a deployment runs」) |
+  | `combined_order` | list of strings | every placed machine as written; `local` alone where placement is paused | The machines a change check over several checkouts goes to, first choice first, read as `order` is (「Placement」). Left at its default the set never runs on this machine and waits in the last placed machine's line, or runs here where no machine is placed; `runners` may not stand in it; naming `local` lets the set fall to this machine as `order` lets a run |
   | `balance` | string | `order` | How a run, or a set, chooses among the machines of its order (「Placement」): `order`, the first that takes it; or `even`, the one whose lane stands least full |
 
   A `~` opening a path there is that machine's home. A file that does not read is no placement, said
   on a line.
-- **A file that names no `destination` pauses placement,** at the top level and in every table. It reads as
+- **A file that names no `destination`, and whose order holds no `runners`, pauses placement,** at the top level and in every table. It reads as
   no placed machine: every run, a deployment's gate and its release build run on this machine, as where no
   file stands, and nothing is said on any run's line. The rest of the file is read all the same, so a
   machine taken out for a while keeps its settings beside the commented-out lines that named it: a key that
   does not read still makes the file not read, and `order` and `combined_order` may name `local` alone,
   since no placed machine stands to be named. `status` says on a line that placement is paused, naming the
   file, and its `--json` answers `placement` `paused` (「`status`」).
+- **GitHub Actions' runners** are named by a `[runners]` table; a file without it places nothing there and
+  reads as if the runners did not exist. `runners` stands in the order for a place a run goes to only while it
+  waits here too, never in place of this machine. With no placed machine, an order naming `local` and
+  `runners` is placement all the same: it is not paused, a change check over several checkouts runs here, and
+  each of its heavy steps waits on its own. No release sends a run to the runners yet.
+
+  | Key | Type | Default | Meaning |
+  |---|---|---|---|
+  | `concurrent` | whole number above 0 | 20 | The most runner jobs standing at once |
+  | `after_seconds` | whole number | 30 | The seconds a run waits for a seat before it is sent to the runners as well |
+  | `names_file` | string | none | A file of names, one to a line, that no push may carry |
+  | `token_file` | string | none: what `gh auth token` answers | The file holding the GitHub token |
 - **A run's bench is held while the run uses it.** This machine keeps a lock for each run bench there, and
   beside it what the bench was laid from: each tree's commit and open files and the texts written over them.
   A run that finds nobody holding the lock lays the bench and holds it shared; one that finds it held, at the

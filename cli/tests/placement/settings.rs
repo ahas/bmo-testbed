@@ -276,3 +276,96 @@ fn machines_that_cannot_be_told_apart_or_reached_do_not_read() {
   // A key of the whole file is no key of one machine.
   assert!(refused("[[machines]]\ndestination = \"stand\"\nbalance = \"even\"\n").contains("balance"));
 }
+
+fn read_settings(dir: &Path, text: &str) -> Result<PlacementSettings, String> {
+  std::fs::create_dir_all(dir.join("env")).unwrap();
+  std::fs::write(dir.join("env/placement.toml"), text).unwrap();
+  PlacementSettings::read(dir).unwrap()
+}
+
+// "No [runners] table, no runners: the file reads as it did, and `runners` in an order is an unknown name"
+#[test]
+fn no_runners_table_places_as_before() {
+  let dir = tempfile::tempdir().unwrap();
+  let read = read_settings(dir.path(), "destination = \"stand\"\n").unwrap();
+
+  assert_eq!(read.runners, None);
+  assert_eq!(read.order().unwrap(), [Ordered::Placed(0), Ordered::Here]);
+  assert!(
+    read_settings(dir.path(), "destination = \"stand\"\norder = [\"local\", \"runners\"]\n").is_err()
+  );
+  assert!(read_settings(dir.path(), "destination = \"stand\"\nmachine = \"runners\"\n").is_ok());
+  assert!(read_settings(dir.path(), "").unwrap().paused());
+}
+
+// "with the table and no order, every machine, this one, then the runners; a set never walks them"
+#[test]
+fn the_runners_table_adds_the_runners_after_this_machine() {
+  let dir = tempfile::tempdir().unwrap();
+  let read = read_settings(dir.path(), "destination = \"stand\"\n[runners]\n").unwrap();
+  let runners = read.runners.clone().unwrap();
+
+  assert_eq!((runners.concurrent, runners.after_seconds), (20, 30));
+  assert_eq!(read.order().unwrap(), [Ordered::Placed(0), Ordered::Here, Ordered::Runners]);
+  assert_eq!(read.combined_order().unwrap(), [Ordered::Placed(0)]);
+  assert!(!read.set_steps_move());
+
+  let left_out =
+    read_settings(dir.path(), "destination = \"stand\"\norder = [\"local\"]\n[runners]\n").unwrap();
+
+  assert_eq!(left_out.order().unwrap(), [Ordered::Here]);
+
+  for refused in [
+    "destination = \"stand\"\ncombined_order = [\"runners\"]\n[runners]\n",
+    "destination = \"stand\"\nmachine = \"runners\"\n[runners]\n",
+    "[runners]\nconcurrent = 0\n",
+    "[runners]\nunknown = 1\n",
+  ] {
+    assert!(read_settings(dir.path(), refused).is_err(), "{refused}");
+  }
+}
+
+// "with no other machine, `local` and `runners` is placement all the same: a set runs here, its steps going on"
+#[test]
+fn the_runners_alone_beside_this_machine_are_placement() {
+  let dir = tempfile::tempdir().unwrap();
+
+  for text in ["[runners]\n", "order = [\"local\", \"runners\"]\n[runners]\n"] {
+    let read = read_settings(dir.path(), text).unwrap();
+
+    assert!(!read.paused(), "{text}");
+    assert_eq!(read.combined_order().unwrap(), [Ordered::Here]);
+    assert!(read.set_steps_move(), "{text}");
+
+    let env = home_env(dir.path());
+    let placed = PlacedMachines::named(dir.path(), &env).unwrap().unwrap();
+
+    assert!(placed.machines.is_empty());
+    assert!(placed.moves() && placed.moves_set());
+    // Nothing is placed elsewhere: the run is this machine's.
+    assert_eq!(placed.place(&ask(dir.path(), &env)), None);
+  }
+
+  assert!(read_settings(dir.path(), "order = [\"local\"]\n[runners]\n").unwrap().paused());
+}
+
+fn home_env(dir: &Path) -> Env {
+  let mut env = data_env(dir);
+
+  env.insert("HOME".to_owned(), dir.to_string_lossy().into_owned());
+  env
+}
+
+fn ask<'a>(dir: &Path, env: &'a Env) -> PlaceAsk<'a> {
+  PlaceAsk {
+    command: &[],
+    adapter: Some("plain"),
+    lane: Lane::Wide,
+    programs: &[],
+    cwd: dir.to_path_buf(),
+    env,
+    turn: None,
+    invocation: None,
+    begun: None,
+  }
+}

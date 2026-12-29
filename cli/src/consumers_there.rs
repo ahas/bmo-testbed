@@ -193,7 +193,8 @@ pub(crate) fn machine_waited_on(ask: &ConsumerAsk<'_>) -> Option<PlacedMachines>
   }
 
   match PlacedMachines::named(ask.data_root, ask.env)? {
-    Ok(machines) => Some(machines).filter(|machines| machines.moves()),
+    // The check is sent only to a machine, never to the runners.
+    Ok(machines) => Some(machines).filter(|machines| machines.moves() && !machines.machines.is_empty()),
     Err(why) => {
       eprintln!("{why}");
       None

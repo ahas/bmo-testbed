@@ -27,7 +27,8 @@ use super::bench::{git, kept_outside_copy, place_in_checkout};
 use super::board::Board;
 use super::named_paths;
 use super::{
-  Answered, BenchFor, LetGo, MachinePlacement, Ordered, PlacedMachines, Raced, ReadyBench, standing,
+  Answered, BenchFor, LetGo, MachinePlacement, Ordered, PlacedMachines, PlacementSettings, Raced,
+  ReadyBench, standing,
 };
 
 /// The variable naming the pace of a run looking at the placed machine, in milliseconds, over the lanes
@@ -212,7 +213,7 @@ impl PlacedMachines {
         .iter()
         .filter_map(|ordered| match ordered {
           Ordered::Placed(at) => Some(*at),
-          Ordered::Here => None,
+          Ordered::Here | Ordered::Runners => None,
         })
         .map(|at| scope.spawn(move || racing.follow(at, ask, sending, race, pace, board)))
         .collect();
@@ -300,6 +301,7 @@ impl PlacedMachines {
       .filter(|ordered| match ordered {
         Ordered::Placed(at) => self.machines[*at].settings.after_seconds.is_none(),
         Ordered::Here => true,
+        Ordered::Runners => false,
       })
       .collect();
     let mut told = BTreeSet::new();
@@ -340,17 +342,18 @@ impl PlacedMachines {
     ask: &PlaceAsk<'_>,
     told: &mut BTreeSet<usize>,
   ) -> Option<usize> {
+    let order = &PlacementSettings::machines_of(order)[..];
     let placed = |order: &[Ordered]| order.iter().filter(|ordered| **ordered != Ordered::Here).count();
     let here_free = lane_takes(lane_closed(ask.env, ask.lane), false);
     let only = order.iter().find_map(|ordered| match ordered {
       Ordered::Placed(at) => Some(*at),
-      Ordered::Here => None,
+      Ordered::Here | Ordered::Runners => None,
     })?;
 
     if self.even {
       return match self.least_full(order, ask.env, ask.lane)? {
         Ordered::Placed(at) => Some(at),
-        Ordered::Here => None,
+        Ordered::Here | Ordered::Runners => None,
       };
     }
 

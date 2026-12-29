@@ -114,6 +114,7 @@ impl PlacedMachines {
               }
             }
           },
+          Ordered::Runners => {}
         }
       }
 
@@ -135,6 +136,7 @@ impl PlacedMachines {
         let fill = match ordered {
           Ordered::Here => here?.0,
           Ordered::Placed(at) => weight(answers.get(at)?)?,
+          Ordered::Runners => return None,
         };
 
         Some((fill, *ordered))
@@ -181,7 +183,7 @@ impl PlacedMachines {
       .iter()
       .filter_map(|ordered| match ordered {
         Ordered::Placed(at) => Some((*at, &self.machines[*at])),
-        Ordered::Here => None,
+        Ordered::Here | Ordered::Runners => None,
       })
       .collect()
   }
@@ -197,7 +199,7 @@ impl PlacedMachines {
     send: impl Fn(&MachinePlacement, bool, bool) -> Option<u8>,
   ) -> Option<u8> {
     let here_too = order.contains(&Ordered::Here);
-    let mut left = order.to_vec();
+    let mut left = PlacementSettings::machines_of(order);
     let mut told = BTreeSet::new();
 
     loop {
@@ -222,6 +224,7 @@ impl PlacedMachines {
 
       left.retain(|ordered| match ordered {
         Ordered::Here => true,
+        Ordered::Runners => false,
         Ordered::Placed(other) => {
           *other != at && !matches!(answers.get(other), Some(Answered::Loaded(_) | Answered::Unreached(_)))
         }
@@ -258,6 +261,7 @@ impl PlacedMachines {
             return None;
           }
         }
+        Ordered::Runners => {}
         Ordered::Placed(machine) => {
           if let Some(code) = send(&self.machines[*machine], stands_last, here_too || !stands_last) {
             return Some(code);
@@ -285,7 +289,7 @@ impl PlacedMachines {
       for ordered in order {
         match ordered {
           Ordered::Here if here_free => return true,
-          Ordered::Here => {}
+          Ordered::Here | Ordered::Runners => {}
           Ordered::Placed(at) => match answers.get(at) {
             None => return false,
             Some(Answered::Free(_)) => return true,
@@ -299,11 +303,13 @@ impl PlacedMachines {
     let free = order.iter().position(|ordered| match ordered {
       Ordered::Here => here_free,
       Ordered::Placed(at) => matches!(answers.get(at), Some(Answered::Free(_))),
+      Ordered::Runners => false,
     });
     let goes = free.or_else(|| {
       order.iter().rposition(|ordered| match ordered {
         Ordered::Here => here_waits,
         Ordered::Placed(at) => matches!(answers.get(at), Some(Answered::Full(_))),
+        Ordered::Runners => false,
       })
     });
     // Those before a free one were passed for it; with none free, every other one is.
@@ -322,7 +328,7 @@ impl PlacedMachines {
 
     match order[goes?] {
       Ordered::Placed(at) => Some((at, free.is_none(), answers)),
-      Ordered::Here => None,
+      Ordered::Here | Ordered::Runners => None,
     }
   }
 }
@@ -428,7 +434,7 @@ impl Placement for PlacedMachines {
   }
 
   fn moves_set(&self) -> bool {
-    PlacementSettings::names_both(&self.combined_order) && self.moves()
+    PlacementSettings::steps_move(&self.order, &self.combined_order)
   }
 
   fn place_moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
