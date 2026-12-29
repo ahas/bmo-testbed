@@ -34,6 +34,24 @@ share_seconds = 60
 most_shares = 8
 least_limit_seconds = 600
 
+# The one commit a checkout with open files or unpushed commits goes up as.
+[snapshot]
+name = "bmo-testbed"
+email = "testbed@example.invalid"
+message = "Tree under test"
+
+# A lockfile holds the registry's checksums, which read as one of the secret shapes.
+[clean]
+digest_files = ["Cargo.lock"]
+digest_shape = "hex-64"
+
+[github]
+api = "https://api.github.com"
+agent = "bmo-testbed"
+request_seconds = 60
+look_seconds = 10
+most_artifact_bytes = 67108864
+
 [words]
 unread_plan = "runner: the plan {path} does not read: {why}"
 no_job = "runner: the plan holds no job {job}"
@@ -45,3 +63,23 @@ unplaced = "{url} at {commit} could not be placed: {why}"
 unstarted = "the command could not be started: {why}"
 not_run = "the run was not run here: the checkout's setup or its turn failed"
 unwritten = "runner: {path} could not be written: {why}"
+git_failed = "git {command} failed: {said}"
+unrelated = "the checkout shares no commit with the main of {remote}"
+no_index = "the checkout's index could not be copied: {why}"
+unremoved = "runner: {name} could not be taken off the repository: {why}"
+no_names = "the names file does not read: {why}"
+secret = "{place}: a secret shape ({kind})"
+name = "{place}: a listed name"
+unreadable = "{place}: not readable as text"
+unread_path = "a changed path does not read"
+a_path = "a changed path"
+a_file = "a changed file"
+no_token = "no GitHub token: {why}"
+empty_token = "the token is empty"
+not_public = "{repository} is not confirmed public on GitHub"
+elsewhere = "a repository that is not on GitHub"
+refused = "GitHub refused the request: {status}"
+unreached = "GitHub could not be reached: {why}"
+unwhole = "GitHub's answer is not whole: {why}"
+too_large = "{what} is larger than is read"
+partial = "fewer than the {total} listed came"

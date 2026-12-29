@@ -1,0 +1,157 @@
+//! GitHub asked over its API, against a stand-in served here.
+
+use std::io::{Cursor, Write as _};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use axum::Router;
+use axum::extract::Path;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::IntoResponse;
+use axum::routing::{delete, get, post};
+use bmo_testbed_cli::placement::runners::{Fault, Github, Slug};
+use serde_json::{Value, json};
+use zip::write::SimpleFileOptions;
+
+async fn served(router: Router) -> String {
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let at = format!("http://{}", listener.local_addr().unwrap());
+
+  tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+  at
+}
+
+fn github(api: &str) -> Github {
+  Github::new(api, "test-token".to_owned())
+}
+
+fn archive(entries: &[(&str, &str)]) -> Vec<u8> {
+  let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+
+  for (name, text) in entries {
+    zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+    zip.write_all(text.as_bytes()).unwrap();
+  }
+
+  zip.finish().unwrap().into_inner()
+}
+
+const PUBLIC: &str = "https://github.com/one/open.git";
+
+// "a repository that is private, unknown, refused, rate limited, elsewhere or unreached sends nothing"
+#[tokio::test]
+async fn only_a_repository_confirmed_public_is_sent() {
+  async fn repository(Path(name): Path<String>) -> axum::response::Response {
+    let found = |private: Value| json!({"full_name": format!("one/{name}"), "private": private});
+
+    match name.as_str() {
+      "open" => axum::Json(found(json!(false))).into_response(),
+      "closed" => axum::Json(found(json!(true))).into_response(),
+      "unsaid" => axum::Json(found(Value::Null)).into_response(),
+      "moved" => axum::Json(json!({"full_name": "two/moved", "private": false})).into_response(),
+      "forbidden" => StatusCode::FORBIDDEN.into_response(),
+      "limited" => StatusCode::TOO_MANY_REQUESTS.into_response(),
+      _ => StatusCode::NOT_FOUND.into_response(),
+    }
+  }
+
+  let api = served(Router::new().route("/repos/one/{name}", get(repository))).await;
+  let github = github(&api);
+  let asked = async |remote: &str| github.all_public(&[PUBLIC, remote]).await;
+
+  assert_eq!(asked("git@github.com:one/open").await.unwrap().len(), 2);
+
+  for name in ["closed", "unsaid", "moved", "absent"] {
+    let remote = format!("https://github.com/one/{name}");
+
+    assert_eq!(asked(&remote).await, Err(Fault::NotPublic(format!("one/{name}"))));
+  }
+
+  assert!(matches!(asked("/srv/local.git").await, Err(Fault::NotPublic(_))));
+  assert_eq!(asked("https://github.com/one/forbidden").await, Err(Fault::Refused(403)));
+  assert_eq!(asked("https://github.com/one/limited").await, Err(Fault::Refused(429)));
+  assert!(matches!(
+    self::github("http://127.0.0.1:1").all_public(&[PUBLIC]).await,
+    Err(Fault::Unreached(_))
+  ));
+  assert_eq!(Slug::of("https://x:y@github.com/one/open").unwrap().url(), PUBLIC);
+}
+
+// "a run is this push's alone: its commit, event, branch, workflow and repository"
+#[tokio::test]
+async fn a_run_is_taken_only_where_all_of_it_is_the_push_s_and_read_again_by_its_tag() {
+  let asked = Arc::new(AtomicUsize::new(0));
+  let counted = Arc::clone(&asked);
+  let run = |id: u64, branch: &str, from: &str| {
+    json!({"id": id, "status": "queued", "conclusion": null, "html_url": "u", "head_sha": "abc",
+      "head_branch": branch, "head_repository": {"full_name": from}, "event": "push",
+      "path": ".github/workflows/bench.yml"})
+  };
+  let listed = json!({"workflow_runs":
+    [run(1, "main", "one/open"), run(2, "bmo-bench", "two/open"), run(3, "bmo-bench", "one/open")]});
+  let api = served(Router::new().route(
+    "/repos/one/open/actions/runs",
+    get(move |headers: HeaderMap| async move {
+      counted.fetch_add(1, Ordering::SeqCst);
+
+      if headers.contains_key(header::IF_NONE_MATCH) {
+        StatusCode::NOT_MODIFIED.into_response()
+      } else {
+        ([(header::ETAG, "\"first\"")], axum::Json(listed)).into_response()
+      }
+    }),
+  ))
+  .await;
+  let github = github(&api);
+  let slug = Slug::of(PUBLIC).unwrap();
+
+  for _ in 0..2 {
+    let found = github.run_of(&slug, "abc", "bmo-bench", ".github/workflows/bench.yml").await;
+
+    assert_eq!(found.unwrap().unwrap().id, 3);
+  }
+
+  assert_eq!(asked.load(Ordering::SeqCst), 2);
+}
+
+// "an artifact that came only in part, or lacks a file, is no result"
+#[tokio::test]
+async fn an_artifact_is_a_result_only_whole() {
+  async fn artifact(Path(id): Path<u64>) -> Vec<u8> {
+    let result = json!({"ran": true, "code": 3, "why": null, "share": "1/2", "commits": [],
+      "testbed": "t", "tools": [], "prepare_seconds": 1.0, "run_seconds": 2.0, "lowest_free_bytes": 4})
+    .to_string();
+    let whole = archive(&[("result.json", &result), ("output.log", "said\n")]);
+
+    match id {
+      1 => whole,
+      2 => whole[..whole.len() / 2].to_vec(),
+      _ => archive(&[("result.json", &result)]),
+    }
+  }
+
+  let api = served(
+    Router::new()
+      .route("/repos/one/open/actions/artifacts/{id}/zip", get(artifact))
+      .route("/repos/one/open/actions/artifacts/{id}", delete(|| async { StatusCode::NO_CONTENT }))
+      .route("/repos/one/open/actions/runs/{id}/cancel", post(|| async { StatusCode::CONFLICT }))
+      .route(
+        "/repos/one/open/actions/runs/{id}/jobs",
+        get(|| async { axum::Json(json!({"total_count": 2, "jobs": []})) }),
+      ),
+  )
+  .await;
+  let github = github(&api);
+  let slug = Slug::of(PUBLIC).unwrap();
+  let (result, output) = github.result(&slug, 1).await.unwrap();
+
+  assert_eq!((result.code, output.as_str()), (Some(3), "said\n"));
+
+  for id in [2, 3] {
+    assert!(matches!(github.result(&slug, id).await, Err(Fault::Unwhole(_))), "{id}");
+  }
+
+  assert!(matches!(github.jobs(&slug, 9).await, Err(Fault::Unwhole(_))));
+  assert_eq!(github.remove_artifact(&slug, 1).await, Ok(()));
+  assert_eq!(github.cancel(&slug, 9).await, Ok(()));
+}

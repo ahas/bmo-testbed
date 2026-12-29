@@ -17,6 +17,9 @@ mod outage;
 mod placed_verb;
 mod release;
 mod runner_verb;
+mod runners_clean;
+mod runners_github;
+mod runners_snapshot;
 mod sets;
 mod settings;
 

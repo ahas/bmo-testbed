@@ -55,6 +55,7 @@ mod machines;
 mod mover;
 pub mod named_paths;
 mod outage;
+pub mod runners;
 mod settings;
 mod shared_answer;
 mod survey;

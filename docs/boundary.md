@@ -1915,7 +1915,11 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   reads as if the runners did not exist. `runners` stands in the order for a place a run goes to only while it
   waits here too, never in place of this machine. With no placed machine, an order naming `local` and
   `runners` is placement all the same: it is not paused, a change check over several checkouts runs here, and
-  each of its heavy steps waits on its own. No release sends a run to the runners yet.
+  each of its heavy steps waits on its own. No release sends a run to the runners yet. A checkout goes up as its own commit where
+  nothing is open and GitHub's main holds it, else as one commit of its whole tree under a neutral author and
+  message; every line and new path it adds to that main is read for personal data, secret shapes and the listed
+  names first, a changed file that is not text counts as a finding, and any finding keeps the run here. Only
+  repositories GitHub confirms public are sent.
 
   | Key | Type | Default | Meaning |
   |---|---|---|---|

@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::words::RunnerArgs;
 
-const OUTPUT_NAME: &str = "output.log";
-const RESULT_NAME: &str = "result.json";
+pub(crate) const OUTPUT_NAME: &str = "output.log";
+pub(crate) const RESULT_NAME: &str = "result.json";
 
 /// What one push asks of the runners.
 #[derive(Debug, Serialize, Deserialize)]

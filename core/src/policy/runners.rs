@@ -49,6 +49,57 @@ pub struct RunnerWords {
   pub unstarted: String,
   pub not_run: String,
   pub unwritten: String,
+  pub git_failed: String,
+  pub unrelated: String,
+  pub no_index: String,
+  pub unremoved: String,
+  pub no_names: String,
+  pub secret: String,
+  pub name: String,
+  pub unreadable: String,
+  pub unread_path: String,
+  pub a_path: String,
+  pub a_file: String,
+  pub no_token: String,
+  pub empty_token: String,
+  pub not_public: String,
+  pub elsewhere: String,
+  pub refused: String,
+  pub unreached: String,
+  pub unwhole: String,
+  pub too_large: String,
+  pub partial: String,
+}
+
+/// The files whose lines of public digests look like secrets: in them the one shape is not read.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CleanNumbers {
+  pub digest_files: Vec<String>,
+  pub digest_shape: String,
+}
+
+/// How GitHub is asked.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GithubNumbers {
+  pub api: String,
+  /// The name a request says it comes from, which GitHub asks of every one.
+  pub agent: String,
+  pub request_seconds: u64,
+  /// The pause between two looks at a run.
+  pub look_seconds: u64,
+  /// The most bytes of one answer, or of one file of an artifact, read.
+  pub most_artifact_bytes: u64,
+}
+
+/// Who the commit made of a checkout says wrote it, and what it says.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotWords {
+  pub name: String,
+  pub email: String,
+  pub message: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,6 +107,9 @@ pub struct RunnerWords {
 pub struct Runners {
   pub runner: RunnerNumbers,
   pub send: SendNumbers,
+  pub snapshot: SnapshotWords,
+  pub clean: CleanNumbers,
+  pub github: GithubNumbers,
   pub words: RunnerWords,
 }
 
