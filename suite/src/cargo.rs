@@ -17,8 +17,8 @@ use std::process::{Command, Stdio};
 use bmo_testbed_core::cargo_lock::{Alignment, align_path_packages};
 use bmo_testbed_core::languages::{Cargo, Language as _, cargo_compiles as compiles};
 use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, run_in_turn};
-use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::suite::SUITE;
+use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
 use bmo_testbed_core::turn::{
@@ -378,11 +378,21 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
   // Asked as the first start comes, and once for the starts after a kill.
   let handed = OnceCell::new();
   let start = |turn: Option<&TestbedTurn>| {
+    let server =
+      match handed.get_or_init(|| if tests { handed_test_server(&env, root) } else { Ok(Vec::new()) }) {
+        Ok(server) => server,
+        Err(why) => {
+          eprintln!("{}", fill_marks(&SUITE.lines.server_down, &[("why", why)]));
+
+          return RunEnd {
+            code: Some(NOT_RUN_EXIT_CODE.into()),
+            signal: None,
+          };
+        }
+      };
     let output = if compiling { Output::own() } else { Output::Files(Vec::new()) };
     let watch = Watch::new(output, silence);
     let mut command = turn_command(&invocation, root, turn, &watch, &env);
-    let server = handed.get_or_init(|| if tests { handed_test_server(&env, root) } else { Vec::new() });
-
     command.envs(server.iter().map(|(name, value)| (name, value)));
 
     let alignment = align_path_packages(root, args, &|| invocation.program());

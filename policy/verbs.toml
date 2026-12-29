@@ -564,7 +564,7 @@ unreadable = "identity {namespace}: {path} could not be written: {why}"
 # declaration does not enable, {ledger} the ledger settled, {lowered} and {kept} its files.
 [check]
 unread = "check: the change could not be read: {why}"
-server_down = "check: the test database server is not up, so the crates' tests will fail on it: {why}"
+server_down = "check: the test database server is not up: {why}"
 not_enabled = "check: the declaration does not enable {part} ([check] quick)"
 settled = "settled {ledger}: {lowered} files lowered, {kept} still hold letters that are not English"
 unsettled = "language: {why}"

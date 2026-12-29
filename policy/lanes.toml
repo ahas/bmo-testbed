@@ -432,6 +432,8 @@ working = "testbed: {command} still works, {seconds}s with none of its output pa
 [run]
 # A run whose turn did not come, {turn} the `settled.queued` words.
 not_run = "testbed: FAILED, not run, nothing tested: the machine's turn was {turn}"
+# A test run whose test database server did not stand, {why} the reason.
+server_down = "testbed: FAILED, not run, nothing tested: the test database server is not up: {why}"
 # A run that ran: {verdict} `ok` or `failed`, {language} the language that read it, {counts} the
 # `counts` or the `exit` words, and {log} its log.
 line = "testbed: {verdict} in {seconds}s (waited {waited}s), {language}: {counts}; log: {log}"

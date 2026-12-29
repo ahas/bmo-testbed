@@ -554,27 +554,27 @@ pub fn test_server_up() -> Result<(), String> {
     return Ok(());
   }
 
-  OwnServer::here()?.stand()
+  OwnServer::here().and_then(|own| own.stand()).map_err(|why| one_line(&why))
 }
 
 /// What a `run` or a `cargo test` started in `dir` outside the suite is handed, so that its tests reach the
 /// suite's own server: nothing where `env` names a server already. A repository declaring a test database has
-/// the server stood up; any other is handed its address only where it already answers.
-pub fn handed_test_server(env: &Env, dir: &Path) -> Vec<(String, String)> {
+/// the server stood up, and why it did not stand is answered for the caller to say; any other is handed its
+/// address only where it already answers.
+pub fn handed_test_server(env: &Env, dir: &Path) -> Result<Vec<(String, String)>, String> {
   if env.get(DATABASE_VARIABLE).is_some_and(|named| !named.is_empty()) {
-    return Vec::new();
+    return Ok(Vec::new());
   }
 
   let declared = Repository::read(dir).is_ok_and(|repo| repo.declaration.test.database.is_some());
   let up = if declared {
-    test_server_up()
-      .inspect_err(|why| eprintln!("{}", fill_marks(&SUITE.lines.server_down, &[("why", why)])))
-      .is_ok()
+    test_server_up()?;
+    true
   } else {
     OwnServer::here().is_ok_and(|own| own.answers())
   };
 
-  if up { vec![(DATABASE_VARIABLE.to_owned(), own_test_postgres())] } else { Vec::new() }
+  Ok(if up { vec![(DATABASE_VARIABLE.to_owned(), own_test_postgres())] } else { Vec::new() })
 }
 
 /// The server answering as `test_server_up` stands it, and then, where it is the suite's own unit answering
@@ -583,7 +583,10 @@ pub fn handed_test_server(env: &Env, dir: &Path) -> Vec<(String, String)> {
 /// once.
 pub fn test_server_settled() -> Result<(), String> {
   test_server_up()?;
+  settle_own().map_err(|why| one_line(&why))
+}
 
+fn settle_own() -> Result<(), String> {
   if test_postgres() != own_test_postgres() {
     return Ok(());
   }

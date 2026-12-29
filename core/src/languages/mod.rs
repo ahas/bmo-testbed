@@ -90,6 +90,10 @@ pub trait Language: Sync {
   fn front_end(&self, _program: &str, _args: &[String]) -> Option<FrontEnd> {
     None
   }
+  /// Whether the command runs tests, read as `claims` reads it.
+  fn is_test_run(&self, program: &str, args: &[String]) -> bool {
+    self.claims(program, args) && self.front_end(program, args).is_none()
+  }
   /// The command handed the machine's width through the runner's own handle; a number the command already
   /// names is left as it stands.
   fn widen(&self, command: &[String], width: usize) -> Widened;
@@ -302,6 +306,12 @@ pub fn front_end_of(languages: &[&dyn Language], command: &[String]) -> Option<F
   let (program, args) = program_words(command)?;
 
   languages.iter().find_map(|one| one.front_end(&program, &args))
+}
+
+/// Whether one of the languages reads the command as a test run.
+pub fn test_run_of(languages: &[&dyn Language], command: &[String]) -> bool {
+  program_words(command)
+    .is_some_and(|(program, args)| languages.iter().any(|one| one.is_test_run(&program, &args)))
 }
 
 /// The test files a command names, as the first language that reads it so.

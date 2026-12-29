@@ -598,7 +598,9 @@
 - **A step not run for want of a program** (「The static check」) is said `not run` in place of `FAILED`, the
   last lines of its output under it. It stops no step after it, and the log is not kept apart for it.
 - **It ends 1 where any step failed, 2 where the change could not be read,** and 75 where the checkout's
-  setup failed (「The checkout's setup」), or no step failed and one was not run for want of a program.
+  setup failed (「The checkout's setup」), where a step is handed the test database and its server does not
+  stand (`docs/suite.md`, 「The test database」), with no step started, or where no step failed and one was
+  not run for want of a program.
 
 ## The checkout's setup
 

@@ -15,7 +15,9 @@ use bmo_testbed_core::queue::{LockWait, take_lock};
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, SEATS_VARIABLE, TurnAsk, take_turn};
 use bmo_testbed_record::Record;
 
-use crate::stand::{Ran, checkout, ended, git, gone_harness, testbed, until};
+use crate::stand::{
+  NO_SERVER, Ran, checkout, ended, git, gone_harness, ran, testbed, until, without_server,
+};
 
 // A test file that holds its run open until the test lets it go: it says it began, waits for the release
 // file in the probe directory its environment names, and says it ended.
@@ -793,4 +795,26 @@ fn the_static_check_asked_json_answers_one_command_run_with_each_step_s_time() {
     answer.parts.iter().map(|part| part.name.as_str()).collect::<Vec<_>>(),
     ["passes", "fails"]
   );
+}
+
+#[test]
+fn a_suite_whose_database_server_does_not_stand_runs_nothing_and_says_why_last() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n\n[test]\nlanguages = [\"bun\"]\n\n[test.database]\n");
+  std::fs::write(repo.join("probe.test.ts"), PROBE).unwrap();
+
+  let mut command = testbed(&repo, dir.path(), &["suite"]);
+  let done = ran(without_server(&mut command, dir.path()).env("SUITE_TURN_PROBE", dir.path()));
+  let note = fill_marks(&SUITE.ending.server_down, &[("why", NO_SERVER)]);
+
+  assert_eq!(done.code, i32::from(NOT_RUN_EXIT_CODE), "{}", done.err);
+  assert_eq!(
+    done.err.lines().last(),
+    Some(verdict(&SUITE.ending.failed, &note).as_str()),
+    "{}",
+    done.err
+  );
+  assert!(!dir.path().join("began").exists());
 }

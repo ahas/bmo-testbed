@@ -586,7 +586,10 @@ fn run_held(
 
   if database.is_some() {
     if let Err(why) = test_server_settled() {
-      say(&fill_marks(&SUITE.lines.server_down, &[("why", &why)]));
+      let note = fill_marks(&SUITE.ending.server_down, &[("why", &why)]);
+
+      say(&format!("\n{}", verdict_line(false, 0.0, &note)));
+      return (NOT_RUN_EXIT_CODE, Vec::new(), Vec::new());
     }
 
     handed.push(("BMO_TEST_POSTGRES".to_owned(), test_postgres()));

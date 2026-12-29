@@ -6,7 +6,7 @@ use bmo_testbed_cli::words::CheckPart;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::turn::Env;
 
-use crate::stand::{checkout, git, install, ran, testbed};
+use crate::stand::{NO_SERVER, checkout, git, install, ran, testbed, without_server};
 
 fn words(given: &[&str]) -> Vec<String> {
   given.iter().map(|one| (*one).to_owned()).collect()
@@ -1146,4 +1146,46 @@ fn the_change_check_says_an_added_copy_and_ends_as_it_would_without() {
 
   assert!(told.out.contains("notice: own: added.rs:1-10"), "{}{}", told.out, told.err);
   assert_eq!(told.code, untold.code, "{}{}", told.out, told.err);
+}
+
+#[test]
+fn a_check_whose_tests_are_handed_a_server_that_does_not_stand_runs_no_step() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n\n[test]\nlanguages = [\"bun\"]\n\n[test.database]\n");
+  std::fs::write(
+    repo.join("probe.test.ts"),
+    "import { test } from \"bun:test\";\nawait Bun.write(\"ran\", \"\");\ntest(\"one\", () => {});\n",
+  )
+  .unwrap();
+
+  let mut command = testbed(&repo, dir.path(), &["check", "probe.test.ts"]);
+  let done = ran(without_server(&mut command, dir.path()).env("BMO_TESTBED_PLACED", "1"));
+
+  assert_eq!(done.code, 75, "{}\n{}", done.out, done.err);
+  assert!(done.err.contains(NO_SERVER), "{}", done.err);
+  assert!(!repo.join("ran").exists(), "{}", done.out);
+}
+
+#[test]
+fn a_check_of_a_repository_declaring_no_database_goes_on_without_a_server() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+  std::fs::create_dir_all(repo.join("src")).unwrap();
+  std::fs::write(
+    repo.join("Cargo.toml"),
+    "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+  )
+  .unwrap();
+  std::fs::write(repo.join("src/lib.rs"), "#[test]\nfn one() {}\n").unwrap();
+
+  let mut command = testbed(&repo, dir.path(), &["check", "src/lib.rs"]);
+  let done = ran(without_server(&mut command, dir.path()).env("BMO_TESTBED_PLACED", "1"));
+
+  assert!(done.err.contains(NO_SERVER), "{}\n{}", done.out, done.err);
+  assert_ne!(done.code, 75, "{}\n{}", done.out, done.err);
+  assert!(done.out.contains("cargo test"), "{}\n{}", done.out, done.err);
 }

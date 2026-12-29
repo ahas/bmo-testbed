@@ -113,6 +113,36 @@ pub fn with_toolchain(command: &mut Command) -> &mut Command {
   command
 }
 
+/// The binary left with no test server to stand: a `pg_config` of the test's own, first on `PATH`, says one line
+/// and fails before the server's folder is reached.
+pub fn without_server<'a>(command: &'a mut Command, dir: &Path) -> &'a mut Command {
+  let programs = dir.join("no-server");
+
+  std::fs::create_dir_all(&programs).unwrap();
+
+  // Written by a child, so no descriptor of this process holds it open for writing.
+  let written = Command::new("sh")
+    .args([
+      "-c",
+      "printf '#!/bin/sh\\necho \"%s\" >&2\\nexit 1\\n' \"$2\" > \"$1\" && chmod 700 \"$1\"",
+      "sh",
+    ])
+    .arg(programs.join("pg_config"))
+    .arg(NO_SERVER)
+    .status()
+    .unwrap();
+
+  assert!(written.success());
+
+  let path = std::env::var_os("PATH").unwrap_or_default();
+  let path = std::env::join_paths(std::iter::once(programs).chain(std::env::split_paths(&path))).unwrap();
+
+  command.env("PATH", path).env_remove("BMO_TEST_POSTGRES")
+}
+
+/// What the `pg_config` of `without_server` says.
+pub const NO_SERVER: &str = "no PostgreSQL stands here";
+
 /// A git command in a directory, which must succeed; what it printed.
 pub fn git(dir: &Path, args: &[&str]) -> String {
   let done = Command::new("git")

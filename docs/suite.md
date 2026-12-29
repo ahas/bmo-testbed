@@ -281,6 +281,9 @@
   - A test handed no address uses this server, and stops saying why where it does not stand. `run` and
     `cargo test` hand its address to what they start where the caller names none: a repository declaring
     a test database has it stood up first, any other is handed it only where it already answers.
+  - Where a declaring repository's server does not stand, no test is started: the suite, the change check,
+    `step --database`, `cargo test` and a `run` of a test command say why in one line and end with exit
+    code 75, so the failure is never read as the code's.
 - **The template is named by the migrations:** `bmo_test_tmpl_<hash>`, the hash of the declared
   migration files. Every run and every checkout whose migrations are the same shares one template and
   its pool. A repository declaring no migrations has no template and no pool; its tests are handed the

@@ -237,6 +237,8 @@ joiner = ", "
 # A checkout of the testbed whose own binary did not build, by the {code} its build ended with
 # (docs/boundary.md, 「The binary」).
 unbuilt = "this checkout's bmo-testbed did not build (exit {code}), so nothing was tested"
+# A run of a repository declaring a test database whose server did not stand, {why} the reason.
+server_down = "not run: the test database server does not stand, so nothing was tested: {why}"
 
 # What the change check says (docs/checks.md, 「The change check」). The step lines open with `ok` or
 # `FAILED`, which the readers of the check's output match, so those two words keep their shape.

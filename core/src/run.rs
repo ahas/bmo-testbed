@@ -9,11 +9,12 @@ use std::process::{Command, Stdio};
 use std::time::{Instant, SystemTime};
 
 use crate::file_runs::TimeReport;
-use crate::languages::{Language, PLAIN, Tally, failures_of_log, tally_of_log};
+use crate::languages::{Language, PLAIN, Tally, failures_of_log, tally_of_log, test_run_of};
 use crate::logs::{prune_logs, run_stamp};
 use crate::missing::{machine_name, missing_line, push_line, unstarted_line};
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
+use crate::policy::suite::SUITE;
 use crate::queue::now_ms;
 use crate::silence::{Output, Silence, Watch};
 use crate::stop::Stop;
@@ -26,8 +27,10 @@ use crate::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 #[derive(Clone, Debug, PartialEq)]
 pub struct TestbedResult {
   pub language: &'static str,
-  /// Not had: the turn did not come, nothing ran.
+  /// Not had: the turn did not come, or a test run's server did not stand; nothing ran.
   pub ran: bool,
+  /// Why the test server did not stand, where that kept a test run from starting.
+  pub server_down: Option<String>,
   pub ok: bool,
   pub code: Option<i32>,
   pub tally: Option<Tally>,
@@ -45,6 +48,10 @@ impl TestbedResult {
   /// The one line a testbed run ends on.
   pub fn line(&self) -> String {
     let said = &LANES.run;
+
+    if let Some(why) = &self.server_down {
+      return fill_marks(&said.server_down, &[("why", why)]);
+    }
 
     if !self.ran {
       return fill_marks(&said.not_run, &[("turn", &self.turn)]);
@@ -120,8 +127,9 @@ pub struct RunAsk<'a> {
   pub begun: Option<&'a (dyn Fn(&Path) + Sync)>,
 }
 
-/// The variables a command is handed, read off the caller's environment and the folder it runs in.
-pub type Handed<'a> = &'a dyn Fn(&Env, &Path) -> Vec<(String, String)>;
+/// The variables a command is handed, read off the caller's environment and the folder it runs in; or why the
+/// test server that folder's tests stand on did not stand.
+pub type Handed<'a> = &'a dyn Fn(&Env, &Path) -> Result<Vec<(String, String)>, String>;
 
 /// The line saying a command started and which log its output goes to.
 pub fn begun_line(log: &Path) -> String {
@@ -160,6 +168,7 @@ pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, St
   let not_run = || TestbedResult {
     language: ask.language.name(),
     ran: false,
+    server_down: None,
     ok: false,
     code: None,
     tally: None,
@@ -174,6 +183,20 @@ pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, St
   if !turn.had() {
     return Ok(not_run());
   }
+
+  let handed = match (ask.handed)(&ask.turn.env, &ask.cwd) {
+    Ok(handed) => handed,
+    Err(why) if test_run_of(ask.languages, &ask.command) => {
+      return Ok(TestbedResult {
+        server_down: Some(why),
+        ..not_run()
+      });
+    }
+    Err(why) => {
+      (ask.turn.say)(&fill_marks(&SUITE.lines.server_down, &[("why", &why)]));
+      Vec::new()
+    }
+  };
 
   let started = Instant::now();
   let said = &LANES.run;
@@ -224,7 +247,7 @@ pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, St
   let spawned = Command::new(program)
     .args(args)
     .current_dir(&ask.cwd)
-    .envs((ask.handed)(env, &ask.cwd))
+    .envs(handed)
     .envs(&widened.env)
     .envs(turn.held_variable())
     .envs(watch.variable())
@@ -282,6 +305,7 @@ pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, St
   Ok(TestbedResult {
     language: ask.language.name(),
     ran: true,
+    server_down: None,
     ok,
     code,
     tally,

@@ -55,6 +55,7 @@ pub fn step(args: StepArgs) -> u8 {
     if args.database {
       if let Err(why) = test_server_settled() {
         eprintln!("{}", fill_marks(&VERBS.check.server_down, &[("why", &why)]));
+        return;
       }
 
       step.env.retain(|(name, _)| name != DATABASE_VARIABLE);

@@ -271,6 +271,7 @@ pub struct SilenceWords {
 #[serde(deny_unknown_fields)]
 pub struct RunWords {
   pub not_run: String,
+  pub server_down: String,
   pub line: String,
   pub ok: String,
   pub failed: String,

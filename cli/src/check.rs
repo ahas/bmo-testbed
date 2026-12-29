@@ -24,9 +24,9 @@ use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 use bmo_testbed_record::{Record, say_unwritten};
 use bmo_testbed_suite::check::{
-  CheckAsk, CheckPlan, PassedGround, SetAsking, SetMember, Step, StepTime, default_log, default_set_log,
-  default_since, passed_ground, plan, plan_over, run_check, run_set, run_standing, run_step,
-  run_step_apart,
+  CheckAsk, CheckPlan, DATABASE_VARIABLE, PassedGround, SetAsking, SetMember, Step, StepTime, default_log,
+  default_set_log, default_since, passed_ground, plan, plan_over, run_check, run_set, run_standing,
+  run_step, run_step_apart,
 };
 use bmo_testbed_suite::consumers::Changed;
 use bmo_testbed_suite::crates::missing_programs;
@@ -760,7 +760,6 @@ fn set_here(
   json: bool,
   env: &Env,
 ) -> u8 {
-  let said = &VERBS.check;
   let started = Instant::now();
   let started_ms = now_ms();
   let data = data_root();
@@ -805,12 +804,15 @@ fn set_here(
     }
   }
 
-  if members
-    .iter()
-    .any(|member| member.plan.refused.is_none() && !member.plan.touched.tested_crates.is_empty())
-    && let Err(why) = test_server_settled()
-  {
-    eprintln!("{}", fill_marks(&said.server_down, &[("why", &why)]));
+  let planned = members.iter().map(|member| &member.plan).filter(|plan| plan.refused.is_none());
+
+  if let Some(line) = server_stops(planned) {
+    let code = not_ready(&[line], json, started);
+
+    return consumers.map_or(code, |run| {
+      run.stops().failed.raise();
+      worse(code, said_consumers(run.finish(), json))
+    });
   }
 
   let roots: Vec<PathBuf> = members.iter().map(|member| member.repo.root.clone()).collect();
@@ -1009,12 +1011,10 @@ fn change(
     }
   }
 
-  // The crates' tests stand on the suite's own database server, which a run that finds it down starts.
   if plan.refused.is_none()
-    && !plan.touched.tested_crates.is_empty()
-    && let Err(why) = test_server_settled()
+    && let Some(line) = server_stops([&plan])
   {
-    eprintln!("{}", fill_marks(&said.server_down, &[("why", &why)]));
+    return not_ready(&[line], json, started);
   }
 
   let data = data_root();
@@ -1109,6 +1109,35 @@ pub(crate) fn made_ready(
     Ok(_) => Ok(None),
     Err(not_ready) => Err(not_ready.lines()),
   }
+}
+
+// The tests of these plans stand on the suite's own database server, which a run that finds it down starts. The
+// line saying it did not stand, where a step is handed its address, as a declaring repository's are; where only
+// crates' tests would reach it, that is said and the check goes on.
+fn server_stops<'a>(plans: impl IntoIterator<Item = &'a CheckPlan>) -> Option<String> {
+  let (mut handed, mut tested) = (false, false);
+
+  for plan in plans {
+    handed |= plan
+      .steps
+      .iter()
+      .any(|one| one.step.env.iter().any(|(name, _)| name == DATABASE_VARIABLE));
+    tested |= !plan.touched.tested_crates.is_empty();
+  }
+
+  if !handed && !tested {
+    return None;
+  }
+
+  let why = test_server_settled().err()?;
+  let line = fill_marks(&VERBS.check.server_down, &[("why", &why)]);
+
+  if handed {
+    return Some(line);
+  }
+
+  eprintln!("{line}");
+  None
 }
 
 // A check whose checkout could not be made ready: nothing tested, the lines saying why on standard error, and

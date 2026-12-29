@@ -15,7 +15,7 @@ use bmo_testbed_core::turn::{
 };
 use bmo_testbed_suite::test_server::{own_test_postgres, test_server_up};
 
-use crate::stand::{Ran, checkout, ended, gone_harness, ran, testbed, until};
+use crate::stand::{NO_SERVER, Ran, checkout, ended, gone_harness, ran, testbed, until, without_server};
 
 fn run_in(dir: &Path, args: &[&str]) -> Ran {
   ran(&mut testbed(dir, dir, args))
@@ -392,4 +392,33 @@ fn a_run_hands_its_command_the_test_server_unless_the_caller_names_one() {
 
   assert_eq!(handed(None), own_test_postgres());
   assert_eq!(handed(Some(named)), named);
+}
+
+#[test]
+fn a_step_and_a_cargo_test_whose_server_does_not_stand_start_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n[test.database]\n");
+  std::fs::create_dir_all(repo.join("src")).unwrap();
+  std::fs::write(
+    repo.join("Cargo.toml"),
+    "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+  )
+  .unwrap();
+  std::fs::write(repo.join("src/lib.rs"), "").unwrap();
+
+  for words in [
+    &["step", "--name", "one", "--dir", ".", "--database", "--", "sh", "-c", "echo > ran"][..],
+    &["cargo", "test"],
+  ] {
+    let mut command = testbed(&repo, dir.path(), words);
+    let done = ran(without_server(&mut command, dir.path()));
+
+    assert_eq!(done.code, i32::from(NOT_RUN_EXIT_CODE), "{words:?}: {}", done.err);
+    assert!(done.err.contains(NO_SERVER), "{words:?}: {}", done.err);
+    assert!(!done.err.contains("Compiling"), "{}", done.err);
+  }
+
+  assert!(!repo.join("ran").exists());
 }

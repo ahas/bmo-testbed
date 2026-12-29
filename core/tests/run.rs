@@ -22,7 +22,7 @@ fn ask<'a>(dir: &Path, command: &[&str], languages: &'a [&'static dyn Language])
   let command: Vec<String> = command.iter().map(|word| (*word).to_owned()).collect();
 
   RunAsk {
-    handed: &|_, _| Vec::new(),
+    handed: &|_, _| Ok(Vec::new()),
     language: PLAIN,
     languages,
     log_dir: dir.join("logs"),
@@ -205,4 +205,26 @@ fn a_test_run_s_report_is_kept_by_file_and_a_run_that_writes_none_keeps_nothing(
     assert_eq!(records.known("a.test.ts").map(|file| file.seconds), known);
     assert_eq!(std::fs::read_dir(dir.path().join("testbed/reports")).unwrap().count(), 0);
   }
+}
+
+#[test]
+fn a_test_command_whose_server_does_not_stand_is_not_started_while_any_other_runs() {
+  let dir = tempfile::tempdir().unwrap();
+  let down = |_: &Env, _: &Path| Err("no server here".to_owned());
+
+  let mut tests = ask(dir.path(), &["cargo", "test"], &LANGUAGES);
+  tests.handed = &down;
+
+  let stopped = run(&tests);
+
+  assert!(!stopped.ran && stopped.log.is_none());
+  assert_eq!(stopped.exit_code(), NOT_RUN_EXIT_CODE);
+  assert_eq!(stopped.line(), fill_marks(&LANES.run.server_down, &[("why", "no server here")]));
+
+  let mut other = ask(dir.path(), &["sh", "-c", "true"], &LANGUAGES);
+  other.handed = &down;
+
+  let ran = run(&other);
+
+  assert!(ran.ran && ran.ok);
 }

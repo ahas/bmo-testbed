@@ -156,6 +156,10 @@ impl Language for Cargo {
     program == "cargo" && compiles(args)
   }
 
+  fn is_test_run(&self, program: &str, args: &[String]) -> bool {
+    program == "cargo" && subcommand(args).is_some_and(|sub| sub == "test" || sub == "t")
+  }
+
   fn narrows_tests(&self, command: &[String], _: &Path) -> bool {
     super::program_words(command).is_some_and(|(program, args)| program == "cargo" && filtered_test(&args))
   }

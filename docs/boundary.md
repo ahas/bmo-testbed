@@ -51,7 +51,7 @@ release. The version rules at the end are over this document.
 | 1 | Ran and failed: a test, a check, a step, a deployment |
 | 2 | Refused: words that do not read, a declaration that does not read or names another major, a change that cannot be read, an environment naming neither `BMO_DATA_DIR` nor `HOME`, or no `HOME` where the act reads a place under it (「The environment」), a refusal a verb names |
 | 3 | `status --free`: the machine is loaded past its share, so it takes no run (「`status`」); `install`: the install waits for input (`docs/install.md`); `wait log`: the program writing the log ended without what was waited for (「`wait`」) |
-| 75 | Not run: the harness it waited for went away before the turn came, or the placement endpoint's stream ended with no result; `wait`: a bound that ran out while its thing was still going, or a run that ended never run. Run the same command again. `check` and `placed --setup`: the checkout's setup failed, so nothing was tested; its line names the step and why, and the declaration or the checkout is mended before the command runs again. `check` and `full`: no step failed and one was not run, a program it names being on no `PATH` it was tried on; its line names the program |
+| 75 | Not run: the harness it waited for went away before the turn came, or the placement endpoint's stream ended with no result; `wait`: a bound that ran out while its thing was still going, or a run that ended never run. Run the same command again. `check` and `placed --setup`: the checkout's setup failed, so nothing was tested; its line names the step and why, and the declaration or the checkout is mended before the command runs again. `check` and `full`: no step failed and one was not run, a program it names being on no `PATH` it was tried on; its line names the program. `suite`, `check`, `step --database`, a `cargo test` and a `run` of a test command: the test database server did not stand, so nothing was tested; its line says why (`docs/suite.md`, 「The test database」) |
 | 124 | Ended as hung: the command holding a lane's turn neither wrote nor worked for the silence limit (`docs/testbed.md`, 「A holder whose command falls silent lets go」) |
 | any other | `run` only: the command's own exit code, passed through |
 
@@ -76,8 +76,9 @@ bmo-testbed run [--narrow] [--adapter <name>] [--json] -- <command…>
   it holds a front-end build.
 - Where the caller names no `BMO_TEST_POSTGRES`, hands the command the address of the suite's own test
   server (`docs/suite.md`, 「The test database」): a repository declaring a test database has it stood up
-  first, and where it does not stand says why on standard error and hands nothing; any other repository is
-  handed it only where it already answers.
+  once the turn has come, and where it does not stand a test command is not started, the verb exits 75 and
+  its `testbed:` line says why, while a build, a type check or any other command says why on standard error
+  and runs with nothing handed; any other repository is handed it only where it already answers.
 - Every run that is not placed elsewhere is a test run of kind `command` in the record (「The
   record」), written as its turn comes and ended with its counts.
 - Prints the waits, the one `testbed:` result line, and under a failure at most sixty failure lines.
@@ -161,7 +162,8 @@ bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [-
   its run are written into the file `BMO_TESTBED_TIMES` names.
 - While it waits it may move to a placed machine as a `run` does, and runs there as this verb on the same
   words. Its wait and run are then those a moved run has (「The environment」, `BMO_TESTBED_TIMES`). **`--database` hands the command the address of the suite's database server of the machine it runs
-  on,** started there first, as `BMO_TEST_POSTGRES`; an address is never among the words.
+  on,** started there first, as `BMO_TEST_POSTGRES`; an address is never among the words. Where that server
+  does not stand, the command is not started, the line says why and the verb exits 75.
 - A command or a `--env` value naming an absolute path, or a path under this machine's home, stays here.
 - **`--program` names a program the machine running the command needs on its `PATH`,** given once each. Where
   this machine lacks one, the run goes to a placed machine that has every one, and where none takes it the step
@@ -399,7 +401,8 @@ bmo-testbed suite [--since <commit>] [--again] [--json] [<word>…]
   that passed only the second time are written down and sent as a `suite-flaky` event (`docs/suite.md`,
   「What failed runs once more」). The suite's own flags come before its words.
 - Exits 0 where it passed, 1 where anything failed, 75 where it was not run, 2 where its words or the
-  declaration do not read.
+  declaration do not read. A repository declaring a test database whose server does not stand is not run:
+  no unit starts, and the verdict says why.
 
 ### `test console`
 
@@ -666,7 +669,9 @@ bmo-testbed check dashes <file…> [--write]
   step, how it ended and its last output, and a `--json` command run carries 75 and no log. It exits 75 too
   where no step failed and one was not run for want of a program it names, `check static` among them: the step
   is said `not run`, never `FAILED`, and a line names the program. A setup that ran
-  says so on one line opening `setup:`. **`--json`** prints its lines on standard error
+  says so on one line opening `setup:`. It is 75 too, with no step started, where a step is handed the test
+  database, as a declaring repository's tests are, and its server does not stand; the line says why. A
+  repository declaring none whose crates' tests find no server is told so and checked. **`--json`** prints its lines on standard error
   instead, and on standard output one command run (「Members」) once the check has ended: its log, the
   waits of its steps added up, and its whole time. While a step runs, a line naming it and how long it has
   run is printed on standard error once a minute, with or without `--json`. Started outside a held turn, a deployment's or a whole
@@ -772,7 +777,8 @@ bmo-testbed cargo <cargo arguments…>
   before the turn came, and 124 where, holding the turn with its standard output and error both files,
   it neither wrote to them nor worked for the silence limit.
 - `test` and `t` as the first word, where the caller names no `BMO_TEST_POSTGRES`, hand Cargo the address
-  of the suite's own test server on the same terms as `run` (「`run`」).
+  of the suite's own test server on the same terms as `run` (「`run`」), and where a declaring repository's
+  server does not stand, Cargo is not started, a line says why and the verb exits 75.
 - Given `--locked` or `--frozen`, runs Cargo on a lock whose path packages are brought to the versions
   their manifests name, fetching no package's source, offline or, where the machine's index cache cannot
   answer and the command names neither `--offline` nor `--frozen`, online, only where no registry or git package

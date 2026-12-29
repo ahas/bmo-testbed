@@ -174,6 +174,7 @@ pub struct EndingWords {
   pub skipped_count: String,
   pub joiner: String,
   pub unbuilt: String,
+  pub server_down: String,
 }
 
 #[derive(Debug, Deserialize)]

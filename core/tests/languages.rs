@@ -7,7 +7,7 @@ use std::path::Path;
 use bmo_testbed_core::languages::{
   AtOnce, Browser, Bun, Cargo, FrontEnd, LANGUAGES, Language, NamedTests, Node, PLAIN, Tally, TestProgress,
   cargo_named_component, cargo_placeable, failures_of_log, language_for, named_tests_of, program_words,
-  run_folder, tally_of_log, timed_command_of,
+  run_folder, tally_of_log, test_run_of, timed_command_of,
 };
 use bmo_testbed_core::policy::lanes::LANES;
 
@@ -777,4 +777,17 @@ fn a_built_test_binary_and_a_bun_test_are_read_as_tests_running() {
   }
 
   assert!(!runs("/tools/bin/bun", &["bun", "run", "check"]));
+}
+
+#[test]
+fn a_test_run_is_told_from_a_build_and_a_check() {
+  let runs = |line: &str| test_run_of(&LANGUAGES, &line.split(' ').map(str::to_owned).collect::<Vec<_>>());
+
+  for line in ["cargo test", "cargo +nightly t -p one", "bun test", "npm run test"] {
+    assert!(runs(line), "{line}");
+  }
+
+  for line in ["cargo build", "cargo clippy", "npm run build", "npm run typecheck", "sh -c true"] {
+    assert!(!runs(line), "{line}");
+  }
 }
