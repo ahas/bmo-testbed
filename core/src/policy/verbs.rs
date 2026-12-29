@@ -60,6 +60,34 @@ pub struct UsageWords {
   pub mcp: String,
   pub notice: String,
   pub identity: String,
+  pub shared_versions: String,
+}
+
+/// What `shared-versions take` and `move` say (docs/boundary.md, 「`shared-versions`」).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedVerbWords {
+  pub unwritable: String,
+  pub no_snapshot: String,
+  pub undeclared: String,
+  pub two_shared: String,
+  pub shared_not_given: String,
+  pub unlisted_twice: String,
+  pub bad_spec: String,
+  pub unread: String,
+  pub unresolved: String,
+  pub unheld: String,
+  pub unheld_named: String,
+  pub without_needed: String,
+  pub unsettled: String,
+  pub left_behind: String,
+  pub left_out: String,
+  pub refused: String,
+  pub unwritten: String,
+  pub wrote: String,
+  pub unchanged: String,
+  pub off_table: String,
+  pub moved: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -333,6 +361,7 @@ pub struct Verbs {
   pub log: LogWords,
   pub delete_log: DeleteLogWords,
   pub identity: IdentityWords,
+  pub shared_versions: SharedVerbWords,
   pub check: CheckWords,
   pub dashes: DashesWords,
   pub imports: ImportsWords,

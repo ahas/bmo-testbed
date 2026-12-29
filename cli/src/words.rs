@@ -89,6 +89,9 @@ pub enum Verb {
   /// A unit's identity key made where the account service reads it, and left as it is where it stands
   /// (docs/boundary.md, 「`identity`」).
   Identity(IdentityArgs),
+  /// The checkouts brought to the shared versions, or moved with them (docs/boundary.md,
+  /// 「`shared-versions`」).
+  SharedVersions(SharedVersionsArgs),
   Install(InstallArgs),
   Upgrade(UpgradeArgs),
   /// The package's `extension list` and `extension add` (docs/artifacts.md, 「Extensions」).
@@ -1207,6 +1210,13 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     .mut_subcommand("mcp", |verb| verb.override_help(usage(&said.mcp)))
     .mut_subcommand("notice", |verb| verb.override_help(usage(&said.notice)))
     .mut_subcommand("identity", |verb| verb.override_help(usage(&said.identity)))
+    .mut_subcommand("shared-versions", |verb| {
+      ["take", "move"]
+        .iter()
+        .fold(verb.override_help(usage(&said.shared_versions)), |verb, word| {
+          verb.mut_subcommand(word, |word| word.override_help(usage(&said.shared_versions)))
+        })
+    })
     .mut_subcommand("install", |verb| verb.override_help(usage(&INSTALL.usage)))
     .mut_subcommand("upgrade", |verb| verb.override_help(usage(&INSTALL.upgrade_usage)))
     .mut_subcommand("extension", |verb| verb.override_help(usage(&INSTALL.extension_usage)))
@@ -1231,4 +1241,29 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
   let matches = command.try_get_matches_from(args)?;
 
   Words::from_arg_matches(&matches)
+}
+
+#[derive(Debug, Args)]
+pub struct SharedVersionsArgs {
+  #[command(subcommand)]
+  pub word: SharedVersionsWord,
+  #[arg(long, global = true)]
+  pub json: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SharedVersionsWord {
+  /// The listed lines and the locks brought to the shared versions.
+  Take {
+    #[arg(long = "checkout")]
+    checkouts: Vec<String>,
+  },
+  /// The shared versions and every checkout that holds them moved to one new table.
+  Move {
+    specs: Vec<String>,
+    #[arg(long)]
+    without: Vec<String>,
+    #[arg(long = "checkout", required = true)]
+    checkouts: Vec<String>,
+  },
 }

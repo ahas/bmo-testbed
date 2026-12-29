@@ -31,6 +31,7 @@ mod plugin;
 mod prune;
 mod scratch;
 mod share;
+mod shared_versions;
 mod shell;
 mod stand;
 mod suite_verb;

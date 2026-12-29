@@ -112,10 +112,10 @@ fn an_entry_other_than_the_line_or_adding_to_the_workspace_is_named_with_the_lin
   );
 }
 
-// "a locked package on the snapshot's line at another version is named with the update that moves it, and
+// "a locked package on the snapshot's line at another version is named with the command that moves it, and
 // one on another line or from no registry passes"
 #[test]
-fn a_locked_package_at_another_version_of_the_line_is_named_with_the_update_that_moves_it() {
+fn a_locked_package_at_another_version_of_the_line_is_named_with_the_command_that_moves_it() {
   let path_crate = "[[package]]\nname = \"sys\"\nversion = \"0.2.1\"\n\n";
   let dir = checkout(&[(
     "Cargo.lock",
@@ -129,8 +129,8 @@ fn a_locked_package_at_another_version_of_the_line_is_named_with_the_update_that
   assert_eq!(
     said(&held),
     [
-      "Cargo.lock: sys 0.2.8 where the snapshot holds 0.2.9; run: bmo-testbed cargo update -p sys@0.2.8 --precise 0.2.9",
-      "Cargo.lock: rand 0.9.1 where the snapshot holds 0.9.2; run: bmo-testbed cargo update -p rand@0.9.1 --precise 0.9.2",
+      "Cargo.lock: sys 0.2.8 where the snapshot holds 0.2.9; run: bmo-testbed shared-versions take",
+      "Cargo.lock: rand 0.9.1 where the snapshot holds 0.9.2; run: bmo-testbed shared-versions take",
     ]
   );
   assert_eq!(held.entries, 2);

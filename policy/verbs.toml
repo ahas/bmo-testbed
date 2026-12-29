@@ -3,6 +3,19 @@
 # English. {verb} is the binary's name.
 
 [usage]
+shared_versions = """
+usage: {verb} shared-versions take [--checkout <path>]…
+       {verb} shared-versions move [<crate>@<version>]… [--without <crate>@<line>]… --checkout <path>…
+
+take brings the listed lines and the locks of each checkout to the shared versions, read from the shared
+repository's checkout where one is given, else from its main branch. move takes the shared versions and every
+checkout given to one new table: the highest version each semver line stands at across them, the named
+versions held. The checkout of the shared repository must be among them, and so must every registered
+checkout that holds a version the move changes. Either writes every file or none.
+
+--checkout  a checkout to write, given once for each; take reads the current one where none is given
+--without   a semver line the new table leaves out, as 0.6 or 3
+--json      the answer as one JSON object"""
 binary = """
 usage: {verb} <verb> [<words>…]
 
@@ -47,6 +60,9 @@ compile-cache
 serve     the HTTP service: the record and the lanes, read-only behind a token
 mcp       the harness plugin's MCP server, on standard input and output
 notice    an event a hook is handed, told to the owner's supervisor through the receiver
+shared-versions
+          the checkouts brought to the shared versions, or the shared versions and every checkout that
+          holds them moved together
 identity  a unit's identity key made in the data root's env/identity, left as it is where it stands
 upgrade   the install moved to the newest release tag, or with --nightly to the head of every
           main branch, each installed repository deployed again in the install's order
@@ -854,3 +870,28 @@ step = "  step {name}: {state}, waited {waited}s, ran {ran}s"
 long_test = "  long test {name}: {seconds}s"
 none = "no test run stands"
 no_checkout = "{word} is no checkout"
+
+# `shared-versions take` and `move`: {name} a crate or a checkout's declared name, {found} a manifest entry or a
+# version, {wanted} a version, {path} a file, {why} what a step came to.
+[shared_versions]
+unwritable = "{name} = {found} cannot be written as the shared line; change the entry, or declare the exception"
+no_snapshot = "the shared versions hold no [{table}] table"
+undeclared = "{name} declares no [check.shared_versions] repository; declare it in its testbed.toml"
+two_shared = "the checkouts given name more than one shared repository: {names}"
+shared_not_given = "give the checkout of {name}, which holds the shared versions, as a --checkout"
+unlisted_twice = "more than one checkout in the registry declares {name}: {roots}"
+bad_spec = "{found} does not read as <crate>@<version>"
+unread = "{path}: {why}"
+unresolved = "{name}: Cargo could not resolve {path}:\n{why}"
+unheld = "{name}: {path} holds {crate} {found} where the shared versions hold {wanted}"
+unheld_named = "{name}: {path} does not take the named version of {crate}, standing at {found} instead of {wanted}"
+without_needed = "{name}: {path} needs {crate} {found}, a line --without leaves out"
+unsettled = "the table did not settle: {why}"
+left_behind = "{name}: its main holds {crate} {found} where the new table holds {wanted}"
+left_out = "nothing was written: give each checkout above as a --checkout as well"
+refused = "{name}: {path}: {why}"
+unwritten = "{path} could not be written, so every file stands as it was: {why}"
+wrote = "{name}: wrote {path}"
+unchanged = "every checkout given already holds to the shared versions"
+off_table = "{name}: {crate} {found} is in no shared version; bring it in with shared-versions move"
+moved = "moved {crate}: {found} to {wanted}"

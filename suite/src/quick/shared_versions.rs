@@ -35,7 +35,7 @@ use super::shared_packages::{PackagePin, hold_packages, read_pins};
 use crate::dependents::{CHECKOUTS_VARIABLE, read_registry, registry_path};
 
 // The tables of a crate's manifest naming what it depends on, at its top and under each `[target.…]`.
-const CARGO_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+pub(super) const CARGO_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
 // The variables naming a repository to git, which a hook of the checkout under check sets; the shared
 // checkout's own repository is read with them taken away.
@@ -60,7 +60,7 @@ pub struct Shared {
 
 // An entry's value as it is written, its whitespace and comments either side left out; an entry written
 // as a table of its own is shown as the inline table it stands for.
-fn written(item: &Item) -> String {
+pub(super) fn written(item: &Item) -> String {
   match item {
     Item::Value(value) => {
       let mut value = value.clone();
@@ -156,7 +156,7 @@ fn git_in(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 }
 
 /// `git_in`, with `input` handed to the command on its standard input.
-pub(super) fn git_fed(root: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
+pub fn git_fed(root: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
   let mut command = Command::new("git");
 
   for variable in GIT_PLACE_VARIABLES {
@@ -405,7 +405,7 @@ fn file_name(path: &str) -> &str {
 
 // The line an exception writes, as the text after its key, or why it does not read as one line for the
 // crate.
-fn exception_line(name: &str, line: &str) -> Result<String, String> {
+pub fn exception_line(name: &str, line: &str) -> Result<String, String> {
   let document: DocumentMut = line.parse().map_err(|why: toml_edit::TomlError| why.to_string())?;
   let entries: Vec<(&str, &Item)> = document.iter().collect();
 
@@ -451,7 +451,7 @@ fn dependency_tables(document: &DocumentMut) -> Vec<(String, &dyn TableLike)> {
 }
 
 // Whether an entry takes its workspace's line.
-fn inherits(item: &Item) -> bool {
+pub(super) fn inherits(item: &Item) -> bool {
   item
     .as_table_like()
     .and_then(|entry| entry.get("workspace"))

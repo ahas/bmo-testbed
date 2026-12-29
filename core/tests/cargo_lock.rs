@@ -3,8 +3,8 @@ use std::path::Path;
 use std::process::Command;
 
 use bmo_testbed_core::cargo_lock::{
-  Aligned, Alignment, Declined, Mend, PathMove, align_path_packages, holds_lock, mend_lock,
-  line_of, moved_externals, path_moves, take_versions,
+  Aligned, Alignment, Declined, Mend, PathMove, align_path_packages, holds_lock, line_of, mend_lock,
+  moved_externals, path_moves, take_versions,
 };
 use bmo_testbed_core::policy::suite::SUITE;
 use semver::Version;

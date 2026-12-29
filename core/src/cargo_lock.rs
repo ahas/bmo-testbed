@@ -969,8 +969,24 @@ fn registry_packages(lock: &Table) -> Vec<(&str, Version, &str)> {
     .collect()
 }
 
+/// Each registry package a lock's text holds, none where the text does not read as a lock.
+pub fn registry_versions(lock: &str) -> Option<Vec<(String, Version)>> {
+  let lock: Table = lock.parse().ok()?;
+
+  Some(
+    registry_packages(&lock)
+      .into_iter()
+      .map(|(name, version, _)| (name.to_owned(), version))
+      .collect(),
+  )
+}
+
 fn is_registry(source: &str) -> bool {
-  QUICK_CHECKS.shared_versions.registry_sources.iter().any(|start| source.starts_with(start.as_str()))
+  QUICK_CHECKS
+    .shared_versions
+    .registry_sources
+    .iter()
+    .any(|start| source.starts_with(start.as_str()))
 }
 
 fn wanted_of<'a>(table: &'a Versions, name: &str, version: &Version) -> Option<&'a Version> {

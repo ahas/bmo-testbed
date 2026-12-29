@@ -30,6 +30,7 @@ pub mod personal_data;
 pub mod plugged;
 pub mod rules;
 pub mod shared_packages;
+pub mod shared_rewrite;
 pub mod shared_versions;
 pub mod source;
 pub mod tailored;

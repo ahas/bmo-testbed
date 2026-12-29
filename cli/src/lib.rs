@@ -48,6 +48,7 @@ pub mod said;
 mod seen_outside;
 pub mod serve;
 mod settings;
+pub mod shared_versions;
 pub mod shell;
 mod step;
 pub mod suite;
@@ -863,6 +864,7 @@ fn answered(args: impl IntoIterator<Item = OsString>) -> u8 {
     Verb::Mcp(args) => serve::mcp(&args),
     Verb::Notice(args) => notice::notice(&args.event),
     Verb::Identity(args) => identity::identity(&args, &data_root()).print(),
+    Verb::SharedVersions(args) => shared_versions::shared_versions(&args),
     Verb::Install(args) => install::install(&args),
     Verb::Upgrade(args) => install::upgrade(&args),
     Verb::Extension(args) => install::extension(&args),

@@ -1406,6 +1406,31 @@ bmo-testbed mcp [--service <url>] [--token <token>]
   where `--token` names none; the running tools start this same binary's verbs.
 - Exits 0 when the harness closes the session, and 1 where it ends in a failure.
 
+### `shared-versions`
+
+```
+bmo-testbed shared-versions take [--checkout <path>]… [--json]
+bmo-testbed shared-versions move [<crate>@<version>]… [--without <crate>@<line>]… --checkout <path>… [--json]
+```
+
+- **What both write:** each `Cargo.toml` entry of a listed crate as the shared line, and each `Cargo.lock`'s
+  registry packages at the snapshot's version of their semver line (`docs/checks.md`, 「The quick checks」,
+  `shared-versions`). Every checkout named declares `[check.shared_versions]`, and all name one repository.
+  A declaration's exceptions and `exclude` globs hold as they do in the check.
+- **`take`** brings the checkouts, the current one where none is named, to the shared versions: read from the
+  shared repository's checkout where it is one of them, else from its main branch. A lock's package on a
+  line the snapshot does not name stays and is named.
+- **`move`** moves the shared versions and the checkouts to one new table, the shared repository's checkout
+  among them: the highest version of each semver line the snapshot and the given locks hold, the named
+  versions held, the `--without` lines left out. A named crate's requirement that does not take its version
+  is raised to it, a listed line and an exception's line follow the table, and a line nobody holds leaves it.
+- **A registered checkout left out** that declares the same shared repository refuses the move where its main
+  branch holds another version of a line the move changes.
+- **Resolution** is Cargo's, in a scratch tree under the data root that lays every registered checkout at its
+  place, a given one's working tree and every other's main, so a path dependency reads what is being moved.
+- **Every file or none:** where one checkout does not resolve, or an entry cannot be written mechanically,
+  nothing is written, Cargo's words are said whole and the verb exits 1.
+
 ### `identity`
 
 ```
