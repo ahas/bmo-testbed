@@ -13,6 +13,7 @@ use crate::digest::digest_of;
 use crate::languages::{LANGUAGES, Language, timed_command_of};
 use crate::policy::lanes::LANES;
 use crate::queue::now_ms;
+use crate::short_run::usual_seconds;
 use crate::turn::Env;
 use crate::verb::data_root_of;
 
@@ -87,12 +88,12 @@ impl FileRecords {
       .map_or_else(Vec::new, |kept| kept.runs)
   }
 
-  /// The longest of the file's last runs, and the largest peak of its last runs alone; where it was never
+  /// The usual time of the file's kept runs, and the largest peak of its last runs alone; where it was never
   /// measured alone, the smallest peak of the commands that held it. None for a file never run.
   pub fn known(&self, file: &str) -> Option<KnownFile> {
     let runs = Self::runs(&self.record(file)?.1);
     let recent = LANES.short_runs.recent_file_runs;
-    let seconds = runs.iter().rev().take(recent).map(|run| run.seconds).reduce(f64::max)?;
+    let seconds = usual_seconds(runs.iter().map(|run| run.seconds))?;
     let alone = runs.iter().rev().filter(|run| run.alone).filter_map(|run| run.bytes).take(recent).max();
 
     Some(KnownFile {

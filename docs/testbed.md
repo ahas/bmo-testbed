@@ -105,15 +105,19 @@ flowchart TD
   threads busy for seconds, so holding the whole machine for each leaves most threads idle while a
   line of the same waits for minutes. A few seats side by side keep the threads busy; the memory gate
   (「Memory」) keeps them from running the machine out of memory.
-- **A short command has a line of its own,** with `seats` of `[short_runs]` in the lane policy, two, whichever
+- **A short command has a line of its own,** with `seats` of `[short_runs]` in the lane policy, four, whichever
   of the two lanes it asks for, so it never waits behind the heavy commands of either. A command the same
   repository has run before in the same folder is short where none of its kept turns (「The result」) ran past
   `seconds`, ten, or `type_check_seconds`, twenty, for a command a language reads as a type check, and no
   peak kept of it (「Memory」) is past `gigabytes`, two; a command too short to have been measured passes. A
+  command running whole test files it names, a `bun test` over files that stand, is held by its usual time
+  instead: the middle one of its kept turns, the lower of two middle ones, is at most `test_seconds`, thirty,
+  so a few slow runs on a busy machine leave it short. A
   deployment's and a turn handed a lock of its own stand in the lane asked for. So does a seat a close holds
   through its check, which its own kept turns say nothing about.
-- **A short command past its time leaves its short command's seat,** still running: after `seconds`, or
-  `type_check_seconds` for a type check, of its turn (`BMO_TESTBED_OVERRUN_SECONDS` names another number for a
+- **A short command past its time leaves its short command's seat,** still running: after `seconds`,
+  `type_check_seconds` for a type check or `test_leave_seconds`, sixty, for one running test files, of its
+  turn (`BMO_TESTBED_OVERRUN_SECONDS` names another number for a
   machine or a test) it takes a seat of a line of its own, `over_seats` in `[short_runs]`, eight, and only
   then lets the short one go; while none is free it keeps the short one. There it no longer counts as short,
   and it is expected to take at least `seat_free_gigabytes`.
@@ -121,7 +125,7 @@ flowchart TD
   next one waits; with none of its own running it starts all the same, and a deployment's seat is not
   touched by it. A run's placement counts them among the seats taken.
 - **A command never run is judged by the test files it names,** a `bun test` over files that stand: it is
-  short where every one has kept runs, together they are expected to take at most `seconds` and, as far as
+  short where every one has kept runs, together they are expected to take at most `test_seconds` and, as far as
   they were measured, at most `gigabytes`. One after another the times add up and the memory is the largest
   file's; with `--parallel` the time is the longer of the longest file and the sum over the number at once,
   and the memory is the sum of that many of the largest. A file whose memory was never measured leaves the
@@ -130,8 +134,9 @@ flowchart TD
   `--rerun-each`, `--shard`, `--coverage`, `--watch` and the like).
 - **Each test file's runs are kept** by repository and path from the checkout's top, under the data root's
   `testbed/file-runs/`, the last `kept_file_runs`, ten: its seconds, the peak of the command that ran it
-  where one was measured, whether it ran alone, and when. A file's time is the longest of its last
-  `recent_file_runs`, three; its memory the largest peak of its last three runs alone, else the smallest peak
+  where one was measured, whether it ran alone, and when. A file's time is the middle one of the kept runs,
+  the lower of two middle ones; its memory the largest peak of its last `recent_file_runs`, three, runs alone,
+  else the smallest peak
   of the commands that held it. A `run`, a check's step and a change check's test files read them off the
   runner's time report; a suite keeps the seconds of each test file that passed. A file that failed or ran
   no test is not kept, and a report or record that does not read says nothing.
@@ -164,7 +169,7 @@ flowchart TD
 - **A seat is one lock in the machine's temporary directory.** The wide lane's first seat is
   `bmo-testbed.lock`, its further seats `bmo-testbed-seat2.lock` and on beside it, and the narrow
   lane's `bmo-testbed-narrow.lock` and `bmo-testbed-narrow-seat2.lock`, and the short commands'
-  `bmo-testbed-short.lock` and `bmo-testbed-short-seat2.lock`, and those of the short commands past their time
+  `bmo-testbed-short.lock`, `bmo-testbed-short-seat2.lock` and on, and those of the short commands past their time
   `bmo-testbed-over.lock` and on. A lane's deployment's seat stands beside its first seat
   with `-front` before `.lock`: `bmo-testbed-front.lock` and `bmo-testbed-narrow-front.lock`.
   `BMO_TESTBED_LOCK` names another first wide seat, the

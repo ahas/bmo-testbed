@@ -1,5 +1,5 @@
 //! A test file's kept runs (docs/testbed.md, 「The lanes」): read by every checkout of its repository, its time
-//! the longest of the last ones and its memory what it took alone where it was ever measured alone.
+//! the middle one of them and its memory what it took alone where it was ever measured alone.
 
 use std::path::Path;
 
@@ -29,7 +29,7 @@ fn one(file: &str, seconds: f64) -> [FileSeconds; 1] {
 }
 
 #[test]
-fn another_checkout_reads_the_longest_of_the_last_three_times_and_the_memory_the_file_took_alone() {
+fn another_checkout_reads_the_usual_time_and_the_memory_the_file_took_alone() {
   let dir = tempfile::tempdir().unwrap();
   let records = checkout(dir.path(), "one");
 
@@ -43,7 +43,7 @@ fn another_checkout_reads_the_longest_of_the_last_three_times_and_the_memory_the
   assert_eq!(
     checkout(dir.path(), "two").known("a.test.ts"),
     Some(KnownFile {
-      seconds: 4.0,
+      seconds: 3.0,
       bytes: Some(300),
     })
   );

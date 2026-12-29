@@ -30,6 +30,20 @@ pub(crate) fn narrows_tests(invocation: &Invocation) -> bool {
   LANGUAGES.iter().any(|one| one.narrows_tests(&invocation.words, &invocation.dir))
 }
 
+/// Whether the turn runs whole test files it names.
+pub(crate) fn runs_test_files(invocation: &Invocation) -> bool {
+  named_tests_of(&LANGUAGES, &invocation.words, &invocation.dir).is_some()
+}
+
+/// The middle one of the times sorted, the lower of the two middle ones where their number is even; none of no
+/// time.
+pub(crate) fn usual_seconds(times: impl Iterator<Item = f64>) -> Option<f64> {
+  let mut sorted: Vec<f64> = times.collect();
+
+  sorted.sort_unstable_by(f64::total_cmp);
+  sorted.get(sorted.len().saturating_sub(1) / 2).copied()
+}
+
 /// A command with kept runs of its own is judged by them; one with none is short where every test file it
 /// names is known and together they stay within a short command's bounds.
 pub(crate) fn expectation(
@@ -49,7 +63,7 @@ pub(crate) fn expectation(
   }
 
   Expectation {
-    short: short_command(command, &runs, &peaks),
+    short: short_command(command, invocation, &runs, &peaks),
     expected_bytes: peaks.expected_bytes(),
   }
 }
@@ -85,7 +99,7 @@ fn of_files(env: &Env, lane: Lane, invocation: &Invocation) -> Option<Expectatio
       bytes.sort_unstable_by(|one, other| other.cmp(one));
       bytes.iter().take(for_memory).sum::<u64>()
     });
-  let short = seconds <= LANES.short_runs.seconds as f64
+  let short = seconds <= LANES.short_runs.test_seconds as f64
     && expected_bytes.is_none_or(|bytes| bytes <= LANES.short_runs.gigabytes << 30);
 
   short.then_some(Expectation {

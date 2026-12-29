@@ -29,7 +29,7 @@ use crate::process::{own_process_mark, process_alive, process_named};
 use crate::queue::{
   LockWait, Look, Rank, SeatWait, Spare, holder_record_path, now_ms, queue_tickets, take_seats,
 };
-use crate::short_run::{Invocation, expectation, narrows_tests};
+use crate::short_run::{Invocation, expectation, narrows_tests, runs_test_files, usual_seconds};
 use crate::stop::Stop;
 use crate::turn_runs::{Timing, TurnRuns};
 use crate::verb::data_root_of;
@@ -186,16 +186,27 @@ pub(crate) fn lines(env: &Env) -> Vec<Line> {
 
 /// Whether a command's records show it to be short: it has run before, none of its kept runs ran past the
 /// policy's seconds, a type check's own where it is one, and no peak of it kept is past the policy's gigabytes.
-pub fn short_command(command: &str, runs: &TurnRuns, peaks: &PeakRecord) -> bool {
+/// One running whole test files is held by its usual time to the tests' seconds, not by its longest.
+pub fn short_command(
+  command: &str,
+  invocation: Option<&Invocation>,
+  runs: &TurnRuns,
+  peaks: &PeakRecord,
+) -> bool {
   let kept = runs.runs();
-  let seconds = short_seconds(command);
+  let mut times = kept.iter().map(|run| run.ran_seconds);
+  let in_time = if invocation.is_some_and(runs_test_files) {
+    usual_seconds(times).is_some_and(|usual| usual <= LANES.short_runs.test_seconds as f64)
+  } else {
+    let longest = short_seconds(command) as f64;
 
-  !kept.is_empty()
-    && kept.iter().all(|run| run.ran_seconds <= seconds as f64)
-    && peaks.expected_bytes().is_none_or(|bytes| bytes <= LANES.short_runs.gigabytes << 30)
+    !kept.is_empty() && times.all(|seconds| seconds <= longest)
+  };
+
+  in_time && peaks.expected_bytes().is_none_or(|bytes| bytes <= LANES.short_runs.gigabytes << 30)
 }
 
-// The longest a short command runs, a type check's own where it is one.
+// The longest a short command that runs no test file runs, a type check's own where it is one.
 fn short_seconds(command: &str) -> u64 {
   let type_check = shlex::split(command).and_then(|words| front_end_of(&LANGUAGES, &words));
 
@@ -203,6 +214,15 @@ fn short_seconds(command: &str) -> u64 {
     LANES.short_runs.type_check_seconds
   } else {
     LANES.short_runs.seconds
+  }
+}
+
+// How long a short command keeps its seat before it leaves it.
+fn leave_seconds(command: &str, invocation: Option<&Invocation>) -> u64 {
+  if invocation.is_some_and(runs_test_files) {
+    LANES.short_runs.test_leave_seconds
+  } else {
+    short_seconds(command)
   }
 }
 
@@ -888,6 +908,8 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   let invocation = ask.invocation.as_ref().filter(|_| may_be_short);
   let expected = key.as_ref().map(|key| expectation(env, ask.lane, key, &ask.command, invocation));
   let short = may_be_short && expected.is_some_and(|expected| expected.short);
+  // Read before the wait, while the files it names still stand as they were judged.
+  let leave = leave_seconds(&ask.command, invocation);
   // The line stood in; a turn's share of the width stays that of one seat of the lane asked for.
   let (line_path, line_seats, deployment_seat) = if short {
     let path = short_lock_path(env);
@@ -1119,7 +1141,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
         let limit = env
           .get(OVERRUN_VARIABLE)
           .and_then(|given| leading_number(given))
-          .map_or_else(|| short_seconds(&ask.command), |given| given.max(0).unsigned_abs());
+          .map_or(leave, |given| given.max(0).unsigned_abs());
 
         Seat::watched(taken, env.clone(), record, Duration::from_secs(limit))
       } else {

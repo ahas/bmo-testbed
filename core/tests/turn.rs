@@ -876,7 +876,12 @@ fn a_command_never_run_is_short_by_the_files_it_names() {
   let checkout = repository(dir.path());
 
   env.insert(LOADED_VARIABLE.to_owned(), "1000000".to_owned());
-  known_files(&env, &checkout, &[("a.test.ts", 4.0, 100), ("b.test.ts", 5.0, 200)]);
+  // Usually 14 and 15 seconds: together within a short test's time, the one slow run aside.
+  known_files(
+    &env,
+    &checkout,
+    &[("a.test.ts", 14.0, 100), ("b.test.ts", 15.0, 200), ("a.test.ts", 45.0, 100)],
+  );
 
   let full = take_turn(&ask(&lock, env.clone()));
   let waiter = aside(&lock, env.clone());
@@ -918,10 +923,10 @@ fn files_unknown_long_or_large_together_and_a_command_s_own_long_run_stand_in_th
   known_files(
     &env,
     &checkout,
-    &[("a.test.ts", 6.0, half + 1), ("b.test.ts", 6.0, half + 1), ("c.test.ts", 1.0, 100)],
+    &[("a.test.ts", 16.0, half + 1), ("b.test.ts", 16.0, half + 1), ("c.test.ts", 1.0, 100)],
   );
   std::fs::write(Path::new(&checkout).join("new.test.ts"), "").unwrap();
-  kept(&env, &checkout, "bun test c.test.ts", LANES.short_runs.seconds + 1, None);
+  kept(&env, &checkout, "bun test c.test.ts", LANES.short_runs.test_seconds + 1, None);
 
   let stands_short = |words: &[&str]| {
     let turn = take_turn(&of_files(&lock, &env, &checkout, words));
@@ -935,6 +940,40 @@ fn files_unknown_long_or_large_together_and_a_command_s_own_long_run_stand_in_th
   assert!(!stands_short(&["a.test.ts", "b.test.ts"]), "too long one after another");
   assert!(!stands_short(&["--parallel=2", "a.test.ts", "b.test.ts"]), "too large side by side");
   assert!(!stands_short(&["c.test.ts"]), "its own kept run was long");
+}
+
+#[test]
+fn a_command_running_test_files_is_short_by_its_usual_time() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let env = machine(&lock, 1);
+  let checkout = repository(dir.path());
+
+  for file in ["a.test.ts", "b.test.ts"] {
+    std::fs::write(Path::new(&checkout).join(file), "").unwrap();
+  }
+
+  for (command, seconds) in [
+    ("bun test a.test.ts", [12, 45].as_slice()),
+    ("bun test b.test.ts", &[45, 12, 45]),
+    ("bun run slow", &[12]),
+  ] {
+    for one in seconds {
+      kept(&env, &checkout, command, *one, None);
+    }
+  }
+
+  let stands_short = |turn: TestbedTurn| {
+    assert!(turn.had());
+    !read_queue(&short_lock_path(&env)).holders.is_empty()
+  };
+
+  assert!(stands_short(take_turn(&of_files(&lock, &env, &checkout, &["a.test.ts"]))));
+  assert!(
+    !stands_short(take_turn(&of_files(&lock, &env, &checkout, &["b.test.ts"]))),
+    "usually long"
+  );
+  assert!(!stands_short(take_turn(&of_command(&lock, env.clone(), &checkout, "bun run slow"))));
 }
 
 #[test]

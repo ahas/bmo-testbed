@@ -95,6 +95,8 @@ pub struct ShortRunNumbers {
   pub seats: usize,
   pub seconds: u64,
   pub type_check_seconds: u64,
+  pub test_seconds: u64,
+  pub test_leave_seconds: u64,
   pub gigabytes: u64,
   pub kept_file_runs: usize,
   pub recent_file_runs: usize,
