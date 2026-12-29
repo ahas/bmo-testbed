@@ -206,7 +206,7 @@ fn say_already(ask: &ConsumerAsk<'_>, name: &str) {
 
 // What a turn had stands on: the consumers laid in a folder of the pool, or the answer where none is built.
 enum Readied<'a> {
-  Laid(Laid<'a>, Vec<String>),
+  Laid(Box<Laid<'a>>, Vec<String>),
   Ended(ConsumersChecked),
 }
 
@@ -351,7 +351,7 @@ fn laid_as_planned<'a>(ask: &'a ConsumerAsk<'a>, plan: &BuildPlan, store: &Path)
   };
 
   match laid() {
-    Ok(Some(laid)) => Readied::Laid(laid, Vec::new()),
+    Ok(Some(laid)) => Readied::Laid(Box::new(laid), Vec::new()),
     Ok(None) => Readied::Ended(ConsumersChecked {
       code: NOT_RUN_EXIT_CODE,
       lines: vec![DEPENDENTS.consumers.unfinished.clone()],
@@ -391,7 +391,7 @@ fn ready<'a>(
   };
 
   match laid() {
-    Ok(Some(laid)) if !laid.consumers.is_empty() => Readied::Laid(laid, notices),
+    Ok(Some(laid)) if !laid.consumers.is_empty() => Readied::Laid(Box::new(laid), notices),
     Ok(Some(_)) => Readied::Ended(ConsumersChecked {
       code: 0,
       lines: notices,
