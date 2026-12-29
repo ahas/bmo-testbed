@@ -270,6 +270,8 @@ pub struct CargoProfileWords {
   pub differs: String,
   pub missing: String,
   pub not_manifest: String,
+  pub outside_differs: String,
+  pub outside_missing: String,
   /// Each profile's settings by key, as the manifest writes them.
   pub wanted: std::collections::BTreeMap<String, std::collections::BTreeMap<String, toml::Value>>,
 }

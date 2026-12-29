@@ -500,16 +500,16 @@ fn hold_manifest(manifest: &str, document: &DocumentMut, held_to: &BTreeMap<Stri
 
 /// A lock's packages as Cargo writes them; every other key is left unread.
 #[derive(Debug, Deserialize)]
-struct Lock {
+pub(super) struct Lock {
   #[serde(default)]
-  package: Vec<LockedPackage>,
+  pub(super) package: Vec<LockedPackage>,
 }
 
 #[derive(Debug, Deserialize)]
-struct LockedPackage {
-  name: String,
+pub(super) struct LockedPackage {
+  pub(super) name: String,
   version: String,
-  source: Option<String>,
+  pub(super) source: Option<String>,
 }
 
 // Whether two versions are on one semver line: the same major, or below 1 the same minor, or below 0.1

@@ -63,7 +63,7 @@ fn the_enabled_checks_run_in_the_order_the_declaration_names_them_each_naming_th
       "quick check: language (ledger.json): 0 files within the ledger",
       "quick check: dependencies: 0 dependencies, each allowed",
       "quick check: wording (words.md): 1 to fix",
-      "quick check: cargo-profile: 0 profile settings keep every build small",
+      "quick check: cargo-profile: 0 profile settings are set as the build needs them",
     ]
   );
   assert_eq!(

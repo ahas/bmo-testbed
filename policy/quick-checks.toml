@@ -45,11 +45,15 @@ translation_files = ["**/i18n/**", "**/locales/**", "**/i18n.*"]
 [cargo_profile]
 # The workspace manifest the check reads at the repository's root.
 manifest = "Cargo.toml"
-clean = "{count} profile settings keep every build small"
+clean = "{count} profile settings are set as the build needs them"
 # {profile} and {key} name the setting, {found} what the manifest says and {wanted} what keeps builds small.
 differs = "{manifest}: [profile.{profile}] {key} is {found} where it should be {wanted}"
 missing = "{manifest}: [profile.{profile}] {key} is not set where it should be {wanted}"
 not_manifest = "{manifest} does not read as a Cargo manifest: {why}"
+# A setting another repository's workspace manifest, {owner}, makes for its crate {crate}, which the build
+# reads: Cargo takes it only from the manifest of the workspace it builds.
+outside_differs = "{manifest}: [profile.{profile}.package.{crate}] {key} is {found} where {owner} sets it to {wanted}"
+outside_missing = "{manifest}: [profile.{profile}.package.{crate}] {key} is not set where {owner} sets it to {wanted}"
 
 # The settings that keep every build's output small, as bmo-chat's docs/conventions.md, 「Rust builds」,
 # states them: debug information down to line numbers and kept beside the objects, none in a test binary,

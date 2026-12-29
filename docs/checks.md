@@ -271,6 +271,16 @@
   them is each repository's own change. The profiles state what a build typed outside
   the verb keeps; the Cargo verb turns incremental state on over them for every profile
   (`docs/deploy.md`, 「The Cargo build directory」).
+  - **Crates of other repositories are held too,** since Cargo takes profiles from the manifest of the
+    workspace it builds alone. The check follows the paths that lead out of the checkout as far as they go,
+    reading the files on disk: its own crates with their development dependencies, every other crate
+    without them, and only the crates its root `Cargo.lock` holds with no source.
+  - **A crate's owner** is the nearest `Cargo.toml` at or above its folder that declares `[workspace]`, or
+    the crate's own where none does. Every setting the owner makes under
+    `[profile.<name>.package.<crate>]` for that crate must stand in the root `Cargo.toml` with the same
+    value; one left out or set otherwise is named with the profile, the crate, the value and the owner.
+    The owner's `package."*"` and its settings for registry crates are not looked at.
+  - **A manifest or lock on the way that does not read** is named.
 - **`personal-data`:** no file of the checkout holds personal data. Every file git tracks or would track
   is read a line at a time for the forms the policy names: a mail address, an account's home path, a telephone
   number, a token and a private network address. A finding names the file, the line and the kind, never

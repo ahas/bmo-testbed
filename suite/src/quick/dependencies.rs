@@ -7,9 +7,11 @@
 //! A crate's manifest is read by the TOML reader and a package's by the JSON reader. A package's version
 //! spec is npm's own short syntax, told apart here by its leading word alone: a protocol, a path or a
 //! hosted repository's `owner/name`; no maintained reader of it ships for Rust.
+//!
+//! The crates of other repositories a checkout's build reads are found here too, from the files on disk.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use bmo_testbed_core::policy::fill_marks;
@@ -18,6 +20,8 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::files::{checkout_files_where, checkout_own_files, read_text};
+use super::shared_versions::Lock;
+use crate::dependents::normalized;
 use crate::imports::named_modules;
 
 // The tables of a crate's manifest naming what it depends on, at its top and under each `[target.…]`.
@@ -345,6 +349,157 @@ pub fn checkout_outside_paths(root: &Path) -> Vec<Dependency> {
     .collect()
 }
 
+/// One crate of another repository a checkout's build reads: its package name, and the root manifest of
+/// the workspace it belongs to, the crate's own where no workspace holds it.
+#[derive(Debug, PartialEq)]
+pub struct OutsideCrate {
+  pub name: String,
+  pub owner: PathBuf,
+  pub owner_manifest: toml::Table,
+}
+
+/// The crates of other repositories a build reads, and a line for each manifest or lock on the way that
+/// does not read.
+#[derive(Debug, Default, PartialEq)]
+pub struct OutsideCrates {
+  pub crates: Vec<OutsideCrate>,
+  pub unreadable: Vec<String>,
+}
+
+fn unreadable(path: &str, why: &str) -> String {
+  fill_marks(&QUICK_CHECKS.unreadable, &[("path", path), ("why", why)])
+}
+
+// The manifests and the lock read from disk, each once, so one that does not read is said once.
+#[derive(Default)]
+struct Disk {
+  read: BTreeMap<PathBuf, Option<toml::Table>>,
+  unreadable: Vec<String>,
+}
+
+impl Disk {
+  fn fault(&mut self, path: &Path, why: &str) {
+    self.unreadable.push(unreadable(&path.display().to_string(), why));
+  }
+
+  fn manifest(&mut self, path: &Path) -> Option<toml::Table> {
+    if let Some(read) = self.read.get(path) {
+      return read.clone();
+    }
+
+    let read = std::fs::read_to_string(path)
+      .map_err(|why| why.to_string())
+      .and_then(|text| text.parse::<toml::Table>().map_err(|why| why.to_string()))
+      .map_err(|why| self.fault(path, &why))
+      .ok();
+
+    self.read.insert(path.to_owned(), read.clone());
+    read
+  }
+
+  // The nearest manifest at or above a crate's folder that declares a workspace.
+  fn workspace_above(&mut self, folder: &Path) -> Option<(PathBuf, toml::Table)> {
+    folder.ancestors().find_map(|at| {
+      let path = at.join("Cargo.toml");
+      let table = path.is_file().then(|| self.manifest(&path)).flatten()?;
+
+      table.contains_key("workspace").then_some((path, table))
+    })
+  }
+
+  // The names the lock of the checkout at `root` holds with no source: the crates read by a path.
+  fn path_packages(&mut self, root: &Path) -> BTreeSet<String> {
+    let path = root.join("Cargo.lock");
+
+    if !path.is_file() {
+      return BTreeSet::new();
+    }
+
+    let lock = std::fs::read_to_string(&path)
+      .map_err(|why| why.to_string())
+      .and_then(|text| toml::from_str::<Lock>(&text).map_err(|why| why.to_string()));
+
+    match lock {
+      Ok(lock) => lock
+        .package
+        .into_iter()
+        .filter(|one| one.source.is_none())
+        .map(|one| one.name)
+        .collect(),
+      Err(why) => {
+        self.fault(&path, &why);
+        BTreeSet::new()
+      }
+    }
+  }
+}
+
+/// Every crate of another repository the build of the checkout at `root` reads by a path, as far as the
+/// paths lead: the checkout's own crates with their development dependencies, every other crate without
+/// them, and only those its lock holds.
+pub fn outside_crates(root: &Path) -> OutsideCrates {
+  let root = normalized(std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf()));
+  let mut disk = Disk::default();
+  let locked = disk.path_packages(&root);
+  let mut crates = Vec::new();
+  let mut followed = BTreeSet::new();
+  let mut pending: Vec<(String, PathBuf)> = if locked.is_empty() {
+    Vec::new()
+  } else {
+    checkout_outside_paths(&root)
+      .into_iter()
+      .filter(|one| file_name(&one.manifest) == "Cargo.toml")
+      .filter_map(|one| match one.origin {
+        Origin::Outside(path) => Some((one.name, root.join(folder_of(&one.manifest)).join(path))),
+        _ => None,
+      })
+      .collect()
+  };
+
+  while let Some((name, folder)) = pending.pop() {
+    let folder = normalized(folder);
+
+    if folder.starts_with(&root) || !locked.contains(&name) || !followed.insert(folder.clone()) {
+      continue;
+    }
+
+    let manifest_path = folder.join("Cargo.toml");
+    let Some(manifest) = disk.manifest(&manifest_path) else {
+      continue;
+    };
+    let (owner, owner_manifest) =
+      disk.workspace_above(&folder).unwrap_or_else(|| (manifest_path, manifest.clone()));
+    let at = owner.parent().unwrap_or(&folder);
+    let inside = folder.strip_prefix(at).unwrap_or(Path::new("")).to_string_lossy().into_owned();
+    let tables = BTreeMap::from([(String::new(), owner_manifest.clone()), (inside.clone(), manifest)]);
+
+    for dependency in crate_dependencies(&tables, &inside) {
+      let path = match &dependency.origin {
+        Origin::Inside(Some(path)) => at.join(path),
+        // A path the crate takes from its workspace is written from that manifest's folder.
+        Origin::Outside(path) => at.join(folder_of(&dependency.manifest)).join(path),
+        Origin::Inside(None) | Origin::Registry | Origin::Foreign(_) => continue,
+      };
+
+      if !dependency.dev {
+        pending.push((dependency.name, path));
+      }
+    }
+
+    crates.push(OutsideCrate {
+      name,
+      owner,
+      owner_manifest,
+    });
+  }
+
+  crates.sort_by(|left, right| (&left.name, &left.owner).cmp(&(&right.name, &right.owner)));
+  OutsideCrates {
+    crates,
+    unreadable: disk.unreadable,
+  }
+}
+
 // What the crate and package manifests the checkout tracks or holds new say: every dependency they name,
 // the packages they are themselves, and a line for each that does not read.
 struct Manifests {
@@ -354,8 +509,6 @@ struct Manifests {
 }
 
 fn checkout_manifests(root: &Path) -> Manifests {
-  let unreadable =
-    |path: &str, why: String| fill_marks(&QUICK_CHECKS.unreadable, &[("path", path), ("why", &why)]);
   let manifests =
     checkout_files_where(root, |path| matches!(file_name(path), "Cargo.toml" | "package.json"));
   let mut crates: BTreeMap<String, toml::Table> = BTreeMap::new();
@@ -372,7 +525,7 @@ fn checkout_manifests(root: &Path) -> Manifests {
           own.extend(package["name"].as_str().map(str::to_owned));
           dependencies.extend(package_dependencies(manifest, folder_of(manifest), &package));
         }
-        Err(why) => found.findings.push(unreadable(manifest, why.to_string())),
+        Err(why) => found.findings.push(unreadable(manifest, &why.to_string())),
       }
     } else {
       match text.parse::<toml::Table>() {
@@ -382,7 +535,7 @@ fn checkout_manifests(root: &Path) -> Manifests {
           own.extend(name.and_then(toml::Value::as_str).map(str::to_owned));
           crates.insert(folder_of(manifest).to_owned(), table);
         }
-        Err(why) => found.findings.push(unreadable(manifest, why.to_string())),
+        Err(why) => found.findings.push(unreadable(manifest, &why.to_string())),
       }
     }
   }
