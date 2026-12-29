@@ -783,7 +783,13 @@ fn a_built_test_binary_and_a_bun_test_are_read_as_tests_running() {
 fn a_test_run_is_told_from_a_build_and_a_check() {
   let runs = |line: &str| test_run_of(&LANGUAGES, &line.split(' ').map(str::to_owned).collect::<Vec<_>>());
 
-  for line in ["cargo test", "cargo +nightly t -p one", "bun test", "npm run test"] {
+  for line in [
+    "cargo test",
+    "cargo +nightly t -p one",
+    "bun test",
+    "bun test one.test.ts",
+    "npm run test",
+  ] {
     assert!(runs(line), "{line}");
   }
 

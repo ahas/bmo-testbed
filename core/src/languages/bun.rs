@@ -114,6 +114,11 @@ impl Language for Bun {
     !(paths.len() == 1 && TEST_FILE.is_match(paths[0])) && !paths.iter().any(|path| browser_path(path))
   }
 
+  // One named file is light, so unclaimed, and a test run all the same.
+  fn is_test_run(&self, program: &str, args: &[String]) -> bool {
+    program == "bun" && args.first().map(String::as_str) == Some("test")
+  }
+
   fn widen(&self, command: &[String], width: usize) -> Widened {
     // `--parallel` given with no number takes one; a number already named stands.
     Widened {
