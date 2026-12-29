@@ -5,9 +5,10 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use bmo_testbed_client::{Deployment, DeploymentState, StopCode};
+use bmo_testbed_client::{Deployment, DeploymentState, DeploymentStep, StepState, StopCode};
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_deploy::again::{AskAgain, Asked, judged};
+use bmo_testbed_deploy::deployment::PROGRAMS_STEP;
 use bmo_testbed_deploy::line::{DeployTicket, RootTurn, standing};
 use bmo_testbed_record::Record;
 
@@ -193,4 +194,41 @@ fn a_call_naming_the_other_name_of_its_repository_finds_the_standing_one_and_the
     Asked::FailedUnmoved(failed) => assert_eq!(failed.unit_name.as_deref(), Some("bmo-deploy-1")),
     other => panic!("refused for the failed gate, not {other:?}"),
   }
+}
+
+// "A gate that ran nothing for want of a program is no failure of the commit's": nothing is refused for it.
+#[test]
+fn a_commit_whose_gate_ran_nothing_for_want_of_a_program_is_not_refused() {
+  let dir = tempfile::tempdir().unwrap();
+  let turn = dir.path().join("root/deploy-run.lock");
+
+  ended(dir.path(), StopCode::Check);
+
+  let failed = Record::open(dir.path())
+    .unwrap()
+    .newest_ended_deployment("app", WHOLE)
+    .unwrap()
+    .unwrap();
+  let unrun = Deployment {
+    unit_name: Some("bmo-deploy-2".to_owned()),
+    steps: vec![DeploymentStep {
+      name: PROGRAMS_STEP.to_owned(),
+      stage: None,
+      part: None,
+      state: StepState::Ended,
+      exit_code: Some(75),
+      waited_ms: None,
+      spent_ms: None,
+      started_at: None,
+      ended_at: Some(now_ms()),
+    }],
+    id: 0,
+    started_at: failed.started_at + 1,
+    ended_at: Some(now_ms() + 1),
+    ..failed
+  };
+
+  Record::open(dir.path()).unwrap().write_deployment(&unrun).unwrap();
+
+  assert_eq!(judged(&asking(dir.path(), &turn)), Asked::Start);
 }

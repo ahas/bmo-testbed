@@ -52,7 +52,9 @@ use bmo_testbed_core::turn::{
   Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn, TurnAsk, lock_path, read_queue, read_turn_times,
   take_lane_turn,
 };
-use bmo_testbed_deploy::deployment::{BuildAsk, Gate, GateAsk, GateFault, Passed, none_earlier};
+use bmo_testbed_deploy::deployment::{
+  BuildAsk, Gate, GateAsk, GateFault, PROGRAMS_STEP, Passed, none_earlier,
+};
 use bmo_testbed_suite::crates::checkout_target_name;
 use bmo_testbed_suite::prune::{HOUR_MS, PLACED_FLOOR_NAME, PLACED_LOW_SENT_MARK_NAME};
 use futures_util::StreamExt as _;

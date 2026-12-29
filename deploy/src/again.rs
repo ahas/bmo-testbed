@@ -4,15 +4,28 @@
 
 use std::path::Path;
 
-use bmo_testbed_client::{Deployment, DeploymentState, StopCode};
+use bmo_testbed_client::{Deployment, DeploymentState, StepState, StopCode};
 use bmo_testbed_core::declaration::same_name;
+use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
 use bmo_testbed_record::Record;
 
+use crate::deployment::PROGRAMS_STEP;
 use crate::line::{DeployTicket, standing};
 
-/// Whether a deployment ended failing in its gate, the `check` stage.
+/// Whether a deployment ended failing in its gate, the `check` stage, on something the commit answers for.
 pub fn failed_in_gate(deployment: &Deployment) -> bool {
-  deployment.state == DeploymentState::Failed && deployment.stopped_for == Some(StopCode::Check)
+  deployment.state == DeploymentState::Failed
+    && deployment.stopped_for == Some(StopCode::Check)
+    && !ended_on_a_gate_not_run(deployment)
+}
+
+// Whether the last step that ended was a gate that ran nothing for want of a program.
+fn ended_on_a_gate_not_run(deployment: &Deployment) -> bool {
+  deployment
+    .steps
+    .iter()
+    .rfind(|step| step.state == StepState::Ended)
+    .is_some_and(|step| step.name == PROGRAMS_STEP && step.exit_code == Some(i64::from(NOT_RUN_EXIT_CODE)))
 }
 
 /// The deployment of the repository's whole commit standing for its deploy root's turn under the lock given,

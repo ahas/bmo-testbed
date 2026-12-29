@@ -364,7 +364,7 @@
   `programs`, `docs/declaration.md`). A placed machine lacking one is named on a line and passed over. Where
   every one lacks one and none broke, the gate comes to this machine, whatever the order says. This machine
   lacking one, its seat of the line passes the gate to the placed machines, and where none takes it the gate
-  fails naming the programs, with nothing run. The build asks for none.
+  fails naming the programs, with nothing run, its one step `programs` ending 75. The build asks for none.
 - **A placed machine runs this machine's live testbed release, or nothing runs there.** Before the
   bench is made ready, the commit that machine's testbed was built from is read and compared with the
   live testbed release's, the one the testbed's deploy tree names at that moment, since a testbed there
@@ -509,7 +509,8 @@ flowchart TD
   same tree fails the same way, and the mend is a new commit on main. A main that has moved since, so that its
   head is another commit, reopens it, and so does an ask with `--first`, which says on purpose that the gate
   is to run again; an ask with `--no-check` runs no gate and is not refused for one. A record that cannot be
-  read refuses nothing.
+  read refuses nothing. A gate that ran nothing for want of a program (「Where a deployment runs」) is no
+  failure of the commit's: nothing is refused for it, here or at a waiting deployment's turn.
 - **A commit whose gate failed while the deployment waited ends it at its turn.** Once its turns come, and
   before its gate, a deployment reads the record again; where a deployment of the same commit failed in its
   gate after this one was asked, it refuses with 2, naming that deployment, and lets both turns go, with

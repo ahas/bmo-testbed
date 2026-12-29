@@ -65,6 +65,9 @@ pub struct SuitePassed {
   pub machine: Option<String>,
 }
 
+/// The name of the step a gate writes where it ran nothing for want of a program.
+pub const PROGRAMS_STEP: &str = "programs";
+
 /// One heavy step the gate ran, as the progress record writes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GateStep {

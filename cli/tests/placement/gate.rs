@@ -588,7 +588,11 @@ fn a_gate_passes_over_machines_lacking_a_program_and_comes_here_where_all_do() {
       assert!(judged.passed, "{judged:?}");
       assert_eq!(judged_on(&judged), Some("machine-3"));
     } else {
-      assert!(!judged.passed && judged.unprovided && judged.steps.is_empty(), "{judged:?}");
+      assert!(!judged.passed && judged.unprovided, "{judged:?}");
+
+      let steps: Vec<_> = judged.steps.iter().map(|step| (step.name.as_str(), step.code)).collect();
+
+      assert_eq!(steps, [(PROGRAMS_STEP, i64::from(NOT_RUN_EXIT_CODE))]);
       assert!(judged.reason.contains("sample-program"), "{}", judged.reason);
     }
   }

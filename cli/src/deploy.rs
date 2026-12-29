@@ -27,7 +27,7 @@ use bmo_testbed_deploy::again::{AskAgain, Asked, judged};
 use bmo_testbed_deploy::console::{LayerPin, LayerRelease, PinnedLayer};
 use bmo_testbed_deploy::deployment::{
   BuildAsk, DeployAsk, DeployPlaces, Gate, GateAsk, GateFault, GateFooting, GateOutcome, GateStep,
-  LaidUnits, Machine, Passed, SuitePassed, deploy as deploy_run, iso, passed_before,
+  LaidUnits, Machine, PROGRAMS_STEP, Passed, SuitePassed, deploy as deploy_run, iso, passed_before,
 };
 use bmo_testbed_deploy::line::{
   CancelMark, DeployLine, DeployTicket, FirstMark, MarkAsk, RootTurn, cancel_waiting, make_urgent,
@@ -100,6 +100,13 @@ impl Gate for SuiteGate<'_> {
         passed: false,
         reason,
         unprovided: true,
+        // The step that keeps the deployment from counting against its commit.
+        steps: vec![GateStep {
+          name: PROGRAMS_STEP.to_owned(),
+          code: i64::from(NOT_RUN_EXIT_CODE),
+          waited_seconds: 0.0,
+          ran_seconds: 0.0,
+        }],
         footing: Some(footing),
         ..GateOutcome::default()
       };
