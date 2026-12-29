@@ -10,13 +10,16 @@ use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_cli::placement::connection::{SSH_BROKE, tried};
-use bmo_testbed_cli::placement::{Bench, BenchFor, BenchSource, FarEnd, LetGo, ReadyBench, ready_bench};
+use bmo_testbed_cli::placement::{
+  Bench, BenchFor, BenchSource, FarEnd, LetGo, MachinePlacement, Ordered, ReadyBench, Why, ready_bench,
+};
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_deploy::deployment::{BuildAsk, Gate, GateFault};
 use bmo_testbed_suite::crates::checkout_target_name;
+use serde_json::json;
 
-use super::{FAR, LIVE, bringing, dropping_ssh, on_machine, released, settle};
+use super::{FAR, LIVE, bringing, dropping_ssh, on_machine, placed, released, settle};
 use crate::stand::{checkout, git, install};
 
 const REFUSED: &str = "Connection closed by stand";
@@ -505,4 +508,89 @@ fn a_copy_cut_short_leaves_the_file_there_as_it_stood() {
   let left: Vec<_> = std::fs::read_dir(there.parent().unwrap()).unwrap().flatten().collect();
 
   assert_eq!(left.len(), 1, "nothing is left beside it: {left:?}");
+}
+
+// A machine labelled `label` in a directory of its own, whose testbed answers `status --free` with `free` and
+// holds one run, and whose `ssh` counts the connections it is asked over.
+fn answering(dir: &Path, label: &str, free: u8) -> MachinePlacement {
+  let own = dir.join(label);
+
+  std::fs::create_dir_all(&own).unwrap();
+
+  let mut machine = released(&own, None, None);
+  let run = json!({
+    "scope": null, "checkout": "/work/one", "command": "cargo test", "pid": 1, "askedAt": 1, "heldAt": 2,
+    "kept": false, "front": false, "next": false
+  });
+  let queues = json!({ "queues": { "more": false, "items": [
+    { "name": "wide", "width": 4, "holders": [run], "holder": null, "waiting": [] }
+  ] } });
+
+  install(
+    &format!(
+      "#!/bin/sh\ncase \"$2\" in\n--free) exit {free} ;;\n--fill) echo '1 4' ;;\n--json) echo '{queues}' ;;\nesac\n"
+    ),
+    &own.join("far/bin/bmo-testbed"),
+  );
+  std::fs::create_dir_all(&machine.settings.cargo_target).unwrap();
+  machine.settings.machine = Some(label.to_owned());
+  machine.settings.ssh = counting_ssh(&own, "exec sh -c \"$*\"");
+  machine.settings.disk_free_gigabytes = Some(0.0);
+  machine
+}
+
+// "`status` ... a line for each placed machine ... whether it takes a run now and why not", of one, two and five
+// machines, each asked over one connection.
+#[test]
+fn status_says_of_each_machine_whether_it_takes_a_run_why_not_and_what_it_runs() {
+  for count in [1, 2, 5] {
+    let (_held, dir) = scene();
+    let mut machines: Vec<MachinePlacement> =
+      (2..2 + count).map(|number| answering(&dir, &format!("machine-{number}"), 0)).collect();
+    let mut expected: Vec<Option<Why>> = vec![None; count];
+
+    if count == 2 {
+      expected[1] = Some(Why::NotInOrder);
+    }
+
+    if count == 5 {
+      machines[1] = answering(&dir.join("busy"), "machine-3", 3);
+      machines[2] = answering(&dir.join("full"), "machine-4", 1);
+      machines[3].settings.disk_free_gigabytes = Some(1e9);
+      install(&format!("#!/bin/sh\necho '{REFUSED}' >&2\nexit 255\n"), &dir.join("refusing-ssh"));
+      machines[4].settings.ssh = vec![dir.join("refusing-ssh").to_string_lossy().into_owned()];
+      expected = vec![None, Some(Why::Busy), Some(Why::Full), Some(Why::DiskLow), Some(Why::Unreached)];
+    }
+
+    let mut all = placed(machines);
+
+    if count == 2 {
+      all.order = vec![Ordered::Placed(0), Ordered::Here];
+    }
+
+    let states = all.states();
+    let whys: Vec<Option<Why>> = states.iter().map(|state| state.why).collect();
+
+    assert_eq!(whys, expected, "{states:?}");
+
+    for (at, state) in states.iter().enumerate() {
+      assert_eq!(state.takes, state.why.is_none(), "{state:?}");
+
+      if state.why == Some(Why::Unreached) {
+        continue;
+      }
+
+      let own = match (count, at) {
+        (5, 1) => dir.join("busy/machine-3"),
+        (5, 2) => dir.join("full/machine-4"),
+        _ => dir.join(&state.machine),
+      };
+
+      assert_eq!(calls(&own), 1, "{state:?}");
+      assert_eq!((state.taken, state.seats), (Some(1), Some(4)), "{state:?}");
+      assert_eq!(state.running.len(), 1, "{state:?}");
+      assert_eq!(state.running[0].command, "cargo test");
+      assert!(state.line().contains("cargo test (wide, /work/one)"), "{}", state.line());
+    }
+  }
 }

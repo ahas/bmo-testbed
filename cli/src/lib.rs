@@ -471,11 +471,7 @@ fn status(json: bool) -> u8 {
   let env = process_env();
   // The placed machines the settings name, read over `ssh` (docs/boundary.md, 「`status`」).
   let machines: Vec<MachineState> = match PlacedMachines::named(&data_root(), &env).transpose() {
-    Ok(placed) => placed
-      .iter()
-      .flat_map(|placed| &placed.machines)
-      .map(|machine| machine.state())
-      .collect(),
+    Ok(placed) => placed.map(|placed| placed.states()).unwrap_or_default(),
     Err(why) => {
       eprintln!("{why}");
       return REFUSED_EXIT_CODE;

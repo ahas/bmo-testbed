@@ -71,7 +71,9 @@ pub use close_bench::{Slot, close_here};
 pub use connection::LetGo;
 use connection::{RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connecting, held, output, tried};
 use far_log::{Copying, KeptThere, dropped};
-pub use far_release::{DiskState, LiveRelease, MachineState, PLACED_TESTBED_LOCK, running_deploy_tree};
+pub use far_release::{
+  DiskState, LiveRelease, MachineState, PLACED_TESTBED_LOCK, Why, running_deploy_tree,
+};
 pub use held_trees::ConsumerTrees;
 pub use hold::BenchHold;
 pub use http::HttpPlacement;
@@ -82,6 +84,7 @@ pub use settings::{
   FAR_UNIT_DIR, FarDisk, MachineSettings, Ordered, PLACEMENT_SETTINGS, PlacementSettings, PlacementState,
 };
 use settings::{Mount, Mounts};
+pub use shared_answer::Running;
 pub use survey::Answered;
 
 /// The variable naming the placement endpoint over the declaration's.

@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::events::Event;
-use bmo_testbed_core::placement::PlaceAsk;
+use bmo_testbed_core::placement::{LOADED_EXIT_CODE, PlaceAsk};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::outage::{Outage, ReleaseFailure};
-use super::shared_answer::Answer;
+use super::shared_answer::{Answer, Running};
 use super::{Answered, MachinePlacement, far_path, gigabytes, said, succeeded};
 
 /// The lock every bringing of a placed machine's testbed to a release holds, under the data root's `locks/`, its
@@ -54,7 +54,8 @@ pub struct DiskState {
 
 /// The placed machine as `status` reads it (docs/boundary.md, 「`status`」): whether it answers and what `ssh`
 /// said where it does not, when the outage the runs placed there remember began, the commit its testbed names,
-/// the live testbed release's, whether they are one, the settings' disk floor and each disk there that read.
+/// the live testbed release's, whether they are one, the settings' disk floor and each disk there that read,
+/// whether it takes a run now and why not, the seats of its wide lane and the runs holding one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineState {
@@ -67,9 +68,36 @@ pub struct MachineState {
   pub current: bool,
   pub disk_floor_bytes: u64,
   pub disks: Vec<DiskState>,
+  pub takes: bool,
+  pub why: Option<Why>,
+  pub taken: Option<usize>,
+  pub seats: Option<usize>,
+  pub running: Vec<Running>,
+}
+
+/// Why a placed machine takes no run now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Why {
+  Unreached,
+  /// Loaded past its share.
+  Busy,
+  /// Every seat held or waited for.
+  Full,
+  DiskLow,
+  /// Not in the placement order.
+  NotInOrder,
 }
 
 impl MachineState {
+  // The machine as one the placement order leaves out; one not reached keeps that as its reason.
+  pub(super) fn leave_out(&mut self) {
+    if self.reached {
+      self.takes = false;
+      self.why = Some(Why::NotInOrder);
+    }
+  }
+
   /// The line `status` prints for the machine.
   pub fn line(&self) -> String {
     let words = &LANES.status;
@@ -98,6 +126,52 @@ impl MachineState {
       }
     };
 
+    let state = match (self.taken, self.seats) {
+      (Some(taken), Some(seats)) if self.reached => {
+        state
+          + &fill_marks(
+            &words.machine_seats,
+            &[("taken", &taken.to_string()), ("seats", &seats.to_string())],
+          )
+      }
+      _ => state,
+    };
+    let state = if self.running.is_empty() {
+      state
+    } else {
+      let now = now_ms();
+      let runs = self
+        .running
+        .iter()
+        .map(|run| {
+          let age = run.started_at.map(|started| ((now - started).max(0) / 1000).to_string());
+
+          fill_marks(
+            &words.machine_run,
+            &[
+              ("command", &run.command),
+              ("lane", run.lane.into()),
+              ("checkout", &run.checkout),
+              (
+                "age",
+                &age.map(|seconds| fill_marks(&words.age, &[("seconds", &seconds)])).unwrap_or_default(),
+              ),
+            ],
+          )
+        })
+        .collect::<Vec<_>>()
+        .join(&words.machine_run_joiner);
+
+      state + &fill_marks(&words.machine_running, &[("runs", &runs)])
+    };
+
+    let closed = self.why.and_then(|why| match why {
+      Why::Busy => Some(words.machine_busy.clone()),
+      Why::Full => Some(words.machine_full.clone()),
+      Why::NotInOrder => Some(words.machine_not_in_order.clone()),
+      // Said by the state itself, and by the disks below.
+      Why::Unreached | Why::DiskLow => None,
+    });
     let low = self
       .disks
       .iter()
@@ -113,10 +187,10 @@ impl MachineState {
           ],
         )
       })
-      .collect::<Vec<_>>()
-      .join("; ");
-    let state = if self.reached && !low.is_empty() {
-      state + &fill_marks(&words.machine_low, &[("disks", &low)])
+      .collect::<Vec<_>>();
+    let reasons = closed.into_iter().chain(low).collect::<Vec<_>>().join("; ");
+    let state = if self.reached && !reasons.is_empty() {
+      state + &fill_marks(&words.machine_closed, &[("why", &reasons)])
     } else {
       state
     };
@@ -478,17 +552,32 @@ impl MachinePlacement {
     });
   }
 
-  /// The machine as `status` reads it: its answer about the `built-from` beside its testbed, shared for a short
-  /// while, compared with the live testbed release and the disk floor read now.
+  /// The machine as `status` reads it: its answer, shared for a short while, the testbed it names compared with
+  /// the live testbed release and its disks with the floor read now.
   pub fn state(&self) -> MachineState {
     let Answer {
       reached,
       said,
       release,
       disks,
+      free_code,
+      taken,
+      seats,
+      running,
     } = self.shared_answer();
     let live = self.live().map(|live| live.commit);
     let floor = self.settings.disk_floor_bytes();
+    let low = disks.iter().any(|(_, disk)| disk.free_bytes < floor);
+    // In the order a run would be turned away: a loaded machine before its disks, its seats last.
+    let why = if !reached {
+      Some(Why::Unreached)
+    } else if free_code == Some(i32::from(LOADED_EXIT_CODE)) {
+      Some(Why::Busy)
+    } else if low {
+      Some(Why::DiskLow)
+    } else {
+      (free_code == Some(1)).then_some(Why::Full)
+    };
 
     MachineState {
       machine: self.settings.label().to_owned(),
@@ -508,6 +597,12 @@ impl MachinePlacement {
           free_bytes: disk.free_bytes,
         })
         .collect(),
+      // A machine that did not answer how it stands is not said to take a run.
+      takes: why.is_none() && free_code == Some(0),
+      why,
+      taken,
+      seats,
+      running,
     }
   }
 }

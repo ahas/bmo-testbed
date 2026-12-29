@@ -792,10 +792,30 @@ pub fn prune_placed(machine: &MachinePlacement, root: &Path, dry_run: bool, hook
   placed_disk(machine, root, !dry_run, hook)
 }
 
+/// Every placed machine pruned at once, as `prune_placed` prunes one, their lines in the order given.
+pub fn prune_machines(
+  machines: &[MachinePlacement],
+  root: &Path,
+  dry_run: bool,
+  hook: &Hook,
+) -> Vec<String> {
+  std::thread::scope(|scope| {
+    let pruned: Vec<_> = machines
+      .iter()
+      .map(|machine| scope.spawn(move || prune_placed(machine, root, dry_run, hook)))
+      .collect();
+
+    pruned
+      .into_iter()
+      .flat_map(|pruned| pruned.join().unwrap_or_else(|why| std::panic::resume_unwind(why)))
+      .collect()
+  })
+}
+
 /// `prune` over the shared build directory and the build trees of the deployments the machine's registry
 /// names where it is due, the filesystem holding the build directory trimmed with the prune policy's command
-/// where its trim is due, then the placed machine's benches swept and its free disk read where the settings name
-/// one, its events to the hook the environment or the repository it is run in names.
+/// where its trim is due, then every placed machine's benches swept and its free disk read where the settings name
+/// any, its events to the hook the environment or the repository it is run in names.
 pub fn prune(args: &PruneArgs) -> u8 {
   let env = process_env();
   let root = cargo_target_root();
@@ -811,7 +831,7 @@ pub fn prune(args: &PruneArgs) -> u8 {
     .print();
   }
 
-  // The placed machine's disk is pruned too where the settings name one, under the home `HOME` names there;
+  // Every placed machine's disk is pruned too where the settings name one, under the home `HOME` names there;
   // a prune that cannot name it refuses before it removes anything.
   let machine = if args.all {
     None
@@ -836,8 +856,8 @@ pub fn prune(args: &PruneArgs) -> u8 {
   let hook = Hook::of(repo.as_ref(), &env);
   let mut answer = prune_in(args, &root, &deployments, &PRUNE.trim_command, ceiling, &hook);
 
-  if let Some(machine) = machine.as_ref().and_then(|placed| placed.machines.first()) {
-    answer.out.extend(prune_placed(machine, &root, args.dry_run, &hook));
+  if let Some(placed) = &machine {
+    answer.out.extend(prune_machines(&placed.machines, &root, args.dry_run, &hook));
   }
 
   answer.print()

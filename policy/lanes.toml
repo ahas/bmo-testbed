@@ -481,7 +481,7 @@ why_thrashing = " (waiting: memory pressure {percent}%)"
 placed = "  placed on {machine}{state}: {who}"
 placed_waiting = ", waiting there"
 placed_running = ", running there"
-# The placed machine the settings name (docs/boundary.md, 「`status`」): {machine} its label and {state} one of the
+# Each placed machine the settings name (docs/boundary.md, 「`status`」): {machine} its label and {state} one of the
 # states after it, {release} the commit its testbed names, {live} the live testbed release's, {said} what `ssh`
 # said, {outage} the `machine_outage` words where an outage stands, nothing otherwise.
 machine = "the placed machine {machine}: {state}"
@@ -490,9 +490,19 @@ machine_behind = "release {release}, behind the live release {live}"
 machine_unreleased = "its testbed names no release, behind the live release {live}"
 machine_uncompared = "release {release}; this testbed runs from no release, so nothing is compared"
 machine_unreached = "cannot be reached ({said}){outage}"
-# Added to a reached machine's state where a disk there stands below the floor, {disks} each such disk in the
-# words of `placed.disk_low`, so it takes no run.
-machine_low = ", takes no run now: {disks}"
+# Added to a reached machine's state: the seats of its wide lane, {taken} held or waited for of {seats}; then the
+# runs holding a seat of either lane, each as `machine_run`, {command} its command, {lane} its lane, {checkout}
+# its checkout and {age} the `age` words.
+machine_seats = "; {taken} of {seats} seats taken"
+machine_running = "; running {runs}"
+machine_run = "{command} ({lane}, {checkout}){age}"
+machine_run_joiner = ", "
+# Added to a reached machine that takes no run now, {why} one of the three lines after it, then each disk there
+# below the floor in the words of `placed.disk_low`.
+machine_closed = ", takes no run now: {why}"
+machine_busy = "loaded past its share"
+machine_full = "every seat is held or waited for"
+machine_not_in_order = "not in the placement order"
 # An outage the runs placed there remember, {since} when it began, as `machine_unreached` names it.
 machine_outage = "; out since {since}"
 close_line = "the close line:"

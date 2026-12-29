@@ -1725,7 +1725,7 @@ flowchart TD
     went out is the modification time of a third mark at the build root, written as it is sent. A prune that
     leaves the directory within its ceiling, and a timed run that finds it within its ceiling and is not due,
     take the mark away, so the next time the directory stands over the event goes out at once.
-- **The placed machine runs the same prune on the same timer** over its own build root, the settings'
+- **Each placed machine runs the same prune on the same timer** over its own build root, the settings'
   `cargo_target` (`docs/boundary.md`, 「The placed machine」), where its builds, its benches' checks and
   the deployments' release builds land. `bmo-cargo-prune.timer`, its service and `bmo-upkeep.slice`
   carry the placed mark beside their deploy mark, so every deployment of the testbed lays them on the
@@ -1737,8 +1737,9 @@ flowchart TD
   or its own journal where it has none. The placing machine's prune takes away the benches there whose places
   stand nowhere here, so this prune finds those checkouts gone and, with them, whole build directories
   rather than units (`docs/boundary.md`, 「The placed machine」).
-- **The placed machine's benches are swept and its free disk read here after every prune** where the settings
-  name a placed machine, the sweep first so the reading follows what it freed. A `--dry-run` sweeps nothing.
+- **Every placed machine's benches are swept and its free disk read here after every prune,** all machines at
+  once, where the settings name any, the sweep first so the reading follows what it freed; one that cannot be
+  reached keeps the others from nothing. A `--dry-run` sweeps nothing.
   For the reading, `findmnt`, through one `ssh` command, reads the filesystem holding that machine's build
   root and each path in the settings' `disk_paths`: its source and its free space.
 - **A machine on a virtual disk is warned by its host drive.** Where the machine's disk is a virtual one

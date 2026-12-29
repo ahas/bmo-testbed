@@ -686,9 +686,10 @@ flowchart TD
   each run this machine placed on another in that lane, waiting or running there; then the close line of
   the repository it is run in, its holder and who waits behind it; then the deployment line in the order it
   will serve its deployments, those waiting for their deploy root's turn included (`docs/deploy.md`, 「The
-  deployment line」); then the placed machine the settings
+  deployment line」); then each placed machine the settings
   name, whether it answers, the release its testbed is built from and whether that is this machine's live
-  testbed release. `--json` gives the same as structure (`docs/boundary.md`).
+  testbed release, its seats and what runs on them, and why it takes no run where it takes none. `--json`
+  gives the same as structure (`docs/boundary.md`).
 
 ## Languages
 

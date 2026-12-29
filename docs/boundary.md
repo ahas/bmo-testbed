@@ -210,22 +210,29 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
   (`docs/deploy.md`, 「The deployment line」), each naming its repository, commit and unit, how long ago it
   asked, `first, by <who>: <why>` where it is marked first, and `for its repository's turn` where it waits
   for its deploy root's turn; then a `held:` line for each hold a deployment past the line waits on, naming the
-  deployment, the hold, the repository declaring it and what its command said; then a line for the placed machine the settings name, where they
-  name one: whether it answers, with when its outage began where one stands, and where it does, the
-  commit its testbed is built from and whether that is this machine's live testbed release, `current` or
-  `behind` naming the live one, then, where a disk there stands below the floor, that it takes no run now, naming
-  each such disk's path, source, free space and the floor, the machine's own answer possibly one asked a short
-  while before (「The placed machine」), or a line saying placement is paused where the settings name no
-  `destination`, or that they do not read, naming the file (「The placed machine」). Exits 0.
+  deployment, the hold, the repository declaring it and what its command said; then a line for each placed
+  machine the settings name, in the order they write them, all asked at once: whether it answers, with when its
+  outage began where one stands, and where it does, the commit its testbed is built from and whether that is
+  this machine's live testbed release, `current` or `behind` naming the live one, the seats of its wide lane
+  held or waited for of all it has, each run holding a seat there with its command, lane, checkout and how long
+  since its turn came, then, where it takes no run now, why: loaded past its share, every seat held or waited
+  for, not in the placement `order`, or each disk there below the floor with its path, source, free space and the
+  floor. A part the machine did not answer is left out, and its answer may be one asked a short while before
+  (「The placed machine」). In place of those lines stands one saying placement is paused where the settings name
+  no `destination`, or that they do not read, naming the file (「The placed machine」). Exits 0.
 - **`--json`** prints one object:
   - `queues`: the page of both lanes exactly as `GET /queues` answers it (「Members」);
-  - `machines`: one object for the placed machine the settings name, none where they name none, with
+  - `machines`: one object for each placed machine the settings name, in their order, none where they name
+    none, with
     `machine` (its label), `reached` (a boolean), `said` (what `ssh` said where it did not answer, else
     null), `outageSince` (when the outage the runs remember began, null where none stands), `release` (the commit its testbed names, null where it was not reached or names none), `live`
     (this machine's live testbed release's commit, null where this testbed runs from no release),
     `current` (whether `release` is `live`), `diskFloorBytes` (the settings' disk floor) and `disks` (each disk
     path there that read, with `path`, `source`, `freeBytes` and `belowFloor`; empty where the machine was not
-    reached);
+    reached), `takes` (whether it takes a run now; false too where it did not say), `why` (null, or why it takes
+    none: `unreached`, `busy`, `full`, `diskLow` or `notInOrder`), `taken` and `seats` (its wide lane's seats held
+    or waited for and all it has, null where not told) and `running` (each run holding a seat there, with
+    `command`, `checkout`, `lane` and `startedAt`, epoch milliseconds or null);
   - `placement`: how the settings stand: `placed` where they name a placed machine, `paused` where they name
     no `destination`, `none` where no settings file stands, and `unread` where it does not read;
   - `closeLine`: the repository's close line, with `holder` (a close entry or null) and `waiting` (a
@@ -721,11 +728,13 @@ bmo-testbed prune --all
   filesystem holding the build directory with the prune policy's trim command, so the blocks it freed go back
   to the drive a virtual disk stands on, and sends `disk-trim-failed` where the trim does not run
   (`docs/deploy.md`, 「The Cargo build directory」); a dry run trims nothing.
-- Then sweeps the superseded benches of the placed machine the settings name and reads its free disk, the
-  host drive a virtual disk stands on among it, and sends `placed-disk-low` where a disk there stands below
-  the floor, once as one comes to stand below and again only every two hours one stays below (「The placed
-  machine」); a dry run sweeps nothing, and `--all` neither sweeps nor reads. Where it is no dry run, it also lays
-  that floor at the build root there and starts the prune there where the build disk stands below it
+- Then, on every placed machine the settings name at once, sweeps its superseded benches and reads its free disk,
+  the host drive a virtual disk stands on among it, and says each machine's lines in the settings' order; it sends
+  `placed-disk-low` for a machine where a disk there stands below its floor, once as one comes to stand below and
+  again only every two hours one stays below (「The placed machine」). A machine that cannot be reached is said
+  so and keeps the others from nothing. A dry run sweeps nothing, and `--all` neither sweeps nor reads. Where it
+  is no dry run, it also lays each machine's floor at its build root and starts the prune there where the build
+  disk stands below it
   (`docs/deploy.md`, 「The Cargo build directory」).
 - Given `--when-due`, as its timer runs it, prunes only where the directory holds more than its ceiling, the
   deployments' checkouts more than theirs, or its last prune ended two hours ago or more, and otherwise says
@@ -1276,9 +1285,9 @@ keep (`docs/deploy.md`, 「The unit links」).
   | `compile-cache-broken` | `said`, what was wrong with the compile cache and what the restart came to. Sent once, until a run has found the cache healthy (「`compile-cache`」) |
   | `releases-pinned` | `releases`, each with `release` and `processes`, each with `pid`, `unit` and `command` |
   | `cargo-target-over-ceiling` | `bytes` (what the directory holds once the prune's enforcement is done), `ceiling_bytes`, `holders`, each with `path`, `by` (`build-lock` for a profile directory whose build lock a build holds, `deployment` for the directory of a running deployment's checkout or build tree, `program` for a checkout's directory a program built there runs from, `turn` for the directory of a checkout whose command holds or waits for a seat of the machine's turn, or `close-line` for the directory of a checkout whose close holds or waits for its repository's close line) and `bytes`. Sent only where the enforcement could not bring the directory under its ceiling: once as it comes to stand over, and again only every two hours it stays over |
-  | `placed-unreachable` | `machine` (the placed machine's label), `since` (when the outage began, RFC 3339), `command` (the words of the run that told it), `said` (what `ssh` said). Sent once for each outage, by the first run that found the placed machine not answering and passed on (「The placed machine」) |
+  | `placed-unreachable` | `machine` (the placed machine's label), `since` (when the outage began, RFC 3339), `command` (the words of the run that told it), `said` (what `ssh` said). Sent once for each machine's outage, by the first run that found the placed machine not answering and passed on (「The placed machine」) |
   | `placed-recovered` | `machine`, `since` (when the outage began). Sent once the placed machine answers again after an outage `placed-unreachable` told, by the one process that finds it so |
-  | `placed-release-failed` | `machine`, `command`, `live` (the live testbed release's commit), `far` (the commit the testbed there names, or null), `said` (what bringing it came to). Sent once for each live release, by the first run whose placed machine answers but whose testbed could not be brought to that release; that run and every one after it passes on down the order. A run that finds the testbed there at the live release clears this, so a failure after it is sent again (「The placed machine」) |
+  | `placed-release-failed` | `machine`, `command`, `live` (the live testbed release's commit), `far` (the commit the testbed there names, or null), `said` (what bringing it came to). Sent once for each machine and live release, by the first run whose placed machine answers but whose testbed could not be brought to that release; that run and every one after it passes on down the order. A run that finds the testbed there at the live release clears this, so a failure after it is sent again (「The placed machine」) |
   | `placed-disk-low` | `machine` (the placed machine's label), `floor_bytes`, `disks`, each with `path` (as the settings name it), `source` (the filesystem's source, the drive itself for a WSL drive mount) and `free_bytes`. Sent once as a disk there comes to stand below the floor, and again only every two hours one stays below |
   | `placed-compile-cache-missing` | `machine` (the placed machine's label), `program` (the compile cache's program name). Sent once as the sweep of the benches finds that program off the search path there, and again only every two hours it stays off (「The placed machine」) |
   | `placed-compile-cache-broken` | `machine` (the placed machine's label), `said` (what that machine's `compile-cache` wrote of what stays broken). Sent once as the sweep of the benches finds that written there, and again only once a sweep has found it gone (「The placed machine」) |
@@ -1919,9 +1928,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   that the connection to the machine broke under the run, and the run starts again from its beginning on
   the next machine in the order that takes it, or here. What the broken run had done there is not counted:
   a check, a test or a gate reads only the run that ends.
-- **`status` shares what the machine answers.** Whether it was reached, what `ssh` said, the commit its
-  testbed names and the free space of its disks, all asked over one connection, are kept under the data root's `testbed/placed-state/`, one file for the machine, and every
-  `status` of this machine reads it for 15 seconds, while the placement settings' `destination`, `ssh`,
+- **`status` shares what a machine answers.** Whether it was reached, what `ssh` said, the commit its
+  testbed names, the free space of its disks, what its `status --free` ended on, its `status --fill` and the
+  runs its `status --json` holds, all asked over one connection to each machine, are kept under the data root's
+  `testbed/placed-state/`, one file for each machine, and every `status` of this machine reads it for 15 seconds, while the placement settings' `destination`, `ssh`,
   `testbed`, `cargo_target` and `disk_paths` stand as they were asked under; an answer that the machine was not reached is shared too. One
   caller asks at a time, under the lock `placed-state-<label>.lock` under `locks/`, the others waiting for its
   answer; one that does not get the lock within 30 seconds asks for itself. The question is given ten seconds

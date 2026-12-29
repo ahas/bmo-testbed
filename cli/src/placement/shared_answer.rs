@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use bmo_testbed_client::{LaneName, Page, Queue};
 use bmo_testbed_core::placement::{Fill, LOADED_EXIT_CODE};
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
@@ -17,17 +18,63 @@ use super::{FarDisk, MachinePlacement, far_path, said};
 /// The directory under the data root the shared answers stand in.
 const ANSWER_DIR: &str = "testbed/placed-state";
 
-// The line between the disks and the `built-from` in what the one question answers.
+// The lines opening each part of what the one question answers, after the disks; the code `status --free` ended
+// on follows its mark on the same line.
 const RELEASE_MARK: &str = "built-from:";
+const FREE_MARK: &str = "status-free:";
+const CODE_MARK: &str = "status-free-code:";
+const STATUS_MARK: &str = "status-json:";
 
 /// What the machine answered: whether it was reached, what `ssh` said where it was not, the commit its testbed
-/// names, and each disk path there that read with the filesystem holding it.
+/// names, each disk path there that read with the filesystem holding it, the code its `status --free` ended on,
+/// the seats its `status --fill` counts and the runs its `status --json` holds; a part that did not read is empty.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Answer {
   pub reached: bool,
   pub said: Option<String>,
   pub release: Option<String>,
   pub disks: Vec<(String, FarDisk)>,
+  pub free_code: Option<i32>,
+  pub taken: Option<usize>,
+  pub seats: Option<usize>,
+  pub running: Vec<Running>,
+}
+
+/// A run holding a seat of a placed machine: its command, checkout and lane, and when its turn came there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Running {
+  pub command: String,
+  pub checkout: String,
+  pub lane: LaneName,
+  pub started_at: Option<i64>,
+}
+
+// What is read of the machine's `status --json`.
+#[derive(Deserialize)]
+struct FarStatus {
+  queues: Page<Queue>,
+}
+
+// The runs holding a seat in what `status --json` answered; none where it does not read.
+fn running_in(status: &str) -> Vec<Running> {
+  let Ok(status) = serde_json::from_str::<FarStatus>(status) else { return Vec::new() };
+
+  status
+    .queues
+    .items
+    .into_iter()
+    .flat_map(|queue| {
+      let lane = queue.name;
+
+      queue.holders.into_iter().map(move |holder| Running {
+        command: holder.command,
+        checkout: holder.checkout,
+        lane,
+        started_at: holder.held_at,
+      })
+    })
+    .collect()
 }
 
 /// What the machine said of one lane to a run looking to move there: how full it stands, whether every disk of
@@ -224,10 +271,12 @@ impl MachinePlacement {
       .and_then(|()| std::fs::rename(&beside, &file));
   }
 
+  // One connection asks everything `status` shows of the machine.
   fn asked_answer(&self) -> Answer {
-    // `cat` stands last, so the line ends with its code.
+    let testbed = &self.settings.testbed;
     let line = format!(
-      "{}; echo {RELEASE_MARK}; cat {}",
+      "{}; echo {RELEASE_MARK}; cat {}; echo {FREE_MARK}; {testbed} status --free; echo {CODE_MARK}$?; \
+       {testbed} status --fill; echo {STATUS_MARK}; {testbed} status --json",
       self.disks_line(),
       far_path(&self.far_built_from_file())
     );
@@ -236,30 +285,37 @@ impl MachinePlacement {
     });
     // `ssh` ends with 255 of its own where it could not reach the machine; any other end is the machine's answer.
     let reached = read.as_ref().is_ok_and(|done| done.status.code() != Some(255));
-
     let out = read
       .as_ref()
+      .ok()
+      .filter(|_| reached)
       .map(|done| String::from_utf8_lossy(&done.stdout).into_owned())
       .unwrap_or_default();
-    let answered = out.split_once(&format!("{RELEASE_MARK}\n"));
+    let opened = |mark: &str| format!("{mark}\n");
+    let (disks, rest) = out.split_once(&opened(RELEASE_MARK)).unwrap_or_default();
+    let (release, rest) = rest.split_once(&opened(FREE_MARK)).unwrap_or((rest, ""));
+    let (_, rest) = rest.split_once(CODE_MARK).unwrap_or_default();
+    let (code, rest) = rest.split_once('\n').unwrap_or_default();
+    let (fill, status) = rest.split_once(&opened(STATUS_MARK)).unwrap_or_default();
+    let fill = Fill::read(fill);
 
     Answer {
       reached,
       said: (!reached).then(|| said(&read)),
-      release: answered
-        .filter(|_| read.as_ref().is_ok_and(|done| done.status.success()))
-        .map(|(_, commit)| commit.trim().to_owned())
-        .filter(|commit| !commit.is_empty()),
-      disks: answered
-        .filter(|_| reached)
-        .map(|(disks, _)| {
-          self
-            .disks_read(disks)
-            .into_iter()
-            .filter_map(|(path, disk)| disk.map(|disk| (path, disk)))
-            .collect()
-        })
-        .unwrap_or_default(),
+      release: Some(release.trim().to_owned()).filter(|commit| !commit.is_empty()),
+      disks: if reached {
+        self
+          .disks_read(disks)
+          .into_iter()
+          .filter_map(|(path, disk)| disk.map(|disk| (path, disk)))
+          .collect()
+      } else {
+        Vec::new()
+      },
+      free_code: code.trim().parse().ok(),
+      taken: fill.map(|fill| fill.taken),
+      seats: fill.map(|fill| fill.seats),
+      running: running_in(status),
     }
   }
 }

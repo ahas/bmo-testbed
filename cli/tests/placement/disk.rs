@@ -614,3 +614,57 @@ fn placed_disk_low_is_told_and_forgotten_for_each_machine_on_its_own() {
 
   assert_eq!(sent(), 3, "the first came below again");
 }
+
+// "Then sweeps ... every placed machine the settings name and reads its free disk, all at once, their lines in the
+// settings' order": one away keeps the others from nothing, and a low disk is told of its own machine alone.
+#[test]
+fn a_prune_takes_every_machine_and_one_away_keeps_the_others_from_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let hook = writing_hook(&dir);
+  let refusing = dir.join("refusing-ssh");
+  let machines: Vec<MachinePlacement> = [("machine-2", 1e9), ("machine-3", 1e9), ("machine-4", 0.0)]
+    .into_iter()
+    .map(|(label, floor)| {
+      let own = dir.join(label);
+
+      std::fs::create_dir_all(&own).unwrap();
+
+      let mut machine = released(&own, None, None);
+
+      std::fs::create_dir_all(&machine.settings.cargo_target).unwrap();
+      machine.settings.machine = Some(label.to_owned());
+      machine.settings.listed = true;
+      machine.settings.ssh = vec![far_home(&own).to_string_lossy().into_owned()];
+      machine.settings.disk_free_gigabytes = Some(floor);
+      machine.data_root = dir.join("data");
+      machine
+    })
+    .collect();
+  let mut machines = machines;
+
+  install("#!/bin/sh\necho 'no route to stand' >&2\nexit 255\n", &refusing);
+  machines[0].settings.ssh = vec![refusing.to_string_lossy().into_owned()];
+
+  let lines = prune_machines(&machines, &dir, false, &hook);
+  let headings: Vec<&str> =
+    lines.iter().filter(|line| line.starts_with("prune:")).map(String::as_str).collect();
+
+  assert_eq!(headings.len(), 3, "{lines:?}");
+  assert!(
+    ["machine-2", "machine-3", "machine-4"]
+      .iter()
+      .zip(&headings)
+      .all(|(label, line)| line.contains(label)),
+    "{lines:?}"
+  );
+
+  for reached in ["machine-3", "machine-4"] {
+    assert!(dir.join(reached).join("cargo-target").join(PLACED_FLOOR_NAME).exists(), "{reached}");
+  }
+
+  let (events, payload) = sent(&dir);
+
+  assert_eq!(events, "placed-disk-low\n");
+  assert_eq!(payload["detail"]["machine"], "machine-3");
+}

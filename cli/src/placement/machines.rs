@@ -16,7 +16,9 @@ use bmo_testbed_core::verb::home_of;
 use super::bench::kept_outside_copy;
 use super::connection::connect_pauses;
 use super::survey::{Answers, survey};
-use super::{Answered, LetGo, MachinePlacement, Ordered, PlacementSettings, running_deploy_tree};
+use super::{
+  Answered, LetGo, MachinePlacement, MachineState, Ordered, PlacementSettings, running_deploy_tree,
+};
 
 /// Every placed machine the settings name, with the orders they are walked in.
 pub struct PlacedMachines {
@@ -144,6 +146,29 @@ impl PlacedMachines {
       .map(|(_, ordered)| ordered);
 
     (least, answers)
+  }
+
+  /// Every machine as `status` reads it, all asked at once, in the settings' order; one `order` leaves out said
+  /// to take no run.
+  pub fn states(&self) -> Vec<MachineState> {
+    std::thread::scope(|scope| {
+      let asked: Vec<_> =
+        self.machines.iter().map(|machine| scope.spawn(move || machine.state())).collect();
+
+      asked
+        .into_iter()
+        .enumerate()
+        .map(|(at, asked)| {
+          let mut state = asked.join().unwrap_or_else(|why| std::panic::resume_unwind(why));
+
+          if !self.order.contains(&Ordered::Placed(at)) {
+            state.leave_out();
+          }
+
+          state
+        })
+        .collect()
+    })
   }
 
   // The placed machines `order` names, each with its place in the settings.

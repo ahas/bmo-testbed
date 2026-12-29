@@ -67,7 +67,7 @@ fn status_says_a_disk_below_the_floor_and_how_much_is_free() {
     &format!(
       "#!/bin/sh\n\
        printf '%s\\n' '{{\"filesystems\": [{{\"source\": \"/dev/sdd\", \"avail\": 12000000000}}]}}'\n\
-       echo built-from:\necho {LIVE}\n"
+       echo built-from:\necho {LIVE}\necho status-free:\necho status-free-code:0\n"
     ),
     &answering,
   );
@@ -87,7 +87,7 @@ fn status_says_a_disk_below_the_floor_and_how_much_is_free() {
     &LANES.placed.disk_low,
     &[("path", &target), ("source", "/dev/sdd"), ("free", "12.0 GB"), ("floor", "50.0 GB")],
   );
-  let said = fill_marks(&LANES.status.machine_low, &[("disks", &disk)]);
+  let said = fill_marks(&LANES.status.machine_closed, &[("why", &disk)]);
   let shown = serde_json::to_value(&low).unwrap();
 
   assert_eq!(low.line(), roomy.line() + &said);
@@ -320,6 +320,12 @@ fn status_reads_the_machine_s_release_against_the_live_one_and_says_one_out_of_r
       current: true,
       disk_floor_bytes: 0,
       disks: Vec::new(),
+      // The testbed there answers no `status`, so nothing is said of what it takes or runs.
+      takes: false,
+      why: None,
+      taken: None,
+      seats: None,
+      running: Vec::new(),
     }
   );
   assert_eq!(
