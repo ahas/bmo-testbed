@@ -216,6 +216,7 @@ pub fn run_setup_line(root: &Path, line: &str, say: &(dyn Fn(&str) + Sync)) -> L
     },
     tests: false,
     again: Again::Never,
+    once_more: false,
   };
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
   let done = run_standing(&step, every, say, || spawn_step(root, &step.step));

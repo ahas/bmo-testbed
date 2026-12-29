@@ -211,6 +211,8 @@ pub struct CheckWords {
   pub kept_mark: String,
   pub no_turn: String,
   pub standing: String,
+  pub standing_again: String,
+  pub first_failed: String,
   pub set_line: String,
   pub set_ended: String,
   pub set_open: String,

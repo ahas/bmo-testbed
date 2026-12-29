@@ -360,7 +360,9 @@
   log, and a `suite-flaky` event goes to the hook (`docs/boundary.md`, 「Events」).
 
 - **The change check runs a failed test step once more too,** and stands on the second run; a test step is a
-  crate's tests, test files or a browser file, and no other step runs again.
+  crate's tests, test files or a browser file, and no other step runs again. Before that second run starts, the
+  first run's account is in the log, and the check says that the step runs once more, what of it, and what
+  failed and why.
   - Crate tests run without stopping at the first failed binary, and only the failed tests run again, each
     by its whole name. Nothing runs again where a build failed, a binary ended with no result of its own, a
     failed name is no single word, or the second run would run fewer tests than failed.

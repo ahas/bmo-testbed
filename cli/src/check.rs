@@ -26,7 +26,7 @@ use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 use bmo_testbed_record::{Record, say_unwritten};
 use bmo_testbed_suite::check::{
   CheckAsk, CheckPlan, DATABASE_VARIABLE, PassedGround, SetAsking, SetMember, Step, StepTime, default_log,
-  default_set_log, default_since, passed_ground, plan, plan_over, run_check, run_set, run_standing,
+  default_set_log, default_since, passed_ground, plan, plan_over, run_check_saying, run_set, run_standing,
   run_step, run_step_apart,
 };
 use bmo_testbed_suite::consumers::Changed;
@@ -1046,13 +1046,15 @@ fn change(
   let env = process_env();
   let placeable = !runs_here(&env);
   let hands = step_hands(placeable, placeable && placement_of(&env, &repo.root).moves());
-  let checked = run_check(&repo.root, &plan, &log, &|root, step| {
-    run_standing(step, every, &|line| eprintln!("{line}"), || hands(root, step, &Stop::default()))
-  });
-
-  for line in &checked.lines {
-    say_line(line, json);
-  }
+  let checked = run_check_saying(
+    &repo.root,
+    &plan,
+    &log,
+    &|root, step| {
+      run_standing(step, every, &|line| eprintln!("{line}"), || hands(root, step, &Stop::default()))
+    },
+    &mut |line| say_line(line, json),
+  );
 
   if checked.code == 0 {
     keep_times(&data, repo, &stood, &checked.times);

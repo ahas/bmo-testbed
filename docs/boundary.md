@@ -711,7 +711,9 @@ bmo-testbed check dashes <file…> [--write]
   repository declaring none whose crates' tests find no server is told so and checked. **`--json`** prints its lines on standard error
   instead, and on standard output one command run (「Members」) once the check has ended: its log, the
   waits of its steps added up, and its whole time. While a step runs, a line naming it and how long it has
-  run is printed on standard error once a minute, with or without `--json`. Started outside a held turn, a deployment's or a whole
+  run is printed on standard error once a minute, with or without `--json`; in a second run the line says it is
+  the second. Before a failed test step runs once more, a line names the step and what runs again, with what
+  failed under it. Started outside a held turn, a deployment's or a whole
   run's unit and a placed machine, it is placed first where the machine's placement sends it elsewhere
   (「Placement」) and runs there as that testbed's change check with the same `--since`, `--json` and
   files; `--log` then names nothing here, and the log written there is brought here once the check ended,

@@ -293,6 +293,11 @@ no_turn = "the machine's turn did not come: {words}"
 # Said on standard error every `check_standing_seconds` while a step runs: {name} the step, {seconds} how long
 # it has run.
 standing = "check: {name} still running ({seconds}s so far)"
+# The same while a failed step runs once more: {seconds} how long that second run has run.
+standing_again = "check: {name} still running its second run ({seconds}s into it)"
+# Said as a failed test step is about to run once more, what failed in lines under it: {ran} the first run's
+# seconds and {what} what runs again.
+first_failed = "{name}: the first run failed after {ran}s and runs once more: {what}"
 # A change check over several checkouts (docs/checks.md, 「The change check over several checkouts」): every line
 # of one checkout's check opened with {repository}, the name its declaration gives; the heading of its part in
 # the set's log; the line naming a failed repository and its failed {steps}, joined; and the set's log file

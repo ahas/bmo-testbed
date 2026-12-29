@@ -16,7 +16,8 @@ use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE};
 use bmo_testbed_suite::check::{
   CheckAsk, CheckPlan, Checked, Outside, PassedGround, SetAsking, Step, StepTime, default_log,
-  default_since, kept_log, passed_ground, plan, plan_over, run_check, run_standing, run_step,
+  default_since, kept_log, passed_ground, plan, plan_over, run_check, run_check_saying, run_standing,
+  run_step,
 };
 use bmo_testbed_suite::check_again::Again;
 use bmo_testbed_suite::outside_change::{Moved, lock_is_declared_read};
@@ -491,6 +492,7 @@ fn a_running_step_is_said_to_run_on_until_it_ends() {
     },
     again: Again::Never,
     tests: false,
+    once_more: false,
   };
   let (heard, said) = std::sync::mpsc::channel::<String>();
   let say = move |line: &str| {
@@ -514,6 +516,29 @@ fn a_running_step_is_said_to_run_on_until_it_ends() {
   });
 
   assert_eq!(done, ran(0, "fine\n"), "the step's own run is what it comes to");
+
+  let again = Step {
+    once_more: true,
+    ..step
+  };
+  let (heard, said) = std::sync::mpsc::channel::<String>();
+  let say = move |line: &str| {
+    let _ = heard.send(line.to_owned());
+  };
+
+  run_standing(&again, std::time::Duration::from_millis(5), &say, || {
+    let line = said
+      .recv_timeout(std::time::Duration::from_secs(10))
+      .expect("a line while the step runs");
+
+    assert!(
+      (0..60).any(|seconds| {
+        line == fill_shown(&SUITE.check.standing_again, &[("name", &"crate tests"), ("seconds", &seconds)])
+      }),
+      "the line says it is the second run: {line}"
+    );
+    ran(0, "fine\n")
+  });
 }
 
 // "named as the log is with `failed` before its extension"
@@ -1614,6 +1639,69 @@ fn a_failed_crate_test_runs_once_more_by_name_and_no_other_failure_does() {
 
     assert_eq!(run_twice(file, &[(101, failed.as_str()), (0, PASSED)]).1, 1, "{file}");
     assert_eq!(run_twice("part/src/lib.rs", &[(101, failed.as_str()), (0, PASSED)]).1, 2, "{file}");
+  }
+}
+
+// What failed and why, and that it runs once more, stand in the log and are said before the second run starts.
+#[test]
+fn a_first_failure_is_logged_and_said_before_the_step_runs_once_more() {
+  let panicked = FAILED_ONCE.replace(
+    "test reads ... ok\n",
+    "test reads ... ok\n\n---- saves stdout ----\nthread 'saves' panicked at part/src/lib.rs:4:3:\nsaved wrong\n",
+  );
+
+  for (second, code) in [((0, PASSED), 0), ((101, panicked.as_str()), 1)] {
+    let dir = service_checkout();
+    let repo = repo(dir.path());
+    let data = tempfile::tempdir().unwrap();
+    let log = data.path().join("check.log");
+    let mut planned = plan(&repo, &files(&["part/src/lib.rs"])).unwrap();
+
+    planned.steps.retain(|step| step.name.starts_with("cargo test"));
+
+    let name = planned.steps[0].name.clone();
+    let said = std::cell::RefCell::new(Vec::<String>::new());
+    let runs = std::cell::Cell::new(0);
+    let checked = run_check_saying(
+      dir.path(),
+      &planned,
+      &log,
+      &|_, step| {
+        runs.set(runs.get() + 1);
+
+        if runs.get() == 1 {
+          return ran(101, &panicked);
+        }
+
+        let written = std::fs::read_to_string(&log).unwrap();
+        let heard = said.borrow().join("\n");
+        let once_more = fill_marks(
+          &SUITE.again.once_more,
+          &[
+            ("mark", &SUITE.lines.mark),
+            ("unit", &name),
+            ("what", &fill_marks(&SUITE.again.tests, &[("names", "saves")])),
+          ],
+        );
+        let first_failed = fill_shown(
+          &SUITE.check.first_failed,
+          &[
+            ("name", &name),
+            ("ran", &"1"),
+            ("what", &fill_marks(&SUITE.again.tests, &[("names", "saves")])),
+          ],
+        );
+
+        assert!(step.once_more);
+        assert!(written.contains("saved wrong") && written.contains(&once_more), "{written}");
+        assert!(heard.contains(&first_failed) && heard.contains("saved wrong"), "{heard}");
+        ran(second.0, second.1)
+      },
+      &mut |line| said.borrow_mut().push(line.to_owned()),
+    );
+
+    assert_eq!((checked.code, runs.get()), (code, 2), "{:?}", checked.lines);
+    assert_eq!(checked.lines, said.into_inner());
   }
 }
 

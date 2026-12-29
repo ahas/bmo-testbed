@@ -613,6 +613,61 @@ fn a_checkout_s_cargo_steps_run_beside_its_other_steps_and_each_is_logged_whole(
   }
 }
 
+// A step running once more beside another holds nothing the other's lines wait for.
+#[test]
+fn a_step_s_second_run_lets_the_step_beside_it_be_said() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+
+  let set = members(&data, &[cargo_checkout(&dir.path().join("one"))]);
+  let failed_once = "test saves ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\nerror: test failed, to rerun pass `-p one --lib`\nerror: 1 target failed:\n";
+  let passed =
+    "test saves ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n";
+  let log = data.join("own-one.log");
+  let second: (Mutex<bool>, Condvar) = Default::default();
+  let run = |_: &Path, step: &Step, _: &Stop| {
+    let (begun, came) = &second;
+
+    if step.name == "beside" {
+      let begun = begun.lock().unwrap();
+      let (_begun, waited) =
+        came.wait_timeout_while(begun, Duration::from_secs(10), |begun| !*begun).unwrap();
+
+      return ran(if waited.timed_out() { 3 } else { 0 }, "");
+    }
+
+    if step.name != "cargo test" {
+      return ran(0, "");
+    }
+
+    if !step.once_more {
+      return ran(101, failed_once);
+    }
+
+    *begun.lock().unwrap() = true;
+    came.notify_all();
+
+    // The other side's step is written down while this second run still stands.
+    let deadline = Instant::now() + Duration::from_secs(10);
+
+    while !std::fs::read_to_string(&log).unwrap().contains("==> beside") {
+      if Instant::now() > deadline {
+        return ran(3, "the step beside was not written");
+      }
+
+      std::thread::sleep(Duration::from_millis(5));
+    }
+
+    ran(0, passed)
+  };
+  let mut said: Vec<String> = Vec::new();
+  let checked = checked_with(&data, &set, &SetStops::default(), &run, &Kept::default(), &mut said);
+
+  assert_eq!(checked.code, 0, "{said:?}");
+}
+
 // A failure on one side ends what runs on the other, where the set ends at its first failure.
 #[test]
 fn a_failing_step_ends_the_step_running_beside_it() {

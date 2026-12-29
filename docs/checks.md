@@ -559,7 +559,8 @@
     runs the crate's tests whole; so does a changed file under `tests/` that is neither, such as a
     fixture or a helper of per-file targets.
 - **A failed test step runs once more** where its failures can be named (`docs/suite.md`, 「What failed runs
-  once more」).
+  once more」). Its first failure is logged and said before the second run starts: a line naming the step, how
+  long it ran and what runs once more, and under it what failed, as under a failing step.
 - **Every step runs in a fence of its own,** the test files' among them, as a static step does (「The
   static check」).
 - **The quick checks come before anything else.** The check reads them first: ahead of placing the run on
@@ -573,7 +574,8 @@
   stands among them, is watched for silence and ended as hung once it neither writes nor works for the
   silence limit.
 - **While a step runs it says so** on standard error, once a minute by the policy: the step's name and how
-  long it has run. A step's own output is taken into its log, and a step waiting for its turn or run on a
+  long it has run, and in a second run that it is the second and how long that one has run. A step's own
+  output is taken into its log, and a step waiting for its turn or run on a
   placed machine writes next to nothing here, so without the line the check would stand silent for as long
   as the step lasts, and a caller watching its output could not tell it from a hung one. The line says
   nothing of the step's health, which is why every step is watched for silence: a silent step is ended by
@@ -585,7 +587,7 @@
   check's steps queue on another. A check stopped ends a moved step with it.
 - **All the output goes to one log,** one per run under the data root's `testbed/` unless `--log` names
   another, named by the checkout and by when the run started, so a later run never writes over the log an
-  earlier one named. What it prints is a line per step with its outcome and times,
+  earlier one named. What it prints, each line as it is made, is a line per step with its outcome and times,
   and the tests' totals and failures as the `log` verb reads them where test files ran.
 - **A passing step says what it skipped:** where the step's output counts skipped tests, an indented line
   under its step line gives their number.
@@ -762,8 +764,8 @@
   or out of reach. Where the settings name no placed machine, the set runs on this machine, each checkout where
   it stands.
 - **Every line of a checkout's check names its repository:** the heading of its change, each step's line
-  as the step ends, printed as it ends, what failed under a failing step, the line a running step says every
-  minute, and its own log's line, each opening with the name of the repository its declaration gives. Where
+  as the step ends, printed as it ends, what failed under a failing step, the lines a step's first failure
+  says as it is about to run once more, the line a running step says every minute, and its own log's line, each opening with the name of the repository its declaration gives. Where
   several checkouts are under way their lines come between one another, each carrying its own repository's
   name. The set's own lines name none: the line it opens with, the last lines below, and what the placement
   says. It opens with one line naming how many checkouts it was given and how many of them may be under way

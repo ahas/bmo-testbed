@@ -168,6 +168,8 @@ pub struct Step {
   /// the `log` verb reads back.
   pub tests: bool,
   pub again: Again,
+  /// Whether this is the second run of a step that failed.
+  pub once_more: bool,
 }
 
 impl Step {
@@ -277,6 +279,7 @@ fn of(step: CheckStep) -> Step {
     step,
     tests: false,
     again: Again::Never,
+    once_more: false,
   }
 }
 
@@ -293,6 +296,7 @@ fn whole_tests(crates: &[String], env: Vec<(String, String)>) -> Step {
     step: plain(".", command, env),
     tests: false,
     again: Again::Cargo,
+    once_more: false,
   }
 }
 
@@ -312,6 +316,7 @@ fn target_step(one: &TargetTests, env: Vec<(String, String)>) -> Step {
     step: plain(".", command, env),
     tests: false,
     again: Again::Cargo,
+    once_more: false,
   }
 }
 
@@ -333,6 +338,7 @@ fn tool_step(root: &Path, tool: &CheckedTool) -> Step {
     step: plain(&tool.dir, command, env),
     tests: false,
     again: Again::Never,
+    once_more: false,
   }
 }
 
@@ -356,6 +362,7 @@ fn script_step(project: &OwnProject, script: &str, named: bool, test: &Test) -> 
     step,
     tests: false,
     again: Again::Never,
+    once_more: false,
   }
 }
 
@@ -378,6 +385,7 @@ fn project_steps(
       step: plain(&project.dir, refusal(why.clone()), vec![]),
       tests: false,
       again: Again::Never,
+      once_more: false,
     }],
     Some(Ok(narrowing)) => {
       let inside = format!("{}/", project.dir);
@@ -458,6 +466,7 @@ fn file_steps(
           step,
           tests: true,
           again,
+          once_more: false,
         });
       }
     };
@@ -637,11 +646,9 @@ pub struct Checked {
   pub unrun: Vec<String>,
 }
 
-// What a step's runs came to before it is written down: the run it stands on, the account of a first run kept
-// apart where it was run once more, and what that second run passed.
+// What a step's runs came to before it is written down: the run it stands on, and what a second run passed.
 struct Attempt {
   done: TimedRun,
-  first: Option<String>,
   flaky: Option<(String, SecondRun)>,
 }
 
@@ -657,10 +664,18 @@ impl Attempt {
         ran_seconds: 0.0,
         stopped: false,
       },
-      first: None,
       flaky: None,
     }
   }
+}
+
+// The first run of a test step that failed and is about to run once more: its account for the log, what it
+// printed, how long it ran and what runs again.
+struct FirstFailure<'a> {
+  account: &'a str,
+  output: &'a str,
+  ran_seconds: f64,
+  what: &'a str,
 }
 
 // A step run, and a failed test step run once more where its failures can be named (docs/suite.md, 「What
@@ -671,13 +686,10 @@ fn attempt(
   changed: &[String],
   step: &Step,
   run: &dyn Fn(&Path, &Step) -> TimedRun,
+  failed_once: &mut dyn FnMut(&FirstFailure),
 ) -> Attempt {
   let first = run(root, step);
-  let once = |done| Attempt {
-    done,
-    first: None,
-    flaky: None,
-  };
+  let once = |done| Attempt { done, flaky: None };
 
   if first.stopped || first.code == 0 || first.code == i32::from(NOT_RUN_EXIT_CODE) {
     return once(first);
@@ -706,6 +718,13 @@ fn attempt(
   let mut again = step.clone();
 
   again.step.command = second.command.clone();
+  again.once_more = true;
+  failed_once(&FirstFailure {
+    account: &account,
+    output: &first.output,
+    ran_seconds: first.ran_seconds,
+    what: &what,
+  });
 
   let mut done = run(root, &again);
 
@@ -718,7 +737,6 @@ fn attempt(
 
   Attempt {
     flaky: (done.code == 0).then_some((what, second)),
-    first: Some(account),
     done,
   }
 }
@@ -894,7 +912,11 @@ impl<'a> CheckGoing<'a> {
       let ran = match &self.plan.refused {
         // What refused the change is its step's result: a second reading could answer otherwise and pass it.
         Some(said) => Attempt::failed(said),
-        None => attempt(&self.root, &self.plan.changed, step, run),
+        None => {
+          let (root, plan) = (self.root.clone(), self.plan);
+
+          attempt(&root, &plan.changed, step, run, &mut |first| self.failed_once(step, first, say))
+        }
       };
 
       self.record(step, ran, say);
@@ -933,7 +955,11 @@ impl<'a> CheckGoing<'a> {
           }
         }
 
-        let ran = attempt(&root, changed, step, run);
+        let ran = attempt(&root, changed, step, run, &mut |first| {
+          let (check, say) = &mut *held(&going);
+
+          check.failed_once(step, first, &mut |line| say(line));
+        });
         let (check, say) = &mut *held(&going);
 
         check.record(step, ran, &mut |line| say(line));
@@ -973,16 +999,29 @@ impl<'a> CheckGoing<'a> {
     false
   }
 
+  // A first run that failed, written to the log and said before the second run starts.
+  fn failed_once(&mut self, step: &Step, first: &FirstFailure, say: &mut dyn FnMut(&str)) {
+    self.written.push_str(first.account);
+    let _ = std::fs::write(&self.log, &self.written);
+
+    let ran = format!("{:.0}", first.ran_seconds.max(0.0));
+
+    self.said(
+      say,
+      fill_shown(&SUITE.check.first_failed, &[("name", &step.name), ("ran", &ran), ("what", &first.what)]),
+    );
+
+    for line in what_failed(first.output) {
+      self.said(say, line);
+    }
+  }
+
   // What a step came to, written to the log and said.
   fn record(&mut self, step: &Step, ran: Attempt, say: &mut dyn FnMut(&str)) {
     let words = &SUITE.check;
-    let Attempt { done, first, flaky } = ran;
+    let Attempt { done, flaky } = ran;
 
     self.tested |= step.tests;
-
-    if let Some(first) = first {
-      self.written.push_str(&first);
-    }
 
     if let Some((what, second)) = flaky {
       self.said(say, fill_shown(&words.flaky, &[("name", &step.name), ("what", &what)]));
@@ -1075,6 +1114,7 @@ impl<'a> CheckGoing<'a> {
         step: plain(".", testbed_line(&["log", &self.log.to_string_lossy()]), vec![]),
         tests: false,
         again: Again::Never,
+        once_more: false,
       };
       let read = run(&self.root, &reading);
 
@@ -1670,7 +1710,9 @@ pub fn run_standing(
       while let Err(RecvTimeoutError::Timeout) = ended.recv_timeout(every) {
         let seconds = started.elapsed().as_secs();
 
-        say(&fill_shown(&SUITE.check.standing, &[("name", &step.name), ("seconds", &seconds)]));
+        let words = if step.once_more { &SUITE.check.standing_again } else { &SUITE.check.standing };
+
+        say(&fill_shown(words, &[("name", &step.name), ("seconds", &seconds)]));
       }
     });
 
