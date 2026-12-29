@@ -53,7 +53,7 @@ use bmo_testbed_core::close_line::close_line_path;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::languages::LANGUAGES;
 use bmo_testbed_core::memory::RunEnd;
-use bmo_testbed_core::missing::{machine_name, missing_line};
+use bmo_testbed_core::missing::{MACHINE_VARIABLE, machine_name, missing_line};
 use bmo_testbed_core::placement::{
   KeptHere, Local, PLACED_HERE, PLACED_VARIABLE, Placement, Refused, lane_closed,
 };
@@ -354,8 +354,13 @@ fn placed(args: PlacedArgs) -> u8 {
       _ => named_paths::rewritten(word, &args.from, &top),
     })
     .collect();
+  // Named for what runs here, which tells it from a run whose caller set `PLACED_VARIABLE` itself.
+  let machine = machine_name();
   let handed = |command: &mut Command| {
-    command.env(PLACED_VARIABLE, placed).env("PATH", &search_path);
+    command
+      .env(PLACED_VARIABLE, placed)
+      .env(MACHINE_VARIABLE, &machine)
+      .env("PATH", &search_path);
 
     if let Some(file) = &registry {
       command.env(CHECKOUTS_VARIABLE, file);

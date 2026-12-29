@@ -76,8 +76,13 @@ pub fn step(args: StepArgs) -> u8 {
     let place = placement_of(&env, &root);
 
     let wanted = place.moves() || !missing_programs(&programs).is_empty();
+    let held = wanted.then(|| named_paths::why_held(&named, &root, &env, place.as_ref())).flatten();
 
-    if wanted && named_paths::travels(&named, &root, &env, place.as_ref()) {
+    if let Some(line) = &held {
+      place.say_stays(line);
+    }
+
+    if wanted && held.is_none() {
       let ask = PlaceAsk {
         command: &words,
         adapter: None,

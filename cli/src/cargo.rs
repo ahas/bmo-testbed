@@ -13,9 +13,10 @@ use std::process::{Command, Stdio};
 
 use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::events::{Event, Hook};
-use bmo_testbed_core::languages::cargo_placeable;
-use bmo_testbed_core::placement::{PlaceAsk, runs_here};
+use bmo_testbed_core::languages::{cargo_compiles, cargo_placeable};
+use bmo_testbed_core::placement::{PlaceAsk, kept_by_caller, runs_here};
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::queue::now_ms;
@@ -54,7 +55,12 @@ pub fn cargo(words: &[String]) -> u8 {
   let root = root_of(&here).unwrap_or(here);
   let env = process_env();
 
-  if cargo_placeable(words) && !runs_here(&env) {
+  // Only a command that compiles stands in a line, so only its staying is said.
+  if kept_by_caller(&env) {
+    if cargo_compiles(words) {
+      placement_of(&env, &root).say_stays(&LANES.placed.stays_caller);
+    }
+  } else if cargo_placeable(words) && !runs_here(&env) {
     let command: Vec<String> = [BINARY.to_owned(), "cargo".to_owned()]
       .into_iter()
       .chain(words.iter().cloned())
@@ -74,12 +80,17 @@ pub fn cargo(words: &[String]) -> u8 {
 
     let place = placement_of(&env, &root);
 
-    if named_paths::travels(&command, &root, &env, place.as_ref()) {
-      let mut ran = NOT_RUN_EXIT_CODE;
-      let ended = place.place_moving(&ask, &mut |race| ran = run_cargo_moving(&root, words, race));
+    match named_paths::why_held(&command, &root, &env, place.as_ref()) {
+      Some(line) => place.say_stays(&line),
+      None => {
+        let mut ran = NOT_RUN_EXIT_CODE;
+        let ended = place.place_moving(&ask, &mut |race| ran = run_cargo_moving(&root, words, race));
 
-      return ended.map_or(ran, |there| there.code);
+        return ended.map_or(ran, |there| there.code);
+      }
     }
+  } else if cargo_compiles(words) && !runs_here(&env) {
+    placement_of(&env, &root).say_stays(&LANES.placed.stays_build);
   }
 
   run_cargo(&root, words)

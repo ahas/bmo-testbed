@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 use crate::close_line::{CloseEntry, read_close_line};
 use crate::languages::{LANGUAGES, language_for};
-use crate::placement::{PLACED_VARIABLE, PlaceAsk, PlacedEntry, Placement, read_placed, runs_here};
+use crate::placement::{
+  PLACED_VARIABLE, PlaceAsk, PlacedEntry, Placement, kept_by_caller, read_placed, runs_here,
+};
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::policy::verbs::VERBS;
@@ -346,6 +348,12 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
   };
   let mut ran = None;
   let mut here = |race: &Race| ran = Some(run_in_testbed(&run_ask, race));
+
+  if kept_by_caller(&env) {
+    ground.place.say_stays(&LANES.placed.stays_caller);
+  } else if words.stays && !runs_here(&env) {
+    ground.place.say_stays(&LANES.placed.stays_front);
+  }
 
   if runs_here(&env) || words.stays {
     here(&Race::default());

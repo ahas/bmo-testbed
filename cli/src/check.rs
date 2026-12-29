@@ -12,8 +12,9 @@ use bmo_testbed_client::{SeenCheckout, TestRunKind};
 use bmo_testbed_core::answer::{Cut, cap_items};
 use bmo_testbed_core::declaration::{QuickCheck, Repository, root_of};
 use bmo_testbed_core::logs::{logs_dir, prune_logs};
-use bmo_testbed_core::placement::{PLACED_VARIABLE, PlaceAsk, SetAsk, runs_here};
+use bmo_testbed_core::placement::{PLACED_VARIABLE, PlaceAsk, SetAsk, kept_by_caller, runs_here};
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
+use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
@@ -140,6 +141,10 @@ fn placed_change(
   repo: &Repository,
   env: &Env,
 ) -> Option<u8> {
+  if kept_by_caller(env) {
+    placement_of(env, &repo.root).say_stays(&LANES.placed.stays_caller);
+  }
+
   if runs_here(env) {
     return None;
   }
@@ -476,6 +481,12 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
   // The consumers are built on the machine holding the registry, beside the set wherever that runs.
   let consumers =
     (!env.contains_key(PLACED_VARIABLE)).then(|| consumer_run(&read, &looked.borrow().seen, json, env));
+
+  if kept_by_caller(env) {
+    let roots: Vec<PathBuf> = read.iter().map(|(repo, _)| repo.root.clone()).collect();
+
+    set_placement_of(env, &roots).say_stays(&LANES.placed.stays_caller);
+  }
 
   // A set run in a bench for another is never placed whole again, though its steps may move.
   if !runs_here(env) && !env.contains_key(PLACED_VARIABLE) {

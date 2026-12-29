@@ -1265,11 +1265,11 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_PLACED_STANDING_MS` | every placed run, `placed` | How often a placed run whose output has not come back says it still runs there, and how often the `placed` verb says its command still works while none of its output passes, in milliseconds, over the lane policy's; anything that is not a positive whole number means the policy's |
 | `BMO_TESTBED_PLACED_PAUSE_MS` | every command a run or a deployment runs on a placed machine, `status` | The pause between the tries of a command whose connection is refused or breaks, in milliseconds, over each of the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_COMPILE_CACHE_WAIT_MS` | `compile-cache` | A cap on each of its waits, in milliseconds, over the compile cache policy's; anything that is not a whole number means the policy's |
-| `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`, and a run finding it is never placed again, and its `status` asks no placed machine; `here` in a close's bench of this machine where a set's heavy steps move, and a run finding that may still move (「The close's benches」) |
+| `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`, and a run finding it is never placed again, and its `status` asks no placed machine; `here` in a close's bench of this machine where a set's heavy steps move, and a run finding that may still move (「The close's benches」). Set by a caller, it keeps the run here, which says so (「Placement」) |
 | `BMO_TESTBED_MOVE_PACE_MS` | a run that waits on several machines | How long it waits before it looks at a placed machine, unless that machine's `after_seconds` is named, and between two looks, in milliseconds, a quarter of the head start and a twelfth of the rest after a failed try, over the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_GO` | the turn | Set by `placed --go` for the run it starts: the file standing once the caller says go, until which a turn holds its seat. Set empty for that run's setup, whose turns neither say they came nor wait |
 | `BMO_TESTBED_CLOSE_BENCH` | the Cargo verb | Set by the placement on the `placed` it runs in a close bench: `1`. A Cargo command finding it marks its build directory as a close bench's (`docs/deploy.md`, 「The Cargo build directory」) |
-| `BMO_TESTBED_MACHINE` | every run of a command | Set by the placing machine on the `placed` it runs there: the name it knows that machine by, which a missing command is said with (`docs/testbed.md`, 「The result」). Where unset, the machine's host name |
+| `BMO_TESTBED_MACHINE` | every run of a command, `placed` | Set by the placing machine on the `placed` it runs there: the name it knows that machine by, which a missing command is said with (`docs/testbed.md`, 「The result」). Where unset, the machine's host name. A `placed` run handed none is given that host name, so a run finding it was started by a placement |
 | `BMO_TESTBED_CHECKOUTS` | `dependents`, `deploy`, `prune`, `check`, `check shared-versions`, `check copies`, `nightly`, the hosted deploy tool | The machine's registry of checkouts, over the data root's `testbed/checkouts.toml` |
 | `BMO_TESTBED_EVENT_HOOK` | every verb that sends events | The event hook, over the declaration's, and the hook for a verb run outside a repository |
 | `RECEIVER_ADDRESS` | `notice` | The receiver's base address, over the one `<data root>/env/receiver.env` names |
@@ -1709,6 +1709,14 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   leaves the checkout through `..` after its top, or a file below the top that git ignores, and where the line
   of its `sh -c` does not read. A relative path is not judged. A `run` is not held by the paths it names; those
   naming its checkout are written as the bench's too.
+- **A run kept here for what it is says why before it stands in this machine's line,** on one line of its
+  standard error that also says how to start it so it may go. Said for a `run` holding a front-end build; for
+  a compiling Cargo command or a `step` naming what only this machine holds; for a Cargo command that
+  compiles and whose product is read here; and for a `run`, a compiling Cargo command, a `suite` or a change
+  check whose caller set `BMO_TESTBED_PLACED` itself, started outside a held turn and a deployment's or a
+  whole run's unit. It is written only where the run could have gone: under settings whose order names a
+  placed machine, or under a placement endpoint. A run kept by a variable or a file of its declaration says
+  its own line.
 - **A short `run` or Cargo command stays here under a placed machine's settings** while a short command's seat
   here takes it now: its kept runs on this machine show it to be short (`docs/testbed.md`, 「The lanes」), a
   seat is free with nobody waiting for one, this machine is not loaded and the run is no deployment's. The

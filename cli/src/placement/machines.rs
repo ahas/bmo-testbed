@@ -421,6 +421,12 @@ impl Placement for PlacedMachines {
     true
   }
 
+  fn say_stays(&self, line: &str) {
+    if self.order.iter().any(|at| matches!(at, Ordered::Placed(_))) {
+      eprintln!("{line}");
+    }
+  }
+
   fn moves_set(&self) -> bool {
     PlacementSettings::names_both(&self.combined_order) && self.moves()
   }

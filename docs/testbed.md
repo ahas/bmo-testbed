@@ -584,6 +584,9 @@ flowchart TD
   - a change check with a part named: the quick checks are light, and the static check alone is the part
     a deployment's gate runs in its own bench;
   - the light commands no lane takes, which cost less where they stand than the copy a placed run makes.
+
+  A run that could have gone says on one line why it stays and how to start it so it may go
+  (`docs/boundary.md`, 「Placement」).
 - **A connection refused or dropped is tried again a few times** before the machine counts as out of reach
   (`docs/boundary.md`, 「The placed machine」).
 - **Callers asking how the machine stands share one answer** for a short while, so `status` asked from

@@ -4,6 +4,8 @@
 use std::path::{Component, Path};
 
 use bmo_testbed_core::placement::Placement;
+use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::turn::Env;
 
 use super::bench::git;
@@ -21,13 +23,26 @@ pub enum Bound {
   Unread,
 }
 
-/// Whether the words of a command started in `cwd` mean the same where `place` would run them.
-pub fn travels(words: &[String], cwd: &Path, env: &Env, place: &dyn Placement) -> bool {
+/// Why the words of a command started in `cwd` would not mean the same where `place` would run them, as the
+/// line saying so; none where they would.
+pub fn why_held(words: &[String], cwd: &Path, env: &Env, place: &dyn Placement) -> Option<String> {
   let found = git(cwd, &["rev-parse", "--show-toplevel"]);
   let top = if found.is_empty() { cwd } else { Path::new(&found) };
   let home = env.get("HOME").map(String::as_str).filter(|home| home.len() > 1);
 
-  bound(words, top, home).is_none() && (place.rewrites_paths() || spellings(words, top).is_empty())
+  let said = &LANES.placed;
+  let naming = |line: &str, path: &str| {
+    let top = top.to_string_lossy();
+
+    fill_marks(line, &[("path", &path.replace('\n', " ")), ("top", &top)])
+  };
+
+  match bound(words, top, home) {
+    Some(Bound::Path(path)) => Some(naming(&said.stays_path, &path)),
+    Some(Bound::Unread) => Some(said.stays_unread.clone()),
+    None if place.rewrites_paths() => None,
+    None => spellings(words, top).first().map(|path| naming(&said.stays_unwritten, path)),
+  }
 }
 
 /// Every way the words write the checkout's top, a link to it among them.

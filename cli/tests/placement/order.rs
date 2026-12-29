@@ -746,6 +746,7 @@ fn a_front_end_build_waits_here_though_the_placed_machine_has_a_seat_and_a_type_
 
   assert_eq!(built.code, 0, "{}\n{}", built.out, built.err);
   assert!(!built.err.contains(&both.running_there()), "{}", built.err);
+  assert!(built.err.contains(&LANES.placed.stays_front), "{}", built.err);
   assert_eq!(both.ran_lines(), 2);
 }
 
@@ -942,6 +943,86 @@ fn a_command_naming_a_path_inside_its_checkout_goes_and_one_naming_a_path_outsid
     std::fs::read_to_string(both.marker()).unwrap(),
     format!("{}\n", bench.join("testbed.toml").display())
   );
+}
+
+// A command that stays says why while it still waits for this machine's turn; with no machine to go to, it
+// says nothing.
+#[test]
+fn a_command_that_stays_says_why_while_it_waits_and_says_nothing_with_nowhere_to_go() {
+  let both = Both::new(["machine-2", &LANES.placed.here], &far_apart(""));
+  let outside = both.dir.join("elsewhere/Cargo.toml").to_string_lossy().into_owned();
+  let path_line =
+    fill_marks(&LANES.placed.stays_path, &[("path", &outside), ("top", &both.repo.to_string_lossy())]);
+
+  std::fs::create_dir_all(both.repo.join("src")).unwrap();
+  std::fs::write(
+    both.repo.join("Cargo.toml"),
+    "[package]\nname = \"small\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+  )
+  .unwrap();
+  std::fs::write(both.repo.join("src/lib.rs"), "").unwrap();
+
+  let said_while_waiting = |args: &[&str], line: &str| {
+    let here = holding(&both.here_lock(), Lane::Wide);
+    let log = both.dir.join("stderr");
+    let mut command = testbed(&both.repo, &both.dir, args);
+
+    command
+      .env("HOME", &both.dir)
+      .env("BMO_TESTBED_SEATS", "1")
+      .stderr(std::fs::File::create(&log).unwrap());
+
+    let run = with_toolchain(&mut command).spawn().expect("the binary starts");
+    let said = || std::fs::read_to_string(&log).unwrap().lines().any(|said| said == line);
+
+    until("the line", said, Duration::from_secs(60));
+    until(
+      "waiting here",
+      || !read_queue(&both.here_lock()).waiting.is_empty(),
+      Duration::from_secs(60),
+    );
+    drop(here);
+    finished(run);
+  };
+
+  said_while_waiting(&["cargo", "check", "--offline", "--manifest-path", &outside], &path_line);
+  said_while_waiting(&["cargo", "build", "--offline"], &LANES.placed.stays_build);
+
+  std::fs::remove_file(both.dir.join("env/placement.toml")).unwrap();
+
+  let alone = ran(with_toolchain(
+    testbed(&both.repo, &both.dir, &["cargo", "build", "--offline"]).env("HOME", &both.dir),
+  ));
+
+  assert_eq!(alone.code, 0, "{}\n{}", alone.out, alone.err);
+  assert!(!alone.err.contains(&LANES.placed.stays_build), "{}", alone.err);
+}
+
+// The caller's own `BMO_TESTBED_PLACED` keeps a run here and is said; a run a `placed` verb started, and one
+// inside a held turn, carry it too and say nothing.
+#[test]
+fn a_run_its_caller_marked_as_placed_says_so_and_a_placed_or_held_run_does_not() {
+  let both = Both::new(["machine-2", &LANES.placed.here], &far_apart(""));
+  let run = ["run", "--adapter", "plain", "--", "true"];
+  let said = |args: &[&str], variables: &[(&str, &str)]| {
+    let mut command = testbed(&both.repo, &both.dir, args);
+
+    command
+      .env("HOME", &both.dir)
+      .env_remove(MACHINE_VARIABLE)
+      .envs(variables.iter().copied());
+
+    let done = ran(&mut command);
+
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    done.err.contains(&LANES.placed.stays_caller)
+  };
+  let binary = env!("CARGO_BIN_EXE_bmo-testbed");
+  let placed: Vec<&str> = ["placed", "--", binary].into_iter().chain(run).collect();
+
+  assert!(said(&run, &[("BMO_TESTBED_PLACED", "1")]));
+  assert!(!said(&run, &[("BMO_TESTBED_PLACED", "1"), ("BMO_TESTBED_HELD", "1")]));
+  assert!(!said(&placed, &[]));
 }
 
 // Two machines, the first away: the run goes to the second, once. A bench there that others run in at another

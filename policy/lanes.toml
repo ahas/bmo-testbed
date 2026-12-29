@@ -386,15 +386,23 @@ recovered_event = "the placed machine {machine} answers again, after an outage s
 release_failed_event = "the testbed on the placed machine {machine} could not be brought to the live release {live}, so a run placed there did not run"
 # A run kept here by {named}: a variable its declaration names as reaching what only this machine reaches, set
 # in its environment, or a file its declaration names so, which its checkout holds.
-kept = "testbed: {named} names what only this machine reaches; running here"
+kept = "testbed: {named} names what only this machine reaches; running here; without {named} this may go elsewhere"
 # A run kept here because it was started in {dir}, a folder its checkout ignores, which a bench copy would not
 # hold (docs/boundary.md, 「Placement」).
-ignored_dir = "testbed: {dir} is ignored in its checkout, so a bench copy would not hold it; running here"
+ignored_dir = "testbed: {dir} is ignored in its checkout, so a bench copy would not hold it; running here; started from a folder git does not ignore, it may go elsewhere"
 # A change check over several checkouts refused by a placement that cannot run it on the placed machine
 # (docs/boundary.md, 「Placement」): one carrying one checkout, and one kept here by {named}, a variable or a file
 # as `kept` says, while the placed machine's combined_order does not name this machine.
 set_one_checkout = "testbed: this placement carries one checkout, so a change check over several checkouts does not run; it runs on a placed machine alone"
 set_kept = "testbed: {named} names what only this machine reaches, and the placed machine's combined_order does not name this machine, so a change check over several checkouts does not run"
+# Why a run stays on this machine before any other is looked at, and how to start it so it may go (docs/boundary.md,
+# 「Placement」): {path} what names something only this machine holds, {top} the checkout's top.
+stays_path = "testbed: {path} names what only this machine holds, so this runs here; to go elsewhere, name only files inside the checkout {top} that git does not ignore"
+stays_unread = "testbed: the line of sh -c does not read, so this runs here; to go elsewhere, close its quotes so that a shell reads it"
+stays_unwritten = "testbed: {path} is an absolute path, which the placement endpoint cannot write again there, so this runs here; to go elsewhere, write it relative to the checkout's top {top}"
+stays_build = "testbed: what this Cargo command builds is read on this machine, so it runs here; to go elsewhere, use cargo check, clippy or test without --no-run, or join the build and its use in one bmo-testbed run -- sh -c '<build> && <use>'"
+stays_front = "testbed: a front-end build writes files that would not come back, so this runs here; without the build, the rest may go elsewhere"
+stays_caller = "testbed: BMO_TESTBED_PLACED is set, so this runs here; without it, it may go elsewhere"
 # The line a testbed run on a placed machine writes on standard error each time a turn it takes comes there; the
 # machine that placed it reads it off the run's output, takes the run for running there, and does not pass it on
 # (docs/boundary.md, 「A run placed elsewhere stands here too」). Both machines run one release, so they read it

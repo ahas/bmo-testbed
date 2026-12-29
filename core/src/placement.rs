@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command_record::CommandKey;
 use crate::memory_gate::spare_bytes;
+use crate::missing::MACHINE_VARIABLE;
 use crate::over_line::moved_into;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
@@ -120,6 +121,10 @@ pub trait Placement {
     false
   }
 
+  /// Told, before the run stands in this machine's line, the line saying why it stays here: written by a
+  /// placement that could have sent it to another machine.
+  fn say_stays(&self, _line: &str) {}
+
   /// The exit code the run ended with where it ran elsewhere, or none where it runs here.
   fn place(&self, ask: &PlaceAsk<'_>) -> Option<u8>;
 
@@ -210,6 +215,11 @@ impl KeptHere {
 }
 
 impl Placement for KeptHere {
+  /// Its own variable or file keeps the run here whatever else would.
+  fn say_stays(&self, _: &str) {
+    eprintln!("{}", fill_marks(&LANES.placed.kept, &[("named", &self.named)]));
+  }
+
   fn place(&self, _: &PlaceAsk<'_>) -> Option<u8> {
     eprintln!("{}", fill_marks(&LANES.placed.kept, &[("named", &self.named)]));
     None
@@ -235,6 +245,17 @@ pub fn runs_here(env: &Env) -> bool {
       .get(*name)
       .is_some_and(|value| !value.is_empty() && !(*name == PLACED_VARIABLE && value == PLACED_HERE))
   })
+}
+
+/// Whether the caller's own `PLACED_VARIABLE` keeps a run here: set on the machine the run was started on,
+/// where no `placed` verb named the machine, and by no held turn or unit.
+pub fn kept_by_caller(env: &Env) -> bool {
+  let set = |name: &str| env.get(name).filter(|value| !value.is_empty());
+
+  set(PLACED_VARIABLE).is_some_and(|value| value != PLACED_HERE)
+    && [MACHINE_VARIABLE, HELD_VARIABLE, DEPLOY_UNIT_VARIABLE]
+      .iter()
+      .all(|name| set(name).is_none())
 }
 
 /// The variable naming another share of the machine's threads, in percent, at or above which its load makes it

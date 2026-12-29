@@ -9,9 +9,10 @@ use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::logs::shown_log;
 use bmo_testbed_core::missing::missing_lines;
-use bmo_testbed_core::placement::{PlaceAsk, runs_here};
+use bmo_testbed_core::placement::{PlaceAsk, kept_by_caller, runs_here};
 use bmo_testbed_core::policy::count::COUNT;
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, Race, process_env};
@@ -84,6 +85,10 @@ pub fn suite(args: SuiteArgs) -> u8 {
       run(&repo, &ask)
     });
   };
+
+  if kept_by_caller(&env) {
+    placement_of(&env, &repo.root).say_stays(&LANES.placed.stays_caller);
+  }
 
   // A placed suite runs on the other machine as this same verb of the testbed there, on the same words.
   if runs_here(&env) {
