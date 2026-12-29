@@ -7,8 +7,8 @@ Description=Prune of the shared Cargo build directory: what no live checkout's b
 # own build locks without waiting and never stands in the testbed's line, so it never removes anything under a
 # build and never waits out a queue of heavy commands while the disk fills. While the directory stands over its
 # ceiling, `BMO_CARGO_TARGET_CEILING_GB` from the environment file below, it then removes rebuildable output
-# by least recent read until it is under. Where the directory stays over its ceiling, it sends an event to the
-# hook its environment or the declaration names.
+# by least recent read until it is under. Where the directory stays over its ceiling, or the prune leaves its
+# disk below its floor, it sends an event to the hook its environment or the declaration names.
 
 [Service]
 Type=oneshot

@@ -3,8 +3,10 @@
 //! found through the registry of checkouts, whose target directories go once they outlived their span; and the
 //! filesystem holding the build directory trimmed after a prune that is not a dry run where its trim is due; a
 //! timed prune run only where one is due; and its ceiling enforced, what a running deployment builds in kept and
-//! named in the event a directory left over sends, which goes out as it comes over and again only each due span.
+//! named in the event a directory left over sends, which goes out as it comes over and again only each due span;
+//! and `build-disk-low` for a disk the prune leaves below its floor.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -25,8 +27,8 @@ use bmo_testbed_deploy::progress::{DeployRun, DeployStart, Outcome, begin_deploy
 use bmo_testbed_suite::ceiling::CeilingSetting;
 use bmo_testbed_suite::crates::{CHECKOUT_RECORD_NAME, checkout_target_name};
 use bmo_testbed_suite::prune::{
-  HOUR_MS, OVER_SENT_MARK_NAME, PLACED_FLOOR_NAME, PRUNED_MARK_NAME, TRIM_LOCK_NAME, TRIMMED_MARK_NAME,
-  mark, marked_at,
+  BUILD_LOW_SENT_MARK_NAME, HOUR_MS, OVER_SENT_MARK_NAME, PLACED_FLOOR_NAME, PRUNED_MARK_NAME,
+  TRIM_LOCK_NAME, TRIMMED_MARK_NAME, mark, marked_at,
 };
 use bmo_testbed_suite::superseded::CARGO_BUILD_LOCK_NAME;
 use serde_json::Value;
@@ -67,6 +69,18 @@ fn no_room() -> CeilingAsk<'static> {
     },
     free: &roomy_disk,
     floor: None,
+  }
+}
+
+fn full_disk(_: &Path) -> u64 {
+  0
+}
+
+// The policy's ceiling against a disk with nothing free, which leaves the directory a ceiling of nothing.
+fn no_room_on_a_full_disk() -> CeilingAsk<'static> {
+  CeilingAsk {
+    free: &full_disk,
+    ..policy_ceiling()
   }
 }
 
@@ -844,5 +858,103 @@ fn a_trim_outliving_its_killed_prune_keeps_a_second_one_from_starting() {
     "the trim to end",
     || try_flock(&root.join(TRIM_LOCK_NAME)).is_some(),
     Duration::from_secs(20),
+  );
+}
+
+// The `build-disk-low` payloads the recording hook under `dir` was handed, in order.
+fn low_told(dir: &Path) -> Vec<Value> {
+  let payloads = std::fs::read_to_string(dir.join("payloads")).unwrap_or_default();
+
+  serde_json::Deserializer::from_str(&payloads)
+    .into_iter::<Value>()
+    .map(Result::unwrap)
+    .filter(|payload| payload["event"] == "build-disk-low")
+    .collect()
+}
+
+#[test]
+fn a_prune_leaving_its_disk_below_the_floor_tells_it_once_until_the_disk_recovers_by_the_margin() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().join("target");
+  let hook = recording_hook(dir.path());
+  let free = Cell::new(0);
+  let read = |_: &Path| free.get() * 1_000_000_000;
+  let ceiling = || CeilingAsk {
+    free: &read,
+    ..policy_ceiling()
+  };
+  let prune = |given: &[&str], free_gigabytes: u64| {
+    free.set(free_gigabytes);
+    prune_in(&prune_words(given).unwrap(), &root, &Deployments::default(), &[], ceiling(), &hook);
+    low_told(dir.path()).len()
+  };
+
+  std::fs::create_dir_all(&root).unwrap();
+
+  assert_eq!(prune(&["--dry-run"], 40), 0);
+  assert_eq!(prune(&["--all"], 40), 0);
+  assert_eq!(prune(&[], 50), 0, "at the floor");
+  assert_eq!(prune(&[], 40), 1);
+  assert_eq!(prune(&[], 40), 1, "told again within the span");
+  assert_eq!(prune(&[], 55), 1);
+  assert_eq!(prune(&[], 40), 1, "a little above its floor is no recovery");
+  assert_eq!(prune(&[], 80), 1);
+  assert_eq!(prune(&[], 40), 2, "below again after recovering");
+
+  // A timed run with nothing due forgets a recovered disk as well.
+  free.set(80);
+
+  let (_, waits) = trim_then_not_due(
+    &prune_words(&["--when-due"]).unwrap(),
+    &root,
+    &Deployments::default(),
+    ceiling(),
+    now_ms(),
+  );
+
+  assert!(waits.is_some());
+  assert_eq!(prune(&[], 40), 3);
+
+  let told = low_told(dir.path());
+
+  assert_eq!(told[0]["detail"]["path"], root.to_string_lossy().as_ref());
+  assert_eq!(told[0]["detail"]["free_bytes"], 40_000_000_000_u64);
+  assert_eq!(told[0]["detail"]["floor_bytes"], 50_000_000_000_u64);
+  assert!(
+    told[0]["summary"].as_str().unwrap().ends_with(&VERBS.prune.disk_low_outside),
+    "{told:?}"
+  );
+
+  // A floor laid at the build root stands in the room's place.
+  let laid = CeilingAsk {
+    floor: Some(100_000_000_000),
+    ..ceiling()
+  };
+
+  std::fs::remove_file(root.join(BUILD_LOW_SENT_MARK_NAME)).unwrap();
+  free.set(90);
+  prune_in(&prune_words(&[]).unwrap(), &root, &Deployments::default(), &[], laid, &hook);
+
+  assert_eq!(low_told(dir.path())[3]["detail"]["floor_bytes"], 100_000_000_000_u64);
+}
+
+#[test]
+fn a_disk_left_low_by_what_the_prune_may_not_take_names_what_holds_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  let target = root.join("target");
+  let hook = recording_hook(&root);
+  let (deployments, directory, unit, _run) = running_deployment(&root, &target);
+
+  prune_in(&prune_words(&[]).unwrap(), &target, &deployments, &[], no_room_on_a_full_disk(), &hook);
+
+  let told = low_told(&root);
+
+  assert!(unit.exists());
+  assert_eq!(told.len(), 1);
+  assert_eq!(told[0]["detail"]["holders"][0]["path"], directory.to_string_lossy().as_ref());
+  assert!(
+    told[0]["summary"].as_str().unwrap().contains(directory.to_string_lossy().as_ref()),
+    "{told:?}"
   );
 }

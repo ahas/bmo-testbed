@@ -49,10 +49,12 @@ passed_hours = 6
 # The free space the ceiling always leaves on the filesystem holding the build directory, in gigabytes of a
 # thousand million bytes: room for the builds of one prune's span and a deployment's release build beside
 # them.
+# Where no floor is laid at the build root, a prune that leaves less than this free sends `build-disk-low`.
 ceiling_room_gigabytes = 50
 
 # What the ceiling leaves free beyond the placement floor on a machine another one places runs on, in gigabytes of a
 # thousand million bytes: room for the builds between two timed prunes, so the disk does not end a prune at the floor.
+# `build-disk-low` is also told anew only once the disk has stood this much above its floor.
 placed_disk_margin_gigabytes = 30
 
 # The deployments' checkouts' own ceiling where `BMO_CARGO_TARGET_DEPLOYMENT_CEILING_GB` names none, in gigabytes

@@ -731,6 +731,12 @@ trim_running = "prune: the filesystem holding {path} is being trimmed already, s
 # `prune --trim` where the build root does not stand, and `prune --placed` where the settings name no machine.
 trim_gone = "prune: {root} does not exist, so there is no filesystem to trim"
 no_placed = "prune: the placement settings name no placed machine, so there is none to read"
+# `build-disk-low` once a prune has left the disk of the build root {root} with {free} free, below the {floor} it is
+# to leave: {held} what the directory holds, {ceiling} its ceiling, {why} one of the two below, {holders} what holds
+# the directory over its ceiling.
+disk_low_summary = "The disk of the shared Cargo build directory {root} has {free} free after its prune, below the {floor} that checks and deployments need; the directory holds {held} of its ceiling {ceiling}. {why}"
+disk_low_held = "The prune could not bring the directory under its ceiling, held by: {holders}"
+disk_low_outside = "The directory is within its ceiling, so the rest is taken by files outside it or by builds written while the prune ran."
 # A prune run with --when-due that is not due: {held} what the directory holds, {ceiling} its ceiling, {minutes}
 # since the last prune ended.
 not_due = "prune: {root} holds {held} of its ceiling {ceiling} and was last pruned {minutes} minutes ago, so no prune is due"

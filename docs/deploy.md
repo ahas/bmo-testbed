@@ -1799,6 +1799,13 @@ flowchart TD
     went out is the modification time of a third mark at the build root, written as it is sent. A prune that
     leaves the directory within its ceiling, and a timed run that finds it within its ceiling and is not due,
     take the mark away, so the next time the directory stands over the event goes out at once.
+- **A prune that leaves too little free sends `build-disk-low`,** so the shortage is told before a check or a
+  deployment fails for it. The floor is the one laid at the build root, else the 50 GB of room the ceiling
+  leaves. It is judged once everything the prune removes is gone, and the event says why the room could not be
+  made: what holds the directory over its ceiling, or, where it is within it, that files outside it or builds
+  written meanwhile take the rest. It goes out again only each due span, and the disk counts as recovered only
+  the policy's margin, 30 GB, above the floor, since a prune that aims at the floor's room leaves the disk
+  hovering about it. A dry run and `--all` send nothing.
 - **Each placed machine runs the same prune and trim on the same timers** over its own build root, the settings'
   `cargo_target` (`docs/boundary.md`, 「The placed machine」), where its builds, its benches' checks and
   the deployments' release builds land. `bmo-cargo-prune.timer` and `bmo-disk-trim.timer`, their services

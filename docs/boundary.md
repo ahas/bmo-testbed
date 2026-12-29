@@ -824,6 +824,10 @@ bmo-testbed prune --placed
   more, and sends `cargo-target-over-ceiling` where it stays over, once as it comes to stand over and again
   only every two hours it stays over (`docs/deploy.md`, 「The Cargo build directory」); a dry run says what
   it would remove and how far over the directory stands, and `--all` enforces nothing.
+- Once everything it removes is gone, sends `build-disk-low` where the disk holding the build directory has less
+  free than the floor laid at the build root, or 50 GB where none is laid: once as it comes below, and again
+  only every two hours it stays below. It counts as recovered only once 30 GB above that floor. A dry run and
+  `--all` send nothing.
 - Then, unless `--when-due` is given, where its last trim began two hours ago or more, none is recorded or it
   ran with `--all`, trims the filesystem
   holding the build directory with the prune policy's trim command, so the blocks it freed go back
@@ -841,7 +845,8 @@ bmo-testbed prune --placed
 - Given `--when-due`, as its timer runs it, prunes only where the directory holds more than its ceiling, the
   deployments' checkouts more than theirs, or its last prune ended two hours ago or more, and otherwise says
   on one line what it holds of its ceiling and ends with 0, having removed nothing but that incremental
-  state. With it the prune keeps to this machine: it trims nothing, reads no placement settings and reaches no
+  state; where the disk has recovered as above, it also forgets that `build-disk-low` went out. With it the prune
+  keeps to this machine: it trims nothing, reads no placement settings and reaches no
   placed machine (`docs/deploy.md`, 「The Cargo build directory」).
 - Given `--trim`, as its own timer runs it, only trims as above, where its last trim began two hours ago or
   more or none is recorded, and otherwise says when it was last trimmed; where the build directory does not
@@ -1409,6 +1414,7 @@ keep (`docs/deploy.md`, 「The unit links」).
   | `placed-compile-cache-broken` | `machine` (that placed machine's label), `said` (what that machine's `compile-cache` wrote of what stays broken). Sent once as the sweep of the benches finds that written there, and again only once a sweep has found it gone (「The placed machine」) |
   | `memory-line-held` | `since` (when the stall began, RFC 3339), `waiting` (how many tickets wait), `needed_bytes`, `available_bytes` and `remaining_bytes` (what the waiter needs, the machine has and the running commands may still take; null where the machine is thrashing), `pressure_percent` (null unless it is), `groups` (those holding the most memory, each with `unit`, `description`, `memory_bytes`, `swap_bytes`, `program` and `pid`, the program its largest by name). Sent once a stall |
   | `disk-trim-failed` | `path` (the build directory the trim was run on), `said` |
+  | `build-disk-low` | `path` (the build directory), `free_bytes`, `floor_bytes`, `bytes` (what the directory holds once the prune's enforcement is done), `ceiling_bytes`, `holders`, as `cargo-target-over-ceiling` names them, empty where the directory is within its ceiling. Sent once as a prune leaves the disk below the floor, and again only every two hours it stays below; it counts as recovered only 30 GB above the floor |
   | `full-suite-failed` | `head`, `log`, `step` (the failing setup or static step, or null), `verdict` (the line saying what failed), `failures`, each with `unit` and `package` |
   | `nightly-suites-failed` | `repositories` (how many the round read, the folders passed over left out), `passed`, `skipped` (each a repository's name), `failed`, each with `repository`, `root`, `commit` (or null), `outcome` (`failed`, `not-run` or `passed-again`), `verdict`, `step` (or null), `log` (or null) and `failures`, each with `unit` and `package`. A `passed-again` repository passed on its second run: it stands in `passed` as well, and its `verdict`, `step`, `log` and `failures` are its first run's. Sent once a round has ended where any repository did not pass at its first run |
   | `suite-flaky` | `tests`, each with `test` and `unit`, `units`, `log` |

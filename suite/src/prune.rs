@@ -56,6 +56,10 @@ pub const OVER_SENT_MARK_NAME: &str = ".over-ceiling-sent";
 /// only while a disk of the placed machine stays below its floor.
 pub const PLACED_LOW_SENT_MARK_NAME: &str = ".placed-disk-low-sent";
 
+/// The mark at the build root whose modification time says when `build-disk-low` last went out for it, standing
+/// until the disk holding it has recovered above its floor by the policy's margin.
+pub const BUILD_LOW_SENT_MARK_NAME: &str = ".build-disk-low-sent";
+
 /// The mark at the build root whose modification time says when the last sweep of the placed machines began.
 pub const PLACED_SWEPT_MARK_NAME: &str = ".placed-swept";
 

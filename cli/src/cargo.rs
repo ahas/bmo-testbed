@@ -35,9 +35,10 @@ use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use bmo_testbed_suite::fence::{LiveFence, fence_run};
 use bmo_testbed_suite::incremental::IncrementalTrim;
 use bmo_testbed_suite::prune::{
-  DAY_MS, HOUR_MS, MINUTE_MS, OVER_SENT_MARK_NAME, PLACED_LOW_SENT_MARK_NAME, PLACED_SWEPT_MARK_NAME,
-  PRUNED_MARK_NAME, PrunePlan, TRIM_LOCK_NAME, TRIMMED_MARK_NAME, directory_bytes, disk_free_bytes,
-  keeps_access_times, mark, marked_at, placed_floor, plan_clear, plan_prune, take_prune_locks,
+  BUILD_LOW_SENT_MARK_NAME, DAY_MS, HOUR_MS, MINUTE_MS, OVER_SENT_MARK_NAME, PLACED_LOW_SENT_MARK_NAME,
+  PLACED_SWEPT_MARK_NAME, PRUNED_MARK_NAME, PrunePlan, TRIM_LOCK_NAME, TRIMMED_MARK_NAME, directory_bytes,
+  disk_free_bytes, keeps_access_times, mark, marked_at, placed_floor, plan_clear, plan_prune,
+  take_prune_locks,
 };
 use serde_json::json;
 
@@ -266,6 +267,15 @@ pub(crate) fn sent_due(marked: &Path, now: i64) -> bool {
   true
 }
 
+// What holds what the enforcement left, as an event's `holders` names it.
+fn holders_listed(enforcement: &Enforcement) -> Vec<serde_json::Value> {
+  enforcement
+    .holders
+    .iter()
+    .map(|holder| json!({ "path": holder.path, "by": holder.by.code(), "bytes": holder.bytes }))
+    .collect()
+}
+
 // `cargo-target-over-ceiling` sent to the hook where the enforcement left the directory at `root` over its
 // ceiling and the event is due, naming what holds what is left; its mark taken away where the enforcement left
 // the directory within its ceiling.
@@ -298,11 +308,63 @@ fn send_over(root: &Path, enforcement: &Enforcement, hook: &Hook) {
     detail: json!({
       "bytes": enforcement.after,
       "ceiling_bytes": ceiling,
-      "holders": enforcement
-        .holders
-        .iter()
-        .map(|holder| json!({ "path": holder.path, "by": holder.by.code(), "bytes": holder.bytes }))
-        .collect::<Vec<_>>(),
+      "holders": holders_listed(enforcement),
+    }),
+  });
+}
+
+// The free disk a prune is to leave on the disk holding the build directory, in bytes: the floor laid at the build
+// root, else the room the policy's ceiling leaves.
+fn disk_floor(laid: Option<u64>) -> u64 {
+  laid.unwrap_or(PRUNE.ceiling_room_gigabytes.saturating_mul(1_000_000_000))
+}
+
+// The mark of `build-disk-low` at `root` taken away where `free` stands the policy's margin or more above the floor,
+// so a disk hovering about its floor is not told of anew each time it crosses.
+fn forget_disk_recovered(root: &Path, free: u64, floor: u64) {
+  if free >= floor.saturating_add(PRUNE.placed_disk_margin_gigabytes.saturating_mul(1_000_000_000)) {
+    forget_sent(&root.join(BUILD_LOW_SENT_MARK_NAME));
+  }
+}
+
+// `build-disk-low` sent to the hook where the prune of the directory at `root` left its disk with `free` below the
+// floor and the event is due, saying why the prune could not make the room.
+fn send_disk_low(root: &Path, enforcement: &Enforcement, free: u64, floor: u64, hook: &Hook) {
+  forget_disk_recovered(root, free, floor);
+
+  if free >= floor || !sent_due(&root.join(BUILD_LOW_SENT_MARK_NAME), now_ms()) {
+    return;
+  }
+
+  let said = &VERBS.prune;
+  let ceiling = enforcement.ceiling.bytes;
+  let why = if enforcement.over() {
+    fill_marks(&said.disk_low_held, &[("holders", &holders_said(enforcement))])
+  } else {
+    said.disk_low_outside.clone()
+  };
+
+  hook.send(&Event {
+    name: "build-disk-low",
+    commit: None,
+    summary: fill_marks(
+      &said.disk_low_summary,
+      &[
+        ("root", &root.to_string_lossy()),
+        ("free", &gigabytes(free)),
+        ("floor", &gigabytes(floor)),
+        ("held", &gigabytes(enforcement.after)),
+        ("ceiling", &gigabytes(ceiling)),
+        ("why", &why),
+      ],
+    ),
+    detail: json!({
+      "path": root,
+      "free_bytes": free,
+      "floor_bytes": floor,
+      "bytes": enforcement.after,
+      "ceiling_bytes": ceiling,
+      "holders": holders_listed(enforcement),
     }),
   });
 }
@@ -352,7 +414,7 @@ fn prune_shared(
   ceiling: CeilingAsk<'_>,
   deployments: &Deployments,
   hook: &Hook,
-) -> Said {
+) -> (Said, Option<Enforcement>) {
   let CeilingAsk {
     setting,
     free: free_of,
@@ -362,18 +424,22 @@ fn prune_shared(
   let shown = root.to_string_lossy();
 
   if !root.exists() {
-    return Said {
+    let gone = Said {
       out: vec![fill_marks(&said.gone, &[("root", &shown)])],
       ..Said::default()
     };
+
+    return (gone, None);
   }
 
   if !args.all && !keeps_access_times(root) {
-    return Said {
+    let refused = Said {
       err: vec![fill_marks(&said.noatime, &[("root", &shown)])],
       code: REFUSED_EXIT_CODE,
       ..Said::default()
     };
+
+    return (refused, None);
   }
 
   // What the prune removes at `now` from the profile directories `held` while the deployments `building` names run,
@@ -418,10 +484,12 @@ fn prune_shared(
       out.extend(said_of_ceiling(&ceiling_plan(&planned, now).enforce(&keepers, false), &said.dry));
     }
 
-    return Said {
+    let planned = Said {
       out,
       ..Said::default()
     };
+
+    return (planned, None);
   }
 
   let locks = take_prune_locks(root);
@@ -455,12 +523,12 @@ fn prune_shared(
     &[("before", &gigabytes(before)), ("after", &gigabytes(free_of(root)))],
   ));
 
-  if let Some(enforcement) = enforcement {
-    answer.out.extend(said_of_ceiling(&enforcement, &said.removed));
-    send_over(root, &enforcement, hook);
+  if let Some(enforcement) = &enforcement {
+    answer.out.extend(said_of_ceiling(enforcement, &said.removed));
+    send_over(root, enforcement, hook);
   }
 
-  answer
+  (answer, enforcement)
 }
 
 /// The deployments whose build trees the prune reads (docs/deploy.md, 「The Cargo build directory」): the
@@ -726,7 +794,15 @@ pub fn trim_then_not_due(
   ceiling: CeilingAsk<'_>,
   now: i64,
 ) -> (Vec<String>, Option<String>) {
-  (trim_incremental(args, root, deployments, now), not_due(args, root, ceiling, now))
+  let trimmed = trim_incremental(args, root, deployments, now);
+  let waits = not_due(args, root, ceiling, now);
+
+  // A run with nothing due ends here, so a disk that has recovered since it was told of is forgotten here.
+  if waits.is_some() && !args.dry_run {
+    forget_disk_recovered(root, (ceiling.free)(root), disk_floor(ceiling.floor));
+  }
+
+  (trimmed, waits)
 }
 
 fn spans(args: &PruneArgs) -> (f64, f64) {
@@ -770,13 +846,18 @@ pub fn prune_in(
   }
 
   let (days, hours) = spans(args);
-  let mut answer = prune_shared(args, root, (days, hours), ceiling, deployments, hook);
+  let (mut answer, enforcement) = prune_shared(args, root, (days, hours), ceiling, deployments, hook);
 
   if answer.code == REFUSED_EXIT_CODE {
     return answer;
   }
 
   answer.out.extend(prune_build_targets(args, deployments, now_ms()));
+
+  // Judged once everything the prune removes is gone; a clear and a dry run enforce nothing and judge nothing.
+  if let Some(enforcement) = enforcement {
+    send_disk_low(root, &enforcement, (ceiling.free)(root), disk_floor(ceiling.floor), hook);
+  }
 
   if !args.dry_run && root.exists() {
     mark(&root.join(PRUNED_MARK_NAME));
