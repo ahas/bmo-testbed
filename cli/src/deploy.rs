@@ -54,7 +54,7 @@ use bmo_testbed_suite::log::{FailedTest, failed_tests_of, failures_of, standing_
 use bmo_testbed_suite::once_more::run_judged;
 use bmo_testbed_suite::quick::shared_versions::find_shared;
 use bmo_testbed_suite::run::{SuiteAsk, SuiteWords, ask_of};
-use bmo_testbed_suite::static_check::{deploying_steps, run_static_check, spawn_step};
+use bmo_testbed_suite::static_check::{check_steps, deploying_steps, run_static_check, spawn_step};
 use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 
 use crate::placement::{
@@ -225,12 +225,12 @@ impl SuiteGate<'_> {
   }
 }
 
-// The programs the steps of the gate's static check will run need, each once: a step left out as covered runs
-// nothing.
+// The programs the gate's static check and the build steps it leaves to the deployment need, each once: a step
+// left out for any other reason runs nothing.
 fn gate_programs(repo: &Repository, since: Option<&str>) -> Vec<String> {
   let programs: BTreeSet<String> = check_steps(repo, since)
     .into_iter()
-    .filter(|step| step.covered_by.is_none())
+    .filter(|step| step.left_out.is_none())
     .flat_map(|step| step.programs)
     .collect();
 

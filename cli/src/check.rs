@@ -196,12 +196,12 @@ fn named_files(files: &[String]) -> Vec<String> {
   files.iter().map(|file| file.trim_start_matches("./").to_owned()).collect()
 }
 
-// The programs the steps these plans will run need, each once: a step left out as covered runs nothing.
+// The programs the steps these plans will run need, each once: a step left out runs nothing.
 fn programs_of<'a>(plans: impl IntoIterator<Item = &'a CheckPlan>) -> Vec<String> {
   let programs: BTreeSet<&String> = plans
     .into_iter()
     .flat_map(|plan| &plan.steps)
-    .filter(|step| step.step.covered_by.is_none())
+    .filter(|step| step.step.left_out.is_none())
     .flat_map(|step| &step.step.programs)
     .collect();
 
