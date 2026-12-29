@@ -454,6 +454,33 @@ import = '^(import |from \S+ import )'
 import_whole = '[^(]$'
 import_end = """[;)]$|from ['"]"""
 
+# Lines comparing a name with fixed text, the name being what behaviour may be tailored to.
+[tailored]
+# The last word of a compared name that is told of, the words of `snake_case` and `camelCase` apart; two last
+# words are read joined too.
+names = ["lang", "language", "locale", "country", "region", "currency", "timezone", "tz", "model", "provider", "vendor", "maker", "manufacturer", "platform", "os", "operatingsystem", "messenger", "user", "username", "account", "org", "organisation", "organization"]
+# Last words passed over to read the one before them.
+generic = ["name", "id", "code", "slug", "type", "system"]
+# A compared name: a path of members, a call with no arguments at its end.
+name = '(?P<name>[A-Za-z_]\w*(?:(?:\?\.|!\.|\.|::)[A-Za-z_]\w*)*(?:\(\))?)'
+# Taken out of a line before it is read: calls that hand a name on as it was, and a `typeof`.
+unwrapped = '\.(?:as_str|as_deref|as_ref|to_lowercase|to_ascii_lowercase|toLowerCase|toUpperCase|lower|trim)\(\)|\btypeof\s+[\w.?]+'
+# Each comparison of a name with quoted text that is not empty; `{name}` is the pattern above.
+comparisons = [
+  '''{name}\s*[=!]==?\s*(?:Some\(\s*)?(?:"[^"]|'[^']|`[^`])''',
+  '''(?:"[^"]+"|'[^']+'|`[^`]+`)\)?\s*[=!]==?\s*{name}''',
+  '''{name}\.(?:starts_with|ends_with|startsWith|endsWith|startswith|endswith|includes|contains|equals|eq_ignore_ascii_case)\(\s*(?:"[^"]|'[^']|`[^`])''',
+  '''\[\s*["'`][^\]]*\]\.(?:includes|contains)\(\s*&?{name}''',
+]
+told = "notice: tailored: {own}: {file}:{line}: this change adds a comparison of a name with fixed text: {text}"
+most_told = 20
+# How much of a told line is quoted.
+most_chars = 120
+more_told = "notice: tailored: {count} more such line(s) this change adds"
+unlooked = "notice: tailored: lines were not looked for: {why}"
+report_line = "{file}:{line}: {text}"
+report_total = "{count} line(s) compare a name with fixed text"
+
 # What `pack` would refuse of a declaration with `[artifact]`; its faults are the sentences of artifacts.toml.
 [artifact]
 clean = "the declaration holds nothing a pack refuses"

@@ -747,6 +747,14 @@ pub enum CheckPart {
     #[arg(long)]
     json: bool,
   },
+  /// The lines of this checkout comparing a language, model, platform, user or the like with fixed text,
+  /// listed.
+  Tailored {
+    #[arg(long, required = true)]
+    report: bool,
+    #[arg(long)]
+    json: bool,
+  },
   /// The lines that are not English; `korean` names it as well.
   #[command(alias = "korean")]
   Language {

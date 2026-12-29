@@ -17,6 +17,7 @@ pub struct QuickChecks {
   pub cargo_profile: CargoProfileWords,
   pub shared_versions: SharedVersionsWords,
   pub copies: CopiesWords,
+  pub tailored: TailoredWords,
   pub layout: Layout,
   pub dependencies: Dependencies,
   pub personal_data: PersonalDataWords,
@@ -219,6 +220,23 @@ pub struct CopiesWords {
   pub most_groups: usize,
   pub most_places: usize,
   pub report_left: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TailoredWords {
+  pub names: Vec<String>,
+  pub generic: Vec<String>,
+  pub name: String,
+  pub unwrapped: String,
+  pub comparisons: Vec<String>,
+  pub told: String,
+  pub most_told: usize,
+  pub most_chars: usize,
+  pub more_told: String,
+  pub unlooked: String,
+  pub report_line: String,
+  pub report_total: String,
 }
 
 #[derive(Debug, Deserialize)]

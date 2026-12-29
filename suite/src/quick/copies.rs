@@ -55,7 +55,7 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
 });
 
 // The place of a path's language among the policy's, none for a file that is not compared.
-fn language(path: &str) -> Option<usize> {
+pub(super) fn language(path: &str) -> Option<usize> {
   if PATTERNS.skip.is_match(path) {
     return None;
   }
@@ -69,7 +69,7 @@ fn language(path: &str) -> Option<usize> {
 }
 
 // The lines of a file that are compared, each with its number.
-fn compared(language: usize, text: &str) -> Vec<(u32, String)> {
+pub(super) fn compared(language: usize, text: &str) -> Vec<(u32, String)> {
   let words = words();
   let CopyLanguage { comments, .. } = &words.languages[language];
   let (import, whole, end) = &PATTERNS.imports[language];
@@ -157,10 +157,10 @@ impl Lines {
 }
 
 // Files by path, each with its text.
-type Files = Vec<(String, String)>;
+pub(super) type Files = Vec<(String, String)>;
 
 // Every compared file a commit of the checkout holds, by path, with its text.
-fn committed(repository: &Repository, commit: &str) -> Result<Files, String> {
+pub(super) fn committed(repository: &Repository, commit: &str) -> Result<Files, String> {
   let root = &repository.root;
   let exclude = left_out(repository);
   let listed = git_fed(root, &["ls-tree", "-r", "-z", commit], None)?;
@@ -218,7 +218,7 @@ fn left_out(repository: &Repository) -> &[String] {
 }
 
 // Those of `paths` that are compared and stand in the tree as files of the checkout's own.
-fn standing(repository: &Repository, paths: Vec<String>) -> Files {
+pub(super) fn standing(repository: &Repository, paths: Vec<String>) -> Files {
   let root = &repository.root;
   let submodules = submodule_paths(root);
   let exclude = left_out(repository);
@@ -417,7 +417,7 @@ pub struct Change<'a> {
 }
 
 // The files a change took or added, as they stand.
-fn changed(change: &Change<'_>) -> Result<Files, String> {
+pub(super) fn changed(change: &Change<'_>) -> Result<Files, String> {
   let root = &change.repository.root;
   let diff = [
     "diff",

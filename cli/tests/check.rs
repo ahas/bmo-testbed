@@ -355,6 +355,25 @@ fn a_checkout_that_does_not_read_refuses_the_set_before_anything_runs() {
   }
 }
 
+// "a change check tells of a tailored line it adds and ends as it would have"
+#[test]
+fn a_tailored_notice_changes_no_exit_code() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let run = || ran(&mut testbed(&repo, &dir.path().join("data"), &["check"]));
+  let before = run();
+
+  std::fs::write(repo.join("added.py"), "if lang == 'xx': pass\n").unwrap();
+
+  let after = run();
+
+  assert!(after.out.contains("notice: tailored: "), "{} {}", after.out, after.err);
+  assert_eq!(after.code, before.code, "{} {}", after.out, after.err);
+}
+
 // "quick --all is the close's pre-check": the language check runs even where the declaration does not
 // enable it and fails a code file holding Hangul; a clean tree with no Cargo workspace passes whole;
 // plain quick is unchanged.

@@ -30,6 +30,7 @@ mod quick_plugged;
 mod quick_rules;
 mod quick_shared_versions;
 mod quick_source;
+mod quick_tailored;
 mod quick_wording;
 mod selection;
 mod set;

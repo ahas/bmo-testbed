@@ -29,6 +29,7 @@ pub mod rules;
 pub mod shared_packages;
 pub mod shared_versions;
 pub mod source;
+pub mod tailored;
 pub mod wording;
 
 /// What a check read and the faults it found, a line each.

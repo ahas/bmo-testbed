@@ -39,6 +39,7 @@ use bmo_testbed_suite::quick::language::{language_report, settle};
 use bmo_testbed_suite::quick::shared_versions::{
   SET_SHARED_VARIABLE, moves_shared_versions, shared_versions_report,
 };
+use bmo_testbed_suite::quick::tailored::{Line as TailoredLine, added_tailored, tailored_report};
 use bmo_testbed_suite::quick::{Checked, enabled_checks, language_check_whole, quick_check};
 use bmo_testbed_suite::setup::{Ready, Readying, ready_checkout, run_setup_line, setup_lines};
 use bmo_testbed_suite::static_check::{
@@ -86,7 +87,7 @@ pub fn check(args: CheckArgs) -> u8 {
 
       // A since that names no commit is refused by the check itself.
       if let Some(since) = commit_named(&repo.root, &since) {
-        tell_copies(
+        tell_added(
           &[Change {
             repository: &repo,
             since: &since,
@@ -108,14 +109,17 @@ pub fn check(args: CheckArgs) -> u8 {
   }
 }
 
-// The runs of lines the changes add that another repository already holds, said by the call the job made: a
-// placed machine holds neither the registry nor the other checkouts.
-fn tell_copies(changes: &[Change<'_>], json: bool, env: &Env) {
+// What the changes add that another repository already holds, and their lines tailored to one, said by the call
+// the job made: a placed machine holds neither the registry nor the other checkouts.
+fn tell_added(changes: &[Change<'_>], json: bool, env: &Env) {
   if env.get(PLACED_VARIABLE).is_some_and(|value| !value.is_empty()) {
     return;
   }
 
-  added_copies(changes, env).iter().for_each(|line| say_line(line, json));
+  added_copies(changes, env)
+    .iter()
+    .chain(&added_tailored(changes))
+    .for_each(|line| say_line(line, json));
 }
 
 // What the quick checks say where they find a fault, read before anything else of a change check is done;
@@ -423,7 +427,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
   let changes: Vec<Change<'_>> =
     read.iter().map(|(repository, since)| Change { repository, since }).collect();
 
-  tell_copies(&changes, json, env);
+  tell_added(&changes, json, env);
 
   // Read over every checkout given, before the refusals cut the set.
   let shared = match set_shared_word(&read, &shared_movers(&read, &scope.shared_from, env)) {
@@ -1208,6 +1212,7 @@ pub fn checked_part(part: CheckPart, repo: &Repository, env: &Env, base: &Path) 
     }
     CheckPart::Quick { .. } => return quick_all(repo, env),
     CheckPart::Copies { json, .. } => return measured(env, *json),
+    CheckPart::Tailored { json, .. } => return listed(repo, *json),
     CheckPart::Static {
       since,
       deploying,
@@ -1285,6 +1290,42 @@ fn measured(env: &Env, json: bool) -> Said {
       out.push(fill_shown(&words.report_left, &[("count", &(all - kept.len()))]));
     }
 
+    out
+  };
+
+  Said {
+    out,
+    ..Said::default()
+  }
+}
+
+// The checkout's lines comparing a name with fixed text, as many as fit under the ceiling and the rest counted.
+fn listed(repo: &Repository, json: bool) -> Said {
+  let words = &bmo_testbed_core::policy::quick_checks::QUICK_CHECKS.tailored;
+  let lines = tailored_report(repo);
+  let ceiling = Cut::new("lines", "");
+  let out = if json {
+    let written = |lines: &[TailoredLine]| serde_json::to_string(lines).unwrap_or_default();
+    let capped = cap_items(&lines, written, ceiling);
+    let err = capped.note.into_iter().collect();
+
+    return Said {
+      out: vec![written(capped.kept)],
+      err,
+      ..Said::default()
+    };
+  } else {
+    let written: Vec<String> = lines
+      .iter()
+      .map(|line| {
+        fill_shown(&words.report_line, &[("file", &line.path), ("line", &line.line), ("text", &line.text)])
+      })
+      .collect();
+    let capped = cap_items(&written, |kept: &[String]| kept.join("\n"), ceiling);
+    let mut out = vec![fill_shown(&words.report_total, &[("count", &lines.len())])];
+
+    out.extend_from_slice(capped.kept);
+    out.extend(capped.note);
     out
   };
 

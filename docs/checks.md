@@ -482,6 +482,22 @@
   the structure, with as many groups as fit under the answer's ceiling. The lines of
   a base library count as repeated while another repository still keeps a copy of them.
 
+## Lines tailored to one
+
+- **A change is told the lines it adds that compare a name with fixed text.** `check` says one line opening
+  `notice: tailored: ` for each, as many as the policy tells and the rest counted. It never fails a check and
+  needs no key of any declaration.
+- **What is seen:** on one line, a name whose last word the policy lists (a language, locale, country, region,
+  currency, time zone, model, provider, maker, platform, operating system, messenger, user, account or
+  organisation), compared with quoted text that is not empty by equality, a prefix, suffix or containment
+  call, or membership of a written list.
+- **What is not seen:** `match` and `switch` arms, tables and maps, build attributes, prompts, settings and
+  declared defaults, a name the policy does not list, and a comparison split over lines.
+- **Files** are those copies compares, test files and recorded input aside. **Added** is a line that, its
+  blanks normalised, no compared file of the commit the change is read since holds, so a moved line is none.
+- **It is looked for by the call itself,** before the run is placed, as copies are.
+- **`check tailored --report`** lists every such line of the checkout it runs in; `--json` gives them as a list.
+
 ## The close's pre-check: `check quick --all`
 
 - **One call answers for the whole branch before a close:** `check quick --all`. It runs the enabled

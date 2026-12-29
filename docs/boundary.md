@@ -695,6 +695,7 @@ bmo-testbed check static [--since <commit>] [--deploying] [--json]
 bmo-testbed check wording|layout|dependencies|cargo-profile|personal-data|rules|names|plugged|shared-versions
 bmo-testbed check shared-versions --report
 bmo-testbed check copies --report [--json]
+bmo-testbed check tailored --report [--json]
 bmo-testbed check language [--kinds] [--settle] [<prefix>]
 bmo-testbed check dashes <file…> [--write]
 ```
@@ -729,6 +730,10 @@ bmo-testbed check dashes <file…> [--write]
 - **Added copies** are told before anything else, with `--checkout` too, a line opening `notice: ` for each
   run of lines the change adds that another repository already holds (`docs/checks.md`, 「Code repeated
   across repositories」); with `--json` they are on standard error. They change no exit code and no member.
+- **Added tailored lines** are told beside them, a line opening `notice: tailored: ` for each line the change
+  adds that compares a name with fixed text (`docs/checks.md`, 「Lines tailored to one」); with `--json` they
+  are on standard error. They change no exit code and no member.
+- **`tailored --report`** lists every such line of the checkout and exits 0.
 - **`copies --report`** measures the lines repeated across the repositories of the machine's registry and
   exits 0, or 2 where the registry cannot be read.
 - **`--checkout`**, given once or more, is the change check over several checkouts (`docs/checks.md`,
