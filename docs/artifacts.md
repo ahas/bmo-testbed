@@ -149,8 +149,8 @@ One JSON object beside the artifact:
   is older, as Ubuntu 22.04's 6.0 is, gets Redis's own package from its APT repository in its place.
 - **It runs the install verb from the channel until it ends,** each step shown as it is done, the run started again
   after each value is given, then adds each extension the same way. `--nightly` takes the nightly channel.
-- **It signs Claude Code in where the first agent needs it:** where the run stops at the check that the first chat
-  agent's road answers, it opens Claude Code on the person's terminal to sign in, and runs on once it is left.
+- **It signs nothing in and makes no supervisor:** a step that fails ends it, and once the install stands it tells the
+  person to open the console, sign in and make their first supervisor, where a model provider is connected too.
 
 ## Extensions
 

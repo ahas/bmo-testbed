@@ -23,7 +23,6 @@ ask() { if [ -n "$ko" ]; then printf '%s ' "$2"; else printf '%s ' "$1"; fi; }
 run() {
   while :; do
     log="$(mktemp)"
-    failed_step=
     "$testbed" install "$@" --from "$channel" > "$log" 2>&1 || true
     waiting=0
     while IFS= read -r line; do
@@ -55,8 +54,6 @@ run() {
           [ -n "$value" ] && printf '%s\n' "$value" | "$testbed" install --set "$name" --from "$channel" > /dev/null
           ;;
         failed)
-          # The first step that failed, not the run's own closing line naming where it stopped.
-          [ -n "$failed_step" ] || failed_step="$step"
           printf '  ✗ %s\n' "$detail"
           next="$(printf '%s' "$line" | jq -r '.next')"
           [ -n "$next" ] && printf '    → %s\n' "$next"
@@ -168,8 +165,8 @@ fi
 if ! command -v claude > /dev/null 2>&1; then
   say "Installing Claude Code, the program BMO's agents run as" "BMO의 에이전트가 쓰는 Claude Code를 설치해요"
   curl -fsSL https://claude.ai/install.sh | bash
-  say "It is signed in later in this install, where the first agent needs it." \
-    "로그인은 첫 에이전트가 필요로 할 때 이 설치 안에서 안내해요."
+  say "Connect it from the console once BMO is installed, or sign it in by running claude." \
+    "로그인은 설치가 끝난 뒤 콘솔에서 연결하거나 claude 를 실행해서 해요."
 fi
 
 # A real browser for the web reading's pages a direct read cannot get: Google Chrome's own package, where neither it
@@ -263,25 +260,9 @@ echo
 mkdir -p "$data/install" && printf '%s\n' "$channel" > "$kept"
 # shellcheck disable=SC2086
 [ -n "$(echo $extras)" ] && printf '%s\n' $extras > "$pending"
-# The first chat agent answers only once Claude Code is signed in, a step only the person can take: where the run
-# stops there, the person signs in now and the run goes on.
-failed_step=
 # $withs is a list of words, split on purpose.
 # shellcheck disable=SC2086
-until run --preset "$preset" $withs; do
-  case "$failed_step" in
-    *chat-agent-road*) ;;
-    *) exit 1 ;;
-  esac
-  echo
-  say "BMO's agents answer through Claude Code, which is not signed in yet. Claude Code opens now and asks you to sign in (on a later run, type /login); once signed in, leave it with /exit." \
-    "BMO의 에이전트는 Claude Code로 답해요. 아직 로그인이 안 됐어요. 지금 Claude Code를 열면 로그인부터 안내해요(이미 한 번 연 적이 있으면 /login). 로그인이 끝나면 /exit 로 나오세요."
-  ask "Press Enter to open it, or type q to stop:" "Enter를 누르면 열려요(그만하려면 q):"
-  read -r go <&3
-  [ "$go" = q ] && exit 1
-  claude <&3 || true
-  failed_step=
-done
+run --preset "$preset" $withs || exit 1
 
 for extra in $extras; do
   echo
@@ -292,5 +273,5 @@ for extra in $extras; do
 done
 
 echo
-say "BMO is installed. Open the console at the address above; type  bmo  for its commands." \
-  "BMO 설치가 끝났어요. 위에 나온 주소로 콘솔을 여세요. 명령은  bmo  로 볼 수 있어요."
+say "BMO is installed. Open the console at the address above, sign in and make your first supervisor; type  bmo  for its commands." \
+  "BMO 설치가 끝났어요. 위에 나온 주소로 콘솔을 열고 로그인해서 첫 감독관을 만드세요. 명령은  bmo  로 볼 수 있어요."
