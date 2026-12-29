@@ -79,7 +79,9 @@ fn a_dirty_working_checkout_leaves_the_gate_judging_the_deployed_commit_alone() 
   // Each step there is named with its time, and so is what passed around the check's own run.
   let parts: Vec<&str> = clean.parts.iter().map(|part| part.name.as_str()).collect();
 
-  assert_eq!(parts, [DEPLOY.run.far_setup_part.as_str(), "commit-alone"]);
+  let setup = fill_marks(&DEPLOY.run.far_setup_part, &[("machine", "machine-2")]);
+
+  assert_eq!(parts, [setup.as_str(), "commit-alone"]);
 
   std::fs::write(repo.join("marker.txt"), "edited\n").unwrap();
   std::fs::write(repo.join("untracked.txt"), "left by a job\n").unwrap();
@@ -173,7 +175,12 @@ fn a_static_check_the_connection_breaks_under_answers_broken_and_passes_when_ask
   assert!(!first.passed && first.broken, "{first:?}");
   assert_eq!(first.reason, broke);
   assert_eq!(first.steps[0].code, i64::from(NOT_RUN_EXIT_CODE));
-  assert_eq!(first.parts.iter().map(|part| part.name.as_str()).collect::<Vec<_>>(), ["check"]);
+  let setup = fill_marks(&DEPLOY.run.far_setup_part, &[("machine", "machine-2")]);
+
+  assert_eq!(
+    first.parts.iter().map(|part| part.name.as_str()).collect::<Vec<_>>(),
+    [setup.as_str(), "check"]
+  );
 
   let again = passed_at(&gate, &dir);
 

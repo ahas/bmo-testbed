@@ -2,7 +2,7 @@
 //! transient unit of its own and run there, its gate answered by the suite crate; and the backups sent away
 //! and rotated, one run at a time. The runs themselves are the deploy crate's; this is the verbs' side.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -427,9 +427,9 @@ fn slow_hook(repo: &Repository, env: &Env) -> Hook {
 }
 
 // Where the time of one step there went: the parts its `--json` run named, its suite's wait for that machine's
-// turn, and what passed outside that run, which is the bench being set up; the step itself where it ended on no
-// command run.
-fn far_parts(ran: &FarStep) -> Vec<PartTime> {
+// turn, and what passed outside that run, which is that machine being set up; the step itself where it ended on
+// no command run.
+fn far_parts(ran: &FarStep, machine: &str) -> Vec<PartTime> {
   let whole = (ran.step.ran_seconds * 1000.0).round() as i64;
   let part = |name: &str, millis: i64| PartTime {
     name: name.to_owned(),
@@ -443,7 +443,8 @@ fn far_parts(ran: &FarStep) -> Vec<PartTime> {
   let waited = if ran.step.name == OwnStep::Tests.name() { run.waited_ms } else { 0 };
   let outside = whole - run.spent_ms - waited;
   let said = &DEPLOY.run;
-  let around = [(&said.turn_wait_part, waited), (&said.far_setup_part, outside)];
+  let setup = fill_marks(&said.far_setup_part, &[("machine", machine)]);
+  let around = [(&said.turn_wait_part, waited), (&setup, outside)];
 
   around
     .into_iter()
@@ -451,6 +452,16 @@ fn far_parts(ran: &FarStep) -> Vec<PartTime> {
     .map(|(name, millis)| part(name, millis))
     .chain(run.parts)
     .collect()
+}
+
+// The time a machine took to be made ready for the check, under the one part naming its set-up.
+fn add_setup(parts: &mut Vec<PartTime>, machine: &str, millis: i64) {
+  let name = fill_marks(&DEPLOY.run.far_setup_part, &[("machine", machine)]);
+
+  match parts.iter_mut().find(|part| part.name == name) {
+    Some(part) => part.millis += millis,
+    None => parts.insert(0, PartTime { name, millis }),
+  }
 }
 
 // The reason a gate's suite ended as it did: its exit, and where it failed the tests its log names as failed
@@ -594,7 +605,7 @@ impl PlacedGate {
     let check = ["check", "static", "--deploying", "--json"].into_iter().map(str::to_owned);
     let check = std::iter::once(self.testbed()).chain(check).chain(since.clone()).collect::<Vec<_>>();
     let checked = self.step(bench, "check", &check, true);
-    let mut parts = far_parts(&checked);
+    let mut parts = far_parts(&checked, self.machine.settings.label());
     let mut steps = vec![checked.step];
 
     if checked.broken {
@@ -639,7 +650,7 @@ impl PlacedGate {
     let ran = self.step(bench, OwnStep::Tests.name(), &suite, false);
 
     if ran.broken {
-      parts.extend(far_parts(&ran));
+      parts.extend(far_parts(&ran, self.machine.settings.label()));
       steps.push(ran.step);
       return GateOutcome {
         parts,
@@ -650,7 +661,7 @@ impl PlacedGate {
     let code = ran.step.code;
     let log = self.suite_log(&ran);
 
-    parts.extend(far_parts(&ran));
+    parts.extend(far_parts(&ran, self.machine.settings.label()));
     steps.push(ran.step);
 
     GateOutcome {
@@ -685,11 +696,20 @@ impl PlacedGate {
     })
   }
 
-  // The gate on this machine's part: its answer, or the steps it ran where the connection broke under it.
-  fn gate(&self, ask: &GateAsk<'_>) -> Result<GateOutcome, Vec<GateStep>> {
+  // The gate on this machine's part: its answer, or the steps it ran and what they took where the connection
+  // broke under it.
+  fn gate(&self, ask: &GateAsk<'_>) -> Result<GateOutcome, (Vec<GateStep>, Vec<PartTime>)> {
+    let label = self.machine.settings.label();
+    let began = Instant::now();
+    let readying = || i64::try_from(began.elapsed().as_millis()).unwrap_or(i64::MAX);
     let bench = match self.bench(ask.root, ask.commit) {
       Ok(bench) => bench,
-      Err(GateFault::Broken(_)) => return Err(Vec::new()),
+      Err(GateFault::Broken(_)) => {
+        let mut parts = Vec::new();
+
+        add_setup(&mut parts, label, readying());
+        return Err((Vec::new(), parts));
+      }
       Err(GateFault::Failed { said, .. }) => {
         return Ok(GateOutcome {
           passed: false,
@@ -706,10 +726,13 @@ impl PlacedGate {
       return Ok(passed_before(footing.clone(), earlier));
     }
 
-    let judged = self.judged_there(&bench, ask);
+    let readied = readying();
+    let mut judged = self.judged_there(&bench, ask);
+
+    add_setup(&mut judged.parts, label, readied);
 
     if judged.broken {
-      return Err(judged.steps);
+      return Err((judged.steps, judged.parts));
     }
 
     Ok(GateOutcome { footing, ..judged })
@@ -779,7 +802,16 @@ impl Gate for PlacedGates<'_> {
     };
     let programs = gate_programs(&judged_tree, ask.since);
 
-    match self.walked(&[], "gate", &programs, |machine| machine.gate(ask)) {
+    // What each machine the gate moved on from took, which the check spent all the same.
+    let left: RefCell<Vec<PartTime>> = RefCell::default();
+    let walked = self.walked(&[], "gate", &programs, |machine| {
+      machine.gate(ask).map_err(|(steps, parts)| {
+        left.borrow_mut().extend(parts);
+        steps
+      })
+    });
+    let mut left = left.borrow().clone();
+    let outcome = match walked {
       Ok((at, judged)) => {
         if judged.passed {
           self.first.set(at);
@@ -797,6 +829,12 @@ impl Gate for PlacedGates<'_> {
         steps: unplaced.left.unwrap_or_default(),
         ..GateOutcome::default()
       },
+    };
+
+    left.extend(outcome.parts.iter().cloned());
+    GateOutcome {
+      parts: left,
+      ..outcome
     }
   }
 

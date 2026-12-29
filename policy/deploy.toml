@@ -221,7 +221,7 @@ slow_check = "the check of {repository} at {commit} took {minutes} minutes, past
 slow_check_longest = "; longest: {parts}"
 slow_check_part = "{name} {seconds} s"
 turn_wait_part = "waiting for the machine's turn"
-far_setup_part = "setting up the placed machine"
+far_setup_part = "setting up {machine}"
 # The gate's suite left out for a passed run of the whole suite on the commit: {id} the test run, {commit} a
 # short commit, {when} when it began, {checkout} where it ran, {on} the line below or nothing, {log} its log.
 suite_left_out = "the suite is left out: test run {id} passed the whole suite on {commit} from a clean tree, begun {when} in {checkout}{on}; its log is {log}"
