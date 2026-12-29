@@ -1011,58 +1011,125 @@ fn run_whole(dir: &Path, cargo: &dyn Fn() -> Command, args: &[&str]) -> Result<(
   }
 }
 
-// The lock `found` as Cargo is handed it: every package by name, version and source alone, a registry package
-// on a line the table names at the table's version, the lines `seeds` adds among them.
+// One package of the lock a seeding writes, and whether it stands as the lock held it.
+struct Seed {
+  source: Option<String>,
+  dependencies: Vec<String>,
+}
+
+// A dependency word, `name`, `name version` or `name version (source)`, its version moved as `moves` says.
+fn moved_word(word: &str, moves: &BTreeMap<(String, String), String>) -> String {
+  let mut parts = word.splitn(3, ' ');
+  let (Some(name), Some(version)) = (parts.next(), parts.next()) else {
+    return word.to_owned();
+  };
+
+  match moves.get(&(name.to_owned(), version.to_owned())) {
+    Some(new) => parts
+      .next()
+      .map_or_else(|| format!("{name} {new}"), |source| format!("{name} {new} {source}")),
+    None => word.to_owned(),
+  }
+}
+
+// The lock `found` as Cargo is handed it: every package without its checksum, a registry package on a line the
+// table names at the table's version, the lines `seeds` adds among them. A package that stays where it is keeps
+// its dependencies, so Cargo chooses nothing anew for it; one that moves is left for Cargo to fill. None where
+// no package would move, enter or leave.
 fn seeded(
   found: &Table,
   table: &Versions,
   seeds: &BTreeMap<(String, (u64, u64, u64)), String>,
   without: &BTreeSet<(String, (u64, u64, u64))>,
-) -> String {
-  let mut packages: BTreeSet<(String, String, Option<String>)> = BTreeSet::new();
+) -> Option<String> {
+  let mut packages: BTreeMap<(String, String), Seed> = BTreeMap::new();
+  let mut moves = BTreeMap::new();
   let mut lines = BTreeSet::new();
+  let mut changed = false;
 
-  for package in found.get("package").and_then(Value::as_array).into_iter().flatten() {
+  for package in found
+    .get("package")
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_table)
+  {
     let field = |key: &str| package.get(key).and_then(Value::as_str);
     let (Some(name), Some(version)) = (field("name"), field("version")) else {
       continue;
     };
     let source = field("source");
-    let held = match (source.filter(|source| is_registry(source)), Version::parse(version)) {
-      (Some(_), Ok(parsed)) => {
-        let line = (name.to_owned(), line_of(&parsed));
+    let mut held = version.to_owned();
 
-        if without.contains(&line) {
-          continue;
-        }
+    if let (Some(_), Ok(parsed)) = (source.filter(|source| is_registry(source)), Version::parse(version)) {
+      let line = (name.to_owned(), line_of(&parsed));
 
-        lines.insert(line);
-        wanted_of(table, name, &parsed).map_or_else(|| version.to_owned(), Version::to_string)
+      if without.contains(&line) {
+        changed = true;
+        continue;
       }
-      _ => version.to_owned(),
+
+      lines.insert(line);
+
+      if let Some(wanted) =
+        wanted_of(table, name, &parsed).filter(|one| !one.cmp_precedence(&parsed).is_eq())
+      {
+        held = wanted.to_string();
+        moves.insert((name.to_owned(), version.to_owned()), held.clone());
+        changed = true;
+      }
+    }
+
+    let dependencies = if held == version {
+      dependency_words(package).map(str::to_owned).collect()
+    } else {
+      Vec::new()
     };
 
-    packages.insert((name.to_owned(), held, source.map(str::to_owned)));
+    packages.insert(
+      (name.to_owned(), held),
+      Seed {
+        source: source.map(str::to_owned),
+        dependencies,
+      },
+    );
   }
 
   for ((name, line), source) in seeds {
     if !lines.contains(&(name.clone(), *line))
       && let Some(wanted) = table.get(name).and_then(|held| held.iter().find(|one| line_of(one) == *line))
     {
-      packages.insert((name.clone(), wanted.to_string(), Some(source.clone())));
+      changed = true;
+      packages.insert(
+        (name.clone(), wanted.to_string()),
+        Seed {
+          source: Some(source.clone()),
+          dependencies: Vec::new(),
+        },
+      );
     }
+  }
+
+  if !changed {
+    return None;
   }
 
   let mut listed = ArrayOfTables::new();
 
-  for (name, version, source) in packages {
+  for ((name, version), seed) in packages {
     let mut package = toml_edit::Table::new();
 
     package.insert("name", toml_edit::value(name));
     package.insert("version", toml_edit::value(version));
 
-    if let Some(source) = source {
+    if let Some(source) = seed.source {
       package.insert("source", toml_edit::value(source));
+    }
+
+    if !seed.dependencies.is_empty() {
+      let words: toml_edit::Array = seed.dependencies.iter().map(|word| moved_word(word, &moves)).collect();
+
+      package.insert("dependencies", toml_edit::value(words));
     }
 
     listed.push(package);
@@ -1075,7 +1142,7 @@ fn seeded(
   }
 
   lock.insert("package", Item::ArrayOfTables(listed));
-  lock.to_string()
+  Some(lock.to_string())
 }
 
 // A package that left the table's version: its name, the version it stands at and its source.
@@ -1138,6 +1205,7 @@ fn hold_to(
 ) -> Result<Taken, String> {
   let words = &DEPENDENTS.mend;
   let unread = |why: std::io::Error| fill_shown(&words.unread, &[("why", &why)]);
+  let bytes = found;
   let found: Table = String::from_utf8_lossy(found).parse().map_err(|_| words.unparsed.clone())?;
   let read = || {
     let text = std::fs::read_to_string(lock).map_err(unread)?;
@@ -1147,7 +1215,9 @@ fn hold_to(
   let mut seeds = BTreeMap::new();
 
   let (mut taken, mut unheld) = loop {
-    std::fs::write(lock, seeded(&found, table, &seeds, without)).map_err(unread)?;
+    let text = seeded(&found, table, &seeds, without).map_or_else(|| bytes.to_vec(), String::into_bytes);
+
+    std::fs::write(lock, text).map_err(unread)?;
     run_whole(dir, cargo, &WORKSPACE)?;
 
     let (taken, unheld) = read()?;

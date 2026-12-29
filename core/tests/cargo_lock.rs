@@ -585,6 +585,10 @@ fn a_lock_is_brought_to_the_tables_version_and_what_the_table_does_not_name_is_a
   let lock = std::fs::read_to_string(app.join("Cargo.lock")).unwrap();
 
   assert!(lock.contains("name = \"sample-new\"\nversion = \"1.1.0\""), "{lock}");
+
+  take_versions(&app, &cargo_at(&home), &table("sample-new", "1.1.0"), &BTreeSet::new()).unwrap();
+
+  assert_eq!(std::fs::read_to_string(app.join("Cargo.lock")).unwrap(), lock);
 }
 
 #[test]
