@@ -97,7 +97,7 @@ impl Laying<'_> {
     self.dependents_stage(gate, unit_cgroup.as_deref())?;
 
     let backup = self.backup_stage()?;
-    let changed = self.release_stage(release, live.as_deref(), whole)?;
+    let changed = self.release_stage(gate, release, live.as_deref(), whole)?;
 
     drop(line);
 
@@ -456,7 +456,13 @@ impl Laying<'_> {
   }
 
   // 5. The release, the releases pruned first; a rollback prunes none, and takes a whole release as it stands.
-  fn release_stage(&self, release: &Path, live: Option<&Path>, whole: bool) -> Result<Vec<String>, u8> {
+  fn release_stage(
+    &self,
+    gate: &dyn Gate,
+    release: &Path,
+    live: Option<&Path>,
+    whole: bool,
+  ) -> Result<Vec<String>, u8> {
     let said = &DEPLOY.run;
     let places = &self.places;
     let source = &self.places.source;
@@ -523,7 +529,7 @@ impl Laying<'_> {
       // 6. The build.
       self.stage(Stage::Build);
 
-      match self.build(release, live) {
+      match self.build(gate, release, live) {
         Ok(changed) => changed,
         Err(why) => return Err(self.failed(Stage::Build, why, Outcome::Failed)),
       }
@@ -1059,7 +1065,7 @@ impl Laying<'_> {
     }
   }
 
-  // The units the release marks for the placed machine, laid there; what fails there is a warning.
+  // The units the release marks for the placed machines, laid on each; what fails on one is a warning.
   fn placed_stage(&self, gate: &dyn Gate, files: &[String], release: &Path) {
     let said = &DEPLOY.run;
     let commit = self.commit.clone();
@@ -1074,33 +1080,35 @@ impl Laying<'_> {
         placed.laid.iter().map(|path| (base_name(path), read(path))).collect();
       let names = units.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ");
 
-      match gate.lay_units(&LaidUnits {
+      for (machine, laid) in gate.lay_units(&LaidUnits {
         units: &units,
         timers: &placed.timers,
       }) {
-        None => {}
-        Some((machine, Ok(()))) => {
-          self.say(&fill_marks(&said.placed_laid, &[("names", &names), ("machine", &machine)]));
+        match laid {
+          Ok(()) => {
+            self.say(&fill_marks(&said.placed_laid, &[("names", &names), ("machine", &machine)]));
+          }
+          Err(why) => self.warn(fill_marks(
+            &said.placed_unlaid,
+            &[("names", &names), ("machine", &machine), ("said", &why)],
+          )),
         }
-        Some((machine, Err(why))) => self.warn(fill_marks(
-          &said.placed_unlaid,
-          &[("names", &names), ("machine", &machine), ("said", &why)],
-        )),
       }
     }
 
-    // The testbed the placed machine runs brought to this release, where it carries one; what fails there is a
+    // The testbed each placed machine runs brought to this release, where it carries one; what fails there is a
     // warning, since the release here stays live whatever that machine answers.
-    match gate.bring_testbed(release, &commit) {
-      None => {}
-      Some((machine, Ok(files))) => self.say(&fill_marks(
-        &said.testbed_brought,
-        &[("machine", &machine), ("files", &files.join(", ")), ("commit", &shown)],
-      )),
-      Some((machine, Err(why))) => self.warn(fill_marks(
-        &said.testbed_unbrought,
-        &[("machine", &machine), ("commit", &shown), ("said", &why)],
-      )),
+    for (machine, brought) in gate.bring_testbed(release, &commit) {
+      match brought {
+        Ok(files) => self.say(&fill_marks(
+          &said.testbed_brought,
+          &[("machine", &machine), ("files", &files.join(", ")), ("commit", &shown)],
+        )),
+        Err(why) => self.warn(fill_marks(
+          &said.testbed_unbrought,
+          &[("machine", &machine), ("commit", &shown), ("said", &why)],
+        )),
+      }
     }
   }
 

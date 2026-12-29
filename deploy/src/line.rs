@@ -319,13 +319,15 @@ pub enum Waited<H = HeldLock> {
   None,
 }
 
-/// A seat of the deployment line as its deployment holds it, let go when dropped: the first seat, whose gate and
-/// build go where the placement sends a deployment's, or a further one, whose gate and build run on this machine
-/// (docs/deploy.md, 「The deployment line」).
+/// A seat of the deployment line as its deployment holds it, let go when dropped: one for each placed machine,
+/// whose gate and build go there first, then this machine's own, the last (docs/deploy.md, 「The deployment
+/// line」).
 pub struct LineHeld {
   _lock: Option<HeldLock>,
   _seats: Option<HeldSeats>,
-  /// Whether the seat held is a further one, so the deployment's gate and build run on this machine.
+  /// The seat held, counted from the first.
+  pub seat: usize,
+  /// Whether the seat held is this machine's own, so the deployment's gate and build run here.
   pub here: bool,
 }
 
@@ -905,8 +907,8 @@ pub struct DeployLine {
   pub say_every: Duration,
   /// How often a waiting deployment looks; none is the lanes' pace. A test sets it short.
   pub poll: Option<Duration>,
-  /// How many deployments pass their gate and build at once: one for each machine that builds them, this one
-  /// and the placed machine where the settings name one.
+  /// How many deployments pass their gate and build at once: one for each machine that builds them, each placed
+  /// machine the settings name and this one.
   pub seats: usize,
 }
 
@@ -1068,9 +1070,11 @@ impl DeployLine {
       ..LockWait::default()
     };
     let held = if self.seats > 1 {
+      let paths = seat_paths(&self.lock, self.seats);
+
       // Each seat is a machine of its own, so a free one is always taken.
       take_seats(
-        &seat_paths(&self.lock, self.seats),
+        &paths,
         first,
         SeatWait {
           lock: wait,
@@ -1081,10 +1085,15 @@ impl DeployLine {
           gate: None,
         },
       )
-      .map(|seats| LineHeld {
-        here: seats.seat() != self.lock.as_path(),
-        _lock: None,
-        _seats: Some(seats),
+      .map(|seats| {
+        let seat = paths.iter().position(|path| path == seats.seat()).unwrap_or_default();
+
+        LineHeld {
+          seat,
+          here: seat == self.seats - 1,
+          _lock: None,
+          _seats: Some(seats),
+        }
       })
     } else {
       take_lock(&self.lock, first, wait).map(|lock| {
@@ -1093,6 +1102,7 @@ impl DeployLine {
         LineHeld {
           _lock: Some(lock),
           _seats: None,
+          seat: 0,
           here: false,
         }
       })

@@ -128,7 +128,7 @@ fn the_testbed_there_is_brought_to_a_release_carrying_one_and_read_back_at_its_c
 
   assert_eq!(
     bringing(unmade, true).bring_testbed(&release, LIVE),
-    Some(("machine-2".to_owned(), Ok(vec![far("bmo-testbed"), far("built-from")])))
+    vec![("machine-2".to_owned(), Ok(vec![far("bmo-testbed"), far("built-from")]))]
   );
 
   for name in ["bmo-testbed", "built-from"] {
@@ -145,13 +145,13 @@ fn the_testbed_there_is_brought_to_a_release_carrying_one_and_read_back_at_its_c
   assert_eq!(mode & 0o777, 0o755);
   assert_eq!(
     bringing(machine(), true).bring_testbed(&release, FAR),
-    Some((
+    vec![(
       "machine-2".to_owned(),
       Err(fill_marks(&LANES.placed.testbed_other, &[("far", &LIVE[..12]), ("live", &FAR[..12])]))
-    ))
+    )]
   );
-  assert_eq!(bringing(machine(), false).bring_testbed(&release, LIVE), None);
-  assert_eq!(bringing(machine(), true).bring_testbed(&dir.join("no-release"), LIVE), None);
+  assert_eq!(bringing(machine(), false).bring_testbed(&release, LIVE), []);
+  assert_eq!(bringing(machine(), true).bring_testbed(&dir.join("no-release"), LIVE), []);
 
   let refusing = dir.join("refusing-ssh");
   let mut unreached = machine();
@@ -161,11 +161,22 @@ fn the_testbed_there_is_brought_to_a_release_carrying_one_and_read_back_at_its_c
 
   assert_eq!(
     bringing(unreached, true).bring_testbed(&release, LIVE),
-    Some((
+    vec![(
       "machine-2".to_owned(),
       Err(fill_marks(&LANES.placed.testbed_unreached, &[("said", "no route to stand")]))
-    ))
+    )]
   );
+
+  // A machine away leaves the others brought all the same.
+  let mut away = machine();
+
+  away.settings.machine = Some("machine-3".to_owned());
+  away.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
+
+  let brought = gates(vec![away, machine()], true).bring_testbed(&release, LIVE);
+  let ended: Vec<_> = brought.iter().map(|(label, files)| (label.as_str(), files.is_ok())).collect();
+
+  assert_eq!(ended, [("machine-3", false), ("machine-2", true)]);
 
   let env = |placement: Option<&str>| -> Env {
     placement

@@ -2,6 +2,8 @@
 //! transient unit of its own and run there, its gate answered by the suite crate; and the backups sent away
 //! and rotated, one run at a time. The runs themselves are the deploy crate's; this is the verbs' side.
 
+use std::cell::Cell;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,7 +21,7 @@ use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::versions::VERSIONS;
 use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Env, FRONT_VARIABLE, NOT_RUN_EXIT_CODE, harness_pid, process_env};
+use bmo_testbed_core::turn::{Env, FRONT_VARIABLE, Lane, NOT_RUN_EXIT_CODE, harness_pid, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::again::{AskAgain, Asked, judged};
 use bmo_testbed_deploy::console::{LayerPin, LayerRelease, PinnedLayer};
@@ -182,25 +184,161 @@ impl SuiteGate<'_> {
   }
 }
 
-/// The gate passed on the placed machine the settings name (docs/deploy.md, 「Where a deployment runs」): the
-/// commit benched there with the checkout's outside trees, in the repository's own deployment bench, the
-/// static check and the suite run there as that machine's own verbs, the suite left out where that machine's
-/// record holds a passed run of the whole suite on the commit, and the Cargo release build run there and
-/// read back. Nothing of it runs here: work the machine does not answer for, or the connection breaks under,
-/// answers broken, which the run tries again (docs/deploy.md, 「A connection that breaks under the placed
-/// machine」).
-pub struct PlacedGate<'a> {
+/// One placed machine's part of a deployment's gate (docs/deploy.md, 「Where a deployment runs」): the commit
+/// benched there with the checkout's outside trees, in the repository's own deployment bench, the static check
+/// and the suite run there as that machine's own verbs, the suite left out where that machine's record holds a
+/// passed run of the whole suite on the commit, and the Cargo release build run there and read back.
+pub struct PlacedGate {
   pub machine: MachinePlacement,
   /// The deployed repository's name, which its bench there stands under.
   pub repository: String,
-  pub here: &'a dyn Gate,
-  /// Whether the gate is passed at all; the build goes to the machine either way.
-  pub checked: bool,
   /// Whether the testbed there is brought to the live testbed release before the bench and to a live release
   /// that carries one; not where the caller set the placement empty (docs/boundary.md, 「The environment」).
   pub brings_testbed: bool,
+}
+
+/// A deployment's gate and build on the placed machines the settings name, nothing of it run here while one of
+/// them does it: from the machine of the line's seat on, a machine that does not answer or whose connection
+/// breaks passes the work to the next, which starts it over; a check, suite or build that fails there is not
+/// passed on. Where every one broke, the work comes here if the placement order names this machine and
+/// answers broken otherwise, which the run tries again (docs/deploy.md, 「A connection that breaks under the
+/// placed machine」).
+pub struct PlacedGates<'a> {
+  pub machines: Vec<PlacedGate>,
+  pub here: &'a dyn Gate,
+  /// Whether the gate is passed at all; the build goes to the machines either way.
+  pub checked: bool,
   /// Whether the placement order names this machine, where broken work then comes.
   pub here_in_order: bool,
+  // The machine the work goes to first: the line's seat's, then the one that passed the gate.
+  first: Cell<usize>,
+}
+
+// The work that no machine did: the machines that broke under it, and what the last one that began it left.
+struct Unplaced<B> {
+  broke: Vec<usize>,
+  left: Option<B>,
+}
+
+impl<'a> PlacedGates<'a> {
+  pub fn new(machines: Vec<PlacedGate>, here: &'a dyn Gate, checked: bool, here_in_order: bool) -> Self {
+    Self {
+      machines,
+      here,
+      checked,
+      here_in_order,
+      first: Cell::new(0),
+    }
+  }
+
+  // The work sent to the machines not `skipped`, from the first one on, until one does it. A busy machine, or
+  // one short of disk, is put behind the others and then taken as it stands.
+  fn walked<T, B>(
+    &self,
+    skipped: &[String],
+    work: &str,
+    send: impl Fn(&PlacedGate) -> Result<T, B>,
+  ) -> Result<(usize, T), Unplaced<B>> {
+    let count = self.machines.len();
+    let mut waiting: VecDeque<usize> = (0..count)
+      .map(|step| (self.first.get() + step) % count)
+      .filter(|at| !skipped.iter().any(|label| label == self.label(*at)))
+      .collect();
+    let mut deferred = VecDeque::new();
+    let mut unplaced = Unplaced {
+      broke: Vec::new(),
+      left: None,
+    };
+
+    while let Some((at, again)) = waiting
+      .pop_front()
+      .map(|at| (at, false))
+      .or_else(|| deferred.pop_front().map(|at| (at, true)))
+    {
+      let gate = &self.machines[at];
+      let another = !waiting.is_empty() || !deferred.is_empty();
+
+      if !gate.machine.reached() {
+        unplaced.broke.push(at);
+        continue;
+      }
+
+      if !again && another && !gate.machine.takes_run(Lane::Wide, true) {
+        deferred.push_back(at);
+        continue;
+      }
+
+      match send(gate) {
+        Ok(done) => return Ok((at, done)),
+        Err(left) => {
+          unplaced.broke.push(at);
+          unplaced.left = Some(left);
+        }
+      }
+
+      if another {
+        eprintln!(
+          "{}",
+          fill_marks(
+            &LANES.placed.moved_on,
+            &[("machine", self.label(at)), ("work", work), ("said", &gate.machine.broke())],
+          )
+        );
+      }
+    }
+
+    Err(unplaced)
+  }
+
+  fn label(&self, at: usize) -> &str {
+    self.machines[at].machine.settings.label()
+  }
+
+  // The line saying the connection to the machines that broke did.
+  fn broke(&self, broke: &[usize]) -> String {
+    fill_marks(&LANES.placed.broke, &[("machine", &self.named(broke))])
+  }
+
+  fn named(&self, machines: &[usize]) -> String {
+    machines.iter().map(|at| self.label(*at)).collect::<Vec<_>>().join(", ")
+  }
+
+  // Whether work no machine did comes here: where the placement order names this machine (docs/deploy.md, 「A
+  // connection that breaks under the placed machine」). Said on its line where it does.
+  fn comes_here(&self, work: &str, broke: &[usize]) -> bool {
+    if self.here_in_order {
+      eprintln!(
+        "{}",
+        fill_marks(
+          &LANES.placed.here_instead,
+          &[("machine", &self.named(broke)), ("work", work), ("said", &self.broke(broke))],
+        )
+      );
+    }
+
+    self.here_in_order
+  }
+
+  // What `run` answers for every machine, all asked at once, in the settings' order.
+  fn each<T: Send>(&self, run: impl Fn(&MachinePlacement, bool) -> T + Sync) -> Vec<(String, T)> {
+    std::thread::scope(|scope| {
+      let run = &run;
+      let asked: Vec<_> = self
+        .machines
+        .iter()
+        .map(|gate| {
+          let (machine, brings) = (&gate.machine, gate.brings_testbed);
+
+          (machine.settings.label().to_owned(), scope.spawn(move || run(machine, brings)))
+        })
+        .collect();
+
+      asked
+        .into_iter()
+        .map(|(label, ran)| (label, ran.join().unwrap_or_else(|why| std::panic::resume_unwind(why))))
+        .collect()
+    })
+  }
 }
 
 // What one step the gate ran there came to: its step as the progress record writes it, whether the connection
@@ -262,32 +400,9 @@ fn logged_reason(reason: String, log: Option<&Path>) -> String {
   }
 }
 
-impl PlacedGate<'_> {
+impl PlacedGate {
   fn testbed(&self) -> String {
     self.machine.settings.testbed.clone()
-  }
-
-  // Whether the machine answers for the deployment's work; where it does not, the work is broken: it comes here
-  // where the order names this machine, and is tried again there otherwise.
-  fn reached(&self) -> bool {
-    self.machine.reached()
-  }
-
-  // Whether the deployment's work comes here where the placed machine breaks under it: where the placement order
-  // names this machine (docs/deploy.md, 「A connection that breaks under the placed machine」). Said on its line
-  // where it does.
-  fn comes_here(&self, work: &str, said: &str) -> bool {
-    if self.here_in_order {
-      eprintln!(
-        "{}",
-        fill_marks(
-          &LANES.placed.here_instead,
-          &[("machine", self.machine.settings.label()), ("work", work), ("said", said)],
-        )
-      );
-    }
-
-    self.here_in_order
   }
 
   // Work there that failed, as the gate's machine left it: broken where that machine no longer answers, the
@@ -344,28 +459,6 @@ impl PlacedGate<'_> {
     (ran.step.code != 0 && !named.log_path.is_empty())
       .then(|| self.machine.bring(&named.log_path))
       .flatten()
-  }
-
-  // The gate where the connection to the machine broke under it: judged here where the order names this machine,
-  // and otherwise broken, with the steps it ran there, so the deployment tries it again.
-  fn broken_gate(&self, ask: &GateAsk<'_>, steps: Vec<GateStep>) -> GateOutcome {
-    if self.comes_here("gate", &self.machine.broke()) {
-      return self.here.pass(ask);
-    }
-
-    self.broken(steps)
-  }
-
-  // The build where the connection to the machine broke under it: none, so it runs here, where the order names this
-  // machine, and otherwise broken, so the deployment tries it again.
-  fn broken_build(&self) -> Option<Result<(), GateFault>> {
-    let broke = self.machine.broke();
-
-    if self.comes_here("build", &broke) {
-      return None;
-    }
-
-    Some(Err(GateFault::Broken(broke)))
   }
 
   // The gate's answer where the connection to the machine broke under it, with the steps it ran.
@@ -478,31 +571,18 @@ impl PlacedGate<'_> {
       machine: Some(self.machine.settings.label().to_owned()),
     })
   }
-}
 
-impl Gate for PlacedGate<'_> {
-  fn here(&self) -> Option<&dyn Gate> {
-    Some(self.here)
-  }
-
-  fn pass(&self, ask: &GateAsk<'_>) -> GateOutcome {
-    if !self.checked {
-      return self.here.pass(ask);
-    }
-
-    if !self.reached() {
-      return self.broken_gate(ask, Vec::new());
-    }
-
+  // The gate on this machine's part: its answer, or the steps it ran where the connection broke under it.
+  fn gate(&self, ask: &GateAsk<'_>) -> Result<GateOutcome, Vec<GateStep>> {
     let bench = match self.bench(ask.root, ask.commit) {
       Ok(bench) => bench,
-      Err(GateFault::Broken(_)) => return self.broken_gate(ask, Vec::new()),
+      Err(GateFault::Broken(_)) => return Err(Vec::new()),
       Err(GateFault::Failed { said, .. }) => {
-        return GateOutcome {
+        return Ok(GateOutcome {
           passed: false,
           reason: said,
           ..GateOutcome::default()
-        };
+        });
       }
     };
     let footing = self.footing(&bench);
@@ -510,32 +590,22 @@ impl Gate for PlacedGate<'_> {
     if let Some(footing) = &footing
       && let Some(earlier) = (ask.earlier)(footing)
     {
-      return passed_before(footing.clone(), earlier);
+      return Ok(passed_before(footing.clone(), earlier));
     }
 
     let judged = self.judged_there(&bench, ask);
 
     if judged.broken {
-      return self.broken_gate(ask, judged.steps);
+      return Err(judged.steps);
     }
 
-    GateOutcome { footing, ..judged }
+    Ok(GateOutcome { footing, ..judged })
   }
 
-  fn dependents(&self, ask: &GateAsk<'_>) -> GateOutcome {
-    self.here.dependents(ask)
-  }
-
-  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<(), GateFault>> {
-    if !self.reached() {
-      return self.broken_build();
-    }
-
-    let bench = match self.bench(ask.root, ask.commit) {
-      Ok(bench) => bench,
-      Err(GateFault::Broken(_)) => return self.broken_build(),
-      Err(fault) => return Some(Err(fault)),
-    };
+  // The release build on this machine, its binaries read back.
+  fn built(&self, ask: &BuildAsk<'_>) -> Result<(), GateFault> {
+    let broke = || GateFault::Broken(self.machine.broke());
+    let bench = self.bench(ask.root, ask.commit)?;
     // The deployed version goes with the build to the machine it runs on (docs/deploy.md, 「The deployed version」).
     let version = format!("{}={}", VERSIONS.variable, ask.version);
     let build = ["env".to_owned(), version, self.testbed(), "cargo".to_owned()]
@@ -545,7 +615,7 @@ impl Gate for PlacedGate<'_> {
     let built = self.step(&bench, OwnStep::CargoRelease.name(), &build, true);
 
     if built.broken {
-      return self.broken_build();
+      return Err(broke());
     }
 
     if built.step.code != 0 {
@@ -554,34 +624,92 @@ impl Gate for PlacedGate<'_> {
         &[("machine", self.machine.settings.label()), ("bench", &bench.path)],
       );
 
-      return Some(Err(GateFault::Failed {
+      return Err(GateFault::Failed {
         code: Some(built.step.code),
         said: there,
-      }));
+      });
     }
 
     match self.machine.fetch_binaries(&bench, ask.profile, ask.binaries, ask.built) {
-      Ok(()) => Some(Ok(())),
+      Ok(()) => Ok(()),
       // A connection that broke is no failed build, whether or not the machine answers by now.
       Err(unfetched) if unfetched.broken => {
         eprintln!("{}", unfetched.said);
-        self.broken_build()
+        Err(broke())
       }
-      Err(unfetched) => match self.failed(unfetched.said) {
-        GateFault::Broken(_) => self.broken_build(),
-        fault => Some(Err(fault)),
+      Err(unfetched) => Err(self.failed(unfetched.said)),
+    }
+  }
+}
+
+impl Gate for PlacedGates<'_> {
+  fn here(&self) -> Option<&dyn Gate> {
+    Some(self.here)
+  }
+
+  fn start_at(&self, seat: usize) {
+    self.first.set(seat);
+  }
+
+  fn machines(&self) -> Vec<String> {
+    (0..self.machines.len()).map(|at| self.label(at).to_owned()).collect()
+  }
+
+  fn pass(&self, ask: &GateAsk<'_>) -> GateOutcome {
+    if !self.checked {
+      return self.here.pass(ask);
+    }
+
+    match self.walked(&[], "gate", |machine| machine.gate(ask)) {
+      Ok((at, judged)) => {
+        if judged.passed {
+          self.first.set(at);
+        }
+
+        judged
+      }
+      Err(unplaced) if self.comes_here("gate", &unplaced.broke) => self.here.pass(ask),
+      Err(unplaced) => GateOutcome {
+        passed: false,
+        reason: self.broke(&unplaced.broke),
+        broken: true,
+        steps: unplaced.left.unwrap_or_default(),
+        ..GateOutcome::default()
       },
     }
   }
 
-  fn lay_units(&self, ask: &LaidUnits<'_>) -> Option<(String, Result<(), String>)> {
-    Some((self.machine.settings.label().to_owned(), self.machine.lay_units(ask.units, ask.timers)))
+  fn dependents(&self, ask: &GateAsk<'_>) -> GateOutcome {
+    self.here.dependents(ask)
   }
 
-  fn bring_testbed(&self, release: &Path, commit: &str) -> Option<(String, Result<Vec<String>, String>)> {
-    let binary = self.machine.testbed_in(release).filter(|_| self.brings_testbed)?;
+  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
+    let built = self.walked(ask.skipped, "build", |machine| match machine.built(ask) {
+      Err(GateFault::Broken(_)) => Err(()),
+      built => Ok(built),
+    });
 
-    Some((self.machine.settings.label().to_owned(), self.machine.bring_testbed(&binary, commit)))
+    match built {
+      Ok((at, built)) => Some(built.map(|()| self.label(at).to_owned())),
+      Err(unplaced) if self.comes_here("build", &unplaced.broke) => None,
+      Err(unplaced) => Some(Err(GateFault::Broken(self.broke(&unplaced.broke)))),
+    }
+  }
+
+  fn lay_units(&self, ask: &LaidUnits<'_>) -> Vec<(String, Result<(), String>)> {
+    self.each(|machine, _| machine.lay_units(ask.units, ask.timers))
+  }
+
+  fn bring_testbed(&self, release: &Path, commit: &str) -> Vec<(String, Result<Vec<String>, String>)> {
+    self
+      .each(|machine, brings| {
+        let binary = machine.testbed_in(release).filter(|_| brings)?;
+
+        Some(machine.bring_testbed(&binary, commit))
+      })
+      .into_iter()
+      .filter_map(|(label, brought)| Some((label, brought?)))
+      .collect()
   }
 }
 
@@ -806,6 +934,10 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
   }
 
   let hook = Hook::of(Some(repo), env);
+  let placed = match PlacedMachines::named(&data_root(), env).transpose() {
+    Ok(placed) => placed,
+    Err(why) => return refused(&why),
+  };
   // The upload runs in a unit of its own, in the repository's primary checkout the run names, aiming at the
   // backups this run took.
   let upload: Vec<String> = handed(places, env)
@@ -818,7 +950,7 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
     record: Some(data_root()),
     layer_pin: Some(pinned_layer),
     line: Some(DeployLine {
-      seats: if PlacedMachines::named(&data_root(), env).is_some() { 2 } else { 1 },
+      seats: placed.as_ref().map_or(1, |placed| placed.machines.len() + 1),
       ..DeployLine::under(&data_root())
     }),
     restart: Some(RestartTurn::under(&data_root())),
@@ -830,22 +962,20 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
   let no_check = ask.no_check;
   let suite = SuiteGate { repo, hook: &hook };
   let here: &dyn Gate = if no_check { &Passed } else { &suite };
-  // The gate and the release build go to the first machine the settings name.
-  let placed = match PlacedMachines::named(&data_root(), env).transpose() {
-    Ok(placed) => placed.and_then(|placed| {
-      let here_in_order = placed.order.contains(&Ordered::Here);
-
-      placed.machines.into_iter().next().map(|machine| PlacedGate {
+  let placed = placed.map(|placed| {
+    let here_in_order = placed.order.contains(&Ordered::Here);
+    let machines = placed
+      .machines
+      .into_iter()
+      .map(|machine| PlacedGate {
         machine,
         repository: repo.name(),
-        here,
-        checked: !no_check,
         brings_testbed: brings_testbed(env),
-        here_in_order,
       })
-    }),
-    Err(why) => return refused(&why),
-  };
+      .collect();
+
+    PlacedGates::new(machines, here, !no_check, here_in_order)
+  });
   let gate: &dyn Gate = placed.as_ref().map_or(here, |placed| placed);
   let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
     Ok(runtime) => runtime,

@@ -366,6 +366,8 @@ broke_passed_on = "testbed: the connection to {machine} broke under the run; it 
 # (docs/deploy.md, 「A connection that breaks under the placed machine」): {machine} the machine, {work} `gate` or
 # `build`, {said} what broke.
 here_instead = "testbed: {machine} broke under the deployment's {work} ({said}); the {work} runs here, as the order names this machine"
+# The same where another placed machine is left to take the work.
+moved_on = "testbed: {machine} broke under the deployment's {work} ({said}); the next placed machine takes it"
 # The event the first run that finds the placed machine not answering sends (docs/boundary.md, 「Events」),
 # {machine} the machine.
 unreachable_event = "the placed machine {machine} does not answer, so the runs placed there pass on down the order until it does"

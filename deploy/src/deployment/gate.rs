@@ -182,6 +182,8 @@ pub struct BuildAsk<'a> {
   pub profile: &'a str,
   pub binaries: &'a [String],
   pub built: &'a Path,
+  /// The labels of the gate's machines no build is asked of (docs/deploy.md, 「Where a deployment runs」).
+  pub skipped: &'a [String],
   /// The deployed version the build compiles in, handed it as the policy's variable.
   pub version: &'a str,
 }
@@ -195,7 +197,7 @@ pub enum GateFault {
   Broken(String),
 }
 
-/// The units a live release marks for the placed machine, asked of the gate: each by its unit name with the
+/// The units a live release marks for the placed machines, asked of the gate: each by its unit name with the
 /// release's text of it, and the timers to start there (docs/deploy.md, 「The unit links」).
 pub struct LaidUnits<'a> {
   pub units: &'a [(String, String)],
@@ -203,32 +205,40 @@ pub struct LaidUnits<'a> {
 }
 
 /// The gate a deployment passes before anything changes: the declared static check and the suite; and the
-/// Cargo release build and the units marked for it, where the gate's machine is another.
+/// Cargo release build and the units marked for them, where the gate has other machines.
 pub trait Gate {
   fn pass(&self, ask: &GateAsk<'_>) -> GateOutcome;
 
-  /// The Cargo release build run elsewhere, its binaries brought into the directory asked, or none where
-  /// the build runs here.
-  fn build(&self, _: &BuildAsk<'_>) -> Option<Result<(), GateFault>> {
+  /// The seat of the deployment line the run holds, which says the machine the gate's work goes to first
+  /// (docs/deploy.md, 「The deployment line」).
+  fn start_at(&self, _seat: usize) {}
+
+  /// The labels of the machines the gate's work may go to, in the settings' order; none where it runs here.
+  fn machines(&self) -> Vec<String> {
+    Vec::new()
+  }
+
+  /// The Cargo release build run elsewhere, its binaries brought into the directory asked, answered with the
+  /// label of the machine that built them; none where the build runs here.
+  fn build(&self, _: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
     None
   }
 
-  /// The units laid on the gate's machine and its timers started there: that machine's label, with what
-  /// it said where they were not; none where the gate's machine is this one.
-  fn lay_units(&self, _: &LaidUnits<'_>) -> Option<(String, Result<(), String>)> {
-    None
+  /// The units laid on each of the gate's machines and their timers started there: each machine's label, with
+  /// what it said where they were not.
+  fn lay_units(&self, _: &LaidUnits<'_>) -> Vec<(String, Result<(), String>)> {
+    Vec::new()
   }
 
-  /// The testbed the gate's machine runs brought to a live release that carries one, which must then name
-  /// `commit` as the release it was built from (docs/deploy.md, 「Where a deployment runs」): that machine's
+  /// The testbed each of the gate's machines runs brought to a live release that carries one, which must then
+  /// name `commit` as the release it was built from (docs/deploy.md, 「Where a deployment runs」): each machine's
   /// label, with the files written there, or what it answered where the testbed there was not brought to it;
-  /// none where the gate's machine is this one, the caller keeps it as it stands, or the release carries no
-  /// testbed.
-  fn bring_testbed(&self, _release: &Path, _commit: &str) -> Option<(String, Result<Vec<String>, String>)> {
-    None
+  /// none for a machine the caller keeps as it stands, or where the release carries no testbed.
+  fn bring_testbed(&self, _release: &Path, _commit: &str) -> Vec<(String, Result<Vec<String>, String>)> {
+    Vec::new()
   }
 
-  /// The gate that runs this machine's work, for a deployment holding a further seat of the line (docs/deploy.md,
+  /// The gate that runs this machine's work, for a deployment holding this machine's seat of the line (docs/deploy.md,
   /// 「The deployment line」); none where this gate's work is this machine's already.
   fn here(&self) -> Option<&dyn Gate> {
     None
@@ -244,8 +254,8 @@ pub trait Gate {
   }
 }
 
-/// A deployment's gate on a further seat of the line: its check, its build and its dependents' suites run by the
-/// work gate, on this machine; the units and the testbed of the placed machine still laid by the placed gate.
+/// A deployment's gate on this machine's seat of the line: its check, its build and its dependents' suites run by the
+/// work gate, on this machine; the units and the testbed of the placed machines still laid by the placed gate.
 pub struct HereWork<'a> {
   pub work: &'a dyn Gate,
   pub rest: &'a dyn Gate,
@@ -256,15 +266,20 @@ impl Gate for HereWork<'_> {
     self.work.pass(ask)
   }
 
-  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<(), GateFault>> {
+  // The machines whose builds the run keeps marks of, though this seat builds here.
+  fn machines(&self) -> Vec<String> {
+    self.rest.machines()
+  }
+
+  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
     self.work.build(ask)
   }
 
-  fn lay_units(&self, laid: &LaidUnits<'_>) -> Option<(String, Result<(), String>)> {
+  fn lay_units(&self, laid: &LaidUnits<'_>) -> Vec<(String, Result<(), String>)> {
     self.rest.lay_units(laid)
   }
 
-  fn bring_testbed(&self, release: &Path, commit: &str) -> Option<(String, Result<Vec<String>, String>)> {
+  fn bring_testbed(&self, release: &Path, commit: &str) -> Vec<(String, Result<Vec<String>, String>)> {
     self.rest.bring_testbed(release, commit)
   }
 

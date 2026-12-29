@@ -8,6 +8,7 @@
 //! check and run, which the binary answers so this crate stands on no other crate of the testbed; and the
 //! commands it runs, the service manager's among them, so a test drives a whole deployment with stand-ins.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -229,7 +230,6 @@ struct Laying<'a> {
   places: DeployPlaces,
   ask: &'a DeployAsk,
   hands: &'a dyn DeployHands,
-  gate: &'a dyn Gate,
   hook: &'a Hook,
   progress: Option<DeployRun>,
   commit: String,
@@ -661,7 +661,7 @@ impl<'a> Laying<'a> {
   // The release built in the build tree at the commit: the Cargo release build where the commit has a Cargo
   // workspace, the declared build steps, the binaries placed, and `bin/built-from` written last. The
   // binaries whose bytes differ from the live release's; the line saying what failed where a step did.
-  fn build(&self, release: &Path, live: Option<&Path>) -> Result<Vec<String>, String> {
+  fn build(&self, gate: &dyn Gate, release: &Path, live: Option<&Path>) -> Result<Vec<String>, String> {
     let said = &DEPLOY.run;
     let places = &self.places;
     let build = &self.repo.declaration.build;
@@ -713,6 +713,13 @@ impl<'a> Laying<'a> {
 
     if cargo {
       let step = OwnStep::CargoRelease.name();
+      // A machine whose last build of this repository asked for a newer C library than this machine's, which this
+      // machine still has, is asked for none; with every one of them so, the build runs here from the start.
+      let has = self.ask.c_library.clone().unwrap_or_else(machine_glibc);
+      let machines = gate.machines();
+      let marked = built_here(&self.places.deploy_root, &has, &machines);
+      let skipped: Vec<String> = marked.keys().cloned().collect();
+      let all_marked = !machines.is_empty() && machines.iter().all(|machine| marked.contains_key(machine));
       let ask = BuildAsk {
         root: &self.repo.root,
         commit: &self.commit,
@@ -720,25 +727,27 @@ impl<'a> Laying<'a> {
         profile,
         binaries: &binaries,
         built: &built,
+        skipped: &skipped,
         version: &self.version,
       };
-      // A repository whose last build on the placed machine asked for a newer C library than this machine's,
-      // which this machine still has, is built here from the start rather than built there to be thrown away.
-      let has = self.ask.c_library.clone().unwrap_or_else(machine_glibc);
-      let kept_here = built_here(&self.places.deploy_root, &has);
-      let (elsewhere, tries) = match &kept_here {
-        Some(_) => (None, 0),
-        None => self.tried(
+      let (elsewhere, tries) = if all_marked {
+        (None, 0)
+      } else {
+        self.tried(
           step,
-          || self.gate.build(&ask),
+          || gate.build(&ask),
           |built| match built {
             Some(Err(GateFault::Broken(said))) => Some(said.clone()),
             _ => None,
           },
-        ),
+        )
       };
 
-      if let Some(named) = &kept_here {
+      if all_marked {
+        let mut named: Vec<&str> = marked.values().flatten().map(String::as_str).collect();
+
+        named.sort_unstable();
+        named.dedup();
         self.say(&fill_marks(
           &DEPLOY.run.built_here_again,
           &[("binaries", &named.join(", ")), ("has", &has)],
@@ -746,7 +755,7 @@ impl<'a> Laying<'a> {
       }
 
       let here = match elsewhere {
-        Some(Ok(())) => self.built_above_c_library(&binaries, &built),
+        Some(Ok(machine)) => self.built_above_c_library(&machines, &machine, &binaries, &built),
         Some(Err(GateFault::Failed {
           code: Some(code),
           said: why,
@@ -824,15 +833,25 @@ impl<'a> Laying<'a> {
     Ok(changed)
   }
 
-  // Whether binaries the placed machine built ask the C library for more than the machine the release runs on
-  // has, said on a line and taken out of `built` so the build here makes them afresh rather than reading them as
-  // already built (docs/deploy.md, 「Where a deployment runs」).
-  fn built_above_c_library(&self, binaries: &[String], built: &Path) -> bool {
+  // Whether binaries a placed machine built ask the C library for more than the machine the release runs on
+  // has, said on a line, kept against that machine and taken out of `built` so the build here makes them afresh
+  // rather than reading them as already built (docs/deploy.md, 「Where a deployment runs」).
+  fn built_above_c_library(
+    &self,
+    machines: &[String],
+    machine: &str,
+    binaries: &[String],
+    built: &Path,
+  ) -> bool {
     let has = self.ask.c_library.clone().unwrap_or_else(machine_glibc);
     let above = above_c_library(binaries, built, &has);
 
+    let root = &self.places.deploy_root;
+    let mut marked = built_here(root, &has, machines);
+
     if above.is_empty() {
-      forget_built_here(&self.places.deploy_root);
+      marked.remove(machine);
+      write_built_here(root, &has, marked);
 
       return false;
     }
@@ -844,9 +863,10 @@ impl<'a> Laying<'a> {
 
     self.say(&fill_marks(
       &DEPLOY.run.built_above_c_library,
-      &[("binaries", &named.join(", ")), ("has", &has)],
+      &[("machine", machine), ("binaries", &named.join(", ")), ("has", &has)],
     ));
-    keep_built_here(&self.places.deploy_root, &has, &named);
+    marked.insert(machine.to_owned(), named);
+    write_built_here(root, &has, marked);
 
     for (binary, _) in &above {
       let _ = std::fs::remove_file(built.join(binary));
@@ -1278,7 +1298,6 @@ async fn laid(
     places: places.clone(),
     ask,
     hands,
-    gate,
     hook,
     progress: None,
     commit: String::new(),
@@ -1632,7 +1651,9 @@ async fn laid(
 
   let _root_turn = root_turn;
 
-  // A deployment holding a further seat of the line runs its gate's work on this machine.
+  // The seat says where the gate's work goes: to its machine first, or here on this machine's own.
+  gate.start_at(line.as_ref().map_or(0, |held| held.seat));
+
   let split;
   let gate: &dyn Gate = match (line.as_ref().is_some_and(|held| held.here), gate.here()) {
     (true, Some(work)) => {
@@ -1764,40 +1785,58 @@ async fn laid(
   }
 }
 
-// Where a deploy root keeps that its repository's last release build on the placed machine asked for a newer C
-// library than this machine's, with this machine's library then and the binaries that asked (docs/deploy.md,
-// 「Where a deployment runs」).
+// Where a deploy root keeps the machines whose last release build of its repository asked for a newer C library
+// than this machine's, with this machine's library then and the binaries that asked (docs/deploy.md, 「Where a
+// deployment runs」).
 const BUILT_HERE_FILE: &str = "deploy-built-here.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BuiltHere {
   c_library: String,
+  // What a record naming no machine holds, which was written of the first of them.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   binaries: Vec<String>,
+  #[serde(default)]
+  machines: BTreeMap<String, Vec<String>>,
 }
 
-// The binaries that asked, where the deploy root keeps that the last build on the placed machine asked for a newer
-// C library than `has`, the library this machine still has; none where it keeps nothing, or kept it under another.
-fn built_here(deploy_root: &Path, has: &str) -> Option<Vec<String>> {
-  let text = std::fs::read_to_string(deploy_root.join(BUILT_HERE_FILE)).ok()?;
-  let kept: BuiltHere = serde_json::from_str(&text).ok()?;
+// The marked machines with the binaries that asked, as kept under `has`, the library this machine still has; none
+// where the deploy root keeps nothing, or kept it under another.
+fn built_here(deploy_root: &Path, has: &str, machines: &[String]) -> BTreeMap<String, Vec<String>> {
+  let kept: Option<BuiltHere> = std::fs::read_to_string(deploy_root.join(BUILT_HERE_FILE))
+    .ok()
+    .and_then(|text| serde_json::from_str(&text).ok());
+  let Some(kept) = kept.filter(|kept| kept.c_library == has) else {
+    return BTreeMap::new();
+  };
+  let mut marked = kept.machines;
 
-  (kept.c_library == has).then_some(kept.binaries)
+  if let Some(first) = machines.first()
+    && !kept.binaries.is_empty()
+  {
+    marked.entry(first.clone()).or_insert(kept.binaries);
+  }
+
+  marked
 }
 
-// Kept, so the next deployment builds here from the start; a write that fails costs only the next build's trip.
-fn keep_built_here(deploy_root: &Path, has: &str, binaries: &[String]) {
+// The marks kept, or the file taken away where none is left; a write that fails costs only the next build's trip.
+fn write_built_here(deploy_root: &Path, has: &str, marked: BTreeMap<String, Vec<String>>) {
+  let file = deploy_root.join(BUILT_HERE_FILE);
+
+  if marked.is_empty() {
+    let _ = std::fs::remove_file(file);
+    return;
+  }
+
   let kept = BuiltHere {
     c_library: has.to_owned(),
-    binaries: binaries.to_vec(),
+    binaries: Vec::new(),
+    machines: marked,
   };
 
   if let Ok(text) = serde_json::to_string(&kept) {
-    let _ = std::fs::write(deploy_root.join(BUILT_HERE_FILE), text);
+    let _ = std::fs::write(file, text);
   }
-}
-
-// Forgotten once a build on the placed machine was used as it came.
-fn forget_built_here(deploy_root: &Path) {
-  let _ = std::fs::remove_file(deploy_root.join(BUILT_HERE_FILE));
 }

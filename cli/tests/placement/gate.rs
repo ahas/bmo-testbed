@@ -1,14 +1,15 @@
 //! The deployment's gate and build on the placed machine: the deployed commit judged, a failed suite's log brought
 //! here, and `broken` answered for a machine out of reach or a connection that breaks, whether or not the work
 //! began there. A dirty working checkout is left out of the judgement, and the work comes here where the order
-//! names this machine and the placed one is away.
+//! names this machine and the placed one is away. Of two machines and more, the one that is away or breaks passes
+//! the work to the next, and one that is busy is gone to after the others.
 
 use super::*;
 
 // A deployment's gate on the placed machine whose `ssh` drops the first `drops` runs there, its testbed this
 // binary, over a checkout whose static check is one step that passes; its order names the placed machine alone,
 // so broken work is tried there again rather than coming here.
-fn dropping_gate(dir: &Path, drops: usize) -> PlacedGate<'static> {
+fn dropping_gate(dir: &Path, drops: usize) -> PlacedGates<'static> {
   let mut machine = released(dir, None, None);
   let ssh = dir.join("ssh");
 
@@ -27,7 +28,7 @@ fn dropping_gate(dir: &Path, drops: usize) -> PlacedGate<'static> {
 }
 
 // The gate asked of the scene's checkout at its `HEAD`, its suite left out.
-fn passed_at(gate: &PlacedGate<'_>, dir: &Path) -> bmo_testbed_deploy::deployment::GateOutcome {
+fn passed_at(gate: &PlacedGates<'_>, dir: &Path) -> bmo_testbed_deploy::deployment::GateOutcome {
   let repo = dir.join("repo");
   let commit = git(&repo, &["rev-parse", "HEAD"]);
 
@@ -120,7 +121,7 @@ exec {real} "$@"
     ),
     &wrapper,
   );
-  gate.machine.settings.testbed = wrapper.to_string_lossy().into_owned();
+  gate.machines[0].machine.settings.testbed = wrapper.to_string_lossy().into_owned();
 
   let commit = git(&repo, &["rev-parse", "HEAD"]);
   let outcome = gate.pass(&GateAsk {
@@ -186,7 +187,7 @@ fn a_deployment_s_work_comes_here_where_the_order_names_this_machine_and_its_pla
 
   install("#!/bin/sh\necho 'no agent named stand is attached' >&2\nexit 255\n", &refusing);
   gate.here_in_order = true;
-  gate.machine.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
+  gate.machines[0].machine.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
 
   let judged = passed_at(&gate, &dir);
 
@@ -199,6 +200,7 @@ fn a_deployment_s_work_comes_here_where_the_order_names_this_machine_and_its_pla
     profile: "release",
     binaries: &[],
     built: &dir.join("built"),
+    skipped: &[],
     version: "1.0.0-0.nightly.20261125",
   });
 
@@ -214,7 +216,7 @@ fn a_machine_out_of_reach_answers_broken_whether_or_not_begun_there_and_nothing_
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let refusing = dir.join("refusing-ssh");
   let broke = fill_marks(&LANES.placed.broke, &[("machine", "machine-2")]);
-  let build = |gate: &PlacedGate<'_>, at: &Path| {
+  let build = |gate: &PlacedGates<'_>, at: &Path| {
     let repo = at.join("repo");
 
     gate.build(&BuildAsk {
@@ -224,6 +226,7 @@ fn a_machine_out_of_reach_answers_broken_whether_or_not_begun_there_and_nothing_
       profile: "release",
       binaries: &[],
       built: &at.join("built"),
+      skipped: &[],
       version: "1.0.0-0.nightly.20261125",
     })
   };
@@ -235,7 +238,7 @@ fn a_machine_out_of_reach_answers_broken_whether_or_not_begun_there_and_nothing_
 
   let mut fresh = dropping_gate(&fresh_at, 0);
 
-  fresh.machine.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
+  fresh.machines[0].machine.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
 
   let unreached_fresh = passed_at(&fresh, &fresh_at);
 
@@ -247,7 +250,7 @@ fn a_machine_out_of_reach_answers_broken_whether_or_not_begun_there_and_nothing_
 
   assert!(passed_at(&begun, &begun_at).passed);
 
-  begun.machine.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
+  begun.machines[0].machine.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
 
   let unreached = passed_at(&begun, &begun_at);
 
@@ -282,7 +285,7 @@ exec {real} "$@"
     ),
     &wrapper,
   );
-  gate.machine.settings.testbed = wrapper.to_string_lossy().into_owned();
+  gate.machines[0].machine.settings.testbed = wrapper.to_string_lossy().into_owned();
 
   let commit = git(&repo, &["rev-parse", "HEAD"]);
   let outcome = gate.pass(&GateAsk {
@@ -304,4 +307,192 @@ exec {real} "$@"
 
   assert!(!outcome.passed, "{outcome:?}");
   assert!(outcome.reason.starts_with(&failed), "{}", outcome.reason);
+}
+
+// A machine labelled `label` in a directory of its own under `dir`, its testbed this binary and its `ssh`
+// dropping the first `drops` runs there, asking no free disk.
+fn far_machine(dir: &Path, label: &str, drops: usize) -> MachinePlacement {
+  let own = dir.join(label);
+
+  std::fs::create_dir_all(&own).unwrap();
+
+  let mut machine = released(&own, None, None);
+  let ssh = own.join("ssh");
+
+  install(&dropping_ssh(&own, drops), &ssh);
+  machine.settings.machine = Some(label.to_owned());
+  machine.settings.ssh = vec![ssh.to_string_lossy().into_owned()];
+  machine.settings.testbed = env!("CARGO_BIN_EXE_bmo-testbed").to_owned();
+  machine.settings.disk_free_gigabytes = Some(0.0);
+  machine
+}
+
+// The machine's `ssh` made one that reaches nothing and marks that it was asked.
+fn away(machine: &mut MachinePlacement, dir: &Path) {
+  let ssh = dir.join(format!("{}-away", machine.settings.label()));
+  let asked = asked_mark(dir, machine.settings.label());
+
+  install(
+    &format!("#!/bin/sh\ntouch '{}'\necho 'no route' >&2\nexit 255\n", asked.display()),
+    &ssh,
+  );
+  machine.settings.ssh = vec![ssh.to_string_lossy().into_owned()];
+}
+
+fn asked_mark(dir: &Path, label: &str) -> PathBuf {
+  dir.join(format!("{label}-asked"))
+}
+
+// The gate on these machines over a checkout of one static check, its order naming them alone.
+fn gate_over(dir: &Path, check: &str, machines: Vec<MachinePlacement>) -> PlacedGates<'static> {
+  checkout(
+    &dir.join("repo"),
+    &format!("testbed = 0\n\n[[check.step]]\nid = \"step\"\ncommand = \"{check}\"\n"),
+  );
+
+  let mut gate = gates(machines, false);
+
+  gate.here_in_order = false;
+  gate
+}
+
+fn judged_on(outcome: &bmo_testbed_deploy::deployment::GateOutcome) -> Option<&str> {
+  outcome.footing.as_ref().and_then(|footing| footing.machine.as_deref())
+}
+
+// The build of the scene's checkout, which holds no Cargo workspace, so a machine that is asked it fails it.
+fn built_of(gate: &PlacedGates<'_>, dir: &Path, skipped: &[String]) -> Option<Result<String, GateFault>> {
+  let repo = dir.join("repo");
+
+  gate.build(&BuildAsk {
+    root: &repo,
+    commit: &git(&repo, &["rev-parse", "HEAD"]),
+    tree: &repo,
+    profile: "release",
+    binaries: &[],
+    built: &dir.join("built"),
+    skipped,
+    version: "1.0.0-0.nightly.20261125",
+  })
+}
+
+fn failed_on(built: &Option<Result<String, GateFault>>, label: &str) -> bool {
+  matches!(built, Some(Err(GateFault::Failed { said, .. })) if said.contains(label))
+}
+
+// "a machine that does not answer or whose connection breaks passes the work to the next, which starts it over ...
+// the build starts on the machine that passed the gate", of two machines and of five
+#[test]
+fn a_gate_passes_from_the_machines_away_to_the_next_and_the_build_starts_where_it_passed() {
+  for count in [2, 5] {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(dir.path()).unwrap();
+    let labels: Vec<String> = (2..2 + count).map(|number| format!("machine-{number}")).collect();
+    let last = labels.last().unwrap();
+    let mut machines: Vec<MachinePlacement> =
+      labels.iter().map(|label| far_machine(&dir, label, 0)).collect();
+
+    for machine in &mut machines[..count - 1] {
+      away(machine, &dir);
+    }
+
+    let gate = gate_over(&dir, "true", machines);
+    let judged = passed_at(&gate, &dir);
+
+    assert!(judged.passed && !judged.broken, "{judged:?}");
+    assert_eq!(judged_on(&judged), Some(last.as_str()));
+
+    std::fs::remove_file(asked_mark(&dir, "machine-2")).unwrap();
+
+    let built = built_of(&gate, &dir, &[]);
+
+    assert!(failed_on(&built, last), "{built:?}");
+    assert!(!asked_mark(&dir, "machine-2").exists(), "the build went back to a machine passed over");
+  }
+}
+
+// "the connection breaks under it": the check the first machine's connection drops under passes on the second.
+#[test]
+fn a_gate_the_connection_breaks_under_starts_over_on_the_next_machine() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let machines =
+    vec![far_machine(&dir, "machine-2", usize::from(u8::MAX)), far_machine(&dir, "machine-3", 0)];
+  let judged = passed_at(&gate_over(&dir, "true", machines), &dir);
+
+  assert!(judged.passed && !judged.broken, "{judged:?}");
+  assert_eq!(judged_on(&judged), Some("machine-3"));
+  assert_eq!(judged.steps.len(), 1);
+}
+
+// "a check, suite or build that fails there is not passed on"
+#[test]
+fn a_check_that_fails_on_a_machine_is_asked_of_no_other() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut second = far_machine(&dir, "machine-3", 0);
+
+  away(&mut second, &dir);
+
+  let judged = passed_at(&gate_over(&dir, "false", vec![far_machine(&dir, "machine-2", 0), second]), &dir);
+
+  assert!(!judged.passed && !judged.broken, "{judged:?}");
+  assert!(!asked_mark(&dir, "machine-3").exists());
+}
+
+// "A busy machine, or one short of disk, is put behind the others and then taken as it stands"
+#[test]
+fn a_loaded_machine_is_gone_to_only_after_the_others() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let loaded = |label: &str| {
+    let mut machine = far_machine(&dir, label, 0);
+    let wrapper = dir.join(format!("{label}-testbed"));
+
+    install(
+      &format!(
+        "#!/bin/sh\nif [ \"$1 $2\" = 'status --free' ]; then echo loaded; exit {LOADED_EXIT_CODE}; fi\nexec {} \
+         \"$@\"\n",
+        env!("CARGO_BIN_EXE_bmo-testbed")
+      ),
+      &wrapper,
+    );
+    machine.settings.testbed = wrapper.to_string_lossy().into_owned();
+    machine
+  };
+  let one_loaded = vec![loaded("machine-2"), far_machine(&dir, "machine-3", 0)];
+
+  assert_eq!(judged_on(&passed_at(&gate_over(&dir, "true", one_loaded), &dir)), Some("machine-3"));
+
+  let gate = gates(vec![loaded("machine-4"), loaded("machine-5")], false);
+
+  assert_eq!(judged_on(&passed_at(&gate, &dir)), Some("machine-4"));
+}
+
+// "Where every one broke ... answers broken"; "no build is asked of" a machine skipped
+#[test]
+fn every_machine_away_answers_broken_naming_each_and_a_skipped_one_is_asked_no_build() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let machines = vec![far_machine(&dir, "machine-2", 0), far_machine(&dir, "machine-3", 0)];
+  let gate = gate_over(&dir, "true", machines);
+  let built = built_of(&gate, &dir, &["machine-2".to_owned()]);
+
+  assert!(failed_on(&built, "machine-3"), "{built:?}");
+
+  let mut machines = vec![far_machine(&dir, "machine-4", 0), far_machine(&dir, "machine-5", 0)];
+
+  for machine in &mut machines {
+    away(machine, &dir);
+  }
+
+  let mut gate = gates(machines, false);
+
+  gate.here_in_order = false;
+
+  let judged = passed_at(&gate, &dir);
+  let broke = fill_marks(&LANES.placed.broke, &[("machine", "machine-4, machine-5")]);
+
+  assert!(!judged.passed && judged.broken, "{judged:?}");
+  assert_eq!(judged.reason, broke);
 }

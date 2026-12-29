@@ -122,7 +122,7 @@ deploying = "deploying {commit}: {subject}"
 # {ahead} how many deployments stand ahead, {holder} the one holding the line, or `line_nobody`.
 line_waiting = "waiting for the deployment line ({seconds}s so far): {ahead} ahead, held by {holder}"
 line_taken = "the deployment line's turn came after {seconds}s"
-line_here = "a further seat of the line: the gate and the build run on this machine"
+line_here = "this machine's own seat of the line: the gate and the build run here"
 line_bound = "waited {minutes} minutes for the deployment line, its bound; going on beside {holder}"
 line_nobody = "nobody"
 # The deploy root's turn (docs/deploy.md, 「The deployment line」): {seconds} how long it waited, {holder} the
@@ -231,10 +231,11 @@ metadata_failed = "the Cargo workspace's binaries could not be read: {why}; ever
 target_unmarked = "the build tree's target directory {target} could not be marked as the release build's own: {why}; every service is untouched"
 place_failed = "the binaries could not be placed into the release: {why}; every service is untouched"
 placed = "placed {count} binaries; changed: {changed}"
-# Binaries built on the placed machine that ask the C library for more than the machine they run on has.
-built_above_c_library = "built on the placed machine, {binaries} ask for a newer C library than this machine's glibc {has}, so the release build runs here"
-# A repository whose last build there asked for a newer C library than this machine's, which it still has.
-built_here_again = "the placed machine's last release build of this repository, {binaries}, asked for a newer C library than this machine's glibc {has}, so the release build runs here from the start"
+# Binaries built on a placed machine that ask the C library for more than the machine they run on has:
+# {machine} the machine that built them.
+built_above_c_library = "built on the placed machine {machine}, {binaries} ask for a newer C library than this machine's glibc {has}, so the release build runs here"
+# A repository whose last build on each placed machine asked for a newer C library than this machine's, which it still has.
+built_here_again = "every placed machine's last release build of this repository, {binaries}, asked for a newer C library than this machine's glibc {has}, so the release build runs here from the start"
 before_failed = "the step {step} before the flip failed (exit {code}): {said}; nothing was flipped"
 unrecorded = "the deployment record could not be written: {why}; nothing was flipped"
 recorded = "recorded in {path}"

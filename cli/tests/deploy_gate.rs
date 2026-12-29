@@ -446,3 +446,51 @@ fn deployments_asked_at_once_pass_their_gates_one_after_the_other_and_each_ends_
     assert_eq!(pair[1], format!("ends {name}"), "{lines:?}");
   }
 }
+
+// "from the machine of the line's seat on, a machine that does not answer ... passes the work to the next": the
+// settings name two machines and no place in the order for this one, so the deployment goes live only through the
+// second.
+#[test]
+fn a_deployment_whose_first_placed_machine_is_off_passes_its_gate_on_the_second() {
+  let scene = Scene::new("[[check.step]]\nid = \"passes\"\ncommand = \"true\"\n");
+  let dir = scene.dir.path();
+  let (off, on) = (dir.join("off-ssh"), dir.join("on-ssh"));
+
+  install("#!/bin/sh\necho 'no route to stand' >&2\nexit 255\n", &off);
+  install(
+    &format!(
+      "#!/bin/sh\nwhile [ \"$1\" = -o ]; do shift 2; done\nshift\nmkdir -p '{far}/data'\n\
+       export HOME='{far}' BMO_DATA_DIR='{far}/data' XDG_RUNTIME_DIR='{far}/data' BMO_TESTBED_LOADED_PERCENT=1000000\n\
+       unset BMO_TESTBED_HELD BMO_TESTBED_PLACEMENT BMO_DEPLOY_UNIT\nexec sh -c \"$*\"\n",
+      far = dir.join("far-home").display()
+    ),
+    &on,
+  );
+  std::fs::create_dir_all(scene.data.join("env")).unwrap();
+
+  let machine = |label: &str, ssh: &Path| {
+    format!(
+      "[[machines]]\nmachine = \"{label}\"\ndestination = \"stand\"\nssh = [\"{ssh}\"]\n\
+       bench = \"{bench}\"\ndeploy_bench = \"{bench}\"\ncargo_target = \"{bench}\"\ntestbed = \"{testbed}\"\n",
+      ssh = ssh.display(),
+      bench = dir.join(label).display(),
+      testbed = env!("CARGO_BIN_EXE_bmo-testbed"),
+    )
+  };
+
+  std::fs::write(
+    scene.data.join("env/placement.toml"),
+    format!(
+      "order = [\"machine-2\", \"machine-3\"]\n\n{}\n{}",
+      machine("machine-2", &off),
+      machine("machine-3", &on)
+    ),
+  )
+  .unwrap();
+
+  let done = scene.run();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(scene.deployed(), "{}", done.err);
+  assert!(dir.join("machine-3").exists(), "{}", done.err);
+}

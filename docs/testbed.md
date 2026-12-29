@@ -658,9 +658,10 @@ flowchart TD
   The folder a run is sent from is one the copy carries, since a folder it leaves out keeps the run
   here (above); a bench that holds no such folder all the same runs nothing and says so on a line
   naming the folder (`docs/boundary.md`, 「`placed`」).
-- **A deployment's gate and its Cargo release build go to the machine of the line's seat it holds:** the
-  placed machine for the first seat, this machine for the further one (`docs/deploy.md`, 「The deployment
-  line」), whatever the order says. A release build whose binaries ask for a newer C library than this
+- **A deployment's gate and its Cargo release build go first to the machine of the line's seat it holds:** a
+  placed machine for each seat the settings write one for, this machine for the last (`docs/deploy.md`, 「The
+  deployment line」), whatever the order says; a placed machine that is away passes them to the next
+  (`docs/deploy.md`, 「Where a deployment runs」). A release build whose binaries ask for a newer C library than this
   machine's runs here again (`docs/deploy.md`, 「Where a deployment runs」).
 - **A caller keeps its place in the line there:** one standing at the front (「The front of the line」) or
   next (「Next after the front」) here stands the same on the placed machine, the line run there carrying

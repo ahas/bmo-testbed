@@ -260,8 +260,8 @@
   - `retire`: a unit that goes; once the `bot` service has come up, it is stopped,
     disabled and unlinked, a timer's service with it.
 - **A unit the placed machine keeps as well says so by a second line,** `X-BMO-Placed=` and its mark,
-  beside its deploy mark. Where the settings name a placed machine (「Where a deployment runs」), every
-  deployment lays these units there once it is live (「What the deploy run does, in order」):
+  beside its deploy mark. Where the settings name placed machines (「Where a deployment runs」), every
+  deployment lays these units on each of them, all at once, once it is live (「What the deploy run does, in order」):
   - `timer`: a timer, with the service of its own name beside it, laid, the timer enabled and started
     there;
   - `link`: a service or a slice, laid and nothing more.
@@ -324,8 +324,14 @@
 - **What runs inside a deployment's unit runs where it is,** but for the gate and the Cargo release
   build: the unit is started with `BMO_DEPLOY_UNIT` naming it, and every process in it inherits the
   variable.
-- **The gate and the Cargo release build go to the placed machine** where the machine's settings name
-  one (`docs/boundary.md`, 「Placement」, 「The placed machine」). The deployment benches the commit
+- **The gate and the Cargo release build go to a placed machine** where the machine's settings name
+  any (`docs/boundary.md`, 「Placement」, 「The placed machine」), whatever the orders say: first to the one
+  of the deployment's seat of the line (「The deployment line」), and the build first to the one that passed
+  the gate. A machine that does not answer, or whose connection breaks under the work, passes it to the
+  next in the settings' order, which starts it over. While another is left to take it, a machine that is
+  loaded or short of disk is put behind the others, and is then taken as it stands. A check, suite or build
+  that fails is passed to no other machine, and neither is a bench that cannot be made ready while its
+  machine answers. The deployment benches the commit
   there, each repository holding an outside tree with it at its main head (「The releases」), pushed
   and checked out as the bench itself is, never copied from a working tree, in a bench of the repository's own that no
   run and no other repository's deployment copies into, one bench for the repository whichever of its
@@ -338,20 +344,22 @@
   back is read for the newest GNU C library symbol version it asks for, and where any asks for one newer than
   this machine's C library, the deployment names them and that version on a line, takes them out of its build
   directory and runs the Cargo release build here, the gate's verdict standing as the placed machine gave it.
-  The deploy root keeps that it did, in `deploy-built-here.json`, with this machine's C library and the binaries
-  named; while this machine has that library still, the repository's next deployment runs its release build here
-  from the start and asks the placed machine for none, saying so on a line, and a build the placed machine makes
-  that runs here as it came lets the mark go.
+  The deploy root keeps that it did, in `deploy-built-here.json`, against the machine that built them, with this
+  machine's C library and the binaries named; while this machine has that library still, the repository's next
+  deployments ask that machine for no build, and with every machine so kept they run the release build here from
+  the start, saying so on a line. A build a machine makes that runs here as it came lets its mark go. A record
+  naming no machine is read as the first machine's.
   The declared `[build]` steps, which write into the release and read the data
   root, run where the deployment runs, as does everything after the build. **The gate and the build never
-  run on this machine where the settings name a placed machine, unless that machine breaks under them or
-  its build asks for a newer C library than this machine's (above):** a
-  placed machine that cannot be reached, before the deployment has begun there or after, hands the work to
-  this machine where the placement order names it, and is otherwise waited for and the work tried again
+  run on this machine where the settings name placed machines, unless the deployment holds this machine's
+  seat of the line, every placed machine breaks under them or their builds ask for a newer C library than
+  this machine's (above):** where no placed machine can be reached, before the deployment has begun there or
+  after, the work comes to this machine where the placement order names it, and the machines are otherwise
+  waited for and the work tried again
   (「A connection that breaks under the placed machine」), the stage failing once the tries are spent; a
   bench that cannot be made ready while the machine answers fails the stage. The flaky tests a placed
   gate found stay in that machine's record, so the deployment reports none.
-- **The placed machine runs this machine's live testbed release, or nothing runs there.** Before the
+- **A placed machine runs this machine's live testbed release, or nothing runs there.** Before the
   bench is made ready, the commit that machine's testbed was built from is read and compared with the
   live testbed release's, the one the testbed's deploy tree names at that moment, since a testbed there
   of another release would judge the gate by other rules without saying so (`docs/boundary.md`, 「The
@@ -364,7 +372,7 @@
   placed machine left on another release, by a copy after the switch that did not take or by a machine
   away at that moment, is so brought to the live release by the next deployment of any repository, and by
   the next run placed there before it (`docs/testbed.md`, 「A run on another machine」).
-- **A deployment of the testbed brings the placed machine's testbed to its release** once it is live
+- **A deployment of the testbed brings every placed machine's testbed to its release,** all at once, once it is live
   (「What the deploy run does, in order」, step 15). A deployment is the testbed's where its release's
   `bin/` holds a file of the name the settings' `testbed` binary ends in. It reads the settings'
   `destination`, `ssh`, `machine` and `testbed`: over that `ssh` it copies the live release's binary
@@ -386,7 +394,7 @@
 - **A passed suite is looked for in each machine's own record,** since a record is per machine and a run
   placed elsewhere is written by the machine it ran on (`docs/boundary.md`, 「The record」). The
   deployment reads its own machine's record first, before the gate is asked or placed, which holds a
-  close's suite that ran here. Where that holds none and the gate stands on the placed machine, the gate
+  close's suite that ran here. Where that holds none and the gate stands on a placed machine, the gate
   asks that machine's record once its static check there has passed, through that testbed's `passed`
   verb in the bench, which holds a close's suite placed there. A placed machine whose testbed does not
   answer it with a run runs the suite.
@@ -421,12 +429,13 @@ flowchart TD
   U --> K[lets its deploy root's turn go]
 ```
 
-- **The deployment line has a seat for each machine that builds deployments:** one, and two where the
-  settings name a placed machine. Every deployment stands in it, the lock `deploy-line.lock` under the testbed
-  data root's `locks/` and `deploy-line-seat2.lock` beside it, the first to ask going first. A deployment on the
-  first seat passes its gate and its release build on the placed machine; one on the further seat passes them on
-  this machine, while the units and the testbed of the placed machine are still laid there. Each machine so
-  builds one deployment at a time, but for a release build the placed machine's C library sends here
+- **The deployment line has a seat for each machine that builds deployments:** one for this machine and
+  one for each placed machine the settings name. Every deployment stands in it, the lock `deploy-line.lock` under the testbed
+  data root's `locks/` and `deploy-line-seat2.lock` and on beside it, the first to ask going first. A deployment on
+  a placed machine's seat, counted as the settings write the machines, passes its gate and its release build
+  there first; one on the last seat, this machine's, passes them on this machine, while the units and the testbed
+  of the placed machines are still laid there. Each machine so builds one deployment at a time, but for work
+  another machine passed on and a release build a placed machine's C library sends here
   (「Where a deployment runs」).
 - **The verb and the hosted tool take any number of deployments at once.** Each call starts its own unit
   as before; the unit waits its turn in the line and ends with its own outcome, which its caller reads as
@@ -705,27 +714,25 @@ flowchart TD
 
 - **Each command there is first tried again by itself** where its connection is refused or breaks
   (`docs/boundary.md`, 「The placed machine」); what follows is for a connection those tries did not get back.
-- **A deployment's work on the placed machine is tried again where the connection breaks under it.** The
-  gate and the release build there run over that machine's `ssh`. The connection counts as broken where
+- **A deployment's work moves to the next placed machine where the connection breaks under it** (「Where a
+  deployment runs」), said on a line naming the machine and the work. The connection counts as broken where
   `ssh` ends with its own code, 255, where the read-back of the built binaries ends with its connection's
   code, whether or not the machine answers by then, or where a bench that could not be made ready or
-  binaries that could not be read back leave the machine not answering. The deployment then says so on a line naming the
-  machine, the work and the pause, waits the pause, and runs that work again from its bench: the whole
-  gate, or the build with its read-back.
+  binaries that could not be read back leave the machine not answering. A machine that does not answer at
+  all is passed over the same way.
+- **Where the placement order names this machine, work no placed machine did comes here:** the deployment
+  says so on a line naming the machines and the work, and runs that work here from its beginning: the whole
+  gate as this machine's own, or the build in this machine's build directory. Machines that are down never
+  hold a deployment.
+- **Where the order does not name this machine, the work is tried again.** One try in which every placed
+  machine broke or did not answer is one broken try: the deployment says so on a line naming the machines,
+  the work and the pause, waits the pause, and runs that work again from its bench, the whole gate or the
+  build with its read-back. Nothing moves to the machine the deployment runs on, since the order keeps the
+  machine that serves apart from the machines that check and build.
 - **The pause and the tries are the policy's:** a pause of sixty seconds between tries, and as many tries
   as half an hour of pauses holds, thirty-one, so a machine that drops away for a few minutes, or keeps
-  dropping away and coming back, is waited out, and one away for half an hour fails the stage.
-- **Where the placement order names this machine, the work comes here instead of waiting.** The order the
-  placed machine's settings keep (`docs/boundary.md`, 「The placed machine」) says where runs may go; a
-  deployment whose placed machine does not answer, or breaks under the gate or the build, says so on a line
-  naming the machine and the work, and runs that work here from its beginning: the whole gate as this
-  machine's own, or the build in this machine's build directory. A machine that is down never holds a
-  deployment.
-- **Where the order does not name this machine, a try waits for the placed machine.** A try that finds the
-  machine not answering is one more broken try, whether or not the deployment has begun there; nothing
-  moves to the machine the deployment runs on, since the order keeps the machine that serves apart from
-  the machine that checks and builds.
-- **Once the tries are spent, the stage fails naming the connection:** the machine and how many tries
+  dropping away and coming back, is waited out, and machines away for half an hour fail the stage.
+- **Once the tries are spent, the stage fails naming the connection:** the machines and how many tries
   running it broke on. No exit code stands in for it. The deployment's `deploy-failed` carries that
   reason, which is how the failure is told.
 - **A failure of the work's own is not tried again:** a check or a suite that fails, or a build that
@@ -993,20 +1000,20 @@ flowchart TD
    - **The gate reads the commit's committed trees.** On this machine it runs in the build tree, put at
      the commit with the trees outside the repository laid at their committed heads (「The releases」)
      before the static check begins, and never in the checkout, whose working tree may stand anywhere; on
-     the placed machine it runs in the bench, made ready the same way, every file the commit does not
+     a placed machine it runs in the bench, made ready the same way, every file the commit does not
      track taken away there, those its git ignores among them, so an earlier gate's installed packages and
      built output never stand beside the commit (`docs/boundary.md`, 「The placed machine」). A build tree or a tree outside
      the repository that cannot be laid stops the deployment in the check stage with nothing changed.
      The build tree holds the commit and nothing another commit's setup left in it (「The releases」).
    - **The gate goes by the commit's declaration.** Its setup, its static check and its suite are the
-     ones the commit declares, as the bench on the placed machine reads them from the commit too, and so
+     ones the commit declares, as the bench on a placed machine reads them from the commit too, and so
      are the sibling trees and the shared versions' checkout the bench lays beside it; the checkout's
      working tree, which may stand at an older commit or hold an edit half written, declares none of them,
      so nothing standing in a checkout changes what the gate answers.
    - **A failed gate names what failed.** Its reason, which the deployment record keeps, gives the
      step's exit; for a suite that failed, the tests its log names as failed, each with its unit, up to the
      policy's number, ten, and how many more there are; and the log the failed step wrote, as it stands
-     on this machine. A gate on the placed machine asks its suite there `--json`, so the suite ends on the
+     on this machine. A gate on a placed machine asks its suite there `--json`, so the suite ends on the
      line naming its log, and a suite that failed has that log brought here as a static check's kept
      failing log is (`docs/boundary.md`, 「The placed machine」); the reason names the copy here, so it
      can be read after the placed machine's own logs have moved on.
@@ -1040,7 +1047,7 @@ flowchart TD
 5. **Prepare the release,** pruning the releases first. A release of that commit still standing is taken
    away and the release made afresh (「The releases」).
 6. **Build:** the build tree's target directory marked as the release build's
-   own (「The releases」), then the Cargo release build, on the placed machine where the
+   own (「The releases」), then the Cargo release build, on a placed machine where the
    settings name one and here again where a binary it built asks for a newer C library than this
    machine's (「Where a deployment runs」), then the declared `[build]` steps in the build tree, then the
    declared binaries placed into the release's `bin/`, hard-linked or copied, the ones that differ
@@ -1093,12 +1100,12 @@ flowchart TD
     what is due, so the next deployment runs it again from where it stands. The restart turn is let go after the
     last of them.
 13. **Prune the releases.** A release that cannot be removed is a warning.
-14. **Lay the placed machine's units,** where the settings name a placed machine and the release marks
-    units for it (「The unit links」). What fails there is a warning.
-15. **Bring the placed machine's testbed to the release,** where the deployment is the testbed's and
-    the settings name a placed machine (「Where a deployment runs」). This stands after every step that
-    could still roll the deployment back, so that machine never runs a release this one has left. What
-    fails there is a warning.
+14. **Lay the placed machines' units,** where the settings name any and the release marks units for
+    them (「The unit links」). What fails on one is a warning naming it.
+15. **Bring every placed machine's testbed to the release,** where the deployment is the testbed's and
+    the settings name any (「Where a deployment runs」). This stands after every step that could still roll
+    the deployment back, so no machine runs a release this one has left. What fails on one is a warning
+    naming it.
 16. **Start the backup upload,** where the declaration names a remote, as a transient user unit of its
     own, `bmo-backup-upload-<stamp>-<call>`, its two parts as a deployment unit's (「Where a deployment
     runs」), in `bmo-backup.slice`, running the `backups` verb in the primary checkout (「The releases」),

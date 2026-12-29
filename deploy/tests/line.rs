@@ -603,6 +603,21 @@ fn a_line_of_two_seats_holds_two_deployments_at_once_and_a_third_takes_the_seat_
   drop(first);
 }
 
+/// "the first to ask ... one seat for each placed machine, then this machine's own": of three seats the first two
+/// are the machines' numbers and the last is this machine's
+#[test]
+fn a_line_of_three_seats_gives_two_machines_their_numbers_and_this_machine_the_last() {
+  let dir = tempfile::tempdir().unwrap();
+  let line = DeployLine {
+    seats: 3,
+    ..line_in(dir.path())
+  };
+  let held: Vec<_> = ["a1", "b2", "c3"].map(|name| line.take(&ticket(name, None), &|_| {}).unwrap()).into();
+  let seats: Vec<_> = held.iter().map(|seat| (seat.seat, seat.here)).collect();
+
+  assert_eq!(seats, [(0, false), (1, false), (2, true)]);
+}
+
 /// "`status` ... a `holding it:` line for each seat held": a line of two seats held by two deployments at once
 /// names both as its holders, the one that stood first first, and lists only the third as waiting; neither holder
 /// can be cancelled or have its commit taken as a waiting one's

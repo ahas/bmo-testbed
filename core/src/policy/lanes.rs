@@ -231,6 +231,7 @@ pub struct PlacedWords {
   pub unready_passed_on: String,
   pub broke_passed_on: String,
   pub here_instead: String,
+  pub moved_on: String,
   pub unreachable_event: String,
   pub recovered_event: String,
   pub release_failed_event: String,

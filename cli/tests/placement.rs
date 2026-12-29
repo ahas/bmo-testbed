@@ -27,7 +27,7 @@ use axum::Router;
 use axum::response::sse::{Event, Sse};
 use axum::routing::{get, post};
 use bmo_testbed_cli::cargo::{placed_disk, prune_placed};
-use bmo_testbed_cli::deploy::{PlacedGate, brings_testbed};
+use bmo_testbed_cli::deploy::{PlacedGate, PlacedGates, brings_testbed};
 use bmo_testbed_cli::placement::{
   BenchFor, CACHE_MISSING_DIR, LetGo, MOVE_PACE_VARIABLE, MachinePlacement, MachineSettings, MachineState,
   Ordered, PlacedMachines, PlacementSettings, PlacementState, ReadyBench, ReleaseFailure,
@@ -228,15 +228,22 @@ const FAR: &str = "2222222222222222222222222222222222222222";
 const RUNS: &str = "#!/bin/sh\nexit 0\n";
 
 // The deployment's gate on the placed machine, bringing the testbed there to a release where `brings` says so.
-fn bringing(machine: MachinePlacement, brings: bool) -> PlacedGate<'static> {
-  PlacedGate {
-    machine,
-    repository: "repo".to_owned(),
-    here: &Passed,
-    checked: true,
-    brings_testbed: brings,
-    here_in_order: true,
-  }
+fn bringing(machine: MachinePlacement, brings: bool) -> PlacedGates<'static> {
+  gates(vec![machine], brings)
+}
+
+// The deployment's gate on these machines, this one after them in the placement order.
+fn gates(machines: Vec<MachinePlacement>, brings: bool) -> PlacedGates<'static> {
+  let machines = machines
+    .into_iter()
+    .map(|machine| PlacedGate {
+      machine,
+      repository: "repo".to_owned(),
+      brings_testbed: brings,
+    })
+    .collect();
+
+  PlacedGates::new(machines, &Passed, true, true)
 }
 
 // One package committed onto a repository that already stands, its manifest naming the dependency given

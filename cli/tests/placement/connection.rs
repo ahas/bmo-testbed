@@ -299,6 +299,7 @@ fn a_read_back_the_connection_breaks_is_no_failed_build_though_the_machine_answe
     profile: "release",
     binaries: &["tool".to_owned()],
     built: &dir.join("built"),
+    skipped: &[],
     version: "1.0.0-0.nightly.20261125",
   });
 

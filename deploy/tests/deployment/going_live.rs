@@ -11,6 +11,10 @@ use super::*;
 struct BuiltElsewhere(RefCell<Vec<(String, String, Vec<String>)>>);
 
 impl Gate for BuiltElsewhere {
+  fn here(&self) -> Option<&dyn Gate> {
+    Some(&Passed)
+  }
+
   fn pass(&self, _: &GateAsk<'_>) -> GateOutcome {
     GateOutcome {
       passed: true,
@@ -18,21 +22,26 @@ impl Gate for BuiltElsewhere {
     }
   }
 
-  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<(), GateFault>> {
+  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
     self
       .0
       .borrow_mut()
       .push((ask.commit.to_owned(), ask.profile.to_owned(), ask.binaries.to_vec()));
     std::fs::create_dir_all(ask.built).unwrap();
     std::fs::write(ask.built.join("app"), "built elsewhere").unwrap();
-    Some(Ok(()))
+    Some(Ok("machine-2".to_owned()))
   }
 }
 
 // A gate whose machine builds elsewhere and brings back a binary asking the C library for some symbol version: this
 // test program itself, an ELF file linked against the C library.
+// It has the machines `machine-2` and on, the count given or one, builds on the first of them not skipped, and
+// keeps who built.
 #[derive(Default)]
-struct BuiltAgainstACLibrary(std::cell::Cell<usize>);
+struct BuiltAgainstACLibrary {
+  further: usize,
+  built: RefCell<Vec<String>>,
+}
 
 impl Gate for BuiltAgainstACLibrary {
   fn pass(&self, _: &GateAsk<'_>) -> GateOutcome {
@@ -42,11 +51,17 @@ impl Gate for BuiltAgainstACLibrary {
     }
   }
 
-  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<(), GateFault>> {
-    self.0.set(self.0.get() + 1);
+  fn machines(&self) -> Vec<String> {
+    (2..3 + self.further).map(|number| format!("machine-{number}")).collect()
+  }
+
+  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
+    let machine = self.machines().into_iter().find(|machine| !ask.skipped.contains(machine))?;
+
+    self.built.borrow_mut().push(machine.clone());
     std::fs::create_dir_all(ask.built).unwrap();
     std::fs::copy(std::env::current_exe().unwrap(), ask.built.join("app")).unwrap();
-    Some(Ok(()))
+    Some(Ok(machine))
   }
 }
 
@@ -69,9 +84,9 @@ impl Gate for LaysElsewhere {
     }
   }
 
-  fn lay_units(&self, ask: &LaidUnits<'_>) -> Option<(String, Result<(), String>)> {
+  fn lay_units(&self, ask: &LaidUnits<'_>) -> Vec<(String, Result<(), String>)> {
     self.asked.borrow_mut().push((ask.units.to_vec(), ask.timers.to_vec()));
-    Some(("machine-2".to_owned(), self.fails.clone().map_or(Ok(()), Err)))
+    vec![("machine-2".to_owned(), self.fails.clone().map_or(Ok(()), Err))]
   }
 }
 
@@ -90,9 +105,9 @@ impl Gate for BringsElsewhere {
     }
   }
 
-  fn bring_testbed(&self, release: &Path, commit: &str) -> Option<(String, Result<Vec<String>, String>)> {
+  fn bring_testbed(&self, release: &Path, commit: &str) -> Vec<(String, Result<Vec<String>, String>)> {
     self.asked.borrow_mut().push((release.to_path_buf(), commit.to_owned()));
-    Some(("machine-2".to_owned(), self.answer.clone()))
+    vec![("machine-2".to_owned(), self.answer.clone())]
   }
 }
 
@@ -309,7 +324,7 @@ fn a_release_build_from_elsewhere_asking_a_newer_c_library_than_this_machine_has
   let needed = glibc_needed(&brought).unwrap();
   let line = fill_marks(
     &DEPLOY.run.built_above_c_library,
-    &[("binaries", &format!("app (glibc {needed})")), ("has", "2.0")],
+    &[("machine", "machine-2"), ("binaries", &format!("app (glibc {needed})")), ("has", "2.0")],
   );
 
   assert!(said(&hands).contains(&line), "{line}\n{}", said(&hands));
@@ -336,7 +351,7 @@ fn a_repository_whose_build_elsewhere_asked_a_newer_c_library_is_built_here_from
   let first = Hands::default();
 
   assert_eq!(scene.run_with(&ask("2.0"), &gate, &first, &scene.env()), 0, "{}", said(&first));
-  assert_eq!(gate.0.get(), 1, "the first build is asked of the placed machine");
+  assert_eq!(gate.built.borrow().len(), 1, "the first build is asked of the placed machine");
   assert!(!again(&first), "{}", said(&first));
 
   // The next deployment of the repository asks the placed machine for no build while this machine's library stands.
@@ -346,7 +361,12 @@ fn a_repository_whose_build_elsewhere_asked_a_newer_c_library_is_built_here_from
   let second = Hands::default();
 
   assert_eq!(scene.run_with(&ask("2.0"), &gate, &second, &scene.env()), 0, "{}", said(&second));
-  assert_eq!(gate.0.get(), 1, "no build is asked of the placed machine\n{}", said(&second));
+  assert_eq!(
+    gate.built.borrow().len(),
+    1,
+    "no build is asked of the placed machine\n{}",
+    said(&second)
+  );
   assert!(again(&second), "{}", said(&second));
 
   // Another library on this machine asks the placed machine again.
@@ -357,11 +377,71 @@ fn a_repository_whose_build_elsewhere_asked_a_newer_c_library_is_built_here_from
 
   assert_eq!(scene.run_with(&ask("3.0"), &gate, &third, &scene.env()), 0, "{}", said(&third));
   assert_eq!(
-    gate.0.get(),
+    gate.built.borrow().len(),
     2,
     "a machine whose library moved asks the placed machine again\n{}",
     said(&third)
   );
+}
+
+// "a machine whose build asked is not asked for this repository's next build, another is, and with every one of
+// them kept so the build runs here from the start"; "a record naming no machine is the first machine's"
+#[test]
+fn a_build_that_asked_a_newer_c_library_keeps_that_machine_alone_from_the_next_one() {
+  let scene = Scene::over_an_outside_tree();
+  let gate = BuiltAgainstACLibrary {
+    further: 1,
+    ..BuiltAgainstACLibrary::default()
+  };
+  let ask = DeployAsk {
+    record: Some(scene.at("data")),
+    c_library: Some("2.0".to_owned()),
+    ..DeployAsk::default()
+  };
+  let deployed = |line: &str| {
+    let hands = Hands::default();
+
+    scene.write("app/src/main.rs", line);
+    scene.push(line);
+    assert_eq!(scene.run_with(&ask, &gate, &hands, &scene.env()), 0, "{}", said(&hands));
+    said(&hands)
+  };
+  let from_the_start = "so the release build runs here from the start";
+
+  assert!(!deployed("fn main() { println!(\"1\"); }\n").contains(from_the_start));
+  assert!(!deployed("fn main() { println!(\"2\"); }\n").contains(from_the_start));
+  assert!(deployed("fn main() { println!(\"3\"); }\n").contains(from_the_start));
+  assert_eq!(*gate.built.borrow(), ["machine-2", "machine-3"]);
+
+  std::fs::write(
+    scene.at("live/deploy-built-here.json"),
+    r#"{"cLibrary":"2.0","binaries":["app (glibc 9.9)"]}"#,
+  )
+  .unwrap();
+  deployed("fn main() { println!(\"4\"); }\n");
+
+  assert_eq!(*gate.built.borrow(), ["machine-2", "machine-3", "machine-3"]);
+}
+
+// "one on this machine's own seat passes them on this machine": the release build runs here too.
+#[test]
+fn a_deployment_on_this_machine_s_seat_of_the_line_builds_here() {
+  let scene = Scene::over_an_outside_tree();
+  let hands = Hands::default();
+  let line = DeployLine {
+    seats: 2,
+    ..DeployLine::under(&scene.at("data"))
+  };
+  let _first = line.take(&DeployTicket::asked("app", "other", None), &|_| {}).unwrap();
+  let gate = BuiltElsewhere::default();
+  let ask = DeployAsk {
+    record: Some(scene.at("data")),
+    line: Some(line.clone()),
+    ..DeployAsk::default()
+  };
+
+  assert_eq!(scene.run_with(&ask, &gate, &hands, &scene.env()), 0, "{}", said(&hands));
+  assert!(gate.0.borrow().is_empty(), "no build is asked of a placed machine\n{}", said(&hands));
 }
 
 // "every deployment lays these units there once it is live"; "a unit that cannot be laid or a timer started
