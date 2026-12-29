@@ -78,11 +78,17 @@ fn opening(template: &str, marks: &[(&str, &str)]) -> String {
   fill_marks(template, &all).split('{').next().unwrap_or_default().to_owned()
 }
 
-fn verdict_of(said: &str) -> Option<&str> {
+// The last verdict line, the whole number of seconds its run took read as 0.
+fn verdict_of(said: &str) -> Option<String> {
   let ok = mark(&format!("{} in ", SUITE.ending.ok));
   let failed = mark(&format!("{} in ", SUITE.ending.failed));
 
-  said.lines().rfind(|line| line.starts_with(&ok) || line.starts_with(&failed))
+  let line = said.lines().rfind(|line| line.starts_with(&ok) || line.starts_with(&failed))?;
+  let (head, rest) = line.split_once(" in ")?;
+  let (seconds, note) = rest.split_once("s: ")?;
+
+  seconds.parse::<u64>().ok()?;
+  Some(format!("{head} in 0s: {note}"))
 }
 
 fn verdict(outcome: &str, note: &str) -> String {
@@ -153,7 +159,7 @@ fn a_run_of_the_suite_waits_for_the_turn_another_run_holds() {
   assert!(lines[2].starts_with(&opening(&SUITE.lines.cargo_jobs, &[])), "{}", done.err);
   assert_eq!(
     verdict_of(&done.err),
-    Some(verdict(&SUITE.ending.ok, &fill_marks(&SUITE.ending.all_passed, &[("files", "0")])).as_str())
+    Some(verdict(&SUITE.ending.ok, &fill_marks(&SUITE.ending.all_passed, &[("files", "0")])))
   );
 }
 
@@ -196,10 +202,7 @@ fn a_run_whose_turn_does_not_come_runs_nothing() {
 
   assert_eq!(done.code, i32::from(NOT_RUN_EXIT_CODE), "{}", done.err);
   assert!(done.err.contains(&not_had), "{}", done.err);
-  assert_eq!(
-    verdict_of(&done.err),
-    Some(verdict(&SUITE.ending.failed, &SUITE.ending.not_run).as_str())
-  );
+  assert_eq!(verdict_of(&done.err), Some(verdict(&SUITE.ending.failed, &SUITE.ending.not_run)));
 }
 
 // "the first unseated ticket takes any free seat": in a wide lane of one seat, two runs started at once run
@@ -762,13 +765,13 @@ fn a_repository_with_no_packages_runs_only_what_the_change_reaches() {
 
   assert_eq!(documents.code, 0, "{}", documents.err);
   assert!(documents.err.lines().any(|line| line == left_out), "{}", documents.err);
-  assert_eq!(verdict_of(&documents.err), Some(passed("0").as_str()), "{}", documents.err);
+  assert_eq!(verdict_of(&documents.err), Some(passed("0")), "{}", documents.err);
 
   let unknown = suite_after("settings.ini");
   let said = fill_marks(&SUITE.selection.unknown, &[("path", "settings.ini")]);
 
   assert!(unknown.err.lines().any(|line| line == said), "{}", unknown.err);
-  assert_eq!(verdict_of(&unknown.err), Some(passed("1").as_str()), "{}", unknown.err);
+  assert_eq!(verdict_of(&unknown.err), Some(passed("1")), "{}", unknown.err);
 }
 
 // The placed gate reads each step's time off this line, so standard output holds it alone, a failure included.

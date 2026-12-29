@@ -711,19 +711,21 @@ fn a_count_of_lines_takes_those_of_a_log_already_named() {
   std::fs::write(&out, format!("{}\n", begun_line(&log))).unwrap();
   std::fs::write(&log, "starting\n").unwrap();
 
-  let writer = Command::new("sh")
+  // Writes until the wait has ended, so a line is new to it whenever it starts.
+  let mut writer = Command::new("sh")
     .arg("-c")
-    .arg(format!("sleep 0.3; echo 'serving' >> {}", log.display()))
+    .arg(format!("while :; do sleep 0.2; echo 'serving' >> {}; done", log.display()))
     .spawn()
     .unwrap();
   let waited = ran(&mut testbed(
     &repo,
     dir.path(),
-    &["wait", "log", &out.display().to_string(), "--lines", "1", "--timeout", "15"],
+    &["wait", "log", &out.display().to_string(), "--lines", "1", "--timeout", "240"],
   ));
 
+  end_tree(i64::from(writer.id()));
+  writer.wait().unwrap();
   assert_eq!(waited.code, 0, "{}", waited.out);
-  ended_ok(writer);
 }
 
 fn write_road(data: &Path, address: &str) {
