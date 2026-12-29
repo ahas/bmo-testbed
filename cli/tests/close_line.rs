@@ -318,11 +318,16 @@ fn an_ended_close_is_listed_with_its_totals() {
 
   repositories(dir.path(), &["shop"]);
 
-  let round = |outcome: &str, spent: Value, waited: Value| json!({ "onto": "main", "startedAt": 1, "endedAt": 2, "outcome": outcome, "spentMs": spent, "waitedMs": waited });
+  let round = |outcome: &str, ended_at: i64, spent: Value, waited: Value| json!({ "onto": "main", "startedAt": 1000, "endedAt": ended_at, "outcome": outcome, "spentMs": spent, "waitedMs": waited });
   let ended = json!({ "ended": {
     "outcome": "landed",
     "repositories": [{ "name": "shop", "base": "a", "landed": "b" }],
-    "rounds": [round("voided", Value::Null, Value::Null), round("passed", json!(9000), json!(2000))],
+    // No answer, an answer shorter than its round, and one longer than it.
+    "rounds": [
+      round("voided", 6000, Value::Null, Value::Null),
+      round("passed", 13_000, json!(9000), json!(2000)),
+      round("passed", 1500, json!(1000), json!(0)),
+    ],
     "waitedMs": 4000,
   }});
 
@@ -343,8 +348,9 @@ fn an_ended_close_is_listed_with_its_totals() {
 
   assert_eq!(
     listed["totals"],
-    json!({ "closes": 1, "checks": 2, "checkedMs": 7000, "seatWaitedMs": 2000, "lineWaitedMs": 4000 })
+    json!({ "closes": 1, "checks": 3, "checkedMs": 8000, "seatWaitedMs": 2000, "lineWaitedMs": 4000, "outsideMs": 8000 })
   );
+  assert_eq!(listed["closes"][0]["outsideMs"], 8000);
   assert_eq!(listed["closes"][0]["repositories"][0]["landed"], "b");
   assert!(
     read_close_line(&close_line_path(dir.path(), &dir.path().join("shop")).unwrap())

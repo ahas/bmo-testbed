@@ -17,7 +17,8 @@ use crate::words::ClosesArgs;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
-// What a close, or all of them, spent: `checked` is the checks' time less the wait for a seat inside them.
+// What a close, or all of them, spent: `checked` is the checks' time less the wait for a seat inside them, and
+// `outside` the rounds' time the checks' own accounts leave out.
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Spent {
@@ -25,6 +26,7 @@ struct Spent {
   checked_ms: i64,
   seat_waited_ms: i64,
   line_waited_ms: i64,
+  outside_ms: i64,
 }
 
 impl Spent {
@@ -38,6 +40,7 @@ impl Spent {
         spent.checks += 1;
         spent.checked_ms += round.spent_ms.map_or(0, |all| all - waited);
         spent.seat_waited_ms += waited;
+        spent.outside_ms += (round.ended_at - round.started_at - round.spent_ms.unwrap_or(0)).max(0);
       }
 
       spent
@@ -49,8 +52,14 @@ impl Spent {
     let seconds = |ms: i64| ((ms + 500) / 1000).to_string();
     let (checks, checked) = (self.checks.to_string(), seconds(self.checked_ms));
     let (seat, line) = (seconds(self.seat_waited_ms), seconds(self.line_waited_ms));
-    let mut marks =
-      vec![("checks", checks.as_str()), ("checked", &checked), ("seat", &seat), ("line", &line)];
+    let outside = seconds(self.outside_ms);
+    let mut marks = vec![
+      ("checks", checks.as_str()),
+      ("checked", &checked),
+      ("seat", &seat),
+      ("line", &line),
+      ("outside", &outside),
+    ];
 
     marks.extend_from_slice(more);
     fill_marks(words, &marks)
@@ -98,7 +107,17 @@ pub fn closes(args: &ClosesArgs, data_root: &Path) -> Said {
       let mut totals = json!(total);
 
       totals["closes"] = json!(closes.len());
-      json!({ "closes": kept, "left": closes.len() - kept.len(), "totals": totals }).to_string()
+      let rows: Vec<_> = kept
+        .iter()
+        .map(|one| {
+          let mut row = json!(one);
+
+          row["outsideMs"] = json!(Spent::of([one]).outside_ms);
+          row
+        })
+        .collect();
+
+      json!({ "closes": rows, "left": closes.len() - kept.len(), "totals": totals }).to_string()
     };
     let capped = cap_items(&closes, answer, cut);
 

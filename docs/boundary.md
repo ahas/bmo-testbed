@@ -344,12 +344,17 @@ bmo-testbed closes [--days <n>] [--json]
 
 - **Lists the closes this machine recorded** (「The record」), newest first: of the last `--days` days, the
   record's whole span where none is named. One line each says when it ended, whether it landed, its
-  repositories, how many checks it ran, how long they ran, and how long it waited for a seat inside them and
-  in line; the last line totals every close listed or cut, with the checks to a close.
+  repositories, how many checks it ran, how long they ran, how long it waited for a seat inside them and in
+  line, and how long its rounds took outside the check; the last line totals every close listed or cut, with
+  the checks to a close.
 - **Check time** is each round's `spentMs` less its `waitedMs`, since a check's `spentMs` holds its wait.
+- **Outside the check** is each round's `endedAt` less its `startedAt` less its `spentMs`, never below 0, and
+  the whole round where `spentMs` is null. The wait for a close bench is in it, being over before the check
+  that answers starts. With the check time and the two waits it is the whole of what a close took to check and
+  wait.
 - **`--json`** prints one object: `closes` (each as `ended` carried it, with `at`, when it was recorded),
   `left` (how many the answer's ceiling cut) and `totals` (`closes`, `checks`, `checkedMs`, `seatWaitedMs`,
-  `lineWaitedMs`, over every close asked for).
+  `lineWaitedMs`, `outsideMs`, over every close asked for); each of `closes` carries its own `outsideMs`.
 - Exits 0, and 1 where the record does not read.
 
 ### `classify`

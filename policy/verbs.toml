@@ -111,8 +111,9 @@ closes = """
 usage: {verb} closes [--days <n>] [--json]
 
 The closes this machine recorded, newest first, one line each: whether it landed, its repositories, how
-many checks it ran, how long they ran, and how long it waited for a seat inside them and in line. The
-last line totals them (docs/boundary.md, 「`closes`」).
+many checks it ran, how long they ran, how long it waited for a seat inside them and in line, and how
+long its rounds took outside the check's own account. The last line totals them (docs/boundary.md,
+「`closes`」).
 
 --days  only the closes of the last <n> days
 --json  the closes as recorded and their totals, as one JSON object"""
@@ -732,11 +733,11 @@ placed_unreached = "  the placed machine cannot be reached ({said}), so its disk
 placed_disk = "{source} at {path} with {free} free"
 placed_low_summary = "The placed machine {machine} has less than {floor} free on {disks}."
 
-# What `closes` says: a line per close and the totals, {checked}, {seat} and {line} in seconds; none in the
+# What `closes` says: a line per close and the totals, {checked}, {seat}, {line} and {outside} in seconds; none in the
 # days asked; the record unread, {why} why; and what a cut answer counts and how to ask for the rest.
 [closes]
-row = "{at} {outcome} {repositories}: {checks} check(s), checked {checked}s, waited {seat}s for a seat and {line}s in line"
-total = "{closes} close(s), {per} check(s) each: {checks} check(s), checked {checked}s, waited {seat}s for a seat and {line}s in line"
+row = "{at} {outcome} {repositories}: {checks} check(s), checked {checked}s, waited {seat}s for a seat and {line}s in line, {outside}s outside the check"
+total = "{closes} close(s), {per} check(s) each: {checks} check(s), checked {checked}s, waited {seat}s for a seat and {line}s in line, {outside}s outside the check"
 none = "no close recorded in the last {days} day(s)"
 unread = "closes: the record does not read: {why}"
 landed = "landed"
