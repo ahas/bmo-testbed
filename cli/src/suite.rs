@@ -151,7 +151,8 @@ pub fn passed(args: &PassedArgs) -> u8 {
     return REFUSED_EXIT_CODE;
   };
   // The newest run of the kind asked, read from the record and never run again: a whole suite a deployment's
-  // gate would take in place of its own, or the change check a close of several checkouts already made.
+  // gate would take in place of its own, the newest whole suite whatever its state, or the change check a close
+  // of several checkouts already made.
   let standing = |record: Record| match (args.check, args.last) {
     (true, _) => record.passed_check(&repo.name(), &commit),
     (false, true) => record.last_suite(&repo.name(), &commit),

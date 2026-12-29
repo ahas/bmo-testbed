@@ -167,6 +167,7 @@ Exits 0 where such a run stands and 1 where none does.
 
 --commit  the commit, the checkout's HEAD by default
 --check   a change check over several checkouts, not the whole suite
+--last    the newest whole suite run whatever its state; not taken with --check
 --json    the test run as one JSON object (docs/boundary.md)"""
 toolchain = """
 usage: {verb} toolchain [--json]
