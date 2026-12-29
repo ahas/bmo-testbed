@@ -282,8 +282,9 @@ fn a_lock_that_needs_nothing_gets_no_commit_and_a_refused_push_is_said() {
   assert_eq!(git(&origin, &["rev-parse", "main"]), current);
 }
 
-// "A lock commit stands in the close line": behind a close of the consumer it is made on that close's commit and
-// pushed only once that close has left; where that close gives up, made again on main without its commit.
+// "A lock commit stands in the close line": behind a close of the consumer, run from a clone of its own, it is
+// made on that close's commit, though no branch holds it, and pushed only once that close has left; where that
+// close gives up, made again on main without its commit.
 #[test]
 fn a_lock_commit_is_made_on_the_close_ahead_and_pushed_once_it_leaves() {
   for lands in [true, false] {
@@ -291,12 +292,19 @@ fn a_lock_commit_is_made_on_the_close_ahead_and_pushed_once_it_leaves() {
     let (base, app, origin) = landed_over_a_stale_lock(&dir);
     let (data, stood) = (dir.join("data"), git(&origin, &["rev-parse", "main"]));
 
-    write(&app, "ahead.txt", "ahead");
+    let clone = dir.join("clone");
 
-    let ahead_commit = committed(&app);
-    let mut ahead = Queued::on(&dir, &data, &["app"]);
+    git(&dir, &["clone", "-q", "app.git", "clone"]);
+    git(&clone, &["checkout", "-q", "--detach"]);
+    write(&clone, "ahead.txt", "ahead");
 
-    ahead.stands("app", &ahead_commit);
+    let ahead_commit = committed(&clone);
+
+    git(&clone, &["checkout", "-q", "main"]);
+
+    let mut ahead = Queued::on(&dir, &data, &["clone"]);
+
+    ahead.stands("clone", &ahead_commit);
     ahead.next("onto");
 
     let word = format!(".@{base}");
@@ -320,7 +328,7 @@ fn a_lock_commit_is_made_on_the_close_ahead_and_pushed_once_it_leaves() {
     assert_eq!(git(&origin, &["rev-parse", "main"]), stood);
 
     if lands {
-      git(&app, &["push", "-q", "origin", "main"]);
+      git(&clone, &["push", "-q", "origin", &format!("{ahead_commit}:main")]);
     }
 
     ahead.end();

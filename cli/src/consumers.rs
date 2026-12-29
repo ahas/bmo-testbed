@@ -1286,6 +1286,16 @@ impl Laid<'_> {
     let words = &DEPENDENTS.locks;
     let left = |why: String| Ok(Made::Ends(Pushed::Left(why)));
 
+    // Fetched first, so whatever this comes to, the close behind finds `base` in the root it is told of.
+    if let Some(from) = from {
+      let source = self.source(name)?;
+
+      // A commit a close ahead has not pushed is on no branch, so it is fetched by its id.
+      if !git_succeeds(&source.root, &["cat-file", "-e", &format!("{base}^{{commit}}")]) {
+        git_said(&source.root, &["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", from, base])?;
+      }
+    }
+
     // Every main read again: a sibling may have moved while the line was waited for.
     if self.reads_any(&fetch_registered(self.ask, registry)?) {
       return left(words.unfetched.clone());
@@ -1293,24 +1303,14 @@ impl Laid<'_> {
 
     self.lay_published()?;
 
-    let source = self.source(name)?;
-
-    if source.commit != base {
-      let held = format!("{base}^{{commit}}");
-
-      // A commit a close ahead has not pushed is on no branch, so it is fetched by its id.
-      if let Some(from) = from
-        && !git_succeeds(&source.root, &["cat-file", "-e", &held])
-      {
-        git_said(&source.root, &["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", from, base])?;
-      }
-
+    if self.source(name)?.commit != base {
       self
         .sources
         .iter_mut()
         .filter(|one| one.name == name)
         .for_each(|one| base.clone_into(&mut one.commit));
-      self.lay(At::Head, &|one| one.name == name)?;
+      // Every tree again: laying an outer one takes away a tree nested in it.
+      self.lay(At::Head, &|_| true)?;
     }
 
     let tree = self.tree(name)?;
