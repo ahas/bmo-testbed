@@ -18,19 +18,20 @@ use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
-use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_core::queue::{now_ms, try_flock};
 use bmo_testbed_core::release_target::mark_release_target;
 use bmo_testbed_deploy::expansion::{build_target, expansion_tree};
 use bmo_testbed_deploy::progress::{DeployRun, DeployStart, Outcome, begin_deploy};
 use bmo_testbed_suite::ceiling::CeilingSetting;
 use bmo_testbed_suite::crates::{CHECKOUT_RECORD_NAME, checkout_target_name};
 use bmo_testbed_suite::prune::{
-  HOUR_MS, OVER_SENT_MARK_NAME, PLACED_FLOOR_NAME, PRUNED_MARK_NAME, TRIMMED_MARK_NAME, mark, marked_at,
+  HOUR_MS, OVER_SENT_MARK_NAME, PLACED_FLOOR_NAME, PRUNED_MARK_NAME, TRIM_LOCK_NAME, TRIMMED_MARK_NAME,
+  mark, marked_at,
 };
 use bmo_testbed_suite::superseded::CARGO_BUILD_LOCK_NAME;
 use serde_json::Value;
 
-use crate::stand::{install, until};
+use crate::stand::{install, ran, testbed, until};
 
 fn prune_words(given: &[&str]) -> Result<PruneArgs, clap::Error> {
   let words = ["bmo-testbed", "prune"].iter().chain(given).map(OsString::from);
@@ -739,4 +740,109 @@ fn while_a_long_trim_runs_timed_prunes_go_on_and_no_second_trim_starts() {
   timed_prune_removes_a_unit("third");
 
   assert_eq!(calls(), 1, "a timed prune trims nothing even where a trim is due");
+}
+
+// The binary as its units start it, its home, build root and data root under `dir`, `sudo` found in `dir/bin`
+// standing for the real one, and a placed machine named whose `ssh` records its calls and answers none.
+fn timed(dir: &Path, args: &[&str]) -> std::process::Command {
+  let ssh = dir.join("ssh");
+
+  install(
+    &format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 255\n", dir.join("asked").display()),
+    &ssh,
+  );
+  write(
+    &dir.join("env/placement.toml"),
+    &format!("destination = \"stand\"\nssh = [\"{}\"]\n", ssh.display()),
+  );
+
+  let mut command = testbed(dir, dir, args);
+
+  command
+    .env("HOME", dir)
+    .env("BMO_CARGO_TARGET_DIR", dir.join("target"))
+    .env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()));
+  command
+}
+
+// A `sudo` in `dir/bin` recording its call into `calls`, then ending once `release` stands or `dir` is gone.
+fn long_sudo(dir: &Path) {
+  std::fs::create_dir_all(dir.join("bin")).unwrap();
+  install(
+    &format!(
+      "#!/bin/sh\necho \"$*\" >> '{dir}/calls'\nfor _ in $(seq 600); do\n  [ -e '{dir}/release' ] && break\n  [ -d '{dir}' ] || break\n  sleep 0.05\ndone\n",
+      dir = dir.display(),
+    ),
+    &dir.join("bin/sudo"),
+  );
+}
+
+#[test]
+fn the_timed_prune_runs_no_trim_and_reaches_no_placed_machine_which_their_own_words_do() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = dir.path();
+
+  long_sudo(dir);
+  write(&dir.join("release"), "");
+  std::fs::create_dir_all(dir.join("target")).unwrap();
+
+  let pruned = ran(&mut timed(dir, &["prune", "--when-due"]));
+
+  assert_eq!(pruned.code, 0, "{}\n{}", pruned.out, pruned.err);
+  assert!(!dir.join("calls").exists() && !dir.join("asked").exists(), "{}", pruned.out);
+
+  let watched = ran(&mut timed(dir, &["prune", "--placed"]));
+
+  assert_eq!(watched.code, 0, "{}\n{}", watched.out, watched.err);
+  assert!(dir.join("asked").exists(), "{}", watched.out);
+  assert!(!dir.join("calls").exists(), "{}", watched.out);
+
+  write(&dir.join("env/placement.toml"), "destination = [");
+
+  let mut unread = testbed(dir, dir, &["prune", "--placed"]);
+
+  unread.env("HOME", dir).env("BMO_CARGO_TARGET_DIR", dir.join("target"));
+  assert_eq!(ran(&mut unread).code, 2);
+  assert!(prune_words(&["--trim", "--dry-run"]).is_err());
+  assert!(prune_words(&["--placed", "--trim"]).is_err());
+}
+
+#[test]
+fn a_trim_outliving_its_killed_prune_keeps_a_second_one_from_starting() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = dir.path();
+  let root = dir.join("target");
+  let calls = || std::fs::read_to_string(dir.join("calls")).unwrap_or_default().lines().count();
+
+  long_sudo(dir);
+  std::fs::create_dir_all(&root).unwrap();
+
+  let release = Release(dir.join("release"));
+  let mut first = timed(dir, &["prune", "--trim"])
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    .spawn()
+    .unwrap();
+
+  until("the trim to start", || calls() == 1, Duration::from_secs(20));
+  first.kill().unwrap();
+  first.wait().unwrap();
+
+  let marked = age_trim_mark(&root);
+  let second = ran(&mut timed(dir, &["prune", "--trim"]));
+
+  assert_eq!(second.code, 0, "{}\n{}", second.out, second.err);
+  assert_eq!(
+    second.out.trim(),
+    fill_marks(&VERBS.prune.trim_running, &[("path", &root.to_string_lossy())])
+  );
+  assert_eq!(calls(), 1);
+  assert_eq!(marked_at(&root.join(TRIMMED_MARK_NAME)), marked);
+
+  drop(release);
+  until(
+    "the trim to end",
+    || try_flock(&root.join(TRIM_LOCK_NAME)).is_some(),
+    Duration::from_secs(20),
+  );
 }

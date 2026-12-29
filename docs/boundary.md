@@ -808,6 +808,8 @@ bmo-testbed cargo <cargo arguments…>
 ```
 bmo-testbed prune [--when-due] [--dry-run] [--older-than <days>] [--incremental-older-than <hours>]
 bmo-testbed prune --all
+bmo-testbed prune --trim
+bmo-testbed prune --placed
 ```
 
 - Prunes the shared Cargo build directory (`docs/deploy.md`, 「The Cargo build directory」), leaving every
@@ -841,6 +843,13 @@ bmo-testbed prune --all
   on one line what it holds of its ceiling and ends with 0, having removed nothing but that incremental
   state. With it the prune keeps to this machine: it trims nothing, reads no placement settings and reaches no
   placed machine (`docs/deploy.md`, 「The Cargo build directory」).
+- Given `--trim`, as its own timer runs it, only trims as above, where its last trim began two hours ago or
+  more or none is recorded, and otherwise says when it was last trimmed; where the build directory does not
+  exist it says so. It ends with 0, and takes no other flag.
+- Given `--placed`, as its own timer runs it, only watches the placed machines: it reads every one's free disk
+  as above, first laying its floor and sweeping its superseded benches where the last such sweep, this
+  word's or a prune's without `--when-due`, began two hours ago or more or none is recorded. Where the settings
+  name no machine it says so and ends with 0; where they do not read it exits 2. It takes no other flag.
 
 ### `full`
 
@@ -1989,9 +1998,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   for a removed bench is then the directory of a checkout that no longer exists, which its prune takes
   away (`docs/deploy.md`, 「The Cargo build directory」).
 - **A placed machine's superseded benches go at this machine's prune, and when its disk turns a run away.**
-  A run does not wait for the sweep. Each time the caller's `prune` runs without `--when-due` (not on
-  `--dry-run` or with `--all`), and once before the caller passes a run on for a disk there reading below the settings' free floor (「Placement」), the caller sweeps the
-  bench roots there: every tree
+  A run does not wait for the sweep. Each time the caller's `prune` runs without `--when-due` or `--trim` (not
+  on `--dry-run` or with `--all`; with `--placed` only where the last sweep began two hours ago or more), and
+  once before the caller passes a run on for a disk there reading below the settings' free floor
+  (「Placement」), the caller sweeps the bench roots there: every tree
   under the runs' bench root, or under one repository's folder of the deployments', standing at a place this
   machine lays trees at whose counterpart no longer stands here is taken away, the trees it took said on a
   line. A slot of the close benches goes whole, and only where none of the repositories under it stands here

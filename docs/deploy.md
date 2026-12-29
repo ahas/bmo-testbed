@@ -303,7 +303,7 @@
 | `bmo-check.slice` | Every check step's fence, `bmo-check-<pid>-<n>.scope` (`docs/checks.md`, 「The static check」), and the scope of a `run` or a Cargo verb, `bmo-run-<pid>.scope` (`docs/testbed.md`, 「Memory」) |
 | `bmo-deploy.slice` | Every deployment's unit, `bmo-deploy-<stamp>-<call>` (「Where a deployment runs」) |
 | `bmo-suite.slice` | A suite run's fence, `bmo-suite-<pid>.scope`, the daily whole run's unit, `bmo-full-suite-<stamp>`, the nightly round's, `bmo-nightly-suites` started by its timer and `bmo-nightly-suites-<stamp>` started by hand, and the test server, `bmo-test-postgres` (`docs/suite.md`) |
-| `bmo-upkeep.slice` | The prune of the Cargo build directory, `bmo-cargo-prune` (「The Cargo build directory」), the merging of identical files, `bmo-dedupe` (`docs/dedupe.md`), and the compile cache's server, `sccache`, with its check, `bmo-compile-cache` (「The compile cache」) |
+| `bmo-upkeep.slice` | The prune of the Cargo build directory, `bmo-cargo-prune`, its trim, `bmo-disk-trim`, and the watch of the placed machines, `bmo-placed-prune` (「The Cargo build directory」), the merging of identical files, `bmo-dedupe` (`docs/dedupe.md`), and the compile cache's server, `sccache`, with its check, `bmo-compile-cache` (「The compile cache」) |
 
 - **A slice whose file is not installed yet still takes its units:** the user service manager makes a
   slice that is named but has no file, so a unit started before the deployment that links the file runs
@@ -1666,7 +1666,9 @@ flowchart TD
   the directory holds of its ceiling and how long ago it was last pruned, removes nothing but the
   incremental state above.
   - **It keeps to this machine.** Due or not, it trims nothing and reaches no placed machine, so neither a long
-    trim nor a machine that does not answer holds back the next one.
+    trim nor a machine that does not answer holds back the next one. Each of those has a timer and service of
+    its own, `bmo-disk-trim` running `prune --trim` and `bmo-placed-prune` running `prune --placed`, every
+    five minutes.
   - **It is what bounds the directory between two whole prunes.** A day of many checkouts building at once
     fills the directory by gigabytes a minute, so a prune spaced hours apart would let it stand over its
     ceiling by as much as the disk has free. Read every five minutes, the directory stands over its ceiling
@@ -1678,23 +1680,25 @@ flowchart TD
     pass takes one profile directory's lock at a time, and only to remove from it.
   - **When the last prune ended is the modification time of a mark** the prune writes at the build root once
     it has pruned, a dry run excepted, whether timed or run by hand. A build root holding no mark is due.
-- **The filesystem is trimmed after a prune run by hand that is not a dry run where its last trim is old
-  enough:** where the prune policy's trim span, two hours, has passed since the last
+- **The filesystem is trimmed where its last trim is old enough,** by `prune --trim` and after a prune run by
+  hand that is not a dry run: where the prune policy's trim span, two hours, has passed since the last
   trim began, or no trim is recorded, and after every `--all`. Otherwise the prune says on one line when the
   filesystem was last trimmed. A trim takes every free block of the filesystem, whatever freed it, so one
   trim gives back what every prune before it freed. When the last trim began is the modification time of a
   second mark at the build root, written as the trim command starts, so a trim that failed is tried again at
-  the same span. Once the removals are done and the build locks let go, the prune runs the prune policy's
+  the same span. A prune run by hand trims once its removals are done and the build locks let go. The trim
+  runs the prune policy's
   trim command, which runs `fstrim` through `sudo`, on the build root, and the free blocks of the filesystem
   holding it go back to whatever that filesystem stands on. On a virtual disk, as a WSL machine's is inside its host's drive,
   the disk file then shrinks on the host drive. Without the trim, the blocks a prune frees stay allocated
   in the disk file, so the host drive does not get them back.
-  - **It belongs to the verb** because only the verb knows when its removals are done and says what came of
-    them.
+  - **It belongs to the verb,** which holds the span, the lock and the event, so the timed trim and the one
+    after a prune by hand are one trim.
   - **The trim needs root,** so it goes through `sudo` with no password prompt. Where `sudo` refuses, or the
     disk takes no trim, the prune says what was said on a line and sends a `disk-trim-failed` event naming
     the build root (`docs/boundary.md`, 「Events」); the prune's outcome does not change.
-  - **A disk that has gone long untrimmed can take minutes,** and the prune waits for the trim to end.
+  - **A disk that has gone long untrimmed can take minutes,** and whoever runs the trim waits for it to end,
+    which the timed prune never does.
   - **One trim runs at a time.** The trim holds a lock on a file at the build root, handed to the trim command
     as its standard input, so it stays held until the command ends even where the prune is killed first. A
     prune finding it held says so and starts none, `--all` included, and a clear leaves the file standing.
@@ -1729,8 +1733,8 @@ flowchart TD
     floor laid at its build root (below) and the prune policy's margin, 30 GB, so a prune there does not stop at
     the floor the machine placing runs on it asks for. A build root holding no floor keeps the 50 GB.
 - **The placement floor is laid at each placed machine's build root,** in `.placed-disk-floor`, in bytes, by each
-  prune run by hand on the machine that places on it, dry runs excepted, since that machine's timed prune cannot
-  read the settings here. **That machine's prune is also started at once, `bmo-cargo-prune.service`, where its build
+  sweep of the machine that places on it (below), since that machine's timed prune cannot read the settings
+  here. **That machine's prune is also started at once, `bmo-cargo-prune.service`, where its build
   disk is seen below the floor,** by a placed run's reading, the reading a waiting run makes when looking to move there and this machine's prune: once
   as the disk comes below, again each due span it stays below, and not for another disk the settings name, which
   the prune frees nothing on directly.
@@ -1795,21 +1799,26 @@ flowchart TD
     went out is the modification time of a third mark at the build root, written as it is sent. A prune that
     leaves the directory within its ceiling, and a timed run that finds it within its ceiling and is not due,
     take the mark away, so the next time the directory stands over the event goes out at once.
-- **Each placed machine runs the same prune on the same timer** over its own build root, the settings'
+- **Each placed machine runs the same prune and trim on the same timers** over its own build root, the settings'
   `cargo_target` (`docs/boundary.md`, 「The placed machine」), where its builds, its benches' checks and
-  the deployments' release builds land. `bmo-cargo-prune.timer`, its service and `bmo-upkeep.slice`
+  the deployments' release builds land. `bmo-cargo-prune.timer` and `bmo-disk-trim.timer`, their services
+  and `bmo-upkeep.slice`
   carry the placed mark beside their deploy mark, so every deployment of the testbed lays them on every
-  placed machine and starts the timer there (「The unit links」); the service runs the testbed binary at
+  placed machine and starts the timers there (「The unit links」); each service runs the testbed binary at
   its deploy tree's path under that machine's home, which is where that machine's settings' `testbed`
   stands by default. Its ceiling is that machine's own, the `BMO_CARGO_TARGET_CEILING_GB` its own
   `env/testbed.env` names, held to the filesystem there, as its build root is its own. Its events,
   `cargo-target-over-ceiling` among them, go to that machine's own hook,
-  or its own journal where it has none. The placing machine's prune, run by hand, takes away the benches there whose
+  or its own journal where it has none. The placing machine's sweep takes away the benches there whose
   places stand nowhere here, so this prune finds those checkouts gone and, with them, whole build directories
   rather than units (`docs/boundary.md`, 「The placed machine」).
-- **Every placed machine's benches are swept and its free disk read here after every prune run by hand,** all
-  machines at once, where the settings name any, the sweep first so the reading follows what it freed; one that
-  cannot be reached keeps the others from nothing. A `--dry-run` sweeps nothing.
+- **Every placed machine's free disk is read here by `prune --placed` and after every prune run by hand,** all
+  machines at once, where the settings name any; one that cannot be reached keeps the others from nothing. Its
+  benches are swept and its floor laid first, so the reading follows what the sweep freed: at every prune run
+  by hand, and by `prune --placed` where the last sweep began the prune policy's due span, two hours, ago or
+  more, as the modification time of a mark at this machine's build root says. A `--dry-run` sweeps nothing. The
+  watch's service is ended after thirty minutes, so a connection that never ends does not keep the next run from
+  starting.
   For the reading, `findmnt`, through one `ssh` command, reads the filesystem holding that machine's build
   root and each path in the settings' `disk_paths`: its source and its free space.
 - **A machine on a virtual disk is warned by its host drive.** Where the machine's disk is a virtual one
@@ -1837,7 +1846,8 @@ flowchart TD
   default data root, `$HOME/.local/share/bmo/data`, where that file exists, so the machine names `BMO_TESTBED_EVENT_HOOK` there: the
   command that carries an event to the person who keeps the machine. Where no hook is named, the event is
   the line the prune writes on its standard error, which a timed prune leaves in this machine's journal,
-  read with `journalctl --user -u bmo-cargo-prune.service`.
+  read with `journalctl --user -u bmo-cargo-prune.service`, or the service of the run that sent it,
+  `bmo-disk-trim.service` or `bmo-placed-prune.service`.
 - A path whose free space does not read is said on a line. A machine that cannot be reached is said on
   one line, and its disk is not read. A dry run reads and says the free space, sends nothing and leaves
   the mark as it stands.

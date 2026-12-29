@@ -56,6 +56,9 @@ pub const OVER_SENT_MARK_NAME: &str = ".over-ceiling-sent";
 /// only while a disk of the placed machine stays below its floor.
 pub const PLACED_LOW_SENT_MARK_NAME: &str = ".placed-disk-low-sent";
 
+/// The mark at the build root whose modification time says when the last sweep of the placed machines began.
+pub const PLACED_SWEPT_MARK_NAME: &str = ".placed-swept";
+
 /// The file at the build root holding, in whole bytes, the free disk a machine placing runs on this one asks of it
 /// (docs/deploy.md, 「The Cargo build directory」).
 pub const PLACED_FLOOR_NAME: &str = ".placed-disk-floor";

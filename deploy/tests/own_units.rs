@@ -1,9 +1,9 @@
 //! This repository's own units (docs/deploy.md, 「The Cargo build directory」, 「The unit links」 and 「The
 //! slices」; docs/backup.md; docs/dedupe.md; 「The compile cache」; docs/suite.md, 「The nightly round」): its declaration reaches them, its deployment
-//! keeps the prune's, the compile cache check's, the data backup's, the dedupe's and the nightly round's timers
+//! keeps the prune's, the trim's, the placed machines' watch's, the compile cache check's, the data backup's, the dedupe's and the nightly round's timers
 //! with their services by their marks, each service runs its verb of the binary its own deploy tree holds,
-//! every slice a unit runs in is one it ships, linked by its mark, and the placed machine is laid the prune's
-//! and the compile cache check's timers, their services, the cache's server and their slice and nothing else.
+//! every slice a unit runs in is one it ships, linked by its mark, and the placed machine is laid the prune's,
+//! the trim's and the compile cache check's timers, their services, the cache's server and their slice and nothing else.
 
 use std::path::{Path, PathBuf};
 
@@ -53,7 +53,9 @@ fn the_repositorys_deployment_keeps_its_timed_services_and_their_timers() {
     ("units/bmo-data-backup-media.timer", "bmo-data-backup-media.service", " backup media"),
     ("units/bmo-data-backup.timer", "bmo-data-backup.service", " backup snapshot"),
     ("units/bmo-dedupe.timer", "bmo-dedupe.service", " dedupe"),
+    ("units/bmo-disk-trim.timer", "bmo-disk-trim.service", " prune --trim"),
     ("units/bmo-nightly-suites.timer", "bmo-nightly-suites.service", " nightly --when-due"),
+    ("units/bmo-placed-prune.timer", "bmo-placed-prune.service", " prune --placed"),
   ];
 
   assert_eq!(
@@ -74,8 +76,12 @@ fn the_repositorys_deployment_keeps_its_timed_services_and_their_timers() {
       "units/bmo-dedupe.service",
       "units/bmo-dedupe.timer",
       "units/bmo-deploy.slice",
+      "units/bmo-disk-trim.service",
+      "units/bmo-disk-trim.timer",
       "units/bmo-nightly-suites.service",
       "units/bmo-nightly-suites.timer",
+      "units/bmo-placed-prune.service",
+      "units/bmo-placed-prune.timer",
       "units/bmo-suite.slice",
       "units/bmo-upkeep.slice",
       "units/sccache.service",
@@ -127,6 +133,8 @@ fn every_slice_a_unit_runs_in_is_one_the_repository_ships_and_links() {
     ("bmo-data-backup-media.service", BACKUP_SLICE),
     ("bmo-data-backup.service", BACKUP_SLICE),
     ("bmo-dedupe.service", "bmo-upkeep.slice"),
+    ("bmo-disk-trim.service", "bmo-upkeep.slice"),
+    ("bmo-placed-prune.service", "bmo-upkeep.slice"),
     ("bmo-nightly-suites.service", "bmo-suite.slice"),
   ] {
     let unit = read(&format!("units/{service}"));
@@ -138,7 +146,7 @@ fn every_slice_a_unit_runs_in_is_one_the_repository_ships_and_links() {
 
 // "every deployment of the testbed lays them on the placed machine and starts the timer there"
 #[test]
-fn the_placed_machine_is_laid_the_prune_and_the_compile_cache_with_their_slice_alone() {
+fn the_placed_machine_is_laid_the_prune_the_trim_and_the_compile_cache_with_their_slice_alone() {
   let files = unit_files();
   let read = |path: &str| std::fs::read_to_string(root().join(path)).unwrap_or_default();
   let placed = placed_units(&files, &read);
@@ -151,19 +159,27 @@ fn the_placed_machine_is_laid_the_prune_and_the_compile_cache_with_their_slice_a
         "units/bmo-cargo-prune.service",
         "units/bmo-compile-cache.timer",
         "units/bmo-compile-cache.service",
+        "units/bmo-disk-trim.timer",
+        "units/bmo-disk-trim.service",
         "units/sccache.service",
         "units/bmo-upkeep.slice",
       ]
       .map(str::to_owned)
       .to_vec(),
-      timers: ["bmo-cargo-prune.timer", "bmo-compile-cache.timer"].map(str::to_owned).to_vec(),
+      timers: ["bmo-cargo-prune.timer", "bmo-compile-cache.timer", "bmo-disk-trim.timer"]
+        .map(str::to_owned)
+        .to_vec(),
     }
   );
 
   // A timer laid there is the file kept here, so its schedule is this machine's.
   let kept = marked_units(&files, &read, ".timer", UnitMark::Timer);
 
-  assert!([&placed.laid[0], &placed.laid[2]].iter().all(|timer| kept.contains(timer)));
+  assert!(
+    [&placed.laid[0], &placed.laid[2], &placed.laid[4]]
+      .iter()
+      .all(|timer| kept.contains(timer))
+  );
 
   // The verb takes a server keeping any other folder for a broken one.
   let store = format!("Environment=SCCACHE_DIR=%h/{}", COMPILE_CACHE.store_dir);

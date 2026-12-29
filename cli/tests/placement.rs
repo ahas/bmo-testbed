@@ -27,7 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 use axum::Router;
 use axum::response::sse::{Event, Sse};
 use axum::routing::{get, post};
-use bmo_testbed_cli::cargo::{placed_disk, prune_machines, prune_placed};
+use bmo_testbed_cli::cargo::{placed_disk, prune_machines, prune_placed, watch_placed};
 use bmo_testbed_cli::deploy::{PlacedGate, PlacedGates, SuiteGate, brings_testbed};
 use bmo_testbed_cli::placement::{
   BenchFor, CACHE_MISSING_DIR, LetGo, MOVE_PACE_VARIABLE, MachinePlacement, MachineSettings, MachineState,
@@ -57,7 +57,9 @@ use bmo_testbed_deploy::deployment::{
   BuildAsk, Gate, GateAsk, GateFault, PROGRAMS_STEP, Passed, none_earlier,
 };
 use bmo_testbed_suite::crates::checkout_target_name;
-use bmo_testbed_suite::prune::{HOUR_MS, PLACED_FLOOR_NAME, PLACED_LOW_SENT_MARK_NAME};
+use bmo_testbed_suite::prune::{
+  HOUR_MS, PLACED_FLOOR_NAME, PLACED_LOW_SENT_MARK_NAME, PLACED_SWEPT_MARK_NAME,
+};
 use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 

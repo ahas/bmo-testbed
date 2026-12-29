@@ -35,13 +35,13 @@ use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use bmo_testbed_suite::fence::{LiveFence, fence_run};
 use bmo_testbed_suite::incremental::IncrementalTrim;
 use bmo_testbed_suite::prune::{
-  DAY_MS, HOUR_MS, MINUTE_MS, OVER_SENT_MARK_NAME, PLACED_LOW_SENT_MARK_NAME, PRUNED_MARK_NAME, PrunePlan,
-  TRIM_LOCK_NAME, TRIMMED_MARK_NAME, directory_bytes, disk_free_bytes, keeps_access_times, mark, marked_at,
-  placed_floor, plan_clear, plan_prune, take_prune_locks,
+  DAY_MS, HOUR_MS, MINUTE_MS, OVER_SENT_MARK_NAME, PLACED_LOW_SENT_MARK_NAME, PLACED_SWEPT_MARK_NAME,
+  PRUNED_MARK_NAME, PrunePlan, TRIM_LOCK_NAME, TRIMMED_MARK_NAME, directory_bytes, disk_free_bytes,
+  keeps_access_times, mark, marked_at, placed_floor, plan_clear, plan_prune, take_prune_locks,
 };
 use serde_json::json;
 
-use crate::placement::{FarDisk, MachinePlacement, PlacedMachines, named_paths};
+use crate::placement::{FarDisk, MachinePlacement, PlacedMachines, PlacementSettings, named_paths};
 use crate::placement_of;
 use crate::said::Said;
 use crate::words::{BINARY, PruneArgs};
@@ -890,34 +890,111 @@ pub fn prune_placed(machine: &MachinePlacement, root: &Path, dry_run: bool, hook
   placed_disk(machine, root, !dry_run, hook)
 }
 
-/// Every placed machine pruned at once, as `prune_placed` prunes one, their lines in the order given.
+/// Every placed machine pruned at once, as `prune_placed` prunes one, their lines in the order given; unless
+/// `dry_run` holds, the moment this sweep of them begins marked at the build root `root`.
 pub fn prune_machines(
   machines: &[MachinePlacement],
   root: &Path,
   dry_run: bool,
   hook: &Hook,
 ) -> Vec<String> {
-  std::thread::scope(|scope| {
-    let pruned: Vec<_> = machines
-      .iter()
-      .map(|machine| scope.spawn(move || prune_placed(machine, root, dry_run, hook)))
-      .collect();
+  if !dry_run {
+    mark(&root.join(PLACED_SWEPT_MARK_NAME));
+  }
 
-    pruned
+  each_machine(machines, |machine| prune_placed(machine, root, dry_run, hook))
+}
+
+/// What `prune --placed` does with the placed machines at every run of its timer: where the last sweep of them
+/// began the prune policy's due span ago or more, or none is marked at `root`, pruned as `prune_machines` prunes
+/// them; otherwise their free disks read alone, as `placed_disk` reads one.
+pub fn watch_placed(machines: &[MachinePlacement], root: &Path, hook: &Hook) -> Vec<String> {
+  let swept = marked_at(&root.join(PLACED_SWEPT_MARK_NAME));
+
+  if swept.is_none_or(|began| now_ms() - began >= PRUNE.due_hours * HOUR_MS) {
+    return prune_machines(machines, root, false, hook);
+  }
+
+  each_machine(machines, |machine| placed_disk(machine, root, true, hook))
+}
+
+// What `ask` says of every machine, all asked at once, in the order given.
+fn each_machine(
+  machines: &[MachinePlacement],
+  ask: impl Fn(&MachinePlacement) -> Vec<String> + Sync,
+) -> Vec<String> {
+  std::thread::scope(|scope| {
+    let ask = &ask;
+    let asked: Vec<_> = machines.iter().map(|machine| scope.spawn(move || ask(machine))).collect();
+
+    asked
       .into_iter()
-      .flat_map(|pruned| pruned.join().unwrap_or_else(|why| std::panic::resume_unwind(why)))
+      .flat_map(|asked| asked.join().unwrap_or_else(|why| std::panic::resume_unwind(why)))
       .collect()
   })
+}
+
+// `prune --trim`: the trim of the filesystem holding the build directory at `root` where it is due, and nothing
+// else of a prune.
+fn trim_alone(args: &PruneArgs, root: &Path, hook: &Hook) -> Said {
+  let line = if root.exists() {
+    trim_when_due(args, root, &PRUNE.trim_command, hook)
+  } else {
+    Some(fill_marks(&VERBS.prune.trim_gone, &[("root", &root.to_string_lossy())]))
+  };
+
+  Said {
+    out: line.into_iter().collect(),
+    ..Said::default()
+  }
+}
+
+// `prune --placed`: the placed machines the settings name watched as `watch_placed` watches them, and nothing of
+// this machine's build directory; a refusal where the settings do not read.
+fn placed_alone(root: &Path, env: &Env, hook: &Hook) -> Said {
+  let data_root = data_root();
+  let named = match PlacementSettings::read(&data_root) {
+    Some(Err(why)) => Err(why),
+    _ => PlacedMachines::named(&data_root, env).transpose(),
+  };
+
+  match named {
+    Ok(Some(placed)) => Said {
+      out: watch_placed(&placed.machines, root, hook),
+      ..Said::default()
+    },
+    Ok(None) => Said {
+      out: vec![VERBS.prune.no_placed.clone()],
+      ..Said::default()
+    },
+    Err(why) => Said {
+      err: vec![why],
+      code: REFUSED_EXIT_CODE,
+      ..Said::default()
+    },
+  }
 }
 
 /// `prune` over the shared build directory and the build trees of the deployments the machine's registry
 /// names where it is due. Unless it waits for its due as the timer does, the filesystem holding the build directory
 /// is then trimmed with the prune policy's command where its trim is due, and, unless it clears the directory whole,
-/// every placed machine's benches are swept and its free disk read where the settings name any. Its events go to the
-/// hook the environment or the repository it is run in names.
+/// every placed machine's benches are swept and its free disk read where the settings name any. `--trim` and
+/// `--placed` run one of those two alone. Its events go to the hook the environment or the repository it is run in
+/// names.
 pub fn prune(args: &PruneArgs) -> u8 {
   let env = process_env();
   let root = cargo_target_root();
+  let repo = Repository::read(&std::env::current_dir().unwrap_or_default()).ok();
+  let hook = Hook::of(repo.as_ref(), &env);
+
+  if args.trim {
+    return trim_alone(args, &root, &hook).print();
+  }
+
+  if args.placed {
+    return placed_alone(&root, &env, &hook).print();
+  }
+
   let ceiling = CeilingAsk::of(&env, &root);
 
   // Every placed machine's disk is pruned too where the settings name one, under the home `HOME` names there;
@@ -934,7 +1011,6 @@ pub fn prune(args: &PruneArgs) -> u8 {
       }
     }
   };
-  let repo = Repository::read(&std::env::current_dir().unwrap_or_default()).ok();
   let registry = match registry_path(&data_root(), &env) {
     Ok(registry) => registry,
     Err(why) => {
@@ -943,7 +1019,6 @@ pub fn prune(args: &PruneArgs) -> u8 {
     }
   };
   let deployments = Deployments::of_registry(&registry, &env);
-  let hook = Hook::of(repo.as_ref(), &env);
   let (mut trimmed, waits) = trim_then_not_due(args, &root, &deployments, ceiling, now_ms());
 
   if let Some(line) = waits {

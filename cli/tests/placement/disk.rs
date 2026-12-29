@@ -36,6 +36,43 @@ fn a_whole_prune_lays_the_settings_floor_at_the_build_root_there() {
   assert_eq!(held(), "1000000000");
 }
 
+// "Then it lays the floor and sweeps only where the last sweep began the due span ago or more; every run reads"
+#[test]
+fn a_timed_watch_sweeps_at_first_and_within_its_span_only_reads_the_disks() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut machine = released(&dir, None, None);
+  let hook = writing_hook(&dir);
+  let laid = dir.join("cargo-target").join(PLACED_FLOOR_NAME);
+  let held = || std::fs::read_to_string(&laid).unwrap().trim().to_owned();
+
+  machine.settings.ssh = vec![far_home(&dir).to_string_lossy().into_owned()];
+  machine.settings.disk_free_gigabytes = Some(0.002);
+  let mut machines = vec![machine];
+
+  watch_placed(&machines, &dir, &hook);
+
+  assert_eq!(held(), "2000000");
+
+  machines[0].settings.disk_free_gigabytes = Some(0.001);
+  let read = watch_placed(&machines, &dir, &hook);
+
+  assert_eq!(held(), "2000000", "swept again within the span");
+  assert!(read.iter().any(|line| line.ends_with(" free")), "{read:?}");
+
+  let span_ago = SystemTime::now() - Duration::from_millis((PRUNE.due_hours * HOUR_MS) as u64);
+
+  std::fs::File::options()
+    .write(true)
+    .open(dir.join(PLACED_SWEPT_MARK_NAME))
+    .unwrap()
+    .set_modified(span_ago)
+    .unwrap();
+  watch_placed(&machines, &dir, &hook);
+
+  assert_eq!(held(), "1000000");
+}
+
 // "That machine's prune is also started at once ... where its build disk is seen below the floor ... once as the disk
 // comes below, again each due span it stays below"
 #[test]

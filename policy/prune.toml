@@ -63,7 +63,8 @@ deployment_ceiling_gigabytes = 0
 
 # How long after the last prune ended a prune run with `--when-due` runs whole whatever the directory holds, in
 # hours (docs/deploy.md, 「The Cargo build directory」): the cadence its rules counted in days and hours run at,
-# while its timer reads the directory against its ceiling every few minutes.
+# while its timer reads the directory against its ceiling every few minutes. `prune --placed` sweeps the placed
+# machines' benches at the same cadence.
 due_hours = 2
 
 # How long after the last trim began the prune trims its filesystem again, in hours: a trim takes every free
@@ -71,8 +72,8 @@ due_hours = 2
 trim_hours = 2
 
 
-# The trim run once a prune that is neither a dry run nor run with `--when-due` is done, the build root handed
-# to it as its last word (docs/deploy.md, 「The Cargo build directory」): fstrim needs root, and `-n` keeps sudo from waiting on a
+# The trim `prune --trim` runs, and a prune that is neither a dry run nor run with `--when-due` once it is done,
+# the build root handed to it as its last word (docs/deploy.md, 「The Cargo build directory」): fstrim needs root, and `-n` keeps sudo from waiting on a
 # password a timer cannot give.
 trim_command = ["sudo", "-n", "fstrim", "--verbose"]
 

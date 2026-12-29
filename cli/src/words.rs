@@ -797,6 +797,10 @@ pub struct PruneArgs {
   pub incremental_older_than: Option<f64>,
   #[arg(long)]
   pub all: bool,
+  #[arg(long, exclusive = true)]
+  pub trim: bool,
+  #[arg(long, exclusive = true)]
+  pub placed: bool,
 }
 
 #[derive(Debug, Args)]
@@ -942,6 +946,7 @@ fn usage(text: &str) -> String {
       ("hours", &PRUNE.incremental_hours.to_string()),
       ("build_days", &PRUNE.deploy_build_days.to_string()),
       ("due_hours", &PRUNE.due_hours.to_string()),
+      ("trim_hours", &PRUNE.trim_hours.to_string()),
       ("listen", &SERVICE.listen),
       ("poll_ms", &WAIT.numbers.poll_ms.to_string()),
       ("timeout_seconds", &WAIT.numbers.timeout_seconds.to_string()),

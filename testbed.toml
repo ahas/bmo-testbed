@@ -108,6 +108,8 @@ keep = ["units", "tools/deploy"]
 drop = [
   "units/bmo-cargo-prune.*",
   "units/bmo-compile-cache.*",
+  "units/bmo-disk-trim.*",
   "units/bmo-nightly-suites.*",
+  "units/bmo-placed-prune.*",
   "units/sccache.service",
 ]

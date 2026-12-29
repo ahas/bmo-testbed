@@ -274,6 +274,8 @@ left. Exits with Cargo's own code, 75 where the turn did not come."""
 prune = """
 usage: {verb} prune [--when-due] [--dry-run] [--older-than <days>] [--incremental-older-than <hours>]
        {verb} prune --all
+       {verb} prune --trim
+       {verb} prune --placed
 
 Removes from the shared Cargo build directory what no build stands on any more: a checkout's own
 units no live checkout's record names, other units no build read for the span, incremental state
@@ -289,7 +291,12 @@ ago (docs/deploy.md).
 --older-than              days a unit no build read is kept, more than one (default {days})
 --incremental-older-than  hours unchanged incremental state is kept (default {hours})
 --all                     clears the whole directory but its lock files and the compile
-                          cache's folder; every checkout then builds afresh"""
+                          cache's folder; every checkout then builds afresh
+--trim                    only trims the filesystem holding the directory, where its last trim
+                          began {trim_hours} hours ago or more, as its own timer runs it
+--placed                  only reads the free disk of every placed machine, first laying its floor
+                          and sweeping its benches where the last sweep began {due_hours} hours ago
+                          or more, as its own timer runs it"""
 
 full = """
 usage: {verb} full [--due <HH:MM>]
@@ -711,16 +718,19 @@ build_heading = "prune: deploy build trees' target/ directories, last deployed o
 build_counts = "  {count} target directories{named}, about {size} of disk"
 build_not_removed = "  {target} not removed: {why}"
 registry_unread = "  the checkout registry does not read, so no deploy root was looked at: {why}"
-# The trim after the prune (docs/deploy.md, 「The Cargo build directory」): {path} the build root, {said} what the
+# The trim of the build directory's filesystem (docs/deploy.md, 「The Cargo build directory」): {path} the build root, {said} what the
 # trim command said, its own line where it ran and why it did not where it did not.
 trimmed = "prune: trimmed the filesystem holding {path}: {said}"
 trim_failed = "prune: the filesystem holding {path} was not trimmed: {said}"
-trim_failed_summary = "The filesystem holding the shared Cargo build directory {path} was not trimmed after its prune, so the blocks it freed stay with its disk: {said}"
+trim_failed_summary = "The filesystem holding the shared Cargo build directory {path} was not trimmed, so the blocks its prunes freed stay with its disk: {said}"
 # The trim held to its span (docs/deploy.md, 「The Cargo build directory」): {minutes} since the last trim began,
 # {hours} the span.
 trim_waits = "prune: the filesystem holding {path} was last trimmed {minutes} minutes ago, so it is trimmed again once {hours} hours have passed"
 # A trim asked while another holds the trim lock at {path}, the build root.
 trim_running = "prune: the filesystem holding {path} is being trimmed already, so no second trim starts"
+# `prune --trim` where the build root does not stand, and `prune --placed` where the settings name no machine.
+trim_gone = "prune: {root} does not exist, so there is no filesystem to trim"
+no_placed = "prune: the placement settings name no placed machine, so there is none to read"
 # A prune run with --when-due that is not due: {held} what the directory holds, {ceiling} its ceiling, {minutes}
 # since the last prune ended.
 not_due = "prune: {root} holds {held} of its ceiling {ceiling} and was last pruned {minutes} minutes ago, so no prune is due"

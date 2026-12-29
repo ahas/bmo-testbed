@@ -1,0 +1,19 @@
+[Unit]
+Description=Trim of the filesystem holding the shared Cargo build directory, so a virtual disk gives the freed blocks back to its host drive
+# docs/deploy.md, 「The Cargo build directory」. Started by its timer every five minutes, here and on the placed
+# machine. It trims where the last trim began two hours ago or more, and runs beside the prune, so a trim of many
+# minutes holds no prune back.
+
+[Service]
+Type=oneshot
+# docs/deploy.md, 「The slices」.
+Slice=bmo-upkeep.slice
+# The deploy tree, whose binary it runs and whose declaration names the hook.
+WorkingDirectory=%h/.local/share/bmo-testbed/deploy
+ExecStart=%h/.local/share/bmo-testbed/deploy/bin/bmo-testbed prune --trim
+Environment=PATH=%h/.local/bin:%h/.bun/bin:%h/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# The machine's own environment for this timed run, the event hook among it, where the file exists
+# (docs/deploy.md, 「The Cargo build directory」).
+EnvironmentFile=-%h/.local/share/bmo/data/env/testbed.env
+Nice=10
+IOSchedulingClass=idle
