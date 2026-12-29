@@ -1246,7 +1246,12 @@ fn push_lock(ask: &ConsumerAsk<'_>, registry: &Path, source: &Source) -> Result<
       return Ok(Made::Ends(Pushed::NotRun));
     };
 
-    Laid::new(ask, reached.clone(), folder, Locks::of(ask.changed)).commit_lock(&source.name, registry, base, from)
+    Laid::new(ask, reached.clone(), folder, Locks::of(ask.changed)).commit_lock(
+      &source.name,
+      registry,
+      base,
+      from,
+    )
   })
 }
 
