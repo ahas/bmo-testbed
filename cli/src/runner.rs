@@ -307,6 +307,8 @@ fn run_job(plan: &Plan, job: &PlanJob, bench: &Path) -> std::io::Result<Ended> {
     }
   }
 
+  command.envs(&RUNNERS.runner.set);
+
   match &job.share {
     Some(share) => command.env(SHARE_VARIABLE, share),
     None => command.env_remove(SHARE_VARIABLE),

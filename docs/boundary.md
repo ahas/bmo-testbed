@@ -162,8 +162,8 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   folder under `~/bench`), `main` (the `at` the commands run in), `cache_key`, `tools` (`rust`, `bun`),
   `programs` and `jobs` (each `command`, and optionally `share` and `dir`).
 - Every repository is placed under `~/bench` at its commit with its whole history and `origin/main`, and
-  the job's command runs through `placed --setup`, with the share as `BMO_TESTBED_SHARE` and without the
-  workflow's tokens and command files.
+  the job's command runs through `placed --setup`, with the share as `BMO_TESTBED_SHARE`, one seat of the
+  wide lane, and without the workflow's tokens, its command files and the variables that mark a CI run.
 - **`<folder>/output.log`** holds what the command said, every secret shape taken out, and nothing of it
   is printed. **`<folder>/result.json`** holds `ran`, `code`, `why`, `share`, `commits`, `testbed`,
   `tools`, `prepare_seconds`, `run_seconds` and `lowest_free_bytes`.

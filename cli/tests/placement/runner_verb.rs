@@ -4,7 +4,11 @@ use std::path::Path;
 
 use bmo_testbed_cli::runner::{JobResult, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools};
 
-use crate::stand::{Ran, checkout, ended, git, testbed, words};
+use crate::stand::{Ran, checkout, ended, git, testbed};
+
+fn words(given: &[&str]) -> Vec<String> {
+  given.iter().map(|word| (*word).to_owned()).collect()
+}
 
 fn committed(dir: &Path) -> String {
   let done = std::process::Command::new("git")
@@ -67,6 +71,8 @@ fn job(dir: &Path, script: &str, programs: &[&str]) -> (Ran, JobResult, String) 
   command
     .args(["--out", "out"])
     .env("HOME", &home)
+    .env("CI", "true")
+    .env("GITHUB_ACTIONS", "true")
     .env("GITHUB_TOKEN", "withheld-value")
     .env("ACTIONS_RUNTIME_TOKEN", "withheld-value");
   std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -84,16 +90,20 @@ fn a_job_runs_beside_its_siblings_and_its_output_holds_no_secret() {
   // Put together here, so this file holds no run of the shape.
   let token = format!("ghp_{}", "a1B2".repeat(9));
   let script = format!(
-    "cat ../../base/side/word; echo {token} >&2; echo \"held [$GITHUB_TOKEN$ACTIONS_RUNTIME_TOKEN] share $BMO_TESTBED_SHARE\"; exit 3"
+    "cat ../../base/side/word; echo {token} >&2; echo \"held [$GITHUB_TOKEN$ACTIONS_RUNTIME_TOKEN$GITHUB_ACTIONS$CI] share $BMO_TESTBED_SHARE seats $BMO_TESTBED_SEATS\"; exit 3"
   );
 
   let (done, result, output) = job(dir.path(), &script, &[]);
 
   assert_eq!(done.code, 3, "{}\n{output}", done.err);
-  assert_eq!((result.ran, result.code, result.share.as_deref()), (true, Some(3), Some("2/3")), "{output}");
+  assert_eq!(
+    (result.ran, result.code, result.share.as_deref()),
+    (true, Some(3), Some("2/3")),
+    "{output}"
+  );
   assert_eq!(result.commits.len(), 2);
   assert!(output.contains("beside\n"), "{output}");
-  assert!(output.contains("held [] share 2/3"), "{output}");
+  assert!(output.contains("held [] share 2/3 seats 1"), "{output}");
   assert!(!output.contains(&token), "{output}");
   assert!(!done.out.contains("beside") && !done.err.contains(&token), "{}\n{}", done.out, done.err);
 }

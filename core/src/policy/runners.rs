@@ -19,6 +19,7 @@ pub struct RunnerNumbers {
   pub disk_look_seconds: u64,
   pub withheld_prefixes: Vec<String>,
   pub withheld: Vec<String>,
+  pub set: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]

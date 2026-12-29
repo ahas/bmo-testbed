@@ -10,6 +10,9 @@ disk_look_seconds = 5
 # change the steps after it.
 withheld_prefixes = ["ACTIONS_"]
 withheld = [
+  # A runner is told apart by these, and tools then say otherwise than on our machines.
+  "CI",
+  "GITHUB_ACTIONS",
   "GITHUB_TOKEN",
   "GH_TOKEN",
   "GITHUB_ENV",
@@ -18,6 +21,8 @@ withheld = [
   "GITHUB_STATE",
   "GITHUB_STEP_SUMMARY",
 ]
+# What every command is handed: a runner runs one job, so its one seat has the whole width.
+set = { BMO_TESTBED_SEATS = "1" }
 
 [words]
 unread_plan = "runner: the plan {path} does not read: {why}"
