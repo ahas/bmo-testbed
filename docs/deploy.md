@@ -1555,7 +1555,8 @@ flowchart TD
     crates no record names, built more than half a day ago, and any other unit no build has read for the
     span, a deployment's checkout's spans counted back from its last deployment's build (below). A build
     leaves a unit behind each time a crate of the checkout changes, so without this a checkout's directory
-    grows with every build it has made;
+    grows with every build it has made. A shared file (below) says nothing of when a checkout's unit was
+    read, as another checkout's read moves its times;
   - incremental state superseded or idle, before anything else and whether or not the rest is due
     (「Incremental state」 below);
   - incremental state unchanged for three hours, or `--incremental-older-than` hours, at the build root
@@ -1712,15 +1713,20 @@ flowchart TD
   7. **close benches' target directories:** as rule 3, for the same;
   8. **deployments' checkouts' own units:** as rule 2, for the deployments' checkouts;
   9. **deployments' checkouts' target directories:** as rule 3, for the same.
+  - **A shared file** is one with two links or more and no write permission.
+  - **A rule of units (1, 2, 4, 6, 8) leaves a unit whose shared file keeps a link outside it,** as removing
+    it would free little of what it holds. **The shared units' rule runs again** after rules 3, 5, 7 and 9
+    while the directory is still over, taking the units whose other links those removals took away.
   - **It stops as soon as the directory holds no more than its ceiling,** counting the disk each removal
-    frees: a file's allocated size once its last link goes.
+    frees: a file's allocated size once its last link goes, the links the rules above removed among them.
   - **Read is measured by the one reading the rules above judge "unread" by:** the newest access or
     modification time of any file the unit or directory carries, a directory counted by its modification
-    time alone. It is read before the prune removes anything, so no removal of its own makes a directory
-    look used, and the prune's own reads leave access times where they were. A dry run therefore orders
-    the removals as the run would.
-  - **A removal that frees nothing is passed over,** such as a shared unit whose every file a live
-    checkout's directory still links: its disk goes only with that link, and the unit on a later prune.
+    time alone. A shared file's times are left out of a checkout's units and directories, as any other
+    checkout's read moves them. The reading is taken before the prune removes anything, so no removal of its
+    own makes a directory look used, and the prune's own reads leave access times where they were. A dry run
+    therefore orders the removals as the run would.
+  - **A removal that frees nothing is passed over,** such as a unit whose every file a live checkout's
+    directory still links: its disk goes only with that link.
   - **It never removes** Cargo's lock files and their queues; anything in a profile directory whose build
     lock the prune does not hold, such as one a build was running in as the prune took its locks; the
     directory of the checkout or the build tree of a deployment of the machine's registry that is running,
@@ -1792,7 +1798,7 @@ flowchart TD
   the mark as it stands.
 - **What it says:** first, where it took any, how many superseded incremental sessions and locks it removed
   and which idle checkouts' incremental state, each with about how much disk; then how many units, incremental directories, loose files, checkout target directories and
-  stray checkout `target/` directories it removed, about how much disk they held, the disk's free space
+  stray checkout `target/` directories it removed, about how much disk that freed, the disk's free space
   before and after; then the ceiling and how it was computed, what the directory holds against it, and
   where it is over, how far, what each rule of the enforcement removed and about how much disk, what the
   directory holds after, and where it stays over, what holds the rest; then the build trees' target

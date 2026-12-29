@@ -329,9 +329,9 @@ fn then_the_checkouts_profile_directories_are_emptied_oldest_first_but_their_loc
   assert!(none_exist(&built.a_rest) && none_exist(&built.b_rest));
   assert!(all_exist(&built.locks) && all_exist(&built.records));
 
-  // Checkout `a`'s link went with its directory, so the shared unit it held now frees its disk on a later run;
-  // nothing holds what is left, which is that unit alone.
-  assert!(all_exist(&built.shared_linked));
+  // Checkout `a`'s link went with its directory, so the shared units' rule, run again, takes the unit it held;
+  // nothing holds what is left, which is the locks and records alone.
+  assert!(none_exist(&built.shared_linked));
   assert!(enforcement.over() && enforcement.holders.is_empty());
 }
 

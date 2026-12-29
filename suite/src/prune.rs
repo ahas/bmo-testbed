@@ -24,6 +24,7 @@ use crate::crates::{
   put_in_place, resolved,
 };
 use crate::own_binary::BINARY;
+use crate::shared_files::{Walked, is_shared};
 use crate::superseded::{
   BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME, HeldBuildLock, UNIT_DIRS, read_record, recorded_units, unit_hash,
 };
@@ -102,7 +103,7 @@ pub struct PrunePlan {
   /// shared directory itself, never one a Cargo process or a testbed run is working in, and never a deployment's build tree's,
   /// which carries the release build's mark.
   pub stray_targets: Vec<PathBuf>,
-  /// About how much disk they hold: each file's allocated size, counted once however many links it has.
+  /// About how much disk removing them frees: the allocated size of each file none of whose links stays.
   pub bytes: u64,
 }
 
@@ -134,20 +135,15 @@ impl PrunePlan {
     }
   }
 
-  // The plan with the disk its paths hold counted.
+  // The plan with the disk removing its paths frees counted.
   fn measured(mut self) -> Self {
-    let mut counted = HashSet::new();
-    let mut bytes = 0;
+    let mut walked = Walked::default();
 
     for path in self.paths() {
-      walk(path, &mut |_, held| {
-        if held.is_file() && counted.insert(held.ino()) {
-          bytes += held.blocks() * 512;
-        }
-      });
+      walked.add(path);
     }
 
-    self.bytes = bytes;
+    self.bytes = walked.freed();
     self
   }
 }
@@ -223,6 +219,19 @@ pub fn last_use(path: &Path) -> i64 {
   let mut newest = i64::MIN;
 
   walk(path, &mut |_, held| newest = newest.max(used_at(held)));
+
+  newest
+}
+
+// The same of a checkout's unit: a shared file's times move as any other checkout reads it.
+fn last_own_use(path: &Path) -> i64 {
+  let mut newest = i64::MIN;
+
+  walk(path, &mut |_, held| {
+    if !is_shared(held) {
+      newest = newest.max(used_at(held));
+    }
+  });
 
   newest
 }
@@ -582,6 +591,8 @@ struct Standing {
   live_inodes: HashSet<u64>,
   // The units live checkouts' records name, as `<profile>:<hash>`.
   recorded: HashSet<String>,
+  // When a unit whose files are at the paths was last used.
+  used: fn(&Path) -> i64,
 }
 
 /// The times a profile directory's output must be older than to go, its spans counted back from one moment.
@@ -625,7 +636,7 @@ fn plan_profile(base: &Path, profile: &Path, cutoffs: Cutoffs, standing: &Standi
     walk(&path, &mut |_, held| {
       unit.live |= held.is_file() && standing.live_inodes.contains(&held.ino());
     });
-    unit.used = unit.used.max(last_use(&path));
+    unit.used = unit.used.max((standing.used)(&path));
     unit.built = unit.built.max(last_change(&path));
     unit.paths.push(path);
   };
@@ -790,6 +801,7 @@ pub fn plan_prune(
   let standing = Standing {
     live_inodes,
     recorded,
+    used: last_use,
   };
   let cutoffs = |at: i64| Cutoffs::back_from(at, older_than_ms, incremental_older_than_ms);
 
@@ -804,6 +816,7 @@ pub fn plan_prune(
   let within = Standing {
     live_inodes: HashSet::new(),
     recorded: standing.recorded.clone(),
+    used: last_own_use,
   };
   let deploying = checkout_dirs(root, deploying);
 

@@ -33,6 +33,7 @@ mod quick_wording;
 mod selection;
 mod set;
 mod setup;
+mod shared_files;
 mod stand;
 mod static_check;
 mod step_fence;

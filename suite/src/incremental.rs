@@ -3,9 +3,8 @@
 //! checkouts whose state has stood unchanged keep no more than a limit of it together. Each removal is made
 //! holding Cargo's build lock of the profile directory, and a directory a build holds is passed over.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs::File;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::policy::prune::PRUNE;
@@ -14,8 +13,9 @@ use bmo_testbed_core::queue::try_flock;
 use crate::ceiling::{Keepers, Kind, Kinds};
 use crate::prune::{
   CHECKOUTS_DIR_NAME, HOUR_MS, checkout_dirs, entries_of, is_dir, last_change, name_of, profile_dirs,
-  remove_path, walk,
+  remove_path,
 };
+use crate::shared_files::Walked;
 use crate::superseded::{CARGO_BUILD_LOCK_NAME, HeldBuildLock};
 
 const INCREMENTAL_DIR_NAME: &str = "incremental";
@@ -40,30 +40,6 @@ pub struct Trimmed {
   /// The checkouts' directories whose incremental state went whole for the limit, by name.
   pub idle: Vec<String>,
   pub idle_bytes: u64,
-}
-
-// A file's device and inode with its links and its allocated size.
-type Files = HashMap<(u64, u64), (u64, u64, u64)>;
-
-// Adds the files at and under `path`, counting how many of the paths walked link each.
-fn add_files(path: &Path, files: &mut Files) {
-  walk(path, &mut |_, held| {
-    if held.is_file() {
-      files
-        .entry((held.dev(), held.ino()))
-        .or_insert((0, held.nlink(), held.blocks() * 512))
-        .0 += 1;
-    }
-  });
-}
-
-// The disk removing what was walked frees: the files none of whose links stands elsewhere.
-fn freed(files: &Files) -> u64 {
-  files
-    .values()
-    .filter(|(walked, links, _)| walked >= links)
-    .map(|(_, _, bytes)| bytes)
-    .sum()
 }
 
 // The time and the random part of a session's or a session lock's name, and what follows them in a session's.
@@ -136,7 +112,7 @@ struct Idle {
   dir: PathBuf,
   kind: Kind,
   changed: i64,
-  files: Files,
+  files: Walked,
 }
 
 impl IncrementalTrim<'_> {
@@ -163,7 +139,7 @@ impl IncrementalTrim<'_> {
     let checkouts = self.checkouts().into_iter().filter(|dir| !self.keepers.deploying.contains(dir));
     let profiles = profile_dirs(self.root).into_iter().chain(checkouts.flat_map(|dir| profile_dirs(&dir)));
     let mut gone = HashSet::new();
-    let mut files = Files::new();
+    let mut files = Walked::default();
 
     for profile in profiles {
       let crates: Vec<PathBuf> = crate_dirs(&profile)
@@ -186,7 +162,7 @@ impl IncrementalTrim<'_> {
         let paths = superseded_of(&krate);
 
         for path in &paths {
-          add_files(path, &mut files);
+          files.add(path);
         }
 
         if remove {
@@ -198,14 +174,14 @@ impl IncrementalTrim<'_> {
     }
 
     trimmed.superseded = gone.len();
-    trimmed.superseded_bytes = freed(&files);
+    trimmed.superseded_bytes = files.freed();
     gone
   }
 
   // The checkout's incremental state but what `gone` names, where it holds some and none of it changed lately.
   fn idle(&self, dir: &Path, kinds: &Kinds, gone: &HashSet<PathBuf>) -> Option<Idle> {
     let mut changed = i64::MIN;
-    let mut files = Files::new();
+    let mut files = Walked::default();
 
     for profile in profile_dirs(dir) {
       for krate in crate_dirs(&profile) {
@@ -215,7 +191,7 @@ impl IncrementalTrim<'_> {
 
           if !gone.contains(&path) {
             changed = changed.max(last_change(&path));
-            add_files(&path, &mut files);
+            files.add(&path);
           }
         }
       }
@@ -238,7 +214,7 @@ impl IncrementalTrim<'_> {
     };
     let mut idle: Vec<Idle> =
       self.checkouts().iter().filter_map(|dir| self.idle(dir, &kinds, gone)).collect();
-    let size = |idle: &Idle| idle.files.values().map(|(_, _, bytes)| bytes).sum::<u64>();
+    let size = |idle: &Idle| idle.files.bytes();
     let mut held: u64 = idle.iter().map(size).sum();
 
     idle.sort_by(|one, other| {
@@ -274,7 +250,7 @@ impl IncrementalTrim<'_> {
       }
 
       held = held.saturating_sub(size(&checkout));
-      trimmed.idle_bytes += freed(&checkout.files);
+      trimmed.idle_bytes += checkout.files.freed();
       trimmed
         .idle
         .extend(checkout.dir.file_name().map(|name| name.to_string_lossy().into_owned()));

@@ -30,6 +30,7 @@ pub mod run;
 pub mod selection;
 pub mod set;
 pub mod setup;
+mod shared_files;
 pub mod static_check;
 pub mod step_fence;
 pub mod superseded;

@@ -5,8 +5,10 @@
 //! holds no more than its ceiling: the shared units and the working checkouts' first, then those of the working
 //! checkouts that passed a check lately, then the close benches', the deployments' checkouts' last, never in a profile directory whose build lock the prune does not hold, never a lock file, and never what a
 //! running deployment builds in or a running program was built in. Where the machine sets the deployments'
-//! checkouts a ceiling of their own, the last two rules also run on until they hold no more than it. What it may
-//! remove is read before the prune removes anything, so a dry run orders it as the run does.
+//! checkouts a ceiling of their own, the last two rules also run on until they hold no more than it. A rule of
+//! units leaves a unit sharing a file with a build directory outside it, and the shared units' rule runs again
+//! after each kind of checkout's two, taking what their emptying let go. What it may remove is read before the
+//! prune removes anything, so a dry run orders it as the run does.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::os::unix::fs::MetadataExt as _;
@@ -23,6 +25,7 @@ use crate::prune::{
   checkout_dirs, entries_of, is_cargo_lock, is_dir, name_of, processes, profile_dirs, remove_path,
   unit_entries, used_at, walk_where,
 };
+use crate::shared_files::is_shared;
 
 /// The variable naming the ceiling, in gigabytes of a thousand million bytes.
 pub const CEILING_VARIABLE: &str = "BMO_CARGO_TARGET_CEILING_GB";
@@ -239,18 +242,29 @@ fn build_dirs_of(root: &Path, paths: impl IntoIterator<Item = String>) -> HashSe
   checkout_dirs(root, &checkouts)
 }
 
-/// One file as the enforcement counts it: its inode, how many links it has and its allocated size.
+/// One file as the enforcement counts it: its inode, how many links it has, its allocated size and whether build
+/// directories share it.
 #[derive(Clone, Copy, Debug)]
 struct FileSeen {
   inode: (u64, u64),
   links: u64,
   bytes: u64,
+  shared: bool,
+}
+
+/// Whose times say when a removal was last read.
+#[derive(Clone, Copy)]
+enum ReadBy {
+  /// Every file's: a removal from the build root.
+  EveryFile,
+  /// Those of the files that are not shared: a checkout's, as another checkout's read moves a shared one's.
+  OwnFiles,
 }
 
 /// One removal the enforcement may make.
 struct Candidate {
   paths: Vec<PathBuf>,
-  /// When anything in it was last read or changed.
+  /// When anything in it was last read or changed, by the files [`ReadBy`] counts.
   read: i64,
   /// The profile directories it stands in, whose build locks must be the prune's.
   profiles: Vec<PathBuf>,
@@ -261,19 +275,22 @@ struct Candidate {
 
 impl Candidate {
   // The removal of `paths`, read with whatever `gone` holds left out.
-  fn of(paths: Vec<PathBuf>, profiles: Vec<PathBuf>, dir: &Path, gone: &Gone) -> Self {
+  fn of(paths: Vec<PathBuf>, profiles: Vec<PathBuf>, dir: &Path, gone: &Gone, read_by: ReadBy) -> Self {
     let mut read = i64::MIN;
     let mut files = Vec::new();
 
     for path in &paths {
       walk_where(path, &|path| !gone.holds(path), &mut |_, held| {
-        read = read.max(used_at(held));
+        if matches!(read_by, ReadBy::EveryFile) || !is_shared(held) {
+          read = read.max(used_at(held));
+        }
 
         if held.is_file() {
           files.push(FileSeen {
             inode: (held.dev(), held.ino()),
             links: held.nlink(),
             bytes: held.blocks() * 512,
+            shared: is_shared(held),
           });
         }
       });
@@ -319,6 +336,13 @@ impl Links {
     self.0.get(&file.inode).copied().unwrap_or(file.links)
   }
 
+  // Whether a shared file among `files` keeps a link outside them.
+  fn linked_elsewhere(&self, files: &[FileSeen]) -> bool {
+    Self::grouped(files)
+      .values()
+      .any(|(count, file)| file.shared && self.left(file) > *count)
+  }
+
   // The disk removing `files` frees: each file whose last links they are, and none an earlier removal took.
   fn frees(&self, files: &[FileSeen]) -> u64 {
     Self::grouped(files)
@@ -345,6 +369,11 @@ trait Rule {
   /// What it may remove from the build directory at `root`, leaving out whatever `gone` holds.
   fn candidates(&self, root: &Path, gone: &Gone) -> Vec<Candidate>;
 
+  /// Whether it leaves a removal sharing a file with what stays, which would free little of what it holds.
+  fn leaves_linked(&self) -> bool {
+    false
+  }
+
   /// The name its line gives one removal, where it names them.
   fn named(&self, _candidate: &Candidate) -> Option<String> {
     None
@@ -352,7 +381,7 @@ trait Rule {
 }
 
 // Every unit in the profile directory that `gone` has not taken, `dir` keeping it.
-fn units_of(profile: &Path, dir: &Path, gone: &Gone) -> Vec<Candidate> {
+fn units_of(profile: &Path, dir: &Path, gone: &Gone, read_by: ReadBy) -> Vec<Candidate> {
   let mut units: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
 
   for found in unit_entries(profile) {
@@ -363,7 +392,7 @@ fn units_of(profile: &Path, dir: &Path, gone: &Gone) -> Vec<Candidate> {
 
   units
     .into_values()
-    .map(|paths| Candidate::of(paths, vec![profile.to_path_buf()], dir, gone))
+    .map(|paths| Candidate::of(paths, vec![profile.to_path_buf()], dir, gone, read_by))
     .collect()
 }
 
@@ -385,7 +414,14 @@ impl Rule for SharedUnits {
   }
 
   fn candidates(&self, root: &Path, gone: &Gone) -> Vec<Candidate> {
-    profile_dirs(root).iter().flat_map(|profile| units_of(profile, profile, gone)).collect()
+    profile_dirs(root)
+      .iter()
+      .flat_map(|profile| units_of(profile, profile, gone, ReadBy::EveryFile))
+      .collect()
+  }
+
+  fn leaves_linked(&self) -> bool {
+    true
   }
 }
 
@@ -451,9 +487,13 @@ impl Rule for CheckoutUnits<'_> {
       .flat_map(|checkout| {
         profile_dirs(checkout)
           .into_iter()
-          .flat_map(|profile| units_of(&profile, checkout, gone))
+          .flat_map(|profile| units_of(&profile, checkout, gone, ReadBy::OwnFiles))
       })
       .collect()
+  }
+
+  fn leaves_linked(&self) -> bool {
+    true
   }
 }
 
@@ -488,7 +528,7 @@ impl Rule for CheckoutDirectories<'_> {
           .map(|entry| entry.path())
           .collect();
 
-        (!paths.is_empty()).then(|| Candidate::of(paths, profiles, &checkout, gone))
+        (!paths.is_empty()).then(|| Candidate::of(paths, profiles, &checkout, gone, ReadBy::OwnFiles))
       })
       .collect()
   }
@@ -535,6 +575,29 @@ struct RulePlan {
   words: &'static str,
   candidates: Vec<(Candidate, Option<String>)>,
   deployments: bool,
+  leaves_linked: bool,
+}
+
+impl RulePlan {
+  fn read(rule: &dyn Rule, deployments: bool, root: &Path, gone: &Gone) -> Self {
+    let mut candidates = rule.candidates(root, gone);
+
+    candidates.sort_by(|one, other| one.read.cmp(&other.read).then_with(|| one.paths.cmp(&other.paths)));
+
+    Self {
+      words: rule.words(),
+      candidates: candidates
+        .into_iter()
+        .map(|candidate| {
+          let name = rule.named(&candidate);
+
+          (candidate, name)
+        })
+        .collect(),
+      deployments,
+      leaves_linked: rule.leaves_linked(),
+    }
+  }
 }
 
 /// What the enforcement of the ceiling may remove from a build directory, read before anything is removed, so
@@ -542,7 +605,12 @@ struct RulePlan {
 pub struct CeilingPlan {
   ceiling: Ceiling,
   held: u64,
-  rules: Vec<RulePlan>,
+  /// The shared units' rule, where the directory stands over its ceiling.
+  shared: Option<RulePlan>,
+  /// The units' and directories' rules of each kind of checkout, in the order the enforcement takes them.
+  kinds: Vec<[RulePlan; 2]>,
+  /// The links left once the prune's own rules have removed what `gone` names.
+  links: Links,
   /// What the deployments' checkouts hold, where the machine sets them a ceiling of their own.
   deployments_held: u64,
 }
@@ -579,152 +647,93 @@ impl CeilingPlan {
         .checkouts(root, &gone, Kind::Deployment)
         .iter()
         .map(|dir| {
-          let seen = Candidate::of(profile_dirs(dir), Vec::new(), dir, &gone);
+          let seen = Candidate::of(profile_dirs(dir), Vec::new(), dir, &gone, ReadBy::OwnFiles);
 
           seen.files.iter().map(|file| file.bytes).sum::<u64>()
         })
         .sum()
     });
     let deployments_over = ceiling.setting.deployments.is_some_and(|limit| deployments_held > limit);
-    let of_kind = |kind| -> [(Box<dyn Rule + '_>, bool); 2] {
+    let of_kind = |kind| {
       let deployments = kind == Kind::Deployment;
+      let units = CheckoutUnits {
+        kind,
+        kinds: &kinds,
+      };
+      let directories = CheckoutDirectories {
+        kind,
+        kinds: &kinds,
+      };
 
       [
-        (
-          Box::new(CheckoutUnits {
-            kind,
-            kinds: &kinds,
-          }),
-          deployments,
-        ),
-        (
-          Box::new(CheckoutDirectories {
-            kind,
-            kinds: &kinds,
-          }),
-          deployments,
-        ),
+        RulePlan::read(&units, deployments, root, &gone),
+        RulePlan::read(&directories, deployments, root, &gone),
       ]
     };
-    let mut rules: Vec<(Box<dyn Rule + '_>, bool)> = Vec::new();
+    let shared = over.then(|| RulePlan::read(&SharedUnits, false, root, &gone));
+    let mut taken = Vec::new();
 
     if over {
-      rules.push((Box::new(SharedUnits), false));
-      rules.extend(of_kind(Kind::Working));
-      rules.extend(of_kind(Kind::Passed));
-      rules.extend(of_kind(Kind::Close));
+      taken.extend([Kind::Working, Kind::Passed, Kind::Close]);
     }
 
     // The deployments' checkouts come last, for the directory's ceiling as much as for their own.
     if over || deployments_over {
-      rules.extend(of_kind(Kind::Deployment));
+      taken.push(Kind::Deployment);
     }
 
-    let rules = rules
-      .into_iter()
-      .map(|(rule, deployments)| {
-        let mut candidates = rule.candidates(root, &gone);
+    let mut links = Links::default();
+    let pruned: Vec<PathBuf> = gone.0.iter().cloned().collect();
 
-        candidates
-          .sort_by(|one, other| one.read.cmp(&other.read).then_with(|| one.paths.cmp(&other.paths)));
-
-        RulePlan {
-          words: rule.words(),
-          candidates: candidates
-            .into_iter()
-            .map(|candidate| {
-              let name = rule.named(&candidate);
-
-              (candidate, name)
-            })
-            .collect(),
-          deployments,
-        }
-      })
-      .collect();
+    links.take(&Candidate::of(pruned, Vec::new(), root, &Gone(HashSet::new()), ReadBy::EveryFile).files);
 
     Self {
       ceiling,
       held,
-      rules,
+      shared,
+      kinds: taken.into_iter().map(of_kind).collect(),
+      links,
       deployments_held,
     }
   }
 
   /// The ceiling enforced: while the directory holds more than its ceiling, each rule's removals made in its
   /// order, the next rule beginning only where the one before leaves it over, passing over a removal `keepers`
-  /// keep or that frees nothing; the deployments' checkouts' two rules last, running on while those hold more than
+  /// keep, that frees nothing or, by a rule of units, that shares a file with what stays; the shared units' rule run
+  /// again after each kind of checkout's two; the deployments' checkouts' two rules last, running on while those hold more than
   /// their own ceiling where the machine sets one. Where `remove` does not hold, nothing is removed and what would
   /// be is counted.
   pub fn enforce(self, keepers: &Keepers, remove: bool) -> Enforcement {
     let ceiling = self.ceiling;
-    let mut links = Links::default();
-    let mut after = self.held;
-    let mut deployments_after = self.deployments_held;
-    let mut enforced = Vec::new();
-    let mut holders: BTreeMap<(PathBuf, HeldBy), HashMap<(u64, u64), u64>> = BTreeMap::new();
+    let mut enforcing = Enforcing {
+      keepers,
+      remove,
+      ceiling,
+      links: self.links,
+      after: self.held,
+      deployments_after: self.deployments_held,
+      holders: BTreeMap::new(),
+    };
+    let mut shared = self.shared;
+    let mut enforced: Vec<Enforced> = shared.iter_mut().filter_map(|rule| enforcing.run(rule)).collect();
 
-    for rule in self.rules {
-      // A rule stops once the directory is under its ceiling, one of the deployments' checkouts' once they are
-      // under their own as well.
-      let under = |after: u64, deployments_after: u64| {
-        after <= ceiling.bytes
-          && (!rule.deployments
-            || ceiling.setting.deployments.is_none_or(|limit| deployments_after <= limit))
-      };
-
-      if under(after, deployments_after) {
-        continue;
+    for kind in self.kinds {
+      for mut rule in kind {
+        enforced.extend(enforcing.run(&mut rule));
       }
 
-      let mut done = Enforced {
-        words: rule.words,
-        count: 0,
-        bytes: 0,
-        names: Vec::new(),
-      };
-
-      for (candidate, name) in rule.candidates {
-        if under(after, deployments_after) {
-          break;
-        }
-
-        if let Some(held_by) = keepers.holder(&candidate) {
-          let held = holders.entry(held_by).or_default();
-
-          held.extend(candidate.files.iter().map(|file| (file.inode, file.bytes)));
-          continue;
-        }
-
-        let frees = links.frees(&candidate.files);
-
-        if frees == 0 {
-          continue;
-        }
-
-        if remove {
-          for path in &candidate.paths {
-            remove_path(path);
-          }
-        }
-
-        links.take(&candidate.files);
-        after = after.saturating_sub(frees);
-
-        if rule.deployments {
-          deployments_after = deployments_after.saturating_sub(frees);
-        }
-
-        done.count += 1;
-        done.bytes += frees;
-        done.names.extend(name);
+      // The shared units' line stands first and counts every run of its rule.
+      if let Some(again) = shared.as_mut().and_then(|rule| enforcing.run(rule))
+        && let Some(first) = enforced.first_mut()
+      {
+        first.count += again.count;
+        first.bytes += again.bytes;
       }
-
-      enforced.push(done);
     }
 
-    let holders = if after > ceiling.bytes {
-      holders
+    let holders = if enforcing.after > ceiling.bytes {
+      enforcing
+        .holders
         .into_iter()
         .map(|((path, by), files)| Holder {
           path,
@@ -739,9 +748,85 @@ impl CeilingPlan {
     Enforcement {
       ceiling,
       before: self.held,
-      after,
+      after: enforcing.after,
       rules: enforced,
       holders,
     }
+  }
+}
+
+// The enforcement under way: what is left of each link and of the two holdings, and what holds output back.
+struct Enforcing<'a> {
+  keepers: &'a Keepers,
+  remove: bool,
+  ceiling: Ceiling,
+  links: Links,
+  after: u64,
+  deployments_after: u64,
+  holders: BTreeMap<(PathBuf, HeldBy), HashMap<(u64, u64), u64>>,
+}
+
+impl Enforcing<'_> {
+  // A rule stops once the directory is under its ceiling, one of the deployments' checkouts' once they are under
+  // their own as well.
+  fn is_under(&self, deployments: bool) -> bool {
+    self.after <= self.ceiling.bytes
+      && (!deployments
+        || self.ceiling.setting.deployments.is_none_or(|limit| self.deployments_after <= limit))
+  }
+
+  // What a run of the rule removed, none where it had no need to run; a removal made leaves the rule.
+  fn run(&mut self, rule: &mut RulePlan) -> Option<Enforced> {
+    if self.is_under(rule.deployments) {
+      return None;
+    }
+
+    let mut done = Enforced {
+      words: rule.words,
+      count: 0,
+      bytes: 0,
+      names: Vec::new(),
+    };
+    let (deployments, leaves_linked) = (rule.deployments, rule.leaves_linked);
+
+    rule.candidates.retain(|(candidate, name)| {
+      if self.is_under(deployments) {
+        return true;
+      }
+
+      if let Some(held_by) = self.keepers.holder(candidate) {
+        let held = self.holders.entry(held_by).or_default();
+
+        held.extend(candidate.files.iter().map(|file| (file.inode, file.bytes)));
+        return true;
+      }
+
+      let frees = self.links.frees(&candidate.files);
+
+      if frees == 0 || (leaves_linked && self.links.linked_elsewhere(&candidate.files)) {
+        return true;
+      }
+
+      if self.remove {
+        for path in &candidate.paths {
+          remove_path(path);
+        }
+      }
+
+      self.links.take(&candidate.files);
+      self.after = self.after.saturating_sub(frees);
+
+      if deployments {
+        self.deployments_after = self.deployments_after.saturating_sub(frees);
+      }
+
+      done.count += 1;
+      done.bytes += frees;
+      done.names.extend(name.clone());
+
+      false
+    });
+
+    Some(done)
   }
 }
