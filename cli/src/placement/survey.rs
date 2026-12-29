@@ -174,7 +174,7 @@ impl MachinePlacement {
   }
 
   // The line saying the machine takes no run for the programs it lacks.
-  pub(super) fn say_lacking(&self, lacking: &[String]) {
+  pub(crate) fn say_lacking(&self, lacking: &[String]) {
     if self.let_go.raised() {
       return;
     }

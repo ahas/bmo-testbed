@@ -392,3 +392,46 @@ impl Scene {
     self.run_with(&ask, gate, hands, &self.env())
   }
 }
+
+// "This machine lacking one, its seat of the line passes the gate to the placed machines": a gate that ran
+// nothing for want of a program is asked of the rest, and one that failed is not.
+#[test]
+fn this_machine_s_seat_passes_on_a_gate_it_lacks_a_program_for_and_no_failed_one() {
+  struct Answers(GateOutcome, Cell<usize>);
+
+  impl Gate for Answers {
+    fn pass(&self, _: &GateAsk<'_>) -> GateOutcome {
+      self.1.set(self.1.get() + 1);
+      self.0.clone()
+    }
+  }
+
+  for unprovided in [true, false] {
+    let failed = GateOutcome {
+      unprovided,
+      ..GateOutcome::default()
+    };
+    let passed = GateOutcome {
+      passed: true,
+      ..GateOutcome::default()
+    };
+    let work = Answers(failed, Cell::new(0));
+    let rest = Answers(passed, Cell::new(0));
+    let judged = HereWork {
+      work: &work,
+      rest: &rest,
+    }
+    .pass(&GateAsk {
+      root: Path::new("repo"),
+      tree: Path::new("repo"),
+      commit: "0",
+      since: None,
+      suite: false,
+      heads: &[],
+      declaration: &Declaration::default(),
+      earlier: &none_earlier,
+    });
+
+    assert_eq!((judged.passed, rest.1.get()), (unprovided, usize::from(unprovided)));
+  }
+}

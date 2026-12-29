@@ -83,6 +83,8 @@ pub struct GateOutcome {
   pub reason: String,
   /// The connection to the gate's machine broke under it, as `reason` says, so the run tries again.
   pub broken: bool,
+  /// The gate ran nothing, its machine's PATH finding none of a program the static check needs, as `reason` says.
+  pub unprovided: bool,
   pub flaky: Vec<(String, String)>,
   pub steps: Vec<GateStep>,
   pub suite_passed: Option<SuitePassed>,
@@ -255,7 +257,7 @@ pub trait Gate {
 }
 
 /// A deployment's gate on this machine's seat of the line: its check, its build and its dependents' suites run by the
-/// work gate, on this machine; the units and the testbed of the placed machines still laid by the placed gate.
+/// work gate, on this machine, the check passed to the placed gate where this machine lacks a program of it; the units and the testbed of the placed machines still laid by the placed gate.
 pub struct HereWork<'a> {
   pub work: &'a dyn Gate,
   pub rest: &'a dyn Gate,
@@ -263,7 +265,9 @@ pub struct HereWork<'a> {
 
 impl Gate for HereWork<'_> {
   fn pass(&self, ask: &GateAsk<'_>) -> GateOutcome {
-    self.work.pass(ask)
+    let outcome = self.work.pass(ask);
+
+    if outcome.unprovided { self.rest.pass(ask) } else { outcome }
   }
 
   // The machines whose builds the run keeps marks of, though this seat builds here.

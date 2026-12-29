@@ -3,7 +3,7 @@
 //! and rotated, one run at a time. The runs themselves are the deploy crate's; this is the verbs' side.
 
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -47,6 +47,7 @@ use bmo_testbed_deploy::upload::{
   AwsHands, BackupNames, Remote, send_backups, upload_failed_detail, upload_failed_summary,
 };
 use bmo_testbed_record::Record;
+use bmo_testbed_suite::crates::missing_programs;
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use bmo_testbed_suite::log::{FailedTest, failed_tests_of, failures_of, standing_text};
 use bmo_testbed_suite::once_more::run_judged;
@@ -86,6 +87,22 @@ impl Gate for SuiteGate<'_> {
 
     if let Some(earlier) = (ask.earlier)(&footing) {
       return passed_before(footing, earlier);
+    }
+
+    let missing = missing_programs(&gate_programs(&repo, ask.since));
+
+    if !missing.is_empty() {
+      let reason = fill_marks(&DEPLOY.run.gate_unprovided, &[("programs", &missing.join(", "))]);
+
+      eprintln!("{reason}");
+
+      return GateOutcome {
+        passed: false,
+        reason,
+        unprovided: true,
+        footing: Some(footing),
+        ..GateOutcome::default()
+      };
     }
 
     GateOutcome {
@@ -184,6 +201,18 @@ impl SuiteGate<'_> {
   }
 }
 
+// The programs the steps of the gate's static check will run need, each once: a step left out as covered runs
+// nothing.
+fn gate_programs(repo: &Repository, since: Option<&str>) -> Vec<String> {
+  let programs: BTreeSet<String> = check_steps(repo, since)
+    .into_iter()
+    .filter(|step| step.covered_by.is_none())
+    .flat_map(|step| step.programs)
+    .collect();
+
+  programs.into_iter().collect()
+}
+
 /// One placed machine's part of a deployment's gate (docs/deploy.md, 「Where a deployment runs」): the commit
 /// benched there with the checkout's outside trees, in the repository's own deployment bench, the static check
 /// and the suite run there as that machine's own verbs, the suite left out where that machine's record holds a
@@ -200,7 +229,8 @@ pub struct PlacedGate {
 /// A deployment's gate and build on the placed machines the settings name, nothing of it run here while one of
 /// them does it: from the machine of the line's seat on, a machine that does not answer or whose connection
 /// breaks passes the work to the next, which starts it over; a check, suite or build that fails there is not
-/// passed on. Where every one broke, the work comes here if the placement order names this machine and
+/// passed on. A machine lacking a program of the static check is passed over, and where every one is and none
+/// broke, the gate comes here. Where every one broke, the work comes here if the placement order names this machine and
 /// answers broken otherwise, which the run tries again (docs/deploy.md, 「A connection that breaks under the
 /// placed machine」).
 pub struct PlacedGates<'a> {
@@ -231,12 +261,13 @@ impl<'a> PlacedGates<'a> {
     }
   }
 
-  // The work sent to the machines not `skipped`, from the first one on, until one does it. A busy machine, or
-  // one short of disk, is put behind the others and then taken as it stands.
+  // The work sent to the machines not `skipped` and lacking none of `programs`, from the first one on, until one
+  // does it. A busy machine, or one short of disk, is put behind the others and then taken as it stands.
   fn walked<T, B>(
     &self,
     skipped: &[String],
     work: &str,
+    programs: &[String],
     send: impl Fn(&PlacedGate) -> Result<T, B>,
   ) -> Result<(usize, T), Unplaced<B>> {
     let count = self.machines.len();
@@ -261,6 +292,18 @@ impl<'a> PlacedGates<'a> {
       if !gate.machine.reached() {
         unplaced.broke.push(at);
         continue;
+      }
+
+      match gate.machine.lacking(programs) {
+        Ok(lacking) if lacking.is_empty() => {}
+        Ok(lacking) => {
+          gate.machine.say_lacking(&lacking);
+          continue;
+        }
+        Err(_) => {
+          unplaced.broke.push(at);
+          continue;
+        }
       }
 
       if !again && another && !gate.machine.takes_run(Lane::Wide, true) {
@@ -660,7 +703,13 @@ impl Gate for PlacedGates<'_> {
       return self.here.pass(ask);
     }
 
-    match self.walked(&[], "gate", |machine| machine.gate(ask)) {
+    let judged_tree = Repository {
+      root: ask.tree.to_path_buf(),
+      declaration: ask.declaration.clone(),
+    };
+    let programs = gate_programs(&judged_tree, ask.since);
+
+    match self.walked(&[], "gate", &programs, |machine| machine.gate(ask)) {
       Ok((at, judged)) => {
         if judged.passed {
           self.first.set(at);
@@ -668,6 +717,8 @@ impl Gate for PlacedGates<'_> {
 
         judged
       }
+      // None broke, so every machine lacks a program: this one judges, or says what it lacks itself.
+      Err(unplaced) if unplaced.broke.is_empty() => self.here.pass(ask),
       Err(unplaced) if self.comes_here("gate", &unplaced.broke) => self.here.pass(ask),
       Err(unplaced) => GateOutcome {
         passed: false,
@@ -684,7 +735,7 @@ impl Gate for PlacedGates<'_> {
   }
 
   fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
-    let built = self.walked(ask.skipped, "build", |machine| match machine.built(ask) {
+    let built = self.walked(ask.skipped, "build", &[], |machine| match machine.built(ask) {
       Err(GateFault::Broken(_)) => Err(()),
       built => Ok(built),
     });

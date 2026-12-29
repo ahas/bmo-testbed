@@ -520,3 +520,76 @@ fn a_build_the_connection_breaks_under_moves_to_the_next_machine() {
 
   assert!(failed_on(&built, "machine-3"), "{built:?}");
 }
+
+// A machine labelled `label` whose `PATH` alone finds `sample-program` where it has it.
+fn providing_machine(dir: &Path, label: &str, has: bool) -> MachinePlacement {
+  let machine = far_machine(dir, label, 0);
+  let own = dir.join(label);
+
+  if has {
+    std::fs::create_dir_all(own.join("bin")).unwrap();
+    install("#!/bin/sh\n", &own.join("bin/sample-program"));
+
+    let ssh = dropping_ssh(&own, 0).replace(
+      "exec sh -c",
+      &format!("export PATH='{}':\"$PATH\"; exec sh -c", own.join("bin").display()),
+    );
+
+    install(&ssh, &own.join("ssh"));
+  }
+
+  machine
+}
+
+// A machine lacking a program of the static check is passed over for one that has it; where all lack it the gate
+// comes here, whatever the order, and this machine lacking it too says so rather than answering broken.
+#[test]
+fn a_gate_passes_over_machines_lacking_a_program_and_comes_here_where_all_do() {
+  for has in [true, false] {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(dir.path()).unwrap();
+    let repo = dir.join("repo");
+    let machines =
+      vec![providing_machine(&dir, "machine-2", false), providing_machine(&dir, "machine-3", has)];
+
+    let declared = "testbed = 0\n\n[[check.step]]\nid = \"native\"\nprograms = [\"sample-program\"]\ncommand = \"true\"\n";
+
+    checkout(&repo, declared);
+
+    let judged_here = Repository {
+      root: repo.clone(),
+      declaration: Declaration::parse("testbed.toml", declared).unwrap(),
+    };
+    let hook = machine_hook(&dir, &data_env(&dir));
+    let here = SuiteGate {
+      repo: &judged_here,
+      hook: &hook,
+    };
+    let mut gate = gates(machines, false);
+
+    gate.here = &here;
+    gate.here_in_order = false;
+
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    let judged = gate.pass(&GateAsk {
+      root: &repo,
+      tree: &repo,
+      commit: &commit,
+      since: None,
+      suite: false,
+      heads: &[],
+      declaration: &judged_here.declaration,
+      earlier: &none_earlier,
+    });
+
+    assert!(!judged.broken, "{judged:?}");
+
+    if has {
+      assert!(judged.passed, "{judged:?}");
+      assert_eq!(judged_on(&judged), Some("machine-3"));
+    } else {
+      assert!(!judged.passed && judged.unprovided && judged.steps.is_empty(), "{judged:?}");
+      assert!(judged.reason.contains("sample-program"), "{}", judged.reason);
+    }
+  }
+}

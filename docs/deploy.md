@@ -354,12 +354,17 @@
   root, run where the deployment runs, as does everything after the build. **The gate and the build never
   run on this machine where the settings name placed machines, unless the deployment holds this machine's
   seat of the line, every placed machine breaks under them or their builds ask for a newer C library than
-  this machine's (above):** where no placed machine can be reached, before the deployment has begun there or
+  this machine's (above), or every one lacks a program of the gate (below):** where no placed machine can be reached, before the deployment has begun there or
   after, the work comes to this machine where the placement order names it, and the machines are otherwise
   waited for and the work tried again
   (「A connection that breaks under the placed machine」), the stage failing once the tries are spent; a
   bench that cannot be made ready while the machine answers fails the stage. The flaky tests a placed
   gate found stay in that machine's record, so the deployment reports none.
+- **The gate goes only to a machine whose `PATH` finds every program its static check needs** (the steps'
+  `programs`, `docs/declaration.md`). A placed machine lacking one is named on a line and passed over. Where
+  every one lacks one and none broke, the gate comes to this machine, whatever the order says. This machine
+  lacking one, its seat of the line passes the gate to the placed machines, and where none takes it the gate
+  fails naming the programs, with nothing run. The build asks for none.
 - **A placed machine runs this machine's live testbed release, or nothing runs there.** Before the
   bench is made ready, the commit that machine's testbed was built from is read and compared with the
   live testbed release's, the one the testbed's deploy tree names at that moment, since a testbed there

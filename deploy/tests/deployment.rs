@@ -21,7 +21,7 @@ use bmo_testbed_client::{
   Deployment, DeploymentRollback, DeploymentState, PageQuery, RestartsQuery, StopCode, TestRun,
   TestRunKind, TestRunState,
 };
-use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::declaration::{Declaration, Repository};
 use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
@@ -31,8 +31,8 @@ use bmo_testbed_core::version::platform_day;
 use bmo_testbed_deploy::console::{ConsoleHands, MachineConsole};
 use bmo_testbed_deploy::deployment::{
   BuildAsk, DeployAsk, DeployHands, DeployPlaces, Gate, GateAsk, GateFault, GateFooting, GateOutcome,
-  LaidUnits, Machine, Passed, StepAsk, StepRan, SuitePassed, deploy, gate_ground, major_change,
-  passed_before, release_build, version_major, workspace_binaries,
+  HereWork, LaidUnits, Machine, Passed, StepAsk, StepRan, SuitePassed, deploy, gate_ground, major_change,
+  none_earlier, passed_before, release_build, version_major, workspace_binaries,
 };
 use bmo_testbed_deploy::expansion::{build_target, committed_tree, mirrored};
 use bmo_testbed_deploy::line::{
