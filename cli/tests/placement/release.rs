@@ -207,7 +207,7 @@ fn a_run_whose_machine_cannot_be_brought_to_the_live_release_passes_on_and_sends
   machine.hook = writing_hook(&dir);
 
   // The live release holds no testbed to copy, so the run passes on and nothing is laid there.
-  assert_eq!(machine.place(&ask), None);
+  assert_eq!(alone(&machine).place(&ask), None);
   assert!(!dir.join("bench").exists());
   assert!(!marker.exists());
 

@@ -13,7 +13,6 @@ fn dropping_gate(dir: &Path, drops: usize) -> PlacedGate<'static> {
   let ssh = dir.join("ssh");
 
   install(&dropping_ssh(dir, drops), &ssh);
-  machine.settings.order = Some(vec!["machine-2".to_owned()]);
   machine.settings.ssh = vec![ssh.to_string_lossy().into_owned()];
   machine.settings.testbed = env!("CARGO_BIN_EXE_bmo-testbed").to_owned();
   checkout(
@@ -21,7 +20,10 @@ fn dropping_gate(dir: &Path, drops: usize) -> PlacedGate<'static> {
     "testbed = 0\n\n[[check.step]]\nid = \"passes\"\ncommand = \"true\"\n",
   );
 
-  bringing(machine, false)
+  let mut gate = bringing(machine, false);
+
+  gate.here_in_order = false;
+  gate
 }
 
 // The gate asked of the scene's checkout at its `HEAD`, its suite left out.
@@ -183,7 +185,7 @@ fn a_deployment_s_work_comes_here_where_the_order_names_this_machine_and_its_pla
   let mut gate = dropping_gate(&dir, 0);
 
   install("#!/bin/sh\necho 'no agent named stand is attached' >&2\nexit 255\n", &refusing);
-  gate.machine.settings.order = Some(vec!["machine-2".to_owned(), LANES.placed.here.clone()]);
+  gate.here_in_order = true;
   gate.machine.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
 
   let judged = passed_at(&gate, &dir);

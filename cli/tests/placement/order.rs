@@ -302,8 +302,8 @@ fn fill_ssh(dir: &Path, fill: &str, free: &str) -> PathBuf {
 }
 
 // The placed machine reached through `ssh`, choosing evenly.
-fn even_placement(dir: &Path, ssh: &Path) -> MachinePlacement {
-  MachinePlacement {
+fn even_placement(dir: &Path, ssh: &Path) -> PlacedMachines {
+  placed(vec![MachinePlacement {
     settings: MachineSettings {
       destination: Some("stand".to_owned()),
       machine: Some("machine-2".to_owned()),
@@ -316,9 +316,7 @@ fn even_placement(dir: &Path, ssh: &Path) -> MachinePlacement {
       cargo_target: dir.join("cargo-target").to_string_lossy().into_owned(),
       disk_free_gigabytes: None,
       disk_paths: Vec::new(),
-      order: None,
-      combined_order: None,
-      balance: Some("even".to_owned()),
+      listed: false,
     },
     home: dir.to_path_buf(),
     deploy_tree: None,
@@ -330,7 +328,7 @@ fn even_placement(dir: &Path, ssh: &Path) -> MachinePlacement {
       root: None,
     },
     pauses: Vec::new(),
-  }
+  }])
 }
 
 // This machine's lane, empty, under the directory, loaded where `loaded` says so.
@@ -353,7 +351,7 @@ fn here_env(dir: &Path, loaded: bool) -> Env {
 #[test]
 fn an_even_placement_goes_to_the_least_full_machine_of_its_order() {
   let dir = tempfile::tempdir().unwrap();
-  let order = [Ordered::Here, Ordered::Placed];
+  let order = [Ordered::Here, Ordered::Placed(0)];
 
   std::fs::create_dir_all(dir.path().join("lanes")).unwrap();
 
@@ -376,7 +374,7 @@ fn an_even_placement_goes_to_the_least_full_machine_of_its_order() {
 
   assert_eq!(
     seat_free.least_full(&order, &here_env(dir.path(), true), Lane::Wide),
-    Some(Ordered::Placed)
+    Some(Ordered::Placed(0))
   );
 
   // The placed machine loaded, and this one too: here, the one machine read.
@@ -385,24 +383,24 @@ fn an_even_placement_goes_to_the_least_full_machine_of_its_order() {
   assert_eq!(loaded.least_full(&order, &here_env(dir.path(), true), Lane::Wide), Some(Ordered::Here));
 
   // The placed machine loaded and passed over where the order names no place here: nowhere.
-  assert_eq!(loaded.least_full(&[Ordered::Placed], &here_env(dir.path(), true), Lane::Wide), None);
+  assert_eq!(loaded.least_full(&[Ordered::Placed(0)], &here_env(dir.path(), true), Lane::Wide), None);
 
   // Both empty: the first of the order.
   let empty = even_placement(dir.path(), &fill_ssh(dir.path(), "echo '0 3'; exit 0", "exit 0"));
 
   assert_eq!(empty.least_full(&order, &here_env(dir.path(), false), Lane::Wide), Some(Ordered::Here));
   assert_eq!(
-    empty.least_full(&[Ordered::Placed, Ordered::Here], &here_env(dir.path(), false), Lane::Wide),
-    Some(Ordered::Placed)
+    empty.least_full(&[Ordered::Placed(0), Ordered::Here], &here_env(dir.path(), false), Lane::Wide),
+    Some(Ordered::Placed(0))
   );
 
   // A placed testbed that answers no fill: its free seat reads as an empty lane, its full one as a full lane.
-  let placed_first = [Ordered::Placed, Ordered::Here];
+  let placed_first = [Ordered::Placed(0), Ordered::Here];
   let free = even_placement(dir.path(), &fill_ssh(dir.path(), "echo 'unknown flag' >&2; exit 2", "exit 0"));
 
   assert_eq!(
     free.least_full(&placed_first, &here_env(dir.path(), false), Lane::Wide),
-    Some(Ordered::Placed)
+    Some(Ordered::Placed(0))
   );
 
   let full = even_placement(dir.path(), &fill_ssh(dir.path(), "echo 'unknown flag' >&2; exit 2", "exit 1"));
@@ -891,4 +889,59 @@ fn a_step_naming_a_path_of_this_machine_stays() {
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert_eq!(both.ran_lines(), 1);
   assert!(!lines.contains(" placed "), "{lines}");
+}
+
+// Two machines, the first away: the run goes to the second, once. A bench there that others run in at another
+// state sends the run home where this machine stands in the order, and is laid over where nowhere else is left.
+#[test]
+fn a_run_passes_the_machine_away_and_runs_once_on_the_next() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let refusing = dir.join("refusing-ssh");
+  let marker = dir.join("marker");
+
+  install("#!/bin/sh\nexit 255\n", &refusing);
+
+  let mut away = released(&dir, None, None);
+  let mut next = listed(&dir, "machine-3");
+
+  away.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
+  // A far side of its own, so the lanes this test's own run holds say nothing of the machine.
+  let far = dir.join("far-ssh");
+
+  install(&dropping_ssh(&dir, 0), &far);
+  next.settings.ssh = vec![far.to_string_lossy().into_owned()];
+  next.settings.testbed = env!("CARGO_BIN_EXE_bmo-testbed").to_owned();
+  checkout(&dir.join("repo"), "testbed = 0\n");
+
+  let command =
+    vec!["sh".to_owned(), "-c".to_owned(), format!("echo ran >> '{}'; exit 7", marker.display())];
+  let env = data_env(&dir);
+  let ask = PlaceAsk {
+    command: &command,
+    adapter: Some("plain"),
+    lane: Lane::Wide,
+    cwd: dir.join("repo"),
+    env: &env,
+    turn: None,
+    invocation: None,
+    begun: None,
+  };
+  let bench = next.settings.place_of(BenchFor::Run, &dir.join("repo"), &dir);
+  let lock = format!("bench-machine-3-{}.lock", checkout_target_name(Path::new(&bench)));
+  let mut placement = placed(vec![away, next]);
+
+  assert_eq!(placement.place(&ask), Some(7));
+  assert_eq!(std::fs::read_to_string(&marker).unwrap(), "ran\n");
+
+  let held = std::fs::File::open(dir.join("data/locks").join(lock)).expect("the bench's lock");
+
+  held.lock().unwrap();
+
+  assert_eq!(placement.place(&ask), None, "this machine is still to go to");
+
+  placement.order = vec![Ordered::Placed(0), Ordered::Placed(1)];
+
+  assert_eq!(placement.place(&ask), Some(7), "nowhere else is left");
+  assert_eq!(std::fs::read_to_string(&marker).unwrap(), "ran\nran\n");
 }

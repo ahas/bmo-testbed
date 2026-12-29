@@ -89,7 +89,9 @@ fn the_disk_floor_is_the_policy_s_unless_the_settings_name_one_and_a_negative_on
   let settings = |text: &str| {
     std::fs::create_dir_all(dir.path().join("env")).unwrap();
     std::fs::write(dir.path().join("env/placement.toml"), text).unwrap();
-    MachineSettings::read(dir.path()).unwrap()
+    PlacementSettings::read(dir.path())
+      .unwrap()
+      .map(|settings| settings.machines[0].clone())
   };
   let named =
     settings("destination = \"stand\"\ndisk_free_gigabytes = 2.5\ndisk_paths = [\"/mnt/c\"]\n").unwrap();
@@ -120,16 +122,16 @@ fn the_order_reads_by_name_and_refuses_an_empty_a_repeated_or_an_unknown_machine
       format!("machine = \"machine-2\"\ndestination = \"stand\"\n{order}"),
     )
     .unwrap();
-    MachineSettings::read(dir.path()).unwrap().map(|settings| settings.order().unwrap())
+    PlacementSettings::read(dir.path()).unwrap().map(|settings| settings.order().unwrap())
   };
   let here = &LANES.placed.here;
 
-  assert_eq!(settings("").unwrap(), [Ordered::Placed, Ordered::Here]);
+  assert_eq!(settings("").unwrap(), [Ordered::Placed(0), Ordered::Here]);
   assert_eq!(
     settings(&format!("order = [\"{here}\", \"machine-2\"]\n")).unwrap(),
-    [Ordered::Here, Ordered::Placed]
+    [Ordered::Here, Ordered::Placed(0)]
   );
-  assert_eq!(settings("order = [\"machine-2\"]\n").unwrap(), [Ordered::Placed]);
+  assert_eq!(settings("order = [\"machine-2\"]\n").unwrap(), [Ordered::Placed(0)]);
   assert!(settings("order = []\n").unwrap_err().contains(&LANES.placed.order_empty));
   assert!(
     settings(&format!("order = [\"{here}\", \"{here}\"]\n"))
@@ -155,13 +157,13 @@ fn a_placed_machine_with_no_home_named_is_refused_naming_home() {
   )
   .unwrap();
 
-  let refused = MachinePlacement::named(dir.path(), &Env::new()).unwrap().err().unwrap();
+  let refused = PlacedMachines::named(dir.path(), &Env::new()).unwrap().err().unwrap();
 
   assert!(refused.contains("HOME"), "{refused}");
 
   let home = Env::from([("HOME".to_owned(), dir.path().display().to_string())]);
 
-  assert_eq!(MachinePlacement::named(dir.path(), &home).unwrap().unwrap().home, dir.path());
+  assert_eq!(PlacedMachines::named(dir.path(), &home).unwrap().unwrap().machines[0].home, dir.path());
 }
 
 // "A file that names no `destination` pauses placement. It reads as no placed machine ... The rest of the file is
@@ -180,13 +182,13 @@ fn a_file_naming_no_destination_pauses_placement_and_reads_the_rest() {
     "# machine = \"machine-2\"\n# destination = \"stand\"\ndisk_paths = [\"/mnt/c\"]\norder = [\"{here}\"]\n"
   ));
 
-  let paused = MachineSettings::read(dir.path()).unwrap().unwrap();
+  let paused = PlacementSettings::read(dir.path()).unwrap().unwrap();
 
   assert!(paused.paused());
-  assert_eq!(paused.disk_paths(), ["~/.local/share/bmo/cargo-target", "/mnt/c"]);
+  assert_eq!(paused.own.disk_paths(), ["~/.local/share/bmo/cargo-target", "/mnt/c"]);
   assert_eq!(paused.order().unwrap(), [Ordered::Here]);
   assert_eq!(paused.combined_order().unwrap(), [Ordered::Here], "none named is this machine alone");
-  assert!(MachinePlacement::named(dir.path(), &Env::new()).is_none(), "no machine is placed");
+  assert!(PlacedMachines::named(dir.path(), &Env::new()).is_none(), "no machine is placed");
   assert_eq!(PlacementState::of(dir.path()), PlacementState::Paused);
   assert!(
     PlacementState::of(dir.path())
@@ -197,12 +199,80 @@ fn a_file_naming_no_destination_pauses_placement_and_reads_the_rest() {
   // Naming the machine that is out is refused, and the rest of the file still has to read.
   write("machine = \"machine-2\"\norder = [\"machine-2\"]\n");
   assert!(
-    MachineSettings::read(dir.path())
+    PlacementSettings::read(dir.path())
       .unwrap()
       .unwrap_err()
       .contains(&fill_marks(&LANES.placed.order_paused, &[("name", "machine-2"), ("here", here)]))
   );
   assert_eq!(PlacementState::of(dir.path()), PlacementState::Unread);
   write("disk_free_gigabytes = -1\n");
-  assert!(MachineSettings::read(dir.path()).unwrap().is_err());
+  assert!(PlacementSettings::read(dir.path()).unwrap().is_err());
+}
+
+// One more table is one more machine beside those already named: the top-level destination is the first, each
+// `[[machines]]` table one more with its own road and disks, and every one stands in both orders where none is
+// named.
+#[test]
+fn any_number_of_machines_are_read_each_with_its_own_road_and_disks() {
+  let dir = tempfile::tempdir().unwrap();
+
+  std::fs::create_dir_all(dir.path().join("env")).unwrap();
+
+  for (count, top_level) in [(1, true), (2, true), (5, true), (1, false), (5, false)] {
+    let text: String = (0..count)
+      .map(|at| {
+        let header = if at == 0 && top_level { "" } else { "[[machines]]\n" };
+
+        format!(
+          "{header}machine = \"machine-{at}\"\ndestination = \"stand-{at}\"\nssh = [\"ssh-{at}\"]\n\
+           disk_free_gigabytes = {at}\ndisk_paths = [\"/mnt/{at}\"]\n"
+        )
+      })
+      .collect();
+
+    std::fs::write(dir.path().join("env/placement.toml"), text).unwrap();
+
+    let settings = PlacementSettings::read(dir.path()).unwrap().unwrap();
+    let every: Vec<Ordered> = (0..count).map(Ordered::Placed).collect();
+
+    assert_eq!(settings.machines.len(), count);
+    assert_eq!(settings.combined_order().unwrap(), every);
+    assert_eq!(settings.order().unwrap(), [every, vec![Ordered::Here]].concat());
+
+    for (at, machine) in settings.machines.iter().enumerate() {
+      assert_eq!(machine.label(), format!("machine-{at}"));
+      assert_eq!(machine.ssh, [format!("ssh-{at}")]);
+      assert_eq!(machine.disk_floor_bytes(), at as u64 * 1_000_000_000);
+      assert_eq!(machine.disk_paths()[1], format!("/mnt/{at}"));
+      assert_eq!(machine.listed, at > 0 || !top_level);
+    }
+  }
+}
+
+#[test]
+fn machines_that_cannot_be_told_apart_or_reached_do_not_read() {
+  let dir = tempfile::tempdir().unwrap();
+  let here = &LANES.placed.here;
+  let refused = |text: &str| {
+    std::fs::create_dir_all(dir.path().join("env")).unwrap();
+    std::fs::write(dir.path().join("env/placement.toml"), text).unwrap();
+    PlacementSettings::read(dir.path()).unwrap().unwrap_err()
+  };
+
+  let twice = refused("destination = \"stand\"\n[[machines]]\ndestination = \"stand\"\n");
+
+  assert!(
+    twice.contains(&fill_marks(&LANES.placed.machine_twice, &[("name", "stand")])),
+    "{twice}"
+  );
+
+  let taken = refused(&format!("[[machines]]\nmachine = \"{here}\"\ndestination = \"stand\"\n"));
+
+  assert!(taken.contains(&fill_marks(&LANES.placed.machine_here, &[("here", here)])), "{taken}");
+
+  let nowhere = refused("destination = \"stand\"\n[[machines]]\nmachine = \"machine-2\"\n");
+
+  assert!(nowhere.contains(&LANES.placed.machine_unreachable), "{nowhere}");
+  // A key of the whole file is no key of one machine.
+  assert!(refused("[[machines]]\ndestination = \"stand\"\nbalance = \"even\"\n").contains("balance"));
 }

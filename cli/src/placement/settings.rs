@@ -1,16 +1,17 @@
-//! The placed machine as the settings name it, and the state its placement is in.
+//! The placed machines as the settings name them, and the state their placement is in.
 
 use std::path::Path;
 
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::prune::PRUNE;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::{Bench, BenchFor};
 
-/// The placed machine the settings name (docs/boundary.md, 「The placed machine」), read from
-/// `<data root>/env/placement.toml`.
+/// One placed machine as the settings name it (docs/boundary.md, 「The placed machine」): the top-level keys of
+/// `<data root>/env/placement.toml`, or one of its `[[machines]]` tables.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MachineSettings {
@@ -46,26 +47,36 @@ pub struct MachineSettings {
   /// The paths there whose disks' free space is read beside the build directory's.
   #[serde(default)]
   pub disk_paths: Vec<String>,
-  /// The machines a run that can be placed goes to, first choice first, by name; the placed machine, then this
-  /// one, where none is named (docs/boundary.md, 「Placement」).
-  #[serde(default)]
-  pub order: Option<Vec<String>>,
-  /// The machines a change check over several checkouts goes to, first choice first, by name; the placed
-  /// machine alone where none is named (docs/boundary.md, 「Placement」).
-  #[serde(default)]
-  pub combined_order: Option<Vec<String>>,
+  /// Whether a `[[machines]]` table named it, which its state files here are told apart by.
+  #[serde(skip)]
+  pub listed: bool,
+}
+
+/// The settings file: the machines it places, in the order it writes them, and how a run chooses among them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacementSettings {
+  /// The top-level keys, which are the first machine where they name a `destination`, and what this machine's
+  /// own benches read.
+  pub own: MachineSettings,
+  /// Every machine placed; none where placement is paused.
+  pub machines: Vec<MachineSettings>,
+  /// The machines a run that can be placed goes to, first choice first, by name; every machine, then this one,
+  /// where none is named (docs/boundary.md, 「Placement」).
+  order: Option<Vec<String>>,
+  /// The machines a change check over several checkouts goes to, first choice first, by name; every placed
+  /// machine where none is named (docs/boundary.md, 「Placement」).
+  combined_order: Option<Vec<String>>,
   /// How a run chooses among the machines of its order: `order`, the first that takes it, where none is named;
   /// or `even`, the one whose lane stands least full, so the machines share the runs (docs/boundary.md,
   /// 「Placement」).
-  #[serde(default)]
-  pub balance: Option<String>,
+  balance: Option<String>,
 }
 
-/// A machine of the placement order: this one, or the placed machine the settings name.
+/// A machine of the placement order: this one, or a placed machine by its place among the settings' machines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ordered {
   Here,
-  Placed,
+  Placed(usize),
 }
 
 /// The filesystem holding a disk path of the placed machine: its source, which for a WSL drive mount is the
@@ -132,7 +143,7 @@ pub enum PlacementState {
 impl PlacementState {
   /// How the settings under a data root stand now.
   pub fn of(data_root: &Path) -> Self {
-    match MachineSettings::read(data_root) {
+    match PlacementSettings::read(data_root) {
       None => Self::None,
       Some(Err(_)) => Self::Unread,
       Some(Ok(settings)) if settings.paused() => Self::Paused,
@@ -156,6 +167,176 @@ impl PlacementState {
 
     (self == Self::Paused).then(|| fill_marks(&LANES.placed.paused, &[("file", &file.to_string_lossy())]))
   }
+}
+
+impl PlacementSettings {
+  /// The settings under a data root: none where no file stands there, the reason where one does not read.
+  pub fn read(data_root: &Path) -> Option<Result<Self, String>> {
+    let file = data_root.join("env").join(PLACEMENT_SETTINGS);
+    let text = std::fs::read_to_string(&file).ok()?;
+
+    Some(Self::parsed(&text).map_err(|why| {
+      fill_marks(&LANES.placed.unsettled, &[("file", &file.to_string_lossy()), ("why", &why)])
+    }))
+  }
+
+  // The file's text read; why it does not read where it does not.
+  fn parsed(text: &str) -> Result<Self, String> {
+    let words = &LANES.placed;
+    // The keys of the whole file are taken out first: what is left is one machine's, which denies any other.
+    let mut table: toml::Table = toml::from_str(text).map_err(|why| why.to_string())?;
+    let listed: Vec<toml::Table> = taken(&mut table, "machines")?.unwrap_or_default();
+    let order = taken(&mut table, "order")?;
+    let combined_order = taken(&mut table, "combined_order")?;
+    let balance = taken(&mut table, "balance")?;
+    let own: MachineSettings = read_as(toml::Value::Table(table))?;
+    let mut machines = Vec::with_capacity(listed.len() + 1);
+
+    if own.destination.is_some() {
+      machines.push(own.clone());
+    }
+
+    for table in listed {
+      let machine: MachineSettings = read_as(toml::Value::Table(table))?;
+
+      if machine.destination.is_none() {
+        return Err(words.machine_unreachable.clone());
+      }
+
+      machines.push(MachineSettings {
+        listed: true,
+        ..machine
+      });
+    }
+
+    for machine in machines.iter().chain([&own]) {
+      if machine.disk_free_gigabytes.is_some_and(|floor| !floor.is_finite() || floor < 0.0) {
+        return Err(words.negative_floor.clone());
+      }
+    }
+
+    for (at, machine) in machines.iter().enumerate() {
+      let name = machine.label();
+
+      if name == words.here {
+        return Err(fill_marks(&words.machine_here, &[("here", &words.here)]));
+      }
+
+      if machines[..at].iter().any(|other| other.label() == name) {
+        return Err(fill_marks(&words.machine_twice, &[("name", name)]));
+      }
+    }
+
+    let settings = Self {
+      own,
+      machines,
+      order,
+      combined_order,
+      balance,
+    };
+
+    settings.order()?;
+    settings.combined_order()?;
+
+    Ok(settings)
+  }
+
+  /// Whether a run chooses the least full machine of its order rather than the first that takes it.
+  pub fn even(&self) -> bool {
+    self.balance.as_deref().map(str::trim) == Some("even")
+  }
+
+  /// The placement order, first choice first: the machines the settings' `order` names, each by its label or
+  /// this machine's name, or every placed machine then this one where it names none. Why it does not read where
+  /// it is empty, names a machine twice or names one that is neither.
+  pub fn order(&self) -> Result<Vec<Ordered>, String> {
+    match &self.order {
+      Some(names) => self.ordered(names),
+      None => Ok(self.every_machine().chain([Ordered::Here]).collect()),
+    }
+  }
+
+  /// The order a change check over several checkouts walks, first choice first: the machines the settings'
+  /// `combined_order` names, read as `order` is, or every placed machine where it names none, so the set never
+  /// falls to this machine.
+  pub fn combined_order(&self) -> Result<Vec<Ordered>, String> {
+    match &self.combined_order {
+      Some(names) => self.ordered(names),
+      None if self.paused() => Ok(vec![Ordered::Here]),
+      None => Ok(self.every_machine().collect()),
+    }
+  }
+
+  /// Whether `order` names this machine and a placed one both, the case work waits on the two at once in.
+  pub fn names_both(order: &[Ordered]) -> bool {
+    order.contains(&Ordered::Here) && order.iter().any(|ordered| matches!(ordered, Ordered::Placed(_)))
+  }
+
+  /// Whether a change check over several checkouts runs here with each heavy step waiting on this machine and a
+  /// placed one: both orders name both.
+  pub fn set_steps_move(&self) -> bool {
+    self.combined_order().is_ok_and(|order| Self::names_both(&order))
+      && self.order().is_ok_and(|order| Self::names_both(&order))
+  }
+
+  /// Whether placement is paused: the settings name no machine, so every run runs here, the rest of the file
+  /// read all the same (docs/boundary.md, 「The placed machine」).
+  pub fn paused(&self) -> bool {
+    self.machines.is_empty()
+  }
+
+  fn every_machine(&self) -> impl Iterator<Item = Ordered> {
+    (0..self.machines.len()).map(Ordered::Placed)
+  }
+
+  // The machines named, each by a placed machine's label or this machine's name; why the names do not read
+  // where they are none, name a machine twice or name one that is neither.
+  fn ordered(&self, names: &[String]) -> Result<Vec<Ordered>, String> {
+    let words = &LANES.placed;
+
+    if names.is_empty() {
+      return Err(words.order_empty.clone());
+    }
+
+    let mut order = Vec::with_capacity(names.len());
+
+    for name in names {
+      let ordered = if *name == words.here {
+        Ordered::Here
+      } else if self.paused() {
+        return Err(fill_marks(&words.order_paused, &[("name", name), ("here", &words.here)]));
+      } else if let Some(at) = self.machines.iter().position(|machine| machine.label() == name) {
+        Ordered::Placed(at)
+      } else {
+        let labels = self.machines.iter().map(MachineSettings::label).collect::<Vec<_>>().join(", ");
+
+        return Err(fill_marks(
+          &words.order_unknown,
+          &[("name", name), ("machine", &labels), ("here", &words.here)],
+        ));
+      };
+
+      if order.contains(&ordered) {
+        return Err(fill_marks(&words.order_twice, &[("name", name)]));
+      }
+
+      order.push(ordered);
+    }
+
+    Ok(order)
+  }
+}
+
+// A key of the whole file taken out of its table and read; none where it is not written.
+fn taken<T: DeserializeOwned>(table: &mut toml::Table, key: &str) -> Result<Option<T>, String> {
+  table
+    .remove(key)
+    .map(|value| read_as(value).map_err(|why| format!("{key}: {why}")))
+    .transpose()
+}
+
+fn read_as<T: DeserializeOwned>(value: toml::Value) -> Result<T, String> {
+  value.try_into().map_err(|why: toml::de::Error| why.to_string())
 }
 
 impl MachineSettings {
@@ -183,111 +364,9 @@ impl MachineSettings {
     "~/.local/share/bmo/cargo-target".to_owned()
   }
 
-  /// Whether a run chooses the least full machine of its order rather than the first that takes it.
-  pub fn even(&self) -> bool {
-    self.balance.as_deref().map(str::trim) == Some("even")
-  }
-
-  /// The settings under a data root: none where no file stands there, the reason where one does not read.
-  pub fn read(data_root: &Path) -> Option<Result<Self, String>> {
-    let file = data_root.join("env").join(PLACEMENT_SETTINGS);
-    let text = std::fs::read_to_string(&file).ok()?;
-
-    let unsettled =
-      |why: &str| fill_marks(&LANES.placed.unsettled, &[("file", &file.to_string_lossy()), ("why", why)]);
-
-    Some(
-      toml::from_str::<Self>(&text)
-        .map_err(|why| unsettled(&why.to_string()))
-        .and_then(|settings| match settings.disk_free_gigabytes {
-          Some(floor) if !floor.is_finite() || floor < 0.0 => Err(unsettled(&LANES.placed.negative_floor)),
-          _ => Ok(settings),
-        })
-        .and_then(|settings| match settings.order().and(settings.combined_order()) {
-          Ok(_) => Ok(settings),
-          Err(why) => Err(unsettled(&why)),
-        }),
-    )
-  }
-
-  /// The placement order, first choice first: the machines the settings' `order` names, each by the placed
-  /// machine's label or this machine's name, or the placed machine then this one where it names none. Why it
-  /// does not read where it is empty, names a machine twice or names one that is neither.
-  pub fn order(&self) -> Result<Vec<Ordered>, String> {
-    match &self.order {
-      Some(names) => self.ordered(names),
-      None if self.paused() => Ok(vec![Ordered::Here]),
-      None => Ok(vec![Ordered::Placed, Ordered::Here]),
-    }
-  }
-
-  /// The order a change check over several checkouts walks, first choice first: the machines the settings'
-  /// `combined_order` names, read as `order` is, or the placed machine alone where it names none, so the set
-  /// never falls to this machine.
-  pub fn combined_order(&self) -> Result<Vec<Ordered>, String> {
-    match &self.combined_order {
-      Some(names) => self.ordered(names),
-      None if self.paused() => Ok(vec![Ordered::Here]),
-      None => Ok(vec![Ordered::Placed]),
-    }
-  }
-
-  /// Whether `order` names this machine and the placed one both, the case work waits on the two at once in.
-  pub fn names_both(order: Result<Vec<Ordered>, String>) -> bool {
-    order.is_ok_and(|order| order.contains(&Ordered::Here) && order.contains(&Ordered::Placed))
-  }
-
-  /// Whether a change check over several checkouts runs here with each heavy step waiting on both machines:
-  /// both orders name both.
-  pub fn set_steps_move(&self) -> bool {
-    Self::names_both(self.combined_order()) && Self::names_both(self.order())
-  }
-
-  /// Whether placement is paused: the settings name no `destination`, so no machine is placed and every run
-  /// runs here, the rest of the file read all the same (docs/boundary.md, 「The placed machine」).
-  pub fn paused(&self) -> bool {
-    self.destination.is_none()
-  }
-
-  /// The machine as this machine's `ssh` reaches it, empty where placement is paused; a placement is made only
-  /// of settings that name one.
+  /// The machine as this machine's `ssh` reaches it; empty for this machine's own benches, which name none.
   pub fn destination(&self) -> &str {
     self.destination.as_deref().unwrap_or_default()
-  }
-
-  // The machines named, each by the placed machine's label or this machine's name; why the names do not read
-  // where they are none, name a machine twice or name one that is neither.
-  fn ordered(&self, names: &[String]) -> Result<Vec<Ordered>, String> {
-    let words = &LANES.placed;
-
-    if names.is_empty() {
-      return Err(words.order_empty.clone());
-    }
-
-    let mut order = Vec::with_capacity(names.len());
-
-    for name in names {
-      let ordered = if *name == words.here {
-        Ordered::Here
-      } else if self.paused() {
-        return Err(fill_marks(&words.order_paused, &[("name", name), ("here", &words.here)]));
-      } else if name == self.label() {
-        Ordered::Placed
-      } else {
-        return Err(fill_marks(
-          &words.order_unknown,
-          &[("name", name), ("machine", self.label()), ("here", &words.here)],
-        ));
-      };
-
-      if order.contains(&ordered) {
-        return Err(fill_marks(&words.order_twice, &[("name", name)]));
-      }
-
-      order.push(ordered);
-    }
-
-    Ok(order)
   }
 
   /// The free space below which a disk there sends `placed-disk-low`, in bytes.

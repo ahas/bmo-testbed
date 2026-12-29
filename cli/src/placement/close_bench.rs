@@ -23,8 +23,8 @@ use bmo_testbed_suite::setup::setup_lines;
 use crate::own::CALLED_FROM_VARIABLE;
 
 use super::{
-  BenchFor, MachinePlacement, MachineSettings, PLACEMENT_SETTINGS, ReadyBench, SETUP_ALONE, SharedCopy,
-  Stood, path_from, running_deploy_tree, standing_every, tie,
+  BenchFor, MachinePlacement, MachineSettings, PLACEMENT_SETTINGS, PlacementSettings, ReadyBench,
+  SETUP_ALONE, SharedCopy, Stood, path_from, running_deploy_tree, standing_every, tie,
 };
 
 // The folder under the data root holding the slots' locks, one folder a machine and one a repository in it.
@@ -113,8 +113,8 @@ impl MachinePlacement {
   /// the line saying why where the settings do not read or the environment names no home.
   fn here(data_root: &Path, env: &Env) -> Result<Self, String> {
     let home = home_of(env)?;
-    let mut settings = match MachineSettings::read(data_root) {
-      Some(settings) => settings?,
+    let mut settings = match PlacementSettings::read(data_root) {
+      Some(settings) => settings?.own,
       None => toml::from_str::<MachineSettings>("").map_err(|why| {
         fill_marks(&LANES.placed.unsettled, &[("file", PLACEMENT_SETTINGS), ("why", &why.to_string())])
       })?,
@@ -347,7 +347,7 @@ impl MachinePlacement {
     command.arg(line).env_remove(CALLED_FROM_VARIABLE).stdin(Stdio::piped());
 
     // Read off the settings as saved: this placement's own name no other machine.
-    if MachineSettings::read(&self.data_root)
+    if PlacementSettings::read(&self.data_root)
       .and_then(Result::ok)
       .is_some_and(|saved| saved.set_steps_move())
     {

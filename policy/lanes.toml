@@ -239,13 +239,18 @@ still_running = "testbed: still running on {machine} ({seconds}s so far)"
 # connection that broke once the run had begun.
 unsettled = "testbed: the placement settings {file} do not read ({why}); running here"
 negative_floor = "disk_free_gigabytes takes a number of gigabytes of 0 or more"
+# Why the settings' machines do not read: a `[[machines]]` table names no destination, a machine is labelled
+# {here}, this machine's name, or two are labelled {name}.
+machine_unreachable = "a [[machines]] table names no destination"
+machine_here = "a placed machine may not be named {here}, which is this machine"
+machine_twice = "two placed machines are named {name}"
 # The settings' `order` (docs/boundary.md, 「The placed machine」): the name it gives this machine, and why an
 # order does not read: it names no machine, names {name} more than once, or names {name}, which is neither the
-# placed machine's label {machine} nor this machine's name {here}.
+# label of a placed machine, {machine} listing them all, nor this machine's name {here}.
 here = "local"
 order_empty = "order names no machine"
 order_twice = "order names {name} more than once"
-order_unknown = "order names {name}, which is neither the placed machine {machine} nor {here}"
+order_unknown = "order names {name}, which is neither a placed machine ({machine}) nor {here}"
 # An order naming a machine where the settings name no destination, so no machine is placed: {name} the name,
 # {here} this machine's name.
 order_paused = "order names {name}, but the settings name no destination, so placement is paused and only {here} may stand there"

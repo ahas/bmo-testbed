@@ -1665,25 +1665,34 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   once, by the registry's copy: another copy of it is among the run's checkouts for none of them, whichever
   reads it (「The placed machine」). It stands here as one placed run, under the first checkout.
 - **In the crates the placement is a trait** in `core`. Two of its methods say whether heavy work waiting here
-  may move, a run's and a set's, which the placed machine alone answers with yes; three place. The first is asked with the run's
-  words and lane and answers here or elsewhere with an exit code; the local placement, always here, is the
-  default, the placement kept here by a variable says so and answers here, and the placed machine, which
-  walks its order, and the HTTP placement in `cli` are members of it. A second takes beside them the run's own
-  turn here, to be taken while the placement still looks elsewhere; its default places as the first does and
-  then takes the turn, and the placed machine alone does both at once. The third is asked with a change
-  check's set of checkouts, and its default refuses the set on a line saying the placement carries one
-  checkout; the local placement keeps it here, the placement kept here by a variable keeps it here where
-  it was made knowing no placed machine is named or that `combined_order` names `local` and refuses it
-  naming the variable otherwise, and the placed machine walks `combined_order`.
+  may move, a run's and a set's, which the placed machines alone answer with yes; three place. The first is
+  asked with the run's words and lane and answers here or elsewhere with an exit code; the local placement,
+  always here, is the default, the placement kept here by a variable says so and answers here, and the placed
+  machines, which walk their order, and the HTTP placement in `cli` are members of it. A second takes beside
+  them the run's own turn here, to be taken while the placement still looks elsewhere; its default places as
+  the first does and then takes the turn, and the placed machines alone do both at once. The third is asked
+  with a change check's set of checkouts, and its default refuses the set on a line saying the placement
+  carries one checkout; the local placement keeps it here, the placement kept here by a variable keeps it here
+  where it was made knowing no placed machine is named or that `combined_order` names `local` and refuses it
+  naming the variable otherwise, and the placed machines walk `combined_order`. One member stands for every
+  placed machine the settings name, holding the orders they are walked in; what one machine does is a type of
+  its own, of which it holds one for each.
 
 ### The placed machine
 
-- **The settings** are one TOML file, `<data root>/env/placement.toml`:
+- **The settings** are one TOML file, `<data root>/env/placement.toml`, naming any number of machines. The
+  top-level keys name the first machine where they hold a `destination`, and each `[[machines]]` table names
+  one more, in the order written. A table takes every key below but `order`, `combined_order` and `balance`,
+  which stand at the top level for all of them, and it must name a `destination`. No two machines bear one
+  label and none bears `local`; a file that breaks either rule, or holds a table naming no `destination`,
+  does not read. A gate, a release build, the prune and a run waiting on both machines (「Placement」) reach
+  one machine alone: the gate, the build and the prune the first written, a waiting run the first placed
+  machine of its order.
 
   | Key | Type | Default | Meaning |
   |---|---|---|---|
   | `machine` | string | the destination | The label the lines name the machine by |
-  | `destination` | string | none: placement paused | The machine as this machine's `ssh` reaches it. Where none is named, placement is paused (below) |
+  | `destination` | string | none: placement paused | The machine as this machine's `ssh` reaches it. Where neither the top level nor a table names one, placement is paused (below) |
   | `bench` | string | `~/.local/share/bmo/bench` | The runs' bench root there: every tree a run copies over stands under it at the path it has under this machine's home |
   | `deploy_bench` | string | `~/.local/share/bmo/deploy-bench` | The deployments' bench root there: every tree a deployment copies over stands under the folder of its repository's name in it, at the path it has under this machine's home, the bench itself at its repository's one place (「A deployment's bench stands apart」) |
   | `close_bench` | string | `~/.local/share/bmo/close-bench` | The root of the benches a close's check runs in, there and on this machine (「The close's benches」) |
@@ -1693,19 +1702,19 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   | `cargo_target` | string | `~/.local/share/bmo/cargo-target` | That machine's shared Cargo build directory; a deployment's build is read back from the bench's own directory under it, the one that machine's Cargo verb builds in (`docs/deploy.md`, 「The Cargo build directory」) |
   | `disk_free_gigabytes` | number | 50, the prune policy's | The free space, in gigabytes of a thousand million bytes, below which a disk of that machine sends `placed-disk-low` from this machine's prune and takes no placed run. It is also laid at the build root there, whose prune then leaves it and the prune policy's margin free where that is more than its own room, and a build disk seen below it starts that prune (「Placement」; `docs/deploy.md`, 「The Cargo build directory」). Not negative |
   | `disk_paths` | list of strings | none | Paths on that machine whose disks' free space the prune reads beside `cargo_target`'s. A machine on a virtual disk names the mount of the host drive the disk file stands on, `/mnt/c` for a WSL machine whose disk file is on `C:`, since the virtual disk's own free space says nothing of that drive |
-  | `order` | list of strings | the placed machine, then `local`; `local` alone where placement is paused | The machines a run that can be placed goes to, first choice first (「Placement」): the placed machine by its label, `machine` or else `destination`, and this machine as `local`. Each at most once and none other; an empty list does not read. A deployment's gate and release build go to the placed machine whatever it says |
-  | `combined_order` | list of strings | the placed machine alone; `local` alone where placement is paused | The machines a change check over several checkouts goes to, first choice first, read as `order` is (「Placement」). Left at its default the set never runs on this machine and waits in the placed machine's line; naming `local` lets the set fall to this machine as `order` lets a run |
+  | `order` | list of strings | every placed machine as written, then `local`; `local` alone where placement is paused | The machines a run that can be placed goes to, first choice first (「Placement」): a placed machine by its label, `machine` or else `destination`, and this machine as `local`. Each at most once and none other; an empty list does not read. A machine it leaves out takes no run. A deployment's gate and release build go to the first placed machine written whatever it says |
+  | `combined_order` | list of strings | every placed machine as written; `local` alone where placement is paused | The machines a change check over several checkouts goes to, first choice first, read as `order` is (「Placement」). Left at its default the set never runs on this machine and waits in the last placed machine's line; naming `local` lets the set fall to this machine as `order` lets a run |
   | `balance` | string | `order` | How a run, or a set, chooses among the machines of its order (「Placement」): `order`, the first that takes it; or `even`, the one whose lane stands least full |
 
   A `~` opening a path there is that machine's home. A file that does not read is no placement, said
   on a line.
-- **A file that names no `destination` pauses placement.** It reads as no placed machine: every run, a
-  deployment's gate and its release build run on this machine, as where no file stands, and nothing is said
-  on any run's line. The rest of the file is read all the same, so a machine taken out for a while keeps its
-  settings beside the commented-out lines that named it: a key that does not read still makes the file not
-  read, and `order` and `combined_order` may name `local` alone, since no placed machine stands to be named.
-  `status` says on a line that placement is paused, naming the file, and its `--json` answers `placement`
-  `paused` (「`status`」).
+- **A file that names no `destination` pauses placement,** at the top level and in every table. It reads as
+  no placed machine: every run, a deployment's gate and its release build run on this machine, as where no
+  file stands, and nothing is said on any run's line. The rest of the file is read all the same, so a
+  machine taken out for a while keeps its settings beside the commented-out lines that named it: a key that
+  does not read still makes the file not read, and `order` and `combined_order` may name `local` alone,
+  since no placed machine stands to be named. `status` says on a line that placement is paused, naming the
+  file, and its `--json` answers `placement` `paused` (「`status`」).
 - **A run's bench is held while the run uses it.** This machine keeps a lock for each run bench there, and
   beside it what the bench was laid from: each tree's commit and open files and the texts written over them.
   A run that finds nobody holding the lock lays the bench and holds it shared; one that finds it held, at the
@@ -1721,7 +1730,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   the newer one. Where they differ, or no such file reads there, it first brings the testbed there to
   the live release, as the testbed's own deployment brings it to a release it puts live (below), with the
   live release as the source, and says so on a line naming the machine and the commit. One process of
-  this machine compares and brings at a time, under the lock `placed-testbed.lock` under the data root's
+  this machine compares and brings at a time for one placed machine, under the lock `placed-testbed.lock`, or
+  `placed-testbed-<label>.lock` for a machine of a `[[machines]]` table, under the data root's
   `locks/`, reading the live release again once it holds the lock. Where that does not take while the
   machine answers, a deployment fails its stage, and a `run`, a suite, a change check or a Cargo verb
   passes on down the order and sends `placed-release-failed` where no run sent it for that live release

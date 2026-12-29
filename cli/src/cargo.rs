@@ -38,7 +38,7 @@ use bmo_testbed_suite::prune::{
 };
 use serde_json::json;
 
-use crate::placement::{FarDisk, MachinePlacement};
+use crate::placement::{FarDisk, MachinePlacement, PlacedMachines};
 use crate::placement_of;
 use crate::said::Said;
 use crate::words::{BINARY, PruneArgs};
@@ -736,7 +736,12 @@ pub fn placed_disk(machine: &MachinePlacement, root: &Path, send: bool, hook: &H
     }
   }
 
-  let marked = root.join(PLACED_LOW_SENT_MARK_NAME);
+  // The machine of the top-level keys keeps the plain name; a table's mark is its own.
+  let marked = root.join(if machine.settings.listed {
+    format!("{PLACED_LOW_SENT_MARK_NAME}-{label}")
+  } else {
+    PLACED_LOW_SENT_MARK_NAME.to_owned()
+  });
 
   if send && low.is_empty() && every_read {
     forget_sent(&marked);
@@ -811,8 +816,8 @@ pub fn prune(args: &PruneArgs) -> u8 {
   let machine = if args.all {
     None
   } else {
-    match MachinePlacement::named(&data_root(), &env).transpose() {
-      Ok(machine) => machine,
+    match PlacedMachines::named(&data_root(), &env).transpose() {
+      Ok(placed) => placed,
       Err(why) => {
         eprintln!("{why}");
         return REFUSED_EXIT_CODE;
@@ -831,8 +836,8 @@ pub fn prune(args: &PruneArgs) -> u8 {
   let hook = Hook::of(repo.as_ref(), &env);
   let mut answer = prune_in(args, &root, &deployments, &PRUNE.trim_command, ceiling, &hook);
 
-  if let Some(machine) = machine {
-    answer.out.extend(prune_placed(&machine, &root, args.dry_run, &hook));
+  if let Some(machine) = machine.as_ref().and_then(|placed| placed.machines.first()) {
+    answer.out.extend(prune_placed(machine, &root, args.dry_run, &hook));
   }
 
   answer.print()

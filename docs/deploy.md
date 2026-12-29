@@ -1748,7 +1748,9 @@ flowchart TD
   - **It goes out once as a disk there comes to stand below the floor, and again each due span one stays
     below,** two hours, as `cargo-target-over-ceiling` does, not at every prune of a timer that prunes every
     five minutes while the build directory stands over its ceiling. When it last went out is the
-    modification time of a fourth mark at this machine's build root, written as it is sent. A reading that
+    modification time of a fourth mark at this machine's build root, written as it is sent; a placed machine
+    of a `[[machines]]` table (`docs/boundary.md`, 「The placed machine」) has a mark of its own, told by its
+    label. A reading that
     finds every disk there read and above the floor takes the mark away, so the next time one stands below
     the event goes out at once; a machine out of reach, or a path that does not read, leaves the mark as it
     stands.

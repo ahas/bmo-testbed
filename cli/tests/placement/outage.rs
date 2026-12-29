@@ -121,7 +121,6 @@ fn an_outage_is_told_once_however_many_runs_pass_on_and_its_end_once_to_the_mach
   let answering = machine.settings.ssh.clone();
 
   machine.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
-  machine.settings.order = Some(vec!["machine-2".to_owned(), LANES.placed.here.clone()]);
   machine.hook = machine_hook(&machine.data_root, &Env::new());
 
   let command = vec!["touch".to_owned(), marker.to_string_lossy().into_owned()];
@@ -138,8 +137,8 @@ fn an_outage_is_told_once_however_many_runs_pass_on_and_its_end_once_to_the_mach
   };
 
   // The order names this machine after the one away, so each run passes on to run here.
-  assert_eq!(machine.place(&ask), None);
-  assert_eq!(machine.place(&ask), None);
+  assert_eq!(alone(&machine).place(&ask), None);
+  assert_eq!(alone(&machine).place(&ask), None);
   assert!(!marker.exists(), "the placement runs nothing itself");
 
   let (events, payload) = sent(&dir);
@@ -161,7 +160,7 @@ fn an_outage_is_told_once_however_many_runs_pass_on_and_its_end_once_to_the_mach
   assert_eq!(payload["detail"]["since"], since);
 
   machine.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
-  assert_eq!(machine.place(&ask), None);
+  assert_eq!(alone(&machine).place(&ask), None);
   assert_eq!(
     sent(&dir).0,
     "placed-unreachable\nplaced-recovered\nplaced-unreachable\n",
@@ -255,7 +254,7 @@ fn a_run_passes_on_at_once_from_a_machine_out_of_reach() {
     begun: None,
   };
 
-  assert_eq!(machine.place(&ask), None);
+  assert_eq!(alone(&machine).place(&ask), None);
 
   let times: usize = std::fs::read_to_string(&asked).unwrap().trim().parse().unwrap();
 
@@ -290,8 +289,8 @@ fn a_run_whose_connection_breaks_under_it_passes_on() {
     begun: None,
   };
 
-  assert_eq!(machine.place(&ask), None, "the broken run passes on");
-  assert_eq!(machine.place(&ask), Some(7), "a run that ends there gives its own code");
+  assert_eq!(alone(&machine).place(&ask), None, "the broken run passes on");
+  assert_eq!(alone(&machine).place(&ask), Some(7), "a run that ends there gives its own code");
 }
 
 // `status` reads the placed machine: "whether it answers, and where it does, the commit its testbed is built from and
@@ -370,4 +369,69 @@ fn status_reads_the_machine_s_release_against_the_live_one_and_says_one_out_of_r
     "{}",
     unreached.line()
   );
+}
+
+// One machine away is passed over on its own and told on its own: two machines away are two outages, and one
+// answering again ends its own alone.
+#[test]
+fn each_machine_s_outage_is_told_and_ended_on_its_own() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let refusing = dir.join("refusing-ssh");
+
+  install("#!/bin/sh\nexit 255\n", &refusing);
+
+  let mut machines = vec![released(&dir, None, None), listed(&dir, "machine-3")];
+  let answering = machines[0].settings.ssh.clone();
+
+  for machine in &mut machines {
+    machine.settings.ssh = vec![refusing.to_string_lossy().into_owned()];
+    machine.hook = writing_hook(&dir);
+  }
+
+  checkout(&dir.join("repo"), "testbed = 0\n");
+
+  let command = vec!["true".to_owned()];
+  let env = data_env(&dir);
+  let ask = PlaceAsk {
+    command: &command,
+    adapter: Some("plain"),
+    lane: Lane::Wide,
+    cwd: dir.join("repo"),
+    env: &env,
+    turn: None,
+    invocation: None,
+    begun: None,
+  };
+  let mut placement = placed(machines);
+
+  assert_eq!(placement.place(&ask), None);
+  assert_eq!(placement.place(&ask), None);
+  assert_eq!(sent(&dir).0, "placed-unreachable\nplaced-unreachable\n", "one notice a machine");
+
+  placement.machines[0].settings.ssh = answering;
+  assert_eq!(placement.machines[0].answers(), Ok(()));
+  assert!(placement.machines[1].answers().is_err());
+
+  let (events, payload) = sent(&dir);
+
+  assert_eq!(events, "placed-unreachable\nplaced-unreachable\nplaced-recovered\n");
+  assert_eq!(payload["detail"]["machine"], "machine-2");
+  assert!(!placement.machines[1].ready_for(&ask));
+  assert_eq!(sent(&dir).0, events, "the outage still standing was told already");
+}
+
+// A label may start with another one and a dot, whose marks a machine found brought leaves standing.
+#[test]
+fn a_machine_found_brought_clears_its_own_release_failures_alone() {
+  let dir = tempfile::tempdir().unwrap();
+  let (one, other) = (ReleaseFailure::of(dir.path(), "a"), ReleaseFailure::of(dir.path(), "a.b"));
+
+  assert!(one.first_to_tell(LIVE));
+  assert!(other.first_to_tell(LIVE));
+
+  one.cleared();
+
+  assert!(one.first_to_tell(LIVE), "its own mark is gone");
+  assert!(!other.first_to_tell(LIVE), "the other machine's stands");
 }

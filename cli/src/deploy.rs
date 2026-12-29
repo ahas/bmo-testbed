@@ -53,7 +53,9 @@ use bmo_testbed_suite::run::{SuiteAsk, SuiteWords, ask_of};
 use bmo_testbed_suite::static_check::{check_steps, run_static_check, spawn_step};
 use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 
-use crate::placement::{BenchFor, FarEnd, MachinePlacement, Ordered, PLACEMENT_VARIABLE, ReadyBench};
+use crate::placement::{
+  BenchFor, FarEnd, MachinePlacement, Ordered, PLACEMENT_VARIABLE, PlacedMachines, ReadyBench,
+};
 use crate::recorded::suite_record;
 use crate::suite::repository;
 use crate::words::{BINARY, CancelArgs, DeployFlags, FirstArgs, RemoveArgs, RollbackArgs};
@@ -197,6 +199,8 @@ pub struct PlacedGate<'a> {
   /// Whether the testbed there is brought to the live testbed release before the bench and to a live release
   /// that carries one; not where the caller set the placement empty (docs/boundary.md, 「The environment」).
   pub brings_testbed: bool,
+  /// Whether the placement order names this machine, where broken work then comes.
+  pub here_in_order: bool,
 }
 
 // What one step the gate ran there came to: its step as the progress record writes it, whether the connection
@@ -273,9 +277,7 @@ impl PlacedGate<'_> {
   // names this machine (docs/deploy.md, 「A connection that breaks under the placed machine」). Said on its line
   // where it does.
   fn comes_here(&self, work: &str, said: &str) -> bool {
-    let here = self.machine.settings.order().is_ok_and(|order| order.contains(&Ordered::Here));
-
-    if here {
+    if self.here_in_order {
       eprintln!(
         "{}",
         fill_marks(
@@ -285,7 +287,7 @@ impl PlacedGate<'_> {
       );
     }
 
-    here
+    self.here_in_order
   }
 
   // Work there that failed, as the gate's machine left it: broken where that machine no longer answers, the
@@ -816,7 +818,7 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
     record: Some(data_root()),
     layer_pin: Some(pinned_layer),
     line: Some(DeployLine {
-      seats: if MachinePlacement::named(&data_root(), env).is_some() { 2 } else { 1 },
+      seats: if PlacedMachines::named(&data_root(), env).is_some() { 2 } else { 1 },
       ..DeployLine::under(&data_root())
     }),
     restart: Some(RestartTurn::under(&data_root())),
@@ -828,13 +830,19 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
   let no_check = ask.no_check;
   let suite = SuiteGate { repo, hook: &hook };
   let here: &dyn Gate = if no_check { &Passed } else { &suite };
-  let placed = match MachinePlacement::named(&data_root(), env).transpose() {
-    Ok(machine) => machine.map(|machine| PlacedGate {
-      machine,
-      repository: repo.name(),
-      here,
-      checked: !no_check,
-      brings_testbed: brings_testbed(env),
+  // The gate and the release build go to the first machine the settings name.
+  let placed = match PlacedMachines::named(&data_root(), env).transpose() {
+    Ok(placed) => placed.and_then(|placed| {
+      let here_in_order = placed.order.contains(&Ordered::Here);
+
+      placed.machines.into_iter().next().map(|machine| PlacedGate {
+        machine,
+        repository: repo.name(),
+        here,
+        checked: !no_check,
+        brings_testbed: brings_testbed(env),
+        here_in_order,
+      })
     }),
     Err(why) => return refused(&why),
   };

@@ -26,7 +26,10 @@ use crate::consumers::{
   recorded_folder, told_unread, unbuilt_line,
 };
 use crate::own::called_from;
-use crate::placement::{ConsumerTrees, MachinePlacement, PLACEMENT_VARIABLE, ReadyBench, Sending};
+use crate::placement::{
+  ConsumerTrees, MachinePlacement, PLACEMENT_VARIABLE, PlacedMachines, ReadyBench, Sending,
+};
+use bmo_testbed_core::placement::Placement as _;
 
 /// Everything another machine builds a consumer check from.
 #[derive(Debug, Serialize, Deserialize)]
@@ -183,14 +186,14 @@ pub(crate) struct NotBuilt {
   pub(crate) why: String,
 }
 
-/// The placed machine the check waits on beside this one; none where it is only this machine's to build.
-pub(crate) fn machine_waited_on(ask: &ConsumerAsk<'_>) -> Option<MachinePlacement> {
+/// The placed machines the check waits on beside this one; none where it is only this machine's to build.
+pub(crate) fn machine_waited_on(ask: &ConsumerAsk<'_>) -> Option<PlacedMachines> {
   if runs_here(ask.env) || ask.env.get(PLACEMENT_VARIABLE).is_some_and(|endpoint| !endpoint.is_empty()) {
     return None;
   }
 
-  match MachinePlacement::named(ask.data_root, ask.env)? {
-    Ok(machine) => Some(machine).filter(MachinePlacement::waits_on_both),
+  match PlacedMachines::named(ask.data_root, ask.env)? {
+    Ok(machines) => Some(machines).filter(|machines| machines.moves()),
     Err(why) => {
       eprintln!("{why}");
       None
@@ -290,12 +293,16 @@ fn sent_there(
 /// The check waited for on both machines, whichever has a seat for it first building it. Whatever comes back
 /// from there that is no result of the consumers' has it built here from its beginning.
 pub(crate) fn checked_on_both(
-  machine: &MachinePlacement,
+  machines: &PlacedMachines,
   ask: &ConsumerAsk<'_>,
   select: &(dyn Fn() -> Result<Reached, String> + Sync),
   names: &[&str],
   notices: Vec<String>,
 ) -> Result<ConsumersChecked, String> {
+  let Some(at) = machines.first_waited() else {
+    return checked_here(ask, select, names, notices, &Race::default());
+  };
+  let machine = &machines.machines[at];
   let recorded = recorded_folder(ask.data_root)?;
   let holder = &DEPENDENTS.consumers.holder;
   let command = std::slice::from_ref(holder);
@@ -338,6 +345,7 @@ pub(crate) fn checked_on_both(
       stop: ask.stop,
       out: Some(&out),
     }),
+    &|| machines.chooses_first(at, &place),
   );
   let Some(moved) = moved else {
     return here.unwrap_or_else(|| checked_here(ask, select, names, notices, &Race::default()));

@@ -274,7 +274,7 @@ fn the_binaries_are_read_back_past_a_refused_connection_and_a_missing_one_is_ask
 fn a_read_back_the_connection_breaks_is_no_failed_build_though_the_machine_answers_again() {
   let (_held, dir) = scene();
   let repo = dir.join("repo");
-  let mut machine = released(&dir, None, None);
+  let machine = released(&dir, None, None);
 
   // The build there ends well, and only the read-back is refused.
   let ssh = refusing_ssh(&dir, &[("rsync --server", usize::from(u8::MAX))]);
@@ -284,10 +284,13 @@ fn a_read_back_the_connection_breaks_is_no_failed_build_though_the_machine_answe
     &script.replace("exec sh -c", "case \"$*\" in *' placed '*) exit 0 ;; esac\nexec sh -c"),
     &ssh,
   );
-  machine.settings.order = Some(vec!["machine-2".to_owned()]);
   checkout(&repo, "testbed = 0\n");
 
-  let built = bringing(machine, false).build(&BuildAsk {
+  let mut gate = bringing(machine, false);
+
+  gate.here_in_order = false;
+
+  let built = gate.build(&BuildAsk {
     root: &repo,
     commit: &git(&repo, &["rev-parse", "HEAD"]),
     tree: &repo,

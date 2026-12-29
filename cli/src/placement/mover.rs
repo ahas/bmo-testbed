@@ -10,9 +10,7 @@ use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::memory_gate::PeakRecord;
-use bmo_testbed_core::placement::{
-  EndedThere, PlaceAsk, PlacedRun, lane_closed, lane_takes, read_placed, takes_short_run,
-};
+use bmo_testbed_core::placement::{EndedThere, PlaceAsk, PlacedRun, read_placed, takes_short_run};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
@@ -23,7 +21,7 @@ use bmo_testbed_core::turn::{
 };
 
 use super::bench::{git, kept_outside_copy, place_in_checkout};
-use super::{BenchFor, MachinePlacement, MachineSettings, Ordered, Raced, ReadyBench, standing};
+use super::{BenchFor, MachinePlacement, Raced, ReadyBench, standing};
 
 /// The variable naming the pace of a run looking at the placed machine, in milliseconds, over the lanes
 /// policy's: how long it waits before it looks and between two looks, a quarter of the head start a run sent
@@ -83,20 +81,17 @@ impl Pace {
 }
 
 impl MachinePlacement {
-  /// Whether the order names this machine and the placed one both, the case a run waits on the two at once in.
-  pub(crate) fn waits_on_both(&self) -> bool {
-    MachineSettings::names_both(self.settings.order())
-  }
-
   /// The run waited for on both machines, the checkout it was started in sent there where `sending` names
   /// nothing else: `here` stands it in this machine's line, under the race it is handed,
   /// on the calling thread. How it ended there, or none where `here` ran it. A run that went there has its
-  /// wait, up to when it was settled for there, and its run written for whoever times it.
-  pub fn moving(
+  /// wait, up to when it was settled for there, and its run written for whoever times it. `chosen` says
+  /// whether the way the run chooses a machine names this one.
+  pub(crate) fn moving(
     &self,
     ask: &PlaceAsk<'_>,
     here: &mut dyn FnMut(&Race),
     sending: Option<&Sending<'_>>,
+    chosen: &(dyn Fn() -> bool + Sync),
   ) -> Option<EndedThere> {
     if sending.is_none() && kept_outside_copy(ask) {
       here(&Race::default());
@@ -116,7 +111,7 @@ impl MachinePlacement {
     let race = Race::default();
     let pace = Pace::of(ask.env);
     // A short run a short command's seat here takes now is not sent off before it stands.
-    let send_first = !takes_short_run(ask);
+    let send_first = (!takes_short_run(ask)).then_some(chosen);
     let (stand, stood) = mpsc::channel::<()>();
     let went = std::thread::scope(|scope| {
       let mover = scope.spawn(|| self.follow(ask, sending, &race, &pace, send_first, stand));
@@ -167,12 +162,12 @@ impl MachinePlacement {
     sending: &Sending<'_>,
     race: &Race,
     pace: &Pace,
-    send_first: bool,
+    send_first: Option<&(dyn Fn() -> bool + Sync)>,
     stand: Sender<()>,
   ) -> Raced {
     let mut next = Instant::now();
 
-    if send_first && self.goes_first(ask) {
+    if send_first.is_some_and(|chosen| self.goes_first(ask, chosen)) {
       let placed = PlacedRun::stand(ask, &checkout_of(&ask.cwd), self.settings.label());
       let went = self.sent(sending, race, &placed);
 
@@ -205,17 +200,10 @@ impl MachinePlacement {
     Raced::Stayed
   }
 
-  // Whether the run is sent there before it stands here: where the way it chooses a machine names that one, and
-  // that one takes it now, its lines said as for any run placed there.
-  fn goes_first(&self, ask: &PlaceAsk<'_>) -> bool {
-    let Ok(order) = self.settings.order() else { return false };
-    let there = if self.settings.even() {
-      self.least_full(&order, ask.env, ask.lane) == Some(Ordered::Placed)
-    } else {
-      order.first() == Some(&Ordered::Placed) || !lane_takes(lane_closed(ask.env, ask.lane), false)
-    };
-
-    if !there || !self.ready_for(ask) || !self.takes_run(ask.lane, false) {
+  // Whether the run is sent there before it stands here: where the way it chooses a machine names this one, and
+  // it takes the run now, its lines said as for any run placed there.
+  fn goes_first(&self, ask: &PlaceAsk<'_>, chosen: &dyn Fn() -> bool) -> bool {
+    if !chosen() || !self.ready_for(ask) || !self.takes_run(ask.lane, false) {
       return false;
     }
 

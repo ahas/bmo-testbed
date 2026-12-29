@@ -15,11 +15,9 @@ use std::time::Duration;
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{Event, Hook};
-use bmo_testbed_core::machine_hook::machine_hook;
 use bmo_testbed_core::missing::MACHINE_VARIABLE;
 use bmo_testbed_core::placement::{
-  Closed, EndedThere, Fill, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, Placement, SetAsk, lane_closed,
-  lane_taken, lane_takes, machine_loaded, takes_short_run,
+  Closed, Fill, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, SetAsk, lane_takes,
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -29,10 +27,8 @@ use bmo_testbed_core::run::begun_log;
 use bmo_testbed_core::silence::{Heard, Silence, said_while_quiet};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  Env, FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, Race, process_env, stands_at_front,
-  stands_next,
+  FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, Race, process_env, stands_at_front, stands_next,
 };
-use bmo_testbed_core::verb::home_of;
 use bmo_testbed_deploy::expansion::{Reach, normalize, outside_roots, outside_roots_at};
 use bmo_testbed_suite::cargo::CACHE_PROGRAM;
 use bmo_testbed_suite::check::DATABASE_VARIABLE;
@@ -56,6 +52,7 @@ pub mod git_ignored;
 mod held_trees;
 mod hold;
 mod http;
+mod machines;
 mod mover;
 mod outage;
 mod settings;
@@ -71,15 +68,18 @@ use bench::{
   reaching, said, shell_line, succeeded,
 };
 pub use close_bench::{Slot, close_here};
-use connection::{RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connect_pauses, connecting, tried};
+use connection::{RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connecting, tried};
 use far_log::{Copying, KeptThere, dropped};
 pub use far_release::{DiskState, LiveRelease, MachineState, PLACED_TESTBED_LOCK, running_deploy_tree};
 pub use held_trees::ConsumerTrees;
 pub use hold::BenchHold;
 pub use http::HttpPlacement;
+pub use machines::PlacedMachines;
 pub use mover::{MOVE_PACE_VARIABLE, Made, Sending, Sink};
 pub use outage::{OUTAGE_DIR, Outage, RELEASE_FAILED_DIR, ReleaseFailure};
-pub use settings::{FAR_UNIT_DIR, FarDisk, MachineSettings, Ordered, PLACEMENT_SETTINGS, PlacementState};
+pub use settings::{
+  FAR_UNIT_DIR, FarDisk, MachineSettings, Ordered, PLACEMENT_SETTINGS, PlacementSettings, PlacementState,
+};
 use settings::{Mount, Mounts};
 
 /// The variable naming the placement endpoint over the declaration's.
@@ -324,27 +324,6 @@ pub struct FarRun {
 }
 
 impl MachinePlacement {
-  /// The placement under a data root, its benches standing under the home `env` names and its events going to the
-  /// machine's own hook: none where the settings name no machine or do not read, the reason said on a line; the
-  /// line naming `HOME` where they name one and `env` names no home.
-  pub fn named(data_root: &Path, env: &Env) -> Option<Result<Self, String>> {
-    match MachineSettings::read(data_root)? {
-      Ok(settings) if settings.paused() => None,
-      Ok(settings) => Some(home_of(env).map(|home| Self {
-        settings,
-        home,
-        deploy_tree: running_deploy_tree(),
-        data_root: data_root.to_path_buf(),
-        hook: machine_hook(data_root, &process_env()),
-        pauses: connect_pauses(),
-      })),
-      Err(why) => {
-        eprintln!("{why}");
-        None
-      }
-    }
-  }
-
   // Whether the benches stand on this machine, which names no destination and is reached by its own shell.
   fn on_this_machine(&self) -> bool {
     self.settings.destination.is_none()
@@ -572,33 +551,6 @@ impl MachinePlacement {
       },
       said,
     }
-  }
-
-  /// The machine of `order` whose lane stands least full, each read as its share of its own seats and the first
-  /// of the order taken where two stand alike. A placed machine that is loaded, or does not answer, is passed
-  /// over; this machine, loaded, only for a placed machine with a seat free, since a run waiting in another
-  /// machine's line starts no sooner than one waiting here. None where every machine is passed over, and then
-  /// the run runs here (docs/boundary.md, 「Placement」).
-  pub fn least_full(&self, order: &[Ordered], env: &Env, lane: Lane) -> Option<Ordered> {
-    let read: Vec<(Fill, Ordered)> = order
-      .iter()
-      .filter_map(|ordered| {
-        let fill = match ordered {
-          Ordered::Here => lane_taken(env, lane),
-          Ordered::Placed => self.far_fill(lane)?,
-        };
-
-        Some((fill, *ordered))
-      })
-      .collect();
-    let free_there = read.iter().any(|(fill, ordered)| *ordered == Ordered::Placed && fill.free());
-    let here_passed = free_there && machine_loaded(env).is_some();
-
-    read
-      .into_iter()
-      .filter(|(_, ordered)| !(here_passed && *ordered == Ordered::Here))
-      .reduce(|least, next| if next.0.less_than(&least.0) { next } else { least })
-      .map(|(_, ordered)| ordered)
   }
 
   /// How full the placed machine's lane stands, as its `status --fill` answers; a machine whose testbed does not
@@ -1468,14 +1420,22 @@ impl MachinePlacement {
   /// seat of the lane there is held or waited for while another machine follows this one in the order, or the
   /// machine is loaded. From the moment it goes there it says it still runs every minute none of its output came
   /// back.
-  fn placed(&self, ask: &PlaceAsk<'_>, last: bool) -> Option<u8> {
+  fn placed(&self, ask: &PlaceAsk<'_>, last: bool, or_stay: bool) -> Option<u8> {
     let heard = Arc::new(AtomicU64::new(0));
 
-    standing(self.settings.label(), &heard, &|| true, || self.placed_heard(ask, last, &heard))
+    standing(self.settings.label(), &heard, &|| true, || {
+      self.placed_heard(ask, last, or_stay, &heard)
+    })
   }
 
   // The run placed as `placed` places it, every byte of its output that comes back counted into `heard`.
-  fn placed_heard(&self, ask: &PlaceAsk<'_>, last: bool, heard: &Arc<AtomicU64>) -> Option<u8> {
+  fn placed_heard(
+    &self,
+    ask: &PlaceAsk<'_>,
+    last: bool,
+    or_stay: bool,
+    heard: &Arc<AtomicU64>,
+  ) -> Option<u8> {
     if !self.ready_for(ask) || !self.takes_run(ask.lane, last) {
       return None;
     }
@@ -1484,8 +1444,6 @@ impl MachinePlacement {
     let checkout = if found.is_empty() { ask.cwd.clone() } else { PathBuf::from(found) };
     let placed = PlacedRun::stand(ask, &checkout, self.settings.label());
     let commit = git(&checkout, &["rev-parse", "HEAD"]);
-    // Where this machine stands in the order too, a bench others run in at another state is not gone to.
-    let or_stay = self.settings.order().is_ok_and(|order| order.contains(&Ordered::Here));
     let bench = match self.made_ready(&checkout, &commit, BenchFor::Run, &[], &[], or_stay) {
       Ok(Some(bench)) => ReadyBench {
         within: place_in_checkout(&ask.cwd),
@@ -1689,122 +1647,4 @@ pub fn path_from(from: &str, to: &str) -> String {
     .collect();
 
   if parts.is_empty() { ".".to_owned() } else { parts.join("/") }
-}
-
-impl Placement for MachinePlacement {
-  fn moves(&self) -> bool {
-    self.waits_on_both()
-  }
-
-  fn moves_set(&self) -> bool {
-    self.settings.set_steps_move()
-  }
-
-  fn place_moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
-    if self.waits_on_both() {
-      return self.moving(ask, here, None);
-    }
-
-    let ended = self.place(ask).map(EndedThere::untimed);
-
-    if ended.is_none() {
-      here(&Race::default());
-    }
-
-    ended
-  }
-
-  /// The run walks the order: it goes to the first machine that takes a run of its lane now, where a machine
-  /// whose every seat is held or waited for takes one only from the last of the order, and a loaded machine
-  /// takes none wherever it stands. A machine that does not take it passes the run on, and a run no machine
-  /// took runs where it was started, in this machine's line. A short run a short command's seat here takes now
-  /// stays, whatever the order says.
-  fn place(&self, ask: &PlaceAsk<'_>) -> Option<u8> {
-    if kept_outside_copy(ask) || takes_short_run(ask) {
-      return None;
-    }
-
-    // The settings were held to both orders as they were read, so a placement stands only on an order that reads.
-    let order = match self.settings.order() {
-      Ok(order) => order,
-      Err(why) => {
-        eprintln!("{why}");
-        return Some(bmo_testbed_core::verb::REFUSED_EXIT_CODE);
-      }
-    };
-
-    if self.settings.even() {
-      return match self.least_full(&order, ask.env, ask.lane) {
-        Some(Ordered::Placed) => self.placed(ask, true),
-        Some(Ordered::Here) | None => None,
-      };
-    }
-
-    let last = order.len().saturating_sub(1);
-
-    for (at, ordered) in order.into_iter().enumerate() {
-      let stands_last = at == last;
-
-      match ordered {
-        Ordered::Here => {
-          if lane_takes(lane_closed(ask.env, ask.lane), stands_last) {
-            return None;
-          }
-        }
-        Ordered::Placed => {
-          if let Some(code) = self.placed(ask, stands_last) {
-            return Some(code);
-          }
-        }
-      }
-    }
-
-    None
-  }
-
-  /// The set walks `combined_order` as a run walks `order`: by default the placed machine alone, so the set
-  /// waits in that machine's line, which only a machine loaded past its share turns away.
-  fn place_set(&self, ask: &SetAsk<'_>) -> Option<u8> {
-    // Checked here, where each heavy step waits on both machines on its own.
-    if self.settings.set_steps_move() {
-      return None;
-    }
-
-    // The settings were held to both orders as they were read, so a placement stands only on an order that reads.
-    let order = match self.settings.combined_order() {
-      Ok(order) => order,
-      Err(why) => {
-        eprintln!("{why}");
-        return Some(bmo_testbed_core::verb::REFUSED_EXIT_CODE);
-      }
-    };
-
-    if self.settings.even() {
-      return match self.least_full(&order, ask.run.env, ask.run.lane) {
-        Some(Ordered::Placed) => self.placed_set(ask, true),
-        Some(Ordered::Here) | None => None,
-      };
-    }
-
-    let last = order.len().saturating_sub(1);
-
-    for (at, ordered) in order.into_iter().enumerate() {
-      let stands_last = at == last;
-
-      match ordered {
-        Ordered::Here => {
-          if lane_takes(lane_closed(ask.run.env, ask.run.lane), stands_last) {
-            return None;
-          }
-        }
-        Ordered::Placed => {
-          if let Some(code) = self.placed_set(ask, stands_last) {
-            return Some(code);
-          }
-        }
-      }
-    }
-
-    None
-  }
 }

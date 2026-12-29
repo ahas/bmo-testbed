@@ -19,7 +19,8 @@ use super::outage::{Outage, ReleaseFailure};
 use super::shared_answer::Answer;
 use super::{MachinePlacement, far_path, gigabytes, laid_over, said, succeeded};
 
-/// The lock every bringing of the placed machine's testbed to a release holds, under the data root's `locks/`.
+/// The lock every bringing of a placed machine's testbed to a release holds, under the data root's `locks/`, its
+/// label added for a machine of a `[[machines]]` table.
 pub const PLACED_TESTBED_LOCK: &str = "placed-testbed.lock";
 
 /// The release this machine's testbed deploy tree names now: its directory, and the commit it was built from.
@@ -202,7 +203,13 @@ impl MachinePlacement {
   // The lock every bringing of the testbed there holds, taken within the policy's time; the line saying it was not.
   fn held_lock(&self) -> Result<HeldLock, String> {
     let locks = self.data_root.join("locks");
-    let lock = locks.join(PLACED_TESTBED_LOCK);
+    // The machine of the top-level keys keeps the plain name; a table's is told apart by its label.
+    let name = if self.settings.listed {
+      PLACED_TESTBED_LOCK.replace(".lock", &format!("-{}.lock", self.settings.label()))
+    } else {
+      PLACED_TESTBED_LOCK.to_owned()
+    };
+    let lock = locks.join(name);
     let seconds = LANES.numbers.placed_lock_seconds;
     let wait = LockWait {
       holder: format!("bringing the testbed on {} ({})", self.settings.label(), std::process::id()),

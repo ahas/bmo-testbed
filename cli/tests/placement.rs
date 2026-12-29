@@ -29,7 +29,8 @@ use bmo_testbed_cli::cargo::{placed_disk, prune_placed};
 use bmo_testbed_cli::deploy::{PlacedGate, brings_testbed};
 use bmo_testbed_cli::placement::{
   BenchFor, CACHE_MISSING_DIR, MOVE_PACE_VARIABLE, MachinePlacement, MachineSettings, MachineState,
-  Ordered, PlacementState, ReadyBench, STANDING_VARIABLE, reachable_remote,
+  Ordered, PlacedMachines, PlacementSettings, PlacementState, ReadyBench, ReleaseFailure,
+  STANDING_VARIABLE, reachable_remote,
 };
 use bmo_testbed_core::declaration::Declaration;
 use bmo_testbed_core::events::Hook;
@@ -51,6 +52,7 @@ use bmo_testbed_core::turn::{
   take_lane_turn,
 };
 use bmo_testbed_deploy::deployment::{BuildAsk, Gate, GateAsk, GateFault, Passed, none_earlier};
+use bmo_testbed_suite::crates::checkout_target_name;
 use bmo_testbed_suite::prune::{HOUR_MS, PLACED_FLOOR_NAME, PLACED_LOW_SENT_MARK_NAME};
 use futures_util::StreamExt as _;
 use serde_json::{Value, json};
@@ -175,9 +177,7 @@ fn released(dir: &Path, far: Option<&str>, live: Option<&str>) -> MachinePlaceme
       cargo_target: dir.join("cargo-target").to_string_lossy().into_owned(),
       disk_free_gigabytes: None,
       disk_paths: Vec::new(),
-      order: None,
-      combined_order: None,
-      balance: None,
+      listed: false,
     },
     home: dir.to_path_buf(),
     deploy_tree: live.map(|_| dir.join("deploy")),
@@ -189,6 +189,49 @@ fn released(dir: &Path, far: Option<&str>, live: Option<&str>) -> MachinePlaceme
       root: None,
     },
     pauses: Vec::new(),
+  }
+}
+
+// The placement of `machine` alone, ahead of this machine, as settings naming it and no order read.
+fn alone(machine: &MachinePlacement) -> PlacedMachines {
+  placed(vec![copy_of(machine)])
+}
+
+// The placement of these machines in the order given, then this machine, as settings naming them and no order
+// read.
+fn placed(machines: Vec<MachinePlacement>) -> PlacedMachines {
+  let every: Vec<Ordered> = (0..machines.len()).map(Ordered::Placed).collect();
+
+  PlacedMachines {
+    order: every.iter().copied().chain([Ordered::Here]).collect(),
+    combined_order: every,
+    machines,
+    even: false,
+  }
+}
+
+// A machine of a `[[machines]]` table named `label`, sharing the data root of `released`.
+fn listed(dir: &Path, label: &str) -> MachinePlacement {
+  let mut machine = released(dir, None, None);
+
+  machine.settings.machine = Some(label.to_owned());
+  machine.settings.listed = true;
+  machine
+}
+
+fn copy_of(machine: &MachinePlacement) -> MachinePlacement {
+  MachinePlacement {
+    settings: machine.settings.clone(),
+    home: machine.home.clone(),
+    deploy_tree: machine.deploy_tree.clone(),
+    data_root: machine.data_root.clone(),
+    hook: Hook {
+      command: machine.hook.command.clone(),
+      time: machine.hook.time,
+      repository: machine.hook.repository.clone(),
+      root: machine.hook.root.clone(),
+    },
+    pauses: machine.pauses.clone(),
   }
 }
 
@@ -205,6 +248,7 @@ fn bringing(machine: MachinePlacement, brings: bool) -> PlacedGate<'static> {
     here: &Passed,
     checked: true,
     brings_testbed: brings,
+    here_in_order: true,
   }
 }
 

@@ -114,7 +114,10 @@ impl ReleaseFailure {
     let prefix = self.prefix();
 
     for entry in entries.flatten() {
-      if entry.file_name().to_string_lossy().starts_with(&prefix) {
+      // A commit holds no dot, so a longer label starting with this one and a dot keeps its marks.
+      let name = entry.file_name();
+
+      if name.to_string_lossy().strip_prefix(&prefix).is_some_and(|live| !live.contains('.')) {
         let _ = std::fs::remove_file(entry.path());
       }
     }

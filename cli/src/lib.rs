@@ -69,7 +69,7 @@ use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout, setup_lines};
 use bmo_testbed_suite::test_server::{handed_test_server, test_postgres, test_server_settled};
 
 use crate::classify::{TakesTurn, answer, heavy_command, holds_build};
-use crate::placement::{HttpPlacement, MachinePlacement, MachineSettings, MachineState, Ordered};
+use crate::placement::{HttpPlacement, MachineState, Ordered, PlacedMachines, PlacementSettings};
 use crate::recorded::{Recorded, command_run};
 use crate::words::{
   CargoArgs, CargoWord, ClassifyArgs, CountArgs, CrateTestsWord, DeleteLogArgs, DeployArgs, DeployWord,
@@ -95,8 +95,8 @@ pub fn placement_of(env: &Env, dir: &Path) -> Box<dyn Placement> {
     return Box::new(HttpPlacement { endpoint });
   }
 
-  match MachinePlacement::named(&data_root(), env) {
-    Some(Ok(machine)) => return Box::new(machine),
+  match PlacedMachines::named(&data_root(), env) {
+    Some(Ok(placed)) => return Box::new(placed),
     Some(Err(why)) => return Box::new(Refused { why }),
     None => {}
   }
@@ -146,7 +146,7 @@ pub fn set_placement_of(env: &Env, checkouts: &[PathBuf]) -> Box<dyn Placement> 
   }
 
   if let Some(kept) = kept {
-    let set_here = match MachineSettings::read(&data_root()) {
+    let set_here = match PlacementSettings::read(&data_root()) {
       None => true,
       Some(settings) => settings
         .ok()
@@ -469,9 +469,13 @@ fn status(json: bool) -> u8 {
   let close_line = close_line_path(&data_root(), &cwd);
 
   let env = process_env();
-  // The placed machine the settings name, read over `ssh` (docs/boundary.md, 「`status`」).
-  let machines: Vec<MachineState> = match MachinePlacement::named(&data_root(), &env).transpose() {
-    Ok(machine) => machine.map(|machine| machine.state()).into_iter().collect(),
+  // The placed machines the settings name, read over `ssh` (docs/boundary.md, 「`status`」).
+  let machines: Vec<MachineState> = match PlacedMachines::named(&data_root(), &env).transpose() {
+    Ok(placed) => placed
+      .iter()
+      .flat_map(|placed| &placed.machines)
+      .map(|machine| machine.state())
+      .collect(),
     Err(why) => {
       eprintln!("{why}");
       return REFUSED_EXIT_CODE;

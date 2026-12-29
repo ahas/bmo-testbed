@@ -581,3 +581,36 @@ fn a_placed_machine_out_of_reach_has_its_disk_said_unread_and_sends_nothing() {
   );
   assert!(!dir.join("events").exists());
 }
+
+// Each machine's low disk is told on its own: one told, or found with room again, says nothing of another.
+#[test]
+fn placed_disk_low_is_told_and_forgotten_for_each_machine_on_its_own() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut first = released(&dir, None, None);
+  let mut second = listed(&dir, "machine-3");
+  let hook = writing_hook(&dir);
+  let sent = || std::fs::read_to_string(dir.join("events")).unwrap_or_default().lines().count();
+
+  std::fs::create_dir_all(&first.settings.cargo_target).unwrap();
+  // A floor no disk reaches.
+  first.settings.disk_free_gigabytes = Some(1e9);
+  second.settings.disk_free_gigabytes = Some(1e9);
+
+  for machine in [&first, &second, &first, &second] {
+    placed_disk(machine, &dir, true, &hook);
+  }
+
+  assert_eq!(sent(), 2, "once a machine");
+
+  first.settings.disk_free_gigabytes = Some(0.0);
+  placed_disk(&first, &dir, true, &hook);
+  placed_disk(&second, &dir, true, &hook);
+
+  assert_eq!(sent(), 2, "the second's telling stands");
+
+  first.settings.disk_free_gigabytes = Some(1e9);
+  placed_disk(&first, &dir, true, &hook);
+
+  assert_eq!(sent(), 3, "the first came below again");
+}
