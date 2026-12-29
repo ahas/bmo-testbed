@@ -10,40 +10,62 @@ use bmo_secret_shapes::{MARKER, Shape};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_suite::quick::personal_data::personal_data_in;
+use regex::{Regex, RegexBuilder};
 
 use super::{Snapshot, git};
 
-/// A snapshot nothing was found in, the one thing a push takes.
+/// A snapshot and the plan sent with it, nothing found in either: the one thing a push takes.
 #[derive(Debug)]
-pub struct Cleared(Snapshot);
+pub struct Cleared {
+  snapshot: Snapshot,
+  plan: Option<String>,
+}
 
 impl Cleared {
   pub fn snapshot(&self) -> &Snapshot {
-    &self.0
+    &self.snapshot
+  }
+
+  /// The plan's text as it was read.
+  pub fn plan(&self) -> Option<&str> {
+    self.plan.as_deref()
   }
 }
 
 /// What no push may hold, beside the personal data and secret shapes every one is read for.
 #[derive(Debug)]
 pub struct Screen {
-  names: Vec<String>,
+  names: Vec<Regex>,
 }
 
 impl Screen {
-  /// With the names of the file the settings name, one to a line, blank lines and `#` lines aside; a file named
-  /// and not read is why nothing is sent.
+  /// With the names of the file the settings name: a pattern to a line, read without regard to case, up to a
+  /// ` =>` where one is written, blank lines and `#` lines aside, ending at a section of hosts or private
+  /// services. A file named and not read whole is why nothing is sent.
   pub fn reading(names_file: Option<&Path>) -> Result<Self, String> {
+    let unread = |why: String| fill_marks(&RUNNERS.words.no_names, &[("why", &why)]);
     let text = match names_file {
-      Some(file) => std::fs::read_to_string(file)
-        .map_err(|why| fill_marks(&RUNNERS.words.no_names, &[("why", &why.to_string())]))?,
+      Some(file) => std::fs::read_to_string(file).map_err(|why| unread(why.to_string()))?,
       None => String::new(),
     };
     let names = text
       .lines()
       .map(str::trim)
+      .take_while(|line| !RUNNERS.clean.name_sections.iter().any(|section| line == section))
       .filter(|line| !line.is_empty() && !line.starts_with('#'))
-      .map(str::to_lowercase)
-      .collect();
+      .enumerate()
+      .map(|(at, line)| {
+        let pattern = line.split_once("=>").map_or(line, |(pattern, _)| pattern.trim_end());
+
+        // The pattern is one of the names, so its error is not quoted.
+        RegexBuilder::new(pattern)
+          .case_insensitive(true)
+          .build()
+          .ok()
+          .filter(|_| !pattern.is_empty())
+          .ok_or_else(|| unread(fill_marks(&RUNNERS.words.bad_name, &[("at", &(at + 1).to_string())])))
+      })
+      .collect::<Result<_, _>>()?;
 
     Ok(Self { names })
   }
@@ -62,32 +84,42 @@ impl Screen {
         .map(|found| fill_marks(&words.secret, &[("place", place), ("kind", found.shape)])),
     );
 
-    let lower = text.to_lowercase();
-
-    if self.names.iter().any(|name| lower.contains(name)) {
+    if self.names.iter().any(|name| name.is_match(text)) {
       findings.push(fill_marks(&words.name, &[("place", place)]));
     }
 
     findings
   }
 
-  /// The snapshot cleared to go up, with the `beside` texts sent along, each under the label it is named by;
-  /// else every finding.
+  /// The snapshot cleared to go up, with the plan and the `beside` texts sent along, each of these under the
+  /// label it is named by; else every finding.
   pub fn clear(
     &self,
     snapshot: Snapshot,
     allowed: &[String],
+    plan: Option<&str>,
     beside: &[(&str, &str)],
   ) -> Result<Cleared, Vec<String>> {
-    let mut findings: Vec<String> =
-      beside.iter().flat_map(|(place, text)| self.read(place, text, allowed, false)).collect();
+    let mut findings: Vec<String> = beside
+      .iter()
+      .copied()
+      .chain(plan.map(|plan| (RUNNERS.words.the_plan.as_str(), plan)))
+      .flat_map(|(place, text)| self.read(place, text, allowed, false))
+      .collect();
 
     match self.changed(&snapshot, allowed) {
       Ok(found) => findings.extend(found),
       Err(why) => findings.push(why),
     }
 
-    if findings.is_empty() { Ok(Cleared(snapshot)) } else { Err(findings) }
+    if findings.is_empty() {
+      Ok(Cleared {
+        snapshot,
+        plan: plan.map(str::to_owned),
+      })
+    } else {
+      Err(findings)
+    }
   }
 
   // Read off the commit being pushed, not the working tree, which may move on meanwhile.
@@ -150,8 +182,23 @@ impl Screen {
         .is_some_and(|name| RUNNERS.clean.digest_files.iter().any(|one| name == one.as_str()));
 
       findings.extend(self.read(place, &new.join("\n"), allowed, digests));
+      findings.extend(spanning(place, text, &public));
     }
 
     Ok(findings)
   }
+}
+
+// A shape over several lines is read in the whole file, a public first line may open one: found where it takes
+// in a line the public version does not hold.
+fn spanning(place: &str, text: &str, public: &HashSet<&str>) -> Option<String> {
+  let spans = |shape: &Shape| RUNNERS.clean.spanning_shapes.iter().any(|one| one == shape.name());
+  let read = bmo_secret_shapes::redact_shapes(text, MARKER, spans);
+  let left: HashSet<&str> = read.text.lines().collect();
+  let found = read.found.first()?;
+
+  text
+    .lines()
+    .any(|line| !public.contains(line) && !left.contains(line))
+    .then(|| fill_marks(&RUNNERS.words.secret, &[("place", place), ("kind", found.shape)]))
 }

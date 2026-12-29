@@ -1925,7 +1925,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   |---|---|---|---|
   | `concurrent` | whole number above 0 | 20 | The most runner jobs standing at once |
   | `after_seconds` | whole number | 30 | The seconds a run waits for a seat before it is sent to the runners as well |
-  | `names_file` | string | none | A file of names, one to a line, that no push may carry |
+  | `names_file` | string | none | A file of names no push may carry: a regular expression to a line, read without regard to case, up to a `=>` where one is written; blank and `#` lines aside, ending at a `[private]` or `[hosts]` line. One that does not read sends nothing |
   | `token_file` | string | none: what `gh auth token` answers | The file holding the GitHub token |
 - **A run's bench is held while the run uses it.** This machine keeps a lock for each run bench there, and
   beside it what the bench was laid from: each tree's commit and open files and the texts written over them.

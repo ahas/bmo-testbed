@@ -344,6 +344,11 @@ fn the_runners_alone_beside_this_machine_are_placement() {
     assert!(placed.moves() && placed.moves_set());
     // Nothing is placed elsewhere: the run is this machine's.
     assert_eq!(placed.place(&ask(dir.path(), &env)), None);
+
+    let mut ran = 0;
+
+    assert_eq!(placed.place_moving(&ask(dir.path(), &env), &mut |_| ran += 1), None);
+    assert_eq!(ran, 1, "{text}");
   }
 
   assert!(read_settings(dir.path(), "order = [\"local\"]\n[runners]\n").unwrap().paused());

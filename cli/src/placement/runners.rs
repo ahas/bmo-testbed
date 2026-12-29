@@ -23,6 +23,8 @@ fn git(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<Vec<u8>, Stri
   let mut command = Command::new("git");
 
   command.arg("-C").arg(dir).args(args).stdin(Stdio::null());
+  // A remote asking for a login fails rather than waiting at the terminal.
+  command.env("GIT_TERMINAL_PROMPT", "0");
 
   for name in GIT_PLACE_VARIABLES {
     command.env_remove(name);

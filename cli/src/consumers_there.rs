@@ -27,7 +27,7 @@ use crate::consumers::{
 };
 use crate::own::called_from;
 use crate::placement::{
-  ConsumerTrees, MachinePlacement, PLACEMENT_VARIABLE, PlacedMachines, ReadyBench, Sending,
+  ConsumerTrees, MachinePlacement, Ordered, PLACEMENT_VARIABLE, PlacedMachines, ReadyBench, Sending,
 };
 use bmo_testbed_core::placement::Placement as _;
 
@@ -194,7 +194,9 @@ pub(crate) fn machine_waited_on(ask: &ConsumerAsk<'_>) -> Option<PlacedMachines>
 
   match PlacedMachines::named(ask.data_root, ask.env)? {
     // The check is sent only to a machine, never to the runners.
-    Ok(machines) => Some(machines).filter(|machines| machines.moves() && !machines.machines.is_empty()),
+    Ok(machines) => Some(machines).filter(|machines| {
+      machines.moves() && machines.order.iter().any(|ordered| matches!(ordered, Ordered::Placed(_)))
+    }),
     Err(why) => {
       eprintln!("{why}");
       None

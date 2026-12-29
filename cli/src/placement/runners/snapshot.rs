@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bmo_testbed_core::policy::fill_marks;
-use bmo_testbed_core::policy::runners::RUNNERS;
+use bmo_testbed_core::policy::runners::{BENCH_WORKFLOW, BENCH_WORKFLOW_PATH, PLAN_PATH, RUNNERS};
 
 use super::{Cleared, git, git_line};
+use crate::placement::BENCH_BRANCH;
 
 /// The commit a checkout goes up as.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +77,60 @@ pub fn snapshot(checkout: &Path, remote: &str) -> Result<Snapshot, String> {
   })
 }
 
+impl Cleared {
+  /// Starts the run: a commit holding the workflow and the cleared plan, its parent the cleared snapshot,
+  /// force-pushed to the bench branch of `to`. The commit is answered, which the run is found by.
+  pub fn start(&self, to: &str) -> Result<String, String> {
+    let snapshot = self.snapshot();
+    let checkout = &snapshot.checkout;
+    let plan = self.plan().ok_or_else(|| RUNNERS.words.no_plan.clone())?;
+    let unwritten = |why: std::io::Error| fill_marks(&RUNNERS.words.no_index, &[("why", &why.to_string())]);
+    let dir = tempfile::tempdir().map_err(unwritten)?;
+    let index = dir.path().join("index").to_string_lossy().into_owned();
+    let under = [("GIT_INDEX_FILE", index.as_str())];
+
+    for (path, text) in [(BENCH_WORKFLOW_PATH, BENCH_WORKFLOW), (PLAN_PATH, plan)] {
+      let file = dir.path().join("file");
+
+      std::fs::write(&file, text).map_err(unwritten)?;
+
+      let file = file.to_string_lossy();
+      let blob = git_line(checkout, &["hash-object", "-w", "--no-filters", &file])?;
+      let entry = format!("100644,{blob},{path}");
+
+      git(checkout, &["update-index", "--add", "--cacheinfo", &entry], &under)?;
+    }
+
+    let tree = String::from_utf8_lossy(&git(checkout, &["write-tree"], &under)?).trim().to_owned();
+    let commit = neutral_commit(checkout, &tree, &snapshot.commit)?;
+    let spec = format!("+{commit}:refs/heads/{BENCH_BRANCH}");
+
+    git(checkout, &["push", "--quiet", "--no-verify", to, &spec], &[])?;
+
+    Ok(commit)
+  }
+}
+
+// A commit saying nothing of who made it or where, in UTC.
+fn neutral_commit(checkout: &Path, tree: &str, parent: &str) -> Result<String, String> {
+  let words = &RUNNERS.snapshot;
+  let date = format!("@{} +0000", now().as_secs());
+  let commit = git(
+    checkout,
+    &["commit-tree", tree, "-p", parent, "-m", &words.message],
+    &[
+      ("GIT_AUTHOR_NAME", &words.name),
+      ("GIT_AUTHOR_EMAIL", &words.email),
+      ("GIT_AUTHOR_DATE", &date),
+      ("GIT_COMMITTER_NAME", &words.name),
+      ("GIT_COMMITTER_EMAIL", &words.email),
+      ("GIT_COMMITTER_DATE", &date),
+    ],
+  )?;
+
+  Ok(String::from_utf8_lossy(&commit).trim().to_owned())
+}
+
 // The whole tree as it stands, committed onto `fork` through an index of its own.
 fn committed(checkout: &Path, fork: &str) -> Result<String, String> {
   let unwritten = |why: std::io::Error| fill_marks(&RUNNERS.words.no_index, &[("why", &why.to_string())]);
@@ -92,23 +147,8 @@ fn committed(checkout: &Path, fork: &str) -> Result<String, String> {
   git(checkout, &["add", "--all"], &under)?;
 
   let tree = String::from_utf8_lossy(&git(checkout, &["write-tree"], &under)?).trim().to_owned();
-  let words = &RUNNERS.snapshot;
-  // In UTC, so the commit says nothing of where it was made.
-  let date = format!("@{} +0000", now().as_secs());
-  let commit = git(
-    checkout,
-    &["commit-tree", &tree, "-p", fork, "-m", &words.message],
-    &[
-      ("GIT_AUTHOR_NAME", &words.name),
-      ("GIT_AUTHOR_EMAIL", &words.email),
-      ("GIT_AUTHOR_DATE", &date),
-      ("GIT_COMMITTER_NAME", &words.name),
-      ("GIT_COMMITTER_EMAIL", &words.email),
-      ("GIT_COMMITTER_DATE", &date),
-    ],
-  )?;
 
-  Ok(String::from_utf8_lossy(&commit).trim().to_owned())
+  neutral_commit(checkout, &tree, fork)
 }
 
 fn now() -> std::time::Duration {

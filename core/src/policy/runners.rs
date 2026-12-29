@@ -7,6 +7,12 @@ use serde::Deserialize;
 pub const BENCH_WORKFLOW: &str =
   include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../policy/runners/bench.yml"));
 
+/// Where a bench commit holds that workflow.
+pub const BENCH_WORKFLOW_PATH: &str = ".github/workflows/bench.yml";
+
+/// Where a bench commit holds the plan the workflow reads.
+pub const PLAN_PATH: &str = "plan.json";
+
 /// The workflow building the testbed's binary for the runners and publishing it as a prerelease.
 pub const BINARY_WORKFLOW: &str =
   include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../policy/runners/binary.yml"));
@@ -54,6 +60,9 @@ pub struct RunnerWords {
   pub no_index: String,
   pub unremoved: String,
   pub no_names: String,
+  pub bad_name: String,
+  pub the_plan: String,
+  pub no_plan: String,
   pub secret: String,
   pub name: String,
   pub unreadable: String,
@@ -77,6 +86,10 @@ pub struct RunnerWords {
 pub struct CleanNumbers {
   pub digest_files: Vec<String>,
   pub digest_shape: String,
+  /// The shapes that run over several lines.
+  pub spanning_shapes: Vec<String>,
+  /// The lines of a names file at which its names end.
+  pub name_sections: Vec<String>,
 }
 
 /// How GitHub is asked.

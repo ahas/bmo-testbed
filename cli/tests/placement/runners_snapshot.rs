@@ -66,6 +66,7 @@ fn open_files_and_local_commits_go_up_as_one_neutral_commit() {
   );
 
   assert_eq!(after, before);
+  assert!(made.holds(&public) && !made.holds("HEAD"));
   assert!(made.made);
   assert_eq!((made.fork.as_str(), made.main), (public.as_str(), git(&other, &["rev-parse", "HEAD"])));
   assert_eq!(

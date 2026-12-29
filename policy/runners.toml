@@ -44,6 +44,8 @@ message = "Tree under test"
 [clean]
 digest_files = ["Cargo.lock"]
 digest_shape = "hex-64"
+spanning_shapes = ["pem-private-key"]
+name_sections = ["[private]", "[hosts]"]
 
 [github]
 api = "https://api.github.com"
@@ -83,3 +85,6 @@ unreached = "GitHub could not be reached: {why}"
 unwhole = "GitHub's answer is not whole: {why}"
 too_large = "{what} is larger than is read"
 partial = "fewer than the {total} listed came"
+bad_name = "name {at} is not a pattern"
+the_plan = "the plan"
+no_plan = "no plan was read for this run"
