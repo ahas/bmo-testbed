@@ -1587,7 +1587,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   order is not asked. A `suite` and a change check follow the order whatever their records say.
 - **The runs that can be placed** are a `run`, a `suite`, the change check and the Cargo verb's `test`,
   `check` and `clippy` (`docs/testbed.md`, 「A run on another machine」, which also names the runs that
-  stay here and why).
+  stay here and why). The consumer check of a change check moves to the placed machine the settings name
+  where their order names both, and never to an endpoint (`docs/checks.md`, 「The consumer check」).
 - **The placed machine's settings put the machines in order** (「The placed machine」, `order`): the
   placed machine and this machine, `local`. A run goes to the first in the order that takes a run now, a
   seat of its lane free, nobody waiting for one and the machine not loaded (`docs/testbed.md`, 「A run on
@@ -1985,7 +1986,8 @@ here. Every other run keeps its own place.
 
 ### A run placed elsewhere stands here too
 
-- **While a placed `run`, `suite`, `check` or Cargo verb lasts, it stands on the machine that placed it,**
+- **While a placed `run`, `suite`, `check`, Cargo verb or consumer check lasts, it stands on the machine that
+  placed it,**
   as a queue entry in the `placed` list of the lane it asked for (「Members」), so `status` and
   `GET /queues` name it beside the lane's own holders and line, and a reader ties it to its caller by
   checkout as it does an entry of this machine's own. The entry carries the caller's scope, its

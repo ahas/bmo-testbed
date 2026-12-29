@@ -4,6 +4,7 @@
 
 mod bench;
 mod connection;
+mod consumers;
 mod deploy_bench;
 mod disk;
 mod endpoint;

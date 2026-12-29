@@ -22,7 +22,7 @@ use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::{HeldSeats, LockWait, SeatWait, Spare, now_ms, take_seats};
 use bmo_testbed_core::silence::{Output, Silence, Watch};
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TestbedTurn, seat_paths};
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, TestbedTurn, seat_paths};
 use bmo_testbed_core::verb::local_path;
 use bmo_testbed_deploy::expansion::{BuildTree, mirrored, put_build_tree};
 use bmo_testbed_deploy::run::run_quiet;
@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::close_line::{lines_to_take, take_lines};
 use crate::consumer_passes::Passes;
-use crate::consumers_there::{BuildPlan, Built, Locks, NotBuilt};
+use crate::consumers_there::{BuildPlan, Built, Locks, NotBuilt, checked_on_both, machine_waited_on};
 use crate::removed_names::check_removed_names;
 
 pub(crate) const LOCK: &str = "Cargo.lock";
@@ -135,7 +135,7 @@ fn unchecked(why: &str) -> ConsumersChecked {
 
 // What the selection could not read: a fault under a changed checkout leaves the change itself unread, which
 // passes nothing; any other is told and goes on.
-fn told_unread(unread: &[Unread], changed: &[Changed]) -> Result<Vec<String>, String> {
+pub(crate) fn told_unread(unread: &[Unread], changed: &[Changed]) -> Result<Vec<String>, String> {
   if let Some(one) = unread.iter().find(|one| changed.iter().any(|own| one.path.starts_with(&own.checkout)))
   {
     return Err(format!("{}: {}", one.path.display(), one.why));
@@ -200,7 +200,7 @@ fn consumers_of(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
   checked_in_turn(ask, &selected, &names, notices)
 }
 
-fn say_already(ask: &ConsumerAsk<'_>, name: &str) {
+pub(crate) fn say_already(ask: &ConsumerAsk<'_>, name: &str) {
   (ask.say)(&fill_marks(&DEPENDENTS.consumers.already_passed, &[("name", name)]));
 }
 
@@ -221,10 +221,10 @@ struct Turned<'a> {
 // its turn holds none; a build the kernel ended is run again with its turn, its folder and what already came.
 fn in_turn<'a>(
   ask: &ConsumerAsk<'_>,
+  race: &Race,
   ready: &mut dyn FnMut() -> Readied<'a>,
 ) -> Result<Turned<'a>, String> {
-  // The turn's memory and time records are kept under this one path, whichever folder builds.
-  let recorded = made_folder(&consumers_folder(ask.data_root, 0))?;
+  let recorded = recorded_folder(ask.data_root)?;
   let mut readied = None;
   let mut outcomes = BTreeMap::new();
   let mut start = |turn: &TestbedTurn| match readied.get_or_insert_with(&mut *ready) {
@@ -243,6 +243,7 @@ fn in_turn<'a>(
   );
 
   hands.stop = ask.stop.clone();
+  hands.race = race.clone();
 
   let code = run_in_turn(&mut hands, &MemoryLimits::default(), &mut || {});
 
@@ -257,15 +258,29 @@ fn in_turn<'a>(
 
 fn checked_in_turn(
   ask: &ConsumerAsk<'_>,
+  select: &(dyn Fn() -> Result<Reached, String> + Sync),
+  names: &[&str],
+  notices: Vec<String>,
+) -> Result<ConsumersChecked, String> {
+  match machine_waited_on(ask) {
+    Some(machine) => checked_on_both(&machine, ask, select, names, notices),
+    None => checked_here(ask, select, names, notices, &Race::default()),
+  }
+}
+
+/// The consumers checked in a turn of this machine's own, stood for under `race`.
+pub(crate) fn checked_here(
+  ask: &ConsumerAsk<'_>,
   select: &dyn Fn() -> Result<Reached, String>,
   names: &[&str],
   mut notices: Vec<String>,
+  race: &Race,
 ) -> Result<ConsumersChecked, String> {
   let Turned {
     code,
     readied,
     outcomes,
-  } = in_turn(ask, &mut || ready(ask, select, names))?;
+  } = in_turn(ask, race, &mut || ready(ask, select, names))?;
 
   Ok(match readied {
     Some(Readied::Laid(laid, notices)) => {
@@ -305,7 +320,8 @@ pub(crate) fn build_planned(
   ask: &ConsumerAsk<'_>,
 ) -> Result<Built, NotBuilt> {
   let not_made = |why: String| NotBuilt { code: 1, why };
-  let turned = in_turn(ask, &mut || laid_as_planned(ask, plan, store)).map_err(not_made)?;
+  let turned =
+    in_turn(ask, &Race::default(), &mut || laid_as_planned(ask, plan, store)).map_err(not_made)?;
   let not_run = |why: String| NotBuilt {
     code: NOT_RUN_EXIT_CODE,
     why,
@@ -410,7 +426,7 @@ fn ready<'a>(
 }
 
 // The consumers never built because a check had already failed.
-fn unbuilt_line(names: &[&str]) -> String {
+pub(crate) fn unbuilt_line(names: &[&str]) -> String {
   fill_shown(&DEPENDENTS.consumers.unbuilt, &[("count", &names.len()), ("names", &names.join(", "))])
 }
 
@@ -427,6 +443,11 @@ fn consumers_folder(data_root: &Path, at: usize) -> PathBuf {
   let name = if at == 0 { "consumers".to_owned() } else { format!("consumers-{}", at + 1) };
 
   data_root.join("testbed").join(name)
+}
+
+/// The folder the check's turns have their memory and time records kept under, whichever folder builds.
+pub(crate) fn recorded_folder(data_root: &Path) -> Result<PathBuf, String> {
+  made_folder(&consumers_folder(data_root, 0))
 }
 
 fn made_folder(folder: &Path) -> Result<PathBuf, String> {
@@ -579,7 +600,7 @@ struct Laid<'a> {
 
 // The consumers in an order in which each follows every consumer it reads; where they read one another in a ring,
 // the first by name goes first.
-fn in_reading_order(mut left: Vec<Consumer>) -> Vec<Consumer> {
+pub(crate) fn in_reading_order(mut left: Vec<Consumer>) -> Vec<Consumer> {
   let mut ordered = Vec::with_capacity(left.len());
 
   while !left.is_empty() {

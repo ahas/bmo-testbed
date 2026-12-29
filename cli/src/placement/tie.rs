@@ -26,12 +26,12 @@ pub(super) struct Moving<'a> {
   // None once the lines are passed on.
   kept_back: Mutex<Option<KeptBack>>,
   // What takes the standard output in place of this process's.
-  out: Option<&'a Sink>,
+  out: Option<&'a Sink<'a>>,
 }
 
 impl<'a> Moving<'a> {
   /// `opening` is the line saying the run is there, the first passed on.
-  pub(super) fn new(race: &'a Race, opening: String, out: Option<&'a Sink>) -> Self {
+  pub(super) fn new(race: &'a Race, opening: String, out: Option<&'a Sink<'a>>) -> Self {
     Self {
       race,
       came: AtomicBool::new(false),

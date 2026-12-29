@@ -1302,7 +1302,7 @@ impl MachinePlacement {
 
   // A run's own log read from the machine and written under this machine's data root as `bring` writes a kept
   // one: the copy here, or none, said on standard error, where it could not be read there or written here.
-  fn bring_run_log(&self, far: &str) -> Option<PathBuf> {
+  pub(crate) fn bring_run_log(&self, far: &str) -> Option<PathBuf> {
     let machine = self.settings.label();
 
     self

@@ -303,7 +303,7 @@ fn a_consumer_that_cannot_commit_keeps_the_line_of_the_one_pushed_before_it() {
 }
 
 // `shared` given one step of its own, and `app` a build script, both committed.
-fn with_step_and_build_script(dir: &Path, step: &str, script: &str) {
+pub fn with_step_and_build_script(dir: &Path, step: &str, script: &str) {
   changed(
     dir,
     "testbed.toml",

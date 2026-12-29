@@ -733,8 +733,8 @@
 - **A crate counts as touched** by a Rust file outside its `tests/`, `benches/` and `examples/`, by its
   manifest, or by a file removed or renamed outside those folders; a repository's root manifest touches all
   of its crates. A change that reaches no consumer fetches, locks and lays nothing.
-- **It runs on the machine holding the registry,** beside the set, wherever the set runs, and never on a
-  placed bench. It builds in a consumers folder of a pool under the data root, `testbed/consumers/`, then
+- **It is made by the machine holding the registry,** beside the set, wherever the set runs: that machine
+  selects the consumers, keeps their passes and says the closing lines. It builds in a consumers folder of a pool under the data root, `testbed/consumers/`, then
   `testbed/consumers-2/` and so on, one more than the wide lane has seats and each used by one check at a time, where every
   repository a consumer's build reads stands as a worktree at its own path below it. Every registered
   checkout's main is fetched first, the turn of the wide lane is had next and the folder is taken inside it, so
@@ -744,6 +744,13 @@
   repository its build reads stand and the whole tree of each, the changed repositories' locks, the shared
   versions its declaration holds it to, the toolchain and the testbed's version. No failure leaves a pass.
   Where every consumer has one, no turn and no folder is taken.
+- **It waits on the placed machine too** where that machine's order names both and no placement endpoint is
+  named (`docs/testbed.md`, 「A run on another machine」). The whole check moves as one: the consumers are
+  selected anew, their trees sent (`docs/boundary.md`, 「The placed machine」) and `dependents --build` run
+  there, whose progress lines are said here, whose passes are kept here as they come and whose log is brought
+  here. Where what comes back is no result of the consumers', the check is built here from its beginning:
+  the machine out of reach, the trees unsent, a testbed there that does not know the words, a broken
+  connection or an answer that does not read.
 - **Each consumer's lock is mended first:** path packages and dependency entries follow the manifests, a
   package may enter or leave, one that enters takes a version the changed repositories' locks hold, and no
   locked registry or git package moves. A mended lock is said on one line and holds to the shared versions

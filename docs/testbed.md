@@ -477,7 +477,8 @@ flowchart TD
   reads its steps' waits back that way.
 - **Every turn taken is remembered by its repository, its folder from the checkout's top and its command,**
   under `testbed/turn-runs/` in the data root, whatever checkout it ran in: what it waited and ran, whether it ran in a short command's seat, and when
-  it ended, however short it was, the last ten. A record no run has written for thirty days is taken away.
+  it ended, however short it was, the last ten. A record no run has written for thirty days is taken away. A
+  consumer check that moved to the placed machine is remembered among its turns here.
 
 ## A run on another machine
 
@@ -493,8 +494,8 @@ flowchart TD
   machine takes none, and a run no machine of the order takes runs where it was started, in this machine's
   line. So the order says whose seats are used first, where a run waits behind a machine that is merely full,
   and where a loaded machine sends it back instead.
-- **Under an order naming both machines, a `run`, a `suite` and a compiling Cargo command waiting here look
-  at the placed machine.** A thread beside the line looks once the run has waited three seconds, then every
+- **Under an order naming both machines, a `run`, a `suite`, a compiling Cargo command and the consumer check
+  (`docs/checks.md`, 「The consumer check」) waiting here look at the placed machine.** A thread beside the line looks once the run has waited three seconds, then every
   five, one waiter of this machine at a time in the order they asked, sharing the placed machine's answer for a
   few seconds. It moves where a seat of its lane is free there, a run sent there and not yet started counted as
   holding one, the machine is not loaded, its disks stand above the floor and its free memory is at least the
@@ -522,7 +523,8 @@ flowchart TD
   (below) is in this machine's line already: a placed machine that does not answer or cannot be made ready
   leaves it there.
 - **What can be placed:** a `run` of a heavy command holding no front-end build, in either lane, a Bun
-  test, a type check, a package script or a browser test among them; a whole run of the suite; `test`, `check` and `clippy`
+  test, a type check, a package script or a browser test among them; a whole run of the suite; the consumer
+  check of a change; `test`, `check` and `clippy`
   through `bmo-testbed cargo`, which run there as the same verb of that machine's testbed; and the change
   check, `bmo-testbed check` with no part named, which, under an order not naming both machines, is placed
   whole and runs there as that machine's

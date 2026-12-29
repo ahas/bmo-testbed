@@ -1,0 +1,272 @@
+//! The consumer check waiting on both machines: it builds on the one with a seat first, answers as it does here,
+//! and is built here wherever what comes back is no result of the consumers'.
+
+use bmo_testbed_core::policy::dependents::DEPENDENTS;
+use bmo_testbed_core::queue::queue_tickets;
+use bmo_testbed_core::turn::SEATS_VARIABLE;
+use bmo_testbed_core::turn_runs::TurnRuns;
+
+use super::order::holding;
+use super::*;
+use crate::consumers::{WIDER, changed, checked, machine, with_step_and_build_script};
+
+// A pace whose head start outlasts the sending of the trees, for a check the order sends there first: under a
+// shorter one this machine's free seat takes it meanwhile.
+const SENT_FIRST_PACE: &str = "5000";
+
+const PASSING: &str = "pub struct Point {\n    pub x: u32,\n}\n\npub fn added() {}\n";
+
+struct Apart {
+  _keep: tempfile::TempDir,
+  dir: PathBuf,
+  base: String,
+}
+
+impl Apart {
+  fn new() -> Self {
+    let keep = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(keep.path()).unwrap();
+    let base = machine(&dir);
+
+    Self {
+      _keep: keep,
+      dir,
+      base,
+    }
+  }
+
+  // The placed machine named, with lanes and a data root of its own, `first` run on each line sent to it.
+  fn placed(&self, order: [&str; 2], far_seats: usize, first: &str) {
+    let ssh = self.dir.join("ssh");
+    let far = self.dir.join("far-data");
+
+    install(
+      &SSH.replace(
+        "exec sh -c",
+        &format!(
+          "unset BMO_TESTBED_PLACED; export BMO_DATA_DIR={far} XDG_RUNTIME_DIR={far} \
+           BMO_TESTBED_LOCK={far}/testbed.lock BMO_TESTBED_SEATS={far_seats} \
+           BMO_CARGO_TARGET_DIR={target}\n{first}\nexec sh -c",
+          far = far.display(),
+          target = self.dir.join("target-there").display(),
+        ),
+      ),
+      &ssh,
+    );
+    settle(&self.dir.join("data"), &ssh, "stand");
+
+    let file = self.dir.join("data/env/placement.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+
+    std::fs::write(
+      &file,
+      format!(
+        "{text}consumer_bench = \"{}\"\norder = [\"{}\", \"{}\"]\n",
+        self.dir.join("consumer-bench").display(),
+        order[0],
+        order[1]
+      ),
+    )
+    .unwrap();
+  }
+
+  fn check(&self) -> std::process::Command {
+    let word = format!(".@{}", self.base);
+    let mut command =
+      testbed(&self.dir.join("shared"), &self.dir.join("data"), &["check", "--checkout", &word]);
+
+    command
+      .env("BMO_CARGO_TARGET_DIR", self.dir.join("target"))
+      .env(SEATS_VARIABLE, "1")
+      .env(MOVE_PACE_VARIABLE, "50");
+    command
+  }
+
+  fn sent_first(&self, far_seats: usize, first: &str) -> std::process::Command {
+    self.placed(["machine-2", &LANES.placed.here], far_seats, first);
+
+    let mut command = self.check();
+
+    command.env(MOVE_PACE_VARIABLE, SENT_FIRST_PACE);
+    command
+  }
+
+  // The check held in this machine's full lane until it has built on the other, and how long it was seen to
+  // wait for a seat there.
+  fn moved(&self) -> (Ran, Duration) {
+    let here_lock = self.dir.join("data/testbed.lock");
+    let here = holding(&here_lock, Lane::Wide);
+    let far = holding(&self.dir.join("far-data/testbed.lock"), Lane::Wide);
+    let run = self
+      .check()
+      .stdout(std::process::Stdio::piped())
+      .stderr(std::process::Stdio::piped())
+      .spawn()
+      .unwrap();
+
+    until(
+      "the consumer check in line here",
+      || {
+        queue_tickets(&here_lock)
+          .iter()
+          .any(|ticket| ticket.holder.contains(&DEPENDENTS.consumers.holder))
+      },
+      Duration::from_secs(60),
+    );
+
+    let stood = Instant::now();
+    let asked = || std::fs::read(self.dir.join("data/testbed/placed-state/machine-2-wide.json")).ok();
+
+    for _ in 0..2 {
+      let before = asked();
+
+      until("a look at the placed machine", || asked() != before, Duration::from_secs(60));
+    }
+
+    let waited = stood.elapsed();
+
+    drop(far);
+    // The check's log is brought here once it ended there; the set's own steps may then have this lane.
+    until(
+      "the consumer check ended there",
+      || {
+        std::fs::read_dir(self.dir.join("data/testbed/placed/machine-2")).is_ok_and(|logs| {
+          logs
+            .flatten()
+            .any(|log| log.file_name().to_string_lossy().starts_with("check-consumers"))
+        })
+      },
+      Duration::from_secs(120),
+    );
+    drop(here);
+
+    (finished(run), waited)
+  }
+
+  fn turn_runs(&self) -> TurnRuns {
+    let recorded = self.dir.join("data/testbed/consumers");
+
+    TurnRuns::of(
+      &data_env(&self.dir.join("data")),
+      &recorded.to_string_lossy(),
+      &DEPENDENTS.consumers.holder,
+    )
+    .unwrap()
+  }
+}
+
+fn failed_line(done: &Ran) -> &str {
+  done.out.lines().find(|line| line.starts_with("check FAILED: app: ")).expect(&done.out)
+}
+
+#[test]
+fn a_consumer_check_waiting_here_fails_on_the_placed_machine_as_it_does_here() {
+  let apart = Apart::new();
+
+  changed(&apart.dir, "used/src/lib.rs", WIDER);
+
+  let here = checked(&apart.dir, &apart.base);
+
+  // Its kept runs would show the check to be short, and a short one stays where it is.
+  std::fs::remove_dir_all(apart.dir.join("data/testbed/turn-runs")).unwrap();
+  apart.placed([&LANES.placed.here, "machine-2"], 1, "");
+
+  let (there, _) = apart.moved();
+
+  assert_eq!(there.code, 1, "{}\n{}", there.out, there.err);
+  assert_eq!(failed_line(&there), failed_line(&here));
+  assert!(there.out.contains("placed/machine-2/check-consumers"), "{}", there.out);
+}
+
+#[test]
+fn what_passed_on_the_placed_machine_is_kept_here_with_the_turn_it_waited_for() {
+  let apart = Apart::new();
+
+  changed(&apart.dir, "used/src/lib.rs", PASSING);
+  apart.placed([&LANES.placed.here, "machine-2"], 1, "");
+
+  let before = apart.turn_runs().runs().len();
+  let (there, waited) = apart.moved();
+
+  assert_eq!(there.code, 0, "{}\n{}", there.out, there.err);
+
+  let runs = apart.turn_runs().runs();
+
+  assert_eq!(runs.len(), before + 1, "{runs:?}");
+  assert!(runs.last().unwrap().waited_seconds >= waited.as_secs_f64(), "{runs:?}");
+
+  std::fs::remove_file(apart.dir.join("data/env/placement.toml")).unwrap();
+
+  let again = checked(&apart.dir, &apart.base);
+
+  assert_eq!(again.code, 0, "{}\n{}", again.out, again.err);
+  for name in ["app", "front"] {
+    assert!(again.out.contains(&format!("consumers: ok {name}, already checked")), "{}", again.out);
+  }
+}
+
+#[test]
+fn a_failing_step_ends_the_consumer_build_on_the_placed_machine() {
+  let apart = Apart::new();
+  let started = apart.dir.join("started");
+
+  with_step_and_build_script(
+    &apart.dir,
+    &format!(
+      "n=0; while [ ! -s {} ] && [ $n -lt 1200 ]; do sleep 0.1; n=$((n+1)); done; exit 3",
+      started.display()
+    ),
+    &format!(
+      "fn main() {{\n    let said = format!(\"{{}} {{}}\", std::process::id(), std::env::current_dir().unwrap().display());\n    std::fs::write({started:?}, said).unwrap();\n    std::thread::sleep(std::time::Duration::from_secs(120));\n}}\n"
+    ),
+  );
+  changed(&apart.dir, "used/src/lib.rs", PASSING);
+  // Seats there for the set's own steps and the consumers' build at once.
+  let mut command = apart.sent_first(8, "");
+  let began = Instant::now();
+  let done = ran(command.env(SEATS_VARIABLE, "4"));
+
+  assert!(began.elapsed() < Duration::from_secs(100), "{}\n{}", done.out, done.err);
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert!(done.out.contains("own-step"), "{}", done.out);
+  assert!(!done.out.contains("check FAILED: app"), "{}", done.out);
+
+  let said = std::fs::read_to_string(&started).unwrap();
+  let (build, within) = said.split_once(' ').unwrap();
+
+  assert!(Path::new(within).starts_with(apart.dir.join("far-data")), "{within}\n{}", done.err);
+  until(
+    "the build there ended",
+    || !process_alive(build.parse().unwrap()),
+    Duration::from_secs(30),
+  );
+}
+
+#[test]
+fn a_consumer_check_the_placed_machine_cannot_answer_is_built_here() {
+  // An unreachable machine, then one whose testbed does not know the words.
+  for first in ["exit 255", "case \"$*\" in *--build*) exit 2 ;; esac"] {
+    let apart = Apart::new();
+
+    changed(&apart.dir, "used/src/lib.rs", PASSING);
+    let done = ran(&mut apart.sent_first(4, first));
+
+    assert_eq!(done.code, 0, "{first}\n{}\n{}", done.out, done.err);
+    assert!(done.out.contains("consumers: ok front"), "{first}\n{}", done.out);
+  }
+}
+
+#[test]
+fn an_answer_from_the_placed_machine_with_no_end_is_built_here_again() {
+  let apart = Apart::new();
+
+  changed(&apart.dir, "used/src/lib.rs", WIDER);
+  let dropping =
+    "case \"$*\" in *--build*) sh -c \"$*\" | grep --line-buffered -v '\"ended\"'; exit 1 ;; esac";
+  let done = ran(&mut apart.sent_first(4, dropping));
+
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert!(done.err.contains("running on machine-2"), "{}", done.err);
+  assert_eq!(done.out.matches("check FAILED: app: ").count(), 1, "{}", done.out);
+  assert!(!done.out.contains("placed/machine-2/check-consumers"), "{}", done.out);
+}

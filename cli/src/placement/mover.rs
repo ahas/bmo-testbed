@@ -31,7 +31,7 @@ use super::{BenchFor, MachinePlacement, MachineSettings, Ordered, Raced, ReadyBe
 pub const MOVE_PACE_VARIABLE: &str = "BMO_TESTBED_MOVE_PACE_MS";
 
 /// What takes the standard output of a run sent there, a line at a time.
-pub type Sink = dyn Fn(&[u8]) + Sync;
+pub type Sink<'a> = dyn Fn(&[u8]) + Sync + 'a;
 
 /// Makes the bench ready and the words run in it; none where the run cannot go, which it says itself.
 pub type Made<'a> = dyn Fn(&Race) -> Option<(ReadyBench, Vec<String>)> + Sync + 'a;
@@ -44,7 +44,7 @@ pub struct Sending<'a> {
   pub setup: bool,
   pub stop: &'a Stop,
   /// What takes the standard output there; none where it is this process's.
-  pub out: Option<&'a Sink>,
+  pub out: Option<&'a Sink<'a>>,
 }
 
 struct Pace {
@@ -84,7 +84,7 @@ impl Pace {
 
 impl MachinePlacement {
   /// Whether the order names this machine and the placed one both, the case a run waits on the two at once in.
-  pub(super) fn waits_on_both(&self) -> bool {
+  pub(crate) fn waits_on_both(&self) -> bool {
     MachineSettings::names_both(self.settings.order())
   }
 

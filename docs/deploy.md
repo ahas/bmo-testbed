@@ -1475,7 +1475,8 @@ flowchart TD
 - **The consumer check's trees build in one directory for each consumers folder** (`docs/checks.md`, 「The
   consumer check」), with no workspace wrapper, so the trees of a folder share what they compile. A check in the
   first folder writes a deployment's mark into its directory, so it is kept as long as a deployment's checkout;
-  the other folders' directories are pruned and held under the size ceiling as a checkout's.
+  the other folders' directories are pruned and held under the size ceiling as a checkout's. A check built on
+  a placed machine uses that machine's own consumers folders and their directories.
 - **A dependency compiled in one checkout is not compiled again in another** where the machine has the
   compile cache the Cargo Book names for sharing built dependencies between workspaces, `sccache`, on its
   search path: the verb names as `RUSTC_WRAPPER` a wrapper, written under the build root's

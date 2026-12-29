@@ -1,21 +1,32 @@
-//! The consumer check built on another machine (docs/boundary.md, 「`dependents`」): the plan `dependents
-//! --build` reads, and the events it says on standard output.
+//! The consumer check built on another machine (docs/boundary.md, 「`dependents`」): the check waiting on both
+//! machines that sends it there, the plan `dependents --build` reads there, and the events it says on standard
+//! output.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
+use bmo_testbed_core::placement::{PlaceAsk, runs_here};
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
-use bmo_testbed_core::policy::fill_shown;
+use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::policy::{fill_marks, fill_shown};
+use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::process_env;
+use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, Race, process_env};
+use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::expansion::mirrored;
 use bmo_testbed_deploy::run::run_quiet;
 use bmo_testbed_suite::consumers::{Changed, Consumer, Reached, Source};
 use serde::{Deserialize, Serialize};
 
-use crate::consumers::{ConsumerAsk, LOCK, Outcome, build_planned};
+use crate::consumer_passes::Passes;
+use crate::consumers::{
+  ConsumerAsk, ConsumersChecked, LOCK, Outcome, build_planned, checked_here, ended, in_reading_order,
+  recorded_folder, say_already, told_unread, unbuilt_line,
+};
 use crate::own::called_from;
+use crate::placement::{ConsumerTrees, MachinePlacement, PLACEMENT_VARIABLE, ReadyBench, Sending};
 
 /// Everything another machine builds a consumer check from.
 #[derive(Debug, Serialize, Deserialize)]
@@ -75,6 +86,39 @@ impl Locks {
 }
 
 impl BuildPlan {
+  fn of(changed: &[Changed], reached: &Reached, passed: Vec<String>) -> Self {
+    Self {
+      changed: changed
+        .iter()
+        .map(|one| PlannedChange {
+          name: one.name.clone(),
+          base: one.base.clone(),
+          head: one.head.clone(),
+        })
+        .collect(),
+      consumers: reached
+        .consumers
+        .iter()
+        .map(|one| PlannedConsumer {
+          name: one.name.clone(),
+          reads: one.reads.clone(),
+          changed: one.changed.clone(),
+        })
+        .collect(),
+      sources: reached
+        .sources
+        .iter()
+        .map(|one| PlannedSource {
+          name: one.name.clone(),
+          root: one.root.clone(),
+          commit: one.commit.clone(),
+        })
+        .collect(),
+      locks: Locks::of(changed),
+      passed,
+    }
+  }
+
   /// The plan's selection, each repository's commits read from its clone under `store`.
   pub(crate) fn reached(&self, store: &Path) -> Reached {
     Reached {
@@ -137,6 +181,204 @@ pub(crate) struct Built {
 pub(crate) struct NotBuilt {
   pub(crate) code: u8,
   pub(crate) why: String,
+}
+
+/// The placed machine the check waits on beside this one; none where it is only this machine's to build.
+pub(crate) fn machine_waited_on(ask: &ConsumerAsk<'_>) -> Option<MachinePlacement> {
+  if runs_here(ask.env) || ask.env.get(PLACEMENT_VARIABLE).is_some_and(|endpoint| !endpoint.is_empty()) {
+    return None;
+  }
+
+  match MachinePlacement::named(ask.data_root, ask.env)? {
+    Ok(machine) => Some(machine).filter(MachinePlacement::waits_on_both),
+    Err(why) => {
+      eprintln!("{why}");
+      None
+    }
+  }
+}
+
+// What one sending of the check made of this machine, and what has come back of it.
+struct There {
+  consumers: Vec<Consumer>,
+  passes: Passes,
+  notices: Vec<String>,
+  passed: BTreeSet<String>,
+  built: Option<Built>,
+  // A line that is no event leaves the whole answer unread.
+  garbled: bool,
+}
+
+impl There {
+  fn hear(&mut self, ask: &ConsumerAsk<'_>, line: &[u8]) {
+    match serde_json::from_slice::<Event>(line) {
+      Ok(Event::Said { line }) => (ask.say)(&line),
+      Ok(Event::Passed { name }) => {
+        self.passes.keep(&name);
+        self.passed.insert(name);
+      }
+      Ok(Event::Ended(built)) => self.built = Some(built),
+      Err(why) => {
+        eprintln!("{why}: {}", String::from_utf8_lossy(line).trim_end());
+        self.garbled = true;
+      }
+    }
+  }
+
+  // The check as it ended there, its log brought here; none where what came back is no result.
+  fn checked(&mut self, ask: &ConsumerAsk<'_>, machine: &MachinePlacement) -> Option<ConsumersChecked> {
+    let built = self.built.take().filter(|_| !self.garbled)?;
+    let log = machine.bring_run_log(&built.log.to_string_lossy())?;
+
+    // Those passed there before are told here as they are where they are built here.
+    for name in self.consumers.iter().map(|one| &one.name) {
+      if !self.passed.contains(name) && self.passes.covers(name) {
+        say_already(ask, name);
+      }
+    }
+
+    let mut checked = ended(
+      ask.changed,
+      &self.consumers,
+      &built.outcomes,
+      &log,
+      built.code,
+      ask.stop.raised(),
+      false,
+    );
+
+    checked.lines.splice(0..0, self.notices.drain(..));
+    Some(checked)
+  }
+}
+
+// The consumers selected as they stand now, their trees sent to the machine and the plan laid beside them; none
+// where nothing is left to send or the check was given up.
+fn sent_there(
+  machine: &MachinePlacement,
+  ask: &ConsumerAsk<'_>,
+  select: &dyn Fn() -> Result<Reached, String>,
+  given_up: &(dyn Fn() -> bool + Sync),
+) -> Result<Option<(There, ReadyBench, Vec<String>)>, String> {
+  let reached = select()?;
+  let notices = told_unread(&reached.unread, ask.changed)?;
+  let passes = Passes::of(ask.changed, &reached, ask.data_root, ask.env);
+  let names: Vec<String> = reached.consumers.iter().map(|one| one.name.clone()).collect();
+  let passed: Vec<String> = names.iter().filter(|name| passes.covers(name)).cloned().collect();
+
+  if passed.len() == names.len() {
+    return Ok(None);
+  }
+
+  let plan =
+    serde_json::to_vec(&BuildPlan::of(ask.changed, &reached, passed)).map_err(|why| why.to_string())?;
+  let sent = machine.send_trees(&ConsumerTrees {
+    sources: &reached.sources,
+    consumers: &names,
+    plan: &plan,
+    env: ask.env,
+    given_up,
+  })?;
+
+  Ok(sent.map(|(bench, words)| {
+    let there = There {
+      consumers: in_reading_order(reached.consumers),
+      passes,
+      notices,
+      passed: BTreeSet::new(),
+      built: None,
+      garbled: false,
+    };
+
+    (there, bench, words)
+  }))
+}
+
+/// The check waited for on both machines, whichever has a seat for it first building it. Whatever comes back
+/// from there that is no result of the consumers' has it built here from its beginning.
+pub(crate) fn checked_on_both(
+  machine: &MachinePlacement,
+  ask: &ConsumerAsk<'_>,
+  select: &(dyn Fn() -> Result<Reached, String> + Sync),
+  names: &[&str],
+  notices: Vec<String>,
+) -> Result<ConsumersChecked, String> {
+  let recorded = recorded_folder(ask.data_root)?;
+  let holder = &DEPENDENTS.consumers.holder;
+  let command = std::slice::from_ref(holder);
+  let place = PlaceAsk {
+    command,
+    adapter: None,
+    lane: Lane::Wide,
+    cwd: recorded.clone(),
+    env: ask.env,
+    turn: Some(holder),
+    invocation: None,
+    begun: None,
+  };
+  let there: Mutex<Option<There>> = Mutex::new(None);
+  let heard = || there.lock().unwrap_or_else(PoisonError::into_inner);
+  let made = |race: &Race| {
+    let given_up = || race.side().is_some() || ask.stop.raised();
+    let (sent, bench, words) = sent_there(machine, ask, select, &given_up).unwrap_or_else(|why| {
+      let marks = [("machine", machine.settings.label()), ("said", why.as_str())];
+
+      eprintln!("{}", fill_marks(&LANES.placed.stayed_unready, &marks));
+      None
+    })?;
+
+    *heard() = Some(sent);
+    Some((bench, words))
+  };
+  let out = |line: &[u8]| {
+    if let Some(there) = heard().as_mut() {
+      there.hear(ask, line);
+    }
+  };
+  let mut here = None;
+  let moved = machine.moving(
+    &place,
+    &mut |race| here = Some(checked_here(ask, select, names, notices.clone(), race)),
+    Some(&Sending {
+      made: &made,
+      setup: false,
+      stop: ask.stop,
+      out: Some(&out),
+    }),
+  );
+  let Some(moved) = moved else {
+    return here.unwrap_or_else(|| checked_here(ask, select, names, notices, &Race::default()));
+  };
+  let mut sent = heard().take();
+
+  if let Some(sent) = &mut sent
+    && let Some(checked) = sent.checked(ask, machine)
+  {
+    if let Some(runs) = TurnRuns::of(ask.env, &recorded.to_string_lossy(), holder) {
+      runs.keep(TurnRun {
+        waited_seconds: moved.waited_seconds,
+        ran_seconds: moved.ran_seconds,
+        short: false,
+        ended: now_ms(),
+      });
+    }
+
+    return Ok(checked);
+  }
+
+  if ask.stop.raised() {
+    let passed = sent.map(|sent| sent.passed).unwrap_or_default();
+    let unbuilt: Vec<&str> = names.iter().copied().filter(|name| !passed.contains(*name)).collect();
+    let mut lines = notices;
+
+    lines.push(unbuilt_line(&unbuilt));
+    return Ok(ConsumersChecked {
+      code: NOT_RUN_EXIT_CODE,
+      lines,
+    });
+  }
+
+  checked_here(ask, select, names, notices, &Race::default())
 }
 
 /// One event written as one line.
