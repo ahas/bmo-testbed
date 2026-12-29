@@ -51,7 +51,7 @@ release. The version rules at the end are over this document.
 | 1 | Ran and failed: a test, a check, a step, a deployment |
 | 2 | Refused: words that do not read, a declaration that does not read or names another major, a change that cannot be read, an environment naming neither `BMO_DATA_DIR` nor `HOME`, or no `HOME` where the act reads a place under it (「The environment」), a refusal a verb names |
 | 3 | `status --free`: the machine is loaded past its share, so it takes no run (「`status`」); `install`: the install waits for input (`docs/install.md`); `wait log`: the program writing the log ended without what was waited for (「`wait`」) |
-| 75 | Not run: the harness it waited for went away before the turn came, or the placement endpoint's stream ended with no result; `wait`: a bound that ran out while its thing was still going, or a run that ended never run. Run the same command again. `check` and `placed --setup`: the checkout's setup failed, so nothing was tested; its line names the step and why, and the declaration or the checkout is mended before the command runs again |
+| 75 | Not run: the harness it waited for went away before the turn came, or the placement endpoint's stream ended with no result; `wait`: a bound that ran out while its thing was still going, or a run that ended never run. Run the same command again. `check` and `placed --setup`: the checkout's setup failed, so nothing was tested; its line names the step and why, and the declaration or the checkout is mended before the command runs again. `check` and `full`: no step failed and one was not run, a program it names being on no `PATH` it was tried on; its line names the program |
 | 124 | Ended as hung: the command holding a lane's turn neither wrote nor worked for the silence limit (`docs/testbed.md`, 「A holder whose command falls silent lets go」) |
 | any other | `run` only: the command's own exit code, passed through |
 
@@ -595,7 +595,9 @@ bmo-testbed check dashes <file…> [--write]
   failed, 2 where the change could not be read, and 75 where the checkout's setup, run first where
   the checkout is not ready (`docs/checks.md`, 「The checkout's setup」), failed or changed what git does not
   ignore: nothing is tested, the lines on standard error open `setup FAILED, nothing was tested:` and name the
-  step, how it ended and its last output, and a `--json` command run carries 75 and no log. A setup that ran
+  step, how it ended and its last output, and a `--json` command run carries 75 and no log. It exits 75 too
+  where no step failed and one was not run for want of a program it names, `check static` among them: the step
+  is said `not run`, never `FAILED`, and a line names the program. A setup that ran
   says so on one line opening `setup:`. **`--json`** prints its lines on standard error
   instead, and on standard output one command run (「Members」) once the check has ended: its log, the
   waits of its steps added up, and its whole time. While a step runs, a line naming it and how long it has
@@ -758,7 +760,8 @@ bmo-testbed full [--due <HH:MM>]
 
 - Starts the daily whole run of the repository in a unit of its own and ends, or with `--due` only
   where none started since that time of day (`docs/suite.md`, 「The daily whole run」). Inside its own
-  unit it runs to its end and exits 1 where it failed. Exits 2 where another run holds the lock.
+  unit it runs to its end and exits 1 where it failed, and 75 where its static check did not run for want of
+  a program, which it tells no event of. Exits 2 where another run holds the lock.
 
 ### `nightly`
 
@@ -1214,7 +1217,7 @@ verb's own name, and each noun takes what that verb takes.
   repository;
 - `[projects]` and `[tools]`: units found by their own files;
 - `[check]` with `[[check.step]]`: the quick checks enabled and their inputs, the toolchain the
-  workspace's formatting runs on, and the static steps;
+  workspace's formatting runs on, and the static steps, each with the programs a machine needs to run it;
 - `[build]` with `[[build.step]]`: the release build;
 - `[deploy]` with `[[deploy.step]]`, `[[deploy.hold]]`, `[[deploy.lean]]`, `[deploy.console]` and
   `[deploy.backup]`: the deploy tree, data root, env links, units, health, declared steps, the holds a

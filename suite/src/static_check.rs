@@ -9,7 +9,7 @@ use std::time::Instant;
 use bmo_testbed_core::declaration::{self, Repository, glob_matches};
 use bmo_testbed_core::file_runs::TimeReport;
 use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, gigabytes, run_in_turn};
-use bmo_testbed_core::missing::{machine_name, missing_line, push_line, unstarted_line};
+use bmo_testbed_core::missing::{machine_name, missing_line, missing_lines, push_line, unstarted_line};
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -23,7 +23,7 @@ use bmo_testbed_core::turn::{
 };
 
 use crate::cargo::cargo_verb_line;
-use crate::crates::{CrateDeclaration, workspace_crates};
+use crate::crates::{CrateDeclaration, missing_programs, workspace_crates};
 use crate::own_binary::testbed_line;
 use crate::selection::{ChangedPaths, Layout, changed_paths, select_crates};
 use crate::step_fence::{StepFence, say_none};
@@ -50,6 +50,8 @@ pub struct CheckStep {
   /// The Cargo workspace check's own step a declared step only repeats, where that check runs: the step is
   /// then left out, said in one line and counted as passed.
   pub covered_by: Option<DeployStep>,
+  /// The programs the machine running it needs on its PATH; the step is not started where one is missing.
+  pub programs: Vec<String>,
 }
 
 impl CheckStep {
@@ -65,7 +67,15 @@ impl CheckStep {
       retry_out_of_memory: false,
       watched: false,
       covered_by: None,
+      programs: Vec::new(),
     }
+  }
+
+  /// Whether `done` is the step not run for want of a program it names, which says nothing of the code.
+  pub fn unprovided(&self, done: &TimedRun) -> bool {
+    !self.programs.is_empty()
+      && done.code == i32::from(NOT_RUN_EXIT_CODE)
+      && !missing_lines(&done.output).is_empty()
   }
 
   /// A step the repository declares, its command one line run through `sh` in the directory it names. What it
@@ -82,6 +92,7 @@ impl CheckStep {
       retry_out_of_memory: step.retry_out_of_memory,
       watched: false,
       covered_by: None,
+      programs: step.programs.clone(),
     }
   }
 }
@@ -574,6 +585,27 @@ pub fn run_fenced(
   done
 }
 
+// What a step comes to on a machine lacking programs it names: not run, a line for each.
+fn unstarted_for_want(step: &str, absent: &[String]) -> TimedRun {
+  let machine = machine_name();
+  let mut output = String::new();
+
+  for program in absent {
+    let said = fill_marks(&STATIC_CHECK.unprovided_said, &[("program", program), ("name", step)]);
+
+    push_line(&mut output, &fill_marks(&LANES.run.missing, &[("machine", &machine), ("said", &said)]));
+  }
+
+  TimedRun {
+    code: i32::from(NOT_RUN_EXIT_CODE),
+    signal: None,
+    output,
+    waited_seconds: 0.0,
+    ran_seconds: 0.0,
+    stopped: false,
+  }
+}
+
 // A name no two runs of this process share.
 fn run_number() -> u64 {
   use std::sync::atomic::{AtomicU64, Ordering};
@@ -604,22 +636,31 @@ pub fn step_words(step: &CheckStep) -> String {
   )
 }
 
+/// The step a check's last line names, and that line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fell {
+  pub step: String,
+  pub line: String,
+  /// Whether the step was not run for want of a program, and no other step failed or missed its turn.
+  pub unprovided: bool,
+}
+
 /// The steps in order, each one's output handed to `write` as it ends with how long it waited for the
 /// machine's turn and how long it ran, each told to `told`; a step the Cargo workspace check covers is not
 /// run, its one line handed to `write` and told as passed with no wait and no run. Every step runs to its
-/// end, a failing one stopping none after it; the answer is the line naming the first that failed or did
-/// not get its turn, a step not run named before a failed one since running again is all it needs, and none
-/// where every step passed.
+/// end, a failing one stopping none after it; the answer names the first that failed, else the first that did
+/// not get its turn, else the first a program was missing for, and is none where every step passed.
 pub fn run_static_check(
   root: &Path,
   steps: &[CheckStep],
   write: &mut dyn FnMut(&str),
   run: &dyn Fn(&Path, &CheckStep) -> TimedRun,
   told: &mut dyn FnMut(&StepDone),
-) -> Option<String> {
+) -> Option<Fell> {
   let said = &*STATIC_CHECK;
-  let mut not_run: Option<String> = None;
-  let mut failed: Option<String> = None;
+  let mut not_run: Option<Fell> = None;
+  let mut failed: Option<Fell> = None;
+  let mut unprovided: Option<Fell> = None;
 
   for step in steps {
     if let Some(by) = step.covered_by {
@@ -650,6 +691,11 @@ pub fn run_static_check(
 
     let newline = if result.output.is_empty() || result.output.ends_with('\n') { "" } else { "\n" };
     let end = result.end_words();
+    let fell = |line: String, unprovided: bool| Fell {
+      step: step.id.clone(),
+      line,
+      unprovided,
+    };
 
     write(&format!(
       "{}\n{}{newline}",
@@ -664,16 +710,27 @@ pub fn run_static_check(
       result.output
     ));
 
-    if result.code == i32::from(NOT_RUN_EXIT_CODE) {
+    if step.unprovided(&result) {
+      unprovided.get_or_insert_with(|| {
+        let missing = missing_lines(&result.output).join("; ");
+        let marks = [("mark", &*said.not_run), ("step", &step_words(step)), ("missing", &missing)];
+
+        fell(fill_marks(&said.unprovided, &marks), true)
+      });
+    } else if result.code == i32::from(NOT_RUN_EXIT_CODE) {
       not_run.get_or_insert_with(|| {
-        fill_marks(&said.not_had, &[("mark", &said.not_run), ("step", &step_words(step))])
+        let marks = [("mark", &*said.not_run), ("step", &step_words(step))];
+
+        fell(fill_marks(&said.not_had, &marks), false)
       });
     } else if result.code != 0 {
-      failed.get_or_insert_with(|| fill_marks(&said.failed, &[("step", &step_words(step)), ("end", &end)]));
+      failed.get_or_insert_with(|| {
+        fell(fill_marks(&said.failed, &[("step", &step_words(step)), ("end", &end)]), false)
+      });
     }
   }
 
-  failed.or(not_run)
+  failed.or(not_run).or(unprovided)
 }
 
 /// A step run in the tree in a fence of its own, its heavy commands' waits read back as the step's wait:
@@ -690,6 +747,12 @@ pub fn spawn_step_until(root: &Path, step: &CheckStep, stop: &Stop) -> TimedRun 
 
 /// The step `spawn_step_until` runs, a lane's turn asked under `race`: not run where it goes to the other side.
 pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race) -> TimedRun {
+  let absent = missing_programs(&step.programs);
+
+  if !absent.is_empty() {
+    return unstarted_for_want(&step.id, &absent);
+  }
+
   let cwd = root.join(&step.dir);
   let Some(lane) = step.lane else {
     let silence = step.watched.then(|| Silence::at(root));

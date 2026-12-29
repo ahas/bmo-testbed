@@ -664,3 +664,37 @@ fn a_failing_step_ends_the_step_running_beside_it() {
   assert_eq!(checked.code, 1, "{said:?}");
   assert!(said.iter().any(|line| line.starts_with("one: stopped beside")), "{said:?}");
 }
+
+// A step no program is here for stops nothing of the set: every checkout runs to its end.
+#[test]
+fn a_step_missing_a_program_leaves_the_set_not_run_and_the_other_checkout_runs_to_its_end() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+
+  std::fs::create_dir_all(&data).unwrap();
+
+  let step = |rest: &str| format!("[[check.step]]\nid = \"own-step\"\ncommand = \"true\"\n{rest}");
+  let alpha =
+    checkout(&dir.path().join("alpha"), "alpha", &step("programs = [\"sample-absent-program\"]\n"));
+  let beta = checkout(&dir.path().join("beta"), "beta", &step(""));
+  let set = members(&data, &[alpha, beta]);
+  let kept = Kept::default();
+  let mut said = Vec::new();
+  let checked = checked_with(
+    &data,
+    &set,
+    &SetStops::default(),
+    &|root, step, stop| run_step(root, step, stop),
+    &kept,
+    &mut said,
+  );
+
+  assert_eq!(checked.code, NOT_RUN_EXIT_CODE);
+  assert_eq!(kept.of("alpha"), ["began", "not-run"]);
+  assert_eq!(kept.of("beta"), ["began", "passed"]);
+  assert!(
+    checked.lines.contains(&"check not run: alpha: own-step".to_owned()),
+    "{:?}",
+    checked.lines
+  );
+}

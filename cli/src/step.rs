@@ -32,6 +32,7 @@ pub fn step(args: StepArgs) -> u8 {
     retry_out_of_memory: args.retry_out_of_memory,
     watched: true,
     covered_by: None,
+    programs: Vec::new(),
   };
 
   // The words that run it elsewhere ask for the server there rather than name this machine's.

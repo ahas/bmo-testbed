@@ -132,10 +132,10 @@ impl SuiteGate<'_> {
       },
     );
 
-    if let Some(line) = failed {
+    if let Some(fell) = failed {
       return GateOutcome {
         passed: false,
-        reason: line,
+        reason: fell.line,
         steps,
         ..GateOutcome::default()
       };

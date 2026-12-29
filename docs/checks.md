@@ -119,6 +119,12 @@
   declares, the root by default, in the lane it declares or where it stands, and is timed. A step
   declaring the paths that reach it runs only for a change touching one of them; a check of every path
   runs them all.
+- **A step naming `programs` runs only where the `PATH` finds every one.** Where one is missing the command
+  is not started and waits for no turn: the step ends 75 with a line for each missing program, opening as a
+  missing command's does (`docs/testbed.md`, 「The result」) and naming the machine, the program and the step.
+  A step naming programs that ends 75 with such a line is not run rather than failed; any other exit code is
+  what it is for any step. The line the static check ends on names the first step that failed, else the first
+  that did not get its turn, else the first missing a program; `check static` ends 75 in that last case alone.
 - **A Cargo workspace's check comes last,** where a crate is marked: `cargo fmt --check`, then
   `cargo clippy --all-targets --locked` with every warning an error, both through the Cargo verb, in
   the wide lane, run again where the kernel killed it for want of memory; formatting compiles nothing
@@ -572,8 +578,10 @@
   expanded to an absolute path as the verb reads it (`BMO_DATA_DIR`, else under the home directory), and
   the `failing log kept:` and `log:` lines name the file under it whole, never a path the caller has to
   work out the standing of. A placed check's `log:` line names the copy of its log brought here.
+- **A step not run for want of a program** (「The static check」) is said `not run` in place of `FAILED`, the
+  last lines of its output under it. It stops no step after it, and the log is not kept apart for it.
 - **It ends 1 where any step failed, 2 where the change could not be read,** and 75 where the checkout's
-  setup failed (「The checkout's setup」).
+  setup failed (「The checkout's setup」), or no step failed and one was not run for want of a program.
 
 ## The checkout's setup
 
@@ -719,7 +727,8 @@
   the set and by when the run started unless `--log` names another.
 - **The last lines name what failed:** a line for each repository with a failed step, in the order the
   checkouts were given, naming the repository and every step of it that failed; then, where any failed, the
-  set's log kept apart as one checkout's is, on its `failing log kept:` line; and last the set's `log:` line.
+  set's log kept apart as one checkout's is, on its `failing log kept:` line; then a line for each repository
+  with a step not run for want of a program, naming those steps; and last the set's `log:` line.
 - **Each checkout's test times are told and kept as one checkout's are** (「The change check」), kept only
   where the whole set passed. A checkout checked in part (narrowed by a pass, browser files left out, or
   nothing to run) keeps none and is held to none.
@@ -730,6 +739,8 @@
   with no failed step of its own, ends not run. Every run of a check carries beside it the checkouts its set saw, each by its
   repository's name and the commits it stood on, which is what tells a later reading what the pass was read
   against (`docs/boundary.md`, 「`passed`」).
+- **A step not run for want of a program** raises no stop: every other step and checkout runs to its end, its
+  checkout ends not run where no step of it failed, and the set ends 75 where no step of it failed.
 - **It ends 0 where every step of every checkout passed;** 1 where any failed, or where the placement
   refuses to run the set here; 2 where a checkout could not be read; and 75 where the set never ran because
   a placed machine could not be reached or brought to the live release, or was stopped from outside before

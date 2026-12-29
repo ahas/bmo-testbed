@@ -79,6 +79,7 @@ pub struct WhyWords {
   pub no_silence: String,
   pub no_test_limit: String,
   pub bad_toolchain: String,
+  pub bad_program: String,
   pub duplicate_step: String,
   pub duplicate_rule: String,
   pub bad_glob: String,

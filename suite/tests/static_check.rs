@@ -16,7 +16,7 @@ use bmo_testbed_suite::cargo::cargo_invocation;
 use bmo_testbed_suite::crates::CrateDeclaration;
 use bmo_testbed_suite::static_check::{
   CheckStep, OwnPackages, StepDone, TimedRun, cargo_format, cargo_lint, check_steps, quick_check,
-  run_static_check, run_timed, step_words,
+  run_static_check, run_timed, spawn_step, step_words,
 };
 
 use crate::stand::{git, write};
@@ -202,6 +202,62 @@ mod which_steps_a_change_owes {
   }
 }
 
+mod a_step_naming_programs {
+  use super::*;
+
+  // No machine has a program of this name.
+  const ABSENT: &str = "sample-absent-program";
+
+  fn step(space: &Space, id: &str, programs: &str, command: &str) -> CheckStep {
+    write(
+      space.root(),
+      "testbed.toml",
+      &format!(
+        "testbed = 0\n\n[[check.step]]\nid = \"{id}\"\ncommand = \"{command}\"\nprograms = [\"{programs}\"]\n"
+      ),
+    );
+    check_steps(&space.repo(), None).remove(0)
+  }
+
+  #[test]
+  fn one_missing_is_not_run_naming_it_and_one_present_fails_as_ever() {
+    let space = Space::with(&[("notes.md", "a note\n")]);
+    let absent = step(&space, "native", ABSENT, "touch started");
+    let done = spawn_step(space.root(), &absent);
+
+    assert_eq!(done.code, i32::from(NOT_RUN_EXIT_CODE));
+    assert!(done.output.contains(ABSENT), "{}", done.output);
+    assert!(absent.unprovided(&done));
+    assert!(!space.root().join("started").exists());
+
+    let present = step(&space, "native", "sh", "false");
+    let done = spawn_step(space.root(), &present);
+
+    assert_eq!(done.code, 1);
+    assert!(!present.unprovided(&done));
+  }
+
+  #[test]
+  fn the_check_names_the_program_alone_and_a_failure_beside_it_comes_first() {
+    let space = Space::with(&[("notes.md", "a note\n")]);
+    let absent = step(&space, "native", ABSENT, "true");
+    let failing = step(&space, "types", "sh", "false");
+    let answer = |steps: &[CheckStep]| {
+      run_static_check(space.root(), steps, &mut |_| {}, &spawn_step, &mut |_| {}).unwrap()
+    };
+    let alone = answer(std::slice::from_ref(&absent));
+
+    assert!(alone.unprovided);
+    assert_eq!(alone.step, "native");
+    assert!(alone.line.contains(ABSENT), "{}", alone.line);
+
+    let mixed = answer(&[absent, failing]);
+
+    assert!(!mixed.unprovided);
+    assert_eq!(mixed.step, "types");
+  }
+}
+
 mod running_the_check {
   use super::*;
 
@@ -281,7 +337,7 @@ mod running_the_check {
     );
 
     assert_eq!(
-      result,
+      result.map(|fell| fell.line),
       Some(fill_marks(&STATIC_CHECK.failed, &[("step", &step_words(&steps[0])), ("end", "exit 2")]))
     );
     assert_eq!(ran.into_inner(), ids(&steps));
@@ -302,7 +358,7 @@ mod running_the_check {
     );
 
     assert_eq!(
-      result,
+      result.map(|fell| fell.line),
       Some(fill_marks(
         &STATIC_CHECK.not_had,
         &[("mark", &STATIC_CHECK.not_run), ("step", &step_words(&steps[2]))]
@@ -319,7 +375,7 @@ mod running_the_check {
     );
 
     assert_eq!(
-      result,
+      result.map(|fell| fell.line),
       Some(fill_marks(&STATIC_CHECK.failed, &[("step", &step_words(&steps[2])), ("end", "exit 1")]))
     );
   }
@@ -348,7 +404,7 @@ mod running_the_check {
     assert!(written[0].contains(&format!("{}, {killed}, ", step_words(&steps[1]))), "{}", written[0]);
     assert!(!written[0].contains("exit 1"), "{}", written[0]);
     assert_eq!(
-      result,
+      result.map(|fell| fell.line),
       Some(fill_marks(&STATIC_CHECK.failed, &[("step", &step_words(&steps[1])), ("end", &killed)]))
     );
     assert_eq!(told, [1]);
@@ -632,6 +688,7 @@ command = "cargo clippy --workspace --all-targets --features x -- -D warnings"
       when: None,
       retry_out_of_memory: false,
       reads_only: false,
+      programs: Vec::new(),
     }
   }
 

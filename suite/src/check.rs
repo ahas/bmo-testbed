@@ -257,6 +257,7 @@ fn plain(dir: &str, command: Vec<String>, env: Vec<(String, String)>) -> CheckSt
     retry_out_of_memory: false,
     watched: false,
     covered_by: None,
+    programs: Vec::new(),
   }
 }
 
@@ -632,6 +633,8 @@ pub struct Checked {
   pub failed: Vec<String>,
   /// What each passed test step took.
   pub times: Vec<StepTime>,
+  /// The steps not run for want of a program, in the plan's order.
+  pub unrun: Vec<String>,
 }
 
 // What a step's runs came to before it is written down: the run it stands on, the account of a first run kept
@@ -804,6 +807,8 @@ pub struct CheckGoing<'a> {
   lines: Vec<String>,
   written: String,
   failed: Vec<String>,
+  // The steps not run for want of a program.
+  unrun: Vec<String>,
   // Whether a step running test files came to an end, whose log the `log` verb then reads.
   tested: bool,
   waited_seconds: f64,
@@ -831,6 +836,7 @@ impl<'a> CheckGoing<'a> {
       lines: Vec::new(),
       written: String::new(),
       failed: Vec::new(),
+      unrun: Vec::new(),
       tested: false,
       waited_seconds: 0.0,
       times: Vec::new(),
@@ -999,7 +1005,12 @@ impl<'a> CheckGoing<'a> {
       return;
     }
 
-    let outcome = if done.code == 0 { &words.ok } else { &words.failed };
+    let unprovided = step.step.unprovided(&done);
+    let outcome = match done.code {
+      0 => &words.ok,
+      _ if unprovided => &words.not_run,
+      _ => &words.failed,
+    };
 
     self.said(
       say,
@@ -1014,6 +1025,16 @@ impl<'a> CheckGoing<'a> {
         ],
       ),
     );
+
+    if unprovided {
+      self.unrun.push(step.name.clone());
+
+      for line in last_lines(&done.output) {
+        self.said(say, line);
+      }
+
+      return;
+    }
 
     if done.code == 0 {
       self.timed(step, &done);
@@ -1078,13 +1099,22 @@ impl<'a> CheckGoing<'a> {
     // Steps beside one another end in any order; they are named in the plan's.
     failed.sort_by_key(|name| self.plan.steps.iter().position(|step| step.name == *name));
 
+    let mut unrun = std::mem::take(&mut self.unrun);
+
+    unrun.sort_by_key(|name| self.plan.steps.iter().position(|step| step.name == *name));
+
     self.said(say, fill_shown(&words.log, &[("path", &local_path(&self.log).display())]));
 
     Checked {
       lines: std::mem::take(&mut self.lines),
       waited_seconds: self.waited_seconds,
-      code: u8::from(!failed.is_empty()),
+      code: match (failed.is_empty(), unrun.is_empty()) {
+        (false, _) => 1,
+        (true, false) => NOT_RUN_EXIT_CODE,
+        (true, true) => 0,
+      },
       failed,
+      unrun,
       times: std::mem::take(&mut self.times),
     }
   }
@@ -1137,6 +1167,7 @@ impl<'a> CheckGoing<'a> {
       now.as_secs_f64() * 100.0 > before.as_secs_f64() * (100 + measures.numbers.grown_percent) as f64;
 
     if !self.failed.is_empty()
+      || !self.unrun.is_empty()
       || self.cut
       || self.gone < self.plan.steps.len()
       || total <= limit
@@ -1416,7 +1447,9 @@ impl<'a> SetGoing<'a> {
 
     shared.ended(self.at, &self.repository, &self.member.repo.root, &own, &checked);
 
-    if self.going.cut {
+    let unrun = self.going.cut || !checked.unrun.is_empty();
+
+    if unrun {
       shared.leave_unrun();
     }
 
@@ -1426,7 +1459,7 @@ impl<'a> SetGoing<'a> {
     self.witness.ended(
       id,
       &RunEnded {
-        verdict: match (self.going.cut, checked.failed.is_empty()) {
+        verdict: match (unrun, checked.failed.is_empty()) {
           (false, true) => RunVerdict::Passed,
           (true, true) => RunVerdict::NotRun,
           (_, false) => RunVerdict::Failed,
@@ -1449,6 +1482,8 @@ struct SetShared<'a> {
   log: PathBuf,
   waited: Mutex<f64>,
   failed: Mutex<Vec<Option<String>>>,
+  // The line each repository with a step not run for want of a program is named on.
+  unprovided: Mutex<Vec<Option<String>>>,
   times: Mutex<Vec<Vec<StepTime>>>,
   members: usize,
   stop: Stop,
@@ -1465,6 +1500,7 @@ impl<'a> SetShared<'a> {
       log: log.to_path_buf(),
       waited: Mutex::new(0.0),
       failed: Mutex::new((0..members).map(|_| None).collect()),
+      unprovided: Mutex::new((0..members).map(|_| None).collect()),
       times: Mutex::new(vec![Vec::new(); members]),
       members,
       stop: stops.set,
@@ -1497,17 +1533,16 @@ impl<'a> SetShared<'a> {
     *held(&self.waited) += checked.waited_seconds;
     held(&self.times)[at] = checked.times.clone();
 
-    if checked.failed.is_empty() {
-      return;
-    }
+    let words = &SUITE.check;
+    let named = |line: &str, steps: &[String]| {
+      let marks: [(&str, &dyn std::fmt::Display); 2] =
+        [("repository", &repository), ("steps", &steps.join(&words.set_steps_joiner))];
 
-    held(&self.failed)[at] = Some(fill_shown(
-      &SUITE.check.set_failed,
-      &[
-        ("repository", &repository),
-        ("steps", &checked.failed.join(&SUITE.check.set_steps_joiner)),
-      ],
-    ));
+      (!steps.is_empty()).then(|| fill_shown(line, &marks))
+    };
+
+    held(&self.failed)[at] = named(&words.set_failed, &checked.failed);
+    held(&self.unprovided)[at] = named(&words.set_unrun, &checked.unrun);
   }
 
   fn leave_unrun(&self) {
@@ -1531,6 +1566,7 @@ impl<'a> SetShared<'a> {
       }
     }
 
+    lines.extend(held(&self.unprovided).drain(..).flatten());
     lines.push(fill_shown(&words.log, &[("path", &local_path(&log).display())]));
 
     for line in &lines {
@@ -1581,14 +1617,7 @@ fn what_failed(output: &str) -> Vec<String> {
   let indented = |line: &String| format!("  {line}");
 
   if named.is_empty() {
-    let all: Vec<String> = output.trim_end().lines().map(str::to_owned).collect();
-    let earlier = all.len().saturating_sub(most);
-
-    if earlier > 0 {
-      lines.push(fill_shown(&words.earlier, &[("count", &earlier)]));
-    }
-
-    lines.extend(all[earlier..].iter().map(indented));
+    lines.extend(last_lines(output));
   } else {
     lines.extend(named.iter().take(most).map(indented));
 
@@ -1598,6 +1627,18 @@ fn what_failed(output: &str) -> Vec<String> {
   }
 
   lines
+}
+
+// The last lines of a step's output, indented, after the count of those before them where any are.
+fn last_lines(output: &str) -> Vec<String> {
+  let all: Vec<&str> = output.trim_end().lines().collect();
+  let earlier = all.len().saturating_sub(SUITE.numbers.check_shown_lines);
+  let counted = (earlier > 0).then(|| fill_shown(&SUITE.check.earlier, &[("count", &earlier)]));
+
+  counted
+    .into_iter()
+    .chain(all[earlier..].iter().map(|line| format!("  {line}")))
+    .collect()
 }
 
 /// Where a failing check's log is kept apart from the next run's: beside it, named as it is with the policy's

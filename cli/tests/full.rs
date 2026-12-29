@@ -14,6 +14,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
 use bmo_testbed_suite::run::verdict_line;
+use bmo_testbed_suite::static_check::Fell;
 use chrono::{NaiveTime, TimeZone};
 use serde_json::{Value, json};
 
@@ -28,7 +29,7 @@ type Prepare = Box<dyn Fn(&str) -> Result<(), String>>;
 struct Hands {
   head: Option<String>,
   prepare: Prepare,
-  check: Option<(String, String)>,
+  check: Option<Fell>,
   suite: Suite,
   order: RefCell<Vec<String>>,
   told: RefCell<Vec<(String, Value)>>,
@@ -68,7 +69,7 @@ impl FullHands for Hands {
     (self.prepare)(commit)
   }
 
-  fn static_check(&self) -> Option<(String, String)> {
+  fn static_check(&self) -> Option<Fell> {
     self.order.borrow_mut().push("check".to_owned());
     self.check.clone()
   }
@@ -414,7 +415,11 @@ fn a_tree_not_set_up_a_failed_check_and_an_unreadable_head_each_tell_and_run_no_
 
   let mut unchecked = hands();
 
-  unchecked.check = Some(("types".to_owned(), "static check: FAILED, types exited 2".to_owned()));
+  unchecked.check = Some(Fell {
+    step: "types".to_owned(),
+    line: "static check: FAILED, types exited 2".to_owned(),
+    unprovided: false,
+  });
   assert_eq!(run_full(&unchecked, "main", "/log").1, FullOutcome::CheckFailed);
   assert_eq!(*unchecked.order.borrow(), ["prepare", "check"]);
   assert_eq!(told(&unchecked)[0]["detail"]["step"], "types");
@@ -425,4 +430,18 @@ fn a_tree_not_set_up_a_failed_check_and_an_unreadable_head_each_tell_and_run_no_
   assert_eq!(run_full(&headless, "main", "/log").1, FullOutcome::NoHead);
   assert!(headless.order.borrow().is_empty());
   assert_eq!(told(&headless)[0]["detail"]["head"], Value::Null);
+}
+
+#[test]
+fn a_check_missing_a_program_ends_not_run_and_tells_of_no_failure() {
+  let mut hands = hands();
+
+  hands.check = Some(Fell {
+    step: "native".to_owned(),
+    line: "static check: not run native has a program missing".to_owned(),
+    unprovided: true,
+  });
+  assert_eq!(run_full(&hands, "main", "/log"), (NOT_RUN_EXIT_CODE, FullOutcome::Unprovided));
+  assert_eq!(*hands.order.borrow(), ["prepare", "check"]);
+  assert!(hands.told.borrow().is_empty());
 }

@@ -32,7 +32,7 @@ use bmo_testbed_suite::crates::{owning_crate, workspace_crates};
 use bmo_testbed_suite::fence::SUITE_SLICE;
 use bmo_testbed_suite::log::{failed_files_of, unstarted_of, verdict_of};
 use bmo_testbed_suite::setup::setup_lines;
-use bmo_testbed_suite::static_check::{check_steps, run_static_check, spawn_step};
+use bmo_testbed_suite::static_check::{Fell, check_steps, run_static_check, spawn_step};
 use bmo_testbed_suite::workspace::{owning_package, workspace_declarations};
 use chrono::{DateTime, Days, NaiveTime, TimeZone};
 use serde_json::json;
@@ -92,6 +92,8 @@ pub enum FullOutcome {
   NoHead,
   TreeFailed,
   CheckFailed,
+  /// The static check did not run for want of a program.
+  Unprovided,
   SuiteFailed,
 }
 
@@ -102,8 +104,8 @@ pub trait FullHands {
   fn head(&self) -> Option<String>;
   /// The run's own tree put on the commit and set up.
   fn prepare(&self, commit: &str) -> Result<(), String>;
-  /// The static check over the whole tree: the failing step's id and its line, none where it passed.
-  fn static_check(&self) -> Option<(String, String)>;
+  /// The static check over the whole tree: the step its last line names, none where it passed.
+  fn static_check(&self) -> Option<Fell>;
   /// Every unit of the tree, or with `only` those alone, by name: the ones a round before never started.
   fn suite(&self, only: &[String]) -> Round;
   /// The package or crate a unit stands in, by name; none where it stands in none.
@@ -205,9 +207,19 @@ pub fn run_full(hands: &impl FullHands, main: &str, log: &str) -> (u8, FullOutco
     return (1, FullOutcome::TreeFailed);
   }
 
-  if let Some((step, line)) = hands.static_check() {
+  if let Some(Fell {
+    step,
+    line,
+    unprovided,
+  }) = hands.static_check()
+  {
     hands.say(&line);
     record(log, &line);
+
+    if unprovided {
+      return (NOT_RUN_EXIT_CODE, FullOutcome::Unprovided);
+    }
+
     hands.tell(failed_event(main, Some(&head), &line, Some(&step), &[], log));
 
     return (1, FullOutcome::CheckFailed);
@@ -493,25 +505,25 @@ impl FullHands for Machine {
     })
   }
 
-  fn static_check(&self) -> Option<(String, String)> {
+  fn static_check(&self) -> Option<Fell> {
     let repo = match self.tree_repository() {
       Ok(repo) => repo,
-      Err(why) => return Some((DAILY.run.setup_step.clone(), why)),
+      Err(why) => {
+        return Some(Fell {
+          step: DAILY.run.setup_step.clone(),
+          line: why,
+          unprovided: false,
+        });
+      }
     };
-    let mut failing = String::new();
-    let line = run_static_check(
+
+    run_static_check(
       &self.tree,
       &check_steps(&repo, None),
       &mut |text| self.append(text),
       &spawn_step,
-      &mut |done| {
-        if done.code != 0 && failing.is_empty() {
-          failing = done.id.clone();
-        }
-      },
-    )?;
-
-    Some((failing, line))
+      &mut |_| {},
+    )
   }
 
   fn suite(&self, only: &[String]) -> Round {

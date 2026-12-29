@@ -472,6 +472,9 @@ pub struct CheckStep {
   /// before any checkout's build. A step naming a lane is never one, whatever it says here.
   #[serde(default)]
   pub reads_only: bool,
+  /// The programs, by the names the PATH finds them by, a machine needs to run the step.
+  #[serde(default)]
+  pub programs: Vec<String>,
 }
 
 /// `[build]`: building a release.
@@ -859,6 +862,17 @@ impl Declaration {
       && (toolchain.is_empty() || toolchain.contains(char::is_whitespace) || toolchain.starts_with('+'))
     {
       return Some(("check.format_toolchain", fill_marks(&why.bad_toolchain, &[("name", toolchain)])));
+    }
+
+    for step in &self.check.steps {
+      let unnamed =
+        |name: &&String| name.is_empty() || name.contains(|one: char| one == '/' || one.is_whitespace());
+
+      if let Some(name) = step.programs.iter().find(unnamed) {
+        let marks = [("id", step.id.as_str()), ("name", name.as_str())];
+
+        return Some(("check.step.programs", fill_marks(&why.bad_program, &marks)));
+      }
     }
 
     for quick in &self.check.quick {

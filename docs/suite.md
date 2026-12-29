@@ -358,7 +358,9 @@
   names. Once a day every test runs regardless, so such a gap costs at most a day.
 - **What it is:** the `full` verb puts a detached worktree of its own on the main branch's head, sets
   it up with the checkout's setup (`docs/checks.md`, 「The checkout's setup」), runs the static check, and
-  runs every unit through the suite, waiting its turn like any other run.
+  runs every unit through the suite, waiting its turn like any other run. A static check that did not run for
+  want of a program (`docs/checks.md`, 「The static check」) ends the run with exit code 75, no unit run and no
+  failure told.
   - **Its setup lays the trees outside the repository first.** Every tree the workspace at the head
     names by a path outside the repository, and every tree those name in turn, is laid as a deployment
     lays them beside its build tree (`docs/deploy.md`, 「The releases」), as a link into a detached

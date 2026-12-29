@@ -236,6 +236,8 @@ where = " in {dir}"
 step = "{outcome} {name} · exit {code} · ran {ran}s, waited {waited}s"
 ok = "ok"
 failed = "FAILED"
+# The outcome of a step not run for want of a program.
+not_run = "not run"
 # A declared step the Cargo workspace check covers, left out and counted as passed: {name} the step, {by} the
 # workspace check's step that covers it.
 left_out = "ok {name} · left out, the Cargo workspace check's {by} covers it"
@@ -278,6 +280,8 @@ set_open = "check: {count} checkout(s): their reading steps first, then their he
 set_logged = "==== {repository} ({checkout})"
 set_failed = "check FAILED: {repository}: {steps}"
 set_steps_joiner = ", "
+# The line naming a repository and its {steps} not run for want of a program.
+set_unrun = "check not run: {repository}: {steps}"
 set_log = "check-set-{hash}-{stamp}.log"
 
 # A checkout's setup, run before the change check where the checkout is not ready (docs/checks.md, 「The

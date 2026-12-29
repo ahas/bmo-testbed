@@ -35,6 +35,7 @@ use serde_json::{Value, json};
 
 use crate::full::{FullHands, Machine, Round, own_tree, read_start, run_full, runs_folder, write_start};
 use crate::words::NightlyArgs;
+use bmo_testbed_suite::static_check::Fell;
 
 /// What a round's unit is called by where it is started by hand; the timer's service is `bmo-nightly-suites`.
 pub const UNIT_PREFIX: &str = "bmo-nightly-suites-";
@@ -520,7 +521,7 @@ impl FullHands for Pinned {
     self.machine.prepare(commit)
   }
 
-  fn static_check(&self) -> Option<(String, String)> {
+  fn static_check(&self) -> Option<Fell> {
     None
   }
 

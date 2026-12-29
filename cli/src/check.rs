@@ -912,8 +912,8 @@ fn static_alone(repo: &Repository, since: Option<&str>) -> Said {
   );
 
   Said {
-    out: failed.iter().cloned().collect(),
-    code: u8::from(failed.is_some()),
+    code: failed.as_ref().map_or(0, |fell| if fell.unprovided { NOT_RUN_EXIT_CODE } else { 1 }),
+    out: failed.into_iter().map(|fell| fell.line).collect(),
     ..Said::default()
   }
 }

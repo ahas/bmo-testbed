@@ -12,7 +12,7 @@ use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::Lane;
+use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE};
 use bmo_testbed_suite::check::{
   CheckAsk, CheckPlan, Checked, Outside, PassedGround, SetAsking, Step, StepTime, default_log,
   default_since, kept_log, passed_ground, plan, plan_over, run_check, run_standing, run_step,
@@ -484,6 +484,7 @@ fn a_running_step_is_said_to_run_on_until_it_ends() {
       retry_out_of_memory: false,
       watched: false,
       covered_by: None,
+      programs: Vec::new(),
     },
     again: Again::Never,
     tests: false,
@@ -1764,4 +1765,40 @@ fn a_recheck_after_main_moved_reaches_what_could_break_together() {
   }
 
   assert!(over(&change, &[]).partial);
+}
+
+#[test]
+fn a_step_missing_a_program_is_not_run_rather_than_failed_and_a_failure_beside_it_fails_the_check() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path();
+
+  write(
+    root,
+    "testbed.toml",
+    "testbed = 0\n\n[[check.step]]\nid = \"native\"\ncommand = \"true\"\nprograms = [\"sample-absent-program\"]\n\n[[check.step]]\nid = \"types\"\ncommand = \"test ! -e broken\"\n",
+  );
+  git(root, &["init", "-q", "-b", "main"]);
+  git(root, &["add", "-A"]);
+  git(root, &["commit", "-qm", "base"]);
+
+  let planned = plan(&repo(root), &CheckAsk::default()).unwrap();
+  let log = root.join("check.log");
+  let check = || run_check(root, &planned, &log, &|root, step| run_step(root, step, &Stop::default()));
+  let unrun = check();
+
+  assert_eq!(unrun.code, NOT_RUN_EXIT_CODE);
+  assert_eq!(unrun.unrun, ["native"]);
+  assert!(!unrun.lines.iter().any(|line| line.starts_with("FAILED")), "{:?}", unrun.lines);
+  assert!(
+    unrun.lines.iter().any(|line| line.contains("sample-absent-program")),
+    "{:?}",
+    unrun.lines
+  );
+
+  write(root, "broken", "");
+
+  let failed = check();
+
+  assert_eq!(failed.code, 1);
+  assert_eq!(failed.failed, ["types"]);
 }

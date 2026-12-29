@@ -12,6 +12,8 @@ pub struct StaticCheck {
   pub not_run: String,
   pub not_had: String,
   pub failed: String,
+  pub unprovided: String,
+  pub unprovided_said: String,
   pub fence_none: String,
   pub fence_unjoined: String,
   pub fence_unmoved: String,

@@ -198,6 +198,11 @@ pub(crate) fn put_in_place(path: &Path, make: impl Fn(&Path) -> std::io::Result<
   }
 }
 
+/// Those of the programs named that the PATH finds none of.
+pub fn missing_programs(names: &[String]) -> Vec<String> {
+  names.iter().filter(|name| on_path(name).is_none()).cloned().collect()
+}
+
 /// A program by name, the way the PATH finds it.
 pub fn on_path(name: &str) -> Option<PathBuf> {
   std::env::var_os("PATH").and_then(|path| {

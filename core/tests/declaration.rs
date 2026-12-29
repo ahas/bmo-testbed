@@ -702,3 +702,23 @@ fn code_rules_that_cannot_be_held_are_refused() {
     assert!(refusal.contains(said), "{refusal}");
   }
 }
+
+#[test]
+fn a_step_s_programs_are_read_and_a_name_the_path_cannot_find_is_refused() {
+  let step = |programs: &str| format!("[[check.step]]\nid = \"native\"\ncommand = \"true\"\n{programs}");
+  let read = |programs: &str| {
+    let dir = tempfile::tempdir().unwrap();
+
+    std::fs::write(dir.path().join("testbed.toml"), declared(&step(programs))).unwrap();
+    Repository::read(dir.path()).unwrap().declaration.check.steps.remove(0).programs
+  };
+
+  assert_eq!(read("programs = [\"cmake\", \"g++\"]\n"), ["cmake", "g++"]);
+  assert!(read("").is_empty());
+
+  for broken in ["", "bin/cmake", "c make"] {
+    let refusal = refused(&declared(&step(&format!("programs = [\"{broken}\"]\n"))));
+
+    assert!(refusal.contains("check.step.programs"), "{refusal}");
+  }
+}
