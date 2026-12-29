@@ -12,9 +12,9 @@ hold: never through the shell, and only commits you may put live.
   for one a hold keeps.
 - `why` is English and names the items the batch carries.
 - `dry_run: true` lists what waits, each repository with its live commit and its main branch's head, and starts
-  nothing. Read it first: every repository it lists goes live, so call it only when none of them is held by related
-  work still open or by the owner's own hold. Otherwise put the repositories that may go one by one with
-  `testbed/deploy`.
+  nothing. Read it first. This call reads no goal and puts every repository it lists live, so call it only when none of
+  them waits for a goal, or when a person says to deploy all of them, and none is under the owner's own hold.
+  Otherwise put the repositories that may go one by one with `testbed/deploy`.
 - A repository with nothing live on this machine is never put live by it: adding a service is `bmo install --add`,
   which only the owner approves.
 

@@ -35,26 +35,24 @@ shell, and never by hand.
 - Read the deployments already waiting first. A repository is never queued twice: its newest commit carries the
   older ones, so only the newest goes.
 - Read what went live and what failed with `testbed/deploy_history`.
-- Each time a job ends, and each time you are woken, read with `job_items` the items whose record of closes
-  stands at `waiting-batch` (the `close` filter `waiting-batch`, the job service's `docs/api.md`, 「Where its
-  closes stand」): each such entry names its repository and the commit of it that waits on that repository's main
-  for its batch deployment. An entry at `open` or `testing` says nothing has merged and waits for no batch. For
-  each such repository, look for related work still open or leased:
-  an item of the same repository, one naming it in its `repositories` label, or one of the same `series` in another
-  repository.
-- While any is left, the commits wait. When none is left, or the owner says now, put that repository's main live
-  once, without asking anybody: every item that runs was approved, and that approval covers putting its commit
-  live. A `series` that spans several repositories goes live together, each repository's main in turn.
-- When every repository may go at once, or the owner says now for all of them, put every waiting main live in one
-  call with `testbed/deploy_waiting`, reading its `dry_run` first.
+- One goal is one version, so deployments gather by goal: a repository's merged commits wait while another item of
+  the same goal still has work to merge there, and work under no goal waits for none. The notice of a merge says how
+  its repositories stand. Put live the ones it says may deploy now, at once and in the order it lists them, without
+  asking anybody: every item that runs was approved, and that approval covers putting its commit live.
+- Leave a repository that waits for a goal. Where a person says to deploy now, or the work is urgent, do not wait for
+  the goal: put it live with this call, which reads no goal, after any repository the same change needs live first.
+  That is no reason to pass `urgent`, which is about a repository's hold.
+- When no waiting repository is held by a goal, or a person says to deploy all of them, put every waiting main live in
+  one call with `testbed/deploy_waiting`, reading its `dry_run` first.
 - A deployment still waiting that must not go, its batch held after it was asked: cancel it with
   `testbed/deploy_cancel` before its gate begins.
 - A deployment that went live and must be taken back: go back to a release that still stands with
   `testbed/deploy_rollback`, never by deploying an older commit, which the deployment lays nothing of.
-- Agency flushes the whole deploy queue every hour by itself, related work open or not. You never deploy for the
-  flush and never wait for it; its outcome comes to you as `deploy-live` or `deploy-failed`.
-- Only the owner's own hold on an item keeps you from putting its commit live. Then say that the commit waits and
-  that the hourly flush puts it live. Never ask the owner whether to put live a commit you may put live.
+- Agency flushes the deploy queue every hour by itself. The flush waits for goals too, and puts live what no longer
+  waits for one, also where no merge notice said so. You never deploy for the flush and never wait for it; its outcome
+  comes to you as `deploy-live` or `deploy-failed`.
+- The owner's own hold on an item keeps you from putting its commit live: say then that the commit waits. The flush
+  reads no such hold. Never ask the owner whether to put live a commit you may put live.
 
 ## After it ends
 
@@ -68,8 +66,9 @@ shell, and never by hand.
   failed on it with `job_note_add`, and launch it again. Its entry stands at `waiting-batch` while that
   repository's main waits to go live, and the batch that carries the repository takes the mended commit with
   it. The other items wait for the next batch, which goes out once the mend is merged.
-- A job under review that waits on its own commit going live: put the commit live while the job stays under review,
-  then send the review back naming the stage that holds the check, saying the commit is live.
+- A job under review that waits on its own commit going live: once its repository may deploy, or at once where the
+  review cannot wait for the goal, put the commit live while the job stays under review, then send the review back
+  naming the stage that holds the check, saying the commit is live.
 
 ## Adding a repository to the live machine
 
