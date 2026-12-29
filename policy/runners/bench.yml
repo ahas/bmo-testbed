@@ -81,7 +81,12 @@ jobs:
           key: ${{ steps.plan.outputs.cache }}
       - name: run
         run: bmo-testbed runner --plan plan.json --job ${{ matrix.job }} --out out
-      - if: always() && matrix.job == 0 && steps.cache.outputs.cache-hit != 'true'
+      # A cache key is written once, so only a job whose command ran to its end saves: a cancelled or unfit one
+      # would leave a half-built cache every later run takes.
+      - id: result
+        if: ${{ !cancelled() }}
+        run: echo "ran=$(jq -r .ran out/result.json)" >> "$GITHUB_OUTPUT"
+      - if: ${{ !cancelled() && matrix.job == 0 && steps.result.outputs.ran == 'true' && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: |

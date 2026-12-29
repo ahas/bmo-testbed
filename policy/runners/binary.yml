@@ -48,6 +48,6 @@ jobs:
           commit="$(jq -r .testbed.commit plan.json)"
           gh release create "runner-$commit" bmo-testbed --prerelease --latest=false --target "$commit" \
             --title "runner-$commit" --notes "The testbed binary the runners run."
-          gh release list --limit 100 --json tagName,createdAt \
-            --jq '[.[] | select(.tagName | startswith("runner-"))] | sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
+          gh release list --limit 100 --json tagName,publishedAt \
+            --jq '[.[] | select(.tagName | startswith("runner-"))] | sort_by(.publishedAt) | reverse | .[5:] | .[].tagName' |
             xargs -r -I{} gh release delete {} --yes --cleanup-tag

@@ -25,11 +25,11 @@ withheld = [
 set = { BMO_TESTBED_SEATS = "1" }
 
 # When a waiting run goes to the runners too, and how it is split. A job of a warm cache stands about half
-# a minute before its command and builds for one more, so shares past four gain nothing.
+# a minute before its command and builds for one more, which more shares do not shorten.
 [send]
 after_seconds = 30
 share_seconds = 60
-most_shares = 4
+most_shares = 8
 least_limit_seconds = 600
 
 [words]
