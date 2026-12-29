@@ -1,9 +1,11 @@
 //! The repository's close line (docs/testbed.md, 「The close line」), and the testbed's next place its
 //! closes stand in (「Next after the front」). The first test stands in for several harnesses at once:
 //! this test binary runs itself again as each close and each job running heavy commands by hand, all on one
-//! testbed lock and one close line of the test's own, holding each turn for milliseconds where the machine
-//! holds for minutes.
+//! testbed lock of one seat and one close line of the test's own. Who went before whom is read from what the
+//! stand-ins write while they hold a turn, never from a clock.
 
+use std::collections::HashSet;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -18,9 +20,11 @@ use bmo_testbed_core::process::own_process_mark;
 use bmo_testbed_core::queue::{now_ms, queue_tickets};
 use bmo_testbed_core::turn::{
   Env, FRONT_VARIABLE, Lane, NEXT_VARIABLE, SEAT_FREE_VARIABLE, SEATS_VARIABLE, TurnAsk, read_queue,
-  take_turn,
+  take_lane_turn, take_turn,
 };
 use serde_json::{Value, json};
+
+use crate::stand::PATIENCE;
 
 const ROLE: &str = "BMO_CLOSE_LINE_ROLE";
 const SETTING: &str = "BMO_CLOSE_LINE_SETTING";
@@ -32,22 +36,37 @@ fn sleep_ms(ms: u64) {
   std::thread::sleep(Duration::from_millis(ms));
 }
 
-// A bounded wait on a condition.
-fn until(condition: impl Fn() -> bool) {
+// A bounded wait on a condition, `what` naming it where it never comes.
+fn until(what: &str, mut condition: impl FnMut() -> bool) {
   let began = Instant::now();
 
-  while !condition() && began.elapsed() < Duration::from_secs(10) {
+  while !condition() {
+    assert!(began.elapsed() < PATIENCE, "waited in vain for {what}");
     std::thread::sleep(POLL);
   }
 }
 
-// A stand-in's environment: `more`, with the data root the folder the test's line stands in, and the memory
-// gate off, so the order asked alone settles who runs, whatever memory the machine has.
+// A process a test started, taken down with the test however it ends.
+struct Reaped(Option<Child>);
+
+impl Drop for Reaped {
+  fn drop(&mut self) {
+    if let Some(child) = &mut self.0 {
+      let _ = child.kill();
+      let _ = child.wait();
+    }
+  }
+}
+
+// A stand-in's environment: `more`, with the data root the folder the test's line stands in, a lane of one seat,
+// so every turn waits for the one before it, and the memory gate off, so the order asked alone settles who runs,
+// whatever memory the machine has.
 fn rooted<const N: usize>(setting: &Value, more: [(String, String); N]) -> Env {
   let line = PathBuf::from(setting["line"].as_str().unwrap());
   let mut env = Env::from(more);
 
   env.insert("BMO_DATA_DIR".to_owned(), line.parent().unwrap().to_string_lossy().into_owned());
+  env.insert(SEATS_VARIABLE.to_owned(), "1".to_owned());
   env.insert(SEAT_FREE_VARIABLE.to_owned(), "0".to_owned());
   env
 }
@@ -61,9 +80,9 @@ fn line_at(lock: PathBuf, checkout: &str) -> Vec<LineOf> {
 }
 
 // One close: it stands in the line, reads main, holds the wide lane through each part of its check standing
-// next, reads main again and moves it one on, and prints what it saw as one line.
+// next, reads main again and moves it one on, and prints what it read as one line. While it holds the line it
+// adds its name to the order file and keeps a marker no other close may find.
 fn close(setting: &Value) -> Value {
-  let asked = now_ms();
   let turn = take_close_line(&CloseLineAsk {
     lines: line_at(PathBuf::from(setting["line"].as_str().unwrap()), ""),
     env: rooted(setting, []),
@@ -73,7 +92,18 @@ fn close(setting: &Value) -> Value {
     watch: false,
   })
   .expect("a close whose harness lives is had its turn");
-  let lined = now_ms();
+  let marker = PathBuf::from(setting["marker"].as_str().unwrap());
+
+  std::fs::File::create_new(&marker).expect("no other close holds the line");
+
+  let mut order = std::fs::OpenOptions::new()
+    .append(true)
+    .create(true)
+    .open(setting["order"].as_str().unwrap())
+    .unwrap();
+
+  writeln!(order, "{}", setting["name"].as_str().unwrap()).unwrap();
+
   let main = PathBuf::from(setting["main"].as_str().unwrap());
   let read_main = || std::fs::read_to_string(&main).unwrap().trim().parse::<i64>().unwrap();
   let base = read_main();
@@ -85,41 +115,36 @@ fn close(setting: &Value) -> Value {
     ],
   );
   let mut stretch = WideStretch::new(next, String::new(), &quiet);
-  let testbed = PathBuf::from(setting["testbed"].as_str().unwrap());
-  let mut steps = Vec::new();
 
   for step in setting["steps"].as_array().unwrap() {
     assert!(stretch.ready());
-
-    let began = now_ms();
-    let me = i64::from(std::process::id());
-    // When this step stood in the lane's line, as its holder record says.
-    let stood = read_queue(&testbed).holders.iter().find(|holder| holder.pid == me).unwrap().asked;
-
     sleep_ms(step["holdMs"].as_u64().unwrap());
     stretch.release();
-    steps.push(json!({ "command": step["command"], "asked": stood, "began": began }));
     sleep_ms(step["gapMs"].as_u64().unwrap());
   }
 
   let before = read_main();
 
   std::fs::write(&main, (before + 1).to_string()).unwrap();
+  std::fs::remove_file(&marker).unwrap();
   drop(turn);
-  json!({ "name": setting["name"], "asked": asked, "lined": lined, "landed": now_ms(), "base": base, "before": before, "steps": steps })
+  json!({ "base": base, "before": before })
 }
 
-// One job running heavy commands by hand: ordinary turns one after another until the stop file stands.
+// One job running heavy commands by hand: ordinary turns one after another until the stop file stands, each
+// kept until a close stands next behind it or the stop file does. It answers with every ticket it saw standing
+// next as it let go.
 fn hand(setting: &Value) -> Value {
   let stop = PathBuf::from(setting["stop"].as_str().unwrap());
+  let testbed = PathBuf::from(setting["testbed"].as_str().unwrap());
   let env = rooted(
     setting,
     [("BMO_TESTBED_LOCK".to_owned(), setting["testbed"].as_str().unwrap().to_owned())],
   );
-  let mut began = Vec::new();
+  let mut seen = Vec::new();
 
   while !stop.exists() {
-    let held = take_turn(&TurnAsk {
+    let held = take_lane_turn(&TurnAsk {
       command: format!("{} by hand", setting["name"].as_str().unwrap()),
       invocation: None,
       lane: Lane::Wide,
@@ -135,12 +160,21 @@ fn hand(setting: &Value) -> Value {
       continue;
     }
 
-    began.push(now_ms());
-    sleep_ms(setting["holdMs"].as_u64().unwrap());
+    until("a close standing next or the word to stop", || {
+      let waiting: Vec<String> = queue_tickets(&testbed)
+        .into_iter()
+        .filter(|ticket| ticket.next && !ticket.seated)
+        .map(|ticket| ticket.name)
+        .collect();
+      let done = !waiting.is_empty() || stop.exists();
+
+      seen.extend(waiting);
+      done
+    });
     drop(held);
   }
 
-  json!({ "name": setting["name"], "began": began })
+  json!({ "seen": seen })
 }
 
 // The stand-in a run of this binary plays where the test that started it names a role, its answer on a line
@@ -156,22 +190,24 @@ fn close_line_stand_in() {
   println!("stand-in: {said}");
 }
 
-fn start(role: &str, setting: &Value) -> Child {
-  Command::new(std::env::current_exe().unwrap())
+fn start(role: &str, setting: &Value) -> Reaped {
+  let child = Command::new(std::env::current_exe().unwrap())
     .args(["--exact", "close_line::close_line_stand_in", "--nocapture", "--test-threads", "1"])
     .env(ROLE, role)
     .env(SETTING, setting.to_string())
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
-    .stderr(Stdio::null())
+    .stderr(Stdio::piped())
     .spawn()
-    .unwrap()
+    .unwrap();
+
+  Reaped(Some(child))
 }
 
-fn answer(child: Child) -> Value {
-  let done = child.wait_with_output().unwrap();
+fn answer(mut stand_in: Reaped) -> Value {
+  let done = stand_in.0.take().unwrap().wait_with_output().unwrap();
 
-  assert!(done.status.success());
+  assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
 
   let text = String::from_utf8_lossy(&done.stdout).into_owned();
   // The test runner writes its own word on the same line ahead of the answer.
@@ -190,7 +226,7 @@ fn answer(child: Child) -> Value {
 fn takes_five_closes_at_once_in_the_order_they_asked() {
   let dir = tempfile::tempdir().unwrap();
   let at = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
-  let shared = json!({ "line": at("close.lock"), "testbed": at("testbed.lock"), "main": at("main"), "stop": at("stop") });
+  let shared = json!({ "line": at("close.lock"), "testbed": at("testbed.lock"), "main": at("main"), "stop": at("stop"), "order": at("order"), "marker": at("in-line") });
   let with = |more: Value| {
     let mut setting = shared.clone();
 
@@ -198,75 +234,64 @@ fn takes_five_closes_at_once_in_the_order_they_asked() {
     setting
   };
   // The two parts of a close's check, with the lane let go between them.
-  let steps = json!([{ "command": "the static check", "holdMs": 40, "gapMs": 20 }, { "command": "the selected suite", "holdMs": 80, "gapMs": 0 }]);
+  let steps = json!([{ "holdMs": 40, "gapMs": 20 }, { "holdMs": 80, "gapMs": 0 }]);
   let names = ["w2", "w4", "w5", "w6", "w7"];
 
   std::fs::write(at("main"), "0").unwrap();
 
-  let hands: Vec<Child> = ["w5", "w7"]
-    .map(|name| start("hand", &with(json!({ "name": name, "holdMs": 60 }))))
+  let hands: Vec<Reaped> = ["w5", "w7"]
+    .map(|name| start("hand", &with(json!({ "name": name }))))
     .into_iter()
     .collect();
+  let testbed = PathBuf::from(at("testbed.lock"));
+
+  until("a command by hand in the lane's seat", || {
+    queue_tickets(&testbed).iter().any(|one| one.seated)
+  });
+
   let line = PathBuf::from(at("close.lock"));
-  let mut closes: Vec<Child> = Vec::new();
+  let mut closes: Vec<Reaped> = Vec::new();
 
   // Each close stands in the line before the next is started, so the order they asked is the order here.
   for name in names {
     closes.push(start("close", &with(json!({ "name": name, "steps": steps }))));
-
-    let began = Instant::now();
-
-    while standing(&line, &mut closes) < closes.len() && began.elapsed() < Duration::from_secs(5) {
-      std::thread::sleep(POLL);
-    }
+    until("the close just started to stand in the line", || {
+      standing(&line, &mut closes) >= closes.len()
+    });
   }
 
   let closed: Vec<Value> = closes.into_iter().map(answer).collect();
 
   std::fs::write(at("stop"), "").unwrap();
 
-  let by_hand: Vec<i64> = hands
+  let seen: Vec<String> = hands
     .into_iter()
-    .flat_map(|child| {
-      answer(child)["began"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|at| at.as_i64().unwrap())
-        .collect::<Vec<_>>()
-    })
-    .collect();
-  let mut landed: Vec<(i64, &str)> = closed
-    .iter()
-    .map(|one| (one["landed"].as_i64().unwrap(), one["name"].as_str().unwrap()))
+    .flat_map(|hand| answer(hand)["seen"].as_array().unwrap().clone())
+    .map(|name| name.as_str().unwrap().to_owned())
     .collect();
 
-  landed.sort();
-
-  assert_eq!(landed.iter().map(|(_, name)| *name).collect::<Vec<_>>(), names);
+  assert_eq!(std::fs::read_to_string(at("order")).unwrap().lines().collect::<Vec<_>>(), names);
 
   // Main never moved under a close, so none checked again: each landed on what the one before it landed.
   for (at, one) in closed.iter().enumerate() {
     assert_eq!((one["base"].as_i64(), one["before"].as_i64()), (Some(at as i64), Some(at as i64)));
   }
 
-  for (at, one) in closed.iter().enumerate().skip(1) {
-    assert!(one["lined"].as_i64().unwrap() >= closed[at - 1]["landed"].as_i64().unwrap());
-  }
-
-  // The hand runs went on beside, and each step of a close waited for at most the one command holding the lane.
-  assert!(!by_hand.is_empty());
-
-  for step in closed.iter().flat_map(|one| one["steps"].as_array().unwrap().clone()) {
-    let (asked, began) = (step["asked"].as_i64().unwrap(), step["began"].as_i64().unwrap());
-
-    assert!(by_hand.iter().filter(|at| **at > asked && **at < began).count() <= 1);
-  }
+  // The hand runs went on beside, and each step of a close waited for at most the one command holding the lane:
+  // no ticket standing next was still waiting when a second command by hand let go.
+  assert!(!seen.is_empty());
+  assert_eq!(seen.iter().collect::<HashSet<_>>().len(), seen.len(), "{seen:?}");
 }
 
-// How many of the closes stand in the line or have already ended.
-fn standing(line: &Path, closes: &mut [Child]) -> usize {
-  queue_tickets(line).len() + closes.iter_mut().filter_map(|close| close.try_wait().ok().flatten()).count()
+// How many of the closes stand in the line or have already ended. The ended are counted first, so none that
+// leaves the line meanwhile is counted twice.
+fn standing(line: &Path, closes: &mut [Reaped]) -> usize {
+  let ended = closes
+    .iter_mut()
+    .filter_map(|close| close.0.as_mut().and_then(|child| child.try_wait().ok().flatten()))
+    .count();
+
+  queue_tickets(line).len() + ended
 }
 
 // "holds the wide lane through a part of the check, and lets a deployment still waiting at the front, its own
@@ -314,6 +339,9 @@ fn holds_the_wide_lane_and_lets_a_deployment_at_the_front_in_before_the_next() {
   assert!(in_its_seat.had());
 
   std::thread::scope(|scope| {
+    // Owned here, so a failure lets both go before the scope waits for the deployment.
+    let mut stretch = stretch;
+    let in_its_seat = in_its_seat;
     let deployment = scope.spawn(|| {
       let turn = take_turn(&TurnAsk {
         command: "the deployment's check".to_owned(),
@@ -332,17 +360,19 @@ fn holds_the_wide_lane_and_lets_a_deployment_at_the_front_in_before_the_next() {
       drop(turn);
     });
 
-    until(|| queue_tickets(&lock).iter().any(|one| one.front && !one.seated));
+    until("the deployment to stand at the front", || {
+      queue_tickets(&lock).iter().any(|one| one.front && !one.seated)
+    });
     assert!(stretch.ready());
     order.lock().unwrap().push("close");
     deployment.join().unwrap();
+    stretch.release();
+    drop(in_its_seat);
   });
 
   assert_eq!(*order.lock().unwrap(), ["deployment", "close"]);
   assert!(said.lock().unwrap().contains(&CLOSE_LINE.stretch.front_first));
 
-  stretch.release();
-  drop(in_its_seat);
   assert_eq!(read_queue(&lock).holder(), None);
   assert!(queue_tickets(&lock).is_empty());
 }
@@ -361,13 +391,16 @@ fn leaves_the_line_once_its_harness_is_gone() {
     watch: false,
   })
   .unwrap();
-  let mut job = Command::new("sleep").arg("30").stdin(Stdio::null()).spawn().unwrap();
+  let job = Command::new("sleep").arg("600").stdin(Stdio::null()).spawn().unwrap();
   let harness_pid = job.id().to_string();
+  let job = Reaped(Some(job));
   let lines = std::sync::Mutex::new(Vec::<String>::new());
   let keep = |line: &str| lines.lock().unwrap().push(line.to_owned());
   let held_by = fill_marks(&CLOSE_LINE.line.held_by, &[("who", "place-4 · /checkout")]);
 
   std::thread::scope(|scope| {
+    // Owned here, so a failure ends the harness before the scope waits for the close standing on it.
+    let job = job;
     let waiting = scope.spawn(|| {
       take_close_line(&CloseLineAsk {
         lines: line_at(path.clone(), ""),
@@ -380,11 +413,9 @@ fn leaves_the_line_once_its_harness_is_gone() {
       .is_none()
     });
 
-    until(|| lines.lock().unwrap().len() >= 2);
+    until("the waiting close to say where it stands twice", || lines.lock().unwrap().len() >= 2);
     assert!(lines.lock().unwrap()[0].ends_with(&held_by));
-
-    let _ = job.kill();
-    let _ = job.wait();
+    drop(job);
 
     assert!(waiting.join().unwrap());
   });

@@ -4,6 +4,9 @@ use std::time::Duration;
 
 use bmo_testbed_core::silence::Silence;
 
+/// How long a wait on a condition goes before its test fails, saying what it waited for.
+pub const PATIENCE: Duration = Duration::from_secs(240);
+
 /// Words as owned strings.
 pub fn words(given: &[&str]) -> Vec<String> {
   given.iter().map(|word| (*word).to_owned()).collect()

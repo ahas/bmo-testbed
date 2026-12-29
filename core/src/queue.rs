@@ -560,33 +560,42 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
   // As for one lock, a seat is only ever tried without waiting on it, so the kernel never hands one to a
   // taker over a ticket stood ahead of it meanwhile.
   loop {
-    let ahead = ticket_ahead(&queue, &ticket, true);
+    let mut ahead = ticket_ahead(&queue, &ticket, true);
 
     let look = if ahead.is_some() {
       Some(Look::Behind)
     } else if let Some(_gate) = enter_gate(wait.gate) {
       match free_seat(&open) {
         None => Some(Look::Full),
-        Some((seat, file)) => match (wait.spare)() {
-          Spare::Start => {
-            mark_ticket(&ticket_path, SEATED_MARK);
+        Some((seat, file)) => {
+          // Read again with the seat in hand: a ticket may have stood ahead since the first reading.
+          ahead = ticket_ahead(&queue, &ticket, true);
 
-            return Some(HeldSeats {
-              seat,
-              _file: file,
-              ticket: ticket_path,
-            });
-          }
-          // Marked once, so the time it may be passed for runs from when it was first short.
-          answer => {
-            if answer == Spare::Short && !blocked {
-              mark_ticket(&ticket_path, &format!("{BLOCKED_MARK}{}", now_ms()));
-              blocked = true;
+          if ahead.is_some() {
+            Some(Look::Behind)
+          } else {
+            match (wait.spare)() {
+              Spare::Start => {
+                mark_ticket(&ticket_path, SEATED_MARK);
+
+                return Some(HeldSeats {
+                  seat,
+                  _file: file,
+                  ticket: ticket_path,
+                });
+              }
+              // Marked once, so the time it may be passed for runs from when it was first short.
+              answer => {
+                if answer == Spare::Short && !blocked {
+                  mark_ticket(&ticket_path, &format!("{BLOCKED_MARK}{}", now_ms()));
+                  blocked = true;
+                }
+
+                Some(Look::Refused)
+              }
             }
-
-            Some(Look::Refused)
           }
-        },
+        }
       }
     } else {
       None
