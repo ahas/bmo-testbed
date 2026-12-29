@@ -149,6 +149,27 @@ impl Units {
     unit.read.dependencies.iter().map(|value| self.by_value.get(value).cloned()).collect()
   }
 
+  // The units Cargo finished whose every dependency stands here, finished itself and not compiled since.
+  fn whole(&self) -> HashSet<Key> {
+    let mut whole = HashSet::new();
+
+    for key in self.ordered() {
+      let unit = &self.by_key[&key];
+      let finished = unit.fingerprint.as_deref().is_some_and(is_complete);
+      let on_whole = self.dependencies(unit).is_some_and(|dependencies| {
+        dependencies
+          .iter()
+          .all(|dependency| whole.contains(dependency) && !started_after(&self.by_key[dependency], unit))
+      });
+
+      if finished && on_whole {
+        whole.insert(key);
+      }
+    }
+
+    whole
+  }
+
   // Every unit, each after those it was built from.
   fn ordered(&self) -> Vec<Key> {
     fn visit(units: &Units, key: &Key, seen: &mut HashSet<Key>, ordered: &mut Vec<Key>) {
@@ -549,8 +570,8 @@ impl Sharing {
   }
 
   /// The store's units the tree's lock can use laid into the build directory, where the lock's sourced packages
-  /// or the profile directories differ from the last laying. A unit of the build directory built from one laid
-  /// anew is left for Cargo to compile again. What it could not do it says through `say`; it fails no build.
+  /// or the profile directories differ from the last laying, but for those the directory holds whole. A unit of
+  /// the build directory built from one laid anew is left for Cargo to compile again. What it could not do it says through `say`; it fails no build.
   pub fn lay(&self, say: &mut dyn FnMut(&str)) {
     let Some(sourced) = sourced_packages(&self.tree) else { return };
     let mut hash = Sha256::new();
@@ -569,6 +590,7 @@ impl Sharing {
     let Some(_locks) = self.locks() else { return };
     let theirs = Units::read(&self.store, &self.profiles);
     let ours = Units::read(&self.build_dir, &self.profiles);
+    let kept = ours.whole();
     let mut ids: HashMap<Key, String> = HashMap::new();
     let mut fresh: HashSet<Key> = HashSet::new();
 
@@ -594,6 +616,11 @@ impl Sharing {
       });
 
       if !stands {
+        // Left out of `ids`, so nothing built on the store's version is laid on the directory's own.
+        if kept.contains(&unit_key) {
+          continue;
+        }
+
         if let Some(held) = held {
           remove_unit(held);
         }

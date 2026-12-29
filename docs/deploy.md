@@ -1531,9 +1531,10 @@ flowchart TD
     `shared-given.json`, takes no lock and reads no unit.
   - **A checkout is laid** before Cargo runs, where its lock's sourced packages or the command's profile
     directories differ from the last laying, recorded in its directory as `shared-laid.json`: every store
-    unit of a sourced package whose dependencies are laid in the versions it names. A unit of the checkout
-    built from one laid anew is removed, a checkout's own crate by its fingerprint alone, so Cargo compiles
-    it again.
+    unit of a sourced package whose dependencies are laid in the versions it names. A unit the checkout holds
+    whole stays as it is: one Cargo finished, on units that are whole there and not compiled since. A unit of
+    the checkout built from one laid anew is removed, a checkout's own crate by its fingerprint alone, so
+    Cargo compiles it again.
   - **Both take Cargo's build lock** of the checkout's profile directories and then of the store's, the
     store's waited for up to 30 seconds and the checkout's not at all; a step that does not get them is
     passed over. Neither fails a build.

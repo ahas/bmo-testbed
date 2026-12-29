@@ -253,7 +253,6 @@ fn what_was_built_on_a_unit_laid_anew_is_compiled_again_and_nothing_else() {
 
   machine.built(&first, "dep", &[]);
   first.give(&mut quiet);
-  machine.built(&second, "dep", &[]);
   machine.built(&second, "user", &["dep"]);
   machine.built(&second, "mine", &["user"]);
   machine.built(&second, "other", &[]);
@@ -265,6 +264,43 @@ fn what_was_built_on_a_unit_laid_anew_is_compiled_again_and_nothing_else() {
   assert!(!fingerprint(&second.build_dir, "mine").exists());
   assert!(library(&second.build_dir, "mine").exists());
   assert!(fingerprint(&second.build_dir, "other").exists());
+}
+
+#[test]
+fn a_whole_unit_of_the_checkout_stays_though_the_store_holds_another() {
+  let machine = Machine::new();
+  let (first, second) = (machine.checkout("first"), machine.checkout("second"));
+  let packages = ["dep", "user", "mine"];
+  let held = || packages.map(|package| inode(&library(&second.build_dir, package)));
+  let finished = || packages.iter().all(|package| fingerprint(&second.build_dir, package).exists());
+
+  machine.built(&first, "dep", &[]);
+  machine.built(&first, "user", &["dep"]);
+  first.give(&mut quiet);
+  machine.built(&second, "dep", &[]);
+  machine.built(&second, "user", &["dep"]);
+  machine.built(&second, "mine", &["user"]);
+
+  let built = held();
+
+  second.lay(&mut quiet);
+
+  assert_eq!(held(), built);
+  assert!(finished());
+
+  // The lock moves, so the checkout is laid again.
+  machine.built(&first, "other", &[]);
+  first.give(&mut quiet);
+
+  let lock = machine.tree().join("Cargo.lock");
+  let moved = std::fs::read_to_string(&lock).unwrap().replacen("1.0.0", "1.0.1", 1);
+
+  std::fs::write(lock, moved).unwrap();
+  second.lay(&mut quiet);
+
+  assert!(library(&second.build_dir, "other").exists());
+  assert_eq!(held(), built);
+  assert!(finished());
 }
 
 #[test]
