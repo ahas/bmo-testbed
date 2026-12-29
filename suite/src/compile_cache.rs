@@ -18,6 +18,8 @@ use crate::crates::put_in_place;
 pub const GATE_DIR_NAME: &str = "compile-cache";
 
 const WRAPPER: &str = include_str!("compile-cache-wrapper.sh");
+const REFUSING_WRAPPER: &str = include_str!("refusing-wrapper.sh");
+const REFUSING_WRAPPER_NAME: &str = "refusing-wrapper";
 // The wrapper names these two itself.
 const CLOSING_LOCK_NAME: &str = "closing.lock";
 const IN_USE_LOCK_NAME: &str = "in-use.lock";
@@ -26,13 +28,22 @@ const IN_USE_LOCK_NAME: &str = "in-use.lock";
 /// cache's own program name because the `cc` crate hands C and C++ compiles to a `RUSTC_WRAPPER` only under a
 /// name it knows; the folder therefore never goes on a search path, where the wrapper would call itself.
 pub fn place_wrapper(gate: &Path) -> PathBuf {
-  let wrapper = gate.join(CACHE_PROGRAM);
-  let stands = std::fs::read_to_string(&wrapper).is_ok_and(|held| held == WRAPPER)
+  placed(gate.join(CACHE_PROGRAM), WRAPPER)
+}
+
+/// The wrapper in the folder `gate` through which the compiler answers about itself and compiles nothing,
+/// written as `place_wrapper` writes its own.
+pub fn place_refusing_wrapper(gate: &Path) -> PathBuf {
+  placed(gate.join(REFUSING_WRAPPER_NAME), REFUSING_WRAPPER)
+}
+
+fn placed(wrapper: PathBuf, text: &str) -> PathBuf {
+  let stands = std::fs::read_to_string(&wrapper).is_ok_and(|held| held == text)
     && std::fs::metadata(&wrapper).is_ok_and(|held| held.permissions().mode() & 0o111 != 0);
 
   if !stands {
     put_in_place(&wrapper, |made| {
-      std::fs::write(made, WRAPPER)?;
+      std::fs::write(made, text)?;
       std::fs::set_permissions(made, Permissions::from_mode(0o755))
     });
   }

@@ -31,10 +31,12 @@ release. The version rules at the end are over this document.
 - **Called by a stand-in's name,** `systemctl`, `systemd-run` or `journalctl`, as the links in the supervisor's
   folder call it, the binary answers as that program does, through the supervisor (「`supervise`」).
 - **A checkout of the testbed runs its own.** Run inside a checkout of this repository, `suite`,
-  `check` and `template` build that checkout's own binary through the Cargo verb, in the wide lane,
-  and hand it the same words in the checkout's root, the directory they were given in named in
-  `BMO_TESTBED_CALLED_FROM`, so the code that checks a change is the code the change carries. A
-  checkout whose binary does not build ends with a failed verdict saying nothing was tested.
+  `check` and `template` hand the same words in the checkout's root to that checkout's own binary,
+  the directory they were given in named in `BMO_TESTBED_CALLED_FROM`, so the code that checks a change
+  is the code the change carries. Cargo is first asked, in no turn, whether the binary stands built from
+  the source as it is (`docs/deploy.md`, 「The Cargo build directory」); only where it does not is it
+  built through the Cargo verb, in the wide lane. A checkout whose binary does not build ends with a
+  failed verdict saying nothing was tested.
 - **The ceiling is 30,000 characters.** A verb that would answer with more cuts to whole items and says
   in one line how many of the things asked for are in the answer, how many are not, and how to ask for
   the rest. On a `--json` answer that line goes to standard error, so standard output stays valid JSON.

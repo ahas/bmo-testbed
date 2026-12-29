@@ -1,7 +1,8 @@
 //! A checkout of the testbed runs its own (docs/boundary.md, 「The binary」): `suite`, `check` and `template`
-//! run by any other `bmo-testbed` inside a checkout of this repository build that checkout's own binary
-//! through the Cargo verb, in the machine's turn like any build, and hand it the same words in the checkout's
-//! root, so the code that checks a change is the code the change carries.
+//! run by any other `bmo-testbed` inside a checkout of this repository hand the same words in the checkout's
+//! root to that checkout's own binary, built through the Cargo verb, in the machine's turn like any build,
+//! where it does not stand built from the source as it is, so the code that checks a change is the code the
+//! change carries.
 
 use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::process::CommandExt as _;
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::declaration::root_of;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::verbs::VERBS;
-use bmo_testbed_suite::cargo::run_cargo;
+use bmo_testbed_suite::cargo::{run_cargo, stands_built};
 use bmo_testbed_suite::crates::checkout_target_dir;
 
 use crate::words::BINARY;
@@ -59,8 +60,8 @@ fn running(own: &Path) -> bool {
 }
 
 /// Hands the command over to the checkout's own binary where the verb runs inside a checkout of the testbed
-/// and this binary is not that checkout's: builds it, then replaces this process with it, given the same
-/// words in the checkout's root, with where they were given kept in `BMO_TESTBED_CALLED_FROM`. Returns where
+/// and this binary is not that checkout's: builds it unless it stands built from the source as it is, then
+/// replaces this process with it, given the same words in the checkout's root, with where they were given kept in `BMO_TESTBED_CALLED_FROM`. Returns where
 /// the verb runs here; ends the process where the build failed, `unbuilt` saying so by the build's code.
 pub fn run_own(unbuilt: impl Fn(u8) -> String) {
   let here = std::env::current_dir().unwrap_or_default();
@@ -77,11 +78,14 @@ pub fn run_own(unbuilt: impl Fn(u8) -> String) {
   }
 
   let words: Vec<String> = BUILD_WORDS.iter().map(|word| (*word).to_owned()).collect();
-  let built = run_cargo(&root, &words);
 
-  if built != 0 {
-    eprintln!("{}", unbuilt(built));
-    std::process::exit(1);
+  if !(own.is_file() && stands_built(&root, &words)) {
+    let built = run_cargo(&root, &words);
+
+    if built != 0 {
+      eprintln!("{}", unbuilt(built));
+      std::process::exit(1);
+    }
   }
 
   let why = std::process::Command::new(&own)

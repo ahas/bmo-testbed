@@ -1,8 +1,8 @@
 use bmo_testbed_core::languages::cargo_compiles as compiles;
-use bmo_testbed_suite::cargo::{CargoInvocation, cargo_invocation};
+use bmo_testbed_suite::cargo::{CargoInvocation, cargo_invocation, stands_built};
 use bmo_testbed_suite::crates::checkout_target_dir;
 
-use crate::stand::words;
+use crate::stand::{words, write};
 
 fn named<'a>(invocation: &'a CargoInvocation, variable: &str) -> &'a str {
   invocation.named(variable).unwrap_or_default()
@@ -92,4 +92,49 @@ fn a_build_keeps_incremental_state_in_every_profile_and_goes_through_the_machine
       .collect();
 
   assert_eq!(build_cache(&own, Some(cache)), [incremental[1].clone(), incremental[2].clone()]);
+}
+
+// The crate's build directory stands under the build root, outside the folder the test made.
+struct Built(std::path::PathBuf);
+
+impl Drop for Built {
+  fn drop(&mut self) {
+    let _ = std::fs::remove_dir_all(&self.0);
+  }
+}
+
+#[test]
+fn a_build_stands_built_only_while_nothing_is_left_to_compile_and_asking_compiles_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path();
+  let target = Built(checkout_target_dir(root));
+  let binary = target.0.join("debug/sample");
+  let args = words(&["build", "--locked", "-q"]);
+  let build = || assert!(cargo_invocation(root, &args).command(root).status().unwrap().success());
+
+  write(
+    root,
+    "Cargo.toml",
+    "[package]\nname = \"sample\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+  );
+  write(
+    root,
+    "Cargo.lock",
+    "version = 4\n\n[[package]]\nname = \"sample\"\nversion = \"0.0.0\"\n",
+  );
+  write(root, "src/main.rs", "fn main() {}\n");
+
+  assert!(!stands_built(root, &args));
+
+  build();
+  assert!(stands_built(root, &args));
+
+  let held = std::fs::read(&binary).unwrap();
+
+  write(root, "src/main.rs", "fn main() {\n  println!(\"changed\");\n}\n");
+  assert!(!stands_built(root, &args));
+  assert_eq!(std::fs::read(&binary).unwrap(), held);
+
+  build();
+  assert!(stands_built(root, &args));
 }

@@ -24,7 +24,7 @@ use bmo_testbed_core::turn::{
   Env, Lane, NOT_RUN_EXIT_CODE, Race, Side, TestbedTurn, lane_width, machine_threads, process_env,
 };
 
-use crate::compile_cache::{GATE_DIR_NAME, place_wrapper};
+use crate::compile_cache::{GATE_DIR_NAME, place_refusing_wrapper, place_wrapper};
 use crate::crates::{
   cargo_environment, cargo_program, cargo_target_root, checkout_target_dir, on_path, put_in_place,
   set_by_cargo, shared_environment,
@@ -271,6 +271,26 @@ impl Drop for HeldLock {
 /// reaches the verb's turn, its retry and its removal of what a build superseded as `bmo-testbed cargo` does.
 pub fn cargo_verb_line(args: &[impl AsRef<str>]) -> Vec<String> {
   testbed_line(&std::iter::once("cargo").chain(args.iter().map(AsRef::as_ref)).collect::<Vec<_>>())
+}
+
+/// Whether what the Cargo build `args` makes in the checkout at `root` stands built from the source as it is:
+/// Cargo is asked in no turn, with the build's own words and variables, through a wrapper that compiles
+/// nothing, so it passes only where no unit is left to compile. Nothing it says is shown.
+pub fn stands_built(root: &Path, args: &[String]) -> bool {
+  let mut invocation = cargo_invocation(root, args);
+  let wrapper = place_refusing_wrapper(&cargo_target_root().join(GATE_DIR_NAME));
+
+  invocation.env.extend([
+    (WRAPPER_VARIABLE.to_owned(), wrapper.to_string_lossy().into_owned()),
+    ("CARGO_BUILD_JOBS".to_owned(), "1".to_owned()),
+  ]);
+
+  let alignment = align_path_packages(root, args, &|| invocation.program());
+  let asked = invocation.command(root).stdout(Stdio::piped()).stderr(Stdio::piped()).output();
+
+  alignment.put_back();
+
+  asked.is_ok_and(|asked| asked.status.success())
 }
 
 /// The removal after a passed Cargo command `args` of the verbs, whose output went to a person: Cargo is asked

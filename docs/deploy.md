@@ -1486,6 +1486,9 @@ flowchart TD
   always did, and one without `flock` names the program itself. The cache is the program's own, in its own
   directory and under its own size limit (「The compile cache」); each checkout's directory still holds the
   units its builds stand on.
+- **Whether a build stands built is asked of Cargo,** with the build's own words and variables, in no turn,
+  through a second wrapper under `compile-cache/` that lets the compiler answer about itself and refuses
+  every compile: the asking passes only where nothing is left to compile.
 - **Every build goes through the Cargo verb,** which sets the build directory for whatever checkout it
   runs in, a scratch clone as much as a repository of the umbrella. A build typed outside the verb,
   plain `cargo`, lands in the checkout's own `target/` and shares nothing; such a `target/` is a
