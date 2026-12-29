@@ -465,11 +465,13 @@ generic = ["name", "id", "code", "slug", "type", "system"]
 name = '(?P<name>[A-Za-z_]\w*(?:(?:\?\.|!\.|\.|::)[A-Za-z_]\w*)*(?:\(\))?)'
 # Taken out of a line before it is read: calls that hand a name on as it was, and a `typeof`.
 unwrapped = '\.(?:as_str|as_deref|as_ref|to_lowercase|to_ascii_lowercase|toLowerCase|toUpperCase|lower|trim)\(\)|\btypeof\s+[\w.?]+'
-# Each comparison of a name with quoted text that is not empty; `{name}` is the pattern above.
+# Quoted text holding a letter, an escape such as a newline being none.
+literal = '''(?:"(?:\\.|[^"\\\p{L}])*\p{L}(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\p{L}])*\p{L}(?:\\.|[^'\\])*'|`[^`\\\p{L}]*\p{L}[^`]*`)'''
+# Each comparison of a name with such text; `{name}` and `{literal}` are the patterns above.
 comparisons = [
-  '''{name}\s*[=!]==?\s*(?:Some\(\s*)?(?:"[^"]|'[^']|`[^`])''',
-  '''(?:"[^"]+"|'[^']+'|`[^`]+`)\)?\s*[=!]==?\s*{name}''',
-  '''{name}\.(?:starts_with|ends_with|startsWith|endsWith|startswith|endswith|includes|contains|equals|eq_ignore_ascii_case)\(\s*(?:"[^"]|'[^']|`[^`])''',
+  '''{name}\s*[=!]==?\s*(?:Some\(\s*)?{literal}''',
+  '''{literal}\)?\s*[=!]==?\s*{name}''',
+  '''{name}\.(?:starts_with|ends_with|startsWith|endsWith|startswith|endswith|includes|contains|equals|eq_ignore_ascii_case)\(\s*{literal}''',
   '''\[\s*["'`][^\]]*\]\.(?:includes|contains)\(\s*&?{name}''',
 ]
 told = "notice: tailored: {own}: {file}:{line}: this change adds a comparison of a name with fixed text: {text}"

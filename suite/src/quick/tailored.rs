@@ -36,7 +36,11 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
   Patterns {
     unwrapped: of(&words.unwrapped),
     word: of("[A-Z]?[a-z]+|[A-Z]+"),
-    comparisons: words.comparisons.iter().map(|one| of(&one.replace("{name}", &words.name))).collect(),
+    comparisons: words
+      .comparisons
+      .iter()
+      .map(|one| of(&one.replace("{name}", &words.name).replace("{literal}", &words.literal)))
+      .collect(),
   }
 });
 

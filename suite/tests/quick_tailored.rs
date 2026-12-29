@@ -65,7 +65,13 @@ fn each_shape_of_comparison_is_found() {
     "if time_zone == Some(\"Some/Where\") {}",
     "if (os.type() == 'Some') {}",
   ];
-  let passed = ["status == 'open'", "cost == 'free'", "lang == ''", "account.status == 'on'"];
+  let passed = [
+    "status == 'open'",
+    "cost == 'free'",
+    "lang == ''",
+    "account.status == 'on'",
+    "account.ends_with('\\n')",
+  ];
   let text = format!("{}\n{}\n", found.join("\n"), passed.join("\n"));
   let own = committed(dir.path(), &[("src/all.ts", &text)]);
   let lines: Vec<String> = tailored_report(&own).into_iter().map(|line| line.text).collect();

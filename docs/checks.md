@@ -489,7 +489,7 @@
   needs no key of any declaration.
 - **What is seen:** on one line, a name whose last word the policy lists (a language, locale, country, region,
   currency, time zone, model, provider, maker, platform, operating system, messenger, user, account or
-  organisation), compared with quoted text that is not empty by equality, a prefix, suffix or containment
+  organisation), compared with quoted text holding a letter by equality, a prefix, suffix or containment
   call, or membership of a written list.
 - **What is not seen:** `match` and `switch` arms, tables and maps, build attributes, prompts, settings and
   declared defaults, a name the policy does not list, and a comparison split over lines.
