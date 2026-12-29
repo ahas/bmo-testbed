@@ -346,6 +346,28 @@ fn eight_asking_the_machine_s_state_at_once_open_one_connection() {
 }
 
 #[test]
+fn one_connection_gives_the_release_and_the_disks_and_a_missing_built_from_still_gives_the_disks() {
+  let (_held, dir) = scene();
+
+  for (case, far) in [("named", Some(FAR)), ("unnamed", None)] {
+    let dir = dir.join(case);
+    let mut machine = released(&dir, far, None);
+
+    std::fs::create_dir_all(&machine.settings.cargo_target).unwrap();
+    machine.settings.ssh = counting_ssh(&dir, "exec sh -c \"$*\"");
+
+    let state = machine.state();
+
+    assert_eq!(calls(&dir), 1, "{case}");
+    assert!(state.reached, "{state:?}");
+    assert_eq!(state.release.as_deref(), far);
+    assert_eq!(state.disks.len(), 1, "{state:?}");
+    assert_eq!(state.disks[0].path, machine.settings.cargo_target);
+    assert!(state.disks[0].free_bytes > 0, "{state:?}");
+  }
+}
+
+#[test]
 fn a_shared_answer_is_asked_again_once_old_or_dated_ahead_or_asked_under_other_settings() {
   let (_held, dir) = scene();
   let mut machine = released(&dir, Some(FAR), None);
@@ -374,6 +396,18 @@ fn a_shared_answer_is_asked_again_once_old_or_dated_ahead_or_asked_under_other_s
   machine.settings.destination = Some("other".to_owned());
   machine.state();
   assert_eq!(calls(&dir), 4);
+
+  machine.settings.disk_free_gigabytes = Some(1.0);
+  assert_eq!(machine.state().disk_floor_bytes, 1_000_000_000);
+  assert_eq!(calls(&dir), 4, "the floor is read anew against the kept figures");
+
+  machine.settings.disk_paths = vec![dir.to_string_lossy().into_owned()];
+  machine.state();
+  assert_eq!(calls(&dir), 5);
+
+  machine.settings.cargo_target = dir.to_string_lossy().into_owned();
+  machine.state();
+  assert_eq!(calls(&dir), 6);
 }
 
 #[test]

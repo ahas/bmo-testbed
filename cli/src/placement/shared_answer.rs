@@ -11,18 +11,22 @@ use bmo_testbed_core::turn::Lane;
 use serde::{Deserialize, Serialize};
 
 use super::connection::{SSH_BROKE, ask_within, tried};
-use super::{MachinePlacement, far_path, said};
+use super::{FarDisk, MachinePlacement, far_path, said};
 
 /// The directory under the data root the shared answers stand in.
 const ANSWER_DIR: &str = "testbed/placed-state";
 
-/// What the machine answered: whether it was reached, what `ssh` said where it was not, and the commit its testbed
-/// names.
+// The line between the disks and the `built-from` in what the one question answers.
+const RELEASE_MARK: &str = "built-from:";
+
+/// What the machine answered: whether it was reached, what `ssh` said where it was not, the commit its testbed
+/// names, and each disk path there that read with the filesystem holding it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Answer {
   pub reached: bool,
   pub said: Option<String>,
   pub release: Option<String>,
+  pub disks: Vec<(String, FarDisk)>,
 }
 
 /// What the machine said of one lane to a run looking to move there: how full it stands, whether every disk of
@@ -48,6 +52,8 @@ struct AskedUnder {
   destination: String,
   ssh: Vec<String>,
   testbed: String,
+  cargo_target: String,
+  disk_paths: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -172,6 +178,8 @@ impl MachinePlacement {
       destination: self.settings.destination().to_owned(),
       ssh: self.settings.ssh.clone(),
       testbed: self.settings.testbed.clone(),
+      cargo_target: self.settings.cargo_target.clone(),
+      disk_paths: self.settings.disk_paths.clone(),
     }
   }
 
@@ -203,20 +211,39 @@ impl MachinePlacement {
   }
 
   fn asked_answer(&self) -> Answer {
-    let line = format!("cat {}", far_path(&self.far_built_from_file()));
+    // `cat` stands last, so the line ends with its code.
+    let line = format!(
+      "{}; echo {RELEASE_MARK}; cat {}",
+      self.disks_line(),
+      far_path(&self.far_built_from_file())
+    );
     let read = tried(&self.pauses, Some(ask_within()), SSH_BROKE, || self.ssh().arg(&line).output());
     // `ssh` ends with 255 of its own where it could not reach the machine; any other end is the machine's answer.
     let reached = read.as_ref().is_ok_and(|done| done.status.code() != Some(255));
 
+    let out = read
+      .as_ref()
+      .map(|done| String::from_utf8_lossy(&done.stdout).into_owned())
+      .unwrap_or_default();
+    let answered = out.split_once(&format!("{RELEASE_MARK}\n"));
+
     Answer {
       reached,
       said: (!reached).then(|| said(&read)),
-      release: read
-        .as_ref()
-        .ok()
-        .filter(|done| done.status.success())
-        .map(|done| String::from_utf8_lossy(&done.stdout).trim().to_owned())
+      release: answered
+        .filter(|_| read.as_ref().is_ok_and(|done| done.status.success()))
+        .map(|(_, commit)| commit.trim().to_owned())
         .filter(|commit| !commit.is_empty()),
+      disks: answered
+        .filter(|_| reached)
+        .map(|(disks, _)| {
+          self
+            .disks_read(disks)
+            .into_iter()
+            .filter_map(|(path, disk)| disk.map(|disk| (path, disk)))
+            .collect()
+        })
+        .unwrap_or_default(),
     }
   }
 }

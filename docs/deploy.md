@@ -1654,7 +1654,7 @@ flowchart TD
 - **The placement floor is laid at the placed machine's build root,** in `.placed-disk-floor`, in bytes, by each
   whole prune of the machine that places on it, dry runs excepted, since that machine's timed prune cannot read
   the settings here. **That machine's prune is also started at once, `bmo-cargo-prune.service`, where its build
-  disk is seen below the floor,** by a placed run's reading, a reading of its state and this machine's prune: once
+  disk is seen below the floor,** by a placed run's reading, the reading a waiting run makes when looking to move there and this machine's prune: once
   as the disk comes below, again each due span it stays below, and not for another disk the settings name, which
   the prune frees nothing on directly.
 - **The deployments' checkouts may have a tighter ceiling of their own where the machine sets one:**

@@ -17,7 +17,7 @@ use serde_json::json;
 
 use super::outage::{Outage, ReleaseFailure};
 use super::shared_answer::Answer;
-use super::{MachinePlacement, far_path, laid_over, said, succeeded};
+use super::{MachinePlacement, far_path, gigabytes, laid_over, said, succeeded};
 
 /// The lock every bringing of the placed machine's testbed to a release holds, under the data root's `locks/`.
 pub const PLACED_TESTBED_LOCK: &str = "placed-testbed.lock";
@@ -39,9 +39,20 @@ pub fn running_deploy_tree() -> Option<PathBuf> {
   (link != release).then_some(link)
 }
 
+/// A disk path of the placed machine as `status` reads it: the filesystem holding it, its free space, and whether
+/// that stands below the settings' floor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskState {
+  pub path: String,
+  pub source: String,
+  pub free_bytes: u64,
+  pub below_floor: bool,
+}
+
 /// The placed machine as `status` reads it (docs/boundary.md, 「`status`」): whether it answers and what `ssh`
 /// said where it does not, when the outage the runs placed there remember began, the commit its testbed names,
-/// the live testbed release's, and whether they are one.
+/// the live testbed release's, whether they are one, the settings' disk floor and each disk there that read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineState {
@@ -52,6 +63,8 @@ pub struct MachineState {
   pub release: Option<String>,
   pub live: Option<String>,
   pub current: bool,
+  pub disk_floor_bytes: u64,
+  pub disks: Vec<DiskState>,
 }
 
 impl MachineState {
@@ -81,6 +94,29 @@ impl MachineState {
       (true, Some(_), Some(_)) => {
         fill_marks(&words.machine_behind, &[("release", &release), ("live", &live)])
       }
+    };
+
+    let low = self
+      .disks
+      .iter()
+      .filter(|disk| disk.below_floor)
+      .map(|disk| {
+        fill_marks(
+          &LANES.placed.disk_low,
+          &[
+            ("path", &disk.path),
+            ("source", &disk.source),
+            ("free", &gigabytes(disk.free_bytes)),
+            ("floor", &gigabytes(self.disk_floor_bytes)),
+          ],
+        )
+      })
+      .collect::<Vec<_>>()
+      .join("; ");
+    let state = if self.reached && !low.is_empty() {
+      state + &fill_marks(&words.machine_low, &[("disks", &low)])
+    } else {
+      state
     };
 
     fill_marks(&words.machine, &[("machine", &self.machine), ("state", &state)])
@@ -392,14 +428,16 @@ impl MachinePlacement {
   }
 
   /// The machine as `status` reads it: its answer about the `built-from` beside its testbed, shared for a short
-  /// while, compared with the live testbed release read now.
+  /// while, compared with the live testbed release and the disk floor read now.
   pub fn state(&self) -> MachineState {
     let Answer {
       reached,
       said,
       release,
+      disks,
     } = self.shared_answer();
     let live = self.live().map(|live| live.commit);
+    let floor = self.settings.disk_floor_bytes();
 
     MachineState {
       machine: self.settings.label().to_owned(),
@@ -409,6 +447,16 @@ impl MachinePlacement {
       current: release.is_some() && release == live,
       release,
       live,
+      disk_floor_bytes: floor,
+      disks: disks
+        .into_iter()
+        .map(|(path, disk)| DiskState {
+          path,
+          below_floor: disk.free_bytes < floor,
+          source: disk.source,
+          free_bytes: disk.free_bytes,
+        })
+        .collect(),
     }
   }
 }

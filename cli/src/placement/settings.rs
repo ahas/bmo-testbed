@@ -5,7 +5,7 @@ use std::path::Path;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::prune::PRUNE;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Bench, BenchFor};
 
@@ -67,7 +67,7 @@ pub enum Ordered {
 
 /// The filesystem holding a disk path of the placed machine: its source, which for a WSL drive mount is the
 /// drive itself, and its free space in bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FarDisk {
   pub source: String,
   pub free_bytes: u64,

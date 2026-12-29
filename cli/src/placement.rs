@@ -72,7 +72,7 @@ use bench::{
 pub use close_bench::{Slot, close_here};
 use connection::{RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connect_pauses, connecting, tried};
 use far_log::{Copying, KeptThere, dropped};
-pub use far_release::{LiveRelease, MachineState, PLACED_TESTBED_LOCK, running_deploy_tree};
+pub use far_release::{DiskState, LiveRelease, MachineState, PLACED_TESTBED_LOCK, running_deploy_tree};
 pub use hold::BenchHold;
 pub use http::HttpPlacement;
 pub use mover::MOVE_PACE_VARIABLE;
@@ -410,10 +410,23 @@ impl MachinePlacement {
   /// settings' order, none for a path whose filesystem does not read; what `ssh` said where the machine was not
   /// reached.
   pub fn disk_free(&self) -> Result<Vec<(String, Option<FarDisk>)>, String> {
-    let paths = self.settings.disk_paths();
-    // One JSON value a path, in order: `findmnt`'s own answer for the filesystem holding it, or `null` where
-    // `findmnt` cannot read the path.
-    let line = paths
+    let read = self.ran_there(&self.disks_line());
+
+    if !succeeded(&read) {
+      return Err(said(&read));
+    }
+
+    let out = read.map(|done| String::from_utf8_lossy(&done.stdout).into_owned()).unwrap_or_default();
+
+    Ok(self.disks_read(&out))
+  }
+
+  // The line reading the disks there: one JSON value a path, in order, `findmnt`'s own answer for the filesystem
+  // holding it, or `null` where `findmnt` cannot read the path.
+  fn disks_line(&self) -> String {
+    self
+      .settings
+      .disk_paths()
       .iter()
       .map(|path| {
         format!(
@@ -422,31 +435,28 @@ impl MachinePlacement {
         )
       })
       .collect::<Vec<_>>()
-      .join("; ");
-    let read = self.ran_there(&line);
+      .join("; ")
+  }
 
-    if !succeeded(&read) {
-      return Err(said(&read));
-    }
+  // What `disks_line` answered in `out`, a path a disk, none where its filesystem did not read.
+  fn disks_read(&self, out: &str) -> Vec<(String, Option<FarDisk>)> {
+    let mut answers = serde_json::Deserializer::from_str(out).into_iter::<Option<Mounts>>();
 
-    let out = read.map(|done| String::from_utf8_lossy(&done.stdout).into_owned()).unwrap_or_default();
-    let mut answers = serde_json::Deserializer::from_str(&out).into_iter::<Option<Mounts>>();
+    self
+      .settings
+      .disk_paths()
+      .into_iter()
+      .map(|path| {
+        let disk = answers
+          .next()
+          .and_then(Result::ok)
+          .flatten()
+          .and_then(|mounts| mounts.filesystems.into_iter().next())
+          .and_then(Mount::disk);
 
-    Ok(
-      paths
-        .into_iter()
-        .map(|path| {
-          let disk = answers
-            .next()
-            .and_then(Result::ok)
-            .flatten()
-            .and_then(|mounts| mounts.filesystems.into_iter().next())
-            .and_then(Mount::disk);
-
-          (path, disk)
-        })
-        .collect(),
-    )
+        (path, disk)
+      })
+      .collect()
   }
 
   /// Whether the machine takes a run of the lane now, as its `status --free` answers: seats free and the machine

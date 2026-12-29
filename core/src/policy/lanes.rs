@@ -293,6 +293,7 @@ pub struct StatusWords {
   pub machine_unreleased: String,
   pub machine_uncompared: String,
   pub machine_unreached: String,
+  pub machine_low: String,
   pub machine_outage: String,
   pub close_line: String,
   pub deploy_line: String,

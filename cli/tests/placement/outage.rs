@@ -54,6 +54,50 @@ fn an_outage_and_its_end_reach_the_owner_s_supervisor_as_one_notice_each_through
   );
 }
 
+// "where a disk there stands below the floor, that it takes no run now, naming each such disk's path, source, free
+// space and the floor"
+#[test]
+fn status_says_a_disk_below_the_floor_and_how_much_is_free() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut machine = released(&dir, Some(LIVE), Some(LIVE));
+  let answering = dir.join("answering-ssh");
+
+  install(
+    &format!(
+      "#!/bin/sh\n\
+       printf '%s\\n' '{{\"filesystems\": [{{\"source\": \"/dev/sdd\", \"avail\": 12000000000}}]}}'\n\
+       echo built-from:\necho {LIVE}\n"
+    ),
+    &answering,
+  );
+  machine.settings.ssh = vec![answering.to_string_lossy().into_owned()];
+  machine.settings.disk_free_gigabytes = Some(10.0);
+
+  let roomy = machine.state();
+
+  assert_eq!(roomy.release.as_deref(), Some(LIVE));
+  assert!(roomy.current && !roomy.disks[0].below_floor, "{roomy:?}");
+
+  machine.settings.disk_free_gigabytes = Some(50.0);
+
+  let low = machine.state();
+  let target = machine.settings.cargo_target.clone();
+  let disk = fill_marks(
+    &LANES.placed.disk_low,
+    &[("path", &target), ("source", "/dev/sdd"), ("free", "12.0 GB"), ("floor", "50.0 GB")],
+  );
+  let said = fill_marks(&LANES.status.machine_low, &[("disks", &disk)]);
+  let shown = serde_json::to_value(&low).unwrap();
+
+  assert_eq!(low.line(), roomy.line() + &said);
+  assert_eq!(shown["diskFloorBytes"], 50_000_000_000_u64);
+  assert_eq!(
+    shown["disks"],
+    json!([{ "path": target, "source": "/dev/sdd", "freeBytes": 12_000_000_000_u64, "belowFloor": true }])
+  );
+}
+
 // "A machine that cannot be reached passes the run on ... The first run that passes on for it sends
 // `placed-unreachable`", once for the outage however many runs pass on; the machine answering again ends the outage
 // and sends `placed-recovered` once; the events go to the hook the machine's testbed environment file names, plain
@@ -259,6 +303,8 @@ fn status_reads_the_machine_s_release_against_the_live_one_and_says_one_out_of_r
   // Each case asks under a data root of its own, so none reads another's answer.
   let state = |machine: &mut MachinePlacement, case: &str| {
     machine.data_root = dir.join(case);
+    // No disk stands below it, and the build root there does not stand, so none reads.
+    machine.settings.disk_free_gigabytes = Some(0.0);
     machine.state()
   };
   let current = state(&mut released(&dir, Some(LIVE), Some(LIVE)), "current");
@@ -273,6 +319,8 @@ fn status_reads_the_machine_s_release_against_the_live_one_and_says_one_out_of_r
       release: Some(LIVE.to_owned()),
       live: Some(LIVE.to_owned()),
       current: true,
+      disk_floor_bytes: 0,
+      disks: Vec::new(),
     }
   );
   assert_eq!(

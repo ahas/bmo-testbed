@@ -210,16 +210,19 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
   deployment, the hold, the repository declaring it and what its command said; then a line for the placed machine the settings name, where they
   name one: whether it answers, with when its outage began where one stands, and where it does, the
   commit its testbed is built from and whether that is this machine's live testbed release, `current` or
-  `behind` naming the live one, the machine's own answer possibly one asked a short while before (「The placed
-  machine」), or a line saying placement is paused where the settings name no
+  `behind` naming the live one, then, where a disk there stands below the floor, that it takes no run now, naming
+  each such disk's path, source, free space and the floor, the machine's own answer possibly one asked a short
+  while before (「The placed machine」), or a line saying placement is paused where the settings name no
   `destination`, or that they do not read, naming the file (「The placed machine」). Exits 0.
 - **`--json`** prints one object:
   - `queues`: the page of both lanes exactly as `GET /queues` answers it (「Members」);
   - `machines`: one object for the placed machine the settings name, none where they name none, with
     `machine` (its label), `reached` (a boolean), `said` (what `ssh` said where it did not answer, else
     null), `outageSince` (when the outage the runs remember began, null where none stands), `release` (the commit its testbed names, null where it was not reached or names none), `live`
-    (this machine's live testbed release's commit, null where this testbed runs from no release) and
-    `current` (whether `release` is `live`);
+    (this machine's live testbed release's commit, null where this testbed runs from no release),
+    `current` (whether `release` is `live`), `diskFloorBytes` (the settings' disk floor) and `disks` (each disk
+    path there that read, with `path`, `source`, `freeBytes` and `belowFloor`; empty where the machine was not
+    reached);
   - `placement`: how the settings stand: `placed` where they name a placed machine, `paused` where they name
     no `destination`, `none` where no settings file stands, and `unread` where it does not read;
   - `closeLine`: the repository's close line, with `holder` (a close entry or null) and `waiting` (a
@@ -1876,14 +1879,15 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   that the connection to the machine broke under the run, and the run starts again from its beginning on
   the next machine in the order that takes it, or here. What the broken run had done there is not counted:
   a check, a test or a gate reads only the run that ends.
-- **`status` shares what the machine answers.** Whether it was reached, what `ssh` said and the commit its
-  testbed names are kept under the data root's `testbed/placed-state/`, one file for the machine, and every
-  `status` of this machine reads it for 15 seconds, while the placement settings' `destination`, `ssh` and
-  `testbed` stand as they were asked under; an answer that the machine was not reached is shared too. One
+- **`status` shares what the machine answers.** Whether it was reached, what `ssh` said, the commit its
+  testbed names and the free space of its disks, all asked over one connection, are kept under the data root's `testbed/placed-state/`, one file for the machine, and every
+  `status` of this machine reads it for 15 seconds, while the placement settings' `destination`, `ssh`,
+  `testbed`, `cargo_target` and `disk_paths` stand as they were asked under; an answer that the machine was not reached is shared too. One
   caller asks at a time, under the lock `placed-state-<label>.lock` under `locks/`, the others waiting for its
   answer; one that does not get the lock within 30 seconds asks for itself. The question is given ten seconds
   to be tried again in. The kept answer is dropped once the testbed there is brought to a release. The live
-  release, whether the two are one and the outage are read anew at each call, and a run's placement, its
+  release, whether the two are one, the outage and the disk floor the kept figures are held against are read anew
+  at each call, and a run's placement, its
   bringing of the testbed there and its questions of the free seats share nothing.
 - **An outage is remembered under the data root's `testbed/placed-outage/`,** one file for the machine,
   made by the first process of this machine that finds it not answering, a run's or a deployment's, and

@@ -462,6 +462,9 @@ machine_behind = "release {release}, behind the live release {live}"
 machine_unreleased = "its testbed names no release, behind the live release {live}"
 machine_uncompared = "release {release}; this testbed runs from no release, so nothing is compared"
 machine_unreached = "cannot be reached ({said}){outage}"
+# Added to a reached machine's state where a disk there stands below the floor, {disks} each such disk in the
+# words of `placed.disk_low`, so it takes no run.
+machine_low = ", takes no run now: {disks}"
 # An outage the runs placed there remember, {since} when it began, as `machine_unreached` names it.
 machine_outage = "; out since {since}"
 close_line = "the close line:"
