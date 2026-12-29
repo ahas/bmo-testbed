@@ -1577,7 +1577,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **A run started on a placed machine is never placed again:** the remote side runs it inside a held
   turn of its own, and the `placed` verb marks its run with `BMO_TESTBED_PLACED`.
 - **A run inside a held turn, or inside a whole run's unit, is never placed.** A deployment's own heavy
-  work — its gate and its Cargo release build — goes to the placed machine the settings name
+  work — its gate and its Cargo release build — goes to a placed machine the settings name
   (`docs/deploy.md`, 「Where a deployment runs」), the release build coming back here only where a binary
   built there asks for a newer C library than this machine's; anything else a deployment's unit
   runs stays where it is.
@@ -1708,9 +1708,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   one more, in the order written. A table takes every key below but `order`, `combined_order` and `balance`,
   which stand at the top level for all of them, and it must name a `destination`. No two machines bear one
   label and none bears `local`; a file that breaks either rule, or holds a table naming no `destination`,
-  does not read. A gate, a release build, the prune and a run waiting on several machines (「Placement」) reach
-  one machine alone: the gate, the build and the prune the first written, a waiting run the first placed
-  machine of its order.
+  does not read.
 
   | Key | Type | Default | Meaning |
   |---|---|---|---|
