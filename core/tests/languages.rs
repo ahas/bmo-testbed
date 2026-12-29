@@ -555,8 +555,6 @@ fn a_cargo_command_whose_product_is_read_here_stays() {
     &["run", "--bin", "tool"],
     &["test", "--no-run"],
     &["fmt", "--check"],
-    &["test", "--manifest-path", "/elsewhere/Cargo.toml"],
-    &["check", "--target-dir=/elsewhere/target"],
     &[],
   ] {
     assert!(!cargo_placeable(&words(line)), "{line:?}");

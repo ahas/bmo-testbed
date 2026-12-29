@@ -577,8 +577,10 @@ flowchart TD
     ignores in its checkout, or one inside such a folder, since the bench would not hold the folder the
     command runs in;
   - a Cargo verb whose output this machine reads afterwards: a build, a run or any other subcommand that
-    is not `test`, `check` or `clippy`, a `--no-run`, and words naming an absolute path, which would
-    point elsewhere there;
+    is not `test`, `check` or `clippy`, and a `--no-run`;
+  - a Cargo command or a step naming what only this machine holds: a path outside its checkout, or a
+    file of it that git ignores, written as an absolute path. A path into the checkout is written there as
+    the bench's own (`docs/boundary.md`, 「Placement」);
   - a change check with a part named: the quick checks are light, and the static check alone is the part
     a deployment's gate runs in its own bench;
   - the light commands no lane takes, which cost less where they stand than the copy a placed run makes.

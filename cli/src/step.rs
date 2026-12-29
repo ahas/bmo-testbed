@@ -6,12 +6,13 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, process_env, record_turn_times};
+use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, Race, process_env, record_turn_times};
 use bmo_testbed_suite::check::{DATABASE_VARIABLE, step_words};
 use bmo_testbed_suite::crates::missing_programs;
 use bmo_testbed_suite::static_check::{CheckStep, TimedRun, spawn_step_moving};
 use bmo_testbed_suite::test_server::{test_postgres, test_server_settled};
 
+use crate::placement::named_paths;
 use crate::placement_of;
 use crate::words::{BINARY, StepArgs};
 
@@ -43,8 +44,12 @@ pub fn step(args: StepArgs) -> u8 {
 
   let words: Vec<String> =
     std::iter::once(BINARY.to_owned()).chain(step_words(&step, &args.name, lane)).collect();
-  let movable = !names_this_machine(&step, &env);
   let programs = step.programs.clone();
+  // The command stands last, where a shell's line is read from.
+  let named: Vec<String> = std::iter::once(step.dir.to_string_lossy().into_owned())
+    .chain(step.env.iter().map(|(_, value)| value.clone()))
+    .chain(step.command.iter().cloned())
+    .collect();
   let invocation = Invocation {
     words: step.command.clone(),
     dir: root.join(&step.dir),
@@ -64,13 +69,15 @@ pub fn step(args: StepArgs) -> u8 {
 
     done = Some(spawn_step_moving(&root, &step, &Stop::default(), race));
   };
-  let elsewhere = if runs_here(&env) || !movable {
+  let elsewhere = if runs_here(&env) {
     here(&Race::default());
     None
   } else {
     let place = placement_of(&env, &root);
 
-    if place.moves() || !missing_programs(&programs).is_empty() {
+    let wanted = place.moves() || !missing_programs(&programs).is_empty();
+
+    if wanted && named_paths::travels(&named, &root, &env, place.as_ref()) {
       let ask = PlaceAsk {
         command: &words,
         adapter: None,
@@ -104,33 +111,6 @@ pub fn step(args: StepArgs) -> u8 {
   }
 
   u8::try_from(done.code).unwrap_or(1)
-}
-
-// Whether a word or a variable's value names a path of this machine, which another could not read. A shell's
-// line is read word by word, and one that does not read stays.
-fn names_this_machine(step: &CheckStep, env: &Env) -> bool {
-  let home = env.get("HOME").filter(|home| home.len() > 1);
-  let words = match step.command.as_slice() {
-    [shell, flag, line] if shell == "sh" && flag == "-c" => shlex::split(line),
-    words => Some(words.to_vec()),
-  };
-
-  let Some(words) = words else {
-    return true;
-  };
-
-  words
-    .iter()
-    .chain(step.env.iter().map(|(_, value)| value))
-    .any(|word| absolute(word) || home.is_some_and(|home| word.contains(home.as_str())))
-    || step.dir.is_absolute()
-}
-
-// Whether a word holds an absolute path, behind a redirection or a name too; every machine has its devices.
-fn absolute(word: &str) -> bool {
-  word
-    .split(['=', '<', '>', ';', '|', '&', '('])
-    .any(|part| part.starts_with('/') && !part.starts_with("/dev/"))
 }
 
 // This process ended by the signal that ended the step, so whoever runs the verb reads how the step ended.

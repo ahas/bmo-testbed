@@ -158,6 +158,7 @@ impl MachinePlacement {
       checkouts: beside.shared.iter().map(|shared| format!("{folder}/{shared}")).collect(),
       heads: Vec::new(),
       within: String::new(),
+      from: Vec::new(),
       stood: Vec::new(),
       close: false,
     };

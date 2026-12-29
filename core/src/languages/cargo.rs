@@ -48,14 +48,11 @@ pub fn compiles(args: &[String]) -> bool {
 }
 
 /// Whether a Cargo command may run on another machine (docs/testbed.md, 「A run on another machine」): it
-/// tests, checks or lints, builds no test binaries to run here afterwards, and names no absolute path, which
-/// would point elsewhere there.
+/// tests, checks or lints, and builds no test binaries to run here afterwards. The paths it names are the
+/// placement's to judge.
 pub fn placeable(args: &[String]) -> bool {
   subcommand(args).is_some_and(|sub| PLACEABLE.contains(&sub))
     && !args.iter().any(|word| word == "--no-run")
-    && !args.iter().any(|word| {
-      word.starts_with('/') || word.split_once('=').is_some_and(|(_, value)| value.starts_with('/'))
-    })
 }
 
 static PASS: LazyLock<Regex> = LazyLock::new(|| pattern(r"^test result: \w+\. (\d+) passed;"));

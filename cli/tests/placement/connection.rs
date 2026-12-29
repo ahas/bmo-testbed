@@ -176,6 +176,7 @@ fn a_run_is_started_again_only_where_its_line_never_reached_the_machine() {
     checkouts: Vec::new(),
     heads: Vec::new(),
     within: String::new(),
+    from: Vec::new(),
     stood: Vec::new(),
     close: false,
   };
@@ -241,6 +242,7 @@ fn the_binaries_are_read_back_past_a_refused_connection_and_a_missing_one_is_ask
     checkouts: Vec::new(),
     heads: Vec::new(),
     within: String::new(),
+    from: Vec::new(),
     stood: Vec::new(),
     close: false,
   };

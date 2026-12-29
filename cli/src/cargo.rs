@@ -39,7 +39,7 @@ use bmo_testbed_suite::prune::{
 };
 use serde_json::json;
 
-use crate::placement::{FarDisk, MachinePlacement, PlacedMachines};
+use crate::placement::{FarDisk, MachinePlacement, PlacedMachines, named_paths};
 use crate::placement_of;
 use crate::said::Said;
 use crate::words::{BINARY, PruneArgs};
@@ -72,11 +72,14 @@ pub fn cargo(words: &[String]) -> u8 {
       begun: None,
     };
 
-    let mut ran = NOT_RUN_EXIT_CODE;
-    let ended =
-      placement_of(&env, &root).place_moving(&ask, &mut |race| ran = run_cargo_moving(&root, words, race));
+    let place = placement_of(&env, &root);
 
-    return ended.map_or(ran, |there| there.code);
+    if named_paths::travels(&command, &root, &env, place.as_ref()) {
+      let mut ran = NOT_RUN_EXIT_CODE;
+      let ended = place.place_moving(&ask, &mut |race| ran = run_cargo_moving(&root, words, race));
+
+      return ended.map_or(ran, |there| there.code);
+    }
   }
 
   run_cargo(&root, words)

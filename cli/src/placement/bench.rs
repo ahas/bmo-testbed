@@ -610,6 +610,8 @@ pub struct ReadyBench {
   pub checkouts: Vec<String>,
   pub heads: Vec<String>,
   pub within: String,
+  /// How the words spell the checkout's top, each written there as the bench's top.
+  pub from: Vec<String>,
   /// What each tree copied for a close held as its copy began; none for any other bench.
   pub stood: Vec<Stood>,
   /// Whether it is a close bench, whose build directory the run there marks.

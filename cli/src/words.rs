@@ -353,6 +353,9 @@ pub struct PlacedArgs {
   /// The folder of the bench the command runs in, from the bench's top.
   #[arg(long, value_name = "PATH")]
   pub dir: Option<String>,
+  /// A way the command spells the top of the caller's checkout, written as the bench's top.
+  #[arg(long, value_name = "PATH")]
+  pub from: Vec<String>,
   /// The command, after `--`.
   #[arg(last = true, required = true, num_args = 1..)]
   pub command: Vec<String>,

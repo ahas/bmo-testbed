@@ -53,6 +53,7 @@ mod hold;
 mod http;
 mod machines;
 mod mover;
+pub mod named_paths;
 mod outage;
 mod settings;
 mod shared_answer;
@@ -854,6 +855,7 @@ impl MachinePlacement {
       checkouts,
       heads,
       within: String::new(),
+      from: Vec::new(),
       stood,
       close: matches!(purpose, BenchFor::Close(_)),
     }))
@@ -1009,6 +1011,11 @@ impl MachinePlacement {
     if !bench.within.is_empty() {
       line.push_str(" --dir ");
       line.push_str(&quoted(&bench.within));
+    }
+
+    for spelled in &bench.from {
+      line.push_str(" --from ");
+      line.push_str(&quoted(spelled));
     }
 
     for checkout in &bench.checkouts {
@@ -1458,6 +1465,7 @@ impl MachinePlacement {
     let bench = match self.made_ready(&checkout, &commit, BenchFor::Run, &[], &[], or_stay) {
       Ok(Some(bench)) => ReadyBench {
         within: place_in_checkout(&ask.cwd),
+        from: named_paths::spellings(ask.command, &checkout),
         ..bench
       },
       Ok(None) => {
@@ -1588,6 +1596,7 @@ impl MachinePlacement {
       checkouts: bench.checkouts.clone(),
       heads: vec![],
       within: String::new(),
+      from: Vec::new(),
       stood: vec![],
       close: bench.close,
     };

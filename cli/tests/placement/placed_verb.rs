@@ -218,6 +218,7 @@ fn the_placed_run_is_running_once_the_far_side_says_its_turn_came() {
     checkouts: Vec::new(),
     heads: Vec::new(),
     within: String::new(),
+    from: Vec::new(),
     stood: vec![],
     close: false,
   };
@@ -579,6 +580,7 @@ fn racing(dir: &Path) -> (MachinePlacement, ReadyBench, PathBuf) {
     checkouts: Vec::new(),
     heads: Vec::new(),
     within: String::new(),
+    from: Vec::new(),
     stood: vec![],
     close: false,
   };

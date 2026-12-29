@@ -114,6 +114,12 @@ pub trait Placement {
     false
   }
 
+  /// Whether the paths a run's words name inside its checkout are written again for the copy it runs in, so
+  /// that a run naming them means the same elsewhere.
+  fn rewrites_paths(&self) -> bool {
+    false
+  }
+
   /// The exit code the run ended with where it ran elsewhere, or none where it runs here.
   fn place(&self, ask: &PlaceAsk<'_>) -> Option<u8>;
 

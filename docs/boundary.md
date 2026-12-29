@@ -98,7 +98,7 @@ bmo-testbed run [--narrow] [--adapter <name>] [--json] -- <command…>
 ### `placed`
 
 ```
-bmo-testbed placed [--setup] [--tied [--go]] [--database] [--checkout <path>…] [--dir <path>] -- <command…>
+bmo-testbed placed [--setup] [--tied [--go]] [--database] [--checkout <path>…] [--dir <path>] [--from <path>…] -- <command…>
 ```
 
 - The far side of a placed run (「Placement」): run in the bench by the placing machine over `ssh`.
@@ -115,6 +115,10 @@ bmo-testbed placed [--setup] [--tied [--go]] [--database] [--checkout <path>…]
   parts: the folder the caller was started in, from its checkout's top. The setup steps still run at the
   bench's top. Where the bench holds no such folder, nothing runs and the verb exits 2 on a line naming
   it.
+- **`--from` names a way the command spells the top of the caller's checkout.** In every word of the command
+  after its first, that path, where it is followed by the word's end, `/`, a space, a quote or a
+  separator, is written as the bench's top before the command starts. The placing machine gives one for
+  each such spelling among the words, and none where they hold none.
 - **It watches what it runs for silence** (`docs/testbed.md`, 「A holder whose command falls silent lets
   go」): the setup steps and the command pass their output on through pipes it counts, and are handed
   `BMO_TESTBED_HEARD`. A command that neither writes nor works for the bench's silence limit is ended
@@ -164,7 +168,8 @@ bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [-
   words. Its wait and run are then those a moved run has (「The environment」, `BMO_TESTBED_TIMES`). **`--database` hands the command the address of the suite's database server of the machine it runs
   on,** started there first, as `BMO_TEST_POSTGRES`; an address is never among the words. Where that server
   does not stand, the command is not started, the line says why and the verb exits 75.
-- A command or a `--env` value naming an absolute path, or a path under this machine's home, stays here.
+- Its command, its `--env` values and its `--dir` are judged for the paths they name (「Placement」): the step
+  stays here where one names what only this machine holds.
 - **`--program` names a program the machine running the command needs on its `PATH`,** given once each. Where
   this machine lacks one, the run goes to a placed machine that has every one, and where none takes it the step
   ends here as one missing a program (`docs/checks.md`, 「The static check」).
@@ -790,7 +795,8 @@ bmo-testbed cargo <cargo arguments…>
   holds them, and puts the lock back as it found it once Cargo ends (`docs/deploy.md`, 「The Cargo build
   directory」).
 - Placed first where the machine's placement sends it elsewhere (「Placement」) when its subcommand is
-  `test`, `check` or `clippy`, it holds no `--no-run` and no word names an absolute path, and it was
+  `test`, `check` or `clippy`, it holds no `--no-run` and no word names what only this machine holds
+  (「Placement」), and it was
   started outside a held turn, a deployment's or a whole run's unit and a placed machine: it then runs as
   the `cargo` verb of the testbed there, and its output and exit code are that run's.
 - Given a toolchain with a leading `+` and a subcommand whose program that toolchain may be installed
@@ -1696,6 +1702,13 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   (「The placed machine」) does not carry, so the bench would not hold the folder the command runs in. A
   run placed from any other folder runs in the same folder of the bench (`docs/testbed.md`, 「A run on another
   machine」), the `placed` verb's `--dir` and the endpoint's `directory` naming it.
+- **A Cargo command or a `step` naming what only this machine holds is never placed.** Its absolute paths may
+  name the top of the checkout it runs from, by any spelling that leads there, and what stands below it: the
+  command goes, and each such path is written there as the bench's own (「`placed`」). It stays here where a word
+  holds any other absolute path but a device's under `/dev/`, a path under this machine's home, a path that
+  leaves the checkout through `..` after its top, or a file below the top that git ignores, and where the line
+  of its `sh -c` does not read. A relative path is not judged. A `run` is not held by the paths it names; those
+  naming its checkout are written as the bench's too.
 - **A short `run` or Cargo command stays here under a placed machine's settings** while a short command's seat
   here takes it now: its kept runs on this machine show it to be short (`docs/testbed.md`, 「The lanes」), a
   seat is free with nobody waiting for one, this machine is not loaded and the run is no deployment's. The
@@ -2129,6 +2142,8 @@ here. Every other run keeps its own place.
   on a line and runs here.
 - **A stream that ends with no `result`** ends the run as not run, exit code 75.
 - **A deployment never asks the endpoint:** its gate and its build go to a placed machine alone.
+- **A Cargo command or a `step` naming an absolute path is not sent to the endpoint,** whose request names no
+  path to be written again there; a device's under `/dev/` is no such path.
 
 ### A run placed elsewhere stands here too
 

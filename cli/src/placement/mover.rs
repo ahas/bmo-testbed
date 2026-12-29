@@ -25,6 +25,7 @@ use bmo_testbed_core::turn::{
 
 use super::bench::{git, kept_outside_copy, place_in_checkout};
 use super::board::Board;
+use super::named_paths;
 use super::{
   Answered, BenchFor, LetGo, MachinePlacement, Ordered, PlacedMachines, Raced, ReadyBench, standing,
 };
@@ -438,6 +439,7 @@ impl MachinePlacement {
     match self.made_ready(&checkout, &commit, BenchFor::Run, &[], &[], true) {
       Ok(Some(bench)) => Some(ReadyBench {
         within: place_in_checkout(&ask.cwd),
+        from: named_paths::spellings(ask.command, &checkout),
         ..bench
       }),
       _ if self.let_go.raised() => None,

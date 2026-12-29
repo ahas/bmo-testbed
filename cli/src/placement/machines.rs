@@ -417,6 +417,10 @@ impl Placement for PlacedMachines {
     PlacementSettings::names_both(&self.order)
   }
 
+  fn rewrites_paths(&self) -> bool {
+    true
+  }
+
   fn moves_set(&self) -> bool {
     PlacementSettings::names_both(&self.combined_order) && self.moves()
   }

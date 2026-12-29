@@ -893,6 +893,57 @@ fn a_step_naming_a_path_of_this_machine_stays() {
   assert!(!lines.contains(" placed "), "{lines}");
 }
 
+// A Cargo command and a step naming their checkout by an absolute path go to the placed machine and read its
+// bench there; a manifest outside the checkout keeps the command here.
+#[test]
+fn a_command_naming_a_path_inside_its_checkout_goes_and_one_naming_a_path_outside_stays() {
+  let far = far_apart("printf '%s\\n' \"$*\" >> \"$BMO_DATA_DIR/lines\"");
+  let both = Both::new(["machine-2", &LANES.placed.here], &far);
+  let lines = || std::fs::read_to_string(both.dir.join("lines")).unwrap_or_default();
+  let check = |manifest: &Path| {
+    let manifest = manifest.to_string_lossy().into_owned();
+    let mut command =
+      testbed(&both.repo, &both.dir, &["cargo", "check", "--offline", "--manifest-path", &manifest]);
+
+    ran(with_toolchain(command.env("HOME", &both.dir)))
+  };
+
+  std::fs::create_dir_all(both.repo.join("src")).unwrap();
+  std::fs::write(
+    both.repo.join("Cargo.toml"),
+    "[package]\nname = \"small\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+  )
+  .unwrap();
+  std::fs::write(both.repo.join("src/lib.rs"), "").unwrap();
+
+  let outside = check(&both.dir.join("elsewhere/Cargo.toml"));
+
+  assert_eq!(outside.code, 101, "{}\n{}", outside.out, outside.err);
+  assert!(!lines().contains(" placed "), "{}", lines());
+
+  // That run's kept time would show the next one to be short, which stays here whatever it names.
+  std::fs::remove_dir_all(both.dir.join("testbed/turn-runs")).unwrap();
+
+  let inside = check(&both.repo.join("Cargo.toml"));
+  let bench = both.dir.join("bench/repo");
+
+  assert_eq!(inside.code, 0, "{}\n{}", inside.out, inside.err);
+  assert!(lines().contains(" placed "), "{}", inside.err);
+  assert!(inside.err.contains(&format!("({})", bench.display())), "{}", inside.err);
+
+  let line = format!("ls {}/testbed.toml >> \"$BMO_DATA_DIR/marker\"", both.repo.display());
+  let step = ran(
+    testbed(&both.repo, &both.dir, &["step", "--name=a-step", "--dir=.", "--", "sh", "-c", &line])
+      .env("HOME", &both.dir),
+  );
+
+  assert_eq!(step.code, 0, "{}\n{}", step.out, step.err);
+  assert_eq!(
+    std::fs::read_to_string(both.marker()).unwrap(),
+    format!("{}\n", bench.join("testbed.toml").display())
+  );
+}
+
 // Two machines, the first away: the run goes to the second, once. A bench there that others run in at another
 // state sends the run home where this machine stands in the order, and is laid over where nowhere else is left.
 #[test]

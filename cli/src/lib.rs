@@ -71,7 +71,9 @@ use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout, setup_lines};
 use bmo_testbed_suite::test_server::{handed_test_server, test_postgres, test_server_settled};
 
 use crate::classify::{TakesTurn, answer, heavy_command, holds_build};
-use crate::placement::{HttpPlacement, MachineState, Ordered, PlacedMachines, PlacementSettings};
+use crate::placement::{
+  HttpPlacement, MachineState, Ordered, PlacedMachines, PlacementSettings, named_paths,
+};
 use crate::recorded::{Recorded, command_run};
 use crate::words::{
   CargoArgs, CargoWord, ClassifyArgs, CountArgs, CrateTestsWord, DeleteLogArgs, DeployArgs, DeployWord,
@@ -341,6 +343,17 @@ fn placed(args: PlacedArgs) -> u8 {
     Ok(value) if value == PLACED_HERE => PLACED_HERE,
     _ => "1",
   };
+  // The words' paths into the caller's checkout are written as the bench's; the first word names the program.
+  let top = cwd.to_string_lossy();
+  let words: Vec<String> = args
+    .command
+    .iter()
+    .enumerate()
+    .map(|(at, word)| match at {
+      0 => word.clone(),
+      _ => named_paths::rewritten(word, &args.from, &top),
+    })
+    .collect();
   let handed = |command: &mut Command| {
     command.env(PLACED_VARIABLE, placed).env("PATH", &search_path);
 
@@ -395,7 +408,7 @@ fn placed(args: PlacedArgs) -> u8 {
     }
   }
 
-  let Some((program, rest)) = args.command.split_first() else {
+  let Some((program, rest)) = words.split_first() else {
     return REFUSED_EXIT_CODE;
   };
 
@@ -421,7 +434,7 @@ fn placed(args: PlacedArgs) -> u8 {
     command.env(GO_VARIABLE, go);
   }
 
-  watched(&mut command, &args.command.join(" "), silence)
+  watched(&mut command, &words.join(" "), silence)
     .map_or(NOT_RUN_EXIT_CODE, |(code, _)| u8::try_from(code).unwrap_or(1))
 }
 

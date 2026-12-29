@@ -121,6 +121,28 @@ fn a_run_placed_from_a_folder_runs_in_that_folder_there_and_one_from_an_ignored_
   assert!(!bench.join("build").exists());
 }
 
+// A command naming its checkout by an absolute path names the bench there, from whatever folder it moves to.
+#[test]
+fn a_placed_command_naming_its_checkout_by_an_absolute_path_writes_in_the_bench() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let ssh = dir.join("ssh");
+
+  install(SSH, &ssh);
+  settle_there(&dir, &ssh);
+  checkout(&repo, "testbed = 0\n");
+  std::fs::create_dir_all(repo.join("sub")).unwrap();
+  std::fs::write(repo.join("sub/kept"), "").unwrap();
+
+  let line = format!("cd sub && echo x > {}/where.txt", repo.display());
+  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", &line]);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(dir.join("bench/repo/where.txt").exists(), "{}", done.err);
+  assert!(!repo.join("where.txt").exists());
+}
+
 // "The copy carries what git itself sees in the tree": an untracked file a `!` line takes back reaches the
 // bench, a file deleted here is deleted there, an ignored file the bench already holds stays, and a file git
 // ignores by a name holding a wildcard is left out alone.
