@@ -1064,15 +1064,17 @@ impl Declaration {
 
 // The text read as `T`, a key that does not read refused naming where it stands.
 fn deserialize<T: DeserializeOwned>(file: &str, text: &str) -> Result<T, Refusal> {
-  serde_path_to_error::deserialize(toml::Deserializer::new(text)).map_err(|error| {
-    let table = error.path().to_string();
+  let refused = |table: String, error: &toml::de::Error| {
     let table = if table == "." { DECLARATION.refusal.top_level.clone() } else { table };
 
     Refusal(fill_marks(
       &DECLARATION.refusal.unreadable,
-      &[("file", file), ("table", &table), ("error", error.inner().message())],
+      &[("file", file), ("table", &table), ("error", error.message())],
     ))
-  })
+  };
+  let read = toml::Deserializer::parse(text).map_err(|error| refused(".".to_owned(), &error))?;
+
+  serde_path_to_error::deserialize(read).map_err(|error| refused(error.path().to_string(), error.inner()))
 }
 
 /// A checkout's root and the declaration standing there.

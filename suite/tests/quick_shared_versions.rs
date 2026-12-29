@@ -1,6 +1,6 @@
 //! The shared versions check (docs/checks.md, 「The quick checks」): a listed crate's entries are the shared
-//! line byte for byte or take the workspace's adding nothing but `optional`, a lock's registry packages on a
-//! snapshot's line stand at its version, an exception stands in for its crate, a stale one is named, a file
+//! line byte for byte or take the workspace's adding nothing but `optional`, a lock's registry packages
+//! stand at the snapshot's version of their line and one it names no line for is a fault, an exception stands in for its crate, a stale one is named, a file
 //! an exclude glob reaches is left unread, the shared versions are found through the machine's registry as
 //! the shared repository's main branch holds them, and the report holds every checkout to them.
 
@@ -23,7 +23,16 @@ const SHARED: &str = "[dependencies]\nrt = { version = \"1.4.0\", features = [\"
 const RT: &str = "rt = { version = \"1.4.0\", features = [\"net\", \"time\"] }";
 
 fn shared() -> Shared {
-  read_shared(SHARED).unwrap()
+  Shared {
+    repository: "shared-base".to_owned(),
+    ..read_shared(SHARED).unwrap()
+  }
+}
+
+fn unlisted(name: &str, found: &str) -> String {
+  format!(
+    "Cargo.lock: {name} {found} is of no crate and line the snapshot holds; where the manifests can ask for a line it holds, change them and run: bmo-testbed shared-versions take; to list it, borrow shared-base and run: bmo-testbed shared-versions move {name}@{found} --checkout <shared-base's checkout> --checkout <this checkout>"
+  )
 }
 
 fn lock(packages: &[(&str, &str)]) -> String {
@@ -76,13 +85,13 @@ fn a_workspace_writing_the_shared_line_and_crates_taking_it_pass() {
     ),
     (
       "Cargo.lock",
-      &lock(&[("rt", "1.4.0"), ("sys", "0.2.9"), ("rand", "0.8.5"), ("rand", "0.7.3")]),
+      &lock(&[("rt", "1.4.0"), ("sys", "0.2.9"), ("rand", "0.8.5"), ("rand", "0.9.2")]),
     ),
   ]);
   let held = hold(dir.path(), &shared(), &BTreeMap::new(), &[]);
 
   assert_eq!(said(&held), Vec::<String>::new());
-  assert_eq!(held.entries, 6);
+  assert_eq!(held.entries, 7);
 }
 
 // "an entry other than the shared line, or taking the workspace's and adding to it, is named with the
@@ -112,8 +121,8 @@ fn an_entry_other_than_the_line_or_adding_to_the_workspace_is_named_with_the_lin
   );
 }
 
-// "a locked package on the snapshot's line at another version is named with the command that moves it, and
-// one on another line or from no registry passes"
+// "a locked package on the snapshot's line at another version, or of a crate or line it does not name, is
+// named with the command that moves it, and one from no registry passes"
 #[test]
 fn a_locked_package_at_another_version_of_the_line_is_named_with_the_command_that_moves_it() {
   let path_crate = "[[package]]\nname = \"sys\"\nversion = \"0.2.1\"\n\n";
@@ -121,7 +130,7 @@ fn a_locked_package_at_another_version_of_the_line_is_named_with_the_command_tha
     "Cargo.lock",
     &format!(
       "version = 4\n\n{}{path_crate}",
-      lock(&[("sys", "0.2.8"), ("sys", "0.3.0"), ("rand", "0.9.1")])
+      lock(&[("sys", "0.2.8"), ("sys", "0.3.0"), ("rand", "0.9.1"), ("extra", "1.0.0")])
     ),
   )]);
   let held = hold(dir.path(), &shared(), &BTreeMap::new(), &[]);
@@ -129,11 +138,27 @@ fn a_locked_package_at_another_version_of_the_line_is_named_with_the_command_tha
   assert_eq!(
     said(&held),
     [
-      "Cargo.lock: sys 0.2.8 where the snapshot holds 0.2.9; run: bmo-testbed shared-versions take",
-      "Cargo.lock: rand 0.9.1 where the snapshot holds 0.9.2; run: bmo-testbed shared-versions take",
+      "Cargo.lock: sys 0.2.8 where the snapshot holds 0.2.9; run: bmo-testbed shared-versions take"
+        .to_owned(),
+      unlisted("sys", "0.3.0"),
+      "Cargo.lock: rand 0.9.1 where the snapshot holds 0.9.2; run: bmo-testbed shared-versions take"
+        .to_owned(),
+      unlisted("extra", "1.0.0"),
     ]
   );
   assert_eq!(held.entries, 2);
+}
+
+// "an exception naming the version of a crate or line the snapshot lacks lets the lock hold it"
+#[test]
+fn an_exception_lets_the_lock_hold_a_crate_or_line_the_snapshot_lacks() {
+  let dir = checkout(&[("Cargo.lock", &lock(&[("sys", "0.3.0"), ("extra", "1.0.0")]))]);
+  let exceptions = BTreeMap::from([
+    ("sys".to_owned(), except("a dependency pins it", None, &["0.3.0"])),
+    ("extra".to_owned(), except("only here", None, &["1.0.0"])),
+  ]);
+
+  assert_eq!(said(&hold(dir.path(), &shared(), &exceptions, &[])), Vec::<String>::new());
 }
 
 // "an exception stands in for its crate's line and lets the lock hold its versions"
@@ -170,13 +195,14 @@ fn an_exception_that_does_not_stand_is_named() {
     ("rt".to_owned(), except("why", Some(RT), &[])),
     ("web".to_owned(), except("why", Some("other = \"1\""), &[])),
     ("unlisted".to_owned(), except("why", None, &["1.0.0"])),
+    ("unwritten".to_owned(), except("why", Some("unwritten = \"1\""), &[])),
   ]);
 
   assert_eq!(
     said(&hold(dir.path(), &shared(), &exceptions, &[])),
     [
       "the exception for rt writes the shared line itself",
-      "the exception for unlisted is for a crate the shared versions list no line or version of",
+      "the exception for unwritten writes a line for a crate the shared versions list no line of",
       "the exception for web does not read as one line for web: other = \"1\"",
       "the exception for unlisted names 1.0.0, which no lock holds",
     ]

@@ -135,9 +135,12 @@ inherit_optional = "{name} = { workspace = true, optional = true }"
 inherit_keys = ["workspace", "optional"]
 # A locked crate: {lock}, the crate {name} at {found} where the snapshot holds {wanted}.
 locked = "{lock}: {name} {found} where the snapshot holds {wanted}; run: bmo-testbed shared-versions take"
+# A locked crate or line the snapshot does not name: {lock}, the crate {name} at {found}, and the
+# {repository} holding the shared versions.
+unlisted = "{lock}: {name} {found} is of no crate and line the snapshot holds; where the manifests can ask for a line it holds, change them and run: bmo-testbed shared-versions take; to list it, borrow {repository} and run: bmo-testbed shared-versions move {name}@{found} --checkout <{repository}'s checkout> --checkout <this checkout>"
 # An exception of the declaration that does not stand: the crate {name}, a {version} it names, {why} its
 # line does not read.
-not_listed = "the exception for {name} is for a crate the shared versions list no line or version of"
+not_listed = "the exception for {name} writes a line for a crate the shared versions list no line of"
 same_line = "the exception for {name} writes the shared line itself"
 not_locked = "the exception for {name} names {version}, which no lock holds"
 bad_line = "the exception for {name} does not read as one line for {name}: {why}"
@@ -150,6 +153,8 @@ report_lines = "lines {crates}"
 report_locked = "lock {versions}"
 report_version = "{name} {found}→{wanted}"
 report_others = "{count} other"
+report_unlisted = "unlisted {versions}"
+report_unlisted_version = "{name} {found}"
 report_joiner = "; "
 report_list_joiner = ", "
 report_unread = "{path}: {why}"

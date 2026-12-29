@@ -373,11 +373,13 @@
     crate, by its key or by the package it renames, is the file's line byte for byte after its key, its
     comments aside; an entry taken from the workspace adds nothing but `optional`. A fault names the
     manifest, the table and the crate, the entry as it reads and the line to write instead.
-  - **The lock:** every `Cargo.lock` the checkout tracks or holds new. A registry package whose name the
-    snapshot lists, on a semver line the snapshot names, stands at the snapshot's version; one on another
-    line passes. A package read from a path is no registry package and is not read, whatever version the
-    lock gives it. A fault names the lock, the crate, both versions and the `shared-versions take` that moves
-    it (`docs/boundary.md`, 「`shared-versions`」).
+  - **The lock:** every `Cargo.lock` the checkout tracks or holds new. Every registry package stands at the
+    version the snapshot holds of its semver line, and one whose crate or line the snapshot does not name is a
+    fault too. A package read from a path is no registry package and is not read, whatever version the lock
+    gives it. A version apart names the lock, the crate, both versions and the `shared-versions take` that
+    moves it. A crate or line the snapshot lacks names the lock, the crate, its version, the `take` that
+    serves where the requirement is brought to a line the snapshot holds, and the `shared-versions move` that
+    lists it from a checkout of the shared repository (`docs/boundary.md`, 「`shared-versions`」).
   - **The packages:** every `package.json` the checkout tracks or holds new, outside a `node_modules/` or a
     `fixtures/` folder, in each of its lists naming packages: `dependencies`, `devDependencies`,
     `peerDependencies`, `optionalDependencies`, `overrides` and `resolutions`. An entry naming a package the
@@ -401,13 +403,14 @@
     The file names no unit, so a package pinned there holds every checkout alike; a file pinning no package
     holds no package manifest.
   - **An exception** the declaration names for a crate (`docs/declaration.md`) holds the crate's entries to
-    the exception's line instead of the file's, and lets the lock hold the versions it names. One for a
-    crate the file does not list, whose line is the file's or does not read as one line for the crate, or
+    the exception's line instead of the file's, and lets the lock hold the versions it names, those of a
+    crate or line the snapshot lacks included. One writing a line for a crate the file lists no line of,
+    whose line is the file's or does not read as one line for the crate, or
     naming a version the lock does not hold, is named.
   - **`check shared-versions --report`** holds every checkout of the registry to the same file, each with
     the exceptions and the files left out its own declaration names, whether or not it enables the check,
     and changes nothing: a line per checkout naming the crates whose entries differ, the lock's versions
-    that differ, and for each pinned package the checkout names, the entries it writes for it beside the
+    that differ, those the snapshot does not list, and for each pinned package the checkout names, the entries it writes for it beside the
     pinned version and the pin's range; a line for each checkout whose declaration does not read; and a
     last line counting the checkouts that differ. It ends 1 where any checkout differs.
 - **`rules`:** the repository's own code rules hold, each a `[[check.rule]]` of its declaration

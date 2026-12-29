@@ -1,7 +1,7 @@
 //! The shared versions check (docs/checks.md, 「The quick checks」): every entry of the checkout's Cargo
 //! manifests that names a listed crate is the shared line byte for byte, or takes the workspace's adding
-//! nothing but `optional`, and every registry package of its locks on a semver line the snapshot names
-//! stands at the snapshot's version; an exception the declaration names stands in for the shared line or
+//! nothing but `optional`, and every registry package of its locks stands at the version the snapshot holds
+//! of its semver line, a crate or line it does not name being a fault; an exception the declaration names stands in for the shared line or
 //! version of its crate. Every entry of its package manifests naming a pinned package is the pinned release's
 //! (`shared_packages`). A file one of the declaration's `exclude` globs reaches is left unread. The shared
 //! versions are read from the checkout the machine's registry lists under the repository name the
@@ -53,6 +53,8 @@ fn words() -> &'static SharedVersionsWords {
 /// versions the snapshot locks each crate below them at, and the packages pinned to one release's file.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Shared {
+  /// The repository holding the file, where the file was found by its name.
+  pub repository: String,
   pub lines: BTreeMap<String, String>,
   pub snapshot: BTreeMap<String, Vec<Version>>,
   pub packages: BTreeMap<String, PackagePin>,
@@ -276,6 +278,10 @@ pub fn find_shared(repository: &str, env: &Env) -> Result<Shared, String> {
   let path = checkout.root.join(&words().file);
 
   read_shared(&text)
+    .map(|shared| Shared {
+      repository: repository.to_owned(),
+      ..shared
+    })
     .map_err(|why| fill_marks(&words().not_shared, &[("path", &path.to_string_lossy()), ("why", &why)]))
 }
 
@@ -340,6 +346,13 @@ pub enum Divergence {
     found: String,
     wanted: String,
   },
+  /// A lock's package of a crate or line the snapshot does not name.
+  Unlisted {
+    lock: String,
+    name: String,
+    found: String,
+    repository: String,
+  },
   /// An exception that does not stand, or a file that does not read.
   Other(String),
 }
@@ -375,6 +388,15 @@ impl Divergence {
       } => {
         fill_marks(&words.locked, &[("lock", lock), ("name", name), ("found", found), ("wanted", wanted)])
       }
+      Self::Unlisted {
+        lock,
+        name,
+        found,
+        repository,
+      } => fill_marks(
+        &words.unlisted,
+        &[("lock", lock), ("name", name), ("found", found), ("repository", repository)],
+      ),
       Self::Package {
         manifest,
         list,
@@ -525,11 +547,11 @@ pub(super) struct LockedPackage {
 }
 
 // The faults of one lock's registry packages against the snapshot, but where an exception names the
-// version; how many it read; and the versions of each crate it holds.
+// version; how many stand on a line it names; and the versions of each crate it holds.
 fn hold_lock(
   path: &str,
   lock: &Lock,
-  snapshot: &BTreeMap<String, Vec<Version>>,
+  shared: &Shared,
   exceptions: &BTreeMap<String, SharedException>,
   holds: &mut BTreeMap<String, BTreeSet<String>>,
 ) -> Held {
@@ -548,21 +570,29 @@ fn hold_lock(
 
     holds.entry(package.name.clone()).or_default().insert(package.version.clone());
 
-    let (Some(versions), Ok(version)) = (snapshot.get(&package.name), Version::parse(&package.version))
-    else {
-      continue;
-    };
-    let Some(wanted) = versions.iter().find(|one| line_of(one) == line_of(&version)) else {
+    let excepted = exceptions
+      .get(&package.name)
+      .is_some_and(|exception| exception.locked.contains(&package.version));
+    let version = Version::parse(&package.version).ok();
+    let wanted = version.as_ref().and_then(|version| {
+      shared.snapshot.get(&package.name)?.iter().find(|one| line_of(one) == line_of(version))
+    });
+    let Some(wanted) = wanted else {
+      if !excepted {
+        held.divergences.push(Divergence::Unlisted {
+          lock: path.to_owned(),
+          name: package.name.clone(),
+          found: package.version.clone(),
+          repository: shared.repository.clone(),
+        });
+      }
+
       continue;
     };
 
     held.entries += 1;
 
-    let excepted = exceptions
-      .get(&package.name)
-      .is_some_and(|exception| exception.locked.contains(&package.version));
-
-    if *wanted != version && !excepted {
+    if version.as_ref() != Some(wanted) && !excepted {
       held.divergences.push(Divergence::Locked {
         lock: path.to_owned(),
         name: package.name.clone(),
@@ -590,7 +620,7 @@ pub fn hold(
 
   for (name, exception) in exceptions {
     let Some(shared_line) = shared.lines.get(name) else {
-      if exception.line.is_some() || !shared.snapshot.contains_key(name) {
+      if exception.line.is_some() {
         held
           .divergences
           .push(Divergence::Other(fill_marks(&words.not_listed, &[("name", name)])));
@@ -638,7 +668,7 @@ pub fn hold(
 
   for lock in checkout_files_where(root, |path| file_name(path) == words.lock && reads(path)) {
     match toml::from_str::<Lock>(&read_text(root, &lock)) {
-      Ok(read) => add(hold_lock(&lock, &read, &shared.snapshot, exceptions, &mut holds), &mut held),
+      Ok(read) => add(hold_lock(&lock, &read, shared, exceptions, &mut holds), &mut held),
       Err(why) => held.divergences.push(unreadable(&words.not_lock, &lock, why.to_string())),
     }
   }
@@ -755,6 +785,7 @@ fn report_row(name: &str, held: &Held, shared: &Shared) -> String {
 
   let mut crates: Vec<&str> = Vec::new();
   let mut versions: Vec<String> = Vec::new();
+  let mut unlisted: Vec<String> = Vec::new();
   let mut others = 0;
 
   for divergence in &held.divergences {
@@ -773,6 +804,9 @@ fn report_row(name: &str, held: &Held, shared: &Shared) -> String {
         &words.report_version,
         &[("name", name), ("found", found), ("wanted", wanted)],
       )),
+      Divergence::Unlisted { name, found, .. } => {
+        unlisted.push(fill_marks(&words.report_unlisted_version, &[("name", name), ("found", found)]));
+      }
       Divergence::Package { .. } => {}
       Divergence::Other(_) => others += 1,
     }
@@ -783,6 +817,7 @@ fn report_row(name: &str, held: &Held, shared: &Shared) -> String {
   let parts: Vec<String> = [
     (!crates.is_empty()).then(|| fill_marks(&words.report_lines, &[("crates", &joined(&crates))])),
     (!versions.is_empty()).then(|| fill_marks(&words.report_locked, &[("versions", &joined(&versions))])),
+    (!unlisted.is_empty()).then(|| fill_marks(&words.report_unlisted, &[("versions", &joined(&unlisted))])),
     (others > 0).then(|| fill_marks(&words.report_others, &[("count", &others.to_string())])),
   ]
   .into_iter()

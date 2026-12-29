@@ -151,7 +151,7 @@ enables only with this table's `repository`.
 
 ### `[check.shared_versions.exceptions.<crate>]`: a crate this repository takes otherwise
 
-One table for each listed crate the repository genuinely needs at another version or feature set, the
+One table for each crate the repository genuinely needs at another version or feature set than the shared one, the
 variation standing in the repository that needs it. An exception naming neither a line nor a version, or
 with an empty reason, is refused.
 
@@ -159,7 +159,7 @@ with an empty reason, is refused.
 |---|---|---|---|
 | `reason` | string | required | Why the repository needs the crate otherwise, in English |
 | `line` | string | none | The line the manifests write for the crate instead of the shared one, whole, its key included |
-| `locked` | list of strings | `[]` | The versions of the crate the lock holds instead of the snapshot's |
+| `locked` | list of strings | `[]` | The versions of the crate the lock holds instead of the snapshot's, or where the snapshot lists none for it |
 
 ### `[[check.rule]]`: one code rule each, read off the files
 
