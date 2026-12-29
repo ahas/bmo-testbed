@@ -137,7 +137,7 @@ inherit_keys = ["workspace", "optional"]
 locked = "{lock}: {name} {found} where the snapshot holds {wanted}; run: bmo-testbed shared-versions take"
 # A locked crate or line the snapshot does not name: {lock}, the crate {name} at {found}, and the
 # {repository} holding the shared versions.
-unlisted = "{lock}: {name} {found} is of no crate and line the snapshot holds; where the manifests can ask for a line it holds, change them and run: bmo-testbed shared-versions take; to list it, borrow {repository} and run: bmo-testbed shared-versions move {name}@{found} --checkout <{repository}'s checkout> --checkout <this checkout>"
+unlisted = "{lock}: {name} {found} is of no crate and line the snapshot holds; where the manifests can ask for a line it holds, change them and run: bmo-testbed shared-versions take; to list it, borrow {repository} and run: bmo-testbed shared-versions move --checkout <{repository}'s checkout> --checkout <this checkout>"
 # An exception of the declaration that does not stand: the crate {name}, a {version} it names, {why} its
 # line does not read.
 not_listed = "the exception for {name} writes a line for a crate the shared versions list no line of"

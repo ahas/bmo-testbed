@@ -31,7 +31,7 @@ fn shared() -> Shared {
 
 fn unlisted(name: &str, found: &str) -> String {
   format!(
-    "Cargo.lock: {name} {found} is of no crate and line the snapshot holds; where the manifests can ask for a line it holds, change them and run: bmo-testbed shared-versions take; to list it, borrow shared-base and run: bmo-testbed shared-versions move {name}@{found} --checkout <shared-base's checkout> --checkout <this checkout>"
+    "Cargo.lock: {name} {found} is of no crate and line the snapshot holds; where the manifests can ask for a line it holds, change them and run: bmo-testbed shared-versions take; to list it, borrow shared-base and run: bmo-testbed shared-versions move --checkout <shared-base's checkout> --checkout <this checkout>"
   )
 }
 

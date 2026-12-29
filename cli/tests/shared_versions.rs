@@ -1,5 +1,5 @@
 //! `shared-versions` (docs/boundary.md, 「`shared-versions`」): the shared versions and the checkouts that hold
-//! them move to one table together, a checkout left out or one that does not resolve leaves every file as it
+//! them move to one table together, a move naming no crate lists the lines the given locks add, a checkout left out or one that does not resolve leaves every file as it
 //! was, and `take` keeps what a checkout's exception names.
 
 use std::path::{Path, PathBuf};
@@ -20,9 +20,10 @@ fn text(root: &Path, path: &str) -> String {
   std::fs::read_to_string(root.join(path)).unwrap()
 }
 
-// A local registry naming `sample-rt` at 1.0.0 and 1.1.0, which stands for crates.io below `root`.
+// A local registry standing for crates.io below `root`: `sample-rt` at 1.0.0, 1.1.0 and 2.0.0, and
+// `sample-old`, which asks for its 2.x line.
 fn registry(root: &Path) {
-  let index: String = ["1.0.0", "1.1.0"]
+  let index: String = ["1.0.0", "1.1.0", "2.0.0"]
     .iter()
     .map(|version| {
       format!(
@@ -33,6 +34,14 @@ fn registry(root: &Path) {
     .collect();
 
   put(root, &format!("registry/index/sa/mp/{CRATE}"), &index);
+  put(
+    root,
+    "registry/index/sa/mp/sample-old",
+    &format!(
+      "{{\"name\":\"sample-old\",\"vers\":\"1.0.0\",\"deps\":[{{\"name\":\"{CRATE}\",\"req\":\"^2\",\"features\":[],\"optional\":false,\"default_features\":true,\"target\":null,\"kind\":\"normal\"}}],\"cksum\":\"{}\",\"features\":{{}},\"yanked\":false}}\n",
+      "0".repeat(64)
+    ),
+  );
   put(
     root,
     "registry/index/sa/mp/sample-toml",
@@ -145,6 +154,33 @@ fn a_move_takes_the_table_and_every_checkout_to_one_version_a_copy_of_a_register
   assert!(table.starts_with("# The shared versions.\n"), "{table}");
   assert!(table.ends_with("[snapshot]\nsample-rt = \"1.1.0\"\n"), "{table}");
   assert!(locked(&root.join("app"), "1.0.0"));
+}
+
+#[test]
+fn a_move_naming_no_crate_lists_what_the_check_refused_and_leaves_the_shared_lines() {
+  let (_held, root) = scratch();
+  let shared = repository(&root, "shared", "", "");
+  let app = repository(&root, "app", "", "sample-old = \"1.0.0\"\n");
+  let check = || ran(&mut testbed(&app, &root.join("data"), &["check", "shared-versions"]));
+
+  register(&root, &["shared", "app"]);
+
+  let done = shared_versions(&root, &["move", "--checkout", "shared", "--checkout", "app"]);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+
+  let table = text(&shared, "shared-versions.toml");
+
+  assert!(table.contains("[dependencies]\nsample-rt = \"1.0.0\"\n"), "{table}");
+  assert!(table.contains("sample-old = \"1.0.0\""), "{table}");
+  assert!(table.contains("sample-rt = [\"1.0.0\", \"2.0.0\"]"), "{table}");
+  assert!(text(&app, "Cargo.toml").contains("sample-rt = \"1.0.0\""));
+
+  git(&shared, &["commit", "-qam", "listed"]);
+
+  let checked = check();
+
+  assert_eq!(checked.code, 0, "{}\n{}", checked.out, checked.err);
 }
 
 #[test]
