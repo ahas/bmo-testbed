@@ -302,6 +302,9 @@ lock = "setup-{folder}-{hash}.lock"
 # directory」): {why} what a call came to, {code} and {said} Cargo's exit and its last line, {count} units of
 # {target} the target folder, {megabytes} what their removal freed, {command} the program.
 [cargo]
+# The name the turn of the build of a checkout's own binary is taken under, so its kept waits and peaks stand
+# apart from those of a `cargo build` typed by hand.
+own_build_turn = "cargo own-build"
 not_removed = "cargo: superseded units not removed: {why}"
 unasked = "asking Cargo what the build stood on ended with exit {code}: {said}"
 # The exit of a Cargo that ended on a signal.

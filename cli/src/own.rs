@@ -1,6 +1,6 @@
 //! A checkout of the testbed runs its own (docs/boundary.md, 「The binary」): `suite`, `check` and `template`
 //! run by any other `bmo-testbed` inside a checkout of this repository hand the same words in the checkout's
-//! root to that checkout's own binary, built through the Cargo verb, in the machine's turn like any build,
+//! root to that checkout's own binary, built as the Cargo verb builds, in a turn of the own builds' line,
 //! where it does not stand built from the source as it is, so the code that checks a change is the code the
 //! change carries.
 
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::declaration::root_of;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::verbs::VERBS;
-use bmo_testbed_suite::cargo::{run_cargo, stands_built};
+use bmo_testbed_suite::cargo::{run_own_build, stands_built};
 use bmo_testbed_suite::crates::checkout_target_dir;
 
 use crate::words::BINARY;
@@ -80,7 +80,7 @@ pub fn run_own(unbuilt: impl Fn(u8) -> String) {
   let words: Vec<String> = BUILD_WORDS.iter().map(|word| (*word).to_owned()).collect();
 
   if !(own.is_file() && stands_built(&root, &words)) {
-    let built = run_cargo(&root, &words);
+    let built = run_own_build(&root, &words);
 
     if built != 0 {
       eprintln!("{}", unbuilt(built));

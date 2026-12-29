@@ -18,7 +18,9 @@ use crate::memory::{CGROUP_ROOT, machine_available_bytes, proc_number};
 use crate::over_line::{moved_into, wide_full};
 use crate::policy::lanes::LANES;
 use crate::queue::{QueueTicket, queue_tickets, reword_ticket};
-use crate::turn::{Env, Lane, Line, TurnEntry, descendants_of, lane_seats_held, lines, seat_free_bytes};
+use crate::turn::{
+  Env, Lane, Line, OWN_LINE, TurnEntry, descendants_of, lane_seats_held, lines, seat_free_bytes,
+};
 
 /// The file keeping the last peaks of one command in one folder of a repository, whatever checkout it ran in.
 #[derive(Debug)]
@@ -236,6 +238,8 @@ pub struct Readings {
   pub floor: u64,
   /// The caller is a deployment's.
   pub front: bool,
+  /// The caller builds a checkout's own binary, which needs what its runs took rather than the floor at least.
+  pub own_build: bool,
   /// Another lane's first waiter asked ahead of this one and has a seat free there.
   pub yields: bool,
   /// A command holds a seat, in any lane.
@@ -291,7 +295,10 @@ pub fn judge(readings: &Readings) -> Verdict {
     return Verdict::Thrashing { percent };
   }
 
-  let needed = readings.expected.unwrap_or(0).max(readings.floor);
+  let needed = match readings.expected {
+    Some(expected) if readings.own_build => expected,
+    expected => expected.unwrap_or(0).max(readings.floor),
+  };
 
   // A measured short command ends in seconds, long before the running large ones take what they still have
   // to, so it starts beside them where it and the floor fit in what the other short ones leave.
@@ -374,7 +381,7 @@ pub fn short_still_to_take(processes: &[(Vec<Seated>, u64)], floor: u64) -> u64 
   })
 }
 
-/// Whether a short command gives way to a waiter ahead of it, `front` and `expected` that waiter's own: only
+/// Whether a short command, or an own build, gives way to a waiter ahead of it, `front` and `expected` that waiter's own: only
 /// where the waiter would start on `readings` were no short command running among `processes`.
 pub fn short_gives_way(
   front: bool,
@@ -385,6 +392,7 @@ pub fn short_gives_way(
   let others = running(processes, readings.floor, true);
   let theirs = Readings {
     front,
+    own_build: false,
     yields: false,
     held: others.held,
     available: readings.available.map(|bytes| bytes.saturating_add(others.given_back)),
@@ -404,6 +412,7 @@ pub(crate) struct Caller<'a> {
   pub lane: Lane,
   pub path: Option<&'a Path>,
   pub entry: &'a TurnEntry,
+  pub own_build: bool,
 }
 
 // Where a waiter stands among all of them: a deployment ahead of one standing next, that one ahead of the
@@ -431,6 +440,7 @@ impl Caller<'_> {
     let mut readings = Readings {
       floor,
       front: self.entry.front,
+      own_build: self.own_build,
       yields: false,
       held: false,
       pressure: None,
@@ -439,7 +449,11 @@ impl Caller<'_> {
       expected: self.entry.expected_bytes,
       short_remaining: None,
     };
-    let wide = self.lane == Lane::Wide && !self.entry.short && !self.entry.front && self.path.is_none();
+    let wide = self.lane == Lane::Wide
+      && !self.entry.short
+      && !self.own_build
+      && !self.entry.front
+      && self.path.is_none();
 
     // Ahead of the memory rules, which may be turned off.
     if wide && wide_full(self.env) {
@@ -459,7 +473,13 @@ impl Caller<'_> {
       None => lines(self.env),
     };
     // A short command's own line stands after every lane's.
-    let own = if self.entry.short { Lane::ALL.len() } else { self.lane as usize };
+    let own = if self.entry.short {
+      Lane::ALL.len()
+    } else if self.own_build {
+      OWN_LINE
+    } else {
+      self.lane as usize
+    };
     let mine = place(self.entry.front, self.entry.next, self.entry.asked, self.entry.pid, own);
     let mut seated: BTreeMap<i64, Vec<Seated>> = BTreeMap::new();
     let mut ahead: Option<(Place, TurnEntry)> = None;
@@ -485,10 +505,11 @@ impl Caller<'_> {
     readings.available = machine_available_bytes();
     readings.remaining = all.remaining;
     readings.short_remaining = self.entry.short.then(|| short_still_to_take(&processes, floor));
-    // A short command gives way only to a waiter that would start were no short command running; every
-    // other caller to any waiter ahead.
+    // A short command and an own build give way only to a waiter that would start were no short command
+    // running; every other caller to any waiter ahead.
     readings.yields = ahead.is_some_and(|(_, waiter)| {
-      !self.entry.short || short_gives_way(waiter.front, waiter.expected_bytes, &readings, &processes)
+      !(self.entry.short || self.own_build)
+        || short_gives_way(waiter.front, waiter.expected_bytes, &readings, &processes)
     });
 
     judge(&readings)

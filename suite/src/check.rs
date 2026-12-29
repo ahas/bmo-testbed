@@ -1709,6 +1709,7 @@ pub fn run_step(root: &Path, step: &Step, stop: &Stop) -> TimedRun {
     invocation: Some(Invocation {
       words: step.step.command.clone(),
       dir: dir.clone(),
+      own_build: false,
     }),
     lane: Lane::Wide,
     say: &|line| eprintln!("{line}"),

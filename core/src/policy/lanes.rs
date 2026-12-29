@@ -9,6 +9,7 @@ pub struct LaneWords {
   pub wide: String,
   pub narrow: String,
   pub short: String,
+  pub own: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -43,6 +44,12 @@ pub struct Numbers {
   pub calm_percent: u64,
   pub calm_seats: usize,
   pub hold_minutes: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnBuildNumbers {
+  pub seats: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -333,6 +340,7 @@ pub struct MemoryWords {
 pub struct Lanes {
   pub lanes: LaneWords,
   pub numbers: Numbers,
+  pub own_builds: OwnBuildNumbers,
   pub connection: ConnectionNumbers,
   pub memory_limits: MemoryLimitNumbers,
   pub memory_gate: MemoryGateNumbers,

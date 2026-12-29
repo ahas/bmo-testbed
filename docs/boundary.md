@@ -35,7 +35,8 @@ release. The version rules at the end are over this document.
   the directory they were given in named in `BMO_TESTBED_CALLED_FROM`, so the code that checks a change
   is the code the change carries. Cargo is first asked, in no turn, whether the binary stands built from
   the source as it is (`docs/deploy.md`, 「The Cargo build directory」); only where it does not is it
-  built through the Cargo verb, in the wide lane. A checkout whose binary does not build ends with a
+  built as the Cargo verb builds, in the line of the own builds (`docs/testbed.md`, 「The lanes」), its turn
+  named `cargo own-build`. A checkout whose binary does not build ends with a
   failed verdict saying nothing was tested.
 - **The ceiling is 30,000 characters.** A verb that would answer with more cuts to whole items and says
   in one line how many of the things asked for are in the answer, how many are not, and how to ask for
@@ -1125,7 +1126,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_NAMES_LIST` | the `names` quick check | A TOML file of the names no file of a checkout may hold (`docs/checks.md`, 「The quick checks」); unset, the check passes and says the names were not checked |
 | `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs, the record, the commands' memory peaks, each test file's kept runs under `file-runs/` and the time reports being written under `reports/`, the place each checkout keeps in line under `places/`, the consumer check's passes and what stays broken of the compile cache under `testbed/`, locks under `locks/`, the data backup's, the dedupe's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
 | `TMPDIR` | the turn | Where the lane locks stand. Default `/tmp` |
-| `BMO_TESTBED_LOCK` | the turn | Another first wide seat's lock, the further seats, the narrow lane's, the short commands' and that of the short commands past their time (`-over.lock`) beside it |
+| `BMO_TESTBED_LOCK` | the turn | Another first wide seat's lock, the further seats, the narrow lane's, the short commands', that of the short commands past their time (`-over.lock`) and that of the own binary's builds (`-own.lock`) beside it |
 | `BMO_TESTBED_SEATS` | the turn | The wide lane's seats, over the lane policy's; anything that is not a positive whole number means the policy's |
 | `BMO_TESTBED_SEAT_FREE_GB` | the turn | The gigabytes of memory a command beside a running one needs at least, and one never measured is taken to use, over the lane policy's; `0` turns the memory gate off; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_LOADED_PERCENT` | the placement, `status --free` | The share of the machine's threads, in percent, at or above which its load figure, the larger of the last-minute and last-five-minute averages, makes it loaded, over the lane policy's; anything that is not a whole number of 0 or more means the policy's |

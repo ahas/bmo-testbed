@@ -27,8 +27,8 @@ use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
   Env, FRONT_VARIABLE, HELD_VARIABLE, Lane, OVERRUN_VARIABLE, Race, SEAT_FREE_VARIABLE, SEATS_VARIABLE,
   Seats, Side, TestbedTurn, TurnAsk, TurnEntry, WaitReason, lane_width, lock_path, over_lock_path,
-  read_lane, read_queue, seat_paths, short_lock_path, take_lane_turn, take_turn, take_turn_moving,
-  take_turn_until,
+  own_lock_path, read_lane, read_queue, seat_paths, short_lock_path, take_lane_turn, take_turn,
+  take_turn_moving, take_turn_until,
 };
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
@@ -807,6 +807,57 @@ fn command_aside(lock: &Path, env: &Env, checkout: &str, command: &'static str) 
   std::thread::spawn(move || take_turn(&of_command(&lock, env, &checkout, command)))
 }
 
+// A turn of the build of the checkout's own binary over the machine's own lines, asked for on its own thread.
+fn own_build_aside(lock: &Path, env: &Env, checkout: &str) -> JoinHandle<TestbedTurn> {
+  let (lock, env, checkout) = (lock.to_path_buf(), env.clone(), checkout.to_owned());
+
+  std::thread::spawn(move || {
+    take_turn(&TurnAsk {
+      invocation: Some(Invocation {
+        words: vec!["cargo".to_owned(), "build".to_owned()],
+        dir: PathBuf::from(&checkout),
+        own_build: true,
+      }),
+      ..of_command(&lock, env, &checkout, "cargo own-build")
+    })
+  })
+}
+
+#[test]
+fn own_builds_have_seats_of_their_own_while_the_wide_lane_is_full_and_waited_for() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let env = machine(&lock, 1);
+  let checkout = repository(dir.path());
+  let wide = take_turn(&ask(&lock, env.clone()));
+  let waiter = aside(&lock, env.clone());
+
+  until("the waiter's ticket", || queue_tickets(&lock).len() == 2);
+
+  let builds = [own_build_aside(&lock, &env, &checkout), own_build_aside(&lock, &env, &checkout)];
+
+  until("both own builds' turns", || builds.iter().all(JoinHandle::is_finished));
+
+  let builds = builds.map(|build| build.join().unwrap());
+  let third = own_build_aside(&lock, &env, &checkout);
+
+  until("the third's ticket", || queue_tickets(&own_lock_path(&env)).len() == 3);
+  a_while();
+
+  assert!(!third.is_finished(), "two seats");
+  assert!(read_queue(&short_lock_path(&env)).holders.is_empty());
+
+  let lane = read_lane(&env, Lane::Wide);
+
+  // The waiters are this process's, which holds a seat, so the lane leaves them out.
+  assert_eq!(lane.holders.len(), 3, "the wide holder and both own builds");
+
+  drop(builds);
+  assert!(third.join().unwrap().had());
+  drop(wide);
+  assert!(waiter.join().unwrap().had());
+}
+
 #[test]
 fn a_short_command_has_a_seat_at_once_while_the_wide_lane_is_full_and_waited_for() {
   let dir = tempfile::tempdir().unwrap();
@@ -847,6 +898,7 @@ fn of_files(lock: &Path, env: &Env, checkout: &str, words: &[&str]) -> TurnAsk<'
     invocation: Some(Invocation {
       words: words.clone(),
       dir: PathBuf::from(checkout),
+      own_build: false,
     }),
     ..of_command(lock, env.clone(), checkout, &words.join(" "))
   }

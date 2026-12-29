@@ -7,6 +7,7 @@
 wide = "the machine's turn"
 narrow = "the narrow lane's turn"
 short = "a short command's seat"
+own = "its own build's seat"
 
 # The turn's and the run's own numbers (docs/testbed.md, 「The turn」 and 「The result」).
 [numbers]
@@ -141,6 +142,11 @@ short = "{needed} GB needed and {available} GB available"
 thrashing = "memory pressure {percent}%"
 group = "{unit}, {memory} GB and {swap} GB swapped, its largest program {program} (pid {pid})"
 unread = "no group that could be read"
+
+# The builds of a checkout's own testbed binary stand in a line of their own beside the lanes (docs/testbed.md,
+# 「The lanes」): two seats, so a burst of them never takes memory all at once.
+[own_builds]
+seats = 2
 
 # What keeps a command short: the seats of its own such commands run in, and the longest one of its kept runs
 # may have run, in seconds, a type check's runs having seconds of their own, and the most memory one may have

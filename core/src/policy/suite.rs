@@ -216,6 +216,7 @@ pub struct SetupWords {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CargoWords {
+  pub own_build_turn: String,
   pub not_removed: String,
   pub unasked: String,
   pub no_code: String,

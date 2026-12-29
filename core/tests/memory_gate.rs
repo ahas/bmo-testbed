@@ -15,6 +15,7 @@ use bmo_testbed_core::memory_held::{Holder, Stall, holders};
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::own_process_mark;
 use bmo_testbed_core::queue::{QueueTicket, now_ms, queue_tickets};
+use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::turn::{
   Env, Lane, OVERRUN_VARIABLE, SEAT_FREE_VARIABLE, SEATS_VARIABLE, TestbedTurn, TurnAsk, TurnEntry,
   over_lock_path, read_queue, take_turn,
@@ -216,6 +217,7 @@ fn calm() -> Readings {
   Readings {
     floor: 4 * GB,
     front: false,
+    own_build: false,
     yields: false,
     held: true,
     pressure: Some(0.0),
@@ -258,6 +260,43 @@ fn a_measured_short_command_starts_where_it_and_the_floor_fit_beside_the_other_s
   ] {
     assert!(matches!(judge(&unchanged), Verdict::Short { .. }), "{unchanged:?}");
   }
+}
+
+#[test]
+fn an_own_build_needs_only_what_its_runs_took() {
+  let tight = Readings {
+    available: Some(10 * GB),
+    expected: Some(GB),
+    ..calm()
+  };
+  let own = Readings {
+    own_build: true,
+    ..tight
+  };
+
+  assert_eq!(judge(&own), Verdict::Start);
+  assert!(matches!(judge(&tight), Verdict::Short { needed, .. } if needed == 4 * GB));
+  assert!(matches!(
+    judge(&Readings {
+      expected: Some(3 * GB),
+      ..own
+    }),
+    Verdict::Short { .. }
+  ));
+  assert!(matches!(
+    judge(&Readings {
+      expected: None,
+      ..own
+    }),
+    Verdict::Short { needed, .. } if needed == 4 * GB
+  ));
+  assert!(matches!(
+    judge(&Readings {
+      pressure: Some(LANES.memory_gate.thrashing_percent as f64),
+      ..own
+    }),
+    Verdict::Thrashing { .. }
+  ));
 }
 
 #[test]
@@ -462,15 +501,45 @@ impl Lines {
     })
   }
 
+  // The build of the checkout's own binary, its one kept peak a byte.
+  fn take_own_build(&self) -> JoinHandle<TestbedTurn> {
+    let (env, checkout) = (self.env.clone(), self.checkout.clone());
+
+    PeakRecord::of(&env, &checkout, "own").unwrap().keep(1);
+
+    std::thread::spawn(move || {
+      take_turn(&TurnAsk {
+        command: "own".to_owned(),
+        invocation: Some(Invocation {
+          words: vec!["cargo".to_owned(), "build".to_owned()],
+          dir: PathBuf::from(&checkout),
+          own_build: true,
+        }),
+        lane: Lane::Wide,
+        say: &|_| {},
+        path: None,
+        env,
+        checkout,
+        poll: Some(Duration::from_millis(5)),
+        notice_seconds: Some(0.05),
+      })
+    })
+  }
+
   // A waiter of the wide lane who asked a second ago and whose command no machine has the memory for.
   fn stand_large_waiter(&self) -> PathBuf {
+    self.stand_waiter(1 << 62)
+  }
+
+  // A waiter of the wide lane who asked a second ago, its command expected to take `bytes`.
+  fn stand_waiter(&self, bytes: u64) -> PathBuf {
     let me = i64::from(std::process::id());
     let asked = now_ms() - 1000;
     let entry = TurnEntry {
       pid: me,
       asked,
       process_start: own_process_mark(),
-      expected_bytes: Some(1 << 62),
+      expected_bytes: Some(bytes),
       why: None,
       ..TurnEntry::default()
     };
@@ -483,6 +552,7 @@ impl Lines {
   }
 }
 
+#[track_caller]
 fn had_soon(turn: JoinHandle<TestbedTurn>) -> TestbedTurn {
   let began = Instant::now();
 
@@ -541,6 +611,39 @@ fn a_short_command_gives_way_to_a_large_waiter_that_only_the_short_ones_keep_out
   std::fs::remove_file(ticket).unwrap();
 
   assert!(had_soon(next).had());
+}
+
+#[test]
+fn an_own_build_starts_on_less_than_the_floor_and_gives_way_only_to_a_waiter_that_could_start() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut lines = Lines::in_dir(dir.path());
+  // Measured, so it is not taken to use the floor.
+  PeakRecord::of(&lines.env, &lines.checkout, "wide").unwrap().keep(1);
+
+  let wide = had_soon(lines.take("wide"));
+  let large = lines.stand_large_waiter();
+
+  // Past a large waiter that memory keeps in place.
+  drop(had_soon(lines.take_own_build()));
+  std::fs::remove_file(large).unwrap();
+
+  let able = lines.stand_waiter(1);
+  let build = lines.take_own_build();
+
+  std::thread::sleep(Duration::from_millis(200));
+  assert!(!build.is_finished(), "the waiter ahead could start");
+  std::fs::remove_file(able).unwrap();
+  drop(had_soon(build));
+
+  // A floor no machine has.
+  lines.env.insert(SEAT_FREE_VARIABLE.to_owned(), (1u64 << 30).to_string());
+
+  let other = lines.take("other");
+
+  drop(had_soon(lines.take_own_build()));
+  assert!(!other.is_finished(), "every other command needs the floor");
+  drop(wide);
+  assert!(had_soon(other).had());
 }
 
 fn group(root: &Path, name: &str, files: &[(&str, &str)]) {

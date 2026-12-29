@@ -16,6 +16,8 @@ use crate::turn_runs::TurnRuns;
 pub struct Invocation {
   pub words: Vec<String>,
   pub dir: PathBuf,
+  /// The words build a checkout's own testbed binary, which stands in a line of its own.
+  pub own_build: bool,
 }
 
 /// What a command is expected to be before it runs.

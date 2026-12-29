@@ -343,6 +343,16 @@ pub fn run_cargo(root: &Path, args: &[String]) -> u8 {
 /// Cargo as `run_cargo` runs it, a compiling command's turn under `race`: nothing run and `NOT_RUN_EXIT_CODE`
 /// answered where the race goes to the other side.
 pub fn run_cargo_moving(root: &Path, args: &[String], race: &Race) -> u8 {
+  run_named(root, args, race, turn_name(args), false)
+}
+
+/// The build `args` of the checkout's own testbed binary as `run_cargo` runs it, its turn under a name of its
+/// own and in the line of the own builds (docs/testbed.md, 「The lanes」).
+pub fn run_own_build(root: &Path, args: &[String]) -> u8 {
+  run_named(root, args, &Race::default(), SUITE.cargo.own_build_turn.clone(), true)
+}
+
+fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build: bool) -> u8 {
   provide_named_component(args, &mut |line| eprintln!("{line}"));
 
   let invocation = cargo_invocation(root, args);
@@ -409,17 +419,13 @@ pub fn run_cargo_moving(root: &Path, args: &[String], race: &Race) -> u8 {
   }
 
   let mut start_in = |turn: &TestbedTurn| start(Some(turn));
-  let mut hands = MachineHands::new(
-    turn_name(args),
-    Lane::Wide,
-    root.to_string_lossy().into_owned(),
-    env.clone(),
-    &mut start_in,
-  );
+  let mut hands =
+    MachineHands::new(name, Lane::Wide, root.to_string_lossy().into_owned(), env.clone(), &mut start_in);
 
   hands.invocation = Some(Invocation {
     words: std::iter::once("cargo".to_owned()).chain(args.iter().cloned()).collect(),
     dir: root.to_path_buf(),
+    own_build,
   });
   hands.race = race.clone();
   run_in_turn(&mut hands, &MemoryLimits::default(), &mut || {

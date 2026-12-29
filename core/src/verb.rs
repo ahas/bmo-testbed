@@ -325,6 +325,7 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
       invocation: Some(Invocation {
         words: words.command.clone(),
         dir: cwd.clone(),
+        own_build: false,
       }),
       lane: words.lane(),
       say: &say,

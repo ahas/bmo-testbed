@@ -3,8 +3,8 @@
 //! behind them in the order they asked, a caller at the front ahead of them and a caller standing next
 //! between the two. The wide lane is the machine's whole width shared by a few seats; the narrow lane runs
 //! beside it, a quarter of it shared by seats of its own; a command its kept runs show to be short stands in
-//! a line of its own with seats of its own, whichever lane it asks for. A command beside a running one takes its seat only
-//! while the machine has the memory for it.
+//! a line of its own with seats of its own, whichever lane it asks for; so does the build of a checkout's own
+//! testbed binary. A command beside a running one takes its seat only while the machine has the memory for it.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -144,6 +144,11 @@ pub fn over_lock_path(env: &Env) -> PathBuf {
   beside(&lock_path(env, Lane::Wide), "-over.lock")
 }
 
+/// The lock of the first seat of the builds of a checkout's own binary, beside the wide lane's.
+pub fn own_lock_path(env: &Env) -> PathBuf {
+  beside(&lock_path(env, Lane::Wide), "-own.lock")
+}
+
 // The lock standing beside `path` whose name ends in `ending` in place of `.lock`.
 fn beside(path: &Path, ending: &str) -> PathBuf {
   let text = path.to_string_lossy();
@@ -159,8 +164,11 @@ pub(crate) struct Line {
   pub short: bool,
 }
 
-/// Every line of the machine's turn: the lanes', the short commands', then that of the short commands past
-/// their time.
+/// Where `lines` holds the line of the own binary's builds.
+pub(crate) const OWN_LINE: usize = Lane::ALL.len() + 2;
+
+/// Every line of the machine's turn: the lanes', the short commands', that of the short commands past their
+/// time, then the own binary builds'.
 pub(crate) fn lines(env: &Env) -> Vec<Line> {
   Lane::ALL
     .map(|lane| Line {
@@ -178,6 +186,11 @@ pub(crate) fn lines(env: &Env) -> Vec<Line> {
       Line {
         path: over_lock_path(env),
         seats: LANES.short_runs.over_seats,
+        short: false,
+      },
+      Line {
+        path: own_lock_path(env),
+        seats: LANES.own_builds.seats,
         short: false,
       },
     ])
@@ -507,12 +520,17 @@ pub fn read_queue(path: &Path) -> TestbedQueue {
   TestbedQueue { holders, waiting }
 }
 
-/// A lane as its readers see it: its own line, and for the wide lane the short commands' holders and waiters
-/// after its own, those past their time last.
+/// A lane as its readers see it: its own line, and for the wide lane the holders and waiters of the own
+/// binary's builds and of the short commands after its own, those past their time last.
 pub fn read_lane(env: &Env, lane: Lane) -> TestbedQueue {
   let mut queue = read_queue(&lock_path(env, lane));
 
   if lane == Lane::Wide {
+    let own = read_queue(&own_lock_path(env));
+
+    queue.holders.extend(own.holders);
+    queue.waiting.extend(own.waiting);
+
     let short = read_queue(&short_lock_path(env));
 
     queue.holders.extend(short.holders);
@@ -525,13 +543,13 @@ pub fn read_lane(env: &Env, lane: Lane) -> TestbedQueue {
 }
 
 // Whether the caller named in `BMO_TESTBED_HELD` holds a seat of a line other than the lane `asked`: the other
-// lane's, or a short command's.
+// lane's, a short command's, or an own binary build's.
 fn held_in_another_lane(asked: Lane, env: &Env) -> bool {
   Lane::ALL
     .into_iter()
     .filter(|lane| *lane != asked)
     .map(|lane| lock_path(env, lane))
-    .chain([short_lock_path(env), over_lock_path(env)])
+    .chain([short_lock_path(env), over_lock_path(env), own_lock_path(env)])
     .any(|path| seats_held_by_caller(&standing_seats(&path), env) > 0)
 }
 
@@ -799,7 +817,7 @@ fn memory_words(verdict: Verdict) -> String {
   }
 }
 
-fn waiting_line(ask: &TurnAsk<'_>, short: bool, queue: &TestbedQueue, waited: f64) -> String {
+fn waiting_line(ask: &TurnAsk<'_>, lane: &str, queue: &TestbedQueue, waited: f64) -> String {
   let me = i64::from(std::process::id());
   let ahead = queue.waiting.iter().position(|entry| entry.pid == me).unwrap_or(queue.waiting.len());
   let holder = holders_words(&queue.holders, &LANES.waiting.nobody);
@@ -808,7 +826,7 @@ fn waiting_line(ask: &TurnAsk<'_>, short: bool, queue: &TestbedQueue, waited: f6
     &LANES.waiting.line,
     &[
       ("command", &ask.command),
-      ("lane", if short { &LANES.lanes.short } else { ask.lane.words() }),
+      ("lane", lane),
       ("seconds", &waited.round().to_string()),
       ("ahead", &ahead.to_string()),
       ("holder", &holder),
@@ -904,7 +922,9 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   let notice = ask.notice_seconds.unwrap_or(LANES.numbers.notice_seconds as f64);
   let me = i64::from(std::process::id());
   let key = CommandKey::of(env, &ask.checkout, &ask.command);
-  let may_be_short = may_be_short && !front;
+  // A turn handed a lock of its own knows that lock alone, so it has no line of its own to stand in.
+  let own_build = ask.path.is_none() && !front && ask.invocation.as_ref().is_some_and(|one| one.own_build);
+  let may_be_short = may_be_short && !front && !own_build;
   let invocation = ask.invocation.as_ref().filter(|_| may_be_short);
   let expected = key.as_ref().map(|key| expectation(env, ask.lane, key, &ask.command, invocation));
   let short = may_be_short && expected.is_some_and(|expected| expected.short);
@@ -914,6 +934,11 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   let (line_path, line_seats, deployment_seat) = if short {
     let path = short_lock_path(env);
     let seats = seat_paths(&path, LANES.short_runs.seats);
+
+    (path, seats, None)
+  } else if own_build {
+    let path = own_lock_path(env);
+    let seats = seat_paths(&path, LANES.own_builds.seats);
 
     (path, seats, None)
   } else {
@@ -957,6 +982,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     lane: ask.lane,
     path: ask.path.as_deref(),
     entry: &entry,
+    own_build,
   };
   let stall = data_root_of(env).ok().map(|root| Stall::of(&root));
   let telling = Cell::new(Telling::default());
@@ -1025,12 +1051,19 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
       end_overdue_holders(&line_seats, hold);
 
       // A command that ran past a short one's time keeps a wide waiter out as a wide holder does.
-      if !short && ask.lane == Lane::Wide && ask.path.is_none() {
+      if !short && !own_build && ask.lane == Lane::Wide && ask.path.is_none() {
         end_overdue_holders(&seat_paths(&over_lock_path(env), LANES.short_runs.over_seats), hold);
       }
     }
 
-    let line = waiting_line(ask, short, &read_queue(&line_path), (now - arrived) as f64 / 1000.0);
+    let lane = if short {
+      &LANES.lanes.short
+    } else if own_build {
+      &LANES.lanes.own
+    } else {
+      ask.lane.words()
+    };
+    let line = waiting_line(ask, lane, &read_queue(&line_path), (now - arrived) as f64 / 1000.0);
 
     // A seat taken up meanwhile leaves the last answer behind, so each notice starts it anew.
     (ask.say)(&(line + &memory_words(verdict.take())));
@@ -1086,8 +1119,8 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     };
   };
 
-  // A short command has a seat of its own while the bigger ones may still stand still for memory.
-  if let Some(stall) = stall.as_ref().filter(|_| !front && !short) {
+  // A short command and an own build start while the bigger ones may still stand still for memory.
+  if let Some(stall) = stall.as_ref().filter(|_| !front && !short && !own_build) {
     stall.ended();
   }
 
