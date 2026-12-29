@@ -357,14 +357,8 @@ pub fn deploying_steps(repo: &Repository, since: Option<&str>) -> Vec<CheckStep>
     .collect()
 }
 
-/// The steps a change of `changed` owes, every path where none is named: the change check asks here with the
-/// change it read, and lists no step it does not owe.
-pub fn static_steps(repo: &Repository, changed: Option<&[String]>) -> Vec<CheckStep> {
-  static_steps_within(repo, changed, None)
-}
-
-/// The steps of `static_steps` a change owes of those a second set of paths reaches too, every one where none
-/// is named.
+/// The steps a change of `changed` owes, every path where none is named, of those a second set of paths reaches
+/// too where one is: the change check asks here with the change it read, and lists no step it does not owe.
 pub fn static_steps_within(
   repo: &Repository,
   changed: Option<&[String]>,
