@@ -103,7 +103,8 @@ fn emptied(root: &Path, gone: &[&Path], keepers: &Keepers, remove: bool) -> Enfo
     deployments: None,
   };
 
-  CeilingPlan::of(root, gone, Ceiling::of(setting, held, 0), held, now(), &[]).enforce(keepers, remove)
+  CeilingPlan::of(root, gone, Ceiling::of(setting, held, 0, None), held, now(), &[])
+    .enforce(keepers, remove)
 }
 
 fn counts(enforcement: &Enforcement) -> Vec<usize> {
