@@ -489,19 +489,19 @@ flowchart TD
 - **Every turn taken is remembered by its repository, its folder from the checkout's top and its command,**
   under `testbed/turn-runs/` in the data root, whatever checkout it ran in: what it waited and ran, whether it ran in a short command's seat, and when
   it ended, however short it was, the last ten. A record no run has written for thirty days is taken away. A
-  consumer check that moved to the placed machine is remembered among its turns here.
+  consumer check that moved to a placed machine is remembered among its turns here.
 
 ## A run on another machine
 
 - **A heavy run that can be placed may run on another machine** before it asks for its turn. Where it
-  goes is the machine's placement (`docs/boundary.md`, 「Placement」): the placed machine its settings
+  goes is the machine's placement (`docs/boundary.md`, 「Placement」): the placed machines its settings
   name, reached over `ssh`, or the placement endpoint's answer; with neither, or an endpoint that does
   not answer, the run stays on the machine it was started on.
 - **The settings put the machines in order,** this machine among them (`docs/boundary.md`, 「The placed
   machine」, `order`). A run that can be placed goes to the first machine in the order that takes a run now:
   a seat of its lane free with nobody waiting for one, and the machine not loaded (below). Where none does, it
-  waits in the line of the last one in the order that answered and is not loaded (a run that waits on both
-  machines, below, stands in this machine's line beside the one there), and a run no machine of the order takes
+  waits in the line of the last one in the order that answered and is not loaded (a run that waits on several
+  machines, below, stands in this machine's line beside the lines there), and a run no machine of the order takes
   runs where it was started, in this machine's line. Several placed machines are asked at once, and one slow to
   answer is passed over (`docs/boundary.md`, 「Placement」). So the order says whose seats are used first, where
   a run waits behind a machine that is merely full, and where a loaded machine sends it back instead.
@@ -528,7 +528,7 @@ flowchart TD
   count the testbed's own commands alone, and a machine that carries other work besides, a fleet of agents or a
   person's desktop, can stand with a seat free while every thread is busy; a run sent there takes many times
   what it takes on a calm machine, and a test bounded in time fails there where it passes elsewhere. A machine
-  reads its own load; the placed machine answers for its own through `status --free`, whose code names the
+  reads its own load; a placed machine answers for its own through `status --free`, whose code names the
   reason and whose line the caller passes on. A run already placed on a machine keeps its seat there whatever
   its load becomes.
 - **A placed machine out of reach or behind is passed over:** a run that comes to one that does not answer, or
@@ -562,7 +562,7 @@ flowchart TD
     say nothing of, since the files it writes would not come back;
   - a run started inside a turn already held, since its holder's seat is here and it stands in it;
   - a run inside a deployment's or a whole run's unit, since those hold their own place in this
-    machine's line, and a deployment's own heavy work goes to the placed machine by its own rule
+    machine's line, and a deployment's own heavy work goes to a placed machine by its own rule
     (below);
   - a run started on a placed machine, which is never placed again;
   - a run started in a checkout holding a file its declaration names as reaching what only this machine
@@ -607,7 +607,7 @@ flowchart TD
   or here; nothing waits for a machine to come back. A run whose connection breaks under it once it has
   begun passes on the same way and starts again from its beginning. A deployment's work comes here or
   waits by its own rule (`docs/deploy.md`, 「A connection that breaks under the placed machine」).
-- **A placed run says it still runs while nothing comes back.** From the moment a run goes to the placed
+- **A placed run says it still runs while nothing comes back.** From the moment a run goes to a placed
   machine until it ends there, every minute in which no byte of its output came over the connection (the
   lanes policy's, or the milliseconds `BMO_TESTBED_PLACED_STANDING_MS` names for a test), the
   caller says on standard error that it still runs there and for how long so far: through the wait for the
@@ -619,7 +619,7 @@ flowchart TD
   watches there (「A holder whose command falls silent lets go」).
 - **A failing log a placed run keeps there is brought here.** Where a line of the output that comes back
   names a failing log kept apart (`docs/checks.md`, 「The change check」), this machine reads that file
-  from the placed machine over the same `ssh` once the run has ended, writes it under the data root's
+  from that placed machine over the same `ssh` once the run has ended, writes it under the data root's
   `testbed/placed/<machine>/` by the file's own name, and says on standard error, on a line naming the
   copy here, that it was brought. A caller, or a close that runs the check, reads what failed in full
   without reaching that machine. A copy that cannot be made is said on a line naming what `ssh` answered,
@@ -664,7 +664,7 @@ flowchart TD
   (`docs/deploy.md`, 「Where a deployment runs」). A release build whose binaries ask for a newer C library than this
   machine's runs here again (`docs/deploy.md`, 「Where a deployment runs」).
 - **A caller keeps its place in the line there:** one standing at the front (「The front of the line」) or
-  next (「Next after the front」) here stands the same on the placed machine, the line run there carrying
+  next (「Next after the front」) here stands the same on a placed machine, the line run there carrying
   `BMO_TESTBED_FRONT` or `BMO_TESTBED_NEXT` as it stands here. A deployment's gate and release build
   therefore take that machine's turn ahead of every run placed there that is no deployment's.
 - **The machine that placed it still names it** while it lasts: an entry of its lane's placed runs,

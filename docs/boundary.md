@@ -85,7 +85,7 @@ bmo-testbed run [--narrow] [--adapter <name>] [--json] -- <command…>
   log on a line of its own, `testbed: running, its output goes to <log>`; one file behind both is told once.
   A terminal, a pipe and `/dev/null` are told nothing, but for the standard error of a run with
   `BMO_TESTBED_PLACED` set, which the machine that placed it reads (「A run placed elsewhere stands here too」).
-  `wait log` follows that line (「`wait`」). A run placed on the placed machine names there the copy here of
+  `wait log` follows that line (「`wait`」). A run placed on a placed machine names there the copy here of
   its log, which fills while it runs (「The placed machine」).
 - **`--json`** prints those lines on standard error instead, and on standard output one command run
   (「Members」) once the run has ended; the exit code is the same. Standard output is never told the log
@@ -158,7 +158,7 @@ bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [-
   an out-of-memory kill where `--retry-out-of-memory` asks. Its output is this verb's, printed once it ends,
   its exit code too, and it ends by the signal that ended the command where one did. Its wait for a turn and
   its run are written into the file `BMO_TESTBED_TIMES` names.
-- While it waits it may move to the placed machine as a `run` does, and runs there as this verb on the same
+- While it waits it may move to a placed machine as a `run` does, and runs there as this verb on the same
   words. Its wait and run are then those a moved run has (「The environment」, `BMO_TESTBED_TIMES`). **`--database` hands the command the address of the suite's database server of the machine it runs
   on,** started there first, as `BMO_TEST_POSTGRES`; an address is never among the words.
 - A command or a `--env` value naming an absolute path, or a path under this machine's home, stays here.
@@ -194,7 +194,7 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
   (what is available less what the running commands still have to take; 0 while the machine thrashes; the
   largest 64-bit number where no command holds a seat or the gate is off), and exits 0; where the machine is
   loaded it prints the line saying so and exits 3. With `--narrow`, the narrow lane's. A reader of a line
-  holding the first two numbers alone takes the memory as not told. A run choosing a machine reads the placed
+  holding the first two numbers alone takes the memory as not told. A run choosing a machine reads a placed
   machine through it (「Placement」).
 - Prints each lane, its width, a `holding it:` line for each seat held, naming its holder, or one
   saying nobody, its waiters in order with their age and their front and next marks, the short commands'
@@ -632,10 +632,10 @@ bmo-testbed check dashes <file…> [--write]
   opens with its repository's name and the last lines name each failed repository and its failed steps; a
   since that is not an ancestor of its checkout's `HEAD` is refused, exit 2. It is never given with `--since`
   or files. Every checkout is set up as the change check sets one up before any step of the set runs. It exits 1
-  where any step failed or the placement refuses the set, 2 where a checkout does not read, and 75 where the
+  where any step failed or the placement refuses the set, 2 where a checkout does not read, and 75 where a
   placed machine could not be reached or brought to the live release, a checkout's setup failed, or the set
   was stopped from outside before anything failed. Started outside a
-  held turn, a deployment's or a whole run's unit and a placed machine, it goes where the placed machine's
+  held turn, a deployment's or a whole run's unit and a placed machine, it goes where the settings'
   `combined_order` sends it (「Placement」) and runs there as that testbed's change check over the same
   checkouts, each named by its place from the first checkout's bench and its since by the commit itself;
   `--json` then prints that machine's command run, and the log is that machine's. A `--json` command run of
@@ -1067,7 +1067,7 @@ bmo-testbed notice <event>
 ```
 
 - Tells the owner's supervisor of an event, taken as a hook takes it (「Events」): the event's name the
-  word, its payload on standard input. It is the placed machine's hook where none is named, and any hook
+  word, its payload on standard input. It is the hook a placed machine's events go to where none is named, and any hook
   setting may name it.
 - **The event is queued as a quiet instruction naming no room,** `POST /instructions` (the
   receiver's `docs/api.md`, 「Instructions」). It names no agent either, so the receiver puts it in the
@@ -1161,9 +1161,9 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_SCOPE` | the turn, the record | The caller's opaque scope, which a ticket, a holder and a test run carry and the testbed never reads |
 | `BMO_TESTBED_TOKEN` | `serve`, `mcp` | The HTTP service's bearer token |
 | `BMO_TESTBED_SERVICE` | `mcp` | The HTTP service's address the reading tools call |
-| `BMO_TESTBED_PLACEMENT` | `run`, `suite`, `deploy` | The placement endpoint, over the settings and the declaration. Set empty for `deploy`, the testbed's deployment leaves the placed machine's testbed as it stands (`docs/deploy.md`, 「Where a deployment runs」) |
+| `BMO_TESTBED_PLACEMENT` | `run`, `suite`, `deploy` | The placement endpoint, over the settings and the declaration. Set empty for `deploy`, the testbed's deployment leaves every placed machine's testbed as it stands (`docs/deploy.md`, 「Where a deployment runs」) |
 | `BMO_TESTBED_PLACED_STANDING_MS` | every placed run, `placed` | How often a placed run whose output has not come back says it still runs there, and how often the `placed` verb says its command still works while none of its output passes, in milliseconds, over the lane policy's; anything that is not a positive whole number means the policy's |
-| `BMO_TESTBED_PLACED_PAUSE_MS` | every command a run or a deployment runs on the placed machine, `status` | The pause between the tries of a command whose connection is refused or breaks, in milliseconds, over each of the lane policy's; anything that is not a whole number means the policy's |
+| `BMO_TESTBED_PLACED_PAUSE_MS` | every command a run or a deployment runs on a placed machine, `status` | The pause between the tries of a command whose connection is refused or breaks, in milliseconds, over each of the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_COMPILE_CACHE_WAIT_MS` | `compile-cache` | A cap on each of its waits, in milliseconds, over the compile cache policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`, and a run finding it is never placed again, and its `status` asks no placed machine; `here` in a close's bench of this machine where a set's heavy steps move, and a run finding that may still move (「The close's benches」) |
 | `BMO_TESTBED_MOVE_PACE_MS` | a run that waits on several machines | How long it waits before it looks at a placed machine, unless that machine's `after_seconds` is named, and between two looks, in milliseconds, a quarter of the head start and a twelfth of the rest after a failed try, over the lane policy's; anything that is not a whole number means the policy's |
@@ -1232,19 +1232,19 @@ keep (`docs/deploy.md`, 「The unit links」).
   through `sh -c` with the event's name as its first argument and the payload as one JSON object on
   standard input. With no hook, the event is written on the verb's standard error as one line, its
   name and its payload, and nothing more.
-- **The placed machine's events go to the machine's own hook,** since they are the machine's and no
+- **A placed machine's events go to the machine's own hook,** since they are the machine's and no
   repository's: `BMO_TESTBED_EVENT_HOOK` where the caller's environment sets it, else the one
   `<data root>/env/testbed.env` names, the file the timed prune's service reads as its environment
   (`docs/deploy.md`, 「The Cargo build directory」). The testbed reads that one variable out of the file as
   the service manager reads it, the last line assigning it, its value trimmed and a value in quotes
   unquoted, and nothing else of the file. No declaration's hook takes them.
 - **The nightly round's event is the machine's too** (`docs/suite.md`, 「The nightly round」): it goes to the
-  machine's own hook, as the placed machine's do, whatever repositories the round ran.
+  machine's own hook, as a placed machine's do, whatever repositories the round ran.
 - **A stalled line's event is the machine's too** (`docs/testbed.md`, 「Memory」): the line is every
   repository's, so `memory-line-held` goes to the machine's own hook.
 - **Where neither names a hook, the machine's events go to the owner's supervisor:** the hook is
   then the running testbed binary's own `notice` (「`notice`」); a program that calls the placement in its
-  own process, such as a test harness, has none, and the event is its line. An outage of the placed machine, or its testbed
+  own process, such as a test harness, has none, and the event is its line. An outage of a placed machine, or its testbed
   left behind the live release, stops every run placed there, and a repository whose whole suite fails on
   its main branch holds every gate that waits on it, and only the owner can act on either. The
   route that tells him is the receiver's instruction queue, the platform's one road for a system notice
@@ -1288,12 +1288,12 @@ keep (`docs/deploy.md`, 「The unit links」).
   | `compile-cache-broken` | `said`, what was wrong with the compile cache and what the restart came to. Sent once, until a run has found the cache healthy (「`compile-cache`」) |
   | `releases-pinned` | `releases`, each with `release` and `processes`, each with `pid`, `unit` and `command` |
   | `cargo-target-over-ceiling` | `bytes` (what the directory holds once the prune's enforcement is done), `ceiling_bytes`, `holders`, each with `path`, `by` (`build-lock` for a profile directory whose build lock a build holds, `deployment` for the directory of a running deployment's checkout or build tree, `program` for a checkout's directory a program built there runs from, `turn` for the directory of a checkout whose command holds or waits for a seat of the machine's turn, or `close-line` for the directory of a checkout whose close holds or waits for its repository's close line) and `bytes`. Sent only where the enforcement could not bring the directory under its ceiling: once as it comes to stand over, and again only every two hours it stays over |
-  | `placed-unreachable` | `machine` (the placed machine's label), `since` (when the outage began, RFC 3339), `command` (the words of the run that told it), `said` (what `ssh` said). Sent once for each machine's outage, by the first run that found the placed machine not answering and passed on (「The placed machine」) |
-  | `placed-recovered` | `machine`, `since` (when the outage began). Sent once the placed machine answers again after an outage `placed-unreachable` told, by the one process that finds it so |
+  | `placed-unreachable` | `machine` (that placed machine's label), `since` (when the outage began, RFC 3339), `command` (the words of the run that told it), `said` (what `ssh` said). Sent once for each machine's outage, by the first run that found that placed machine not answering and passed on (「The placed machine」) |
+  | `placed-recovered` | `machine`, `since` (when the outage began). Sent once that placed machine answers again after an outage `placed-unreachable` told, by the one process that finds it so |
   | `placed-release-failed` | `machine`, `command`, `live` (the live testbed release's commit), `far` (the commit the testbed there names, or null), `said` (what bringing it came to). Sent once for each machine and live release, by the first run whose placed machine answers but whose testbed could not be brought to that release; that run and every one after it passes on down the order. A run that finds the testbed there at the live release clears this, so a failure after it is sent again (「The placed machine」) |
-  | `placed-disk-low` | `machine` (the placed machine's label), `floor_bytes`, `disks`, each with `path` (as the settings name it), `source` (the filesystem's source, the drive itself for a WSL drive mount) and `free_bytes`. Sent once as a disk there comes to stand below the floor, and again only every two hours one stays below |
-  | `placed-compile-cache-missing` | `machine` (the placed machine's label), `program` (the compile cache's program name). Sent once as the sweep of the benches finds that program off the search path there, and again only every two hours it stays off (「The placed machine」) |
-  | `placed-compile-cache-broken` | `machine` (the placed machine's label), `said` (what that machine's `compile-cache` wrote of what stays broken). Sent once as the sweep of the benches finds that written there, and again only once a sweep has found it gone (「The placed machine」) |
+  | `placed-disk-low` | `machine` (that placed machine's label), `floor_bytes`, `disks`, each with `path` (as the settings name it), `source` (the filesystem's source, the drive itself for a WSL drive mount) and `free_bytes`. Sent once as a disk there comes to stand below the floor, and again only every two hours one stays below |
+  | `placed-compile-cache-missing` | `machine` (that placed machine's label), `program` (the compile cache's program name). Sent once as the sweep of the benches finds that program off the search path there, and again only every two hours it stays off (「The placed machine」) |
+  | `placed-compile-cache-broken` | `machine` (that placed machine's label), `said` (what that machine's `compile-cache` wrote of what stays broken). Sent once as the sweep of the benches finds that written there, and again only once a sweep has found it gone (「The placed machine」) |
   | `memory-line-held` | `since` (when the stall began, RFC 3339), `waiting` (how many tickets wait), `needed_bytes`, `available_bytes` and `remaining_bytes` (what the waiter needs, the machine has and the running commands may still take; null where the machine is thrashing), `pressure_percent` (null unless it is), `groups` (those holding the most memory, each with `unit`, `description`, `memory_bytes`, `swap_bytes`, `program` and `pid`, the program its largest by name). Sent once a stall |
   | `disk-trim-failed` | `path` (the build directory the trim was run on), `said` |
   | `full-suite-failed` | `head`, `log`, `step` (the failing setup or static step, or null), `verdict` (the line saying what failed), `failures`, each with `unit` and `package` |
@@ -1571,8 +1571,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **Where a heavy run goes is the machine's placement:** the default is local, so a testbed with no
   placement runs everything where it was started. A placement is one of two members: a placed machine
   the settings name, reached over `ssh`; or a placement endpoint asked over HTTP. The endpoint is
-  `BMO_TESTBED_PLACEMENT` where set, else the declaration's `[runner] placement`; the placed machine is
-  `<data root>/env/placement.toml`. The variable is read first, then the settings file, then the
+  `BMO_TESTBED_PLACEMENT` where set, else the declaration's `[runner] placement`; the settings are `<data
+  root>/env/placement.toml`. The variable is read first, then the settings file, then the
   declaration.
 - **A run started on a placed machine is never placed again:** the remote side runs it inside a held
   turn of its own, and the `placed` verb marks its run with `BMO_TESTBED_PLACED`.
@@ -1956,7 +1956,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 ### The close's benches
 
 A change check over several checkouts that stands next in line, as a close's does (`BMO_TESTBED_NEXT`), runs
-in benches kept for closes: on the placed machine where it goes there, and on this machine where it runs
+in benches kept for closes: on a placed machine where it goes there, and on this machine where it runs
 here. Every other run keeps its own place.
 
 - **Each repository has two slots on a machine,** `<close_bench>/<repository>/<number>/`, and each checkout
@@ -1997,7 +1997,7 @@ here. Every other run keeps its own place.
   | `front`, `next` | booleans | Where the caller stands |
 
 - **The answer** is one JSON object. Its `place` is `local`, and the command runs here; or `remote`,
-  with `machine`, the placed machine's label, `bench`, where the caller's copy of its checkout stands
+  with `machine`, a placed machine's label, `bench`, where the caller's copy of its checkout stands
   there, and `run`, the address of the run there:
 
   | Field of `bench` | Type | Meaning |
@@ -2028,7 +2028,7 @@ here. Every other run keeps its own place.
   `GET /queues` name it beside the lane's own holders and line, and a reader ties it to its caller by
   checkout as it does an entry of this machine's own. The entry carries the caller's scope, its
   checkout (the top of the repository it was started in, as a run here names it), its command, the
-  process that placed it, when it was placed (`askedAt`), the placed machine's label (`machine`, the
+  process that placed it, when it was placed (`askedAt`), that placed machine's label (`machine`, the
   label the endpoint answered for a run it placed), and its front and next marks.
 - **It stands from the moment the run is placed,** its bench made ready meanwhile, until the run
   ends there, is dropped or does not go; an entry whose process is gone is nobody's, is left out and is
@@ -2042,7 +2042,7 @@ here. Every other run keeps its own place.
   error as its command starts (「`run`」), which the placing machine reads and does not pass on.
 - **It takes no seat here:** whether a seat here is free, for `status --free` and for a run walking the
   order (「Placement」), is read from the lane's seats and line and the machine's load alone.
-- **A deployment's gate and release build on the placed machine stand as the deployment's stages**
+- **A deployment's gate and release build on a placed machine stand as the deployment's stages**
   (「The record」), never in a lane's `placed` list.
 - **The entries stand beside the lane's lock,** one file for each run in a directory named for the lock
   with `.placed` after it, so every reader of the lanes reads them the way it reads the line.

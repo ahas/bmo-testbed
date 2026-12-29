@@ -467,7 +467,7 @@
 - **What it tells:** once the round has ended, one `nightly-suites-failed` event naming every repository
   that failed, was not run or passed only on its second run (with the first run's verdict, units and log),
   each with the commit, the verdict, the failing units with their packages and
-  the log, goes to the machine's own hook (`docs/boundary.md`, 「Events」), the one the placed machine's
+  the log, goes to the machine's own hook (`docs/boundary.md`, 「Events」), the one a placed machine's
   events go to, so where no hook is set it reaches the owner's private room as one notice through the
   receiver. A round where every repository passed at its first run or was skipped says nothing beyond its
   lines.

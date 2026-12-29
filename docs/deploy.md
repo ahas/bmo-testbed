@@ -77,7 +77,7 @@
   repositories' checkouts are shared by every repository built on them: a build reading a working
   tree compiles whatever another job has half written there, fails for a reason that is not in the
   repository it deploys, or puts that unfinished work live. The gate run on this machine, the release
-  and the build tree all read these committed trees, and so does the bench on the placed machine
+  and the build tree all read these committed trees, and so does the bench on a placed machine
   (「Where a deployment runs」).
 - **Once it has picked its commit, a deployment reads its repository through the repository's primary
   checkout:** the main worktree of the git directory the checkout it was asked from shares, said on a
@@ -259,7 +259,7 @@
   - `link`: a service something else starts, or a slice other units run in, linked and nothing more.
   - `retire`: a unit that goes; once the `bot` service has come up, it is stopped,
     disabled and unlinked, a timer's service with it.
-- **A unit the placed machine keeps as well says so by a second line,** `X-BMO-Placed=` and its mark,
+- **A unit a placed machine keeps as well says so by a second line,** `X-BMO-Placed=` and its mark,
   beside its deploy mark. Where the settings name placed machines (「Where a deployment runs」), every
   deployment lays these units on each of them, all at once, once it is live (「What the deploy run does, in order」):
   - `timer`: a timer, with the service of its own name beside it, laid, the timer enabled and started
@@ -271,7 +271,7 @@
   service manager reloaded, each laid timer enabled and started, and that account's login linger turned
   on there, so its user manager — and with it every timer laid on it — stands beyond the connection that
   laid them. Where linger cannot be turned on the machine is said on a line with what it answered, the
-  units laid and the timers started all the same. The placed machine keeps no release
+  units laid and the timers started all the same. A placed machine keeps no release
   of the repository, so a laid unit is a plain file rather than a link; it names its programs by the
   same paths under that machine's home as here, `%h` read there as that machine's home. A machine that
   cannot be reached, or a unit that cannot be laid or a timer started there, is a warning naming the
@@ -343,7 +343,7 @@
   before it places them. **A release binary runs on the machine it is deployed to:** each binary brought
   back is read for the newest GNU C library symbol version it asks for, and where any asks for one newer than
   this machine's C library, the deployment names them and that version on a line, takes them out of its build
-  directory and runs the Cargo release build here, the gate's verdict standing as the placed machine gave it.
+  directory and runs the Cargo release build here, the gate's verdict standing as that placed machine gave it.
   The deploy root keeps that it did, in `deploy-built-here.json`, against the machine that built them, with this
   machine's C library and the binaries named; while this machine has that library still, the repository's next
   deployments ask that machine for no build, and with every machine so kept they run the release build here from
@@ -628,7 +628,7 @@ flowchart TD
   「`status`」): the deployment holding each seat held, in the order their tickets stand, then every deployment
   waiting, each with its repository, its commit, its unit, how long ago it asked, its first mark where it has
   one, and whether it waits in the line or for its deploy root's turn. A holder's ticket says it holds a seat,
-  so every deployment building on either machine is named a holder, even where a deployment marked first stands
+  so every deployment building on any machine is named a holder, even where a deployment marked first stands
   ahead of its ticket, and none of them is read as waiting: none is cancelled, raised or has its commit taken.
   - **Those in the line come first,** in the order the line serves them.
   - **Those waiting for their deploy root's turn stand where they will reach it.** A deployment lets the line go
@@ -962,8 +962,8 @@ flowchart TD
    is still a directory.
 3. **Pass the gate:** the declared static check and the suite over the range from the deployed commit,
    each heavy command at the front in its lane's deployment's seat (`docs/testbed.md`, 「The front of the
-   line」), with what failed run once more, on the placed
-   machine where the settings name one (「Where a deployment runs」). `--no-check`
+   line」), with what failed run once more, on a placed
+   machine where the settings name any (「Where a deployment runs」). `--no-check`
    leaves it out where the caller already ran it, and so does a declaration with `gate = false`. The
    deployment asks the gate through a hand of its own, which the binary answers with the suite's
    static check and run, so a test stands in for it.
@@ -1017,7 +1017,7 @@ flowchart TD
      on this machine. A gate on a placed machine asks its suite there `--json`, so the suite ends on the
      line naming its log, and a suite that failed has that log brought here as a static check's kept
      failing log is (`docs/boundary.md`, 「The placed machine」); the reason names the copy here, so it
-     can be read after the placed machine's own logs have moved on.
+     can be read after that machine's own logs have moved on.
    - **The tree the gate reads is set up first.** The `[test].setup` steps the commit declares run
      there, in order, before the static check and the suite, so a fresh tree holds the packages its
      check needs (`docs/declaration.md`). A step that fails stops the deployment in the check stage with
@@ -1572,7 +1572,7 @@ flowchart TD
   deployment has built in within the span a deployment's build tree keeps its target directory, three days
   (「The releases」): the Cargo verb, run for a command standing at the front (`docs/testbed.md`, 「The
   front of the line」), writes a mark into the checkout's directory under the build root at every such
-  command, so the mark's time says when a deployment last built there. A deployment's bench on the placed
+  command, so the mark's time says when a deployment last built there. A deployment's bench on a placed
   machine and the checkout a deployment checks here carry it, and so does the release build there, which
   builds in its bench's directory. Such a directory is read only when its repository deploys, so the
   prune's rules judge it by their spans counted back from the mark's time instead of from now: what the
@@ -1628,7 +1628,7 @@ flowchart TD
   the disk file then shrinks on the host drive. Without the trim, the blocks a prune frees stay allocated
   in the disk file, so the host drive does not get them back.
   - **It belongs to the verb** because only the verb knows when its removals are done and says what came of
-    them. The placed machine's prune is the same verb on the same timer, so it trims its own disk too.
+    them. A placed machine's prune is the same verb on the same timer, so it trims its own disk too.
   - **The trim needs root,** so it goes through `sudo` with no password prompt. Where `sudo` refuses, or the
     disk takes no trim, the prune says what was said on a line and sends a `disk-trim-failed` event naming
     the build root (`docs/boundary.md`, 「Events」); the prune's outcome does not change.
@@ -1660,10 +1660,10 @@ flowchart TD
     free: what the directory holds and the free space this account may write, less that room. On a disk
     whose free space is below that room for other reasons, the ceiling falls with it, to nothing at worst,
     and the prune then takes everything it may.
-  - **On the placed machine the room is the placement floor and a margin** where that is more than the 50 GB: the
+  - **On a placed machine the room is the placement floor and a margin** where that is more than the 50 GB: the
     floor laid at its build root (below) and the prune policy's margin, 30 GB, so a prune there does not stop at
     the floor the machine placing runs on it asks for. A build root holding no floor keeps the 50 GB.
-- **The placement floor is laid at the placed machine's build root,** in `.placed-disk-floor`, in bytes, by each
+- **The placement floor is laid at each placed machine's build root,** in `.placed-disk-floor`, in bytes, by each
   whole prune of the machine that places on it, dry runs excepted, since that machine's timed prune cannot read
   the settings here. **That machine's prune is also started at once, `bmo-cargo-prune.service`, where its build
   disk is seen below the floor,** by a placed run's reading, the reading a waiting run makes when looking to move there and this machine's prune: once
@@ -1712,7 +1712,7 @@ flowchart TD
     ago its directory was last read; the directory of a checkout whose close holds or waits for its
     repository's close line (`docs/testbed.md`, 「The close line」); and nothing outside the profile
     directories, so each live checkout keeps its directory, its records and its locks.
-  - **The placed machine keeps no record of the deployments whose builds it carries;** there a
+  - **A placed machine keeps no record of the deployments whose builds it carries;** there a
     deployment's release build is kept as its bench's directory is, by the deployment's mark and the
     build locks its builds hold, and between two of its builds the ceiling may take from it last.
 - **A timed prune that leaves the directory over its ceiling** sends a `cargo-target-over-ceiling` event
@@ -1728,7 +1728,7 @@ flowchart TD
 - **Each placed machine runs the same prune on the same timer** over its own build root, the settings'
   `cargo_target` (`docs/boundary.md`, 「The placed machine」), where its builds, its benches' checks and
   the deployments' release builds land. `bmo-cargo-prune.timer`, its service and `bmo-upkeep.slice`
-  carry the placed mark beside their deploy mark, so every deployment of the testbed lays them on the
+  carry the placed mark beside their deploy mark, so every deployment of the testbed lays them on every
   placed machine and starts the timer there (「The unit links」); the service runs the testbed binary at
   its deploy tree's path under that machine's home, which is where that machine's settings' `testbed`
   stands by default. Its ceiling is that machine's own, the `BMO_CARGO_TARGET_CEILING_GB` its own
@@ -1790,11 +1790,11 @@ flowchart TD
   closed a compile starting runs without the cache, and a closing waits for the compiles going through the
   cache to end, giving up with the gate open where they do not within its wait.
 - **A cache that runs and stores nothing is found by using it.** `bmo-testbed compile-cache`, run by
-  `bmo-compile-cache.timer` every two minutes here and on the placed machine, asks for the unit, for the
+  `bmo-compile-cache.timer` every two minutes here and on every placed machine, asks for the unit, for the
   server's statistics and folder, and has a compile no earlier one matches stored and then found again.
 - **It restarts the server behind the gate:** at once where the unit is not running or the server keeps
   another folder, else where the check fails twice. Where running compiles do not end within its wait the
   server is left running.
 - **What a restart does not bring back is told once:** `compile-cache-broken` (`docs/boundary.md`,
-  「Events」), and not again until a run finds the cache healthy. The placed machine's is read by the sweep
+  「Events」), and not again until a run finds the cache healthy. A placed machine's is read by the sweep
   and told from here as `placed-compile-cache-broken` (`docs/boundary.md`, 「The placed machine」).

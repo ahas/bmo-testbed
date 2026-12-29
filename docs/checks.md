@@ -524,7 +524,7 @@
   stands among them, is watched for silence and ended as hung once it neither writes nor works for the
   silence limit.
 - **While a step runs it says so** on standard error, once a minute by the policy: the step's name and how
-  long it has run. A step's own output is taken into its log, and a step waiting for its turn or run on the
+  long it has run. A step's own output is taken into its log, and a step waiting for its turn or run on a
   placed machine writes next to nothing here, so without the line the check would stand silent for as long
   as the step lasts, and a caller watching its output could not tell it from a hung one. The line says
   nothing of the step's health, which is why every step is watched for silence: a silent step is ended by
@@ -732,7 +732,7 @@
   against (`docs/boundary.md`, 「`passed`」).
 - **It ends 0 where every step of every checkout passed;** 1 where any failed, or where the placement
   refuses to run the set here; 2 where a checkout could not be read; and 75 where the set never ran because
-  the placed machine could not be reached or brought to the live release, or was stopped from outside before
+  a placed machine could not be reached or brought to the live release, or was stopped from outside before
   anything failed.
 
 ## The consumer check
