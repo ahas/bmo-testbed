@@ -51,7 +51,10 @@ fn dependency_in(profile: &Path) -> PathBuf {
   std::fs::read_dir(profile.join("deps"))
     .unwrap()
     .map(|entry| entry.unwrap().path())
-    .find(|path| path.file_name().unwrap().to_string_lossy().starts_with("libshared-"))
+    .find(|path| {
+      let name = path.file_name().unwrap().to_string_lossy();
+      name.starts_with("libshared-") && name.ends_with(".rlib")
+    })
     .unwrap()
 }
 
