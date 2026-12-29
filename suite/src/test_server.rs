@@ -3,6 +3,7 @@
 //! before the first unit starts and kept on the settings `policy/suite.toml` lists; and the template a
 //! checkout's declared migrations make, named by what those migrations are.
 
+use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
@@ -120,19 +121,6 @@ pub fn settings_query(settings: &[&ServerSetting]) -> Option<String> {
 const OTHER_SESSIONS: &str =
   "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()";
 
-// Whether the server's unit still stands active or on its way there.
-fn coming_up() -> bool {
-  Command::new("systemctl")
-    .args(["--user", "is-active", OWN_UNIT])
-    .envs(user_bus())
-    .stdin(Stdio::null())
-    .stderr(Stdio::null())
-    .output()
-    .is_ok_and(|done| {
-      matches!(String::from_utf8_lossy(&done.stdout).trim(), "active" | "activating" | "reloading")
-    })
-}
-
 // Whether the scope of a run other than this process's stands; a listing that cannot be read is taken for
 // one that names another.
 fn other_fence_stands() -> bool {
@@ -164,11 +152,16 @@ fn ran(command: &mut Command) -> Result<String, String> {
   }
 }
 
+// The process the cluster at `data` names as its server.
+fn postmaster(data: &Path) -> Option<u32> {
+  let held = std::fs::read_to_string(data.join("postmaster.pid")).ok()?;
+
+  held.lines().next()?.trim().parse().ok()
+}
+
 /// Whether the server holding the cluster at `data` runs a program file since removed or replaced.
 pub fn program_replaced(data: &Path) -> bool {
-  std::fs::read_to_string(data.join("postmaster.pid"))
-    .ok()
-    .and_then(|held| held.lines().next()?.trim().parse::<u32>().ok())
+  postmaster(data)
     .and_then(|pid| std::fs::read_link(format!("/proc/{pid}/exe")).ok())
     .is_some_and(|program| program.to_string_lossy().ends_with(" (deleted)"))
 }
@@ -186,6 +179,38 @@ pub fn cluster_outdated(data: &Path, installed: &str) -> bool {
   let runs = installed.split_once("(PostgreSQL) ").and_then(|(_, version)| leading_number(version));
 
   made.zip(runs).is_some_and(|(made, runs)| made != runs)
+}
+
+/// The last line of a server's journal that says why it ended.
+pub fn server_fault(journal: &str) -> Option<&str> {
+  journal
+    .lines()
+    .rfind(|line| line.contains("PANIC:") || line.contains("FATAL:"))
+    .map(str::trim)
+}
+
+fn one_line(text: &str) -> String {
+  text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+// Why one start of the server failed: by its cluster, which making it again may mend, or by anything else.
+enum StartFailure {
+  Cluster(String),
+  Other(String),
+}
+
+impl From<String> for StartFailure {
+  fn from(why: String) -> Self {
+    Self::Other(why)
+  }
+}
+
+impl StartFailure {
+  fn why(self) -> String {
+    match self {
+      Self::Cluster(why) | Self::Other(why) => why,
+    }
+  }
 }
 
 /// A wait for another run standing the test server up (docs/suite.md, 「The test database」), which says so once
@@ -220,25 +245,62 @@ impl StandWait {
   }
 }
 
-/// The suite's own server: the programs of the machine's PostgreSQL and the cluster under the account's home.
-struct OwnServer {
+/// A server of the testbed's own: the PostgreSQL programs that run it, the folder holding its cluster and its
+/// socket, and the transient user unit it runs as.
+pub struct OwnServer {
   bin: PathBuf,
   dir: PathBuf,
   data: PathBuf,
   socket: PathBuf,
+  unit: String,
 }
 
 impl OwnServer {
-  fn here() -> Result<Self, String> {
-    let bin = PathBuf::from(ran(Command::new("pg_config").arg("--bindir"))?.trim());
-    let dir = own_server_dir();
-
-    Ok(Self {
+  /// The server whose programs stand in `bin`, kept in `dir` and run as `unit`.
+  pub fn new(bin: PathBuf, dir: PathBuf, unit: &str) -> Self {
+    Self {
       bin,
       data: dir.join("data"),
       socket: dir.join("socket"),
       dir,
-    })
+      unit: unit.to_owned(),
+    }
+  }
+
+  fn here() -> Result<Self, String> {
+    let bin = PathBuf::from(ran(Command::new("pg_config").arg("--bindir"))?.trim());
+
+    Ok(Self::new(bin, own_server_dir(), OWN_UNIT))
+  }
+
+  /// The server answering: made where it was never made, or again where its cluster cannot start, and started
+  /// where it does not answer.
+  pub fn stand(&self) -> Result<(), String> {
+    // Before the answer is read, so a server already standing is closed to other accounts as well.
+    keep_private(&self.dir)?;
+
+    if self.answers() {
+      return Ok(());
+    }
+
+    let lock = self.stand_lock()?;
+    let started = if self.answers() { Ok(()) } else { self.start() };
+
+    drop(lock);
+    started
+  }
+
+  // Whether the server's unit still stands active or on its way there.
+  fn coming_up(&self) -> bool {
+    Command::new("systemctl")
+      .args(["--user", "is-active", &self.unit])
+      .envs(user_bus())
+      .stdin(Stdio::null())
+      .stderr(Stdio::null())
+      .output()
+      .is_ok_and(|done| {
+        matches!(String::from_utf8_lossy(&done.stdout).trim(), "active" | "activating" | "reloading")
+      })
   }
 
   fn program(&self, name: &str) -> String {
@@ -302,14 +364,46 @@ impl OwnServer {
       return Ok(());
     };
 
-    if coming_up() || !cluster_outdated(&self.data, &installed) {
+    if self.coming_up() || !cluster_outdated(&self.data, &installed) {
       return Ok(());
     }
 
-    let aside = self.dir.join("data.making");
+    self.set_aside()
+  }
+
+  // Where a cluster is made, and where one thrown away waits for the next making to clear it.
+  fn making(&self) -> PathBuf {
+    self.dir.join("data.making")
+  }
+
+  fn set_aside(&self) -> Result<(), String> {
+    let aside = self.making();
     let _ = std::fs::remove_dir_all(&aside);
 
-    std::fs::rename(&self.data, &aside).map_err(|why| why.to_string())
+    match std::fs::rename(&self.data, &aside) {
+      Err(why) if why.kind() != ErrorKind::NotFound => Err(why.to_string()),
+      _ => Ok(()),
+    }
+  }
+
+  // The unit is stopped and forgotten first, whatever either call answers, so the next start can take its name.
+  fn discard(&self) -> Result<(), String> {
+    for verb in ["stop", "reset-failed"] {
+      let _ = ran(Command::new("systemctl").args(["--user", verb, &self.unit]).envs(user_bus()));
+    }
+
+    self.set_aside()
+  }
+
+  // Whether the process the cluster names as its server still runs in it.
+  fn held_by_a_server(&self) -> bool {
+    let Some(stands_in) =
+      postmaster(&self.data).and_then(|pid| std::fs::read_link(format!("/proc/{pid}/cwd")).ok())
+    else {
+      return false;
+    };
+
+    std::fs::canonicalize(&self.data).is_ok_and(|data| data == stands_in)
   }
 
   // Another run standing the server up is waited out, however long it takes, said once a minute.
@@ -336,26 +430,45 @@ impl OwnServer {
       .ok_or_else(|| format!("{}: its stand lock could not be taken", self.dir.display()))
   }
 
-  // Made where it was never made, started as the transient unit and asked until it answers, with the stand
-  // lock held.
+  // With the stand lock held. A cluster that cannot start is thrown away and made again, once.
   fn start(&self) -> Result<(), String> {
     self.retire_outdated()?;
 
-    // Made under another name and put in place only whole, so a making cut short is never taken for the
-    // cluster.
-    if !self.data.join("PG_VERSION").exists() {
-      let making = self.dir.join("data.making");
-      let _ = std::fs::remove_dir_all(&making);
+    let started = match self.start_once() {
+      Err(StartFailure::Cluster(why)) if !self.held_by_a_server() => {
+        eprintln!("{}", fill_marks(&SUITE.lines.server_remaking, &[("why", &one_line(&why))]));
+        self.discard()?;
+        self.start_once()
+      }
+      started => started,
+    };
 
-      ran(Command::new(self.program("initdb")).arg("-D").arg(&making).args([
-        "--locale=C",
-        "--encoding=UTF8",
-        "--auth-local=trust",
-        "--auth-host=reject",
-        "--no-instructions",
-      ]))?;
-      std::fs::rename(&making, &self.data).map_err(|why| why.to_string())?;
+    started.map_err(|failure| format!("{}: {}", self.unit, one_line(&failure.why())))
+  }
+
+  // Made under another name and put in place only whole, so a making cut short is never taken for the cluster.
+  fn make(&self) -> Result<(), String> {
+    let making = self.making();
+    let _ = std::fs::remove_dir_all(&making);
+
+    ran(Command::new(self.program("initdb")).arg("-D").arg(&making).args([
+      "--locale=C",
+      "--encoding=UTF8",
+      "--auth-local=trust",
+      "--auth-host=reject",
+      "--no-instructions",
+    ]))?;
+
+    std::fs::rename(&making, &self.data).map_err(|why| why.to_string())
+  }
+
+  // Made where there is none, started as the transient unit and asked until it answers.
+  fn start_once(&self) -> Result<(), StartFailure> {
+    if !self.data.exists() {
+      self.make()?;
     }
+
+    let major = self.major().map_err(StartFailure::Cluster)?;
 
     std::fs::create_dir_all(&self.socket).map_err(|why| why.to_string())?;
 
@@ -364,7 +477,7 @@ impl OwnServer {
     start
       .args([
         "--user",
-        &format!("--unit={OWN_UNIT}"),
+        &format!("--unit={}", self.unit),
         &format!("--slice={}", crate::fence::SUITE_SLICE),
         "--collect",
         "--quiet",
@@ -378,24 +491,25 @@ impl OwnServer {
       .env_clear()
       .envs(user_bus());
 
-    for setting in SUITE.server.settings_for(self.major()?) {
+    for setting in SUITE.server.settings_for(major) {
       start.args(["-c", &format!("{}={}", setting.name, setting.value)]);
     }
 
+    let since = now_ms() / 1000;
     // A unit that already stands is one still coming up, which the wait below waits for as well.
     let started = start.stdin(Stdio::null()).output();
 
     // Asked until it answers, however long it takes, or until its unit is no longer coming up.
-    while !self.answers() && coming_up() {
+    while !self.answers() && self.coming_up() {
       std::thread::sleep(Duration::from_millis(SUITE.numbers.server_start_poll_ms));
     }
 
     if !self.answers() {
-      let said = started
-        .map(|done| String::from_utf8_lossy(&done.stderr).trim().to_owned())
-        .unwrap_or_default();
-
-      return Err(format!("{OWN_UNIT}: {said}"));
+      return Err(match started {
+        Ok(done) if done.status.success() => StartFailure::Cluster(self.reason_since(since, "")),
+        Ok(done) => StartFailure::Other(self.reason_since(since, &String::from_utf8_lossy(&done.stderr))),
+        Err(why) => StartFailure::Other(self.reason_since(since, &why.to_string())),
+      });
     }
 
     if self.asked("SELECT 1 FROM pg_database WHERE datname = 'bmo_test'")? != "1" {
@@ -403,6 +517,24 @@ impl OwnServer {
     }
 
     Ok(())
+  }
+
+  // What the unit's journal says it ended on since `since`, in seconds; else what starting it said.
+  fn reason_since(&self, since: i64, said: &str) -> String {
+    let journal = ran(
+      Command::new("journalctl")
+        .args(["--user", "-u", &self.unit, "--since", &format!("@{since}")])
+        .args(["-n", &SUITE.numbers.server_journal_lines.to_string(), "--no-pager", "-o", "cat"])
+        .envs(user_bus()),
+    )
+    .unwrap_or_default();
+    let said = said.trim();
+
+    match server_fault(&journal) {
+      Some(fault) => fault.to_owned(),
+      None if said.is_empty() => SUITE.lines.server_silent.clone(),
+      None => said.to_owned(),
+    }
   }
 }
 
@@ -422,26 +554,7 @@ pub fn test_server_up() -> Result<(), String> {
     return Ok(());
   }
 
-  let own = OwnServer::here()?;
-
-  // Before the answer is read, so a server already standing is closed to other accounts as well.
-  keep_private(&own.dir)?;
-
-  if own.answers() {
-    return Ok(());
-  }
-
-  let lock = own.stand_lock()?;
-
-  if own.answers() {
-    drop(lock);
-    return Ok(());
-  }
-
-  let started = own.start();
-
-  drop(lock);
-  started
+  OwnServer::here()?.stand()
 }
 
 /// What a `run` or a `cargo test` started in `dir` outside the suite is handed, so that its tests reach the
@@ -477,7 +590,7 @@ pub fn test_server_settled() -> Result<(), String> {
 
   let own = OwnServer::here()?;
 
-  if !coming_up() || !own.stale()? {
+  if !own.coming_up() || !own.stale()? {
     return Ok(());
   }
 
@@ -490,7 +603,7 @@ pub fn test_server_settled() -> Result<(), String> {
 
 // With the stand lock held: another run may have restarted it meanwhile.
 fn settle(own: &OwnServer) -> Result<(), String> {
-  if !coming_up() || !own.stale()? {
+  if !own.coming_up() || !own.stale()? {
     return Ok(());
   }
 
@@ -500,6 +613,6 @@ fn settle(own: &OwnServer) -> Result<(), String> {
   }
 
   eprintln!("{}", SUITE.lines.server_restarting);
-  ran(Command::new("systemctl").args(["--user", "stop", OWN_UNIT]).envs(user_bus()))?;
+  ran(Command::new("systemctl").args(["--user", "stop", &own.unit]).envs(user_bus()))?;
   own.start()
 }

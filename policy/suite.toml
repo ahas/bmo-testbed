@@ -22,6 +22,8 @@ fence_move_tries = 40
 # The suite's own test server once started: how far apart it is asked whether it answers, until it does or
 # its unit is no longer coming up.
 server_start_poll_ms = 500
+# How many of the last lines of the test server's journal are read for why it did not come up.
+server_journal_lines = 100
 # How many lines the change check prints under a failing step; the rest is in its log.
 check_shown_lines = 40
 # The longest ground a placed set of checkouts is handed as one word, in bytes, under the system's bound on one
@@ -153,6 +155,10 @@ no_runtime = "no runtime directory is named, so the user's service manager canno
 no_socket = "the runtime directory {runtime} holds no socket of the user's service manager"
 # The test database (docs/suite.md, 「The test database」).
 server_down = "database: the test server is not up: {why}"
+# A test server whose cluster cannot start, said before the cluster is thrown away and made again; and why one
+# did not come up where neither its journal nor the call starting it said.
+server_remaking = "database: the test server cannot start on its cluster, which is made again: {why}"
+server_silent = "its unit said nothing and is no longer coming up"
 # Said every `stand_waiting_seconds` while another run stands the test server up, {seconds} the wait so far.
 stand_waiting = "database: waiting for another run to stand the test server up ({seconds}s so far)"
 # A test server with settings other than its own, or whose program file was replaced: restarted where it is

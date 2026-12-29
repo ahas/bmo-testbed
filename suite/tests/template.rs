@@ -3,15 +3,18 @@
 //! migrate command, with its functions and its note, and dropped with its pool.
 
 use std::os::unix::fs::PermissionsExt as _;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::{SUITE, ServerSetting};
+use bmo_testbed_core::process::user_bus;
 use bmo_testbed_suite::template::{
   connect, drop_set, execute, is_database_name, make_once, orphaned, pool_held, standing, superseded,
 };
 use bmo_testbed_suite::test_server::{
-  StandWait, cluster_outdated, keep_private, pool_prefix, program_replaced, settings_query, test_server_up,
+  OwnServer, StandWait, cluster_outdated, keep_private, pool_prefix, program_replaced, server_fault,
+  settings_query, test_server_up,
 };
 use sqlx::Connection as _;
 
@@ -268,4 +271,123 @@ async fn the_settings_query_answers_whether_every_setting_stands() {
   assert!(!answer(&[&standing, &other]).await);
   assert!(!answer(&[&quoted]).await);
   assert_eq!(settings_query(&[]), None);
+}
+
+#[test]
+fn the_reason_a_server_ended_is_its_last_panic_or_fatal_line() {
+  let journal = "LOG:  database system was interrupted\nPANIC:  could not locate a valid checkpoint record\nLOG:  startup process was terminated\n";
+
+  assert_eq!(server_fault(journal), Some("PANIC:  could not locate a valid checkpoint record"));
+  assert_eq!(server_fault("LOG:  starting\n"), None);
+}
+
+// A server of a test's own in a folder of its own, whose unit is stopped as the test ends.
+struct Scratch {
+  home: tempfile::TempDir,
+  unit: String,
+}
+
+impl Scratch {
+  fn new(tag: &str) -> Self {
+    Self {
+      home: tempfile::tempdir().unwrap(),
+      unit: format!("bmo-testbed-remake-{}-{tag}", std::process::id()),
+    }
+  }
+
+  fn server(&self, bin: PathBuf) -> OwnServer {
+    OwnServer::new(bin, self.home.path().to_owned(), &self.unit)
+  }
+
+  fn stop(&self) {
+    let _ = Command::new("systemctl")
+      .args(["--user", "stop", &self.unit])
+      .envs(user_bus())
+      .stderr(Stdio::null())
+      .status();
+  }
+}
+
+impl Drop for Scratch {
+  fn drop(&mut self) {
+    self.stop();
+  }
+}
+
+fn postgres_bin() -> PathBuf {
+  let said = Command::new("pg_config").arg("--bindir").output().unwrap();
+
+  PathBuf::from(String::from_utf8(said.stdout).unwrap().trim())
+}
+
+fn answers(bin: &Path, home: &Path) -> bool {
+  Command::new(bin.join("pg_isready"))
+    .args(["-q", "-d", "postgres", "-h"])
+    .arg(home.join("socket"))
+    .status()
+    .unwrap()
+    .success()
+}
+
+#[test]
+fn a_cluster_the_server_cannot_start_on_is_made_again() {
+  let scratch = Scratch::new("broken");
+  let home = scratch.home.path();
+  let data = home.join("data");
+  let server = scratch.server(postgres_bin());
+
+  server.stand().unwrap();
+  scratch.stop();
+  std::fs::write(data.join("made_before"), "").unwrap();
+
+  for entry in std::fs::read_dir(data.join("pg_wal")).unwrap().map(Result::unwrap) {
+    if entry.file_type().unwrap().is_file() {
+      std::fs::remove_file(entry.path()).unwrap();
+    }
+  }
+
+  server.stand().unwrap();
+  assert!(answers(&postgres_bin(), home));
+  assert!(!data.join("made_before").exists());
+  assert!(!home.join("data.making").exists());
+}
+
+// The real programs but for a `postgres` that answers its version and ends on every start, which it counts.
+#[test]
+fn a_server_that_never_starts_is_tried_twice_and_said_in_one_line() {
+  let scratch = Scratch::new("failing");
+  let programs = tempfile::tempdir().unwrap();
+  let real = postgres_bin();
+  let starts = programs.path().join("starts");
+  let script = programs.path().join("postgres.sh");
+
+  for program in ["initdb", "pg_isready"] {
+    std::os::unix::fs::symlink(real.join(program), programs.path().join(program)).unwrap();
+  }
+
+  std::fs::write(
+    &script,
+    format!(
+      "#!/bin/sh\n[ \"$1\" = --version ] && exec '{}' --version\necho start >> '{}'\necho 'FATAL:  never starts' >&2\nexit 1\n",
+      real.join("postgres").display(),
+      starts.display()
+    ),
+  )
+  .unwrap();
+  std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+  // Copied by a child, so no descriptor of this process holds it open for writing.
+  assert!(
+    Command::new("cp")
+      .arg(&script)
+      .arg(programs.path().join("postgres"))
+      .status()
+      .unwrap()
+      .success()
+  );
+
+  let why = scratch.server(programs.path().to_owned()).stand().unwrap_err();
+
+  assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), 2, "{why}");
+  assert!(why.starts_with(&scratch.unit) && !why.contains('\n'), "{why}");
 }

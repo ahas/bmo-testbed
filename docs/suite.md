@@ -270,6 +270,11 @@
     sessions is taken to hold none. A file asking for its template never restarts it.
   - A cluster made by another major version than the installed PostgreSQL is thrown away and made again
     before the server starts; where either version cannot be read, it is left as it is.
+  - A cluster the server cannot start on, one whose `PG_VERSION` cannot be read or whose unit was started
+    and ended without answering, is thrown away and made again, once a start, and the run says so with the
+    reason in one line. It is left as it is where the unit could not be started at all, or where the process
+    `postmaster.pid` names still runs in it. A server that does not come up then is reported by the reason in
+    one line: the last `PANIC:` or `FATAL:` line of the unit's journal, else what starting it said.
   - The suite names it in `BMO_TEST_POSTGRES` for every process it starts. Naming another address
     there before the run puts the run on that server instead, which the suite then neither makes nor
     starts.
