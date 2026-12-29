@@ -53,15 +53,15 @@ pub struct Sending<'a> {
   pub out: Option<&'a Sink<'a>>,
 }
 
-struct Pace {
+pub(super) struct Pace {
   after: Duration,
   every: Duration,
-  rest: Duration,
+  pub(super) rest: Duration,
   head_start: Duration,
 }
 
 impl Pace {
-  fn of(env: &Env) -> Self {
+  pub(super) fn of(env: &Env) -> Self {
     let named = env
       .get(MOVE_PACE_VARIABLE)
       .and_then(|given| leading_number(given))
@@ -238,6 +238,8 @@ impl PlacedMachines {
     let machine = &self.machines[at];
     let after = machine.settings.after_seconds.map_or(pace.after, Duration::from_secs);
     let mut next = Instant::now();
+    // Asked once, before the first look.
+    let mut unasked = ask.programs;
 
     while race.side().is_none() {
       let waiting = waiting_here(ask).filter(|entry| waited(entry) >= after);
@@ -245,16 +247,27 @@ impl PlacedMachines {
       if let Some(entry) =
         waiting.filter(|_| Instant::now() >= next && !board.holds_back(at, pace.head_start))
       {
-        let pause = match self.looked(at, ask, race, &entry, pace, board) {
-          Some(Ok(placed)) => match machine.sent(at, sending, race, &placed) {
-            Raced::Stayed => {
-              board.left(at);
-              pace.rest
+        let pause = match machine.lacking(unasked) {
+          Err(_) => pace.rest,
+          Ok(lacking) if !lacking.is_empty() => {
+            machine.say_lacking(&lacking);
+            return Raced::Stayed;
+          }
+          Ok(_) => {
+            unasked = &[];
+
+            match self.looked(at, ask, race, &entry, pace, board) {
+              Some(Ok(placed)) => match machine.sent(at, sending, race, &placed) {
+                Raced::Stayed => {
+                  board.left(at);
+                  pace.rest
+                }
+                went => return went,
+              },
+              Some(Err(())) => pace.rest,
+              None => pace.every,
             }
-            went => return went,
-          },
-          Some(Err(())) => pace.rest,
-          None => pace.every,
+          }
         };
 
         board.looked(at);

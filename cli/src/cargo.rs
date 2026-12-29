@@ -64,6 +64,7 @@ pub fn cargo(words: &[String]) -> u8 {
       command: &command,
       adapter: None,
       lane: Lane::Wide,
+      programs: &[],
       cwd: root.clone(),
       env: &env,
       turn: Some(&turn),

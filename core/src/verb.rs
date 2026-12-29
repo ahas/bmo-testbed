@@ -349,6 +349,7 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
       command: &words.command,
       adapter: words.adapter.as_deref(),
       lane: words.lane(),
+      programs: &[],
       cwd: cwd.clone(),
       env: &env,
       turn: Some(&turn_command),

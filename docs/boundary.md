@@ -148,11 +148,12 @@ bmo-testbed placed [--setup] [--tied [--go]] [--database] [--checkout <path>…]
 ### `step`
 
 ```
-bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [--database] [--env <name>=<value>…] -- <command…>
+bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [--database] [--program <name>…] [--env <name>=<value>…] -- <command…>
 ```
 
 - The testbed's own: one step of a change check that waits for a lane's turn, a test files' step or a step
-  naming a lane, started by the check at the checkout's top where its heavy steps may move (「Placement」).
+  naming a lane, started by the check at the checkout's top where its heavy steps may move (「Placement」), and
+  a step naming a program this machine lacks, in the narrow lane where it names none.
 - It runs the command in the folder `--dir` names as the check runs a step (`docs/checks.md`, 「The change
   check」): in the turn asked under `--name`, in a fence of its own, watched for silence, and run again after
   an out-of-memory kill where `--retry-out-of-memory` asks. Its output is this verb's, printed once it ends,
@@ -162,6 +163,9 @@ bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [-
   words. Its wait and run are then those a moved run has (「The environment」, `BMO_TESTBED_TIMES`). **`--database` hands the command the address of the suite's database server of the machine it runs
   on,** started there first, as `BMO_TEST_POSTGRES`; an address is never among the words.
 - A command or a `--env` value naming an absolute path, or a path under this machine's home, stays here.
+- **`--program` names a program the machine running the command needs on its `PATH`,** given once each. Where
+  this machine lacks one, the run goes to a placed machine that has every one, and where none takes it the step
+  ends here as one missing a program (`docs/checks.md`, 「The static check」).
 
 ### `crate-tests`
 
@@ -1636,6 +1640,16 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   want of it, and then passes the run on, and where the build directory's disk is the low one that machine's
   prune is started (`docs/deploy.md`, 「The Cargo build directory」); the line saying why naming the disk, its source and its free space,
   while a disk whose free space does not read counts as above the floor. This machine's own disk stops nothing.
+- **A run needing programs goes only to a placed machine whose `PATH` finds every one,** the programs of the
+  steps it will run (`docs/declaration.md`, 「`[[check.step]]`」), asked by `command -v` in the `ssh` shell that
+  runs it, once the machine is found on the live release; a run needing none asks nothing. A machine lacking one
+  is named on a line with what it lacks and passed over; one that does not answer the question is one not
+  reached. **A run needing a program this machine lacks never stands in this machine's line:** the machines of
+  the order are all asked at once what they lack, and it walks those that lack nothing. Where every one of those
+  that answers is loaded it says so once and waits for one; where none takes it for any other reason it runs
+  here, which says what is missing. A set placed whole needs the programs of every checkout's steps, and where
+  no machine has them all it runs here, each such step going on its own. The placement endpoint is told nothing
+  of programs.
 - **A machine that does not take the run is left out and the choice made again among the rest;** where no
   machine of the order takes it, it runs where it was started. A placed machine whose testbed is not this
   machine's live testbed release is brought to it (「The placed machine」); one that cannot be reached, whose

@@ -517,6 +517,8 @@ flowchart TD
   here until the seat there is had; only where it has not started within the head start is it sent to a second
   machine as well. A try that failed, the machine out of reach, the bench unready or in use at another state,
   or the far side ending before its turn, rests that machine sixty seconds.
+- **A step needing a program a machine lacks is not sent to it,** and one this machine lacks it for leaves for
+  a machine that has it rather than wait in this machine's line (`docs/boundary.md`, 「Placement」).
 - **A short command whose seat here is free does not walk the order** (「The lanes」): sending it away costs
   more than the seconds it runs.
 - **A loaded machine takes no run wherever it stands in the order.** A machine is loaded where its load

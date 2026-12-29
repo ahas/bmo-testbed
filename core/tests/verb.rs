@@ -93,6 +93,7 @@ fn placed(env: &Env) -> PlaceAsk<'_> {
     command: &[],
     adapter: None,
     lane: Lane::Wide,
+    programs: &[],
     cwd: std::env::temp_dir(),
     env,
     turn: None,

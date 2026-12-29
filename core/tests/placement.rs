@@ -18,6 +18,7 @@ fn ask<'a>(command: &'a [String], env: &'a Env) -> PlaceAsk<'a> {
     command,
     adapter: None,
     lane: Lane::Narrow,
+    programs: &[],
     cwd: "/checkout/sub".into(),
     env,
     turn: None,

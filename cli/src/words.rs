@@ -371,6 +371,9 @@ pub struct StepArgs {
   /// The command handed the address of the suite's database server on the machine it runs on.
   #[arg(long)]
   pub database: bool,
+  /// A program the machine running the command needs on its `PATH`.
+  #[arg(long = "program", value_name = "NAME")]
+  pub programs: Vec<String>,
   #[arg(long = "env", value_name = "NAME=VALUE", value_parser = variable)]
   pub env: Vec<(String, String)>,
   /// The command, after `--`.

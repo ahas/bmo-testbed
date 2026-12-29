@@ -8,9 +8,11 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::placement::{Closed, Fill, LOADED_EXIT_CODE};
+use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::turn::Lane;
 
+use super::bench::{quoted, succeeded};
 use super::{LetGo, MachinePlacement, said};
 
 /// What a machine answered of a lane.
@@ -135,4 +137,85 @@ pub(super) fn survey(
   });
 
   answers
+}
+
+impl MachinePlacement {
+  /// Those of `programs` the `PATH` of the machine's `ssh` shell finds none of, nothing asked where none is
+  /// named; what `ssh` said where the machine did not answer, which says nothing of what it has.
+  pub fn lacking(&self, programs: &[String]) -> Result<Vec<String>, String> {
+    if programs.is_empty() {
+      return Ok(Vec::new());
+    }
+
+    let line = programs
+      .iter()
+      .map(|program| {
+        let program = quoted(program);
+
+        format!("command -v {program} >/dev/null 2>&1 || echo {program}")
+      })
+      .collect::<Vec<_>>()
+      .join("; ");
+    let asked = self.ran_there(&line);
+
+    if !succeeded(&asked) {
+      return Err(said(&asked));
+    }
+
+    let out = asked.map(|done| String::from_utf8_lossy(&done.stdout).into_owned()).unwrap_or_default();
+
+    Ok(
+      programs
+        .iter()
+        .filter(|program| out.lines().any(|line| line == program.as_str()))
+        .cloned()
+        .collect(),
+    )
+  }
+
+  // The line saying the machine takes no run for the programs it lacks.
+  pub(super) fn say_lacking(&self, lacking: &[String]) {
+    if self.let_go.raised() {
+      return;
+    }
+
+    let marks = [("machine", self.settings.label()), ("programs", &lacking.join(", "))];
+
+    eprintln!("{}", fill_marks(&LANES.placed.lacking, &marks));
+  }
+}
+
+/// What each machine asked answered it lacks of `programs`, all asked at once; one not heard from within
+/// `ask_seconds` answers for none, and the calls still out are let go.
+pub(super) fn surveyed_lacking(
+  asked: &[(usize, &MachinePlacement)],
+  programs: &[String],
+) -> BTreeMap<usize, Vec<String>> {
+  let over = Arc::new(AtomicBool::new(false));
+  let deadline = Instant::now() + Duration::from_secs(LANES.connection.ask_seconds);
+  let mut lacking = BTreeMap::new();
+
+  std::thread::scope(|scope| {
+    let (send, heard) = mpsc::channel();
+
+    for (at, machine) in asked {
+      let send = send.clone();
+      let over = Arc::clone(&over);
+      let machine = machine.letting_go(LetGo::when(move || over.load(Ordering::Relaxed)));
+
+      scope.spawn(move || send.send((*at, machine.lacking(programs))));
+    }
+
+    drop(send);
+
+    while let Ok((at, answer)) = heard.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+      if let Some(programs) = answer.ok().filter(|programs| !programs.is_empty()) {
+        lacking.insert(at, programs);
+      }
+    }
+
+    over.store(true, Ordering::Relaxed);
+  });
+
+  lacking
 }

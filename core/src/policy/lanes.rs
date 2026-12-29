@@ -176,6 +176,8 @@ pub struct PlacedWords {
   pub order_paused: String,
   pub paused: String,
   pub unreached: String,
+  pub lacking: String,
+  pub lacking_waits: String,
   pub full: String,
   pub no_answer: String,
   pub seats_taken: String,

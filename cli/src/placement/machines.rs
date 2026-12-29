@@ -10,12 +10,16 @@ use bmo_testbed_core::placement::{
   EndedThere, Fill, PlaceAsk, Placement, SetAsk, lane_closed, lane_taken, lane_takes, machine_loaded,
   takes_short_run,
 };
+use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::turn::{Env, Lane, Race, process_env};
 use bmo_testbed_core::verb::home_of;
+use bmo_testbed_suite::crates::missing_programs;
 
 use super::bench::kept_outside_copy;
 use super::connection::connect_pauses;
-use super::survey::{Answers, survey};
+use super::mover::Pace;
+use super::survey::{Answers, survey, surveyed_lacking};
 use super::{
   Answered, LetGo, MachinePlacement, MachineState, Ordered, PlacementSettings, running_deploy_tree,
 };
@@ -323,6 +327,85 @@ impl PlacedMachines {
   }
 }
 
+impl PlacedMachines {
+  // A run of a program this machine lacks never stands in its line: it goes to a placed machine that has every
+  // one, and to `here`, which says what is missing, where none takes it.
+  fn sent_off(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
+    let code = (!kept_outside_copy(ask)).then(|| self.providing(ask)).flatten();
+
+    if code.is_none() {
+      here(&Race::default());
+    }
+
+    code.map(EndedThere::untimed)
+  }
+
+  // The run walked over the placed machines of the order that do not answer they lack a program, waited for
+  // while those left are only loaded.
+  fn providing(&self, ask: &PlaceAsk<'_>) -> Option<u8> {
+    let lacking = surveyed_lacking(&self.asked(&self.order), ask.programs);
+
+    for (at, programs) in &lacking {
+      self.machines[*at].say_lacking(programs);
+    }
+
+    let mut left: Vec<Ordered> = self
+      .order
+      .iter()
+      .copied()
+      .filter(|ordered| matches!(ordered, Ordered::Placed(at) if !lacking.contains_key(at)))
+      .collect();
+    let rest = Pace::of(ask.env).rest;
+    let mut told = false;
+
+    while !left.is_empty() {
+      let (mut loaded, takes) = self.loaded_among(&left, ask.lane);
+
+      if takes || loaded.is_empty() {
+        let send = |machine: &MachinePlacement, last, another| machine.placed(ask, last, another);
+
+        if let Some(code) = self.walked(&left, ask, send) {
+          return Some(code);
+        }
+
+        let (since, _) = self.loaded_among(&left, ask.lane);
+
+        loaded.extend(since.into_iter().filter(|one| !loaded.contains(one)).collect::<Vec<_>>());
+      }
+
+      left = loaded;
+
+      if !left.is_empty() {
+        if !told {
+          let programs = ask.programs.join(", ");
+
+          eprintln!("{}", fill_marks(&LANES.placed.lacking_waits, &[("programs", &programs)]));
+          told = true;
+        }
+
+        std::thread::sleep(rest);
+      }
+    }
+
+    None
+  }
+
+  // The machines of `order` that answer they are loaded, and whether any other answers its fill.
+  fn loaded_among(&self, order: &[Ordered], lane: Lane) -> (Vec<Ordered>, bool) {
+    let takes = |answer: &Answered| matches!(answer, Answered::Free(_) | Answered::Full(_));
+    let answers = survey(&self.asked(order), lane, |answers| answers.values().any(takes));
+    let loaded = order
+      .iter()
+      .copied()
+      .filter(|ordered| {
+        matches!(ordered, Ordered::Placed(at) if matches!(answers.get(at), Some(Answered::Loaded(_))))
+      })
+      .collect();
+
+    (loaded, answers.values().any(takes))
+  }
+}
+
 fn hook(data_root: &Path) -> Hook {
   machine_hook(data_root, &process_env())
 }
@@ -337,6 +420,10 @@ impl Placement for PlacedMachines {
   }
 
   fn place_moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
+    if !missing_programs(ask.programs).is_empty() {
+      return self.sent_off(ask, here);
+    }
+
     if self.moves() {
       return self.moving(ask, here, None).map(|(ended, _)| ended);
     }

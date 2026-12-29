@@ -92,6 +92,7 @@ pub fn suite(args: SuiteArgs) -> u8 {
       command: &command,
       adapter: None,
       lane: Lane::Wide,
+      programs: &[],
       cwd: std::env::current_dir().unwrap_or_default(),
       env: &env,
       turn: None,

@@ -306,6 +306,7 @@ pub(crate) fn checked_on_both(
     command,
     adapter: None,
     lane: Lane::Wide,
+    programs: &[],
     cwd: recorded.clone(),
     env: ask.env,
     turn: Some(holder),

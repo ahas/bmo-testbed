@@ -946,6 +946,7 @@ fn a_command_never_run_is_short_by_the_files_it_names() {
     command: &new.invocation.as_ref().unwrap().words,
     adapter: None,
     lane: Lane::Wide,
+    programs: &[],
     cwd: PathBuf::from(&checkout),
     env: &env,
     turn: Some(&new.command),

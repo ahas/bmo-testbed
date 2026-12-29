@@ -923,6 +923,7 @@ fn a_run_passes_the_machine_away_and_runs_once_on_the_next() {
     command: &command,
     adapter: Some("plain"),
     lane: Lane::Wide,
+    programs: &[],
     cwd: dir.join("repo"),
     env: &env,
     turn: None,

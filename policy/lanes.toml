@@ -260,6 +260,10 @@ order_paused = "order names {name}, but the settings name no destination, so pla
 # The status line where the settings at {file} name no destination (docs/boundary.md, 「The placed machine」).
 paused = "placement: paused, {file} names no destination; every run runs on this machine"
 unreached = "testbed: the placed machine {machine} cannot be reached ({said})"
+# A placed machine a run is not sent to for the {programs} it needs and the machine has none of; and the line said
+# once where every machine holding them is loaded.
+lacking = "testbed: passing over {machine}, its PATH finds no {programs}"
+lacking_waits = "testbed: every machine that finds {programs} is loaded; waiting for one"
 # A run passes a placed machine that takes no run now, {why} the line it gave, or `no_answer` where it gave none; the run goes on to the next machine in the order.
 full = "testbed: {machine} takes no run now ({why}); going on to the next machine in the order"
 no_answer = "no answer saying it takes one"

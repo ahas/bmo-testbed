@@ -8,6 +8,7 @@ use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, process_env, record_turn_times};
 use bmo_testbed_suite::check::{DATABASE_VARIABLE, step_words};
+use bmo_testbed_suite::crates::missing_programs;
 use bmo_testbed_suite::static_check::{CheckStep, TimedRun, spawn_step_moving};
 use bmo_testbed_suite::test_server::{test_postgres, test_server_settled};
 
@@ -32,7 +33,7 @@ pub fn step(args: StepArgs) -> u8 {
     retry_out_of_memory: args.retry_out_of_memory,
     watched: true,
     covered_by: None,
-    programs: Vec::new(),
+    programs: args.programs.clone(),
   };
 
   // The words that run it elsewhere ask for the server there rather than name this machine's.
@@ -43,6 +44,7 @@ pub fn step(args: StepArgs) -> u8 {
   let words: Vec<String> =
     std::iter::once(BINARY.to_owned()).chain(step_words(&step, &args.name, lane)).collect();
   let movable = !names_this_machine(&step, &env);
+  let programs = step.programs.clone();
   let invocation = Invocation {
     words: step.command.clone(),
     dir: root.join(&step.dir),
@@ -67,11 +69,12 @@ pub fn step(args: StepArgs) -> u8 {
   } else {
     let place = placement_of(&env, &root);
 
-    if place.moves() {
+    if place.moves() || !missing_programs(&programs).is_empty() {
       let ask = PlaceAsk {
         command: &words,
         adapter: None,
         lane,
+        programs: &programs,
         cwd: root.clone(),
         env: &env,
         turn: Some(&args.name),

@@ -442,14 +442,23 @@ impl MachinePlacement {
   }
 
   /// A run's way onto the machine (docs/boundary.md, 「The placed machine」): the machine answering and its testbed
-  /// the live release. False where it does not come to that, its line said and its event sent: the machine not
-  /// answering, or its testbed not brought to the live release while it answers. The run then passes on.
+  /// the live release, and every program the run needs on its `PATH`. False where it does not come to that, its
+  /// line said: the machine not answering or its testbed not brought to the live release while it answers, their
+  /// events sent, or a program it lacks. The run then passes on.
   pub fn ready_for(&self, ask: &PlaceAsk<'_>) -> bool {
     let unanswered = match self.answers() {
       Ok(()) => match self.brought_live() {
         Ok(()) => {
           ReleaseFailure::of(&self.data_root, self.settings.label()).cleared();
-          return true;
+
+          match self.lacking(ask.programs) {
+            Ok(lacking) if lacking.is_empty() => return true,
+            Ok(lacking) => {
+              self.say_lacking(&lacking);
+              return false;
+            }
+            Err(said) => said,
+          }
         }
         Err(why) => match self.answers() {
           Ok(()) => {

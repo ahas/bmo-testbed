@@ -83,6 +83,7 @@ fn run_on(dir: &Path, placement: &PlacedMachines) -> (Option<u8>, String) {
     command: &command,
     adapter: Some("plain"),
     lane: Lane::Wide,
+    programs: &[],
     cwd: dir.join("repo"),
     env: &env,
     turn: None,
@@ -225,6 +226,7 @@ fn a_set_passes_a_machine_that_is_down_and_runs_once_on_the_next() {
       command: &command,
       adapter: None,
       lane: Lane::Wide,
+      programs: &[],
       cwd: dir.join("repo"),
       env: &env,
       turn: None,
@@ -523,4 +525,132 @@ fn twice_as_many_commands_as_seats_each_run_once_with_one_two_or_five_machines()
       assert!(ran.lines().any(|line| line.ends_with(&machine)), "{count}\n{ran}");
     }
   }
+}
+
+// A folder holding the programs named, which only a `PATH` naming it finds.
+fn holding_programs(dir: &Path, name: &str, programs: &[&str]) -> PathBuf {
+  let bin = dir.join(name);
+
+  std::fs::create_dir_all(&bin).unwrap();
+
+  for program in programs {
+    install("#!/bin/sh\n", &bin.join(program));
+  }
+
+  bin
+}
+
+// A machine whose every line is written down, with the program on its `PATH` alone where `has` says so, and
+// `first` answering the lines it names before that.
+fn providing(dir: &Path, at: usize, has: bool, first: &str) -> MachinePlacement {
+  let mut machine = machine(dir, at, Far::Takes);
+  let lines = dir.join("lines");
+  let path = if has {
+    format!("export PATH='{}':\"$PATH\"", holding_programs(dir, "provided", &[PROGRAM]).display())
+  } else {
+    ":".to_owned()
+  };
+  let case = format!("{first} *) echo \"$*\" >> '{}'; {path} ;;", lines.display());
+
+  machine.settings.ssh = vec![far_ssh(dir, &format!("providing-{at}"), &case)];
+  machine
+}
+
+const PROGRAM: &str = "sample-program";
+
+// The run of a command needing `programs`, waiting here where the placement says so: the code it ended with
+// elsewhere, whether it ran here, and the machines it ran on.
+fn moved(dir: &Path, placement: &PlacedMachines, programs: &[String]) -> (Option<u8>, bool, String) {
+  let marker = dir.join("marker");
+  let command = vec![
+    "sh".to_owned(),
+    "-c".to_owned(),
+    format!("echo \"$BMO_TESTBED_MACHINE\" >> '{}'; exit 7", marker.display()),
+  ];
+  let mut env = here(dir);
+
+  env.insert(MOVE_PACE_VARIABLE.to_owned(), "50".to_owned());
+
+  let ask = PlaceAsk {
+    command: &command,
+    adapter: Some("plain"),
+    lane: Lane::Wide,
+    programs,
+    cwd: dir.join("repo"),
+    env: &env,
+    turn: None,
+    invocation: None,
+    begun: None,
+  };
+  let mut here_too = false;
+  let ended = placement.place_moving(&ask, &mut |_| here_too = true);
+
+  (
+    ended.map(|ended| ended.code),
+    here_too,
+    std::fs::read_to_string(marker).unwrap_or_default(),
+  )
+}
+
+#[test]
+fn a_machine_lacking_a_program_is_passed_over_and_none_is_asked_where_no_program_is_named() {
+  for programs in [vec![PROGRAM.to_owned()], Vec::new()] {
+    let (_held, dir) = scene();
+    let placement = placed(vec![providing(&dir, 0, false, ""), providing(&dir, 1, true, "")]);
+    let command = vec![
+      "sh".to_owned(),
+      "-c".to_owned(),
+      format!("echo \"$BMO_TESTBED_MACHINE\" >> '{}'", dir.join("marker").display()),
+    ];
+    let env = here(&dir);
+    let code = placement.place(&PlaceAsk {
+      command: &command,
+      adapter: Some("plain"),
+      lane: Lane::Wide,
+      programs: &programs,
+      cwd: dir.join("repo"),
+      env: &env,
+      turn: None,
+      invocation: None,
+      begun: None,
+    });
+    let ran = std::fs::read_to_string(dir.join("marker")).unwrap_or_default();
+    let lines = std::fs::read_to_string(dir.join("lines")).unwrap();
+
+    assert_eq!(code, Some(0));
+    assert_eq!(ran, if programs.is_empty() { "machine-2\n" } else { "machine-3\n" });
+    assert_eq!(lines.contains("command -v"), !programs.is_empty(), "{lines}");
+  }
+}
+
+#[test]
+fn a_run_this_machine_lacks_a_program_for_goes_to_one_that_has_it_and_stays_where_none_does() {
+  let programs = [PROGRAM.to_owned()];
+  let (_held, dir) = scene();
+  let both = placed(vec![providing(&dir, 0, false, ""), providing(&dir, 1, true, "")]);
+
+  assert_eq!(moved(&dir, &both, &programs), (Some(7), false, "machine-3\n".to_owned()));
+
+  let (_held, dir) = scene();
+  let neither = placed(vec![providing(&dir, 0, false, ""), providing(&dir, 1, false, "")]);
+
+  assert_eq!(moved(&dir, &neither, &programs), (None, true, String::new()));
+}
+
+#[test]
+fn a_run_needing_a_program_waits_for_a_loaded_machine_that_has_it() {
+  let (_held, dir) = scene();
+  let asked = dir.join("asked");
+  // Loaded the first two times it is asked how it stands.
+  let loaded = format!(
+    "*'status --f'*) n=$(cat '{0}' 2>/dev/null || echo 0); echo $((n+1)) > '{0}'; \
+     [ $n -ge 2 ] || {{ echo loaded; exit 3; }} ;;",
+    asked.display()
+  );
+  let placement = placed(vec![providing(&dir, 0, true, &loaded)]);
+
+  assert_eq!(
+    moved(&dir, &placement, &[PROGRAM.to_owned()]),
+    (Some(7), false, "machine-2\n".to_owned())
+  );
 }

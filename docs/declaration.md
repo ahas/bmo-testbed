@@ -176,7 +176,7 @@ Read by the `plugged` quick check (`docs/checks.md`, 「The quick checks」).
 | `id` | string | required | The step's English id, which the output, the progress record and the times name |
 | `command` | command | required | What the step runs |
 | `dir` | path | the root | Where it runs |
-| `lane` | string | none | `wide` or `narrow` to run in the testbed's turn; none runs where it stands |
+| `lane` | string | none | `wide` or `narrow` to run in the testbed's turn; none runs where it stands, but where this machine lacks one of its `programs` |
 | `when` | list of globs | every change | The paths that reach this step; a change touching none of them leaves it out |
 | `retry_out_of_memory` | boolean | `false` | Run again where the kernel killed it for want of memory (`docs/testbed.md`, 「Memory」) |
 | `programs` | list of names | none | The programs, by the names the `PATH` finds them by, a machine needs to run the step; a name holds no slash and no space (`docs/checks.md`, 「The static check」) |

@@ -33,7 +33,7 @@ use sha2::{Digest, Sha256};
 
 use crate::cargo::cargo_verb_line;
 use crate::check_again::{Again, SecondRun, ran_them, second_run};
-use crate::crates::is_cargo_path;
+use crate::crates::{is_cargo_path, missing_programs};
 use crate::log::{FailedTest, standing_text};
 use crate::measures::{GrownFile, grown_files};
 use crate::once_more::{Flaky, FlakySeen, write_flaky};
@@ -1706,15 +1706,19 @@ pub fn step_words(step: &CheckStep, name: &str, lane: Lane) -> Vec<String> {
     }
   }
 
+  words.extend(step.programs.iter().map(|program| format!("--program={program}")));
   words.push("--".to_owned());
   words.extend(step.command.iter().cloned());
   words
 }
 
-/// The step `run_step` runs, one that waits for a lane's turn, the test files and a step naming a lane, run as
-/// the `step` verb of the testbed at `testbed`, which waits on the placed machine too where the order names it.
+/// The step `run_step` runs, one that waits for a lane's turn, the test files and a step naming a lane or a
+/// program this machine lacks, run as the `step` verb of the testbed at `testbed`, which waits on the placed
+/// machine too where the order names it.
 pub fn run_step_apart(testbed: &Path, root: &Path, step: &Step, stop: &Stop) -> TimedRun {
-  let lane = if step.tests { Some(Lane::Wide) } else { step.step.lane };
+  // A step that names no lane goes apart only for a program this machine lacks, and in the narrow one.
+  let elsewhere = || (!missing_programs(&step.step.programs).is_empty()).then_some(Lane::Narrow);
+  let lane = if step.tests { Some(Lane::Wide) } else { step.step.lane.or_else(elsewhere) };
   let Some(lane) = lane else { return run_step(root, step, stop) };
   // The names the turns of these steps are asked under here, which their kept figures stand under.
   let name = if step.tests { step.step.command.join(" ") } else { step.step.id.clone() };

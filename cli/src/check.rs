@@ -3,6 +3,7 @@
 //! checks are the suite crate's; this is the verb's side of them.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -28,6 +29,7 @@ use bmo_testbed_suite::check::{
   run_step_apart,
 };
 use bmo_testbed_suite::consumers::Changed;
+use bmo_testbed_suite::crates::missing_programs;
 use bmo_testbed_suite::own_binary::running_testbed;
 use bmo_testbed_suite::quick::copies::{
   Change, Count, Group, Report as CopiesReport, added_copies, copies_report,
@@ -161,16 +163,48 @@ fn placed_change(
     return None;
   }
 
+  let declared = repo.declaration.check.steps.iter().any(|step| !step.programs.is_empty());
+  // A change that does not read asks for no program: the check it is placed as says why it does not.
+  let programs = declared
+    .then(|| {
+      let ask = CheckAsk {
+        since: since.map(str::to_owned),
+        files: named_files(files),
+      };
+
+      plan(repo, &ask).ok().map(|plan| programs_of([&plan]))
+    })
+    .flatten()
+    .unwrap_or_default();
+
   place.place(&PlaceAsk {
     command: &command,
     adapter: None,
     lane: Lane::Wide,
+    programs: &programs,
     cwd: called_from(),
     env,
     turn: None,
     invocation: None,
     begun: None,
   })
+}
+
+// The files named as a plan reads them.
+fn named_files(files: &[String]) -> Vec<String> {
+  files.iter().map(|file| file.trim_start_matches("./").to_owned()).collect()
+}
+
+// The programs the steps these plans will run need, each once: a step left out as covered runs nothing.
+fn programs_of<'a>(plans: impl IntoIterator<Item = &'a CheckPlan>) -> Vec<String> {
+  let programs: BTreeSet<&String> = plans
+    .into_iter()
+    .flat_map(|plan| &plan.steps)
+    .filter(|step| step.step.covered_by.is_none())
+    .flat_map(|step| &step.step.programs)
+    .collect();
+
+  programs.into_iter().cloned().collect()
 }
 
 // The commit a name resolves to in the checkout; the name as given where it resolves to none, which the check it
@@ -482,11 +516,13 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       words
     };
     let stops = consumers.as_ref().map(ConsumerRun::stops).unwrap_or_default();
+    let programs = programs_of(&looked.borrow().plans);
     let ask = SetAsk {
       run: PlaceAsk {
         command: &command,
         adapter: None,
         lane: Lane::Wide,
+        programs: &programs,
         cwd: base.clone(),
         env,
         turn: None,
@@ -800,7 +836,8 @@ fn set_here(
     members.iter().map(|member| (member.repo.root.clone(), member.repo.name())).collect();
   let stops = consumers.as_ref().map(ConsumerRun::stops).unwrap_or_default();
   let passes: Option<HeldPasses> = consumers.is_some().then(HeldPasses::default);
-  let hands = step_hands(!runs_here(env) && set_placement_of(env, &roots).moves_set());
+  let placeable = !runs_here(env);
+  let hands = step_hands(placeable, placeable && set_placement_of(env, &roots).moves_set());
   let checked = run_set(
     &members,
     &log,
@@ -862,14 +899,17 @@ fn set_here(
   code
 }
 
-// One step of a change check: where its heavy steps may move, each one that waits for a lane's turn as the `step`
-// verb of this binary, and otherwise in this process.
-fn step_hands(apart: bool) -> impl Fn(&Path, &Step, &Stop) -> TimedRun + Sync {
-  let testbed = apart.then(running_testbed);
+// One step of a change check: where the run may be placed, and its heavy steps may move or this machine lacks a
+// program of the step, as the `step` verb of this binary, which takes one that waits for a lane's turn to the
+// machine that has it; otherwise in this process.
+fn step_hands(placeable: bool, moves: bool) -> impl Fn(&Path, &Step, &Stop) -> TimedRun + Sync {
+  let testbed = placeable.then(running_testbed);
 
   move |root, step, stop| match &testbed {
-    Some(testbed) => run_step_apart(testbed, root, step, stop),
-    None => run_step(root, step, stop),
+    Some(testbed) if moves || !missing_programs(&step.step.programs).is_empty() => {
+      run_step_apart(testbed, root, step, stop)
+    }
+    _ => run_step(root, step, stop),
   }
 }
 
@@ -931,7 +971,7 @@ fn change(
   let started = Instant::now();
   let ask = CheckAsk {
     since,
-    files: files.iter().map(|file| file.trim_start_matches("./").to_owned()).collect(),
+    files: named_files(&files),
   };
   let mut plan = match plan(repo, &ask) {
     Ok(plan) => plan,
@@ -976,7 +1016,8 @@ fn change(
   let stood = Standing::read(&repo.root);
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
   let env = process_env();
-  let hands = step_hands(!runs_here(&env) && placement_of(&env, &repo.root).moves());
+  let placeable = !runs_here(&env);
+  let hands = step_hands(placeable, placeable && placement_of(&env, &repo.root).moves());
   let checked = run_check(&repo.root, &plan, &log, &|root, step| {
     run_standing(step, every, &|line| eprintln!("{line}"), || hands(root, step, &Stop::default()))
   });

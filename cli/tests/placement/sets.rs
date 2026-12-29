@@ -447,3 +447,113 @@ fn a_set_let_go_ends_the_step_that_moved() {
 
   until("the step there ended", || !process_alive(pid), Duration::from_secs(60));
 }
+
+// A folder holding the programs named, which only a `PATH` naming it finds.
+fn holding_programs(dir: &Path, programs: &[&str]) -> PathBuf {
+  std::fs::create_dir_all(dir).unwrap();
+
+  for program in programs {
+    install("#!/bin/sh\n", &dir.join(program));
+  }
+
+  dir.to_path_buf()
+}
+
+// A step naming no lane and needing `program`, which writes where it ran and then runs `then`.
+fn needing(id: &str, program: &str, then: &str) -> String {
+  format!(
+    "\n[[check.step]]\nid = \"{id}\"\nprograms = [\"{program}\"]\n\
+     command = \"echo \\\"$SAMPLE_AT\\\" >> \\\"$BMO_DATA_DIR/marker\\\"; {then}\"\n"
+  )
+}
+
+#[test]
+fn a_step_this_machine_lacks_a_program_for_runs_once_on_the_one_that_has_it() {
+  for (has, then, code) in [(true, "true", 0), (true, "false", 1), (false, "true", 75)] {
+    let held = tempfile::tempdir().unwrap();
+    let programs: &[&str] = if has { &["sample-program"] } else { &[] };
+    let bin = holding_programs(&held.path().join("bin"), programs);
+    let ssh = far_apart(&format!("export PATH='{}':\"$PATH\" SAMPLE_AT=there", bin.display()));
+    let both = Both::new([&LANES.placed.here, "machine-2"], &ssh);
+
+    both_for_sets(&both.dir, [&LANES.placed.here, "machine-2"]);
+    std::fs::write(
+      both.repo.join("testbed.toml"),
+      format!("testbed = 0\n{}", needing("native", "sample-program", then)),
+    )
+    .unwrap();
+    git(&both.repo, &["commit", "-q", "-am", "a step"]);
+    std::fs::write(both.repo.join("open.txt"), "changed").unwrap();
+
+    let done = ran(
+      testbed(&both.repo, &both.dir, &["check", "--checkout", "."])
+        .env("HOME", &both.dir)
+        .env(MOVE_PACE_VARIABLE, "50"),
+    );
+
+    assert_eq!(done.code, code, "{}\n{}", done.out, done.err);
+    assert_eq!(both.ran_lines(), usize::from(has), "{}\n{}", done.out, done.err);
+
+    if !has {
+      assert!(done.out.contains("sample-program") && !done.out.contains("FAILED"), "{}", done.out);
+    }
+  }
+}
+
+// A set goes whole to a machine with every program its steps need; where none has them all it runs here and each
+// step goes to the machine that has its own.
+#[test]
+fn a_set_goes_to_a_machine_with_every_program_and_otherwise_each_step_to_its_own() {
+  let cases: [([&[&str]; 2], [&str; 2]); 2] = [
+    ([&["sample-program"], &["sample-program", "sample-other"]], ["machine-3", "machine-3"]),
+    ([&["sample-program"], &["sample-other"]], ["machine-2", "machine-3"]),
+  ];
+
+  for (provided, expected) in cases {
+    let held = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(held.path()).unwrap();
+    let repo = dir.join("work/alpha");
+    let mut settings =
+      "order = [\"machine-2\", \"machine-3\"]\ncombined_order = [\"machine-2\", \"machine-3\"]\n"
+        .to_owned();
+
+    for (at, programs) in provided.iter().enumerate() {
+      let label = format!("machine-{}", at + 2);
+      let bin = holding_programs(&dir.join(format!("bin-{label}")), programs);
+      let ssh = dir.join(format!("ssh-{label}"));
+
+      install(
+        &far_apart(&format!("export PATH='{}':\"$PATH\" SAMPLE_AT={label}", bin.display())),
+        &ssh,
+      );
+      settings.push_str(&format!(
+        "\n[[machines]]\nmachine = \"{label}\"\ndestination = \"stand\"\nbench = \"{}\"\nssh = [\"{}\"]\ntestbed = \"{}\"\n",
+        dir.join(format!("bench-{label}")).display(),
+        ssh.display(),
+        env!("CARGO_BIN_EXE_bmo-testbed"),
+      ));
+    }
+
+    std::fs::create_dir_all(dir.join("env")).unwrap();
+    std::fs::write(dir.join("env/placement.toml"), settings).unwrap();
+    checkout(&repo, "testbed = 0\n");
+
+    let declared = format!(
+      "testbed = 0\n{}{}",
+      needing("one", "sample-program", "true"),
+      needing("two", "sample-other", "true")
+    );
+
+    std::fs::write(repo.join("testbed.toml"), declared).unwrap();
+    git(&repo, &["commit", "-q", "-am", "steps"]);
+    std::fs::write(repo.join("open.txt"), "changed").unwrap();
+
+    let done = on_machine(&repo, &dir, &["check", "--checkout", "."]);
+    let marker = std::fs::read_to_string(dir.join("marker")).unwrap_or_default();
+    let mut ran_on: Vec<&str> = marker.lines().collect();
+
+    ran_on.sort_unstable();
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(ran_on, expected, "{}\n{}", done.out, done.err);
+  }
+}

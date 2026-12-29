@@ -125,6 +125,8 @@
   A step naming programs that ends 75 with such a line is not run rather than failed; any other exit code is
   what it is for any step. The line the static check ends on names the first step that failed, else the first
   that did not get its turn, else the first missing a program; `check static` ends 75 in that last case alone.
+  A change check sends a step this machine lacks a program for to a placed machine that has it
+  (`docs/boundary.md`, 「Placement」).
 - **A Cargo workspace's check comes last,** where a crate is marked: `cargo fmt --check`, then
   `cargo clippy --all-targets --locked` with every warning an error, both through the Cargo verb, in
   the wide lane, run again where the kernel killed it for want of memory; formatting compiles nothing

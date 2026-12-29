@@ -37,6 +37,8 @@ pub struct PlaceAsk<'a> {
   /// The language the caller named to read the command, where it named one.
   pub adapter: Option<&'a str>,
   pub lane: Lane,
+  /// The programs a machine needs on its `PATH` to take the run.
+  pub programs: &'a [String],
   /// The directory the run was started in.
   pub cwd: PathBuf,
   pub env: &'a Env,

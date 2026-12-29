@@ -202,6 +202,7 @@ fn the_placed_run_is_running_once_the_far_side_says_its_turn_came() {
       command: &command,
       adapter: None,
       lane: Lane::Wide,
+      programs: &[],
       cwd: dir.clone(),
       env: &env,
       turn: None,
