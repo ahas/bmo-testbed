@@ -30,6 +30,21 @@ use super::{BenchFor, MachinePlacement, MachineSettings, Ordered, Raced, ReadyBe
 /// there first is given and a twelfth of the rest after a try that failed. A test sets it short.
 pub const MOVE_PACE_VARIABLE: &str = "BMO_TESTBED_MOVE_PACE_MS";
 
+/// What takes the standard output of a run sent there, a line at a time.
+pub type Sink = dyn Fn(&[u8]) + Sync;
+
+/// What a run waiting on both machines sends there.
+pub struct Sending<'a> {
+  /// The bench made ready and the words run in it, asked as a seat there is seen; none where the run cannot go,
+  /// which it says itself.
+  pub made: &'a (dyn Fn(&Race) -> Option<(ReadyBench, Vec<String>)> + Sync),
+  /// Whether the bench's setup runs before the words.
+  pub setup: bool,
+  pub stop: &'a Stop,
+  /// What takes the standard output there; none where it is this process's.
+  pub out: Option<&'a Sink>,
+}
+
 struct Pace {
   after: Duration,
   every: Duration,
@@ -71,15 +86,30 @@ impl MachinePlacement {
     MachineSettings::names_both(self.settings.order())
   }
 
-  /// The run waited for on both machines: `here` stands it in this machine's line, under the race it is handed,
+  /// The run waited for on both machines, the checkout it was started in sent there where `sending` names
+  /// nothing else: `here` stands it in this machine's line, under the race it is handed,
   /// on the calling thread. How it ended there, or none where `here` ran it. A run that went there has its
   /// wait, up to when it was settled for there, and its run written for whoever times it.
-  pub(super) fn moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
-    if kept_outside_copy(ask) {
+  pub fn moving(
+    &self,
+    ask: &PlaceAsk<'_>,
+    here: &mut dyn FnMut(&Race),
+    sending: Option<&Sending<'_>>,
+  ) -> Option<EndedThere> {
+    if sending.is_none() && kept_outside_copy(ask) {
       here(&Race::default());
       return None;
     }
 
+    let checkout = |_: &Race| self.bench_to_move_to(ask).map(|bench| (bench, self.far_words(ask)));
+    let never = Stop::default();
+    let of_checkout = Sending {
+      made: &checkout,
+      setup: true,
+      stop: &never,
+      out: None,
+    };
+    let sending = sending.unwrap_or(&of_checkout);
     let started = Instant::now();
     let race = Race::default();
     let pace = Pace::of(ask.env);
@@ -87,7 +117,7 @@ impl MachinePlacement {
     let send_first = !takes_short_run(ask);
     let (stand, stood) = mpsc::channel::<()>();
     let went = std::thread::scope(|scope| {
-      let mover = scope.spawn(|| self.follow(ask, &race, &pace, send_first, stand));
+      let mover = scope.spawn(|| self.follow(ask, sending, &race, &pace, send_first, stand));
 
       // Over once the mover drops its end, or once the run sent first has had its head start.
       let _ = stood.recv_timeout(pace.head_start);
@@ -132,6 +162,7 @@ impl MachinePlacement {
   fn follow(
     &self,
     ask: &PlaceAsk<'_>,
+    sending: &Sending<'_>,
     race: &Race,
     pace: &Pace,
     send_first: bool,
@@ -141,7 +172,7 @@ impl MachinePlacement {
 
     if send_first && self.goes_first(ask) {
       let placed = PlacedRun::stand(ask, &checkout_of(&ask.cwd), self.settings.label());
-      let went = self.sent(ask, race, &placed);
+      let went = self.sent(ask, sending, race, &placed);
 
       if went != Raced::Stayed {
         return went;
@@ -157,7 +188,7 @@ impl MachinePlacement {
 
       if let Some(entry) = waiting.filter(|_| Instant::now() >= next) {
         match self.looked(ask, race, &entry, pace) {
-          Some(Ok(placed)) => match self.sent(ask, race, &placed) {
+          Some(Ok(placed)) => match self.sent(ask, sending, race, &placed) {
             Raced::Stayed => next = Instant::now() + pace.rest,
             went => return went,
           },
@@ -197,14 +228,15 @@ impl MachinePlacement {
       .is_some_and(|fill| fill.memory.is_none_or(|bytes| bytes >= needed))
   }
 
-  // This process's own ticket where it stands waiting in a line of the lane here.
+  // This process's own ticket where it stands waiting in a line of the lane here, under the run's turn where it
+  // names one: another turn of this process may stand in the line too.
   fn waiting_here(&self, ask: &PlaceAsk<'_>) -> Option<TurnEntry> {
     let me = i64::from(std::process::id());
 
     [lock_path(ask.env, ask.lane), short_lock_path(ask.env)]
       .iter()
       .flat_map(|lock| read_queue(lock).waiting)
-      .find(|entry| entry.pid == me)
+      .find(|entry| entry.pid == me && ask.turn.is_none_or(|turn| entry.command == turn))
   }
 
   // One look there for the waiter `entry`, one waiter of this machine at a time in the order they asked: the
@@ -259,18 +291,17 @@ impl MachinePlacement {
     )
   }
 
-  // The run sent to the bench there, to start once its seat there is had; its placed entry goes as it returns.
-  fn sent(&self, ask: &PlaceAsk<'_>, race: &Race, placed: &PlacedRun<'_>) -> Raced {
-    let Some(bench) = self.bench_to_move_to(ask) else { return Raced::Stayed };
+  // The run sent to its bench there, to start once its seat there is had; its placed entry goes as it returns.
+  fn sent(&self, ask: &PlaceAsk<'_>, sending: &Sending<'_>, race: &Race, placed: &PlacedRun<'_>) -> Raced {
+    let Some((bench, words)) = (sending.made)(race) else { return Raced::Stayed };
 
     if race.side().is_some() {
       return Raced::Stayed;
     }
 
-    let words = self.far_words(ask);
     let heard = Arc::new(AtomicU64::new(0));
     let went = standing(self.settings.label(), &heard, &|| race.side() == Some(Side::There), || {
-      self.run_racing(&bench, &words, Some(placed), &heard, &Stop::default(), race)
+      self.run_racing(&bench, &words, sending, Some(placed), &heard, race)
     });
 
     if matches!(went, Raced::Stayed) && race.side().is_none() {

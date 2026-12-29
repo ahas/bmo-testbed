@@ -75,7 +75,7 @@ use far_log::{Copying, KeptThere, dropped};
 pub use far_release::{DiskState, LiveRelease, MachineState, PLACED_TESTBED_LOCK, running_deploy_tree};
 pub use hold::BenchHold;
 pub use http::HttpPlacement;
-pub use mover::MOVE_PACE_VARIABLE;
+pub use mover::{MOVE_PACE_VARIABLE, Sending, Sink};
 pub use outage::{OUTAGE_DIR, Outage, RELEASE_FAILED_DIR, ReleaseFailure};
 pub use settings::{FAR_UNIT_DIR, FarDisk, MachineSettings, Ordered, PLACEMENT_SETTINGS, PlacementState};
 use settings::{Mount, Mounts};
@@ -234,7 +234,7 @@ fn passed_on(
 }
 
 // The far run's standard output passed on to this process's as it comes, line by line, each failing log a line
-// names as kept there noted in `kept`. Writing on stops once standard output refuses, and the stream is still
+// names as kept there noted in `kept`; or handed as it stands to what `moving` has take it. Writing on stops once standard output refuses, and the stream is still
 // read to its end, so the far side never stalls on a full pipe.
 fn passed_out(from: impl Read, kept: &KeptThere, moving: Option<&tie::Moving<'_>>) {
   let mut from = BufReader::new(from);
@@ -243,6 +243,12 @@ fn passed_out(from: impl Read, kept: &KeptThere, moving: Option<&tie::Moving<'_>
   let mut writing = true;
 
   while from.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+    if let Some(moving) = moving.filter(|moving| moving.takes_output()) {
+      moving.output(&line);
+      line.clear();
+      continue;
+    }
+
     kept.hear(&line);
     kept.last_said(&line);
 
@@ -1106,20 +1112,20 @@ impl MachinePlacement {
     self.run_tied(bench, words, setup, placed, heard, stop, None)
   }
 
-  /// The words run there for a run also waiting here, its setup first: the far side holds the seat it has until
-  /// `race` is settled for there, and is let go once it is settled for here. Nothing it says is passed on, and
-  /// `placed` not marked running, unless it goes.
+  /// The words run there for a run also waiting here, as `sending` has them run: the far side holds the seat it
+  /// has until `race` is settled for there, and is let go once it is settled for here. Nothing it says is passed
+  /// on, and `placed` not marked running, unless it goes.
   pub fn run_racing(
     &self,
     bench: &ReadyBench,
     words: &[String],
+    sending: &Sending<'_>,
     placed: Option<&PlacedRun<'_>>,
     heard: &Arc<AtomicU64>,
-    stop: &Stop,
     race: &Race,
   ) -> Raced {
-    let moving = tie::Moving::new(race, self.running_line(bench));
-    let run = self.run_tied(bench, words, true, placed, heard, stop, Some(&moving));
+    let moving = tie::Moving::new(race, self.running_line(bench), sending.out);
+    let run = self.run_tied(bench, words, sending.setup, placed, heard, sending.stop, Some(&moving));
 
     if !moving.went() {
       return Raced::Stayed;
@@ -1127,7 +1133,7 @@ impl MachinePlacement {
 
     let end = if moving.told() { run.end } else { FarEnd::Broken };
 
-    self.settled_there(end, stop).map_or(Raced::Broken, Raced::Ended)
+    self.settled_there(end, sending.stop).map_or(Raced::Broken, Raced::Ended)
   }
 
   fn running_line(&self, bench: &ReadyBench) -> String {
@@ -1693,7 +1699,7 @@ impl Placement for MachinePlacement {
 
   fn place_moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
     if self.waits_on_both() {
-      return self.moving(ask, here);
+      return self.moving(ask, here, None);
     }
 
     let ended = self.place(ask).map(EndedThere::untimed);

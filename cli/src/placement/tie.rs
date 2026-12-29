@@ -11,6 +11,8 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Race, Side};
 
+use super::Sink;
+
 // Each line kept back, with whether it came on standard output.
 type KeptBack = Vec<(bool, Vec<u8>)>;
 
@@ -23,17 +25,20 @@ pub(super) struct Moving<'a> {
   told: AtomicBool,
   // None once the lines are passed on.
   kept_back: Mutex<Option<KeptBack>>,
+  // What takes the standard output in place of this process's.
+  out: Option<&'a Sink>,
 }
 
 impl<'a> Moving<'a> {
   /// `opening` is the line saying the run is there, the first passed on.
-  pub(super) fn new(race: &'a Race, opening: String) -> Self {
+  pub(super) fn new(race: &'a Race, opening: String, out: Option<&'a Sink>) -> Self {
     Self {
       race,
       came: AtomicBool::new(false),
       went: AtomicBool::new(false),
       told: AtomicBool::new(false),
       kept_back: Mutex::new(Some(vec![(false, format!("{opening}\n").into_bytes())])),
+      out,
     }
   }
 
@@ -64,15 +69,35 @@ impl<'a> Moving<'a> {
     kept_back.as_mut().map(|lines| lines.push((out, line.to_vec()))).is_some()
   }
 
+  /// Whether the standard output goes to a taker of its own.
+  pub(super) fn takes_output(&self) -> bool {
+    self.out.is_some()
+  }
+
+  /// A line of standard output for that taker: kept back as any line, else handed to it under the same lock, so
+  /// no line passes one kept before it.
+  pub(super) fn output(&self, line: &[u8]) {
+    let mut kept_back = self.kept_back.lock().unwrap_or_else(PoisonError::into_inner);
+
+    match (kept_back.as_mut(), self.out) {
+      (Some(lines), _) => lines.push((true, line.to_vec())),
+      (None, Some(out)) => out(line),
+      (None, None) => {}
+    }
+  }
+
   fn pass_on(&self) {
     let mut kept_back = self.kept_back.lock().unwrap_or_else(PoisonError::into_inner);
 
     for (out, line) in kept_back.take().into_iter().flatten() {
       // A stream that refuses has nobody reading it.
-      let _ = if out {
-        io::stdout().write_all(&line).and_then(|()| io::stdout().flush())
-      } else {
-        io::stderr().write_all(&line)
+      let _ = match self.out {
+        Some(taker) if out => {
+          taker(&line);
+          Ok(())
+        }
+        _ if out => io::stdout().write_all(&line).and_then(|()| io::stdout().flush()),
+        _ => io::stderr().write_all(&line),
       };
     }
   }

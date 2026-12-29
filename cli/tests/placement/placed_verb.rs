@@ -8,7 +8,7 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Child, Stdio};
 use std::thread::JoinHandle;
 
-use bmo_testbed_cli::placement::Raced;
+use bmo_testbed_cli::placement::{Raced, Sending};
 use bmo_testbed_core::queue::queue_tickets;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
@@ -592,7 +592,14 @@ fn taking_a_turn(line: &str) -> Vec<String> {
 }
 
 fn sent(placement: &MachinePlacement, bench: &ReadyBench, words: &[String], race: &Race) -> Raced {
-  placement.run_racing(bench, words, None, &Default::default(), &Stop::default(), race)
+  let sending = Sending {
+    made: &|_| None,
+    setup: true,
+    stop: &Stop::default(),
+    out: None,
+  };
+
+  placement.run_racing(bench, words, &sending, None, &Default::default(), race)
 }
 
 #[test]
