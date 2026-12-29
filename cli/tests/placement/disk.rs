@@ -264,6 +264,8 @@ fn the_prune_and_no_placed_run_takes_the_benches_whose_places_stand_nowhere_here
   machine.settings.bench = dir.join("bench").to_string_lossy().into_owned();
   machine.settings.deploy_bench = deploy_bench.to_string_lossy().into_owned();
   machine.settings.close_bench = dir.join(".local/share/bmo/close-bench").to_string_lossy().into_owned();
+  // No disk of this machine stands below it, however full.
+  machine.settings.disk_free_gigabytes = Some(0.0);
   let hook = writing_hook(&dir);
 
   prune_placed(&machine, &dir, true, &hook);

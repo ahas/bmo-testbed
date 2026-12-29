@@ -351,6 +351,9 @@ fn one_connection_gives_the_release_and_the_disks_and_a_missing_built_from_still
 
   for (case, far) in [("named", Some(FAR)), ("unnamed", None)] {
     let dir = dir.join(case);
+
+    std::fs::create_dir_all(&dir).unwrap();
+
     let mut machine = released(&dir, far, None);
 
     std::fs::create_dir_all(&machine.settings.cargo_target).unwrap();
