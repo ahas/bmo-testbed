@@ -40,6 +40,7 @@ use crate::cargo::{forget_sent, gigabytes, sent_due};
 use crate::seen_outside::{commit_named, open_digest};
 use crate::words::BINARY;
 
+mod back;
 mod bench;
 mod board;
 mod close_bench;
@@ -328,6 +329,17 @@ pub enum Raced {
   Broken,
 }
 
+// What becomes of a run's bench others run in, and of one that already stands as the run asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Laying {
+  // Laid over all the same.
+  Over,
+  // Left to those who run in it at another state.
+  Aside,
+  // Left as `Aside` leaves it, and used as it was left where it stands as asked.
+  AsLeft,
+}
+
 /// What words run on the placed machine came to, read back: how they ended, the last line their standard output
 /// gave that was not blank, and each failing log they kept there, brought here (docs/boundary.md, 「The placed
 /// machine」).
@@ -507,6 +519,11 @@ impl MachinePlacement {
       return false;
     }
 
+    self.disk_room()
+  }
+
+  // Whether no disk of the machine's reads below the settings' free floor, one that does swept and said.
+  fn disk_room(&self) -> bool {
     let (readings, low) = self.disk_below_floor();
     let Some(low) = low else {
       if self.let_go.raised() {
@@ -632,7 +649,7 @@ impl MachinePlacement {
     set_copies: &[SharedCopy],
   ) -> Result<ReadyBench, String> {
     self
-      .made_ready(checkout, commit, purpose, benches, set_copies, false)?
+      .made_ready(checkout, commit, purpose, benches, set_copies, Laying::Over)?
       .ok_or_else(|| fill_marks(&LANES.placed.bench_busy, &[("machine", self.settings.label())]))
   }
 
@@ -662,8 +679,7 @@ impl MachinePlacement {
   // The bench made ready, the release there taken as already compared, no tree laid at or under a place
   // `benches` names: those are benches of their own, made ready beside it. `set_copies` are the shared copies
   // every checkout of a set declares, known to the run beside this checkout's own. A run's bench is held for as
-  // long as the answer is; with `or_stay`, none where others run in it at another state, and laid over all the
-  // same without.
+  // long as the answer is, and `laying` says what becomes of one others run in or one already standing.
   fn made_ready(
     &self,
     checkout: &Path,
@@ -671,7 +687,7 @@ impl MachinePlacement {
     purpose: BenchFor<'_>,
     benches: &[String],
     set_copies: &[SharedCopy],
-    or_stay: bool,
+    laying: Laying,
   ) -> Result<Option<ReadyBench>, String> {
     // A bench of this machine takes its history from the push alone, with no remote to reach.
     let remote = if self.on_this_machine() { String::new() } else { reachable_remote(checkout) };
@@ -824,21 +840,21 @@ impl MachinePlacement {
       let dir = self.data_root.join("locks");
       let name = format!("bench-{}-{}", self.settings.label(), checkout_target_name(Path::new(&path)));
       let sets_up = repo.as_ref().is_some_and(|repo| !setup_lines(repo).is_empty());
-      let asked = BenchHold::ask(&dir, &name, state.as_deref(), sets_up)
+      let asked = BenchHold::ask(&dir, &name, state.as_deref(), sets_up, laying == Laying::AsLeft)
         .map_err(|why| fill_marks(&LANES.placed.failed, &[("said", &why.to_string())]))?;
 
       match asked {
         hold::Asked::Alone(held) => {
           ready_bench(&bench, &source)?;
 
-          if !held.laid(state.as_deref()) && or_stay {
+          if !held.laid(state.as_deref()) && laying != Laying::Over {
             return Ok(None);
           }
 
           Some(held)
         }
         hold::Asked::Shared(held) => Some(held),
-        hold::Asked::Busy(_) if or_stay => return Ok(None),
+        hold::Asked::Busy(_) if laying != Laying::Over => return Ok(None),
         hold::Asked::Busy(other) => {
           other.forget();
           ready_bench(&bench, &source)?;
@@ -1444,12 +1460,10 @@ impl MachinePlacement {
   /// seat of the lane there is held or waited for while another machine follows this one in the order, or the
   /// machine is loaded. From the moment it goes there it says it still runs every minute none of its output came
   /// back.
-  fn placed(&self, ask: &PlaceAsk<'_>, last: bool, or_stay: bool) -> Option<u8> {
+  fn placed(&self, ask: &PlaceAsk<'_>, last: bool, laying: Laying) -> Option<u8> {
     let heard = Arc::new(AtomicU64::new(0));
 
-    standing(self.settings.label(), &heard, &|| true, || {
-      self.placed_heard(ask, last, or_stay, &heard)
-    })
+    standing(self.settings.label(), &heard, &|| true, || self.placed_heard(ask, last, laying, &heard))
   }
 
   // The run placed as `placed` places it, every byte of its output that comes back counted into `heard`.
@@ -1457,7 +1471,7 @@ impl MachinePlacement {
     &self,
     ask: &PlaceAsk<'_>,
     last: bool,
-    or_stay: bool,
+    laying: Laying,
     heard: &Arc<AtomicU64>,
   ) -> Option<u8> {
     if !self.ready_for(ask) || !self.takes_run(ask.lane, last) {
@@ -1468,7 +1482,7 @@ impl MachinePlacement {
     let checkout = if found.is_empty() { ask.cwd.clone() } else { PathBuf::from(found) };
     let placed = PlacedRun::stand(ask, &checkout, self.settings.label());
     let commit = git(&checkout, &["rev-parse", "HEAD"]);
-    let bench = match self.made_ready(&checkout, &commit, BenchFor::Run, &[], &[], or_stay) {
+    let bench = match self.made_ready(&checkout, &commit, BenchFor::Run, &[], &[], laying) {
       Ok(Some(bench)) => ReadyBench {
         within: place_in_checkout(&ask.cwd),
         from: named_paths::spellings(ask.command, &checkout),

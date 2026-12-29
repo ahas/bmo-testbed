@@ -514,6 +514,7 @@ fn assert_one_time(file: &Path, command: &str, waited: Duration) {
 
   assert_eq!(times.len(), 1, "{times:?}");
   assert_eq!(times[0].command, command);
+  assert_eq!(times[0].machine.as_deref(), Some("machine-2"), "{times:?}");
   assert!(times[0].waited_seconds >= waited.as_secs_f64(), "{times:?}");
   assert!(times[0].ran_seconds > 0.0, "{times:?}");
 }
@@ -682,8 +683,10 @@ fn a_run_whose_connection_breaks_after_it_went_runs_here_once() {
 
   assert!(done.err.contains(&broke), "{}", done.err);
   assert_eq!(both.ran_lines(), 1);
-  // The lost run there and the run here each leave their own.
-  assert_eq!(read_turn_times(&times).len(), 2);
+  // The lost run there and the run here each leave their own, the last saying where it came to its end.
+  let machines: Vec<Option<String>> = read_turn_times(&times).into_iter().map(|one| one.machine).collect();
+
+  assert_eq!(machines, [Some("machine-2".to_owned()), None]);
 }
 
 // "a run whose checkout holds a file `local_files` names is not moved"

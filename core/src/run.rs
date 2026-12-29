@@ -285,7 +285,7 @@ pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, St
   let ok = code == Some(0);
   let seconds = started.elapsed().as_secs_f64();
 
-  record_turn_times(env, &ask.turn.command, ask.turn.lane, turn.waited_seconds(), seconds);
+  record_turn_times(env, &ask.turn.command, ask.turn.lane, turn.waited_seconds(), seconds, None);
 
   let read = if ok { Vec::new() } else { failures_of_log(ask.languages, &text) };
   let mut failures = if read.is_empty() && !ok { PLAIN.failures(&text) } else { read };

@@ -383,6 +383,8 @@ pub struct TimedRun {
   pub ran_seconds: f64,
   /// Whether a raised stop kept it from running or ended it, so it came to no result of its own.
   pub stopped: bool,
+  /// The placed machine its last command ran on; none where that was this one.
+  pub machine: Option<String>,
 }
 
 impl TimedRun {
@@ -430,7 +432,10 @@ fn timed(run: impl FnOnce(&Path) -> Outcome) -> TimedRun {
     stopped,
   } = run(&times);
   let seconds = started.elapsed().as_secs_f64();
-  let waited = read_turn_times(&times).iter().map(|one| one.waited_seconds).sum::<f64>().min(seconds);
+  let turns = read_turn_times(&times);
+  let waited = turns.iter().map(|one| one.waited_seconds).sum::<f64>().min(seconds);
+  // A run lost with its connection ran again, so the last line says where it came to its end.
+  let machine = turns.into_iter().next_back().and_then(|one| one.machine);
 
   let _ = std::fs::remove_file(&times);
 
@@ -441,6 +446,7 @@ fn timed(run: impl FnOnce(&Path) -> Outcome) -> TimedRun {
     waited_seconds: waited,
     ran_seconds: seconds - waited,
     stopped,
+    machine,
   }
 }
 
@@ -650,6 +656,7 @@ fn unstarted_for_want(step: &str, absent: &[String]) -> TimedRun {
     waited_seconds: 0.0,
     ran_seconds: 0.0,
     stopped: false,
+    machine: None,
   }
 }
 

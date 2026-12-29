@@ -112,6 +112,7 @@ fn ran(code: i32, output: &str) -> TimedRun {
     waited_seconds: 0.0,
     ran_seconds: 0.0,
     stopped: false,
+    machine: None,
   }
 }
 

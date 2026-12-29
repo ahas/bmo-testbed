@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::time::Instant;
 
 use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::machine_hook::machine_hook;
@@ -12,17 +13,16 @@ use bmo_testbed_core::placement::{
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
-use bmo_testbed_core::turn::{Env, Lane, Race, process_env};
+use bmo_testbed_core::turn::{BACK_ON_VARIABLE, Env, Lane, Race, process_env};
 use bmo_testbed_core::verb::home_of;
-use bmo_testbed_suite::crates::missing_programs;
 
 use super::bench::kept_outside_copy;
 use super::connection::{ask_within, connect_pauses, grace};
-use super::mover::Pace;
+use super::mover::{Pace, record_sent};
 use super::runners::RunnerPlacement;
 use super::survey::{Answers, survey, surveyed_lacking};
 use super::{
-  Answered, LetGo, MachinePlacement, MachineState, Ordered, PlacementSettings, running_deploy_tree,
+  Answered, Laying, LetGo, MachinePlacement, MachineState, Ordered, PlacementSettings, running_deploy_tree,
 };
 
 /// Every placed machine the settings name, with the orders they are walked in.
@@ -346,7 +346,7 @@ impl PlacedMachines {
 impl PlacedMachines {
   // A run of a program this machine lacks never stands in its line: it goes to a placed machine that has every
   // one, and to `here`, which says what is missing, where none takes it.
-  fn sent_off(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
+  pub(super) fn sent_off(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
     let code = (!kept_outside_copy(ask)).then(|| self.providing(ask)).flatten();
 
     if code.is_none() {
@@ -378,7 +378,7 @@ impl PlacedMachines {
       let (mut loaded, takes) = self.loaded_among(&left, ask.lane, false);
 
       if takes || loaded.is_empty() {
-        let send = |machine: &MachinePlacement, last, another| machine.placed(ask, last, another);
+        let send = |machine: &MachinePlacement, last, another| machine.placed_timed(ask, last, another);
 
         if let Some(code) = self.walked(&left, ask, send) {
           return Some(code);
@@ -424,6 +424,19 @@ impl PlacedMachines {
   }
 }
 
+impl MachinePlacement {
+  // The run placed here before it stands anywhere, its time and this machine written for whoever times it. A
+  // bench others run in at another state is not gone to while the run has another place to go.
+  fn placed_timed(&self, ask: &PlaceAsk<'_>, last: bool, another: bool) -> Option<u8> {
+    let started = Instant::now();
+    let laying = if another { Laying::Aside } else { Laying::Over };
+
+    self
+      .placed(ask, last, laying)
+      .inspect(|_| record_sent(ask, self.settings.label(), 0.0, started.elapsed().as_secs_f64()))
+  }
+}
+
 fn hook(data_root: &Path) -> Hook {
   machine_hook(data_root, &process_env())
 }
@@ -451,22 +464,13 @@ impl Placement for PlacedMachines {
     PlacementSettings::steps_move(&self.order, &self.combined_order)
   }
 
+  /// A second run of a failed step goes back to where its first ran; every other run, and one that place does
+  /// not take, goes by the order.
   fn place_moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
-    if !missing_programs(ask.programs).is_empty() {
-      return self.sent_off(ask, here);
+    match ask.env.get(BACK_ON_VARIABLE) {
+      Some(back) => self.back_on(back, ask, here),
+      None => self.by_order(ask, here),
     }
-
-    if self.moves() {
-      return self.moving(ask, here, None).map(|(ended, _)| ended);
-    }
-
-    let ended = self.place(ask).map(EndedThere::untimed);
-
-    if ended.is_none() {
-      here(&Race::default());
-    }
-
-    ended
   }
 
   /// The run walks the order: it goes to the first machine that takes a run of its lane now, where a machine
@@ -479,8 +483,7 @@ impl Placement for PlacedMachines {
       return None;
     }
 
-    // A bench others run in at another state is not gone to while the run has another place to go.
-    self.walked(&self.order, ask, |machine, last, another| machine.placed(ask, last, another))
+    self.walked(&self.order, ask, |machine, last, another| machine.placed_timed(ask, last, another))
   }
 
   /// The set walks `combined_order` as a run walks `order`: by default the placed machines alone, so the set

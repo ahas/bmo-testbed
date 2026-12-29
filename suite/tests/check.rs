@@ -9,15 +9,16 @@ use std::time::Duration;
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
+use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE};
+use bmo_testbed_core::turn::{BACK_ON_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE};
 use bmo_testbed_suite::check::{
   CheckAsk, CheckPlan, Checked, Outside, PassedGround, SetAsking, Step, StepTime, default_log,
   default_since, kept_log, passed_ground, plan, plan_over, run_check, run_check_saying, run_standing,
-  run_step,
+  run_step, step_words,
 };
 use bmo_testbed_suite::check_again::Again;
 use bmo_testbed_suite::outside_change::{Moved, lock_is_declared_read};
@@ -256,6 +257,7 @@ fn ran(code: i32, output: &str) -> TimedRun {
     waited_seconds: 0.0,
     ran_seconds: 1.0,
     stopped: false,
+    machine: None,
   }
 }
 
@@ -1650,7 +1652,9 @@ fn a_first_failure_is_logged_and_said_before_the_step_runs_once_more() {
     "test reads ... ok\n\n---- saves stdout ----\nthread 'saves' panicked at part/src/lib.rs:4:3:\nsaved wrong\n",
   );
 
-  for (second, code) in [((0, PASSED), 0), ((101, panicked.as_str()), 1)] {
+  // The second run is sent back where the first says it ran, to this machine where it names none.
+  for (second, code, machine) in [((0, PASSED), 0, Some("machine-2")), ((101, panicked.as_str()), 1, None)]
+  {
     let dir = service_checkout();
     let repo = repo(dir.path());
     let data = tempfile::tempdir().unwrap();
@@ -1670,8 +1674,23 @@ fn a_first_failure_is_logged_and_said_before_the_step_runs_once_more() {
         runs.set(runs.get() + 1);
 
         if runs.get() == 1 {
-          return ran(101, &panicked);
+          return TimedRun {
+            machine: machine.map(str::to_owned),
+            ..ran(101, &panicked)
+          };
         }
+
+        let back = machine.unwrap_or(LANES.placed.here.as_str()).to_owned();
+        let words = step_words(&step.step, "tests", Lane::Wide);
+
+        assert_eq!(
+          step.step.env[step.step.env.len() - 2..],
+          [(BACK_ON_VARIABLE.to_owned(), back), (NEXT_VARIABLE.to_owned(), "1".to_owned())]
+        );
+        assert!(
+          !words.iter().any(|word| word.contains(BACK_ON_VARIABLE) || word.contains(NEXT_VARIABLE)),
+          "{words:?}"
+        );
 
         let written = std::fs::read_to_string(&log).unwrap();
         let heard = said.borrow().join("\n");

@@ -491,6 +491,6 @@ impl HeavyHands for MachineHands<'_> {
   }
 
   fn record(&mut self, waited_seconds: f64, ran_seconds: f64) {
-    record_turn_times(&self.env, &self.what, self.lane, waited_seconds, ran_seconds);
+    record_turn_times(&self.env, &self.what, self.lane, waited_seconds, ran_seconds, None);
   }
 }

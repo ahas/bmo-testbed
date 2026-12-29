@@ -119,7 +119,7 @@ pub fn step(args: StepArgs) -> u8 {
   let Some(done) = done else { return NOT_RUN_EXIT_CODE };
 
   print!("{}", done.output);
-  record_turn_times(&env, &args.name, lane, done.waited_seconds, done.ran_seconds);
+  record_turn_times(&env, &args.name, lane, done.waited_seconds, done.ran_seconds, None);
 
   if let Some(signal) = done.signal {
     end_by(signal);

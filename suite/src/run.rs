@@ -982,7 +982,7 @@ fn run_held(
   }
 
   say(&format!("\n{}", verdict_line(ok, took(), &note)));
-  turn::record_turn_times(env, turn_command, Lane::Wide, turn.waited_seconds(), took());
+  turn::record_turn_times(env, turn_command, Lane::Wide, turn.waited_seconds(), took(), None);
 
   let built = build_took.get();
   let parts = (built > Duration::ZERO)

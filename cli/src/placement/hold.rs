@@ -50,8 +50,14 @@ fn flock(file: &File, how: libc::c_int) -> bool {
 
 impl BenchHold {
   /// The bench whose lock stands in `dir` under `name` asked for at `state`, shared only once it is set up
-  /// where it `sets_up`.
-  pub(super) fn ask(dir: &Path, name: &str, state: Option<&str>, sets_up: bool) -> io::Result<Asked> {
+  /// where it `sets_up`; `as_left`, one nobody holds that stands so is shared too rather than laid again.
+  pub(super) fn ask(
+    dir: &Path,
+    name: &str,
+    state: Option<&str>,
+    sets_up: bool,
+    as_left: bool,
+  ) -> io::Result<Asked> {
     std::fs::create_dir_all(dir)?;
 
     let mut held = Self {
@@ -61,21 +67,24 @@ impl BenchHold {
       shared: false,
     };
 
-    if flock(&held.lock, libc::LOCK_EX | libc::LOCK_NB) {
+    if flock(&held.lock, libc::LOCK_EX | libc::LOCK_NB) && !(as_left && held.ready(state, sets_up)) {
       held.forget();
       return Ok(Asked::Alone(held));
     }
 
-    if flock(&held.lock, libc::LOCK_SH | libc::LOCK_NB)
-      && held.stands_at(state)
-      && (!sets_up || held.set_up.exists())
-    {
+    // A lock held alone is let go for the shared one in two steps, so what stands is read again under it.
+    if flock(&held.lock, libc::LOCK_SH | libc::LOCK_NB) && held.ready(state, sets_up) {
       held.shared = true;
       return Ok(Asked::Shared(held));
     }
 
     flock(&held.lock, libc::LOCK_UN);
     Ok(Asked::Busy(held))
+  }
+
+  // Whether the bench stands at `state`, set up where it `sets_up`.
+  fn ready(&self, state: Option<&str>, sets_up: bool) -> bool {
+    self.stands_at(state) && (!sets_up || self.set_up.exists())
   }
 
   /// The record taken away, before the bench is laid over.

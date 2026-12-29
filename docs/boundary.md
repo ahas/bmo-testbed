@@ -186,8 +186,10 @@ bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [-
   its exit code too, and it ends by the signal that ended the command where one did. Its wait for a turn and
   its run are written into the file `BMO_TESTBED_TIMES` names.
 - While it waits it may move to a placed machine as a `run` does, and runs there as this verb on the same
-  words. Its wait and run are then those a moved run has (「The environment」, `BMO_TESTBED_TIMES`). **`--database` hands the command the address of the suite's database server of the machine it runs
-  on,** started there first, as `BMO_TEST_POSTGRES`; an address is never among the words. Where that server
+  words. A `--env` never carries `BMO_TESTBED_BACK_ON` or `BMO_TESTBED_NEXT`, which the verb reads off its own
+  environment. Its wait and run are then those a moved run has (「The environment」, `BMO_TESTBED_TIMES`).
+  **`--database` hands the command the address of the suite's database server of the machine it runs on,**
+  started there first, as `BMO_TEST_POSTGRES`; an address is never among the words. Where that server
   does not stand, the command is not started, the line says why and the verb exits 75.
 - Its command, its `--env` values and its `--dir` are judged for the paths they name (「Placement」): the step
   stays here where one names what only this machine holds. Where the order names the runners, a command
@@ -1294,10 +1296,11 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_HELD` | the turn | Set by a holder for its children: its process number. A command finding it holding a seat of either lane, or a short command's, past its time or not, runs at once: in the holder's seats of its lane, else as one seat of its own lane |
 | `BMO_TESTBED_FRONT` | the turn | `1` stands the caller at the front, unless it is inside a harness's call |
 | `BMO_TESTBED_NEXT` | the turn | `1` stands the caller next after the front |
+| `BMO_TESTBED_BACK_ON` | the placement | The machine a second run of a failed step goes back to (「Placement」): a placed machine's name, or `local`. Set by the change check on that run alone, with `BMO_TESTBED_NEXT` |
 | `BMO_TESTBED_OVERRUN_SECONDS` | the turn | The seconds of its turn after which a short command leaves its short command's seat, over the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_HEARD` | the turn | Set by a holder watching its command for silence: a file of its own. A watch under it touches the file while its own command writes, which the holder counts as its command writing |
 | `BMO_TESTBED_WAIT_WRITER_MS` | `wait log` | How often it looks for the log's writer, in milliseconds, over the wait policy's; anything that is not a whole number means the policy's |
-| `BMO_TESTBED_TIMES` | the turn | A file each turn taken adds a line to: the command, its lane, its wait and its run. A run that waits on several machines and goes to a placed one adds one too, its wait lasting from when it was asked until its turn there came and its run the rest |
+| `BMO_TESTBED_TIMES` | the turn | A file each turn taken adds a line to: the command, its lane, its wait and its run. A run that goes to a placed machine or to GitHub Actions' runners adds one too, naming that machine, or `runners`, in `machine`, which a line of a run on this machine leaves out: where it waited here too, its wait lasts from when it was asked until its turn there came and its run the rest, and one sent there straight away waits 0 |
 | `BMO_TEST_PARALLEL` | the turn, the suite | The wide lane's width; set by the turn for a language's runner, to the holder's share |
 | `CLAUDE_PID` | the turn, `deploy`, `install` | The process of the harness whose call the caller runs in: a caller with one is inside a harness's call, its holder is watched, and `deploy` refuses it; `install` hands a first deployment on without it (`docs/install.md`, 「Deploying」) |
 | `BMO_INDEX` | `install` | The index checkout, where `--index` names none |
@@ -1734,6 +1737,14 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   `BMO_TESTBED_PLACEMENT` where set, else the declaration's `[runner] placement`; the settings are `<data
   root>/env/placement.toml`. The variable is read first, then the settings file, then the
   declaration.
+- **A second run of a failed step goes back to where its first ran,** named by `BMO_TESTBED_BACK_ON`, so
+  what that run built is built once. Named `local`, it stands in this machine's line alone. Named a placed
+  machine of the order, it goes there though that machine is loaded and waits in its line where every seat is
+  held, and uses the bench as it was left where it stands at the same state. Where that machine does not
+  answer, cannot be brought to the live release, has a disk below the floor, holds the bench at another state
+  for others, ends before the run's turn or drops the connection, the run goes by the order without it. A name
+  the order does not hold goes by the order, and so does `runners`: what a run built on GitHub Actions'
+  runners does not stand once it has ended.
 - **A run started on a placed machine is never placed again:** the remote side runs it inside a held
   turn of its own, and the `placed` verb marks its run with `BMO_TESTBED_PLACED`.
 - **A run inside a held turn, or inside a whole run's unit, is never placed.** A deployment's own heavy
@@ -1960,7 +1971,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   A run that finds nobody holding the lock lays the bench and holds it shared; one that finds it held, at the
   same state, shares it without laying it again; one that finds it held at another state, or at a state that
   cannot be read, does not go there and waits here. A run sharing a bench runs no setup there, so a checkout
-  with setup lines is shared only once the command of the run that laid it has had its turn there. Under an
+  with setup lines is shared only once the command of the run that laid it has had its turn there. A second run
+  of a failed step shares a bench nobody holds the same way where it stands at the same state and is set up, so
+  nothing in it is written again. Under an
   order that does not name this machine a run lays the bench all the same, taking the record away first, as a
   set placed whole does. A deployment's and a close's benches take no such lock.
 - **The testbed there is this machine's live testbed release.** A testbed running from a release reads,

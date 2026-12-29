@@ -230,6 +230,8 @@ flowchart TD
 - **It takes one seat,** as an ordinary caller does: closes of several repositories check side by
   side, and none holds the whole machine through its check.
 - **The holders are never cut,** as for the front.
+- **A change check's second run of a failed step stands next too,** set for that run alone, so it does not
+  wait behind every run asked since the first began.
 - **A close says so through `BMO_TESTBED_NEXT`,** set for its own commands, the check it runs before it
   stands in the close line among them. Unlike the front, a caller inside a harness's call may stand next,
   since a close runs in
@@ -486,8 +488,9 @@ flowchart TD
 - **Every heavy command says how long it waited and how long it ran.**
 - **A caller that wants them written down names a file in `BMO_TESTBED_TIMES`:** every turn taken
   under it adds one line there: the command, its lane, its wait and its run. A run that waits on several
-  machines and goes to a placed one adds its line too, its wait lasting until its turn there came. A static check
-  reads its steps' waits back that way.
+  machines and goes to a placed one adds its line too, its wait lasting until its turn there came, and a run
+  placed straight away adds one with no wait. A line of a placed run names its machine. A static check reads its
+  steps' waits back that way, and a change check where a failed step ran.
 - **Every turn taken is remembered by its repository, its folder from the checkout's top and its command,**
   under `testbed/turn-runs/` in the data root, whatever checkout it ran in: what it waited and ran, whether it ran in a short command's seat, and when
   it ended, however short it was, the last ten. A record no run has written for thirty days is taken away. A
@@ -521,6 +524,9 @@ flowchart TD
   or the far side ending before its turn, rests that machine sixty seconds.
 - **A step needing a program a machine lacks is not sent to it,** and one this machine lacks it for leaves for
   a machine that has it rather than wait in this machine's line (`docs/boundary.md`, 「Placement」).
+- **A second run of a failed step goes back to where its first ran** (`docs/boundary.md`, 「Placement」): the
+  build stands there, so neither load nor a full lane sends it to another machine, and it uses the bench as
+  the first run left it.
 - **A short command whose seat here is free does not walk the order** (「The lanes」): sending it away costs
   more than the seconds it runs.
 - **A loaded machine takes no run wherever it stands in the order.** A machine is loaded where its load

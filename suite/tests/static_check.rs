@@ -324,6 +324,7 @@ mod running_the_check {
       waited_seconds: 0.0,
       ran_seconds: 0.0,
       stopped: false,
+      machine: None,
     }
   }
 
@@ -909,6 +910,7 @@ command = "cargo clippy --workspace --all-targets --features x -- -D warnings"
           waited_seconds: 1.0,
           ran_seconds: 1.0,
           stopped: false,
+          machine: None,
         }
       },
       &mut |one| told.push(one.clone()),

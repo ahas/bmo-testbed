@@ -27,7 +27,7 @@ use super::bench::{git, kept_outside_copy, place_in_checkout};
 use super::board::Board;
 use super::named_paths;
 use super::{
-  Answered, BenchFor, LetGo, MachinePlacement, Ordered, PlacedMachines, PlacementSettings, Raced,
+  Answered, BenchFor, Laying, LetGo, MachinePlacement, Ordered, PlacedMachines, PlacementSettings, Raced,
   ReadyBench, standing,
 };
 
@@ -109,7 +109,9 @@ impl PlacedMachines {
     }
 
     let checkout = |machine: &MachinePlacement, _: usize, _: &Race| {
-      machine.bench_to_move_to(ask).map(|bench| (bench, machine.far_words(ask)))
+      machine
+        .bench_to_move_to(ask, Laying::Aside)
+        .map(|bench| (bench, machine.far_words(ask)))
     };
     let never = Stop::default();
     let of_checkout = Sending {
@@ -160,9 +162,10 @@ impl PlacedMachines {
       if let Some(settled) = settled {
         let waited_seconds = settled.duration_since(started).as_secs_f64();
         let ran_seconds = settled.elapsed().as_secs_f64();
-        let name = ask.turn.map_or_else(|| ask.command.join(" "), str::to_owned);
+        // The runners stand past the machines.
+        let went_to = self.machines.get(at).map_or(LANES.placed.runners.as_str(), |to| to.settings.label());
 
-        record_turn_times(ask.env, &name, ask.lane, waited_seconds, ran_seconds);
+        record_sent(ask, went_to, waited_seconds, ran_seconds);
 
         if let Raced::Ended(code) = went {
           let ended = EndedThere {
@@ -387,6 +390,13 @@ impl PlacedMachines {
   }
 }
 
+// The wait and run of a run sent to the place named `went_to`, written for whoever times it.
+pub(super) fn record_sent(ask: &PlaceAsk<'_>, went_to: &str, waited_seconds: f64, ran_seconds: f64) {
+  let name = ask.turn.map_or_else(|| ask.command.join(" "), str::to_owned);
+
+  record_turn_times(ask.env, &name, ask.lane, waited_seconds, ran_seconds, Some(went_to));
+}
+
 impl MachinePlacement {
   // Whether the machine takes the run now: answering, on the live release, a seat free and the memory the run
   // needs.
@@ -428,7 +438,13 @@ impl MachinePlacement {
   }
 
   // The run sent to its bench there, to start once its seat there is had; its placed entry goes as it returns.
-  fn sent(&self, at: usize, sending: &Sending<'_>, race: &Race, placed: &PlacedRun<'_>) -> Raced {
+  pub(super) fn sent(
+    &self,
+    at: usize,
+    sending: &Sending<'_>,
+    race: &Race,
+    placed: &PlacedRun<'_>,
+  ) -> Raced {
     let Some((bench, words)) = (sending.made)(self, at, race) else { return Raced::Stayed };
 
     if race.side().is_some() {
@@ -450,12 +466,12 @@ impl MachinePlacement {
 
   // The checkout's bench there brought to where it stands; none where it cannot be or others run in it at
   // another state, said on a line unless the run was settled elsewhere meanwhile.
-  fn bench_to_move_to(&self, ask: &PlaceAsk<'_>) -> Option<ReadyBench> {
+  pub(super) fn bench_to_move_to(&self, ask: &PlaceAsk<'_>, laying: Laying) -> Option<ReadyBench> {
     let checkout = checkout_of(&ask.cwd);
     let commit = git(&checkout, &["rev-parse", "HEAD"]);
     let machine = self.settings.label();
 
-    match self.made_ready(&checkout, &commit, BenchFor::Run, &[], &[], true) {
+    match self.made_ready(&checkout, &commit, BenchFor::Run, &[], &[], laying) {
       Ok(Some(bench)) => Some(ReadyBench {
         within: place_in_checkout(&ask.cwd),
         from: named_paths::spellings(ask.command, &checkout),
@@ -538,7 +554,7 @@ fn waiting_here(ask: &PlaceAsk<'_>) -> Option<TurnEntry> {
     .find(|entry| entry.pid == me && ask.turn.is_none_or(|turn| entry.command == turn))
 }
 
-fn checkout_of(cwd: &Path) -> PathBuf {
+pub(super) fn checkout_of(cwd: &Path) -> PathBuf {
   let found = git(cwd, &["rev-parse", "--show-toplevel"]);
 
   if found.is_empty() { cwd.to_path_buf() } else { PathBuf::from(found) }

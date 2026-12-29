@@ -18,6 +18,7 @@ use bmo_testbed_core::languages::{LANGUAGES, TestProgress, failures_of_log, tall
 use bmo_testbed_core::logs::{logs_dir, run_stamp};
 use bmo_testbed_core::policy::declaration::DECLARATION;
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
+use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
@@ -25,7 +26,9 @@ use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::Silence;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, TurnAsk, process_env, take_turn_until};
+use bmo_testbed_core::turn::{
+  BACK_ON_VARIABLE, Env, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, TurnAsk, process_env, take_turn_until,
+};
 use bmo_testbed_core::verb::local_path;
 use bmo_testbed_core::witness::{RunBegun, RunEnded, RunVerdict, RunWitness};
 use serde::{Deserialize, Serialize};
@@ -663,6 +666,7 @@ impl Attempt {
         waited_seconds: 0.0,
         ran_seconds: 0.0,
         stopped: false,
+        machine: None,
       },
       flaky: None,
     }
@@ -719,6 +723,13 @@ fn attempt(
 
   again.step.command = second.command.clone();
   again.once_more = true;
+  // Back to where the first ran, into what it built there, and next in that line.
+  let back = first.machine.clone().unwrap_or_else(|| LANES.placed.here.clone());
+
+  again
+    .step
+    .env
+    .extend([(BACK_ON_VARIABLE.to_owned(), back), (NEXT_VARIABLE.to_owned(), "1".to_owned())]);
   failed_once(&FirstFailure {
     account: &account,
     output: &first.output,
@@ -1743,6 +1754,8 @@ pub fn step_words(step: &CheckStep, name: &str, lane: Lane) -> Vec<String> {
 
   for (variable, value) in &step.env {
     match variable.as_str() {
+      // The verb reads these off its own environment, and a placed testbed is handed neither as a word.
+      BACK_ON_VARIABLE | NEXT_VARIABLE => {}
       DATABASE_VARIABLE => words.push("--database".to_owned()),
       _ => words.push(format!("--env={variable}={value}")),
     }
@@ -1816,6 +1829,7 @@ pub fn run_step(root: &Path, step: &Step, stop: &Stop) -> TimedRun {
       waited_seconds: turn.waited_seconds(),
       ran_seconds: 0.0,
       stopped: stop.raised(),
+      machine: None,
     };
   }
 

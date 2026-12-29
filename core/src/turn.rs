@@ -45,6 +45,9 @@ pub const FRONT_VARIABLE: &str = "BMO_TESTBED_FRONT";
 pub const NEXT_VARIABLE: &str = "BMO_TESTBED_NEXT";
 /// The variable naming a file every turn taken under it writes its wait and its run into.
 pub const TURN_TIMES_VARIABLE: &str = "BMO_TESTBED_TIMES";
+/// The variable naming the machine a second run of a failed step goes back to: a placed machine's name, or the
+/// orders' word for this one.
+pub const BACK_ON_VARIABLE: &str = "BMO_TESTBED_BACK_ON";
 /// The variable naming the wide lane's seats over the policy's.
 pub const SEATS_VARIABLE: &str = "BMO_TESTBED_SEATS";
 /// The variable naming the gigabytes a command beside a running one needs at least, over the policy's; `0`
@@ -1200,16 +1203,28 @@ fn go_given(go: &Path, stop: &Stop, job: Option<i64>) -> bool {
   true
 }
 
-/// A command's wait and run written into the file the environment names; nothing where it names none.
-pub fn record_turn_times(env: &Env, command: &str, lane: Lane, waited_seconds: f64, ran_seconds: f64) {
+/// A command's wait and run written into the file the environment names, with the placed machine it ran on,
+/// none for this one; nothing where it names no file.
+pub fn record_turn_times(
+  env: &Env,
+  command: &str,
+  lane: Lane,
+  waited_seconds: f64,
+  ran_seconds: f64,
+  machine: Option<&str>,
+) {
   let Some(file) = named(env, TURN_TIMES_VARIABLE) else { return };
-  let line = serde_json::json!({
+  let mut line = serde_json::json!({
     "command": command,
     "lane": match lane { Lane::Wide => "wide", Lane::Narrow => "narrow" },
     "waitedSeconds": waited_seconds,
     "ranSeconds": ran_seconds,
     "at": now_ms(),
   });
+
+  if let Some(machine) = machine {
+    line["machine"] = machine.into();
+  }
 
   // What the file says is for whoever reads the run; a command never fails over it.
   let _ = std::fs::OpenOptions::new()
@@ -1228,6 +1243,8 @@ pub struct TurnTimes {
   pub ran_seconds: f64,
   /// When it ended, in milliseconds.
   pub at: i64,
+  /// The placed machine it ran on; none for this one.
+  pub machine: Option<String>,
 }
 
 /// Every wait and run the file holds, in the order written; a line that does not read is passed over.
@@ -1244,6 +1261,7 @@ pub fn read_turn_times(file: &Path) -> Vec<TurnTimes> {
         waited_seconds: one["waitedSeconds"].as_f64()?,
         ran_seconds: one["ranSeconds"].as_f64()?,
         at: one["at"].as_f64()? as i64,
+        machine: one["machine"].as_str().map(str::to_owned),
       })
     })
     .collect()
