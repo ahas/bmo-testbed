@@ -1601,9 +1601,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   lanes and its kernel. The choice is made once no answer still to come can change it; a second after a placed
   machine first answers that it takes the run, so one slow to answer holds nothing back; or after the time the
   connection's question is given at the latest. The calls still out are let go. A machine passed over is said
-  once: one full or loaded on the line that it takes no run now, one that did not answer by then as one that
+  as it is passed: one full or loaded on the line that it takes no run now, one that did not answer by then as one that
   cannot be reached, which begins its outage (「Events」). A machine before this one in the order that takes a
-  run keeps the machines after this one from being asked.
+  run keeps the machines after this one from being asked. Once the chosen machine turns the run away, those found
+  loaded or not reached are not tried again; one that had not answered may be, and is then said again.
 - **The machine chosen is then asked its `status --free`, of the run's lane, before its bench is made ready;**
   an answer that does not say the machine takes one counts as one saying every seat is held or waited for, the
   line it gave saying why passed on. A machine loaded past its share takes none wherever it stands, and neither
@@ -1633,8 +1634,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   the calm seats among them while it is calm (`docs/testbed.md`, 「This machine's lane settings」) — this machine
   from its own lanes and every placed machine at once from its `status --fill`, each weighed as its share of its
   own seats, so the machines share the runs whatever their sizes. A placed machine that is loaded, or had not
-  answered when the choice was made (as above), is passed over, and one that cannot be reached weighs as a full
-  lane; this machine, loaded, is passed over only for a placed machine with a seat free, since a run waiting in
+  answered when the choice was made (as above), is passed over, and so is one that cannot be reached where another
+  placed machine answers its fill; where none does, it weighs as a full lane, so it is still tried and its outage
+  told. This machine, loaded, is passed over only for a placed machine with a seat free, since a run waiting in
   another machine's line starts no sooner than one waiting here; two that stand alike go to the first of the
   order; and a change check, a set and a run that names one machine alone wait in the line of the machine they
   go to. A placed machine whose testbed does not answer `--fill` yet is read from its `status --free`, a free

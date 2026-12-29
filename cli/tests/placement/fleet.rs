@@ -2,6 +2,9 @@
 //! passed over alone, the run going once to one that takes it, waiting in the last line where none does, and the
 //! least full chosen where the placement is even.
 
+use bmo_testbed_core::placement::SetAsk;
+use bmo_testbed_core::stop::Stop;
+
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -12,6 +15,8 @@ enum Far {
   Loaded,
   LowDisk,
   Full,
+  // Free as the machines are asked, its seats all held by the time it is gone to.
+  Filled,
 }
 
 // A stand-in `ssh` on a far side of its own, `case` answering the lines it names before any runs there.
@@ -30,12 +35,15 @@ fn machine(dir: &Path, at: usize, far: Far) -> MachinePlacement {
 
   machine.settings.testbed = env!("CARGO_BIN_EXE_bmo-testbed").to_owned();
 
+  let filled = "*'status --fill'*) echo '0 3'; exit 0 ;; *'status --free'*) exit 1 ;;";
+  let down = format!("*) echo >> '{}'; exit 255 ;;", dir.join(format!("asked-{label}")).display());
   let case = match far {
     Far::Takes | Far::LowDisk => "",
-    Far::Down => "*) exit 255 ;;",
+    Far::Down => &down,
     Far::Hung => "*) sleep 600 ;;",
     Far::Loaded => "*'status --fill'*|*'status --free'*) echo 'loaded'; exit 3 ;;",
     Far::Full => "*'status --fill'*) echo '3 3'; exit 0 ;; *'status --free'*) exit 1 ;;",
+    Far::Filled => filled,
   };
 
   machine.settings.ssh = vec![far_ssh(dir, &format!("ssh-{label}"), case)];
@@ -166,4 +174,67 @@ fn a_machine_that_hangs_keeps_no_run_from_another() {
 
   assert_eq!(run_on(&dir, &placement), (Some(7), "machine-3\n".to_owned()));
   assert!(asked.elapsed() < Duration::from_secs(8), "{:?}", asked.elapsed());
+}
+
+#[test]
+fn a_machine_that_fills_after_it_was_asked_is_waited_for_where_no_other_answers() {
+  let (_held, dir) = scene();
+  let mut placement = fleet(&dir, &[Far::Down, Far::Filled]);
+
+  placement.order = every(&placement);
+
+  assert_eq!(run_on(&dir, &placement), (Some(7), "machine-3\n".to_owned()));
+}
+
+#[test]
+fn a_machine_found_down_is_not_tried_again_once_the_chosen_one_turns_the_run_away() {
+  let (_held, dir) = scene();
+  let mut placement = fleet(&dir, &[Far::Down, Far::LowDisk]);
+
+  placement.order = every(&placement);
+
+  assert_eq!(run_on(&dir, &placement), (None, String::new()));
+  assert_eq!(std::fs::read_to_string(dir.join("asked-machine-2")).unwrap(), "\n");
+}
+
+#[test]
+fn an_even_choice_passes_a_machine_that_cannot_be_reached_over_a_full_one() {
+  let (_held, dir) = scene();
+  let placement = fleet(&dir, &[Far::Down, Far::Full]);
+
+  assert_eq!(
+    placement.least_full(&every(&placement), &here(&dir), Lane::Wide),
+    Some(Ordered::Placed(1))
+  );
+}
+
+#[test]
+fn a_set_passes_a_machine_that_is_down_and_runs_once_on_the_next() {
+  let (_held, dir) = scene();
+  let placement = fleet(&dir, &[Far::Down, Far::Takes]);
+  let marker = dir.join("marker");
+  let line = format!("echo \"$BMO_TESTBED_MACHINE\" >> '{}'; exit 7", marker.display());
+  let words =
+    move |_: &[String]| ["run", "--adapter", "plain", "--", "sh", "-c", &line].map(str::to_owned).to_vec();
+  let env = here(&dir);
+  let command = ["check".to_owned()];
+  let checkouts = [dir.join("repo")];
+  let ask = SetAsk {
+    run: PlaceAsk {
+      command: &command,
+      adapter: None,
+      lane: Lane::Wide,
+      cwd: dir.join("repo"),
+      env: &env,
+      turn: None,
+      invocation: None,
+      begun: None,
+    },
+    checkouts: &checkouts,
+    words: &words,
+    stop: &Stop::default(),
+  };
+
+  assert_eq!(placement.place_set(&ask), Some(7));
+  assert_eq!(std::fs::read_to_string(marker).unwrap(), "machine-3\n");
 }

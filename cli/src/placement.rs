@@ -1521,6 +1521,10 @@ impl MachinePlacement {
   // A run whose bench there could not be made ready: it passes on down the order, said on its line, where the
   // machine no longer answers, and ends as not run where it still does, the bench being at fault.
   fn passed_unready(&self, said: &str) -> Option<u8> {
+    if self.let_go.raised() {
+      return None;
+    }
+
     if self.answers().is_ok() {
       return Some(dropped(self.settings.label(), said));
     }

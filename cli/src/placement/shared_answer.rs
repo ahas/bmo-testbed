@@ -135,6 +135,11 @@ impl MachinePlacement {
       self.keep_disk_room(&disks);
       disks.iter().all(|(_, disk)| disk.as_ref().is_none_or(|disk| disk.free_bytes >= floor))
     });
+    // A call let go says nothing of the machine, its disks included.
+    if self.let_go.raised() {
+      return Err(());
+    }
+
     let seen = Seen {
       taken: fill.taken,
       seats: fill.seats,

@@ -74,8 +74,8 @@ impl PlacedMachines {
 
   /// The machine of `order` whose lane stands least full, each read as its share of its own seats and the first
   /// of the order taken where two stand alike, every placed one asked at once. A placed machine that is loaded is
-  /// passed over, as one that had not answered when the choice was made, and one not reached reads as a full
-  /// lane; this machine, loaded, is passed over only for a placed machine with a seat free, since a run waiting
+  /// passed over, as one that had not answered when the choice was made, and one not reached where another placed
+  /// machine answers its fill; with none that does it reads as a full lane, so it is still tried. This machine, loaded, is passed over only for a placed machine with a seat free, since a run waiting
   /// in another machine's line starts no sooner than one waiting here. None where every machine is passed over,
   /// and then the run runs here (docs/boundary.md, 「Placement」).
   pub fn least_full(&self, order: &[Ordered], env: &Env, lane: Lane) -> Option<Ordered> {
@@ -89,12 +89,7 @@ impl PlacedMachines {
       .then(|| (lane_taken(env, lane), machine_loaded(env).is_some()));
     let fill_of = |answer: &Answered| match answer {
       Answered::Free(fill) | Answered::Full(fill) => Some(*fill),
-      Answered::Unreached(_) => Some(Fill {
-        taken: 1,
-        seats: 1,
-        memory: None,
-      }),
-      Answered::Loaded(_) => None,
+      Answered::Loaded(_) | Answered::Unreached(_) => None,
     };
     // Settled once an empty lane stands before every machine still to answer, since none can be less full.
     let unbeaten = |answers: &Answers| {
@@ -119,12 +114,21 @@ impl PlacedMachines {
       true
     };
     let answers = survey(&self.asked(order), lane, unbeaten);
+    let none_filled = answers.values().all(|answer| fill_of(answer).is_none());
+    let weight = |answer: &Answered| match answer {
+      Answered::Unreached(_) if none_filled => Some(Fill {
+        taken: 1,
+        seats: 1,
+        memory: None,
+      }),
+      answer => fill_of(answer),
+    };
     let read: Vec<(Fill, Ordered)> = order
       .iter()
       .filter_map(|ordered| {
         let fill = match ordered {
           Ordered::Here => here?.0,
-          Ordered::Placed(at) => fill_of(answers.get(at)?)?,
+          Ordered::Placed(at) => weight(answers.get(at)?)?,
         };
 
         Some((fill, *ordered))
@@ -155,7 +159,8 @@ impl PlacedMachines {
 
   // The work sent down `order` as `send` sends it to one machine, told whether that one takes it though every
   // seat is held, and whether another place that answers is left to go to; the code it ended with there, or none
-  // where it stays here. A machine that does not take it is left out and the choice made again.
+  // where it stays here. A machine that does not take it is left out, with those found loaded or not reached, and
+  // the choice made again.
   fn walked(
     &self,
     order: &[Ordered],
@@ -186,7 +191,12 @@ impl PlacedMachines {
         self.chosen(reach, ask, &mut told)?
       };
 
-      left.retain(|ordered| *ordered != Ordered::Placed(at));
+      left.retain(|ordered| match ordered {
+        Ordered::Here => true,
+        Ordered::Placed(other) => {
+          *other != at && !matches!(answers.get(other), Some(Answered::Loaded(_) | Answered::Unreached(_)))
+        }
+      });
 
       let another = here_too
         || self
@@ -194,7 +204,8 @@ impl PlacedMachines {
           .iter()
           .any(|(other, _)| matches!(answers.get(other), Some(Answered::Free(_) | Answered::Full(_))));
 
-      if let Some(code) = send(&self.machines[at], last, another) {
+      // With no other place that answers, it waits in this one's line though its seat went since it was asked.
+      if let Some(code) = send(&self.machines[at], last || !another, another) {
         return Some(code);
       }
     }

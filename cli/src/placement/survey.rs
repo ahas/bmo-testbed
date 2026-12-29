@@ -83,6 +83,10 @@ pub(super) fn survey(
   let grace = Duration::from_millis(LANES.connection.survey_grace_milliseconds);
   let mut graced: Option<Instant> = None;
 
+  if settled(&answers) {
+    return answers;
+  }
+
   std::thread::scope(|scope| {
     let (send, heard) = mpsc::channel();
 
