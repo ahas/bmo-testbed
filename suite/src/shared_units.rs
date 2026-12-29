@@ -1,0 +1,695 @@
+//! One store of registry units a machine, the profile directories of the build root itself (docs/deploy.md,
+//! 「The Cargo build directory」): before Cargo runs, the units a checkout's lock can use are laid into its
+//! build directory, and once a build has passed, its registry units are given to the store. A unit's libraries
+//! and build script programs are one file both sides link, with no write permission; the rest is copied.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs::{File, Permissions};
+use std::io::{BufRead as _, BufReader};
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use bmo_testbed_core::policy::fill_shown;
+use bmo_testbed_core::policy::prune::PRUNE;
+use bmo_testbed_core::policy::suite::SUITE;
+use bmo_testbed_core::queue::try_flock;
+use bmo_testbed_core::turn::{Env, process_env};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::cargo::{CargoInvocation, WRAPPER_VARIABLE};
+use crate::compile_cache::{GATE_DIR_NAME, wrapper_path};
+use crate::prune::{
+  CHECKOUTS_DIR_NAME, UnitFingerprint, entries_of, fingerprint_value, is_dir, name_of, read_fingerprint,
+  remove_path, unit_entries,
+};
+use crate::superseded::{CARGO_BUILD_LOCK_NAME, HeldBuildLock, UNIT_DIRS};
+
+/// The file in a checkout's build directory naming the packages it was last laid for.
+pub const LAID_NAME: &str = "shared-laid.json";
+
+/// The file in a unit's fingerprint directory naming its version and the versions it was built from.
+pub const VERSION_NAME: &str = "shared-unit.json";
+
+const FINGERPRINT_DIR: &str = ".fingerprint";
+// The file Cargo writes as a unit's compile or build script run starts.
+const INVOKED_NAME: &str = "invoked.timestamp";
+// A name no unit hash is in, so no prune or build takes a fingerprint being copied for a unit.
+const MAKING_NAME: &str = "shared-unit-making";
+const TARGET_VARIABLE: &str = "CARGO_BUILD_TARGET";
+const LOCK_POLL: Duration = Duration::from_millis(100);
+
+/// One build's two sides: the tree whose lock names the packages, the build directory it compiles in, the store
+/// it shares with, and the profile directories the command builds in, from either of the two.
+#[derive(Clone, Debug)]
+pub struct Sharing {
+  pub tree: PathBuf,
+  pub build_dir: PathBuf,
+  pub store: PathBuf,
+  pub cargo_home: PathBuf,
+  pub profiles: Vec<PathBuf>,
+}
+
+/// The profile directories, under a build directory, of the Cargo command `args`: the host's, and each target's
+/// it names or `CARGO_BUILD_TARGET` does.
+pub fn built_profiles(args: &[String], env_target: Option<&str>) -> Vec<PathBuf> {
+  let split = args.iter().position(|arg| arg == "--").unwrap_or(args.len());
+  let words = &args[..split];
+  let values = |flag: &'static str| {
+    words.iter().enumerate().filter_map(move |(at, word)| {
+      if word == flag {
+        words.get(at + 1).map(String::as_str)
+      } else {
+        word.strip_prefix(flag)?.strip_prefix('=')
+      }
+    })
+  };
+  let release = words.iter().any(|word| word == "--release" || word == "-r")
+    || words.first().is_some_and(|first| first == "bench");
+  let profile = match values("--profile").next_back() {
+    Some("dev" | "test") => "debug",
+    Some("bench") => "release",
+    Some(named) => named,
+    None if release => "release",
+    None => "debug",
+  };
+
+  std::iter::once(PathBuf::from(profile))
+    .chain(values("--target").chain(env_target).map(|target| Path::new(target).join(profile)))
+    .collect::<BTreeSet<_>>()
+    .into_iter()
+    .collect()
+}
+
+// A profile directory's place in `Sharing::profiles`, and a unit's hash.
+type Key = (usize, String);
+
+struct Unit {
+  package: Option<String>,
+  fingerprint: Option<PathBuf>,
+  // Every path of the unit but its fingerprint directory.
+  paths: Vec<PathBuf>,
+  read: UnitFingerprint,
+}
+
+struct Units {
+  by_key: BTreeMap<Key, Unit>,
+  by_value: HashMap<String, Key>,
+}
+
+impl Units {
+  fn read(base: &Path, profiles: &[PathBuf]) -> Self {
+    let mut by_key: BTreeMap<Key, Unit> = BTreeMap::new();
+
+    for (at, profile) in profiles.iter().enumerate() {
+      for entry in unit_entries(&base.join(profile)) {
+        // A unit folder of the other layout stands in a package's folder; such a unit is not shared.
+        let in_unit_dir = entry
+          .path
+          .parent()
+          .and_then(Path::file_name)
+          .is_some_and(|parent| UNIT_DIRS.iter().any(|dir| parent == *dir));
+
+        if entry.handed || !in_unit_dir {
+          continue;
+        }
+
+        let unit = by_key.entry((at, entry.hash)).or_insert_with(|| Unit {
+          package: None,
+          fingerprint: None,
+          paths: Vec::new(),
+          read: UnitFingerprint::default(),
+        });
+
+        match entry.fingerprint {
+          Some(dir) => {
+            unit.read = read_fingerprint(&dir);
+            unit.package = entry.package;
+            unit.fingerprint = Some(dir);
+          }
+          None => unit.paths.push(entry.path),
+        }
+      }
+    }
+
+    let by_value = by_key
+      .iter()
+      .flat_map(|(key, unit)| unit.read.values.iter().map(move |value| (value.clone(), key.clone())))
+      .collect();
+
+    Self { by_key, by_value }
+  }
+
+  // The units a unit was built from; none where one of them is not among these.
+  fn dependencies(&self, unit: &Unit) -> Option<Vec<Key>> {
+    unit.read.dependencies.iter().map(|value| self.by_value.get(value).cloned()).collect()
+  }
+
+  // Every unit, each after those it was built from.
+  fn ordered(&self) -> Vec<Key> {
+    fn visit(units: &Units, key: &Key, seen: &mut HashSet<Key>, ordered: &mut Vec<Key>) {
+      if !seen.insert(key.clone()) {
+        return;
+      }
+
+      for value in &units.by_key[key].read.dependencies {
+        if let Some(dependency) = units.by_value.get(value) {
+          visit(units, dependency, seen, ordered);
+        }
+      }
+
+      ordered.push(key.clone());
+    }
+
+    let mut seen = HashSet::new();
+    let mut ordered = Vec::new();
+
+    for key in self.by_key.keys() {
+      visit(self, key, &mut seen, &mut ordered);
+    }
+
+    ordered
+  }
+}
+
+// Whether Cargo finished the unit: each JSON of its fingerprint has the hash written beside it.
+fn is_complete(fingerprint: &Path) -> bool {
+  let hashes: Vec<bool> = entries_of(fingerprint)
+    .iter()
+    .filter_map(|entry| {
+      let name = name_of(entry);
+      let stem = name.strip_suffix(".json").filter(|_| name != VERSION_NAME)?;
+      let hash = std::fs::read_to_string(fingerprint.join(stem)).unwrap_or_default();
+
+      Some(fingerprint_value(hash.trim()).is_some())
+    })
+    .collect();
+
+  !hashes.is_empty() && hashes.iter().all(|written| *written)
+}
+
+// Whether the dependency's last compile started after the unit's: the unit is older than what it would be said
+// to be built from, which Cargo compiles again.
+fn started_after(dependency: &Unit, unit: &Unit) -> bool {
+  let started = |unit: &Unit| {
+    std::fs::metadata(unit.fingerprint.as_ref()?.join(INVOKED_NAME))
+      .and_then(|held| held.modified())
+      .ok()
+  };
+
+  started(dependency)
+    .zip(started(unit))
+    .is_some_and(|(dependency, unit)| dependency > unit)
+}
+
+// A unit's version: its own number and, by hash, those of the units it was built from.
+#[derive(Debug, PartialEq, Eq)]
+struct Version {
+  id: String,
+  with: BTreeMap<String, String>,
+}
+
+fn read_version(unit: &Unit) -> Option<Version> {
+  let text = std::fs::read_to_string(unit.fingerprint.as_ref()?.join(VERSION_NAME)).ok()?;
+  let value: Value = serde_json::from_str(&text).ok()?;
+
+  Some(Version {
+    id: value["id"].as_str()?.to_owned(),
+    with: value["with"]
+      .as_object()?
+      .iter()
+      .filter_map(|(hash, id)| Some((hash.clone(), id.as_str()?.to_owned())))
+      .collect(),
+  })
+}
+
+fn new_id(fingerprint: &Path) -> String {
+  let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+  let mut hash = Sha256::new();
+
+  hash.update(format!("{}\n{}\n{}", now.as_nanos(), std::process::id(), fingerprint.display()));
+  format!("{:x}", hash.finalize())[..16].to_owned()
+}
+
+// Whether a file of the unit directory `dir` is one both sides link: a library in `deps/`, or the program in a
+// build script's directory. What a build script wrote is copied, since its next run writes it in place.
+fn is_linked(dir: &str, name: &str) -> bool {
+  let extension = Path::new(name).extension().and_then(|extension| extension.to_str());
+
+  match dir {
+    "deps" => matches!(extension, Some("rlib" | "rmeta" | "so")),
+    "build" => {
+      extension.is_none() && (name.starts_with("build-script-") || name.starts_with("build_script_"))
+    }
+    _ => false,
+  }
+}
+
+// The files of a unit's path that both sides link.
+fn linked_files(path: &Path) -> Vec<PathBuf> {
+  let in_deps = path.parent().and_then(Path::file_name).is_some_and(|parent| parent == "deps");
+
+  if in_deps {
+    return Some(path.to_path_buf())
+      .filter(|path| is_linked("deps", &file_name(path)))
+      .into_iter()
+      .collect();
+  }
+
+  entries_of(path)
+    .iter()
+    .filter(|entry| !is_dir(entry) && is_linked("build", &name_of(entry)))
+    .map(|entry| entry.path())
+    .collect()
+}
+
+fn file_name(path: &Path) -> String {
+  path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+// Whether the unit at `from_base` is the one at `to_base` still: every linked file the same file, and a build
+// script's output written at the same moment.
+fn same_files(unit: &Unit, from_base: &Path, to_base: &Path) -> bool {
+  unit.paths.iter().all(|path| {
+    let Ok(relative) = path.strip_prefix(from_base) else { return false };
+    let linked = linked_files(path).into_iter().all(|file| {
+      let inode = |path: &Path| std::fs::metadata(path).map(|held| (held.dev(), held.ino())).ok();
+
+      file
+        .strip_prefix(from_base)
+        .is_ok_and(|relative| inode(&file) == inode(&to_base.join(relative)))
+    });
+    let written =
+      |path: &Path| std::fs::metadata(path.join("output")).and_then(|held| held.modified()).ok();
+
+    linked && written(path).is_none_or(|at| written(&to_base.join(relative)) == Some(at))
+  })
+}
+
+fn set_modified(path: &Path, at: SystemTime) -> std::io::Result<()> {
+  File::open(path)?.set_modified(at)
+}
+
+// The tree at `from` placed at `to`, `dir` naming the unit directory it stands in and `linked` whether a file
+// directly here may be linked. Modification times are kept, being what Cargo judges freshness by.
+fn place(from: &Path, to: &Path, dir: &str, linked: bool) -> std::io::Result<()> {
+  let held = std::fs::symlink_metadata(from)?;
+
+  remove_path(to);
+
+  if let Some(parent) = to.parent() {
+    std::fs::create_dir_all(parent)?;
+  }
+
+  if held.is_symlink() {
+    return std::os::unix::fs::symlink(std::fs::read_link(from)?, to);
+  }
+
+  if held.is_dir() {
+    std::fs::create_dir(to)?;
+
+    for entry in std::fs::read_dir(from)? {
+      let entry = entry?;
+      let inside = entry.file_type()?.is_dir();
+
+      // Only the files directly in a build script's directory are its programs, not those under `out/`.
+      place(&entry.path(), &to.join(entry.file_name()), dir, linked && !inside)?;
+    }
+
+    return set_modified(to, held.modified()?);
+  }
+
+  if linked && is_linked(dir, &file_name(from)) {
+    std::fs::hard_link(from, to)?;
+
+    return std::fs::set_permissions(to, Permissions::from_mode(held.permissions().mode() & !0o222));
+  }
+
+  std::fs::copy(from, to)?;
+  set_modified(to, held.modified()?)
+}
+
+// The unit's files removed, its fingerprint first, so that no build takes what is left for a finished unit.
+fn remove_unit(unit: &Unit) {
+  for path in unit.fingerprint.iter().chain(&unit.paths) {
+    remove_path(path);
+  }
+}
+
+// The unit under `from_base` placed under `to_base`, its fingerprint last and whole by a rename.
+fn copy_unit(unit: &Unit, from_base: &Path, to_base: &Path) -> std::io::Result<()> {
+  let under = |path: &Path| {
+    path
+      .strip_prefix(from_base)
+      .map(|relative| to_base.join(relative))
+      .map_err(std::io::Error::other)
+  };
+
+  for path in &unit.paths {
+    let dir = path.parent().map(file_name).unwrap_or_default();
+
+    place(path, &under(path)?, &dir, true)?;
+  }
+
+  let Some(fingerprint) = &unit.fingerprint else { return Ok(()) };
+  let to = under(fingerprint)?;
+  let making = to.with_file_name(MAKING_NAME);
+
+  place(fingerprint, &making, FINGERPRINT_DIR, false)?;
+  remove_path(&to);
+  std::fs::rename(making, to)
+}
+
+// The unit removed from the store and, with it, every unit built from it there.
+fn evict(units: &mut Units, key: &Key) {
+  let Some(unit) = units.by_key.remove(key) else { return };
+
+  remove_unit(&unit);
+
+  let dependents: Vec<Key> = units
+    .by_key
+    .iter()
+    .filter(|(_, unit)| read_version(unit).is_some_and(|version| version.with.contains_key(&key.1)))
+    .map(|(key, _)| key.clone())
+    .collect();
+
+  for dependent in dependents {
+    evict(units, &dependent);
+  }
+}
+
+// The packages the lock takes from a registry or a git source and no path package shares the name of, each with
+// its version and source; none where the tree holds no lock that reads.
+fn sourced_packages(tree: &Path) -> Option<BTreeMap<String, BTreeSet<String>>> {
+  let lock: toml::Table = std::fs::read_to_string(tree.join("Cargo.lock")).ok()?.parse().ok()?;
+  let mut sourced: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+  let mut pathed = HashSet::new();
+
+  for package in lock.get("package")?.as_array()? {
+    let text = |field: &str| package.get(field).and_then(|value| value.as_str());
+    let Some(name) = text("name") else { continue };
+
+    match text("source") {
+      Some(source) => {
+        let version = text("version").unwrap_or_default();
+
+        sourced.entry(name.to_owned()).or_default().insert(format!("{version} {source}"));
+      }
+      None => {
+        pathed.insert(name.to_owned());
+      }
+    }
+  }
+
+  sourced.retain(|name, _| !pathed.contains(name));
+  Some(sourced)
+}
+
+fn lock_now(path: &Path) -> Option<HeldBuildLock> {
+  std::fs::create_dir_all(path).ok()?;
+  try_flock(&path.join(CARGO_BUILD_LOCK_NAME)).map(HeldBuildLock)
+}
+
+fn lock_within(path: &Path, wait: Duration) -> Option<HeldBuildLock> {
+  let deadline = Instant::now() + wait;
+
+  loop {
+    if let Some(lock) = lock_now(path) {
+      return Some(lock);
+    }
+
+    if Instant::now() >= deadline {
+      return None;
+    }
+
+    std::thread::sleep(LOCK_POLL);
+  }
+}
+
+impl Sharing {
+  /// The sharing of the Cargo command `args` as `invocation` runs it in `tree`; none where its compiler calls
+  /// do not go through the gate's wrapper, which alone unlinks a shared file before it is compiled again.
+  pub fn of(invocation: &CargoInvocation, tree: &Path, args: &[String]) -> Option<Self> {
+    let build_dir = PathBuf::from(invocation.named("CARGO_BUILD_BUILD_DIR")?);
+    let checkouts = build_dir.parent()?;
+    let store = checkouts.parent().filter(|_| file_name(checkouts) == CHECKOUTS_DIR_NAME)?.to_path_buf();
+    let wrapper = wrapper_path(&store.join(GATE_DIR_NAME));
+
+    if Path::new(invocation.named(WRAPPER_VARIABLE)?) != wrapper {
+      return None;
+    }
+
+    let env: Env = process_env();
+    let target = invocation
+      .named(TARGET_VARIABLE)
+      .or_else(|| env.get(TARGET_VARIABLE).map(String::as_str));
+
+    Some(Self {
+      tree: tree.to_path_buf(),
+      build_dir,
+      store,
+      cargo_home: PathBuf::from(invocation.named("CARGO_HOME")?),
+      profiles: built_profiles(args, target),
+    })
+  }
+
+  // Cargo's lock of each profile directory of the checkout, then of the store; none where one is not had, the
+  // checkout's asked once, since a build in it holds it for as long as it compiles.
+  fn locks(&self) -> Option<Vec<HeldBuildLock>> {
+    let wait = Duration::from_secs(PRUNE.shared_lock_wait_seconds);
+    let mut held = Vec::new();
+
+    for profile in &self.profiles {
+      held.push(lock_now(&self.build_dir.join(profile))?);
+    }
+
+    for profile in &self.profiles {
+      held.push(lock_within(&self.store.join(profile), wait)?);
+    }
+
+    Some(held)
+  }
+
+  // Whether the unit is a registry's or a git source's: the root its compile read stands in the Cargo home. A
+  // build script's run compiled nothing and is judged by the script it ran, a unit of the same package.
+  fn is_sourced(&self, units: &Units, unit: &Unit) -> bool {
+    let homes = [self.cargo_home.join("registry/src"), self.cargo_home.join("git/checkouts")];
+    let roots: Vec<bool> = unit
+      .paths
+      .iter()
+      .flat_map(|path| {
+        if path.is_dir() {
+          entries_of(path).iter().map(|entry| entry.path()).collect()
+        } else {
+          vec![path.clone()]
+        }
+      })
+      .filter(|path| path.extension().is_some_and(|extension| extension == "d"))
+      .map(|path| {
+        let mut rule = String::new();
+        let read = File::open(path).and_then(|file| BufReader::new(file).read_line(&mut rule));
+
+        read.is_ok()
+          && rule.split_once(": ").is_some_and(|(_, sources)| {
+            homes.iter().any(|home| Path::new(sources.trim()).starts_with(home))
+          })
+      })
+      .collect();
+
+    if !roots.is_empty() {
+      return roots.iter().all(|sourced| *sourced);
+    }
+
+    units.dependencies(unit).is_some_and(|dependencies| {
+      dependencies.iter().any(|key| {
+        let dependency = &units.by_key[key];
+
+        dependency.package == unit.package && self.is_sourced(units, dependency)
+      })
+    })
+  }
+
+  fn record_path(&self) -> PathBuf {
+    self.build_dir.join(LAID_NAME)
+  }
+
+  /// The store's units the tree's lock can use laid into the build directory, where the lock's sourced packages
+  /// or the profile directories differ from the last laying. A unit of the build directory built from one laid
+  /// anew is left for Cargo to compile again. What it could not do it says through `say`; it fails no build.
+  pub fn lay(&self, say: &mut dyn FnMut(&str)) {
+    let Some(sourced) = sourced_packages(&self.tree) else { return };
+    let mut hash = Sha256::new();
+
+    hash.update(format!("{sourced:?}"));
+
+    let digest = format!("{:x}", hash.finalize());
+    let shape: Vec<String> = self.profiles.iter().map(|one| one.to_string_lossy().into_owned()).collect();
+    let key = format!("{}|{}", self.tree.display(), shape.join("|"));
+    let mut record: serde_json::Map<String, Value> = std::fs::read_to_string(self.record_path())
+      .ok()
+      .and_then(|text| serde_json::from_str(&text).ok())
+      .unwrap_or_default();
+    let standing = self.profiles.iter().all(|one| self.build_dir.join(one).join(FINGERPRINT_DIR).is_dir());
+
+    if standing && record.get(&key).and_then(Value::as_str) == Some(digest.as_str()) {
+      return;
+    }
+
+    let Some(_locks) = self.locks() else { return };
+    let theirs = Units::read(&self.store, &self.profiles);
+    let ours = Units::read(&self.build_dir, &self.profiles);
+    let mut ids: HashMap<Key, String> = HashMap::new();
+    let mut fresh: HashSet<Key> = HashSet::new();
+
+    for unit_key in theirs.ordered() {
+      let unit = &theirs.by_key[&unit_key];
+      let Some(version) = read_version(unit) else { continue };
+      let in_step = unit.package.as_ref().is_some_and(|package| sourced.contains_key(package))
+        && unit.fingerprint.as_deref().is_some_and(is_complete)
+        && theirs.dependencies(unit).is_some_and(|dependencies| {
+          dependencies
+            .iter()
+            .all(|key| ids.get(key).is_some_and(|id| version.with.get(&key.1) == Some(id)))
+        });
+
+      if !in_step {
+        continue;
+      }
+
+      let held = ours.by_key.get(&unit_key);
+      let stands = held.is_some_and(|held| {
+        read_version(held).is_some_and(|held| held.id == version.id)
+          && same_files(unit, &self.store, &self.build_dir)
+      });
+
+      if !stands {
+        if let Some(held) = held {
+          remove_unit(held);
+        }
+
+        fresh.insert(unit_key.clone());
+
+        if let Err(why) = copy_unit(unit, &self.store, &self.build_dir) {
+          say(&fill_shown(&SUITE.cargo.not_shared, &[("why", &why)]));
+          continue;
+        }
+      }
+
+      ids.insert(unit_key, version.id);
+    }
+
+    self.forget_dependents(&sourced, &ours, &theirs, &ids, fresh);
+    record.insert(key, json!(digest));
+
+    let written = std::fs::write(self.record_path(), format!("{}\n", Value::Object(record)));
+
+    if let Err(why) = written {
+      say(&fill_shown(&SUITE.cargo.not_shared, &[("why", &why)]));
+    }
+  }
+
+  // Cargo compares modification times, so a unit built from one that was replaced by an older file would look
+  // fresh to it: such a unit goes, a registry's whole, since its build script's next run writes in place, and a
+  // checkout's own by its fingerprint alone.
+  fn forget_dependents(
+    &self,
+    sourced: &BTreeMap<String, BTreeSet<String>>,
+    ours: &Units,
+    theirs: &Units,
+    laid: &HashMap<Key, String>,
+    fresh: HashSet<Key>,
+  ) {
+    let mut stale = fresh;
+    let mut forgotten: Vec<&Key> = Vec::new();
+
+    loop {
+      let found: Vec<&Key> = ours
+        .by_key
+        .iter()
+        .filter(|(key, _)| !laid.contains_key(*key) && !stale.contains(*key))
+        .filter(|(_, unit)| {
+          unit.read.dependencies.iter().any(|value| {
+            [ours, theirs]
+              .iter()
+              .any(|units| units.by_value.get(value).is_some_and(|key| stale.contains(key)))
+          })
+        })
+        .map(|(key, _)| key)
+        .collect();
+
+      if found.is_empty() {
+        break;
+      }
+
+      stale.extend(found.iter().map(|key| (*key).clone()));
+      forgotten.extend(found);
+    }
+
+    for key in forgotten {
+      let unit = &ours.by_key[key];
+
+      if unit.package.as_ref().is_some_and(|package| sourced.contains_key(package)) {
+        remove_unit(unit);
+      } else if let Some(fingerprint) = &unit.fingerprint {
+        remove_path(fingerprint);
+      }
+    }
+  }
+
+  /// The build directory's finished registry units given to the store, each only where every unit it was built
+  /// from stands there in the same version. A unit the build directory got from the store and Cargo then built
+  /// again takes the store's place and takes the units built from the old one out. What it could not do it says
+  /// through `say`; it fails no build.
+  pub fn give(&self, say: &mut dyn FnMut(&str)) {
+    let Some(sourced) = sourced_packages(&self.tree) else { return };
+    let Some(_locks) = self.locks() else { return };
+    let ours = Units::read(&self.build_dir, &self.profiles);
+    let mut theirs = Units::read(&self.store, &self.profiles);
+    let mut ids: HashMap<Key, String> = HashMap::new();
+
+    for key in ours.ordered() {
+      let unit = &ours.by_key[&key];
+      let Some(fingerprint) = unit.fingerprint.as_deref() else { continue };
+      let Some(dependencies) = ours.dependencies(unit) else { continue };
+
+      if !unit.package.as_ref().is_some_and(|package| sourced.contains_key(package))
+        || !dependencies.iter().all(|dependency| ids.contains_key(dependency))
+        || dependencies.iter().any(|dependency| started_after(&ours.by_key[dependency], unit))
+        || !is_complete(fingerprint)
+        || !self.is_sourced(&ours, unit)
+      {
+        continue;
+      }
+
+      let held = read_version(unit);
+
+      if let Some(stored) = theirs.by_key.get(&key).and_then(read_version) {
+        if held.is_none_or(|held| held.id != stored.id) {
+          continue;
+        }
+
+        if same_files(unit, &self.build_dir, &self.store) {
+          ids.insert(key, stored.id);
+          continue;
+        }
+      }
+
+      evict(&mut theirs, &key);
+
+      let id = new_id(fingerprint);
+      let with: BTreeMap<&str, &str> =
+        dependencies.iter().map(|key| (key.1.as_str(), ids[key].as_str())).collect();
+      let version = format!("{}\n", json!({ "id": id, "with": with }));
+      let given = std::fs::write(fingerprint.join(VERSION_NAME), version)
+        .and_then(|()| copy_unit(unit, &self.build_dir, &self.store));
+
+      match given {
+        Ok(()) => {
+          ids.insert(key, id);
+        }
+        Err(why) => say(&fill_shown(&SUITE.cargo.not_shared, &[("why", &why)])),
+      }
+    }
+  }
+}

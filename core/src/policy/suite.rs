@@ -218,6 +218,7 @@ pub struct SetupWords {
 pub struct CargoWords {
   pub own_build_turn: String,
   pub not_removed: String,
+  pub not_shared: String,
   pub unasked: String,
   pub no_code: String,
   pub locked: String,

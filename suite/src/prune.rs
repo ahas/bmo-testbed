@@ -270,7 +270,7 @@ pub struct UnitFingerprint {
 
 // A fingerprint value as Cargo writes it into a unit's hash file: the 64-bit number's bytes, least significant
 // first, in hex.
-fn fingerprint_value(hex: &str) -> Option<String> {
+pub(crate) fn fingerprint_value(hex: &str) -> Option<String> {
   if hex.len() != 16 || !hex.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
     return None;
   }

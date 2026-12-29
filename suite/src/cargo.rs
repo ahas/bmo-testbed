@@ -7,7 +7,8 @@
 //! Formatting and the other reading verbs compile nothing and run at once. A command holding its lock runs
 //! with the lock's path packages brought to their manifests, the lock put back once it ends. A compiling
 //! command is handed its turn's share of the lane's width as its jobs, unless its words or its environment name them. A build that
-//! passed removes, inside the same turn, what the checkout's earlier build of its shape left.
+//! passed removes, inside the same turn, what the checkout's earlier build of its shape left, and gives its
+//! registry units to the machine's store, from which a compiling command is first laid what its lock can use.
 
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
@@ -30,6 +31,7 @@ use crate::crates::{
   set_by_cargo, shared_environment,
 };
 use crate::own_binary::testbed_line;
+use crate::shared_units::Sharing;
 use crate::superseded::{Builds, remove_superseded, reporting_args};
 use crate::test_server::handed_test_server;
 use crate::toolchain::provide_named_component;
@@ -358,6 +360,7 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
   let invocation = cargo_invocation(root, args);
 
   let compiling = compiles(args);
+  let sharing = Sharing::of(&invocation, root, args).filter(|_| compiling);
   let what = std::iter::once("cargo")
     .chain(args.iter().map(String::as_str))
     .collect::<Vec<_>>()
@@ -379,6 +382,10 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
 
     if let Some(said) = alignment.said() {
       eprintln!("{said}");
+    }
+
+    if let Some(sharing) = &sharing {
+      sharing.lay(&mut |line| eprintln!("{line}"));
     }
 
     let ended = match command.spawn() {
@@ -430,5 +437,9 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
   hands.race = race.clone();
   run_in_turn(&mut hands, &MemoryLimits::default(), &mut || {
     remove_superseded_after(root, args, &mut |line| eprintln!("{line}"));
+
+    if let Some(sharing) = &sharing {
+      sharing.give(&mut |line| eprintln!("{line}"));
+    }
   })
 }

@@ -307,6 +307,7 @@ lock = "setup-{folder}-{hash}.lock"
 own_build_turn = "cargo own-build"
 not_removed = "cargo: superseded units not removed: {why}"
 unasked = "asking Cargo what the build stood on ended with exit {code}: {said}"
+not_shared = "cargo: a shared unit was not laid or given: {why}"
 # The exit of a Cargo that ended on a signal.
 no_code = "none"
 locked = "cargo: another build holds the build lock; {count} superseded units of {target} are left to the prune"

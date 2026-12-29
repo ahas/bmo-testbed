@@ -20,6 +20,10 @@ incremental_hours = 3
 incremental_idle_hours = 1
 incremental_idle_gigabytes = 20
 
+# How long giving units to the shared store, or laying them from it, waits for the store's build lock before it
+# passes the step over, in seconds.
+shared_lock_wait_seconds = 30
+
 # How long a unit of a checkout's own crates that no record names is left alone after it was built, in
 # hours: a build that failed leaves such units, and its harness mends it and builds again within that.
 own_grace_hours = 12

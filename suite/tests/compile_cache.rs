@@ -99,6 +99,31 @@ fn install(script: &str, at: &Path) {
 }
 
 #[test]
+fn a_compile_onto_a_shared_output_writes_a_file_of_its_own() {
+  let stand = Stand::new();
+  let out = stand.scratch.path().join("deps");
+  let (shared, kept) = (out.join("libdep-00aa.rlib"), stand.scratch.path().join("linked.rlib"));
+  let writable = out.join("libdep-00aa.rmeta");
+
+  std::fs::create_dir_all(&out).unwrap();
+  std::fs::write(&kept, "old").unwrap();
+  std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o444)).unwrap();
+  std::fs::hard_link(&kept, &shared).unwrap();
+  std::fs::write(&writable, "standing").unwrap();
+
+  let mut compile = stand.compiler(&["sh", "-c", "printf new >\"$OUTPUT\"", "sh"]);
+
+  compile
+    .args(["--out-dir", &out.to_string_lossy(), "--crate-name", "dep", "-C", "extra-filename=-00aa"])
+    .env("OUTPUT", &shared);
+
+  assert_eq!(compile.status().unwrap().code(), Some(0));
+  assert_eq!(std::fs::read_to_string(&shared).unwrap(), "new");
+  assert_eq!(std::fs::read_to_string(&kept).unwrap(), "old");
+  assert_eq!(std::fs::read_to_string(&writable).unwrap(), "standing");
+}
+
+#[test]
 fn a_closing_waits_for_the_running_compile_and_compiles_meanwhile_go_past_the_cache() {
   let stand = Stand::new();
   let mut running = stand
@@ -140,7 +165,8 @@ fn the_wrapper_is_an_executable_under_the_caches_name_and_is_not_written_again_w
   let stand = Stand::new();
   let placed = std::fs::metadata(&stand.wrapper).unwrap();
 
-  assert_eq!(stand.wrapper, stand.gate.join("sccache"));
+  // Not the gate's own `sccache`, which a binary of an earlier version writes over.
+  assert_eq!(stand.wrapper, stand.gate.join("sharing/sccache"));
   assert_ne!(placed.permissions().mode() & 0o111, 0);
   assert_eq!(place_wrapper(&stand.gate), stand.wrapper);
   assert_eq!(std::fs::metadata(&stand.wrapper).unwrap().ino(), placed.ino());

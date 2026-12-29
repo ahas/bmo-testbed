@@ -20,15 +20,23 @@ pub const GATE_DIR_NAME: &str = "compile-cache";
 const WRAPPER: &str = include_str!("compile-cache-wrapper.sh");
 const REFUSING_WRAPPER: &str = include_str!("refusing-wrapper.sh");
 const REFUSING_WRAPPER_NAME: &str = "refusing-wrapper";
+// A folder of its own: a binary of an earlier version writes its wrapper, which unlinks no shared output, at
+// the gate's own `sccache`.
+const WRAPPER_DIR_NAME: &str = "sharing";
 // The wrapper names these two itself.
 const CLOSING_LOCK_NAME: &str = "closing.lock";
 const IN_USE_LOCK_NAME: &str = "in-use.lock";
 
-/// The wrapper standing in the folder `gate`, written where it does not stand as it is here. It carries the
+/// Where the wrapper of the gate in the folder `gate` stands.
+pub fn wrapper_path(gate: &Path) -> PathBuf {
+  gate.join(WRAPPER_DIR_NAME).join(CACHE_PROGRAM)
+}
+
+/// The wrapper of the gate in the folder `gate`, written where it does not stand as it is here. It carries the
 /// cache's own program name because the `cc` crate hands C and C++ compiles to a `RUSTC_WRAPPER` only under a
 /// name it knows; the folder therefore never goes on a search path, where the wrapper would call itself.
 pub fn place_wrapper(gate: &Path) -> PathBuf {
-  placed(gate.join(CACHE_PROGRAM), WRAPPER)
+  placed(wrapper_path(gate), WRAPPER)
 }
 
 /// The wrapper in the folder `gate` through which the compiler answers about itself and compiles nothing,

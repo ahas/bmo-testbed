@@ -1,0 +1,297 @@
+// The machine's store of registry units: what a passed build gives it and what a checkout is laid from it
+// (docs/deploy.md, 「The Cargo build directory」).
+
+use std::fs::File;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use bmo_testbed_suite::cargo::CargoInvocation;
+use bmo_testbed_suite::shared_units::{LAID_NAME, Sharing};
+
+use crate::stand::{words, write};
+
+struct Machine {
+  scratch: tempfile::TempDir,
+}
+
+impl Machine {
+  fn new() -> Self {
+    let machine = Self {
+      scratch: tempfile::tempdir().unwrap(),
+    };
+    let registry = |name: &str| {
+      format!("[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\nsource = \"registry+x\"\n")
+    };
+    let lock = format!(
+      "{}{}{}[[package]]\nname = \"mine\"\nversion = \"0.1.0\"\n",
+      registry("dep"),
+      registry("user"),
+      registry("other")
+    );
+
+    write(&machine.tree(), "Cargo.lock", &lock);
+    machine
+  }
+
+  fn tree(&self) -> PathBuf {
+    self.scratch.path().join("tree")
+  }
+
+  fn store(&self) -> PathBuf {
+    self.scratch.path().join("build")
+  }
+
+  fn checkout(&self, name: &str) -> Sharing {
+    Sharing {
+      tree: self.tree(),
+      build_dir: self.store().join("checkouts").join(name),
+      store: self.store(),
+      cargo_home: self.scratch.path().join("home"),
+      profiles: vec![PathBuf::from("debug")],
+    }
+  }
+
+  // A finished unit of `package` built on the units of `deps`, its root source in the Cargo home or, for a
+  // path package, in the tree.
+  fn built(&self, at: &Sharing, package: &str, deps: &[&str]) {
+    let profile = at.build_dir.join("debug");
+    let hash = hash_of(package);
+    let fingerprint = profile.join(".fingerprint").join(format!("{package}-{hash}"));
+    let home = if package == "mine" { self.tree() } else { at.cargo_home.join("registry/src/index") };
+    let on: Vec<String> = deps.iter().map(|dep| format!("[0,\"{dep}\",false,{}]", value_of(dep))).collect();
+    let recorded: String =
+      value_of(package).to_le_bytes().iter().map(|byte| format!("{byte:02x}")).collect();
+
+    write(&fingerprint, "lib", &recorded);
+    write(&fingerprint, "lib.json", &format!("{{\"deps\":[{}]}}", on.join(",")));
+    write(
+      &profile,
+      &format!("deps/{package}-{hash}.d"),
+      &format!("out: {}\n", home.join(package).join("lib.rs").display()),
+    );
+    write(&profile, &format!("deps/lib{package}-{hash}.rlib"), package);
+  }
+}
+
+fn value_of(package: &str) -> u64 {
+  package.bytes().fold(7, |value, byte| value * 131 + u64::from(byte))
+}
+
+fn hash_of(package: &str) -> String {
+  format!("{:016x}", value_of(package))
+}
+
+fn library(profile_of: &Path, package: &str) -> PathBuf {
+  profile_of.join(format!("debug/deps/lib{package}-{}.rlib", hash_of(package)))
+}
+
+fn fingerprint(profile_of: &Path, package: &str) -> PathBuf {
+  profile_of.join(format!("debug/.fingerprint/{package}-{}", hash_of(package)))
+}
+
+fn inode(path: &Path) -> u64 {
+  std::fs::metadata(path).unwrap().ino()
+}
+
+fn started(at: &Sharing, package: &str, seconds: u64) {
+  let path = fingerprint(&at.build_dir, package).join("invoked.timestamp");
+
+  std::fs::write(&path, "").unwrap();
+  File::open(path)
+    .unwrap()
+    .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+    .unwrap();
+}
+
+fn quiet(line: &str) {
+  panic!("{line}");
+}
+
+// What the compiler does through the wrapper: the shared output unlinked and written anew.
+fn compile_again(at: &Sharing, package: &str) {
+  let path = library(&at.build_dir, package);
+
+  std::fs::remove_file(&path).unwrap();
+  std::fs::write(path, "again").unwrap();
+}
+
+#[test]
+fn a_path_package_and_what_is_built_on_it_are_not_given() {
+  let machine = Machine::new();
+  let first = machine.checkout("first");
+
+  machine.built(&first, "mine", &[]);
+  machine.built(&first, "user", &["mine"]);
+  machine.built(&first, "dep", &[]);
+  first.give(&mut quiet);
+
+  assert!(library(&machine.store(), "dep").exists());
+  assert!(!library(&machine.store(), "mine").exists());
+  assert!(!library(&machine.store(), "user").exists());
+}
+
+#[test]
+fn a_unit_built_on_another_version_than_the_stores_is_not_given() {
+  let machine = Machine::new();
+  let (first, second) = (machine.checkout("first"), machine.checkout("second"));
+
+  machine.built(&first, "dep", &[]);
+  first.give(&mut quiet);
+  machine.built(&second, "dep", &[]);
+  machine.built(&second, "user", &["dep"]);
+  second.give(&mut quiet);
+
+  assert!(!library(&machine.store(), "user").exists());
+  assert_eq!(inode(&library(&machine.store(), "dep")), inode(&library(&first.build_dir, "dep")));
+}
+
+#[test]
+fn a_unit_compiled_before_its_dependency_was_compiled_again_is_not_given() {
+  let machine = Machine::new();
+  let first = machine.checkout("first");
+
+  machine.built(&first, "dep", &[]);
+  machine.built(&first, "user", &["dep"]);
+  started(&first, "dep", 2_000);
+  started(&first, "user", 1_000);
+  first.give(&mut quiet);
+
+  assert!(library(&machine.store(), "dep").exists());
+  assert!(!library(&machine.store(), "user").exists());
+}
+
+#[test]
+fn a_new_checkout_is_laid_links_and_the_times_cargo_judges_by() {
+  let machine = Machine::new();
+  let (first, second) = (machine.checkout("first"), machine.checkout("second"));
+
+  machine.built(&first, "dep", &[]);
+  machine.built(&first, "user", &["dep"]);
+  first.give(&mut quiet);
+  second.lay(&mut quiet);
+
+  for package in ["dep", "user"] {
+    let laid = library(&second.build_dir, package);
+    let written = |profile_of: &Path| {
+      std::fs::metadata(fingerprint(profile_of, package).join("lib.json"))
+        .unwrap()
+        .modified()
+        .unwrap()
+    };
+
+    assert_eq!(inode(&laid), inode(&library(&machine.store(), package)));
+    assert_eq!(std::fs::metadata(&laid).unwrap().permissions().mode() & 0o222, 0);
+    assert_eq!(written(&second.build_dir), written(&machine.store()));
+  }
+
+  assert!(second.build_dir.join(LAID_NAME).exists());
+}
+
+#[test]
+fn a_unit_whose_dependency_version_is_not_the_one_it_names_is_not_laid() {
+  let machine = Machine::new();
+  let (first, second) = (machine.checkout("first"), machine.checkout("second"));
+
+  machine.built(&first, "dep", &[]);
+  machine.built(&first, "user", &["dep"]);
+  first.give(&mut quiet);
+  write(
+    &fingerprint(&machine.store(), "dep"),
+    "shared-unit.json",
+    r#"{"id":"another","with":{}}"#,
+  );
+  second.lay(&mut quiet);
+
+  assert!(library(&second.build_dir, "dep").exists());
+  assert!(!library(&second.build_dir, "user").exists());
+}
+
+#[test]
+fn a_unit_built_again_takes_the_stores_place_and_takes_out_what_was_built_on_the_old_one() {
+  let machine = Machine::new();
+  let (first, second) = (machine.checkout("first"), machine.checkout("second"));
+
+  machine.built(&first, "dep", &[]);
+  machine.built(&first, "user", &["dep"]);
+  first.give(&mut quiet);
+  second.lay(&mut quiet);
+  compile_again(&second, "dep");
+  std::fs::remove_dir_all(fingerprint(&second.build_dir, "user")).unwrap();
+  second.give(&mut quiet);
+
+  assert_eq!(std::fs::read_to_string(library(&machine.store(), "dep")).unwrap(), "again");
+  assert!(!library(&machine.store(), "user").exists());
+  assert_eq!(std::fs::read_to_string(library(&first.build_dir, "dep")).unwrap(), "dep");
+}
+
+#[test]
+fn what_was_built_on_a_unit_laid_anew_is_compiled_again_and_nothing_else() {
+  let machine = Machine::new();
+  let (first, second) = (machine.checkout("first"), machine.checkout("second"));
+
+  machine.built(&first, "dep", &[]);
+  first.give(&mut quiet);
+  machine.built(&second, "dep", &[]);
+  machine.built(&second, "user", &["dep"]);
+  machine.built(&second, "mine", &["user"]);
+  machine.built(&second, "other", &[]);
+  second.lay(&mut quiet);
+
+  assert_eq!(inode(&library(&second.build_dir, "dep")), inode(&library(&machine.store(), "dep")));
+  // A registry's unit goes whole, a checkout's own by its fingerprint.
+  assert!(!library(&second.build_dir, "user").exists());
+  assert!(!fingerprint(&second.build_dir, "mine").exists());
+  assert!(library(&second.build_dir, "mine").exists());
+  assert!(fingerprint(&second.build_dir, "other").exists());
+}
+
+#[test]
+fn a_build_that_does_not_go_through_the_gates_wrapper_shares_nothing() {
+  let machine = Machine::new();
+  let checkout = machine.checkout("first");
+  let through = |wrapper: Option<PathBuf>| {
+    let named = |name: &str, path: &Path| (name.to_owned(), path.to_string_lossy().into_owned());
+    let mut env = vec![
+      named("CARGO_BUILD_BUILD_DIR", &checkout.build_dir),
+      named("CARGO_HOME", &checkout.cargo_home),
+    ];
+
+    env.extend(wrapper.map(|wrapper| named("RUSTC_WRAPPER", &wrapper)));
+
+    let invocation = CargoInvocation {
+      command: words(&["cargo", "build"]),
+      env,
+    };
+
+    Sharing::of(&invocation, &checkout.tree, &words(&["build"]))
+  };
+
+  assert!(through(Some(checkout.store.join("compile-cache/sharing/sccache"))).is_some());
+  assert!(through(Some(PathBuf::from("/usr/bin/sccache"))).is_none());
+  assert!(through(None).is_none());
+}
+
+#[test]
+fn the_profile_directories_follow_the_commands_words() {
+  let built = |line: &[&str]| bmo_testbed_suite::shared_units::built_profiles(&words(line), None);
+
+  assert_eq!(built(&["test"]), [PathBuf::from("debug")]);
+  assert_eq!(built(&["build", "--release"]), [PathBuf::from("release")]);
+  assert_eq!(
+    built(&["build", "--profile=dist", "--target", "wasm32-unknown-unknown", "--", "--release"]),
+    [PathBuf::from("dist"), PathBuf::from("wasm32-unknown-unknown/dist")]
+  );
+}
+
+#[test]
+fn a_unit_cargo_did_not_finish_is_not_given() {
+  let machine = Machine::new();
+  let first = machine.checkout("first");
+
+  machine.built(&first, "dep", &[]);
+  std::fs::remove_file(fingerprint(&first.build_dir, "dep").join("lib")).unwrap();
+  first.give(&mut quiet);
+
+  assert!(!library(&machine.store(), "dep").exists());
+}

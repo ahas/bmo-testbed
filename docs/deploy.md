@@ -1467,8 +1467,8 @@ flowchart TD
   `BMO_CARGO_TARGET_DIR` names another. Each checkout that builds through the Cargo verb builds in a
   directory of its own under its `checkouts/`, its build directory and its target directory at once.
   Cargo holds one lock over a build directory for the whole of a build, so a directory of its own is
-  what lets the checkouts' builds run side by side, each in its own seat. Each checkout compiles its
-  dependencies once in its own directory, and builds after its first keep them.
+  what lets the checkouts' builds run side by side, each in its own seat. A dependency from a registry or
+  a git source is shared between those directories through the machine's store (below).
 - **A build keeps incremental state in every profile,** as Cargo's own default for the development and
   test profiles does and as its `incremental` setting allows a release. The Cargo verb sets
   `CARGO_PROFILE_DEV_INCREMENTAL`, `CARGO_PROFILE_TEST_INCREMENTAL` and `CARGO_PROFILE_RELEASE_INCREMENTAL`
@@ -1488,7 +1488,8 @@ flowchart TD
 - **A dependency compiled in one checkout is not compiled again in another** where the machine has the
   compile cache the Cargo Book names for sharing built dependencies between workspaces, `sccache`, on its
   search path: the verb names as `RUSTC_WRAPPER` a wrapper, written under the build root's
-  `compile-cache/`, that hands each compiler call to it. The cache keeps what is compiled without
+  `compile-cache/sharing/`, apart from the path a binary of an earlier version writes its own at, that
+  hands each compiler call to it. The cache keeps what is compiled without
   incremental state, which is every dependency from a registry, and passes the workspace's own crates
   through. A caller that names `RUSTC_WRAPPER` keeps its own, a machine without the program builds as it
   always did, and one without `flock` names the program itself. The cache is the program's own, in its own
@@ -1497,6 +1498,26 @@ flowchart TD
 - **Whether a build stands built is asked of Cargo,** with the build's own words and variables, in no turn,
   through a second wrapper under `compile-cache/` that lets the compiler answer about itself and refuses
   every compile: the asking passes only where nothing is left to compile.
+- **One store holds each registry unit once a machine:** the profile directories standing at the build
+  root. A build goes through it only where its compiler calls go through the gate's wrapper.
+  - **A shared file** is a library in `deps/` or a build script's program, one file linked by the store and
+    the checkouts, with no write permission. The wrapper unlinks such an output of a compiler call before
+    the compiler writes it. Everything else of a unit is copied, what a build script wrote among it, with
+    its modification time kept, since Cargo judges freshness by those times.
+  - **A passed build gives** its finished units of the packages its lock takes from a registry or a git
+    source, a path package's name excepted. Each unit's fingerprint directory, in the store and in the
+    checkout, names its version and the versions of the units it was built from, and a unit is given only
+    where each of those stands in the store in that version. A unit the checkout got from the store and
+    Cargo built again replaces the store's and takes the units built from the old one out; a unit the
+    checkout built apart from the store's leaves the store's as it is.
+  - **A checkout is laid** before Cargo runs, where its lock's sourced packages or the command's profile
+    directories differ from the last laying, recorded in its directory as `shared-laid.json`: every store
+    unit of a sourced package whose dependencies are laid in the versions it names. A unit of the checkout
+    built from one laid anew is removed, a checkout's own crate by its fingerprint alone, so Cargo compiles
+    it again.
+  - **Both take Cargo's build lock** of the checkout's profile directories and then of the store's, the
+    store's waited for up to 30 seconds and the checkout's not at all; a step that does not get them is
+    passed over. Neither fails a build.
 - **Every build goes through the Cargo verb,** which sets the build directory for whatever checkout it
   runs in, a scratch clone as much as a repository of the umbrella. A build typed outside the verb,
   plain `cargo`, lands in the checkout's own `target/` and shares nothing; such a `target/` is a

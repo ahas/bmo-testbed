@@ -692,7 +692,9 @@ bmo-testbed cargo <cargo arguments…>
 - Runs Cargo in the checkout's own directory under the build root, in the wide
   lane where the command compiles, or in a short command's seat where its kept runs show it to be short
   (`docs/testbed.md`, 「The lanes」), run again where the kernel killed it for want of memory, then
-  removes what the build superseded. Exits with Cargo's own code, 75 where its harness went away
+  removes what the build superseded and gives its registry units to the machine's store, from which a
+  compiling command is first laid what its lock can use (`docs/deploy.md`, 「The Cargo build
+  directory」). Exits with Cargo's own code, 75 where its harness went away
   before the turn came, and 124 where, holding the turn with its standard output and error both files,
   it neither wrote to them nor worked for the silence limit.
 - `test` and `t` as the first word, where the caller names no `BMO_TEST_POSTGRES`, hand Cargo the address

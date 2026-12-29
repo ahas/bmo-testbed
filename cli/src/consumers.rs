@@ -32,6 +32,7 @@ use bmo_testbed_suite::consumers::{Changed, Consumer, Reached, Source, Unread, a
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use bmo_testbed_suite::quick::shared_versions::find_shared;
 use bmo_testbed_suite::quick::shared_versions_check;
+use bmo_testbed_suite::shared_units::Sharing;
 use bmo_testbed_suite::static_check::OwnPackages;
 use serde::{Deserialize, Serialize};
 
@@ -815,6 +816,12 @@ impl<'a> Laid<'a> {
 
     command.stdout(log.try_clone().map_err(unwritten)?).stderr(log);
 
+    let sharing = Sharing::of(&invocation, tree, args);
+
+    if let Some(sharing) = &sharing {
+      sharing.lay(&mut |line| (self.ask.say)(line));
+    }
+
     let mut child = command.spawn().map_err(|why| {
       self.machine_fault(fill_shown(
         &SUITE.cargo.unstarted,
@@ -830,6 +837,10 @@ impl<'a> Laid<'a> {
     let ended = RunEnd::from(&waited);
 
     if ended.passed() {
+      if let Some(sharing) = &sharing {
+        sharing.give(&mut |line| (self.ask.say)(line));
+      }
+
       return Ok(());
     }
 
