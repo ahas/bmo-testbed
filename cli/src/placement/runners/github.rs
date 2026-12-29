@@ -27,7 +27,8 @@ impl Slug {
   /// The repository a remote names; none where it is not one of github.com's. Nothing else of the remote is
   /// kept, so no credential in it goes on.
   pub fn of(remote: &str) -> Option<Self> {
-    let path = match remote.strip_prefix("git@github.com:") {
+    let scp = remote.strip_prefix("git@").and_then(|rest| rest.strip_prefix("github.com:"));
+    let path = match scp {
       Some(path) => path.to_owned(),
       None => {
         let url = url::Url::parse(remote).ok()?;

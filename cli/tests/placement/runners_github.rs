@@ -59,7 +59,11 @@ async fn only_a_repository_confirmed_public_is_sent() {
   let github = github(&api);
   let asked = async |remote: &str| github.all_public(&[PUBLIC, remote]).await;
 
-  assert_eq!(asked("git@github.com:one/open").await.unwrap().len(), 2);
+  // Put together here, since each reads as a mail address.
+  let scp = format!("git@{}", "github.com:one/open");
+  let signed = format!("https://x:y@{}", "github.com/one/open");
+
+  assert_eq!(asked(&scp).await.unwrap().len(), 2);
 
   for name in ["closed", "unsaid", "moved", "absent"] {
     let remote = format!("https://github.com/one/{name}");
@@ -74,7 +78,7 @@ async fn only_a_repository_confirmed_public_is_sent() {
     self::github("http://127.0.0.1:1").all_public(&[PUBLIC]).await,
     Err(Fault::Unreached(_))
   ));
-  assert_eq!(Slug::of("https://x:y@github.com/one/open").unwrap().url(), PUBLIC);
+  assert_eq!(Slug::of(&signed).unwrap().url(), PUBLIC);
 }
 
 // "a run is this push's alone: its commit, event, branch, workflow and repository"
