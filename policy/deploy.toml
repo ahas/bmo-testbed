@@ -206,6 +206,8 @@ gate_check = "the static check ended with exit {code}"
 gate_suite = "the suite ended with exit {code}"
 # The gate ran nothing on a machine whose PATH finds none of {programs}, which steps of its static check need.
 gate_unprovided = "this machine's PATH finds no {programs}, which the static check needs"
+# The reason of a suite that ran nothing, {said} the verdict its log ends on.
+gate_unrun = "{reason}: {said}"
 # What a failed gate's reason carries after it (docs/deploy.md, 「What the deploy run does, in order」): the
 # {tests} its log names as failed, joined, and {count} more where it names more than `failed_tests_shown`; and
 # the {log} its suite or its static check wrote, on the machine the deployment runs on.

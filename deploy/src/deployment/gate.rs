@@ -67,6 +67,8 @@ pub struct SuitePassed {
 
 /// The name of the step a gate writes where it ran nothing for want of a program.
 pub const PROGRAMS_STEP: &str = "programs";
+/// The name of the step running the suites of the repositories that build on the deployed one.
+pub const DEPENDENTS_STEP: &str = "dependents";
 
 /// One heavy step the gate ran, as the progress record writes it.
 #[derive(Debug, Clone, PartialEq)]

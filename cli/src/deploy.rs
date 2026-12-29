@@ -27,8 +27,9 @@ use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::again::{AskAgain, Asked, judged};
 use bmo_testbed_deploy::console::{LayerPin, LayerRelease, PinnedLayer};
 use bmo_testbed_deploy::deployment::{
-  BuildAsk, DeployAsk, DeployPlaces, Gate, GateAsk, GateFault, GateFooting, GateOutcome, GateStep,
-  LaidUnits, Machine, PROGRAMS_STEP, Passed, SuitePassed, deploy as deploy_run, iso, passed_before,
+  BuildAsk, DEPENDENTS_STEP, DeployAsk, DeployPlaces, Gate, GateAsk, GateFault, GateFooting, GateOutcome,
+  GateStep, LaidUnits, Machine, PROGRAMS_STEP, Passed, SuitePassed, deploy as deploy_run, iso,
+  passed_before,
 };
 use bmo_testbed_deploy::line::{
   CancelMark, DeployLine, DeployTicket, FirstMark, MarkAsk, RootTurn, cancel_waiting, make_urgent,
@@ -50,7 +51,7 @@ use bmo_testbed_deploy::upload::{
 use bmo_testbed_record::Record;
 use bmo_testbed_suite::crates::missing_programs;
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
-use bmo_testbed_suite::log::{FailedTest, failed_tests_of, failures_of, standing_text};
+use bmo_testbed_suite::log::{FailedTest, failed_tests_of, failures_of, standing_text, verdict_of};
 use bmo_testbed_suite::once_more::run_judged;
 use bmo_testbed_suite::quick::shared_versions::find_shared;
 use bmo_testbed_suite::run::{SuiteAsk, SuiteWords, ask_of};
@@ -123,7 +124,7 @@ impl Gate for SuiteGate<'_> {
     let started = Instant::now();
     let ended = crate::dependents::ended(self.repo, true);
     let step = GateStep {
-      name: "dependents".to_owned(),
+      name: DEPENDENTS_STEP.to_owned(),
       code: i64::from(ended.code),
       waited_seconds: 0.0,
       ran_seconds: started.elapsed().as_secs_f64(),
@@ -268,10 +269,12 @@ pub struct PlacedGates<'a> {
   first: Cell<usize>,
 }
 
-// The work that no machine did: the machines that broke under it, and what the last one that began it left.
-struct Unplaced<B> {
+// The work that no machine did: the machines that broke under it and what the last one that began it left, and
+// the last machine that could not run it, with what it answered.
+struct Unplaced<T, B> {
   broke: Vec<usize>,
   left: Option<B>,
+  unrun: Option<(usize, T)>,
 }
 
 impl<'a> PlacedGates<'a> {
@@ -286,14 +289,16 @@ impl<'a> PlacedGates<'a> {
   }
 
   // The work sent to the machines not `skipped` and lacking none of `programs`, from the first one on, until one
-  // does it. A busy machine, or one short of disk, is put behind the others and then taken as it stands.
+  // does it: one that answers what `unrun` reads as not run passes it on as a broken one does. A busy machine,
+  // or one short of disk, is put behind the others and then taken as it stands.
   fn walked<T, B>(
     &self,
     skipped: &[String],
     work: &str,
     programs: &[String],
     send: impl Fn(&PlacedGate) -> Result<T, B>,
-  ) -> Result<(usize, T), Unplaced<B>> {
+    unrun: impl Fn(&T) -> Option<&str>,
+  ) -> Result<(usize, T), Unplaced<T, B>> {
     let count = self.machines.len();
     let mut waiting: VecDeque<usize> = (0..count)
       .map(|step| (self.first.get() + step) % count)
@@ -303,6 +308,7 @@ impl<'a> PlacedGates<'a> {
     let mut unplaced = Unplaced {
       broke: Vec::new(),
       left: None,
+      unrun: None,
     };
 
     while let Some((at, again)) = waiting
@@ -336,7 +342,16 @@ impl<'a> PlacedGates<'a> {
       }
 
       match send(gate) {
-        Ok(done) => return Ok((at, done)),
+        Ok(done) => {
+          let Some(said) = unrun(&done) else { return Ok((at, done)) };
+
+          if another {
+            self.say_unrun(&LANES.placed.unrun_moved_on, at, said);
+          }
+
+          unplaced.unrun = Some((at, done));
+          continue;
+        }
         Err(left) => {
           unplaced.broke.push(at);
           unplaced.left = Some(left);
@@ -359,6 +374,11 @@ impl<'a> PlacedGates<'a> {
 
   fn label(&self, at: usize) -> &str {
     self.machines[at].machine.settings.label()
+  }
+
+  // The line saying a machine ran none of the gate's suite, and where it goes.
+  fn say_unrun(&self, line: &str, at: usize, said: &str) {
+    eprintln!("{}", fill_marks(line, &[("machine", self.label(at)), ("said", said)]));
   }
 
   // The line saying the connection to the machines that broke did.
@@ -469,6 +489,11 @@ fn add_setup(parts: &mut Vec<PartTime>, machine: &str, millis: i64) {
 fn suite_reason(code: i64, log: Option<&Path>) -> String {
   let said = &DEPLOY.run;
   let reason = fill_marks(&said.gate_suite, &[("code", &code.to_string())]);
+
+  if code == i64::from(NOT_RUN_EXIT_CODE) {
+    return unrun_reason(reason, log);
+  }
+
   let Some(log) = log.filter(|_| code != 0) else {
     return reason;
   };
@@ -504,6 +529,29 @@ fn suite_reason(code: i64, log: Option<&Path>) -> String {
   };
 
   logged_reason(reason, Some(log))
+}
+
+// The reason of a suite that ran nothing: the verdict its log ends on, which says why, in place of failed tests.
+fn unrun_reason(reason: String, log: Option<&Path>) -> String {
+  let verdict = log.and_then(|log| std::fs::read_to_string(log).ok()).and_then(|text| verdict_of(&text));
+  let reason = match verdict {
+    Some(said) => fill_marks(&DEPLOY.run.gate_unrun, &[("reason", &reason), ("said", &said)]),
+    None => reason,
+  };
+
+  logged_reason(reason, log)
+}
+
+// The reason of a machine's gate that ended on a suite which ran nothing there, as where its test server did not
+// stand.
+fn suite_unrun(judged: &GateOutcome) -> Option<&str> {
+  let unrun = !judged.broken
+    && judged
+      .steps
+      .last()
+      .is_some_and(|step| step.name == OwnStep::Tests.name() && step.code == i64::from(NOT_RUN_EXIT_CODE));
+
+  unrun.then_some(judged.reason.as_str())
 }
 
 // A gate's reason with the log it names, where there is one.
@@ -804,12 +852,27 @@ impl Gate for PlacedGates<'_> {
 
     // What each machine the gate moved on from took, which the check spent all the same.
     let left: RefCell<Vec<PartTime>> = RefCell::default();
-    let walked = self.walked(&[], "gate", &programs, |machine| {
-      machine.gate(ask).map_err(|(steps, parts)| {
-        left.borrow_mut().extend(parts);
-        steps
-      })
-    });
+    let walked = self.walked(
+      &[],
+      "gate",
+      &programs,
+      |machine| {
+        machine
+          .gate(ask)
+          .map(|mut judged| {
+            if suite_unrun(&judged).is_some() {
+              left.borrow_mut().append(&mut judged.parts);
+            }
+
+            judged
+          })
+          .map_err(|(steps, parts)| {
+            left.borrow_mut().extend(parts);
+            steps
+          })
+      },
+      suite_unrun,
+    );
     let mut left = left.borrow().clone();
     let outcome = match walked {
       Ok((at, judged)) => {
@@ -818,6 +881,19 @@ impl Gate for PlacedGates<'_> {
         }
 
         judged
+      }
+      // None broke, so trying again would find the same: the gate comes here or ends on what the last one said.
+      Err(Unplaced {
+        broke,
+        unrun: Some((at, judged)),
+        ..
+      }) if broke.is_empty() => {
+        if self.here_in_order {
+          self.say_unrun(&LANES.placed.unrun_here, at, &judged.reason);
+          self.here.pass(ask)
+        } else {
+          judged
+        }
       }
       // None broke, so every machine lacks a program: this one judges, or says what it lacks itself.
       Err(unplaced) if unplaced.broke.is_empty() => self.here.pass(ask),
@@ -843,10 +919,11 @@ impl Gate for PlacedGates<'_> {
   }
 
   fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
-    let built = self.walked(ask.skipped, "build", &[], |machine| match machine.built(ask) {
+    let send = |machine: &PlacedGate| match machine.built(ask) {
       Err(GateFault::Broken(_)) => Err(()),
       built => Ok(built),
-    });
+    };
+    let built = self.walked(ask.skipped, "build", &[], send, |_| None);
 
     match built {
       Ok((at, built)) => Some(built.map(|()| self.label(at).to_owned())),

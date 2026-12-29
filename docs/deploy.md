@@ -510,12 +510,15 @@ flowchart TD
   head is another commit, reopens it, and so does an ask with `--first`, which says on purpose that the gate
   is to run again; an ask with `--no-check` runs no gate and is not refused for one. A record that cannot be
   read refuses nothing. A gate that ran nothing for want of a program (「Where a deployment runs」) is no
-  failure of the commit's: nothing is refused for it, here or at a waiting deployment's turn.
+  failure of the commit's: nothing is refused for it, here or at a waiting deployment's turn. A gate whose last step was a suite
+  that ran nothing, the deployment's own or the dependents', ending with exit code 75, is no failure of the
+  commit's either.
 - **A commit whose gate failed while the deployment waited ends it at its turn.** Once its turns come, and
   before its gate, a deployment reads the record again; where a deployment of the same commit failed in its
   gate after this one was asked, it refuses with 2, naming that deployment, and lets both turns go, with
   nothing written into its progress record or the testbed's record, since that failure was told already. One
-  asked with `--no-check` runs no gate and goes on.
+  asked with `--no-check` runs no gate and goes on, and a gate that ended on a suite that ran nothing ends
+  none.
 - **Its turn reads the live release again.** Once its turn comes, the deployment reads the deployment
   record again, so the range its gate checks and the major change it judges are against what the
   deployment before it put live.
@@ -744,6 +747,10 @@ flowchart TD
   reason, which is how the failure is told.
 - **A failure of the work's own is not tried again:** a check or a suite that fails, or a build that
   fails, ends its stage at once with its own exit code, as the build's line names it.
+- **A placed machine that runs nothing of the gate's suite passes the whole gate on,** as where its test
+  server does not stand (`docs/suite.md`, 「The test database」): the next placed machine takes it, and where
+  none is left and none broke, it runs here if the order names this machine, and otherwise the stage fails at
+  once with that machine's reason, with no further try.
 - **A run that is no deployment's is not tried there again:** it passes on down the order, to the next
   machine that takes it or here (`docs/boundary.md`, 「The placed machine」).
 
@@ -1026,7 +1033,8 @@ flowchart TD
      on this machine. A gate on a placed machine asks its suite there `--json`, so the suite ends on the
      line naming its log, and a suite that failed has that log brought here as a static check's kept
      failing log is (`docs/boundary.md`, 「The placed machine」); the reason names the copy here, so it
-     can be read after that machine's own logs have moved on.
+     can be read after that machine's own logs have moved on. A suite that ran nothing, ending with exit code
+     75, names no test: the reason gives the verdict its log ends on, which says why.
    - **The tree the gate reads is set up first.** The `[test].setup` steps the commit declares run
      there, in order, before the static check and the suite, so a fresh tree holds the packages its
      check needs (`docs/declaration.md`). A step that fails stops the deployment in the check stage with

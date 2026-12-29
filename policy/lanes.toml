@@ -372,6 +372,10 @@ broke_passed_on = "testbed: the connection to {machine} broke under the run; it 
 here_instead = "testbed: {machine} broke under the deployment's {work} ({said}); the {work} runs here, as the order names this machine"
 # The same where another placed machine is left to take the work.
 moved_on = "testbed: {machine} broke under the deployment's {work} ({said}); the next placed machine takes it"
+# A deployment's gate whose suite ran nothing on a placed machine, {said} the gate's reason there: passed to the
+# next placed machine, or run here where none is left and the order names this machine.
+unrun_moved_on = "testbed: {machine} ran nothing of the deployment's suite ({said}); the next placed machine takes the gate"
+unrun_here = "testbed: {machine} ran nothing of the deployment's suite ({said}); the gate runs here, as the order names this machine"
 # A deployment's build that no machine left to ask did, where another was asked none for its C library.
 skipped_instead = "testbed: {machine} broke under the deployment's build ({said}); the build runs here, as the other placed machines ask for a newer C library than this machine's"
 # The event the first run that finds the placed machine not answering sends (docs/boundary.md, 「Events」),

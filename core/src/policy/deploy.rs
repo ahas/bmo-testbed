@@ -156,6 +156,7 @@ pub struct RunWords {
   pub gate_check: String,
   pub gate_suite: String,
   pub gate_unprovided: String,
+  pub gate_unrun: String,
   pub gate_failed_tests: String,
   pub gate_more_tests: String,
   pub gate_tests_joiner: String,

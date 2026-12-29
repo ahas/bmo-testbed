@@ -48,6 +48,10 @@ fn turn_in(dir: &Path) -> RootTurn {
 // A deployment of the commit above that ended now in the record under the folder given, stopped in the stage
 // given; the record keeps only recent deployments.
 fn ended(dir: &Path, stopped_for: StopCode) {
+  ended_after(dir, stopped_for, vec![]);
+}
+
+fn ended_after(dir: &Path, stopped_for: StopCode, steps: Vec<DeploymentStep>) {
   let now = now_ms();
   let deployment = Deployment {
     id: 0,
@@ -58,7 +62,7 @@ fn ended(dir: &Path, stopped_for: StopCode) {
     state: DeploymentState::Failed,
     plan: vec![],
     stages: vec![],
-    steps: vec![],
+    steps,
     rolled_back: false,
     stopped_for: Some(stopped_for),
     reason: Some("the suite ended with exit 1".to_owned()),
@@ -231,4 +235,31 @@ fn a_commit_whose_gate_ran_nothing_for_want_of_a_program_is_not_refused() {
   Record::open(dir.path()).unwrap().write_deployment(&unrun).unwrap();
 
   assert_eq!(judged(&asking(dir.path(), &turn)), Asked::Start);
+}
+
+#[test]
+fn a_gate_whose_suites_ran_nothing_refuses_nothing_while_a_failed_one_still_does() {
+  let step = |name: &str, code: i64| DeploymentStep {
+    name: name.to_owned(),
+    stage: None,
+    part: None,
+    state: StepState::Ended,
+    exit_code: Some(code),
+    waited_ms: None,
+    spent_ms: None,
+    started_at: None,
+    ended_at: None,
+  };
+  let refused = |name: &str, code: i64| {
+    let dir = tempfile::tempdir().unwrap();
+    let turn = dir.path().join("root/deploy-run.lock");
+
+    ended_after(dir.path(), StopCode::Check, vec![step("check", 0), step(name, code)]);
+    judged(&asking(dir.path(), &turn)) != Asked::Start
+  };
+
+  assert!(!refused("tests", 75));
+  assert!(!refused("dependents", 75));
+  assert!(refused("tests", 1));
+  assert!(refused("static", 75));
 }

@@ -72,9 +72,9 @@ use crate::tree::{
 };
 use crate::unit::first_chars;
 pub use gate::{
-  BuildAsk, Gate, GateAsk, GateFault, GateFooting, GateOutcome, GateStep, HereWork, LaidUnits,
-  PROGRAMS_STEP, Passed, SuitePassed, gate_ground, gate_left_out_before, gate_passed, none_earlier,
-  passed_before, passed_suite, suite_left_out,
+  BuildAsk, DEPENDENTS_STEP, Gate, GateAsk, GateFault, GateFooting, GateOutcome, GateStep, HereWork,
+  LaidUnits, PROGRAMS_STEP, Passed, SuitePassed, gate_ground, gate_left_out_before, gate_passed,
+  none_earlier, passed_before, passed_suite, suite_left_out,
 };
 pub use machine::{DeployHands, Machine, StepAsk, StepRan, release_build, unit_files, workspace_binaries};
 use machine::{Services, listed, now_ms, under_data};

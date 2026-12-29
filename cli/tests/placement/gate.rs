@@ -610,3 +610,91 @@ fn a_gate_passes_over_machines_lacking_a_program_and_comes_here_where_all_do() {
     }
   }
 }
+
+// The line a suite whose test server does not stand ends on.
+fn unrun_verdict() -> String {
+  format!("{} {} in 0s: not run: no server there", SUITE.lines.mark, SUITE.ending.failed)
+}
+
+// The machine's testbed answering its own verbs, but for a suite, which runs nothing and names its log.
+fn unrun_suite(dir: &Path, machine: &mut MachinePlacement) {
+  let wrapper = dir.join("unrun-testbed");
+  let far_log = dir.join("far-home/far-suite.log");
+
+  install(
+    &format!(
+      r#"#!/bin/sh
+if [ "$1" = suite ]; then
+  printf '%s\n' '{said}' > {log}
+  printf '{{"exitCode":75,"logPath":"%s","waitedMs":0,"spentMs":0,"testRunId":null}}\n' {log}
+  exit 75
+fi
+exec {real} "$@"
+"#,
+      said = unrun_verdict(),
+      log = far_log.display(),
+      real = env!("CARGO_BIN_EXE_bmo-testbed"),
+    ),
+    &wrapper,
+  );
+  machine.settings.testbed = wrapper.to_string_lossy().into_owned();
+}
+
+fn passed_with_suite(gate: &PlacedGates<'_>, dir: &Path) -> bmo_testbed_deploy::deployment::GateOutcome {
+  let repo = dir.join("repo");
+
+  gate.pass(&GateAsk {
+    root: &repo,
+    tree: &repo,
+    commit: &git(&repo, &["rev-parse", "HEAD"]),
+    since: None,
+    suite: true,
+    heads: &[],
+    declaration: &Declaration::default(),
+    earlier: &none_earlier,
+  })
+}
+
+#[test]
+fn a_placed_suite_that_ran_nothing_is_said_by_its_verdict_and_the_gate_comes_here_where_it_may() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut gate = dropping_gate(&dir, 0);
+
+  unrun_suite(&dir, &mut gate.machines[0].machine);
+
+  let outcome = passed_with_suite(&gate, &dir);
+  let brought = dir.join("data/testbed/placed/machine-2/far-suite.log");
+  let said = &DEPLOY.run;
+  let unrun = fill_marks(
+    &said.gate_unrun,
+    &[("reason", &fill_marks(&said.gate_suite, &[("code", "75")])), ("said", &unrun_verdict())],
+  );
+
+  assert!(!outcome.passed && !outcome.broken, "{outcome:?}");
+  assert_eq!(
+    outcome.reason,
+    fill_marks(&said.gate_log, &[("reason", &unrun), ("log", &brought.to_string_lossy())])
+  );
+
+  gate.here_in_order = true;
+
+  let here = passed_with_suite(&gate, &dir);
+
+  assert!(here.passed && here.steps.is_empty(), "the gate is this machine's own: {here:?}");
+}
+
+#[test]
+fn a_suite_that_ran_nothing_passes_the_gate_to_the_next_machine() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut first = far_machine(&dir, "machine-2", 0);
+
+  unrun_suite(&dir, &mut first);
+
+  let gate = gate_over(&dir, "true", vec![first, far_machine(&dir, "machine-3", 0)]);
+  let judged = passed_with_suite(&gate, &dir);
+
+  assert!(judged.passed && !judged.broken, "{judged:?}");
+  assert_eq!(judged_on(&judged), Some("machine-3"));
+}
