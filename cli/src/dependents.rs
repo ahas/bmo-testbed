@@ -1,7 +1,8 @@
 //! The `dependents` verb (docs/suite.md, 「The dependents of a major change」; docs/boundary.md, 「The
 //! verbs」): the checkouts whose own declarations name this repository as an upstream, listed, and with `--run`
 //! each consumer's suite run in turn through the suite runner. With `--locks` it commits the mended locks of a
-//! landed change's consumers instead (`consumers`).
+//! landed change's consumers instead (`consumers`), and with `--build` it builds a consumer check another
+//! machine planned (`consumers_there`).
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
@@ -15,6 +16,7 @@ use bmo_testbed_suite::run::{SuiteAsk, run};
 
 use crate::check::{checkout_word, read_checkouts};
 use crate::consumers::{ConsumerAsk, mend_consumers};
+use crate::consumers_there;
 use crate::own::called_from;
 use crate::recorded::suite_record;
 use crate::words::{BINARY, DependentsArgs};
@@ -43,6 +45,11 @@ impl DependentsEnded {
 /// `dependents`: its code, and every line on standard output; a suite's own lines go to standard error as the
 /// suite verb writes them.
 pub fn dependents(args: &DependentsArgs) -> u8 {
+  // Before the repository is read: the folder a build stands in holds clones, and is no repository.
+  if let Some(plan) = &args.build {
+    return consumers_there::build(plan);
+  }
+
   if args.locks {
     return locks(&args.checkouts);
   }

@@ -48,6 +48,8 @@ pub struct ConsumerWords {
   pub signal: String,
   pub silent: String,
   pub no_said: String,
+  pub unplanned: String,
+  pub unfinished: String,
 }
 
 #[derive(Debug, Deserialize)]

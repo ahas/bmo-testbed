@@ -609,3 +609,113 @@ fn content_that_passed_is_not_built_again_and_a_failure_is_never_kept() {
     assert!(broken.out.contains("check FAILED: app: does not build"), "{}", broken.out);
   }
 }
+
+// A store as a machine the change is not on holds it, a clone of each repository at its own path, with the
+// originals taken away afterwards.
+fn stored(dir: &Path) -> PathBuf {
+  let store = dir.join("store");
+
+  for name in ["shared", "app", "front"] {
+    let at = store.join(dir.join(name).strip_prefix("/").unwrap());
+
+    std::fs::create_dir_all(&at).unwrap();
+    git(dir, &["clone", "-q", "--no-checkout", name, &at.to_string_lossy()]);
+    std::fs::rename(dir.join(name), dir.join(format!("{name}.gone"))).unwrap();
+  }
+
+  store
+}
+
+// The plan of the check of `shared` since `base`, as the repositories stand.
+fn plan(dir: &Path, base: &str) -> serde_json::Value {
+  let shared = dir.join("shared");
+  let head = git(&shared, &["rev-parse", "HEAD"]);
+  let lock = git(&shared, &["show", "HEAD:Cargo.lock"]);
+  let source = |name: &str| {
+    serde_json::json!({
+      "name": name,
+      "root": dir.join(name),
+      "commit": git(&dir.join(name), &["rev-parse", "HEAD"]),
+    })
+  };
+
+  serde_json::json!({
+    "changed": [{ "name": "shared", "base": base, "head": head }],
+    "consumers": [
+      { "name": "app", "reads": ["shared"], "changed": ["shared"] },
+      { "name": "front", "reads": ["app", "shared"], "changed": ["shared"] },
+    ],
+    "sources": [source("app"), source("front"), source("shared")],
+    "locks": { "head": [lock], "base": [lock] },
+    "passed": [],
+  })
+}
+
+// `dependents --build` of `plan` in `store`, on a data root of its own that registers nothing.
+fn built_there(dir: &Path, store: &Path, plan: &serde_json::Value) -> (Ran, Vec<serde_json::Value>) {
+  let file = dir.join("plan.json");
+
+  std::fs::write(&file, plan.to_string()).unwrap();
+
+  let done = ran(
+    testbed(store, &dir.join("there"), &["dependents", "--build", &file.to_string_lossy()])
+      .env("BMO_CARGO_TARGET_DIR", dir.join("target-there")),
+  );
+  let events = done.out.lines().map(|line| serde_json::from_str(line).expect(line)).collect();
+
+  (done, events)
+}
+
+#[test]
+fn a_planned_check_built_over_clones_answers_as_the_check_here_does() {
+  let (_held, dir) = scratch();
+  let base = machine(&dir);
+
+  changed(&dir, "used/src/lib.rs", WIDER);
+
+  let mut planned = plan(&dir, &base);
+  let here = checked(&dir, &base);
+  let failed = here.out.lines().find(|line| line.starts_with("check FAILED: app: ")).expect(&here.out);
+  let store = stored(&dir);
+  let (done, events) = built_there(&dir, &store, &planned);
+  let ended = events.last().expect(&done.err);
+
+  assert_eq!((done.code, ended["event"].as_str()), (1, Some("ended")), "{}\n{}", done.out, done.err);
+  assert!(
+    failed.ends_with(ended["outcomes"]["app"]["failed"].as_str().unwrap()),
+    "{failed}\n{ended}"
+  );
+  assert_eq!(ended["outcomes"]["front"]["skipped"], "app", "{ended}");
+
+  let words = ended["outcomes"].to_string();
+
+  assert!(!words.contains(&*store.to_string_lossy()), "{words}");
+  assert!(!words.contains("testbed/consumers"), "{words}");
+
+  planned["passed"] = serde_json::json!(["app", "front"]);
+
+  let (done, events) = built_there(&dir, &store, &planned);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(events.last().unwrap()["outcomes"]["app"], "passed", "{}", done.out);
+  assert!(done.out.contains("already checked"), "{}", done.out);
+}
+
+#[test]
+fn a_planned_check_whose_commit_was_not_sent_is_not_made() {
+  let (_held, dir) = scratch();
+  let base = machine(&dir);
+
+  changed(&dir, "used/src/lib.rs", WIDER);
+
+  let mut planned = plan(&dir, &base);
+  let store = stored(&dir);
+
+  planned["sources"][0]["commit"] = serde_json::json!("0".repeat(40));
+
+  let (done, events) = built_there(&dir, &store, &planned);
+
+  assert_ne!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(events.iter().all(|event| event["event"] != "ended"), "{}", done.out);
+  assert!(!done.out.contains("check FAILED"), "{}", done.out);
+}

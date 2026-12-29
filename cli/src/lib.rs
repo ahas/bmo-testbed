@@ -12,6 +12,7 @@ pub mod compile_cache;
 pub mod console;
 mod consumer_passes;
 pub mod consumers;
+pub mod consumers_there;
 pub mod dedupe;
 pub mod delete_log;
 pub mod dependents;

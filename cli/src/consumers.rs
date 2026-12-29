@@ -32,9 +32,11 @@ use bmo_testbed_suite::consumers::{Changed, Consumer, Reached, Source, Unread, a
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use bmo_testbed_suite::quick::shared_versions_check;
 use bmo_testbed_suite::static_check::OwnPackages;
+use serde::{Deserialize, Serialize};
 
 use crate::close_line::{lines_to_take, take_lines};
 use crate::consumer_passes::Passes;
+use crate::consumers_there::{BuildPlan, Built, Locks, NotBuilt};
 use crate::removed_names::check_removed_names;
 
 pub(crate) const LOCK: &str = "Cargo.lock";
@@ -207,19 +209,24 @@ enum Readied<'a> {
   Ended(ConsumersChecked),
 }
 
+// What one turn came to: its code, what was laid in it, none where no turn was had, and each consumer's result.
+struct Turned<'a> {
+  code: u8,
+  readied: Option<Readied<'a>>,
+  outcomes: BTreeMap<String, Outcome>,
+}
+
 // The consumers checked in one turn of the wide lane, the folder taken only inside it, so a check waiting for
 // its turn holds none; a build the kernel ended is run again with its turn, its folder and what already came.
-fn checked_in_turn(
+fn in_turn<'a>(
   ask: &ConsumerAsk<'_>,
-  select: &dyn Fn() -> Result<Reached, String>,
-  names: &[&str],
-  mut notices: Vec<String>,
-) -> Result<ConsumersChecked, String> {
+  ready: &mut dyn FnMut() -> Readied<'a>,
+) -> Result<Turned<'a>, String> {
   // The turn's memory and time records are kept under this one path, whichever folder builds.
   let recorded = made_folder(&consumers_folder(ask.data_root, 0))?;
   let mut readied = None;
   let mut outcomes = BTreeMap::new();
-  let mut start = |turn: &TestbedTurn| match readied.get_or_insert_with(|| ready(ask, select, names)) {
+  let mut start = |turn: &TestbedTurn| match readied.get_or_insert_with(&mut *ready) {
     Readied::Laid(laid, _) => laid.build_all(turn, &mut outcomes),
     Readied::Ended(checked) => RunEnd {
       code: Some(i32::from(checked.code)),
@@ -240,9 +247,36 @@ fn checked_in_turn(
 
   drop(hands);
 
+  Ok(Turned {
+    code,
+    readied,
+    outcomes,
+  })
+}
+
+fn checked_in_turn(
+  ask: &ConsumerAsk<'_>,
+  select: &dyn Fn() -> Result<Reached, String>,
+  names: &[&str],
+  mut notices: Vec<String>,
+) -> Result<ConsumersChecked, String> {
+  let Turned {
+    code,
+    readied,
+    outcomes,
+  } = in_turn(ask, &mut || ready(ask, select, names))?;
+
   Ok(match readied {
     Some(Readied::Laid(laid, notices)) => {
-      let mut checked = laid.ended(code, &outcomes);
+      let mut checked = ended(
+        ask.changed,
+        &laid.consumers,
+        &outcomes,
+        &laid.log,
+        code,
+        ask.stop.raised(),
+        laid.unmade.load(Ordering::Relaxed),
+      );
 
       checked.lines.splice(0..0, notices);
       checked
@@ -262,6 +296,72 @@ fn checked_in_turn(
   })
 }
 
+/// The consumers a plan names built in one turn, each repository's commits read from its clone under `store`.
+/// Where anything but a consumer's own build kept one from a result, the check was not made.
+pub(crate) fn build_planned(
+  plan: &BuildPlan,
+  store: &Path,
+  ask: &ConsumerAsk<'_>,
+) -> Result<Built, NotBuilt> {
+  let not_made = |why: String| NotBuilt { code: 1, why };
+  let turned = in_turn(ask, &mut || laid_as_planned(ask, plan, store)).map_err(not_made)?;
+  let not_run = |why: String| NotBuilt {
+    code: NOT_RUN_EXIT_CODE,
+    why,
+  };
+
+  match turned.readied {
+    Some(Readied::Laid(laid, _)) => {
+      let outcomes = turned.outcomes;
+      let failed = outcomes.values().any(|one| matches!(one, Outcome::Failed(_)));
+
+      if laid.unmade.load(Ordering::Relaxed) {
+        Err(not_made(DEPENDENTS.consumers.unfinished.clone()))
+      } else if !failed && laid.consumers.iter().any(|one| !outcomes.contains_key(&one.name)) {
+        Err(not_run(DEPENDENTS.consumers.unfinished.clone()))
+      } else {
+        Ok(Built {
+          code: turned.code,
+          outcomes,
+          log: laid.log.clone(),
+        })
+      }
+    }
+    Some(Readied::Ended(checked)) => Err(NotBuilt {
+      code: checked.code,
+      why: checked.lines.join("\n"),
+    }),
+    None => Err(not_run(DEPENDENTS.consumers.unfinished.clone())),
+  }
+}
+
+// A folder taken and the plan's trees laid in it.
+fn laid_as_planned<'a>(ask: &'a ConsumerAsk<'a>, plan: &BuildPlan, store: &Path) -> Readied<'a> {
+  let laid = || -> Result<Option<Laid<'a>>, String> {
+    let Some(folder) = take_folder(ask)? else {
+      return Ok(None);
+    };
+    let mut laid = Laid::new(ask, plan.reached(store), folder, plan.locks.clone());
+
+    laid.store = Some(store.to_path_buf());
+    laid.passes = Passes::told(&plan.passed);
+    laid.open()?;
+    Ok(Some(laid))
+  };
+
+  match laid() {
+    Ok(Some(laid)) => Readied::Laid(laid, Vec::new()),
+    Ok(None) => Readied::Ended(ConsumersChecked {
+      code: NOT_RUN_EXIT_CODE,
+      lines: vec![DEPENDENTS.consumers.unfinished.clone()],
+    }),
+    Err(why) => Readied::Ended(ConsumersChecked {
+      code: 1,
+      lines: vec![why],
+    }),
+  }
+}
+
 // The folder taken, the consumers selected anew as they stand now, and their trees laid in it.
 fn ready<'a>(
   ask: &'a ConsumerAsk<'a>,
@@ -278,7 +378,7 @@ fn ready<'a>(
     notices = told_unread(&reached.unread, ask.changed)?;
 
     let passes = Passes::of(ask.changed, &reached, ask.data_root, ask.env);
-    let mut laid = Laid::new(ask, reached, folder);
+    let mut laid = Laid::new(ask, reached, folder, Locks::of(ask.changed));
 
     laid.passes = passes;
 
@@ -449,8 +549,10 @@ impl Broke {
   }
 }
 
-// What one consumer came to.
-enum Outcome {
+/// What one consumer came to.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Outcome {
   Passed,
   AlreadyBroken(String),
   Failed(String),
@@ -464,6 +566,10 @@ struct Laid<'a> {
   log: PathBuf,
   sources: Vec<Source>,
   consumers: Vec<Consumer>,
+  // The changed repositories' locks, which a package entering a consumer's lock follows.
+  locks: Locks,
+  // The folder of clones this machine reads the commits from, on a machine the change is not on.
+  store: Option<PathBuf>,
   // What the change check skips and keeps; empty where only the locks are mended.
   passes: Passes,
   // Whether a consumer's tree could not be laid, which is a check that could not be made.
@@ -489,7 +595,7 @@ fn in_reading_order(mut left: Vec<Consumer>) -> Vec<Consumer> {
 }
 
 impl<'a> Laid<'a> {
-  fn new(ask: &'a ConsumerAsk<'a>, reached: Reached, folder: Folder) -> Self {
+  fn new(ask: &'a ConsumerAsk<'a>, reached: Reached, folder: Folder, locks: Locks) -> Self {
     let log = default_log(ask.data_root, &folder.path, now_ms());
 
     let mut sources = reached.sources;
@@ -503,6 +609,8 @@ impl<'a> Laid<'a> {
       log,
       sources,
       consumers: in_reading_order(reached.consumers),
+      locks,
+      store: None,
       passes: Passes::default(),
       unmade: AtomicBool::new(false),
     }
@@ -541,6 +649,14 @@ impl<'a> Laid<'a> {
       .ok_or_else(|| format!("{name} was not selected to be laid"))
   }
 
+  // Where git holds a source's commits: its registered checkout, or its clone in the store.
+  fn held_at(&self, source: &Source) -> PathBuf {
+    self
+      .store
+      .as_ref()
+      .map_or_else(|| source.root.clone(), |store| mirrored(store, &source.root))
+  }
+
   // Every tree `which` names put at its commit, a changed repository's at the side `at` asks.
   fn lay(&self, at: At, which: &dyn Fn(&Source) -> bool) -> Result<(), String> {
     let run = |line: &[String], cwd: &Path| run_quiet(line, Some(cwd));
@@ -556,7 +672,9 @@ impl<'a> Laid<'a> {
       };
       let tree = mirrored(&self.folder.path, &source.root);
 
-      hold_commit(source, commit)?;
+      let held = self.held_at(source);
+
+      hold_commit(source, &held, commit)?;
 
       // A folder that is no worktree git can read holds nothing of anyone's but what an earlier check laid,
       // and the guarded removal takes nothing under the data root, so it goes here.
@@ -566,7 +684,7 @@ impl<'a> Laid<'a> {
 
       put_build_tree(
         &BuildTree {
-          source: &source.root,
+          source: &held,
           tree,
           head: commit,
           data_root: self.ask.data_root,
@@ -577,24 +695,6 @@ impl<'a> Laid<'a> {
     }
 
     Ok(())
-  }
-
-  // The locks the changed repositories hold on that side, which a package entering a consumer's lock follows.
-  fn references(&self, at: At) -> Vec<String> {
-    self
-      .ask
-      .changed
-      .iter()
-      .filter_map(|changed| {
-        let commit = if at == At::Head { &changed.head } else { &changed.base };
-        let held = run_quiet(
-          &["git", "show", &format!("{commit}:{LOCK}")].map(str::to_owned),
-          Some(&changed.checkout),
-        );
-
-        held.ok.then_some(held.out)
-      })
-      .collect()
   }
 
   // One consumer's lock mended and its own packages compiled, as its tree stands.
@@ -632,7 +732,10 @@ impl<'a> Laid<'a> {
 
   fn mend(&self, tree: &Path, at: At) -> Mend {
     let cargo = || shared_invocation(&self.folder.path, self.folder.first, &[]).program();
-    let references = self.references(at);
+    let references = match at {
+      At::Head => &self.locks.head,
+      At::Base => &self.locks.base,
+    };
     let references: Vec<&str> = references.iter().map(String::as_str).collect();
 
     mend_lock(tree, &cargo, &references)
@@ -640,7 +743,8 @@ impl<'a> Laid<'a> {
 
   // A mended lock still holds to the shared versions, where the consumer's declaration asks that.
   fn shared_versions(&self, tree: &Path) -> Result<(), Broke> {
-    let repository = Repository::read(tree).map_err(|refusal| Broke::of(refusal.to_string()))?;
+    let repository =
+      Repository::read(tree).map_err(|refusal| Broke::of(self.real(&refusal.to_string())))?;
 
     if !repository.declaration.check.quick.contains(&QuickCheck::SharedVersions) {
       return Ok(());
@@ -667,7 +771,7 @@ impl<'a> Laid<'a> {
       excusable: false,
       signal: None,
     };
-    let unwritten = |why: std::io::Error| failed(format!("{}: {why}", self.log.display()));
+    let unwritten = |why: std::io::Error| self.machine_fault(format!("{}: {why}", self.log.display()));
     let mut log = std::fs::File::options().append(true).open(&self.log).map_err(unwritten)?;
 
     std::io::Write::write_all(&mut log, format!("== {} ({})\n", consumer.name, args.join(" ")).as_bytes())
@@ -682,7 +786,7 @@ impl<'a> Laid<'a> {
     command.stdout(log.try_clone().map_err(unwritten)?).stderr(log);
 
     let mut child = command.spawn().map_err(|why| {
-      failed(fill_shown(
+      self.machine_fault(fill_shown(
         &SUITE.cargo.unstarted,
         &[("command", &invocation.command[0]), ("why", &why)],
       ))
@@ -707,6 +811,20 @@ impl<'a> Laid<'a> {
       excusable: ended.signal.is_none(),
       signal: ended.signal,
     })
+  }
+
+  // A build the machine kept from being made, which on another machine is no consumer's result.
+  fn machine_fault(&self, what: String) -> Broke {
+    if self.store.is_some() {
+      eprintln!("{what}");
+      self.unmade.store(true, Ordering::Relaxed);
+    }
+
+    Broke {
+      what,
+      excusable: false,
+      signal: None,
+    }
   }
 
   // A line naming a laid tree names the checkout it stands for.
@@ -768,6 +886,7 @@ impl<'a> Laid<'a> {
     let restored = self.lay(At::Head, &moved);
 
     match before.and_then(|built| restored.map(|()| built)) {
+      Err(why) if self.store.is_some() => Err(self.ended_at_fault(why)),
       Err(why) => Ok(Outcome::Failed(format!("{}; {why}", broke.what))),
       Ok(Err(Broke {
         signal: Some(signal),
@@ -781,7 +900,13 @@ impl<'a> Laid<'a> {
   }
 
   fn ended_at_fault(&self, why: String) -> Option<i32> {
-    (self.ask.say)(&fill_marks(&DEPENDENTS.consumers.unchecked, &[("why", &why)]));
+    // Said as a failure only where this machine's check is the one that counts.
+    if self.store.is_some() {
+      eprintln!("{why}");
+    } else {
+      (self.ask.say)(&fill_marks(&DEPENDENTS.consumers.unchecked, &[("why", &why)]));
+    }
+
     self.unmade.store(true, Ordering::Relaxed);
     None
   }
@@ -854,76 +979,83 @@ impl<'a> Laid<'a> {
       signal: None,
     }
   }
+}
 
-  // The closing lines: every consumer that did not build, then the log, kept apart where one blocks.
-  fn ended(&self, code: u8, outcomes: &BTreeMap<String, Outcome>) -> ConsumersChecked {
-    let words = &DEPENDENTS.consumers;
-    let mut lines = Vec::new();
-    let mut failed = false;
+/// The closing lines: every consumer that did not build, then the log, kept apart where one blocks.
+pub(crate) fn ended(
+  changed: &[Changed],
+  consumers: &[Consumer],
+  outcomes: &BTreeMap<String, Outcome>,
+  log: &Path,
+  code: u8,
+  stopped: bool,
+  unmade: bool,
+) -> ConsumersChecked {
+  let words = &DEPENDENTS.consumers;
+  let mut lines = Vec::new();
+  let mut failed = false;
 
-    for consumer in &self.consumers {
-      let name = consumer.name.as_str();
-      let against = consumer
-        .changed
-        .iter()
-        .filter_map(|repository| self.changed(repository))
-        .map(|changed| {
-          let commit = changed.head.get(..12).unwrap_or(&changed.head);
-
-          fill_marks(&words.against, &[("repository", &changed.name), ("commit", commit)])
-        })
-        .collect::<Vec<_>>()
-        .join(&words.against_joiner);
-
-      match outcomes.get(name) {
-        Some(Outcome::Failed(what)) => {
-          failed = true;
-          lines.push(fill_marks(&words.failed, &[("name", name), ("against", &against), ("what", what)]));
-        }
-        Some(Outcome::AlreadyBroken(what)) => lines.push(fill_marks(
-          &words.already_broken,
-          &[("name", name), ("against", &against), ("what", what)],
-        )),
-        Some(Outcome::Skipped(reads)) => {
-          lines.push(fill_marks(&words.skipped, &[("name", name), ("reads", reads)]));
-        }
-        Some(Outcome::Passed) | None => {}
-      }
-    }
-
-    let unbuilt: Vec<&str> = self
-      .consumers
+  for consumer in consumers {
+    let name = consumer.name.as_str();
+    let against = consumer
+      .changed
       .iter()
-      .map(|one| one.name.as_str())
-      .filter(|name| !outcomes.contains_key(*name))
-      .collect();
+      .filter_map(|repository| changed.iter().find(|one| one.name == *repository))
+      .map(|changed| {
+        let commit = changed.head.get(..12).unwrap_or(&changed.head);
 
-    let blocked = failed || self.unmade.load(Ordering::Relaxed);
+        fill_marks(&words.against, &[("repository", &changed.name), ("commit", commit)])
+      })
+      .collect::<Vec<_>>()
+      .join(&words.against_joiner);
 
-    if !unbuilt.is_empty() && (blocked || self.ask.stop.raised()) {
-      lines.push(unbuilt_line(&unbuilt));
-    }
-
-    // A consumer with no outcome was never built, so nothing is known to pass.
-    let code = if blocked {
-      1
-    } else if !unbuilt.is_empty() {
-      NOT_RUN_EXIT_CODE
-    } else {
-      code
-    };
-
-    if blocked {
-      let kept = kept_log(&self.log);
-
-      if std::fs::copy(&self.log, &kept).is_ok() {
-        lines.push(fill_shown(&SUITE.check.kept, &[("path", &local_path(&kept).display())]));
+    match outcomes.get(name) {
+      Some(Outcome::Failed(what)) => {
+        failed = true;
+        lines.push(fill_marks(&words.failed, &[("name", name), ("against", &against), ("what", what)]));
       }
+      Some(Outcome::AlreadyBroken(what)) => lines.push(fill_marks(
+        &words.already_broken,
+        &[("name", name), ("against", &against), ("what", what)],
+      )),
+      Some(Outcome::Skipped(reads)) => {
+        lines.push(fill_marks(&words.skipped, &[("name", name), ("reads", reads)]));
+      }
+      Some(Outcome::Passed) | None => {}
     }
-
-    lines.push(fill_shown(&SUITE.check.log, &[("path", &local_path(&self.log).display())]));
-    ConsumersChecked { code, lines }
   }
+
+  let unbuilt: Vec<&str> = consumers
+    .iter()
+    .map(|one| one.name.as_str())
+    .filter(|name| !outcomes.contains_key(*name))
+    .collect();
+
+  let blocked = failed || unmade;
+
+  if !unbuilt.is_empty() && (blocked || stopped) {
+    lines.push(unbuilt_line(&unbuilt));
+  }
+
+  // A consumer with no outcome was never built, so nothing is known to pass.
+  let code = if blocked {
+    1
+  } else if !unbuilt.is_empty() {
+    NOT_RUN_EXIT_CODE
+  } else {
+    code
+  };
+
+  if blocked {
+    let kept = kept_log(log);
+
+    if std::fs::copy(log, &kept).is_ok() {
+      lines.push(fill_shown(&SUITE.check.kept, &[("path", &local_path(&kept).display())]));
+    }
+  }
+
+  lines.push(fill_shown(&SUITE.check.log, &[("path", &local_path(log).display())]));
+  ConsumersChecked { code, lines }
 }
 
 /// What mending the consumers' locks on main came to: the code it ends with, and a line for each consumer
@@ -992,7 +1124,7 @@ fn mended_on_main(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
     lines = told_unread(&reached.unread, ask.changed)?;
     all_read = lines.is_empty();
 
-    let mut laid = Laid::new(ask, reached, folder);
+    let mut laid = Laid::new(ask, reached, folder, Locks::of(ask.changed));
 
     laid.lay_published()?;
 
@@ -1070,7 +1202,7 @@ fn push_lock(ask: &ConsumerAsk<'_>, registry: &Path, source: &Source) -> Result<
   let repository = Repository::read(&source.checkout).map_err(|refusal| refusal.to_string())?;
   let main = MainBranch::new(&source.root, &repository.declaration.check.main);
   let reached = affected_consumers(ask.changed, registry, ask.env).map_err(|fault| fault.to_string())?;
-  let mut laid = Laid::new(ask, reached, folder);
+  let mut laid = Laid::new(ask, reached, folder, Locks::of(ask.changed));
   let pushed = laid.push(&source.name, &main, registry);
 
   if matches!(pushed, Ok(Pushed::Line(_))) {
@@ -1180,25 +1312,25 @@ fn git_succeeds(at: &Path, args: &[&str]) -> bool {
   at.is_dir() && run_quiet(&line, Some(at)).ok
 }
 
-// The commit held by the repository the tree is a worktree of, fetched from the checkout holding it where it is
-// not: a change made in a clone of its own.
-fn hold_commit(source: &Source, commit: &str) -> Result<(), String> {
+// The commit held by the repository at `at` the tree is a worktree of, fetched from the checkout holding it
+// where it is not: a change made in a clone of its own.
+fn hold_commit(source: &Source, at: &Path, commit: &str) -> Result<(), String> {
   let held = format!("{commit}^{{commit}}");
 
-  if git_succeeds(&source.root, &["cat-file", "-e", &held]) {
+  if git_succeeds(at, &["cat-file", "-e", &held]) {
     return Ok(());
   }
 
   let checkout = source.checkout.to_string_lossy();
   let line =
     ["git", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", &checkout, "HEAD"].map(str::to_owned);
-  let fetched = run_quiet(&line, Some(&source.root));
+  let fetched = run_quiet(&line, Some(at));
 
-  if fetched.ok && git_succeeds(&source.root, &["cat-file", "-e", &held]) {
+  if fetched.ok && git_succeeds(at, &["cat-file", "-e", &held]) {
     return Ok(());
   }
 
-  Err(format!("{} does not hold {commit}: {}", source.root.display(), fetched.out))
+  Err(format!("{} does not hold {commit}: {}", at.display(), fetched.out))
 }
 
 // The first error of a build's output, the place it names first: what the languages read, else its first error

@@ -402,6 +402,7 @@ bmo-testbed toolchain [--json]
 ```
 bmo-testbed dependents [--run]
 bmo-testbed dependents --locks --checkout <path>@<commit>...
+bmo-testbed dependents --build <file>
 ```
 
 - Lists the checkouts in the machine's registry whose declarations name this repository in `upstreams`
@@ -420,6 +421,18 @@ bmo-testbed dependents --locks --checkout <path>@<commit>...
 - With `--locks` it exits 0 where every lock that needed a commit has it, 1 where one was not pushed
   or could not be mended, 75 where a line or a consumers folder was not had, and 2 where a
   `--checkout` does not read or names no commit.
+- **`--build`** builds a consumer check another machine planned (`docs/checks.md`, 「The consumer
+  check」). The folder it is run in holds a clone of each repository at the path that repository has on
+  the planning machine. The file is one JSON object: `changed` (each with `name`, `base`, `head`),
+  `consumers` (`name`, `reads`, `changed`), `sources` (`name`, `root`, `commit`), `locks` (`head` and
+  `base`, the changed repositories' lock texts) and `passed`, the consumers already passed.
+- It takes a turn and a consumers folder, and selects and fetches nothing. Standard output is one JSON
+  object a line, named by `event`: `said` (`line`), `passed` (`name`) and, last, `ended` (`code`,
+  `outcomes` by consumer, `log`). An outcome is `passed`, or one of `alreadyBroken`, `failed` and
+  `skipped` with its words.
+- With `--build` it exits with the `code` of `ended`. Without that line the check was not made: it
+  exits 1 where something kept it from being made, 75 where a turn, a folder or a consumer's result was
+  not had, and 2 where the plan does not read.
 
 ### `count`
 

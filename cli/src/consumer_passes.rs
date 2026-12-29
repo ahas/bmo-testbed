@@ -1,7 +1,7 @@
 //! The consumer check's kept passes (docs/checks.md, 「The consumer check」): one record for each consumer that
 //! built, named by the digest of what its build read, so the same content is not built again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -18,18 +18,29 @@ use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 use serde_json::json;
 
 use crate::consumers::{LOCK, git_said};
+use crate::consumers_there::{Event, tell};
 
-/// The record each consumer of one selection has its pass under; none for one whose content does not all read,
-/// which is built as though never checked.
-#[derive(Default)]
-pub(crate) struct Passes(BTreeMap<String, PathBuf>);
+/// Where the passes of one selection are known from.
+pub(crate) enum Passes {
+  /// The record each consumer has its pass under on this machine; none for one whose content does not all read,
+  /// which is built as though never checked.
+  Kept(BTreeMap<String, PathBuf>),
+  /// The consumers the machine that asked for the build holds a pass for, which is also told of each new one.
+  Told(BTreeSet<String>),
+}
+
+impl Default for Passes {
+  fn default() -> Self {
+    Self::Kept(BTreeMap::new())
+  }
+}
 
 impl Passes {
   /// Read before any tree is laid, from the commits `reached` has the trees laid at.
   pub(crate) fn of(changed: &[Changed], reached: &Reached, data_root: &Path, env: &Env) -> Self {
     let folder = data_root.join("testbed").join("consumer-passes");
 
-    Self(
+    Self::Kept(
       reached
         .consumers
         .iter()
@@ -42,12 +53,19 @@ impl Passes {
     )
   }
 
+  pub(crate) fn told(passed: &[String]) -> Self {
+    Self::Told(passed.iter().cloned().collect())
+  }
+
   /// Whether the consumer built as it stands within the days a pass is kept.
   pub(crate) fn covers(&self, name: &str) -> bool {
+    let records = match self {
+      Self::Kept(records) => records,
+      Self::Told(passed) => return passed.contains(name),
+    };
     let keep = Duration::from_secs(DEPENDENTS.consumers.pass_days * 24 * 60 * 60);
 
-    self
-      .0
+    records
       .get(name)
       .and_then(|record| record.metadata().and_then(|meta| meta.modified()).ok())
       .and_then(|written| written.elapsed().ok())
@@ -55,8 +73,15 @@ impl Passes {
   }
 
   pub(crate) fn keep(&self, name: &str) {
-    if let Some(record) = self.0.get(name) {
-      keep_record(record, name, DEPENDENTS.consumers.pass_days);
+    match self {
+      Self::Kept(records) => {
+        if let Some(record) = records.get(name) {
+          keep_record(record, name, DEPENDENTS.consumers.pass_days);
+        }
+      }
+      Self::Told(_) => tell(&Event::Passed {
+        name: name.to_owned(),
+      }),
     }
   }
 }

@@ -472,6 +472,9 @@ pub struct DependentsArgs {
   /// A checkout of the landed change and the commit its main stood at before it; named again for each.
   #[arg(long = "checkout", value_name = "PATH@REV", requires = "locks")]
   pub checkouts: Vec<String>,
+  /// Build the consumer check another machine planned in this file, over the clones in the folder stood in.
+  #[arg(long, value_name = "FILE", conflicts_with_all = ["run", "locks", "checkouts"])]
+  pub build: Option<String>,
 }
 
 /// `passed`: the passed run of the whole suite on a commit that this machine's record holds.
