@@ -1,10 +1,11 @@
 //! Several placed machines together: every one asked at once, the ones that are down, loaded or short of disk
 //! passed over alone, the run going once to one that takes it, waiting in the last line where none does, and the
-//! least full chosen where the placement is even.
+//! least full chosen where the placement is even; and a run waiting here raced over all of them, run once.
 
 use bmo_testbed_core::placement::SetAsk;
 use bmo_testbed_core::stop::Stop;
 
+use super::order::{far_apart, holding};
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -237,4 +238,211 @@ fn a_set_passes_a_machine_that_is_down_and_runs_once_on_the_next() {
 
   assert_eq!(placement.place_set(&ask), Some(7));
   assert_eq!(std::fs::read_to_string(marker).unwrap(), "machine-3\n");
+}
+
+// This machine and `count` placed ones of a seat each, every lane held, a run of the binary waiting here.
+struct Waiting {
+  _keep: tempfile::TempDir,
+  dir: PathBuf,
+  repo: PathBuf,
+}
+
+impl Waiting {
+  // `case` answers the lines sent to the machine at `at` before any runs there; `keys` stand in its table.
+  fn new(
+    count: usize,
+    here_first: bool,
+    case: &dyn Fn(usize) -> String,
+    keys: &dyn Fn(usize) -> String,
+  ) -> Self {
+    let (keep, dir) = scene();
+    let names: Vec<String> = (0..count).map(|at| format!("\"machine-{}\"", at + 2)).collect();
+    let here = format!("\"{}\"", LANES.placed.here);
+    let order = if here_first { [vec![here], names].concat() } else { [names, vec![here]].concat() };
+    let mut settings = format!("order = [{}]\n", order.join(", "));
+
+    for at in 0..count {
+      let ssh = dir.join(format!("ssh-{at}"));
+      let text = far_apart(&format!("case \"$*\" in {} esac", case(at)))
+        .replace("far.lock", &format!("far-{at}.lock"));
+
+      install(&text, &ssh);
+      settings.push_str(&format!(
+        "[[machines]]\nmachine = \"machine-{}\"\ndestination = \"stand\"\nbench = \"{}\"\nssh = [\"{}\"]\ntestbed = \"{}\"\n{}",
+        at + 2,
+        dir.join(format!("bench-{at}")).display(),
+        ssh.display(),
+        env!("CARGO_BIN_EXE_bmo-testbed"),
+        keys(at),
+      ));
+    }
+
+    std::fs::create_dir_all(dir.join("env")).unwrap();
+    std::fs::write(dir.join("env/placement.toml"), settings).unwrap();
+
+    let repo = dir.join("repo");
+
+    Self {
+      _keep: keep,
+      dir,
+      repo,
+    }
+  }
+
+  fn far(&self, at: usize) -> TestbedTurn {
+    holding(&self.dir.join(format!("far-{at}.lock")), Lane::Wide)
+  }
+
+  fn here(&self) -> TestbedTurn {
+    holding(&self.dir.join("testbed.lock"), Lane::Wide)
+  }
+
+  fn start(&self) -> std::process::Child {
+    let line = format!("echo \"${{BMO_TESTBED_MACHINE:-here}}\" >> {}", self.dir.join("marker").display());
+
+    testbed(&self.repo, &self.dir, &["run", "--adapter", "plain", "--", "sh", "-c", &line])
+      .env("HOME", &self.dir)
+      .env_remove("BMO_TESTBED_MACHINE")
+      .env("BMO_TESTBED_SEATS", "1")
+      .env("BMO_TESTBED_SEAT_FREE_GB", "0")
+      .env(MOVE_PACE_VARIABLE, "50")
+      .stdout(std::process::Stdio::piped())
+      .stderr(std::process::Stdio::piped())
+      .spawn()
+      .expect("the binary starts")
+  }
+
+  fn ran(&self) -> String {
+    std::fs::read_to_string(self.dir.join("marker")).unwrap_or_default()
+  }
+
+  fn in_line(&self) {
+    until(
+      "the run waiting here",
+      || !read_queue(&self.dir.join("testbed.lock")).waiting.is_empty(),
+      Duration::from_secs(60),
+    );
+  }
+}
+
+fn plain(_: usize) -> String {
+  String::new()
+}
+
+#[test]
+fn a_run_waiting_here_runs_once_on_whichever_of_one_two_or_five_frees_first() {
+  for count in [1, 2, 5] {
+    let waiting = Waiting::new(count, true, &plain, &plain);
+    let here = waiting.here();
+    let mut far: Vec<_> = (0..count).map(|at| Some(waiting.far(at))).collect();
+    let run = waiting.start();
+
+    waiting.in_line();
+    assert_eq!(waiting.ran(), "");
+    far[count - 1] = None;
+
+    let done = finished(run);
+
+    drop(here);
+    assert_eq!(done.code, 0, "{count}\n{}\n{}", done.out, done.err);
+    assert_eq!(waiting.ran(), format!("machine-{}\n", count + 1), "{}", done.err);
+  }
+}
+
+#[test]
+fn machines_freeing_at_the_same_moment_run_it_once() {
+  for count in [2, 5] {
+    let waiting = Waiting::new(count, true, &plain, &plain);
+    let here = waiting.here();
+    let far: Vec<_> = (0..count).map(|at| waiting.far(at)).collect();
+    let run = waiting.start();
+
+    waiting.in_line();
+    drop(far);
+
+    let done = finished(run);
+
+    drop(here);
+    assert_eq!(done.code, 0, "{count}\n{}\n{}", done.out, done.err);
+    assert_eq!(waiting.ran().lines().count(), 1, "{}\n{}", waiting.ran(), done.err);
+  }
+}
+
+#[test]
+fn a_run_whose_machine_breaks_under_it_ends_once_on_another() {
+  let broke = |at: usize| {
+    if at == 0 {
+      format!(
+        "*\" placed \"*) echo \"{}\" >&2; read go; : > \"$BMO_DATA_DIR/broke\"; exit 255 ;;",
+        LANES.placed.turn_came
+      )
+    } else {
+      String::new()
+    }
+  };
+  let waiting = Waiting::new(2, false, &broke, &plain);
+  let here = waiting.here();
+  let far = waiting.far(1);
+  let run = waiting.start();
+
+  until("the connection broken", || waiting.dir.join("broke").exists(), Duration::from_secs(60));
+  drop(far);
+
+  let done = finished(run);
+
+  drop(here);
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(waiting.ran(), "machine-3\n", "{}", done.err);
+}
+
+#[test]
+fn a_machine_that_hangs_asked_copied_to_or_waited_on_holds_the_run_back_from_nothing() {
+  for hung in [
+    "*) sleep 600 ;;",
+    "true) sleep 600 ;;",
+    "*'git '*) sleep 600 ;;",
+    "*\" placed \"*) sleep 600 ;;",
+  ] {
+    let case = |at: usize| if at == 0 { hung.to_owned() } else { String::new() };
+
+    // To the healthy machine, then back to this one.
+    for on_healthy in [true, false] {
+      let waiting = Waiting::new(2, false, &case, &plain);
+      let here = waiting.here();
+      let far = waiting.far(1);
+      let began = Instant::now();
+      let run = waiting.start();
+
+      waiting.in_line();
+
+      let (freed, kept) = if on_healthy { (far, here) } else { (here, far) };
+
+      drop(freed);
+
+      let done = finished(run);
+
+      drop(kept);
+      assert_eq!(done.code, 0, "{hung} {on_healthy}\n{}\n{}", done.out, done.err);
+      assert_eq!(waiting.ran(), if on_healthy { "machine-3\n" } else { "here\n" }, "{hung}\n{}", done.err);
+      assert!(began.elapsed() < Duration::from_secs(60), "{hung} {on_healthy} {:?}", began.elapsed());
+    }
+  }
+}
+
+#[test]
+fn a_machine_with_a_long_wait_of_its_own_is_neither_sent_to_first_nor_moved_to_early() {
+  let slow = |at: usize| if at == 0 { "after_seconds = 3600\n".to_owned() } else { String::new() };
+  let waiting = Waiting::new(2, false, &plain, &slow);
+  let here = waiting.here();
+  let far = waiting.far(1);
+  let run = waiting.start();
+
+  waiting.in_line();
+  drop(far);
+
+  let done = finished(run);
+
+  drop(here);
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(waiting.ran(), "machine-3\n", "{}", done.err);
 }

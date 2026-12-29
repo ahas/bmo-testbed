@@ -41,6 +41,7 @@ use crate::seen_outside::{commit_named, open_digest};
 use crate::words::BINARY;
 
 mod bench;
+mod board;
 mod close_bench;
 pub mod connection;
 mod far_log;
@@ -1080,9 +1081,11 @@ impl MachinePlacement {
     sending: &Sending<'_>,
     placed: Option<&PlacedRun<'_>>,
     heard: &Arc<AtomicU64>,
-    race: &Race,
+    (race, at): (&Race, usize),
   ) -> Raced {
-    let moving = tie::Moving::new(race, self.running_line(bench), sending.out);
+    let lines = sending.out.map(|sink| move |line: &[u8]| sink(at, line));
+    let out = lines.as_ref().map(|lines| lines as &tie::Lines<'_>);
+    let moving = tie::Moving::new((race, at), self.running_line(bench), out);
     let run = self.run_tied(bench, words, sending.setup, placed, heard, sending.stop, Some(&moving));
 
     if !moving.went() {

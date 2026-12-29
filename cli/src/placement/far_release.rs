@@ -401,6 +401,10 @@ impl MachinePlacement {
   // A machine a run is not sent to for what it answered of the lane, said as it would be had the run gone to it;
   // one that had not answered when the choice was made is one that did not answer.
   pub(super) fn passed(&self, ask: &PlaceAsk<'_>, answered: Option<&Answered>) {
+    if self.let_go.raised() {
+      return;
+    }
+
     let full = |why: &str| {
       let values = [("machine", self.settings.label()), ("why", why)];
 

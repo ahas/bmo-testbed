@@ -106,9 +106,10 @@ poll_seconds = 5
 notice_seconds = 60
 runs = 4
 
-# A run waiting here looks at the placed machine once it has waited `after_seconds`, then every `every_seconds`,
-# rests `rest_seconds` after a try that failed, and one sent there first stands here too where it has not started
-# within `head_start_seconds` (docs/testbed.md, 「A run on another machine」).
+# A run waiting here looks at each placed machine once it has waited `after_seconds`, or that machine's own,
+# then every `every_seconds`, rests a machine `rest_seconds` after a try there failed, and one sent to a machine
+# stands here too, and may go to a second, only where it has not started within `head_start_seconds`
+# (docs/testbed.md, 「A run on another machine」).
 [mover]
 after_seconds = 3
 every_seconds = 5
@@ -389,7 +390,7 @@ set_kept = "testbed: {named} names what only this machine reaches, and the place
 turn_came = "testbed: placed run's turn came"
 # Written on the input of a `placed --go` run by the machine that placed it: the seat it holds is to be used.
 go = "testbed: placed run go"
-# A run waiting here that was sent to the placed machine too and did not go: its far side ended before its turn
+# A run waiting here that was sent to a placed machine too and did not go: its far side ended before its turn
 # there came, or its bench there could not be made ready, {said} why.
 stayed = "testbed: the run did not start on {machine}, so it waits here"
 stayed_unready = "testbed: {said}; the run waits here and does not go to {machine}"

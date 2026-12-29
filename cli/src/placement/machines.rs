@@ -240,20 +240,10 @@ impl PlacedMachines {
     None
   }
 
-  /// The placed machine a run waiting on both waits on; none where the order does not have it wait on both.
-  pub(crate) fn first_waited(&self) -> Option<usize> {
-    let first = self.order.iter().find_map(|ordered| match ordered {
-      Ordered::Placed(at) => Some(*at),
-      Ordered::Here => None,
-    });
-
-    first.filter(|_| self.moves())
-  }
-
   // The machine of `order` a run goes to, of two placed ones and more: the first that takes it now, else the
   // last that is not loaded, in whose line it waits, said with `true`; none where that is this machine or there
   // is none. Each machine passed over is said once, however often the choice is made.
-  fn chosen(
+  pub(super) fn chosen(
     &self,
     order: &[Ordered],
     ask: &PlaceAsk<'_>,
@@ -306,18 +296,6 @@ impl PlacedMachines {
       Ordered::Here => None,
     }
   }
-
-  // Whether a run waiting on both is sent to the machine at `at` before it stands here: where the way it
-  // chooses a machine names that one.
-  pub(crate) fn chooses_first(&self, at: usize, ask: &PlaceAsk<'_>) -> bool {
-    let there = Ordered::Placed(at);
-
-    if self.even {
-      self.least_full(&self.order, ask.env, ask.lane) == Some(there)
-    } else {
-      self.order.first() == Some(&there) || !lane_takes(lane_closed(ask.env, ask.lane), false)
-    }
-  }
 }
 
 fn hook(data_root: &Path) -> Hook {
@@ -333,10 +311,9 @@ impl Placement for PlacedMachines {
     PlacementSettings::names_both(&self.combined_order) && self.moves()
   }
 
-  // A run waiting on both waits on the first placed machine of its order alone.
   fn place_moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
-    if let Some(at) = self.first_waited() {
-      return self.machines[at].moving(ask, here, None, &|| self.chooses_first(at, ask));
+    if self.moves() {
+      return self.moving(ask, here, None).map(|(ended, _)| ended);
     }
 
     let ended = self.place(ask).map(EndedThere::untimed);

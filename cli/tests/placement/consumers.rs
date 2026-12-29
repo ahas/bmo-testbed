@@ -281,3 +281,125 @@ fn an_answer_from_the_placed_machine_with_no_end_is_built_here_again() {
   assert_eq!(done.out.matches("check FAILED: app: ").count(), 1, "{}", done.out);
   assert!(!done.out.contains("placed/machine-2/check-consumers"), "{}", done.out);
 }
+
+impl Apart {
+  // A second machine listed after the first, with lanes, a data root and a consumer bench of its own.
+  fn placed_twice(&self, order: [&str; 3], first: &str) {
+    self.placed([order[0], order[1]], 1, first);
+
+    let file = self.dir.join("data/env/placement.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let ssh = self.dir.join("ssh-3");
+    let far = self.dir.join("far-data-3");
+
+    install(
+      &SSH.replace(
+        "exec sh -c",
+        &format!(
+          "unset BMO_TESTBED_PLACED; export BMO_DATA_DIR={far} XDG_RUNTIME_DIR={far} \
+           BMO_TESTBED_LOCK={far}/testbed.lock BMO_TESTBED_SEATS=1 BMO_CARGO_TARGET_DIR={target}\n\
+           exec sh -c",
+          far = far.display(),
+          target = self.dir.join("target-third").display(),
+        ),
+      ),
+      &ssh,
+    );
+
+    let named = order.map(|name| format!("\"{name}\"")).join(", ");
+    let (top, _) = text.split_once("order = ").unwrap();
+
+    std::fs::write(
+      &file,
+      format!(
+        "{top}order = [{named}]\n[[machines]]\nmachine = \"machine-3\"\ndestination = \"stand\"\n\
+         bench = \"{}\"\nssh = [\"{}\"]\ntestbed = \"{}\"\nconsumer_bench = \"{}\"\n",
+        self.dir.join("bench-3").display(),
+        ssh.display(),
+        env!("CARGO_BIN_EXE_bmo-testbed"),
+        self.dir.join("consumer-bench-3").display(),
+      ),
+    )
+    .unwrap();
+  }
+
+  fn built_on(&self, machine: &str) -> bool {
+    std::fs::read_dir(self.dir.join("data/testbed/placed").join(machine)).is_ok_and(|logs| {
+      logs
+        .flatten()
+        .any(|log| log.file_name().to_string_lossy().starts_with("check-consumers"))
+    })
+  }
+}
+
+#[test]
+fn a_consumer_check_is_built_on_whichever_of_two_placed_machines_frees_first() {
+  let apart = Apart::new();
+
+  changed(&apart.dir, "used/src/lib.rs", PASSING);
+  apart.placed_twice([&LANES.placed.here, "machine-2", "machine-3"], "");
+
+  let here_lock = apart.dir.join("data/testbed.lock");
+  let here = holding(&here_lock, Lane::Wide);
+  let second = holding(&apart.dir.join("far-data/testbed.lock"), Lane::Wide);
+  let third = holding(&apart.dir.join("far-data-3/testbed.lock"), Lane::Wide);
+  let run = apart
+    .check()
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .spawn()
+    .unwrap();
+
+  until(
+    "the consumer check in line here",
+    || {
+      queue_tickets(&here_lock)
+        .iter()
+        .any(|ticket| ticket.holder.contains(&DEPENDENTS.consumers.holder))
+    },
+    Duration::from_secs(60),
+  );
+  drop(third);
+  until("the check ended on the third", || apart.built_on("machine-3"), Duration::from_secs(120));
+  drop(here);
+
+  let done = finished(run);
+
+  drop(second);
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(done.out.matches("consumers: ok front\n").count(), 1, "{}", done.out);
+  assert!(!apart.built_on("machine-2"), "{}", done.err);
+}
+
+#[test]
+fn a_consumer_check_whose_machine_breaks_under_it_ends_once_on_the_other() {
+  let apart = Apart::new();
+
+  changed(&apart.dir, "used/src/lib.rs", PASSING);
+
+  let breaks = format!(
+    "case \"$*\" in *--build*) echo \"{}\" >&2; read go; exit 255 ;; esac",
+    LANES.placed.turn_came
+  );
+
+  apart.placed_twice(["machine-2", &LANES.placed.here, "machine-3"], &breaks);
+
+  let here = holding(&apart.dir.join("data/testbed.lock"), Lane::Wide);
+  let run = apart
+    .check()
+    .env(MOVE_PACE_VARIABLE, SENT_FIRST_PACE)
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .spawn()
+    .unwrap();
+
+  until("the check ended on the third", || apart.built_on("machine-3"), Duration::from_secs(180));
+  drop(here);
+
+  let done = finished(run);
+  let broke = fill_marks(&LANES.placed.broke_passed_on, &[("machine", "machine-2")]);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(done.err.contains(&broke), "{}", done.err);
+  assert_eq!(done.out.matches("consumers: ok front\n").count(), 1, "{}", done.out);
+}

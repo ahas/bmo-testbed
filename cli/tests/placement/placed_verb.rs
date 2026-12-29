@@ -593,13 +593,13 @@ fn taking_a_turn(line: &str) -> Vec<String> {
 
 fn sent(placement: &MachinePlacement, bench: &ReadyBench, words: &[String], race: &Race) -> Raced {
   let sending = Sending {
-    made: &|_| None,
+    made: &|_, _, _| None,
     setup: true,
     stop: &Stop::default(),
     out: None,
   };
 
-  placement.run_racing(bench, words, &sending, None, &Default::default(), race)
+  placement.run_racing(bench, words, &sending, None, &Default::default(), (race, 0))
 }
 
 #[test]
@@ -612,7 +612,7 @@ fn a_run_waiting_there_too_goes_once_its_seat_is_had_and_runs_there_once() {
   let words = taking_a_turn(&format!("echo ran >> {}", marker.display()));
 
   assert_eq!(sent(&placement, &bench, &words, &race), Raced::Ended(0));
-  assert_eq!(race.side(), Some(Side::There));
+  assert_eq!(race.side(), Some(Side::There(0)));
   assert_eq!(std::fs::read_to_string(&marker).unwrap(), "ran\n");
 }
 

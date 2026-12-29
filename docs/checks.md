@@ -529,10 +529,11 @@
   as the step lasts, and a caller watching its output could not tell it from a hung one. The line says
   nothing of the step's health, which is why every step is watched for silence: a silent step is ended by
   the check itself, never left to a watcher above it, which hears the check speak all the while.
-- **Where the machine's order names both machines, the check runs here and its heavy steps move:** the test
+- **Where the machine's order names this machine and placed ones, the check runs here and its heavy steps
+  move:** the test
   files' steps and the steps naming a lane run as `step` verbs (`docs/boundary.md`, 「`step`」), and a Cargo
-  command as the Cargo verb, each waiting on both machines on its own, so no machine stands idle while the
-  check's steps queue on the other. A check stopped ends a moved step with it.
+  command as the Cargo verb, each waiting on all of them on its own, so no machine stands idle while the
+  check's steps queue on another. A check stopped ends a moved step with it.
 - **All the output goes to one log,** one per run under the data root's `testbed/` unless `--log` names
   another, named by the checkout and by when the run started, so a later run never writes over the log an
   earlier one named. What it prints is a line per step with its outcome and times,
@@ -695,7 +696,8 @@
   stopped by its own failure: it goes as the check of one checkout does (「The change check」). A set stopped from outside,
   by a consumer that does not build (「The consumer check」) among them, with no failed step of its own ends
   not run, exit code 75.
-- **Where `order` and `combined_order` both name both machines, the set runs on this machine** with each
+- **Where `order` and `combined_order` each name this machine and a placed one, the set runs on this
+  machine** with each
   heavy step moving on its own as the check of one checkout's does (「The change check」); a close's runs so in
   its benches here.
 - **Otherwise, where the settings name a placed machine, it runs on one of them** (`docs/boundary.md`,
@@ -755,13 +757,14 @@
   repository its build reads stand and the whole tree of each, the changed repositories' locks, the shared
   versions its declaration holds it to, the toolchain and the testbed's version. No failure leaves a pass.
   Where every consumer has one, no turn and no folder is taken.
-- **It waits on the placed machine too** where that machine's order names both and no placement endpoint is
-  named (`docs/testbed.md`, 「A run on another machine」). The whole check moves as one: the consumers are
-  selected anew, their trees sent (`docs/boundary.md`, 「The placed machine」) and `dependents --build` run
-  there, whose progress lines are said here, whose passes are kept here as they come and whose log is brought
+- **It waits on the placed machines too** where that machine's order names this machine and them and no
+  placement endpoint is named (`docs/testbed.md`, 「A run on another machine」), and is built where a seat frees
+  first. The whole check moves as one: the consumers are selected anew, their trees sent (`docs/boundary.md`,
+  「The placed machine」) and `dependents --build` run there, whose progress lines are said here, whose passes are kept here as they come and whose log is brought
   here. Where what comes back is no result of the consumers', the check is built here from its beginning:
   the machine out of reach, the trees unsent, a testbed there that does not know the words, a broken
-  connection, a log that cannot be brought or an answer that does not read.
+  connection, a log that cannot be brought or an answer that does not read. A broken connection first races the
+  check again over the other machines.
 - **Each consumer's lock is mended first:** path packages and dependency entries follow the manifests, a
   package may enter or leave, and no locked registry or git package moves. One that enters at a newer version
   is taken to a version the changed repositories' locks hold, and what the newer one brought in leaves with

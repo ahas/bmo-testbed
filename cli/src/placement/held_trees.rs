@@ -319,7 +319,8 @@ impl MachinePlacement {
       hold_commit(source, &source.root, &source.commit)?;
 
       let bench = self.settings.as_bench(place.clone());
-      let sent = pushed((&self.pauses, &self.let_go), &bench, &ssh_command, &source.root, &source.commit, place);
+      let sent =
+        pushed((&self.pauses, &self.let_go), &bench, &ssh_command, &source.root, &source.commit, place);
 
       if !succeeded(&sent) {
         return Err(fill_marks(&LANES.placed.unpushed, &[("said", &said(&sent))]));

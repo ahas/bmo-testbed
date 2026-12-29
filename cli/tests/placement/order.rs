@@ -316,6 +316,7 @@ fn even_placement(dir: &Path, ssh: &Path) -> PlacedMachines {
       cargo_target: dir.join("cargo-target").to_string_lossy().into_owned(),
       disk_free_gigabytes: None,
       disk_paths: Vec::new(),
+      after_seconds: None,
       listed: false,
     },
     home: dir.to_path_buf(),

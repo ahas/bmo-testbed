@@ -606,14 +606,15 @@ pub struct TurnAsk<'a> {
   pub notice_seconds: Option<f64>,
 }
 
-/// The side a run waiting both on this machine and on another runs on.
+/// The side a run waiting both on this machine and on others runs on: here, or the machine at its place in
+/// the placement's settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
   Here,
-  There,
+  There(usize),
 }
 
-/// Which side such a run runs on, settled once for both.
+/// Which side such a run runs on, settled once for all.
 #[derive(Clone, Debug, Default)]
 pub struct Race(Arc<OnceLock<(Side, Instant)>>);
 
@@ -1037,7 +1038,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   let mut wait_on = |_: Option<&str>| -> Option<i64> {
     let now = now_ms();
 
-    let moved = race.side() == Some(Side::There);
+    let moved = matches!(race.side(), Some(Side::There(_)));
 
     if moved || stop.raised() || job.is_some_and(|job| !process_alive(job)) {
       return None;

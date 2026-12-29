@@ -153,10 +153,12 @@ impl MachinePlacement {
     };
 
     if let Ok(text) = serde_json::to_vec(&keep) {
+      let beside = file.with_extension("json.tmp");
       let _ = file
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&file, text));
+        .and_then(|()| std::fs::write(&beside, text))
+        .and_then(|()| std::fs::rename(&beside, &file));
     }
 
     Ok(seen)

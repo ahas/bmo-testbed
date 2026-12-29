@@ -275,7 +275,7 @@ flowchart TD
   command does not run, and says so: a line naming its place and the holders, a verdict of not run with
   nothing tested and nothing failed, and exit code 75. That is the one way a waiter leaves the line without
   its turn.
-- **A waiter whose order names the placed machine too may move there** (「A run on another machine」): it
+- **A waiter whose order names placed machines too may move to one** (「A run on another machine」): it
   leaves this machine's line only once it has a seat there.
 - **While it waits it says, every thirty seconds, its place in the line and who holds the lane's
   seats,** so a reader sees it is queued and not stuck.
@@ -483,8 +483,8 @@ flowchart TD
   (「The lanes」).
 - **Every heavy command says how long it waited and how long it ran.**
 - **A caller that wants them written down names a file in `BMO_TESTBED_TIMES`:** every turn taken
-  under it adds one line there: the command, its lane, its wait and its run. A run that waits on both
-  machines and goes to the placed one adds its line too, its wait lasting until its turn there came. A static check
+  under it adds one line there: the command, its lane, its wait and its run. A run that waits on several
+  machines and goes to a placed one adds its line too, its wait lasting until its turn there came. A static check
   reads its steps' waits back that way.
 - **Every turn taken is remembered by its repository, its folder from the checkout's top and its command,**
   under `testbed/turn-runs/` in the data root, whatever checkout it ran in: what it waited and ran, whether it ran in a short command's seat, and when
@@ -505,14 +505,18 @@ flowchart TD
   runs where it was started, in this machine's line. Several placed machines are asked at once, and one slow to
   answer is passed over (`docs/boundary.md`, 「Placement」). So the order says whose seats are used first, where
   a run waits behind a machine that is merely full, and where a loaded machine sends it back instead.
-- **Under an order naming both machines, a `run`, a `suite`, a compiling Cargo command and the consumer check
-  (`docs/checks.md`, 「The consumer check」) waiting here look at the placed machine.** A thread beside the line looks once the run has waited three seconds, then every
-  five, one waiter of this machine at a time in the order they asked, sharing the placed machine's answer for a
-  few seconds. It moves where a seat of its lane is free there, a run sent there and not yet started counted as
-  holding one, the machine is not loaded, its disks stand above the floor and its free memory is at least the
-  larger of the command's expected peak and a seat's least. It then makes the bench ready and stands there
-  too, holding its place here until the seat there is had. A try that failed, the machine out of reach, the
-  bench unready or in use at another state, or the far side ending before its turn, rests sixty seconds.
+- **Under an order naming this machine and placed ones, a `run`, a `suite`, a compiling Cargo command and the
+  consumer check (`docs/checks.md`, 「The consumer check」) waiting here look at each placed machine.** A thread
+  a machine beside the line looks once the run has waited three seconds, or the machine's `after_seconds`, then
+  every five, one waiter of this machine at a time at each machine in the order they asked, sharing that
+  machine's answer for a few seconds. A machine takes it where a seat of its lane is free there, a run sent
+  there and not yet started counted as holding one, the machine is not loaded, its disks stand above the floor
+  and its free memory is at least the larger of the command's expected peak and a seat's least. Where several
+  have room, those still being asked are waited for a second and the run goes to the first of the order, or
+  with an even placement the least full. It then makes the bench ready and stands there too, holding its place
+  here until the seat there is had; only where it has not started within the head start is it sent to a second
+  machine as well. A try that failed, the machine out of reach, the bench unready or in use at another state,
+  or the far side ending before its turn, rests that machine sixty seconds.
 - **A short command whose seat here is free does not walk the order** (「The lanes」): sending it away costs
   more than the seconds it runs.
 - **A loaded machine takes no run wherever it stands in the order.** A machine is loaded where its load
@@ -529,20 +533,20 @@ flowchart TD
   its load becomes.
 - **A placed machine out of reach or behind is passed over:** a run that comes to one that does not answer, or
   whose testbed cannot be brought to the live release (below), goes on to the rest of the order, and runs where
-  it was started where no machine takes it. A run that waits on both machines (below) is in this machine's line
+  it was started where no machine takes it. A run that waits on several machines (below) is in this machine's line
   already: a placed machine that does not answer or cannot be made ready leaves it there.
 - **What can be placed:** a `run` of a heavy command holding no front-end build, in either lane, a Bun
   test, a type check, a package script or a browser test among them; a whole run of the suite; the consumer
   check of a change; `test`, `check` and `clippy`
   through `bmo-testbed cargo`, which run there as the same verb of that machine's testbed; and the change
-  check, `bmo-testbed check` with no part named, which, under an order not naming both machines, is placed
+  check, `bmo-testbed check` with no part named, which, where its heavy steps do not move, is placed
   whole and runs there as that machine's
   own change check over the same commit and open files, its steps in that machine's turn, its log brought
   here once it ended and named in the lines that come back as the copy here, and a failing log it keeps
   there brought here (below). The commit its `--since` names is resolved here and handed over as the commit itself, since a name such as `origin/main` names a commit only in this
   checkout and the bench there holds none of its references.
-- **Where the order names both machines, a change check runs here** and each heavy step of it waits on both
-  machines on its own (`docs/boundary.md`, 「Placement」).
+- **Where the order names this machine and placed ones, a change check runs here** and each heavy step of it
+  waits on all of them on its own (`docs/boundary.md`, 「Placement」).
 - **A change check over several checkouts is otherwise placed whole as one set** (`docs/checks.md`, 「The change
   check over several checkouts」): every checkout laid in one bench there at the place it has under this
   machine's home, the set run there as that machine's change check, its checkouts sharing the wide seats of

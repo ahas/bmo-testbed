@@ -6,12 +6,15 @@ use std::io::{self, Write as _};
 use std::process::{Child, ChildStdin, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::process::end_tree;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Race, Side};
 
-use super::Sink;
+/// What takes the standard output of a run there in place of this process's, a line at a time.
+pub(super) type Lines<'a> = dyn Fn(&[u8]) + Sync + 'a;
 
 // Each line kept back, with whether it came on standard output.
 type KeptBack = Vec<(bool, Vec<u8>)>;
@@ -20,20 +23,23 @@ type KeptBack = Vec<(bool, Vec<u8>)>;
 /// there, and passed on then, in order.
 pub(super) struct Moving<'a> {
   race: &'a Race,
+  // The machine's own side of the race.
+  side: Side,
   came: AtomicBool,
   went: AtomicBool,
   told: AtomicBool,
   // None once the lines are passed on.
   kept_back: Mutex<Option<KeptBack>>,
   // What takes the standard output in place of this process's.
-  out: Option<&'a Sink<'a>>,
+  out: Option<&'a Lines<'a>>,
 }
 
 impl<'a> Moving<'a> {
   /// `opening` is the line saying the run is there, the first passed on.
-  pub(super) fn new(race: &'a Race, opening: String, out: Option<&'a Sink<'a>>) -> Self {
+  pub(super) fn new((race, at): (&'a Race, usize), opening: String, out: Option<&'a Lines<'a>>) -> Self {
     Self {
       race,
+      side: Side::There(at),
       came: AtomicBool::new(false),
       went: AtomicBool::new(false),
       told: AtomicBool::new(false),
@@ -47,7 +53,7 @@ impl<'a> Moving<'a> {
     self.came.store(true, Ordering::SeqCst);
   }
 
-  /// Whether nothing more is to start there: the run settled for this side, or for either.
+  /// Whether nothing more is to start there: the run settled, for whichever side.
   pub(super) fn settled(&self) -> bool {
     self.race.side().is_some()
   }
@@ -104,7 +110,7 @@ impl<'a> Moving<'a> {
 
   // Settles the run for there once its turn there came, and tells it to go; false where this side has it.
   fn moved(&self, tie: &mut Option<ChildStdin>, going: &dyn Fn()) -> bool {
-    if self.race.side() == Some(Side::Here) {
+    if self.race.side().is_some_and(|side| side != self.side) {
       return false;
     }
 
@@ -112,7 +118,7 @@ impl<'a> Moving<'a> {
       return true;
     }
 
-    if !self.race.claim(Side::There) {
+    if !self.race.claim(self.side) {
       return false;
     }
 
@@ -155,5 +161,20 @@ pub(super) fn waited_moving(
   }
 
   drop(tie);
+
+  // A run that lost its race was never told to go, so a tie that hangs is ended rather than waited for.
+  if moving.is_some_and(|moving| !moving.went() && moving.settled()) {
+    let until = Instant::now() + Duration::from_millis(LANES.connection.survey_grace_milliseconds);
+
+    while child.try_wait()?.is_none() {
+      if Instant::now() >= until {
+        end_tree(i64::from(child.id()));
+        break;
+      }
+
+      std::thread::sleep(Stop::look_every());
+    }
+  }
+
   child.wait()
 }

@@ -178,6 +178,7 @@ fn released(dir: &Path, far: Option<&str>, live: Option<&str>) -> MachinePlaceme
       cargo_target: dir.join("cargo-target").to_string_lossy().into_owned(),
       disk_free_gigabytes: None,
       disk_paths: Vec::new(),
+      after_seconds: None,
       listed: false,
     },
     home: dir.to_path_buf(),

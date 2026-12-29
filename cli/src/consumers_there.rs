@@ -299,10 +299,6 @@ pub(crate) fn checked_on_both(
   names: &[&str],
   notices: Vec<String>,
 ) -> Result<ConsumersChecked, String> {
-  let Some(at) = machines.first_waited() else {
-    return checked_here(ask, select, names, notices, &Race::default());
-  };
-  let machine = &machines.machines[at];
   let recorded = recorded_folder(ask.data_root)?;
   let holder = &DEPENDENTS.consumers.holder;
   let command = std::slice::from_ref(holder);
@@ -316,27 +312,32 @@ pub(crate) fn checked_on_both(
     invocation: None,
     begun: None,
   };
-  let there: Mutex<Option<There>> = Mutex::new(None);
+  // What each machine the check was sent to has said, by its place in the settings.
+  let there: Mutex<BTreeMap<usize, There>> = Mutex::default();
   let heard = || there.lock().unwrap_or_else(PoisonError::into_inner);
-  let made = |race: &Race| {
+  let made = |machine: &MachinePlacement, at: usize, race: &Race| {
     let given_up = || race.side().is_some() || ask.stop.raised();
     let (sent, bench, words) = sent_there(machine, ask, select, &given_up).unwrap_or_else(|why| {
       let marks = [("machine", machine.settings.label()), ("said", why.as_str())];
 
-      eprintln!("{}", fill_marks(&LANES.placed.stayed_unready, &marks));
+      // A sending given up for another machine's run is no fault of this one.
+      if race.side().is_none() {
+        eprintln!("{}", fill_marks(&LANES.placed.stayed_unready, &marks));
+      }
+
       None
     })?;
 
-    *heard() = Some(sent);
+    heard().insert(at, sent);
     Some((bench, words))
   };
-  let out = |line: &[u8]| {
-    if let Some(there) = heard().as_mut() {
+  let out = |at: usize, line: &[u8]| {
+    if let Some(there) = heard().get_mut(&at) {
       there.hear(ask, line);
     }
   };
   let mut here = None;
-  let moved = machine.moving(
+  let moved = machines.moving(
     &place,
     &mut |race| here = Some(checked_here(ask, select, names, notices.clone(), race)),
     Some(&Sending {
@@ -345,15 +346,14 @@ pub(crate) fn checked_on_both(
       stop: ask.stop,
       out: Some(&out),
     }),
-    &|| machines.chooses_first(at, &place),
   );
-  let Some(moved) = moved else {
+  let Some((moved, at)) = moved else {
     return here.unwrap_or_else(|| checked_here(ask, select, names, notices, &Race::default()));
   };
-  let mut sent = heard().take();
+  let mut sent = std::mem::take(&mut *heard());
 
-  if let Some(sent) = &mut sent
-    && let Some(checked) = sent.checked(ask, machine)
+  if let Some(sent) = sent.get_mut(&at)
+    && let Some(checked) = sent.checked(ask, &machines.machines[at])
   {
     if let Some(runs) = TurnRuns::of(ask.env, &recorded.to_string_lossy(), holder) {
       runs.keep(TurnRun {
@@ -369,7 +369,7 @@ pub(crate) fn checked_on_both(
 
   if ask.stop.raised() {
     let passed =
-      |name: &str| sent.as_ref().is_some_and(|sent| sent.passed.contains(name) || sent.passes.covers(name));
+      |name: &str| sent.values().any(|sent| sent.passed.contains(name) || sent.passes.covers(name));
     let unbuilt: Vec<&str> = names.iter().copied().filter(|name| !passed(name)).collect();
     let mut lines = notices;
 

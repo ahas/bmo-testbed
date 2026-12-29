@@ -47,6 +47,10 @@ pub struct MachineSettings {
   /// The paths there whose disks' free space is read beside the build directory's.
   #[serde(default)]
   pub disk_paths: Vec<String>,
+  /// The seconds a run waits here before it looks at this machine, and no run is sent here before it stands
+  /// here; the lanes policy's wait, and a machine sent to first, where none is named.
+  #[serde(default)]
+  pub after_seconds: Option<u64>,
   /// Whether a `[[machines]]` table named it, which its state files here are told apart by.
   #[serde(skip)]
   pub listed: bool,

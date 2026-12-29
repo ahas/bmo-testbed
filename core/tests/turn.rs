@@ -1455,11 +1455,11 @@ fn the_other_lane_is_kept_waiting_by_a_waiter_short_of_memory_only_once_it_may_n
 }
 
 #[test]
-fn a_race_claimed_from_both_sides_at_once_goes_to_one() {
+fn a_race_claimed_from_every_side_at_once_goes_to_one() {
   for _ in 0..100 {
     let race = Race::default();
-    let start = Arc::new(std::sync::Barrier::new(2));
-    let claims = [Side::Here, Side::There].map(|side| {
+    let start = Arc::new(std::sync::Barrier::new(3));
+    let claims = [Side::Here, Side::There(0), Side::There(1)].map(|side| {
       let (race, start) = (race.clone(), Arc::clone(&start));
 
       std::thread::spawn(move || {
@@ -1469,7 +1469,7 @@ fn a_race_claimed_from_both_sides_at_once_goes_to_one() {
     });
     let won = claims.map(|claim| claim.join().unwrap());
 
-    assert_ne!(won[0], won[1]);
+    assert_eq!(won.iter().filter(|won| **won).count(), 1);
   }
 }
 
@@ -1486,7 +1486,7 @@ fn a_waiter_whose_run_went_to_the_other_side_leaves_no_seat_and_no_ticket() {
   };
 
   until("the waiter to stand in line", || queue_tickets(&lock).len() == 2);
-  assert!(race.claim(Side::There));
+  assert!(race.claim(Side::There(0)));
   until("the waiter to leave", || waiter.is_finished());
 
   let moved = waiter.join().unwrap();
