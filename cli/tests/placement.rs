@@ -14,7 +14,7 @@ mod fleet;
 mod gate;
 mod held_trees;
 mod named_paths;
-mod order;
+pub(crate) mod order;
 mod outage;
 mod placed_verb;
 mod release;

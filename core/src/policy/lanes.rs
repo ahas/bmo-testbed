@@ -277,6 +277,7 @@ pub struct PlacedWords {
   pub stays_unread: String,
   pub stays_unwritten: String,
   pub stays_build: String,
+  pub stays_build_compile_only: String,
   pub compile_only_refused: String,
   pub stays_front: String,
   pub stays_caller: String,

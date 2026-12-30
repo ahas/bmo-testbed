@@ -16,7 +16,7 @@ use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::fence::LiveFence;
 use bmo_testbed_core::languages::{cargo_compile_only, cargo_compiles, cargo_placeable};
 use bmo_testbed_core::leftovers;
-use bmo_testbed_core::placement::{PlaceAsk, kept_by_caller, runs_here};
+use bmo_testbed_core::placement::{PlaceAsk, Placement, kept_by_caller, runs_here};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::prune::PRUNE;
@@ -52,6 +52,69 @@ use crate::placement_of;
 use crate::said::Said;
 use crate::words::{BINARY, PruneArgs};
 
+// The words that run a Cargo command as this verb.
+fn as_verb(words: &[String]) -> Vec<String> {
+  [BINARY.to_owned(), "cargo".to_owned()]
+    .into_iter()
+    .chain(words.iter().cloned())
+    .collect()
+}
+
+// The line saying what a command whose built files are read here may run instead.
+fn built_stays(words: &[String]) -> String {
+  if !cargo_compile_only(words) {
+    return LANES.placed.stays_build.clone();
+  }
+
+  let command = [BINARY, "cargo", "--compile-only"]
+    .into_iter()
+    .chain(words.iter().map(String::as_str))
+    .map(|word| shlex::try_quote(word).map_or_else(|_| word.to_owned(), |word| word.into_owned()))
+    .collect::<Vec<_>>()
+    .join(" ");
+
+  fill_marks(&LANES.placed.stays_build_compile_only, &[("command", &command)])
+}
+
+/// Where a Cargo command goes before it asks for its turn.
+pub(crate) enum Way {
+  /// The machine's placement is asked about it.
+  Placed,
+  /// It stays on this machine, with the line saying why where there is one to say.
+  Here(Option<String>),
+}
+
+/// Where a Cargo command started in the checkout at `root` goes; a command that compiles nothing stands in no
+/// line, so nothing is said of it.
+pub(crate) fn way_of(
+  words: &[String],
+  compile_only: bool,
+  root: &Path,
+  env: &Env,
+  place: &dyn Placement,
+) -> Way {
+  if !cargo_compiles(words) {
+    return Way::Here(None);
+  }
+
+  if kept_by_caller(env) {
+    return Way::Here(place.stays(&LANES.placed.stays_caller));
+  }
+
+  if runs_here(env) {
+    return Way::Here(None);
+  }
+
+  if compile_only || cargo_placeable(words) {
+    return match named_paths::why_held(&as_verb(words), root, env, place) {
+      Some(line) => Way::Here(place.stays(&line)),
+      None => place.keeps_every_run().map_or(Way::Placed, |line| Way::Here(Some(line))),
+    };
+  }
+
+  Way::Here(place.stays(&built_stays(words)))
+}
+
 /// `cargo`: Cargo's own code, 75 where the turn did not come. A command that tests, checks or lints, or one its
 /// caller marked `--compile-only`, is placed first where the machine's placement sends it elsewhere
 /// (docs/testbed.md, 「A run on another machine」), and runs there as this same verb of that machine's testbed.
@@ -68,45 +131,36 @@ pub fn cargo(words: &[String], compile_only: bool) -> u8 {
   let root = root_of(&here).unwrap_or(here);
   let env = process_env();
 
-  // Only a command that compiles stands in a line, so only its staying is said.
-  if kept_by_caller(&env) {
-    if cargo_compiles(words) {
-      placement_of(&env, &root).say_stays(&LANES.placed.stays_caller);
-    }
-  } else if (compile_only || cargo_placeable(words)) && !runs_here(&env) {
-    let command: Vec<String> = [BINARY.to_owned(), "cargo".to_owned()]
-      .into_iter()
-      .chain(words.iter().cloned())
-      .collect();
-    let turn = turn_name(words);
-    let target = env.get("CARGO_BUILD_TARGET").map(String::as_str);
-    let build = built::kind(words, target);
-    let ask = PlaceAsk {
-      command: &command,
-      adapter: None,
-      lane: Lane::Wide,
-      programs: &[],
-      cwd: root.clone(),
-      env: &env,
-      turn: Some(&turn),
-      invocation: None,
-      begun: None,
-      build: build.as_deref(),
-    };
-
+  // Only a command that compiles stands in a line, so only one is placed or said to stay.
+  if cargo_compiles(words) {
     let place = placement_of(&env, &root);
 
-    match named_paths::why_held(&command, &root, &env, place.as_ref()) {
-      Some(line) => place.say_stays(&line),
-      None => {
+    match way_of(words, compile_only, &root, &env, place.as_ref()) {
+      Way::Here(Some(line)) => eprintln!("{line}"),
+      Way::Here(None) => {}
+      Way::Placed => {
+        let command = as_verb(words);
+        let turn = turn_name(words);
+        let target = env.get("CARGO_BUILD_TARGET").map(String::as_str);
+        let build = built::kind(words, target);
+        let ask = PlaceAsk {
+          command: &command,
+          adapter: None,
+          lane: Lane::Wide,
+          programs: &[],
+          cwd: root.clone(),
+          env: &env,
+          turn: Some(&turn),
+          invocation: None,
+          begun: None,
+          build: build.as_deref(),
+        };
         let mut ran = NOT_RUN_EXIT_CODE;
         let ended = place.place_moving(&ask, &mut |race| ran = run_cargo_moving(&root, words, race));
 
         return ended.map_or(ran, |there| there.code);
       }
     }
-  } else if cargo_compiles(words) && !runs_here(&env) {
-    placement_of(&env, &root).say_stays(&LANES.placed.stays_build);
   }
 
   run_cargo(&root, words)

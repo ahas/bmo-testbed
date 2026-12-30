@@ -85,7 +85,7 @@ use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout, setup_lines};
 use bmo_testbed_suite::share;
 use bmo_testbed_suite::test_server::{handed_test_server, test_postgres, test_server_settled};
 
-use crate::classify::{TakesTurn, answer, heavy_command, holds_build};
+use crate::classify::{TakesTurn, answer, heavy_command, holds_build, stays};
 use crate::placement::runners::{RunnerPlacement, RunnersState};
 use crate::placement::{
   HttpPlacement, MachineState, Ordered, PlacedMachines, PlacementSettings, named_paths,
@@ -624,7 +624,8 @@ fn classify(args: ClassifyArgs) -> u8 {
 
   let folder = std::env::current_dir().ok();
   let heavy = heavy_command(&args.line, &LANGUAGES, &takes_turn, folder.as_deref());
-  let (said, code) = answer(heavy.as_ref(), args.json);
+  let stays = args.json.then(|| stays(&args.line, folder.as_deref(), &process_env())).flatten();
+  let (said, code) = answer(heavy.as_ref(), stays, args.json);
 
   println!("{said}");
   code

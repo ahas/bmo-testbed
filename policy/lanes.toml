@@ -430,6 +430,8 @@ stays_path = "testbed: {path} names what only this machine holds, so this runs h
 stays_unread = "testbed: the line of sh -c does not read, so this runs here; to go elsewhere, close its quotes so that a shell reads it"
 stays_unwritten = "testbed: {path} is an absolute path, which the placement endpoint cannot write again there, so this runs here; to go elsewhere, write it relative to the checkout's top {top}"
 stays_build = "testbed: what this Cargo command builds is read on this machine, so it runs here; to go elsewhere, use cargo check, clippy or test without --no-run, or join the build and its use in one bmo-testbed run -- sh -c '<build> && <use>'"
+# The same for a command `--compile-only` is taken on, {command} the command with it.
+stays_build_compile_only = "testbed: what this Cargo command builds is read on this machine, so it runs here; where none of it is used, run {command} so it may go elsewhere; where it is, join the build and its use in one bmo-testbed run -- sh -c '<build> && <use>'"
 # `cargo --compile-only` on a command that does more than compile; nothing was run.
 compile_only_refused = "testbed: --compile-only takes check, clippy, build, doc, or test, bench or nextest with --no-run; nothing was run"
 stays_front = "testbed: a front-end build writes files that would not come back, so this runs here; without the build, the rest may go elsewhere"

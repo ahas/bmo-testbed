@@ -7,8 +7,13 @@ use std::path::Path;
 
 use bmo_testbed_cli::classify::{Heavy, TakesTurn, heavy_command, instead};
 use bmo_testbed_core::languages::LANGUAGES;
+use bmo_testbed_core::missing::MACHINE_VARIABLE;
+use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::verbs::VERBS;
+use bmo_testbed_core::turn::Lane;
 
+use crate::placement::order::holding;
 use crate::stand::{ran, testbed};
 
 fn heavy(line: &str) -> Option<Heavy> {
@@ -204,5 +209,57 @@ fn the_line_to_run_instead_names_the_narrow_lane_where_all_it_holds_are_front_en
 
   for line in ["cargo test", "bun run test", "bun run all"] {
     assert!(!narrow(line), "{line}");
+  }
+}
+
+// A Cargo verb's run that would wait on this machine is told why, through whatever filters its output; a line that
+// would not wait, may go elsewhere or keeps itself here is told nothing.
+#[test]
+fn a_cargo_run_that_would_wait_here_is_told_why_before_it_runs() {
+  let dir = tempfile::tempdir().unwrap();
+  let stays = |line: &str| {
+    let mut command = testbed(dir.path(), dir.path(), &["classify", "--json", line]);
+
+    command
+      .env("BMO_TESTBED_PLACEMENT", "http://127.0.0.1:9")
+      .env("BMO_TESTBED_SEATS", "1")
+      .env_remove(MACHINE_VARIABLE);
+
+    let done = ran(&mut command);
+    let read: serde_json::Value = serde_json::from_str(&done.out).expect(&done.err);
+
+    read["stays"].as_str().map(str::to_owned)
+  };
+  let told = fill_marks(
+    &LANES.placed.stays_build_compile_only,
+    &[("command", "bmo-testbed cargo --compile-only test --no-run -p 'a b'")],
+  );
+  let waiting = "bmo-testbed cargo test --no-run -p 'a b' 2>&1 | grep error";
+
+  assert_eq!(stays(waiting), None, "a seat stands free");
+
+  let _held = holding(&dir.path().join("testbed.lock"), Lane::Wide);
+
+  for line in [
+    waiting,
+    "bmo cargo test --no-run -p 'a b'",
+    "bmo testbed cargo test --no-run -p 'a b'",
+    "cd . && timeout 90 sh -c \"bmo-testbed cargo test --no-run -p 'a b' | tail -5\"",
+  ] {
+    assert_eq!(stays(line).as_deref(), Some(told.as_str()), "{line}");
+  }
+
+  for line in [
+    "bmo-testbed cargo --compile-only test --no-run",
+    "bmo-testbed cargo check",
+    "bmo-testbed cargo fmt",
+    "bmo-testbed cargo prune",
+    "bmo-testbed run -- cargo build",
+    "cargo build",
+    "BMO_TESTBED_PLACED=1 bmo-testbed cargo build",
+    "export BMO_TESTBED_PLACED=1; sh -c 'bmo-testbed cargo build'",
+    "env BMO_TESTBED_PLACED=1 bmo-testbed cargo build",
+  ] {
+    assert_eq!(stays(line), None, "{line}");
   }
 }

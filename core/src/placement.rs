@@ -136,9 +136,24 @@ pub trait Placement {
     false
   }
 
-  /// Told, before the run stands in this machine's line, the line saying why it stays here: written by a
-  /// placement that could have sent it to another machine.
-  fn say_stays(&self, _line: &str) {}
+  /// The line to write for a run that stays here as `line` says why: none from a placement that could not have
+  /// sent it to another machine.
+  fn stays(&self, _line: &str) -> Option<String> {
+    None
+  }
+
+  /// The line of a placement that keeps every run here, whatever the run.
+  fn keeps_every_run(&self) -> Option<String> {
+    None
+  }
+
+  /// Told, before the run stands in this machine's line, the line saying why it stays here, and writes what
+  /// `stays` answers.
+  fn say_stays(&self, line: &str) {
+    if let Some(said) = self.stays(line) {
+      eprintln!("{said}");
+    }
+  }
 
   /// The exit code the run ended with where it ran elsewhere, or none where it runs here.
   fn place(&self, ask: &PlaceAsk<'_>) -> Option<u8>;
@@ -231,8 +246,12 @@ impl KeptHere {
 
 impl Placement for KeptHere {
   /// Its own variable or file keeps the run here whatever else would.
-  fn say_stays(&self, _: &str) {
-    eprintln!("{}", fill_marks(&LANES.placed.kept, &[("named", &self.named)]));
+  fn stays(&self, _: &str) -> Option<String> {
+    self.keeps_every_run()
+  }
+
+  fn keeps_every_run(&self) -> Option<String> {
+    Some(fill_marks(&LANES.placed.kept, &[("named", &self.named)]))
   }
 
   fn place(&self, _: &PlaceAsk<'_>) -> Option<u8> {

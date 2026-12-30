@@ -149,8 +149,8 @@ impl HttpPlacement {
 }
 
 impl Placement for HttpPlacement {
-  fn say_stays(&self, line: &str) {
-    eprintln!("{line}");
+  fn stays(&self, line: &str) -> Option<String> {
+    Some(line.to_owned())
   }
 
   fn place(&self, ask: &PlaceAsk<'_>) -> Option<u8> {

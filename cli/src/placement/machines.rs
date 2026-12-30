@@ -717,10 +717,8 @@ impl Placement for PlacedMachines {
     self.runners.is_some() && self.order.contains(&Ordered::Runners)
   }
 
-  fn say_stays(&self, line: &str) {
-    if self.order.iter().any(|at| matches!(at, Ordered::Placed(_))) {
-      eprintln!("{line}");
-    }
+  fn stays(&self, line: &str) -> Option<String> {
+    self.order.iter().any(|at| matches!(at, Ordered::Placed(_))).then(|| line.to_owned())
   }
 
   fn moves_set(&self) -> bool {

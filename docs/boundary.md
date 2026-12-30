@@ -468,7 +468,13 @@ bmo-testbed classify [--json] [--takes-turn <command>]… <shell line>
   binary's `run --` followed by the heavy command's words, quoted as the shell reads them; `run --narrow --`
   where all that command holds are front-end type checks and builds.
 - **`--json`:** `heavy` (boolean), `language` (string or null), `command` (the heavy command's words, or
-  null), `instead` (the line to run instead, or null).
+  null), `instead` (the line to run instead, or null), `stays` (string or null).
+- **`stays`** is why a run of the Cargo verb the line holds, as `bmo-testbed cargo`, `bmo cargo` or
+  `bmo testbed cargo`, would wait on this machine if the line started now: the line that run itself would
+  say on staying (「`cargo`」, 「Placement」), with the `--compile-only` command to run instead where that is
+  taken on it. It is told only where every seat of the wide lane here is held or waited for, is that of the
+  first such run that stays, and is null for a line that sets `BMO_TESTBED_PLACED`. It changes neither
+  `heavy` nor the exit code.
 - Exits 0 for light, 1 for heavy, 2 where its words do not read. A line the parser cannot read is light.
 
 ### `suite`
@@ -1882,11 +1888,13 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **A run kept here for what it is says why before it stands in this machine's line,** on one line of its
   standard error that also says how to start it so it may go. Said for a `run` holding a front-end build; for
   a compiling Cargo command or a `step` naming what only this machine holds; for a Cargo command that
-  compiles and whose product is read here; and for a `run`, a compiling Cargo command, a `suite` or a change
+  compiles and whose product is read here, with the `--compile-only` command that may go where that is taken on
+  it; and for a `run`, a compiling Cargo command, a `suite` or a change
   check whose caller set `BMO_TESTBED_PLACED` itself, started outside a held turn and a deployment's or a
   whole run's unit. It is written only where the run could have gone: under settings whose order names a
   placed machine, or under a placement endpoint. A run kept by a variable or a file of its declaration says
-  its own line.
+  its own line. `classify --json` answers a Cargo command's line before it starts
+  (「`classify`」), so a caller that filters the output learns it before the wait.
 - **A short `run` or Cargo command stays here under a placed machine's settings** while a short command's seat
   here takes it now: its kept runs on this machine show it to be short (`docs/testbed.md`, 「The lanes」), a
   seat is free with nobody waiting for one, this machine is not loaded and the run is no deployment's. The

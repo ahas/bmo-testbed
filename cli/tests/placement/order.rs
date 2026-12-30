@@ -4,7 +4,7 @@
 
 use super::*;
 
-pub(super) fn holding(lock: &Path, lane: Lane) -> TestbedTurn {
+pub(crate) fn holding(lock: &Path, lane: Lane) -> TestbedTurn {
   take_lane_turn(&TurnAsk {
     command: "a holder".to_owned(),
     invocation: None,
@@ -1016,7 +1016,14 @@ fn a_command_that_stays_says_why_while_it_waits_and_says_nothing_with_nowhere_to
   };
 
   said_while_waiting(&["cargo", "check", "--offline", "--manifest-path", &outside], &path_line);
-  said_while_waiting(&["cargo", "build", "--offline"], &LANES.placed.stays_build);
+  let built_line = fill_marks(
+    &LANES.placed.stays_build_compile_only,
+    &[("command", "bmo-testbed cargo --compile-only build --offline")],
+  );
+
+  said_while_waiting(&["cargo", "build", "--offline"], &built_line);
+  // A command `--compile-only` is not taken on is offered no such way out.
+  said_while_waiting(&["cargo", "bench", "--offline"], &LANES.placed.stays_build);
 
   std::fs::remove_file(both.dir.join("env/placement.toml")).unwrap();
 
@@ -1025,7 +1032,7 @@ fn a_command_that_stays_says_why_while_it_waits_and_says_nothing_with_nowhere_to
   ));
 
   assert_eq!(alone.code, 0, "{}\n{}", alone.out, alone.err);
-  assert!(!alone.err.contains(&LANES.placed.stays_build), "{}", alone.err);
+  assert!(!alone.err.contains(&built_line), "{}", alone.err);
 }
 
 // `cargo --compile-only` sends a build whose files nothing here reads, and its diagnostics and exit code come
