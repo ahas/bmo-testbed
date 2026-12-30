@@ -2,6 +2,7 @@
 //! one, the run's lines open with the mark and its last line says on its own how it came out, and the fence
 //! holds it apart.
 
+use crate::stand::{PATIENCE, until};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -260,11 +261,15 @@ mod sweeping {
     let running = AtomicUsize::new(0);
     let most = AtomicUsize::new(0);
     let items: Vec<usize> = (0..20).collect();
+    // The first four items hold each other until all four are in, however late a place's thread is scheduled.
+    let entered = AtomicUsize::new(0);
 
     sweep(&items, &plan(4, &no_lane), &|_: &usize| {
       let now = running.fetch_add(1, Ordering::SeqCst) + 1;
 
       most.fetch_max(now, Ordering::SeqCst);
+      entered.fetch_add(1, Ordering::SeqCst);
+      until("four items in at once", || entered.load(Ordering::SeqCst) >= 4);
       std::thread::sleep(Duration::from_millis(2));
       running.fetch_sub(1, Ordering::SeqCst);
     });
@@ -308,11 +313,7 @@ mod sweeping {
 
       *so_far += 1;
       one_entered.notify_all();
-      drop(
-        one_entered
-          .wait_timeout_while(so_far, Duration::from_secs(5), |so_far| *so_far < 3)
-          .unwrap(),
-      );
+      drop(one_entered.wait_timeout_while(so_far, PATIENCE, |so_far| *so_far < 3).unwrap());
 
       running.leave(kind(item));
       all.fetch_sub(1, Ordering::SeqCst);
@@ -347,7 +348,7 @@ mod sweeping {
       // scheduled decides nothing; a lane queued behind these items never starts, and the wait runs out.
       if kind(item).is_none() {
         let (so_far, waited) = lane_started
-          .wait_timeout_while(so_far, Duration::from_secs(5), |so_far| {
+          .wait_timeout_while(so_far, PATIENCE, |so_far| {
             !(so_far.contains(&"h1") && so_far.contains(&"b1"))
           })
           .unwrap();
@@ -382,7 +383,7 @@ mod sweeping {
 
       // Each waits for the other to begin, however loaded the machine, and a sweep that runs them one after
       // the other lets the first go after the bound, having seen one at a time.
-      let bound = std::time::Instant::now() + Duration::from_secs(5);
+      let bound = std::time::Instant::now() + PATIENCE;
 
       while entered.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < bound {
         std::thread::sleep(Duration::from_millis(1));
@@ -442,7 +443,7 @@ mod sweeping {
           // held by the file waiting on the check never takes it, and the wait runs out.
           "check" => {
             let (so_far, waited) = one_started
-              .wait_timeout_while(started.lock().unwrap(), Duration::from_secs(5), |so_far| {
+              .wait_timeout_while(started.lock().unwrap(), PATIENCE, |so_far| {
                 !so_far.contains(&"declared-browser")
               })
               .unwrap();

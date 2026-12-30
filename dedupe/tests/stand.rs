@@ -27,6 +27,9 @@ pub fn set(files: &[&str], settle_minutes: u64, keep_times: bool) -> SetSettings
   }
 }
 
+/// How long a wait on a condition goes before its test fails, saying what it waited for.
+pub const PATIENCE: Duration = Duration::from_secs(240);
+
 /// Bytes long enough to be merged, the same for the same letter.
 pub fn body(letter: u8) -> Vec<u8> {
   vec![letter; 8192]

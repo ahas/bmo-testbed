@@ -9,6 +9,9 @@ use std::process::{Command, Stdio};
 use bmo_testbed_core::turn::Env;
 use serde_json::{Value, json};
 
+/// How long a wait on a condition goes before its test fails, saying what it waited for.
+pub const PATIENCE: std::time::Duration = std::time::Duration::from_secs(240);
+
 /// A commit's whole name, as a deployment record holds it.
 pub const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 

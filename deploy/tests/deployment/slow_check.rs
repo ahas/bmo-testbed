@@ -60,7 +60,12 @@ fn slow(scene: &Scene) -> Vec<Value> {
 fn a_check_past_the_limit_is_told_once_with_its_longest_parts_and_the_commit_goes_live() {
   let scene = Scene::new();
 
+  let began = std::time::Instant::now();
+
   assert_eq!(run_taking(&scene, 12, true), 0);
+
+  // The gate's minutes on the deployment's clock and no more than the run really took, rounded as they are told.
+  let most = ((12.0 * 60.0 + began.elapsed().as_secs_f64()) / 6.0).round() / 10.0;
 
   let [event] = slow(&scene).try_into().unwrap();
 
@@ -68,7 +73,7 @@ fn a_check_past_the_limit_is_told_once_with_its_longest_parts_and_the_commit_goe
   // The deployment's own work before the gate is real time on top of the gate's.
   let minutes = event["detail"]["minutes"].as_f64().unwrap();
 
-  assert!((12.0..13.0).contains(&minutes), "{minutes}");
+  assert!((12.0..=most).contains(&minutes), "{minutes} of {most}");
   assert_eq!(
     event["detail"]["longest"],
     serde_json::json!([

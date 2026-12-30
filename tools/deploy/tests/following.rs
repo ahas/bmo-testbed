@@ -4,6 +4,7 @@
 //! deployment outlives are made, not read: the executable ended mid-call as its tool host ends it at a stop
 //! and started anew, and the record cut away from a call that follows it and put back.
 
+use crate::stand::PATIENCE;
 use std::io::Write as _;
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::PathBuf;
@@ -190,7 +191,7 @@ fn asked(attach: Option<bool>) -> Arguments {
 // Waits, bounded, for `ready` to hold. The bound is a failure's and never a wait: a condition that holds ends
 // the wait at once, and the deployment gate's loaded machine takes seconds to start each stand-in a turn asks.
 fn until(mut ready: impl FnMut() -> bool) {
-  let deadline = Instant::now() + Duration::from_secs(60);
+  let deadline = Instant::now() + PATIENCE;
 
   while !ready() {
     assert!(Instant::now() < deadline, "the condition never held");
@@ -500,7 +501,7 @@ fn taken_up(since: i64) -> Value {
 #[test]
 fn a_call_ended_at_its_hosts_stop_leaves_the_deployment_going_and_a_new_call_attaches_to_its_outcome() {
   let stand = Stand::new(&format!(
-    "setsid sleep 300 </dev/null >/dev/null 2>&1 &\necho $! > \"$STAND_LOG/unit\"\necho x >> \"$STAND_LOG/runs\"\necho '{HANDED_OFF}'"
+    "setsid sleep 600 </dev/null >/dev/null 2>&1 &\necho $! > \"$STAND_LOG/unit\"\necho x >> \"$STAND_LOG/runs\"\necho '{HANDED_OFF}'"
   ));
   let env = stand.ground().env;
   let mut first = Call::start(
@@ -791,7 +792,7 @@ fn a_commit_behind_a_held_deployment_is_answered_with_what_holds_the_one_ahead()
 
       drop(line.take(&waiting, &say));
     });
-    heard.recv_timeout(Duration::from_secs(60)).unwrap();
+    heard.recv_timeout(PATIENCE).unwrap();
 
     let attached = Pending::start(&ground, asked(Some(true)));
 

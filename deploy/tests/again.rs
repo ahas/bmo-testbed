@@ -2,6 +2,7 @@
 //! commits whatever name they were asked by, and a commit whose gate failed is refused while main still stands
 //! on it.
 
+use crate::stand::PATIENCE;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -90,9 +91,10 @@ fn a_deployment_of_the_commit_waiting_under_a_shorter_name_is_attached_to_unless
   std::thread::scope(|scope| {
     scope.spawn(|| turn.take(&DeployTicket::asked("app", "d935412", Some("bmo-deploy-2")), &|_| {}));
 
-    let given_up = Instant::now() + Duration::from_secs(60);
+    let given_up = Instant::now() + PATIENCE;
 
-    while standing(&turn.lock).waiting.is_empty() && Instant::now() < given_up {
+    while standing(&turn.lock).waiting.is_empty() {
+      assert!(Instant::now() < given_up, "waited in vain for the second deployment in the line");
       std::thread::sleep(Duration::from_millis(5));
     }
 

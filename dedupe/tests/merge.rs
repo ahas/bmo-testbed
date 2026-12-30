@@ -1,9 +1,10 @@
 //! The merge of one pair, with programs that write, replace or delete while it runs.
 
+use crate::stand::PATIENCE;
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use bmo_testbed_dedupe::merge::{Merged, Step, Watch, merge};
 use bmo_testbed_dedupe::read::Pace;
@@ -92,7 +93,7 @@ fn what_a_program_writes_during_a_merge_stays_in_its_own_file() {
         file.write_all(b"written").unwrap();
       }));
 
-      let deadline = Instant::now() + Duration::from_secs(20);
+      let deadline = Instant::now() + PATIENCE;
 
       while holds() {
         assert!(Instant::now() < deadline, "the writer never broke a lease");

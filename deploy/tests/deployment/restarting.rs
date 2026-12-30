@@ -94,7 +94,7 @@ fn a_hold_rising_while_a_deployment_waits_for_the_turn_makes_it_let_the_turn_go(
     hears(&heard, "waiting on the hold export");
 
     let free = RestartTurn {
-      bound: Duration::from_secs(60),
+      bound: PATIENCE,
       ..turn.clone()
     }
     .take(&other, false, &|_| {});
@@ -198,13 +198,11 @@ impl Stepping {
   }
 }
 
-const LIMIT: Duration = Duration::from_secs(60);
-
 #[test]
 fn a_step_failing_while_anothers_service_restarts_runs_again_and_the_release_stays() {
   let stepping = Stepping::new("{ test -e failed || { touch failed; exit 1; }; }");
   let other = neighbour(&stepping.scene, "true", 1);
-  let (code, said) = stepping.deploy(&other, LIMIT);
+  let (code, said) = stepping.deploy(&other, PATIENCE);
 
   assert_eq!(code, 0, "{said}");
   assert_eq!(stepping.runs(), 2);
@@ -216,7 +214,7 @@ fn a_step_failing_while_anothers_service_restarts_runs_again_and_the_release_sta
 fn a_step_failing_by_its_own_fault_runs_once_and_is_rolled_back() {
   let stepping = Stepping::new("exit 1");
   let other = neighbour(&stepping.scene, "true", 3600);
-  let (code, said) = stepping.deploy(&other, LIMIT);
+  let (code, said) = stepping.deploy(&other, PATIENCE);
 
   assert_eq!(code, 1, "{said}");
   assert_eq!(stepping.runs(), 1);
@@ -227,7 +225,7 @@ fn a_step_failing_by_its_own_fault_runs_once_and_is_rolled_back() {
 fn a_step_failing_again_after_anothers_restart_is_rolled_back() {
   let stepping = Stepping::new("exit 1");
   let other = neighbour(&stepping.scene, "true", 1);
-  let (code, said) = stepping.deploy(&other, LIMIT);
+  let (code, said) = stepping.deploy(&other, PATIENCE);
 
   assert_eq!(code, 1, "{said}");
   assert_eq!(stepping.runs(), 2);

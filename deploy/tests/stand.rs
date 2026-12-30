@@ -3,8 +3,22 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use bmo_testbed_deploy::release::{DEPLOY_VARIABLE, Prepared, Preparing, prepare};
+
+/// How long a wait on a condition goes before its test fails, saying what it waited for.
+pub const PATIENCE: Duration = Duration::from_secs(240);
+
+/// Waits for `condition`, failing on what it waited for once `PATIENCE` has passed.
+pub fn until(what: &str, mut condition: impl FnMut() -> bool) {
+  let began = std::time::Instant::now();
+
+  while !condition() {
+    assert!(began.elapsed() < PATIENCE, "waited in vain for {what}");
+    std::thread::sleep(Duration::from_millis(5));
+  }
+}
 use bmo_testbed_deploy::run::Ran;
 
 /// Git run in a directory with an identity of its own and no signing.

@@ -3,6 +3,7 @@
 //! never into a checkout's working tree; and its target directory, which outlives the last deployment by its
 //! span unless a deployment is running.
 
+use crate::stand::PATIENCE;
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::process::{boot_mark, process_mark};
@@ -925,7 +926,7 @@ fn the_build_tree_is_made_only_once_the_repository_s_worktrees_lock_is_free() {
   use bmo_testbed_core::queue::try_flock;
   use bmo_testbed_deploy::expansion::put_build_tree;
   use std::sync::mpsc;
-  use std::time::{Duration, Instant};
+  use std::time::Instant;
 
   let root = tempfile::tempdir().unwrap();
   let source = root.path().join("source");
@@ -942,7 +943,7 @@ fn the_build_tree_is_made_only_once_the_repository_s_worktrees_lock_is_free() {
     done.send(put_build_tree(&tree_at(&source, &at, &data_root, &one), &runner()))
   });
 
-  let deadline = Instant::now() + Duration::from_secs(30);
+  let deadline = Instant::now() + PATIENCE;
 
   while !waited_for(&lock) {
     assert!(finished.try_recv().is_err(), "it went past a lock somebody else holds");
@@ -953,7 +954,7 @@ fn the_build_tree_is_made_only_once_the_repository_s_worktrees_lock_is_free() {
   assert!(!tree.exists(), "no tree is made while the lock is held");
   drop(held);
 
-  assert_eq!(finished.recv_timeout(Duration::from_secs(30)).unwrap(), Ok(()));
+  assert_eq!(finished.recv_timeout(PATIENCE).unwrap(), Ok(()));
   assert!(tree.join(".git").exists(), "and it is made once the lock is free");
 }
 

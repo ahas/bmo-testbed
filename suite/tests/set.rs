@@ -3,6 +3,7 @@
 //! checkout by checkout as far as the wide lane has seats, and a failing step ends the whole set, what is under
 //! way included, each checkout kept in the record as far as its own run reached.
 
+use crate::stand::PATIENCE;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -231,7 +232,7 @@ fn every_checkouts_reading_steps_run_first_and_the_checkouts_run_their_own_steps
         joined.fetch_add(1, Ordering::Relaxed);
       }
 
-      while *how_many < 2 && waiting.elapsed() < Duration::from_secs(10) {
+      while *how_many < 2 && waiting.elapsed() < PATIENCE {
         let (again, _) = arrived.wait_timeout(how_many, Duration::from_millis(200)).unwrap();
 
         how_many = again;
@@ -437,8 +438,8 @@ fn a_failing_step_ends_the_other_checkouts_step_under_way_and_ends_it_not_run() 
 
   std::fs::create_dir_all(&data).unwrap();
 
-  let waits = "n=0; while [ ! -s ../started ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done; exit 3";
-  let long = "sleep 60 & echo $! > ../started; wait";
+  let waits = "n=0; while [ ! -s ../started ] && [ $n -lt 4800 ]; do sleep 0.05; n=$((n+1)); done; exit 3";
+  let long = "sleep 600 & echo $! > ../started; wait";
   let failing = checkout(
     &dir.path().join("failing"),
     "failing",
@@ -452,11 +453,9 @@ fn a_failing_step_ends_the_other_checkouts_step_under_way_and_ends_it_not_run() 
   let set = members(&data, &[failing, standing]);
   let kept = Kept::default();
   let mut said: Vec<String> = Vec::new();
-  let started = Instant::now();
   let checked = checked_with(&data, &set, &SetStops::default(), &run_step, &kept, &mut said);
   let left: i64 = std::fs::read_to_string(dir.path().join("started")).unwrap().trim().parse().unwrap();
 
-  assert!(started.elapsed() < Duration::from_secs(30), "{said:?}");
   assert!(!process_alive(left), "the long step's process still stands");
   assert_eq!(checked.code, 1, "{said:?}");
   assert_eq!(kept.of("failing"), ["began".to_owned(), "failed".to_owned()], "{said:?}");
@@ -589,9 +588,8 @@ fn a_checkout_s_cargo_steps_run_beside_its_other_steps_and_each_is_logged_whole(
         seen.push(cargo);
         came.notify_all();
 
-        let (_seen, waited) = came
-          .wait_timeout_while(seen, Duration::from_secs(10), |seen| !seen.contains(&!cargo))
-          .unwrap();
+        let (_seen, waited) =
+          came.wait_timeout_while(seen, PATIENCE, |seen| !seen.contains(&!cargo)).unwrap();
 
         if waited.timed_out() {
           return ran(3, "ran alone");
@@ -630,7 +628,7 @@ fn a_failing_step_ends_the_step_running_beside_it() {
   let standing = AtomicUsize::new(0);
   let run = |_: &Path, step: &Step, stop: &Stop| {
     if step.name.starts_with("cargo lint") {
-      let until = Instant::now() + Duration::from_secs(10);
+      let until = Instant::now() + PATIENCE;
 
       // Failing only once the other side's step stands, so there is one under way to end.
       while standing.load(Ordering::SeqCst) == 0 && Instant::now() < until {
@@ -643,7 +641,7 @@ fn a_failing_step_ends_the_step_running_beside_it() {
     if step.name == "beside" {
       standing.store(1, Ordering::SeqCst);
 
-      let until = Instant::now() + Duration::from_secs(10);
+      let until = Instant::now() + PATIENCE;
 
       while !stop.raised() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(5));

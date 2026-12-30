@@ -531,7 +531,7 @@ fn the_checkouts_in_a_close_line_or_waiting_for_the_turn_stay_and_only_the_idle_
     watch: false,
   })
   .unwrap();
-  let mut waiter = Command::new("sleep").arg("30").stdin(Stdio::null()).spawn().unwrap();
+  let mut waiter = Command::new("sleep").arg("600").stdin(Stdio::null()).spawn().unwrap();
 
   // Stood after the sleeper started, so the moment in the ticket's name is its own.
   stand_waiter(&line, &built_in[1].0, waiter.id());

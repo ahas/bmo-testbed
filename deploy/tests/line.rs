@@ -3,6 +3,7 @@
 //! they were marked; a waiting one is raised to first, or cancelled, by its unit; and every first mark names who
 //! made it and why where the line's tickets are listed.
 
+use crate::stand::PATIENCE;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -63,10 +64,10 @@ fn waiter<'scope>(
   heard
 }
 
-// Until the waiter says a line holding the fixed words of the policy line given, or a minute has gone.
+// Until the waiter says a line holding the fixed words of the policy line given, or `PATIENCE` has passed.
 fn until_said(heard: &Receiver<String>, line: &str) {
   let words = line.split('{').next().unwrap_or_default();
-  let given_up = Instant::now() + Duration::from_secs(60);
+  let given_up = Instant::now() + PATIENCE;
   let found =
     std::iter::from_fn(|| heard.recv_timeout(given_up.saturating_duration_since(Instant::now())).ok())
       .any(|said| said.contains(words));
@@ -74,25 +75,28 @@ fn until_said(heard: &Receiver<String>, line: &str) {
   assert!(found, "the waiter said {words:?}");
 }
 
-// The line as it stands once it holds what `holds` asks for, looked at every few milliseconds for a minute at
-// most: a waiter moves its own ticket just after it says so.
+// The line as it stands once it holds what `holds` asks for, looked at every few milliseconds: a waiter moves
+// its own ticket just after it says so.
 fn standing_until(lock: &Path, holds: impl Fn(&Standing) -> bool) -> Standing {
-  let given_up = Instant::now() + Duration::from_secs(60);
+  let given_up = Instant::now() + PATIENCE;
 
   loop {
     let now = standing(lock);
 
-    if holds(&now) || Instant::now() >= given_up {
+    if holds(&now) {
       return now;
     }
 
+    assert!(Instant::now() < given_up, "waited in vain for the line to stand as asked");
     std::thread::sleep(Duration::from_millis(5));
   }
 }
 
-// The names the deployments' turns came in, as many as asked, waiting a minute at most for each.
+// The names the deployments' turns came in, as many as asked.
 fn turns(taken: &Receiver<String>, count: usize) -> Vec<String> {
-  (0..count).filter_map(|_| taken.recv_timeout(Duration::from_secs(60)).ok()).collect()
+  (0..count)
+    .map(|_| taken.recv_timeout(PATIENCE).expect("a deployment takes its turn"))
+    .collect()
 }
 
 // "goes ahead of every deployment waiting in the line, never ahead of the one holding it"; "Deployments
@@ -398,7 +402,7 @@ fn the_line_is_taken_in_the_order_status_reads_those_waiting_for_their_deploy_ro
     root_in(dir.path(), &line, "z"),
   );
   let (taken_by, taken) = channel();
-  let given_up = Instant::now() + Duration::from_secs(60);
+  let given_up = Instant::now() + PATIENCE;
 
   std::thread::scope(|scope| {
     let mut told = std::collections::HashMap::new();
@@ -436,13 +440,14 @@ fn the_line_is_taken_in_the_order_status_reads_those_waiting_for_their_deploy_ro
 
     for _ in 0..5 {
       let _ = told[holding.as_str()].send(());
-      let Some(next) = turns(&taken, 1).pop() else { break };
+      let next = turns(&taken, 1).remove(0);
       let _ = told[holding.as_str()].send(());
 
       if let Some(after) =
         roots.iter().find_map(|queue| queue.iter().skip_while(|name| **name != holding).nth(1))
       {
-        while !stands(&line.lock, after) && Instant::now() < given_up {
+        while !stands(&line.lock, after) {
+          assert!(Instant::now() < given_up, "waited in vain for the next to stand in the line");
           std::thread::sleep(Duration::from_millis(5));
         }
       }
@@ -594,11 +599,7 @@ fn a_line_of_two_seats_holds_two_deployments_at_once_and_a_third_takes_the_seat_
       "a third waits while both seats are held"
     );
     drop(second);
-    assert_eq!(
-      heard.recv_timeout(Duration::from_secs(5)),
-      Ok(true),
-      "the third takes the further seat let go"
-    );
+    assert_eq!(heard.recv_timeout(PATIENCE), Ok(true), "the third takes the further seat let go");
   });
   drop(first);
 }

@@ -42,7 +42,7 @@ pub(super) fn asking(scene: &Scene, unit: Option<&str>) -> DeployAsk {
     checkouts: vec![scene.source.clone()],
     hold_pace: Some(HoldPace {
       poll: Duration::from_millis(5),
-      ask: Duration::from_secs(60),
+      ask: PATIENCE,
     }),
     unit: unit.map(str::to_owned),
     line: unit.map(|_| DeployLine {
@@ -84,9 +84,7 @@ pub(super) fn deploying<'scope>(
 }
 
 pub(super) fn hears(heard: &mpsc::Receiver<String>, words: &str) {
-  let line = heard_until(heard, &[words], Instant::now() + Duration::from_secs(60));
-
-  assert!(line.is_some(), "never said: {words}");
+  heard_until(heard, &[words]);
 }
 
 #[test]

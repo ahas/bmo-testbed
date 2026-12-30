@@ -1,7 +1,6 @@
 //! A toolchain a Cargo command names given the component the command runs (docs/testbed.md, 「Languages」):
 //! asked of rustup first, installed only where it is missing.
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::policy::fill_marks;
@@ -19,23 +18,19 @@ fn rustup(dir: &Path, asked: u8, installed: u8) -> PathBuf {
     calls.display()
   );
 
-  std::fs::write(&program, script).unwrap();
-  std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+  // Written by another process, so no descriptor of this one holds it open for writing when it is run.
+  let source = dir.join("rustup.source");
 
-  // A process another test forks while the file is still open for writing holds it open until it execs, and the
-  // program cannot be started meanwhile; it is started here until it can be, within a bound, and the line that
-  // start wrote is taken away again.
-  for _ in 0..400 {
-    let started = std::process::Command::new(&program).stderr(std::process::Stdio::null()).status();
-
-    if !started.is_err_and(|why| why.raw_os_error() == Some(libc::ETXTBSY)) {
-      break;
-    }
-
-    std::thread::sleep(std::time::Duration::from_millis(5));
-  }
-
-  let _ = std::fs::remove_file(&calls);
+  std::fs::write(&source, script).unwrap();
+  assert!(
+    std::process::Command::new("install")
+      .args(["-m", "755"])
+      .arg(&source)
+      .arg(&program)
+      .status()
+      .unwrap()
+      .success()
+  );
   program
 }
 

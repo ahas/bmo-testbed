@@ -62,15 +62,15 @@ impl Bench {
   }
 }
 
+/// How long a wait on a condition goes before its test fails, saying what it waited for.
+pub const PATIENCE: Duration = Duration::from_secs(240);
+
 /// A request asked of a supervisor and its answer.
 pub async fn ask(events: &mpsc::UnboundedSender<Event>, request: Request) -> Answer {
   let (reply, answered) = oneshot::channel();
 
   events.send(Event::Request(request, reply)).unwrap();
-  tokio::time::timeout(Duration::from_secs(20), answered)
-    .await
-    .expect("the supervisor answers")
-    .unwrap()
+  tokio::time::timeout(PATIENCE, answered).await.expect("the supervisor answers").unwrap()
 }
 
 pub async fn state(events: &mpsc::UnboundedSender<Event>, unit: &str) -> UnitState {
@@ -85,13 +85,15 @@ pub async fn state(events: &mpsc::UnboundedSender<Event>, unit: &str) -> UnitSta
   .remove(0)
 }
 
-/// Waits until the unit's state meets `wanted`, up to a bound, and hands the state back.
+/// Waits until the unit's state meets `wanted`, for `PATIENCE` at most, and hands the state back.
 pub async fn until(
   events: &mpsc::UnboundedSender<Event>,
   unit: &str,
   wanted: impl Fn(&UnitState) -> bool,
 ) -> UnitState {
-  for _ in 0..200 {
+  let began = std::time::Instant::now();
+
+  while began.elapsed() < PATIENCE {
     let now = state(events, unit).await;
 
     if wanted(&now) {

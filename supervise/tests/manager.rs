@@ -6,7 +6,7 @@ use bmo_testbed_supervise::control::Request;
 use bmo_testbed_supervise::manager::Event;
 use bmo_testbed_supervise::state::Health;
 
-use crate::support::{Bench, alive, ask, read, state, units, until};
+use crate::support::{Bench, PATIENCE, alive, ask, read, state, units, until};
 
 fn simple(command: &str, extra: &str) -> String {
   format!("[Service]\nExecStart=/bin/sh -c '{command}'\n{extra}\n[Install]\nWantedBy=default.target\n")
@@ -19,27 +19,24 @@ async fn an_enabled_unit_starts_logs_and_stops_with_its_group() {
 
   bench.unit(
     "server.service",
-    &simple("echo started; sleep 300 & echo $! > child.pid; wait", "WorkingDirectory=%h"),
+    &simple("echo started; sleep 600 & echo $! > child.pid; wait", "WorkingDirectory=%h"),
     true,
   );
-  bench.unit("idle.service", &simple("sleep 300", ""), false);
+  bench.unit("idle.service", &simple("sleep 600", ""), false);
 
   let events = bench.run();
   let running = until(&events, "server.service", |state| state.sub_state == "running").await;
   let child_pid = {
-    let mut read_pid = String::new();
+    let began = std::time::Instant::now();
 
-    for _ in 0..100 {
-      read_pid = read(&bench.path("child.pid"));
-
-      if !read_pid.trim().is_empty() {
-        break;
+    loop {
+      if let Ok(pid) = read(&bench.path("child.pid")).trim().parse::<u32>() {
+        break pid;
       }
 
+      assert!(began.elapsed() < PATIENCE, "waited in vain for the child's id");
       tokio::time::sleep(Duration::from_millis(50)).await;
     }
-
-    read_pid.trim().parse::<u32>().unwrap()
   };
 
   assert!(running.main_pid > 0);
@@ -63,11 +60,9 @@ async fn an_enabled_unit_starts_logs_and_stops_with_its_group() {
   assert!(!alive(running.main_pid));
 
   // The child the shell left behind went with the group.
-  for _ in 0..40 {
-    if !alive(child_pid) {
-      break;
-    }
+  let began = std::time::Instant::now();
 
+  while alive(child_pid) && began.elapsed() < PATIENCE {
     tokio::time::sleep(Duration::from_millis(50)).await;
   }
 
@@ -79,7 +74,7 @@ async fn an_enabled_unit_starts_logs_and_stops_with_its_group() {
 async fn a_crashed_unit_is_started_again() {
   let bench = Bench::new();
 
-  bench.unit("crashy.service", &simple("sleep 300", "Restart=always\nRestartSec=100ms"), true);
+  bench.unit("crashy.service", &simple("sleep 600", "Restart=always\nRestartSec=100ms"), true);
 
   let events = bench.run();
   let first = until(&events, "crashy.service", |state| state.sub_state == "running").await;
@@ -108,7 +103,7 @@ async fn a_unit_that_keeps_failing_hits_its_start_limit() {
 
   bench.unit(
     "failing.service",
-    "[Unit]\nStartLimitBurst=3\nStartLimitIntervalSec=60\n[Service]\nExecStart=/bin/sh -c 'exit 3'\nRestart=on-failure\nRestartSec=10ms\n",
+    "[Unit]\nStartLimitBurst=3\nStartLimitIntervalSec=3600\n[Service]\nExecStart=/bin/sh -c 'exit 3'\nRestart=on-failure\nRestartSec=10ms\n",
     false,
   );
 
@@ -182,7 +177,7 @@ async fn a_oneshot_start_answers_once_it_has_ended() {
 async fn a_restart_replaces_the_process() {
   let bench = Bench::new();
 
-  bench.unit("server.service", &simple("sleep 300", ""), true);
+  bench.unit("server.service", &simple("sleep 600", ""), true);
 
   let events = bench.run();
   let first = until(&events, "server.service", |state| state.sub_state == "running").await;
@@ -229,7 +224,7 @@ async fn conditions_and_environment_files_are_read_as_the_unit_starts() {
   std::fs::write(bench.path("unit.env"), "GREETING='hello $there'\n").unwrap();
   bench.unit(
     "waits.service",
-    "[Unit]\nConditionPathExists=%h/absent\n[Service]\nExecStart=/bin/sleep 300\n[Install]\nWantedBy=default.target\n",
+    "[Unit]\nConditionPathExists=%h/absent\n[Service]\nExecStart=/bin/sleep 600\n[Install]\nWantedBy=default.target\n",
     true,
   );
   bench.unit(
@@ -288,7 +283,7 @@ async fn enabling_links_and_starts() {
   let bench = Bench::new();
   let file = bench.path("elsewhere.service");
 
-  std::fs::write(&file, simple("sleep 300", "")).unwrap();
+  std::fs::write(&file, simple("sleep 600", "")).unwrap();
 
   let events = bench.run();
   let enabled = ask(
@@ -331,7 +326,7 @@ async fn a_bot_units_health_is_read_from_its_deploy_tree() {
     "testbed = 0\nname = \"stand-in\"\n\n[deploy]\nroot = \"~/service\"\ndata_root = \"~/service/data\"\nhealth = \"test -f healthy\"\n",
   )
   .unwrap();
-  std::fs::write(tree.join("units/bot.service"), simple("sleep 300", "") + "X-BMO-Deploy=bot\n").unwrap();
+  std::fs::write(tree.join("units/bot.service"), simple("sleep 600", "") + "X-BMO-Deploy=bot\n").unwrap();
   std::os::unix::fs::symlink(tree.join("units/bot.service"), bench.places.unit_dir.join("bot.service"))
     .unwrap();
   bench.places.enable("bot.service").unwrap();
@@ -359,10 +354,10 @@ async fn a_bot_units_health_is_read_from_its_deploy_tree() {
 async fn a_shutdown_stops_every_unit() {
   let bench = Bench::new();
 
-  bench.unit("one.service", &simple("sleep 300", ""), true);
+  bench.unit("one.service", &simple("sleep 600", ""), true);
   bench.unit(
     "two.service",
-    &simple("trap \"exit 0\" TERM; sleep 300 & wait", "After=one.service"),
+    &simple("trap \"exit 0\" TERM; sleep 600 & wait", "After=one.service"),
     true,
   );
 

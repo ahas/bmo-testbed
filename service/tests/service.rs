@@ -20,7 +20,7 @@ use tokio::task::JoinHandle;
 const TOKEN: &str = "the-service-token";
 
 /// How long a test lets a condition take before it fails; a guard, never a wait.
-const PATIENCE: Duration = Duration::from_secs(10);
+const PATIENCE: Duration = Duration::from_secs(240);
 
 /// The service over a data root and a lane lock of its own, stopped as the test ends.
 struct Served {

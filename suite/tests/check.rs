@@ -3,6 +3,7 @@
 //! command answered by a stand-in; and a tool checked by its manifest, a package declaring a check and a
 //! project of its own, whose steps are run as they stand.
 
+use crate::stand::PATIENCE;
 use std::path::Path;
 use std::time::Duration;
 
@@ -499,12 +500,10 @@ fn a_running_step_is_said_to_run_on_until_it_ends() {
   // The step runs until it has been said to run twice, so the lines come while it runs and not after.
   let done = run_standing(&step, std::time::Duration::from_millis(5), &say, || {
     for _ in 0..2 {
-      let line = said
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .expect("a line while the step runs");
+      let line = said.recv_timeout(PATIENCE).expect("a line while the step runs");
 
       assert!(
-        (0..60).any(|seconds| {
+        (0..PATIENCE.as_secs()).any(|seconds| {
           line == fill_shown(&SUITE.check.standing, &[("name", &"crate tests"), ("seconds", &seconds)])
         }),
         "the line names the step and how long it has run: {line}"

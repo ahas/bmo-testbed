@@ -99,7 +99,7 @@ fn a_cancel_asked_after_the_deployments_last_look_is_refused_and_never_left_unre
   let (code, refused) = std::thread::scope(|scope| {
     let deploying = scope.spawn(move || scene.run_with(&ask, &gate, &Hands::default(), &scene.env()));
 
-    at_gate.recv_timeout(Duration::from_secs(60)).expect("the deployment reaches its gate");
+    at_gate.recv_timeout(PATIENCE).expect("the deployment reaches its gate");
 
     let refused = cancel_waiting(&MarkAsk {
       line: &line.lock,

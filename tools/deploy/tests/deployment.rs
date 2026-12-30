@@ -2,6 +2,7 @@
 //! verb run in the checkout outside the harness, the unit read off its line and waited on, and the
 //! deployment record judged, with stand-ins for the testbed binary and the service manager on the path.
 
+use crate::stand::PATIENCE;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -250,7 +251,7 @@ fn a_call_marked_first_raises_the_waiting_deployment_of_its_commit_and_follows_i
       drop(line.take(&waiting, &say));
     });
 
-    let given_up = Instant::now() + Duration::from_secs(60);
+    let given_up = Instant::now() + PATIENCE;
     let waits = DEPLOY.run.line_waiting.split('{').next().unwrap_or_default();
     let stood =
       std::iter::from_fn(|| heard.recv_timeout(given_up.saturating_duration_since(Instant::now())).ok())

@@ -468,6 +468,7 @@ mod running_the_check {
 
 mod a_run_with_its_waits_read_back {
   use super::*;
+  use crate::stand::{PATIENCE, longest_silence, nanos, retried};
 
   // "takes its wait from what the heavy commands under it wrote, and the rest of its time as its run"
   #[test]
@@ -492,12 +493,20 @@ mod a_run_with_its_waits_read_back {
   // "A step ends when its command ends"
   #[test]
   fn a_step_ends_with_its_command_whatever_it_left_running_and_keeps_both_its_streams() {
-    let script = "sleep 20 & echo said; echo failed >&2; exit 3";
-    let command = vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()];
+    let dir = tempfile::tempdir().unwrap();
+    let left = dir.path().join("left");
+    let script = format!("sleep 600 & echo $! > {}; echo said; echo failed >&2; exit 3", left.display());
+    let command = vec!["sh".to_owned(), "-c".to_owned(), script];
     let began = std::time::Instant::now();
     let run = run_timed(&command, &std::env::temp_dir(), &[], None);
+    let took = began.elapsed();
+    let pid: i32 = std::fs::read_to_string(&left).unwrap().trim().parse().unwrap();
 
-    assert!(began.elapsed().as_secs() < 10, "the step waited on what it left running");
+    // SAFETY: a signal to the process this test's own step left behind.
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+
+    // Far under the ten minutes what it left running sleeps.
+    assert!(took < PATIENCE, "the step waited on what it left running");
     assert_eq!(run.code, 3);
     assert_eq!(run.output, "said\nfailed\n");
   }
@@ -515,29 +524,51 @@ mod a_run_with_its_waits_read_back {
   // hung and fails with exit code 124"
   #[test]
   fn a_watched_step_that_writes_nothing_for_the_limit_is_ended_as_hung() {
-    // The shell gives way to the sleep, so no shell outlives it to say how it was ended.
-    let command = vec!["sh".to_owned(), "-c".to_owned(), "echo once; exec sleep 30".to_owned()];
-    let began = std::time::Instant::now();
-    let run = run_timed(&command, &std::env::temp_dir(), &[], Some(short()));
+    // The shell gives way to the sleep, so no shell outlives it to say how it was ended. A step ended before it
+    // said its word never fell silent, and is run again under a longer limit.
+    let command = vec!["sh".to_owned(), "-c".to_owned(), "echo once; exec sleep 600".to_owned()];
 
-    assert!(began.elapsed().as_secs() < 10, "the hung step was not ended");
-    assert_eq!(run.code, i32::from(HUNG_EXIT_CODE));
-    assert!(
-      run.output.starts_with("once\ntestbed: sh -c echo once; exec sleep 30 "),
-      "{}",
-      run.output
-    );
+    retried(short().limit, "the step's word inside the silence limit", |limit| {
+      let run = run_timed(&command, &std::env::temp_dir(), &[], Some(Silence { limit, ..short() }));
+
+      if !run.output.starts_with("once\n") {
+        return false;
+      }
+
+      assert_eq!(run.code, i32::from(HUNG_EXIT_CODE));
+      assert!(
+        run.output.starts_with("once\ntestbed: sh -c echo once; exec sleep 600 "),
+        "{}",
+        run.output
+      );
+      true
+    });
   }
 
-  // "every step runs to its end": a watched step that keeps writing past the limit is not ended.
+  // "every step runs to its end": a watched step that keeps writing past the limit is not ended. It is run again
+  // under a longer limit only where its own stamps show it went a limit without writing.
   #[test]
   fn a_watched_step_that_keeps_writing_past_the_limit_runs_to_its_end() {
-    let script = "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo $i >&2; sleep 0.1; done";
-    let command = vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()];
-    let run = run_timed(&command, &std::env::temp_dir(), &[], Some(short()));
+    retried(short().limit, "a beat inside every silence limit", |limit| {
+      let dir = tempfile::tempdir().unwrap();
+      let stamps = dir.path().join("stamps");
+      let beats = limit.as_millis() * 3 / 100;
+      let script = format!(
+        "i=0; while [ $i -lt {beats} ]; do date +%s%N >> {}; echo $i >&2; sleep 0.1; i=$((i+1)); done",
+        stamps.display()
+      );
+      let command = vec!["sh".to_owned(), "-c".to_owned(), script];
+      let began = nanos();
+      let run = run_timed(&command, &std::env::temp_dir(), &[], Some(Silence { limit, ..short() }));
 
-    assert_eq!(run.code, 0, "{}", run.output);
-    assert!(run.ran_seconds > 0.4);
+      if run.code == i32::from(HUNG_EXIT_CODE) && longest_silence(began, &stamps, nanos()) >= limit {
+        return false;
+      }
+
+      assert_eq!(run.code, 0, "{}", run.output);
+      assert!(run.ran_seconds > limit.as_secs_f64());
+      true
+    });
   }
 }
 

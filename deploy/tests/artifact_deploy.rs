@@ -1,6 +1,7 @@
 //! A deployment from an artifact (docs/artifacts.md, 「A deployment from an artifact」), stopped by a step before
 //! the flip so nothing reaches the service manager.
 
+use crate::stand::PATIENCE;
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -113,7 +114,7 @@ fn a_deployment_from_an_artifact_waits_for_its_deploy_roots_turn_and_holds_it() 
     });
     let hear = |part: &str| {
       loop {
-        let (said, holder) = heard.recv_timeout(Duration::from_secs(60)).unwrap();
+        let (said, holder) = heard.recv_timeout(PATIENCE).unwrap();
 
         if said.contains(part) {
           return holder;

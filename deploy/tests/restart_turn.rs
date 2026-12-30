@@ -1,6 +1,7 @@
 //! The machine's restart turn (docs/deploy.md, 「The restart turn」): one holder at a time, and a bound past which
 //! a deployment goes on without it.
 
+use crate::stand::PATIENCE;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -33,7 +34,7 @@ fn a_second_taker_gets_the_turn_only_once_the_first_lets_it_go() {
         let _ = told.send(line.to_owned());
       })
     });
-    let line = heard.recv_timeout(Duration::from_secs(60)).unwrap();
+    let line = heard.recv_timeout(PATIENCE).unwrap();
 
     assert!(line.contains(&ticket("first").words), "{line}");
     assert!(!second.is_finished());

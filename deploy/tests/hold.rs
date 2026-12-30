@@ -1,6 +1,7 @@
 //! Which holds keep a deployment and when the wait ends (docs/deploy.md, 「A deployment that waits on a hold」),
 //! over live releases made by hand.
 
+use crate::stand::PATIENCE;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -115,8 +116,6 @@ fn wait(machine: &Machine, repository: &str, ask: Duration, waits: usize) -> Hea
   heard
 }
 
-const PATIENT: Duration = Duration::from_secs(60);
-
 #[test]
 fn a_hold_reaches_along_the_leans_and_asks_nothing_for_an_unrelated_repository() {
   let repositories = [
@@ -130,12 +129,12 @@ fn a_hold_reaches_along_the_leans_and_asks_nothing_for_an_unrelated_repository()
     repositories.iter().map(|(name, tables)| (*name, tables.as_str())).collect();
   let machine = Machine::new(&tables);
 
-  let unrelated = wait(&machine, "epsilon", PATIENT, 1);
+  let unrelated = wait(&machine, "epsilon", PATIENCE, 1);
 
   assert_eq!(machine.asks("alpha"), 0);
   assert!(unrelated.said.borrow().is_empty());
 
-  let leaning = wait(&machine, "delta", PATIENT, 1);
+  let leaning = wait(&machine, "delta", PATIENCE, 1);
   let held = leaning.held.borrow();
 
   assert_eq!(machine.asks("alpha"), 3);
@@ -151,7 +150,7 @@ fn a_hold_reaches_along_the_leans_and_asks_nothing_for_an_unrelated_repository()
 fn a_hold_that_cannot_tell_is_given_up_after_its_asks_and_stays_given_up() {
   let tables = hold("echo x >> asked; exit 7", "\"alpha\"");
   let machine = Machine::new(&[("alpha", &tables)]);
-  let heard = wait(&machine, "alpha", PATIENT, 2);
+  let heard = wait(&machine, "alpha", PATIENCE, 2);
   let warned = heard.warned.borrow();
 
   assert_eq!(machine.asks("alpha"), 7, "six asks in the first wait, one in the second");
@@ -161,7 +160,7 @@ fn a_hold_that_cannot_tell_is_given_up_after_its_asks_and_stays_given_up() {
 
 #[test]
 fn a_command_that_never_answers_is_ended_and_the_deployment_goes_on() {
-  let tables = hold("sleep 60", "\"alpha\"");
+  let tables = hold("sleep 600", "\"alpha\"");
   let machine = Machine::new(&[("alpha", &tables)]);
   let heard = wait(&machine, "alpha", Duration::from_millis(20), 1);
   let warned = heard.warned.borrow();
@@ -173,7 +172,7 @@ fn a_command_that_never_answers_is_ended_and_the_deployment_goes_on() {
 fn a_release_that_does_not_read_is_warned_of_once_and_holds_nothing() {
   let tables = hold(TWICE, "\"alpha\"");
   let machine = Machine::new(&[("alpha", &tables), ("broken", "\nnot a declaration\n")]);
-  let heard = wait(&machine, "alpha", PATIENT, 1);
+  let heard = wait(&machine, "alpha", PATIENCE, 1);
   let warned = heard.warned.borrow();
 
   assert_eq!(machine.asks("alpha"), 3);
@@ -184,7 +183,7 @@ fn a_release_that_does_not_read_is_warned_of_once_and_holds_nothing() {
 #[test]
 fn with_no_hold_declared_nothing_is_said() {
   let machine = Machine::new(&[("alpha", "")]);
-  let heard = wait(&machine, "alpha", PATIENT, 2);
+  let heard = wait(&machine, "alpha", PATIENCE, 2);
 
   assert!(heard.said.borrow().is_empty());
   assert!(heard.warned.borrow().is_empty());

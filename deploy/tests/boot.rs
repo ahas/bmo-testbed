@@ -3,6 +3,7 @@
 //! systemd's account of the unit, the reading of it running, and the lines the deploy output keeps where it
 //! did not come up.
 
+use crate::stand::PATIENCE;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -158,9 +159,9 @@ fn stands(pid: &str) -> bool {
 async fn a_dropped_ask_ends_every_process_its_command_started() {
   let dir = tempfile::tempdir().unwrap();
   let pid_at = dir.path().join("pid");
-  let line = "sleep 300 & echo $! > pid.tmp && mv pid.tmp pid; wait";
+  let line = "sleep 600 & echo $! > pid.tmp && mv pid.tmp pid; wait";
   let written = async {
-    for _ in 0..1000 {
+    for _ in 0..PATIENCE.as_millis() / 10 {
       if let Ok(pid) = std::fs::read_to_string(&pid_at) {
         return pid.trim().to_owned();
       }
@@ -176,7 +177,7 @@ async fn a_dropped_ask_ends_every_process_its_command_started() {
   };
   let mut gone = false;
 
-  for _ in 0..500 {
+  for _ in 0..PATIENCE.as_millis() / 10 {
     if !stands(&pid) {
       gone = true;
       break;

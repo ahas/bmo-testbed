@@ -3,6 +3,7 @@
 // state, loose files and the target directories of checkouts live and gone (docs/deploy.md, 「The Cargo build
 // directory」).
 
+use crate::stand::PATIENCE;
 use std::collections::HashSet;
 use std::fs::{DirEntry, File, FileTimes, Metadata};
 use std::os::unix::fs::MetadataExt as _;
@@ -629,7 +630,7 @@ fn the_locks_are_cargos_own_build_lock_and_one_a_build_holds_is_passed_over_with
   // A child another test's thread forks holds this process's lock files until it execs, so the release is
   // waited for, with a bound.
   let both = HashSet::from([debug, release]);
-  let deadline = SystemTime::now() + Duration::from_secs(10);
+  let deadline = SystemTime::now() + PATIENCE;
 
   while take_prune_locks(&root).held != both && SystemTime::now() < deadline {
     std::thread::sleep(Duration::from_millis(10));

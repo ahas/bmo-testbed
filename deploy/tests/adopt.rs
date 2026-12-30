@@ -14,7 +14,7 @@ use bmo_testbed_deploy::release::{
 };
 use bmo_testbed_deploy::tree::short;
 
-use crate::stand::{Stand, git, must, sleeper, stand};
+use crate::stand::{Stand, git, must, sleeper, stand, until};
 
 // A repository and a deploy tree standing as a directory: a worktree of it at its commit, with binaries
 // built from that commit.
@@ -292,6 +292,8 @@ fn an_adoption_in_a_deep_tree_keeps_the_submodule_whole_and_the_deploy_tree_neve
       }
     })
   };
+  until("the watcher's first look", || looks.load(Ordering::Relaxed) > 0);
+
   let adopting = Adopting {
     source: &source,
     deploy_dir: &deploy_dir,

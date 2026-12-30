@@ -27,18 +27,13 @@ fn a_deployment_that_must_wait_in_the_line_ends_live_once_its_turn_comes() {
 
       (code, said(&hands))
     });
-    // Its turn is let go once it has said it waits behind the holder, or once a minute has gone without it.
-    let given_up = Instant::now() + Duration::from_secs(60);
-    let waiting =
-      std::iter::from_fn(|| heard.recv_timeout(given_up.saturating_duration_since(Instant::now())).ok())
-        .find(|line| line.contains("waiting for the deployment line"));
+    // Its turn is let go once it has said it waits behind the holder.
+    let waiting = heard_until(&heard, &["waiting for the deployment line"]);
     let unwritten = !scene.at("live/deploy-progress.json").exists();
 
     drop(held);
     (deploying.join().unwrap(), waiting, unwritten)
   });
-  let waiting = waiting.expect("the deployment says it waits");
-
   assert!(waiting.contains("held by an earlier deployment"), "{waiting}");
   assert!(unwritten, "nothing is written while it waits: {lines}");
   assert_eq!(code, 0, "{lines}");
@@ -99,7 +94,6 @@ fn a_deployment_asked_while_one_of_its_repository_stands_under_way_waits_for_it_
   };
   let (gate, has_begun, let_go) = held_gate();
   let (told_later, heard_later) = std::sync::mpsc::channel();
-  let given_up = Instant::now() + Duration::from_secs(60);
   let (scene, ask) = (&scene, &ask);
 
   let (later, (earlier_code, earlier_said), (later_code, later_said)) = std::thread::scope(|scope| {
@@ -110,9 +104,7 @@ fn a_deployment_asked_while_one_of_its_repository_stands_under_way_waits_for_it_
     });
 
     // The earlier deployment holds its deploy root's turn from its gate until its build ends.
-    has_begun
-      .recv_timeout(Duration::from_secs(60))
-      .expect("the earlier deployment's gate began");
+    has_begun.recv_timeout(PATIENCE).expect("the earlier deployment's gate began");
     scene.declare("v3", "true");
 
     let later = scene.push("third");
@@ -126,7 +118,7 @@ fn a_deployment_asked_while_one_of_its_repository_stands_under_way_waits_for_it_
     });
 
     // The later waits behind the earlier until the earlier's gate is let go.
-    heard_until(&heard_later, &[words_of(&DEPLOY.run.root_waiting)], given_up);
+    heard_until(&heard_later, &[words_of(&DEPLOY.run.root_waiting)]);
     let_go.send(()).unwrap();
 
     (later, deploying_earlier.join().unwrap(), deploying_later.join().unwrap())
@@ -175,7 +167,6 @@ fn a_deployment_whose_turn_comes_lays_down_the_commit_a_waiting_one_asks_for_tha
   let (ask_earlier, ask_later) = (asking(&earlier), asking(&later));
   let (told_earlier, heard_earlier) = std::sync::mpsc::channel();
   let (told_later, heard_later) = std::sync::mpsc::channel();
-  let given_up = Instant::now() + Duration::from_secs(60);
   let scene = &scene;
 
   let ((earlier_code, earlier_said), (later_code, later_said)) = std::thread::scope(|scope| {
@@ -188,7 +179,7 @@ fn a_deployment_whose_turn_comes_lays_down_the_commit_a_waiting_one_asks_for_tha
       (scene.run_with(&ask_earlier, &Told(true), &hands, &scene.env()), said(&hands))
     });
 
-    heard_until(&heard_earlier, &[words_of(&DEPLOY.run.root_waiting)], given_up);
+    heard_until(&heard_earlier, &[words_of(&DEPLOY.run.root_waiting)]);
 
     let deploying_later = scope.spawn(move || {
       let hands = Hands {
@@ -200,7 +191,7 @@ fn a_deployment_whose_turn_comes_lays_down_the_commit_a_waiting_one_asks_for_tha
     });
 
     // The turn is let go once both wait for it, the earlier one first.
-    heard_until(&heard_later, &[words_of(&DEPLOY.run.root_waiting)], given_up);
+    heard_until(&heard_later, &[words_of(&DEPLOY.run.root_waiting)]);
     drop(held);
 
     (deploying_earlier.join().unwrap(), deploying_later.join().unwrap())
@@ -243,7 +234,6 @@ fn a_deployment_waiting_in_the_line_lays_down_the_commit_asked_for_behind_it_mea
   let (ask_earlier, ask_later) = (asking(&earlier), asking(&later));
   let (told_earlier, heard_earlier) = std::sync::mpsc::channel();
   let (told_later, heard_later) = std::sync::mpsc::channel();
-  let given_up = Instant::now() + Duration::from_secs(60);
   let scene = &scene;
 
   let ((earlier_code, earlier_said), (later_code, later_said)) = std::thread::scope(|scope| {
@@ -257,7 +247,7 @@ fn a_deployment_waiting_in_the_line_lays_down_the_commit_asked_for_behind_it_mea
     });
 
     // The earlier one holds its deploy root's turn and waits in the line.
-    heard_until(&heard_earlier, &[words_of(&DEPLOY.run.line_waiting)], given_up);
+    heard_until(&heard_earlier, &[words_of(&DEPLOY.run.line_waiting)]);
 
     let deploying_later = scope.spawn(move || {
       let hands = Hands {
@@ -268,7 +258,7 @@ fn a_deployment_waiting_in_the_line_lays_down_the_commit_asked_for_behind_it_mea
       (scene.run_with(&ask_later, &Told(true), &hands, &scene.env()), said(&hands))
     });
 
-    heard_until(&heard_later, &[words_of(&DEPLOY.run.root_waiting)], given_up);
+    heard_until(&heard_later, &[words_of(&DEPLOY.run.root_waiting)]);
     drop(held);
 
     (deploying_earlier.join().unwrap(), deploying_later.join().unwrap())
@@ -313,7 +303,6 @@ fn a_later_commit_left_for_a_waiting_deployment_is_laid_down_in_its_place() {
   let repo = Repository::read(&scene.source).unwrap();
   let turn = RootTurn::under(&DeployPlaces::of(&repo, &scene.env()).unwrap().deploy_root).lock;
   let (told, heard) = std::sync::mpsc::channel();
-  let given_up = Instant::now() + Duration::from_secs(60);
   let scene = &scene;
 
   let (code, lines) = std::thread::scope(|scope| {
@@ -326,7 +315,7 @@ fn a_later_commit_left_for_a_waiting_deployment_is_laid_down_in_its_place() {
       (scene.run_with(&ask, &Told(true), &hands, &scene.env()), said(&hands))
     });
 
-    heard_until(&heard, &[words_of(&DEPLOY.run.line_waiting)], given_up);
+    heard_until(&heard, &[words_of(&DEPLOY.run.line_waiting)]);
 
     let carries = |later: &str, earlier: &str| {
       std::process::Command::new("git")
@@ -402,7 +391,7 @@ fn a_deployment_whose_commit_the_live_one_carries_ends_while_it_waits() {
     });
 
     // It ends while the turn is still held: nothing is let go for it.
-    heard_until(&heard, &[words_of(&DEPLOY.run.unchanged)], Instant::now() + Duration::from_secs(60));
+    heard_until(&heard, &[words_of(&DEPLOY.run.unchanged)]);
 
     let ended = deploying.join().unwrap();
 
@@ -500,7 +489,6 @@ fn a_deployment_whose_turn_comes_does_not_take_a_waiting_commit_whose_gate_faile
   let (ask_earlier, ask_later) = (asked_of(&scene, &earlier), asked_of(&scene, &later));
   let (told_earlier, heard_earlier) = std::sync::mpsc::channel();
   let (told_later, heard_later) = std::sync::mpsc::channel();
-  let given_up = Instant::now() + Duration::from_secs(60);
   let scene = &scene;
 
   let ((earlier_code, earlier_said), (later_code, later_said)) = std::thread::scope(|scope| {
@@ -513,7 +501,7 @@ fn a_deployment_whose_turn_comes_does_not_take_a_waiting_commit_whose_gate_faile
       (scene.run_with(&ask_earlier, &Told(true), &hands, &scene.env()), said(&hands))
     });
 
-    heard_until(&heard_earlier, &[words_of(&DEPLOY.run.root_waiting)], given_up);
+    heard_until(&heard_earlier, &[words_of(&DEPLOY.run.root_waiting)]);
 
     let deploying_later = scope.spawn(move || {
       let hands = Hands {
@@ -524,7 +512,7 @@ fn a_deployment_whose_turn_comes_does_not_take_a_waiting_commit_whose_gate_faile
       (scene.run_with(&ask_later, &Told(true), &hands, &scene.env()), said(&hands))
     });
 
-    heard_until(&heard_later, &[words_of(&DEPLOY.run.root_waiting)], given_up);
+    heard_until(&heard_later, &[words_of(&DEPLOY.run.root_waiting)]);
     drop(held);
 
     (deploying_earlier.join().unwrap(), deploying_later.join().unwrap())
@@ -559,7 +547,6 @@ fn a_deployment_whose_turn_comes_does_not_take_a_waiting_commit_outside_main() {
   };
   let (told_earlier, heard_earlier) = std::sync::mpsc::channel();
   let (told_later, heard_later) = std::sync::mpsc::channel();
-  let given_up = Instant::now() + Duration::from_secs(60);
   let scene = &scene;
 
   let ((earlier_code, earlier_said), (later_code, later_said)) = std::thread::scope(|scope| {
@@ -572,7 +559,7 @@ fn a_deployment_whose_turn_comes_does_not_take_a_waiting_commit_outside_main() {
       (scene.run_with(&ask_earlier, &Told(true), &hands, &scene.env()), said(&hands))
     });
 
-    heard_until(&heard_earlier, &[words_of(&DEPLOY.run.root_waiting)], given_up);
+    heard_until(&heard_earlier, &[words_of(&DEPLOY.run.root_waiting)]);
 
     let deploying_later = scope.spawn(move || {
       let hands = Hands {
@@ -583,7 +570,7 @@ fn a_deployment_whose_turn_comes_does_not_take_a_waiting_commit_outside_main() {
       (scene.run_with(&ask_later, &Told(true), &hands, &scene.env()), said(&hands))
     });
 
-    heard_until(&heard_later, &[words_of(&DEPLOY.run.root_waiting)], given_up);
+    heard_until(&heard_later, &[words_of(&DEPLOY.run.root_waiting)]);
     drop(held);
 
     (deploying_earlier.join().unwrap(), deploying_later.join().unwrap())
@@ -610,7 +597,6 @@ fn a_deployment_whose_commit_failed_in_its_gate_while_it_waited_ends_refused_bef
   let held = scene.root_turn().take(&earlier_ticket(), &|_| {});
   let ask = asked_of(&scene, &commit);
   let (told, heard) = std::sync::mpsc::channel();
-  let given_up = Instant::now() + Duration::from_secs(60);
   let scene = &scene;
 
   let (code, lines) = std::thread::scope(|scope| {
@@ -623,7 +609,7 @@ fn a_deployment_whose_commit_failed_in_its_gate_while_it_waited_ends_refused_bef
       (scene.run_with(&ask, &Told(true), &hands, &scene.env()), said(&hands))
     });
 
-    heard_until(&heard, &[words_of(&DEPLOY.run.root_waiting)], given_up);
+    heard_until(&heard, &[words_of(&DEPLOY.run.root_waiting)]);
     scene.failed_in_gate(&commit);
     drop(held);
     deploying.join().unwrap()
@@ -654,7 +640,6 @@ fn two_deployments_of_one_repository_asked_back_to_back_from_checkouts_removed_m
   };
   let (gate, has_begun, go) = held_gate();
   let (told, heard) = std::sync::mpsc::channel();
-  let given_up = Instant::now() + Duration::from_secs(60);
   let (scene, ask, gate) = (&scene, &ask, &gate);
   let (first, second) = (&first_job, &second_job);
 
@@ -665,7 +650,7 @@ fn two_deployments_of_one_repository_asked_back_to_back_from_checkouts_removed_m
       (scene.run_from(first, ask, gate, &hands), said(&hands))
     });
 
-    let _ = has_begun.recv_timeout(given_up.saturating_duration_since(Instant::now()));
+    has_begun.recv_timeout(PATIENCE).expect("the gate begins");
 
     let deploying_later = scope.spawn(move || {
       let hands = Hands {
@@ -676,7 +661,7 @@ fn two_deployments_of_one_repository_asked_back_to_back_from_checkouts_removed_m
       (scene.run_from(second, ask, &Told(true), &hands), said(&hands))
     });
 
-    heard_until(&heard, &[words_of(&DEPLOY.run.root_waiting)], given_up);
+    heard_until(&heard, &[words_of(&DEPLOY.run.root_waiting)]);
 
     for job in [first, second] {
       must(&["worktree", "remove", "--force", &job.to_string_lossy()], &scene.source);
@@ -704,7 +689,6 @@ fn a_deployment_behind_another_repositorys_in_the_line_goes_live_with_its_checko
   let line = line_of(&scene, Duration::from_secs(3600));
   let (gate, has_begun, go) = held_gate();
   let (told, heard) = std::sync::mpsc::channel();
-  let given_up = Instant::now() + Duration::from_secs(60);
   let ask = DeployAsk {
     line: Some(line),
     ..DeployAsk::default()
@@ -718,7 +702,7 @@ fn a_deployment_behind_another_repositorys_in_the_line_goes_live_with_its_checko
       (other.run_from(&other.source, ask, gate, &hands), said(&hands))
     });
 
-    let _ = has_begun.recv_timeout(given_up.saturating_duration_since(Instant::now()));
+    has_begun.recv_timeout(PATIENCE).expect("the gate begins");
 
     let deploying = scope.spawn(move || {
       let hands = Hands {
@@ -729,7 +713,7 @@ fn a_deployment_behind_another_repositorys_in_the_line_goes_live_with_its_checko
       (scene.run_from(job, ask, &Told(true), &hands), said(&hands))
     });
 
-    heard_until(&heard, &[words_of(&DEPLOY.run.line_waiting)], given_up);
+    heard_until(&heard, &[words_of(&DEPLOY.run.line_waiting)]);
     must(&["worktree", "remove", "--force", &job.to_string_lossy()], &scene.source);
     drop(go);
     (deploying_other.join().unwrap(), deploying.join().unwrap())

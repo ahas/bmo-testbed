@@ -1,5 +1,6 @@
 //! The gate before the compile cache, over a stand-in cache that marks each call it was handed.
 
+use crate::stand::PATIENCE;
 use std::io::{BufRead as _, BufReader};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
@@ -7,8 +8,6 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_suite::compile_cache::{close_gate, place_wrapper};
-
-const BOUND: Duration = Duration::from_secs(30);
 
 struct Stand {
   scratch: tempfile::TempDir,
@@ -59,7 +58,7 @@ impl Stand {
   // Compiles until one goes through the cache, or past it, as asked: a lock just taken is not seen at once, and
   // one just let go can stand a moment longer in a process another test is starting.
   fn compiles_until(&self, cached: bool) {
-    let deadline = Instant::now() + BOUND;
+    let deadline = Instant::now() + PATIENCE;
 
     loop {
       let before = self.cache_calls();
@@ -141,7 +140,7 @@ fn a_closing_waits_for_the_running_compile_and_compiles_meanwhile_go_past_the_ca
   stand.compiles_until(true);
 
   let closed = std::thread::scope(|scope| {
-    let closing = scope.spawn(|| close_gate(&stand.gate, BOUND));
+    let closing = scope.spawn(|| close_gate(&stand.gate, PATIENCE));
 
     stand.compiles_until(false);
     stand.assert_compile(false);
@@ -182,7 +181,7 @@ fn a_variable_no_shell_can_name_reaches_the_compiler_through_the_cache_and_past_
   let stand = Stand::new();
 
   for cached in [true, false] {
-    let closed = (!cached).then(|| close_gate(&stand.gate, BOUND).unwrap());
+    let closed = (!cached).then(|| close_gate(&stand.gate, PATIENCE).unwrap());
 
     stand.compiles_until(cached);
 

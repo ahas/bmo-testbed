@@ -1,6 +1,7 @@
 //! Whether a failed step is excused by another repository's service restarting, over live releases made by hand
 //! and a service manager that answers what a test sets.
 
+use crate::stand::PATIENCE;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -141,13 +142,11 @@ impl Machine {
   }
 }
 
-const LONG: Duration = Duration::from_secs(60);
-
 #[tokio::test]
 async fn a_failure_with_no_recent_start_is_its_own_fault_at_once() {
   let machine = Machine::new(None, &[active(NOW - 3600)]);
 
-  assert_eq!(machine.judge(LONG, 1).await, [Verdict::OwnFault]);
+  assert_eq!(machine.judge(PATIENCE, 1).await, [Verdict::OwnFault]);
   assert!(machine.waited.borrow().is_empty());
 }
 
@@ -156,7 +155,7 @@ async fn a_service_just_started_is_waited_for_until_its_health_answers() {
   let health = "echo x >> asked; test $(wc -l < asked) -gt 2";
   let machine = Machine::new(Some(health), &[active(NOW - 5)]);
 
-  assert_eq!(machine.judge(LONG, 1).await, [Verdict::TryAgain]);
+  assert_eq!(machine.judge(PATIENCE, 1).await, [Verdict::TryAgain]);
   assert_eq!(*machine.waited.borrow(), ["other.service"]);
   assert!(machine.asked.borrow().iter().all(|unit| unit == "other.service"));
 
@@ -171,7 +170,7 @@ async fn a_service_with_no_health_is_back_once_it_has_been_active_long_enough() 
 
   machine.step_ms = 10_000;
 
-  assert_eq!(machine.judge(LONG, 1).await, [Verdict::TryAgain]);
+  assert_eq!(machine.judge(PATIENCE, 1).await, [Verdict::TryAgain]);
   // Four looks: the fourth is the first to find it active for thirty seconds.
   assert_eq!(machine.now_ms.get(), NOW_MS + 40_000);
 }
@@ -182,7 +181,7 @@ async fn a_unit_the_health_does_not_speak_for_is_back_by_its_age_alone() {
 
   machine.step_ms = 10_000;
 
-  assert_eq!(machine.judge(LONG, 1).await, [Verdict::TryAgain]);
+  assert_eq!(machine.judge(PATIENCE, 1).await, [Verdict::TryAgain]);
   assert_eq!(machine.now_ms.get(), NOW_MS + 40_000);
 }
 
@@ -195,7 +194,7 @@ async fn one_start_excuses_one_try_alone() {
   };
   let machine = Machine::new(Some("true"), &[changing, active(NOW - 1)]);
 
-  assert_eq!(machine.judge(LONG, 2).await, [Verdict::TryAgain, Verdict::OwnFault]);
+  assert_eq!(machine.judge(PATIENCE, 2).await, [Verdict::TryAgain, Verdict::OwnFault]);
 }
 
 #[tokio::test]
@@ -206,7 +205,7 @@ async fn a_service_that_keeps_crashing_excuses_nothing() {
   };
   let machine = Machine::new(None, &[crashing]);
 
-  assert_eq!(machine.judge(LONG, 1).await, [Verdict::OwnFault]);
+  assert_eq!(machine.judge(PATIENCE, 1).await, [Verdict::OwnFault]);
 }
 
 #[tokio::test]

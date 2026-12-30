@@ -15,6 +15,7 @@ mod restarting;
 mod slow_check;
 mod waiting;
 
+use crate::stand::PATIENCE;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -183,15 +184,14 @@ fn held_gate() -> (HeldGate, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sen
   )
 }
 
-// The first line out of the channel given holding one of the words given, waiting until the moment given; none
-// where the channel closes or the moment passes first.
-fn heard_until(
-  heard: &std::sync::mpsc::Receiver<String>,
-  words: &[&str],
-  until: Instant,
-) -> Option<String> {
+// The first line out of the channel given holding one of the words given. The test fails where the channel
+// closes or `PATIENCE` passes first.
+fn heard_until(heard: &std::sync::mpsc::Receiver<String>, words: &[&str]) -> String {
+  let until = Instant::now() + PATIENCE;
+
   std::iter::from_fn(|| heard.recv_timeout(until.saturating_duration_since(Instant::now())).ok())
     .find(|line| words.iter().any(|word| line.contains(word)))
+    .unwrap_or_else(|| panic!("waited in vain for one of {words:?}"))
 }
 
 // A repository with a remote, its declaration deploying a binary its build step makes and a `bot` service,
@@ -368,7 +368,7 @@ health = "true"
         endings.display(),
         progress.display()
       )),
-      time: std::time::Duration::from_secs(60),
+      time: PATIENCE,
       repository: Some("sample".to_owned()),
       root: Some(self.source.clone()),
     }

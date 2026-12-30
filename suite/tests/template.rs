@@ -2,6 +2,7 @@
 //! statement, a sweep takes only what no run still stands on, and a template is made once by the declared
 //! migrate command, with its functions and its note, and dropped with its pool.
 
+use crate::stand::until;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -44,9 +45,16 @@ fn a_server_whose_program_file_was_removed_is_read_as_replaced() {
   // Copied by a child, so no descriptor of this process holds it open for writing.
   assert!(Command::new("cp").arg("/bin/sleep").arg(&program).status().unwrap().success());
 
-  let mut server = Command::new(&program).arg("60").spawn().unwrap();
+  let mut server = Command::new(&program).arg("600").spawn().unwrap();
 
   std::fs::write(dir.path().join("postmaster.pid"), format!("{}\n", server.id())).unwrap();
+
+  // A child just forked still runs this process's program.
+  let copy = std::fs::canonicalize(&program).unwrap();
+
+  until("the server running the copy", || {
+    std::fs::read_link(format!("/proc/{}/exe", server.id())).is_ok_and(|exe| exe == copy)
+  });
 
   let before = program_replaced(dir.path());
 
