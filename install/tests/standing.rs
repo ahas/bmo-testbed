@@ -8,10 +8,10 @@ use bmo_testbed_install::standing::recover;
 const TEMPLATE: &str = r#"
 [server]
 listen = "127.0.0.1:{{port.one.server}}"
-token = "{{token.one.service}}"
+bearer = "{{token.one.service}}"
 
 [peer]
-token = "{{token.peer.service}}"
+bearer = "{{token.peer.service}}"
 url = "{{value.peer.address}}/api"
 "#;
 
@@ -44,7 +44,7 @@ fn values_are_read_back_under_their_own_table_and_key() {
     (
       "one.toml",
       TEMPLATE,
-      "[server]\nlisten=\"127.0.0.1:4100\"\ntoken = \"first\"\n\n[peer]\ntoken = \"second\"\nurl = \"http://127.0.0.1:4200/api\"\n",
+      "[server]\nlisten=\"127.0.0.1:4100\"\nbearer = \"first\"\n\n[peer]\nbearer = \"second\"\nurl = \"http://127.0.0.1:4200/api\"\n",
     ),
     ("whole.token", "{{token.whole.service}}\n", "third\n"),
   ]);

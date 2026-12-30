@@ -329,7 +329,16 @@ impl<'a> Finder<'a> {
     }
 
     let templates: Vec<(PathBuf, &str)> = standing.into_iter().collect();
-    let values = finder.declared_values.iter().map(|(name, value)| (name.as_str(), *value)).collect();
+    // The marks of a standing file's template are read through the values that wrote it, so the live ones lead.
+    let mut values: BTreeMap<String, &str> = BTreeMap::new();
+
+    for declared in live.iter().chain(&all) {
+      for value in &declared.value {
+        values.entry(format!("value.{}", value.name)).or_insert(&value.value);
+      }
+    }
+
+    let values = values.iter().map(|(name, value)| (name.as_str(), *value)).collect();
 
     finder.recovered = recover(&templates, &values);
     finder.recorded = recorded_ports(&site.data_root.join(PORTS_FILE))?;

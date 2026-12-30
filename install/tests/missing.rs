@@ -25,7 +25,7 @@ file = "env/peer.token"
 file = "env/peer.env"
 text = """
 PORT={{port.peer.server}}
-TOKEN={{token.peer.service}}
+BEARER={{token.peer.service}}
 """
 "#;
 
@@ -49,9 +49,9 @@ file = "env/one.env"
 mode = "640"
 text = """
 LISTEN={{port.one.server}}
-TOKEN={{token.one.service}}
+BEARER={{token.one.service}}
 PEER_PORT={{port.peer.server}}
-PEER_TOKEN={{token.peer.service?}}
+PEER_BEARER={{token.peer.service?}}
 """
 "#;
 
@@ -108,7 +108,7 @@ fn verdicts(laid: &Laid) -> Vec<Verdict> {
 fn a_newly_declared_file_is_written_with_the_values_that_stand_and_no_standing_file_changes() {
   let folder = tempfile::tempdir().unwrap();
   let root = folder.path();
-  let standing = "PORT=13200\nTOKEN=standing-secret\n# kept by hand";
+  let standing = "PORT=13200\nBEARER=kept-by-hand\n# kept by hand";
 
   put(root, "env/peer.env", standing);
 
@@ -134,7 +134,7 @@ fn a_newly_declared_file_is_written_with_the_values_that_stand_and_no_standing_f
   assert_eq!(done.ports.get("one.server"), Some(&4001));
   assert_eq!(
     held(root, "env/one.env").unwrap(),
-    format!("LISTEN=4001\nTOKEN={}\nPEER_PORT=13200\nPEER_TOKEN=standing-secret\n", token.trim_end())
+    format!("LISTEN=4001\nBEARER={}\nPEER_PORT=13200\nPEER_BEARER=kept-by-hand\n", token.trim_end())
   );
   assert_eq!(held(root, "env/peer.env").unwrap(), standing);
   assert_eq!(held(root, "env/peer.token"), None);
@@ -158,7 +158,7 @@ fn a_value_that_cannot_be_found_is_named_and_nothing_is_written() {
   assert_eq!(held(root, "env/peer.token"), None);
   assert_eq!(held(root, PORTS_FILE), None);
 
-  put(root, "env/peer.token", "secret-value\n");
+  put(root, "env/peer.token", "put-by-hand\n");
 
   let listening = listening_on(3200);
 
@@ -190,15 +190,15 @@ text = "B={{input.one.address}}\n"
   let new =
     format!("{live}\n[[settings]]\nfile = \"env/c.env\"\ntext = \"C={{{{input.one.address}}}}\\n\"\n");
 
-  put(root, "env/a.env", "A=http://first-secret\n");
-  put(root, "env/b.env", "B=http://second-secret\n");
+  put(root, "env/a.env", "A=http://first-kept\n");
+  put(root, "env/b.env", "B=http://second-kept\n");
 
   let done = laid(root, &Stand::default(), &new, live, LIVE, Reach::New);
   let said = done.judged[0].said().unwrap();
 
   assert_eq!(verdicts(&done), [Verdict::Unknown(vec!["input.one.address".to_owned()])]);
   assert!(said.contains("bmo install --set one.address"), "{said}");
-  assert!(!said.contains("secret") && !format!("{done:?}").contains("secret"), "{said}");
+  assert!(!said.contains("-kept") && !format!("{done:?}").contains("-kept"), "{said}");
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn a_file_declared_before_is_left_by_a_deployment_and_written_by_an_upgrade() {
   let root = folder.path();
   let machine = Stand::default();
 
-  put(root, "env/peer.token", "standing-secret\n");
+  put(root, "env/peer.token", "kept-by-hand\n");
   put(root, PORTS_FILE, "{\"peer.server\": 13200}");
 
   let deployed = laid(root, &machine, PEER, PEER, LIVE, Reach::New);
@@ -218,5 +218,88 @@ fn a_file_declared_before_is_left_by_a_deployment_and_written_by_an_upgrade() {
   let upgraded = laid(root, &machine, PEER, PEER, LIVE, Reach::All);
 
   assert_eq!(verdicts(&upgraded), [Verdict::Fill]);
-  assert_eq!(held(root, "env/peer.env").unwrap(), "PORT=13200\nTOKEN=standing-secret\n");
+  assert_eq!(held(root, "env/peer.env").unwrap(), "PORT=13200\nBEARER=kept-by-hand\n");
+}
+
+#[test]
+fn a_standing_file_is_read_as_the_live_release_wrote_it() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path();
+  let live = r#"
+install = 1
+
+[[port]]
+name = "a.server"
+number = 3000
+
+[[port]]
+name = "b.server"
+number = 3100
+
+[[value]]
+name = "a.address"
+value = "http://host:{{port.a.server}}"
+
+[[settings]]
+file = "env/a.env"
+text = "URL={{value.a.address}}\n"
+"#;
+  let new = r#"
+install = 1
+
+[[port]]
+name = "a.server"
+number = 3000
+
+[[port]]
+name = "b.server"
+number = 3100
+
+[[value]]
+name = "a.address"
+value = "http://host:{{port.b.server}}"
+
+[[settings]]
+file = "env/a.env"
+text = "OTHER={{port.b.server}}\nURL={{value.a.address}}\n"
+
+[[settings]]
+file = "env/b.env"
+text = "A={{port.a.server}}\n"
+"#;
+
+  put(root, "env/a.env", "URL=http://host:13000\n");
+
+  let done = laid(root, &Stand::default(), new, live, LIVE, Reach::New);
+
+  assert_eq!(done.written, [root.join("env/b.env")]);
+  assert_eq!(held(root, "env/b.env").unwrap(), "A=13000\n");
+}
+
+#[test]
+fn a_file_waits_for_the_file_it_names_and_is_written_once_that_is() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path();
+  let new = r#"
+install = 1
+
+[[settings]]
+file = "env/first.env"
+text = "A={{file.env/second}}\n"
+
+[[settings]]
+file = "env/second"
+text = "from-second\n"
+
+[[settings]]
+file = "env/third.env"
+text = "C={{file.env/never}}\n"
+"#;
+  let done = laid(root, &Stand::default(), new, LIVE, LIVE, Reach::New);
+  let never = root.join("env/never").display().to_string();
+
+  assert_eq!(held(root, "env/first.env").unwrap(), "A=from-second\n");
+  assert_eq!(verdicts(&done), [Verdict::Fill, Verdict::Fill, Verdict::Waiting(never.clone())]);
+  assert!(done.judged[2].said().unwrap().contains(&never));
+  assert_eq!(held(root, "env/third.env"), None);
 }
