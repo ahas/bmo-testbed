@@ -1705,6 +1705,25 @@ fn an_upgrade_writes_a_new_file_and_restarts_a_repository_at_its_target_already(
 }
 
 #[test]
+fn an_upgrade_rewrites_an_absent_file_of_an_unchanged_repository_and_restarts_it() {
+  let ground = ground();
+  let machine = Stand::default();
+
+  both_live(&ground, &machine);
+
+  let file = ground.data_root.join("env/console.env");
+
+  std::fs::remove_file(&file).unwrap();
+
+  let (outcome, lines) = run(&ground, &machine, upgrading(), false);
+
+  assert_eq!(outcome, Outcome::Done, "{lines:?}");
+  assert!(file.exists());
+  assert!(ground.index.join("services/one/restarted").exists(), "{lines:?}");
+  assert!(machine.deployments.borrow().is_empty());
+}
+
+#[test]
 fn an_upgrade_missing_an_input_deploys_nothing_unless_its_repository_is_held() {
   let ground = ground();
   let machine = Stand::default();

@@ -331,5 +331,9 @@ fn a_declaration_that_does_not_read_stops_nothing_of_the_repository_s_own_and_ev
 
   assert_eq!(other.refused.len(), 1);
   assert_eq!(held(root, "env/one.env"), None);
+  // A file the live release declared already is only warned of, whatever another release's declaration does.
+  let old = settled(Some(new), &[("two".to_owned(), Ok("not a declaration".to_owned()))]);
+
+  assert!(old.refused.is_empty() && !old.warnings.is_empty());
   assert_eq!(settled(Some(LIVE), &[]).written, [root.join("env/one.env")]);
 }

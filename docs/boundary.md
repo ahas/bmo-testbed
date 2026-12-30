@@ -968,7 +968,7 @@ bmo-testbed nightly [--when-due] [--dry-run]
 ### `deploy`
 
 ```
-bmo-testbed deploy [--commit <sha>] [--message <why>] [--dry-run] [--no-check] [--before-start <command>] [--force-live] [--local-commit] [--first <why>] [--urgent <why>] [--by <who>]
+bmo-testbed deploy [--commit <sha>] [--message <why>] [--dry-run] [--no-check] [--before-start <command>] [--force-live] [--local-commit] [--no-settings] [--first <why>] [--urgent <why>] [--by <who>]
 bmo-testbed deploy urgent <unit> --why <why> [--by <who>]
 bmo-testbed deploy first <unit> --why <why> [--by <who>]
 bmo-testbed deploy cancel <unit> --why <why> [--by <who>]
@@ -976,7 +976,7 @@ bmo-testbed deploy rollback --commit <sha> --why <why> [--urgent <why>] [--by <w
 bmo-testbed deploy history [--repository <name>] [--limit <n>]
 bmo-testbed deploy history set|remove [<anything>…]
 bmo-testbed deploy remove [--yes]
-bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run] [--urgent <why> [--by <who>]]
+bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run] [--urgent <why> [--by <who>]] [--no-settings]
 ```
 
 - Puts the commit live (`docs/deploy.md`). `--message` is the reason the deploy is made, written into
@@ -1018,6 +1018,8 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run] [--urgent <wh
   ahead of every deployment waiting there, never ahead of the one holding it, and those marked first
   go in the order they were marked (`docs/deploy.md`, 「The deployment line」). `--by` names who marked
   it first or urgent, the account the verb runs as where none is given.
+  `--no-settings` judges and writes no settings file: an install's and an upgrade's deployments are asked with
+  it, those runs filling the files of every repository (`docs/install.md`, 「Upgrading: `upgrade`」).
 - `deploy --artifact` puts the release an artifact holds live, as `docs/artifacts.md` 「A deployment from an
   artifact」 states: its digest, signature and floor checked first, then, once its deploy root's turn comes, which
   it waits for with no bound, the deployment from the release onward, with no fetch, gate or build. It exits 0 where the release went live, 1 where it failed or was rolled back, and 2 where

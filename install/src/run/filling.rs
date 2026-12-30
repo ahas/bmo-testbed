@@ -264,7 +264,7 @@ impl Install<'_> {
     &mut self,
     filling: &mut Filling,
     chosen: impl Fn(&str) -> bool,
-    redeployed: bool,
+    redeployed: impl Fn(&str) -> bool,
   ) {
     let names: Vec<String> = filling.due.keys().filter(|name| chosen(name)).cloned().collect();
 
@@ -274,7 +274,7 @@ impl Install<'_> {
         continue;
       };
 
-      if unit.deployed(&self.ask) && (unit.declaration.restart.is_some() || !redeployed) {
+      if unit.deployed(&self.ask) && (unit.declaration.restart.is_some() || !redeployed(&name)) {
         self.restart(unit, &file);
       }
     }

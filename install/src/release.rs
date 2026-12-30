@@ -67,10 +67,17 @@ pub fn settle(site: &Site, release: &Release, write: bool) -> Result<Settled, St
   let judged = judge(site, &coming, &others, Reach::New)?;
 
   // A name another release declares would read as undeclared, and a `?` mark would empty it.
+  // An old file is only warned of, so it refuses nothing here either.
   if !broken.is_empty() && !judged.files.is_empty() {
     let why = broken.join("; ");
+    let said = fill_marks(&INSTALL.missing.others_unread, &[("why", &why)]);
 
-    settled.refused.push(fill_marks(&INSTALL.missing.others_unread, &[("why", &why)]));
+    if judged.files.iter().all(|one| matches!(one.verdict, Verdict::Old(_))) {
+      settled.warnings.push(said);
+    } else {
+      settled.refused.push(said);
+    }
+
     return Ok(settled);
   }
 

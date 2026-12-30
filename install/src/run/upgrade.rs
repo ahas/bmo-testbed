@@ -127,7 +127,9 @@ impl Install<'_> {
       .cloned()
       .collect();
 
-    self.restart_due(&mut filling, |name| at_target.iter().any(|one| one == name), false);
+    let standing = |name: &str| at_target.iter().any(|one| one == name);
+
+    self.restart_due(&mut filling, standing, |_| false);
 
     // 3. Every installed repository put live at its checkout's target, in the install's order.
     let message = mark(
@@ -173,11 +175,11 @@ impl Install<'_> {
 
       passed.push(name.clone());
       self.fill_waiting(index, &mut filling, &rerun);
-      self.restart_due(&mut filling, |name| passed.iter().any(|one| one == name), true);
+      self.restart_due(&mut filling, |name| passed.iter().any(|one| one == name), |name| !standing(name));
     }
 
     // A rerun finds these files standing, so what was written is taken up now even where the run stopped short.
-    self.restart_due(&mut filling, |_| true, false);
+    self.restart_due(&mut filling, |_| true, |_| false);
     self.still_waiting(&filling);
 
     let count = count.to_string();

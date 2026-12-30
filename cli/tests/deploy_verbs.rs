@@ -217,10 +217,13 @@ fn a_commit_outside_main_is_refused_before_any_unit_unless_asked_with_the_word()
   assert!(refused.err.contains(&why), "{}", refused.err);
   assert!(scene.line().is_empty());
 
-  let done = scene.run(&["deploy", "--commit", &commit, "--local-commit"], &[], Some(&bin));
+  let done =
+    scene.run(&["deploy", "--commit", &commit, "--local-commit", "--no-settings"], &[], Some(&bin));
 
   assert_eq!(done.code, 0, "{}", done.err);
   assert!(scene.line().contains(&"--local-commit".to_owned()), "{:?}", scene.line());
+  // The word that leaves the settings files to an install or an upgrade reaches the unit's run.
+  assert!(scene.line().contains(&"--no-settings".to_owned()), "{:?}", scene.line());
 }
 
 // "the deployment called from anywhere goes to a unit of its own and ends at once"
