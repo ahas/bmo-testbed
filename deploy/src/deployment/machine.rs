@@ -11,7 +11,10 @@ use bmo_testbed_core::memory::RunEnd;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
 use bmo_testbed_core::step_fence::{StepFence, Stepped, over_ceiling_line, start_in};
-use bmo_testbed_core::turn::{FRONT_VARIABLE, Lane, NOT_RUN_EXIT_CODE, TurnAsk, process_env, take_turn};
+use bmo_testbed_core::stop::Stop;
+use bmo_testbed_core::turn::{
+  FRONT_VARIABLE, Lane, NOT_RUN_EXIT_CODE, Race, StaysKind, TurnAsk, process_env, take_turn_moving,
+};
 use serde_json::Value;
 
 use super::{Laying, iso};
@@ -34,6 +37,8 @@ pub struct StepAsk {
   pub env: Vec<(String, String)>,
   /// Whether the step builds, which runs it in a fence of its own.
   pub build: bool,
+  /// Why its turn says it runs here, under a placement order leaving this machine out.
+  pub stays: Option<StaysKind>,
 }
 
 /// What a step came to: its code, 75 where its turn did not come; how long it waited and ran; and the start of
@@ -102,7 +107,7 @@ impl DeployHands for Machine {
 
     let say = |line: &str| eprintln!("{line}");
     let turn = ask.lane.map(|lane| {
-      take_turn(&TurnAsk {
+      let asked = TurnAsk {
         command: ask.id.clone(),
         invocation: None,
         lane,
@@ -112,7 +117,9 @@ impl DeployHands for Machine {
         checkout: ask.cwd.to_string_lossy().into_owned(),
         poll: None,
         notice_seconds: None,
-      })
+      };
+
+      take_turn_moving(&asked, &Stop::default(), &ask.stays.map_or_else(Race::default, Race::kept))
     });
     let waited_seconds = turn.as_ref().map_or(0.0, |turn| turn.waited_seconds());
 

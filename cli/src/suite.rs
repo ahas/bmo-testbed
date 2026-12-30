@@ -17,7 +17,7 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::queue::now_ms;
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, process_env};
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, StaysKind, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_core::witness::RunBegun;
 use bmo_testbed_deploy::deployment::iso;
@@ -92,13 +92,16 @@ pub fn suite(args: SuiteArgs) -> u8 {
     });
   };
 
-  if kept_by_caller(&env) {
-    placement_of(&env, &repo.root).say_stays(&LANES.placed.stays_caller);
-  }
+  let kept = kept_by_caller(&env).then(|| {
+    let place = placement_of(&env, &repo.root);
+
+    place.say_stays(StaysKind::Caller, &LANES.placed.stays_caller);
+    place.kept_race(StaysKind::Caller)
+  });
 
   // A placed suite runs on the other machine as this same verb of the testbed there, on the same words.
   if runs_here(&env) {
-    here(&Race::default());
+    here(&kept.unwrap_or_default());
   } else {
     let build = built::whole_build(&repo.root, &env);
     let placement = placement_of(&env, &repo.root);

@@ -7,14 +7,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bmo_testbed_client::{
-  ClientFailure, ErrorCode, EventKind, EventsQuery, LaneName, PageQuery, Queue, TestRun, TestRunKind,
-  TestRunState, TestRunsQuery, TestbedClient,
+  ClientFailure, ErrorCode, EventKind, EventsQuery, LaneName, PageQuery, PlaceRefusal, Queue, TestRun,
+  TestRunKind, TestRunState, TestRunsQuery, TestbedClient,
 };
 use bmo_testbed_core::placement::{PlaceAsk, PlacedRun};
 use bmo_testbed_core::queue::now_ms;
-use bmo_testbed_core::turn::{Env, Lane, TurnAsk, take_turn};
+use bmo_testbed_core::turn::{AwayWait, Env, Lane, PlaceReason, TurnAsk, take_turn};
 use bmo_testbed_record::Record;
-use bmo_testbed_service::{Ground, QueueWatch, router, watch_queues};
+use bmo_testbed_service::{Ground, QueueWatch, queue_page, router, watch_queues};
 use tokio::task::JoinHandle;
 
 const TOKEN: &str = "the-service-token";
@@ -446,5 +446,36 @@ async fn a_waiter_s_reason_alone_writes_no_event() {
   std::fs::write(&ticket, words(4)).unwrap();
   watch.look().await.unwrap();
 
+  assert_eq!(Record::open(dir.path()).unwrap().last_event_id().unwrap(), 0);
+}
+
+// "a waiter for a place off this machine carries why each place took none", and a reason that moves is no change
+// of the lane.
+#[tokio::test]
+async fn a_wait_for_a_place_elsewhere_answers_each_reason_and_a_moved_reason_writes_no_event() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = dir.path().join("wide.lock");
+  let env = rooted(dir.path(), [("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into())]);
+  let ground = Arc::new(Ground {
+    data_root: dir.path().to_path_buf(),
+    token: TOKEN.to_owned(),
+    env: env.clone(),
+    event_poll: Duration::from_millis(10),
+  });
+  let away = AwayWait::stand(&env, Lane::Wide, "/checkout", "a check", 1);
+  let mut watch = QueueWatch::new(ground);
+
+  away.note("machine-2", PlaceReason::Full);
+  away.note("machine-3", PlaceReason::Resting { until_ms: 7 });
+  watch.look().await.unwrap();
+
+  let waiting = queue_page(&env, &PageQuery::default()).items[0].waiting.clone();
+  let told: Vec<_> =
+    waiting[0].places.iter().map(|one| (one.place.as_str(), one.refusal.clone())).collect();
+
+  assert_eq!(
+    told,
+    [("machine-2", PlaceRefusal::Full), ("machine-3", PlaceRefusal::Resting { until_ms: 7 })]
+  );
   assert_eq!(Record::open(dir.path()).unwrap().last_event_id().unwrap(), 0);
 }

@@ -138,7 +138,7 @@ impl CargoRun {
     let place = placement_of(env, &root);
 
     match way_of(&self.words, self.compile_only, &root, env, place.as_ref()) {
-      Way::Here(line) => line,
+      Way::Here(_, line) => line,
       Way::Placed => None,
     }
   }

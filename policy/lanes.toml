@@ -544,6 +544,17 @@ no_log = "testbed: the log could not be written in {dir}: {why}"
 dropped = "testbed: not run, {machine} dropped it: {said}; run the same command again"
 
 # The lanes and the close line, as `status` prints them.
+[stays]
+absolute_path = "a command naming an absolute path outside its checkout, or a shell line that does not read"
+local_need = "a command that needs a file or a variable of this machine"
+ignored_folder = "a run started in a folder git ignores"
+result_files = "a build whose result files must stand here"
+test_console = "test console"
+deploy_step = "a deployment's declared build steps"
+own_steps = "the testbed's own quick checks, and a whole run's setup commands"
+caller = "a run its caller keeps here"
+no_place = "a run no other place takes, last_resort being local"
+
 [status]
 lane = "{lane} ({width} threads):"
 holding = "  holding it: {who}"
@@ -564,6 +575,13 @@ why_full = " (waiting: every seat is held)"
 why_behind = " (waiting: giving way to an earlier waiter)"
 why_memory = " (waiting: short of memory, {needed} GB needed, {available} GB free, running commands may take {remaining} GB more)"
 why_thrashing = " (waiting: memory pressure {percent}%)"
+# Where the placement order leaves this machine out: why a run holding a seat stays here, why each place off it
+# took no waiting run, and the list of what stays.
+stays_here = " (runs here: {why})"
+why_places = " (waiting for a place elsewhere: {places})"
+resting_left = " for {seconds}s more"
+stays_list = "stays on this machine, which the placement order leaves out:"
+stays_item = "  {why}"
 # A run this machine placed on another in the lane, {machine} the machine, {state} `placed_waiting` or
 # `placed_running`, and {who} the run as a holder's line names it, with how long ago it was placed or its turn
 # there came.

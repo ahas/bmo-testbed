@@ -30,7 +30,7 @@ use bmo_testbed_core::policy::versions::VERSIONS;
 use bmo_testbed_core::queue::HeldLock;
 use bmo_testbed_core::release_target::mark_release_target;
 use bmo_testbed_core::slow_library::slow_libraries;
-use bmo_testbed_core::turn::{Env, Lane, harness_pid};
+use bmo_testbed_core::turn::{Env, Lane, StaysKind, harness_pid};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, home_of};
 use bmo_testbed_core::version::{deployed_version, platform_day};
 use bmo_testbed_record::Record;
@@ -719,6 +719,7 @@ impl<'a> Laying<'a> {
   // workspace, the declared build steps, the binaries placed, and `bin/built-from` written last. The
   // binaries whose bytes differ from the live release's; the line saying what failed where a step did.
   fn build(&self, gate: &dyn Gate, release: &Path, live: Option<&Path>) -> Result<Vec<String>, String> {
+    let stays = (gate.build_fallback() != BuildFallback::Here).then_some(StaysKind::DeployStep);
     let said = &DEPLOY.run;
     let places = &self.places;
     let build = &self.repo.declaration.build;
@@ -777,7 +778,7 @@ impl<'a> Laying<'a> {
       let here = self.built_elsewhere(gate, asked)?;
 
       if here {
-        self.build_here(profile, &tree, &target, &built)?;
+        self.build_here(profile, &tree, &target, &built, stays.map(|_| StaysKind::NoPlace))?;
       }
     }
 
@@ -789,6 +790,7 @@ impl<'a> Laying<'a> {
         lane: one.lane,
         env: Vec::new(),
         build: true,
+        stays,
       };
       let ran = self.step(&ask);
 
@@ -811,8 +813,16 @@ impl<'a> Laying<'a> {
     Ok(changed)
   }
 
-  // The Cargo release build on this machine, each library it was slow to compile warned of.
-  fn build_here(&self, profile: &str, tree: &Path, target: &Path, built: &Path) -> Result<(), String> {
+  // The Cargo release build on this machine, each library it was slow to compile warned of; `stays` is what its
+  // turn says where the placement order leaves this machine out.
+  fn build_here(
+    &self,
+    profile: &str,
+    tree: &Path,
+    target: &Path,
+    built: &Path,
+    stays: Option<StaysKind>,
+  ) -> Result<(), String> {
     let ask = StepAsk {
       id: OwnStep::CargoRelease.name().to_owned(),
       command: release_build(profile, target),
@@ -820,6 +830,7 @@ impl<'a> Laying<'a> {
       lane: Some(Lane::Wide),
       env: Vec::new(),
       build: true,
+      stays,
     };
     let cargo = || crate::run::command(&ask.command[..1], None);
     let alignment = align_path_packages(tree, &ask.command[1..], &cargo);
@@ -1002,6 +1013,7 @@ impl<'a> Laying<'a> {
       lane: None,
       env: Vec::new(),
       build: false,
+      stays: None,
     })
   }
 

@@ -139,10 +139,16 @@ pub(crate) fn kept_here(env: &Env, repo: Option<&Repository>) -> Result<Option<K
   };
   let runner = &repo.declaration.runner;
 
-  match KeptHere::of(env, &runner.local_variables) {
-    Some(kept) => Ok(Some(kept)),
-    None => KeptHere::holding(&runner.local_files, |file| repo.path(file, env)),
-  }
+  let kept = match KeptHere::of(env, &runner.local_variables) {
+    Some(kept) => Some(kept),
+    None => KeptHere::holding(&runner.local_files, |file| repo.path(file, env))?,
+  };
+
+  Ok(kept.map(|mut kept| {
+    kept.left_out =
+      matches!(PlacedMachines::named(&data_root(), env), Some(Ok(placed)) if placed.leaves_here_out());
+    kept
+  }))
 }
 
 /// The placement of a change check over several checkouts (docs/boundary.md, 「Placement」), chosen as one run's
@@ -569,9 +575,15 @@ fn status(json: bool) -> u8 {
   // `status`, the one a placing machine asks here among them, asks none onward.
   let placed_here = env.get(PLACED_VARIABLE).is_some_and(|value| !value.is_empty() && value != PLACED_HERE);
   let named = if placed_here { None } else { PlacedMachines::named(&data_root(), &env) };
-  let (machines, runners): (Vec<MachineState>, _) = match named.transpose() {
+  let (machines, runners, stays): (Vec<MachineState>, _, _) = match named.transpose() {
     Ok(placed) => placed
-      .map(|placed| (placed.states(), placed.runners.as_ref().map(RunnerPlacement::state)))
+      .map(|placed| {
+        (
+          placed.states(),
+          placed.runners.as_ref().map(RunnerPlacement::state),
+          placed.stays_listed(),
+        )
+      })
       .unwrap_or_default(),
     Err(why) => {
       eprintln!("{why}");
@@ -583,7 +595,15 @@ fn status(json: bool) -> u8 {
   if json {
     println!(
       "{}",
-      serve::status_json(&env, &data_root(), close_line.as_deref(), machines, placement.word(), runners)
+      serve::status_json(
+        &env,
+        &data_root(),
+        close_line.as_deref(),
+        machines,
+        placement.word(),
+        runners,
+        &stays
+      )
     );
   } else {
     for line in verb::status_lines(close_line.as_deref()) {
@@ -605,6 +625,10 @@ fn status(json: bool) -> u8 {
     }
 
     if let Some(line) = placement.line(&data_root()) {
+      println!("{line}");
+    }
+
+    for line in verb::stays_lines(&stays) {
       println!("{line}");
     }
   }

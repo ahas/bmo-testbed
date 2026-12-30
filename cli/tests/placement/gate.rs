@@ -617,6 +617,7 @@ fn a_gate_passes_over_machines_lacking_a_program_and_comes_here_where_all_do() {
     let here = SuiteGate {
       repo: &judged_here,
       hook: &hook,
+      stays: None,
     };
     let mut gate = gates(machines, false);
 

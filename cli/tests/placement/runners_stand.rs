@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use zip::write::SimpleFileOptions;
 
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{TURN_TIMES_VARIABLE, take_turn_moving};
+use bmo_testbed_core::turn::{StaysKind, TURN_TIMES_VARIABLE, take_turn_moving};
 
 use bmo_testbed_cli::placement::LastResort;
 
@@ -487,6 +487,8 @@ impl Stand {
       build: None,
     };
     let mut ran = 0;
+    // An order without this machine runs one here only as the last resort, which its turn says.
+    let stays = placement.leaves_here_out().then_some(StaysKind::NoPlace);
 
     let ended = std::thread::scope(|scope| {
       scope.spawn(move || {
@@ -494,6 +496,8 @@ impl Stand {
         drop(held);
       });
       placement.place_moving(&ask, &mut |race| {
+        assert_eq!(race.stays(), stays);
+
         let turn = TurnAsk {
           command: "a check".to_owned(),
           invocation: None,

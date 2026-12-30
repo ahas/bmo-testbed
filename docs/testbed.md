@@ -751,6 +751,9 @@ flowchart TD
   name, whether it answers, the release its testbed is built from and whether that is this machine's live
   testbed release, its seats and what runs on them, and why it takes no run where it takes none. `--json`
   gives the same as structure (`docs/boundary.md`).
+- **Where the placement order leaves this machine out,** what keeps a run here is one set of kinds
+  (`docs/boundary.md`, 「`status`」): a run that stays carries its kind to its turn, `status` lists them all,
+  and a waiter for a place off this machine carries why each place took none.
 
 ## Languages
 

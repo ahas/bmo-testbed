@@ -1234,3 +1234,74 @@ fn an_order_without_this_machine_sends_a_step_naming_no_lane_too() {
   assert!(lines.contains("--name=mark"), "{lines}");
   assert!(!lines.contains("check quick"), "{lines}");
 }
+
+// "`status` lists what stays where the placement order leaves this machine out, and a holder that stays says why";
+// an order naming this machine says neither.
+#[test]
+fn what_runs_on_a_left_out_machine_is_among_what_status_lists_as_staying() {
+  let held = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(held.path()).unwrap();
+  let repo = dir.join("repo");
+  // Ends by itself where a failed assertion leaves the file unwritten.
+  let wait = "for _ in $(seq 2400); do [ -e go ] && exit 0; sleep 0.05; done; exit 1";
+  let cases: [(&str, &[&str], Option<&str>); 3] = [
+    (
+      "absolutePath",
+      &["step", "--name", "held", "--dir", ".", "--", "sh", "-c", wait, "x", "/etc/hosts"],
+      None,
+    ),
+    (
+      "caller",
+      &["run", "--adapter", "plain", "--", "sh", "-c", wait],
+      Some("BMO_TESTBED_PLACED"),
+    ),
+    (
+      "localNeed",
+      &["run", "--adapter", "plain", "--", "sh", "-c", wait],
+      Some("SAMPLE_LOCAL"),
+    ),
+  ];
+
+  leaving_here_out(&dir);
+  checkout(&repo, "testbed = 0\n\n[runner]\nlocal_variables = [\"SAMPLE_LOCAL\"]\n");
+
+  let status = || {
+    let done = ran(
+      testbed(&repo, &dir, &["status", "--json"])
+        .env("HOME", &dir)
+        .env_remove("BMO_TESTBED_PLACED"),
+    );
+
+    serde_json::from_str::<serde_json::Value>(&done.out).unwrap()
+  };
+
+  for (kind, args, variable) in cases {
+    let _ = std::fs::remove_file(repo.join("go"));
+    let mut command = testbed(&repo, &dir, args);
+
+    command.env("HOME", &dir).env_remove("BMO_TESTBED_MACHINE");
+
+    if let Some(variable) = variable {
+      command.env(variable, "1");
+    }
+
+    let mut run = command.spawn().unwrap();
+    let holder = || status()["queues"]["items"][0]["holder"]["staysHere"].clone();
+
+    until(kind, || holder() == kind, PATIENCE);
+
+    let listed = status()["staysHere"].clone();
+
+    std::fs::write(repo.join("go"), "").unwrap();
+    assert!(run.wait().unwrap().success(), "{kind}");
+    assert!(listed.as_array().unwrap().iter().any(|one| one == kind), "{kind}: {listed}");
+  }
+
+  let file = dir.join("env/placement.toml");
+  let text = std::fs::read_to_string(&file).unwrap();
+  let left_in = format!("order = [\"machine-2\", \"{}\"]\n", LANES.placed.here);
+
+  std::fs::write(&file, text.replace("order = [\"machine-2\"]\nlast_resort = \"wait\"\n", &left_in))
+    .unwrap();
+  assert_eq!(status()["staysHere"], serde_json::json!([]));
+}

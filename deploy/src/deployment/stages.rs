@@ -1021,6 +1021,7 @@ impl Laying<'_> {
             lane: None,
             env: Vec::new(),
             build: false,
+            stays: None,
           });
 
           if ran.code != 0 {

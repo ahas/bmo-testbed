@@ -646,6 +646,128 @@
         ],
         "type": "object"
       },
+      "PlaceRefusal": {
+        "description": "Why a place off this machine took no run.",
+        "oneOf": [
+          {
+            "properties": {
+              "reason": {
+                "const": "full",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "reason": {
+                "const": "loaded",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "reason": {
+                "const": "unreached",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "reason": {
+                "const": "diskLow",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "programs": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "reason": {
+                "const": "lacking",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason",
+              "programs"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "No run is sent there before this moment, epoch milliseconds.",
+            "properties": {
+              "reason": {
+                "const": "resting",
+                "type": "string"
+              },
+              "untilMs": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "reason",
+              "untilMs"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "reason": {
+                "const": "unsendable",
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason",
+              "why"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PlaceWaiting": {
+        "description": "A place off this machine a waiting run could not go to, and why.",
+        "properties": {
+          "place": {
+            "type": "string"
+          },
+          "refusal": {
+            "$ref": "#/components/schemas/PlaceRefusal"
+          }
+        },
+        "required": [
+          "place",
+          "refusal"
+        ],
+        "type": "object"
+      },
       "Queue": {
         "description": "One lane's line: who holds its seats and who waits behind, in the order they will be served.",
         "properties": {
@@ -749,12 +871,32 @@
             "format": "int64",
             "type": "integer"
           },
+          "places": {
+            "default": [],
+            "description": "Why each place off this machine took no run, for one waiting for a place there.",
+            "items": {
+              "$ref": "#/components/schemas/PlaceWaiting"
+            },
+            "type": "array"
+          },
           "scope": {
             "description": "The caller's opaque scope, which the testbed never reads.",
             "type": [
               "string",
               "null"
             ]
+          },
+          "staysHere": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaysHere"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why it runs here, under a placement order leaving this machine out; null otherwise."
           },
           "waitingFor": {
             "anyOf": [
@@ -780,7 +922,9 @@
           "kept",
           "front",
           "next",
-          "waitingFor"
+          "waitingFor",
+          "places",
+          "staysHere"
         ],
         "type": "object"
       },
@@ -948,6 +1092,57 @@
           "rollback"
         ],
         "type": "string"
+      },
+      "StaysHere": {
+        "description": "What keeps a run on a machine the placement order leaves out.",
+        "oneOf": [
+          {
+            "enum": [
+              "testConsole"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "absolutePath",
+            "description": "It names an absolute path outside its checkout, or its shell line does not read.",
+            "type": "string"
+          },
+          {
+            "const": "localNeed",
+            "description": "It needs a file or a variable of this machine.",
+            "type": "string"
+          },
+          {
+            "const": "ignoredFolder",
+            "description": "It was started in a folder git ignores.",
+            "type": "string"
+          },
+          {
+            "const": "resultFiles",
+            "description": "Its result files must stand here.",
+            "type": "string"
+          },
+          {
+            "const": "deployStep",
+            "description": "A deployment's build step.",
+            "type": "string"
+          },
+          {
+            "const": "ownSteps",
+            "description": "The testbed's own quick checks and a whole run's setup commands.",
+            "type": "string"
+          },
+          {
+            "const": "caller",
+            "description": "Its caller keeps it here.",
+            "type": "string"
+          },
+          {
+            "const": "noPlace",
+            "description": "No other place takes it and the last resort is this machine.",
+            "type": "string"
+          }
+        ]
       },
       "StepPart": {
         "description": "The parts of the backup stage written as steps of their own.",

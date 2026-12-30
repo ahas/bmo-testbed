@@ -355,6 +355,20 @@ pub struct RunWords {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct StaysWords {
+  pub absolute_path: String,
+  pub local_need: String,
+  pub ignored_folder: String,
+  pub result_files: String,
+  pub test_console: String,
+  pub deploy_step: String,
+  pub own_steps: String,
+  pub caller: String,
+  pub no_place: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StatusWords {
   pub lane: String,
   pub holding: String,
@@ -370,6 +384,11 @@ pub struct StatusWords {
   pub why_behind: String,
   pub why_memory: String,
   pub why_thrashing: String,
+  pub stays_here: String,
+  pub why_places: String,
+  pub resting_left: String,
+  pub stays_list: String,
+  pub stays_item: String,
   pub placed: String,
   pub placed_waiting: String,
   pub placed_running: String,
@@ -444,6 +463,7 @@ pub struct Lanes {
   pub leftover: LeftoverWords,
   pub run: RunWords,
   pub status: StatusWords,
+  pub stays: StaysWords,
   pub verb: VerbWords,
   pub memory: MemoryWords,
 }

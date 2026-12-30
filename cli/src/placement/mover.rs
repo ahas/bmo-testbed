@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use bmo_testbed_core::memory_gate::PeakRecord;
 use bmo_testbed_core::placement::{
-  EndedThere, Fill, PlaceAsk, PlacedRun, lane_closed, lane_takes, read_placed,
+  EndedThere, Fill, PlaceAsk, PlacedRun, Placement as _, lane_closed, lane_takes, read_placed,
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -20,8 +20,8 @@ use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
 use bmo_testbed_core::silence::speak_for_holder;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  AwayWait, Env, PlaceReason, Race, Side, TurnEntry, away_lock_path, harness_pid, leading_number,
-  lock_path, read_queue, record_turn_times, seat_free_bytes, short_lock_path,
+  AwayWait, Env, PlaceReason, Race, Side, StaysKind, TurnEntry, away_lock_path, harness_pid,
+  leading_number, lock_path, read_queue, record_turn_times, seat_free_bytes, short_lock_path,
 };
 
 use super::bench::{git, kept_outside_copy, place_in_checkout};
@@ -118,7 +118,7 @@ impl PlacedMachines {
     sending: Option<&Sending<'_>>,
   ) -> Moved {
     if sending.is_none() && kept_outside_copy(ask) {
-      here(&Race::default());
+      here(&self.kept_race(StaysKind::IgnoredFolder));
       return Moved::Here;
     }
 
@@ -195,7 +195,7 @@ impl PlacedMachines {
 
       if let Some(given) = given {
         if matches!(given, Moved::Here) {
-          here(&Race::default());
+          here(&self.kept_race(StaysKind::NoPlace));
         }
 
         return given;
@@ -234,7 +234,7 @@ impl PlacedMachines {
       return Moved::Nowhere;
     }
 
-    here(&Race::default());
+    here(&self.kept_race(StaysKind::NoPlace));
     Moved::Here
   }
 

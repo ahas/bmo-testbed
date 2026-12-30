@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::board::why_words;
 use super::mover::given_up;
 use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::expected::Expected;
@@ -20,7 +19,9 @@ use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::silence::speak_for_holder;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
-use bmo_testbed_core::turn::{AwayWait, BACK_ON_VARIABLE, Env, Lane, PlaceReason, Race, process_env};
+use bmo_testbed_core::turn::{
+  AwayWait, BACK_ON_VARIABLE, Env, Lane, PlaceReason, Race, StaysKind, process_env,
+};
 use bmo_testbed_core::turn_runs::TurnRuns;
 use bmo_testbed_core::verb::home_of;
 use bmo_testbed_suite::built;
@@ -145,7 +146,7 @@ impl Waiting {
     let said: Vec<String> = self
       .places
       .iter()
-      .map(|(at, why)| format!("{}: {}", machines[*at].settings.label(), why_words(why)))
+      .map(|(at, why)| format!("{}: {}", machines[*at].settings.label(), why.words()))
       .collect();
 
     said.join("; ")
@@ -234,6 +235,17 @@ impl PlacedMachines {
   }
 
   /// Whether `order` leaves this machine out (docs/boundary.md, 「Placement」).
+  /// What `status` lists as staying on this machine: nothing where the order leaves it in.
+  pub fn stays_listed(&self) -> Vec<StaysKind> {
+    let listed = |kind: &StaysKind| *kind != StaysKind::NoPlace || self.last_resort == LastResort::Local;
+
+    if !self.leaves_here_out() {
+      return Vec::new();
+    }
+
+    StaysKind::ALL.into_iter().filter(listed).collect()
+  }
+
   pub fn leaves_here_out(&self) -> bool {
     PlacementSettings::leaves_here_out(&self.order, self.last_resort)
   }
@@ -741,7 +753,7 @@ impl PlacedMachines {
     let code = (!kept_outside_copy(ask)).then(|| self.providing(ask)).flatten();
 
     if code.is_none() {
-      here(&Race::default());
+      here(&self.kept_race(StaysKind::NoPlace));
     }
 
     code.map(EndedThere::untimed)
@@ -858,8 +870,13 @@ impl Placement for PlacedMachines {
     self.runners.is_some() && self.order.contains(&Ordered::Runners)
   }
 
+  fn leaves_here_out(&self) -> bool {
+    PlacedMachines::leaves_here_out(self)
+  }
+
   fn stays(&self, line: &str) -> Option<String> {
-    self.order.iter().any(|at| matches!(at, Ordered::Placed(_))).then(|| line.to_owned())
+    (PlacedMachines::leaves_here_out(self) || self.order.iter().any(|at| matches!(at, Ordered::Placed(_))))
+      .then(|| line.to_owned())
   }
 
   fn moves_set(&self) -> bool {

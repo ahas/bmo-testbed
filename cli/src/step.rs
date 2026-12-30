@@ -1,12 +1,12 @@
 //! `step`: one step of a change check that waits for a lane's turn, run at the checkout's top as the check runs
 //! it, on whichever machine has a seat for it first (docs/boundary.md, 「`step`」).
 
-use bmo_testbed_core::placement::{PlaceAsk, runs_here};
+use bmo_testbed_core::placement::{PlaceAsk, kept_by_caller, runs_here};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, Race, process_env, record_turn_times};
+use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, Race, StaysKind, process_env, record_turn_times};
 use bmo_testbed_core::witness::{Progress, TELL_VARIABLE, marker_line};
 use bmo_testbed_suite::check::{DATABASE_VARIABLE, step_words};
 use bmo_testbed_suite::crates::missing_programs;
@@ -94,7 +94,7 @@ pub fn step(args: StepArgs) -> u8 {
     let held = wanted.then(|| named_paths::why_held(&named, &root, &env, place.as_ref())).flatten();
 
     if let Some(line) = &held {
-      place.say_stays(line);
+      place.say_stays(StaysKind::AbsolutePath, line);
     }
 
     if wanted && held.is_none() {
@@ -113,11 +113,16 @@ pub fn step(args: StepArgs) -> u8 {
 
       place.place_moving(&ask, &mut here)
     } else {
-      here(&Race::default());
+      // Unwanted elsewhere only where something of this machine's keeps it: an order leaving it out moves every step.
+      let why = if held.is_some() { StaysKind::AbsolutePath } else { StaysKind::LocalNeed };
+
+      here(&place.kept_race(why));
       None
     }
   } else {
-    here(&Race::default());
+    let kept = kept_by_caller(&env).then(|| placement_of(&env, &root).kept_race(StaysKind::Caller));
+
+    here(&kept.unwrap_or_default());
     None
   };
 

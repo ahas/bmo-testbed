@@ -23,7 +23,9 @@ use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::versions::VERSIONS;
 use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Env, FRONT_VARIABLE, Lane, NOT_RUN_EXIT_CODE, harness_pid, process_env};
+use bmo_testbed_core::turn::{
+  Env, FRONT_VARIABLE, Lane, NOT_RUN_EXIT_CODE, Race, StaysKind, harness_pid, process_env,
+};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::again::{AskAgain, Asked, judged};
 use bmo_testbed_deploy::artifact_deploy::checked;
@@ -60,7 +62,7 @@ use bmo_testbed_suite::log::{FailedTest, failed_tests_of, failures_of, standing_
 use bmo_testbed_suite::once_more::run_judged;
 use bmo_testbed_suite::quick::shared_versions::find_shared;
 use bmo_testbed_suite::run::{SuiteAsk, SuiteWords, ask_of};
-use bmo_testbed_suite::static_check::{check_steps, deploying_steps, run_static_check, spawn_step};
+use bmo_testbed_suite::static_check::{check_steps, deploying_steps, run_static_check, spawn_step_moving};
 use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 
 use crate::placement::runners::RunnerPlacement;
@@ -83,6 +85,8 @@ pub use runners_gate::{RunnersGate, runners_of};
 pub struct SuiteGate<'a> {
   pub repo: &'a Repository,
   pub hook: &'a Hook,
+  /// Why the gate's turns say they run here, where the placement order leaves this machine out.
+  pub stays: Option<StaysKind>,
 }
 
 impl Gate for SuiteGate<'_> {
@@ -152,6 +156,10 @@ impl Gate for SuiteGate<'_> {
 }
 
 impl SuiteGate<'_> {
+  fn race(&self) -> Race {
+    self.stays.map_or_else(Race::default, Race::kept)
+  }
+
   // The static check, then the suite where it is asked, in the tree the gate judges.
   fn judged(&self, repo: &Repository, ask: &GateAsk<'_>) -> GateOutcome {
     let mut steps = Vec::new();
@@ -160,7 +168,7 @@ impl SuiteGate<'_> {
       &repo.root,
       &deploying_steps(repo, ask.since),
       &mut |text| eprint!("{text}"),
-      &spawn_step,
+      &|root, step| spawn_step_moving(root, step, &Stop::default(), &self.race()),
       &mut |done| {
         parts.push(PartTime {
           name: done.id.clone(),
@@ -207,6 +215,7 @@ impl SuiteGate<'_> {
       .join(" ");
     let judged = SuiteAsk {
       record: Some(suite_record(&data_root(), repo, command)),
+      race: self.race(),
       ..ask_of(&words, &repo.declaration.test)
     };
     let (ended, flaky) = run_judged(repo, &judged, &data_root(), self.hook);
@@ -1326,7 +1335,11 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
     ..ask
   };
   let no_check = ask.no_check;
-  let suite = SuiteGate { repo, hook: &hook };
+  let suite = SuiteGate {
+    repo,
+    hook: &hook,
+    stays: kept_out.then_some(StaysKind::NoPlace),
+  };
   let here: &dyn Gate = if no_check { &Passed } else { &suite };
   let runners = runners_of(placed.as_ref(), repo, env);
   // With no machine named, the gate is this machine's own, unless the order leaves it out.

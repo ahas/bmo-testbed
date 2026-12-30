@@ -30,7 +30,8 @@ use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::Silence;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  BACK_ON_VARIABLE, Env, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, TurnAsk, process_env, take_turn_until,
+  BACK_ON_VARIABLE, Env, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, Race, StaysKind, TurnAsk, process_env,
+  take_turn_until,
 };
 use bmo_testbed_core::verb::local_path;
 use bmo_testbed_core::witness::{Progress, RunBegun, RunEnded, RunVerdict, RunWitness, TELL_VARIABLE};
@@ -50,7 +51,7 @@ use crate::run::{browser_file, file_groups, limit_words, script_runner};
 use crate::selection::{ChangedPaths, Layout, changed_paths, tracked_paths};
 use crate::static_check::{
   CheckStep, LeftOut, TimedRun, quick_check, quick_check_with_language, run_fenced, spawn_step,
-  spawn_step_apart, spawn_step_until, static_steps_within, unread_declaration,
+  spawn_step_apart, spawn_step_moving, static_steps_within, unread_declaration,
 };
 use crate::test_server::test_postgres;
 use crate::test_targets::TargetTests;
@@ -1888,7 +1889,12 @@ pub fn step_words(step: &CheckStep, name: &str, lane: Lane) -> Vec<String> {
 pub fn run_step_apart(testbed: &Path, root: &Path, step: &Step, every_step: bool, stop: &Stop) -> TimedRun {
   // A step that names no lane goes apart, in the narrow one, where every step does, the testbed's own quick
   // checks and the Cargo builds excepted, or this machine lacks a program of it.
-  let every_step = every_step && step.step.id != DeployStep::Quick.name() && !places_itself(&step.step);
+  // One of the testbed's own quick checks stays on a machine the order leaves out, and its turn says so.
+  if every_step && step.step.id == DeployStep::Quick.name() {
+    return run_step_under(root, step, stop, &Race::kept(StaysKind::OwnSteps));
+  }
+
+  let every_step = every_step && !places_itself(&step.step);
   let elsewhere =
     || (every_step || !missing_programs(&step.step.programs).is_empty()).then_some(Lane::Narrow);
   let lane = if step.tests { Some(Lane::Wide) } else { step.step.lane.or_else(elsewhere) };
@@ -1907,6 +1913,10 @@ pub fn run_step_apart(testbed: &Path, root: &Path, step: &Step, every_step: bool
 /// step is watched for silence, since the check says each one still runs for as long as it runs and so
 /// leaves no silence for a watcher above it to read.
 pub fn run_step(root: &Path, step: &Step, stop: &Stop) -> TimedRun {
+  run_step_under(root, step, stop, &Race::default())
+}
+
+fn run_step_under(root: &Path, step: &Step, stop: &Stop, race: &Race) -> TimedRun {
   let mut env = process_env();
 
   // A step handed the turn its caller holds takes it as its own.
@@ -1918,7 +1928,7 @@ pub fn run_step(root: &Path, step: &Step, stop: &Stop) -> TimedRun {
       ..step.step.clone()
     };
 
-    return spawn_step_until(root, &watched, stop);
+    return spawn_step_moving(root, &watched, stop, race);
   }
 
   let dir = root.join(&step.step.dir);

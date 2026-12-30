@@ -128,6 +128,57 @@ pub enum WaitingFor {
   Thrashing { percent: u64 },
 }
 
+/// What keeps a run on a machine the placement order leaves out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum StaysHere {
+  /// It names an absolute path outside its checkout, or its shell line does not read.
+  AbsolutePath,
+  /// It needs a file or a variable of this machine.
+  LocalNeed,
+  /// It was started in a folder git ignores.
+  IgnoredFolder,
+  /// Its result files must stand here.
+  ResultFiles,
+  TestConsole,
+  /// A deployment's build step.
+  DeployStep,
+  /// The testbed's own quick checks and a whole run's setup commands.
+  OwnSteps,
+  /// Its caller keeps it here.
+  Caller,
+  /// No other place takes it and the last resort is this machine.
+  NoPlace,
+}
+
+/// A place off this machine a waiting run could not go to, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaceWaiting {
+  pub place: String,
+  pub refusal: PlaceRefusal,
+}
+
+/// Why a place off this machine took no run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "reason", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum PlaceRefusal {
+  Full,
+  Loaded,
+  Unreached,
+  DiskLow,
+  Lacking {
+    programs: Vec<String>,
+  },
+  /// No run is sent there before this moment, epoch milliseconds.
+  Resting {
+    until_ms: i64,
+  },
+  Unsendable {
+    why: String,
+  },
+}
+
 /// Who stands in a lane's line, or holds its turn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -155,6 +206,12 @@ pub struct QueueEntry {
   /// Why it waits; null for a holder, a placed run and a waiter that has not looked yet.
   #[serde(default)]
   pub waiting_for: Option<WaitingFor>,
+  /// Why each place off this machine took no run, for one waiting for a place there.
+  #[serde(default)]
+  pub places: Vec<PlaceWaiting>,
+  /// Why it runs here, under a placement order leaving this machine out; null otherwise.
+  #[serde(default)]
+  pub stays_here: Option<StaysHere>,
 }
 
 /// What a test run is a run of.

@@ -326,7 +326,10 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow] [--built <che
   no `destination`, or that they do not read, naming the file (「The placed machine」). With `BMO_TESTBED_PLACED`
   set to anything but `here`, as a placing machine sets it on the `status` it asks of a machine, no placed
   machine is asked or listed, so machines that place on each other do not ask in a circle. A machine not in the
-  `order` may still take a change check that `combined_order` sends it. Exits 0.
+  `order` may still take a change check that `combined_order` sends it. Where the placement order leaves this
+  machine out (「The placed machine」), the lines end with a list of what stays here all the same, a holder that
+  stays says why, and a waiter for a place off this machine says why each place took none, a resting one with
+  how long it still rests. Exits 0.
 - **`--json`** prints one object:
   - `queues`: the page of both lanes exactly as `GET /queues` answers it (「Members」);
   - `machines`: one object for each placed machine the settings name, in their order, none where they name
@@ -349,6 +352,8 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow] [--built <che
   - `closeLine`: the repository's close line, with `holder` (a close entry or null), `checking` (a list of
     close entries whose check has still to pass) and `waiting` (a list of close entries waiting for their turn),
     each list in the order its closes asked, or null outside a repository.
+  - `staysHere`: the kinds of run that stay on this machine where the placement order leaves it out (「Members」,
+    queue entry), `noPlace` only where `last_resort` is `local`; empty where the order leaves this machine in;
   - `deployLine`: the deployment line, with `holders` (a list of deployment tickets, one for each seat held,
     in the order their tickets stand), `holder` (the first of `holders`, or null where no seat is held)
     and `waiting` (a
@@ -1741,7 +1746,15 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   kept for a waiter that left, and `waitingFor`: why it waits, null for a holder, a placed run and a waiter
   that has not looked for a seat yet, else an object whose `reason` is `full` (every seat held), `behind`
   (others go first), `memory` with `neededBytes`, `availableBytes` and `remainingBytes` (what the running
-  commands may still take), or `thrashing` with `percent` (the memory pressure).
+  commands may still take), or `thrashing` with `percent` (the memory pressure); `places`: for a run waiting
+  for a place off this machine, an object for each place that took none, with `place` (its label) and
+  `refusal`, whose `reason` is `full`, `loaded`, `unreached`, `diskLow`, `lacking` with `programs`, `resting`
+  with `untilMs`, or `unsendable` with `why`, empty otherwise; and `staysHere`: under a placement order
+  leaving this machine out, why the run is here, null otherwise: `absolutePath` (it names a path outside its
+  checkout, or its shell line does not read), `localNeed` (it needs a file or variable of this machine),
+  `ignoredFolder` (started in a folder git ignores), `resultFiles` (a build whose result files must stand
+  here), `testConsole`, `deployStep` (a deployment's declared build step), `ownSteps` (the testbed's own quick checks and a whole run's setup commands),
+  `caller` (its caller keeps it here) or `noPlace` (no other place took it and the last resort is here).
 - **Test run:** `id`, `kind` (`suite`, `command` or `check`), `checkout`, `repositoryName` (string or null),
   `commit` (the checkout's `HEAD` as the run began, or null where git could not tell), `whole` (boolean
   or null: true for a suite run of every unit, with no range, no word naming a path and no word for the
@@ -1816,7 +1829,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 
 - **A lane's change is seen by the service itself,** which reads the lanes every second of the
   policy's and writes a `queue.changed` event where a holder, a line or a placed run differs from the
-  last reading, a waiter's `waitingFor` alone being no difference. A reading whose events could not be written is said on standard error and does not become
+  last reading, a waiter's `waitingFor` and `places` alone being no difference. A reading whose events could not be written is said on standard error and does not become
   the last reading, so the next reading writes the change again, as the lanes then stand; no change is
   lost to a record that could not be written for a moment.
 - **A reader resumes** with `Last-Event-ID` or `after`, and narrows with `kinds`, a comma-separated

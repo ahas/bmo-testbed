@@ -23,7 +23,7 @@ use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::process::Ending;
 use bmo_testbed_core::queue::{now_ms, try_flock};
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, StaysKind, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::deployment::DeployPlaces;
 use bmo_testbed_deploy::expansion::{
@@ -31,7 +31,7 @@ use bmo_testbed_deploy::expansion::{
 };
 use bmo_testbed_record::{Record, say_unwritten};
 use bmo_testbed_suite::built;
-use bmo_testbed_suite::cargo::{run_cargo, run_cargo_moving, turn_name};
+use bmo_testbed_suite::cargo::{run_cargo_moving, turn_name};
 use bmo_testbed_suite::ceiling::{Ceiling, CeilingPlan, CeilingSetting, Enforcement, Keepers};
 use bmo_testbed_suite::crates::cargo_target_root;
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
@@ -80,8 +80,9 @@ fn built_stays(words: &[String]) -> String {
 pub(crate) enum Way {
   /// The machine's placement is asked about it.
   Placed,
-  /// It stays on this machine, with the line saying why where there is one to say.
-  Here(Option<String>),
+  /// It stays on this machine, for the reason `status` tells where it has one, with the line saying why where
+  /// there is one to say.
+  Here(Option<StaysKind>, Option<String>),
 }
 
 /// Where a Cargo command started in the checkout at `root` goes; a command that compiles nothing stands in no
@@ -94,25 +95,27 @@ pub(crate) fn way_of(
   place: &dyn Placement,
 ) -> Way {
   if !cargo_compiles(words) {
-    return Way::Here(None);
+    return Way::Here(None, None);
   }
 
   if kept_by_caller(env) {
-    return Way::Here(place.stays(&LANES.placed.stays_caller));
+    return Way::Here(Some(StaysKind::Caller), place.stays(&LANES.placed.stays_caller));
   }
 
   if runs_here(env) {
-    return Way::Here(None);
+    return Way::Here(None, None);
   }
 
   if compile_only || cargo_placeable(words) {
     return match named_paths::why_held(&as_verb(words), root, env, place) {
-      Some(line) => Way::Here(place.stays(&line)),
-      None => place.keeps_every_run().map_or(Way::Placed, |line| Way::Here(Some(line))),
+      Some(line) => Way::Here(Some(StaysKind::AbsolutePath), place.stays(&line)),
+      None => place
+        .keeps_every_run()
+        .map_or(Way::Placed, |line| Way::Here(Some(StaysKind::LocalNeed), Some(line))),
     };
   }
 
-  Way::Here(place.stays(&built_stays(words)))
+  Way::Here(Some(StaysKind::ResultFiles), place.stays(&built_stays(words)))
 }
 
 /// `cargo`: Cargo's own code, 75 where the turn did not come. A command that tests, checks or lints, or one its
@@ -131,13 +134,20 @@ pub fn cargo(words: &[String], compile_only: bool) -> u8 {
   let root = root_of(&here).unwrap_or(here);
   let env = process_env();
 
+  let mut race = Race::default();
+
   // Only a command that compiles stands in a line, so only one is placed or said to stay.
   if cargo_compiles(words) {
     let place = placement_of(&env, &root);
 
     match way_of(words, compile_only, &root, &env, place.as_ref()) {
-      Way::Here(Some(line)) => eprintln!("{line}"),
-      Way::Here(None) => {}
+      Way::Here(why, line) => {
+        if let Some(line) = line {
+          eprintln!("{line}");
+        }
+
+        race = why.map_or_else(Race::default, |why| place.kept_race(why));
+      }
       Way::Placed => {
         let command = as_verb(words);
         let turn = turn_name(words);
@@ -163,7 +173,7 @@ pub fn cargo(words: &[String], compile_only: bool) -> u8 {
     }
   }
 
-  run_cargo(&root, words)
+  run_cargo_moving(&root, words, &race)
 }
 
 pub(crate) fn gigabytes(bytes: u64) -> String {

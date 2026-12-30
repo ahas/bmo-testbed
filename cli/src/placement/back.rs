@@ -7,7 +7,7 @@ use std::time::Instant;
 use bmo_testbed_core::placement::{EndedThere, PlaceAsk, PlacedRun, Placement as _};
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{NOT_RUN_EXIT_CODE, Race, Side};
+use bmo_testbed_core::turn::{NOT_RUN_EXIT_CODE, Race, Side, StaysKind};
 use bmo_testbed_suite::crates::missing_programs;
 
 use super::mover::{Moved, Sending, checkout_of, record_sent};
@@ -22,7 +22,7 @@ impl PlacedMachines {
     here: &mut dyn FnMut(&Race),
   ) -> Option<EndedThere> {
     if back == LANES.placed.here {
-      here(&Race::default());
+      here(&self.kept_race(StaysKind::NoPlace));
       return None;
     }
 

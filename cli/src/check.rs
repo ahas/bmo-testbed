@@ -22,7 +22,7 @@ use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env, stands_next};
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, StaysKind, process_env, stands_next};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_core::witness::{
   LongSeen, Marked, RunBegun, RunEnded, RunVerdict, RunWitness, StepSeen, TELL_VARIABLE, marker_line,
@@ -167,7 +167,7 @@ fn placed_change(
   env: &Env,
 ) -> Option<u8> {
   if kept_by_caller(env) {
-    placement_of(env, &repo.root).say_stays(&LANES.placed.stays_caller);
+    placement_of(env, &repo.root).say_stays(StaysKind::Caller, &LANES.placed.stays_caller);
   }
 
   if runs_here(env) {
@@ -535,7 +535,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
   if kept_by_caller(env) {
     let roots: Vec<PathBuf> = read.iter().map(|(repo, _)| repo.root.clone()).collect();
 
-    set_placement_of(env, &roots).say_stays(&LANES.placed.stays_caller);
+    set_placement_of(env, &roots).say_stays(StaysKind::Caller, &LANES.placed.stays_caller);
   }
 
   // A set run in a bench for another is never placed whole again, though its steps may move.

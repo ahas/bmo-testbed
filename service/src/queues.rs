@@ -8,10 +8,14 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
-use bmo_testbed_client::{EventKind, LaneName, Page, PageQuery, Queue, QueueEntry, WaitingFor};
+use bmo_testbed_client::{
+  EventKind, LaneName, Page, PageQuery, PlaceRefusal, PlaceWaiting, Queue, QueueEntry, StaysHere,
+  WaitingFor,
+};
 use bmo_testbed_core::placement::{PlacedEntry, read_placed};
 use bmo_testbed_core::turn::{
-  Env, Lane, TurnEntry, WaitReason, lane_width, lock_path, machine_threads, read_lane,
+  Env, Lane, PlaceReason, PlaceWait, StaysKind, TurnEntry, WaitReason, lane_width, lock_path,
+  machine_threads, read_lane,
 };
 use bmo_testbed_record::{Record, say_unwritten};
 
@@ -30,6 +34,44 @@ fn entry_on(entry: &TurnEntry, machine: Option<&str>) -> QueueEntry {
     front: entry.front,
     next: entry.next,
     waiting_for: entry.why.filter(|_| entry.since.is_none()).map(waiting_for),
+    places: entry.places.iter().map(place_waiting).collect(),
+    stays_here: entry.stays.map(stays_here),
+  }
+}
+
+fn place_waiting(wait: &PlaceWait) -> PlaceWaiting {
+  let refusal = match &wait.why {
+    PlaceReason::Full => PlaceRefusal::Full,
+    PlaceReason::Loaded => PlaceRefusal::Loaded,
+    PlaceReason::Unreached => PlaceRefusal::Unreached,
+    PlaceReason::DiskLow => PlaceRefusal::DiskLow,
+    PlaceReason::Lacking { programs } => PlaceRefusal::Lacking {
+      programs: programs.clone(),
+    },
+    PlaceReason::Resting { until_ms } => PlaceRefusal::Resting {
+      until_ms: *until_ms,
+    },
+    PlaceReason::Unsendable { why } => PlaceRefusal::Unsendable { why: why.clone() },
+  };
+
+  PlaceWaiting {
+    place: wait.place.clone(),
+    refusal,
+  }
+}
+
+/// A kind of staying here as the answers name it.
+pub fn stays_here(kind: StaysKind) -> StaysHere {
+  match kind {
+    StaysKind::AbsolutePath => StaysHere::AbsolutePath,
+    StaysKind::LocalNeed => StaysHere::LocalNeed,
+    StaysKind::IgnoredFolder => StaysHere::IgnoredFolder,
+    StaysKind::ResultFiles => StaysHere::ResultFiles,
+    StaysKind::TestConsole => StaysHere::TestConsole,
+    StaysKind::DeployStep => StaysHere::DeployStep,
+    StaysKind::OwnSteps => StaysHere::OwnSteps,
+    StaysKind::Caller => StaysHere::Caller,
+    StaysKind::NoPlace => StaysHere::NoPlace,
   }
 }
 
@@ -150,6 +192,7 @@ fn without_reasons(queue: &Queue) -> Queue {
 
   for waiter in &mut lane.waiting {
     waiter.waiting_for = None;
+    waiter.places.clear();
   }
 
   lane

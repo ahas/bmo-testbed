@@ -20,8 +20,8 @@ use crate::run::{Handed, RunAsk, begun_line, run_in_testbed};
 use crate::short_run::Invocation;
 use crate::silence::Silence;
 use crate::turn::{
-  Env, Lane, NOT_RUN_EXIT_CODE, Race, TurnAsk, TurnEntry, WaitReason, gigabytes, lane_width, lock_path,
-  machine_threads, process_env, read_lane,
+  Env, Lane, NOT_RUN_EXIT_CODE, PlaceReason, PlaceWait, Race, StaysKind, TurnAsk, TurnEntry, WaitReason,
+  gigabytes, lane_width, lock_path, machine_threads, process_env, read_lane,
 };
 use crate::witness::RunWitness;
 
@@ -66,8 +66,53 @@ fn entry_line(entry: &TurnEntry, now: i64) -> String {
     if entry.short { said.short.clone() } else { String::new() },
     if entry.over { said.over.clone() } else { String::new() },
     entry.why.filter(|_| entry.since.is_none()).map(why_words).unwrap_or_default(),
+    entry
+      .stays
+      .map(|why| fill_marks(&said.stays_here, &[("why", why.words())]))
+      .unwrap_or_default(),
+    places_words(&entry.places, now),
   ]
   .concat()
+}
+
+// Why each place off this machine took no run, a resting one with the time it still rests.
+fn places_words(places: &[PlaceWait], now: i64) -> String {
+  let said = &LANES.status;
+
+  if places.is_empty() {
+    return String::new();
+  }
+
+  let each: Vec<String> = places
+    .iter()
+    .map(|wait| {
+      let left = match wait.why {
+        PlaceReason::Resting { until_ms } => {
+          let seconds = ((until_ms - now).max(0) / 1000).to_string();
+
+          fill_marks(&said.resting_left, &[("seconds", &seconds)])
+        }
+        _ => String::new(),
+      };
+
+      format!("{}: {}{left}", wait.place, wait.why.words())
+    })
+    .collect();
+
+  fill_marks(&said.why_places, &[("places", &each.join("; "))])
+}
+
+/// The lines naming what stays on a machine the placement order leaves out; none where it leaves it in.
+pub fn stays_lines(kinds: &[StaysKind]) -> Vec<String> {
+  let said = &LANES.status;
+
+  if kinds.is_empty() {
+    return Vec::new();
+  }
+
+  std::iter::once(said.stays_list.clone())
+    .chain(kinds.iter().map(|kind| fill_marks(&said.stays_item, &[("why", kind.words())])))
+    .collect()
 }
 
 fn why_words(why: WaitReason) -> String {
@@ -358,14 +403,18 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
 
   call_runs::stand(&env, &asked, &cwd);
 
-  if kept_by_caller(&env) {
-    ground.place.say_stays(&LANES.placed.stays_caller);
-  } else if words.stays && !runs_here(&env) {
-    ground.place.say_stays(&LANES.placed.stays_front);
+  let kept = if kept_by_caller(&env) {
+    Some((StaysKind::Caller, &LANES.placed.stays_caller))
+  } else {
+    (words.stays && !runs_here(&env)).then_some((StaysKind::ResultFiles, &LANES.placed.stays_front))
+  };
+
+  if let Some((why, line)) = kept {
+    ground.place.say_stays(why, line);
   }
 
   if runs_here(&env) || words.stays {
-    here(&Race::default());
+    here(&kept.map_or_else(Race::default, |(why, _)| ground.place.kept_race(why)));
   } else {
     let ask = PlaceAsk {
       command: &words.command,

@@ -7,8 +7,6 @@ use std::time::{Duration, Instant};
 
 use bmo_testbed_core::expected::Expected;
 use bmo_testbed_core::placement::Fill;
-use bmo_testbed_core::policy::fill_marks;
-use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{AwayWait, PlaceReason, Race};
 
@@ -94,11 +92,8 @@ impl<'a> Board<'a> {
 
   /// Why each place took no run, as one line says it; empty where none has said.
   pub(super) fn reasons(&self) -> String {
-    let said: Vec<String> = self
-      .heard()
-      .values()
-      .map(|(place, why)| format!("{place}: {}", why_words(why)))
-      .collect();
+    let said: Vec<String> =
+      self.heard().values().map(|(place, why)| format!("{place}: {}", why.words())).collect();
 
     said.join("; ")
   }
@@ -295,22 +290,6 @@ impl<'a> Board<'a> {
 
   fn states(&self) -> MutexGuard<'_, States> {
     self.states.lock().unwrap_or_else(PoisonError::into_inner)
-  }
-}
-
-pub(super) fn why_words(why: &PlaceReason) -> String {
-  let words = &LANES.placed;
-
-  match why {
-    PlaceReason::Full => words.why_full.clone(),
-    PlaceReason::Loaded => words.why_loaded.clone(),
-    PlaceReason::Unreached => words.why_unreached.clone(),
-    PlaceReason::DiskLow => words.why_disk_low.clone(),
-    PlaceReason::Lacking { programs } => {
-      fill_marks(&words.why_lacking, &[("programs", &programs.join(", "))])
-    }
-    PlaceReason::Resting { .. } => words.why_resting.clone(),
-    PlaceReason::Unsendable { why } => fill_marks(&words.why_unsendable, &[("why", why)]),
   }
 }
 

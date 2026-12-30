@@ -10,10 +10,10 @@ use bmo_testbed_client::PageQuery;
 use bmo_testbed_core::close_line::{CloseEntry, read_close_line};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::service::SERVICE;
-use bmo_testbed_core::turn::Env;
+use bmo_testbed_core::turn::{Env, StaysKind};
 use bmo_testbed_core::verb::REFUSED_EXIT_CODE;
 use bmo_testbed_record::Record;
-use bmo_testbed_service::{Ground, queue_page, router, watch_queues};
+use bmo_testbed_service::{Ground, queue_page, router, stays_here, watch_queues};
 use serde::Serialize;
 
 use bmo_testbed_deploy::line::{DeployLine, Served, served};
@@ -59,6 +59,7 @@ struct StatusAnswer {
   close_line: Option<CloseLineAnswer>,
   deploy_line: Served,
   runners: Option<RunnersState>,
+  stays_here: Vec<bmo_testbed_client::StaysHere>,
 }
 
 /// Both lanes as `GET /queues` answers them, the placed machines as given, how the placement settings stand, the
@@ -71,6 +72,7 @@ pub fn status_json(
   machines: Vec<MachineState>,
   placement: &'static str,
   runners: Option<RunnersState>,
+  stays: &[StaysKind],
 ) -> String {
   let answer = StatusAnswer {
     queues: queue_page(env, &PageQuery::default()),
@@ -83,6 +85,7 @@ pub fn status_json(
     }),
     deploy_line: served(&DeployLine::under(data_root).lock),
     runners,
+    stays_here: stays.iter().map(|kind| stays_here(*kind)).collect(),
   };
 
   serde_json::to_string_pretty(&answer).unwrap_or_default()

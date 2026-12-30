@@ -24,8 +24,8 @@ use crate::short_run::{Invocation, expectation};
 use crate::silence::HUNG_EXIT_CODE;
 use crate::stop::Stop;
 use crate::turn::{
-  Env, HELD_VARIABLE, Lane, NOT_RUN_EXIT_CODE, Race, TurnEntry, lane_seats_held, leading_number, lock_path,
-  machine_threads, read_queue, scope_of, short_lock_path, stands_at_front, stands_next,
+  Env, HELD_VARIABLE, Lane, NOT_RUN_EXIT_CODE, Race, StaysKind, TurnEntry, lane_seats_held, leading_number,
+  lock_path, machine_threads, read_queue, scope_of, short_lock_path, stands_at_front, stands_next,
 };
 use crate::turn_runs::{TurnRun, TurnRuns, unbuilt};
 use crate::witness::Marked;
@@ -154,9 +154,20 @@ pub trait Placement {
     None
   }
 
+  /// Whether the placement order leaves this machine out, so that a run staying here is one to tell of.
+  fn leaves_here_out(&self) -> bool {
+    false
+  }
+
+  /// The race a run staying here for `why` stands under, which keeps the reason only where the order leaves
+  /// this machine out.
+  fn kept_race(&self, why: StaysKind) -> Race {
+    if self.leaves_here_out() { Race::kept(why) } else { Race::default() }
+  }
+
   /// Told, before the run stands in this machine's line, the line saying why it stays here, and writes what
   /// `stays` answers.
-  fn say_stays(&self, line: &str) {
+  fn say_stays(&self, _why: StaysKind, line: &str) {
     if let Some(said) = self.stays(line) {
       eprintln!("{said}");
     }
@@ -216,6 +227,8 @@ pub struct KeptHere {
   /// Whether a change check over several checkouts may stay here too: the settings name no placed machine,
   /// or the placed machine's `combined_order` names this machine.
   pub set_here: bool,
+  /// Whether the placement order leaves this machine out.
+  pub left_out: bool,
 }
 
 impl KeptHere {
@@ -228,6 +241,7 @@ impl KeptHere {
       .map(|variable| Self {
         named: variable.clone(),
         set_here: false,
+        left_out: false,
       })
   }
 
@@ -243,6 +257,7 @@ impl KeptHere {
         return Ok(Some(Self {
           named: file.to_string_lossy().into_owned(),
           set_here: false,
+          left_out: false,
         }));
       }
     }
@@ -259,6 +274,16 @@ impl Placement for KeptHere {
 
   fn keeps_every_run(&self) -> Option<String> {
     Some(fill_marks(&LANES.placed.kept, &[("named", &self.named)]))
+  }
+
+  fn leaves_here_out(&self) -> bool {
+    self.left_out
+  }
+
+  fn place_moving(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
+    self.place(ask);
+    here(&self.kept_race(StaysKind::LocalNeed));
+    None
   }
 
   fn place(&self, _: &PlaceAsk<'_>) -> Option<u8> {
@@ -631,6 +656,7 @@ impl<'a> PlacedRun<'a> {
         over: false,
         came: None,
         expected_bytes: None,
+        stays: None,
       },
       machine: machine.to_owned(),
     };

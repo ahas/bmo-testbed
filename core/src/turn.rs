@@ -425,6 +425,9 @@ pub struct TurnEntry {
   /// Why each place off this machine took no run as it was last looked at, where it waits for one.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub places: Vec<PlaceWait>,
+  /// Why it runs here, under a placement order leaving this machine out.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub stays: Option<StaysKind>,
 }
 
 /// A place off this machine a run waits for, by the label the lines name it by, and why it took none.
@@ -457,6 +460,23 @@ pub enum PlaceReason {
   Unsendable {
     why: String,
   },
+}
+
+impl PlaceReason {
+  /// The reason as the lines say it.
+  pub fn words(&self) -> String {
+    let words = &LANES.placed;
+
+    match self {
+      Self::Full => words.why_full.clone(),
+      Self::Loaded => words.why_loaded.clone(),
+      Self::Unreached => words.why_unreached.clone(),
+      Self::DiskLow => words.why_disk_low.clone(),
+      Self::Lacking { programs } => fill_marks(&words.why_lacking, &[("programs", &programs.join(", "))]),
+      Self::Resting { .. } => words.why_resting.clone(),
+      Self::Unsendable { why } => fill_marks(&words.why_unsendable, &[("why", why)]),
+    }
+  }
 }
 
 /// A run's place in the line of those waiting for a seat off this machine, which holds no seat here and is left
@@ -726,11 +746,66 @@ pub enum Side {
   There(usize),
 }
 
-/// Which side such a run runs on, settled once for all.
+/// What keeps a run on a machine the placement order leaves out: what a run says as it stays and what `status`
+/// lists (docs/boundary.md, 「`status`」).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StaysKind {
+  AbsolutePath,
+  LocalNeed,
+  IgnoredFolder,
+  ResultFiles,
+  TestConsole,
+  DeployStep,
+  OwnSteps,
+  Caller,
+  NoPlace,
+}
+
+impl StaysKind {
+  pub const ALL: [Self; 9] = [
+    Self::AbsolutePath,
+    Self::LocalNeed,
+    Self::IgnoredFolder,
+    Self::ResultFiles,
+    Self::TestConsole,
+    Self::DeployStep,
+    Self::OwnSteps,
+    Self::Caller,
+    Self::NoPlace,
+  ];
+
+  pub fn words(self) -> &'static str {
+    let said = &LANES.stays;
+
+    match self {
+      Self::AbsolutePath => &said.absolute_path,
+      Self::LocalNeed => &said.local_need,
+      Self::IgnoredFolder => &said.ignored_folder,
+      Self::ResultFiles => &said.result_files,
+      Self::TestConsole => &said.test_console,
+      Self::DeployStep => &said.deploy_step,
+      Self::OwnSteps => &said.own_steps,
+      Self::Caller => &said.caller,
+      Self::NoPlace => &said.no_place,
+    }
+  }
+}
+
+/// Which side such a run runs on, settled once for all, and why a run kept here stays.
 #[derive(Clone, Debug, Default)]
-pub struct Race(Arc<OnceLock<(Side, Instant)>>);
+pub struct Race(Arc<OnceLock<(Side, Instant)>>, Option<StaysKind>);
 
 impl Race {
+  /// The race of a run that stays here for `why`.
+  pub fn kept(why: StaysKind) -> Self {
+    Self(Arc::default(), Some(why))
+  }
+
+  pub fn stays(&self) -> Option<StaysKind> {
+    self.1
+  }
+
   /// Settles the run for `side` where nothing has yet; whether it is that side's.
   pub fn claim(&self, side: Side) -> bool {
     self.0.get_or_init(|| (side, Instant::now())).0 == side
@@ -1112,15 +1187,14 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     checkout: ask.checkout.clone(),
     command: ask.command.clone(),
     asked,
-    since: None,
     pid: me,
     process_start: mark,
     front,
     next,
     short,
-    over: false,
     expected_bytes: expected.and_then(|expected| expected.expected_bytes),
     came: inherited.map(|_| arrived),
+    stays: race.stays(),
     ..TurnEntry::default()
   };
   // The wait goes on until the turn comes; only a gone harness or a gone `placed` ends it, since nobody is left
