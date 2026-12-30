@@ -324,11 +324,13 @@ fn even_placement(dir: &Path, ssh: &Path) -> PlacedMachines {
     data_root: dir.join("data"),
     hook: Hook {
       command: None,
-      time: Duration::from_secs(60),
+      time: PATIENCE,
       repository: None,
       root: None,
     },
     pauses: Vec::new(),
+    ask_within: PATIENCE,
+    grace: PATIENCE,
     let_go: LetGo::default(),
   }])
 }
@@ -482,11 +484,7 @@ impl Both {
 
   // How long the run has stood in this machine's line, over two looks at the placed machine.
   fn waited_here_for_two_looks(&self) -> Duration {
-    until(
-      "waiting here",
-      || !read_queue(&self.here_lock()).waiting.is_empty(),
-      Duration::from_secs(60),
-    );
+    until("waiting here", || !read_queue(&self.here_lock()).waiting.is_empty(), PATIENCE);
 
     let stood = Instant::now();
 
@@ -499,7 +497,7 @@ impl Both {
     for _ in 0..2 {
       let before = self.looked_at();
 
-      until("a look at the placed machine", || self.looked_at() != before, Duration::from_secs(60));
+      until("a look at the placed machine", || self.looked_at() != before, PATIENCE);
     }
   }
 
@@ -617,17 +615,13 @@ fn one_seat_on_the_placed_machine_takes_one_of_two_waiting_runs() {
   let runs = [both.start(&line("a"), "0"), both.start(&line("b"), "0")];
 
   // Both stand here before the seat there frees, so the looks alone hand it out.
-  until(
-    "both waiting here",
-    || read_queue(&both.here_lock()).waiting.len() == 2,
-    Duration::from_secs(60),
-  );
+  until("both waiting here", || read_queue(&both.here_lock()).waiting.len() == 2, PATIENCE);
   drop(far);
-  until("one run there", || both.ran_lines() == 1, Duration::from_secs(60));
+  until("one run there", || both.ran_lines() == 1, PATIENCE);
   both.looks_again();
   assert_eq!(both.ran_lines(), 1);
   drop(here);
-  until("the other here", || both.ran_lines() == 2, Duration::from_secs(60));
+  until("the other here", || both.ran_lines() == 2, PATIENCE);
   std::fs::write(&release, "").unwrap();
 
   let done = runs.map(finished);
@@ -677,7 +671,7 @@ fn a_run_whose_connection_breaks_after_it_went_runs_here_once() {
       .spawn()
       .expect("the binary starts");
 
-  until("the connection broken", || both.dir.join("broke").exists(), Duration::from_secs(60));
+  until("the connection broken", || both.dir.join("broke").exists(), PATIENCE);
   drop(here);
 
   let done = finished(run);
@@ -707,11 +701,7 @@ fn a_run_holding_a_local_file_waits_here_though_the_placed_machine_has_a_seat() 
   let here = holding(&both.here_lock(), Lane::Wide);
   let run = both.start(&both.marking(), "0");
 
-  until(
-    "waiting here",
-    || !read_queue(&both.here_lock()).waiting.is_empty(),
-    Duration::from_secs(60),
-  );
+  until("waiting here", || !read_queue(&both.here_lock()).waiting.is_empty(), PATIENCE);
   assert_eq!(both.looked_at(), None);
   drop(here);
 
@@ -729,11 +719,7 @@ fn a_front_end_build_waits_here_though_the_placed_machine_has_a_seat_and_a_type_
   let here = holding(&both.here_lock(), Lane::Wide);
   let build = both.start(&format!("{}; true || vite build", both.marking()), "0");
 
-  until(
-    "waiting here",
-    || !read_queue(&both.here_lock()).waiting.is_empty(),
-    Duration::from_secs(60),
-  );
+  until("waiting here", || !read_queue(&both.here_lock()).waiting.is_empty(), PATIENCE);
   assert_eq!(both.looked_at(), None);
 
   let check = finished(both.start(&format!("{}; true || tsc", both.marking()), "0"));
@@ -767,7 +753,7 @@ fn a_placed_machine_whose_answer_does_not_read_is_rested_before_it_is_asked_agai
     text.lines().filter_map(|line| line.parse().ok()).collect()
   };
 
-  until("asked twice", || times().len() >= 2, Duration::from_secs(60));
+  until("asked twice", || times().len() >= 2, PATIENCE);
   drop(here);
 
   let done = finished(run);
@@ -1014,12 +1000,8 @@ fn a_command_that_stays_says_why_while_it_waits_and_says_nothing_with_nowhere_to
     let run = with_toolchain(&mut command).spawn().expect("the binary starts");
     let said = || std::fs::read_to_string(&log).unwrap().lines().any(|said| said == line);
 
-    until("the line", said, Duration::from_secs(60));
-    until(
-      "waiting here",
-      || !read_queue(&both.here_lock()).waiting.is_empty(),
-      Duration::from_secs(60),
-    );
+    until("the line", said, PATIENCE);
+    until("waiting here", || !read_queue(&both.here_lock()).waiting.is_empty(), PATIENCE);
     drop(here);
     finished(run);
   };

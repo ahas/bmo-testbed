@@ -13,12 +13,12 @@ struct Endpoint {
 // An endpoint answering `answer` to every run, `{base}` in it standing for its own address, and serving the
 // run's stream as the events given.
 fn endpoint(answer: Value, events: Vec<(&'static str, String)>) -> Endpoint {
-  endpoint_quiet(answer, events, Duration::ZERO)
+  endpoint_quiet(answer, events, None)
 }
 
-// An endpoint as `endpoint` is, whose run's stream stays quiet for `quiet` before its events, as a run there
+// An endpoint as `endpoint` is, whose run's stream stays quiet until the file `until` stands before its events, as a run there
 // whose command writes to its log does.
-fn endpoint_quiet(answer: Value, events: Vec<(&'static str, String)>, quiet: Duration) -> Endpoint {
+fn endpoint_quiet(answer: Value, events: Vec<(&'static str, String)>, until: Option<PathBuf>) -> Endpoint {
   let runtime = tokio::runtime::Builder::new_multi_thread()
     .worker_threads(1)
     .enable_all()
@@ -43,10 +43,15 @@ fn endpoint_quiet(answer: Value, events: Vec<(&'static str, String)>, quiet: Dur
       "/run",
       get(move || {
         let events = events.clone();
+        let until = until.clone();
 
         async move {
-          let quiet = futures_util::stream::once(tokio::time::sleep(quiet))
-            .filter_map(|()| std::future::ready(None::<Result<Event, Infallible>>));
+          let quiet = futures_util::stream::once(async move {
+            while until.as_ref().is_some_and(|file| !file.exists()) {
+              tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+          })
+          .filter_map(|()| std::future::ready(None::<Result<Event, Infallible>>));
 
           Sse::new(
             quiet.chain(futures_util::stream::iter(
@@ -179,18 +184,23 @@ fn a_run_placed_through_the_endpoint_whose_stream_stays_quiet_says_it_still_runs
   let remote = endpoint_quiet(
     bench_answer(dir.path(), &ssh),
     vec![("result", json!({ "line": result, "code": 0 }).to_string())],
-    Duration::from_millis(400),
+    Some(dir.path().join("release")),
   );
 
   install(SSH, &ssh);
   checkout(&repo, "testbed = 0\n");
 
   let place = format!("{}/place", remote.base);
-  let done = ran(
-    testbed(&repo, dir.path(), &["run", "--", "cargo", "test"])
-      .env("BMO_TESTBED_PLACEMENT", &place)
-      .env(STANDING_VARIABLE, "50"),
-  );
+  let run = testbed(&repo, dir.path(), &["run", "--", "cargo", "test"])
+    .env("BMO_TESTBED_PLACEMENT", &place)
+    .env(STANDING_VARIABLE, "50")
+    .spawn()
+    .expect("the binary starts");
+  let done = heard_out(run, "the line saying it still runs there", |heard| {
+    if says_still_running(heard, &place) {
+      std::fs::write(dir.path().join("release"), "").unwrap();
+    }
+  });
 
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert_eq!(done.out, format!("{result}\n"));

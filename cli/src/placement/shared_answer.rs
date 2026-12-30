@@ -12,7 +12,7 @@ use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::Lane;
 use serde::{Deserialize, Serialize};
 
-use super::connection::{SSH_BROKE, ask_within, output, tried};
+use super::connection::{SSH_BROKE, output, tried};
 use super::{FarDisk, MachinePlacement, far_path, said};
 
 /// The directory under the data root the shared answers stand in.
@@ -280,7 +280,7 @@ impl MachinePlacement {
       self.disks_line(),
       far_path(&self.far_built_from_file())
     );
-    let read = tried(&self.pauses, Some(ask_within()), SSH_BROKE, &self.let_go, || {
+    let read = tried(&self.pauses, Some(self.ask_within), SSH_BROKE, &self.let_go, || {
       output(self.ssh().arg(&line), None, &self.let_go)
     });
     // `ssh` ends with 255 of its own where it could not reach the machine; any other end is the machine's answer.

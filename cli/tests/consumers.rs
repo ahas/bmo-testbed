@@ -389,7 +389,7 @@ fn a_failing_step_ends_the_consumer_build_under_way() {
     &dir,
     "n=0; while [ ! -s ../started ] && [ $n -lt 2400 ]; do sleep 0.1; n=$((n+1)); done; exit 3",
     &format!(
-      "fn main() {{\n    std::fs::write({started:?}, std::process::id().to_string()).unwrap();\n    std::thread::sleep(std::time::Duration::from_secs(600));\n    std::fs::write({finished:?}, \"\").unwrap();\n}}\n"
+      "fn main() {{\n    std::fs::write({started:?}, std::process::id().to_string()).unwrap();\n    std::thread::sleep(std::time::Duration::from_secs(240));\n    std::fs::write({finished:?}, \"\").unwrap();\n}}\n"
     ),
   );
   changed(&dir, "used/src/lib.rs", &format!("{POINT}\npub fn added() {{}}\n"));
@@ -554,7 +554,7 @@ fn a_use_named_by_the_consumers_command_ends_what_the_set_has_under_way() {
 
   checkout(
     &slow,
-    "testbed = 0\nname = \"slow\"\n\n[[check.step]]\nid = \"slow-step\"\ncommand = \"sh -c 'sleep 600; touch ../finished'\"\n",
+    "testbed = 0\nname = \"slow\"\n\n[[check.step]]\nid = \"slow-step\"\ncommand = \"sh -c 'sleep 240; touch ../finished'\"\n",
   );
   git(&slow, &["switch", "-q", "-c", "work/1"]);
   write(&slow, "change.txt", "changed\n");

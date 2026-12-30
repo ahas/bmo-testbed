@@ -480,7 +480,7 @@ fn a_call_to_a_machine_that_hangs_comes_back_once_it_is_let_go() {
   machine.let_go = LetGo::when(move || asked.elapsed() > Duration::from_millis(300));
 
   assert!(machine.answers().is_err());
-  assert!(asked.elapsed() < Duration::from_secs(60), "{:?}", asked.elapsed());
+  assert!(asked.elapsed() < crate::stand::PATIENCE, "{:?}", asked.elapsed());
   assert_eq!(machine.state().outage_since, None, "a call let go says nothing of the machine");
 }
 

@@ -16,6 +16,13 @@ use bmo_testbed_core::stop::Stop;
 /// short.
 pub const PAUSE_VARIABLE: &str = "BMO_TESTBED_PLACED_PAUSE_MS";
 
+/// The variable naming, in milliseconds, how long a question of a placed machine is given, over the lanes
+/// policy's; a test sets it long.
+pub const ASK_VARIABLE: &str = "BMO_TESTBED_PLACED_ASK_MS";
+/// The variable naming, in milliseconds, how long the machines still to answer are waited for once one takes a
+/// run, over the lanes policy's.
+pub const GRACE_VARIABLE: &str = "BMO_TESTBED_PLACED_GRACE_MS";
+
 /// The code `ssh` ends with of its own where the connection was refused or broke.
 pub const SSH_BROKE: &[i32] = &[255];
 /// The codes `rsync` ends with where its connection did: `ssh`'s own, and the protocol stream cut.
@@ -43,10 +50,7 @@ pub fn connecting(ssh: &[String]) -> Vec<String> {
 /// The pauses between the tries of a command there: the lanes policy's, each the milliseconds
 /// `BMO_TESTBED_PLACED_PAUSE_MS` names where it names a number.
 pub fn connect_pauses() -> Vec<Duration> {
-  let set = std::env::var(PAUSE_VARIABLE)
-    .ok()
-    .and_then(|given| given.parse().ok())
-    .map(Duration::from_millis);
+  let set = named(PAUSE_VARIABLE);
 
   LANES
     .connection
@@ -56,9 +60,22 @@ pub fn connect_pauses() -> Vec<Duration> {
     .collect()
 }
 
-/// The time the whole question of whether the machine answers is given.
+// The time `variable` names in milliseconds, none where it names no number.
+fn named(variable: &str) -> Option<Duration> {
+  std::env::var(variable)
+    .ok()
+    .and_then(|given| given.parse().ok())
+    .map(Duration::from_millis)
+}
+
+/// The time a question of the machine is given.
 pub fn ask_within() -> Duration {
-  Duration::from_secs(LANES.connection.ask_seconds)
+  named(ASK_VARIABLE).unwrap_or_else(|| Duration::from_secs(LANES.connection.ask_seconds))
+}
+
+/// How long the machines still to answer are waited for once one takes a run.
+pub fn grace() -> Duration {
+  named(GRACE_VARIABLE).unwrap_or_else(|| Duration::from_millis(LANES.connection.survey_grace_milliseconds))
 }
 
 /// Whether a command ended with one of the codes saying its connection broke; one that did not start or ended

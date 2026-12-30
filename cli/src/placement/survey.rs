@@ -69,6 +69,11 @@ impl MachinePlacement {
   }
 }
 
+// The longest a question of any of the machines asked is given.
+fn longest_ask(asked: &[(usize, &MachinePlacement)]) -> Duration {
+  asked.iter().map(|(_, machine)| machine.ask_within).max().unwrap_or_default()
+}
+
 /// The machines asked, each on a thread of its own, until `settled` says no answer still to come can change what
 /// follows from those in hand. Where more than one is asked, it is settled too `survey_grace_milliseconds` after
 /// the first answer that takes a run, and at the latest after `ask_seconds`, the machines silent by then answered
@@ -81,8 +86,7 @@ pub(super) fn survey(
   let mut answers = Answers::new();
   let over = Arc::new(AtomicBool::new(false));
   let timed = asked.len() > 1;
-  let deadline = Instant::now() + Duration::from_secs(LANES.connection.ask_seconds);
-  let grace = Duration::from_millis(LANES.connection.survey_grace_milliseconds);
+  let deadline = Instant::now() + longest_ask(asked);
   let mut graced: Option<Instant> = None;
 
   if settled(&answers) {
@@ -112,8 +116,10 @@ pub(super) fn survey(
 
       match next {
         Ok((at, answer)) => {
-          if matches!(answer, Answered::Free(_)) {
-            graced.get_or_insert_with(|| Instant::now() + grace);
+          if let (Answered::Free(_), Some((_, machine))) =
+            (&answer, asked.iter().find(|(one, _)| *one == at))
+          {
+            graced.get_or_insert_with(|| Instant::now() + machine.grace);
           }
 
           answers.insert(at, answer);
@@ -192,7 +198,7 @@ pub(super) fn surveyed_lacking(
   programs: &[String],
 ) -> BTreeMap<usize, Vec<String>> {
   let over = Arc::new(AtomicBool::new(false));
-  let deadline = Instant::now() + Duration::from_secs(LANES.connection.ask_seconds);
+  let deadline = Instant::now() + longest_ask(asked);
   let mut lacking = BTreeMap::new();
 
   std::thread::scope(|scope| {

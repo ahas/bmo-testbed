@@ -514,7 +514,7 @@ impl PlacedMachines {
       memory: seen.memory,
     };
 
-    if !board.claims(at, fill, pace.head_start, race) {
+    if !board.claims(at, fill, (pace.head_start, machine.grace), race) {
       return None;
     }
 

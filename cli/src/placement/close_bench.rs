@@ -22,6 +22,7 @@ use bmo_testbed_suite::setup::setup_lines;
 
 use crate::own::CALLED_FROM_VARIABLE;
 
+use super::connection::{ask_within, grace};
 use super::{
   BenchFor, LetGo, MachinePlacement, MachineSettings, PLACEMENT_SETTINGS, PlacementSettings, ReadyBench,
   SETUP_ALONE, SharedCopy, Stood, path_from, running_deploy_tree, standing_every, tie,
@@ -140,6 +141,8 @@ impl MachinePlacement {
       hook: machine_hook(data_root, &process_env()),
       // Nothing between this machine and its own shell breaks to be tried again.
       pauses: Vec::new(),
+      ask_within: ask_within(),
+      grace: grace(),
       let_go: LetGo::default(),
     })
   }

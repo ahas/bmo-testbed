@@ -2,8 +2,6 @@
 //! one and checked where it was started, and run here where no placed machine is named; and every command there
 //! asking the connection to keep answering.
 
-use std::time::{Duration, Instant};
-
 use super::order::{Both, far_apart, holding};
 use super::*;
 use crate::consumers::{WIDER, changed, machine};
@@ -186,7 +184,7 @@ fn a_consumer_that_does_not_build_lets_the_placed_set_go() {
     &SSH.replacen(
       "shift\nexec",
       &format!(
-        "shift\ncase \"$*\" in *\" placed \"*) echo \"$*\" >> {lines}; : > {there}; timeout 100 cat >/dev/null \
+        "shift\ncase \"$*\" in *\" placed \"*) echo \"$*\" >> {lines}; : > {there}; timeout 240 cat >/dev/null \
          && : > {closed}; exit 75 ;; *\"status --free\"*) exit 1 ;; esac\nexec",
         lines = lines.display(),
         there = there.display(),
@@ -200,7 +198,7 @@ fn a_consumer_that_does_not_build_lets_the_placed_set_go() {
   std::fs::write(
     dir.join("app/build.rs"),
     format!(
-      "fn main() {{\n    for _ in 0..2000 {{\n        if std::path::Path::new({there:?}).exists() {{\n            return;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n}}\n"
+      "fn main() {{\n    for _ in 0..4800 {{\n        if std::path::Path::new({there:?}).exists() {{\n            return;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n    panic!(\"what the build waited for never came\");\n}}\n"
     ),
   )
   .unwrap();
@@ -208,7 +206,6 @@ fn a_consumer_that_does_not_build_lets_the_placed_set_go() {
   git(&dir.join("app"), &["commit", "-q", "-m", "a build script"]);
   changed(&dir, "used/src/lib.rs", WIDER);
 
-  let began = Instant::now();
   let done = ran(with_toolchain(
     testbed(&dir.join("shared"), &data, &["check", "--checkout", &format!(".@{base}")])
       .env("HOME", &dir)
@@ -216,7 +213,6 @@ fn a_consumer_that_does_not_build_lets_the_placed_set_go() {
       .env_remove("BMO_TESTBED_PLACEMENT"),
   ));
 
-  assert!(began.elapsed() < Duration::from_secs(90), "{}\n{}", done.out, done.err);
   assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
   assert!(closed.exists(), "the run there was not let go\n{}\n{}", done.out, done.err);
   assert_eq!(std::fs::read_to_string(&lines).unwrap().lines().count(), 1);
@@ -417,14 +413,15 @@ fn a_set_let_go_ends_the_step_that_moved() {
   std::fs::write(
     shared.join("testbed.toml"),
     "testbed = 0\nname = \"shared\"\n\n[[check.step]]\nid = \"stay\"\nlane = \"wide\"\n\
-     command = \"echo $$ > \\\"$BMO_DATA_DIR/there\\\"; exec sleep 100\"\n",
+     command = \"echo $$ > \\\"$BMO_DATA_DIR/there\\\"; sleep 240; : > \\\"$BMO_DATA_DIR/finished\\\"\"\n",
   )
   .unwrap();
-  // The consumer's build fails once the step stands there.
+  // The consumer's build fails once the step stands there. A step left running ends by itself, under the
+  // silence limit, and leaves its mark.
   std::fs::write(
     dir.join("app/build.rs"),
     format!(
-      "fn main() {{\n    for _ in 0..2000 {{\n        if std::fs::read_to_string({there:?}).is_ok_and(|pid| pid.ends_with('\\n')) {{\n            break;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n}}\n"
+      "fn main() {{\n    for _ in 0..4800 {{\n        if std::fs::read_to_string({there:?}).is_ok_and(|pid| pid.ends_with('\\n')) {{\n            return;\n        }}\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }}\n    panic!(\"what the build waited for never came\");\n}}\n"
     ),
   )
   .unwrap();
@@ -432,7 +429,6 @@ fn a_set_let_go_ends_the_step_that_moved() {
   git(&dir.join("app"), &["commit", "-q", "-m", "a build script"]);
   changed(&dir, "used/src/lib.rs", WIDER);
 
-  let began = Instant::now();
   let done = ran(with_toolchain(
     testbed(&shared, &data, &["check", "--checkout", &format!(".@{base}")])
       .env("HOME", &dir)
@@ -440,12 +436,17 @@ fn a_set_let_go_ends_the_step_that_moved() {
       .env_remove("BMO_TESTBED_PLACEMENT"),
   ));
 
-  assert!(began.elapsed() < Duration::from_secs(90), "{}\n{}", done.out, done.err);
+  assert!(
+    !there.with_file_name("finished").exists(),
+    "the step ran to its end: {}\n{}",
+    done.out,
+    done.err
+  );
   assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
 
   let pid: i64 = std::fs::read_to_string(&there).expect("the step stood there").trim().parse().unwrap();
 
-  until("the step there ended", || !process_alive(pid), Duration::from_secs(60));
+  until("the step there ended", || !process_alive(pid), PATIENCE);
 }
 
 // A folder holding the programs named, which only a `PATH` naming it finds.

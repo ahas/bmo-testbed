@@ -17,7 +17,7 @@ use bmo_testbed_core::verb::home_of;
 use bmo_testbed_suite::crates::missing_programs;
 
 use super::bench::kept_outside_copy;
-use super::connection::connect_pauses;
+use super::connection::{ask_within, connect_pauses, grace};
 use super::mover::Pace;
 use super::runners::RunnerPlacement;
 use super::survey::{Answers, survey, surveyed_lacking};
@@ -73,6 +73,8 @@ impl PlacedMachines {
         data_root: data_root.to_path_buf(),
         hook: hook(data_root),
         pauses: connect_pauses(),
+        ask_within: ask_within(),
+        grace: grace(),
         let_go: LetGo::default(),
       })
       .collect();

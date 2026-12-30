@@ -22,12 +22,19 @@ fn a_run_on_the_placed_machine_whose_output_does_not_come_back_says_it_still_run
   settle(&dir, &ssh, "stand");
   checkout(&repo, "testbed = 0\n");
 
-  let done = ran(
-    testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", "sleep 0.4"])
-      .env("HOME", &dir)
-      .env_remove("BMO_TESTBED_PLACEMENT")
-      .env(STANDING_VARIABLE, "50"),
-  );
+  let release = dir.join("release");
+  let held = format!("while [ ! -e {} ]; do sleep 0.02; done", release.display());
+  let run = testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", &held])
+    .env("HOME", &dir)
+    .env_remove("BMO_TESTBED_PLACEMENT")
+    .env(STANDING_VARIABLE, "50")
+    .spawn()
+    .expect("the binary starts");
+  let done = heard_out(run, "the line saying it still runs there", |heard| {
+    if says_still_running(heard, "machine-2") {
+      std::fs::write(&release, "").unwrap();
+    }
+  });
 
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert!(says_still_running(&done.err, "machine-2"), "{}", done.err);
@@ -803,7 +810,7 @@ fn a_bench_in_use_is_shared_at_the_same_state_and_left_alone_at_another() {
   .spawn()
   .expect("the binary starts");
 
-  until("the first run there", || started.exists(), Duration::from_secs(60));
+  until("the first run there", || started.exists(), PATIENCE);
 
   std::fs::write(bench.join("testbed.toml"), "testbed = 0\n# as the bench holds it\n").unwrap();
 

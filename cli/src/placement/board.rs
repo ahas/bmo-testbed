@@ -6,7 +6,6 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::placement::Fill;
-use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::Race;
 
@@ -97,8 +96,14 @@ impl Board {
 
   /// Whether the run goes to the machine at `at`, which has room: the others being asked are waited for, for
   /// the survey's grace at the longest, and it goes where none with room is better and none was just gone to.
-  pub(super) fn claims(&self, at: usize, fill: Fill, head_start: Duration, race: &Race) -> bool {
-    let until = Instant::now() + Duration::from_millis(LANES.connection.survey_grace_milliseconds);
+  pub(super) fn claims(
+    &self,
+    at: usize,
+    fill: Fill,
+    (head_start, grace): (Duration, Duration),
+    race: &Race,
+  ) -> bool {
+    let until = Instant::now() + grace;
     let mut states = self.states();
 
     if matches!(states.get(&at), Some(State::Going(_))) {

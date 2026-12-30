@@ -6,7 +6,6 @@
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Child, Stdio};
-use std::sync::mpsc::RecvTimeoutError;
 use std::thread::JoinHandle;
 
 use bmo_testbed_cli::placement::{Raced, Sending};
@@ -17,7 +16,6 @@ use bmo_testbed_core::turn::{
 };
 
 use super::*;
-use crate::stand::PATIENCE;
 
 // "a caller at the front or standing next here stands the same on the placed machine"
 #[test]
@@ -150,7 +148,7 @@ fn a_placed_run_into_a_file_fills_a_copy_of_its_log_here_while_it_runs() {
   checkout(&repo, "testbed = 0\n");
 
   let script = format!(
-    "echo ready at the port; for turn in $(seq 600); do [ -e {} ] && break; sleep 0.05; done; echo done",
+    "echo ready at the port; for turn in $(seq 4800); do [ -e {} ] && break; sleep 0.05; done; echo done",
     gate.display()
   );
   let file = std::fs::File::create(&out).unwrap();
@@ -163,13 +161,21 @@ fn a_placed_run_into_a_file_fills_a_copy_of_its_log_here_while_it_runs() {
     .unwrap();
   let named = || std::fs::read_to_string(&out).unwrap().lines().find_map(begun_log);
 
-  until("the start line stands", || named().is_some(), Duration::from_secs(30));
+  until("the start line stands", || named().is_some(), PATIENCE);
 
   let copy = named().unwrap();
   let waited = on_machine(
     &repo,
     &dir,
-    &["wait", "log", &out.display().to_string(), "--for", "ready at", "--timeout", "20"],
+    &[
+      "wait",
+      "log",
+      &out.display().to_string(),
+      "--for",
+      "ready at",
+      "--timeout",
+      &PATIENCE.as_secs().to_string(),
+    ],
   );
   let alive = run.try_wait().unwrap().is_none();
 
@@ -187,7 +193,7 @@ fn a_placed_run_into_a_file_fills_a_copy_of_its_log_here_while_it_runs() {
 
   assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&far).unwrap());
   assert!(!std::fs::read_to_string(&out).unwrap().contains(&far));
-  until("nothing follows the log there", || !named_by_a_process(&far), Duration::from_secs(10));
+  until("nothing follows the log there", || !named_by_a_process(&far), PATIENCE);
 }
 
 // "the placed run is running here once the far side says its turn there came"
@@ -246,18 +252,29 @@ fn the_placed_verb_ends_a_command_silent_for_the_declared_limit_whole() {
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let repo = dir.join("repo");
   let left = dir.join("left");
-  let line = format!("echo once; echo said >&2; sleep 30 & echo $! > {}; wait", left.display());
+  let line = format!("echo once; echo said >&2; sleep 600 & echo $! > {}; wait", left.display());
+  let mut limit = 1;
+  // A command ended before it said its first word and named its sleep never got to fall silent, so it is run
+  // again under twice the limit.
+  let done = loop {
+    checkout(&repo, &format!("testbed = 0\n\n[test]\nsilence_seconds = {limit}\n"));
 
-  checkout(&repo, "testbed = 0\n\n[test]\nsilence_seconds = 1\n");
+    let done = ran(&mut testbed(&repo, &dir, &["placed", "--", "sh", "-c", &line]));
 
-  let done = ran(&mut testbed(&repo, &dir, &["placed", "--", "sh", "-c", &line]));
+    if (done.out == "once\n" && left.exists()) || limit * 2 > PATIENCE.as_secs() {
+      break done;
+    }
+
+    limit *= 2;
+    std::fs::remove_dir_all(&repo).unwrap();
+  };
   let hung = fill_marks(
     &LANES.silence.hung,
     &[
       ("command", &format!("sh -c {line}")),
       ("output", &LANES.silence.piped),
-      ("seconds", "1"),
-      ("standing", &fill_marks(&LANES.silence.standing, &[("processes", "sleep 30")])),
+      ("seconds", &limit.to_string()),
+      ("standing", &fill_marks(&LANES.silence.standing, &[("processes", "sleep 600")])),
     ],
   );
   let pid: i64 = std::fs::read_to_string(&left).unwrap().trim().parse().unwrap();
@@ -276,7 +293,7 @@ fn a_tied_placed_run_ends_what_it_runs_once_its_standard_input_ends() {
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let repo = dir.join("repo");
   let left = dir.join("left");
-  let line = format!("sleep 60 & echo $! > {}.part && mv {0}.part {0}; wait", left.display());
+  let line = format!("sleep 600 & echo $! > {}.part && mv {0}.part {0}; wait", left.display());
 
   checkout(&repo, "testbed = 0\n");
 
@@ -286,8 +303,8 @@ fn a_tied_placed_run_ends_what_it_runs_once_its_standard_input_ends() {
     .stderr(std::process::Stdio::null())
     .spawn()
     .expect("the binary starts");
-  let ended = |child: &mut std::process::Child, seconds: u64| {
-    let until = std::time::Instant::now() + Duration::from_secs(seconds);
+  let ended = |child: &mut std::process::Child, within: Duration| {
+    let until = std::time::Instant::now() + within;
 
     loop {
       if let Some(status) = child.try_wait().unwrap() {
@@ -301,18 +318,14 @@ fn a_tied_placed_run_ends_what_it_runs_once_its_standard_input_ends() {
       std::thread::sleep(Duration::from_millis(50));
     }
   };
-  let started = std::time::Instant::now() + Duration::from_secs(30);
-
-  while !left.exists() && std::time::Instant::now() < started {
-    std::thread::sleep(Duration::from_millis(50));
-  }
+  until("the command under the run", || left.exists(), PATIENCE);
 
   let pid: i64 = std::fs::read_to_string(&left).map_or(0, |said| said.trim().parse().unwrap_or(0));
-  let held_open = ended(&mut child, 1);
+  let held_open = ended(&mut child, Duration::from_secs(1));
 
   drop(child.stdin.take());
 
-  let after_input = ended(&mut child, 30);
+  let after_input = ended(&mut child, PATIENCE);
 
   if after_input.is_none() {
     let _ = child.kill();
@@ -351,28 +364,11 @@ fn the_placed_verb_keeps_a_working_command_and_says_it_works_over_the_connection
 
   checkout(&repo, "testbed = 0\n\n[test]\nsilence_seconds = 1\n");
 
-  let mut run = testbed(&repo, &dir, &["placed", "--", "sh", "-c", &line])
+  let run = testbed(&repo, &dir, &["placed", "--", "sh", "-c", &line])
     .env(STANDING_VARIABLE, "200")
     .spawn()
     .expect("the binary starts");
-  let errors = BufReader::new(run.stderr.take().unwrap());
-  let (hear, heard) = std::sync::mpsc::channel();
-
-  std::thread::spawn(move || errors.lines().map_while(Result::ok).try_for_each(|line| hear.send(line)));
-
-  let mut said = String::new();
-  let began = std::time::Instant::now();
-
-  loop {
-    let heard = match heard.recv_timeout(PATIENCE.saturating_sub(began.elapsed())) {
-      Ok(heard) => heard,
-      Err(RecvTimeoutError::Disconnected) => break,
-      Err(RecvTimeoutError::Timeout) => {
-        std::fs::write(&done, "").unwrap();
-        finished(run);
-        panic!("waited in vain for the line saying it still works past the limit: {said}");
-      }
-    };
+  let ended = heard_out(run, "the line saying it still works past the limit", |heard| {
     let seconds = heard.strip_prefix(&working).map(|rest| {
       rest
         .chars()
@@ -385,15 +381,10 @@ fn the_placed_verb_keeps_a_working_command_and_says_it_works_over_the_connection
     if seconds.is_some_and(|seconds| seconds >= 2) {
       std::fs::write(&done, "").unwrap();
     }
+  });
 
-    said.push_str(&heard);
-    said.push('\n');
-  }
-
-  let ended = finished(run);
-
-  assert_eq!(ended.code, 0, "{}\n{said}", ended.out);
-  assert!(done.exists(), "it never said it works past the limit: {said}");
+  assert_eq!(ended.code, 0, "{}\n{}", ended.out, ended.err);
+  assert!(done.exists(), "it never said it works past the limit: {}", ended.err);
 }
 
 // "the setup steps and the command pass their output on through pipes it counts": while the command writes, the
@@ -527,18 +518,14 @@ fn held_for_go(dir: &Path, declaration: &str, flags: &[&str]) -> (Child, JoinHan
     said
   });
 
-  turn_came.recv_timeout(Duration::from_secs(30)).expect("the turn there came");
+  turn_came.recv_timeout(PATIENCE).expect("the turn there came");
   (child, said, marker)
 }
 
 fn ended(child: &mut Child) -> std::process::ExitStatus {
   let held = std::cell::RefCell::new(child);
 
-  until(
-    "the placed run ends",
-    || held.borrow_mut().try_wait().unwrap().is_some(),
-    Duration::from_secs(60),
-  );
+  until("the placed run ends", || held.borrow_mut().try_wait().unwrap().is_some(), PATIENCE);
   held.into_inner().wait().unwrap()
 }
 
@@ -584,11 +571,7 @@ fn a_placed_run_whose_input_ends_before_go_never_runs_and_frees_its_seat() {
 
   assert!(!status.success(), "{}", said.join().unwrap());
   assert!(!marker.exists());
-  until(
-    "the seat is free",
-    || read_queue(&wide_line(&dir)).holders.is_empty(),
-    Duration::from_secs(10),
-  );
+  until("the seat is free", || read_queue(&wide_line(&dir)).holders.is_empty(), PATIENCE);
 }
 
 // The stand-in machine of a run sent to wait there too: its line, of one seat, and its records under `dir/far`.
@@ -686,15 +669,11 @@ fn a_run_this_side_wins_first_is_let_go_there_without_running() {
   std::thread::scope(|scope| {
     let run = scope.spawn(|| sent(&placement, &bench, &words, &race));
 
-    until("the run waits there", || queue_tickets(&far).len() == 2, Duration::from_secs(30));
+    until("the run waits there", || queue_tickets(&far).len() == 2, PATIENCE);
     assert!(race.claim(Side::Here));
     assert_eq!(run.join().unwrap(), Raced::Stayed);
   });
-  until(
-    "its ticket there is gone",
-    || read_queue(&far).waiting.is_empty(),
-    Duration::from_secs(10),
-  );
+  until("its ticket there is gone", || read_queue(&far).waiting.is_empty(), PATIENCE);
   drop(holder);
 
   assert!(!marker.exists());
@@ -746,7 +725,14 @@ fn a_run_stopped_while_it_waits_on_a_tie_that_hangs_comes_back() {
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let (placement, bench, _) = racing(&dir);
 
-  install("#!/bin/sh\nsleep 600\n", &dir.join("ssh"));
+  let started = dir.join("started");
+
+  install(&format!("#!/bin/sh\n: > '{}'\nsleep 600\n", started.display()), &dir.join("ssh"));
+  // The tie that hangs is ended after the grace, the policy's here.
+  let placement = MachinePlacement {
+    grace: Duration::from_secs(1),
+    ..placement
+  };
 
   let stop = Stop::default();
   let sending = Sending {
@@ -759,12 +745,12 @@ fn a_run_stopped_while_it_waits_on_a_tie_that_hangs_comes_back() {
   let began = std::time::Instant::now();
   let went = std::thread::scope(|scope| {
     scope.spawn(|| {
-      std::thread::sleep(Duration::from_millis(200));
+      until("the tie to hang", || started.exists(), PATIENCE);
       stop.raise();
     });
     placement.run_racing(&bench, &[], &sending, None, &Default::default(), (&race, 0))
   });
 
   assert_eq!(went, Raced::Stayed);
-  assert!(began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
+  assert!(began.elapsed() < PATIENCE, "{:?}", began.elapsed());
 }

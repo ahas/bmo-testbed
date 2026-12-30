@@ -71,7 +71,7 @@ use bench::{
 };
 pub use close_bench::{Slot, close_here};
 pub use connection::LetGo;
-use connection::{RSYNC_BROKE, SSH_BROKE, again, ask_within, broke_on, connecting, held, output, tried};
+use connection::{RSYNC_BROKE, SSH_BROKE, again, broke_on, connecting, held, output, tried};
 use far_log::{Copying, KeptThere, dropped};
 pub use far_release::{
   DiskState, LiveRelease, MachineState, PLACED_TESTBED_LOCK, Why, running_deploy_tree,
@@ -294,6 +294,10 @@ pub struct MachinePlacement {
   pub hook: Hook,
   /// The pauses between the tries of a command there whose connection is refused or breaks.
   pub pauses: Vec<Duration>,
+  /// How long a question of the machine is given.
+  pub ask_within: Duration,
+  /// How long the machines still to answer are waited for once one takes a run.
+  pub grace: Duration,
   /// Whether the calls there are no longer waited for.
   pub let_go: LetGo,
 }
@@ -380,7 +384,7 @@ impl MachinePlacement {
 
   // Whether the machine takes a command at all, tried again only for as long as that question is given.
   fn probed(&self) -> std::io::Result<Output> {
-    tried(&self.pauses, Some(ask_within()), SSH_BROKE, &self.let_go, || {
+    tried(&self.pauses, Some(self.ask_within), SSH_BROKE, &self.let_go, || {
       output(self.ssh().arg("true"), None, &self.let_go)
     })
   }
@@ -1097,7 +1101,7 @@ impl MachinePlacement {
   ) -> Raced {
     let lines = sending.out.map(|sink| move |line: &[u8]| sink(at, line));
     let out = lines.as_ref().map(|lines| lines as &tie::Lines<'_>);
-    let moving = tie::Moving::new((race, at), self.running_line(bench), out);
+    let moving = tie::Moving::new((race, at), self.running_line(bench), out, self.grace);
     let run = self.run_tied(bench, words, sending.setup, placed, heard, sending.stop, Some(&moving));
 
     if !moving.went() {

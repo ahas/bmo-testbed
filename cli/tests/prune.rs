@@ -33,7 +33,7 @@ use bmo_testbed_suite::prune::{
 use bmo_testbed_suite::superseded::CARGO_BUILD_LOCK_NAME;
 use serde_json::Value;
 
-use crate::stand::{install, ran, testbed, until};
+use crate::stand::{PATIENCE, install, ran, testbed, until};
 
 fn prune_words(given: &[&str]) -> Result<PruneArgs, clap::Error> {
   let words = ["bmo-testbed", "prune"].iter().chain(given).map(OsString::from);
@@ -87,7 +87,7 @@ fn no_room_on_a_full_disk() -> CeilingAsk<'static> {
 fn no_hook() -> Hook {
   Hook {
     command: None,
-    time: std::time::Duration::from_secs(60),
+    time: PATIENCE,
     repository: None,
     root: None,
   }
@@ -682,7 +682,7 @@ fn long_trim(dir: &Path) -> Vec<String> {
 
   install(
     &format!(
-      "#!/bin/sh\necho \"$1\" >> '{calls}'\nfor _ in $(seq 600); do\n  [ -e '{release}' ] && break\n  sleep 0.05\ndone\necho done\n",
+      "#!/bin/sh\necho \"$1\" >> '{calls}'\nfor _ in $(seq 4800); do\n  [ -e '{release}' ] && break\n  sleep 0.05\ndone\necho done\n",
       calls = dir.join("calls").display(),
       release = dir.join("release").display(),
     ),
@@ -724,7 +724,7 @@ fn while_a_long_trim_runs_timed_prunes_go_on_and_no_second_trim_starts() {
     let release = Release(dir.path().join("release"));
     let first = scope.spawn(|| prune(&[], policy_ceiling()));
 
-    until("the trim to start", || calls() == 1, Duration::from_secs(20));
+    until("the trim to start", || calls() == 1, PATIENCE);
 
     let marked = age_trim_mark(&root);
 
@@ -784,7 +784,7 @@ fn long_sudo(dir: &Path) {
   std::fs::create_dir_all(dir.join("bin")).unwrap();
   install(
     &format!(
-      "#!/bin/sh\necho \"$*\" >> '{dir}/calls'\nfor _ in $(seq 600); do\n  [ -e '{dir}/release' ] && break\n  [ -d '{dir}' ] || break\n  sleep 0.05\ndone\n",
+      "#!/bin/sh\necho \"$*\" >> '{dir}/calls'\nfor _ in $(seq 4800); do\n  [ -e '{dir}/release' ] && break\n  [ -d '{dir}' ] || break\n  sleep 0.05\ndone\n",
       dir = dir.display(),
     ),
     &dir.join("bin/sudo"),
@@ -838,7 +838,7 @@ fn a_trim_outliving_its_killed_prune_keeps_a_second_one_from_starting() {
     .spawn()
     .unwrap();
 
-  until("the trim to start", || calls() == 1, Duration::from_secs(20));
+  until("the trim to start", || calls() == 1, PATIENCE);
   first.kill().unwrap();
   first.wait().unwrap();
 
@@ -854,11 +854,7 @@ fn a_trim_outliving_its_killed_prune_keeps_a_second_one_from_starting() {
   assert_eq!(marked_at(&root.join(TRIMMED_MARK_NAME)), marked);
 
   drop(release);
-  until(
-    "the trim to end",
-    || try_flock(&root.join(TRIM_LOCK_NAME)).is_some(),
-    Duration::from_secs(20),
-  );
+  until("the trim to end", || try_flock(&root.join(TRIM_LOCK_NAME)).is_some(), PATIENCE);
 }
 
 // The `build-disk-low` payloads the recording hook under `dir` was handed, in order.

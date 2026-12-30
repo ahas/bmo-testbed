@@ -71,9 +71,11 @@ use bmo_testbed_suite::prune::{
 };
 use futures_util::StreamExt as _;
 use serde_json::{Value, json};
+use std::io::{BufRead as _, BufReader};
+use std::sync::mpsc::RecvTimeoutError;
 
 use crate::stand::{
-  Ran, ReceiverStand, checkout, finished, git, install, ran, testbed, until, with_toolchain,
+  PATIENCE, Ran, ReceiverStand, checkout, finished, git, install, ran, testbed, until, with_toolchain,
 };
 
 // A stand-in `ssh` that runs the line it is handed on this machine, past its options and its destination,
@@ -96,12 +98,49 @@ exec sh -c "$*"
 
 // Whether the error stream says the run still runs on `machine`, at any of the seconds a test's run lasts.
 fn says_still_running(err: &str, machine: &str) -> bool {
-  (0..30).any(|seconds| {
-    err.contains(&fill_marks(
-      &LANES.placed.still_running,
-      &[("machine", machine), ("seconds", &seconds.to_string())],
-    ))
+  let line = fill_marks(&LANES.placed.still_running, &[("machine", machine)]);
+  let (before, after) = line.split_once("{seconds}").unwrap();
+
+  err.lines().any(|said| {
+    said.split_once(before).is_some_and(|(_, rest)| {
+      let tail = rest.trim_start_matches(|one: char| one.is_ascii_digit());
+
+      tail.len() < rest.len() && tail.starts_with(after)
+    })
   })
+}
+
+// The run's end, each line of its standard error handed to `on_line` as it comes. A run not ended once `PATIENCE`
+// has passed is killed and fails its test on `what` was waited for.
+fn heard_out(mut run: std::process::Child, what: &str, mut on_line: impl FnMut(&str)) -> Ran {
+  let errors = BufReader::new(run.stderr.take().unwrap());
+  let (hear, heard) = std::sync::mpsc::channel();
+
+  std::thread::spawn(move || errors.lines().map_while(Result::ok).try_for_each(|line| hear.send(line)));
+
+  let mut said = String::new();
+  let began = std::time::Instant::now();
+
+  loop {
+    match heard.recv_timeout(PATIENCE.saturating_sub(began.elapsed())) {
+      Ok(line) => {
+        on_line(&line);
+        said.push_str(&line);
+        said.push('\n');
+      }
+      Err(RecvTimeoutError::Disconnected) => break,
+      Err(RecvTimeoutError::Timeout) => {
+        let _ = run.kill();
+        finished(run);
+        panic!("waited in vain for {what}: {said}");
+      }
+    }
+  }
+
+  Ran {
+    err: said,
+    ..finished(run)
+  }
 }
 
 // The settings naming this machine as the placed one, reached through the stand-in `ssh`, with the bench
@@ -200,11 +239,13 @@ fn released(dir: &Path, far: Option<&str>, live: Option<&str>) -> MachinePlaceme
     data_root: dir.join("data"),
     hook: Hook {
       command: None,
-      time: Duration::from_secs(60),
+      time: PATIENCE,
       repository: None,
       root: None,
     },
     pauses: Vec::new(),
+    ask_within: PATIENCE,
+    grace: PATIENCE,
     let_go: LetGo::default(),
   }
 }
@@ -307,7 +348,7 @@ fn writing_hook(dir: &Path) -> Hook {
   );
   Hook {
     command: Some(script.to_string_lossy().into_owned()),
-    time: std::time::Duration::from_secs(60),
+    time: PATIENCE,
     repository: None,
     root: None,
   }

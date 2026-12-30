@@ -12,7 +12,6 @@ use crate::consumers::{WIDER, changed, checked, machine, with_step_and_build_scr
 
 // A pace whose head start outlasts the sending of the trees, for a check the order sends there first: under a
 // shorter one this machine's free seat takes it meanwhile.
-const SENT_FIRST_PACE: &str = "5000";
 
 const PASSING: &str = "pub struct Point {\n    pub x: u32,\n}\n\npub fn added() {}\n";
 
@@ -87,7 +86,7 @@ impl Apart {
 
     let mut command = self.check();
 
-    command.env(MOVE_PACE_VARIABLE, SENT_FIRST_PACE);
+    command.env(MOVE_PACE_VARIABLE, PATIENCE.as_millis().to_string());
     command
   }
 
@@ -111,7 +110,7 @@ impl Apart {
           .iter()
           .any(|ticket| ticket.holder.contains(&DEPENDENTS.consumers.holder))
       },
-      Duration::from_secs(60),
+      PATIENCE,
     );
 
     let stood = Instant::now();
@@ -120,7 +119,7 @@ impl Apart {
     for _ in 0..2 {
       let before = asked();
 
-      until("a look at the placed machine", || asked() != before, Duration::from_secs(60));
+      until("a look at the placed machine", || asked() != before, PATIENCE);
     }
 
     let waited = stood.elapsed();
@@ -136,7 +135,7 @@ impl Apart {
             .any(|log| log.file_name().to_string_lossy().starts_with("check-consumers"))
         })
       },
-      Duration::from_secs(120),
+      PATIENCE,
     );
     drop(here);
 
@@ -220,24 +219,24 @@ fn what_passed_on_the_placed_machine_is_kept_here_with_the_turn_it_waited_for() 
 fn a_failing_step_ends_the_consumer_build_on_the_placed_machine() {
   let apart = Apart::new();
   let started = apart.dir.join("started");
+  let finished = apart.dir.join("finished");
 
   with_step_and_build_script(
     &apart.dir,
     &format!(
-      "n=0; while [ ! -s {} ] && [ $n -lt 1200 ]; do sleep 0.1; n=$((n+1)); done; exit 3",
+      "n=0; while [ ! -s {} ] && [ $n -lt 2400 ]; do sleep 0.1; n=$((n+1)); done; exit 3",
       started.display()
     ),
     &format!(
-      "fn main() {{\n    let said = format!(\"{{}} {{}}\", std::process::id(), std::env::current_dir().unwrap().display());\n    std::fs::write({started:?}, said).unwrap();\n    std::thread::sleep(std::time::Duration::from_secs(120));\n}}\n"
+      "fn main() {{\n    let said = format!(\"{{}} {{}}\", std::process::id(), std::env::current_dir().unwrap().display());\n    std::fs::write({started:?}, said).unwrap();\n    std::thread::sleep(std::time::Duration::from_secs(240));\n    std::fs::write({finished:?}, \"\").unwrap();\n}}\n"
     ),
   );
   changed(&apart.dir, "used/src/lib.rs", PASSING);
   // Seats there for the set's own steps and the consumers' build at once.
   let mut command = apart.sent_first(8, "");
-  let began = Instant::now();
   let done = ran(command.env(SEATS_VARIABLE, "4"));
 
-  assert!(began.elapsed() < Duration::from_secs(100), "{}\n{}", done.out, done.err);
+  assert!(!finished.exists(), "the consumer's build ran to its end: {}\n{}", done.out, done.err);
   assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
   assert!(done.out.contains("own-step"), "{}", done.out);
   assert!(!done.out.contains("check FAILED: app"), "{}", done.out);
@@ -246,11 +245,7 @@ fn a_failing_step_ends_the_consumer_build_on_the_placed_machine() {
   let (build, within) = said.split_once(' ').unwrap();
 
   assert!(Path::new(within).starts_with(apart.dir.join("far-data")), "{within}\n{}", done.err);
-  until(
-    "the build there ended",
-    || !process_alive(build.parse().unwrap()),
-    Duration::from_secs(30),
-  );
+  until("the build there ended", || !process_alive(build.parse().unwrap()), PATIENCE);
 }
 
 #[test]
@@ -357,10 +352,10 @@ fn a_consumer_check_is_built_on_whichever_of_two_placed_machines_frees_first() {
         .iter()
         .any(|ticket| ticket.holder.contains(&DEPENDENTS.consumers.holder))
     },
-    Duration::from_secs(60),
+    PATIENCE,
   );
   drop(third);
-  until("the check ended on the third", || apart.built_on("machine-3"), Duration::from_secs(120));
+  until("the check ended on the third", || apart.built_on("machine-3"), PATIENCE);
   drop(here);
 
   let done = finished(run);
@@ -387,13 +382,13 @@ fn a_consumer_check_whose_machine_breaks_under_it_ends_once_on_the_other() {
   let here = holding(&apart.dir.join("data/testbed.lock"), Lane::Wide);
   let run = apart
     .check()
-    .env(MOVE_PACE_VARIABLE, SENT_FIRST_PACE)
+    .env(MOVE_PACE_VARIABLE, PATIENCE.as_millis().to_string())
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::piped())
     .spawn()
     .unwrap();
 
-  until("the check ended on the third", || apart.built_on("machine-3"), Duration::from_secs(180));
+  until("the check ended on the third", || apart.built_on("machine-3"), PATIENCE);
   drop(here);
 
   let done = finished(run);

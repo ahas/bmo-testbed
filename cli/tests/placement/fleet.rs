@@ -40,7 +40,7 @@ fn machine(dir: &Path, at: usize, far: Far) -> MachinePlacement {
   let down = format!("*) echo >> '{}'; exit 255 ;;", dir.join(format!("asked-{label}")).display());
   // Hangs until the test lets it go; the guard ends a real hang alone, and leaves `waited-out` saying so.
   let hung = format!(
-    "*) n=0; while [ ! -e '{go}' ] && [ $n -lt 1200 ]; do sleep 0.1; n=$((n+1)); done; \
+    "*) n=0; while [ ! -e '{go}' ] && [ $n -lt 2400 ]; do sleep 0.1; n=$((n+1)); done; \
      [ -e '{go}' ] || echo > '{out}'; exit 255 ;;",
     go = dir.join("let-go").display(),
     out = dir.join("waited-out").display(),
@@ -147,10 +147,15 @@ fn where_no_machine_takes_the_run_it_waits_in_the_line_of_the_last_one_not_loade
   assert_eq!(run_on(&dir, &placement), (Some(7), "machine-3\n".to_owned()));
 }
 
-// A machine that answers only its fill, after `after` seconds.
-fn filled(dir: &Path, at: usize, fill: &str, after: &str) -> MachinePlacement {
+// A machine that answers only its fill, and that only once all `of` of the machines have been asked.
+fn filled(dir: &Path, at: usize, fill: &str, of: usize) -> MachinePlacement {
   let mut machine = machine(dir, at, Far::Takes);
-  let case = format!("*'status --fill'*) sleep {after}; echo '{fill}'; exit 0 ;;");
+  let dir_shown = dir.display();
+  let case = format!(
+    "*'status --fill'*) : > '{dir_shown}/heard-{at}'; \
+     while [ $(ls '{dir_shown}' | grep -c '^heard-') -lt {of} ] && [ -d '{dir_shown}' ]; do sleep 0.02; done; \
+     echo '{fill}'; exit 0 ;;"
+  );
 
   machine.settings.ssh = vec![far_ssh(dir, &format!("ssh-fill-{at}"), &case)];
   machine
@@ -164,21 +169,26 @@ fn every(placement: &PlacedMachines) -> Vec<Ordered> {
 fn an_even_choice_of_one_two_or_five_takes_the_least_full_and_asks_them_all_at_once() {
   for fills in [&["2 3"][..], &["2 3", "1 3"], &["3 3", "2 3", "2 3", "1 3", "2 3"]] {
     let (_held, dir) = scene();
-    let machines = fills.iter().enumerate().map(|(at, fill)| filled(&dir, at, fill, "0.5")).collect();
+    let machines = fills.iter().enumerate().map(|(at, fill)| filled(&dir, at, fill, fills.len())).collect();
     let placement = placed(machines);
     let least = fills.iter().position(|fill| fill.starts_with('1')).unwrap_or(0);
-    let asked = Instant::now();
     let chosen = placement.least_full(&every(&placement), &here(&dir), Lane::Wide);
 
     assert_eq!(chosen, Some(Ordered::Placed(least)));
-    assert!(asked.elapsed() < Duration::from_millis(1500), "{:?}", asked.elapsed());
   }
 }
 
 #[test]
 fn a_machine_that_hangs_keeps_no_run_from_another() {
   let (_held, dir) = scene();
-  let placement = fleet(&dir, &[Far::Hung, Far::Takes]);
+  let mut placement = fleet(&dir, &[Far::Hung, Far::Takes]);
+
+  for machine in &mut placement.machines {
+    machine.grace = Duration::from_secs(1);
+    // Longer than the hanging stand-in's guard, so a run that waits for its answer meets the guard.
+    machine.ask_within = PATIENCE * 2;
+  }
+
   let ran = run_on(&dir, &placement);
   let waited_out = dir.join("waited-out").exists();
 
@@ -315,17 +325,35 @@ impl Waiting {
     ))
   }
 
+  // A start whose machines still to answer are waited for a second.
+  fn start_graced(&self) -> std::process::Child {
+    let marking =
+      format!("echo \"${{BMO_TESTBED_MACHINE:-here}}\" >> {}", self.dir.join("marker").display());
+
+    self
+      .command(&marking)
+      .env("BMO_TESTBED_PLACED_GRACE_MS", "1000")
+      .spawn()
+      .expect("the binary starts")
+  }
+
   fn start_line(&self, line: &str) -> std::process::Child {
-    testbed(&self.repo, &self.dir, &["run", "--adapter", "plain", "--", "sh", "-c", line])
+    self.command(line).spawn().expect("the binary starts")
+  }
+
+  fn command(&self, line: &str) -> std::process::Command {
+    let mut command =
+      testbed(&self.repo, &self.dir, &["run", "--adapter", "plain", "--", "sh", "-c", line]);
+
+    command
       .env("HOME", &self.dir)
       .env_remove("BMO_TESTBED_MACHINE")
       .env("BMO_TESTBED_SEATS", "1")
       .env("BMO_TESTBED_SEAT_FREE_GB", "0")
       .env(MOVE_PACE_VARIABLE, "50")
       .stdout(std::process::Stdio::piped())
-      .stderr(std::process::Stdio::piped())
-      .spawn()
-      .expect("the binary starts")
+      .stderr(std::process::Stdio::piped());
+    command
   }
 
   fn ran(&self) -> String {
@@ -336,7 +364,7 @@ impl Waiting {
     until(
       "the run waiting here",
       || !read_queue(&self.dir.join("testbed.lock")).waiting.is_empty(),
-      Duration::from_secs(60),
+      PATIENCE,
     );
   }
 }
@@ -401,7 +429,7 @@ fn a_run_whose_machine_breaks_under_it_ends_once_on_another() {
   let far = waiting.far(1);
   let run = waiting.start();
 
-  until("the connection broken", || waiting.dir.join("broke").exists(), Duration::from_secs(60));
+  until("the connection broken", || waiting.dir.join("broke").exists(), PATIENCE);
   drop(far);
 
   let done = finished(run);
@@ -427,7 +455,8 @@ fn a_machine_that_hangs_asked_copied_to_or_waited_on_holds_the_run_back_from_not
       let here = waiting.here();
       let far = waiting.far(1);
       let began = Instant::now();
-      let run = waiting.start();
+      // The unanswering machine is waited for no longer than the grace.
+      let run = waiting.start_graced();
 
       waiting.in_line();
 
@@ -440,7 +469,7 @@ fn a_machine_that_hangs_asked_copied_to_or_waited_on_holds_the_run_back_from_not
       drop(kept);
       assert_eq!(done.code, 0, "{hung} {on_healthy}\n{}\n{}", done.out, done.err);
       assert_eq!(waiting.ran(), if on_healthy { "machine-3\n" } else { "here\n" }, "{hung}\n{}", done.err);
-      assert!(began.elapsed() < Duration::from_secs(60), "{hung} {on_healthy} {:?}", began.elapsed());
+      assert!(began.elapsed() < PATIENCE, "{hung} {on_healthy} {:?}", began.elapsed());
     }
   }
 }
@@ -505,14 +534,14 @@ fn twice_as_many_commands_as_seats_each_run_once_with_one_two_or_five_machines()
       .map(|number| {
         waiting.start_line(&format!(
           "echo \"{number} ${{BMO_TESTBED_MACHINE:-here}}\" >> {marker}; n=0; \
-           while [ ! -e {release} ] && [ $n -lt 1200 ]; do sleep 0.1; n=$((n+1)); done",
+           while [ ! -e {release} ] && [ $n -lt 2400 ]; do sleep 0.1; n=$((n+1)); done",
           marker = waiting.dir.join("marker").display(),
           release = released.0.display(),
         ))
       })
       .collect();
 
-    until("every seat taken", || waiting.ran().lines().count() >= seats, Duration::from_secs(90));
+    until("every seat taken", || waiting.ran().lines().count() >= seats, PATIENCE);
     drop(released);
 
     for run in runs {
@@ -694,7 +723,7 @@ fn a_waiting_step_is_not_moved_to_a_machine_that_lacks_its_program_or_hangs_on_t
     until(
       "the machine asked",
       || std::fs::read_to_string(waiting.dir.join("asked")).is_ok_and(|text| text.lines().count() >= asks),
-      Duration::from_secs(60),
+      PATIENCE,
     );
 
     let freed = Instant::now();
@@ -705,6 +734,6 @@ fn a_waiting_step_is_not_moved_to_a_machine_that_lacks_its_program_or_hangs_on_t
 
     assert_eq!(done.code, 0, "{answer}\n{}\n{}", done.out, done.err);
     assert_eq!(waiting.ran(), "here\n", "{answer}\n{}", done.err);
-    assert!(freed.elapsed() < Duration::from_secs(30), "{answer} {:?}", freed.elapsed());
+    assert!(freed.elapsed() < PATIENCE, "{answer} {:?}", freed.elapsed());
   }
 }

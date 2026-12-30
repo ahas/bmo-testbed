@@ -32,11 +32,18 @@ pub(super) struct Moving<'a> {
   kept_back: Mutex<Option<KeptBack>>,
   // What takes the standard output in place of this process's.
   out: Option<&'a Lines<'a>>,
+  // How long a tie of a run that never went is given to end on its own.
+  grace: Duration,
 }
 
 impl<'a> Moving<'a> {
   /// `opening` is the line saying the run is there, the first passed on.
-  pub(super) fn new((race, at): (&'a Race, usize), opening: String, out: Option<&'a Lines<'a>>) -> Self {
+  pub(super) fn new(
+    (race, at): (&'a Race, usize),
+    opening: String,
+    out: Option<&'a Lines<'a>>,
+    grace: Duration,
+  ) -> Self {
     Self {
       race,
       side: Side::There(at),
@@ -45,6 +52,7 @@ impl<'a> Moving<'a> {
       told: AtomicBool::new(false),
       kept_back: Mutex::new(Some(vec![(false, format!("{opening}\n").into_bytes())])),
       out,
+      grace,
     }
   }
 
@@ -163,8 +171,8 @@ pub(super) fn waited_moving(
   drop(tie);
 
   // A run that never went was never told to go, so a tie that hangs is ended rather than waited for.
-  if moving.is_some_and(|moving| !moving.went()) {
-    let until = Instant::now() + Duration::from_millis(LANES.connection.survey_grace_milliseconds);
+  if let Some(moving) = moving.filter(|moving| !moving.went()) {
+    let until = Instant::now() + moving.grace;
 
     while child.try_wait()?.is_none() {
       if Instant::now() >= until {
