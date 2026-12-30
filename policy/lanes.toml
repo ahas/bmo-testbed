@@ -116,10 +116,11 @@ kept_percent = 80
 # kept turns ended within `days` say how long a command takes and how fast a machine is, so a machine that grew
 # slower or faster is seen, and one not run on for that long counts as usual again; a command counts towards a
 # machine's pace once it has `least_runs` reused runs there. A change check placed whole, over one checkout or
-# several, keeps its times under `check_command` or `set_command`.
+# several, keeps its times under `check_command` or `set_command`. The paces are settled in `pace_rounds` rounds.
 [choice]
 days = 7
 least_runs = 3
+pace_rounds = 8
 check_command = "change check"
 set_command = "change check over checkouts"
 

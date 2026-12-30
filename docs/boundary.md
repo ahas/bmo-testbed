@@ -1873,11 +1873,12 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   from nothing, that stays unknown: the run says nothing of a machine's pace nor of a run that builds, and its
   seconds count only for a run of its command that makes no build. A run the machine failed, killed, hung, cut
   off or not run, is not kept. A machine's pace is the median, over the commands two or more machines have run
-  often enough, of its usual reused seconds against the median of theirs, the median of an even number being
-  halfway between its two middle ones; a machine with no such record counts as 1. Only turns ended within the
-  lane policy's days are read, so a machine that grew slower or faster is seen. A machine found slow still gets
-  the runs the others have no seat for, and once its turns are older than that it counts as usual again and is
-  tried anew.
+  often enough, of its usual reused seconds against the command's typical seconds, the median of theirs each
+  divided by its machine's pace; paces and typical seconds are settled together in the lane policy's rounds, and
+  the middle pace counts as 1, as does a machine with no such record. The median of an even number is halfway
+  between its two middle ones. Only turns ended within the lane policy's days are read, so a machine that grew
+  slower or faster is seen. A machine found slow still gets the runs the others have no seat for, and once its
+  turns are older than that it counts as usual again and is tried anew.
 - **A run choosing between places says why on one line of its standard error:** the place, and that it is
   expected to end soonest there with the seconds, beside the next best place and its seconds, stands least
   full, comes first in the order, or is the line to wait in.

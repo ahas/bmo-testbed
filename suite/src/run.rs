@@ -521,6 +521,17 @@ pub fn run_saying(repo: &Repository, ask: &SuiteAsk, heard: &(dyn Fn(&str) + Syn
 
 // What a selected run keeps of the change, its lines said; none where the whole suite runs instead: a path
 // nothing says the reach of, or crates that cannot be read where no package says what reaches them.
+/// The name a suite over the change since `since` takes its turn under: the selected run's where the change
+/// narrows it, else the whole run's.
+pub fn turn_name(repo: &Repository, since: Option<&str>) -> &'static str {
+  let narrowed = since.is_some_and(|since| {
+    matches!(changed_paths(&repo.root, since), Ok(ChangedPaths::Paths(changed))
+      if selection_of(repo, &changed, since, &|_| {}).is_some())
+  });
+
+  if narrowed { &SUITE.run.selected } else { &SUITE.run.whole }
+}
+
 fn selection_of(
   repo: &Repository,
   changed: &[String],

@@ -127,3 +127,16 @@ fn a_pace_is_read_from_every_command_two_machines_ran() {
 
   assert!(expected.seconds(None, true) < expected.seconds(Some("other"), true));
 }
+
+#[test]
+fn a_pace_holds_across_commands_that_different_machines_ran() {
+  let mut commands = command(&[(Some("fast"), 10.0), (Some("middle"), 40.0)], &[]);
+
+  commands.push((false, [reused(Some("middle"), 40.0), reused(Some("slow"), 50.0)].concat()));
+
+  let expected = Expected::of(&commands, false, NOW).unwrap();
+  let seconds = |machine| expected.seconds(Some(machine), true);
+
+  assert!(seconds("fast") < seconds("middle"));
+  assert!(seconds("middle") < seconds("slow"));
+}

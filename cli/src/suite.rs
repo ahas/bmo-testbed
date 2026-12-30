@@ -26,7 +26,7 @@ use bmo_testbed_suite::log::{
   failed_files_of, failed_tests_of, failures_of, standing_text, tally_of, unstarted_of, verdict_of,
 };
 use bmo_testbed_suite::once_more::run_judged;
-use bmo_testbed_suite::run::{SuiteAsk, SuiteWords, ask_of, run, verdict_line};
+use bmo_testbed_suite::run::{SuiteAsk, SuiteWords, ask_of, run, turn_name, verdict_line};
 use bmo_testbed_suite::template::{TemplateVerb, template as template_on};
 use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 use bmo_testbed_suite::workspace::git_lines;
@@ -103,7 +103,7 @@ pub fn suite(args: SuiteArgs) -> u8 {
       programs: &[],
       cwd: std::env::current_dir().unwrap_or_default(),
       env: &env,
-      turn: Some(if args.since.is_some() { &SUITE.run.selected } else { &SUITE.run.whole }),
+      turn: Some(turn_name(&repo, args.since.as_deref())),
       invocation: None,
       begun: None,
       build: build.as_deref(),

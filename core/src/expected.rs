@@ -91,36 +91,49 @@ fn machines_of(runs: &[TurnRun], since: i64) -> Machines<'_> {
 }
 
 // Each machine's pace: over the commands two or more machines have run often enough, the median of its reused
-// seconds against the median of theirs.
+// seconds against the command's typical ones at pace 1. A command's typical time reads the paces found so far, so
+// the rounds bring machines that ran different commands onto one scale; the middle machine then counts as 1.
 fn paces(commands: &[(bool, Machines<'_>)]) -> BTreeMap<Option<String>, f64> {
-  let mut ratios: BTreeMap<Option<String>, Vec<f64>> = BTreeMap::new();
+  let shared: Vec<Vec<(Option<&str>, f64)>> = commands
+    .iter()
+    .map(|(_, machines)| {
+      machines
+        .iter()
+        .filter(|(_, times)| times.reused.len() >= LANES.choice.least_runs)
+        .filter_map(|(machine, times)| {
+          median(times.reused.clone()).map(|seconds| (*machine, seconds.max(LEAST_SECONDS)))
+        })
+        .collect::<Vec<_>>()
+    })
+    .filter(|usual| usual.len() >= 2)
+    .collect();
+  let mut pace: BTreeMap<Option<&str>, f64> = BTreeMap::new();
 
-  for (_, machines) in commands {
-    let usual: Vec<(Option<&str>, f64)> = machines
-      .iter()
-      .filter(|(_, times)| times.reused.len() >= LANES.choice.least_runs)
-      .filter_map(|(machine, times)| median(times.reused.clone()).map(|seconds| (*machine, seconds)))
+  for _ in 0..LANES.choice.pace_rounds {
+    let mut ratios: BTreeMap<Option<&str>, Vec<f64>> = BTreeMap::new();
+
+    for usual in &shared {
+      let at_pace_one = usual
+        .iter()
+        .map(|(machine, seconds)| seconds / pace.get(machine).copied().unwrap_or(1.0));
+      let Some(typical) = median(at_pace_one.collect()) else { continue };
+
+      for (machine, seconds) in usual {
+        ratios.entry(*machine).or_default().push(seconds / typical);
+      }
+    }
+
+    pace = ratios
+      .into_iter()
+      .filter_map(|(machine, ratios)| median(ratios).map(|pace| (machine, pace)))
       .collect();
-
-    if usual.len() < 2 {
-      continue;
-    }
-
-    let Some(typical) = median(usual.iter().map(|(_, seconds)| *seconds).collect()) else {
-      continue;
-    };
-
-    for (machine, seconds) in usual {
-      ratios
-        .entry(machine.map(str::to_owned))
-        .or_default()
-        .push(seconds / typical.max(LEAST_SECONDS));
-    }
   }
 
-  ratios
+  let middle = median(pace.values().copied().collect()).unwrap_or(1.0);
+
+  pace
     .into_iter()
-    .filter_map(|(machine, ratios)| median(ratios).map(|pace| (machine, pace)))
+    .map(|(machine, pace)| (machine.map(str::to_owned), pace / middle))
     .collect()
 }
 
