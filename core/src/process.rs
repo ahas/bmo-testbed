@@ -103,6 +103,9 @@ pub fn end_run(placed: Option<i64>, tied: Option<&TiedMark>) {
   let mut found: HashMap<i64, String> = HashMap::new();
 
   loop {
+    // Before the walk: the processes below a number taken up anew are not this run's.
+    found.retain(|pid, mark| process_mark(*pid).as_ref() == Some(mark));
+
     let killing = std::time::Instant::now() >= kill_at;
     // Kept across the looks: a process whose parent has ended is below nothing this run can still name.
     let mut roots: Vec<i64> = found.keys().copied().collect();
@@ -119,8 +122,6 @@ pub fn end_run(placed: Option<i64>, tied: Option<&TiedMark>) {
       .filter(|pid| *pid != own && !found.contains_key(pid))
       .filter_map(|pid| Some((pid, process_mark(pid)?)))
       .collect();
-
-    found.retain(|pid, mark| process_mark(*pid).as_ref() == Some(mark));
 
     for (pid, mark) in new {
       if found.insert(pid, mark).is_none() && !killing {
