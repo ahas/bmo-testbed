@@ -281,11 +281,15 @@ impl Placement for KeptHere {
 /// Whether a run goes where it stands whatever a placement would answer: one started inside a turn its
 /// caller holds, one on a placed machine, and one inside a deployment's or a whole run's unit.
 pub fn runs_here(env: &Env) -> bool {
-  [HELD_VARIABLE, DEPLOY_UNIT_VARIABLE, PLACED_VARIABLE].iter().any(|name| {
-    env
-      .get(*name)
-      .is_some_and(|value| !value.is_empty() && !(*name == PLACED_VARIABLE && value == PLACED_HERE))
-  })
+  let set = |name: &str| env.get(name).filter(|value| !value.is_empty());
+  let placed = set(PLACED_VARIABLE);
+
+  // `PLACED_HERE` says a run's work may move, one started in a deployment's unit too.
+  set(HELD_VARIABLE).is_some()
+    || match placed {
+      Some(value) => value != PLACED_HERE,
+      None => set(DEPLOY_UNIT_VARIABLE).is_some(),
+    }
 }
 
 /// Whether the caller's own `PLACED_VARIABLE` keeps a run here: set on the machine the run was started on,

@@ -17,6 +17,7 @@ use bmo_testbed_core::declaration::{QuickCheck, Repository, Test, glob_matches};
 use bmo_testbed_core::file_runs::TimeReport;
 use bmo_testbed_core::languages::{LANGUAGES, TestProgress, failures_of_log, tally_of_log};
 use bmo_testbed_core::logs::{logs_dir, run_stamp};
+use bmo_testbed_core::placement::{PLACED_HERE, PLACED_VARIABLE};
 use bmo_testbed_core::policy::declaration::DECLARATION;
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -48,8 +49,8 @@ use crate::project_build::step_environment;
 use crate::run::{browser_file, file_groups, limit_words, script_runner};
 use crate::selection::{ChangedPaths, Layout, changed_paths, tracked_paths};
 use crate::static_check::{
-  CheckStep, LeftOut, TimedRun, quick_check, quick_check_with_language, run_fenced, spawn_step_apart,
-  spawn_step_until, static_steps_within, unread_declaration,
+  CheckStep, LeftOut, TimedRun, quick_check, quick_check_with_language, run_fenced, spawn_step,
+  spawn_step_apart, spawn_step_until, static_steps_within, unread_declaration,
 };
 use crate::test_server::test_postgres;
 use crate::test_targets::TargetTests;
@@ -1818,6 +1819,34 @@ pub fn run_standing(
 /// The variable naming the suite's own database server, whose address is each machine's own.
 pub const DATABASE_VARIABLE: &str = "BMO_TEST_POSTGRES";
 
+// A Cargo build the Cargo verb places by itself, which a `step` around it would hold a second seat for.
+fn places_itself(step: &CheckStep) -> bool {
+  step.heavy && step.command.starts_with(&cargo_verb_line(&[] as &[&str]))
+}
+
+/// A static check's step as the `step` verb of `testbed`, told its work may be placed though a unit started it,
+/// one naming no lane in the narrow one; the testbed's own quick checks run here.
+pub fn spawn_placed_step(testbed: &Path, root: &Path, step: &CheckStep) -> TimedRun {
+  let mut env = step.env.clone();
+
+  env.push((PLACED_VARIABLE.to_owned(), PLACED_HERE.to_owned()));
+
+  if step.id == DeployStep::Quick.name() || places_itself(step) {
+    return spawn_step(
+      root,
+      &CheckStep {
+        env,
+        ..step.clone()
+      },
+    );
+  }
+
+  let line: Vec<String> = std::iter::once(testbed.to_string_lossy().into_owned())
+    .chain(step_words(step, &step.id, step.lane.unwrap_or(Lane::Narrow)))
+    .collect();
+  spawn_step_apart(root, &line, &env, &Stop::default(), step.heard.as_deref())
+}
+
 /// The words of the `step` verb, after the binary's, running `command` as the step `name` in `lane`: a database
 /// server's address is left out and asked for where it runs.
 pub fn step_words(step: &CheckStep, name: &str, lane: Lane) -> Vec<String> {
@@ -1858,8 +1887,8 @@ pub fn step_words(step: &CheckStep, name: &str, lane: Lane) -> Vec<String> {
 /// machine too where the order names it.
 pub fn run_step_apart(testbed: &Path, root: &Path, step: &Step, every_step: bool, stop: &Stop) -> TimedRun {
   // A step that names no lane goes apart, in the narrow one, where every step does, the testbed's own quick
-  // checks excepted, or this machine lacks a program of it.
-  let every_step = every_step && step.step.id != DeployStep::Quick.name();
+  // checks and the Cargo builds excepted, or this machine lacks a program of it.
+  let every_step = every_step && step.step.id != DeployStep::Quick.name() && !places_itself(&step.step);
   let elsewhere =
     || (every_step || !missing_programs(&step.step.programs).is_empty()).then_some(Lane::Narrow);
   let lane = if step.tests { Some(Lane::Wide) } else { step.step.lane.or_else(elsewhere) };

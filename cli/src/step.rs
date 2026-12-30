@@ -52,8 +52,10 @@ pub fn step(args: StepArgs) -> u8 {
   let place = (!runs_here(&env)).then(|| placement_of(&env, &root));
   let mut sent = step.clone();
 
-  // A runner has a testbed of its own under this name, so running ours names no path of this machine.
-  if place.as_ref().is_some_and(|place| place.sends_to_runners())
+  // A runner has a testbed of its own under this name, and so has a placed machine on the search path of its
+  // run, so running ours names no path of this machine; a placed machine is relied on for it only where this
+  // machine is left out.
+  if place.as_ref().is_some_and(|place| place.sends_to_runners() || place.sends_every_step())
     && let Some(first) = sent.command.first_mut()
     && *first == running_testbed().to_string_lossy()
   {

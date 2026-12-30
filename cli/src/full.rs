@@ -14,6 +14,7 @@ use std::process::Stdio;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::main_branch::MainBranch;
+use bmo_testbed_core::placement::{PLACED_HERE, PLACED_VARIABLE};
 use bmo_testbed_core::policy::daily::DAILY;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::queue::{LockWait, now_ms, take_lock};
@@ -28,15 +29,18 @@ use bmo_testbed_deploy::release::beside;
 use bmo_testbed_deploy::run::{run_quiet, stamp_for_name, words};
 use bmo_testbed_deploy::tree::short;
 use bmo_testbed_deploy::unit::{DeployUnitStart, deploy_unit_of_process, start_deploy_unit, this_again};
+use bmo_testbed_suite::check::spawn_placed_step;
 use bmo_testbed_suite::crates::{owning_crate, workspace_crates};
 use bmo_testbed_suite::fence::SUITE_SLICE;
 use bmo_testbed_suite::log::{failed_files_of, unstarted_of, verdict_of};
+use bmo_testbed_suite::own_binary::running_testbed;
 use bmo_testbed_suite::setup::setup_lines;
 use bmo_testbed_suite::static_check::{Fell, check_steps, run_static_check, spawn_step};
 use bmo_testbed_suite::workspace::{owning_package, workspace_declarations};
 use chrono::{DateTime, Days, NaiveTime, TimeZone};
 use serde_json::json;
 
+use crate::placement_of;
 use crate::suite::repository;
 use crate::words::FullArgs;
 
@@ -447,6 +451,11 @@ impl Machine {
     }
   }
 
+  // Whether the tree's runs are placed though a unit started them: the placement leaves this machine out.
+  fn sends_off(&self) -> bool {
+    placement_of(&process_env(), &self.tree).sends_every_step()
+  }
+
   // The tree's own declaration, which its setup, its static check and its units are read from.
   fn tree_repository(&self) -> Result<Repository, String> {
     Repository::read(&self.tree).map_err(|refusal| refusal.to_string())
@@ -517,11 +526,16 @@ impl FullHands for Machine {
       }
     };
 
+    let testbed = self.sends_off().then(running_testbed);
+
     run_static_check(
       &self.tree,
       &check_steps(&repo, None),
       &mut |text| self.append(text),
-      &spawn_step,
+      &|root, step| match &testbed {
+        Some(testbed) => spawn_placed_step(testbed, root, step),
+        None => spawn_step(root, step),
+      },
       &mut |_| {},
     )
   }
@@ -531,11 +545,15 @@ impl FullHands for Machine {
 
     line.extend(only.iter().cloned());
 
-    let done = std::process::Command::new(&line[0])
-      .args(&line[1..])
-      .current_dir(&self.tree)
-      .stdin(Stdio::null())
-      .output();
+    let mut command = std::process::Command::new(&line[0]);
+
+    command.args(&line[1..]).current_dir(&self.tree).stdin(Stdio::null());
+
+    if self.sends_off() {
+      command.env(PLACED_VARIABLE, PLACED_HERE);
+    }
+
+    let done = command.output();
     let (code, output) = match done {
       Ok(done) => (
         done.status.code().unwrap_or(1),

@@ -4,7 +4,8 @@
 
 use std::path::Path;
 
-use crate::stand::{checkout, ran, testbed};
+use crate::placement::leaving_here_out;
+use crate::stand::{checkout, git, ran, testbed};
 
 fn declaration(name: &str, upstream: &str) -> String {
   format!("testbed = 0\nname = \"{name}\"\nupstreams = [\"{upstream}\"]\n")
@@ -66,4 +67,47 @@ fn the_verb_runs_each_consumers_suite_with_the_run_flag() {
   assert_eq!(done.code, 0, "stdout: {}\nstderr: {}", done.out, done.err);
   assert!(done.out.contains("passed"), "{}", done.out);
   assert!(done.err.contains("suite:"), "{}", done.err);
+}
+
+// An order without this machine sends each consumer's suite off it, in a deployment's unit too, and a suite that
+// failed is told apart from one that did not run.
+#[test]
+fn an_order_without_this_machine_sends_each_consumers_suite() {
+  let dir = tempfile::tempdir().unwrap();
+  let upstream = dir.path().join("upstream");
+  let data = dir.path().join("data");
+  let bun = "\n[test]\nlanguages = [\"bun\"]\n";
+  let lacking = "\n[test]\nlanguages = [\"bun\"]\nprograms = [\"sample-program\"]\n";
+
+  leaving_here_out(&data);
+  checkout(&upstream, "testbed = 0\nname = \"shared\"\n");
+
+  for (name, table, body, code, says) in [
+    ("passing", bun, "1", 0, "passed  passing"),
+    ("failing", bun, "2", 1, "failed  failing"),
+    ("unstarted", lacking, "1", 75, "not run  unstarted"),
+  ] {
+    let consumer = dir.path().join(name);
+    let test = format!(
+      "import {{ expect, test }} from \"bun:test\";\ntest(\"one\", () => expect(1).toBe({body}));\n"
+    );
+
+    checkout(&consumer, &format!("{}{table}", declaration(name, "shared")));
+    std::fs::write(consumer.join("one.test.ts"), test).unwrap();
+    git(&consumer, &["add", "."]);
+    git(&consumer, &["commit", "-q", "-m", "a test"]);
+
+    let at = registry(dir.path(), &consumer);
+    let mut command = testbed(&upstream, &data, &["dependents", "--run"]);
+
+    command.env("BMO_TESTBED_CHECKOUTS", &at).env("BMO_DEPLOY_UNIT", "bmo-deploy-1-1");
+    let done = ran(&mut command);
+
+    assert_eq!(done.code, code, "{name}\n{}\n{}", done.out, done.err);
+    assert!(done.out.contains(says), "{name}\n{}", done.out);
+  }
+
+  let sent = std::fs::read_to_string(data.join("lines")).unwrap();
+
+  assert!(sent.contains(" suite"), "{sent}");
 }

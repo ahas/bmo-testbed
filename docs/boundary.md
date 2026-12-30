@@ -239,7 +239,8 @@ bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [-
   naming a lane, started by the check at the checkout's top where its heavy steps may move (「Placement」), and
   a step naming a program this machine lacks, in the narrow lane where it names none. Where the order leaves
   this machine out, every declared step is started so, one naming no lane in the narrow one; the testbed's
-  own quick checks are not.
+  own quick checks are not, nor a Cargo build, which the Cargo verb places. A step running this testbed by
+  its path is sent naming `bmo-testbed`, which the other machine's run finds on its search path.
 - It runs the command in the folder `--dir` names as the check runs a step (`docs/checks.md`, 「The change
   check」): in the turn asked under `--name`, in a fence of its own, watched for silence, and run again after
   an out-of-memory kill where `--retry-out-of-memory` asks. Its output is this verb's, printed once it ends,
@@ -1469,7 +1470,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_PLACED_GRACE_MS` | every run that may be placed | How long the machines still to answer are waited for once one takes a run, and a tie to a run that never went is given to end, in milliseconds, over the lane policy's `survey_grace_milliseconds`; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_COMPILE_CACHE_WAIT_MS` | `compile-cache` | A cap on each of its waits, in milliseconds, over the compile cache policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_TELL_RUNS` | `check --checkout`, `step` | Set for a run whose caller takes its steps and long tests off its standard error: a close's bench run has it in its environment, and a `step` is handed it as `--env`, which its command never sees. The testbed's own |
-| `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`, and a run finding it is never placed again, and its `status` asks no placed machine; `here` in a close's bench of this machine where a set's heavy steps move, and a run finding that may still move (「The close's benches」). Set by a caller, it keeps the run here, which says so (「Placement」) |
+| `BMO_TESTBED_PLACED` | the turn, `placed` | Set by `placed` for the run it starts: `1`, and a run finding it is never placed again, and its `status` asks no placed machine; `here` in a close's bench of this machine where a set's heavy steps move, and, where the order leaves this machine out, set by a whole run, a nightly round and `dependents --run` for the suites and steps they start; a run finding `here` may still move, one in a deployment's unit too (「The close's benches」, 「Placement」). Set by a caller, it keeps the run here, which says so (「Placement」) |
 | `BMO_TESTBED_MOVE_PACE_MS` | a run that waits on several machines | How long it waits before it looks at a placed machine, unless that machine's `after_seconds` is named, and between two looks, in milliseconds, a quarter of the head start and a twelfth of the rest after a failed try, over the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_GO` | the turn | Set by `placed --go` for the run it starts: the file standing once the caller says go, until which a turn holds its seat. Set empty for that run's setup, whose turns neither say they came nor wait |
 | `BMO_TESTBED_TIED` | the turn, `placed` | Set by `placed --tied` for the setup steps and the command it starts: its process number, the machine's mark for that process and its data root. A process carrying it is part of that run, and a turn finding its `placed` gone is not taken: the wait in line and the wait for the go end, exit 75. What still carries the mark of a gone `placed` is ended by a waiter's notice or the timed prune (`docs/testbed.md`, 「A holder that dies lets go」) |
@@ -1492,7 +1493,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_NIGHTLY_AT` | `nightly` | The time of day the nightly round is due at, `HH:MM` on the machine's clock, over the one the machine's testbed environment file names; anything else means the policy's, 03:00 |
 | `BMO_DEPLOY_DIR` | every process of a release | The release a process reads; handed on to what it starts. `deploy` never takes its deploy tree from it |
 | `BMO_TESTBED_CALLED_FROM` | every verb a checkout runs its own of | Set by the hand-over to a checkout's own binary: the directory the words were given in, which a path among them is read from |
-| `BMO_DEPLOY_UNIT` | `deploy`, `full`, `nightly` | Set inside a deployment's, a whole run's or a nightly round's unit: its name. A run finding it runs where it is |
+| `BMO_DEPLOY_UNIT` | `deploy`, `full`, `nightly` | Set inside a deployment's, a whole run's or a nightly round's unit: its name. A run finding it runs where it is, unless `BMO_TESTBED_PLACED` is `here` |
 | `BMO_DEPLOY_PROGRESS` | `deploy` | Another progress record file |
 | `BMO_UNIT` | `deploy` | Another `bot` service unit name, for a rehearsal |
 | `BMO_BACKUP_DIR` | `deploy`, `backups` | Another backup directory, over the declaration's |
@@ -1917,7 +1918,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   work — its gate and its Cargo release build — goes to a placed machine the settings name
   (`docs/deploy.md`, 「Where a deployment runs」), the release build coming back here only where a binary
   built there asks for a newer C library than this machine's; anything else a deployment's unit
-  runs stays where it is.
+  runs stays where it is. Where the order leaves this machine out, a whole run's and a
+  nightly round's static steps and suites, and the suites `dependents --run` starts, are placed all the
+  same: each is started with `BMO_TESTBED_PLACED=here`.
 - **A run whose environment sets a variable its checkout's declaration names in `[runner]
   local_variables` is never placed,** said on a line naming the variable. A placed run carries none of
   the caller's environment but its place in the line, and what such a variable names, a server on this

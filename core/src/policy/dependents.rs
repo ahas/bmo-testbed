@@ -14,6 +14,7 @@ pub struct LineWords {
   pub running: String,
   pub pass: String,
   pub fail: String,
+  pub fail_above: String,
   pub unstarted: String,
   pub passed_all: String,
   pub failed_some: String,

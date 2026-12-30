@@ -420,6 +420,12 @@
     and a second meeting it is refused.
   - The main branch is the one the declaration's `[check] main` names, its head read as
     `docs/declaration.md`, 「The main branch's head」, says, the remote asked first.
+  - **Where the placement order leaves this machine out** (`docs/boundary.md`, 「The placed machine」), the
+    static check's steps and the suite are placed as other runs are, though the run stands in a unit; the
+    quick checks and the checkout's setup run here. A nightly round's suites are placed the same way.
+  - **A suite that ran on another machine is written in this machine's record,** with the commit and tree it
+    was sent at and no log, so `passed --commit` and the next round read it. One no place started is not
+    written.
 - **Where it runs:** never in its caller's process. Called from anywhere but its own unit, it starts a
   transient unit, `bmo-full-suite-<stamp>` in `bmo-suite.slice`, and ends.
 - **When:** whenever the consumer's scheduler starts it. A run writes its start time into `started`
@@ -521,7 +527,9 @@
   does not follow a consumer's own consumers.
 - **With `--run`** it then runs each consumer's suite through the suite runner above, from that consumer's
   root, one repository at a time in the wide lane, each with the consumer's own declaration, log and test run.
-  A consumer whose suite fails does not stop the ones after it.
+  A consumer whose suite fails does not stop the ones after it. Where the placement order leaves this
+  machine out, each consumer's suite is the `suite` verb started in its root and placed as other runs are, in
+  a deployment's unit too.
 - **Exit codes:** 0 where every consumer passed, or there is none; 1 where any consumer's suite failed; 75
   where none failed but a consumer's suite did not run; 2 where the registry or a consumer's
   declaration does not read. The consumers are refused before any suite starts.

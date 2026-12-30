@@ -222,12 +222,17 @@ pub fn suite_record(data_root: &Path, repo: &Repository, command: String) -> Sui
   SuiteRecord {
     log_dir: data_root.join("testbed"),
     command,
-    witness: Arc::new(Recorded {
-      data_root: data_root.to_path_buf(),
-      kind: TestRunKind::Suite,
-      repository_name: Some(repo.name()),
-      set: None,
-    }),
+    witness: Arc::new(suite_witness(data_root, repo)),
+  }
+}
+
+/// What writes a suite run of the repository in this machine's record.
+pub fn suite_witness(data_root: &Path, repo: &Repository) -> Recorded {
+  Recorded {
+    data_root: data_root.to_path_buf(),
+    kind: TestRunKind::Suite,
+    repository_name: Some(repo.name()),
+    set: None,
   }
 }
 

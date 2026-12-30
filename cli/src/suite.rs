@@ -16,8 +16,10 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
-use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, Race, process_env};
+use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
+use bmo_testbed_core::witness::RunBegun;
 use bmo_testbed_deploy::deployment::iso;
 use bmo_testbed_deploy::tree::short;
 use bmo_testbed_record::Record;
@@ -35,7 +37,7 @@ use serde_json::json;
 
 use crate::own::{called_from, run_own};
 use crate::placement_of;
-use crate::recorded::{command_run, part_times, suite_record};
+use crate::recorded::{Standing, command_run, part_times, suite_record, suite_witness};
 use crate::said::Said;
 use crate::wait::state_words;
 use crate::words::{
@@ -99,11 +101,15 @@ pub fn suite(args: SuiteArgs) -> u8 {
     here(&Race::default());
   } else {
     let build = built::whole_build(&repo.root, &env);
+    let placement = placement_of(&env, &repo.root);
+    // Named where this machine is left out, so a walk no place has them for ends rather than waits.
+    let programs: &[String] =
+      if placement.sends_every_step() { &repo.declaration.test.programs } else { &[] };
     let place = PlaceAsk {
       command: &command,
       adapter: None,
       lane: Lane::Wide,
-      programs: &[],
+      programs,
       cwd: std::env::current_dir().unwrap_or_default(),
       env: &env,
       turn: Some(turn_name(&repo, args.since.as_deref())),
@@ -112,7 +118,17 @@ pub fn suite(args: SuiteArgs) -> u8 {
       build: build.as_deref(),
     };
 
-    if let Some(there) = placement_of(&env, &repo.root).place_moving(&place, &mut here) {
+    // Read before the run is sent, since the checkout may move while it runs.
+    let kept = placement.sends_every_step().then(|| (Standing::read(&repo.root), now_ms()));
+
+    if let Some(there) = placement.place_moving(&place, &mut here) {
+      // A run no place started is no run of the suite: written, it would hide an earlier pass of the commit.
+      let started = there.code != NOT_RUN_EXIT_CODE || there.ran_seconds > 0.0;
+
+      if let Some((stood, started_at)) = kept.filter(|_| started) {
+        keep_sent(&repo, &ask, &env, stood, started_at, there.code);
+      }
+
       if args.json {
         println!(
           "{}",
@@ -141,6 +157,21 @@ pub fn suite(args: SuiteArgs) -> u8 {
   }
 
   ended.code
+}
+
+// A suite that ended elsewhere written in this machine's record, where `passed` and the nightly round read it.
+fn keep_sent(repo: &Repository, ask: &SuiteAsk, env: &Env, stood: Standing, started_at: i64, code: u8) {
+  let command = ask.record.as_ref().map_or("", |record| record.command.as_str());
+  let run = RunBegun {
+    command,
+    checkout: &repo.root,
+    log: Path::new(""),
+    started_at,
+    env,
+    whole: ask.since.is_none() && ask.picked.is_empty() && ask.extra.is_empty(),
+  };
+
+  suite_witness(&data_root(), repo).ended_elsewhere(&run, stood, code);
 }
 
 /// `passed`: the passed run of the repository's whole suite, where `--check` says of its change check over

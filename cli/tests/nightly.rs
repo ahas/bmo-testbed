@@ -20,7 +20,8 @@ use bmo_testbed_suite::set::read_set;
 use chrono::{NaiveTime, TimeZone};
 use serde_json::Value;
 
-use crate::stand::{Ran, checkout, git, install, ran, testbed};
+use crate::placement::leaving_here_out;
+use crate::stand::{Ran, checkout, git, install, ran, testbed, with_toolchain};
 
 fn member(name: &str) -> Member {
   Member {
@@ -470,6 +471,90 @@ test("fails", () => {
   expect(1).toBe(2);
 });
 "#;
+
+// An order without this machine sends a round's suites off it, inside its unit too, and records them here.
+#[test]
+fn a_round_of_an_order_without_this_machine_records_what_ran_elsewhere() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+  let passing = dir.path().join("passing");
+  let failing = dir.path().join("failing");
+
+  leaving_here_out(&data);
+  checkout(&passing, &bun("passing"));
+  checkout(&failing, &bun("failing"));
+  std::fs::write(failing.join("broken.test.ts"), FAILING).unwrap();
+  git(&failing, &["add", "."]);
+  git(&failing, &["commit", "-q", "-m", "a failing test"]);
+
+  let registry = dir.path().join("checkouts.toml");
+
+  std::fs::write(
+    &registry,
+    format!("checkouts = [\"{}\", \"{}\"]\n", passing.display(), failing.display()),
+  )
+  .unwrap();
+
+  let (hook, _) = hook(dir.path());
+  let round = nightly(dir.path(), &data, &registry, &hook, &[]);
+
+  assert_eq!(round.code, 1, "{}", round.err);
+
+  let sent = std::fs::read_to_string(data.join("lines")).unwrap();
+
+  assert!(sent.contains(" suite"), "{sent}");
+
+  let again = nightly(dir.path(), &data, &registry, &hook, &["--dry-run"]);
+  let would_run = |name: &str, root: &Path| {
+    fill_marks(
+      &NIGHTLY.run.would_run,
+      &[("name", name), ("commit", &git(root, &["rev-parse", "HEAD"])[..12])],
+    )
+  };
+
+  assert!(!again.err.contains(&would_run("passing", &passing)), "{}", again.err);
+  assert!(again.err.contains(&would_run("failing", &failing)), "{}", again.err);
+}
+
+// The daily whole run's static check leaves this machine too, a Cargo build through the Cargo verb alone.
+#[test]
+fn a_whole_run_of_an_order_without_this_machine_sends_its_static_steps() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path().join("data");
+  let repo = dir.path().join("repo");
+
+  leaving_here_out(&data);
+  std::fs::create_dir_all(repo.join("src")).unwrap();
+  std::fs::write(
+    repo.join("Cargo.toml"),
+    "[package]\nname = \"small\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+  )
+  .unwrap();
+  std::fs::write(
+    repo.join("Cargo.lock"),
+    "version = 3\n\n[[package]]\nname = \"small\"\nversion = \"0.0.0\"\n",
+  )
+  .unwrap();
+  std::fs::write(repo.join("src/lib.rs"), "//! A small crate.\n").unwrap();
+  std::fs::write(repo.join(".gitignore"), "target\n").unwrap();
+  checkout(
+    &repo,
+    "testbed = 0\nname = \"repo\"\n\n[[check.step]]\nid = \"mark\"\ncommand = \"true\"\n",
+  );
+
+  let done = ran(with_toolchain(
+    testbed(&repo, &data, &["full"])
+      .env("BMO_DEPLOY_UNIT", unit_name(1))
+      .env("BMO_CARGO_TARGET_DIR", dir.path().join("target")),
+  ));
+  let sent = std::fs::read_to_string(data.join("lines")).unwrap_or_default();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(sent.contains("--name=mark"), "{sent}\n{}", done.err);
+  assert!(sent.contains("--name=cargo format"), "{sent}\n{}", done.err);
+  assert!(sent.contains("cargo clippy"), "{sent}");
+  assert!(!sent.contains("--name=cargo lint"), "{sent}");
+}
 
 // "over the machine's registry, a head already passed is skipped, the rest run in a tree of their own, a whole
 // pass is recorded so `passed --commit` answers it, and the failures are told in one event"

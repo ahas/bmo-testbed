@@ -172,6 +172,28 @@ fn settle(dir: &Path, ssh: &Path, destination: &str) {
   .unwrap();
 }
 
+// The settings of `data` leaving this machine out: the stand-in machine alone, with a data root of its own, and
+// waited for. Each line sent there is written to `lines` under `data`.
+pub(crate) fn leaving_here_out(data: &Path) {
+  let ssh = data.join("ssh");
+  let far = data.join("far-data");
+  let exports = format!(
+    "unset BMO_TESTBED_PLACED; printf '%s\\n' \"$*\" >> {lines}\nexport BMO_DATA_DIR={far} XDG_RUNTIME_DIR={far} \
+     BMO_TESTBED_LOCK={far}/testbed.lock\nexec sh -c",
+    lines = data.join("lines").display(),
+    far = far.display(),
+  );
+
+  std::fs::create_dir_all(data).unwrap();
+  install(&SSH.replace("exec sh -c", &exports), &ssh);
+  settle(data, &ssh, "stand");
+
+  let file = data.join("env/placement.toml");
+  let text = std::fs::read_to_string(&file).unwrap();
+
+  std::fs::write(&file, format!("{text}order = [\"machine-2\"]\nlast_resort = \"wait\"\n")).unwrap();
+}
+
 // The settings of `settle` naming the placed machine alone in the order, so a run is that machine's, never
 // waited for here too.
 fn settle_there(dir: &Path, ssh: &Path) {

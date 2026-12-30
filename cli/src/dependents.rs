@@ -4,7 +4,10 @@
 //! landed change's consumers instead (`consumers`), and with `--build` it builds a consumer check another
 //! machine planned (`consumers_there`).
 
+use std::process::Stdio;
+
 use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::placement::{PLACED_HERE, PLACED_VARIABLE};
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::stop::Stop;
@@ -12,12 +15,14 @@ use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_suite::consumers::Changed;
 use bmo_testbed_suite::dependents::{FaultKind, consumers, registry_path};
+use bmo_testbed_suite::own_binary::running_testbed;
 use bmo_testbed_suite::run::{SuiteAsk, run};
 
 use crate::check::{checkout_word, read_checkouts};
 use crate::consumers::{ConsumerAsk, mend_consumers};
 use crate::consumers_there;
 use crate::own::called_from;
+use crate::placement_of;
 use crate::recorded::suite_record;
 use crate::words::{BINARY, DependentsArgs};
 
@@ -99,6 +104,38 @@ fn locks(words: &[String]) -> u8 {
   ended.code
 }
 
+// What a consumer's suite came to, its log where the run here kept one.
+struct SuiteCame {
+  code: u8,
+  log: Option<String>,
+}
+
+impl SuiteCame {
+  // The suite run as the `suite` verb in the consumer's checkout, told its work may be placed though a unit
+  // started it; its lines go to standard error, and it writes its own record.
+  fn from_placed(consumer: &Repository) -> Self {
+    let status = std::process::Command::new(running_testbed())
+      .arg("suite")
+      .current_dir(&consumer.root)
+      .env(PLACED_VARIABLE, PLACED_HERE)
+      .stdin(Stdio::null())
+      .stdout(std::io::stderr())
+      .status();
+    let code = status.map_or_else(
+      |why| {
+        eprintln!("{why}");
+        Some(NOT_RUN_EXIT_CODE)
+      },
+      |status| status.code().and_then(|code| u8::try_from(code).ok()),
+    );
+
+    Self {
+      code: code.unwrap_or(1),
+      log: None,
+    }
+  }
+}
+
 /// The verb's work in `repo`, so a deployment's gate asks the same one without reading the checkout again.
 pub fn ended(repo: &Repository, run_suites: bool) -> DependentsEnded {
   let said = &DEPENDENTS.lines;
@@ -173,11 +210,21 @@ pub fn ended(repo: &Repository, run_suites: bool) -> DependentsEnded {
       fill_marks(&said.running, &[("name", &name), ("root", &consumer.root.to_string_lossy())])
     );
 
-    let ask = SuiteAsk {
-      record: Some(suite_record(&root, consumer, format!("{BINARY} dependents --run"))),
-      ..SuiteAsk::default()
+    // A placement leaving this machine out takes the consumer's suite off it.
+    let ended = if placement_of(&env, &consumer.root).sends_every_step() {
+      SuiteCame::from_placed(consumer)
+    } else {
+      let ask = SuiteAsk {
+        record: Some(suite_record(&root, consumer, format!("{BINARY} dependents --run"))),
+        ..SuiteAsk::default()
+      };
+      let ended = run(consumer, &ask);
+
+      SuiteCame {
+        code: ended.code,
+        log: Some(ended.log.map_or_else(String::new, |log| log.to_string_lossy().into_owned())),
+      }
     };
-    let ended = run(consumer, &ask);
 
     if ended.code == 0 {
       println!("{}", fill_marks(&said.pass, &[("name", &name)]));
@@ -186,12 +233,14 @@ pub fn ended(repo: &Repository, run_suites: bool) -> DependentsEnded {
       println!("{}", fill_marks(&said.unstarted, &[("name", &name), ("code", &ended.code.to_string())]));
     } else {
       failed += 1;
-      let log = ended.log.as_ref().map_or_else(String::new, |log| log.to_string_lossy().into_owned());
+      let code = ended.code.to_string();
+      let marks = [("name", name.as_str()), ("code", &code)];
+      let line = match &ended.log {
+        Some(log) => fill_marks(&said.fail, &[marks[0], marks[1], ("log", log)]),
+        None => fill_marks(&said.fail_above, &marks),
+      };
 
-      println!(
-        "{}",
-        fill_marks(&said.fail, &[("name", &name), ("code", &ended.code.to_string()), ("log", &log)])
-      );
+      println!("{line}");
     }
   }
 
