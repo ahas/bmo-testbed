@@ -298,6 +298,17 @@ impl PlacedMachines {
     let free_there = read.iter().any(|(fill, ordered)| *ordered != Ordered::Here && fill.free());
     let here_passed = free_there && here.is_some_and(|(_, loaded)| loaded);
 
+    // Placed by when it ends, a run no place takes now joins no other machine's line while it can stand here
+    // and take whichever seat frees first.
+    if self.balance == Balance::Soonest && here.is_some() && !read.iter().any(|(fill, _)| fill.free()) {
+      let waits = Choice {
+        place: Ordered::Here,
+        why: Reason::Waits,
+      };
+
+      return (Some(waits), answers);
+    }
+
     let least = read
       .into_iter()
       .filter(|(_, ordered)| !(here_passed && *ordered == Ordered::Here))
@@ -347,14 +358,13 @@ impl PlacedMachines {
   // The work sent down `order` as `send` sends it to one machine, told whether that one takes it though every
   // seat is held, and whether another place that answers is left to go to; the code it ended with there, or none
   // where it stays here. A machine that does not take it is left out, with those found loaded or not reached, and
-  // the choice made again. Where `unsent` and no line here stands to look from, a run placed by when it ends is
+  // the choice made again. Where no line here stands to look from, a run or set placed by when it ends is
   // sent to no full machine's line: it asks again until a seat frees, a machine left out gone to again once it
   // has rested.
   fn walked(
     &self,
     order: &[Ordered],
     ask: &PlaceAsk<'_>,
-    unsent: bool,
     send: impl Fn(&MachinePlacement, bool, bool, Option<bool>) -> Option<u8>,
   ) -> Option<u8> {
     let here_too = order.contains(&Ordered::Here);
@@ -362,7 +372,7 @@ impl PlacedMachines {
     let expected = self.expected(ask);
     let mut left = PlacementSettings::machines_of(order);
     let mut choosing = Choosing::among(order);
-    let waits_unsent = unsent && self.balance == Balance::Soonest && !here_too && left.len() > 1;
+    let waits_unsent = self.balance == Balance::Soonest && !here_too && left.len() > 1;
     let mut waiting = Waiting::default();
     // Since when a machine has been left out of a waiting run.
     let mut passed: Option<Instant> = None;
@@ -632,7 +642,7 @@ impl PlacedMachines {
           machine.placed_timed(ask, last, another, holds)
         };
 
-        if let Some(code) = self.walked(&left, ask, true, send) {
+        if let Some(code) = self.walked(&left, ask, send) {
           return Some(code);
         }
 
@@ -736,21 +746,20 @@ impl Placement for PlacedMachines {
       return None;
     }
 
-    self.walked(&self.order, ask, true, |machine, last, another, holds| {
+    self.walked(&self.order, ask, |machine, last, another, holds| {
       machine.placed_timed(ask, last, another, holds)
     })
   }
 
-  /// The set walks `combined_order` as a run walks `order`: by default the placed machines alone, so the set
-  /// waits in the last one's line, which only a machine loaded past its share turns away.
+  /// The set walks `combined_order` as a run walks `order`: by default the placed machines alone, so a set
+  /// placed by when it ends waits for the first of two or more to free, and any other waits in the last one's
+  /// line, which only a machine loaded past its share turns away.
   fn place_set(&self, ask: &SetAsk<'_>) -> Option<u8> {
     // Checked here, where each heavy step waits on both on its own.
     if self.moves_set() {
       return None;
     }
 
-    self.walked(&self.combined_order, &ask.run, false, |machine, last, _, _| {
-      machine.placed_set(ask, last)
-    })
+    self.walked(&self.combined_order, &ask.run, |machine, last, _, _| machine.placed_set(ask, last))
   }
 }

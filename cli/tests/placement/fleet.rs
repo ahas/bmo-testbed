@@ -255,6 +255,22 @@ fn with_no_line_here_a_run_whose_freed_seat_was_taken_still_goes_to_that_machine
 }
 
 #[test]
+fn with_no_seat_free_anywhere_a_run_joins_no_other_machines_line_while_it_can_stand_here() {
+  let (_held, dir) = scene();
+  let mut placement = fleet(&dir, &[Far::Full]);
+
+  placement.balance = Balance::Soonest;
+  placement.order = vec![Ordered::Placed(0), Ordered::Here];
+
+  let _here = holding(&dir.join("here.lock"), Lane::Wide);
+  let mut env = here(&dir);
+
+  env.insert("BMO_TESTBED_SEATS".to_owned(), "1".to_owned());
+
+  assert_eq!(run_in(&dir, &placement, &env, None), (None, String::new()));
+}
+
+#[test]
 fn a_holder_short_of_disk_passes_the_run_to_another_machine_once() {
   let (_held, dir) = scene();
   let mut placement = fleet(&dir, &[Far::Takes, Far::HoldsLowDisk]);

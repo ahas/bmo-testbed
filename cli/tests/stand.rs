@@ -7,6 +7,8 @@ use std::os::fd::{AsRawFd as _, FromRawFd as _};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// How long a wait on a condition goes before its test fails, saying what it waited for.
@@ -81,14 +83,58 @@ pub fn testbed(dir: &Path, data: &Path, args: &[&str]) -> Command {
 }
 
 /// A started run waited out.
-pub fn finished(run: Child) -> Ran {
-  let done = run.wait_with_output().expect("the binary ends");
+pub fn finished(mut run: Child) -> Ran {
+  drop(run.stdin.take());
+
+  let out = drained(run.stdout.take());
+  let err = drained(run.stderr.take());
+  let began = Instant::now();
+  let status = loop {
+    if let Some(status) = run.try_wait().expect("the binary ends") {
+      break status;
+    }
+
+    if began.elapsed() >= PATIENCE {
+      let _ = run.kill();
+      let _ = run.wait();
+
+      panic!(
+        "the run never ended:\n{}\n{}",
+        String::from_utf8_lossy(&out.0.lock().unwrap()),
+        String::from_utf8_lossy(&err.0.lock().unwrap())
+      );
+    }
+
+    std::thread::sleep(Duration::from_millis(20));
+  };
+  let said = |(bytes, reader): Drained| {
+    reader.join().expect("the output reads");
+    String::from_utf8_lossy(&bytes.lock().unwrap()).into_owned()
+  };
 
   Ran {
-    code: done.status.code().unwrap_or(-1),
-    out: String::from_utf8_lossy(&done.stdout).into_owned(),
-    err: String::from_utf8_lossy(&done.stderr).into_owned(),
+    code: status.code().unwrap_or(-1),
+    out: said(out),
+    err: said(err),
   }
+}
+
+type Drained = (Arc<Mutex<Vec<u8>>>, JoinHandle<()>);
+
+// The pipe read as it is written, so what was said stands even for a run that is ended.
+fn drained(pipe: Option<impl std::io::Read + Send + 'static>) -> Drained {
+  let bytes = Arc::new(Mutex::new(Vec::new()));
+  let into = Arc::clone(&bytes);
+  let reader = std::thread::spawn(move || {
+    let Some(mut pipe) = pipe else { return };
+    let mut read = [0_u8; 4096];
+
+    while let Ok(length @ 1..) = pipe.read(&mut read) {
+      into.lock().unwrap().extend_from_slice(&read[..length]);
+    }
+  });
+
+  (bytes, reader)
 }
 
 /// The number of a process that has ended, as a harness that has gone.

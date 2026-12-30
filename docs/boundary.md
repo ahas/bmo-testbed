@@ -1860,10 +1860,12 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   placed as with `even`. A Cargo verb's command, a suite and a change check of a Rust workspace ask each
   machine, in the same `status --fill`, whether the checkout's build of their kind stands there; this machine
   reads its own (「`status`」).
+- **Where the order names `local` and no place has a seat free, a run placed by `soonest` stands in this
+  machine's line,** looking on as below, and joins no other machine's line.
 - **Where the order does not name `local` and holds two machines or more, a run placed by `soonest` that
   finds no seat free on any stands in no machine's line:** it asks them again at the mover's pace, saying every
   half minute that it waits, and is placed as above once one has a seat. A machine that did not take it is gone
-  to again once it has rested as a mover's failed try rests. A set waits in a machine's line.
+  to again once it has rested as a mover's failed try rests. A set walking `combined_order` waits the same way.
 - **What says how long is the turns kept on the asking machine** (`docs/testbed.md`, 「The result」): of every
   run it ran or placed, the machine, the checkout, the command, the seconds without waiting and whether it
   built from nothing. A run the machine failed, killed, hung, cut off or not run, is not kept. A machine's pace
@@ -2004,7 +2006,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   | `disk_paths` | list of strings | none | Paths on that machine whose disks' free space the prune reads beside `cargo_target`'s. A machine on a virtual disk names the mount of the host drive the disk file stands on, `/mnt/c` for a WSL machine whose disk file is on `C:`, since the virtual disk's own free space says nothing of that drive |
   | `after_seconds` | whole number | none: 3, and the machine sent to first | The seconds a run waits in this machine's line before it looks at that machine; a run that waits here too is not sent there before it stands here. For a machine that is slow to reach or to build on, so a short wait ends here first |
   | `order` | list of strings | every placed machine as written, then `local`; `local` alone where placement is paused; then `runners` where the `[runners]` table stands | The machines a run that can be placed goes to, first choice first (「Placement」): a placed machine by its label, `machine` or else `destination`, this machine as `local`, and GitHub Actions' runners as `runners` where their table stands. Each at most once and none other; an empty list does not read. A machine it leaves out takes no run. A deployment's gate and release build go to the placed machines whatever it says, in the order written from the line's seat on (`docs/deploy.md`, 「Where a deployment runs」) |
-  | `combined_order` | list of strings | every placed machine as written; `local` alone where placement is paused | The machines a change check over several checkouts goes to, first choice first, read as `order` is (「Placement」). Left at its default the set never runs on this machine and waits in the last placed machine's line, or runs here where no machine is placed; `runners` may not stand in it; naming `local` lets the set fall to this machine as `order` lets a run |
+  | `combined_order` | list of strings | every placed machine as written; `local` alone where placement is paused | The machines a change check over several checkouts goes to, first choice first, read as `order` is (「Placement」). Left at its default the set never runs on this machine and waits for a seat (「Placement」), or runs here where no machine is placed; `runners` may not stand in it; naming `local` lets the set fall to this machine as `order` lets a run |
   | `balance` | string | `soonest` | How a run, or a set, chooses among the machines of its order (「Placement」): `soonest`, the one it is expected to end on first; `even`, the one whose lane stands least full; or `order`, the first that takes it. Any other value does not read |
 
   A `~` opening a path there is that machine's home. A file that does not read is no placement, said
