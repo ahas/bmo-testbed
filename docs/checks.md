@@ -211,7 +211,8 @@
     again for memory, as for any fence it stands in (`docs/testbed.md`, 「Memory」); a testbed verb inside
     the step reads the same fence and says the same.
   - **The scope goes with the step:** once the command has ended the keeper is let go, and a process the
-    step left running stays in the scope until it ends.
+    step left running stays in the scope until it ends. Where the process holding the fence dies without
+    ending it, killed outright, the keeper kills everything in the scope.
   - **Where the scope cannot be had,** no user service manager reached, the manager refusing it, or the
     command moved into it neither by itself nor by the manager, a line on standard error says why and the
     step runs where its caller stands.

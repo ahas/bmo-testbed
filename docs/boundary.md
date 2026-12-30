@@ -2288,7 +2288,8 @@ here. Every other run keeps its own place.
   `bmo-testbed-client` and so on. A hosted tool's crate stands under `tools/` and is named
   for its tool with `-tool` after it, as its executable is: `deploy-tool`.
 - **`core`:** the lanes, the turn, the queue, the close line, the run and its result, the languages,
-  test files' kept runs and the short-run judgement, memory limits, the placement, the declaration reader, the set's version names (a tree's declared
+  test files' kept runs and the short-run judgement, memory limits, the service manager's scopes and the
+  fence a step runs in, the placement, the declaration reader, the set's version names (a tree's declared
   version, the release tag and the nightly), the worktrees lock (`docs/deploy.md`, 「The releases」) and
   the policy loader. Its public types are the
   ones the status fields above serialise: the lane, the queue, the entry, the close line and its entry;

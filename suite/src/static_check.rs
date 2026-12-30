@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use bmo_testbed_core::declaration::{self, Repository, glob_matches};
 use bmo_testbed_core::file_runs::TimeReport;
-use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, gigabytes, run_in_turn};
+use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, run_in_turn};
 use bmo_testbed_core::missing::{machine_name, missing_line, missing_lines, push_line, unstarted_line};
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::fill_marks;
@@ -16,6 +16,7 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::static_check::STATIC_CHECK;
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
+use bmo_testbed_core::step_fence::{StepFence, over_ceiling_line, start_in};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
   Lane, NOT_RUN_EXIT_CODE, Race, TURN_TIMES_VARIABLE, TestbedTurn, process_env, read_turn_times,
@@ -27,7 +28,6 @@ use crate::crates::{CrateDeclaration, missing_programs, workspace_crates};
 use crate::own_binary::testbed_line;
 use crate::quick::empty_line;
 use crate::selection::{ChangedPaths, Layout, changed_paths, reach, reached_crates};
-use crate::step_fence::{StepFence, say_none};
 
 /// One command of the check, run in a directory of the tree being checked, with `env` over the caller's: in
 /// the lane it names, run again after an out-of-memory kill where it asks to be, or at once where it names
@@ -512,16 +512,7 @@ fn output_of(
         .stdout(out)
         .stderr(errors);
 
-      let Some((name, fence)) = fence else {
-        return started.spawn();
-      };
-      let (child, missed) = fence.spawn(&mut started);
-
-      if let Some(why) = missed {
-        say_none(name, &why);
-      }
-
-      child
+      start_in(&mut started, fence)
     })
     .map(|mut child| watch.wait(&mut child, &command.join(" ")));
   let taken = |path: &Path| String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned();
@@ -617,21 +608,13 @@ pub fn run_fenced(
 
   if done.code != 0
     && !done.stopped
-    && let Some(reached) = fence.as_ref().and_then(StepFence::reached)
+    && let Some(line) = fence.as_ref().and_then(|fence| over_ceiling_line(fence, name, &done.end_words()))
   {
     if !(done.output.is_empty() || done.output.ends_with('\n')) {
       done.output.push('\n');
     }
 
-    done.output.push_str(&fill_marks(
-      &LANES.memory.fenced,
-      &[
-        ("what", name),
-        ("end", &done.end_words()),
-        ("ceiling", &gigabytes(reached.ceiling_bytes)),
-        ("fence", &reached.cgroup),
-      ],
-    ));
+    done.output.push_str(&line);
     done.output.push('\n');
   }
 

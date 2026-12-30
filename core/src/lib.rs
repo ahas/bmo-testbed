@@ -7,6 +7,7 @@
 //! file's kept runs and what they say of a command never run, the place a job keeps for its next test, the mark that keeps a deployment's release build
 //! from the prune, the set's version names, the watch that ends a held command fallen silent, the line naming
 //! a command that was not there, the witness a run tells its record through, the
+//! scopes of the service manager and the fence a step runs in, the
 //! verb over them, and the policy every number and word of theirs is read from.
 
 pub mod account;
@@ -19,6 +20,7 @@ pub mod declaration;
 pub mod digest;
 pub mod env_file;
 pub mod events;
+pub mod fence;
 pub mod file_runs;
 pub mod identity;
 pub mod lane_settings;
@@ -41,6 +43,7 @@ pub mod release_target;
 pub mod run;
 pub mod short_run;
 pub mod silence;
+pub mod step_fence;
 pub mod stop;
 pub mod turn;
 pub mod turn_runs;

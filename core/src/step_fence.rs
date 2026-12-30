@@ -12,17 +12,29 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bmo_testbed_core::memory::{CGROUP_ROOT, MemoryFence, fence_reached, read_fence};
-use bmo_testbed_core::policy::fill_marks;
-use bmo_testbed_core::policy::static_check::STATIC_CHECK;
-
 use crate::fence::{FenceLimits, FenceSeams, LiveFence, attach_call, start_scope, user_bus_refusal};
+use crate::memory::{CGROUP_ROOT, MemoryFence, fence_reached, gigabytes, read_fence};
+use crate::policy::fill_marks;
+use crate::policy::lanes::LANES;
+use crate::policy::static_check::STATIC_CHECK;
 
 /// The slice every step's fence runs in, one of this repository's `units/` (docs/deploy.md, 「The slices」).
 pub const CHECK_SLICE: &str = "bmo-check.slice";
 
 /// The start of the name of every step's scope.
 pub const STEP_MARK: &str = "bmo-check-";
+
+// The keeper's script, given the scope's name and the cgroup root: it waits for the pipe its holder keeps to end,
+// which happens only where the holder died without ending it, then kills everything in its own group, that
+// group's name checked first, since a keeper never moved stands in the holder's caller's group.
+const KEEPER: &str = r#"
+while read -r _; do :; done
+read -r own < /proc/self/cgroup
+own=${own#0::}
+case $own in
+  */"$1") echo 1 > "$2$own/cgroup.kill" ;;
+esac
+"#;
 
 /// The scope of the `count`th fence the process `pid` opened.
 pub fn step_unit(pid: u32, count: u64) -> String {
@@ -64,14 +76,17 @@ impl StepFence {
       return Err(refused);
     }
 
-    // The keeper reads a pipe this process holds, so it ends with this process however that ends.
-    let mut keeper = Command::new("cat")
+    let unit = step_unit(seams.pid(), OPENED.fetch_add(1, Ordering::Relaxed));
+    // The keeper reads a pipe this process holds, and stands in a process group of its own, so a kill of this
+    // process's group leaves it to end what the scope holds.
+    let mut keeper = Command::new("sh")
+      .args(["-c", KEEPER, "keeper", &unit, CGROUP_ROOT])
+      .process_group(0)
       .stdin(Stdio::piped())
       .stdout(Stdio::null())
       .stderr(Stdio::null())
       .spawn()
       .map_err(|why| why.to_string())?;
-    let unit = step_unit(seams.pid(), OPENED.fetch_add(1, Ordering::Relaxed));
     let group = match start_scope(&unit, CHECK_SLICE, keeper.id(), limits, &env, seams) {
       Ok(group) => group,
       Err(why) => {
@@ -203,9 +218,41 @@ impl StepFence {
 
 impl Drop for StepFence {
   fn drop(&mut self) {
+    // Killed before it is waited for: waiting closes its pipe, which would end what the scope holds.
     let _ = self.keeper.kill();
     let _ = self.keeper.wait();
   }
+}
+
+/// `command` started inside the fence of the step `name` where it has one, saying why on standard error where
+/// it does not stand in it.
+pub fn start_in(command: &mut Command, fence: Option<(&str, &StepFence)>) -> std::io::Result<Child> {
+  let Some((name, fence)) = fence else {
+    return command.spawn();
+  };
+  let (child, missed) = fence.spawn(command);
+
+  if let Some(why) = missed {
+    say_none(name, &why);
+  }
+
+  child
+}
+
+/// The line saying that `what`, which ended as `end` says, met its fence's own ceiling; none where the fence
+/// did not reach it.
+pub fn over_ceiling_line(fence: &StepFence, what: &str, end: &str) -> Option<String> {
+  let reached = fence.reached()?;
+
+  Some(fill_marks(
+    &LANES.memory.fenced,
+    &[
+      ("what", what),
+      ("end", end),
+      ("ceiling", &gigabytes(reached.ceiling_bytes)),
+      ("fence", &reached.cgroup),
+    ],
+  ))
 }
 
 // A pipe whose two ends close at exec: its reading end, then its writing end.

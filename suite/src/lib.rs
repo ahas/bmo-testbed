@@ -34,7 +34,6 @@ pub mod share;
 mod shared_files;
 pub mod shared_units;
 pub mod static_check;
-pub mod step_fence;
 pub mod superseded;
 pub mod sweep;
 pub mod template;

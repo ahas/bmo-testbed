@@ -4,7 +4,7 @@
 //! whether the machine can start one more beside what the running ones still have to
 //! take.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -19,7 +19,7 @@ use crate::over_line::{moved_into, wide_full};
 use crate::policy::lanes::LANES;
 use crate::queue::{QueueTicket, queue_tickets, reword_ticket};
 use crate::turn::{
-  Env, Lane, Line, OWN_LINE, TurnEntry, descendants_of, lane_seats_held, lines, seat_free_bytes,
+  Env, Lane, Line, OWN_LINE, TurnEntry, descendants_short_of, lane_seats_held, lines, seat_free_bytes,
 };
 
 /// The file keeping the last peaks of one command in one folder of a repository, whatever checkout it ran in.
@@ -85,6 +85,8 @@ pub(crate) struct Records {
   pub whole: PeakRecord,
   pub tests: PeakRecord,
   pub lowered: Option<PathBuf>,
+  /// The lines whose seated holders are measured apart from this seat.
+  pub lines: Vec<PathBuf>,
 }
 
 /// One seat's measuring, from the seat taken until it is dropped, when the peaks seen are kept. It counts the
@@ -140,7 +142,7 @@ fn watch_seat(thread: libc::pid_t, records: &Records, seen: &AtomicU64, stopped:
 
   loop {
     let ended = stopped.recv_timeout(look) != Err(RecvTimeoutError::Timeout);
-    let (below, held) = held_processes(thread);
+    let (below, held) = held_processes(thread, &seat_holders(&records.lines));
     let held = held.unwrap_or(0);
 
     if test_peak.is_none() && below.into_iter().any(runs_tests) {
@@ -172,10 +174,10 @@ fn watch_seat(thread: libc::pid_t, records: &Records, seen: &AtomicU64, stopped:
 
 // The processes of the seat taken on `thread` and what they hold now: this process's whole tree where it holds
 // one seat, and only what that thread started where it holds more. No bytes while no command stands under it.
-fn held_processes(thread: libc::pid_t) -> (Vec<i64>, Option<u64>) {
+fn held_processes(thread: libc::pid_t, holders: &BTreeSet<i64>) -> (Vec<i64>, Option<u64>) {
   let me = i64::from(std::process::id());
   let alone = SEATS_HELD.load(Ordering::Relaxed) <= 1;
-  let below = if alone { descendants_of(me) } else { started_by(me, thread) };
+  let below = if alone { descendants_short_of(me, holders) } else { started_by(me, thread, holders) };
   let under: u64 = below.iter().map(|pid| process_bytes(*pid, &HELD_FIELDS)).sum();
   let held = (under > 0).then(|| under + if alone { process_bytes(me, &HELD_FIELDS) } else { 0 });
 
@@ -209,13 +211,25 @@ fn lower_expected(ticket: &Path, bytes: u64) {
   }
 }
 
-// The processes a thread of `pid` started, and every process under them.
-fn started_by(pid: i64, thread: libc::pid_t) -> Vec<i64> {
+// The processes holding a seat in any of these lines.
+fn seat_holders(lines: &[PathBuf]) -> BTreeSet<i64> {
+  lines
+    .iter()
+    .flat_map(|path| queue_tickets(path))
+    .filter(|ticket| ticket.seated)
+    .map(|ticket| ticket.pid)
+    .collect()
+}
+
+// The processes a thread of `pid` started, and every process under them, those in `apart` left out as
+// `descendants_short_of` leaves them.
+fn started_by(pid: i64, thread: libc::pid_t, apart: &BTreeSet<i64>) -> Vec<i64> {
   std::fs::read_to_string(format!("/proc/{pid}/task/{thread}/children"))
     .unwrap_or_default()
     .split_whitespace()
     .filter_map(|word| word.parse::<i64>().ok())
-    .flat_map(|child| std::iter::once(child).chain(descendants_of(child)))
+    .filter(|child| !apart.contains(child))
+    .flat_map(|child| std::iter::once(child).chain(descendants_short_of(child, apart)))
     .collect()
 }
 
@@ -525,13 +539,15 @@ fn seat(seated: &mut BTreeMap<i64, Vec<Seated>>, short: bool, tickets: &[QueueTi
   }
 }
 
-// Each process's seats beside what its tree holds resident.
-fn with_resident(seated: BTreeMap<i64, Vec<Seated>>) -> Vec<(Vec<Seated>, u64)> {
+/// Each process's seats beside what its tree holds resident, another holder's tree counted as its own alone.
+pub fn with_resident(seated: BTreeMap<i64, Vec<Seated>>) -> Vec<(Vec<Seated>, u64)> {
+  let holders: BTreeSet<i64> = seated.keys().copied().collect();
+
   seated
     .into_iter()
     .map(|(pid, seats)| {
       let resident = std::iter::once(pid)
-        .chain(descendants_of(pid))
+        .chain(descendants_short_of(pid, &holders))
         .map(|pid| process_bytes(pid, &RESIDENT_FIELDS))
         .sum();
 

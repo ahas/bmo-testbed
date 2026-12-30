@@ -20,6 +20,7 @@ mod relations;
 mod run;
 mod silence;
 mod stand;
+mod step_fence;
 mod turn;
 mod turn_runs;
 mod verb;

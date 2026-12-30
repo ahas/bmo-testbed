@@ -52,6 +52,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bmo_testbed_core::close_line::close_line_path;
 use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::fence::LiveFence;
 use bmo_testbed_core::languages::LANGUAGES;
 use bmo_testbed_core::memory::RunEnd;
 use bmo_testbed_core::missing::{MACHINE_VARIABLE, machine_name, missing_line};
@@ -67,7 +68,7 @@ use bmo_testbed_core::verb::{self, REFUSED_EXIT_CODE, RunWords, VerbGround, data
 use bmo_testbed_suite::check::DATABASE_VARIABLE;
 use bmo_testbed_suite::crate_tests;
 use bmo_testbed_suite::dependents::CHECKOUTS_VARIABLE;
-use bmo_testbed_suite::fence::{LiveFence, fence_run};
+use bmo_testbed_suite::fence::fence_run;
 use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout, setup_lines};
 use bmo_testbed_suite::share;
 use bmo_testbed_suite::test_server::{handed_test_server, test_postgres, test_server_settled};

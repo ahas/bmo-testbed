@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::declaration::{Repository, Test, glob_matches};
+use bmo_testbed_core::fence::LiveFence;
 use bmo_testbed_core::file_runs::{FileRecords, FileSeconds};
 use bmo_testbed_core::languages::{Cargo, LANGUAGES, Language, run_folder};
 use bmo_testbed_core::policy::fill_marks;
@@ -32,7 +33,7 @@ use crate::crates::{
   CrateDeclaration, cargo_environment, crate_build_args, library_tests_build_args, set_by_cargo,
   tests_build_args, workspace_crates,
 };
-use crate::fence::{LiveClear, LiveFence, clear_fence, fence_limits, fence_suite, fenced_build_jobs};
+use crate::fence::{LiveClear, clear_fence, fence_limits, fence_suite, fenced_build_jobs};
 use crate::log::{FailedTest, failed_tests_of, tally_of};
 use crate::own_binary::{running_testbed, testbed_line};
 use crate::selection::{

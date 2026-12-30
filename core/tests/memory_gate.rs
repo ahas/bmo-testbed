@@ -1,15 +1,18 @@
 //! A command's memory peak (docs/testbed.md, 「Memory」): kept by repository and command, read back as what
 //! its next run takes, and measured while it holds its seat; and the gate's verdict on one more command.
 
+use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use bmo_testbed_core::memory::proc_number;
 use bmo_testbed_core::memory_gate::{
   PeakRecord, Readings, Running, Seated, Verdict, judge, running, short_gives_way, short_still_to_take,
-  still_to_take, unheld_pressure,
+  still_to_take, unheld_pressure, with_resident,
 };
 use bmo_testbed_core::memory_held::{Holder, Stall, holders};
 use bmo_testbed_core::policy::lanes::LANES;
@@ -90,6 +93,13 @@ fn memory_holder_stand_in() {
   drop(std::hint::black_box(held));
 }
 
+// Held by each test whose stand-ins write memory, so they never run beside each other.
+fn writing_memory() -> MutexGuard<'static, ()> {
+  static WRITING: Mutex<()> = Mutex::new(());
+
+  WRITING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn holding_memory() -> TakenDown {
   let child = Command::new(std::env::current_exe().unwrap())
     .args(["--exact", "memory_gate::memory_holder_stand_in", "--test-threads", "1"])
@@ -124,6 +134,7 @@ fn turn(lock: &Path, env: Env, checkout: &str) -> TestbedTurn {
 
 #[test]
 fn a_seat_let_go_keeps_its_command_s_peak_and_the_next_ticket_carries_it() {
+  let _writing = writing_memory();
   let dir = tempfile::tempdir().unwrap();
   let lock = dir.path().join("testbed.lock");
   let checkout = checkout(dir.path(), "one");
@@ -145,6 +156,7 @@ const GB: u64 = 1 << 30;
 
 #[test]
 fn a_seat_let_go_keeps_the_peak_seen_since_its_tests_started() {
+  let _writing = writing_memory();
   let dir = tempfile::tempdir().unwrap();
   let env = env_in(dir.path());
   let checkout = checkout(dir.path(), "one");
@@ -171,6 +183,7 @@ fn seated(lock: &Path) -> (QueueTicket, Option<u64>) {
 // A command expected to take 8 GB whose tests start while it holds its seat, having taken `tests` once they had
 // started before: what its ticket expects after the look that saw them.
 fn expected_once_tests_run(tests: Option<u64>) -> Option<u64> {
+  let _writing = writing_memory();
   let dir = tempfile::tempdir().unwrap();
   let env = env_in(dir.path());
   let lock = dir.path().join("testbed.lock");
@@ -736,4 +749,108 @@ fn the_groups_holding_the_most_are_named_with_their_largest_program() {
       },
     ]
   );
+}
+
+const APART: &str = "BMO_TESTBED_MEMORY_TEST_APART";
+const APART_BYTES: u64 = 256 << 20;
+
+// Three seats at the lock in `dir`.
+fn apart_env(dir: &Path) -> Env {
+  let mut env = env_in(dir);
+
+  env.insert(SEATS_VARIABLE.to_owned(), "3".to_owned());
+  env
+}
+
+fn apart_stand_in(name: &str, dir: &Path) -> TakenDown {
+  let child = Command::new(std::env::current_exe().unwrap())
+    .args(["--exact", name, "--test-threads", "1"])
+    .env(APART, dir)
+    .stdin(Stdio::piped())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn()
+    .unwrap();
+
+  TakenDown(child)
+}
+
+// A file a stand-in writes whole, so it says all of it once it stands.
+fn written(file: &Path) -> String {
+  until("a stand-in's word", || file.exists());
+  std::fs::read_to_string(file).unwrap()
+}
+
+fn write_whole(file: &Path, text: &str) {
+  let part = file.with_extension("part");
+
+  std::fs::write(&part, text).unwrap();
+  std::fs::rename(part, file).unwrap();
+}
+
+// Waits until the pipe its starter holds ends.
+fn until_let_go() {
+  std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
+}
+
+// A seat of its own, taken under another holder's, with memory held under it.
+#[test]
+fn inner_seat_stand_in() {
+  let Some(dir) = std::env::var_os(APART).map(PathBuf::from) else { return };
+  let mut env = apart_env(&dir);
+
+  env.insert(SEAT_FREE_VARIABLE.to_owned(), "0".to_owned());
+
+  let seat = turn(&dir.join("testbed.lock"), env, &checkout(&dir, "one"));
+  let held = vec![1u8; APART_BYTES as usize];
+
+  write_whole(&dir.join("inner-ready"), &std::process::id().to_string());
+  until_let_go();
+  drop((std::hint::black_box(held), seat));
+}
+
+// A seat with a small command under it and another holder beside that, telling the peak it was seen to hold.
+#[test]
+fn outer_seat_stand_in() {
+  let Some(dir) = std::env::var_os(APART).map(PathBuf::from) else { return };
+  let seat = turn(&dir.join("testbed.lock"), apart_env(&dir), &checkout(&dir, "one"));
+  let mut inner = apart_stand_in("memory_gate::inner_seat_stand_in", &dir);
+
+  written(&dir.join("inner-ready"));
+
+  let mut small = holding_memory();
+
+  until("a look at the held memory", || seat.peak_bytes().is_some_and(|peak| peak >= HELD_BYTES));
+
+  write_whole(&dir.join("peak"), &seat.peak_bytes().unwrap().to_string());
+  until_let_go();
+  small.0.kill().unwrap();
+  small.0.wait().unwrap();
+  drop(inner.0.stdin.take());
+  inner.0.wait().unwrap();
+}
+
+#[test]
+fn a_holder_under_another_s_seat_is_counted_once() {
+  let _writing = writing_memory();
+  let dir = tempfile::tempdir().unwrap();
+  let mut outer = apart_stand_in("memory_gate::outer_seat_stand_in", dir.path());
+  let peak: u64 = written(&dir.path().join("peak")).parse().unwrap();
+
+  assert!(peak < APART_BYTES, "the outer seat's peak holds the inner one's memory: {peak}");
+
+  let inner: i64 = written(&dir.path().join("inner-ready")).parse().unwrap();
+  let seated = BTreeMap::from([(i64::from(outer.0.id()), Vec::new()), (inner, Vec::new())]);
+  // In the order of the process numbers, which may have wrapped.
+  let inner_at = usize::from(inner > i64::from(outer.0.id()));
+  let resident: Vec<u64> = with_resident(seated).into_iter().map(|(_, bytes)| bytes).collect();
+
+  assert!(resident[inner_at] >= APART_BYTES, "{resident:?}");
+  assert!(
+    resident[1 - inner_at] < APART_BYTES,
+    "the inner holder's memory is counted twice: {resident:?}"
+  );
+
+  drop(outer.0.stdin.take());
+  outer.0.wait().unwrap();
 }

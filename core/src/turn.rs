@@ -7,7 +7,7 @@
 //! testbed binary. A command beside a running one takes its seat only while the machine has the memory for it.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::mem::discriminant;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -742,6 +742,11 @@ impl TestbedTurn {
 
 // Every process under one, read from the kernel's own children lists, nearest first.
 pub(crate) fn descendants_of(pid: i64) -> Vec<i64> {
+  descendants_short_of(pid, &BTreeSet::new())
+}
+
+/// The processes `descendants_of` reads, each one in `apart` left out with everything under it.
+pub(crate) fn descendants_short_of(pid: i64, apart: &BTreeSet<i64>) -> Vec<i64> {
   let mut found: Vec<i64> = Vec::new();
   let mut next = vec![pid];
 
@@ -754,7 +759,7 @@ pub(crate) fn descendants_of(pid: i64) -> Vec<i64> {
       };
 
       for child in children.split_whitespace().filter_map(|word| word.parse::<i64>().ok()) {
-        if !found.contains(&child) {
+        if !apart.contains(&child) && !found.contains(&child) {
           found.push(child);
           next.push(child);
         }
@@ -1159,6 +1164,10 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     whole: PeakRecord::keyed(key),
     tests: PeakRecord::keyed_tests(key),
     lowered: (!short).then(|| taken.ticket().to_path_buf()),
+    lines: match &ask.path {
+      Some(path) => vec![path.clone()],
+      None => lines(env).into_iter().map(|line| line.path).collect(),
+    },
   });
 
   TestbedTurn::Own {

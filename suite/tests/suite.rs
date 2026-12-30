@@ -10,19 +10,20 @@ use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 use bmo_testbed_core::declaration::Test;
+use bmo_testbed_core::fence::{FenceLimits, FenceSeams, fence_call};
 use bmo_testbed_core::placement::DEPLOY_UNIT_VARIABLE;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
+use bmo_testbed_core::step_fence::{CHECK_SLICE, step_limits};
 use bmo_testbed_core::turn::machine_width;
 use bmo_testbed_suite::fence::{
-  ClearSeams, FenceLimits, FenceSeams, SUITE_SLICE, clear_fence, fence_call, fence_limits, fence_run,
-  fence_suite, fence_unit, fence_units, fenced_build_jobs, other_fence_listed,
+  ClearSeams, SUITE_SLICE, clear_fence, fence_limits, fence_run, fence_suite, fence_unit, fence_units,
+  fenced_build_jobs, other_fence_listed,
 };
 use bmo_testbed_suite::run::{
   SuiteWords, SweepCount, ask_of, file_groups, holds_browser, runner_of, script_runner, sweep_ending,
   unit_account, verdict_line,
 };
-use bmo_testbed_suite::step_fence::{CHECK_SLICE, step_limits};
 use bmo_testbed_suite::sweep::{SweepPlan, largest_first, sweep};
 use bmo_testbed_suite::unit::UnitRun;
 

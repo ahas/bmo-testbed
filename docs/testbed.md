@@ -409,8 +409,8 @@ flowchart TD
   same memory as free. A waiter that finds it held looks again at its next look; a deployment never takes it.
 - **What the running commands still have to take** is summed by holding process: what its seats' commands
   are expected to take as their tickets say, a command never measured taken as `seat_free_gigabytes`, less the
-  anonymous memory its tree holds resident, and never less than nothing. Swapped out memory is wanted back, so
-  it is still to take.
+  anonymous memory its tree holds resident, another seat's holder under it left out with its own tree, and
+  never less than nothing. Swapped out memory is wanted back, so it is still to take.
 - **`BMO_TESTBED_SEAT_FREE_GB` names another amount** than `seat_free_gigabytes` for a machine or a test.
   A reading the machine does not give keeps nobody out. A turn handed a lock of its own reads that lock's
   queue alone.
@@ -430,9 +430,9 @@ flowchart TD
   the groups that hold the most memory. Its mark is `testbed/memory-held/` under the data root.
 - **What a command holding a seat takes is measured while it holds it:** the anonymous and swapped memory
   of every process under its holder, summed, or under the holding thread alone where one process holds
-  several seats. The largest sum is its peak, kept by repository, folder and command under the data root's
-  `testbed/memory-peaks/`, the last ten; the largest of them is what its next run is expected to take, and
-  stands on its ticket as it waits.
+  several seats, a process holding a seat of its own left out with everything under it. The largest sum is its
+  peak, kept by repository, folder and command under the data root's `testbed/memory-peaks/`, the last ten; the
+  largest of them is what its next run is expected to take, and stands on its ticket as it waits.
 - **A command's expectation drops once its tests start.** The first look that finds a process under the holder
   running tests (「Languages」) begins a second peak, taken to the end of the run and kept the same way under
   `testbed/test-peaks/`. That look lowers the seat's ticket to the largest of the second peaks kept before,

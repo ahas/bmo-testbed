@@ -14,6 +14,7 @@ use std::process::{Command, Stdio};
 
 use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::events::{Event, Hook};
+use bmo_testbed_core::fence::LiveFence;
 use bmo_testbed_core::languages::{cargo_compiles, cargo_placeable};
 use bmo_testbed_core::placement::{PlaceAsk, kept_by_caller, runs_here};
 use bmo_testbed_core::policy::fill_marks;
@@ -32,7 +33,7 @@ use bmo_testbed_suite::cargo::{run_cargo, run_cargo_moving, turn_name};
 use bmo_testbed_suite::ceiling::{Ceiling, CeilingPlan, CeilingSetting, Enforcement, Keepers};
 use bmo_testbed_suite::crates::cargo_target_root;
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
-use bmo_testbed_suite::fence::{LiveFence, fence_run};
+use bmo_testbed_suite::fence::fence_run;
 use bmo_testbed_suite::incremental::IncrementalTrim;
 use bmo_testbed_suite::prune::{
   BUILD_LOW_SENT_MARK_NAME, DAY_MS, HOUR_MS, MINUTE_MS, OVER_SENT_MARK_NAME, PLACED_LOW_SENT_MARK_NAME,

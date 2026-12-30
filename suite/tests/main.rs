@@ -39,7 +39,6 @@ mod shared_files;
 mod shared_units;
 mod stand;
 mod static_check;
-mod step_fence;
 mod suite;
 mod superseded;
 mod template;

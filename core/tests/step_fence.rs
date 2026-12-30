@@ -1,15 +1,18 @@
 //! The fence a check step runs in (docs/checks.md, 「The static check」): a scope the manager starts around a
 //! keeper in the checks' slice, with the policy's ceilings, the keeper ended with the fence, and a command
-//! that cannot move into it still run, saying why. A stand-in manager answers each test, and one test asks
-//! the machine's own manager where it can be reached.
+//! that cannot move into it still run, saying why; and what a killed holder's fence and a closed one leave
+//! running. A stand-in manager answers some tests, and the others ask the machine's own where it can be reached.
 
+use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
+use bmo_testbed_core::fence::{FenceSeams, LiveFence, user_bus_refusal};
+use bmo_testbed_core::memory::CGROUP_ROOT;
 use bmo_testbed_core::policy::static_check::STATIC_CHECK;
 use bmo_testbed_core::process::user_bus;
-use bmo_testbed_suite::fence::{FenceSeams, LiveFence, user_bus_refusal};
-use bmo_testbed_suite::step_fence::{CHECK_SLICE, StepFence, step_limits, step_unit};
+use bmo_testbed_core::step_fence::{CHECK_SLICE, StepFence, step_limits, step_unit};
 
 // A manager that answers as told, which moves the keeper into a scope that stands nowhere on the machine.
 struct Manager {
@@ -197,4 +200,93 @@ fn a_command_that_may_not_move_itself_is_moved_by_the_manager_before_it_executes
 
   assert_eq!(missed, None);
   assert!(String::from_utf8_lossy(&output.stdout).trim().ends_with(&format!("/{}", fence.unit)));
+}
+
+const HOLDER: &str = "BMO_TESTBED_FENCE_TEST_HOLDER";
+
+fn sleep_in(fence: &StepFence) -> Child {
+  let mut command = Command::new("sleep");
+
+  command.arg("60").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+
+  let (child, missed) = fence.spawn(&mut command);
+
+  assert_eq!(missed, None);
+  child.unwrap()
+}
+
+// The stand-in a run of this binary plays where a test asks for it: it holds a fence with a sleeper in it,
+// tells the fence's group and the sleeper where asked, and waits to be killed.
+#[test]
+fn fence_holder_stand_in() {
+  let Some(told) = std::env::var_os(HOLDER) else { return };
+  let fence = StepFence::open(step_limits(), &mut LiveFence).unwrap();
+  let mut sleeper = sleep_in(&fence);
+  let part = Path::new(&told).with_extension("part");
+
+  std::fs::write(&part, format!("{}\n{}", fence.group, sleeper.id())).unwrap();
+  std::fs::rename(&part, &told).unwrap();
+  sleeper.wait().unwrap();
+}
+
+fn waited_for(what: &str, mut done: impl FnMut() -> bool) {
+  let began = Instant::now();
+
+  while !done() {
+    assert!(began.elapsed() < Duration::from_secs(10), "waited too long for {what}");
+    std::thread::sleep(Duration::from_millis(10));
+  }
+}
+
+// "Where the process holding the fence dies without ending it, killed outright, the keeper kills everything in
+// the scope"
+#[test]
+fn a_fence_whose_holder_is_killed_ends_what_it_holds() {
+  if user_bus_refusal(&user_bus()).is_some() {
+    return;
+  }
+
+  let dir = tempfile::tempdir().unwrap();
+  let told = dir.path().join("told");
+  let mut holder = Command::new(std::env::current_exe().unwrap())
+    .args(["--exact", "step_fence::fence_holder_stand_in", "--test-threads", "1"])
+    .env(HOLDER, &told)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn()
+    .unwrap();
+
+  waited_for("the holder's fence", || told.is_file());
+
+  let said = std::fs::read_to_string(&told).unwrap();
+  let (group, sleeper) = said.split_once('\n').unwrap();
+  let procs = Path::new(CGROUP_ROOT).join(group.trim_start_matches('/')).join("cgroup.procs");
+  let held =
+    || std::fs::read_to_string(&procs).is_ok_and(|members| members.lines().any(|pid| pid == sleeper));
+
+  assert!(group.contains(&format!("/bmo-check-{}-", holder.id())), "{group}");
+  assert!(held());
+
+  holder.kill().unwrap();
+  holder.wait().unwrap();
+
+  waited_for("the sleeper's end", || !held());
+}
+
+// "once the command has ended the keeper is let go, and a process the step left running stays"
+#[test]
+fn a_fence_ended_by_its_holder_leaves_what_runs_in_it() {
+  if user_bus_refusal(&user_bus()).is_some() {
+    return;
+  }
+
+  let fence = StepFence::open(step_limits(), &mut LiveFence).unwrap();
+  let mut sleeper = sleep_in(&fence);
+
+  drop(fence);
+  // SAFETY: a signal to this test's own child, not yet waited for.
+  unsafe { libc::kill(sleeper.id() as i32, libc::SIGTERM) };
+
+  assert_eq!(sleeper.wait().unwrap().signal(), Some(libc::SIGTERM));
 }
