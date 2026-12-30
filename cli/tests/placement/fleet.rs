@@ -318,20 +318,19 @@ impl Waiting {
     holding(&self.dir.join("testbed.lock"), Lane::Wide)
   }
 
+  // The command line writing down where the run went.
+  fn marking(&self) -> String {
+    format!("echo \"${{BMO_TESTBED_MACHINE:-here}}\" >> {}", self.dir.join("marker").display())
+  }
+
   fn start(&self) -> std::process::Child {
-    self.start_line(&format!(
-      "echo \"${{BMO_TESTBED_MACHINE:-here}}\" >> {}",
-      self.dir.join("marker").display()
-    ))
+    self.start_line(&self.marking())
   }
 
   // A start whose machines still to answer are waited for a second.
   fn start_graced(&self) -> std::process::Child {
-    let marking =
-      format!("echo \"${{BMO_TESTBED_MACHINE:-here}}\" >> {}", self.dir.join("marker").display());
-
     self
-      .command(&marking)
+      .command(&self.marking())
       .env("BMO_TESTBED_PLACED_GRACE_MS", "1000")
       .spawn()
       .expect("the binary starts")
@@ -494,10 +493,16 @@ fn a_machine_with_a_long_wait_of_its_own_is_neither_sent_to_first_nor_moved_to_e
 
 #[test]
 fn an_even_waiting_run_goes_to_the_least_full_of_the_machines_with_room() {
+  // Each machine answers how full it is only once both have been asked, so both are still being asked when the
+  // first answer comes.
   let filled = |at: usize| {
     let taken = if at == 0 { 2 } else { 1 };
 
-    format!("*'status --fill'*) sleep 0.3; echo '{taken} 3'; exit 0 ;;")
+    format!(
+      "*'status --fill'*) : > \"$BMO_DATA_DIR/heard-{at}\"; \
+       while [ $(ls \"$BMO_DATA_DIR\" | grep -c '^heard-') -lt 2 ] && [ -d \"$BMO_DATA_DIR\" ]; \
+       do sleep 0.02; done; echo '{taken} 3'; exit 0 ;;"
+    )
   };
   let now = |_: usize| "after_seconds = 0\n".to_owned();
   let waiting = Waiting::new(2, false, &filled, &now);
@@ -507,7 +512,13 @@ fn an_even_waiting_run_goes_to_the_least_full_of_the_machines_with_room() {
   std::fs::write(&file, format!("balance = \"even\"\n{settings}")).unwrap();
 
   let here = waiting.here();
-  let done = finished(waiting.start());
+  // A pace this long has each machine looked at once, and no second one sent to however late the first starts.
+  let run = waiting
+    .command(&waiting.marking())
+    .env(MOVE_PACE_VARIABLE, PATIENCE.as_millis().to_string())
+    .spawn()
+    .expect("the binary starts");
+  let done = finished(run);
 
   drop(here);
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
