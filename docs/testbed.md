@@ -462,9 +462,10 @@ flowchart TD
   kill of unknown owner where it rose in a shared group, or could not be read while the machine's count
   rose; and otherwise for the command's own failure, which ends after that one run. Both kinds of kill
   run again, and the lines say which it was.
-- **A failed run during which a ceiling was reached is not run again,** that of a group holding the
-  command, or of one above it where a process of that group was killed, whether or not a kill was
-  counted: the same run would meet it again. The line names the fence, its ceiling and how the run ended.
+- **A failed run during which a ceiling was reached is not run again,** since the same run would meet it
+  again. The ceiling of a group holding the command counts whether or not a kill was counted; one above
+  it counts only where a process of the command's group was killed. The line names the fence, its ceiling
+  and how the run ended.
 - **A run a signal ended and nothing took for a memory kill says so** on a line naming the signal and
   the exit code it ends on, 1, so a command killed from outside never reads as one that failed.
 

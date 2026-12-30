@@ -13,7 +13,7 @@ use std::time::Duration;
 use bmo_testbed_core::fence::user_bus_refusal;
 use bmo_testbed_core::memory::{
   HeavyHands, Kill, MemoryFence, MemoryLimits, OwnGroup, RunEnd, Standing, fence_reached, judge_kill,
-  machine_fences, machine_oom_kills, proc_number, read_fence, run_in_turn,
+  machine_oom_kills, proc_number, read_fence, run_in_turn,
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -207,7 +207,7 @@ fn a_kill_at_a_fences_ceiling_is_not_run_again() {
   );
 }
 
-// "a failed run during which a ceiling was reached is not run again, whether or not a kill was counted"
+// "the ceiling of a group holding the command counts whether or not a kill was counted"
 #[test]
 fn a_fences_ceiling_reached_with_no_kill_counted_is_not_run_again() {
   let readings = [ceilinged(SHARED, SHARED, 3, 1), ceilinged(SHARED, SHARED, 3, 2)];
@@ -468,7 +468,7 @@ fn overrunning_stand_in() {
 #[test]
 fn scoped_waiter_stand_in() {
   let Some(told) = std::env::var_os(SCOPED) else { return };
-  let before = machine_fences();
+  let before = Standing::read(None).ceilings;
   let ended = Command::new(std::env::current_exe().unwrap())
     .args(["--exact", "memory::overrunning_stand_in", "--test-threads", "1"])
     .env(OVERRUNNING, "1")
@@ -477,7 +477,7 @@ fn scoped_waiter_stand_in() {
     .stderr(Stdio::null())
     .status()
     .unwrap();
-  let after = machine_fences();
+  let after = Standing::read(None).ceilings;
   let own = std::fs::read_to_string("/proc/self/cgroup").unwrap();
   let reached = fence_reached(&before, &after).expect("a ceiling reached");
 

@@ -163,15 +163,9 @@ fn own_cgroup() -> Option<String> {
   text.lines().find_map(|line| line.strip_prefix("0::")).map(str::to_owned)
 }
 
-/// Every group from this process's own up to the root that has a memory ceiling, each with its own count of
-/// reaching it: the local `oom` event, which only that group's ceiling raises. Its `oom_kill` is no such
-/// sign, since a kill of the whole machine's shortage counts in the victim's group as well. None where the
-/// machine keeps no unified hierarchy.
-pub fn machine_fences() -> Vec<MemoryFence> {
-  own_cgroup().map(|own| fences_up_from(&own)).unwrap_or_default()
-}
-
-// The group and every group above it that has a ceiling.
+// The group and every group above it that has a ceiling, each with its own count of reaching it: the local
+// `oom` event, which only that group's ceiling raises. Its `oom_kill` is no such sign, since a kill of the whole
+// machine's shortage counts in the victim's group as well.
 fn fences_up_from(group: &str) -> Vec<MemoryFence> {
   Path::new(group)
     .ancestors()
