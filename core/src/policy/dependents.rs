@@ -45,6 +45,7 @@ pub struct ConsumerWords {
   pub unchecked: String,
   pub used: String,
   pub command_ended: String,
+  pub command_over_ceiling: String,
   pub no_command: String,
   pub signal: String,
   pub silent: String,

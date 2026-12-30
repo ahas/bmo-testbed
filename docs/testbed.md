@@ -418,9 +418,12 @@ flowchart TD
   may still take and what it needs, or the memory pressure.
 - **The machine's memory is the reading, not the ceiling of the unit the caller stands in,** since a
   close's heavy work stands in fences of its own outside the caller's unit: a suite run (`docs/suite.md`,
-  「A fence of its own」), every check step (`docs/checks.md`, 「The static check」) and the consumers' builds
-  (`docs/checks.md`, 「The consumer check」).
-- **A `run` and a Cargo verb stand in a scope of their own,** `bmo-run-<pid>.scope` in `bmo-check.slice`,
+  「A fence of its own」), every check step (`docs/checks.md`, 「The static check」), the consumers' builds
+  (`docs/checks.md`, 「The consumer check」) and the step fences below.
+- **A step fence also holds** the build of the checkout's own testbed binary, each setup step of
+  `placed --setup`, a repository's consumers command (`docs/checks.md`, 「The removed-names check」) and a
+  deployment's build steps (`docs/deploy.md`, 「Where a deployment runs」).
+- **A `run`, a Cargo verb and `pack` stand in a scope of their own,** `bmo-run-<pid>.scope` in `bmo-check.slice`,
   under a check step's ceilings, so what they take counts there and not against whoever asked. One already
   in a run's, a check step's or a suite run's scope stays there, as does a deployment's, and one the service
   manager gives no scope runs where it is.

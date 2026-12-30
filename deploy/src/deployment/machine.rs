@@ -7,8 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+use bmo_testbed_core::memory::RunEnd;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
+use bmo_testbed_core::step_fence::{StepFence, over_ceiling_line, start_in};
 use bmo_testbed_core::turn::{FRONT_VARIABLE, Lane, NOT_RUN_EXIT_CODE, TurnAsk, process_env, take_turn};
 use serde_json::Value;
 
@@ -30,6 +32,8 @@ pub struct StepAsk {
   pub lane: Option<Lane>,
   /// The variables the step is handed beside the process's own.
   pub env: Vec<(String, String)>,
+  /// Whether the step builds, which runs it in a fence of its own.
+  pub build: bool,
 }
 
 /// What a step came to: its code, 75 where its turn did not come; how long it waited and ran; and the start of
@@ -140,7 +144,8 @@ impl DeployHands for Machine {
       .stderr(Stdio::piped())
       .process_group(0);
 
-    let mut child = match command.spawn() {
+    let fence = ask.build.then(|| StepFence::open_for(&ask.id)).flatten();
+    let mut child = match start_in(&mut command, fence.as_ref().map(|fence| (ask.id.as_str(), fence))) {
       Ok(child) => child,
       Err(why) => {
         return StepRan {
@@ -165,22 +170,24 @@ impl DeployHands for Machine {
     // says so first, ahead of all it had written before it fell silent.
     let quoted = last_chars(said.trim(), DEPLOY.numbers.quoted_chars);
 
+    let code = waited.code().map_or(1, i64::from);
+
     if let Some(hung) = &waited.hung {
       eprintln!("{hung}");
-
-      return StepRan {
-        code: waited.code().map_or(1, i64::from),
-        waited_seconds,
-        ran_seconds: started.elapsed().as_secs_f64(),
-        said: format!("{hung}\n{quoted}"),
-      };
     }
 
+    // A build that met its fence's ceiling says so ahead of what it wrote.
+    let over = fence
+      .as_ref()
+      .filter(|_| code != 0)
+      .and_then(|fence| over_ceiling_line(fence, &ask.id, &RunEnd::from(&waited).words()));
+    let said = over.into_iter().chain(waited.hung).chain([quoted]).collect::<Vec<_>>().join("\n");
+
     StepRan {
-      code: waited.code().map_or(1, i64::from),
+      code,
       waited_seconds,
       ran_seconds: started.elapsed().as_secs_f64(),
-      said: quoted,
+      said,
     }
   }
 

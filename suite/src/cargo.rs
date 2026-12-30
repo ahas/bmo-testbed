@@ -21,6 +21,7 @@ use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
+use bmo_testbed_core::step_fence::{StepFence, start_in};
 use bmo_testbed_core::turn::{
   Env, Lane, NOT_RUN_EXIT_CODE, Race, Side, TestbedTurn, lane_width, machine_threads, process_env,
 };
@@ -386,6 +387,8 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
   let env: Env = process_env();
   let silence = Silence::at(root);
   let tests = args.first().is_some_and(|first| first == "test" || first == "t");
+  // The own build's fence; a Cargo verb's whole run stands in a scope already (docs/testbed.md, 「Memory」).
+  let fence = (own_build && compiling).then(|| StepFence::open_for(&what)).flatten();
   // Asked as the first start comes, and once for the starts after a kill.
   let handed = OnceCell::new();
   let start = |turn: Option<&TestbedTurn>| {
@@ -416,7 +419,7 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
       sharing.lay(&mut |line| eprintln!("{line}"));
     }
 
-    let ended = match command.spawn() {
+    let ended = match start_in(&mut command, fence.as_ref().map(|fence| (what.as_str(), fence))) {
       Ok(mut child) => {
         let waited = watch.wait(&mut child, &what);
 
@@ -453,15 +456,16 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
     return start(None).exit_code();
   }
 
-  let mut start_in = |turn: &TestbedTurn| start(Some(turn));
+  let mut in_turn = |turn: &TestbedTurn| start(Some(turn));
   let mut hands =
-    MachineHands::new(name, Lane::Wide, root.to_string_lossy().into_owned(), env.clone(), &mut start_in);
+    MachineHands::new(name, Lane::Wide, root.to_string_lossy().into_owned(), env.clone(), &mut in_turn);
 
   hands.invocation = Some(Invocation {
     words: std::iter::once("cargo".to_owned()).chain(args.iter().cloned()).collect(),
     dir: root.to_path_buf(),
     own_build,
   });
+  hands.command_fence = fence.as_ref().map(|fence| fence.group.clone());
   hands.race = race.clone();
   run_in_turn(&mut hands, &MemoryLimits::default(), &mut || {
     remove_superseded_after(root, args, &mut |line| eprintln!("{line}"));

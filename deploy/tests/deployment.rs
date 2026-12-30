@@ -27,9 +27,12 @@ use bmo_testbed_client::{
 };
 use bmo_testbed_core::declaration::{Declaration, Repository};
 use bmo_testbed_core::events::Hook;
+use bmo_testbed_core::fence::user_bus_refusal;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::process::user_bus;
 use bmo_testbed_core::release_target::RELEASE_TARGET_MARK;
+use bmo_testbed_core::step_fence::STEP_MARK;
 use bmo_testbed_core::turn::Env;
 use bmo_testbed_core::version::platform_day;
 use bmo_testbed_deploy::console::{ConsoleHands, MachineConsole};
@@ -564,4 +567,37 @@ fn line_of(scene: &Scene, bound: Duration) -> DeployLine {
 // The fixed words of a policy line, up to its first mark.
 fn words_of(line: &str) -> &str {
   line.split('{').next().unwrap_or_default()
+}
+
+#[test]
+fn a_build_step_runs_in_a_fence_and_another_step_where_the_deployment_stands() {
+  if user_bus_refusal(&user_bus()).is_some() {
+    return;
+  }
+
+  let scene = Scene::new();
+  let [built, before] = ["built-group", "before-group"].map(|name| scene.at(name));
+  let declared = std::fs::read_to_string(scene.source.join("testbed.toml")).unwrap();
+
+  scene.write(
+    "testbed.toml",
+    &declared
+      .replace("mkdir -p", &format!("cat /proc/self/cgroup > {} && mkdir -p", built.display()))
+      .replace(
+        "test -f bin/app",
+        &format!("cat /proc/self/cgroup > {} && test -f bin/app", before.display()),
+      ),
+  );
+  scene.push("record the groups");
+
+  let hands = Hands::default();
+
+  assert_eq!(scene.run(&hands), 0, "{}", said(&hands));
+
+  let own = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+  let built = std::fs::read_to_string(built).unwrap();
+  let name = built.trim().rsplit('/').next().unwrap();
+
+  assert!(name.starts_with(STEP_MARK) && built != own, "{built}");
+  assert_eq!(std::fs::read_to_string(before).unwrap(), own);
 }

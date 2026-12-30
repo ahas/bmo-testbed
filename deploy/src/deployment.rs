@@ -789,6 +789,7 @@ impl<'a> Laying<'a> {
           cwd: tree.clone(),
           lane: Some(Lane::Wide),
           env: Vec::new(),
+          build: true,
         };
         let cargo = || crate::run::command(&ask.command[..1], None);
         let alignment = align_path_packages(&tree, &ask.command[1..], &cargo);
@@ -814,6 +815,7 @@ impl<'a> Laying<'a> {
         cwd: one.dir.as_ref().map_or_else(|| tree.clone(), |dir| tree.join(dir)),
         lane: one.lane,
         env: Vec::new(),
+        build: true,
       };
       let ran = self.step(&ask);
 
@@ -886,6 +888,7 @@ impl<'a> Laying<'a> {
       cwd: release.to_path_buf(),
       lane: None,
       env: Vec::new(),
+      build: false,
     })
   }
 

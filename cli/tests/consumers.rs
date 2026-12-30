@@ -842,7 +842,7 @@ fn writing_memory() -> MutexGuard<'static, ()> {
 const MIB: u64 = 1 << 20;
 
 // The variables naming the service manager's bus, which the stand's environment takes away.
-fn bus() -> Vec<(String, String)> {
+pub fn bus() -> Vec<(String, String)> {
   user_bus()
     .into_iter()
     .filter(|(name, _)| name == "XDG_RUNTIME_DIR" || name == "DBUS_SESSION_BUS_ADDRESS")

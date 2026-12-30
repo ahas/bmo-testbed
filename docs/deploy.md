@@ -300,7 +300,7 @@
 | Slice | What runs in it |
 |---|---|
 | `bmo-backup.slice` | The data backup's services, `bmo-data-backup`, `bmo-data-backup-media` and `bmo-data-backup-drill` (`docs/backup.md`), and a deployment's backup upload, `bmo-backup-upload-<stamp>-<call>` |
-| `bmo-check.slice` | Every check step's fence, `bmo-check-<pid>-<n>.scope` (`docs/checks.md`, 「The static check」), and the scope of a `run` or a Cargo verb, `bmo-run-<pid>.scope` (`docs/testbed.md`, 「Memory」) |
+| `bmo-check.slice` | Every step fence, `bmo-check-<pid>-<n>.scope`, a check step's (`docs/checks.md`, 「The static check」) and each other build's (`docs/testbed.md`, 「Memory」), and the scope of a `run`, a Cargo verb or `pack`, `bmo-run-<pid>.scope` |
 | `bmo-deploy.slice` | Every deployment's unit, `bmo-deploy-<stamp>-<call>` (「Where a deployment runs」) |
 | `bmo-suite.slice` | A suite run's fence, `bmo-suite-<pid>.scope`, the daily whole run's unit, `bmo-full-suite-<stamp>`, the nightly round's, `bmo-nightly-suites` started by its timer and `bmo-nightly-suites-<stamp>` started by hand, and the test server, `bmo-test-postgres` (`docs/suite.md`) |
 | `bmo-upkeep.slice` | The prune of the Cargo build directory, `bmo-cargo-prune`, its trim, `bmo-disk-trim`, and the watch of the placed machines, `bmo-placed-prune` (「The Cargo build directory」), the merging of identical files, `bmo-dedupe` (`docs/dedupe.md`), and the compile cache's server, `sccache`, with its check, `bmo-compile-cache` (「The compile cache」) |
@@ -324,6 +324,10 @@
 - **What runs inside a deployment's unit runs where it is,** but for the gate and the Cargo release
   build: the unit is started with `BMO_DEPLOY_UNIT` naming it, and every process in it inherits the
   variable.
+- **A build run on this machine stands in a step fence** (`docs/checks.md`, 「The static check」), the Cargo
+  release build and each declared build step, so what it takes counts against the fence's ceilings and not
+  against the deployment's unit; one that reaches a ceiling fails on a line naming the step, the fence and
+  the ceiling. The other steps run where the deployment stands.
 - **The gate and the Cargo release build go to a placed machine** where the machine's settings name
   any (`docs/boundary.md`, 「Placement」, 「The placed machine」), whatever the orders say: first to the one
   of the deployment's seat of the line (「The deployment line」), and the build first to the one that passed

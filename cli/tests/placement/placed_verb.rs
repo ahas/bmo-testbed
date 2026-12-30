@@ -16,6 +16,9 @@ use bmo_testbed_core::turn::{
 };
 
 use super::*;
+use crate::stand::{in_own_step_fence, own_group};
+use bmo_testbed_core::fence::user_bus_refusal;
+use bmo_testbed_core::process::user_bus;
 
 // "a caller at the front or standing next here stands the same on the placed machine"
 #[test]
@@ -753,4 +756,29 @@ fn a_run_stopped_while_it_waits_on_a_tie_that_hangs_comes_back() {
 
   assert_eq!(went, Raced::Stayed);
   assert!(began.elapsed() < PATIENCE, "{:?}", began.elapsed());
+}
+
+#[test]
+fn a_placed_setup_step_runs_fenced_and_the_command_where_its_caller_stands() {
+  if user_bus_refusal(&user_bus()).is_some() {
+    return;
+  }
+
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let in_setup = dir.join("in-setup");
+  let setup = format!("cat /proc/self/cgroup > {}", in_setup.display());
+
+  checkout(&repo, &format!("testbed = 0\n\n[test]\nsetup = [{setup:?}]\n"));
+
+  let done = ran(
+    testbed(&repo, &dir, &["placed", "--setup", "--", "cat", "/proc/self/cgroup"])
+      .envs(crate::consumers::bus()),
+  );
+  let recorded = std::fs::read_to_string(&in_setup).unwrap();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(in_own_step_fence(&recorded), "{recorded}");
+  assert_eq!(done.out.lines().last().unwrap(), own_group().trim_end(), "{}", done.out);
 }

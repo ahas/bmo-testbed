@@ -7,8 +7,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bmo_testbed_cli::own::builds_testbed;
+use bmo_testbed_core::fence::user_bus_refusal;
+use bmo_testbed_core::process::user_bus;
 
-use crate::stand::{finished, git, testbed};
+use crate::consumers::bus;
+use crate::stand::{finished, git, in_own_step_fence, testbed};
 
 fn write(root: &Path, files: &[(&str, &str)]) {
   for (path, text) in files {
@@ -59,7 +62,7 @@ fn dependency_in(profile: &Path) -> PathBuf {
 }
 
 #[test]
-fn an_own_build_gives_its_registry_units_to_the_store_and_the_next_checkout_is_laid_them() {
+fn an_own_build_runs_fenced_and_gives_its_registry_units_to_the_store_for_the_next_checkout() {
   let scratch = tempfile::tempdir().unwrap();
   let at = |name: &str| scratch.path().join(name);
   let builds = at("builds");
@@ -88,6 +91,11 @@ fn an_own_build_gives_its_registry_units_to_the_store_and_the_next_checkout_is_l
     std::iter::once(at("bin")).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
   )
   .unwrap();
+  // The build script says which control group the build stands in.
+  let group = at("group");
+  let script = format!(
+    "fn main() {{\n  std::fs::write({group:?}, std::fs::read_to_string(\"/proc/self/cgroup\").unwrap()).unwrap();\n}}\n"
+  );
   let own_build = |name: &str| {
     let checkout = at(name);
 
@@ -96,6 +104,7 @@ fn an_own_build_gives_its_registry_units_to_the_store_and_the_next_checkout_is_l
       &[
         ("Cargo.toml", "[workspace]\nmembers = [\"cli\"]\nresolver = \"3\"\n"),
         ("cli/Cargo.toml", &manifest),
+        ("cli/build.rs", &script),
         ("cli/src/main.rs", "fn main() {\n  shared::nothing();\n}\n"),
       ],
     );
@@ -113,6 +122,7 @@ fn an_own_build_gives_its_registry_units_to_the_store_and_the_next_checkout_is_l
     let mut run = testbed(&checkout, &at("data"), &["suite"]);
 
     run
+      .envs(bus())
       .env("BMO_CARGO_TARGET_DIR", &builds)
       .env("CARGO_HOME", at("cargo-home"))
       .env("PATH", &path);
@@ -142,6 +152,12 @@ fn an_own_build_gives_its_registry_units_to_the_store_and_the_next_checkout_is_l
 
   let first = own_build("first");
   let stored = std::fs::metadata(dependency_in(&builds.join("debug"))).unwrap().ino();
+
+  if user_bus_refusal(&user_bus()).is_none() {
+    let recorded = std::fs::read_to_string(&group).unwrap();
+
+    assert!(in_own_step_fence(&recorded), "{recorded}");
+  }
 
   assert_eq!(first, stored);
   assert_eq!(own_build("second"), stored);

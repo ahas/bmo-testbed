@@ -63,6 +63,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::silence::{Silence, run_passed_on};
+use bmo_testbed_core::step_fence::{StepFence, over_ceiling_line};
 use bmo_testbed_core::turn::{Env, GO_VARIABLE, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{self, REFUSED_EXIT_CODE, RunWords, VerbGround, data_root};
 use bmo_testbed_suite::check::DATABASE_VARIABLE;
@@ -277,8 +278,13 @@ fn tie_to_caller(go: Option<PathBuf>) -> Arc<AtomicBool> {
 // A step of a placed run, its output passed on and watched for the bench's silence (docs/testbed.md, 「A holder
 // whose command falls silent lets go」): the code it ended with and the end of its standard error, the hung line
 // said where it was ended as hung; none where it did not start, said.
-fn watched(command: &mut Command, what: &str, silence: Silence) -> Option<(i32, String)> {
-  match run_passed_on(command, silence, what, placement::standing_every()) {
+fn watched(
+  command: &mut Command,
+  what: &str,
+  silence: Silence,
+  fence: Option<(&str, &StepFence)>,
+) -> Option<(i32, String)> {
+  match run_passed_on(command, silence, what, placement::standing_every(), fence) {
     Ok((waited, said)) => {
       if let Some(hung) = &waited.hung {
         eprintln!("{hung}");
@@ -389,16 +395,24 @@ fn placed(args: PlacedArgs) -> u8 {
         command.env(GO_VARIABLE, "");
       }
 
-      let (code, said) = watched(&mut command, line, silence).unwrap_or((1, String::new()));
+      let fence = StepFence::open_for(line);
+      let fenced = fence.as_ref().map(|fence| (line, fence));
+      let (code, said) = watched(&mut command, line, silence, fenced).unwrap_or((1, String::new()));
+      let end = RunEnd {
+        code: Some(code),
+        signal: None,
+      }
+      .words();
+      let over = fence
+        .as_ref()
+        .filter(|_| code != 0)
+        .and_then(|fence| over_ceiling_line(fence, line, &end));
+      let missing = missing_line(Some(code), &said, &machine_name());
 
       LineEnd {
         ok: code == 0,
-        end: RunEnd {
-          code: Some(code),
-          signal: None,
-        }
-        .words(),
-        said: missing_line(Some(code), &said, &machine_name()).unwrap_or_default(),
+        said: missing.into_iter().chain(over).collect::<Vec<_>>().join("\n"),
+        end,
       }
     };
     let readying = Readying {
@@ -443,7 +457,7 @@ fn placed(args: PlacedArgs) -> u8 {
     command.env(GO_VARIABLE, go);
   }
 
-  watched(&mut command, &words.join(" "), silence)
+  watched(&mut command, &words.join(" "), silence, None)
     .map_or(NOT_RUN_EXIT_CODE, |(code, _)| u8::try_from(code).unwrap_or(1))
 }
 

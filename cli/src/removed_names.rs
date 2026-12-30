@@ -10,9 +10,11 @@ use std::process::{Command, Stdio};
 
 use bmo_testbed_core::declaration::{Repository, glob_matches};
 use bmo_testbed_core::main_branch::MainBranch;
+use bmo_testbed_core::memory::gigabytes;
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
+use bmo_testbed_core::step_fence::{StepFence, start_in};
 use bmo_testbed_suite::consumers::{Changed, GIT_PLACE_VARIABLES};
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use bmo_testbed_suite::workspace::git_lines;
@@ -187,13 +189,16 @@ fn run(judged: &Judged<'_>, input: &str, checked: &mut ConsumersChecked) -> Resu
     command.env_remove(variable);
   }
 
-  let mut running = command
+  command
     .args(args)
     .current_dir(&judged.changed.checkout)
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
+    .stderr(Stdio::piped());
+
+  let name = judged.changed.name.as_str();
+  let fence = StepFence::open_for(name);
+  let mut running = start_in(&mut command, fence.as_ref().map(|fence| (name, fence)))
     .map_err(|why| format!("{program}: {why}"))?;
 
   // A command that ends without reading its input is judged by its code, so a broken pipe says nothing.
@@ -205,6 +210,20 @@ fn run(judged: &Judged<'_>, input: &str, checked: &mut ConsumersChecked) -> Resu
   let out = String::from_utf8_lossy(&done.stdout);
   let uses: Vec<&str> = out.lines().filter(|line| !line.trim().is_empty()).collect();
 
+  let ended = || done.status.code().map_or_else(|| words.signal.clone(), |code| code.to_string());
+
+  // A command something of which was killed for memory judged nothing, however it ended.
+  if let Some(reached) = fence.as_ref().and_then(StepFence::reached) {
+    return Err(fill_marks(
+      &words.command_over_ceiling,
+      &[
+        ("code", &ended()),
+        ("ceiling", &gigabytes(reached.ceiling_bytes)),
+        ("fence", &reached.cgroup),
+      ],
+    ));
+  }
+
   match done.status.code() {
     Some(0) => Ok(()),
     // A runtime that fails on its own also ends 1, with no use written.
@@ -213,13 +232,11 @@ fn run(judged: &Judged<'_>, input: &str, checked: &mut ConsumersChecked) -> Resu
       checked.lines.extend(uses.iter().map(|line| fill_marks(&words.used, &[("line", line)])));
       Ok(())
     }
-    code => {
+    _ => {
       let err = String::from_utf8_lossy(&done.stderr);
       let said: Vec<&str> = err.lines().filter(|line| !line.trim().is_empty()).collect();
       let said = said[said.len().saturating_sub(SUITE.numbers.check_shown_lines)..].join("\n");
-      let code = code.map_or_else(|| words.signal.clone(), |code| code.to_string());
-
-      Err(fill_marks(&words.command_ended, &[("code", &code), ("said", &said)]))
+      Err(fill_marks(&words.command_ended, &[("code", &ended()), ("said", &said)]))
     }
   }
 }

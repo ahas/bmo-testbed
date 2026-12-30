@@ -53,6 +53,7 @@ no_said = "cargo ended with {end} and named no error"
 # {said} the last lines of its errors.
 used = "check FAILED: {line}"
 command_ended = "the consumers command ended {code}: {said}"
+command_over_ceiling = "the consumers command ended {code} while its fence, {fence}, reached its {ceiling} memory ceiling"
 no_command = "package.json declares an empty consumers command"
 signal = "by a signal"
 # `dependents --build`: a plan that does not read, and a check the machine it was sent to did not make.

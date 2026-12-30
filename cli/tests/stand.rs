@@ -395,3 +395,15 @@ pub fn written_key(data_root: &Path, key: &str) {
   std::fs::create_dir_all(file.parent().unwrap()).unwrap();
   std::fs::write(file, format!("{key}\n")).unwrap();
 }
+
+/// Whether `recorded`, a process's `/proc/self/cgroup`, is a step's fence and not the group this test runs in,
+/// which is one too where the test is a check step's.
+pub fn in_own_step_fence(recorded: &str) -> bool {
+  let name = recorded.trim().rsplit('/').next().unwrap_or_default();
+
+  name.starts_with(bmo_testbed_core::step_fence::STEP_MARK) && recorded != own_group()
+}
+
+pub fn own_group() -> String {
+  std::fs::read_to_string("/proc/self/cgroup").unwrap()
+}

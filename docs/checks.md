@@ -657,7 +657,8 @@
   first line opens `setup FAILED, nothing was tested:`, naming the line, how it ended and the checkout, with
   its output's last lines under it. The next check runs the setup again.
 - **`placed --setup` sets the bench up the same way,** every time it is asked, and marks it ready, so the check
-  it runs there sets up nothing again (`docs/boundary.md`, 「`placed`」).
+  it runs there sets up nothing again (`docs/boundary.md`, 「`placed`」). Each of its setup lines runs in a step
+  fence of its own (「The static check」), and one that reached a ceiling says so.
 
 ## The change check over several checkouts
 
@@ -877,6 +878,8 @@
   main at, and `consumers`, each with its `name`, `checkout` and `commit`: every other repository of the set
   at the change's head, then every other registered one at its main's head. A registered one whose main does
   not read is told on a `notice:` line and left out.
+- **It runs in a step fence** (「The static check」). One that reached the fence's memory ceiling fails the
+  check, however it ended, naming the repository, the fence and the ceiling.
 - **It ends 0 where no consumer uses what was removed, and 1 with one line a use on its standard output,**
   each a `check FAILED: ` line. Any other end, an end of 1 with no line, and a declaration that does not read
   fail the check with what the command wrote on its errors.

@@ -936,6 +936,7 @@ impl Laying<'_> {
             cwd: deploy_dir.clone(),
             lane: None,
             env: Vec::new(),
+            build: false,
           });
 
           if ran.code != 0 {

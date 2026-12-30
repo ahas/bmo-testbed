@@ -3,12 +3,16 @@
 
 use std::path::PathBuf;
 
+use bmo_testbed_core::fence::LiveFence;
 use bmo_testbed_deploy::pack::{PackAsk, pack as packed};
 use bmo_testbed_suite::crates::checkout_target_dir;
+use bmo_testbed_suite::fence::fence_run;
 
 use crate::words::PackArgs;
 
 pub fn pack(args: &PackArgs) -> u8 {
+  fence_run(&mut LiveFence);
+
   let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
   let home = match bmo_testbed_core::verb::home() {
     Ok(home) => home,
