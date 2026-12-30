@@ -886,6 +886,9 @@ bmo-testbed cargo <cargo arguments…>
 - Given a toolchain with a leading `+` and a subcommand whose program that toolchain may be installed
   without, `fmt`'s rustfmt, first gives the toolchain that component where the machine's rustup lacks it
   (`docs/testbed.md`, 「Languages」), saying so on its standard error.
+- After a passed command that built a profile other than the development one, writes on standard error one
+  `notice:` line for each library it compiled past the limit (`docs/deploy.md`, 「The Cargo build
+  directory」). The line changes no exit code.
 
 ### `prune`
 

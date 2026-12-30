@@ -22,6 +22,7 @@ mod process;
 mod relations;
 mod run;
 mod silence;
+mod slow_library;
 mod stand;
 mod step_fence;
 mod turn;

@@ -306,6 +306,7 @@ fn a_read_back_the_connection_breaks_is_no_failed_build_though_the_machine_answe
     built: &dir.join("built"),
     skipped: &[],
     version: "1.0.0-0.nightly.20261125",
+    warn: &|_| {},
   });
 
   assert!(matches!(built, Some(Err(GateFault::Broken(_)))), "{built:?}");

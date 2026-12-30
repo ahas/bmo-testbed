@@ -882,3 +882,26 @@ fn a_dry_run_changes_nothing() {
   assert!(!scene.deploy_dir().exists());
   assert!(!scene.at("live/backups").exists());
 }
+
+#[test]
+fn a_release_build_s_slow_library_is_a_warning_of_a_deployment_that_goes_live() {
+  let scene = Scene::over_an_outside_tree();
+  let hands = Hands {
+    slow_build: true,
+    ..Hands::default()
+  };
+
+  assert_eq!(scene.run(&hands), 0, "{}", said(&hands));
+
+  let warnings = &scene.events()[0]["detail"]["warnings"];
+
+  assert_eq!(scene.names(), ["deployed"]);
+  assert!(
+    warnings
+      .as_array()
+      .unwrap()
+      .iter()
+      .any(|line| names_slow_library(line.as_str().unwrap())),
+    "{warnings}"
+  );
+}

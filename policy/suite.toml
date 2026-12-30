@@ -372,3 +372,9 @@ path_online = "online"
 path_retried = "{offline}; {online}"
 path_beyond = "Cargo's resolution would move more than path packages"
 # The test server's stand lock not had: {dir} the server's folder, {seconds} how long it was waited for.
+
+# A library that took longer to compile in a release build, in a Cargo verb's output and a deployment's warnings:
+# {library} its name, {minutes} what it took and {limit} the limit, both in minutes.
+[slow_library]
+seconds = 240
+line = "notice: the library {library} took {minutes} min to compile in a release build, past the limit of {limit} min"

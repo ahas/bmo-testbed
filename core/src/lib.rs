@@ -45,6 +45,7 @@ pub mod release_target;
 pub mod run;
 pub mod short_run;
 pub mod silence;
+pub mod slow_library;
 pub mod step_fence;
 pub mod stop;
 pub mod turn;

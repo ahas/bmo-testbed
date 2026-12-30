@@ -14,6 +14,7 @@ use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::queue::try_flock;
+use bmo_testbed_core::slow_library::{FINGERPRINT_DIR, INVOKED_NAME};
 use bmo_testbed_core::turn::{Env, process_env};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -37,12 +38,9 @@ const GIVING_RULE: u32 = 2;
 /// The file in a unit's fingerprint directory naming its version and the versions it was built from.
 pub const VERSION_NAME: &str = "shared-unit.json";
 
-const FINGERPRINT_DIR: &str = ".fingerprint";
-// The file Cargo writes as a unit's compile or build script run starts.
-const INVOKED_NAME: &str = "invoked.timestamp";
 // A name no unit hash is in, so no prune or build takes a fingerprint being copied for a unit.
 const MAKING_NAME: &str = "shared-unit-making";
-const TARGET_VARIABLE: &str = "CARGO_BUILD_TARGET";
+pub(crate) const TARGET_VARIABLE: &str = "CARGO_BUILD_TARGET";
 const LOCK_POLL: Duration = Duration::from_millis(100);
 
 /// One build's two sides: the tree whose lock names the packages, the build directory it compiles in, the store

@@ -370,13 +370,14 @@ enum Laying {
 }
 
 /// What words run on the placed machine came to, read back: how they ended, the last line their standard output
-/// gave that was not blank, and each failing log they kept there, brought here (docs/boundary.md, 「The placed
-/// machine」).
+/// gave that was not blank, each failing log they kept there, brought here, and each line naming a library they
+/// were slow to compile (docs/boundary.md, 「The placed machine」).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FarRun {
   pub end: FarEnd,
   pub last_line: Option<String>,
   pub brought: Vec<PathBuf>,
+  pub notices: Vec<String>,
 }
 
 impl MachinePlacement {
@@ -1280,6 +1281,7 @@ impl MachinePlacement {
         end,
         last_line: None,
         brought: Vec::new(),
+        notices: Vec::new(),
       };
     }
 
@@ -1307,6 +1309,7 @@ impl MachinePlacement {
       end,
       last_line: kept.last(),
       brought,
+      notices: kept.notices(),
     }
   }
 

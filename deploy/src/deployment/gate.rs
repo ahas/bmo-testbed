@@ -195,6 +195,8 @@ pub struct BuildAsk<'a> {
   pub skipped: &'a [String],
   /// The deployed version the build compiles in, handed it as the policy's variable.
   pub version: &'a str,
+  /// Takes a line the deployment warns of.
+  pub warn: &'a dyn Fn(String),
 }
 
 /// Why the Cargo release build the gate ran on its own machine did not end built: it failed, with the exit

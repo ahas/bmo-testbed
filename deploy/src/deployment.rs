@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 mod gate;
 mod machine;
@@ -29,6 +29,7 @@ use bmo_testbed_core::policy::install::FILE as INSTALL_FILE;
 use bmo_testbed_core::policy::versions::VERSIONS;
 use bmo_testbed_core::queue::HeldLock;
 use bmo_testbed_core::release_target::mark_release_target;
+use bmo_testbed_core::slow_library::slow_libraries;
 use bmo_testbed_core::turn::{Env, Lane, harness_pid};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, home_of};
 use bmo_testbed_core::version::{deployed_version, platform_day};
@@ -733,12 +734,6 @@ impl<'a> Laying<'a> {
         &[("target", &target.to_string_lossy()), ("why", &why.to_string())],
       )
     })?;
-    let failed_at = |id: &str, ran: &StepRan| {
-      fill_marks(
-        &said.build_failed,
-        &[("step", id), ("code", &ran.code.to_string()), ("said", &ran.said)],
-      )
-    };
 
     let binaries = match (&build.binaries, cargo) {
       (Some(declared), _) => declared.clone(),
@@ -783,6 +778,7 @@ impl<'a> Laying<'a> {
         built: &built,
         skipped: &skipped,
         version: &self.version,
+        warn: &|line| self.warn(line),
       };
       let (elsewhere, tries) = if all_marked {
         (None, 0)
@@ -834,28 +830,7 @@ impl<'a> Laying<'a> {
       };
 
       if here {
-        let ask = StepAsk {
-          id: OwnStep::CargoRelease.name().to_owned(),
-          command: release_build(profile, &target),
-          cwd: tree.clone(),
-          lane: Some(Lane::Wide),
-          env: Vec::new(),
-          build: true,
-        };
-        let cargo = || crate::run::command(&ask.command[..1], None);
-        let alignment = align_path_packages(&tree, &ask.command[1..], &cargo);
-
-        if let Some(said) = alignment.said() {
-          self.say(&said);
-        }
-
-        let ran = self.step(&ask);
-
-        alignment.put_back();
-
-        if ran.code != 0 {
-          return Err(failed_at(&ask.id, &ran));
-        }
+        self.build_here(profile, &tree, &target, &built)?;
       }
     }
 
@@ -871,7 +846,7 @@ impl<'a> Laying<'a> {
       let ran = self.step(&ask);
 
       if ran.code != 0 {
-        return Err(failed_at(&ask.id, &ran));
+        return Err(step_failed_line(&ask.id, &ran));
       }
     }
 
@@ -887,6 +862,39 @@ impl<'a> Laying<'a> {
     ));
 
     Ok(changed)
+  }
+
+  // The Cargo release build on this machine, each library it was slow to compile warned of.
+  fn build_here(&self, profile: &str, tree: &Path, target: &Path, built: &Path) -> Result<(), String> {
+    let ask = StepAsk {
+      id: OwnStep::CargoRelease.name().to_owned(),
+      command: release_build(profile, target),
+      cwd: tree.to_path_buf(),
+      lane: Some(Lane::Wide),
+      env: Vec::new(),
+      build: true,
+    };
+    let cargo = || crate::run::command(&ask.command[..1], None);
+    let alignment = align_path_packages(tree, &ask.command[1..], &cargo);
+
+    if let Some(said) = alignment.said() {
+      self.say(&said);
+    }
+
+    let since = SystemTime::now();
+    let ran = self.step(&ask);
+
+    alignment.put_back();
+
+    if ran.code != 0 {
+      return Err(step_failed_line(&ask.id, &ran));
+    }
+
+    for line in slow_libraries(built, since) {
+      self.warn(line);
+    }
+
+    Ok(())
   }
 
   // Whether binaries a placed machine built ask the C library for more than the machine the release runs on
@@ -1920,6 +1928,14 @@ struct BuiltHere {
   binaries: Vec<String>,
   #[serde(default)]
   machines: BTreeMap<String, Vec<String>>,
+}
+
+// The line saying which build step failed, with its exit code and what it said.
+fn step_failed_line(id: &str, ran: &StepRan) -> String {
+  fill_marks(
+    &DEPLOY.run.build_failed,
+    &[("step", id), ("code", &ran.code.to_string()), ("said", &ran.said)],
+  )
 }
 
 // The marked machines with the binaries that asked, as kept under `has`, the library this machine still has; none

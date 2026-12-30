@@ -20,6 +20,15 @@ pub struct Numbers {
   pub stand_waiting_seconds: u64,
 }
 
+/// How long a library may take to compile in a release build, and the line naming one that took longer:
+/// `{library}`, `{minutes}` and `{limit}`, both in minutes.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlowLibraryWords {
+  pub seconds: u64,
+  pub line: String,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunWords {
@@ -322,6 +331,7 @@ pub struct Suite {
   pub check: CheckWords,
   pub setup: SetupWords,
   pub cargo: CargoWords,
+  pub slow_library: SlowLibraryWords,
 }
 
 super::part!(pub SUITE: Suite = "suite.toml");

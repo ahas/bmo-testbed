@@ -1092,6 +1092,8 @@ flowchart TD
    machine's (「Where a deployment runs」), then the declared `[build]` steps in the build tree, then the
    declared binaries placed into the release's `bin/`, hard-linked or copied, the ones that differ
    noted. `bin/built-from` is written last. A
+   library the release build took past the limit to compile, on either machine, is a warning of the
+   deployment, which goes on (「The Cargo build directory」). A
    build that fails stops the deployment with every service untouched, its line naming the step and
    the exit code it ended on, or the connection where that broke (「A connection that breaks under the
    placed machine」). The deployment line is let go here, the holds are waited on (「A deployment that waits
@@ -1526,6 +1528,9 @@ flowchart TD
   bench it compiles the crate that changed in seconds where the whole of it is minutes. The one variable
   that sets incremental state for every profile is never set, since the compile cache refuses to run under
   it.
+- **A slow library is named.** After a passed build of a profile other than the development one, the Cargo
+  verb writes on standard error a `notice:` line for each library it compiled for longer than the limit,
+  with the time it took, read from the times Cargo leaves in the profile directory's fingerprints.
 - **The consumer check's trees build in one directory for each consumers folder** (`docs/checks.md`, 「The
   consumer check」), with no workspace wrapper, so the trees of a folder share what they compile. A check in the
   first folder writes a deployment's mark into its directory, so it is kept as long as a deployment's checkout;

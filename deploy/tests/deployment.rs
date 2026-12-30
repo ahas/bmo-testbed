@@ -20,7 +20,7 @@ use crate::stand::PATIENCE;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use bmo_testbed_client::{
   Deployment, DeploymentRollback, DeploymentState, PageQuery, RestartsQuery, StopCode, TestRun,
@@ -30,9 +30,12 @@ use bmo_testbed_core::declaration::{Declaration, Repository};
 use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::fence::user_bus_refusal;
 use bmo_testbed_core::policy::deploy::DEPLOY;
+use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::process::user_bus;
 use bmo_testbed_core::release_target::RELEASE_TARGET_MARK;
+use bmo_testbed_core::slow_library::names_slow_library;
 use bmo_testbed_core::step_fence::STEP_MARK;
 use bmo_testbed_core::turn::Env;
 use bmo_testbed_core::version::platform_day;
@@ -73,6 +76,8 @@ struct Hands {
   console: Option<Face>,
   /// Where each line said is told as well, for a test reading the run while it runs.
   told: Option<std::sync::mpsc::Sender<String>>,
+  /// Whether the release build is stood in for by one that leaves the record of a slow library.
+  slow_build: bool,
   /// How far the clock the deployment reads has been moved on.
   late_ms: std::sync::Arc<AtomicI64>,
 }
@@ -113,6 +118,10 @@ impl DeployHands for Hands {
   }
 
   fn step(&self, ask: &StepAsk) -> StepRan {
+    if self.slow_build && ask.id == OwnStep::CargoRelease.name() {
+      return slow_build(&Path::new(ask.command.last().unwrap()).join("release"));
+    }
+
     Machine.step(ask)
   }
 
@@ -137,6 +146,28 @@ impl DeployHands for Hands {
       .console
       .as_ref()
       .map_or(&MachineConsole as &dyn ConsoleHands, |face| face as &dyn ConsoleHands)
+  }
+}
+
+// What a release build leaves in its profile directory: the `app` binary, and the record of a library whose
+// compile took past the limit.
+fn slow_build(built: &Path) -> StepRan {
+  let unit = built.join(".fingerprint/app-0123456789abcdef");
+  let invoked = SystemTime::now();
+  let done = invoked + Duration::from_secs(SUITE.slow_library.seconds + 60);
+
+  std::fs::create_dir_all(&unit).unwrap();
+  std::fs::write(built.join("app"), "").unwrap();
+
+  for (file, at) in [("invoked.timestamp", invoked), ("lib-app", done)] {
+    std::fs::File::create(unit.join(file)).unwrap().set_modified(at).unwrap();
+  }
+
+  StepRan {
+    code: 0,
+    waited_seconds: 0.0,
+    ran_seconds: 0.0,
+    said: String::new(),
   }
 }
 

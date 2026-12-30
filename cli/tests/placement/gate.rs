@@ -215,6 +215,7 @@ fn a_deployment_s_work_comes_here_where_the_order_names_this_machine_and_its_pla
     built: &dir.join("built"),
     skipped: &[],
     version: "1.0.0-0.nightly.20261125",
+    warn: &|_| {},
   });
 
   assert_eq!(built, None, "the build runs here");
@@ -241,6 +242,7 @@ fn a_machine_out_of_reach_answers_broken_whether_or_not_begun_there_and_nothing_
       built: &at.join("built"),
       skipped: &[],
       version: "1.0.0-0.nightly.20261125",
+      warn: &|_| {},
     })
   };
   let (fresh_at, begun_at) = (dir.join("fresh"), dir.join("begun"));
@@ -270,6 +272,43 @@ fn a_machine_out_of_reach_answers_broken_whether_or_not_begun_there_and_nothing_
   assert!(!unreached.passed && unreached.broken, "{unreached:?}");
   assert_eq!(unreached.reason, broke);
   assert_eq!(build(&begun, &begun_at), Some(Err(GateFault::Broken(broke))));
+}
+
+// A release build on the placed machine that names a slow library and passes hands the deployment that line.
+#[test]
+fn a_placed_build_s_slow_library_line_is_warned_of_once() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let mut gate = dropping_gate(&dir, 0);
+  let repo = dir.join("repo");
+  let wrapper = dir.join("far-testbed");
+  let line =
+    fill_marks(&SUITE.slow_library.line, &[("library", "wide"), ("minutes", "9.0"), ("limit", "4.0")]);
+
+  install(
+    &format!(
+      "#!/bin/sh\nif [ \"$1\" = cargo ]; then echo '{line}' >&2; exit 0; fi\nexec {real} \"$@\"\n",
+      real = env!("CARGO_BIN_EXE_bmo-testbed"),
+    ),
+    &wrapper,
+  );
+  gate.machines[0].machine.settings.testbed = wrapper.to_string_lossy().into_owned();
+
+  let warned = std::cell::RefCell::new(Vec::new());
+  let built = gate.build(&BuildAsk {
+    root: &repo,
+    commit: &git(&repo, &["rev-parse", "HEAD"]),
+    tree: &repo,
+    profile: "release",
+    binaries: &[],
+    built: &dir.join("built"),
+    skipped: &[],
+    version: "1.0.0-0.nightly.20261125",
+    warn: &|line| warned.borrow_mut().push(line),
+  });
+
+  assert!(matches!(built, Some(Ok(_))), "{built:?}");
+  assert_eq!(*warned.borrow(), [line]);
 }
 
 // A deployment's suite that failed on a missing command says so ahead of the test that failed with it.
@@ -386,6 +425,7 @@ fn built_of(gate: &PlacedGates<'_>, dir: &Path, skipped: &[String]) -> Option<Re
     built: &dir.join("built"),
     skipped,
     version: "1.0.0-0.nightly.20261125",
+    warn: &|_| {},
   })
 }
 

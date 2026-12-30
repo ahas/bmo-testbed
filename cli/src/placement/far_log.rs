@@ -8,17 +8,20 @@ use std::sync::atomic::AtomicBool;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::suite::SUITE;
+use bmo_testbed_core::slow_library::names_slow_library;
 use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
 
 // The failing logs a far run's output named as kept there, gathered as its lines pass, each once; the last
-// line its standard output gave that was not blank, which a verb asked `--json` answers on; and the lines naming
-// the run's own log there, held back until the log is brought here and the line can name the copy.
+// line its standard output gave that was not blank, which a verb asked `--json` answers on; the lines naming the
+// run's own log there, held back until the log is brought here and the line can name the copy; and the lines
+// naming a library the build there was slow to compile.
 #[derive(Debug, Default)]
 pub(super) struct KeptThere {
   pub(super) reached: AtomicBool,
   paths: Mutex<Vec<String>>,
   last: Mutex<Option<String>>,
   held: Mutex<Vec<HeldLine>>,
+  notices: Mutex<Vec<String>>,
 }
 
 // A line of the far run's output naming its log there: the stream it came on, the line, and the file there.
@@ -55,9 +58,18 @@ impl HeldLine {
 }
 
 impl KeptThere {
-  // Notes the file a line names where it is a change check's `failing log kept:` line.
+  // Notes the file a line names where it is a change check's `failing log kept:` line, and the line itself
+  // where it names a slow library.
   pub(super) fn hear(&self, line: &[u8]) {
-    let Some(path) = kept_named(&String::from_utf8_lossy(line)) else { return };
+    let line = String::from_utf8_lossy(line);
+
+    if names_slow_library(&line) {
+      let mut notices = self.notices.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+      notices.push(line.trim_end().to_owned());
+    }
+
+    let Some(path) = kept_named(&line) else { return };
     let mut paths = self.paths.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
     if !paths.contains(&path) {
@@ -95,6 +107,11 @@ impl KeptThere {
   // The files noted, in the order their lines came.
   pub(super) fn paths(&self) -> Vec<String> {
     self.paths.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+  }
+
+  // The lines naming a slow library, in the order they came.
+  pub(super) fn notices(&self) -> Vec<String> {
+    self.notices.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
   }
 
   // The last line of standard output noted.

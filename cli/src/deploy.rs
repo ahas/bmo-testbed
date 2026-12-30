@@ -437,12 +437,14 @@ impl<'a> PlacedGates<'a> {
 }
 
 // What one step the gate ran there came to: its step as the progress record writes it, whether the connection
-// broke under it, the last line its standard output gave, and the failing logs it kept there, brought here.
+// broke under it, the last line its standard output gave, the failing logs it kept there, brought here, and the
+// lines naming a slow library.
 struct FarStep {
   step: GateStep,
   broken: bool,
   last_line: Option<String>,
   brought: Vec<PathBuf>,
+  notices: Vec<String>,
 }
 
 // Where a check that ran long is told: the machine's own hook, naming the repository it checked.
@@ -618,6 +620,7 @@ impl PlacedGate {
       broken,
       last_line: ran.last_line,
       brought: ran.brought,
+      notices: ran.notices,
     }
   }
 
@@ -823,7 +826,10 @@ impl PlacedGate {
     }
 
     match self.machine.fetch_binaries(&bench, ask.profile, ask.binaries, ask.built) {
-      Ok(()) => Ok(()),
+      Ok(()) => {
+        built.notices.into_iter().for_each(ask.warn);
+        Ok(())
+      }
       // A connection that broke is no failed build, whether or not the machine answers by now.
       Err(unfetched) if unfetched.broken => {
         eprintln!("{}", unfetched.said);

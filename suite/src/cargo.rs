@@ -13,6 +13,7 @@
 use std::cell::{Cell, OnceCell};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
 
 use bmo_testbed_core::cargo_lock::{Alignment, align_path_packages};
 use bmo_testbed_core::languages::{Cargo, Language as _, cargo_compiles as compiles};
@@ -22,6 +23,7 @@ use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
+use bmo_testbed_core::slow_library::slow_libraries;
 use bmo_testbed_core::step_fence::{StepFence, Stepped, start_in};
 use bmo_testbed_core::turn::{
   Env, Lane, NOT_RUN_EXIT_CODE, Race, Side, TestbedTurn, lane_width, machine_threads, process_env,
@@ -36,7 +38,7 @@ use crate::crates::{
 };
 use crate::own_binary::{running_testbed, testbed_line};
 use crate::share::Share;
-use crate::shared_units::Sharing;
+use crate::shared_units::{Sharing, TARGET_VARIABLE, built_profiles};
 use crate::superseded::{Builds, remove_superseded, reporting_args};
 use crate::test_server::handed_test_server;
 use crate::toolchain::provide_named_component;
@@ -400,6 +402,8 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
   let started = Cell::new(false);
   // Asked as the first start comes, and once for the starts after a kill.
   let handed = OnceCell::new();
+  // Taken before the first start: what a start after a kill finds compiled was compiled since then.
+  let since = OnceCell::new();
   let start = |turn: Option<&TestbedTurn>| {
     let server =
       match handed.get_or_init(|| if tests { handed_test_server(&env, root) } else { Ok(Vec::new()) }) {
@@ -435,6 +439,8 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
     if let (Some(kind), Some(record)) = (&kind, turn.and_then(TestbedTurn::timing)) {
       record.built_from_nothing(!built::stands(&target, kind, now_ms()));
     }
+
+    since.get_or_init(SystemTime::now);
 
     let ended = match start_in(&mut command, step) {
       Ok(mut child) => {
@@ -493,6 +499,10 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
   let code = run_in_turn(&mut hands, &MemoryLimits::default(), &mut || {
     remove_superseded_after(root, args, &mut |line| eprintln!("{line}"));
 
+    if let Some(since) = since.get() {
+      say_slow_libraries(&invocation, args, *since);
+    }
+
     if let Some(sharing) = &sharing {
       sharing.give(&mut |line| eprintln!("{line}"));
     }
@@ -503,4 +513,20 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
   }
 
   code
+}
+
+// The libraries the passed build took too long to compile, in the profile directories it built in, the
+// development one aside.
+fn say_slow_libraries(invocation: &CargoInvocation, args: &[String], since: SystemTime) {
+  let Some(build_dir) = invocation.named("CARGO_BUILD_BUILD_DIR") else { return };
+  let env: Env = process_env();
+  let target = invocation
+    .named(TARGET_VARIABLE)
+    .or_else(|| env.get(TARGET_VARIABLE).map(String::as_str));
+
+  for profile in built_profiles(args, target).iter().filter(|profile| !profile.ends_with("debug")) {
+    for line in slow_libraries(&Path::new(build_dir).join(profile), since) {
+      eprintln!("{line}");
+    }
+  }
 }
