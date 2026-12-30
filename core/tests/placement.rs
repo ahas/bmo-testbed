@@ -5,7 +5,6 @@
 
 use std::path::Path;
 
-use bmo_testbed_core::turn_runs::TurnRuns;
 use bmo_testbed_core::placement::{
   Closed, Fill, LOADED_VARIABLE, PlaceAsk, PlacedEntry, PlacedRun, lane_takes, load_figure, loaded,
   loaded_percent, read_placed,
@@ -13,6 +12,7 @@ use bmo_testbed_core::placement::{
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::turn::{Env, Lane, TurnEntry, lock_path};
+use bmo_testbed_core::turn_runs::TurnRuns;
 
 fn ask<'a>(command: &'a [String], env: &'a Env) -> PlaceAsk<'a> {
   PlaceAsk {

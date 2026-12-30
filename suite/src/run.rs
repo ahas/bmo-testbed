@@ -31,8 +31,8 @@ use crate::cargo::{HeldLock, cargo_verb_line};
 use crate::check::StepTime;
 use crate::crate_tests::{RunRecord, binaries_once_more, read_record, runner_config, write_down};
 use crate::crates::{
-  CrateDeclaration, cargo_environment, checkout_target_dir, crate_build_args, libraries_build_args, set_by_cargo,
-  tests_build_args, workspace_crates,
+  CrateDeclaration, cargo_environment, checkout_target_dir, crate_build_args, libraries_build_args,
+  set_by_cargo, tests_build_args, workspace_crates,
 };
 use crate::fence::{LiveClear, clear_fence, fence_limits, fence_suite, fenced_build_jobs};
 use crate::log::{FailedTest, failed_tests_of, tally_of};
