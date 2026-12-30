@@ -252,18 +252,15 @@ fn version_in(fingerprint: &Path, read: Read) -> Option<Version> {
   parse_version(&read(&fingerprint.join(VERSION_NAME)).ok()?)
 }
 
-// The unit's version where it can be laid beside the units `laid`: finished, and every unit it was built from
+// Whether the unit of `version` can be laid beside the units `laid`: finished, and every unit it was built from
 // among them in the version it names.
-fn layable(units: &Units, unit: &Unit, laid: &HashMap<Key, String>, read: Read) -> Option<Version> {
-  let fingerprint = unit.fingerprint.as_deref()?;
-  let version = version_in(fingerprint, read)?;
-  let stands = is_complete(fingerprint, read)
-    && units
-      .dependencies(unit)?
-      .iter()
-      .all(|key| laid.get(key).is_some_and(|id| version.with.get(&key.1) == Some(id)));
-
-  stands.then_some(version)
+fn layable(units: &Units, unit: &Unit, version: &Version, laid: &HashMap<Key, String>, read: Read) -> bool {
+  unit.fingerprint.as_deref().is_some_and(|fingerprint| is_complete(fingerprint, read))
+    && units.dependencies(unit).is_some_and(|dependencies| {
+      dependencies
+        .iter()
+        .all(|key| laid.get(key).is_some_and(|id| version.with.get(&key.1) == Some(id)))
+    })
 }
 
 /// How many units the store at `store` holds a laying could use and how many it holds: each profile directory
@@ -281,15 +278,15 @@ pub fn usable_units(store: &Path) -> (usize, usize) {
     for key in units.ordered() {
       let unit = &units.by_key[&key];
 
-      if unit.fingerprint.is_none() {
-        continue;
-      }
+      let Some(fingerprint) = unit.fingerprint.as_deref() else { continue };
 
       let counted = usize::from(key.0 + 1 == profiles.len());
 
       held += counted;
 
-      if let Some(version) = layable(&units, unit, &laid, read_quietly) {
+      if let Some(version) = version_in(fingerprint, read_quietly)
+        .filter(|version| layable(&units, unit, version, &laid, read_quietly))
+      {
         usable += counted;
         laid.insert(key, version.id);
       }
@@ -686,11 +683,14 @@ impl Sharing {
     for unit_key in theirs.ordered() {
       let unit = &theirs.by_key[&unit_key];
 
-      if !unit.package.as_ref().is_some_and(|package| sourced.contains_key(package)) {
+      // Read of every unit, whatever this lock takes: a laying counts as the store's use.
+      let Some(version) = read_version(unit) else { continue };
+      let in_step = unit.package.as_ref().is_some_and(|package| sourced.contains_key(package))
+        && layable(&theirs, unit, &version, &ids, read_as_use);
+
+      if !in_step {
         continue;
       }
-
-      let Some(version) = layable(&theirs, unit, &ids, read_as_use) else { continue };
 
       let held = ours.by_key.get(&unit_key);
       let stands = held.is_some_and(|held| {
