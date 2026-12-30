@@ -126,7 +126,7 @@ fn run(hub: &Hub, commit: &str, status: &str) -> Value {
   let called_off =
     matches!(hub.ways, Ways::CalledOff | Ways::Dropped) || hub.cancelled.load(Ordering::SeqCst) > 0;
   // A run ends successful whatever its jobs came to, as the workflow asks.
-  let conclusion = (status == "completed").then(|| if called_off { "cancelled" } else { "success" });
+  let conclusion = (status == "completed").then_some(if called_off { "cancelled" } else { "success" });
 
   json!({"id": 7, "status": status, "conclusion": conclusion, "html_url": "https://example.org/run/7",
     "head_sha": commit, "head_branch": "bmo-bench", "head_repository": {"full_name": "one/open"},
