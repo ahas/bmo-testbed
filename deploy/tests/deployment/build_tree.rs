@@ -67,6 +67,25 @@ fn a_build_step_writing_beside_its_top_level_places_into_its_own_release() {
   );
 }
 
+// "A release holds no test setup ... the packages it reads at run time are installed into it by a build step"
+#[test]
+fn a_release_holds_what_its_build_steps_put_there_and_nothing_the_test_setup_made() {
+  let scene = Scene::new();
+  let hands = Hands::default();
+
+  rebuilt(&scene, |declared| {
+    format!("{}\n[test]\nsetup = [\"touch from-setup\"]\n", placing_a_page(declared))
+  });
+
+  let code = scene.run(&hands);
+  let tree = mirrored(&scene.at("live/deploy-expand"), &scene.source);
+
+  assert_eq!(code, 0, "{}", said(&hands));
+  assert!(tree.join("from-setup").is_file(), "the gate's tree is set up: {}", said(&hands));
+  assert!(!scene.at("live/deploy/from-setup").exists(), "{}", said(&hands));
+  assert!(scene.at("live/deploy/site/page").is_file(), "{}", said(&hands));
+}
+
 // "A folder standing there that holds nothing but folders named as releases are ... is taken away through the
 // guarded removal and the link laid in its place"
 #[test]

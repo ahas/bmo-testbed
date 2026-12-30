@@ -132,7 +132,7 @@ pub async fn roll_back(
     services.say(&DEPLOY.rolling.would_not_stop);
   }
 
-  // The release before still holds its own setup and its own `bin/`, so the flip is the whole move.
+  // The release before still holds what it was laid with and its own `bin/`, so the flip is the whole move.
   if let Err(detail) = tree.flip_to(&previous.commit) {
     return Rollback::NotRolled {
       why: NotRolled::Tree,

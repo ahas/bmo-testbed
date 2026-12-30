@@ -504,8 +504,7 @@ impl<'a> Laying<'a> {
     }
   }
 
-  // The setup steps given run in order in the tree given, so a fresh tree holds what its check and its
-  // release read.
+  // The setup steps given run in order in the tree given, so a fresh tree holds what its check reads.
   fn set_up_test_tree(&self, steps: &[String], tree: &Path) -> Result<(), String> {
     for setup in steps {
       let ran = self.hands.run(&shell_words(setup), tree);
@@ -646,14 +645,13 @@ impl<'a> Laying<'a> {
     self.git(&["merge-base", "--is-ancestor", earlier, later], &self.places.source).ok
   }
 
-  // A release set up the way any checkout of the repository is: its submodules brought to their pins, the
-  // declared setup steps, then the declared env links.
+  // A release laid for its build: its submodules brought to their pins, then the declared env links. The test
+  // setup stays out, so a release holds what its build steps put there for the run and nothing a test reads.
   fn set_up(&self, release: &Path) -> Result<(), String> {
     let run = |line: &[String], cwd: &Path| self.hands.run(line, cwd);
 
     bring_submodules(release, &self.places.data_root, &run)?;
     self.lay_committed_trees(release, Reach::Named)?;
-    self.set_up_test_tree(&self.repo.declaration.test.setup, release)?;
 
     for link in &self.repo.declaration.deploy.env_links {
       let at = release.join(&link.link);

@@ -9,7 +9,7 @@
 - **A commit is deployed by its own declaration.** The `testbed.toml` the commit carries, read from the
   commit itself and never from the checkout's work tree, is the one its deployment runs by: whether the
   gate runs, the setup of the tree the gate reads and the gate's static check and suite on this machine,
-  the release's setup and env links, the build, the deploy steps, the units it marks, the backup it takes
+  the release's env links, the build, the deploy steps, the units it marks, the backup it takes
   and its directory, the health, the console probe and whether the backup upload starts. A commit
   that changes its own steps is therefore judged and built by the steps it changes them to. A commit
   carrying none runs by every default. The checkout's own declaration answers only what the deployment
@@ -55,10 +55,13 @@
 
 ## The releases
 
-- **A release is a detached git worktree of the repository at its commit,** set up the way any
-  checkout of it is: its submodules brought to the commits it pins, then the declared setup steps, then
-  the declared env links. Its `bin/` holds the binaries built for that commit, and its
-  `bin/built-from` names that same commit.
+- **A release is a detached git worktree of the repository at its commit,** its submodules brought to the
+  commits it pins, then the declared env links laid. Its `bin/` holds the binaries built for that commit, and
+  its `bin/built-from` names that same commit.
+- **A release holds no test setup.** The `[test].setup` steps do not run in it; the packages it reads at run
+  time are installed into it by a build step (`docs/declaration.md`, 「`[[build.step]]`」). A release made
+  again for a commit whose build steps install none therefore lacks them, while one that already stands whole
+  is taken back as it is.
 - **A release is whole once its build ended.** `bin/built-from` is written last, after every declared
   build step has placed what it places and the binaries are in, so a release whose worktree stands at its
   commit and whose `bin/built-from` names that commit is whole; one stopped before that point lacks the
@@ -221,8 +224,9 @@
 
 - **The deployment's first step adopts it,** before the backup: a deploy tree that is a real directory
   rather than a link is taken into the release layout once.
-  1. A release is prepared at the commit the directory stands on, and the directory's `bin/` is
-     hard-linked into it, so the binaries running now and the release's are the same files.
+  1. A release is prepared at the commit the directory stands on, the `[test].setup` steps run in it since no
+     build step will, and the directory's `bin/` is hard-linked into it, so the binaries running now and the
+     release's are the same files.
   2. The directory and a link onto the release are exchanged in one rename (`renameat2` with
      `RENAME_EXCHANGE`), so there is no instant without a deploy tree.
   3. The directory becomes a retired tree, `deploy.retired-<time>` beside the link, and
@@ -1056,8 +1060,7 @@ flowchart TD
      there, in order, before the static check and the suite, so a fresh tree holds the packages its
      check needs (`docs/declaration.md`). A step that fails stops the deployment in the check stage with
      nothing changed. The gate is left out by `--no-check` or the commit's `gate = false`, and the setup
-     with it. A release prepared later is set up again in its own tree, by the steps its commit declares
-     (「The releases」).
+     with it. No release runs these steps (「The releases」).
    - **The gate judges the deployed repository alone.** Its formatting and its lints read the
      repository's own packages, the members of its Cargo workspace standing inside its root, and never
      a package outside it: neither a sibling repository's crate the workspace names by a path, nor the

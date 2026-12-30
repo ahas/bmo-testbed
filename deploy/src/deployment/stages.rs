@@ -187,7 +187,11 @@ impl Laying<'_> {
           data_root: &places.data_root,
         },
         &git,
-        &|release| self.set_up(release),
+        // An adopted release runs no build step, so the test setup lays what it runs on.
+        &|release| {
+          self.set_up(release)?;
+          self.set_up_test_tree(&self.repo.declaration.test.setup, release)
+        },
         &|line| self.say(line),
       )
       .map(|prepared| prepared.release)
