@@ -155,8 +155,8 @@ impl Seen {
 
     if reading == Reading::ToTake && reads_unseen(path, &held) {
       // The same mode set again moves the change time past the access time, so the next read moves that.
-      let armed = std::fs::set_permissions(path, held.permissions())
-        .and_then(|()| std::fs::symlink_metadata(path));
+      let armed =
+        std::fs::set_permissions(path, held.permissions()).and_then(|()| std::fs::symlink_metadata(path));
 
       match armed {
         Ok(armed) => held = armed,
@@ -231,7 +231,10 @@ impl Removal {
 
   /// The same removal as one that empties its checkout's directory.
   pub fn emptying_its_checkout(self) -> Self {
-    Self { whole: true, ..self }
+    Self {
+      whole: true,
+      ..self
+    }
   }
 
   // Whether anything of it stands, and if so that none of it was used since it was read.

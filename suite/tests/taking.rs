@@ -18,7 +18,10 @@ fn write_old(path: &Path) {
 
   std::fs::create_dir_all(path.parent().unwrap()).unwrap();
   std::fs::write(path, vec![b'u'; 4096]).unwrap();
-  File::open(path).unwrap().set_times(FileTimes::new().set_accessed(at).set_modified(at)).unwrap();
+  File::open(path)
+    .unwrap()
+    .set_times(FileTimes::new().set_accessed(at).set_modified(at))
+    .unwrap();
 }
 
 // A unit of the profile directory of `root`: its fingerprint directory and its library.
