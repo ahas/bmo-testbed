@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::turn_runs::TurnRun;
 use bmo_testbed_core::verb::BINARY;
@@ -140,8 +141,16 @@ pub fn placed_trees(checkout: &Path, named: &[PathBuf], home: &Path) -> Result<V
     let within = source.strip_prefix(&top).map_err(|why| why.to_string())?.components().count();
     let at = named.ancestors().nth(within).unwrap_or(&named).to_path_buf();
     let laid = match copied {
-      Some((_, from)) => {
-        let path = from.strip_prefix(&top).map_err(|why| why.to_string())?.to_string_lossy();
+      Some((copy, from)) => {
+        let path = from.strip_prefix(&top).map_err(|why| why.to_string())?;
+
+        // A link into a repository is copied under a name its folders there do not end with, where its files
+        // would be taken for deleted.
+        if !copy.ends_with(path) {
+          return Err(fill_marks(&RUNNERS.words.linked_within, &[("path", &named.display().to_string())]));
+        }
+
+        let path = path.to_string_lossy();
 
         Some(Content {
           root: real.ancestors().nth(within).unwrap_or(&real).to_path_buf(),

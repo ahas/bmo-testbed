@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use bmo_testbed_cli::placement::runners::trees;
+use bmo_testbed_cli::placement::runners::{Screen, snapshot_laid, trees};
 use serde_json::Value;
 
 use super::runners_stand::{Stand, Ways, stand};
@@ -50,6 +50,7 @@ fn closed(named: &str, reads: &str, set: &[&str]) -> Closed {
   git(&root, &["clone", "-q", "lib.git", "lib"]);
   git(&lib, &["remote", "set-url", "origin", &format!("https://github.com/one/{named}.git")]);
   read_as(&lib, &lib_remote, named);
+  std::os::unix::fs::symlink(lib.join("sub"), root.join("linked")).unwrap();
 
   let declared = format!(
     "testbed = 0\n\n[test]\nsibling_trees = [\"../{reads}\"]\n\n[[check.step]]\nid = \"at\"\n\
@@ -191,6 +192,13 @@ fn a_secret_in_the_copy_beside_the_bench_keeps_the_run_here() {
   let closed = closed("lib", "lib", &[]);
 
   write(&closed.lib_bench, "key", &format!("token = \"ghp_{}\"\n", "a1B2c3D4e5F6".repeat(3)));
+
+  // Read by the filter itself, since a run taken here first would push nothing either way.
+  let tree = trees(&closed.bench, &closed.stand.root).unwrap().remove(1);
+  let made = snapshot_laid(&tree.top, &tree.origin, tree.laid.as_ref().unwrap()).unwrap();
+  let found = Screen::reading(None).unwrap().clear(made, &tree.allowed, None, &[]).unwrap_err();
+
+  assert!(!found.is_empty() && found.iter().all(|one| one.starts_with("key")), "{found:?}");
   kept_here(&closed);
 }
 
@@ -200,4 +208,13 @@ fn a_private_sibling_of_a_bench_keeps_the_run_here() {
 
   kept_here(&closed);
   assert!(closed.stand.hub.asked.load(Ordering::SeqCst) > 0);
+}
+
+// "a link into a repository is copied under a name its folders there do not end with"
+#[test]
+fn the_copy_of_a_link_into_a_repository_keeps_the_run_here() {
+  let closed = closed("lib", "linked", &[]);
+
+  assert!(trees(&closed.bench, &closed.stand.root).is_err());
+  kept_here(&closed);
 }

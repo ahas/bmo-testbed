@@ -95,6 +95,7 @@ pub struct RunnerWords {
   pub lost: String,
   pub failed_there: String,
   pub step_there: String,
+  pub linked_within: String,
   pub rested: String,
   pub lacking: String,
   pub slow_start: String,

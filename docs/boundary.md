@@ -2228,7 +2228,8 @@ here. Every other run keeps its own place.
   from, whose index, branches and working tree stay as they were: a path that was not copied stands as that
   repository's `HEAD` holds it, and what its ignore files name stays out. Which repository it is, whether it is
   public and what its declaration says is no personal data are read from that repository, so a copy of a
-  private one, or of one with no remote, keeps the run here.
+  private one, or of one with no remote, keeps the run here, as does the copy of a link to a folder inside a
+  repository.
 
 ### The placement endpoint
 
