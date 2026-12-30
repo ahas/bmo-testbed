@@ -364,7 +364,9 @@ impl PlacementSettings {
     }
 
     let order = self.order()?;
-    let runners = order.contains(&Ordered::Runners) && !order.contains(&Ordered::Here);
+    // With no machine placed the set keeps to this one.
+    let runners =
+      !self.machines.is_empty() && order.contains(&Ordered::Runners) && !order.contains(&Ordered::Here);
     let mut set: Vec<Ordered> = self.every_machine().chain(runners.then_some(Ordered::Runners)).collect();
 
     if set.is_empty() {

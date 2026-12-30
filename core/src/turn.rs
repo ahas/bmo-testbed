@@ -488,7 +488,7 @@ impl AwayWait {
     };
     let ticket = serde_json::to_string(&entry)
       .ok()
-      .and_then(|words| stand_apart(&away_lock_path(env, lane), rank, &words));
+      .and_then(|words| stand_apart(&away_lock_path(env, lane), rank, asked, &words));
 
     Self {
       ticket,
@@ -1121,8 +1121,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     over: false,
     expected_bytes: expected.and_then(|expected| expected.expected_bytes),
     came: inherited.map(|_| arrived),
-    why: None,
-    places: Vec::new(),
+    ..TurnEntry::default()
   };
   // The wait goes on until the turn comes; only a gone harness or a gone `placed` ends it, since nobody is left
   // to run what it waits for. The notice says where the waiter stands now and again, and each time it is said a

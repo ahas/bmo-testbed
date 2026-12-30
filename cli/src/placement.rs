@@ -25,7 +25,8 @@ use bmo_testbed_core::run::begun_log;
 use bmo_testbed_core::silence::{Heard, Silence, said_while_quiet};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, Race, process_env, stands_at_front, stands_next,
+  FRONT_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, PlaceReason, Race, process_env, stands_at_front,
+  stands_next,
 };
 use bmo_testbed_core::witness::marker_of;
 use bmo_testbed_deploy::expansion::{Reach, normalize, outside_roots, outside_roots_at};
@@ -535,21 +536,31 @@ impl MachinePlacement {
   /// away for a disk below the floor sweeps its benches there before the refusal is said; a refusal of
   /// seats or load sweeps nothing.
   pub fn takes_run(&self, lane: Lane, last: bool) -> bool {
+    self.declines(lane, last).is_none()
+  }
+
+  // Why the machine takes no run of the lane now, said as `takes_run` says it; none where it takes one.
+  fn declines(&self, lane: Lane, last: bool) -> Option<PlaceReason> {
     let FarLane { closed, said } = self.asked_lane(lane);
 
     if self.let_go.raised() {
-      return false;
+      return Some(PlaceReason::Unreached);
     }
+
+    let why = match closed {
+      Some(Closed::Loaded(_)) => PlaceReason::Loaded,
+      _ => PlaceReason::Full,
+    };
 
     if !lane_takes(closed, last) {
       eprintln!(
         "{}",
         fill_marks(&LANES.placed.full, &[("machine", self.settings.label()), ("why", &said)])
       );
-      return false;
+      return Some(why);
     }
 
-    self.disk_room()
+    (!self.disk_room()).then_some(PlaceReason::DiskLow)
   }
 
   // Whether no disk of the machine's reads below the settings' free floor, one that does swept and said.
@@ -1519,7 +1530,13 @@ impl MachinePlacement {
   /// seat of the lane there is held or waited for while another machine follows this one in the order, or the
   /// machine is loaded. From the moment it goes there it says it still runs every minute none of its output came
   /// back.
-  fn placed(&self, ask: &PlaceAsk<'_>, last: bool, laying: Laying, holds: Option<bool>) -> Option<u8> {
+  fn placed(
+    &self,
+    ask: &PlaceAsk<'_>,
+    last: bool,
+    laying: Laying,
+    holds: Option<bool>,
+  ) -> Result<u8, PlaceReason> {
     let heard = Arc::new(AtomicU64::new(0));
 
     standing(self.settings.label(), &heard, &|| true, || {
@@ -1535,9 +1552,13 @@ impl MachinePlacement {
     laying: Laying,
     holds: Option<bool>,
     heard: &Arc<AtomicU64>,
-  ) -> Option<u8> {
-    if !self.ready_for(ask) || !self.takes_run(ask.lane, last) {
-      return None;
+  ) -> Result<u8, PlaceReason> {
+    if !self.ready_for(ask) {
+      return Err(PlaceReason::Unreached);
+    }
+
+    if let Some(why) = self.declines(ask.lane, last) {
+      return Err(why);
     }
 
     let found = git(&ask.cwd, &["rev-parse", "--show-toplevel"]);
@@ -1551,14 +1572,17 @@ impl MachinePlacement {
         ..bench
       },
       Ok(None) => {
-        eprintln!("{}", fill_marks(&LANES.placed.bench_busy, &[("machine", self.settings.label())]));
-        return None;
+        let why = fill_marks(&LANES.placed.bench_busy, &[("machine", self.settings.label())]);
+
+        eprintln!("{why}");
+        return Err(PlaceReason::Unsendable { why });
       }
       Err(said) => return self.passed_unready(&said),
     };
     self
       .ended_there(&bench, &self.far_words(ask), Some(&placed), heard, &Stop::default())
       .inspect(|code| placed.ran(*code))
+      .ok_or(PlaceReason::Unreached)
   }
 
   // The words that run `ask` there: a verb of this binary, the suite's, as the same verb of the testbed there,
@@ -1599,20 +1623,20 @@ impl MachinePlacement {
 
   // A run whose bench there could not be made ready: it passes on down the order, said on its line, where the
   // machine no longer answers, and ends as not run where it still does, the bench being at fault.
-  fn passed_unready(&self, said: &str) -> Option<u8> {
+  fn passed_unready(&self, said: &str) -> Result<u8, PlaceReason> {
     if self.let_go.raised() {
-      return None;
+      return Err(PlaceReason::Unreached);
     }
 
     if self.answers().is_ok() {
-      return Some(dropped(self.settings.label(), said));
+      return Ok(dropped(self.settings.label(), said));
     }
 
     eprintln!(
       "{}",
       fill_marks(&LANES.placed.unready_passed_on, &[("machine", self.settings.label()), ("said", said)])
     );
-    None
+    Err(PlaceReason::Unreached)
   }
 
   /// A change check over several checkouts placed on the machine as one run (docs/boundary.md, 「Placement」):
@@ -1621,38 +1645,47 @@ impl MachinePlacement {
   /// each checkout's setup run in its own bench, and the set run in the first checkout's bench as the
   /// testbed's change check there. None where it did not go, as for one run. It says it still runs as one run
   /// does.
-  fn placed_set(&self, ask: &SetAsk<'_>, last: bool) -> Option<u8> {
+  fn placed_set(&self, ask: &SetAsk<'_>, last: bool) -> Result<u8, PlaceReason> {
     let heard = Arc::new(AtomicU64::new(0));
 
     standing(self.settings.label(), &heard, &|| true, || self.placed_set_heard(ask, last, &heard))
   }
 
   // The set placed as `placed_set` places it, every byte of its output that comes back counted into `heard`.
-  fn placed_set_heard(&self, ask: &SetAsk<'_>, last: bool, heard: &Arc<AtomicU64>) -> Option<u8> {
-    if !self.ready_for(&ask.run) || !self.takes_run(ask.run.lane, last) {
-      return None;
+  fn placed_set_heard(
+    &self,
+    ask: &SetAsk<'_>,
+    last: bool,
+    heard: &Arc<AtomicU64>,
+  ) -> Result<u8, PlaceReason> {
+    if !self.ready_for(&ask.run) {
+      return Err(PlaceReason::Unreached);
     }
 
-    let first = ask.checkouts.first()?;
+    if let Some(why) = self.declines(ask.run.lane, last) {
+      return Err(why);
+    }
+
+    let first = ask.checkouts.first().ok_or(PlaceReason::Unreached)?;
     let machine = self.settings.label();
     let placed = PlacedRun::stand(&ask.run, first, machine).hearing(ask.heard);
     // A close's check takes slots of the close benches, held until the run ends.
     let slots = if stands_next(ask.run.env) {
       match self.close_slots(ask.checkouts, ask.stop) {
         Ok(slots) => slots,
-        Err(_) if ask.stop.raised() => return Some(NOT_RUN_EXIT_CODE),
+        Err(_) if ask.stop.raised() => return Ok(NOT_RUN_EXIT_CODE),
         Err(said) => return self.passed_unready(&said),
       }
     } else {
       None
     };
     if ask.stop.raised() {
-      return Some(NOT_RUN_EXIT_CODE);
+      return Ok(NOT_RUN_EXIT_CODE);
     }
 
     let (benches, words) = match self.lay_and_say(ask, slots.as_ref()) {
       Ok(laid) => laid,
-      Err(_) if ask.stop.raised() => return Some(NOT_RUN_EXIT_CODE),
+      Err(_) if ask.stop.raised() => return Ok(NOT_RUN_EXIT_CODE),
       Err(said) => return self.passed_unready(&said),
     };
     let knowing = |bench: &ReadyBench| ReadyBench {
@@ -1671,10 +1704,12 @@ impl MachinePlacement {
       let has_setup = Repository::read(checkout).is_ok_and(|repo| !setup_lines(&repo).is_empty());
 
       if has_setup {
-        let code = self.ended_there(&knowing(bench), &[SETUP_ALONE.to_owned()], None, heard, ask.stop)?;
+        let code = self
+          .ended_there(&knowing(bench), &[SETUP_ALONE.to_owned()], None, heard, ask.stop)
+          .ok_or(PlaceReason::Unreached)?;
 
         if code != 0 {
-          return Some(code);
+          return Ok(code);
         }
       }
     }
@@ -1682,6 +1717,7 @@ impl MachinePlacement {
     self
       .ended_there(&knowing(&benches[0]), &words, Some(&placed), heard, ask.stop)
       .inspect(|code| placed.ran(*code))
+      .ok_or(PlaceReason::Unreached)
   }
 }
 

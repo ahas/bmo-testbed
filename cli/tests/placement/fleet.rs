@@ -1131,11 +1131,19 @@ fn a_waiting_step_is_not_moved_to_a_machine_that_lacks_its_program_or_hangs_on_t
   }
 }
 
+struct Freed<'a>(&'a Path);
+
+impl Drop for Freed<'_> {
+  fn drop(&mut self) {
+    let _ = std::fs::write(self.0, "");
+  }
+}
+
 #[test]
 fn a_run_no_machine_takes_waits_off_this_machine_saying_why_each_took_none() {
   let (_held, dir) = scene();
   let go = dir.join("go");
-  let mut placement = fleet(&dir, &[Far::Takes, Far::Down, Far::Loaded]);
+  let mut placement = fleet(&dir, &[Far::Takes, Far::Down, Far::Loaded, Far::LowDisk]);
   let filled = format!("*'status --fill'*) [ -e '{}' ] || {{ echo '3 3'; exit 0; }} ;;", go.display());
 
   placement.machines[0].settings.ssh = vec![far_ssh(&dir, "ssh-filled", &filled)];
@@ -1152,18 +1160,23 @@ fn a_run_no_machine_takes_waits_off_this_machine_saying_why_each_took_none() {
     line.waiting.into_iter().flat_map(|entry| entry.places).collect::<Vec<_>>()
   };
   let ran = std::thread::scope(|scope| {
+    // Freed however the test ends, so a failure never leaves the scope waiting on the run.
+    let freed = Freed(&go);
     let run = scope.spawn(|| run_in(&dir, &placement, &env, None));
 
-    until("the reason of every machine", || places().len() == 3, PATIENCE);
+    until("the reason of every machine", || places().len() == 4, PATIENCE);
 
     let mut told = places();
 
     told.sort_by(|one, other| one.place.cmp(&other.place));
-    std::fs::write(&go, "").unwrap();
+    drop(freed);
 
     let reasons: Vec<PlaceReason> = told.into_iter().map(|wait| wait.why).collect();
 
-    assert_eq!(reasons, [PlaceReason::Full, PlaceReason::Unreached, PlaceReason::Loaded]);
+    assert_eq!(
+      reasons,
+      [PlaceReason::Full, PlaceReason::Unreached, PlaceReason::Loaded, PlaceReason::DiskLow]
+    );
     run.join().unwrap()
   });
 

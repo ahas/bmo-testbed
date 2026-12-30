@@ -421,4 +421,8 @@ fn a_set_takes_the_runners_as_named_and_by_default_only_where_this_machine_is_le
     set("combined_order = [\"runners\", \"stand\", \"local\"]\n"),
     [Ordered::Runners, Ordered::Placed(0), Ordered::Here]
   );
+
+  let alone = read_settings(dir.path(), "order = [\"runners\"]\n[runners]\n").unwrap();
+
+  assert_eq!(alone.combined_order().unwrap(), [Ordered::Here], "with no machine placed");
 }

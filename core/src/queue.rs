@@ -611,11 +611,11 @@ fn enter_gate(gate: Option<&Path>) -> Option<Option<File>> {
   }
 }
 
-/// A ticket stood in the queue of `path` under `words` by a taker that goes for no lock; none where it could not be
+/// A ticket stood as of `stood` in the queue of `path` under `words` by a taker that goes for no lock; none where it could not be
 /// written. Whoever stood it takes it away.
-pub(crate) fn stand_apart(path: &Path, rank: Rank, words: &str) -> Option<PathBuf> {
+pub(crate) fn stand_apart(path: &Path, rank: Rank, stood: i64, words: &str) -> Option<PathBuf> {
   let queue = queue_dir_of(path);
-  let ticket = queue.join(ticket_name(rank, None));
+  let ticket = queue.join(ticket_name(rank, Some(stood)));
 
   std::fs::create_dir_all(&queue).ok()?;
   stand_ticket(&ticket, words).ok()?;

@@ -1,7 +1,7 @@
 //! The placed machines together, the one member of the placement type that walks the settings' orders
 //! (docs/boundary.md, 「Placement」). What one machine does is its `MachinePlacement`'s.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -79,18 +79,14 @@ struct Waiting {
   asked: Option<i64>,
   said: Option<Instant>,
   line: Option<AwayWait>,
+  // The last reason each machine took no run, kept while the run is out of the line.
+  places: BTreeMap<usize, PlaceReason>,
 }
 
 impl Waiting {
-  // One pause of the wait, the reason each machine of `answers` took no run kept in the line.
-  fn pause(&mut self, ask: &PlaceAsk<'_>, machines: &[MachinePlacement], answers: &Answers) {
-    let asked = *self.asked.get_or_insert_with(now_ms);
-    let line = self.line.get_or_insert_with(|| {
-      let command = ask.turn.map_or_else(|| ask.command.join(" "), str::to_owned);
-
-      AwayWait::stand(ask.env, ask.lane, &ask.cwd.to_string_lossy(), &command, asked)
-    });
-
+  // Why each machine of `answers` without a seat for the run took none; a machine passed over now may not be
+  // asked again before the wait.
+  fn heard(&mut self, answers: &Answers) {
     for (at, answer) in answers {
       let why = match answer {
         Answered::Full(_) => PlaceReason::Full,
@@ -99,7 +95,21 @@ impl Waiting {
         Answered::Free(_) => continue,
       };
 
-      line.note(machines[*at].settings.label(), why);
+      self.places.insert(*at, why);
+    }
+  }
+
+  // One pause of the wait, the run standing in the line with each machine's last reason.
+  fn pause(&mut self, ask: &PlaceAsk<'_>, machines: &[MachinePlacement]) {
+    let asked = *self.asked.get_or_insert_with(now_ms);
+    let line = self.line.get_or_insert_with(|| {
+      let command = ask.turn.map_or_else(|| ask.command.join(" "), str::to_owned);
+
+      AwayWait::stand(ask.env, ask.lane, &ask.cwd.to_string_lossy(), &command, asked)
+    });
+
+    for (at, why) in &self.places {
+      line.note(machines[*at].settings.label(), why.clone());
     }
 
     let due = Duration::from_secs(LANES.numbers.notice_seconds);
@@ -113,6 +123,11 @@ impl Waiting {
 
     speak_for_holder();
     std::thread::sleep(Pace::of(ask.env).every);
+  }
+
+  // Why the machine at `at` turned the run away as it was sent there.
+  fn declined(&mut self, at: usize, why: PlaceReason) {
+    self.places.insert(at, why);
   }
 
   // Out of the line while the run is sent.
@@ -399,7 +414,7 @@ impl PlacedMachines {
     &self,
     order: &[Ordered],
     ask: &PlaceAsk<'_>,
-    send: impl Fn(&MachinePlacement, bool, bool, Option<bool>) -> Option<u8>,
+    send: impl Fn(&MachinePlacement, bool, bool, Option<bool>) -> Result<u8, PlaceReason>,
   ) -> Option<u8> {
     let here_too = order.contains(&Ordered::Here);
     let wanted = self.wanted(ask);
@@ -426,7 +441,8 @@ impl PlacedMachines {
           return None;
         }
 
-        waiting.pause(ask, &self.machines, &answers);
+        waiting.heard(&answers);
+        waiting.pause(ask, &self.machines);
         continue;
       }
 
@@ -445,8 +461,10 @@ impl PlacedMachines {
       } else {
         let (choice, answers) = self.weighed(&left, ask.env, ask.lane, wanted.as_ref(), expected.as_ref());
 
+        waiting.heard(&answers);
+
         if waits_unsent && none_free(&answers) {
-          waiting.pause(ask, &self.machines, &answers);
+          waiting.pause(ask, &self.machines);
           continue;
         }
 
@@ -490,8 +508,9 @@ impl PlacedMachines {
       waiting.leave();
 
       // With no other place that answers, it waits in this one's line though its seat went since it was asked.
-      if let Some(code) = send(&self.machines[at], last || !another, another, holds) {
-        return Some(code);
+      match send(&self.machines[at], last || !another, another, holds) {
+        Ok(code) => return Some(code),
+        Err(why) => waiting.declined(at, why),
       }
     }
   }
@@ -538,7 +557,7 @@ impl PlacedMachines {
     ask: &PlaceAsk<'_>,
     choosing: &Choosing,
     here_too: bool,
-    send: &impl Fn(&MachinePlacement, bool, bool, Option<bool>) -> Option<u8>,
+    send: &impl Fn(&MachinePlacement, bool, bool, Option<bool>) -> Result<u8, PlaceReason>,
   ) -> Option<u8> {
     for (at, ordered) in order.iter().enumerate() {
       let stands_last = at + 1 == order.len();
@@ -563,7 +582,7 @@ impl PlacedMachines {
         Ordered::Placed(machine) => {
           self.say(choosing, &by_order(Reason::Order));
 
-          if let Some(code) = send(&self.machines[*machine], stands_last, here_too || !stands_last, None) {
+          if let Ok(code) = send(&self.machines[*machine], stands_last, here_too || !stands_last, None) {
             return Some(code);
           }
         }
@@ -726,7 +745,13 @@ impl PlacedMachines {
 impl MachinePlacement {
   // The run placed here before it stands anywhere, its time and this machine written for whoever times it. A
   // bench others run in at another state is not gone to while the run has another place to go.
-  fn placed_timed(&self, ask: &PlaceAsk<'_>, last: bool, another: bool, holds: Option<bool>) -> Option<u8> {
+  fn placed_timed(
+    &self,
+    ask: &PlaceAsk<'_>,
+    last: bool,
+    another: bool,
+    holds: Option<bool>,
+  ) -> Result<u8, PlaceReason> {
     let started = Instant::now();
     let laying = if another { Laying::Aside } else { Laying::Over };
 
