@@ -143,6 +143,8 @@ pub struct RunWords {
   pub retrying: String,
   pub connection_lost: String,
   pub gate_work: String,
+  pub gate_comes_here: String,
+  pub build_comes_here: String,
   pub again: String,
   pub unchanged: String,
   pub attached: String,

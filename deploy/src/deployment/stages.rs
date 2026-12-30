@@ -18,9 +18,9 @@ use serde_json::json;
 
 use super::slow_check::{CheckTime, tell_slow_check};
 use super::{
-  Ahead, BuiltAhead, Gate, GateAsk, GateFooting, GateOutcome, LaidUnits, Laying, StepAsk, SuitePassed,
-  gate_ground, gate_left_out_before, gate_passed, iso, listed, major_change, none_earlier, passed_suite,
-  pinned_layer, suite_left_out, unit_files,
+  Ahead, BuildFallback, BuiltAhead, Gate, GateAsk, GateFooting, GateOutcome, LaidUnits, Laying, StepAsk,
+  SuitePassed, gate_ground, gate_left_out_before, gate_passed, iso, listed, major_change, none_earlier,
+  passed_suite, pinned_layer, suite_left_out, unit_files,
 };
 use crate::adopt::{Adopting, adopt};
 use crate::backup::{BackupPlan, BackupTaken, take_backup};
@@ -149,6 +149,22 @@ impl Laying<'_> {
     self.placed_stage(gate, &linked.files, release);
     self.finish_stage(&backup, &flaky);
     Ok(())
+  }
+
+  // The gate of this machine where the last try still broke and the placement order, which leaves this machine
+  // out, has it as the last resort; said on a line.
+  fn gate_here<'gate>(
+    &self,
+    gate: &'gate dyn Gate,
+    passed: &GateOutcome,
+    tries: usize,
+  ) -> Option<&'gate dyn Gate> {
+    let here =
+      (passed.broken && gate.build_fallback() == BuildFallback::NextThenHere).then(|| gate.here())??;
+    let values = [("said", &*passed.reason), ("tries", &tries.to_string())];
+
+    self.say(&fill_marks(&DEPLOY.run.gate_comes_here, &values));
+    Some(here)
   }
 
   // The settings files the commit declares and the machine lacks, written ahead of the backup, which holds them.
@@ -381,41 +397,43 @@ impl Laying<'_> {
       let timed = RefCell::new(CheckTime::default());
       let mut early = early;
       // The gate is asked again while the connection to its machine breaks under it, every try's steps written.
-      let (passed, tries) = self.tried(
-        &said.gate_work,
-        || {
-          let ran_ahead = early.take().and_then(|early| self.taken_ahead(early, &heads, since.as_deref()));
-          let passed = ran_ahead.unwrap_or_else(|| {
-            gate.pass(&GateAsk {
-              root: source,
-              tree: &tree,
-              commit: &commit,
-              since: since.as_deref(),
-              suite: passed_here.is_none(),
-              heads: &heads,
-              declaration: &repo.declaration,
-              earlier: &earlier,
-            })
-          });
+      let mut asked = |gate: &dyn Gate| {
+        let ran_ahead = early.take().and_then(|early| self.taken_ahead(early, &heads, since.as_deref()));
+        let passed = ran_ahead.unwrap_or_else(|| {
+          gate.pass(&GateAsk {
+            root: source,
+            tree: &tree,
+            commit: &commit,
+            since: since.as_deref(),
+            suite: passed_here.is_none(),
+            heads: &heads,
+            declaration: &repo.declaration,
+            earlier: &earlier,
+          })
+        });
 
-          if let Some(cgroup) = unit_cgroup {
-            let _ = move_to_cgroup(cgroup);
-          }
+        if let Some(cgroup) = unit_cgroup {
+          let _ = move_to_cgroup(cgroup);
+        }
 
-          for step in &passed.steps {
-            self.step_done(&step.name, None, step.code, step.waited_seconds, step.ran_seconds);
-          }
+        for step in &passed.steps {
+          self.step_done(&step.name, None, step.code, step.waited_seconds, step.ran_seconds);
+        }
 
-          let mut timed = timed.borrow_mut();
+        let mut timed = timed.borrow_mut();
 
-          timed.stepped_seconds +=
-            passed.steps.iter().map(|step| step.waited_seconds + step.ran_seconds).sum::<f64>();
-          timed.parts.extend(passed.parts.iter().cloned());
+        timed.stepped_seconds +=
+          passed.steps.iter().map(|step| step.waited_seconds + step.ran_seconds).sum::<f64>();
+        timed.parts.extend(passed.parts.iter().cloned());
 
-          passed
-        },
-        |passed| passed.broken.then(|| passed.reason.clone()),
-      );
+        passed
+      };
+      let (mut passed, tries) =
+        self.tried(&said.gate_work, || asked(gate), |passed| passed.broken.then(|| passed.reason.clone()));
+
+      if let Some(here) = self.gate_here(gate, &passed, tries) {
+        passed = asked(here);
+      }
 
       let mut timed = timed.into_inner();
 

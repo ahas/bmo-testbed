@@ -771,10 +771,10 @@ impl Gate for AskedHere {
 }
 
 // An order without this machine whose machines cannot judge: where it waits, the gate is answered broken with why
-// and nothing is asked here; where the last resort is this machine, it is asked here.
+// and nothing is asked here; where the last resort is this machine, it is asked here unless a connection broke.
 #[test]
 fn a_gate_no_machine_judges_comes_here_only_where_the_last_resort_is_this_machine() {
-  for (wait, lacks, comes) in [(true, true, 0), (true, false, 0), (false, true, 1), (false, false, 1)] {
+  for (wait, lacks, comes) in [(true, true, 0), (true, false, 0), (false, true, 1), (false, false, 0)] {
     let held = tempfile::tempdir().unwrap();
     let dir = std::fs::canonicalize(held.path()).unwrap();
     let mut machine = providing_machine(&dir, "machine-2", false);
@@ -811,7 +811,10 @@ fn a_gate_no_machine_judges_comes_here_only_where_the_last_resort_is_this_machin
     let why = if lacks { "sample-program" } else { "machine-2" };
 
     assert_eq!(here.0.get(), comes, "{wait} {lacks} {judged:?}");
-    assert_eq!((judged.passed, judged.broken), (!wait, wait), "{wait} {lacks} {judged:?}");
-    assert!(!wait || judged.reason.contains(why), "{wait} {lacks} {judged:?}");
+    // A connection that breaks is tried again whatever the last resort is.
+    let broken = wait || !lacks;
+
+    assert_eq!((judged.passed, judged.broken), (!broken, broken), "{wait} {lacks} {judged:?}");
+    assert!(!broken || judged.reason.contains(why), "{wait} {lacks} {judged:?}");
   }
 }

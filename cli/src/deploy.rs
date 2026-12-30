@@ -462,11 +462,8 @@ impl<'a> PlacedGates<'a> {
       return judged;
     }
 
-    if self.left_out != Some(LastResort::Wait) {
-      if !unplaced.broke.is_empty() {
-        self.say_here_instead("gate", &unplaced.broke);
-      }
-
+    // A broken connection is one the run tries again; this machine is come to only once the tries are spent.
+    if self.left_out != Some(LastResort::Wait) && unplaced.broke.is_empty() {
       if let Some((at, judged)) = &unplaced.unrun {
         self.say_unrun(&LANES.placed.unrun_here, *at, &judged.reason);
       }
@@ -1039,13 +1036,7 @@ impl Gate for PlacedGates<'_> {
 
     match built {
       Ok((at, built)) => Some(built.map(|()| self.label(at).to_owned())),
-      Err(unplaced) if self.left_out == Some(LastResort::Wait) => {
-        Some(Err(GateFault::Broken(self.broke(&unplaced.broke))))
-      }
-      Err(unplaced) if self.left_out.is_some() => {
-        self.say_here_instead("build", &unplaced.broke);
-        None
-      }
+      Err(unplaced) if self.left_out.is_some() => Some(Err(GateFault::Broken(self.broke(&unplaced.broke)))),
       Err(unplaced) if self.comes_here("build", &unplaced.broke) => None,
       // A machine skipped for its C library has its build here anyway, so the others being away keeps nothing.
       Err(unplaced) if !ask.skipped.is_empty() => {

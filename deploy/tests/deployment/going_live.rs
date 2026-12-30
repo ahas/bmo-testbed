@@ -107,6 +107,13 @@ fn a_build_asking_a_newer_c_library_goes_to_the_next_machine() {
       "on machine-2, machine-3, asks for a newer C library",
     ),
     (BuildFallback::NextOnly, None, Some("machine-3"), 1, "no build is asked of machine-2"),
+    (
+      BuildFallback::NextThenHere,
+      None,
+      Some("machine-3"),
+      0,
+      "on 2 tries running, so the release build runs",
+    ),
   ] {
     let scene = Scene::over_an_outside_tree();
     let hands = Hands::default();
@@ -120,6 +127,7 @@ fn a_build_asking_a_newer_c_library_goes_to_the_next_machine() {
     let ask = DeployAsk {
       record: Some(scene.at("data")),
       c_library: Some("2.0".to_owned()),
+      retry: vec![Duration::ZERO],
       ..DeployAsk::default()
     };
     let ran = scene.run_with(&ask, &gate, &hands, &scene.env());
@@ -975,4 +983,59 @@ fn a_release_build_s_slow_library_is_a_warning_of_a_deployment_that_goes_live() 
       .any(|line| names_slow_library(line.as_str().unwrap())),
     "{warnings}"
   );
+}
+
+// A gate that always finds its connection broken, this machine its order's last resort, counting what it is asked
+// there and here.
+#[derive(Default)]
+struct AlwaysBroken {
+  there: Cell<usize>,
+  here: CountedPass,
+}
+
+#[derive(Default)]
+struct CountedPass(Cell<usize>);
+
+impl Gate for CountedPass {
+  fn pass(&self, _: &GateAsk<'_>) -> GateOutcome {
+    self.0.set(self.0.get() + 1);
+    GateOutcome {
+      passed: true,
+      ..GateOutcome::default()
+    }
+  }
+}
+
+impl Gate for AlwaysBroken {
+  fn pass(&self, _: &GateAsk<'_>) -> GateOutcome {
+    self.there.set(self.there.get() + 1);
+    GateOutcome {
+      broken: true,
+      reason: "machine-2 is out of reach".to_owned(),
+      ..GateOutcome::default()
+    }
+  }
+
+  fn build_fallback(&self) -> BuildFallback {
+    BuildFallback::NextThenHere
+  }
+
+  fn here(&self) -> Option<&dyn Gate> {
+    Some(&self.here)
+  }
+}
+
+#[test]
+fn a_gate_of_a_left_out_machine_comes_here_only_once_its_tries_are_spent() {
+  let scene = Scene::over_an_outside_tree();
+  let hands = Hands::default();
+  let gate = AlwaysBroken::default();
+  let ask = DeployAsk {
+    record: Some(scene.at("data")),
+    retry: vec![Duration::ZERO],
+    ..DeployAsk::default()
+  };
+
+  assert_eq!(scene.run_with(&ask, &gate, &hands, &scene.env()), 0, "{}", said(&hands));
+  assert_eq!((gate.there.get(), gate.here.0.get()), (2, 1), "{}", said(&hands));
 }

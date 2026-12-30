@@ -907,6 +907,10 @@ impl<'a> Laying<'a> {
           code: None,
           said: why,
         })) => Err(fill_marks(&said.build_unfinished, &[("step", step), ("said", &why)])),
+        Some(Err(GateFault::Broken(broke))) if fallback == BuildFallback::NextThenHere => {
+          self.say(&fill_marks(&said.build_comes_here, &[("said", &broke), ("tries", &tries.to_string())]));
+          Ok(true)
+        }
         Some(Err(GateFault::Broken(broke))) => {
           let mut lost =
             fill_marks(&said.connection_lost, &[("said", &broke), ("tries", &tries.to_string())]);

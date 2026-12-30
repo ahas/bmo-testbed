@@ -361,7 +361,7 @@
   Where the order leaves this machine out (`docs/boundary.md`, 「The placed machine」), a build asking for a
   newer library is asked of the next machine at once; with every machine kept so, `last_resort` `local` builds
   here and `wait` fails the stage, naming the machines, the binaries and `deploy-built-here.json`, and so does a
-  try whose remaining machines break, which names those kept. Such a mark under `wait` holds every later
+  build whose remaining machines break until the tries are spent, which names those kept; `local` builds here then. Such a mark under `wait` holds every later
   deployment of the repository until this machine's library moves or the file is removed.
   The declared `[build]` steps, which write into the release and read the data
   root, run where the deployment runs, as does everything after the build. **The gate and the build never
@@ -376,10 +376,10 @@
   gate found stay in that machine's record, so the deployment reports none.
 - **Where the order leaves this machine out, a gate no placed machine judged is asked of the runners at once,**
   where the order names them, whether the machines broke, lack a program or ran none of the suite, and where
-  none is named at all. Where they come to no whole result, `last_resort` decides: `local` judges here; `wait`
-  answers the gate broken with why, so it is tried again and the stage fails once the tries are spent. A release
-  build no machine takes is likewise built here or tried again, and with no placed machine named it is built
-  here.
+  none is named at all. Where they come to no whole result and a connection broke, the gate is tried again, and
+  once the tries are spent `local` judges here and `wait` fails the stage. With none broken, trying again would
+  help nothing: `local` judges here at once, and `wait` tries again and then fails on why. A release build whose
+  machines break is tried again the same way, and with no placed machine named it is built here.
 - **The gate goes only to a machine whose `PATH` finds every program its static check needs** (the steps'
   `programs`, `docs/declaration.md`). A placed machine lacking one is named on a line and passed over. Where
   every one lacks one and none broke, the gate comes to this machine, whatever the order says. This machine
@@ -763,9 +763,9 @@ flowchart TD
   all is passed over the same way.
 - **Where the order leaves this machine out and names the runners or sets `last_resort` `wait`**
   (`docs/boundary.md`, 「The placed machine」), the two points after this one give way to `last_resort`, after
-  the runners for a gate (「Where a deployment runs」): with `local` the gate or build comes here at the first
-  try in which the machines broke, said on the same line; with `wait` it is tried again as one broken try and
-  nothing comes here.
+  the runners for a gate (「Where a deployment runs」): a try in which the
+  machines broke is one broken try, tried again as below; once the tries are spent, `local` judges or builds here,
+  said on a line, and `wait` fails the stage.
 - **Where the placement order names this machine, work no placed machine did comes here:** the deployment
   says so on a line naming the machines and the work, and runs that work here from its beginning: the whole
   gate as this machine's own, or the build in this machine's build directory. Machines that are down never

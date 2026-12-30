@@ -186,6 +186,9 @@ raise_who = "the account at this machine"
 retrying = "{said} during the {work}; trying again in {seconds}s, try {next} of {tries}"
 connection_lost = "{said} on {tries} tries running"
 gate_work = "gate"
+# Where the placement order leaves this machine out with it as the last resort, once every try broke.
+gate_comes_here = "{said} on {tries} tries running, so the gate is judged on this machine, the last resort"
+build_comes_here = "{said} on {tries} tries running, so the release build runs on this machine, the last resort"
 again = "{commit} is already what is deployed; once its turn comes the deployment ends there if it still is"
 # A deployment that lays nothing down, its commit already contained in the live one (docs/deploy.md, 「The
 # deployment line」): {commit} the commit asked for and {live} the commit live, both short.
