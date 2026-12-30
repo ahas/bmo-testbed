@@ -15,12 +15,16 @@ use bmo_testbed_core::close_line::close_line_of;
 use bmo_testbed_core::declaration::{QuickCheck, Repository};
 use bmo_testbed_core::languages::{LANGUAGES, failures_of_log};
 use bmo_testbed_core::main_branch::MainBranch;
-use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, run_in_turn};
+use bmo_testbed_core::memory::{
+  CGROUP_ROOT, MachineHands, MemoryFence, MemoryLimits, RunEnd, fence_reached, gigabytes,
+  killed_for_memory, machine_fences, machine_oom_kills, proc_number, read_fence, run_in_turn,
+};
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::{HeldSeats, LockWait, SeatWait, Spare, now_ms, take_seats};
 use bmo_testbed_core::silence::{Output, Silence, Watch};
+use bmo_testbed_core::step_fence::{StepFence, say_none};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, TestbedTurn, seat_paths};
 use bmo_testbed_core::verb::local_path;
@@ -48,6 +52,9 @@ pub(crate) const LOCK: &str = "Cargo.lock";
 pub struct ConsumersChecked {
   pub code: u8,
   pub lines: Vec<String>,
+  /// The check is blocked by nothing but builds past their memory ceiling, which end alone: the set checked
+  /// beside it goes on.
+  pub over_ceiling_alone: bool,
 }
 
 /// What one consumer check is made with: the changed repositories, this machine's data root and environment,
@@ -94,7 +101,7 @@ impl ConsumerRun {
 
       let built = check_consumers(&ask);
 
-      if !matches!(built.code, 0 | NOT_RUN_EXIT_CODE) {
+      if !matches!(built.code, 0 | NOT_RUN_EXIT_CODE) && !built.over_ceiling_alone {
         watched.set.raise();
       }
 
@@ -131,6 +138,7 @@ fn unchecked(why: &str) -> ConsumersChecked {
   ConsumersChecked {
     code: 1,
     lines: vec![fill_marks(&DEPENDENTS.consumers.unchecked, &[("why", why)])],
+    ..ConsumersChecked::default()
   }
 }
 
@@ -170,6 +178,7 @@ fn consumers_of(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
     return Ok(ConsumersChecked {
       code: 0,
       lines: told_unread(&first.unread, ask.changed)?,
+      ..ConsumersChecked::default()
     });
   }
 
@@ -182,6 +191,7 @@ fn consumers_of(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
     return Ok(ConsumersChecked {
       code: 0,
       lines: notices,
+      ..ConsumersChecked::default()
     });
   }
 
@@ -193,6 +203,7 @@ fn consumers_of(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
     return Ok(ConsumersChecked {
       code: 0,
       lines: notices,
+      ..ConsumersChecked::default()
     });
   }
 
@@ -218,6 +229,12 @@ struct Turned<'a> {
   outcomes: BTreeMap<String, Outcome>,
 }
 
+// What a turn's builds are made with: the turn they hold and the fence they start in.
+struct InTurn<'a> {
+  turn: &'a TestbedTurn,
+  fence: Option<&'a StepFence>,
+}
+
 // The consumers checked in one turn of the wide lane, the folder taken only inside it, so a check waiting for
 // its turn holds none; a build the kernel ended is run again with its turn, its folder and what already came.
 fn in_turn<'a>(
@@ -228,8 +245,17 @@ fn in_turn<'a>(
   let recorded = recorded_folder(ask.data_root)?;
   let mut readied = None;
   let mut outcomes = BTreeMap::new();
+  // One fence for the turn's builds, which `run_in_turn` reads to know that one met its ceiling.
+  let fence = StepFence::open_for(&DEPENDENTS.consumers.holder);
   let mut start = |turn: &TestbedTurn| match readied.get_or_insert_with(&mut *ready) {
-    Readied::Laid(laid, _) => laid.build_all(turn, &mut outcomes),
+    Readied::Laid(laid, _) => {
+      let had = InTurn {
+        turn,
+        fence: fence.as_ref(),
+      };
+
+      laid.build_all(&had, &mut outcomes)
+    }
     Readied::Ended(checked) => RunEnd {
       code: Some(i32::from(checked.code)),
       signal: None,
@@ -243,6 +269,7 @@ fn in_turn<'a>(
     &mut start,
   );
 
+  hands.command_fence = fence.as_ref().map(|fence| fence.group.clone());
   hands.stop = ask.stop.clone();
   hands.race = race.clone();
 
@@ -308,6 +335,7 @@ pub(crate) fn checked_here(
       ConsumersChecked {
         code,
         lines: notices,
+        ..ConsumersChecked::default()
       }
     }
   })
@@ -372,10 +400,12 @@ fn laid_as_planned<'a>(ask: &'a ConsumerAsk<'a>, plan: &BuildPlan, store: &Path)
     Ok(None) => Readied::Ended(ConsumersChecked {
       code: NOT_RUN_EXIT_CODE,
       lines: vec![DEPENDENTS.consumers.unfinished.clone()],
+      ..ConsumersChecked::default()
     }),
     Err(why) => Readied::Ended(ConsumersChecked {
       code: 1,
       lines: vec![why],
+      ..ConsumersChecked::default()
     }),
   }
 }
@@ -412,10 +442,12 @@ fn ready<'a>(
     Ok(Some(_)) => Readied::Ended(ConsumersChecked {
       code: 0,
       lines: notices,
+      ..ConsumersChecked::default()
     }),
     Ok(None) => Readied::Ended(ConsumersChecked {
       code: NOT_RUN_EXIT_CODE,
       lines: vec![unbuilt_line(names)],
+      ..ConsumersChecked::default()
     }),
     Err(why) => {
       let mut checked = unchecked(&why);
@@ -560,6 +592,8 @@ struct Broke {
   what: String,
   excusable: bool,
   signal: Option<i32>,
+  // The fence whose ceiling the build reached, which says why it failed whatever else it said.
+  over: Option<MemoryFence>,
 }
 
 impl Broke {
@@ -568,6 +602,7 @@ impl Broke {
       what,
       excusable: true,
       signal: None,
+      over: None,
     }
   }
 }
@@ -580,6 +615,45 @@ pub(crate) enum Outcome {
   AlreadyBroken(String),
   Failed(String),
   Skipped(String),
+  /// Its build, at either side of the change, reached the memory ceiling of the fence named.
+  OverCeiling {
+    ceiling: String,
+    fence: String,
+  },
+}
+
+impl Outcome {
+  fn over_ceiling(reached: &MemoryFence) -> Self {
+    Self::OverCeiling {
+      ceiling: gigabytes(reached.ceiling_bytes),
+      fence: reached.cgroup.clone(),
+    }
+  }
+}
+
+// What a build's memory is judged by: the ceilings it stands under, and the kills for memory counted where it
+// runs, its own fence's or, with no fence, the machine's.
+struct Stood {
+  ceilings: Vec<MemoryFence>,
+  kills: Option<u64>,
+}
+
+fn stood(fence: Option<&StepFence>) -> Stood {
+  let root = Path::new(CGROUP_ROOT);
+
+  match fence {
+    Some(fence) => Stood {
+      ceilings: read_fence(root, &fence.group).into_iter().collect(),
+      kills: proc_number(
+        &root.join(fence.group.trim_start_matches('/')).join("memory.events.local"),
+        "oom_kill",
+      ),
+    },
+    None => Stood {
+      ceilings: machine_fences(),
+      kills: machine_oom_kills(),
+    },
+  }
 }
 
 // The consumers' trees in one folder of the pool and the check of each.
@@ -721,7 +795,7 @@ impl<'a> Laid<'a> {
   }
 
   // One consumer's lock mended and its own packages compiled, as its tree stands.
-  fn build(&self, consumer: &Consumer, at: At, turn: &TestbedTurn) -> Result<(), Broke> {
+  fn build(&self, consumer: &Consumer, at: At, had: &InTurn<'_>) -> Result<(), Broke> {
     let tree = self.tree(&consumer.name).map_err(Broke::of)?;
     let mend = self.mend(&tree, at);
 
@@ -750,7 +824,7 @@ impl<'a> Laid<'a> {
       .chain(own.args(&["--workspace"]))
       .collect();
 
-    self.compile(consumer, &tree, &args, turn)
+    self.compile(consumer, &tree, &args, had)
   }
 
   fn mend(&self, tree: &Path, at: At) -> Mend {
@@ -795,12 +869,13 @@ impl<'a> Laid<'a> {
     consumer: &Consumer,
     tree: &Path,
     args: &[String],
-    turn: &TestbedTurn,
+    had: &InTurn<'_>,
   ) -> Result<(), Broke> {
     let failed = |what: String| Broke {
       what,
       excusable: false,
       signal: None,
+      over: None,
     };
     let unwritten = |why: std::io::Error| self.machine_fault(format!("{}: {why}", self.log.display()));
     let mut log = std::fs::File::options().append(true).open(&self.log).map_err(unwritten)?;
@@ -812,7 +887,7 @@ impl<'a> Laid<'a> {
     let invocation = shared_invocation(&self.folder.path, self.folder.first, args);
     let watch =
       Watch::new(Output::files_only([self.log.clone()]), Silence::at(tree)).stopped_by(self.ask.stop);
-    let mut command: Command = turn_command(&invocation, tree, Some(turn), &watch, self.ask.env);
+    let mut command: Command = turn_command(&invocation, tree, Some(had.turn), &watch, self.ask.env);
 
     command.stdout(log.try_clone().map_err(unwritten)?).stderr(log);
 
@@ -822,7 +897,23 @@ impl<'a> Laid<'a> {
       sharing.lay(&mut |line| (self.ask.say)(line));
     }
 
-    let mut child = command.spawn().map_err(|why| {
+    // Read before the start for either place the command may come to stand.
+    let unfenced = stood(None);
+    let fenced = had.fence.map(|fence| (fence, stood(Some(fence))));
+    let (started, missed) = match had.fence {
+      Some(fence) => fence.spawn(&mut command),
+      None => (command.spawn(), None),
+    };
+
+    if let Some(why) = &missed {
+      say_none(&DEPENDENTS.consumers.holder, why);
+    }
+
+    let (joined, before) = match fenced.filter(|_| missed.is_none()) {
+      Some((fence, before)) => (Some(fence), before),
+      None => (None, unfenced),
+    };
+    let mut child = started.map_err(|why| {
       self.machine_fault(fill_shown(
         &SUITE.cargo.unstarted,
         &[("command", &invocation.command[0]), ("why", &why)],
@@ -830,13 +921,23 @@ impl<'a> Laid<'a> {
     })?;
     let waited = self.standing(&consumer.name, || watch.wait(&mut child, &consumer.name));
 
+    let ended = RunEnd::from(&waited);
+    let passed = waited.hung.is_none() && ended.passed();
+    let after = (!passed).then(|| stood(joined));
+
+    if let Some(reached) = after.as_ref().and_then(|after| fence_reached(&before.ceilings, &after.ceilings))
+    {
+      return Err(Broke {
+        over: Some(reached.clone()),
+        ..failed(String::new())
+      });
+    }
+
     if waited.hung.is_some() {
       return Err(failed(DEPENDENTS.consumers.silent.clone()));
     }
 
-    let ended = RunEnd::from(&waited);
-
-    if ended.passed() {
+    if passed {
       if let Some(sharing) = &sharing {
         sharing.give(&mut |line| (self.ask.say)(line));
       }
@@ -849,8 +950,11 @@ impl<'a> Laid<'a> {
 
     Err(Broke {
       what: self.real(&first_error(&output, ended)),
-      excusable: ended.signal.is_none(),
+      // A build killed for memory was never judged, so it excuses nothing.
+      excusable: ended.signal.is_none()
+        && !after.is_some_and(|after| killed_for_memory(ended, before.kills, after.kills)),
       signal: ended.signal,
+      over: None,
     })
   }
 
@@ -865,6 +969,7 @@ impl<'a> Laid<'a> {
       what,
       excusable: false,
       signal: None,
+      over: None,
     }
   }
 
@@ -898,7 +1003,7 @@ impl<'a> Laid<'a> {
 
   // A consumer at the change's commit, and where it does not build, the same before the change: one broken
   // then already does not block.
-  fn attempt(&self, consumer: &Consumer, turn: &TestbedTurn) -> Result<Outcome, Option<i32>> {
+  fn attempt(&self, consumer: &Consumer, had: &InTurn<'_>) -> Result<Outcome, Option<i32>> {
     let own = |source: &Source| source.name == consumer.name;
     let moved = |source: &Source| self.changed(&source.name).is_some() || own(source);
 
@@ -910,8 +1015,12 @@ impl<'a> Laid<'a> {
       return Err(None);
     }
 
-    let broke = match self.build(consumer, At::Head, turn) {
+    let broke = match self.build(consumer, At::Head, had) {
       Ok(()) => return Ok(Outcome::Passed),
+      Err(Broke {
+        over: Some(reached),
+        ..
+      }) => return Ok(Outcome::over_ceiling(&reached)),
       Err(Broke {
         signal: Some(signal),
         ..
@@ -923,12 +1032,16 @@ impl<'a> Laid<'a> {
       return Ok(Outcome::Failed(broke.what));
     }
 
-    let before = self.lay(At::Base, &moved).map(|()| self.build(consumer, At::Base, turn));
+    let before = self.lay(At::Base, &moved).map(|()| self.build(consumer, At::Base, had));
     let restored = self.lay(At::Head, &moved);
 
     match before.and_then(|built| restored.map(|()| built)) {
       Err(why) if self.store.is_some() => Err(self.ended_at_fault(why)),
       Err(why) => Ok(Outcome::Failed(format!("{}; {why}", broke.what))),
+      Ok(Err(Broke {
+        over: Some(reached),
+        ..
+      })) => Ok(Outcome::over_ceiling(&reached)),
       Ok(Err(Broke {
         signal: Some(signal),
         ..
@@ -953,7 +1066,7 @@ impl<'a> Laid<'a> {
   }
 
   // Every consumer in turn, after those it reads; what `outcomes` already holds as passed is kept.
-  fn build_all(&self, turn: &TestbedTurn, outcomes: &mut BTreeMap<String, Outcome>) -> RunEnd {
+  fn build_all(&self, had: &InTurn<'_>, outcomes: &mut BTreeMap<String, Outcome>) -> RunEnd {
     let words = &DEPENDENTS.consumers;
 
     // A run again after a kill keeps what passed and asks the rest anew.
@@ -968,10 +1081,12 @@ impl<'a> Laid<'a> {
         continue;
       }
 
-      let broken = consumer
-        .reads
-        .iter()
-        .find(|read| matches!(outcomes.get(*read), Some(Outcome::Failed(_) | Outcome::Skipped(_))));
+      let broken = consumer.reads.iter().find(|read| {
+        matches!(
+          outcomes.get(*read),
+          Some(Outcome::Failed(_) | Outcome::Skipped(_) | Outcome::OverCeiling { .. })
+        )
+      });
 
       if let Some(read) = broken {
         outcomes.insert(consumer.name.clone(), Outcome::Skipped(read.clone()));
@@ -990,7 +1105,7 @@ impl<'a> Laid<'a> {
         continue;
       }
 
-      match self.attempt(consumer, turn) {
+      match self.attempt(consumer, had) {
         Ok(outcome @ Outcome::Passed) => {
           self.passes.keep(&consumer.name);
           (self.ask.say)(&fill_marks(&words.passed, &[("name", &consumer.name)]));
@@ -1016,7 +1131,11 @@ impl<'a> Laid<'a> {
     }
 
     RunEnd {
-      code: Some(i32::from(outcomes.values().any(|one| matches!(one, Outcome::Failed(_))))),
+      code: Some(i32::from(
+        outcomes
+          .values()
+          .any(|one| matches!(one, Outcome::Failed(_) | Outcome::OverCeiling { .. })),
+      )),
       signal: None,
     }
   }
@@ -1035,6 +1154,7 @@ pub(crate) fn ended(
   let words = &DEPENDENTS.consumers;
   let mut lines = Vec::new();
   let mut failed = false;
+  let mut over_ceiling = false;
 
   for consumer in consumers {
     let name = consumer.name.as_str();
@@ -1062,6 +1182,13 @@ pub(crate) fn ended(
       Some(Outcome::Skipped(reads)) => {
         lines.push(fill_marks(&words.skipped, &[("name", name), ("reads", reads)]));
       }
+      Some(Outcome::OverCeiling { ceiling, fence }) => {
+        over_ceiling = true;
+        lines.push(fill_marks(
+          &words.over_ceiling,
+          &[("name", name), ("against", &against), ("ceiling", ceiling), ("fence", fence)],
+        ));
+      }
       Some(Outcome::Passed) | None => {}
     }
   }
@@ -1072,7 +1199,7 @@ pub(crate) fn ended(
     .filter(|name| !outcomes.contains_key(*name))
     .collect();
 
-  let blocked = failed || unmade;
+  let blocked = failed || over_ceiling || unmade;
 
   if !unbuilt.is_empty() && (blocked || stopped) {
     lines.push(unbuilt_line(&unbuilt));
@@ -1096,7 +1223,11 @@ pub(crate) fn ended(
   }
 
   lines.push(fill_shown(&SUITE.check.log, &[("path", &local_path(log).display())]));
-  ConsumersChecked { code, lines }
+  ConsumersChecked {
+    code,
+    lines,
+    over_ceiling_alone: over_ceiling && !failed && !unmade,
+  }
 }
 
 /// What mending the consumers' locks on main came to: the code it ends with, and a line for each consumer
@@ -1106,6 +1237,7 @@ pub fn mend_consumers(ask: &ConsumerAsk<'_>) -> ConsumersChecked {
   mended_on_main(ask).unwrap_or_else(|why| ConsumersChecked {
     code: 1,
     lines: vec![fill_marks(&DEPENDENTS.locks.unmade, &[("why", &why)])],
+    ..ConsumersChecked::default()
   })
 }
 
@@ -1134,12 +1266,17 @@ fn mended_on_main(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
   let selected = || affected_consumers(ask.changed, &registry, ask.env).map_err(|fault| fault.to_string());
   let none = |mut lines: Vec<String>| {
     lines.push(words.none.clone());
-    Ok(ConsumersChecked { code: 0, lines })
+    Ok(ConsumersChecked {
+      code: 0,
+      lines,
+      ..ConsumersChecked::default()
+    })
   };
   let not_had = || {
     Ok(ConsumersChecked {
       code: NOT_RUN_EXIT_CODE,
       lines: Vec::new(),
+      ..ConsumersChecked::default()
     })
   };
   let first = selected()?;
@@ -1219,7 +1356,11 @@ fn mended_on_main(ask: &ConsumerAsk<'_>) -> Result<ConsumersChecked, String> {
     0
   };
 
-  Ok(ConsumersChecked { code, lines })
+  Ok(ConsumersChecked {
+    code,
+    lines,
+    ..ConsumersChecked::default()
+  })
 }
 
 // What pushing one consumer's lock came to.

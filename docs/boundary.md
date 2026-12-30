@@ -551,8 +551,8 @@ bmo-testbed dependents --build <file>
   `base`, the changed repositories' lock texts) and `passed`, the consumers already passed.
 - It takes a turn and a consumers folder, and selects and fetches nothing. Standard output is one JSON
   object a line, named by `event`: `said` (`line`), `passed` (`name`) and, last, `ended` (`code`,
-  `outcomes` by consumer, `log`). An outcome is `passed`, or one of `alreadyBroken`, `failed` and
-  `skipped` with its words.
+  `outcomes` by consumer, `log`). An outcome is `passed`, one of `alreadyBroken`, `failed` and
+  `skipped` with its words, or `overCeiling` with the `ceiling` reached and the `fence` it was.
 - With `--build` it exits with the `code` of `ended`. Without that line the check was not made: it
   exits 1 where something kept it from being made, 75 where a turn, a folder or a consumer's result was
   not had, and 2 where the plan does not read.

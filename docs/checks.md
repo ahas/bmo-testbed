@@ -835,6 +835,12 @@
   consumers of a check take one turn of the wide lane and build one after another, each after those it reads,
   in the build directory of its folder (`docs/deploy.md`, 「The Cargo build directory」). Checks in different
   folders build side by side as the machine's seats and memory allow.
+- **A turn's builds stand in one fence,** as a check step does (「The static check」), so what they take counts
+  against its ceilings and not against whoever asked for the check. **A build that reaches the ceiling ends
+  alone:** its line names the consumer, the ceiling and the fence, the change is not built before it for that
+  consumer, a consumer reading it is not built, the others still are, the set beside the check goes on, and
+  the check fails. A build the kernel killed for memory without that is never told as broken before the
+  change.
 - **A consumer that does not build fails the check** on a line naming it, the changed repositories and their
   commits, and the first error with its place; a consumer reading it is not built and is told so, and no
   further consumer is built. One that
@@ -845,7 +851,8 @@
   in a set of one checkout too, the consumer build under way is ended with everything under it, the waits for
   a turn and for a consumers folder are given up, and no further consumer is built; a checkout's failed
   setup and a failed set run elsewhere, once it has ended, do the same. A consumer that does not build, or a
-  consumer check that could not be made, stops the set as a failed step does, wherever it runs. What was ended
+  consumer check that could not be made, stops the set as a failed step does, wherever it runs; a build past
+  its fence's ceiling alone does not. What was ended
   this way is not counted as failed, and the consumers never built because a check had already failed are
   named on one `notice:` line.
 - **A set running elsewhere is let go.** On a placed machine and in the close benches of this one, the set is a

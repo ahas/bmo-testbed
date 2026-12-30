@@ -383,6 +383,7 @@ pub(crate) fn checked_on_both(
     return Ok(ConsumersChecked {
       code: NOT_RUN_EXIT_CODE,
       lines,
+      ..ConsumersChecked::default()
     });
   }
 

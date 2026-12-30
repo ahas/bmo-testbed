@@ -3,10 +3,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bmo_testbed_core::close_line::{close_line_path, read_close_line};
+use bmo_testbed_core::fence::user_bus_refusal;
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
-use bmo_testbed_core::process::process_alive;
+use bmo_testbed_core::process::{process_alive, user_bus};
 use bmo_testbed_core::queue::{LockWait, queue_tickets, take_lock};
 use bmo_testbed_core::turn::SEATS_VARIABLE;
 
@@ -817,4 +819,197 @@ fn a_planned_check_and_the_checks_of_its_own_machine_share_the_consumers_folders
 
   assert_eq!(after.code, 0, "{}\n{}", after.out, after.err);
   assert!(after.out.contains("consumers: ok front\n"), "{}", after.out);
+}
+
+// Held by each test whose builds write memory, so they never run beside each other.
+fn writing_memory() -> MutexGuard<'static, ()> {
+  static WRITING: Mutex<()> = Mutex::new(());
+
+  WRITING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+const MIB: u64 = 1 << 20;
+
+// The variables naming the service manager's bus, which the stand's environment takes away.
+fn bus() -> Vec<(String, String)> {
+  user_bus()
+    .into_iter()
+    .filter(|(name, _)| name == "XDG_RUNTIME_DIR" || name == "DBUS_SESSION_BUS_ADDRESS")
+    .collect()
+}
+
+// `command` run in a scope of its own held to `bytes` of memory and no swap, in the runtime directory it names,
+// whatever `systemd-run` is handed to reach the manager.
+fn limited(command: &Command, bytes: u64) -> Command {
+  let mut run = Command::new("systemd-run");
+  let runtime = command
+    .get_envs()
+    .find(|(name, _)| *name == "XDG_RUNTIME_DIR")
+    .and_then(|(_, value)| value);
+  let mut inside = std::ffi::OsString::from("XDG_RUNTIME_DIR=");
+
+  inside.push(runtime.unwrap());
+
+  run
+    .args([
+      "--user",
+      "--scope",
+      "--quiet",
+      "--collect",
+      "-p",
+      "MemorySwapMax=0",
+      "-p",
+      "OOMPolicy=continue",
+    ])
+    .arg("-p")
+    .arg(format!("MemoryMax={bytes}"))
+    .args(["--", "env"])
+    .arg(inside)
+    .arg(command.get_program())
+    .args(command.get_args())
+    .current_dir(command.get_current_dir().unwrap())
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+
+  for (name, value) in command.get_envs() {
+    match value {
+      Some(value) => run.env(name, value),
+      None => run.env_remove(name),
+    };
+  }
+
+  run.envs(bus());
+  run
+}
+
+#[test]
+fn a_consumer_that_writes_more_than_the_caller_s_memory_limit_still_builds() {
+  if user_bus_refusal(&user_bus()).is_some() {
+    return;
+  }
+
+  let _writing = writing_memory();
+  let (_held, dir) = scratch();
+  let base = machine(&dir);
+  let held = 384 * MIB;
+
+  write(
+    &dir.join("app"),
+    "build.rs",
+    &format!("fn main() {{\n    std::hint::black_box(vec![1u8; {held}]);\n}}\n"),
+  );
+  committed(&dir.join("app"));
+  changed(&dir, "used/src/lib.rs", &format!("{POINT}\npub fn added() {{}}\n"));
+
+  let mut check = check_of(&dir, "shared", &base);
+
+  check.envs(bus());
+
+  let done = ran(&mut limited(&check, 320 * MIB));
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(done.out.contains("consumers: ok app\n"), "{}\n{}", done.out, done.err);
+}
+
+// A build script that, in a check's fence other than the one the test itself runs in, lowers that fence's
+// ceiling to `ceiling` and writes `held` bytes; anywhere else it writes nothing.
+fn overrunning(ceiling: u64, held: u64) -> String {
+  let tests = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+
+  format!(
+    r#"fn main() {{
+    let own = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+    let group = own.trim().trim_start_matches("0::");
+
+    if own == {tests:?} || !group.rsplit('/').next().unwrap().starts_with("bmo-check-") {{
+        return;
+    }}
+
+    let at = format!("/sys/fs/cgroup{{group}}");
+
+    std::fs::write(format!("{{at}}/memory.swap.max"), "0").unwrap();
+    std::fs::write(format!("{{at}}/memory.max"), "{ceiling}").unwrap();
+    std::hint::black_box(vec![1u8; {held}]);
+}}
+"#
+  )
+}
+
+#[test]
+fn a_consumer_that_runs_past_its_fence_s_ceiling_fails_alone_and_says_so() {
+  if user_bus_refusal(&user_bus()).is_some() {
+    return;
+  }
+
+  let _writing = writing_memory();
+  let (_held, dir) = scratch();
+  let base = machine(&dir);
+
+  // A consumer reading no other one, built after `app`.
+  repository(
+    &dir,
+    "side",
+    ("used", "../shared/used"),
+    "pub use used::Point;\n",
+    &locked(&[("side", &["used"]), ("used", &[])]),
+  );
+  write(
+    &dir,
+    "data/testbed/checkouts.toml",
+    "checkouts = [\"../../shared\", \"../../app\", \"../../front\", \"../../side\"]\n",
+  );
+  // The step ends once the consumers have failed, and a moment more, in which the set would have been stopped.
+  with_step_and_build_script(
+    &dir,
+    "n=0; until ls ../data/testbed/*consumers*.failed.log >/dev/null 2>&1; do [ $n -lt 600 ] || break; sleep 0.1; n=$((n+1)); done; sleep 1; touch ../ended",
+    &overrunning(384 * MIB, 448 * MIB),
+  );
+  changed(&dir, "used/src/lib.rs", &format!("{POINT}\npub fn added() {{}}\n"));
+
+  let done = ran(check_of(&dir, "shared", &base).envs(bus()));
+
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+
+  let said = done.out.lines().find(|line| line.starts_with("check FAILED: app: "));
+
+  assert!(
+    said.is_some_and(|line| line.contains("0.4 GB memory ceiling") && line.contains("/bmo-check-")),
+    "{}\n{}",
+    done.out,
+    done.err
+  );
+  assert!(done.out.contains("consumers: front not built, since it reads app"), "{}", done.out);
+  assert!(done.out.contains("consumers: ok side\n"), "{}", done.out);
+  assert!(dir.join("ended").is_file() && !done.out.contains("stopped own-step"), "{}", done.out);
+  assert!(!done.out.contains("before this change either"), "{}", done.out);
+}
+
+#[test]
+fn a_consumer_killed_for_memory_with_no_fence_to_be_had_does_not_pass_as_broken_before() {
+  if user_bus_refusal(&user_bus()).is_some() {
+    return;
+  }
+
+  let _writing = writing_memory();
+  let (_held, dir) = scratch();
+  let base = machine(&dir);
+  let held = 384 * MIB;
+
+  // Offered first to the kernel, so the caller's own ceiling ends the build and nothing beside it.
+  write(
+    &dir.join("app"),
+    "build.rs",
+    &format!(
+      "fn main() {{\n    std::fs::write(\"/proc/self/oom_score_adj\", \"1000\").unwrap();\n    std::hint::black_box(vec![1u8; {held}]);\n}}\n"
+    ),
+  );
+  committed(&dir.join("app"));
+  changed(&dir, "used/src/lib.rs", &format!("{POINT}\npub fn added() {{}}\n"));
+
+  let done = ran(&mut limited(&check_of(&dir, "shared", &base), 320 * MIB));
+
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert!(done.out.contains("check FAILED: app: its build "), "{}\n{}", done.out, done.err);
+  assert!(!done.out.contains("before this change either"), "{}", done.out);
 }

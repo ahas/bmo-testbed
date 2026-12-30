@@ -43,6 +43,8 @@ already_broken = "notice: consumers: {name} does not build against {against} bef
 failed = "check FAILED: {name}: does not build against {against}: {what}"
 against = "{repository} {commit}"
 against_joiner = ", "
+# A build that reached its fence's memory ceiling: {fence} is the control group whose ceiling it was.
+over_ceiling = "check FAILED: {name}: its build against {against} reached the {ceiling} memory ceiling of {fence}, so it does not say whether it builds"
 # The check itself could not be made, which passes nothing.
 unchecked = "check FAILED: consumers: {why}"
 silent = "the build said nothing for too long and was ended"
