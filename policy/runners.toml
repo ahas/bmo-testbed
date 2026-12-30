@@ -38,6 +38,8 @@ rest_seconds = 600
 unfit_rest_seconds = 86400
 binary_seconds = 2700
 release_look_seconds = 60
+# A push's record older than this is dropped; its artifacts are kept no longer there.
+record_seconds = 86400
 cancel_looks = 6
 
 # The one commit a checkout with open files or unpushed commits goes up as.

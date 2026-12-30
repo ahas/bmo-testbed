@@ -49,6 +49,7 @@ pub struct SendNumbers {
   /// How long a build of the runners' binary is waited for before another is started.
   pub binary_seconds: u64,
   pub release_look_seconds: u64,
+  pub record_seconds: u64,
   /// How often a run cancelled before GitHub lists it is looked for.
   pub cancel_looks: u64,
 }

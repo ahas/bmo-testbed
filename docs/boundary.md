@@ -882,7 +882,9 @@ bmo-testbed prune --placed
   benches and reads its free disk, the host drive a virtual disk stands on among it, and says each machine's lines in the settings' order; it sends
   `placed-disk-low` for a machine where a disk there stands below its floor, once as one comes to stand below and
   again only every two hours one stays below (「The placed machine」). A machine that cannot be reached is said
-  so and keeps the others from nothing. A dry run sweeps nothing, and `--all` neither sweeps nor reads. Where it
+  so and keeps the others from nothing. A dry run sweeps nothing, and `--all` neither sweeps nor reads. With
+  `--placed`, where the runners are named, it also sees to what pushes to them left (「GitHub Actions'
+  runners」). Where it
   is no dry run, it also lays each machine's floor at its build root and starts the prune there where the build
   disk stands below it
   (`docs/deploy.md`, 「The Cargo build directory」).
@@ -1956,7 +1958,11 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   a command naming an absolute path, its own checkout's among them, and a testbed running from no live release send nothing. The testbed's own `cargo test`
   and `suite` are split into shares by their past run time, within the free seats and eight; anything else is
   one job. A job's exit code is trusted as one from this machine; a result that does not come back whole, or
-  of other commits, share or testbed, runs the run again from its beginning without the runners. After GitHub
+  of other commits, share or testbed, runs the run again from its beginning without the runners. The
+  artifacts of a run that has ended are removed once read, whatever they came to, and a cancelled job uploads
+  none. Each push is recorded under the data root's `testbed/runners-pushed/`, held by its run's process until
+  its artifacts are gone; `prune --placed` sees to the records no process holds, removing an ended run's
+  artifacts, cancelling a run still going for the next prune to clear, and dropping a record a day old. After GitHub
   refused (403, 429) or was not reached, a push failed or the jobs did not start in five minutes, the runners
   rest ten minutes; a repository whose runner lacks a program it needs rests a day, and one whose runner
   could not run a job, or whose run ended before its jobs' commands without being cancelled, ten minutes. A

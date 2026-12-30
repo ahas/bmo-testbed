@@ -103,7 +103,7 @@ jobs:
             ~/.cargo/git/db
             ~/.local/share/bmo/cargo-target/debug
           key: ${{ steps.plan.outputs.cache }}
-      - if: always()
+      - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: result-${{ matrix.job }}

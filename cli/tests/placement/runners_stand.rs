@@ -104,7 +104,9 @@ async fn runs(
   State(hub): State<Arc<Hub>>,
   Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-  let status = if matches!(hub.ways, Ways::Preparing | Ways::Running) {
+  // A cancelled run ends.
+  let going = hub.cancelled.load(Ordering::SeqCst) == 0;
+  let status = if going && matches!(hub.ways, Ways::Preparing | Ways::Running) {
     "in_progress"
   } else {
     "completed"

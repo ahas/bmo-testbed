@@ -3,7 +3,9 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use bmo_testbed_cli::placement::runners::{PUSHED_DIR, Pushed, Slug};
 use bmo_testbed_core::turn::read_turn_times;
+
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
 use super::runners_stand::{Stand, Ways, stand};
@@ -117,7 +119,56 @@ fn a_run_that_skipped_its_command_leaves_the_run_waiting_here() {
   let stand = stand(Ways::Skipped);
 
   assert_eq!(stand.run(|| stand.told()), (None, 1));
-  assert_eq!(stand.hub.removed.load(Ordering::SeqCst), 0);
+  assert_eq!(stand.hub.removed.load(Ordering::SeqCst), 1);
+}
+
+// "whatever a run's results come to, none of its artifacts stays there, and no record of its push here"
+#[test]
+fn an_ended_run_leaves_no_artifact_however_its_results_are_taken() {
+  for ways in [Ways::Ends(0), Ways::OtherShare, Ways::Lacking, Ways::Unrun] {
+    let stand = stand(ways);
+
+    stand.run(|| stand.told());
+
+    assert_eq!(stand.hub.removed.load(Ordering::SeqCst), 1);
+    assert_eq!(records(&stand), 0);
+  }
+}
+
+// "a run cancelled here is cleared by the next sweep, one its process still holds is left alone"
+#[test]
+fn the_sweep_clears_what_an_unheld_push_left_and_leaves_a_held_one() {
+  let stand = stand(Ways::Preparing);
+
+  stand.run(|| stand.told());
+
+  assert_eq!((records(&stand), stand.hub.removed.load(Ordering::SeqCst)), (1, 0));
+  assert!(stand.runners().sweep().is_empty());
+  assert_eq!((records(&stand), stand.hub.removed.load(Ordering::SeqCst)), (0, 1));
+
+  let slug = Slug::of("https://github.com/one/open.git").unwrap();
+  let held = Pushed::record(&stand.root, &slug, "abc").unwrap();
+  let asked = stand.hub.asked.load(Ordering::SeqCst);
+
+  assert!(stand.runners().sweep().is_empty());
+  assert_eq!((records(&stand), stand.hub.asked.load(Ordering::SeqCst)), (1, asked));
+  drop(held);
+}
+
+// "a run going with no process behind it is cancelled and kept for the next sweep"
+#[test]
+fn the_sweep_cancels_a_run_still_going_and_keeps_its_record() {
+  let stand = stand(Ways::Running);
+  let slug = Slug::of("https://github.com/one/open.git").unwrap();
+
+  drop(Pushed::record(&stand.root, &slug, "abc").unwrap());
+
+  assert!(stand.runners().sweep().is_empty());
+  assert_eq!((records(&stand), stand.hub.cancelled.load(Ordering::SeqCst)), (1, 1));
+}
+
+fn records(stand: &Stand) -> usize {
+  std::fs::read_dir(stand.root.join(PUSHED_DIR)).map_or(0, Iterator::count)
 }
 
 // "no path of this machine reaches the push: a command naming its checkout stays here"

@@ -1047,8 +1047,8 @@ fn trim_alone(args: &PruneArgs, root: &Path, hook: &Hook) -> Said {
   }
 }
 
-// `prune --placed`: the placed machines the settings name watched as `watch_placed` watches them, and nothing of
-// this machine's build directory; a refusal where the settings do not read.
+// `prune --placed`: the placed machines the settings name watched as `watch_placed` watches them, the runners'
+// unheld records swept where they are named, and nothing of this machine's build directory; a refusal where the settings do not read.
 fn placed_alone(root: &Path, env: &Env, hook: &Hook) -> Said {
   let data_root = data_root();
   let named = match PlacementSettings::read(&data_root) {
@@ -1059,6 +1059,7 @@ fn placed_alone(root: &Path, env: &Env, hook: &Hook) -> Said {
   match named {
     Ok(Some(placed)) => Said {
       out: watch_placed(&placed.machines, root, hook),
+      err: placed.runners.as_ref().map_or_else(Vec::new, |runners| runners.sweep()),
       ..Said::default()
     },
     Ok(None) => Said {

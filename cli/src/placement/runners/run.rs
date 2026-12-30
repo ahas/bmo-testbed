@@ -20,11 +20,12 @@ use bmo_testbed_deploy::release::{built_from, live_release_real};
 use serde::Serialize;
 use tokio::runtime::Runtime;
 
+use super::left::cleared;
 use super::plan::{Tree, mean_seconds, names_a_path, needed_programs, shares, splits, tools, trees};
 use super::{
-  BINARY_ASSET, Cleared, Fault, Github, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools, Rest, Run,
-  Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, git_line, held_commit, released, rest,
-  rest_of, resting, snapshot, snapshot_laid, tag, url,
+  BINARY_ASSET, Cleared, Fault, Github, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools, Pushed,
+  Rest, Run, Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, git_line, held_commit,
+  released, rest, rest_of, resting, snapshot, snapshot_laid, tag, url,
 };
 use crate::placement::{BENCH_BRANCH, LetGo, Raced, RunnerSettings, standing, words_there};
 use crate::runner::JobResult;
@@ -147,7 +148,8 @@ struct Sent {
   commit: String,
   plan: Plan,
   limit: Duration,
-  // Both held while the run stands.
+  // Held while the run stands, as is what follows; none where it could not be written.
+  record: Option<Pushed>,
   _seats: Seats,
   _uploaded: Vec<Uploaded>,
 }
@@ -490,6 +492,8 @@ impl RunnerPlacement {
 
       Cleared::start(&cleared[0], &main.origin).map_err(pushed)?
     };
+    // The run is there already: without a record only the sweep misses it, so it goes on and says why.
+    let record = Pushed::record(&self.data_root, &slug, &commit).map_err(|why| eprintln!("{why}")).ok();
     let limit = Duration::from_secs_f64(
       (mean.unwrap_or_default() * 3.0).max(RUNNERS.send.least_limit_seconds as f64),
     );
@@ -499,6 +503,7 @@ impl RunnerPlacement {
       commit,
       plan,
       limit,
+      record,
       _seats: seats,
       _uploaded: uploaded,
     }))
@@ -660,6 +665,7 @@ impl RunnerPlacement {
 
           if let Some(run) = run.filter(|run| run.status == "completed") {
             eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &RUNNERS.words.ended_early)]));
+            runtime.block_on(self.emptied(github, sent, run.id));
 
             // One called off on GitHub says nothing about the repository.
             if run.conclusion.as_deref() != Some("cancelled") {
@@ -943,7 +949,22 @@ impl RunnerPlacement {
       std::thread::sleep(self.look);
     }
 
-    runtime.block_on(self.results(github, sent, run))
+    let judged = runtime.block_on(self.results(github, sent, run));
+
+    runtime.block_on(self.emptied(github, sent, run));
+    judged
+  }
+
+  // An ended run's artifacts removed, whatever they came to; its record goes once none is left.
+  async fn emptied(&self, github: &Github, sent: &Sent, run: u64) {
+    match cleared(github, &sent.slug, run).await {
+      Ok(()) => {
+        if let Some(record) = &sent.record {
+          record.forget();
+        }
+      }
+      Err(why) => eprintln!("{why}"),
+    }
   }
 
   // A job's code stands where its result is of the commits, share and testbed the plan sent.
@@ -986,12 +1007,6 @@ impl RunnerPlacement {
       }
 
       jobs.push((result, said));
-    }
-
-    for artifact in &artifacts {
-      if let Err(why) = github.remove_artifact(&sent.slug, artifact.id).await {
-        eprintln!("{why}");
-      }
     }
 
     Ok(jobs)
