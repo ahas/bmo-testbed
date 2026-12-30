@@ -17,7 +17,7 @@ use bmo_testbed_core::turn::{BACK_ON_VARIABLE, Env, Lane, Race, process_env};
 use bmo_testbed_core::verb::home_of;
 
 use super::bench::kept_outside_copy;
-use super::connection::{ask_within, connect_pauses, grace};
+use super::connection::{ask_within, beat, connect_pauses, grace};
 use super::mover::{Pace, record_sent};
 use super::runners::RunnerPlacement;
 use super::survey::{Answers, survey, surveyed_lacking};
@@ -75,6 +75,7 @@ impl PlacedMachines {
         pauses: connect_pauses(),
         ask_within: ask_within(),
         grace: grace(),
+        beat: beat(),
         let_go: LetGo::default(),
       })
       .collect();

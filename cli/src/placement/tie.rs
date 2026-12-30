@@ -5,6 +5,7 @@
 use std::io::{self, Write as _};
 use std::process::{Child, ChildStdin, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -117,7 +118,7 @@ impl<'a> Moving<'a> {
   }
 
   // Settles the run for there once its turn there came, and tells it to go; false where this side has it.
-  fn moved(&self, tie: &mut Option<ChildStdin>, going: &dyn Fn()) -> bool {
+  fn moved(&self, tie: &Mutex<Option<ChildStdin>>, going: &dyn Fn()) -> bool {
     if self.race.side().is_some_and(|side| side != self.side) {
       return false;
     }
@@ -134,46 +135,77 @@ impl<'a> Moving<'a> {
     going();
     self.pass_on();
 
-    let told = tie.as_mut().is_some_and(|tie| writeln!(tie, "{}", LANES.placed.go).is_ok());
+    let told = tie
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .as_mut()
+      .is_some_and(|tie| writeln!(tie, "{}", LANES.placed.go).is_ok());
 
     self.told.store(told, Ordering::SeqCst);
     told
   }
 }
 
+/// Says on the tie that this side still waits, at once and every `every` after, until `over` loses its sender; on a
+/// thread of its own, so nothing its waiter is held by silences it.
+pub(super) fn say_waiting(tie: &Mutex<Option<ChildStdin>>, every: Duration, over: &Receiver<()>) {
+  loop {
+    // A tie that refuses has nobody at its other end, which the child's own end says.
+    let _ = tie
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .as_mut()
+      .map(|tie| writeln!(tie, "{}", LANES.placed.alive));
+
+    if over.recv_timeout(every) != Err(RecvTimeoutError::Timeout) {
+      break;
+    }
+  }
+}
+
 /// The child's end, waited for with its standard input held until it ends or `stop` is raised.
-pub(super) fn waited(child: &mut Child, stop: &Stop) -> io::Result<ExitStatus> {
-  waited_moving(child, stop, None, &|| {})
+pub(super) fn waited(child: &mut Child, held: (&Stop, Duration)) -> io::Result<ExitStatus> {
+  waited_moving(child, held, None, &|| {})
 }
 
 /// The child's end as `waited` waits for it, for a run `moving` there: told to go once its turn there came,
 /// `going` called then, and let go once this side has the run.
 pub(super) fn waited_moving(
   child: &mut Child,
-  stop: &Stop,
+  (stop, every): (&Stop, Duration),
   moving: Option<&Moving<'_>>,
   going: &dyn Fn(),
 ) -> io::Result<ExitStatus> {
-  let mut tie = child.stdin.take();
-  let every = Duration::from_secs(LANES.numbers.alive_seconds);
-  let mut last_said = None::<Instant>;
+  let tie = Mutex::new(child.stdin.take());
+  let ended = std::thread::scope(|scope| {
+    let (waited, over) = mpsc::channel::<()>();
+    let tie = &tie;
 
-  while !stop.raised() {
-    if let Some(status) = child.try_wait()? {
-      return Ok(status);
-    }
+    scope.spawn(move || say_waiting(tie, every, &over));
 
-    if last_said.is_none_or(|at| at.elapsed() >= every) {
-      // A tie that refuses has nobody at its other end, which the child's own end says.
-      let _ = tie.as_mut().map(|tie| writeln!(tie, "{}", LANES.placed.alive));
-      last_said = Some(Instant::now());
-    }
+    let mut look = || -> io::Result<Option<ExitStatus>> {
+      while !stop.raised() {
+        if let Some(status) = child.try_wait()? {
+          return Ok(Some(status));
+        }
 
-    if moving.is_some_and(|moving| !moving.moved(&mut tie, going)) {
-      break;
-    }
+        if moving.is_some_and(|moving| !moving.moved(tie, going)) {
+          break;
+        }
 
-    std::thread::sleep(Stop::look_every());
+        std::thread::sleep(Stop::look_every());
+      }
+
+      Ok(None)
+    };
+    let ended = look();
+
+    drop(waited);
+    ended
+  })?;
+
+  if let Some(status) = ended {
+    return Ok(status);
   }
 
   drop(tie);

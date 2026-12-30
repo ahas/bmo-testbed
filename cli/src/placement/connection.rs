@@ -47,6 +47,11 @@ pub fn connecting(ssh: &[String]) -> Vec<String> {
   words
 }
 
+/// How often a run waited for there is told this side still waits: the lanes policy's `alive_seconds`.
+pub fn beat() -> Duration {
+  Duration::from_secs(LANES.numbers.alive_seconds)
+}
+
 /// The pauses between the tries of a command there: the lanes policy's, each the milliseconds
 /// `BMO_TESTBED_PLACED_PAUSE_MS` names where it names a number.
 pub fn connect_pauses() -> Vec<Duration> {

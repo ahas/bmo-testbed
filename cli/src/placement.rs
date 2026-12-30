@@ -9,8 +9,8 @@
 use std::io::{BufRead as _, BufReader, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use bmo_testbed_core::declaration::Repository;
@@ -300,6 +300,8 @@ pub struct MachinePlacement {
   pub ask_within: Duration,
   /// How long the machines still to answer are waited for once one takes a run.
   pub grace: Duration,
+  /// How often a run there that is waited for is told this side still waits (docs/boundary.md, 「`placed`」).
+  pub beat: Duration,
   /// Whether the calls there are no longer waited for.
   pub let_go: LetGo,
 }
@@ -1213,7 +1215,7 @@ impl MachinePlacement {
               });
             }
 
-            tie::waited_moving(&mut child, stop, moving, &going)
+            tie::waited_moving(&mut child, (stop, self.beat), moving, &going)
           })
         });
 
@@ -1381,8 +1383,7 @@ impl MachinePlacement {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-      // Held, never written, until the run there ends: the tie of its `placed` verb.
-      let _tie = child.stdin.take();
+      let tie = Mutex::new(child.stdin.take());
       let far_errors = child.stderr.take();
 
       std::thread::scope(|scope| {
@@ -1390,7 +1391,16 @@ impl MachinePlacement {
           scope.spawn(|| passed_on(far_errors, None, None, None, |_| {}));
         }
 
-        held(child, None, &self.let_go)
+        let (waited, over) = mpsc::channel::<()>();
+
+        let tie = &tie;
+
+        scope.spawn(move || tie::say_waiting(tie, self.beat, &over));
+
+        let done = held(child, None, &self.let_go);
+
+        drop(waited);
+        done
       })
     })
     .ok()?;

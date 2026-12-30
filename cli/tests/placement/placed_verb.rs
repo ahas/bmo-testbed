@@ -462,6 +462,41 @@ fn a_tied_placed_run_never_told_its_caller_waits_is_not_timed() {
   assert_eq!(ended(&mut child).code(), Some(7));
 }
 
+// Output kept back is passed on by whoever waits on the run: a reader that stalls there must not silence the tie.
+#[test]
+fn a_run_whose_output_is_slow_to_take_is_still_heard_to_wait() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let (mut placement, bench, _) = racing(&dir);
+  let ssh = std::fs::read_to_string(dir.join("ssh")).unwrap();
+
+  install(
+    &ssh.replace("\nexec sh -c", "\nexport BMO_TESTBED_PLACED_GAP_MS=2000\nexec sh -c"),
+    &dir.join("ssh"),
+  );
+  checkout(Path::new(&bench.path), "testbed = 0\n\n[test]\nsetup = [\"echo set up\"]\n");
+  placement.beat = Duration::from_millis(200);
+
+  let stalled = std::sync::atomic::AtomicBool::new(false);
+  let slow = |_: usize, _: &[u8]| {
+    if !stalled.swap(true, std::sync::atomic::Ordering::SeqCst) {
+      std::thread::sleep(Duration::from_secs(5));
+    }
+  };
+  let sending = Sending {
+    made: &|_, _, _| None,
+    setup: true,
+    stop: &Stop::default(),
+    out: Some(&slow),
+  };
+  let race = Race::default();
+  let raced =
+    placement.run_racing(&bench, &taking_a_turn("exit 0"), &sending, None, &Default::default(), (&race, 0));
+
+  assert!(stalled.into_inner(), "the output was taken as the run went");
+  assert!(matches!(raced, Raced::Ended(0)), "{raced:?}");
+}
+
 #[test]
 fn a_placed_run_s_tie_says_its_caller_waits() {
   let dir = tempfile::tempdir().unwrap();
@@ -469,6 +504,8 @@ fn a_placed_run_s_tie_says_its_caller_waits() {
   let repo = dir.join("repo");
   let ssh = dir.join("ssh");
   let heard = dir.join("heard");
+
+  std::fs::create_dir_all(dir.join("read")).unwrap();
   // The first line of the tie is taken before the far side starts; bounded, so a silent tie fails the test.
   let taking = format!(
     "case \"$*\" in *' placed --tied'*) timeout 20 head -n 1 >> {} ;; esac\nexec sh -c",
@@ -483,6 +520,16 @@ fn a_placed_run_s_tie_says_its_caller_waits() {
 
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert_eq!(std::fs::read_to_string(&heard).unwrap(), format!("{}\n", LANES.placed.alive));
+
+  // A read of the bench is waited for on a tie of its own.
+  let (placement, bench, _) = racing(&dir.join("read"));
+  let read_heard = dir.join("read-heard");
+  let taking = format!("#!/bin/sh\ntimeout 20 head -n 1 > {}\n", read_heard.display());
+
+  install(&taking, &dir.join("read/ssh"));
+
+  assert!(placement.read(&bench, &["true".to_owned()]).is_some());
+  assert_eq!(std::fs::read_to_string(&read_heard).unwrap(), format!("{}\n", LANES.placed.alive));
 }
 
 // "a command that computes without a word is working", and "what the `placed` verb hears without a byte passing

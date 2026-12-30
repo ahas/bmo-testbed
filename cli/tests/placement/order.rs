@@ -331,6 +331,7 @@ fn even_placement(dir: &Path, ssh: &Path) -> PlacedMachines {
     pauses: Vec::new(),
     ask_within: PATIENCE,
     grace: PATIENCE,
+    beat: Duration::from_secs(LANES.numbers.alive_seconds),
     let_go: LetGo::default(),
   }])
 }

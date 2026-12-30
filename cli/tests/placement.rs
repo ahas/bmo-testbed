@@ -253,6 +253,7 @@ fn released(dir: &Path, far: Option<&str>, live: Option<&str>) -> MachinePlaceme
     pauses: Vec::new(),
     ask_within: PATIENCE,
     grace: PATIENCE,
+    beat: Duration::from_secs(LANES.numbers.alive_seconds),
     let_go: LetGo::default(),
   }
 }

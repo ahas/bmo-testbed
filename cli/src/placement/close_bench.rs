@@ -143,6 +143,7 @@ impl MachinePlacement {
       pauses: Vec::new(),
       ask_within: ask_within(),
       grace: grace(),
+      beat: super::connection::beat(),
       let_go: LetGo::default(),
     })
   }
@@ -359,7 +360,7 @@ impl MachinePlacement {
     }
 
     let mut child = command.spawn().map_err(failed)?;
-    let status = tie::waited(&mut child, stop).map_err(failed)?;
+    let status = tie::waited(&mut child, (stop, self.beat)).map_err(failed)?;
 
     if stop.raised() && !status.success() {
       return Ok(NOT_RUN_EXIT_CODE);
