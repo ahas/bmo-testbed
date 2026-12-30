@@ -159,3 +159,28 @@ async fn an_artifact_is_a_result_only_whole() {
   assert_eq!(github.remove_artifact(&slug, 1).await, Ok(()));
   assert_eq!(github.cancel(&slug, 9).await, Ok(()));
 }
+
+// "a job's log is read from where GitHub sends the asker on, which is never handed the token"
+#[tokio::test]
+async fn a_job_s_log_is_read_from_another_address_that_gets_no_token() {
+  let elsewhere = served(Router::new().route(
+    "/log",
+    get(|headers: HeaderMap| async move {
+      if headers.contains_key(header::AUTHORIZATION) {
+        "token handed on"
+      } else {
+        "said there\n"
+      }
+    }),
+  ))
+  .await;
+  let to = format!("{elsewhere}/log");
+  let api = served(Router::new().route(
+    "/repos/one/open/actions/jobs/5/logs",
+    get(move || async move { (StatusCode::FOUND, [(header::LOCATION, to)]) }),
+  ))
+  .await;
+  let slug = Slug::of(PUBLIC).unwrap();
+
+  assert_eq!(github(&api).job_log(&slug, 5).await, Ok("said there\n".to_owned()));
+}

@@ -1,5 +1,5 @@
 //! GitHub as the runners' sender asks it, over its REST API: whether a repository is public, the run a push
-//! started, its jobs, their artifacts, and a cancellation. The token is held in memory alone.
+//! started, its jobs, their logs and artifacts, and a cancellation. The token is held in memory alone.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -115,6 +115,7 @@ struct Repository {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Job {
+  pub id: u64,
   pub name: String,
   pub status: String,
   pub conclusion: Option<String>,
@@ -307,6 +308,14 @@ impl Github {
     let listed: Jobs = self.read(&format!("/repos/{slug}/actions/runs/{run}/jobs?per_page=100")).await?;
 
     every(listed.jobs, listed.total_count)
+  }
+
+  /// What a job's log says, which GitHub answers from another address.
+  pub async fn job_log(&self, slug: &Slug, job: u64) -> Result<String, Fault> {
+    let path = format!("/repos/{slug}/actions/jobs/{job}/logs");
+    let log = whole(succeeded(self.sent(Method::GET, &path, None).await?)?).await?;
+
+    Ok(String::from_utf8_lossy(&log).into_owned())
   }
 
   pub async fn artifacts(&self, slug: &Slug, run: u64) -> Result<Vec<Artifact>, Fault> {

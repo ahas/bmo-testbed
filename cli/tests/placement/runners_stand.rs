@@ -153,7 +153,7 @@ async fn jobs(State(hub): State<Arc<Hub>>) -> Response {
   });
   let jobs: Vec<Value> = (0..count)
     .map(|at| {
-      json!({"name": format!("bench {at}"), "status": "in_progress", "conclusion": null,
+      json!({"id": at, "name": format!("bench {at}"), "status": "in_progress", "conclusion": null,
       "steps": [{"name": "run", "status": step, "conclusion": conclusion}]})
     })
     .collect();
