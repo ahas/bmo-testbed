@@ -1,16 +1,23 @@
 //! A heavy command run again where the kernel killed it for want of memory (docs/testbed.md, 「Memory」):
 //! each test runs the command on a machine of its own, the runs it ends with, the kill counts and the
-//! memory each reading gives handed in, and its clock moved only by the sleeps asked of it.
+//! memory each reading gives handed in, and its clock moved only by the sleeps asked of it. The one reading
+//! of a ceiling reached that the kernel itself makes is taken in a scope of the service manager's.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::os::unix::process::ExitStatusExt as _;
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use bmo_testbed_core::fence::user_bus_refusal;
 use bmo_testbed_core::memory::{
-  HeavyHands, MemoryFence, MemoryLimits, RunEnd, killed_for_memory, proc_number, read_fence, run_in_turn,
+  HeavyHands, MemoryFence, MemoryLimits, RunEnd, fence_reached, killed_for_memory, machine_fences,
+  proc_number, read_fence, run_in_turn,
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::process::user_bus;
 use bmo_testbed_core::silence::HUNG_EXIT_CODE;
 use bmo_testbed_core::turn::{NOT_RUN_EXIT_CODE, Seats, TestbedTurn};
 
@@ -322,4 +329,80 @@ fn reads_a_group_as_a_fence_only_where_it_has_a_ceiling() {
   );
   assert_eq!(read_fence(root.path(), "/open.slice"), None);
   assert_eq!(read_fence(root.path(), "/gone.scope"), None);
+}
+
+const SCOPED: &str = "BMO_TESTBED_MEMORY_TEST_SCOPED";
+const OVERRUNNING: &str = "BMO_TESTBED_MEMORY_TEST_OVERRUNNING";
+const SCOPE_BYTES: u64 = 64 << 20;
+
+// Writes past its scope's ceiling, offered to the kernel ahead of whoever waits on it.
+#[test]
+fn overrunning_stand_in() {
+  if std::env::var_os(OVERRUNNING).is_none() {
+    return;
+  }
+
+  std::fs::write("/proc/self/oom_score_adj", "1000").unwrap();
+  std::hint::black_box(vec![1u8; 384 << 20]);
+}
+
+// Stands in a scope with the overrunning child and only waits on it: a process asking for memory while the
+// killed one's is still being given back may be killed too.
+#[test]
+fn scoped_waiter_stand_in() {
+  let Some(told) = std::env::var_os(SCOPED) else { return };
+  let before = machine_fences();
+  let ended = Command::new(std::env::current_exe().unwrap())
+    .args(["--exact", "memory::overrunning_stand_in", "--test-threads", "1"])
+    .env(OVERRUNNING, "1")
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .status()
+    .unwrap();
+  let after = machine_fences();
+  let own = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+  let reached = fence_reached(&before, &after).expect("a ceiling reached");
+
+  assert_eq!(ended.signal(), Some(9));
+  assert_eq!(reached.cgroup, own.trim().trim_start_matches("0::"));
+  assert_eq!(reached.ceiling_bytes, SCOPE_BYTES);
+  std::fs::write(told, "judged").unwrap();
+}
+
+// "the local `oom` event, which only that group's ceiling raises"
+#[test]
+fn a_child_killed_at_a_scope_s_ceiling_is_read_as_that_fence_reached() {
+  if user_bus_refusal(&user_bus()).is_some() {
+    return;
+  }
+
+  let dir = tempfile::tempdir().unwrap();
+  let told = dir.path().join("told");
+  let done = Command::new("systemd-run")
+    .args([
+      "--user",
+      "--scope",
+      "--quiet",
+      "--collect",
+      "-p",
+      "MemorySwapMax=0",
+      "-p",
+      "OOMPolicy=continue",
+    ])
+    .arg("-p")
+    .arg(format!("MemoryMax={SCOPE_BYTES}"))
+    .arg("--")
+    .arg(std::env::current_exe().unwrap())
+    .args(["--exact", "memory::scoped_waiter_stand_in", "--test-threads", "1"])
+    .env_clear()
+    .envs(user_bus())
+    .env(SCOPED, &told)
+    .stdin(Stdio::null())
+    .output()
+    .unwrap();
+  let said = String::from_utf8_lossy(&done.stdout);
+
+  assert!(done.status.success(), "{said}{}", String::from_utf8_lossy(&done.stderr));
+  assert!(Path::new(&told).is_file(), "{said}");
 }

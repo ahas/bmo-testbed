@@ -631,11 +631,32 @@ impl Outcome {
   }
 }
 
-// What a build's memory is judged by: the ceilings it stands under, and the kills for memory counted where it
-// runs, its own fence's or, with no fence, the machine's.
-struct Stood {
-  ceilings: Vec<MemoryFence>,
-  kills: Option<u64>,
+/// What a build's memory is judged by: the ceilings it stands under, and the kills for memory counted where it
+/// runs, its own fence's or, with no fence, the machine's.
+pub struct Stood {
+  pub ceilings: Vec<MemoryFence>,
+  pub kills: Option<u64>,
+}
+
+/// What a failed build comes to, by its end and its memory read before and after it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict {
+  /// It reached the ceiling of this fence.
+  OverCeiling(MemoryFence),
+  /// A signal or a kill for memory ended it, so it was never judged and excuses nothing.
+  Unjudged,
+  /// It may be excused as broken before the change.
+  Excusable,
+}
+
+pub fn verdict(ended: RunEnd, before: &Stood, after: &Stood) -> Verdict {
+  if let Some(reached) = fence_reached(&before.ceilings, &after.ceilings) {
+    Verdict::OverCeiling(reached.clone())
+  } else if ended.signal.is_some() || killed_for_memory(ended, before.kills, after.kills) {
+    Verdict::Unjudged
+  } else {
+    Verdict::Excusable
+  }
 }
 
 fn stood(fence: Option<&StepFence>) -> Stood {
@@ -920,10 +941,9 @@ impl<'a> Laid<'a> {
 
     let ended = RunEnd::from(&waited);
     let passed = waited.hung.is_none() && ended.passed();
-    let after = (!passed).then(|| stood(joined));
+    let came_to = (!passed).then(|| verdict(ended, &before, &stood(joined)));
 
-    if let Some(reached) = after.as_ref().and_then(|after| fence_reached(&before.ceilings, &after.ceilings))
-    {
+    if let Some(Verdict::OverCeiling(reached)) = &came_to {
       return Err(Broke {
         over: Some(reached.clone()),
         ..failed(String::new())
@@ -947,9 +967,7 @@ impl<'a> Laid<'a> {
 
     Err(Broke {
       what: self.real(&first_error(&output, ended)),
-      // A build killed for memory was never judged, so it excuses nothing.
-      excusable: ended.signal.is_none()
-        && !after.is_some_and(|after| killed_for_memory(ended, before.kills, after.kills)),
+      excusable: came_to == Some(Verdict::Excusable),
       signal: ended.signal,
       over: None,
     })

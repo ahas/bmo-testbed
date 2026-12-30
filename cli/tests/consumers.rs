@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use bmo_testbed_cli::consumers::{Stood, Verdict, verdict};
 use bmo_testbed_core::close_line::{close_line_path, read_close_line};
 use bmo_testbed_core::fence::user_bus_refusal;
+use bmo_testbed_core::memory::{MemoryFence, RunEnd};
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::process::{process_alive, user_bus};
 use bmo_testbed_core::queue::{LockWait, queue_tickets, take_lock};
@@ -999,31 +1001,32 @@ fn a_consumer_that_runs_past_its_fence_s_ceiling_fails_alone_and_says_so() {
   assert!(passed_check(&dir).is_none());
 }
 
+// "a build killed for memory was never judged, so it excuses nothing"
 #[test]
-fn a_consumer_killed_for_memory_with_no_fence_to_be_had_does_not_pass_as_broken_before() {
-  if user_bus_refusal(&user_bus()).is_some() {
-    return;
-  }
+fn only_a_failure_that_met_no_kill_for_memory_may_be_excused() {
+  let stood = |reached: u64, kills: u64| Stood {
+    ceilings: vec![MemoryFence {
+      cgroup: "/user.slice/job".to_owned(),
+      ceiling_bytes: 320 * MIB,
+      ceiling_reached: reached,
+    }],
+    kills: Some(kills),
+  };
+  let failed = RunEnd {
+    code: Some(101),
+    signal: None,
+  };
+  let killed = RunEnd {
+    code: None,
+    signal: Some(9),
+  };
+  let before = stood(1, 3);
 
-  let _writing = writing_memory();
-  let (_held, dir) = scratch();
-  let base = machine(&dir);
-  let held = 384 * MIB;
-
-  // Offered first to the kernel, so the caller's own ceiling ends the build and nothing beside it.
-  write(
-    &dir.join("app"),
-    "build.rs",
-    &format!(
-      "fn main() {{\n    std::fs::write(\"/proc/self/oom_score_adj\", \"1000\").unwrap();\n    std::hint::black_box(vec![1u8; {held}]);\n}}\n"
-    ),
+  assert_eq!(
+    verdict(failed, &before, &stood(2, 4)),
+    Verdict::OverCeiling(stood(2, 4).ceilings[0].clone())
   );
-  committed(&dir.join("app"));
-  changed(&dir, "used/src/lib.rs", &format!("{POINT}\npub fn added() {{}}\n"));
-
-  let done = ran(&mut limited(&check_of(&dir, "shared", &base), 320 * MIB));
-
-  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
-  assert!(done.out.contains("check FAILED: app: its build "), "{}\n{}", done.out, done.err);
-  assert!(!done.out.contains("before this change either"), "{}", done.out);
+  assert_eq!(verdict(failed, &before, &stood(1, 4)), Verdict::Unjudged);
+  assert_eq!(verdict(killed, &before, &stood(1, 3)), Verdict::Unjudged);
+  assert_eq!(verdict(failed, &before, &stood(1, 3)), Verdict::Excusable);
 }
