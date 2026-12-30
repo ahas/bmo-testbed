@@ -4,6 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+
 use crate::policy::close_line::CLOSE_LINE;
 
 /// A close standing ahead of another in a line they share. A list of them runs oldest first and holds every close
@@ -30,7 +32,8 @@ pub struct Ahead {
 }
 
 /// Why a close waits for one ahead.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Why {
   /// It has still to say the commit that would be stood on.
   NoCommit,
@@ -42,6 +45,21 @@ pub enum Why {
   Landing,
   /// It holds the line.
   Held,
+}
+
+impl Why {
+  /// The reason as a waiting line says it, of the close waited for.
+  pub fn words(self) -> &'static str {
+    let words = &CLOSE_LINE.why;
+
+    match self {
+      Self::NoCommit => &words.no_commit,
+      Self::Under => &words.under,
+      Self::Protected => &words.protected,
+      Self::Landing => &words.landing,
+      Self::Held => &words.held,
+    }
+  }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

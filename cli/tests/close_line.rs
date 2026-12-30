@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::close_line::{close_line_path, read_close_line};
+use bmo_testbed_core::close_wait::HELD_MS_VARIABLE;
 use bmo_testbed_core::policy::close_line::CLOSE_LINE;
 use bmo_testbed_core::policy::fill_marks;
 use serde_json::{Value, json};
@@ -86,10 +87,19 @@ impl Queued {
 
   /// The verb run in `dir` on the data root `data`.
   pub(crate) fn on(dir: &Path, data: &Path, checkouts: &[&str]) -> Self {
+    Self::handed(dir, data, checkouts, &[])
+  }
+
+  // The same with these variables set for the verb.
+  fn handed(dir: &Path, data: &Path, checkouts: &[&str], variables: &[(&str, &str)]) -> Self {
     let args: Vec<&str> = std::iter::once("close-queue")
       .chain(checkouts.iter().flat_map(|checkout| ["--checkout", checkout]))
       .collect();
-    let mut run = testbed(dir, data, &args).stdin(Stdio::piped()).spawn().expect("the verb starts");
+    let mut run = testbed(dir, data, &args)
+      .envs(variables.iter().copied())
+      .stdin(Stdio::piped())
+      .spawn()
+      .expect("the verb starts");
     let out = BufReader::new(run.stdout.take().expect("its output"));
     let (say, heard) = mpsc::channel();
 
@@ -412,6 +422,135 @@ fn an_ended_close_is_listed_with_its_totals() {
       .checking
       .is_empty()
   );
+}
+
+// "What a close waited behind is recorded": one that waited and then landed, and one whose input was cut, each
+// name the close they waited for.
+#[test]
+fn a_close_that_waited_is_recorded_with_what_it_waited_behind() {
+  let dir = tempfile::tempdir().unwrap();
+
+  repositories(dir.path(), &["shop"]);
+
+  let scope = [("BMO_TESTBED_SCOPE", "item 1")];
+  let mut ahead = Queued::handed(dir.path(), dir.path(), &["shop"], &scope);
+
+  ahead.stands("shop", "a");
+  ahead.next("onto");
+
+  let waiting = || {
+    let mut behind = Queued::start(dir.path(), &["shop"]);
+
+    behind.next("onto");
+    behind.stands("shop", "b");
+    behind.say(json!({ "checked": true }));
+    behind.says_no("held");
+    behind
+  };
+  let (mut landing, mut cut) = (waiting(), waiting());
+
+  drop(cut.run.stdin.take());
+  assert_eq!(finished(cut.run).code, 0);
+  drop(ahead.run.stdin.take());
+  assert_eq!(finished(ahead.run).code, 0);
+  assert_eq!(landing.next("held"), true);
+  landing.say(json!({ "ended": { "outcome": "landed", "repositories": [], "rounds": [], "waitedMs": 0 } }));
+  assert_eq!(finished(landing.run).code, 0);
+
+  let listed: Value =
+    serde_json::from_str(&ran(&mut testbed(dir.path(), dir.path(), &["closes", "--json"])).out)
+      .expect("the closes read");
+  let of = |outcome: &str| -> Value {
+    let closes = listed["closes"].as_array().expect("closes");
+    let waited = |close: &&Value| close["outcome"] == outcome && close["waits"] != json!([]);
+
+    closes
+      .iter()
+      .find(waited)
+      .unwrap_or_else(|| panic!("no {outcome} close: {listed}"))
+      .clone()
+  };
+
+  for outcome in ["landed", "stopped"] {
+    let wait = of(outcome)["waits"][0].clone();
+
+    assert_eq!((&wait["scope"], &wait["why"]), (&json!("item 1"), &json!("under")), "{wait}");
+    assert!(wait["waitedMs"].as_i64() > Some(0), "{wait}");
+  }
+
+  let rows = ran(&mut testbed(dir.path(), dir.path(), &["closes"])).out;
+
+  assert!(rows.contains("item 1 · "), "{rows}");
+}
+
+// "A wait that lasts is told once": two closes waiting behind one, each in a line of its own, call the hook
+// once between them.
+#[test]
+fn a_wait_past_its_time_is_told_once_for_the_close_waited_behind() {
+  let dir = tempfile::tempdir().unwrap();
+
+  repositories(dir.path(), &["shop", "ledger"]);
+
+  let told = dir.path().join("told");
+  // The event's name is handed to the last command, which ignores it.
+  let hook = format!("cat >> '{0}'; echo >> '{0}'; true", told.display());
+  let variables = [("BMO_TESTBED_EVENT_HOOK", hook.as_str()), (HELD_MS_VARIABLE, "100")];
+  let mut ahead = Queued::handed(dir.path(), dir.path(), &["shop", "ledger"], &variables);
+
+  ahead.stands("shop", "a");
+  ahead.stands("ledger", "a");
+  ahead.next("onto");
+
+  // Passed as often as the line allows, the one ahead is passed no further.
+  for _ in 0..CLOSE_LINE.numbers.pass_limit {
+    let mut passer = Queued::start(dir.path(), &["shop"]);
+
+    passer.next("onto");
+    passer.stands("shop", "c");
+    passer.say(json!({ "checked": true }));
+    assert_eq!(passer.next("held"), true);
+    passer.end();
+  }
+
+  // Each holds one of its two repositories alone, so it waits behind it without standing on it.
+  let behind: Vec<Queued> = ["shop", "ledger"]
+    .into_iter()
+    .map(|repository| {
+      let mut behind = Queued::handed(dir.path(), dir.path(), &[repository], &variables);
+
+      behind.next("onto");
+      behind.stands(repository, "b");
+      behind.say(json!({ "checked": true }));
+      behind.says_no("held");
+      behind
+    })
+    .collect();
+
+  until("the wait is told", || told.exists(), PATIENCE);
+  for mut one in behind {
+    drop(one.run.stdin.take());
+    assert_eq!(finished(one.run).code, 0);
+  }
+  ahead.end();
+
+  let listed: Value =
+    serde_json::from_str(&ran(&mut testbed(dir.path(), dir.path(), &["closes", "--json"])).out)
+      .expect("the closes read");
+  let past_its_time = listed["closes"]
+    .as_array()
+    .expect("closes")
+    .iter()
+    .filter(|close| close["waits"][0]["waitedMs"].as_i64() >= Some(100))
+    .count();
+
+  assert_eq!(past_its_time, 2, "{listed}");
+
+  let payloads = std::fs::read_to_string(&told).expect("told");
+  let payloads: Vec<Value> =
+    payloads.lines().map(|line| serde_json::from_str(line).expect("a payload")).collect();
+
+  assert_eq!(payloads.len(), 1, "{payloads:?}");
+  assert_eq!(payloads[0]["event"], "close-line-held");
 }
 
 // "a path naming no checkout of a git repository is refused with 2, the line naming it"

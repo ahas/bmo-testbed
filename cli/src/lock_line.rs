@@ -6,7 +6,6 @@ use bmo_testbed_core::close_line::{CloseStand, LineOf, Notice, look_interval};
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::process::process_alive;
-use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, harness_pid};
 
@@ -40,7 +39,6 @@ pub(crate) fn push_in_line(
 ) -> Result<Pushed, String> {
   let words = &DEPENDENTS.locks;
   let job = harness_pid(env);
-  let came = now_ms();
   let mut notice = Notice::every(None);
   let mut stand = CloseStand::follow(&[line], env, Some(false));
   let mut built: Option<Built> = None;
@@ -112,8 +110,9 @@ pub(crate) fn push_in_line(
       continue;
     }
 
+    stand.note_wait();
     if notice.due() {
-      say(&stand.waiting_words(came));
+      say(&stand.waiting_words());
     }
 
     std::thread::sleep(look_interval());

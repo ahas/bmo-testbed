@@ -14,6 +14,7 @@ use bmo_testbed_core::close_line::{
   CloseLine, CloseLineAsk, CloseStand, LineOf, WideStretch, close_line_checkouts, read_close_line,
   take_close_line,
 };
+use bmo_testbed_core::close_order::Why;
 use bmo_testbed_core::policy::close_line::CLOSE_LINE;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::process::own_process_mark;
@@ -386,7 +387,8 @@ fn leaves_the_line_once_its_harness_is_gone() {
   let job = Reaped(Some(job));
   let lines = std::sync::Mutex::new(Vec::<String>::new());
   let keep = |line: &str| lines.lock().unwrap().push(line.to_owned());
-  let held_by = fill_marks(&CLOSE_LINE.line.held_by, &[("who", "place-4 · /checkout")]);
+  let held_by =
+    fill_marks(&CLOSE_LINE.line.blocked, &[("who", "place-4 · /checkout"), ("why", Why::Held.words())]);
 
   std::thread::scope(|scope| {
     // Owned here, so a failure ends the harness before the scope waits for the close standing on it.
@@ -585,4 +587,23 @@ fn a_pass_is_marked_through_a_reword_and_told_once_the_passer_has_left() {
   assert_eq!(many.onto(0).map(|onto| onto.passed), Some(0));
   drop(one);
   assert_eq!(many.onto(0).map(|onto| onto.passed), Some(1));
+}
+
+#[test]
+fn a_passed_close_names_the_passer_holding_its_line() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut many =
+    CloseStand::stand(&lines(dir.path(), "many", &["shop", "ledger"]), &Env::new(), Some(false));
+  let mut one = passed_check(dir.path(), "one", &["shop"]);
+
+  assert!(one.try_hold());
+  many.stands(0, "a".to_owned());
+  many.stands(1, "b".to_owned());
+  many.checked();
+  assert!(!many.try_hold());
+
+  let blocked = many.blocked().expect("the holder is named");
+
+  assert_eq!((blocked.why, blocked.entry.checkout.as_str()), (Why::Held, "one/shop"));
+  assert_eq!(blocked.repositories, ["shop"]);
 }

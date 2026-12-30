@@ -7,8 +7,8 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct LineWords {
   pub waiting: String,
+  pub blocked: String,
   pub nobody: String,
-  pub held_by: String,
   pub joiner: String,
   pub pid: String,
 }
@@ -18,6 +18,7 @@ pub struct LineWords {
 pub struct LineNumbers {
   pub notice_seconds: u64,
   pub pass_limit: usize,
+  pub held_tell_seconds: i64,
   pub lock_name_chars: usize,
   pub lock_digest_chars: usize,
 }
@@ -51,8 +52,26 @@ pub struct QueueWords {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct WhyWords {
+  pub no_commit: String,
+  pub under: String,
+  pub protected: String,
+  pub landing: String,
+  pub held: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeldWords {
+  pub summary: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CloseLine {
   pub line: LineWords,
+  pub why: WhyWords,
+  pub held: HeldWords,
   pub hold: HoldWords,
   pub queue: QueueWords,
   pub numbers: LineNumbers,

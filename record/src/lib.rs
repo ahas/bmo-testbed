@@ -17,6 +17,7 @@ use bmo_testbed_client::{
   Deployment, DeploymentState, Event, EventKind, LogLine, LongTest, Page, PageQuery, Restart,
   RestartsQuery, SeenCheckout, StepState, TestRun, TestRunState, TestRunsQuery, TestStep,
 };
+use bmo_testbed_core::close_wait::CloseWait;
 use bmo_testbed_core::declaration::name_forms;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::record::RECORD;
@@ -113,6 +114,9 @@ pub struct CloseRecord {
   pub rounds: Vec<CloseRound>,
   /// How long it waited in line.
   pub waited_ms: i64,
+  /// The closes it waited behind; a close recorded before these were kept has none.
+  #[serde(default)]
+  pub waits: Vec<CloseWait>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,13 +124,16 @@ pub struct CloseRecord {
 pub enum CloseOutcome {
   Landed,
   Refused,
+  /// Its queue ended without it saying how it ended.
+  Stopped,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClosedRepository {
   pub name: String,
-  /// The commit its work stood on as it ended, and the commit that landed, none where it did not.
-  pub base: String,
+  /// The commit its work stood on as it ended, none where it stopped without saying, and the commit that
+  /// landed, none where it did not.
+  pub base: Option<String>,
   pub landed: Option<String>,
 }
 

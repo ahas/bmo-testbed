@@ -18,7 +18,8 @@
 //! first ticket neither seated nor passed so goes for a seat.
 //!
 //! A close line's ticket is also marked, a line to each, with the ticket of every close that has passed it
-//! (「The close line」).
+//! (「The close line」), and once the wait
+//! behind it has been told.
 //!
 //! A ticket stands for its taker's process alone: whoever reads the queue takes away the tickets whose
 //! process is gone, so a number the machine recycled never keeps a place in the line behind it.
@@ -38,6 +39,7 @@ const NEXT_MARK: &str = "0.";
 const SEATED_MARK: &str = "seated";
 const BLOCKED_MARK: &str = "blocked ";
 const PASSED_MARK: &str = "passed ";
+const TOLD_MARK: &str = "told";
 
 static TICKETS: AtomicU64 = AtomicU64::new(0);
 
@@ -296,6 +298,24 @@ pub(crate) fn ticket_path(path: &Path, name: &str) -> PathBuf {
 /// A standing ticket marked as passed by the ticket named `by`.
 pub(crate) fn mark_passed(ticket: &Path, by: &str) {
   mark_ticket(ticket, &format!("{PASSED_MARK}{by}"));
+}
+
+/// Marks these tickets of one taker as told of, where none of them is yet: true where this call marked them. A
+/// ticket that is gone takes no mark, and with none standing nothing is claimed.
+pub(crate) fn claim_told(tickets: &[PathBuf]) -> bool {
+  let standing: Vec<(&PathBuf, String)> = tickets
+    .iter()
+    .filter_map(|ticket| Some((ticket, std::fs::read_to_string(ticket).ok()?)))
+    .collect();
+
+  if standing.is_empty()
+    || standing.iter().any(|(_, text)| text.lines().skip(1).any(|line| line == TOLD_MARK))
+  {
+    return false;
+  }
+
+  standing.iter().for_each(|(ticket, _)| mark_ticket(ticket, TOLD_MARK));
+  true
 }
 
 /// A ticket's passed marks taken away, its words and other marks kept.

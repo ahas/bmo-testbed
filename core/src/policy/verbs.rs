@@ -300,6 +300,8 @@ pub struct ClosesWords {
   pub unread: String,
   pub landed: String,
   pub refused: String,
+  pub stopped: String,
+  pub kept: String,
   pub unit: String,
   pub how: String,
 }

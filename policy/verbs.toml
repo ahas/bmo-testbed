@@ -801,6 +801,8 @@ none = "no close recorded in the last {days} day(s)"
 unread = "closes: the record does not read: {why}"
 landed = "landed"
 refused = "refused"
+stopped = "stopped"
+kept = ", waited longest behind {who}, {seconds}s"
 unit = "closes"
 how = "ask for fewer days with --days."
 

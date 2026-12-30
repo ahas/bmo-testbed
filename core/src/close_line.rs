@@ -15,8 +15,10 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::close_order::{Ahead, choose, may_land, protected};
+use crate::close_order::{Ahead, Blocker, Why, choose, may_land, protected};
+use crate::close_wait::{Blocked, CloseWait, Waits};
 use crate::declaration::Repository;
+use crate::memory_held::Telling;
 use crate::policy::close_line::CLOSE_LINE;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
@@ -299,6 +301,10 @@ pub struct CloseStand {
   gate: PathBuf,
   // The closes it stands on, none until they are settled; an empty pick stands on main.
   picked: Option<Vec<Picked>>,
+  // The close whose commit the pick waits for, and the one that kept it from its lines at its last try.
+  unsaid: Option<Blocked>,
+  kept: Option<Blocked>,
+  waits: Waits,
 }
 
 impl CloseStand {
@@ -364,6 +370,9 @@ impl CloseStand {
       held: Vec::new(),
       gate,
       picked: None,
+      unsaid: None,
+      kept: None,
+      waits: Waits::default(),
     }
   }
 
@@ -419,6 +428,8 @@ impl CloseStand {
   // What it stands on, kept while the closes picked stand at the same commits: one that left is dropped, and a
   // changed commit picks anew. A doubted close, and one passed as often as the line allows, stands on main.
   fn settle(&mut self, seen: &[Seen], passed: usize) {
+    self.unsaid = None;
+
     let alone = self
       .stood
       .iter()
@@ -444,16 +455,86 @@ impl CloseStand {
     let own: BTreeSet<PathBuf> = self.stood.iter().map(|stood| stood.line.clone()).collect();
     let ahead: Vec<Ahead> = seen.iter().map(|one| one.order.clone()).collect();
 
-    self.picked = choose(&own, &ahead).ok().map(|names| {
+    let chosen = choose(&own, &ahead);
+
+    if let Err(blocker) = &chosen {
+      self.unsaid = self.blocked_by(seen, blocker);
+    }
+    self.picked = chosen.ok().map(|names| {
       names
         .into_iter()
         .filter_map(|name| {
-          let commits = standing(&name)?.order.commits.clone();
+          let commits = seen.iter().find(|one| one.order.name == name)?.order.commits.clone();
 
           Some(Picked { name, commits })
         })
         .collect()
     });
+  }
+
+  // The repositories of a close that are this one's too.
+  fn shared(&self, entry: &CloseEntry) -> Vec<String> {
+    let own = self.stood.first().map(|stood| stood.entry.holds.as_slice()).unwrap_or_default();
+
+    entry.holds.iter().filter(|held| own.contains(held)).cloned().collect()
+  }
+
+  fn blocked_by(&self, seen: &[Seen], blocker: &Blocker) -> Option<Blocked> {
+    let one = seen.iter().find(|one| one.order.name == blocker.name)?;
+    let entry = one.entries.values().next()?;
+
+    Some(Blocked {
+      ticket: blocker.name.clone(),
+      lines: one.order.lines.clone(),
+      entry: entry.clone(),
+      why: blocker.why,
+      repositories: self.shared(entry),
+    })
+  }
+
+  // The close holding the line at `lock`, which may stand behind this one, having passed it.
+  fn blocked_by_holder(&self, lock: &Path) -> Option<Blocked> {
+    let holder = read_holder(lock)?;
+    let ticket = queue_tickets(lock).into_iter().find(|ticket| {
+      let entry = entry_of(ticket);
+
+      (entry.pid, entry.asked, &entry.checkout) == (holder.pid, holder.asked, &holder.checkout)
+    })?;
+
+    Some(Blocked {
+      ticket: ticket.name,
+      lines: holder.locks.iter().cloned().chain([lock.to_path_buf()]).collect(),
+      why: Why::Held,
+      repositories: self.shared(&holder),
+      entry: holder,
+    })
+  }
+
+  /// The close this one waits for: the one that kept it from its lines, else the one whose commit it has still to
+  /// stand on; none where neither.
+  pub fn blocked(&self) -> Option<&Blocked> {
+    self.kept.as_ref().or(self.unsaid.as_ref())
+  }
+
+  /// Counts the wait up to now against what keeps the close waiting. Asked once a look.
+  pub fn note_wait(&mut self) {
+    let blocked = self.kept.as_ref().or(self.unsaid.as_ref());
+
+    self.waits.look(now_ms(), blocked);
+  }
+
+  /// How long it has waited behind each close, as far as counted.
+  pub fn waits(&self) -> Vec<CloseWait> {
+    self.waits.waited()
+  }
+
+  /// The wait behind one close told to the machine's hook, once it has lasted the policy's span and no close
+  /// waiting behind that one has told it.
+  pub fn tell_held(&mut self, data_root: &Path, env: &Env) -> Option<Telling> {
+    let own = &self.stood.first()?.entry;
+    let gate = &self.gate;
+
+    self.waits.tell(now_ms(), &|| hold_gate(gate), data_root, env, own)
   }
 
   /// What the close stands on in each of its lines, in their order; none while a close it would stand on has
@@ -519,6 +600,7 @@ impl CloseStand {
       self.picked.as_ref().map(|picked| picked.iter().map(|one| one.name.clone()).collect());
 
     self.let_go();
+    self.kept = None;
     self.stood[at].entry.commit = Some(commit);
 
     for stood in &mut self.stood {
@@ -549,6 +631,8 @@ impl CloseStand {
 
     self.let_go();
     self.picked = Some(Vec::new());
+    self.unsaid = None;
+    self.kept = None;
 
     for stood in &mut self.stood {
       stood.entry.commit = None;
@@ -575,19 +659,27 @@ impl CloseStand {
     self.stood.iter().any(|stood| !stood.ahead().is_empty())
   }
 
-  // Whether the order keeps it from taking its lines, judged by what its commits stand on.
-  fn kept_out(&self, seen: &[Seen]) -> bool {
-    let Some(entry) = self.stood.first().map(|stood| &stood.entry) else { return false };
+  // What the order keeps it from its lines for, judged by what its commits stand on.
+  fn judge(&self, seen: &[Seen]) -> Result<(), Blocker> {
+    let Some(entry) = self.stood.first().map(|stood| &stood.entry) else { return Ok(()) };
     let ahead: Vec<Ahead> = seen.iter().map(|one| one.order.clone()).collect();
 
-    may_land(entry.follows, entry.under.as_deref().unwrap_or_default(), &ahead).is_err()
+    may_land(entry.follows, entry.under.as_deref().unwrap_or_default(), &ahead)
   }
 
   /// Takes every line's lock, where the close has nothing left to check and may pass every close still ahead:
   /// all or none, so no close keeps one while it waits for another. Each close so passed is marked. True only as
   /// the locks are taken.
   pub fn try_hold(&mut self) -> bool {
-    if self.holds() || self.checking() || self.kept_out(&self.seen(&self.queues())) {
+    if self.holds() || self.checking() {
+      self.kept = None;
+      return false;
+    }
+
+    let seen = self.seen(&self.queues());
+
+    if let Err(blocker) = self.judge(&seen) {
+      self.kept = self.blocked_by(&seen, &blocker);
       return false;
     }
 
@@ -595,14 +687,22 @@ impl CloseStand {
     // Judged again where no ticket can change under it.
     let seen = self.seen(&self.queues());
 
-    if self.kept_out(&seen) {
+    if let Err(blocker) = self.judge(&seen) {
+      self.kept = self.blocked_by(&seen, &blocker);
       return false;
     }
 
-    let Some(held) = self.stood.iter().map(|stood| try_flock(&stood.line)).collect::<Option<Vec<_>>>()
-    else {
-      return false;
-    };
+    let mut held = Vec::new();
+
+    for stood in &self.stood {
+      let Some(lock) = try_flock(&stood.line) else {
+        self.kept = self.blocked_by_holder(&stood.line);
+        return false;
+      };
+
+      held.push(lock);
+    }
+
     let since = Some(now_ms());
 
     for stood in &self.stood {
@@ -622,6 +722,7 @@ impl CloseStand {
       }
     }
 
+    self.kept = None;
     self.held = held;
     true
   }
@@ -640,24 +741,12 @@ impl CloseStand {
     self.held.clear();
   }
 
-  /// Where the close stands after waiting since `came`, in the first of its lines it is not first in.
-  pub fn waiting_words(&self, came: i64) -> String {
-    let (at, ahead) = self
-      .stood
-      .iter()
-      .enumerate()
-      .map(|(at, stood)| (at, stood.ahead().len()))
-      .find(|(_, ahead)| *ahead > 0)
-      .unwrap_or_default();
-    let holder = self.stood.get(at).and_then(|stood| read_holder(&stood.line)).map_or_else(
-      || CLOSE_LINE.line.nobody.clone(),
-      |holder| fill_marks(&CLOSE_LINE.line.held_by, &[("who", &holder.words())]),
-    );
+  /// Where the close stands: how long it has waited and for which close.
+  pub fn waiting_words(&self) -> String {
+    let came = self.waits.since().unwrap_or_else(now_ms);
+    let blocked = self.blocked().map_or_else(|| CLOSE_LINE.line.nobody.clone(), Blocked::words);
 
-    fill_marks(
-      &CLOSE_LINE.line.waiting,
-      &[("seconds", &seconds_since(came)), ("ahead", &ahead.to_string()), ("holder", &holder)],
-    )
+    fill_marks(&CLOSE_LINE.line.waiting, &[("seconds", &seconds_since(came)), ("blocked", &blocked)])
   }
 }
 
@@ -741,7 +830,6 @@ pub struct CloseLineAsk<'a> {
 /// one has left them, or none where the harness this close runs for is gone before then.
 pub fn take_close_line(ask: &CloseLineAsk<'_>) -> Option<CloseTurn> {
   let job = harness_pid(&ask.env);
-  let came = now_ms();
   let mut notice = Notice::every(ask.notice_seconds);
   let mut stand = CloseStand::follow(&ask.lines, &ask.env, None);
 
@@ -750,8 +838,9 @@ pub fn take_close_line(ask: &CloseLineAsk<'_>) -> Option<CloseTurn> {
       return None;
     }
 
+    stand.note_wait();
     if notice.due() {
-      (ask.say)(&stand.waiting_words(came));
+      (ask.say)(&stand.waiting_words());
     }
 
     std::thread::sleep(ask.poll.unwrap_or_else(look_interval));

@@ -103,6 +103,12 @@ fn millis(at: SystemTime) -> Option<i64> {
 #[derive(Debug, Default)]
 pub struct Telling(Option<JoinHandle<()>>);
 
+impl Telling {
+  pub(crate) fn spawn(tell: impl FnOnce() + Send + 'static) -> Self {
+    Self(Some(std::thread::spawn(tell)))
+  }
+}
+
 impl Drop for Telling {
   fn drop(&mut self) {
     if let Some(telling) = self.0.take() {

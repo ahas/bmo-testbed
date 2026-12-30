@@ -411,7 +411,17 @@ bmo-testbed close-queue --checkout <path>…
   `voided`; `spentMs` and `waitedMs` are the check's own `--json` answer, null where it gave none. The last
   `waitedMs` is how long the close waited in line. An `ended` that does not read or cannot be written is said on
   standard error and the verb still exits 0.
-- **It says where it stands** every thirty seconds on standard error while the close waits.
+- **The verb records what the close waited behind** as `waits`, over anything `ended` carried: one to each close
+  and reason, with that close's `scope` (null where it names none) and `checkout`, the `repositories` both hold,
+  `why` and `waitedMs`. `why` is `noCommit` (it had still to say its commit), `under` (it had still to leave),
+  `protected` (it had been passed as often as the line allows), `landing` (its check had passed and it lands
+  next) or `held` (it held the line).
+- **A queue that ends without `ended`,** its input closed or its harness gone, records the close with `outcome`
+  `stopped`, each repository's `base` and `landed` null, no rounds, and its waits, which `waitedMs` totals.
+- **It says where it stands** every thirty seconds on standard error while the close waits: how long, for which
+  close and why.
+- **A wait behind one close that lasts twenty minutes** is sent to the machine's event hook as `close-line-held`
+  (「Events」), by the first waiting close that marks that close's tickets, so it is sent once.
 - **It leaves its lines** once its standard input ends or its harness's process, named in `CLAUDE_PID`, is gone.
 - Exits 0 after `ended` or the end of its input, 75 where its harness went away, and 2 where no checkout is
   given, a path names no checkout of a git repository, two name one repository, or a line of its input does not
@@ -426,14 +436,16 @@ bmo-testbed closes [--days <n>] [--json]
 - **Lists the closes this machine recorded** (「The record」), newest first: of the last `--days` days, the
   record's whole span where none is named. One line each says when it ended, whether it landed, its
   repositories, how many checks it ran, how long they ran, how long it waited for a seat inside them and in
-  line, and how long its rounds took outside the check; the last line totals every close listed or cut, with
+  line, how long its rounds took outside the check, and, where it waited behind a close, the one it waited behind
+  longest; the last line totals every close listed or cut, with
   the checks to a close.
 - **Check time** is each round's `spentMs` less its `waitedMs`, since a check's `spentMs` holds its wait.
 - **Outside the check** is each round's `endedAt` less its `startedAt` less its `spentMs`, never below 0, and
   the whole round where `spentMs` is null. The wait for a close bench is in it, being over before the check
   that answers starts. With the check time and the two waits it is the whole of what a close took to check and
   wait.
-- **`--json`** prints one object: `closes` (each as `ended` carried it, with `at`, when it was recorded),
+- **`--json`** prints one object: `closes` (each as recorded, its `waits` among it, with `at`, when it was
+  recorded),
   `left` (how many the answer's ceiling cut) and `totals` (`closes`, `checks`, `checkedMs`, `seatWaitedMs`,
   `lineWaitedMs`, `outsideMs`, over every close asked for); each of `closes` carries its own `outsideMs`.
 - Exits 0, and 1 where the record does not read.
@@ -1366,6 +1378,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_DRILL_FULL_MINUTES` | `backup drill` | The minutes a full computer may hold one drill, over the backup policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_OVERRUN_SECONDS` | the turn | The seconds of its turn after which a short command leaves its short command's seat, over the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_HEARD` | the turn | Set by a holder watching its command for silence: a file of its own. A watch under it touches the file while its own command writes, which the holder counts as its command writing |
+| `BMO_TESTBED_CLOSE_HELD_MS` | `close-queue` | How long a wait behind one close lasts before it is told, in milliseconds, over the close line policy's `held_tell_seconds`; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_WAIT_WRITER_MS` | `wait log` | How often it looks for the log's writer, in milliseconds, over the wait policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_TIMES` | the turn | A file each turn taken adds a line to: the command, its lane, its wait and its run. A run that goes to a placed machine or to GitHub Actions' runners adds one too, naming that machine, or `runners`, in `machine`, which a line of a run on this machine leaves out: where it waited here too, its wait lasts from when it was asked until its turn there came and its run the rest, and one sent there straight away waits 0 |
 | `BMO_TEST_PARALLEL` | the turn, the suite | The wide lane's width; set by the turn for a language's runner, to the holder's share |
@@ -1470,6 +1483,8 @@ keep (`docs/deploy.md`, 「The unit links」).
   machine's own hook, as a placed machine's do, whatever repositories the round ran.
 - **A stalled line's event is the machine's too** (`docs/testbed.md`, 「Memory」): the line is every
   repository's, so `memory-line-held` goes to the machine's own hook.
+- **So is a close kept waiting** (`docs/testbed.md`, 「The close line」): a close may wait behind one of other
+  repositories, so `close-line-held` goes to the machine's own hook.
 - **Where neither names a hook, the machine's events go to the owner's supervisor:** the hook is
   then the running testbed binary's own `notice` (「`notice`」); a program that calls the placement in its
   own process, such as a test harness, has none, and the event is its line. An outage of a placed machine, or its testbed
@@ -1524,6 +1539,7 @@ keep (`docs/deploy.md`, 「The unit links」).
   | `placed-compile-cache-missing` | `machine` (that placed machine's label), `program` (the compile cache's program name). Sent once as the sweep of the benches finds that program off the search path there, and again only every two hours it stays off (「The placed machine」) |
   | `placed-compile-cache-broken` | `machine` (that placed machine's label), `said` (what that machine's `compile-cache` wrote of what stays broken). Sent once as the sweep of the benches finds that written there, and again only once a sweep has found it gone (「The placed machine」) |
   | `memory-line-held` | `since` (when the stall began, RFC 3339), `waiting` (how many tickets wait), `needed_bytes`, `available_bytes` and `remaining_bytes` (what the waiter needs, the machine has and the running commands may still take; null where the machine is thrashing), `pressure_percent` (null unless it is), `groups` (those holding the most memory, each with `unit`, `description`, `memory_bytes`, `swap_bytes`, `program` and `pid`, the program its largest by name). Sent once a stall |
+  | `close-line-held` | `waiting` (the waiting close, its scope and checkout), `blocking` (the close it waits behind, named alike), `why` (as a recorded wait's), `since` (when the wait behind that close began, RFC 3339), `repositories` (those both hold). Sent once for the close waited behind |
   | `disk-trim-failed` | `path` (the build directory the trim was run on), `said` |
   | `build-disk-low` | `path` (the build directory), `free_bytes`, `floor_bytes`, `bytes` (what the directory holds once the prune's enforcement is done), `ceiling_bytes`, `holders`, as `cargo-target-over-ceiling` names them, empty where the directory is within its ceiling. Sent once as a prune leaves the disk below the floor, and again only every two hours it stays below; it counts as recovered only 30 GB above the floor |
   | `full-suite-failed` | `head`, `log`, `step` (the failing setup or static step, or null), `verdict` (the line saying what failed), `failures`, each with `unit` and `package` |

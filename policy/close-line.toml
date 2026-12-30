@@ -2,13 +2,26 @@
 # line」): the line a close writes while it waits for the line, and what it says of the wide lane it holds
 # through its check. A harness reads the words, so they are English. Each `{name}` is filled in with what it names.
 
-# The repository's close line, {who} where it stands: its harness's place and its checkout joined, or its pid.
+# The repository's close line: what a waiting close says, {blocked} the close it waits for and why; and {who}
+# where a close stands, its harness's place and its checkout joined, or its pid.
 [line]
-waiting = "close line: waiting for the repository's close line ({seconds}s so far): {ahead} ahead, {holder}"
+waiting = "close line: waiting for the repository's close line ({seconds}s so far): {blocked}"
+blocked = "behind {who}, {why}"
 nobody = "nobody holding it yet"
-held_by = "held by {who}"
 joiner = " · "
 pid = "pid {pid}"
+
+# Why a close is waited for.
+[why]
+no_commit = "which has still to say its commit"
+under = "which has still to leave"
+protected = "which has been passed as often as the line allows"
+landing = "which passed its check and lands next"
+held = "which holds the line"
+
+# The line of the `close-line-held` event.
+[held]
+summary = "close line: {waiting} has waited {minutes} minute(s) behind {blocking}, {why}"
 
 # What the `close-line` verb says (docs/boundary.md, 「`close-line`」): the line it prints once every line is
 # held, {count} how many and {checkouts} their checkouts; a path naming no checkout; and its harness gone
@@ -31,10 +44,12 @@ gone = "close line: the harness this close ran for is gone; it has left its line
 
 # How often a close waiting for the line says where it stands; and the line's lock file name, its
 # repository's name made safe for a file and cut to `lock_name_chars` from the front, then that many hex
-# digits of the whole name's digest. A close that `pass_limit` closes have passed is passed no further.
+# digits of the whole name's digest. A close that `pass_limit` closes have passed is passed no further, and a
+# wait behind one close that lasts `held_tell_seconds` is told to the machine's hook.
 [numbers]
 notice_seconds = 30
 pass_limit = 2
+held_tell_seconds = 1200
 lock_name_chars = 64
 lock_digest_chars = 12
 

@@ -8,6 +8,8 @@ use bmo_testbed_client::{
   Deployment, DeploymentState, EventKind, PageQuery, RestartsQuery, SeenCheckout, StepState, TestRun,
   TestRunKind, TestRunState, TestRunsQuery,
 };
+use bmo_testbed_core::close_order::Why;
+use bmo_testbed_core::close_wait::CloseWait;
 use bmo_testbed_core::policy::record::RECORD;
 use bmo_testbed_core::witness::{LongSeen, StepSeen};
 use bmo_testbed_record::{
@@ -1173,7 +1175,7 @@ fn a_close_reads_back_as_written_until_it_is_past_the_days_kept() {
     outcome: CloseOutcome::Refused,
     repositories: vec![ClosedRepository {
       name: "shop".to_owned(),
-      base: "a".to_owned(),
+      base: Some("a".to_owned()),
       landed: None,
     }],
     rounds: vec![CloseRound {
@@ -1185,7 +1187,18 @@ fn a_close_reads_back_as_written_until_it_is_past_the_days_kept() {
       waited_ms: None,
     }],
     waited_ms: 3,
+    waits: vec![CloseWait {
+      scope: None,
+      checkout: "/ahead".to_owned(),
+      repositories: vec!["shop".to_owned()],
+      why: Why::Held,
+      waited_ms: 2,
+    }],
   };
+  // A close recorded before the waits were kept reads with none.
+  let older = r#"{"outcome":"landed","repositories":[],"rounds":[],"waitedMs":0}"#;
+
+  assert!(serde_json::from_str::<CloseRecord>(older).unwrap().waits.is_empty());
   let now = bmo_testbed_core::queue::now_ms();
   let old = now - (RECORD.keep_days + 1) * 24 * HOUR;
   let read = |record: &Record, since: i64| -> Vec<(i64, CloseRecord)> {

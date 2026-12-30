@@ -9,13 +9,15 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use bmo_testbed_core::close_line::{
   CloseLineAsk, CloseStand, CloseTurn, LineOf, Notice, Onto, close_line_of, look_interval, take_close_line,
 };
+use bmo_testbed_core::close_wait::CloseWait;
+use bmo_testbed_core::memory_held::Telling;
 use bmo_testbed_core::policy::close_line::CLOSE_LINE;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, harness_pid, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
-use bmo_testbed_record::{CloseRecord, Record, say_unwritten};
+use bmo_testbed_record::{CloseOutcome, CloseRecord, ClosedRepository, Record, say_unwritten};
 use serde::{Deserialize, Serialize};
 
 use crate::words::CloseLineArgs;
@@ -113,25 +115,43 @@ enum Acted {
   Ended(serde_json::Value),
 }
 
-// The ended close written into the record, which changes nothing of the close where it cannot be.
-fn record_close(data_root: &Path, ended: serde_json::Value) {
-  let written = serde_json::from_value::<CloseRecord>(ended)
-    .map_err(|why| why.to_string())
-    .and_then(|close| Record::open(data_root)?.write_close(&close, now_ms()));
+// The close written into the record, which changes nothing of the close where it cannot be.
+fn record_close(data_root: &Path, close: Result<CloseRecord, String>) {
+  let written = close.and_then(|close| Record::open(data_root)?.write_close(&close, now_ms()));
 
   if let Err(why) = written {
     say_unwritten(&why);
   }
 }
 
+// A close whose queue ended without it saying how it ended.
+fn stopped(lines: &[LineOf], waits: Vec<CloseWait>) -> CloseRecord {
+  CloseRecord {
+    outcome: CloseOutcome::Stopped,
+    repositories: lines
+      .iter()
+      .map(|line| ClosedRepository {
+        name: line.repository.clone(),
+        base: None,
+        landed: None,
+      })
+      .collect(),
+    rounds: Vec::new(),
+    waited_ms: waits.iter().map(|wait| wait.waited_ms).sum(),
+    waits,
+  }
+}
+
 struct Queue {
   lines: Vec<LineOf>,
   cwd: PathBuf,
+  env: Env,
   stand: CloseStand,
   // What the close was last told it stands on in each line.
   told: Vec<Option<Onto>>,
-  came: i64,
   notice: Notice,
+  // Declared after the stand, so the lines are left before a telling is waited for.
+  tellings: Vec<Telling>,
 }
 
 impl Queue {
@@ -150,17 +170,12 @@ impl Queue {
 
         self.stand.stands(at, commit);
       }
-      Heard::Checked(true) => {
-        self.stand.checked();
-        // What the close waits from now on is its turn.
-        self.came = now_ms();
-      }
+      Heard::Checked(true) => self.stand.checked(),
       Heard::Aside(true) => {
         self.stand.doubt();
         tell(&Told::Clear(true));
         // The close drops what it was told as it hears `clear`, so every line is told anew.
         self.told.fill(None);
-        self.came = now_ms();
       }
       Heard::Checked(false) | Heard::Aside(false) => {}
       Heard::Ended(ended) => return Ok(Acted::Ended(ended)),
@@ -187,11 +202,40 @@ impl Queue {
       tell(&Told::Held(true));
     }
 
+    self.stand.note_wait();
+    self.tellings.extend(self.stand.tell_held(&data_root(), &self.env));
+
     let waits = unknown || (!self.stand.checking() && !self.stand.holds());
 
     if waits && self.notice.due() {
-      eprintln!("{}", self.stand.waiting_words(self.came));
+      eprintln!("{}", self.stand.waiting_words());
     }
+  }
+
+  // The lines left, then the close recorded as `ended` carried it, or as stopped where none came, with what it
+  // waited behind. A telling under way is waited for last: the close kills a verb slow to end.
+  fn leave(mut self, ended: Option<serde_json::Value>) {
+    self.stand.note_wait();
+
+    let waits = self.stand.waits();
+    let Queue {
+      stand,
+      lines,
+      tellings,
+      ..
+    } = self;
+
+    drop(stand);
+
+    let close = match ended {
+      Some(ended) => serde_json::from_value::<CloseRecord>(ended)
+        .map(|close| CloseRecord { waits, ..close })
+        .map_err(|why| why.to_string()),
+      None => Ok(stopped(&lines, waits)),
+    };
+
+    record_close(&data_root(), close);
+    drop(tellings);
   }
 }
 
@@ -235,13 +279,15 @@ pub fn close_queue(args: &CloseLineArgs) -> u8 {
     told: vec![None; lines.len()],
     lines,
     cwd,
-    came: now_ms(),
+    env,
     notice: Notice::every(None),
+    tellings: Vec::new(),
   };
 
   loop {
     if job.is_some_and(|job| !process_alive(job)) {
       eprintln!("{}", words.gone);
+      queue.leave(None);
       return NOT_RUN_EXIT_CODE;
     }
 
@@ -250,7 +296,10 @@ pub fn close_queue(args: &CloseLineArgs) -> u8 {
     let mut next = match heard.recv_timeout(look_interval()) {
       Ok(line) => Some(line),
       Err(RecvTimeoutError::Timeout) => None,
-      Err(RecvTimeoutError::Disconnected) => return 0,
+      Err(RecvTimeoutError::Disconnected) => {
+        queue.leave(None);
+        return 0;
+      }
     };
 
     // Everything already said is acted on before the lines are looked at again.
@@ -258,9 +307,7 @@ pub fn close_queue(args: &CloseLineArgs) -> u8 {
       match queue.hear(&line) {
         Ok(Acted::GoesOn) => next = heard.try_recv().ok(),
         Ok(Acted::Ended(ended)) => {
-          // The lines are left first, so no close waits on the record.
-          drop(queue);
-          record_close(&data_root(), ended);
+          queue.leave(Some(ended));
           return 0;
         }
         Err(why) => {

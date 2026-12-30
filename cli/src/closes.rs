@@ -1,8 +1,11 @@
 //! `closes`: the closes the record holds, one line each and their totals (docs/boundary.md, 「`closes`」).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use bmo_testbed_core::answer::{Cut, cap_items};
+use bmo_testbed_core::close_wait::CloseWait;
+use bmo_testbed_core::policy::close_line::CLOSE_LINE;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::record::RECORD;
 use bmo_testbed_core::policy::verbs::VERBS;
@@ -74,11 +77,35 @@ fn row(one: &RecordedClose) -> String {
   let outcome = match one.close.outcome {
     CloseOutcome::Landed => &words.landed,
     CloseOutcome::Refused => &words.refused,
+    CloseOutcome::Stopped => &words.stopped,
   };
   let names: Vec<&str> = one.close.repositories.iter().map(|one| one.name.as_str()).collect();
 
-  Spent::of([one])
-    .said(&words.row, &[("at", &at), ("outcome", outcome), ("repositories", &names.join(", "))])
+  let row = Spent::of([one])
+    .said(&words.row, &[("at", &at), ("outcome", outcome), ("repositories", &names.join(", "))]);
+
+  match longest_wait(&one.close.waits) {
+    Some((who, ms)) => {
+      let seconds = ((ms + 500) / 1000).to_string();
+
+      row + &fill_marks(&words.kept, &[("who", &who), ("seconds", &seconds)])
+    }
+    None => row,
+  }
+}
+
+// The close waited behind the longest, over every reason, and how long.
+fn longest_wait(waits: &[CloseWait]) -> Option<(String, i64)> {
+  let mut behind: BTreeMap<String, i64> = BTreeMap::new();
+
+  for wait in waits {
+    let who: Vec<&str> =
+      [wait.scope.as_deref(), Some(wait.checkout.as_str())].into_iter().flatten().collect();
+
+    *behind.entry(who.join(&CLOSE_LINE.line.joiner)).or_default() += wait.waited_ms;
+  }
+
+  behind.into_iter().max_by_key(|(_, ms)| *ms)
 }
 
 /// The closes of the last `--days`, the record's whole span where none is named, newest first.

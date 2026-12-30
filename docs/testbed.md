@@ -275,8 +275,13 @@ flowchart TD
   began; where it passed, the deployment's gate runs its static check and leaves its suite out
   (`docs/deploy.md`, 「What the deploy run does, in order」, step 3), so the suite runs once per commit.
 - **A close waits its turn out** while its harness lives, and leaves the line once its harness is gone.
-- **While it waits it says where it stands** every thirty seconds: how many closes stand ahead and
-  which one holds the line.
+- **While it waits it says where it stands** every thirty seconds: how long it has waited, the close it waits
+  for, by its scope and checkout, and why. A wait begins as its check has passed, or as a close it would stand on
+  has still to say its commit; the time it checks is not counted.
+- **What a close waited behind is recorded** with it, however its queue ends, one that stopped without saying how
+  it ended among them.
+- **A wait that lasts is told.** Behind one close for twenty minutes, `close-queue` sends `close-line-held` to the
+  machine's event hook (`docs/boundary.md`, 「Events」), once for the close waited behind, whoever waits.
 - What a close does inside its turn is its consumer's; the testbed supplies the line, the hold on the
   wide lane and the status.
 - **A close run outside the testbed holds its line through the `close-line` verb** (`docs/boundary.md`), whose
