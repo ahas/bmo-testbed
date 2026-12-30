@@ -1,5 +1,6 @@
-//! The testbed binary the runners run: the release `runner-<commit>` of the testbed's repository, built there
-//! by `binary.yml` where it is missing, since a binary built here holds this machine's paths.
+//! The testbed binary the runners run: a release of the testbed's repository, `runner-<commit>` where the
+//! commit's mark names no other tag, built there by `binary.yml` where it is missing, since a binary built
+//! here holds this machine's paths.
 
 use std::path::Path;
 use std::time::Duration;
@@ -21,33 +22,52 @@ const WORKFLOW_PATH: &str = ".github/workflows/binary.yml";
 
 const MARKS: &str = "testbed/runners-binary";
 
-// The build asked for one testbed commit.
-#[derive(Serialize, Deserialize)]
-struct Mark {
+// The build asked for one testbed commit. The release deploying a commit writes it and that commit's own
+// release reads it, so a field added here is optional.
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct Mark {
   /// When another build may be started, in milliseconds.
-  next: i64,
+  pub next: i64,
   /// The commit pushed for the build under way; none once it failed.
-  pushed: Option<String>,
+  pub pushed: Option<String>,
+  /// The release's tag, where it is not the commit's plain one.
+  pub tag: Option<String>,
+  /// The plan a build of this release is pushed with.
+  pub plan: Option<String>,
+  /// The builds pushed ahead of the release going live.
+  #[serde(default)]
+  pub tries: u32,
+  /// Why the builds ahead were given up.
+  pub why: Option<String>,
 }
 
-fn mark_of(data_root: &Path, commit: &str) -> Option<Mark> {
-  serde_json::from_str(&std::fs::read_to_string(data_root.join(MARKS).join(commit)).ok()?).ok()
-}
+impl Mark {
+  pub fn of(data_root: &Path, commit: &str) -> Option<Self> {
+    serde_json::from_str(&std::fs::read_to_string(data_root.join(MARKS).join(commit)).ok()?).ok()
+  }
 
-fn keep(data_root: &Path, commit: &str, mark: &Mark) -> std::io::Result<()> {
-  let text = serde_json::to_string(mark).map_err(std::io::Error::other)?;
+  pub fn keep(&self, data_root: &Path, commit: &str) -> std::io::Result<()> {
+    let text = serde_json::to_string(self).map_err(std::io::Error::other)?;
 
-  std::fs::write(data_root.join(MARKS).join(commit), text)
+    std::fs::create_dir_all(data_root.join(MARKS))?;
+    std::fs::write(data_root.join(MARKS).join(commit), text)
+  }
+
+  pub fn forget(data_root: &Path, commit: &str) -> std::io::Result<()> {
+    std::fs::remove_file(data_root.join(MARKS).join(commit))
+  }
 }
 
 /// The release's tag for a testbed commit.
-pub fn tag(commit: &str) -> String {
-  format!("runner-{commit}")
+pub(super) fn tag_of(data_root: &Path, commit: &str) -> String {
+  Mark::of(data_root, commit)
+    .and_then(|mark| mark.tag)
+    .unwrap_or_else(|| format!("runner-{commit}"))
 }
 
-/// Where a runner downloads the binary of `commit`.
-pub fn url(testbed: &Slug, commit: &str) -> String {
-  format!("https://github.com/{testbed}/releases/download/{}/{BINARY_ASSET}", tag(commit))
+/// Where a runner downloads the binary of the release `tag`.
+pub(super) fn url(testbed: &Slug, tag: &str) -> String {
+  format!("https://github.com/{testbed}/releases/download/{tag}/{BINARY_ASSET}")
 }
 
 /// Why the build could not be asked for.
@@ -68,7 +88,7 @@ pub async fn released(
   (from, to, plan): (&Path, &str, &str),
 ) -> Result<bool, Unbuilt> {
   if github
-    .release_asset(testbed, &tag(commit), BINARY_ASSET)
+    .release_asset(testbed, &tag_of(data_root, commit), BINARY_ASSET)
     .await
     .map_err(Unbuilt::Github)?
   {
@@ -81,19 +101,19 @@ pub async fn released(
 
   let _alone = alone(data_root, "runners-binary").map_err(unmade)?;
 
-  if mark_of(data_root, commit).is_none_or(|mark| now_ms() >= mark.next) {
+  let mark = Mark::of(data_root, commit);
+
+  if mark.as_ref().is_none_or(|mark| now_ms() >= mark.next) {
     // A build once asked for is wanted whatever becomes of this run.
     let pushed = ended_by(LetGo::default(), || start(from, to, plan)).map_err(Unbuilt::Push)?;
     let next = from_now(Duration::from_secs(RUNNERS.send.binary_seconds));
 
-    keep(
-      data_root,
-      commit,
-      &Mark {
-        next,
-        pushed: Some(pushed),
-      },
-    )
+    Mark {
+      next,
+      pushed: Some(pushed),
+      ..mark.unwrap_or_default()
+    }
+    .keep(data_root, commit)
     .map_err(unmade)?;
   }
 
@@ -113,14 +133,14 @@ pub(super) async fn failed_build(
   commit: &str,
   data_root: &Path,
 ) -> Result<Option<(String, u64)>, Fault> {
-  let Some(pushed) = mark_of(data_root, commit).and_then(|mark| mark.pushed) else {
+  let Some(pushed) = Mark::of(data_root, commit).and_then(|mark| mark.pushed) else {
     return Ok(None);
   };
   let run = github.run_of(testbed, &pushed, BINARY_BRANCH, WORKFLOW_PATH).await?;
   let Some(run) = run.filter(|run| run.status == "completed") else { return Ok(None) };
 
   // It may have published between the last look and its end.
-  if github.release_asset(testbed, &tag(commit), BINARY_ASSET).await? {
+  if github.release_asset(testbed, &tag_of(data_root, commit), BINARY_ASSET).await? {
     return Ok(None);
   }
 
@@ -132,15 +152,20 @@ pub(super) fn set_aside(data_root: &Path, commit: &str, pushed: &str, next: i64)
   let _alone = alone(data_root, "runners-binary")?;
 
   // Another may have been started since.
-  if mark_of(data_root, commit).and_then(|mark| mark.pushed).as_deref() != Some(pushed) {
+  let Some(mark) = Mark::of(data_root, commit).filter(|mark| mark.pushed.as_deref() == Some(pushed)) else {
     return Ok(());
-  }
+  };
 
-  keep(data_root, commit, &Mark { next, pushed: None })
+  Mark {
+    next,
+    pushed: None,
+    ..mark
+  }
+  .keep(data_root, commit)
 }
 
 // A commit of the workflow and the plan alone, with no parent.
-fn start(from: &Path, to: &str, plan: &str) -> Result<String, String> {
+pub(super) fn start(from: &Path, to: &str, plan: &str) -> Result<String, String> {
   let commit =
     super::snapshot::commit_of(from, &[(WORKFLOW_PATH, BINARY_WORKFLOW), (PLAN_PATH, plan)], None)?;
 

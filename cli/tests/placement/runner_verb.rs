@@ -64,6 +64,7 @@ fn job_declaring(dir: &Path, declared: &str, script: &str, programs: &[&str]) ->
       share: Some("2/3".to_owned()),
       dir: None,
     }],
+    keep: Vec::new(),
   };
   let home = dir.join("home");
 

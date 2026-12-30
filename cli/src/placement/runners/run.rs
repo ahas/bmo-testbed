@@ -18,15 +18,16 @@ use bmo_testbed_core::turn_runs::TurnRuns;
 use bmo_testbed_core::verb::BINARY;
 use bmo_testbed_deploy::release::{built_from, live_release_real};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tokio::runtime::Runtime;
 
 use super::left::cleared;
 use super::plan::{Tree, mean_seconds, names_a_path, needed_programs, shares, splits, tools, trees};
 use super::{
-  BINARY_ASSET, Cleared, Fault, Github, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools, Pushed,
-  Rest, Run, Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, failed_build, from_now,
-  git_line, held_commit, kept, released, rest, rest_of, resting, set_aside, snapshot, snapshot_laid, tag,
-  url,
+  BINARY_ASSET, Cleared, Fault, Github, Mark, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools,
+  Pushed, Rest, Run, Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, failed_build,
+  from_now, git_line, held_commit, kept, released, rest, rest_of, resting, set_aside, snapshot,
+  snapshot_laid, start, tag_of, url,
 };
 use crate::placement::{BENCH_BRANCH, LetGo, Raced, RunnerSettings, standing, words_there};
 use crate::runner::{JobResult, redacted};
@@ -98,6 +99,16 @@ struct Awaited {
   github: Github,
   testbed: Slug,
   commit: String,
+  tag: String,
+}
+
+/// What stands of the binary of a release that is not live yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ahead {
+  Ready,
+  Going,
+  /// No build ahead is under way; the reason.
+  Failed(String),
 }
 
 // What stands of the runners' binary.
@@ -272,7 +283,7 @@ impl RunnerPlacement {
     let words = &RUNNERS.words;
     let seconds = RUNNERS.send.binary_seconds;
     let until = *until.get_or_insert_with(|| {
-      eprintln!("{}", words.unbuilt);
+      eprintln!("{}", self.waiting_line(&binary.commit));
       Instant::now() + Duration::from_secs(seconds)
     });
     let mut next = Instant::now() + self.release_look;
@@ -290,9 +301,7 @@ impl RunnerPlacement {
 
       if Instant::now() >= next {
         let asked = async {
-          let tag = tag(&binary.commit);
-
-          if binary.github.release_asset(&binary.testbed, &tag, BINARY_ASSET).await? {
+          if binary.github.release_asset(&binary.testbed, &binary.tag, BINARY_ASSET).await? {
             return Ok::<_, Fault>(Some(true));
           }
 
@@ -316,6 +325,17 @@ impl RunnerPlacement {
     }
 
     false
+  }
+
+  // Why the run waits for the binary of `commit`.
+  fn waiting_line(&self, commit: &str) -> String {
+    let words = &RUNNERS.words;
+    let line = fill_marks(&words.unbuilt, &[("commit", commit.get(..12).unwrap_or(commit))]);
+
+    match Mark::of(&self.data_root, commit).and_then(|mark| mark.why) {
+      Some(why) => fill_marks(&words.unbuilt_why, &[("line", &line), ("why", &why)]),
+      None => line,
+    }
   }
 
   // Whether the build of the binary of `commit` ended with no release; the runners are rested where it did.
@@ -342,6 +362,110 @@ impl RunnerPlacement {
 
   fn rest(&self, repository: Option<&Slug>, why: &str, seconds: u64) {
     rest(&self.data_root, &self.hook, repository, why, Duration::from_secs(seconds));
+  }
+
+  /// The binary of the testbed release of `commit`, not live yet, built ahead of its going live from the
+  /// trees at `tree`: the build is started where none was, once more where it failed, and looked at
+  /// otherwise. `commit` is the whole one the release's `built-from` will name. No rest is begun here.
+  pub async fn build_ahead(&self, tree: &Path, commit: &str) -> Ahead {
+    self.looked_ahead(tree, commit).await.unwrap_or_else(Ahead::Failed)
+  }
+
+  async fn looked_ahead(&self, tree: &Path, commit: &str) -> Result<Ahead, String> {
+    let live = self
+      .deploy_tree
+      .as_deref()
+      .and_then(live_release_real)
+      .and_then(|release| built_from(&release));
+
+    // The live release's mark is its own: a new tag there would leave its runs waiting.
+    if live.as_deref() == Some(commit) {
+      return Ok(Ahead::Ready);
+    }
+
+    let repositories = trees(tree, &self.home)?;
+    let origin = &repositories[0].origin;
+    let testbed = Slug::of(origin).ok_or_else(|| RUNNERS.words.elsewhere.clone())?;
+    let (tools, _) = tools(tree)?;
+    let planned = PlanTestbed {
+      commit: commit.to_owned(),
+      release: String::new(),
+    };
+    let mut plan = binary_plan(&repositories, planned, tools)?;
+    let tag = ahead_tag(commit, &plan.repositories[1..]);
+
+    plan.testbed.release = url(&testbed, &tag);
+    plan.keep = live.iter().map(|live| tag_of(&self.data_root, live)).collect();
+
+    let token = Github::token(self.token_file.as_deref()).map_err(|fault| fault.to_string())?;
+    let github = Github::new(&self.api, token);
+    let unwritten = |why: std::io::Error| why.to_string();
+    let _alone = alone(&self.data_root, "runners-binary").map_err(unwritten)?;
+    let mut mark = Mark::of(&self.data_root, commit).unwrap_or_default();
+
+    if mark.tag.as_ref().is_some_and(|known| *known != tag) {
+      // Built from other siblings, so it must not pass for this release's, whatever fails below.
+      Mark::forget(&self.data_root, commit).map_err(unwritten)?;
+      mark = Mark::default();
+    }
+
+    let stands = github.release_asset(&testbed, &tag, BINARY_ASSET).await;
+
+    if stands.map_err(|fault| fault.to_string())? {
+      mark.tag = Some(tag);
+      mark.plan = Some(serde_json::to_string(&plan).map_err(|why| why.to_string())?);
+      mark.why = None;
+      mark.keep(&self.data_root, commit).map_err(unwritten)?;
+      return Ok(Ahead::Ready);
+    }
+
+    if let Some(why) = mark.why {
+      return Ok(Ahead::Failed(why));
+    }
+
+    if mark.tag.is_some() && mark.pushed.is_some() {
+      let failed = failed_build(&github, &testbed, commit, &self.data_root).await;
+      let Some((_, run)) = failed.map_err(|fault| fault.to_string())? else {
+        return Ok(Ahead::Going);
+      };
+
+      if mark.tries >= 2 {
+        let what = &RUNNERS.words.binary_failed;
+        let why = self.failure(&github, &testbed, run, what, Some("binary")).await;
+
+        // The live release may build at once.
+        mark.pushed = None;
+        mark.next = from_now(Duration::ZERO);
+        mark.why = Some(why.clone());
+        mark.keep(&self.data_root, commit).map_err(unwritten)?;
+        return Ok(Ahead::Failed(why));
+      }
+    }
+
+    let remotes: Vec<&str> = repositories.iter().map(|tree| tree.origin.as_str()).collect();
+
+    github.all_public(&remotes).await.map_err(|fault| fault.to_string())?;
+
+    let text = serde_json::to_string(&plan).map_err(|why| why.to_string())?;
+    let found = Screen::reading(self.names_file.as_deref())?.read_plan(&text, &repositories[0].allowed);
+
+    if !found.is_empty() {
+      return Err(found.join("; "));
+    }
+
+    let pushed = start(&repositories[0].top, origin, &text)?;
+
+    Mark {
+      next: from_now(Duration::from_secs(RUNNERS.send.binary_seconds)),
+      pushed: Some(pushed),
+      tag: Some(tag),
+      plan: Some(text),
+      tries: mark.tries + 1,
+      why: None,
+    }
+    .keep(&self.data_root, commit)
+    .map_err(unwritten)?;
+    Ok(Ahead::Going)
   }
 
   // The run pushed to the runners; none where this side or another took it meanwhile.
@@ -433,9 +557,10 @@ impl RunnerPlacement {
     let testbed = slugs.pop().ok_or_else(|| RUNNERS.words.unreleased.clone())?;
     let (tools, cache) = tools(checkout)?;
     let screen = Screen::reading(self.names_file.as_deref())?;
+    let tag = tag_of(&self.data_root, &testbed_commit);
     let planned_testbed = PlanTestbed {
       commit: testbed_commit.clone(),
-      release: url(&testbed, &testbed_commit),
+      release: url(&testbed, &tag),
     };
 
     let build = self.built(
@@ -457,6 +582,7 @@ impl RunnerPlacement {
           github,
           testbed,
           commit: testbed_commit,
+          tag,
         })));
       }
     }
@@ -511,6 +637,7 @@ impl RunnerPlacement {
       },
       programs: programs.to_vec(),
       jobs,
+      keep: Vec::new(),
     };
     let text = serde_json::to_string(&plan).map_err(|why| why.to_string())?;
     let screen = Screen::reading(self.names_file.as_deref())?;
@@ -569,7 +696,7 @@ impl RunnerPlacement {
     screen: &Screen,
     from: &Tree,
   ) -> Result<Build, Unsent> {
-    let (tag, commit) = (tag(&planned.commit), &planned.commit);
+    let (tag, commit) = (tag_of(&self.data_root, &planned.commit), &planned.commit);
     let asked = async {
       if github.release_asset(testbed, &tag, BINARY_ASSET).await? {
         return Ok::<_, Fault>(Some(Build::Stands));
@@ -583,41 +710,30 @@ impl RunnerPlacement {
       return Ok(build);
     }
 
-    let repositories = trees(release, &self.home)?;
-    let snapshots = repositories
-      .iter()
-      .map(|tree| git_line(&tree.top, &["rev-parse", "HEAD"]))
-      .collect::<Result<Vec<String>, String>>()?;
-    let placed = repositories
-      .iter()
-      .zip(snapshots)
-      .map(|(tree, commit)| {
-        let slug = Slug::of(&tree.origin).ok_or_else(|| RUNNERS.words.elsewhere.clone())?;
+    // The plan the release that deployed this one left, else one of the trees as they stand.
+    let (text, allowed) = match Mark::of(&self.data_root, commit).and_then(|mark| mark.plan) {
+      Some(text) => {
+        let repo = Repository::read(release).map_err(|refusal| Unsent::Held(refusal.0))?;
 
-        Ok(PlanRepository {
-          url: slug.url(),
-          commit,
-          at: tree.at.clone(),
-        })
-      })
-      .collect::<Result<Vec<_>, String>>()?;
-    let plan = Plan {
-      testbed: PlanTestbed {
-        commit: planned.commit.clone(),
-        release: planned.release.clone(),
-      },
-      main: repositories[0].at.clone(),
-      repositories: placed,
-      cache: String::new(),
-      tools: PlanTools {
-        rust: tools.rust.clone(),
-        bun: tools.bun.clone(),
-      },
-      programs: Vec::new(),
-      jobs: Vec::new(),
+        (text, repo.declaration.check.personal_data_allowed)
+      }
+      None => {
+        let repositories = trees(release, &self.home)?;
+        let testbed = PlanTestbed {
+          commit: planned.commit.clone(),
+          release: planned.release.clone(),
+        };
+        let tools = PlanTools {
+          rust: tools.rust.clone(),
+          bun: tools.bun.clone(),
+        };
+        let plan = binary_plan(&repositories, testbed, tools)?;
+        let text = serde_json::to_string(&plan).map_err(|why| why.to_string())?;
+
+        (text, repositories[0].allowed.clone())
+      }
     };
-    let text = serde_json::to_string(&plan).map_err(|why| why.to_string())?;
-    let found = screen.read_plan(&text, &repositories[0].allowed);
+    let found = screen.read_plan(&text, &allowed);
 
     if !found.is_empty() {
       return Err(Unsent::Held(found.join("; ")));
@@ -632,6 +748,45 @@ impl RunnerPlacement {
 
     Ok(if stands { Build::Stands } else { Build::Awaited })
   }
+}
+
+// The plan a build of the testbed's binary is pushed with, over `repositories`, the testbed's own first, each
+// at its HEAD.
+fn binary_plan(repositories: &[Tree], testbed: PlanTestbed, tools: PlanTools) -> Result<Plan, String> {
+  let placed = repositories
+    .iter()
+    .map(|tree| {
+      let slug = Slug::of(&tree.origin).ok_or_else(|| RUNNERS.words.elsewhere.clone())?;
+
+      Ok(PlanRepository {
+        url: slug.url(),
+        commit: git_line(&tree.top, &["rev-parse", "HEAD"])?,
+        at: tree.at.clone(),
+      })
+    })
+    .collect::<Result<Vec<_>, String>>()?;
+
+  Ok(Plan {
+    testbed,
+    main: repositories[0].at.clone(),
+    repositories: placed,
+    cache: String::new(),
+    tools,
+    programs: Vec::new(),
+    jobs: Vec::new(),
+    keep: Vec::new(),
+  })
+}
+
+// The tag of a release built ahead: the testbed's commit, and a digest of the siblings built into it.
+fn ahead_tag(commit: &str, siblings: &[PlanRepository]) -> String {
+  let mut built: Vec<String> = siblings.iter().map(|one| format!("{} {}\n", one.url, one.commit)).collect();
+
+  built.sort();
+
+  let digest = format!("{:x}", Sha256::digest(built.concat()));
+
+  format!("runner-{commit}-{}", &digest[..12])
 }
 
 // What GitHub answers, given up once the run is settled.

@@ -49,6 +49,7 @@ fn a_runner_installs_the_listed_packages_of_the_programs_it_lacks_and_nothing_el
     },
     programs: programs.map(str::to_owned).to_vec(),
     jobs: Vec::new(),
+    keep: Vec::new(),
   };
 
   std::fs::write(dir.path().join("plan.json"), serde_json::to_string(&plan).unwrap()).unwrap();

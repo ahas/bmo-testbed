@@ -166,7 +166,8 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   usage list: nothing on a person's machine runs it.
 - **The plan** is JSON: `testbed` (`commit`, `release`), `repositories` (each `url`, `commit` and `at`, a
   folder under `~/bench`), `main` (the `at` the commands run in), `cache_key`, `tools` (`rust`, `bun`),
-  `programs` and `jobs` (each `command`, and optionally `share` and `dir`).
+  `programs` and `jobs` (each `command`, and optionally `share` and `dir`), and optionally `keep`, release tags a
+  build of the testbed's binary leaves standing.
 - Every repository is placed under `~/bench` at its commit with its whole history and `origin/main`, and
   the job's command runs through `placed --setup`, with the share as `BMO_TESTBED_SHARE`, one seat of the
   wide lane, and without the workflow's tokens, its command files and the variables that mark a CI run.
@@ -2100,9 +2101,12 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   job's log is read from GitHub and kept the same way with every secret shape taken out, and `why` adds its first
   error line, the line above it where that stands outside every group, and the log's path; where the jobs or the
   log were not had, `why` says so and the rest stands the same. Each rest sends
-  `runners-resting` once, and a run meanwhile goes as with no runners. The runners' testbed binary is the
-  release `runner-<commit>` of the testbed's repository, built there by one push where it is missing, and no
-  run is sent until it stands: a run or a gate waiting meanwhile says so, asks every minute and is sent once it
+  `runners-resting` once, and a run meanwhile goes as with no runners. The runners' testbed binary is a
+  release of the testbed's repository, built there by one push where it is missing: its tag is the one the
+  mark kept for the live commit under the data root names, else `runner-<commit>`, and that mark's plan is
+  pushed where it holds one, screened like any other. No
+  run is sent until it stands: a run or a gate waiting meanwhile says in one line which commit's binary it waits
+  for and why, asks every minute and is sent once it
   stands, unless a seat comes here, the runners rest or 45 minutes pass first. The build's run ends successful too.
   One that ended with no release rests every repository ten minutes, `why` naming its failed step and kept log
   as for a run's job, and the binary is built again once that has passed. A close's bench on this machine goes up as the repositories it was laid from

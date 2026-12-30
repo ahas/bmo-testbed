@@ -65,6 +65,10 @@ pub(crate) struct Hub {
   pub removed: AtomicUsize,
   pub releases: AtomicUsize,
   pub released: AtomicBool,
+  /// The release tags asked for, in order.
+  pub tags: Mutex<Vec<String>>,
+  /// The tags whose release stands whatever `released` says.
+  pub standing: Mutex<Vec<String>>,
   /// Told once the stand-in has been asked for the run's jobs, or for its results.
   told: Mutex<Option<mpsc::Sender<()>>>,
 }
@@ -94,10 +98,13 @@ async fn repository(State(hub): State<Arc<Hub>>, Part(name): Part<String>) -> Re
   axum::Json(json!({"full_name": format!("one/{name}"), "private": name == "private"})).into_response()
 }
 
-async fn release(State(hub): State<Arc<Hub>>) -> Response {
+async fn release(State(hub): State<Arc<Hub>>, Part(tag): Part<String>) -> Response {
+  hub.tags.lock().unwrap().push(tag.clone());
+
+  let stands = hub.released.load(Ordering::SeqCst) || hub.standing.lock().unwrap().contains(&tag);
   let asked_before = hub.releases.fetch_add(1, Ordering::SeqCst);
 
-  if matches!(hub.ways, Ways::Unbuilt | Ways::Unbuildable) && !hub.released.load(Ordering::SeqCst) {
+  if matches!(hub.ways, Ways::Unbuilt | Ways::Unbuildable) && !stands {
     // Told once, so a test listening again hears what follows the release.
     if asked_before == 0 {
       hub.tell();
@@ -289,6 +296,8 @@ pub(crate) struct Stand {
   pub hub: Arc<Hub>,
   told_at: Mutex<mpsc::Receiver<()>>,
   pub api: String,
+  /// The names file the runs are screened by.
+  pub names: Option<PathBuf>,
 }
 
 pub(crate) fn stand(ways: Ways) -> Stand {
@@ -334,6 +343,8 @@ pub(crate) fn stand(ways: Ways) -> Stand {
     removed: AtomicUsize::new(0),
     releases: AtomicUsize::new(0),
     released: AtomicBool::new(false),
+    tags: Mutex::default(),
+    standing: Mutex::default(),
     told: Mutex::new(Some(tell)),
   });
   let api = served(Arc::clone(&hub));
@@ -347,6 +358,7 @@ pub(crate) fn stand(ways: Ways) -> Stand {
     hub,
     told_at: Mutex::new(told),
     api,
+    names: None,
   }
 }
 
@@ -391,7 +403,7 @@ impl Stand {
       look: Duration::from_millis(20),
       release_look: Duration::from_millis(20),
       start_limit: Duration::from_secs(60),
-      names_file: None,
+      names_file: self.names.clone(),
       token_file: Some(self.root.join("token")),
       data_root: self.root.clone(),
       home: self.root.clone(),

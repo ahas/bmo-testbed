@@ -14,8 +14,8 @@ mod seats;
 mod snapshot;
 
 pub use crate::runner::{JobResult, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools};
-pub use binary::{BINARY_ASSET, BINARY_BRANCH, Unbuilt, released, tag, url};
-use binary::{failed_build, from_now, set_aside};
+pub use binary::{BINARY_ASSET, BINARY_BRANCH, Unbuilt, released};
+use binary::{Mark, failed_build, from_now, set_aside, start, tag_of, url};
 pub use clean::{Cleared, Screen};
 pub use github::{Artifact, Fault, Github, Job, Run, Slug, Step};
 pub use left::{PUSHED_DIR, Pushed};
@@ -24,7 +24,7 @@ pub use outage::{REST_DIR, Rest, rest, rest_of, resting};
 pub use plan::{
   Content, Tree, mean_seconds, names_a_path, needed_programs, placed_trees, shares, splits, trees,
 };
-pub use run::{CommitAsk, RunnerPlacement, RunnersState};
+pub use run::{Ahead, CommitAsk, RunnerPlacement, RunnersState};
 pub use seats::Seats;
 pub use snapshot::{Snapshot, Uploaded, held_commit, snapshot, snapshot_laid};
 pub(super) use snapshot::{ignored_above, laid_tree};

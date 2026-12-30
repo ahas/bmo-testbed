@@ -43,6 +43,9 @@ pub struct Plan {
   #[serde(default)]
   pub programs: Vec<String>,
   pub jobs: Vec<PlanJob>,
+  /// Release tags a build of the testbed's binary leaves standing.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub keep: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

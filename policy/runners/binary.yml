@@ -1,5 +1,5 @@
-# Builds the testbed's binary for the runners from the plan's commits and publishes it as a prerelease named
-# by the testbed's commit, keeping the newest five.
+# Builds the testbed's binary for the runners from the plan's commits and publishes it as a prerelease under
+# the tag the plan downloads it from, keeping the newest five and every tag the plan's keep names.
 name: binary
 
 on:
@@ -48,8 +48,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           commit="$(jq -r .testbed.commit plan.json)"
-          gh release create "runner-$commit" bmo-testbed --prerelease --latest=false --target "$commit" \
-            --title "runner-$commit" --notes "The testbed binary the runners run."
-          gh release list --limit 100 --json tagName,publishedAt \
-            --jq '[.[] | select(.tagName | startswith("runner-"))] | sort_by(.publishedAt) | reverse | .[5:] | .[].tagName' |
+          tag="$(jq -r '.testbed.release | split("/")[-2]' plan.json)"
+          gh release create "$tag" bmo-testbed --prerelease --latest=false --target "$commit" \
+            --title "$tag" --notes "The testbed binary the runners run."
+          keep="$(jq -c '.keep // []' plan.json)"
+          gh release list --limit 100 --json tagName,publishedAt |
+            jq -r --argjson keep "$keep" '[.[] | select(.tagName | startswith("runner-"))] | sort_by(.publishedAt)
+              | reverse | .[5:] | .[].tagName | select(IN($keep[]) | not)' |
             xargs -r -I{} gh release delete {} --yes --cleanup-tag
