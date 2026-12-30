@@ -76,6 +76,9 @@ pub struct PassedGround {
   /// What moved outside those paths, which owes the change's Cargo lints and declared steps whole, and the
   /// tests of the crates it reaches. A ground handed on without it does not read, and narrows nothing.
   pub moved: Moved,
+  /// Whether nothing in `paths` is a path of the change: what differs since the pass came from the commits the
+  /// change now stands on alone.
+  pub rebased: bool,
 }
 
 /// What a later check read outside the paths of the checkout since its pass.
@@ -102,7 +105,8 @@ pub fn passed_ground(
   };
   let covered = git_lines(root, &["diff", "--name-only", "--no-renames", pass_since, commit]).ok()?;
   let mut paths = read(commit)?;
-  let uncovered: Vec<String> = read(since)?.into_iter().filter(|path| !covered.contains(path)).collect();
+  let changed = read(since)?;
+  let uncovered: Vec<String> = changed.iter().filter(|path| !covered.contains(path)).cloned().collect();
 
   // A lock that could not be judged, or one the pass's change never covered, is not answered by comparing it
   // with the passed commit's.
@@ -118,11 +122,14 @@ pub fn passed_ground(
   }
 
   paths.sort();
+  let rebased = !paths.iter().any(|path| changed.contains(path) || covered.contains(path));
+
   Some(PassedGround {
     commit: commit.to_owned(),
     paths,
     left,
     moved: outside.moved,
+    rebased,
   })
 }
 
@@ -547,7 +554,7 @@ fn planned(repo: &Repository, ask: &CheckAsk, set: Option<SetAsking<'_>>) -> Res
     idle = ground.paths.is_empty() && ground.left.is_empty() && unmoved;
     // What moved outside can change what any lint or declared step comes to, so the change owes them all.
     within = unmoved.then_some(ground.paths.as_slice());
-    touched = narrowed(repo, touched, &ground.paths, &ground.moved);
+    touched = narrowed(repo, touched, ground, &changed);
     owe_left(repo, &mut touched, &ground.left);
   }
 

@@ -1456,6 +1456,24 @@ fn a_check_over_a_pass_runs_what_the_change_and_what_moved_since_both_reach() {
   };
 
   assert_eq!(over(&change, &left).touched.tests, ["tests/ts/harness.test.ts"]);
+
+  // Where only the commits under the change moved, a reached crate owes the test files the change wrote, none
+  // where it wrote none; a moved dependency in another repository owes it whole.
+  let rebased = PassedGround {
+    rebased: true,
+    ..ground(&["part/src/lib.rs"])
+  };
+  let tested = ["src/lib.rs", "tests/service.rs"];
+
+  assert_eq!(cargo_tests(&over(&tested, &rebased)), ["cargo test -p service --test service"]);
+  assert!(cargo_tests(&over(&change, &rebased)).is_empty());
+
+  let elsewhere = PassedGround {
+    rebased: true,
+    ..reaching(&["service"])
+  };
+
+  assert_eq!(cargo_tests(&over(&change, &elsewhere)), ["cargo test"]);
 }
 
 // The ground holds what differs from the passed commit, the working tree's own with it, and every path of the
@@ -1477,6 +1495,22 @@ fn a_pass_s_ground_holds_what_moved_since_it_and_what_it_never_read() {
   write(root, "packages/other/other.ts", "export const two = 3;\n");
 
   assert_eq!(paths(&base), ["packages/other/other.ts"]);
+
+  // Moved onto a later main, only that commit's path differs: a rebase, until the change's own path differs too.
+  git(root, &["checkout", "-q", "--", "packages/other/other.ts"]);
+  git(root, &["reset", "-q", "--hard", &base]);
+  write(root, "packages/other/other.ts", "export const two = 5;\n");
+  git(root, &["commit", "-qam", "main moved"]);
+
+  let main = git(root, &["rev-parse", "HEAD"]);
+
+  git(root, &["cherry-pick", &passed]);
+
+  let rebased = || passed_ground(root, &main, &passed, &base, vec![], Outside::default()).unwrap().rebased;
+
+  assert!(rebased());
+  write(root, "packages/util/numbers.ts", "export const one = 4;\n");
+  assert!(!rebased());
 }
 
 // A root lock the later check judged by its packages drops out of the ground's paths, unless the pass's change

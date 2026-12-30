@@ -752,6 +752,11 @@ deployment's gate and the whole suite never fail on a function already on main.
     own paths; test targets narrow what differs only where nothing but the crate's own paths reached it.
   - The quick checks are read before anything else whatever differs, and their step runs wherever any step
     does. No step runs where nothing differs and the pass left no browser file out. A browser file it left out runs whatever differs.
+  - Where nothing that differs is a path of the change, the commits under it alone moved, and a reached crate
+    owes only the tests of the test files the change wrote, none where it wrote none, and its tests whole where
+    one of those files owes them whole. A moved repository outside that a crate under test depends on counts as
+    everything moved. The quick checks and lints run as above. This no longer catches, at the merge, a test that
+    breaks only where the change meets the new commits in different files; the deployment gate's whole suite does.
   - What moved outside the checkout's own paths is what a build reads of the repositories outside and the
     packages its root lock takes from a source. Where anything of it moved, the change's Cargo lints and every
     declared step it touches run whole, and a crate of the change is tested where its own paths differ or it

@@ -8,7 +8,8 @@ use std::path::Path;
 
 use bmo_testbed_core::declaration::{Repository, TestReads, glob_matches};
 
-use crate::crates::workspace_crates;
+use crate::check::PassedGround;
+use crate::crates::{CrateDeclaration, workspace_crates};
 use crate::outside_change::Moved;
 use crate::resolution::ImportGraph;
 use crate::run::test_files;
@@ -182,15 +183,43 @@ fn shared_targets(owed: &[&TargetTests], within: &[&TargetTests]) -> Vec<TargetT
     .collect()
 }
 
-/// What a change owes of `owed`, its own reading, where `since` are the paths changed since a pass of the
-/// checkout and `moved` what moved outside them: only what the change and either of the two reach. With all
-/// of it moved the crates are the change's own.
-pub fn narrowed(repo: &Repository, owed: Touched, since: &[String], moved: &Moved) -> Touched {
+// The targets a crate owes for the change's own test files alone: none where it changed none, and `whole` where
+// one of them owes the crate's tests whole.
+fn own_tests(
+  repo: &Repository,
+  krate: &CrateDeclaration,
+  changed: &[String],
+  whole: &[&TargetTests],
+) -> Vec<TargetTests> {
+  let dir = if krate.dir.is_empty() { "tests/".to_owned() } else { format!("{}/tests/", krate.dir) };
+  let tests: Vec<String> = changed.iter().filter(|path| path.starts_with(&dir)).cloned().collect();
+
+  if tests.is_empty() {
+    return Vec::new();
+  }
+
+  owed_tests(&repo.root, krate, &tests).unwrap_or_else(|| whole.iter().map(|one| (*one).clone()).collect())
+}
+
+/// What a change of `changed` owes of `owed`, its own reading, over the ground of a pass: only what the change
+/// and either the paths changed since it or what moved outside them reach. With all of it moved the crates are
+/// the change's own. Where the ground is a rebase alone, a reached crate owes the change's own test files.
+pub fn narrowed(repo: &Repository, owed: Touched, ground: &PassedGround, changed: &[String]) -> Touched {
+  let since = ground.paths.as_slice();
   let layout = Layout::of_parts(repo, workspace_crates(&repo.root).unwrap_or_default());
   let reasons = select_crates(&layout, since);
   let within = touched(repo, since);
   let mut kept = owed.clone();
 
+  // A moved dependency of a crate under test in another repository leaves nothing of a rebase to stand on.
+  let moved = match &ground.moved {
+    Moved::Reaching(crates)
+      if ground.rebased && crates.iter().any(|one| owed.tested_crates.contains(one)) =>
+    {
+      &Moved::All
+    }
+    other => other,
+  };
   let reached: &[String] = match moved {
     Moved::Reaching(crates) => crates,
     Moved::Nothing | Moved::All => &[],
@@ -214,6 +243,18 @@ pub fn narrowed(repo: &Repository, owed: Touched, since: &[String], moved: &Move
       }
 
       if !within.checked_crates.contains(name) {
+        continue;
+      }
+
+      if ground.rebased {
+        let own = layout.crates.iter().find(|one| one.name == *name);
+        let targets = own.map(|one| own_tests(repo, one, changed, &mine)).unwrap_or_default();
+
+        if !targets.is_empty() {
+          kept.tested_crates.push(name.clone());
+          kept.targets.extend(targets);
+        }
+
         continue;
       }
 
