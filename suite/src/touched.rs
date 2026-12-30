@@ -183,22 +183,21 @@ fn shared_targets(owed: &[&TargetTests], within: &[&TargetTests]) -> Vec<TargetT
     .collect()
 }
 
-// The targets a crate owes for the change's own test files alone: none where it changed none, and `whole` where
-// one of them owes the crate's tests whole.
+// What a crate owes for the change's own test files alone: none where it changed none, else their targets,
+// which are `whole` where one of those files owes the crate's tests whole; no target stands for all of them.
 fn own_tests(
   repo: &Repository,
   krate: &CrateDeclaration,
   changed: &[String],
   whole: &[&TargetTests],
-) -> Vec<TargetTests> {
+) -> Option<Vec<TargetTests>> {
   let dir = if krate.dir.is_empty() { "tests/".to_owned() } else { format!("{}/tests/", krate.dir) };
   let tests: Vec<String> = changed.iter().filter(|path| path.starts_with(&dir)).cloned().collect();
 
-  if tests.is_empty() {
-    return Vec::new();
-  }
-
-  owed_tests(&repo.root, krate, &tests).unwrap_or_else(|| whole.iter().map(|one| (*one).clone()).collect())
+  (!tests.is_empty()).then(|| {
+    owed_tests(&repo.root, krate, &tests)
+      .unwrap_or_else(|| whole.iter().map(|one| (*one).clone()).collect())
+  })
 }
 
 /// What a change of `changed` owes of `owed`, its own reading, over the ground of a pass: only what the change
@@ -248,9 +247,7 @@ pub fn narrowed(repo: &Repository, owed: Touched, ground: &PassedGround, changed
 
       if ground.rebased {
         let own = layout.crates.iter().find(|one| one.name == *name);
-        let targets = own.map(|one| own_tests(repo, one, changed, &mine)).unwrap_or_default();
-
-        if !targets.is_empty() {
+        if let Some(targets) = own.and_then(|one| own_tests(repo, one, changed, &mine)) {
           kept.tested_crates.push(name.clone());
           kept.targets.extend(targets);
         }

@@ -1467,6 +1467,7 @@ fn a_check_over_a_pass_runs_what_the_change_and_what_moved_since_both_reach() {
 
   assert_eq!(cargo_tests(&over(&tested, &rebased)), ["cargo test -p service --test service"]);
   assert!(cargo_tests(&over(&change, &rebased)).is_empty());
+  assert_eq!(cargo_tests(&over(&["src/lib.rs", "tests/support/mod.rs"], &rebased)), ["cargo test"]);
 
   let elsewhere = PassedGround {
     rebased: true,
