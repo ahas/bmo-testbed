@@ -166,10 +166,13 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   wide lane, and without the workflow's tokens, its command files and the variables that mark a CI run.
 - **`<folder>/output.log`** holds what the command said, every secret shape taken out, and nothing of it
   is printed. **`<folder>/result.json`** holds `ran`, `code`, `why`, `share`, `commits`, `testbed`,
-  `tools`, `prepare_seconds`, `run_seconds` and `lowest_free_bytes`.
+  `tools`, `prepare_seconds`, `run_seconds`, `lowest_free_bytes` and `lacks_program`.
+- Where the plan's `programs` name `uv`, the workflow first unpacks a release of it into `~/.local/bin`, taken
+  only where its hash is the one the workflow pins.
 - Ends with the command's code; 75 where the runner could not run it, `ran` false and `why` saying so: a
   program of the plan missing, too little disk, a repository that could not be placed, or a setup that
-  failed; 2 where the plan does not read or holds no such job.
+  failed. `lacks_program` is true where a program of the plan is missing, or the run ended 75 or 127 on a
+  line naming a command that was not found, which `why` then is; 2 where the plan does not read or holds no such job.
 
 ### `step`
 
@@ -1955,7 +1958,11 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   one job. A job's exit code is trusted as one from this machine; a result that does not come back whole, or
   of other commits, share or testbed, runs the run again from its beginning without the runners. After GitHub
   refused (403, 429) or was not reached, a push failed or the jobs did not start in five minutes, the runners
-  rest ten minutes; a repository whose runner lacks a program it needs rests a day. Each rest sends
+  rest ten minutes; a repository whose runner lacks a program it needs rests a day, and one whose runner
+  could not run a job, or whose run ended before its jobs' commands without being cancelled, ten minutes. A
+  plan's `programs` are the check steps' declared ones, the `[test] programs` of the declaration and those its
+  setup lines run by name that this machine finds as files; of them the workflow installs `uv`
+  alone. Each rest sends
   `runners-resting` once, and a run meanwhile goes as with no runners. The runners' testbed binary is the
   release `runner-<commit>` of the testbed's repository, built there by one push where it is missing, and no
   run is sent until it stands: a run or a gate waiting meanwhile says so, asks every minute and is sent once it

@@ -722,3 +722,10 @@ fn a_step_s_programs_are_read_and_a_name_the_path_cannot_find_is_refused() {
     assert!(refusal.contains("check.step.programs"), "{refusal}");
   }
 }
+
+#[test]
+fn a_test_program_the_path_cannot_find_is_refused() {
+  let refusal = refused(&declared("[test]\nprograms = [\"bin/litellm\"]\n"));
+
+  assert!(refusal.contains("test.programs"), "{refusal}");
+}

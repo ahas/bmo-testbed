@@ -35,6 +35,12 @@ pub(crate) enum Ways {
   Resultless,
   /// A runner lacks a program.
   Lacking,
+  /// A runner could not run the job.
+  Unrun,
+  /// The run ends before its jobs reach their command.
+  Broken,
+  /// The same, the run called off on GitHub.
+  CalledOff,
   Refusing,
   /// The testbed's binary is not released until `released` says so.
   Unbuilt,
@@ -104,7 +110,13 @@ async fn runs(
     "completed"
   };
 
-  axum::Json(json!({"workflow_runs": [run(&query["head_sha"], status)]})).into_response()
+  let mut run = run(&query["head_sha"], status);
+
+  if hub.ways == Ways::CalledOff {
+    run["conclusion"] = json!("cancelled");
+  }
+
+  axum::Json(json!({"workflow_runs": [run]})).into_response()
 }
 
 fn run(commit: &str, status: &str) -> Value {
@@ -124,7 +136,7 @@ async fn one_run(State(hub): State<Arc<Hub>>) -> Response {
 
 async fn jobs(State(hub): State<Arc<Hub>>) -> Response {
   let count = hub.plan()["jobs"].as_array().unwrap().len();
-  let step = if hub.ways == Ways::Preparing {
+  let step = if matches!(hub.ways, Ways::Preparing | Ways::Broken | Ways::CalledOff) {
     hub.tell();
     "queued"
   } else {
@@ -171,7 +183,7 @@ async fn archive(State(hub): State<Arc<Hub>>, Part(at): Part<usize>) -> Response
     .iter()
     .map(|one| json!([one["at"], one["commit"]]))
     .collect();
-  let result = json!({"ran": !lacking, "lacks_program": lacking, "code": code, "why": null, "share": share,
+  let result = json!({"ran": !lacking && hub.ways != Ways::Unrun, "lacks_program": lacking, "code": code, "why": null, "share": share,
     "commits": commits, "testbed": plan["testbed"]["commit"], "tools": [], "prepare_seconds": 1.0,
     "run_seconds": 50.0, "lowest_free_bytes": 1,
     "flaky": if at + 1 == jobs.len() { json!([["one_test", "crate/"]]) } else { json!([]) }});

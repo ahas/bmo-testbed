@@ -1,6 +1,7 @@
 //! A run as the runners are handed it: its words, its shares and the repositories placed under the bench,
 //! each at the path that lets a checkout reach its siblings by the paths it names them by here.
 
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -10,10 +11,12 @@ use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::turn_runs::TurnRun;
 use bmo_testbed_core::verb::BINARY;
 use bmo_testbed_deploy::expansion::{Reach, normalize, outside_trees};
+use bmo_testbed_suite::setup::setup_lines;
 
 use super::{PlanTools, git_line};
 use crate::placement::laid;
 use crate::placement::named_paths::{bound, spellings};
+use crate::shell::{basename, expanded, program_of, split};
 
 /// Whether the words name an absolute path of this machine, the checkout's own among them: the runners are
 /// handed the words as they stand, so none such may go.
@@ -230,6 +233,41 @@ fn origin_of(top: &Path) -> Result<String, String> {
   let from = laid::source_of(&records, top).map_or(top, |(_, from)| from);
 
   git_line(from, &["config", "--get", "remote.origin.url"])
+}
+
+/// The programs a runner needs for the repository beside those of `asked`: the ones its setup lines run and
+/// the ones its declaration names for its tests.
+pub fn needed_programs(repo: &Repository, asked: &[String]) -> Vec<String> {
+  let mut programs: BTreeSet<String> =
+    asked.iter().chain(&repo.declaration.test.programs).cloned().collect();
+
+  for line in setup_lines(repo) {
+    let run = split(&line).commands.into_iter().filter_map(|command| {
+      let words: Vec<String> =
+        command.words.iter().flat_map(|word| expanded(word, &HashMap::new())).collect();
+
+      let program = program_of(&words)?.program;
+
+      // A program a line names by a path is the checkout's own.
+      words.iter().find(|word| basename(word) == program).filter(|word| !word.contains('/'))?;
+      Some(program)
+    });
+
+    programs.extend(run.filter(|program| installed(&repo.root, program)));
+  }
+
+  programs.into_iter().collect()
+}
+
+// Whether this machine's shell finds the name as a program of its own: a word of the shell's own, `cd` or
+// `export`, is answered by its name alone.
+fn installed(checkout: &Path, program: &str) -> bool {
+  Command::new("sh")
+    .args(["-c", "command -v -- \"$1\"", "sh", program])
+    .current_dir(checkout)
+    .stdin(Stdio::null())
+    .output()
+    .is_ok_and(|done| done.status.success() && done.stdout.starts_with(b"/"))
 }
 
 /// The tools of this machine the runner installs, and the dependency cache's key.

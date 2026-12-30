@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::placement::{PlaceAsk, PlacedRun};
 use bmo_testbed_core::policy::fill_marks;
@@ -19,7 +20,7 @@ use bmo_testbed_deploy::release::{built_from, live_release_real};
 use serde::Serialize;
 use tokio::runtime::Runtime;
 
-use super::plan::{Tree, mean_seconds, names_a_path, shares, splits, tools, trees};
+use super::plan::{Tree, mean_seconds, names_a_path, needed_programs, shares, splits, tools, trees};
 use super::{
   BINARY_ASSET, Cleared, Fault, Github, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools, Rest, Run,
   Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, git_line, held_commit, released, rest,
@@ -353,7 +354,9 @@ impl RunnerPlacement {
         dir: within.clone(),
       })
       .collect();
-    let sent = self.pushed(race, &ready, snapshots, jobs, ask.programs, mean_seconds(&past), seats)?;
+    let repo = Repository::read(&checkout).map_err(|refusal| Unsent::Held(refusal.0))?;
+    let programs = needed_programs(&repo, ask.programs);
+    let sent = self.pushed(race, &ready, snapshots, jobs, &programs, mean_seconds(&past), seats)?;
 
     Ok(sent.map(|sent| (ready.github, sent)))
   }
@@ -655,8 +658,14 @@ impl RunnerPlacement {
             return Some(run);
           }
 
-          if run.is_some_and(|run| run.status == "completed") {
+          if let Some(run) = run.filter(|run| run.status == "completed") {
             eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &RUNNERS.words.ended_early)]));
+
+            // One called off on GitHub says nothing about the repository.
+            if run.conclusion.as_deref() != Some("cancelled") {
+              self.rest(Some(&sent.slug), &RUNNERS.words.ended_early, RUNNERS.send.rest_seconds);
+            }
+
             return None;
           }
         }
@@ -961,11 +970,18 @@ impl RunnerPlacement {
         return Err(Lost::Rest(Some(sent.slug.clone()), why, RUNNERS.send.unfit_rest_seconds));
       }
 
+      // A runner that could not run the repository would fail its next run the same way.
+      if !result.ran {
+        let why = result.why.unwrap_or_else(|| RUNNERS.words.incomplete.clone());
+
+        return Err(Lost::Rest(Some(sent.slug.clone()), why, RUNNERS.send.rest_seconds));
+      }
+
       let ours = result.share == job.share
         && result.commits == commits
         && result.testbed == sent.plan.testbed.commit;
 
-      if !(result.ran && ours && result.code.is_some()) {
+      if !(ours && result.code.is_some()) {
         return Err(Lost::Quiet(result.why.unwrap_or_else(|| RUNNERS.words.incomplete.clone())));
       }
 

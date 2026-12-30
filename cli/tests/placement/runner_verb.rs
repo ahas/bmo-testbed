@@ -21,8 +21,8 @@ fn committed(dir: &Path) -> String {
   String::from_utf8(done.stdout).unwrap().trim().to_owned()
 }
 
-fn repository(dir: &Path, file: &str, holds: &str) -> (String, String) {
-  checkout(dir, "testbed = 0\n");
+fn repository(dir: &Path, declared: &str, file: &str, holds: &str) -> (String, String) {
+  checkout(dir, declared);
   std::fs::write(dir.join(file), holds).unwrap();
   git(dir, &["add", "."]);
   git(dir, &["commit", "-q", "-m", "word"]);
@@ -32,8 +32,12 @@ fn repository(dir: &Path, file: &str, holds: &str) -> (String, String) {
 // The job of a plan of two repositories whose command stands in one and reads the other, run by the binary
 // with a home of its own.
 fn job(dir: &Path, script: &str, programs: &[&str]) -> (Ran, JobResult, String) {
-  let (main_url, main_commit) = repository(&dir.join("main"), "own", "own\n");
-  let (side_url, side_commit) = repository(&dir.join("side"), "word", "beside\n");
+  job_declaring(dir, "testbed = 0\n", script, programs)
+}
+
+fn job_declaring(dir: &Path, declared: &str, script: &str, programs: &[&str]) -> (Ran, JobResult, String) {
+  let (main_url, main_commit) = repository(&dir.join("main"), declared, "own", "own\n");
+  let (side_url, side_commit) = repository(&dir.join("side"), "testbed = 0\n", "word", "beside\n");
   let placed = |url: String, commit: String, at: &str| PlanRepository {
     url,
     commit,
@@ -118,4 +122,17 @@ fn a_runner_lacking_a_program_is_unfit_and_runs_nothing() {
   assert_eq!((result.ran, result.code), (false, None));
   assert!(result.why.unwrap().contains("no-such-program-5909"));
   assert_eq!(output, "");
+}
+
+// "a setup line calling a program the runner has not is a lacking program, named"
+#[test]
+fn a_setup_that_finds_no_program_is_a_lacking_program() {
+  let dir = tempfile::tempdir().unwrap();
+  let declared = "testbed = 0\n[test]\nsetup = [\"no-such-program-5909 --version\"]\n";
+
+  let (done, result, output) = job_declaring(dir.path(), declared, "echo ran", &[]);
+
+  assert_eq!(done.code, 75, "{}\n{output}", done.err);
+  assert_eq!((result.ran, result.lacks_program), (false, true), "{output}");
+  assert!(result.why.unwrap().contains("no-such-program-5909"), "{output}");
 }

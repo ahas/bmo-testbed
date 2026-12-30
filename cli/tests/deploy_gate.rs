@@ -616,6 +616,23 @@ fn every_share_passing_there_is_a_passed_gate() {
   assert!(next.contains(r#""share":"2/2""#), "{next}");
 }
 
+// "the gate's plan names what the repository needs on a runner, as a run's does"
+#[test]
+fn a_gate_s_plan_names_the_programs_its_tests_declare() {
+  let stand = stand(Ways::Running);
+
+  std::fs::write(stand.work.join("testbed.toml"), "testbed = 0\n[test]\nprograms = [\"litellm\"]\n")
+    .unwrap();
+  git(&stand.work, &["add", "testbed.toml"]);
+  git(&stand.work, &["commit", "-q", "-m", "programs"]);
+  git(&stand.work, &["push", "-q", "origin", "HEAD:main"]);
+
+  let _ahead = asked_ahead(&stand);
+  let plan = git(&stand.remote, &["show", "bmo-bench:plan.json"]);
+
+  assert!(plan.contains(r#""programs":["litellm"]"#), "{plan}");
+}
+
 #[test]
 fn a_gate_waiting_while_the_binary_is_built_is_sent_once_it_stands() {
   let (stand, ahead) = started_ahead(Ways::Unbuilt);

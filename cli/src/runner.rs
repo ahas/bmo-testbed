@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::missing::missing_lines;
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
@@ -162,7 +163,20 @@ pub fn runner(args: &RunnerArgs) -> u8 {
         output = ended.output;
         result.lowest_free_bytes = result.lowest_free_bytes.min(ended.lowest_free_bytes);
 
-        if ended.code == i32::from(NOT_RUN_EXIT_CODE) {
+        // A command or a setup that found no program ends so, naming it on a line of its own.
+        let missing = [i32::from(NOT_RUN_EXIT_CODE), 127]
+          .contains(&ended.code)
+          .then(|| {
+            let lines: Vec<&str> = output.lines().map(str::trim_start).collect();
+
+            missing_lines(&lines.join("\n")).into_iter().next()
+          })
+          .flatten();
+
+        if let Some(line) = missing {
+          result.lacks_program = true;
+          result.why = Some(line);
+        } else if ended.code == i32::from(NOT_RUN_EXIT_CODE) {
           result.why = Some(said.not_run.clone());
         } else {
           result.ran = true;

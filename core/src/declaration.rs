@@ -148,6 +148,9 @@ pub struct Test {
   /// repository's root; a bench on a placed machine lays each beside it.
   #[serde(default)]
   pub sibling_trees: Vec<PathBuf>,
+  /// The programs, by the names the PATH finds them by, its tests run that no setup line names.
+  #[serde(default)]
+  pub programs: Vec<String>,
   /// The test database, where the repository's tests use PostgreSQL.
   pub database: Option<Database>,
   /// The test files that read paths beyond their imports, each set with the paths it reads.
@@ -868,10 +871,14 @@ impl Declaration {
       return Some(("check.format_toolchain", fill_marks(&why.bad_toolchain, &[("name", toolchain)])));
     }
 
-    for step in &self.check.steps {
-      let unnamed =
-        |name: &&String| name.is_empty() || name.contains(|one: char| one == '/' || one.is_whitespace());
+    let unnamed =
+      |name: &&String| name.is_empty() || name.contains(|one: char| one == '/' || one.is_whitespace());
 
+    if let Some(name) = self.test.programs.iter().find(unnamed) {
+      return Some(("test.programs", fill_marks(&why.bad_test_program, &[("name", name)])));
+    }
+
+    for step in &self.check.steps {
       if let Some(name) = step.programs.iter().find(unnamed) {
         let marks = [("id", step.id.as_str()), ("name", name.as_str())];
 

@@ -55,6 +55,25 @@ fn a_step_on_the_test_database_goes_to_the_runners() {
   assert!(git(&stand.remote, &["show", "bmo-bench:plan.json"]).contains("--database"));
 }
 
+// "the plan names what the setup runs and what the declaration names for its tests"
+#[test]
+fn a_plan_names_the_programs_the_repository_needs_on_a_runner() {
+  let stand = stand(Ways::Ends(0));
+  let declared =
+    "testbed = 0\n[test]\nsetup = [\"cd . && git --version\", \"/bin/sh -c true\"]\nprograms = [\"uv\"]\n";
+
+  std::fs::write(stand.work.join("testbed.toml"), declared).unwrap();
+  git(&stand.work, &["add", "testbed.toml"]);
+  git(&stand.work, &["commit", "-q", "-m", "setup"]);
+
+  assert_eq!(stand.run(|| stand.told()), (Some(0), 0));
+
+  let plan = git(&stand.remote, &["show", "bmo-bench:plan.json"]);
+  let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+
+  assert_eq!(plan["programs"], serde_json::json!(["git", "uv"]));
+}
+
 // The stand's checkout with runs of "a check" long enough to be split in two.
 fn split(ways: Ways) -> Stand {
   let stand = stand(ways);

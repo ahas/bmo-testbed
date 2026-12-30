@@ -29,7 +29,9 @@ use bmo_testbed_record::Record;
 
 use super::{gate_programs, logged_reason, suite_reason};
 use crate::kept_here;
-use crate::placement::runners::{CommitAsk, JobResult, RunnerPlacement, mean_seconds, placed_trees};
+use crate::placement::runners::{
+  CommitAsk, JobResult, RunnerPlacement, mean_seconds, needed_programs, placed_trees,
+};
 use crate::placement::{Ordered, PlacedMachines};
 
 // How many passed runs of the suite its mean time is read from.
@@ -328,7 +330,7 @@ impl Job {
       checkout: self.root.clone(),
       placed,
       since: self.since.clone(),
-      programs: gate_programs(&repo, self.since.as_deref()),
+      programs: needed_programs(&repo, &gate_programs(&repo, self.since.as_deref())),
       mean: self.mean_suite(),
       whole: vec![words(&["check", "static", "--deploying", "--json"])],
       split: self.suite.then(|| words(&["suite", "--again", "--json"])),
