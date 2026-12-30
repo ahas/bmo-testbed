@@ -20,7 +20,7 @@ use bmo_testbed_suite::built;
 use bmo_testbed_suite::crates::checkout_target_dir;
 
 use super::bench::kept_outside_copy;
-use super::choice::{Choice, Missed, Reason, Standing, holder, missed};
+use super::choice::{Choice, Missed, Reason, Standing, holder, missed, worth_going};
 use super::connection::{ask_within, beat, connect_pauses, grace};
 use super::mover::{Pace, record_sent};
 use super::runners::RunnerPlacement;
@@ -65,7 +65,7 @@ impl Choosing {
 
 // Whether the machine that gave this answer holds the run's build.
 pub(super) fn holds_build(answer: Option<&Answered>) -> bool {
-  matches!(answer, Some(Answered::Free(fill) | Answered::Full(fill)) if fill.built_seconds.is_some())
+  matches!(answer, Some(Answered::Free(fill) | Answered::Full(fill)) if worth_going(fill).is_some())
 }
 
 // The places of `order` as this machine and the answers have them.
@@ -423,22 +423,26 @@ impl PlacedMachines {
     for (at, ordered) in order.iter().enumerate() {
       let stands_last = at + 1 == order.len();
 
-      let by_order = Choice {
+      let by_order = |why| Choice {
         place: *ordered,
-        why: Reason::Order,
+        why,
         missed: Vec::new(),
       };
 
       match ordered {
         Ordered::Here => {
-          if lane_takes(lane_closed(ask.env, ask.lane), stands_last) {
-            self.say(choosing, &by_order);
+          let closed = lane_closed(ask.env, ask.lane);
+          // The last of the order takes a run into its line though no seat stands free.
+          let why = if closed.is_some() { Reason::Waits } else { Reason::Order };
+
+          if lane_takes(closed, stands_last) {
+            self.say(choosing, &by_order(why));
             return None;
           }
         }
         Ordered::Runners => {}
         Ordered::Placed(machine) => {
-          self.say(choosing, &by_order);
+          self.say(choosing, &by_order(Reason::Order));
 
           if let Some(code) = send(&self.machines[*machine], stands_last, here_too || !stands_last) {
             return Some(code);

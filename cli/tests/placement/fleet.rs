@@ -2,8 +2,11 @@
 //! passed over alone, the run going once to one that takes it, waiting in the last line where none does, and the
 //! least full chosen where the placement is even; and a run waiting here raced over all of them, run once.
 
+use std::io::Write as _;
+
 use bmo_testbed_core::placement::SetAsk;
 use bmo_testbed_core::stop::Stop;
+use bmo_testbed_core::turn::Side;
 
 use super::order::{far_apart, holding};
 use super::*;
@@ -178,6 +181,67 @@ fn a_machine_that_hangs_keeps_no_building_run_from_this_machine() {
   placement.order = vec![Ordered::Here, Ordered::Placed(0)];
   placement.machines[0].grace = Duration::from_secs(1);
   placement.machines[0].ask_within = PATIENCE * 2;
+
+  let ran = run_building(&dir, &placement, Some("build:debug"));
+  let waited_out = dir.join("waited-out").exists();
+
+  std::fs::write(dir.join("let-go"), "").unwrap();
+  assert_eq!(ran, (None, String::new()));
+  assert!(!waited_out, "the run waited for the hanging machine's answer");
+}
+
+// The building run waited for here and on the placed machines: where it ran, one a line.
+fn move_building(dir: &Path, placement: &PlacedMachines) -> String {
+  let marker = dir.join("marker");
+  let line = format!("echo \"$BMO_TESTBED_MACHINE\" >> '{}'", marker.display());
+  let command = ["sh".to_owned(), "-c".to_owned(), line];
+  let mut env = here(dir);
+
+  // A head start no run here outlasts, so this machine's line is stood in only for a run that was not sent.
+  env.insert(MOVE_PACE_VARIABLE.to_owned(), "60000".to_owned());
+
+  let ask = PlaceAsk {
+    command: &command,
+    adapter: Some("plain"),
+    lane: Lane::Wide,
+    programs: &[],
+    cwd: dir.join("repo"),
+    env: &env,
+    turn: None,
+    invocation: None,
+    begun: None,
+    build: Some("build:debug"),
+  };
+
+  placement.place_moving(&ask, &mut |race| {
+    if race.claim(Side::Here) {
+      let mut ran = std::fs::OpenOptions::new().create(true).append(true).open(&marker).unwrap();
+
+      writeln!(ran, "here").unwrap();
+    }
+  });
+  std::fs::read_to_string(&marker).unwrap_or_default()
+}
+
+#[test]
+fn a_run_a_free_machine_would_stand_for_is_sent_first_to_the_holder_of_its_build() {
+  for (far, ran) in [(Far::Holds, "machine-2\n"), (Far::HoldsLowDisk, "here\n")] {
+    let (_held, dir) = scene();
+    let mut placement = fleet(&dir, &[far]);
+
+    placement.order = vec![Ordered::Here, Ordered::Placed(0)];
+
+    assert_eq!(move_building(&dir, &placement), ran);
+  }
+}
+
+#[test]
+fn the_one_machine_asked_for_its_build_is_waited_for_no_longer_than_the_question_is_given() {
+  let (_held, dir) = scene();
+  let mut placement = fleet(&dir, &[Far::Hung]);
+
+  placement.order = every(&placement);
+  placement.machines[0].ask_within = Duration::from_secs(1);
 
   let ran = run_building(&dir, &placement, Some("build:debug"));
   let waited_out = dir.join("waited-out").exists();

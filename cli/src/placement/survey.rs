@@ -99,7 +99,7 @@ fn longest_ask(asked: &[(usize, &MachinePlacement)]) -> Duration {
 }
 
 /// The machines asked, each on a thread of its own, until `settled` says no answer still to come can change what
-/// follows from those in hand. Where more than one is asked, it is settled too `survey_grace_milliseconds` after
+/// follows from those in hand. Where more than one is asked, or the run looks for its build, it is settled too `survey_grace_milliseconds` after
 /// the first answer that takes a run, or after the asking where the run is `hurried`, a seat for it standing free
 /// elsewhere already, and at the latest after `ask_seconds`, the machines silent by then answered
 /// as not reached. The calls still out are let go.
@@ -112,7 +112,8 @@ pub(super) fn survey(
 ) -> Answers {
   let mut answers = Answers::new();
   let over = Arc::new(AtomicBool::new(false));
-  let timed = asked.len() > 1 || hurried;
+  // A run looking for its build is asked here, with no probe of its own bounding the one machine's answer.
+  let timed = asked.len() > 1 || wanted.is_some();
   let deadline = Instant::now() + longest_ask(asked);
   let longest_grace = asked.iter().map(|(_, machine)| machine.grace).max().unwrap_or_default();
   let mut graced = hurried.then(|| Instant::now() + longest_grace);

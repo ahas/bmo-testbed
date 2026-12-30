@@ -15,10 +15,14 @@ pub struct Standing {
   pub loaded: bool,
 }
 
+/// The seconds the run's build from nothing takes on a lane so filled, where it holds one worth going to it for.
+pub fn worth_going(fill: &Fill) -> Option<u64> {
+  fill.built_seconds.filter(|seconds| *seconds >= LANES.built.worth_seconds)
+}
+
 impl Standing {
-  // The seconds the run's build from nothing takes there, where it holds one worth going to it for.
   fn held(&self) -> Option<u64> {
-    self.fill?.built_seconds.filter(|seconds| *seconds >= LANES.built.worth_seconds)
+    self.fill.as_ref().and_then(worth_going)
   }
 }
 
@@ -48,6 +52,25 @@ pub struct Choice {
   pub place: Ordered,
   pub why: Reason,
   pub missed: Vec<(Ordered, Missed)>,
+}
+
+impl Choice {
+  /// The choice of a run that stands in this machine's line and looks on where no place takes it now: a placed
+  /// machine whose line it would have waited in for the build it `holds` is then one it passes, being full.
+  pub fn waiting_here(mut self, holds: bool) -> Self {
+    if self.why != Reason::Waits {
+      return self;
+    }
+
+    if holds && self.place != Ordered::Here {
+      self.missed.push((self.place, Missed::Full));
+    }
+
+    Self {
+      place: Ordered::Here,
+      ..self
+    }
+  }
 }
 
 /// Of the places in their order, the least full one that holds the run's build, is not loaded and has a seat

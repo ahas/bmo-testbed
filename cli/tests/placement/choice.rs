@@ -1,6 +1,6 @@
 //! The place a run goes to for the build it holds, over places as they stood when asked.
 
-use bmo_testbed_cli::placement::{Missed, Standing, holder, missed};
+use bmo_testbed_cli::placement::{Choice, Missed, Reason, Standing, holder, missed};
 use bmo_testbed_core::placement::Fill;
 use bmo_testbed_core::policy::lanes::LANES;
 
@@ -78,4 +78,17 @@ fn the_holders_a_run_passes_are_named_with_why() {
       (Ordered::Placed(1), Missed::Loaded),
     ]
   );
+}
+
+#[test]
+fn a_run_that_waits_here_passes_the_full_holder_it_would_have_waited_for() {
+  let waits = |place| Choice {
+    place,
+    why: Reason::Waits,
+    missed: Vec::new(),
+  };
+  let stands = waits(Ordered::Placed(1)).waiting_here(true);
+
+  assert_eq!((stands.place, stands.missed), (Ordered::Here, vec![(Ordered::Placed(1), Missed::Full)]));
+  assert_eq!(waits(Ordered::Here).waiting_here(false), waits(Ordered::Here));
 }

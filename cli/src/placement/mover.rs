@@ -381,10 +381,14 @@ impl PlacedMachines {
       Ordered::Placed(at) => Some(*at),
       Ordered::Here | Ordered::Runners => None,
     });
+
+    // With no machine left to go to, a choice is still made, and said, after one that did not take the run.
+    if only.is_none() && choosing.refused.is_empty() {
+      return None;
+    }
+
     let wanted = Wanted::of(ask);
     let (choice, answers) = if self.even {
-      only?;
-
       let (choice, answers) = self.weighed(order, ask.env, ask.lane, wanted.as_ref(), &choosing.refused);
 
       (choice?, Some(answers))
@@ -396,7 +400,7 @@ impl PlacedMachines {
 
       // With one machine to go to and no build to look for, nothing is asked before it is gone to.
       match placed(reach) {
-        0 if wanted.is_none() || only.is_none() => (by_order(Ordered::Here), None),
+        0 if wanted.is_none() => (by_order(Ordered::Here), None),
         1 if wanted.is_none() => {
           let goes = only.filter(|only| order.first() == Some(&Ordered::Placed(*only)) || !here_free);
 
@@ -409,20 +413,17 @@ impl PlacedMachines {
         }
       }
     };
-    // A run no place takes now stands here and looks on, whichever line the choice named.
-    let choice = if choice.why == Reason::Waits {
-      Choice {
-        place: Ordered::Here,
-        ..choice
-      }
-    } else {
-      choice
+    let held = |place| match place {
+      Ordered::Placed(at) => holds_build(answers.as_ref().and_then(|answers| answers.get(&at))),
+      Ordered::Here | Ordered::Runners => false,
     };
+    let holds = held(choice.place);
+    let choice = choice.waiting_here(holds);
 
     self.say(choosing, &choice);
 
     match choice.place {
-      Ordered::Placed(at) => Some((at, holds_build(answers.as_ref().and_then(|answers| answers.get(&at))))),
+      Ordered::Placed(at) => Some((at, held(choice.place))),
       Ordered::Here | Ordered::Runners => None,
     }
   }
