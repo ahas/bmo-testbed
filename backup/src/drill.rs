@@ -1,6 +1,6 @@
 //! The restore drill (docs/backup.md, 「The restore drill」): the newest snapshot any destination holds,
-//! downloaded and held to its manifest, each dump restored into a scratch database and its rows counted
-//! against the manifest's, and the data archive read through and counted.
+//! downloaded and held to its manifest, each dump restored into a server of the drill's own and its rows
+//! counted against the manifest's, and the data archive read through and counted.
 
 use std::path::Path;
 use std::time::Instant;
@@ -9,11 +9,13 @@ use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_deploy::remove::remove_tree;
 use chrono::{DateTime, Local};
 
-use crate::dump::{restore_and_count, sweep_scratch};
-use crate::manifest::{Manifest, Tables};
+use crate::destination::Store;
+use crate::dump::restore_and_count;
+use crate::manifest::{DatabaseEntry, Manifest, Tables};
 use crate::outcome::Outcome;
 use crate::pack::{digest, entries};
 use crate::policy::BACKUP;
+use crate::server::DrillServer;
 use crate::settings::{Plan, Set};
 use crate::snapshot::{Say, fresh, seconds_since};
 
@@ -22,6 +24,21 @@ pub struct Newest {
   pub destination: usize,
   pub base: String,
   pub manifest: Manifest,
+}
+
+// An object downloaded, asked again where that fails, as over a connection cut while the run stood still.
+fn fetch(store: &dyn Store, key: &str, local: &Path) -> Result<(), String> {
+  let mut got = store.get(key, local);
+
+  for _ in 1..BACKUP.numbers.download_tries {
+    if got.is_ok() {
+      break;
+    }
+
+    got = store.get(key, local);
+  }
+
+  got
 }
 
 /// Every destination's hourly manifests read, the newest kept, the first destination in order winning a
@@ -49,7 +66,7 @@ pub fn newest(plan: &Plan, dir: &Path, say: Say<'_>, outcome: &mut Outcome) -> O
         continue;
       };
       let local = dir.join(format!("{index}-{}", base.replace('/', "-")));
-      let read = destination.store.get(&object.key, &local).and_then(|()| {
+      let read = fetch(destination.store.as_ref(), &object.key, &local).and_then(|()| {
         let text = std::fs::read_to_string(&local).map_err(|why| why.to_string())?;
 
         serde_json::from_str::<Manifest>(&text).map_err(|why| why.to_string())
@@ -149,10 +166,8 @@ pub fn drill(plan: &Plan, now: DateTime<Local>, say: Say<'_>) -> Outcome {
 
   for file in &manifest.files {
     let local = dir.join(&file.name);
-    let read = destination
-      .store
-      .get(&format!("{}/{}", newest.base, file.name), &local)
-      .and_then(|()| digest(&local));
+    let key = format!("{}/{}", newest.base, file.name);
+    let read = fetch(destination.store.as_ref(), &key, &local).and_then(|()| digest(&local));
 
     match read {
       Ok((size, sha256)) if size == file.size && sha256 == file.sha256 => whole.push(file.name.clone()),
@@ -169,69 +184,11 @@ pub fn drill(plan: &Plan, now: DateTime<Local>, say: Say<'_>) -> Outcome {
     }
   }
 
-  let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+  let restorable: Vec<&DatabaseEntry> =
+    manifest.databases.iter().filter(|database| whole.contains(&database.file)).collect();
 
-  if let Ok(runtime) = &runtime {
-    match runtime.block_on(sweep_scratch(&plan.server)) {
-      Ok(left) => {
-        for name in left {
-          let line = fill_shown(&words.not_dropped, &[("database", &name), ("why", &"it still stands")]);
-
-          say.failure(&line);
-          outcome.fail("drop", &name, line);
-        }
-      }
-      Err(why) => {
-        say.failure(&why);
-        outcome.fail("sweep", &plan.server, why);
-      }
-    }
-  }
-
-  for (index, database) in manifest.databases.iter().enumerate() {
-    if !whole.contains(&database.file) {
-      continue;
-    }
-
-    let Ok(runtime) = &runtime else {
-      outcome.fail("restore", &database.name, "no runtime");
-      continue;
-    };
-    let restoring = Instant::now();
-    let scratch = format!("{}{}_{index}", BACKUP.names.drill_database, std::process::id());
-
-    match runtime.block_on(restore_and_count(&plan.server, &scratch, &dir.join(&database.file))) {
-      Ok(restored) => {
-        if let Some(left) = restored.left {
-          say.failure(&left);
-          outcome.fail("drop", &scratch, left);
-        }
-
-        if let Some(complaint) = restored.complaint {
-          say.failure(&complaint);
-          outcome.fail("restore", &database.name, complaint);
-        }
-
-        for line in differences(&database.name, &database.tables, &restored.tables) {
-          say.failure(&line);
-          outcome.fail("count", &database.name, line);
-        }
-
-        say.line(&fill_shown(
-          &words.drill_database,
-          &[
-            ("database", &database.name),
-            ("tables", &restored.tables.len()),
-            ("rows", &restored.tables.values().sum::<i64>()),
-            ("seconds", &seconds_since(restoring)),
-          ],
-        ));
-      }
-      Err(why) => {
-        say.failure(&why);
-        outcome.fail("restore", &database.name, why);
-      }
-    }
+  if !restorable.is_empty() {
+    restore_databases(&restorable, &dir, say, &mut outcome);
   }
 
   if let Some(data) = manifest.data.as_ref().filter(|data| whole.contains(&data.file)) {
@@ -266,4 +223,55 @@ pub fn drill(plan: &Plan, now: DateTime<Local>, say: Say<'_>) -> Outcome {
     &[("failed", &outcome.failed.len()), ("seconds", &seconds_since(started))],
   ));
   outcome
+}
+
+// Each dump restored on a server started for the drill, which is stopped as this returns.
+fn restore_databases(databases: &[&DatabaseEntry], dir: &Path, say: Say<'_>, outcome: &mut Outcome) {
+  let words = &BACKUP.words;
+  let started = tokio::runtime::Builder::new_current_thread()
+    .enable_all()
+    .build()
+    .map_err(|why| why.to_string())
+    .and_then(|runtime| DrillServer::start(dir).map(|server| (runtime, server)));
+  let (runtime, server) = match started {
+    Ok(started) => started,
+    Err(why) => {
+      say.failure(&why);
+      outcome.fail("server", &dir.display().to_string(), why);
+      return;
+    }
+  };
+
+  for (index, database) in databases.iter().enumerate() {
+    let restoring = Instant::now();
+    let restored_as = format!("{}_{index}", BACKUP.names.drill);
+
+    match runtime.block_on(restore_and_count(&server, &restored_as, &dir.join(&database.file))) {
+      Ok(restored) => {
+        if let Some(complaint) = restored.complaint {
+          say.failure(&complaint);
+          outcome.fail("restore", &database.name, complaint);
+        }
+
+        for line in differences(&database.name, &database.tables, &restored.tables) {
+          say.failure(&line);
+          outcome.fail("count", &database.name, line);
+        }
+
+        say.line(&fill_shown(
+          &words.drill_database,
+          &[
+            ("database", &database.name),
+            ("tables", &restored.tables.len()),
+            ("rows", &restored.tables.values().sum::<i64>()),
+            ("seconds", &seconds_since(restoring)),
+          ],
+        ));
+      }
+      Err(why) => {
+        say.failure(&why);
+        outcome.fail("restore", &database.name, why);
+      }
+    }
+  }
 }

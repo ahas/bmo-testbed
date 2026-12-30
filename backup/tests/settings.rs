@@ -77,7 +77,7 @@ fn a_tilde_stands_for_the_home_directory() {
 }
 
 #[test]
-fn a_plan_dumps_what_its_globs_name_and_never_the_drills_own() {
+fn a_plan_dumps_what_its_globs_name() {
   let ground = Ground::new();
   let plan = ground.plan(&ground.settings(
     "folders = []\ndatabases = [\"app\", \"app_*\"]\nexclude_databases = [\"app_test*\", \"app_*[0-9]\"]",
@@ -88,7 +88,6 @@ fn a_plan_dumps_what_its_globs_name_and_never_the_drills_own() {
   assert!(!plan.dumps("app_test"));
   assert!(!plan.dumps("app_copy_1234"));
   assert!(!plan.dumps("other"));
-  assert!(!plan.dumps(&format!("{}app", BACKUP.names.drill_database)));
 }
 
 #[test]

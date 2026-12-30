@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use bmo_testbed_backup::dump::{address_in, drop_scratch};
+use bmo_testbed_backup::dump::address_in;
 use bmo_testbed_backup::settings::{Plan, Settings};
 use bmo_testbed_suite::test_server::{test_postgres, test_server_up};
 use sqlx::postgres::PgConnection;
@@ -40,7 +40,7 @@ fn block_on<T>(work: impl Future<Output = T>) -> T {
 }
 
 /// A blank database of the test's own, dropped when the guard goes. Its name is one the suite's sweep
-/// takes once the process in it is gone, and none the drill's.
+/// takes once the process in it is gone.
 pub struct Database {
   name: String,
 }
@@ -69,10 +69,17 @@ impl Database {
   }
 }
 
+async fn drop_database(name: &str) -> Result<(), sqlx::Error> {
+  let mut admin = PgConnection::connect(&server()).await?;
+
+  admin.execute(format!("DROP DATABASE \"{name}\" WITH (FORCE)").as_str()).await?;
+  admin.close().await
+}
+
 impl Drop for Database {
   // A database that still stands fails its test; a second panic in a failing one would abort the binary.
   fn drop(&mut self) {
-    if let Err(why) = block_on(drop_scratch(&server(), &self.name)) {
+    if let Err(why) = block_on(drop_database(&self.name)) {
       if std::thread::panicking() {
         eprintln!("{why}");
       } else {
@@ -106,6 +113,18 @@ case "$1 $2" in
   "s3 rm") rm -f "$root/${3#s3://}" ;;
   *) echo "unknown: $*" >&2; exit 2 ;;
 esac
+"#;
+
+// The bucket's stand-in, failing the first fetch of each object and passing every other call on.
+const FLAKY: &str = r#"#!/bin/sh
+for one; do
+  case "$one" in s3://*) object=$one ;; *) [ -n "$object" ] && fetching=1 ;; esac
+done
+if [ -n "$fetching" ]; then
+  mark='@ROOT@'/failed-fetches/$(echo "$object" | tr '/:' '__')
+  [ -e "$mark" ] || { : > "$mark"; echo "connection reset" >&2; exit 1; }
+fi
+exec '@ROOT@'/bin/aws-whole "$@"
 "#;
 
 // The rclone words the store uses, answered over a folder: `remote:` the folder itself.
@@ -203,6 +222,16 @@ impl Ground {
     let settings: Settings = toml::from_str(text).unwrap();
 
     Plan::of(settings, self.dir.path()).unwrap_or_else(|why| panic!("{why}"))
+  }
+
+  /// The bucket's stand-in put behind one that fails the first fetch of each object, marked under
+  /// `failed-fetches`.
+  pub fn fail_first_fetches(&self) {
+    let bin = self.path("bin");
+
+    std::fs::create_dir_all(self.path("failed-fetches")).unwrap();
+    std::fs::rename(bin.join("aws"), bin.join("aws-whole")).unwrap();
+    program(&bin, "aws", FLAKY, self.dir.path());
   }
 
   /// The objects standing in the stand-in bucket, by key.

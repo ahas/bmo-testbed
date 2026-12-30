@@ -1,6 +1,7 @@
 //! The data backup's own numbers, names and words (docs/backup.md), read through core's policy loader from
 //! `policy/data-backup.toml`, each line with the `{name}` marks its file names.
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use serde::Deserialize;
@@ -22,7 +23,7 @@ pub struct Defaults {
   pub rclone_command: String,
 }
 
-/// The names the backup's own files, keys and databases go by.
+/// The names the backup's own files, keys and the drill's server go by.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Names {
@@ -32,7 +33,6 @@ pub struct Names {
   pub dump_suffix: String,
   pub archive_suffix: String,
   pub large_files: String,
-  pub drill_database: String,
   pub hourly: String,
   pub daily: String,
   pub media: String,
@@ -40,6 +40,10 @@ pub struct Names {
   pub next: String,
   pub latest: String,
   pub drill: String,
+  pub drill_server: String,
+  pub drill_socket: String,
+  pub drill_log: String,
+  pub drill_user: String,
 }
 
 /// The numbers the dump, the pack and the restore run by.
@@ -50,8 +54,9 @@ pub struct Numbers {
   pub pack_level: u32,
   pub dump_compress: String,
   pub restore_jobs: u32,
-  pub drop_tries: u32,
-  pub drop_pause_milliseconds: u64,
+  pub download_tries: u32,
+  pub server_port: u16,
+  pub server_start_poll_milliseconds: u64,
   pub quoted_chars: usize,
 }
 
@@ -92,7 +97,6 @@ pub struct Words {
   pub count_mismatch: String,
   pub restore_complained: String,
   pub table_missing: String,
-  pub not_dropped: String,
   pub table_extra: String,
   pub entries_mismatch: String,
   pub unstarted: String,
@@ -110,6 +114,8 @@ pub struct BackupPolicy {
   pub defaults: Defaults,
   pub names: Names,
   pub numbers: Numbers,
+  /// The settings the drill's own server runs with, by name.
+  pub server_settings: BTreeMap<String, String>,
   pub words: Words,
 }
 

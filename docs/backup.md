@@ -28,7 +28,7 @@
 | Releases | The newest release archives of each declared release folder | Every hour, where a new one stands | `<prefix>/deploy/<folder>/<archive>` |
 
 - **The databases** are every database on the server whose name one of `databases` matches and none of
-  `exclude_databases` does, and never one of the drill's own scratch databases. Each is dumped by
+  `exclude_databases` does. Each is dumped by
   `pg_dump` in custom format, compressed as the policy says, through the server's address with its own
   name in place of the listing database's, or through the address the file `address_files` names for it
   holds, where a database is reached as a role of its own.
@@ -89,7 +89,7 @@
   - `daily/<date>/…` whose date is `daily_days` days before today or older;
   - `deploy/<folder>/<archive>` past each folder's newest `releases_kept`;
   - `media/<name>.tar.zst` whose name no media set declares any more, `large-files` aside.
-- **Locally,** `<staging>/next/` left by a run cut off, the drill's downloads, and each media archive once
+- **Locally,** `<staging>/next/` left by a run cut off, the drill's folder, and each media archive once
   sent; never anything under the declared root. Every local removal goes through the deployment's guarded
   removal (`docs/deploy.md`, 「What it refuses」), the root standing as the data root it guards.
 - **`backup prune`** runs the rotation alone; **`--dry-run`** says what it would remove and removes
@@ -101,14 +101,15 @@
   1. Every destination's hourly manifests are read; the newest wins, from the first destination in the
      settings' order holding it. One older than `drill_max_age_hours` fails the drill.
   2. Its files are downloaded into `<staging>/drill/`, and each held to the manifest's size and SHA-256.
-  3. Each dump is restored by `pg_restore` into a scratch database of the drill's own on the declared
-     server, every table's rows counted and held to the manifest's counts, and the scratch database
-     dropped, whatever came of it. The drop asks the server to stop its own maintenance on the database
-     rather than end it by force, which a role that is no superuser may not, and is asked again a few
-     times; one still standing fails the drill.
-  The drill first drops every scratch database of its own a drill no longer running left behind.
+     A download that fails, a manifest's too, is tried again, as often as the policy says.
+  3. A PostgreSQL server of the drill's own is made and started in `<staging>/drill/` by the installed
+     PostgreSQL's programs, those `pg_config` names. It answers on a socket in that folder alone, runs
+     with the policy's settings, which make nothing durable, and takes nothing from the declared server.
+     Each dump is restored there by that PostgreSQL's `pg_restore`, every table's rows counted and held
+     to the manifest's counts, and the restored database dropped before the next. The server stops with
+     the drill.
   4. The data archive is read through whole, and its entries held to the manifest's count.
-  5. The downloads are removed.
+  5. The downloads are removed, the server's cluster with them.
 - **It ends 0 where everything matched,** and 1 otherwise with a `restore-drill-failed` event naming each
   mismatch by database, table and the two counts, never a row.
 
@@ -143,7 +144,7 @@ key the testbed does not know refuses the run.
 | `large_file_bytes` | 67108864 | A file over this goes to the weekly `large-files` archive instead of the hourly one |
 | `databases` | none, required | Globs of the database names to dump |
 | `exclude_databases` | none | Globs of database names never dumped |
-| `server` | `postgres:///postgres?host=/var/run/postgresql` | The database server, its address with the database to list the others from; the drill restores through it |
+| `server` | `postgres:///postgres?host=/var/run/postgresql` | The database server, its address with the database to list the others from |
 | `address_files` | none | A table from a database's name to a file holding the address it is dumped through, so a role and any password stand in that file and never in the settings |
 | `staging` | `~/.local/state/bmo-testbed/backup` | The local folder snapshots are made in and the newest kept in |
 | `prefix` | `data-backup` | The folder every key at a destination stands under |

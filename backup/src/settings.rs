@@ -301,11 +301,9 @@ impl Plan {
     }
   }
 
-  /// Whether a database is one to dump: a `databases` glob matches it, no `exclude_databases` glob does,
-  /// and it is none of the drill's scratch databases.
+  /// Whether a database is one to dump: a `databases` glob matches it and no `exclude_databases` glob does.
   pub fn dumps(&self, database: &str) -> bool {
     self.databases.iter().any(|one| one.matches(database))
       && !self.exclude_databases.iter().any(|one| one.matches(database))
-      && !database.starts_with(&BACKUP.names.drill_database)
   }
 }

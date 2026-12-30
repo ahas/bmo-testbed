@@ -1,6 +1,6 @@
 //! The databases (docs/backup.md, 「What is backed up」 and 「The restore drill」): those on the server the
 //! plan dumps, each dumped by `pg_dump` from a snapshot its rows are counted in, and a dump restored by
-//! `pg_restore` into a scratch database and counted there.
+//! `pg_restore` into the drill's own server and counted there.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -12,6 +12,7 @@ use sqlx::{Connection as _, Executor as _};
 use crate::destination::quoted;
 use crate::manifest::Tables;
 use crate::policy::BACKUP;
+use crate::server::DrillServer;
 
 /// A server's address with another database in place of its own, everything else as it stands.
 pub fn address_in(address: &str, database: &str) -> Result<String, String> {
@@ -119,91 +120,42 @@ pub async fn dump(address: &str, file: &Path) -> Result<Tables, String> {
   Ok(counted)
 }
 
-/// What a restore came to: the restored database's rows; what `pg_restore` complained of, where it did,
-/// said by how many errors it counted and never by its own lines, which may quote a row; and why the
-/// scratch database still stands, where it does.
+/// What a restore came to: the restored database's rows, and what `pg_restore` complained of, where it
+/// did, said by how many errors it counted and never by its own lines, which may quote a row.
 #[derive(Debug, Default)]
 pub struct Restored {
   pub tables: Tables,
   pub complaint: Option<String>,
-  pub left: Option<String>,
 }
 
-/// A scratch database dropped. The drop is not forced: a forced one must end every session on it, and a
-/// role that is no superuser may not end the server's own maintenance, which a plain drop asks to stop.
-/// It is asked again while that maintenance stops.
-pub async fn drop_scratch(server: &str, scratch: &str) -> Result<(), String> {
-  let numbers = &BACKUP.numbers;
-  let statement = format!("DROP DATABASE IF EXISTS {}", identifier(scratch));
-  let mut last = String::new();
-
-  for _ in 0..numbers.drop_tries.max(1) {
-    let mut admin = connect(server).await?;
-    let dropped = admin.execute(statement.as_str()).await;
-    let _ = admin.close().await;
-
-    match dropped {
-      Ok(_) => return Ok(()),
-      Err(why) => last = why.to_string(),
-    }
-
-    tokio::time::sleep(std::time::Duration::from_millis(numbers.drop_pause_milliseconds)).await;
-  }
-
-  Err(fill_shown(&BACKUP.words.not_dropped, &[("database", &scratch), ("why", &last)]))
-}
-
-/// Every scratch database of the drill's own whose drill is no longer running, dropped; the names of those
-/// that still stand.
-pub async fn sweep_scratch(server: &str) -> Result<Vec<String>, String> {
-  let prefix = &BACKUP.names.drill_database;
-  let names = databases(server).await?;
-  let mut left = Vec::new();
-
-  for name in names {
-    let Some(pid) = name.strip_prefix(prefix.as_str()).and_then(|rest| rest.split('_').next()) else {
-      continue;
-    };
-
-    if std::path::Path::new("/proc").join(pid).exists() {
-      continue;
-    }
-
-    if drop_scratch(server, &name).await.is_err() {
-      left.push(name);
-    }
-  }
-
-  Ok(left)
-}
-
-/// A dump restored into a new scratch database of the given name, its rows counted, and the scratch
-/// database dropped whatever came of it.
-pub async fn restore_and_count(server: &str, scratch: &str, file: &Path) -> Result<Restored, String> {
-  let mut admin = connect(server).await?;
-
-  admin
-    .execute(format!("CREATE DATABASE {} TEMPLATE template0", identifier(scratch)).as_str())
+/// A dump restored into a new database of the given name on the drill's server, its rows counted, and the
+/// database dropped, so the server holds one restored database at a time.
+pub async fn restore_and_count(server: &DrillServer, database: &str, file: &Path) -> Result<Restored, String> {
+  let mut admin = PgConnection::connect_with(&server.database("postgres"))
     .await
     .map_err(|why| why.to_string())?;
 
+  admin
+    .execute(format!("CREATE DATABASE {} TEMPLATE template0", identifier(database)).as_str())
+    .await
+    .map_err(|why| why.to_string())?;
+
+  let restored = restore_into(server, database, file).await;
+  // A drop that fails costs disk alone: the whole server is thrown away after the last dump.
+  let _ = admin
+    .execute(format!("DROP DATABASE {} WITH (FORCE)", identifier(database)).as_str())
+    .await;
   let _ = admin.close().await;
 
-  let restored = restore_into(server, scratch, file).await;
-  let dropped = drop_scratch(server, scratch).await;
-
-  restored.map(|restored| Restored {
-    left: dropped.err(),
-    ..restored
-  })
+  restored
 }
 
-async fn restore_into(server: &str, scratch: &str, file: &Path) -> Result<Restored, String> {
-  let address = address_in(server, scratch)?;
-  let done = tokio::process::Command::new("pg_restore")
+async fn restore_into(server: &DrillServer, database: &str, file: &Path) -> Result<Restored, String> {
+  let mut command = tokio::process::Command::from(server.client("pg_restore"));
+  let done = command
     .args(["--no-owner", "--no-privileges"])
     .arg(format!("--jobs={}", BACKUP.numbers.restore_jobs))
-    .arg(format!("--dbname={address}"))
+    .arg(format!("--dbname={database}"))
     .arg(file)
     .stdin(Stdio::null())
     .stdout(Stdio::null())
@@ -222,13 +174,14 @@ async fn restore_into(server: &str, scratch: &str, file: &Path) -> Result<Restor
       &[("code", &done.status.code().unwrap_or(-1)), ("errors", &errors)],
     )
   });
-  let mut connection = connect(&address).await?;
+  let mut connection = PgConnection::connect_with(&server.database(database))
+    .await
+    .map_err(|why| why.to_string())?;
   let tables = count_tables(&mut connection).await;
   let _ = connection.close().await;
 
   Ok(Restored {
     tables: tables?,
     complaint,
-    left: None,
   })
 }

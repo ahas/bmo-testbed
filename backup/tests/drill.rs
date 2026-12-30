@@ -5,12 +5,12 @@
 use bmo_testbed_backup::drill::drill;
 use bmo_testbed_backup::manifest::Manifest;
 use bmo_testbed_backup::outcome::Voice;
+use bmo_testbed_backup::pack::digest;
 use bmo_testbed_backup::policy::BACKUP;
+use bmo_testbed_backup::settings::Plan;
 use bmo_testbed_backup::snapshot::{slot_of, snapshot};
-use sqlx::Connection as _;
-use sqlx::postgres::PgConnection;
 
-use crate::stand::{Database, Ground, server, statements};
+use crate::stand::{Database, Ground, server};
 
 // A database of the test's own, with rows in two schemas; dropped when the guard goes.
 fn source() -> Database {
@@ -108,21 +108,8 @@ fn a_snapshot_is_sent_whole_and_the_drill_restores_every_count() {
       .contains("public.notes restored 25 rows where the dump counted 24")
   );
 
-  // The drill leaves no scratch database behind.
-  let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-  let left: Vec<String> = runtime.block_on(async {
-    let mut admin = PgConnection::connect(&server()).await.unwrap();
-    let left = sqlx::query_scalar("SELECT datname::text FROM pg_database WHERE datname LIKE $1")
-      .bind(format!("{}{}\\_%", BACKUP.names.drill_database.replace('_', "\\_"), std::process::id()))
-      .fetch_all(&mut admin)
-      .await
-      .unwrap();
-
-    admin.close().await.unwrap();
-    left
-  });
-
-  assert!(left.is_empty(), "{left:?}");
+  // Neither run leaves the drill's folder, its server's cluster with it.
+  assert!(!ground.path("staging").join(&BACKUP.names.drill).exists());
 }
 
 // A voice keeping the lines it is told and the failures apart.
@@ -155,19 +142,64 @@ fn a_drill_with_no_snapshot_anywhere_fails_and_says_it_as_a_failure() {
   assert!(!heard.lines.contains(&BACKUP.words.no_snapshot), "{:?}", heard.lines);
 }
 
+// A ground whose snapshot of a database of its own stands at both destinations, and its plan.
+fn snapshotted() -> (Database, Ground, Plan) {
+  let source = source();
+  let ground = Ground::new();
+  let plan = ground.plan(&ground.settings(&format!(
+    "folders = []\ndatabases = [\"{}\"]\nserver = \"{}\"",
+    source.name(),
+    server()
+  )));
+  let outcome = snapshot(&plan, chrono::Local::now(), &mut |_: &str| {});
+
+  assert!(outcome.passed(), "{:?}", outcome.failed);
+  (source, ground, plan)
+}
+
 #[test]
-fn a_scratch_database_a_gone_drill_left_is_swept() {
-  let left = format!("{}999999999_0", BACKUP.names.drill_database);
-  let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+fn a_drill_needs_nothing_of_the_server_the_snapshot_was_taken_from() {
+  let (_source, ground, mut plan) = snapshotted();
 
-  runtime.block_on(statements(
-    &server(),
-    &[&format!("DROP DATABASE IF EXISTS \"{left}\""), &format!("CREATE DATABASE \"{left}\"")],
-  ));
+  plan.server = "postgres:///postgres?host=/nowhere".to_owned();
 
-  let standing = runtime.block_on(bmo_testbed_backup::dump::sweep_scratch(&server())).unwrap();
-  let names = runtime.block_on(bmo_testbed_backup::dump::databases(&server())).unwrap();
+  let outcome = drill(&plan, chrono::Local::now(), &mut |_: &str| {});
 
-  assert!(standing.is_empty(), "{standing:?}");
-  assert!(!names.contains(&left), "{left} still stands");
+  assert!(outcome.passed(), "{:?}", outcome.failed);
+  assert!(!ground.path("staging").join(&BACKUP.names.drill).exists());
+}
+
+#[test]
+fn a_dump_that_does_not_restore_fails_the_drill_and_leaves_nothing() {
+  let (source, ground, plan) = snapshotted();
+  let slot = slot_of(chrono::Local::now(), plan.hourly_slots);
+  let held = ground.path("s3/bucket").join(format!("data-backup/hourly/{slot}"));
+  let dump = format!("{}{}", source.name(), BACKUP.names.dump_suffix);
+  let mut manifest = manifest_at(held.join(&BACKUP.names.manifest));
+
+  // Garbage the manifest vouches for, so it downloads whole and fails only at the restore.
+  std::fs::write(held.join(&dump), "not a dump").unwrap();
+
+  let listed = manifest.files.iter_mut().find(|file| file.name == dump).unwrap();
+
+  (listed.size, listed.sha256) = digest(&held.join(&dump)).unwrap();
+  std::fs::write(held.join(&BACKUP.names.manifest), serde_json::to_string(&manifest).unwrap()).unwrap();
+
+  let outcome = drill(&plan, chrono::Local::now(), &mut |_: &str| {});
+
+  assert!(outcome.failed.iter().any(|failed| failed.step == "restore"), "{:?}", outcome.failed);
+  assert!(!ground.path("staging").join(&BACKUP.names.drill).exists());
+}
+
+#[test]
+fn a_download_that_fails_once_is_tried_again() {
+  let (_source, ground, plan) = snapshotted();
+
+  // From here the first fetch of each object from the bucket fails.
+  ground.fail_first_fetches();
+
+  let outcome = drill(&plan, chrono::Local::now(), &mut |_: &str| {});
+
+  assert!(outcome.passed(), "{:?}", outcome.failed);
+  assert!(ground.path("failed-fetches").read_dir().unwrap().count() > 1);
 }

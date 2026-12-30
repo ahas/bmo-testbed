@@ -17,7 +17,7 @@ room_floor_bytes = 10737418240
 s3_command = "aws"
 rclone_command = "rclone"
 
-# The names the backup's own files, keys and scratch databases go by.
+# The names the backup's own files, keys and the drill's own server go by.
 [names]
 settings_file = "backup.toml"
 manifest = "manifest.json"
@@ -25,9 +25,6 @@ data_archive = "data.tar.zst"
 dump_suffix = ".pgdump"
 archive_suffix = ".tar.zst"
 large_files = "large-files"
-# What the drill's scratch databases' names begin with, ahead of its process and the dump's ordinal; no
-# snapshot ever dumps one.
-drill_database = "testbed_drill_"
 # The sets' folders under the prefix.
 hourly = "hourly"
 daily = "daily"
@@ -37,6 +34,11 @@ releases = "deploy"
 next = "next"
 latest = "latest"
 drill = "drill"
+# In the drill's folder: its server's cluster, socket folder and log, and the one role on that server.
+drill_server = "server"
+drill_socket = "socket"
+drill_log = "server.log"
+drill_user = "drill"
 
 [numbers]
 manifest_version = 1
@@ -45,13 +47,26 @@ pack_level = 3
 # pg_dump's compression of a custom-format dump.
 dump_compress = "zstd:1"
 # How many jobs pg_restore restores a dump with.
-restore_jobs = 4
-# How often a scratch database's drop is asked, and how long apart, while the server's maintenance on
-# the restored database stops.
-drop_tries = 15
-drop_pause_milliseconds = 2000
+restore_jobs = 2
+# How often one download is tried before it fails.
+download_tries = 3
+# The port in the name of the drill server's socket, and how often it is asked whether it answers yet.
+server_port = 5432
+server_start_poll_milliseconds = 100
 # How much of what a command said a line quotes.
 quoted_chars = 300
+
+# The settings of the drill's own server, whose cluster is thrown away after the run: nothing is made
+# durable and no standby is fed.
+[server_settings]
+fsync = "off"
+synchronous_commit = "off"
+full_page_writes = "off"
+autovacuum = "off"
+wal_level = "minimal"
+max_wal_senders = "0"
+shared_buffers = "512MB"
+maintenance_work_mem = "256MB"
 
 # What the verb says: {path} and {why} where the settings do not read, {destination}, {key}, {bytes} and
 # {seconds} what was sent where, {database}, {tables} and {rows} a dump or a restore, {count}, {failed} and
@@ -92,7 +107,6 @@ not_listed = "{key} is not listed after it was sent"
 count_mismatch = "{database}: {table} restored {restored} rows where the dump counted {expected}"
 restore_complained = "pg_restore exited {code} with {errors} error line(s); restore the dump by hand to read them"
 table_missing = "{database}: {table} did not restore"
-not_dropped = "the scratch database {database} could not be dropped: {why}"
 table_extra = "{database}: {table} restored but the dump counted no such table"
 entries_mismatch = "{file} holds {read} entries where the manifest says {expected}"
 unstarted = "{what} could not be started: {why}"

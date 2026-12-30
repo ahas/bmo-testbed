@@ -11,5 +11,6 @@ pub mod outcome;
 pub mod pack;
 pub mod policy;
 pub mod rotation;
+pub mod server;
 pub mod settings;
 pub mod snapshot;
