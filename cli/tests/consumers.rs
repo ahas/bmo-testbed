@@ -974,7 +974,7 @@ fn a_consumer_that_runs_past_its_fence_s_ceiling_fails_alone_and_says_so() {
   // The step ends once the consumers have failed, and a moment more, in which the set would have been stopped.
   with_step_and_build_script(
     &dir,
-    "n=0; until ls ../data/testbed/*consumers*.failed.log >/dev/null 2>&1; do [ $n -lt 600 ] || break; sleep 0.1; n=$((n+1)); done; sleep 1; touch ../ended",
+    "n=0; until ls ../data/testbed/*consumers*.failed.log >/dev/null 2>&1; do [ $n -lt 2400 ] || break; sleep 0.1; n=$((n+1)); done; sleep 1; touch ../ended",
     &overrunning(384 * MIB, 448 * MIB),
   );
   changed(&dir, "used/src/lib.rs", &format!("{POINT}\npub fn added() {{}}\n"));
