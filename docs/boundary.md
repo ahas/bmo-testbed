@@ -871,7 +871,7 @@ bmo-testbed imports [<file…>] [--fix]
 ### `cargo`
 
 ```
-bmo-testbed cargo <cargo arguments…>
+bmo-testbed cargo [--compile-only] <cargo arguments…>
 ```
 
 - Runs Cargo in the checkout's own directory under the build root, in the wide
@@ -892,10 +892,15 @@ bmo-testbed cargo <cargo arguments…>
   holds them, and puts the lock back as it found it once Cargo ends (`docs/deploy.md`, 「The Cargo build
   directory」).
 - Placed first where the machine's placement sends it elsewhere (「Placement」) when its subcommand is
-  `test`, `check` or `clippy`, it holds no `--no-run` and no word names what only this machine holds
-  (「Placement」), and it was
+  `test`, `check` or `clippy` with no `--no-run`, or the caller gave `--compile-only`, no word names what
+  only this machine holds (「Placement」), and it was
   started outside a held turn, a deployment's or a whole run's unit and a placed machine: it then runs as
   the `cargo` verb of the testbed there, and its output and exit code are that run's.
+- `--compile-only`, before the Cargo command, says nothing the build writes is read on this machine. It
+  is taken on `check`, `clippy`, `build`, `doc`, and on `test`, `bench` and `nextest` with `--no-run`
+  before any `--`; on any other command nothing runs, a line says why and the verb exits 2. It is not
+  handed to Cargo or to the testbed the run goes to. Where no other place takes the run it runs here, and
+  a command without it keeps the files it builds here.
 - Given a toolchain with a leading `+` and a subcommand whose program that toolchain may be installed
   without, `fmt`'s rustfmt, first gives the toolchain that component where the machine's rustup lacks it
   (`docs/testbed.md`, 「Languages」), saying so on its standard error.
@@ -1887,8 +1892,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   seat is free with nobody waiting for one, this machine is not loaded and the run is no deployment's. The
   order is not asked. A `suite` and a change check follow the order whatever their records say.
 - **The runs that can be placed** are a `run`, a `suite`, the change check and the Cargo verb's `test`,
-  `check` and `clippy` (`docs/testbed.md`, 「A run on another machine」, which also names the runs that
-  stay here and why). The consumer check of a change check moves to a placed machine the settings name
+  `check` and `clippy` and any command given `--compile-only` (`docs/testbed.md`, 「A run on another
+  machine」, which also names the runs that stay here and why). The consumer check of a change check moves to a placed machine the settings name
   where their order names this machine too, and never to an endpoint (`docs/checks.md`, 「The consumer check」).
 - **The settings put the machines in order** (「The placed machine」, `order`): each placed machine and this
   machine, `local`. A run goes to the first in the order that takes a run now, a seat of its lane free, nobody

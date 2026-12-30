@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::fence::LiveFence;
-use bmo_testbed_core::languages::{cargo_compiles, cargo_placeable};
+use bmo_testbed_core::languages::{cargo_compile_only, cargo_compiles, cargo_placeable};
 use bmo_testbed_core::leftovers;
 use bmo_testbed_core::placement::{PlaceAsk, kept_by_caller, runs_here};
 use bmo_testbed_core::policy::fill_marks;
@@ -52,10 +52,16 @@ use crate::placement_of;
 use crate::said::Said;
 use crate::words::{BINARY, PruneArgs};
 
-/// `cargo`: Cargo's own code, 75 where the turn did not come. A command that tests, checks or lints is placed
-/// first where the machine's placement sends it elsewhere (docs/testbed.md, 「A run on another machine」), and
-/// runs there as this same verb of that machine's testbed.
-pub fn cargo(words: &[String]) -> u8 {
+/// `cargo`: Cargo's own code, 75 where the turn did not come. A command that tests, checks or lints, or one its
+/// caller marked `--compile-only`, is placed first where the machine's placement sends it elsewhere
+/// (docs/testbed.md, 「A run on another machine」), and runs there as this same verb of that machine's testbed.
+/// 2, nothing run, where the mark stands on a command whose product is more than its diagnostics.
+pub fn cargo(words: &[String], compile_only: bool) -> u8 {
+  if compile_only && !cargo_compile_only(words) {
+    eprintln!("{}", LANES.placed.compile_only_refused);
+    return REFUSED_EXIT_CODE;
+  }
+
   fence_run(&mut LiveFence);
 
   let here = std::env::current_dir().unwrap_or_default();
@@ -67,7 +73,7 @@ pub fn cargo(words: &[String]) -> u8 {
     if cargo_compiles(words) {
       placement_of(&env, &root).say_stays(&LANES.placed.stays_caller);
     }
-  } else if cargo_placeable(words) && !runs_here(&env) {
+  } else if (compile_only || cargo_placeable(words)) && !runs_here(&env) {
     let command: Vec<String> = [BINARY.to_owned(), "cargo".to_owned()]
       .into_iter()
       .chain(words.iter().cloned())

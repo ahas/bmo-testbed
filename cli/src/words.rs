@@ -832,10 +832,17 @@ pub struct ImportsArgs {
 
 /// Cargo's own words, every one of them handed on, but `prune`, which is the testbed's own removal.
 #[derive(Debug, Args)]
-#[command(subcommand_negates_reqs = true, disable_help_subcommand = true)]
+#[command(
+  subcommand_negates_reqs = true,
+  disable_help_subcommand = true,
+  args_conflicts_with_subcommands = true
+)]
 pub struct CargoArgs {
   #[command(subcommand)]
   pub word: Option<CargoWord>,
+  /// The caller reads nothing the build writes, so it may run on another machine.
+  #[arg(long)]
+  pub compile_only: bool,
   #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
   pub words: Vec<String>,
 }

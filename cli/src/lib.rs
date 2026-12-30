@@ -673,7 +673,7 @@ fn run_test(args: TestArgs) -> u8 {
 fn run_cargo(args: CargoArgs) -> u8 {
   match args.word {
     Some(CargoWord::Prune(args)) => cargo::prune(&args),
-    None => cargo::cargo(&args.words),
+    None => cargo::cargo(&args.words, args.compile_only),
   }
 }
 

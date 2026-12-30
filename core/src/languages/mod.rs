@@ -21,8 +21,8 @@ mod node;
 pub use browser::Browser;
 pub use bun::Bun;
 pub use cargo::{
-  Cargo, built_as as cargo_built_as, compiles as cargo_compiles, named_component as cargo_named_component,
-  placeable as cargo_placeable,
+  Cargo, built_as as cargo_built_as, compile_only as cargo_compile_only, compiles as cargo_compiles,
+  named_component as cargo_named_component, placeable as cargo_placeable,
 };
 pub use node::{Node, ScriptCall, package_script as node_package_script};
 

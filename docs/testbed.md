@@ -589,7 +589,7 @@ flowchart TD
   already: a placed machine that does not answer or cannot be made ready leaves it there.
 - **What can be placed:** a `run` of a heavy command holding no front-end build, in either lane, a Bun
   test, a type check, a package script or a browser test among them; a whole run of the suite; the consumer
-  check of a change; `test`, `check` and `clippy`
+  check of a change; `test`, `check` and `clippy`, and a command given `--compile-only`,
   through `bmo-testbed cargo`, which run there as the same verb of that machine's testbed; and the change
   check, `bmo-testbed check` with no part named, which, where its heavy steps do not move, is placed
   whole and runs there as that machine's
@@ -627,7 +627,7 @@ flowchart TD
     ignores in its checkout, or one inside such a folder, since the bench would not hold the folder the
     command runs in;
   - a Cargo verb whose output this machine reads afterwards: a build, a run or any other subcommand that
-    is not `test`, `check` or `clippy`, and a `--no-run`;
+    is not `test`, `check` or `clippy`, and a `--no-run`, unless the caller gave `--compile-only`;
   - a Cargo command or a step naming what only this machine holds: a path outside its checkout, or a
     file of it that git ignores, written as an absolute path. A path into the checkout is written there as
     the bench's own (`docs/boundary.md`, 「Placement」);

@@ -6,8 +6,8 @@ use std::path::Path;
 
 use bmo_testbed_core::languages::{
   AtOnce, Browser, Bun, Cargo, FrontEnd, LANGUAGES, Language, NamedTests, Node, PLAIN, Tally, TestClock,
-  TestProgress, cargo_named_component, cargo_placeable, failures_of_log, language_for, limit_variables,
-  named_tests_of, program_words, run_folder, tally_of_log, test_run_of, timed_command_of,
+  TestProgress, cargo_compile_only, cargo_named_component, cargo_placeable, failures_of_log, language_for,
+  limit_variables, named_tests_of, program_words, run_folder, tally_of_log, test_run_of, timed_command_of,
 };
 use bmo_testbed_core::policy::lanes::LANES;
 
@@ -574,6 +574,34 @@ fn a_cargo_command_whose_product_is_read_here_stays() {
     &[],
   ] {
     assert!(!cargo_placeable(&words(line)), "{line:?}");
+  }
+}
+
+#[test]
+fn compile_only_is_taken_where_the_diagnostics_are_the_whole_product() {
+  for line in [
+    &["check"][..],
+    &["+stable", "clippy", "--", "-D", "warnings"],
+    &["--locked", "build", "--release"],
+    &["d"],
+    &["test", "-p", "core", "--no-run"],
+    &["bench", "--no-run"],
+    &["nextest", "run", "--no-run"],
+  ] {
+    assert!(cargo_compile_only(&words(line)), "{line:?}");
+  }
+
+  for line in [
+    &["test"][..],
+    &["test", "--", "--no-run"],
+    &["bench"],
+    &["nextest", "run"],
+    &["run", "--bin", "tool"],
+    &["fmt"],
+    &["prune"],
+    &[],
+  ] {
+    assert!(!cargo_compile_only(&words(line)), "{line:?}");
   }
 }
 

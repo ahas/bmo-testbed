@@ -278,13 +278,18 @@ relative within its workspace package and by the package's name from another (do
 Where several files end that way, or none, it chooses none and names them. Without --fix it only
 says, and exits 1 while anything is left; --fix writes every rewrite or none."""
 cargo = """
-usage: {verb} cargo <cargo arguments…>
+usage: {verb} cargo [--compile-only] <cargo arguments…>
 
 Runs Cargo over the Rust workspace of the checkout it is run in, through the build directory every
 checkout shares with this checkout's own crates apart in it. A command that compiles waits its
 turn behind the other heavy commands on this machine, runs again where the kernel killed it for
 want of memory, and once it has passed removes what this checkout's earlier build of its shape
-left. Exits with Cargo's own code, 75 where the turn did not come."""
+left. Exits with Cargo's own code, 75 where the turn did not come.
+
+A command that tests, checks or lints may run on another machine. --compile-only, before the
+Cargo command, says nothing the build writes is read here, so check, clippy, build, doc and a
+test, bench or nextest with --no-run may go there too; on any other command nothing runs and the
+verb exits 2. A build without it writes its files here."""
 prune = """
 usage: {verb} prune [--when-due] [--dry-run] [--older-than <days>] [--incremental-older-than <hours>]
        {verb} prune --all

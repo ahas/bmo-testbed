@@ -64,6 +64,18 @@ pub fn placeable(args: &[String]) -> bool {
     && !args.iter().any(|word| word == "--no-run")
 }
 
+/// Whether a Cargo command can be run for its diagnostics alone, its built files left unread: what
+/// `cargo --compile-only` accepts. The words after `--` are the built programs' own.
+pub fn compile_only(args: &[String]) -> bool {
+  let no_run = args.iter().take_while(|word| *word != "--").any(|word| word == "--no-run");
+
+  match subcommand(args) {
+    Some("check" | "c" | "clippy" | "build" | "b" | "doc" | "d") => true,
+    Some("test" | "t" | "bench" | "nextest") => no_run,
+    _ => false,
+  }
+}
+
 static PASS: LazyLock<Regex> = LazyLock::new(|| pattern(r"^test result: \w+\. (\d+) passed;"));
 static FAIL: LazyLock<Regex> = LazyLock::new(|| pattern(r"^test result: \w+\. \d+ passed; (\d+) failed;"));
 static SKIP: LazyLock<Regex> =

@@ -1028,6 +1028,70 @@ fn a_command_that_stays_says_why_while_it_waits_and_says_nothing_with_nowhere_to
   assert!(!alone.err.contains(&LANES.placed.stays_build), "{}", alone.err);
 }
 
+// `cargo --compile-only` sends a build whose files nothing here reads, and its diagnostics and exit code come
+// back; the same command without it, or under the caller's own `BMO_TESTBED_PLACED`, builds here.
+#[test]
+fn a_compile_only_build_goes_to_the_placed_machine_and_one_without_the_word_stays() {
+  let far = far_apart("printf '%s\\n' \"$*\" >> \"$BMO_DATA_DIR/lines\"");
+  let both = Both::new(["machine-2", &LANES.placed.here], &far);
+
+  std::fs::create_dir_all(both.repo.join("src")).unwrap();
+  std::fs::write(
+    both.repo.join("Cargo.toml"),
+    "[package]\nname = \"small\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+  )
+  .unwrap();
+  std::fs::write(both.repo.join("src/lib.rs"), "pub fn broken() -> u8 { \"not a number\" }\n").unwrap();
+
+  let run = |words: &[&str], placed: Option<&str>| {
+    let lines = both.dir.join("lines");
+    let _ = std::fs::remove_file(&lines);
+    let args: Vec<&str> = ["cargo"].iter().chain(words).copied().collect();
+    let mut command = testbed(&both.repo, &both.dir, &args);
+
+    command.env("HOME", &both.dir).env_remove(MACHINE_VARIABLE);
+
+    if let Some(value) = placed {
+      command.env("BMO_TESTBED_PLACED", value);
+    }
+
+    let done = ran(with_toolchain(&mut command));
+
+    (done, std::fs::read_to_string(lines).unwrap_or_default())
+  };
+
+  for words in [&["test", "--no-run", "--offline"][..], &["build", "--offline"]] {
+    let marked: Vec<&str> = ["--compile-only"].iter().chain(words).copied().collect();
+    let (done, lines) = run(&marked, None);
+    let sent = format!("bmo-testbed cargo {}\n", words.join(" "));
+
+    assert!(lines.contains(&sent), "{lines}\n{}", done.err);
+    assert!(!lines.contains("--compile-only"), "{lines}");
+    assert_eq!(done.code, 101, "{}\n{}", done.out, done.err);
+    assert!(
+      format!("{}{}", done.out, done.err).contains("error[E0308]"),
+      "{}\n{}",
+      done.out,
+      done.err
+    );
+
+    for (words, placed) in [(words, None), (&marked[..], Some("1"))] {
+      let (done, lines) = run(words, placed);
+
+      assert!(!lines.contains("bmo-testbed cargo"), "{words:?}: {lines}");
+      assert_eq!(done.code, 101, "{}\n{}", done.out, done.err);
+    }
+  }
+
+  for words in [&["--compile-only", "run"][..], &["--compile-only", "prune"]] {
+    let (done, lines) = run(words, None);
+
+    assert_eq!(done.code, 2, "{words:?}: {}\n{}", done.out, done.err);
+    assert!(done.err.contains(&LANES.placed.compile_only_refused), "{words:?}: {}", done.err);
+    assert!(lines.is_empty(), "{lines}");
+  }
+}
+
 // The caller's own `BMO_TESTBED_PLACED` keeps a run here and is said; a run a `placed` verb started, and one
 // inside a held turn, carry it too and say nothing.
 #[test]

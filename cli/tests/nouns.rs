@@ -108,7 +108,9 @@ fn the_compound_nouns_read_as_the_verbs_they_name() {
   }
 
   match read_words(&["cargo", "build", "--release"]) {
-    Verb::Cargo(CargoArgs { word: None, words }) => assert_eq!(words, ["build", "--release"]),
+    Verb::Cargo(CargoArgs {
+      word: None, words, ..
+    }) => assert_eq!(words, ["build", "--release"]),
     other => panic!("{other:?}"),
   }
 
