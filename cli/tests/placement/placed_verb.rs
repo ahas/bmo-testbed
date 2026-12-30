@@ -6,6 +6,7 @@
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Child, Stdio};
+use std::sync::mpsc::RecvTimeoutError;
 use std::thread::JoinHandle;
 
 use bmo_testbed_cli::placement::{Raced, Sending};
@@ -16,6 +17,7 @@ use bmo_testbed_core::turn::{
 };
 
 use super::*;
+use crate::stand::PATIENCE;
 
 // "a caller at the front or standing next here stands the same on the placed machine"
 #[test]
@@ -338,7 +340,12 @@ fn the_placed_verb_keeps_a_working_command_and_says_it_works_over_the_connection
   let dir = std::fs::canonicalize(dir.path()).unwrap();
   let repo = dir.join("repo");
   let done = dir.join("done");
-  let line = format!("sh -c 'while [ ! -e {} ]; do :; done' & wait", done.display());
+  // The spinner gives up with the test's folder, so a failing test leaves none behind.
+  let line = format!(
+    "sh -c 'while [ ! -e {} ] && [ -d {} ]; do :; done' & wait",
+    done.display(),
+    dir.display()
+  );
   let working = LANES.silence.working.split("{seconds}").next().unwrap();
   let working = fill_marks(working, &[("command", &format!("sh -c {line}"))]);
 
@@ -348,9 +355,24 @@ fn the_placed_verb_keeps_a_working_command_and_says_it_works_over_the_connection
     .env(STANDING_VARIABLE, "200")
     .spawn()
     .expect("the binary starts");
-  let mut said = String::new();
+  let errors = BufReader::new(run.stderr.take().unwrap());
+  let (hear, heard) = std::sync::mpsc::channel();
 
-  for heard in BufReader::new(run.stderr.take().unwrap()).lines().map(Result::unwrap) {
+  std::thread::spawn(move || errors.lines().map_while(Result::ok).try_for_each(|line| hear.send(line)));
+
+  let mut said = String::new();
+  let began = std::time::Instant::now();
+
+  loop {
+    let heard = match heard.recv_timeout(PATIENCE.saturating_sub(began.elapsed())) {
+      Ok(heard) => heard,
+      Err(RecvTimeoutError::Disconnected) => break,
+      Err(RecvTimeoutError::Timeout) => {
+        std::fs::write(&done, "").unwrap();
+        finished(run);
+        panic!("waited in vain for the line saying it still works past the limit: {said}");
+      }
+    };
     let seconds = heard.strip_prefix(&working).map(|rest| {
       rest
         .chars()

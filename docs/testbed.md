@@ -329,9 +329,10 @@ flowchart TD
   command it started and every process under it, as the kernel counts each one's time: the time it ran, and
   the time it stood ready to run with no processor free. Where together they came to at least the lane
   policy's share of one processor since the last look, the command is working, so a computing command a
-  crowded machine gives little of a processor is working still. A process waiting on a lock, a socket or a
-  child neither runs nor stands ready, so a waiting command stays silent however many processes stand under
-  it. A command spinning with nothing to show is working by this reading, and runs until a person stops it.
+  crowded machine gives little of a processor is working still. A process blocked on a lock, a socket or a
+  child neither runs nor stands ready, so a blocked command stays silent however many processes stand under
+  it; one that waits by asking again and again stands ready each time it asks, so on a crowded machine it may
+  count as working until the crowding eases. A command spinning with nothing to show is working by this reading, and runs until a person stops it.
 - **Once none of its output has grown and it has not worked for the limit, the command is hung.**
 - **A command under it that is watched in turn speaks for it.** The holder hands its command
   `BMO_TESTBED_HEARD`, a file of its own; a watch under it, such as a suite's over a unit whose output it

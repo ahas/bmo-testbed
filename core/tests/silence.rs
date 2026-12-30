@@ -293,7 +293,8 @@ fn a_waiting_command_on_a_crowded_processor_is_still_ended_as_hung() {
 
   assert!(crowding(&mut crowd), "the processor was not crowded");
   assert_eq!(waited.code(), Some(i32::from(HUNG_EXIT_CODE)), "{:?}", waited.hung);
-  assert!(!process_alive(slept), "what it waited on was ended with it");
+  // Sent its kill, it ends once the crowded processor gives it a turn.
+  until("what it waited on to end", || !process_alive(slept));
 }
 
 // "a command whose output is a terminal or a pipe is not watched": where any stream is not a regular file there
