@@ -594,7 +594,12 @@ fn expression(text: &str, from: usize) -> Option<Expression<'_>> {
 
   names.truncate(held);
 
-  Some(Expression { end, names, called, scoped })
+  Some(Expression {
+    end,
+    names,
+    called,
+    scoped,
+  })
 }
 
 // Whether a name reads as words rather than as random characters.
