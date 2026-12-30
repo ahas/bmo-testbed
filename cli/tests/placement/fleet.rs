@@ -1383,6 +1383,40 @@ fn a_waiting_run_whose_far_side_ends_before_its_turn_is_sent_again() {
   assert_eq!(ran, (Some(7), 0, "machine-2\n".to_owned()));
 }
 
+// The one checkout of `dir` placed as a set marking where it ran.
+fn place_set(
+  dir: &Path,
+  placement: &PlacedMachines,
+  env: &Env,
+  programs: &[String],
+  stop: &Stop,
+) -> Option<u8> {
+  let line = marking(dir);
+  let words =
+    move |_: &[String]| ["run", "--adapter", "plain", "--", "sh", "-c", &line].map(str::to_owned).to_vec();
+  let command = ["check".to_owned()];
+  let checkouts = [dir.join("repo")];
+
+  placement.place_set(&SetAsk {
+    run: PlaceAsk {
+      command: &command,
+      adapter: None,
+      lane: Lane::Wide,
+      programs,
+      cwd: dir.join("repo"),
+      env,
+      turn: Some(&LANES.choice.set_command),
+      invocation: None,
+      begun: None,
+      build: None,
+    },
+    checkouts: &checkouts,
+    words: &words,
+    heard: &|_| {},
+    stop,
+  })
+}
+
 #[test]
 fn a_waiting_set_waits_out_machines_out_of_reach_and_ends_not_run_where_none_ever_takes_it() {
   let (_held, dir) = scene();
@@ -1398,31 +1432,8 @@ fn a_waiting_set_waits_out_machines_out_of_reach_and_ends_not_run_where_none_eve
   waiting_off(&mut placement);
 
   let env = moving_env(&dir);
-  let line = marking(&dir);
-  let words =
-    move |_: &[String]| ["run", "--adapter", "plain", "--", "sh", "-c", &line].map(str::to_owned).to_vec();
-  let command = ["check".to_owned()];
-  let checkouts = [dir.join("repo")];
-  let set = |programs: &[String]| {
-    placement.place_set(&SetAsk {
-      run: PlaceAsk {
-        command: &command,
-        adapter: None,
-        lane: Lane::Wide,
-        programs,
-        cwd: dir.join("repo"),
-        env: &env,
-        turn: Some(&LANES.choice.set_command),
-        invocation: None,
-        begun: None,
-        build: None,
-      },
-      checkouts: &checkouts,
-      words: &words,
-      heard: &|_| {},
-      stop: &Stop::default(),
-    })
-  };
+  let stop = Stop::default();
+  let set = |programs: &[String]| place_set(&dir, &placement, &env, programs, &stop);
   let ran = std::thread::scope(|scope| {
     let freed = Freed(&go);
     let run = scope.spawn(|| set(&[]));
@@ -1435,4 +1446,32 @@ fn a_waiting_set_waits_out_machines_out_of_reach_and_ends_not_run_where_none_eve
 
   assert_eq!(ran, Some(7));
   assert_eq!(set(&["no-such-program-5964".to_owned()]), Some(NOT_RUN_EXIT_CODE));
+}
+
+#[test]
+fn a_set_let_go_while_every_machine_is_full_ends_not_run() {
+  let (_held, dir) = scene();
+  let never = dir.join("never");
+  let mut placement = fleet(&dir, &[Far::Takes, Far::Takes]);
+
+  full_until(&dir, &mut placement, 0, &never);
+  full_until(&dir, &mut placement, 1, &never);
+  waiting_off(&mut placement);
+
+  let env = moving_env(&dir);
+  let stop = Stop::default();
+  let ran = std::thread::scope(|scope| {
+    // Frees the machines however the test ends, so a set that does not let go still ends.
+    let freed = Freed(&never);
+    let run = scope.spawn(|| place_set(&dir, &placement, &env, &[], &stop));
+    let waits = || !read_lane(&env, Lane::Wide).waiting.is_empty();
+
+    until("the set waiting", waits, PATIENCE);
+    stop.raise();
+    until("the set let go", || run.is_finished(), PATIENCE);
+    drop(freed);
+    run.join().unwrap()
+  });
+
+  assert_eq!(ran, Some(NOT_RUN_EXIT_CODE));
 }

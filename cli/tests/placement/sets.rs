@@ -391,6 +391,35 @@ fn a_set_under_both_orders_is_checked_here_and_its_step_moves() {
   }
 }
 
+#[test]
+fn a_set_of_an_order_without_this_machine_is_checked_here_and_its_step_moves() {
+  let both = Both::new(["machine-2", &LANES.placed.runners], &far_apart(""));
+  let file = both.dir.join("env/placement.toml");
+  let text = std::fs::read_to_string(&file).unwrap();
+
+  std::fs::write(&file, format!("{text}[runners]\n")).unwrap();
+  checkout(&both.dir.join("beta"), "testbed = 0\n");
+  std::fs::write(both.repo.join("testbed.toml"), MARKING_STEP).unwrap();
+  git(&both.repo, &["commit", "-q", "-am", "a step"]);
+  std::fs::write(both.repo.join("open.txt"), "changed").unwrap();
+
+  let here = holding(&both.here_lock(), Lane::Wide);
+  let done = ran(
+    testbed(&both.repo, &both.dir, &["check", "--checkout", ".", "--checkout", "../beta"])
+      .env("HOME", &both.dir)
+      .env("BMO_TESTBED_SEATS", "1")
+      .env(MOVE_PACE_VARIABLE, "50"),
+  );
+  let log = done.out.lines().filter_map(|line| line.rsplit_once("log: ")).next_back();
+  let log = log.and_then(|(_, path)| std::fs::read_to_string(path).ok()).unwrap_or_default();
+
+  drop(here);
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(both.ran_lines(), 1, "{}\n{}", done.out, done.err);
+  assert!(log.contains("running on machine-2"), "{log}\n{}", done.out);
+  assert!(done.out.contains("check:"), "{}", done.out);
+}
+
 // "a set let go ends a step that moved"
 #[test]
 fn a_set_let_go_ends_the_step_that_moved() {

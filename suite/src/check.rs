@@ -1856,9 +1856,12 @@ pub fn step_words(step: &CheckStep, name: &str, lane: Lane) -> Vec<String> {
 /// The step `run_step` runs, one that waits for a lane's turn, the test files and a step naming a lane or a
 /// program this machine lacks, run as the `step` verb of the testbed at `testbed`, which waits on the placed
 /// machine too where the order names it.
-pub fn run_step_apart(testbed: &Path, root: &Path, step: &Step, stop: &Stop) -> TimedRun {
-  // A step that names no lane goes apart only for a program this machine lacks, and in the narrow one.
-  let elsewhere = || (!missing_programs(&step.step.programs).is_empty()).then_some(Lane::Narrow);
+pub fn run_step_apart(testbed: &Path, root: &Path, step: &Step, every_step: bool, stop: &Stop) -> TimedRun {
+  // A step that names no lane goes apart, in the narrow one, where every step does, the testbed's own quick
+  // checks excepted, or this machine lacks a program of it.
+  let every_step = every_step && step.step.id != DeployStep::Quick.name();
+  let elsewhere =
+    || (every_step || !missing_programs(&step.step.programs).is_empty()).then_some(Lane::Narrow);
   let lane = if step.tests { Some(Lane::Wide) } else { step.step.lane.or_else(elsewhere) };
   let Some(lane) = lane else { return run_step(root, step, stop) };
   // The names the turns of these steps are asked under here, which their kept figures stand under.

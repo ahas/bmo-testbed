@@ -237,7 +237,9 @@ bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [-
 
 - The testbed's own: one step of a change check that waits for a lane's turn, a test files' step or a step
   naming a lane, started by the check at the checkout's top where its heavy steps may move (「Placement」), and
-  a step naming a program this machine lacks, in the narrow lane where it names none.
+  a step naming a program this machine lacks, in the narrow lane where it names none. Where the order leaves
+  this machine out, every declared step is started so, one naming no lane in the narrow one; the testbed's
+  own quick checks are not.
 - It runs the command in the folder `--dir` names as the check runs a step (`docs/checks.md`, 「The change
   check」): in the turn asked under `--name`, in a fence of its own, watched for silence, and run again after
   an out-of-memory kill where `--retry-out-of-memory` asks. Its output is this verb's, printed once it ends,
@@ -2074,8 +2076,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **Where the order names this machine and placed ones, or leaves this machine out, a change check is not
   placed whole:** it runs here, its
   test files' steps and the steps naming a lane as `step` verbs and its Cargo commands as the Cargo verb, each
-  waiting on all of them on its own. A change check over several checkouts does so where `order` and
-  `combined_order` each name this machine and a placed one; a close's runs so in its benches here (「The close's
+  waiting on all of them on its own; where the order leaves this machine out, every declared step does. The
+  testbed's own quick checks stay here. A change check over several checkouts does so where `order` and
+  `combined_order` each name this machine and another place, and where `order` names `runners` and
+  `combined_order` names them too or `local` alone; a close's runs so in its benches here (「The close's
   benches」).
 - **Otherwise a change check over several checkouts is placed as one set** wherever the settings name a placed
   machine that takes it. It walks `combined_order` (「The placed machine」), whose default is every placed machine
@@ -2084,7 +2088,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   floor turns it away as any run. Where a machine cannot be reached, or its testbed cannot be brought to the
   live release, the set passes on to the rest of `combined_order`, on the line naming the machine, as any placed
   run does. It runs here only where `combined_order` names `local` and the walk comes to it, or where no machine
-  of it takes the set.
+  of it takes the set; where the order leaves this machine out, `last_resort` is `wait` and `combined_order`
+  does not name `local`, such a set waits and is walked again, ending not run where it is let go or no machine
+  of it can ever take it.
 - **A testbed whose settings name no placed machine runs the set here,** in this machine's own turn, as the
   change check over every checkout by its path, the same check a placed machine runs; so does a set kept
   here by a variable or a file (below) where no placed machine is named.

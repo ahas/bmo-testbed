@@ -1190,3 +1190,47 @@ fn a_run_passes_the_machine_away_and_runs_once_on_the_next() {
   assert_eq!(placement.place(&ask), Some(7), "nowhere else is left");
   assert_eq!(std::fs::read_to_string(&marker).unwrap(), "ran\nran\n");
 }
+
+#[test]
+fn an_order_without_this_machine_sends_a_step_naming_no_lane_too() {
+  let both = Both::new(
+    ["machine-2", &LANES.placed.here],
+    &far_apart("printf '%s\\n' \"$*\" >> \"$BMO_DATA_DIR/lines\""),
+  );
+  let marker = both.marker();
+  // Named through a variable: an absolute path outside the checkout would keep the step here.
+  let declared = "testbed = 0\n\n[check]\nquick = [\"dashes\"]\n\n[[check.step]]\nid = \"mark\"\n\
+                  command = \"echo ${BMO_TESTBED_MACHINE:-here} >> \\\"$BMO_DATA_DIR/marker\\\"\"\n";
+
+  std::fs::write(both.repo.join("testbed.toml"), declared).unwrap();
+  git(&both.repo, &["commit", "-q", "-am", "a step"]);
+  std::fs::write(both.repo.join("open.txt"), "changed").unwrap();
+
+  let file = both.dir.join("env/placement.toml");
+  let both_named = std::fs::read_to_string(&file).unwrap();
+  let here_left_out = both_named.replace(
+    &format!("order = [\"machine-2\", \"{}\"]", LANES.placed.here),
+    "order = [\"machine-2\"]\nlast_resort = \"wait\"",
+  );
+
+  assert_ne!(here_left_out, both_named);
+
+  for (settings, ran_on) in [(both_named, "here\n"), (here_left_out, "machine-2\n")] {
+    std::fs::write(&file, settings).unwrap();
+    let _ = std::fs::remove_file(&marker);
+    let done = ran(
+      testbed(&both.repo, &both.dir, &["check"])
+        .env("HOME", &both.dir)
+        .env_remove("BMO_TESTBED_MACHINE"),
+    );
+
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), ran_on, "{}\n{}", done.out, done.err);
+  }
+
+  // The testbed's own quick checks ran, and none of them was sent.
+  let lines = std::fs::read_to_string(both.dir.join("lines")).unwrap_or_default();
+
+  assert!(lines.contains("--name=mark"), "{lines}");
+  assert!(!lines.contains("check quick"), "{lines}");
+}

@@ -120,6 +120,12 @@ pub trait Placement {
     false
   }
 
+  /// Whether a change check's every declared step goes apart, one naming no lane in the narrow one: asked of
+  /// a placement leaving this machine out, where a step kept here would be work this machine is not to do.
+  fn sends_every_step(&self) -> bool {
+    false
+  }
+
   /// Whether a change check over several checkouts is run here with its heavy steps moving, rather than placed
   /// whole.
   fn moves_set(&self) -> bool {

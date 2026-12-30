@@ -394,12 +394,13 @@ impl PlacementSettings {
   }
 
   /// Whether a change check over several checkouts, walking `combined_order`, runs here with each heavy step
-  /// waiting on every place of `order`: both name this machine and another, or the set has this machine alone to
-  /// run on and `order` names the runners, which take its steps one by one.
+  /// waiting on every place of `order`: both name this machine and another, or `order` names the runners, which
+  /// take a set's steps one by one, and the set names them too or has this machine alone to run on.
   pub fn steps_move(order: &[Ordered], combined_order: &[Ordered]) -> bool {
-    Self::names_both(order)
-      && (Self::names_both(combined_order)
-        || (order.contains(&Ordered::Runners) && combined_order == [Ordered::Here]))
+    let runners_take = order.contains(&Ordered::Runners)
+      && (combined_order.contains(&Ordered::Runners) || combined_order == [Ordered::Here]);
+
+    runners_take || (Self::names_both(order) && Self::names_both(combined_order))
   }
 
   /// `order` without the runners: the places a run can be sent to and wait in line at.

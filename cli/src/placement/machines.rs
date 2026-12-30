@@ -83,6 +83,8 @@ struct Waiting {
   asked: Option<i64>,
   said: Option<Instant>,
   line: Option<AwayWait>,
+  // Raised where the set waited for is let go.
+  stop: Stop,
   // The last reason each machine took no run, kept while the run is out of the line.
   places: BTreeMap<usize, PlaceReason>,
 }
@@ -437,7 +439,10 @@ impl PlacedMachines {
   // it ends not run once no machine ever takes it.
   fn walked_set(&self, ask: &SetAsk<'_>) -> Option<u8> {
     let send = |machine: &MachinePlacement, last, _, _| machine.placed_set(ask, last);
-    let mut waiting = Waiting::default();
+    let mut waiting = Waiting {
+      stop: ask.stop.clone(),
+      ..Waiting::default()
+    };
 
     loop {
       let ended = self.walked(&self.combined_order, &ask.run, send, &mut waiting);
@@ -492,6 +497,10 @@ impl PlacedMachines {
     let mut passed: Option<Instant> = None;
 
     loop {
+      if self.waits_off() && given_up(ask.env, &waiting.stop) {
+        return None;
+      }
+
       if waits_unsent && passed.is_some_and(|since| since.elapsed() >= Pace::of(ask.env).rest) {
         left = PlacementSettings::machines_of(order);
         passed = None;
@@ -502,9 +511,7 @@ impl PlacedMachines {
         let every = PlacementSettings::machines_of(order);
         let (_, answers) = self.weighed(&every, ask.env, ask.lane, None, None);
 
-        let nobody_waits = self.waits_off() && given_up(ask.env, &Stop::default());
-
-        if nobody_waits || !answers.values().any(|answer| matches!(answer, Answered::Full(_))) {
+        if !answers.values().any(|answer| matches!(answer, Answered::Full(_))) {
           return None;
         }
 
@@ -530,9 +537,7 @@ impl PlacedMachines {
 
         waiting.heard(&answers);
 
-        let nobody_waits = self.waits_off() && given_up(ask.env, &Stop::default());
-
-        if waits_unsent && none_free(&answers) && !nobody_waits {
+        if waits_unsent && none_free(&answers) {
           waiting.pause(ask, &self.machines);
           continue;
         }
@@ -839,6 +844,10 @@ fn hook(data_root: &Path) -> Hook {
 impl Placement for PlacedMachines {
   fn moves(&self) -> bool {
     PlacementSettings::names_both(&self.order) || self.leaves_here_out()
+  }
+
+  fn sends_every_step(&self) -> bool {
+    self.leaves_here_out()
   }
 
   fn rewrites_paths(&self) -> bool {

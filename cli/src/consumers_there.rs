@@ -293,8 +293,9 @@ fn sent_there(
   }))
 }
 
-/// The check waited for on both machines, whichever has a seat for it first building it. Whatever comes back
-/// from there that is no result of the consumers' has it built here from its beginning.
+/// The check waited for on every machine of the order, whichever has a seat for it first building it. Where what
+/// comes back from there is no result of the consumers', it is built here from its beginning, or ends not run
+/// where the run waits off this machine.
 pub(crate) fn checked_on_both(
   machines: &PlacedMachines,
   ask: &ConsumerAsk<'_>,

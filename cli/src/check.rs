@@ -983,7 +983,9 @@ fn set_here(
   let stops = consumers.as_ref().map(ConsumerRun::stops).unwrap_or_default();
   let passes: Option<HeldPasses> = consumers.is_some().then(HeldPasses::default);
   let placeable = !runs_here(env);
-  let hands = step_hands(placeable, placeable && set_placement_of(env, &roots).moves_set());
+  let place = placeable.then(|| set_placement_of(env, &roots));
+  let moves = place.as_ref().is_some_and(|place| place.moves_set());
+  let hands = step_hands(placeable, moves, place.is_some_and(|place| place.sends_every_step()));
   let checked = run_set(
     &members,
     &log,
@@ -1048,13 +1050,17 @@ fn set_here(
 
 // One step of a change check: where the run may be placed, and its heavy steps may move or this machine lacks a
 // program of the step, as the `step` verb of this binary, which takes one that waits for a lane's turn to the
-// machine that has it; otherwise in this process.
-fn step_hands(placeable: bool, moves: bool) -> impl Fn(&Path, &Step, &Stop) -> TimedRun + Sync {
+// machine that has it; otherwise in this process. `every_step` sends those naming no lane too.
+fn step_hands(
+  placeable: bool,
+  moves: bool,
+  every_step: bool,
+) -> impl Fn(&Path, &Step, &Stop) -> TimedRun + Sync {
   let testbed = placeable.then(running_testbed);
 
   move |root, step, stop| match &testbed {
     Some(testbed) if moves || !missing_programs(&step.step.programs).is_empty() => {
-      run_step_apart(testbed, root, step, stop)
+      run_step_apart(testbed, root, step, every_step, stop)
     }
     _ => run_step(root, step, stop),
   }
@@ -1182,7 +1188,9 @@ fn change(
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
   let env = process_env();
   let placeable = !runs_here(&env);
-  let hands = step_hands(placeable, placeable && placement_of(&env, &repo.root).moves());
+  let place = placeable.then(|| placement_of(&env, &repo.root));
+  let moves = place.as_ref().is_some_and(|place| place.moves());
+  let hands = step_hands(placeable, moves, place.is_some_and(|place| place.sends_every_step()));
   let checked = run_check_saying(
     &repo.root,
     &plan,

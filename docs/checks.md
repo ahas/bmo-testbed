@@ -642,7 +642,8 @@ deployment's gate and the whole suite never fail on a function already on main.
   move:** the test
   files' steps and the steps naming a lane run as `step` verbs (`docs/boundary.md`, 「`step`」), and a Cargo
   command as the Cargo verb, each waiting on all of them on its own, so no machine stands idle while the
-  check's steps queue on another. A check stopped ends a moved step with it.
+  check's steps queue on another. A check stopped ends a moved step with it. Where the order leaves this
+  machine out, the steps naming no lane run as `step` verbs too (`docs/boundary.md`, 「Placement」).
 - **All the output goes to one log,** one per run under the data root's `testbed/` unless `--log` names
   another, named by the checkout and by when the run started, so a later run never writes over the log an
   earlier one named. What it prints, each line as it is made, is a line per step with its outcome and times,
@@ -879,14 +880,17 @@ deployment's gate and the whole suite never fail on a function already on main.
   repository its build reads stand and the whole tree of each, the changed repositories' locks, the shared
   versions its declaration holds it to, the toolchain and the testbed's version. No failure leaves a pass.
   Where every consumer has one, no turn and no folder is taken.
-- **It waits on the placed machines too** where that machine's order names this machine and them and no
+- **It waits on the placed machines too** where that machine's order names them and this machine, or leaves
+  this machine out, and no
   placement endpoint is named (`docs/testbed.md`, 「A run on another machine」), and is built where a seat frees
   first. The whole check moves as one: the consumers are selected anew, their trees sent (`docs/boundary.md`,
   「The placed machine」) and `dependents --build` run there, whose progress lines are said here, whose passes are kept here as they come and whose log is brought
   here. Where what comes back is no result of the consumers', the check is built here from its beginning:
   the machine out of reach, the trees unsent, a testbed there that does not know the words, a broken
   connection, a log that cannot be brought or an answer that does not read. A broken connection first races the
-  check again over the other machines.
+  check again over the other machines. Where the order leaves this machine out and `last_resort` is `wait`, it is not built here: it waits for a
+  placed machine, a sending that does not start there is tried again as to a machine out of reach, and a build
+  there that comes back with no result ends it not run. It is never sent to the runners.
 - **Each consumer's lock is mended first:** path packages and dependency entries follow the manifests, a
   package may enter or leave, and no locked registry or git package moves. One that enters at a newer version
   is taken to a version the changed repositories' locks hold, and what the newer one brought in leaves with

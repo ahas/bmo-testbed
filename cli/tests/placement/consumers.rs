@@ -3,12 +3,13 @@
 
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::queue::queue_tickets;
-use bmo_testbed_core::turn::SEATS_VARIABLE;
+use bmo_testbed_core::turn::{NOT_RUN_EXIT_CODE, SEATS_VARIABLE};
 use bmo_testbed_core::turn_runs::TurnRuns;
 
 use super::order::holding;
 use super::*;
 use crate::consumers::{WIDER, changed, checked, machine, with_step_and_build_script};
+use crate::stand::with_toolchain;
 
 // A pace whose head start outlasts the sending of the trees, for a check the order sends there first: under a
 // shorter one this machine's free seat takes it meanwhile.
@@ -261,6 +262,31 @@ fn a_consumer_check_the_placed_machine_cannot_answer_is_built_here() {
     assert_eq!(done.code, 0, "{first}\n{}\n{}", done.out, done.err);
     assert!(done.out.contains("consumers: ok front"), "{first}\n{}", done.out);
   }
+}
+
+#[test]
+fn a_waiting_consumer_check_whose_result_does_not_come_back_is_not_built_here() {
+  let apart = Apart::new();
+
+  changed(&apart.dir, "used/src/lib.rs", PASSING);
+  let dropping =
+    "case \"$*\" in *--build*) sh -c \"$*\" | grep --line-buffered -v '\"ended\"'; exit 1 ;; esac";
+
+  apart.placed(["machine-2", &LANES.placed.here], 4, dropping);
+
+  let file = apart.dir.join("data/env/placement.toml");
+  let text = std::fs::read_to_string(&file).unwrap();
+  let left_out = text.replace(
+    &format!("order = [\"machine-2\", \"{}\"]", LANES.placed.here),
+    "order = [\"machine-2\"]\nlast_resort = \"wait\"",
+  );
+
+  assert_ne!(left_out, text);
+  std::fs::write(&file, left_out).unwrap();
+
+  let done = ran(with_toolchain(apart.check().env("HOME", &apart.dir)));
+
+  assert_eq!(done.code, i32::from(NOT_RUN_EXIT_CODE), "{}\n{}", done.out, done.err);
 }
 
 #[test]
