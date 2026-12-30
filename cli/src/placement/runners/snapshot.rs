@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::runners::{BENCH_WORKFLOW, BENCH_WORKFLOW_PATH, PLAN_PATH, RUNNERS};
 
-use super::{Cleared, ended_by, git, git_line, push};
+use super::{Cleared, HELD_REFS, ended_by, git, git_line, push};
 use crate::placement::BENCH_BRANCH;
 use crate::placement::LetGo;
 
@@ -217,7 +217,7 @@ impl Uploaded {
       return Ok(None);
     }
 
-    let name = format!("refs/bmo-bench/{}-{}", std::process::id(), now().as_nanos());
+    let name = format!("{HELD_REFS}{}-{}", std::process::id(), now().as_nanos());
     let spec = format!("{}:{name}", snapshot.commit);
 
     ended_by(LetGo::default(), || push(&snapshot.checkout, to, &spec))?;

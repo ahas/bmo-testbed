@@ -121,6 +121,11 @@ pub trait Placement {
     false
   }
 
+  /// Whether a waiting run may be sent to GitHub Actions' runners.
+  fn sends_to_runners(&self) -> bool {
+    false
+  }
+
   /// Told, before the run stands in this machine's line, the line saying why it stays here: written by a
   /// placement that could have sent it to another machine.
   fn say_stays(&self, _line: &str) {}

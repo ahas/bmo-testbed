@@ -66,6 +66,7 @@ pub struct RunnerWords {
   pub not_run: String,
   pub unwritten: String,
   pub git_failed: String,
+  pub refused_push: String,
   pub unrelated: String,
   pub no_index: String,
   pub unremoved: String,

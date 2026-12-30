@@ -945,11 +945,35 @@ fn a_command_naming_a_path_inside_its_checkout_goes_and_one_naming_a_path_outsid
   );
 }
 
-// A step of a change check may run this testbed by its own path, which the other machine reads as its own.
+// A step of a change check may run this testbed by its own path. Where the settings send to the runners it goes
+// under the testbed's name, which the machine running it reads as its own; else the path keeps it here.
 #[test]
-fn a_step_running_this_testbed_by_its_path_goes() {
+fn a_step_running_this_testbed_by_its_path_goes_only_with_the_runners() {
+  let (both, done, lines) = own_path_step(false);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(!lines.contains(" placed "), "{lines}");
+  drop(both);
+
+  let (_both, done, lines) = own_path_step(true);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(lines.contains(" placed "), "{}", done.err);
+  assert!(lines.contains("-- bmo-testbed --help"), "{lines}");
+}
+
+fn own_path_step(runners: bool) -> (Both, crate::stand::Ran, String) {
   let far = far_apart("printf '%s\\n' \"$*\" >> \"$BMO_DATA_DIR/lines\"");
   let both = Both::new(["machine-2", &LANES.placed.here], &far);
+
+  if runners {
+    let file = both.dir.join("env/placement.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let named = text.replace("order = [", "order = [\"runners\", ");
+
+    std::fs::write(&file, format!("{named}[runners]\n")).unwrap();
+  }
+
   let own = env!("CARGO_BIN_EXE_bmo-testbed");
   let done = ran(
     testbed(&both.repo, &both.dir, &["step", "--name=a-step", "--dir=.", "--", own, "--help"])
@@ -957,9 +981,7 @@ fn a_step_running_this_testbed_by_its_path_goes() {
   );
   let lines = std::fs::read_to_string(both.dir.join("lines")).unwrap_or_default();
 
-  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
-  assert!(lines.contains(" placed "), "{}", done.err);
-  assert!(lines.contains("-- bmo-testbed --help"), "{lines}");
+  (both, done, lines)
 }
 
 // A command that stays says why while it still waits for this machine's turn; with no machine to go to, it

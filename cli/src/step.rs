@@ -43,10 +43,12 @@ pub fn step(args: StepArgs) -> u8 {
     step.env.push((DATABASE_VARIABLE.to_owned(), String::new()));
   }
 
-  // Every machine has a testbed of its own under this name, so running ours names no path of this one.
+  let place = (!runs_here(&env)).then(|| placement_of(&env, &root));
   let mut sent = step.clone();
 
-  if let Some(first) = sent.command.first_mut()
+  // A runner has a testbed of its own under this name, so running ours names no path of this machine.
+  if place.as_ref().is_some_and(|place| place.sends_to_runners())
+    && let Some(first) = sent.command.first_mut()
     && *first == running_testbed().to_string_lossy()
   {
     BINARY.clone_into(first);
@@ -79,12 +81,7 @@ pub fn step(args: StepArgs) -> u8 {
 
     done = Some(spawn_step_moving(&root, &step, &Stop::default(), race));
   };
-  let elsewhere = if runs_here(&env) {
-    here(&Race::default());
-    None
-  } else {
-    let place = placement_of(&env, &root);
-
+  let elsewhere = if let Some(place) = place {
     let wanted = place.moves() || !missing_programs(&programs).is_empty();
     let held = wanted.then(|| named_paths::why_held(&named, &root, &env, place.as_ref())).flatten();
 
@@ -110,6 +107,9 @@ pub fn step(args: StepArgs) -> u8 {
       here(&Race::default());
       None
     }
+  } else {
+    here(&Race::default());
+    None
   };
 
   if let Some(there) = elsewhere {

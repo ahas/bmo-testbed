@@ -32,7 +32,7 @@ use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_suite::consumers::GIT_PLACE_VARIABLES;
 
-use super::{LetGo, connection};
+use super::{BENCH_BRANCH, LetGo, connection};
 
 thread_local! {
   // What lets go of this thread's git commands before their time is up.
@@ -77,8 +77,30 @@ fn git(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<Vec<u8>, Stri
   }
 }
 
-fn push(dir: &Path, to: &str, spec: &str) -> Result<(), String> {
-  git(dir, &["push", "--quiet", "--no-verify", to, spec], &[]).map(drop)
+// Where the held commits stand: refs that are no branch, so no workflow starts on them.
+const HELD_REFS: &str = "refs/bmo-bench/";
+
+/// The one road of a push to GitHub: a spec writing any ref but the bench branch, the binary's branch or a held
+/// commit's is refused before git runs.
+pub fn push(dir: &Path, to: &str, spec: &str) -> Result<(), String> {
+  if !writes_own_ref(spec) {
+    return Err(fill_marks(&RUNNERS.words.refused_push, &[("spec", spec)]));
+  }
+
+  // Nothing the machine's git settings would add goes up beside the one spec.
+  let alone = ["push", "--quiet", "--no-verify", "--no-follow-tags", "--recurse-submodules=no"];
+
+  git(dir, &[&alone[..], &[to, spec]].concat(), &[]).map(drop)
+}
+
+fn writes_own_ref(spec: &str) -> bool {
+  let Some((_, to)) = spec.split_once(':') else { return false };
+  let branch = to.strip_prefix("refs/heads/");
+
+  branch.is_some_and(|branch| branch == BENCH_BRANCH || branch == BINARY_BRANCH)
+    || to
+      .strip_prefix(HELD_REFS)
+      .is_some_and(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_digit() || c == '-'))
 }
 
 // The lock named `name` under the data root, waited for and held while the file stands open: one process at a

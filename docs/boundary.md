@@ -190,7 +190,8 @@ bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [-
   on,** started there first, as `BMO_TEST_POSTGRES`; an address is never among the words. Where that server
   does not stand, the command is not started, the line says why and the verb exits 75.
 - Its command, its `--env` values and its `--dir` are judged for the paths they name (「Placement」): the step
-  stays here where one names what only this machine holds.
+  stays here where one names what only this machine holds. Where the order names the runners, a command
+  starting with this testbed's own path goes under the name `bmo-testbed`.
 - **`--program` names a program the machine running the command needs on its `PATH`,** given once each. Where
   this machine lacks one, the run goes to a placed machine that has every one, and where none takes it the step
   ends here as one missing a program (`docs/checks.md`, 「The static check」).
@@ -1936,7 +1937,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   nothing is open and GitHub's main holds it, else as one commit of its whole tree under a neutral author and
   message; every line and new path it adds to that main is read for personal data, secret shapes and the listed
   names first, a changed file that is not text counts as a finding, and any finding keeps the run here. Only
-  repositories GitHub confirms public are sent.
+  repositories GitHub confirms public are sent. A push writes the branch `bmo-bench`, the branch
+  `bmo-bench-binary` or a ref under `refs/bmo-bench/`, and any other is refused.
   A deployment's gate is sent too once it has waited `after_seconds` for its seat of the line: the static
   check as one job and the suite in shares, over the commit and its siblings' main heads; a repository whose
   declaration keeps its runs here keeps its gate here (`docs/deploy.md`, 「The deployment line」).

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bmo_testbed_cli::placement::runners::snapshot;
+use bmo_testbed_cli::placement::runners::{push, snapshot};
 
 use crate::stand::{checkout, git};
 
@@ -82,4 +82,40 @@ fn open_files_and_local_commits_go_up_as_one_neutral_commit() {
       "{public} bmo-testbed testbed@example.invalid bmo-testbed testbed@example.invalid +0000 +0000 Tree under test"
     )
   );
+}
+
+// "a forced push outside the bench branch, the binary's branch and the held refs is impossible"
+#[test]
+fn a_push_writes_no_ref_but_the_senders_own() {
+  let dir = tempfile::tempdir().unwrap();
+  let (remote, work) = published(dir.path());
+  let to = remote.to_string_lossy().into_owned();
+  let main = git(&remote, &["rev-parse", "main"]);
+
+  git(&work, &["commit", "-q", "--allow-empty", "-m", "local"]);
+
+  for spec in [
+    "+HEAD:refs/heads/main",
+    "HEAD:main",
+    "+HEAD:bmo-bench",
+    "HEAD",
+    ":refs/heads/main",
+    "+HEAD:refs/heads/bmo-bench-other",
+    "+HEAD:refs/tags/v1",
+    "+refs/heads/*:refs/heads/*",
+    "+HEAD:refs/bmo-bench/../heads/main",
+  ] {
+    assert!(push(&work, &to, spec).is_err(), "{spec}");
+  }
+
+  assert_eq!(git(&remote, &["for-each-ref", "--format=%(refname) %(objectname)"]), format!("refs/heads/main {main}"));
+
+  for spec in [
+    "+HEAD:refs/heads/bmo-bench",
+    "+HEAD:refs/heads/bmo-bench-binary",
+    "HEAD:refs/bmo-bench/1-2",
+    ":refs/bmo-bench/1-2",
+  ] {
+    push(&work, &to, spec).unwrap();
+  }
 }
