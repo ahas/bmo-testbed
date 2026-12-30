@@ -181,6 +181,21 @@ fn stood(trees: &[BenchTree]) -> Vec<Stood> {
     .collect()
 }
 
+// `stood` of the trees a run from `checkout` takes along. A close bench's copy among them is no repository, so
+// its state is read as its repository would hold it.
+fn stood_from(checkout: &Path, trees: &[BenchTree]) -> Vec<Stood> {
+  let records = laid::read(checkout);
+  let mut stood = stood(trees);
+
+  for one in &mut stood {
+    if let Some(copy) = laid::copy_of(&records, &one.tree) {
+      (one.commit, one.open) = (copy.state(), Some(None));
+    }
+  }
+
+  stood
+}
+
 // Whether a line of the far run's output is the one saying its turn there came.
 fn says_turn_came(line: &[u8]) -> bool {
   says(line, &LANES.placed.turn_came)
@@ -848,15 +863,7 @@ impl MachinePlacement {
 
     let bench = self.settings.as_bench(path.clone());
     let hold = if matches!(purpose, BenchFor::Run) {
-      let records = laid::read(checkout);
-      let mut trees = self::stood(&source.trees);
-
-      // A close bench's copy is no repository, so its state is read as its repository would hold it.
-      for one in &mut trees {
-        if let Some(copy) = laid::copy_of(&records, &one.tree) {
-          (one.commit, one.open) = (copy.state(), Some(None));
-        }
-      }
+      let mut trees = stood_from(checkout, &source.trees);
 
       trees.push(Stood::at(checkout, commit));
 
