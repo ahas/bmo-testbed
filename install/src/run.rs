@@ -105,6 +105,13 @@ pub(crate) fn artifact_of(path: &Path) -> Option<(PathBuf, String)> {
   Some((PathBuf::from(mark["archive"].as_str()?), mark["commit"].as_str()?.to_owned()))
 }
 
+// The manifest kept beside an archive: `<stem>.json` for `<stem>.tar.zst`.
+fn manifest_beside(archive: &Path) -> PathBuf {
+  let name = archive.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+
+  archive.with_file_name(format!("{}.json", name.trim_end_matches(".tar.zst")))
+}
+
 /// The servers the installed services reach, as the install's values name them (docs/install.md, 「Values」).
 #[derive(Clone, Debug)]
 pub struct Services {

@@ -404,11 +404,12 @@ impl Install<'_> {
     rerun: &str,
   ) -> Option<String> {
     let said = &INSTALL.upgrade;
-    let manifest = self
-      .machine
-      .channel_file(channel, &format!("{name}.json"))
-      .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|why| why.to_string()));
-    let manifest = match manifest {
+    let manifest = self.machine.channel_file(channel, &format!("{name}.json")).and_then(|bytes| {
+      let read = serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|why| why.to_string())?;
+
+      Ok((bytes, read))
+    });
+    let (manifest_bytes, manifest) = match manifest {
       Ok(manifest) => manifest,
       Err(why) => {
         self.line(
@@ -432,6 +433,18 @@ impl Install<'_> {
       .unwrap_or_default();
 
     if held == commit && held_digest == manifest["sha256"].as_str().unwrap_or_default() {
+      if !self.ask.dry_run
+        && let Err(why) = self.keep_manifest(folder, &manifest_bytes)
+      {
+        self.line(
+          step,
+          Status::Failed,
+          mark(&said.checkout_failed, &[("name", name), ("target", &version), ("said", &why)]),
+          rerun,
+        );
+        return None;
+      }
+
       self.line(step, Status::Ok, mark(&said.checkout_stands, &at), "");
       return Some(commit);
     }

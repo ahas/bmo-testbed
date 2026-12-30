@@ -188,7 +188,8 @@ bmo-testbed upgrade [--nightly] [--index <dir>] [--data-root <dir>] [--prefix <d
   the guided install kept the channel it came from under the data root's `install/channel`, `--nightly` then
   taking the nightly channel beside it: each repository's
   folder is unpacked again from the archive the channel's manifest names where its commit differs, and deployed from
-  it, while a repository the install only clones moves forward by git as a release's does (bmo-testbed's `docs/artifacts.md`); `bmo upgrade` from the package names the channel the install came from,
+  it; the manifest kept beside an archive that stays is written again as the channel names it now,
+  while a repository the install only clones moves forward by git as a release's does (bmo-testbed's `docs/artifacts.md`); `bmo upgrade` from the package names the channel the install came from,
   and `bmo upgrade --nightly` the nightly one.
 - **The target is the newest release, or the nightly.** Without `--nightly` every checkout goes to the newest
   release tag it holds (「The deployed version」 in `docs/deploy.md` names which tags are releases), a stable

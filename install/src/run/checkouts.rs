@@ -7,7 +7,8 @@ use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::install::INSTALL;
 
 use super::{
-  ARTIFACT_MARK, Deferred, Install, Outcome, State, Unit, listed, mark, quoted, stands, write_whole,
+  ARTIFACT_MARK, Deferred, Install, Outcome, State, Unit, artifact_of, listed, manifest_beside, mark,
+  quoted, stands, write_whole,
 };
 use crate::declaration::{InstallDeclaration, Read};
 use crate::line::Status;
@@ -36,20 +37,28 @@ impl Install<'_> {
   }
 
   // Whether the artifact unpacked in a repository's folder is the one the channel names now, by its archive's
-  // digest; a run continued after the channel moved takes the new one.
-  fn channel_holds(&self, channel: &str, name: &str, path: &Path) -> bool {
+  // digest, with the channel's manifest where it reads; a run continued after the channel moved takes the new one.
+  fn channel_holds(&self, channel: &str, name: &str, path: &Path) -> (bool, Option<Vec<u8>>) {
     let held = std::fs::read_to_string(path.join(ARTIFACT_MARK))
       .ok()
       .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
       .and_then(|mark| mark["sha256"].as_str().map(str::to_owned));
-    let named = self
-      .machine
-      .channel_file(channel, &format!("{name}.json"))
-      .ok()
-      .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+    let manifest = self.machine.channel_file(channel, &format!("{name}.json")).ok();
+    let named = manifest
+      .as_deref()
+      .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
       .and_then(|manifest| manifest["sha256"].as_str().map(str::to_owned));
 
-    held == named
+    (held == named, manifest)
+  }
+
+  // The channel's manifest written again beside the archive the folder was unpacked from, which a deployment reads:
+  // the channel may name the same archive with another manifest.
+  pub(super) fn keep_manifest(&self, path: &Path, manifest: &[u8]) -> Result<(), String> {
+    let Some((archive, _)) = artifact_of(path) else { return Ok(()) };
+    let text = std::str::from_utf8(manifest).map_err(|why| why.to_string())?;
+
+    write_whole(&manifest_beside(&archive), text, 0o644)
   }
 
   // One repository's artifact taken from the channel: its manifest, `<name>.json`, then the archive it names, both
@@ -66,7 +75,7 @@ impl Install<'_> {
     let commit = manifest["commit"].as_str().unwrap_or_default().to_owned();
     let kept = self.ask.data_root.join("install/artifacts");
     let archive = kept.join(&file);
-    let beside = kept.join(format!("{}.json", file.trim_end_matches(".tar.zst")));
+    let beside = manifest_beside(&archive);
 
     std::fs::create_dir_all(&kept).map_err(|why| why.to_string())?;
     std::fs::write(&beside, &manifest_bytes).map_err(|why| why.to_string())?;
@@ -291,9 +300,26 @@ impl Install<'_> {
       if let Some(channel) = channel {
         let values = [("name", name.as_str()), ("url", channel.as_str()), ("path", shown.as_str())];
 
-        if stands(&path) && self.channel_holds(&channel, name, &path) {
-          standing.insert(name.clone());
-          self.line(step, Status::Ok, mark(&said.clone_stands, &values), "");
+        let (holds, manifest) =
+          if stands(&path) { self.channel_holds(&channel, name, &path) } else { (false, None) };
+
+        if holds {
+          let kept = manifest
+            .filter(|_| !self.ask.dry_run)
+            .map_or(Ok(()), |manifest| self.keep_manifest(&path, &manifest));
+
+          match kept {
+            Ok(()) => {
+              standing.insert(name.clone());
+              self.line(step, Status::Ok, mark(&said.clone_stands, &values), "");
+            }
+            Err(why) => self.line(
+              step,
+              Status::Failed,
+              mark(&said.clone_failed, &[("name", name), ("url", &channel), ("said", &quoted(&why))]),
+              &next.mend_and_rerun,
+            ),
+          }
         } else if self.ask.dry_run {
           self.line(step, Status::Planned, mark(&said.clone_planned, &values), "");
         } else {

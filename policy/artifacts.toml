@@ -28,9 +28,11 @@ sha256 = "c678040f14fe0440eb839d37cbd0ce4c051a32da72806ac97de6a6aab6bf728f"
 binary = "bun-linux-x64-baseline/bun"
 
 [signing]
-# The set's public key, base64, every artifact's signature is checked against; an unsigned artifact is deployed
-# only where the machine's environment allows it.
+# The public keys, base64, an artifact's signatures are checked against: `public_key` is the one signing now,
+# `accepted_keys` the others accepted. An unsigned artifact is deployed only where the machine's environment
+# allows it.
 public_key = "sKkyNoVdkaheSIAKG4sJyuaZTkVjx6pT/y4WMplr4Ys="
+accepted_keys = []
 # The variable that allows an unsigned artifact on this machine, set to 1.
 allow_unsigned = "BMO_ALLOW_UNSIGNED_ARTIFACTS"
 
@@ -38,7 +40,7 @@ allow_unsigned = "BMO_ALLOW_UNSIGNED_ARTIFACTS"
 no_manifest = "the manifest {file} beside the artifact does not read: {why}"
 digest_differs = "{file}'s digest {digest} is not the manifest's {expected}"
 unsigned = "{file} carries no signature, and this machine does not allow unsigned artifacts ({variable}=1)"
-bad_signature = "{file}'s signature does not hold against the set's key"
+bad_signature = "{file}'s signature does not hold against any accepted key"
 floor_above = "{name} asks for glibc {needs}, above this machine's {has}"
 other_repository = "the artifact is {name}'s, but its declaration names {declared}"
 env_missing = "the env file {file} the release links to does not stand"

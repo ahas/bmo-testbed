@@ -18,7 +18,10 @@ pub struct Artifacts {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Signing {
+  /// The key signing now.
   pub public_key: String,
+  /// The other keys a signature is accepted by.
+  pub accepted_keys: Vec<String>,
   pub allow_unsigned: String,
 }
 

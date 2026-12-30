@@ -1184,6 +1184,50 @@ fn an_upgrade_from_a_channel_moves_each_artifact_to_the_channel_s_commit_and_dep
 }
 
 #[test]
+fn the_manifest_kept_beside_a_standing_archive_follows_the_channel_s() {
+  let ground = ground();
+  let machine = Stand::default();
+  let channel = channel(&ground);
+
+  std::fs::remove_dir_all(ground.index.join("services")).unwrap();
+  std::fs::create_dir_all(ground.data_root.join("env")).unwrap();
+  std::fs::write(ground.data_root.join("env/one-owner"), "owner\n").unwrap();
+  std::fs::write(ground.data_root.join("env/two.minted"), "minted\n").unwrap();
+
+  let ran = |mode: Mode, dry_run: bool| {
+    let mut asked = ask(&ground, mode, dry_run);
+
+    asked.index = None;
+    asked.prefix = ground.data_root.join("install/index");
+    asked.artifacts = Some(channel.display().to_string());
+    Install::new(asked, &machine, &mut |_: &Line| {}).run()
+  };
+  let named = channel.join("one.json");
+  let kept = ground.data_root.join("install/artifacts/one-1.0.0-x86_64.json");
+  let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+  let signed_again = |signature: &str| {
+    let mut manifest: serde_json::Value = serde_json::from_str(&read(&named)).unwrap();
+
+    manifest["signatures"] = serde_json::json!([signature]);
+    std::fs::write(&named, manifest.to_string()).unwrap();
+  };
+
+  assert_eq!(ran(solo(), false), Outcome::Done);
+  signed_again("first");
+
+  let before = read(&kept);
+
+  ran(Mode::Upgrade { nightly: true }, true);
+  assert_eq!(read(&kept), before, "a dry run writes nothing");
+  assert_eq!(ran(Mode::Upgrade { nightly: true }, false), Outcome::Done);
+  assert_eq!(read(&kept), read(&named));
+
+  signed_again("second");
+  assert_eq!(ran(solo(), false), Outcome::Done);
+  assert_eq!(read(&kept), read(&named));
+}
+
+#[test]
 fn an_install_from_a_channel_deploys_over_a_tree_whose_record_is_not_the_fetched_artifact() {
   let ground = ground();
   let machine = Stand::default();

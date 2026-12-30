@@ -10,10 +10,11 @@ use std::time::Duration;
 use base64::Engine;
 use bmo_testbed_client::{DeploymentHold, DeploymentUrgent};
 use bmo_testbed_core::declaration::{Phase, Repository};
-use bmo_testbed_core::policy::artifacts::ARTIFACTS;
+use bmo_testbed_core::policy::artifacts::{ARTIFACTS, Signing};
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::turn::Env;
+use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest, Sha256};
 
 use crate::boot::{HealthWatch, wait_for_health};
@@ -86,6 +87,24 @@ fn said(line: &str, values: &[(&str, &str)]) -> String {
   fill_marks(line, values)
 }
 
+// The bytes a base64 text holds, where it holds exactly that many.
+fn decoded<const N: usize>(text: &str) -> Option<[u8; N]> {
+  base64::engine::general_purpose::STANDARD.decode(text.trim()).ok()?.try_into().ok()
+}
+
+// Whether any of the signatures of a digest holds against any of the keys; one that does not read holds nothing.
+fn signed_by_any(digest: &[u8], signatures: &[&str], keys: &[&str]) -> bool {
+  let signatures: Vec<Signature> = signatures
+    .iter()
+    .filter_map(|text| decoded(text).map(|bytes| Signature::from_bytes(&bytes)))
+    .collect();
+
+  keys
+    .iter()
+    .filter_map(|text| VerifyingKey::from_bytes(&decoded(text)?).ok())
+    .any(|key| signatures.iter().any(|signature| key.verify_strict(digest, signature).is_ok()))
+}
+
 // A command's exit code and what it said, both streams.
 fn ran(command: &mut Command) -> (i32, String) {
   match command.output() {
@@ -114,9 +133,9 @@ pub fn manifest_of(archive: &Path) -> PathBuf {
   archive.with_file_name(format!("{}.json", name.trim_end_matches(".tar.zst")))
 }
 
-/// The artifact and its manifest checked against each other, the set's key and this machine: the manifest where
-/// it holds, why not where it does not.
-pub fn checked(archive: &Path, env: &Env) -> Result<serde_json::Value, String> {
+/// The artifact and its manifest checked against each other, the accepted keys and this machine: the manifest
+/// where it holds, why not where it does not.
+pub fn checked(archive: &Path, signing: &Signing, env: &Env) -> Result<serde_json::Value, String> {
   let words = &ARTIFACTS.said;
   let shown = archive.display().to_string();
   let manifest_path = manifest_of(archive);
@@ -138,29 +157,23 @@ pub fn checked(archive: &Path, env: &Env) -> Result<serde_json::Value, String> {
     ));
   }
 
-  let signing = &ARTIFACTS.signing;
-  let allowed = env.get(&signing.allow_unsigned).is_some_and(|value| value == "1");
+  let signatures: Vec<&str> = std::iter::once(&manifest["signature"])
+    .chain(manifest["signatures"].as_array().into_iter().flatten())
+    .filter_map(serde_json::Value::as_str)
+    .filter(|text| !text.is_empty())
+    .collect();
+  let keys: Vec<&str> = std::iter::once(&signing.public_key)
+    .chain(&signing.accepted_keys)
+    .map(String::as_str)
+    .filter(|text| !text.is_empty())
+    .collect();
 
-  match (field("signature").as_str(), signing.public_key.is_empty()) {
-    ("", _) | (_, true) if !allowed => {
+  if signatures.is_empty() || keys.is_empty() {
+    if env.get(&signing.allow_unsigned).is_none_or(|value| value != "1") {
       return Err(said(&words.unsigned, &[("file", &shown), ("variable", &signing.allow_unsigned)]));
     }
-    ("", _) | (_, true) => {}
-    (signature, false) => {
-      let decode = |text: &str| base64::engine::general_purpose::STANDARD.decode(text.trim()).ok();
-      let key: Option<[u8; 32]> = decode(&signing.public_key).and_then(|bytes| bytes.try_into().ok());
-      let signature: Option<[u8; 64]> = decode(signature).and_then(|bytes| bytes.try_into().ok());
-      let holds = match (key, signature) {
-        (Some(key), Some(signature)) => ed25519_dalek::VerifyingKey::from_bytes(&key).is_ok_and(|key| {
-          key.verify_strict(&digest, &ed25519_dalek::Signature::from_bytes(&signature)).is_ok()
-        }),
-        _ => false,
-      };
-
-      if !holds {
-        return Err(said(&words.bad_signature, &[("file", &shown)]));
-      }
-    }
+  } else if !signed_by_any(&digest, &signatures, &keys) {
+    return Err(said(&words.bad_signature, &[("file", &shown)]));
   }
 
   let needs = field("glibc");
@@ -214,7 +227,7 @@ fn systemctl(args: &[&str]) -> bool {
 /// The release the artifact holds put live, as docs/artifacts.md states; the line saying it is live, or why not.
 pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -> Result<String, String> {
   let words = &ARTIFACTS.said;
-  let manifest = checked(&ask.archive, env)?;
+  let manifest = checked(&ask.archive, &ARTIFACTS.signing, env)?;
   let field = |name: &str| manifest[name].as_str().unwrap_or_default().to_owned();
   let (name, version, commit) = (field("name"), field("version"), field("commit"));
 

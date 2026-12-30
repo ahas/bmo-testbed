@@ -71,6 +71,7 @@ One JSON object beside the artifact:
 | `glibc` | The highest symbol version of the C library any kept file asks for |
 | `sha256` | The artifact file's digest |
 | `signature` | The digest signed by the set's signing key, base64; absent from what `pack` writes, added by whoever publishes the artifact |
+| `signatures` | A list of further signatures of the digest, each by another signing key, base64; added as `signature` is, and may be absent |
 
 ## A deployment from an artifact
 
@@ -91,9 +92,9 @@ One JSON object beside the artifact:
 - **It leaves out what a release from source needs:** no fetch and no commit picked from a checkout, no gate,
   no build tree and no build; the release is the artifact unpacked under `deploy-releases/<commit's first
   twelve>`, its declaration read from the `testbed.toml` it carries.
-- **It checks the artifact first:** the digest against the manifest, the signature against the set's public
-  key the policy names, and the floor against this machine's C library, refusing any that does not hold,
-  with nothing changed.
+- **It checks the artifact first:** the digest against the manifest, the signatures (one of `signature` and
+  `signatures` holding against one of the public keys the policy names is enough), and the floor against this
+  machine's C library, refusing any that does not hold, with nothing changed.
 - **A unit the release no longer carries is taken away:** a unit link into the deploy tree whose file the new release
   leaves out, as a person's machine leaves out the build directory's prune, is stopped, disabled and removed, so no
   link is left dangling.
