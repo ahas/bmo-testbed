@@ -45,6 +45,16 @@ fn a_run_whose_results_do_not_come_back_whole_runs_once_more_here() {
   assert_eq!(stand.hub.asked.load(Ordering::SeqCst), 2);
 }
 
+// "a run on the test database is sent as any other: the step on the runner starts the server there"
+#[test]
+fn a_step_on_the_test_database_goes_to_the_runners() {
+  let stand = stand(Ways::Ends(5));
+  let words = ["bmo-testbed", "step", "--name=a check", "--database", "--", "true"];
+
+  assert_eq!(stand.run_of(&words, || stand.told()), (Some(5), 0));
+  assert!(git(&stand.remote, &["show", "bmo-bench:plan.json"]).contains("--database"));
+}
+
 // The stand's checkout with runs of "a check" long enough to be split in two.
 fn split(ways: Ways) -> Stand {
   let stand = stand(ways);

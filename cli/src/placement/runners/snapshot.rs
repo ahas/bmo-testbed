@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::runners::{BENCH_WORKFLOW, BENCH_WORKFLOW_PATH, PLAN_PATH, RUNNERS};
 
-use super::{Cleared, HELD_REFS, ended_by, git, git_line, push};
+use super::{Cleared, Content, HELD_REFS, ended_by, git, git_fed, git_line, push};
 use crate::placement::BENCH_BRANCH;
 use crate::placement::LetGo;
 
@@ -56,6 +56,34 @@ pub fn snapshot(checkout: &Path, remote: &str) -> Result<Snapshot, String> {
     let fork = git_line(&checkout, &["merge-base", &head, &main])
       .map_err(|_| fill_marks(&words.unrelated, &[("remote", remote)]))?;
     let commit = committed(&checkout, &fork)?;
+
+    (fork, commit, true)
+  };
+
+  Ok(Snapshot {
+    checkout,
+    remote: remote.to_owned(),
+    main,
+    fork,
+    commit,
+    made,
+  })
+}
+
+/// What stands in a copy of the repository at `checkout`, in one commit of that repository, whose index, HEAD,
+/// branches and working tree stay as they were.
+pub fn snapshot_laid(checkout: &Path, remote: &str, content: &Content) -> Result<Snapshot, String> {
+  let checkout = checkout.to_path_buf();
+  let main = fetched_main(&checkout, remote)?;
+  let head = git_line(&checkout, &["rev-parse", "HEAD"])?;
+  let tree = laid_tree(&checkout, content)?;
+  let as_head = tree == git_line(&checkout, &["rev-parse", "HEAD^{tree}"])?;
+  let (fork, commit, made) = if as_head && on(&checkout, &head, &main) {
+    (head.clone(), head, false)
+  } else {
+    let fork = git_line(&checkout, &["merge-base", &head, &main])
+      .map_err(|_| fill_marks(&RUNNERS.words.unrelated, &[("remote", remote)]))?;
+    let commit = neutral_commit(&checkout, &tree, Some(&fork))?;
 
     (fork, commit, true)
   };
@@ -177,22 +205,100 @@ fn neutral_commit(checkout: &Path, tree: &str, parent: Option<&str>) -> Result<S
 
 // The whole tree as it stands, committed onto `fork` through an index of its own.
 fn committed(checkout: &Path, fork: &str) -> Result<String, String> {
-  let unwritten = |why: std::io::Error| fill_marks(&RUNNERS.words.no_index, &[("why", &why.to_string())]);
-  let dir = tempfile::tempdir().map_err(unwritten)?;
-  let index = dir.path().join("index");
-  let own = git_line(checkout, &["rev-parse", "--git-path", "index"])?;
-
-  // Copied, so the files git already knows unchanged are not read again.
-  std::fs::copy(checkout.join(own), &index).map_err(unwritten)?;
-
-  let index = index.to_string_lossy();
-  let under = [("GIT_INDEX_FILE", &*index)];
+  let index = IndexCopy::of(checkout)?;
+  let under = [("GIT_INDEX_FILE", index.file.as_str())];
 
   git(checkout, &["add", "--all"], &under)?;
 
-  let tree = String::from_utf8_lossy(&git(checkout, &["write-tree"], &under)?).trim().to_owned();
+  let tree = written_tree(checkout, &under)?;
 
   neutral_commit(checkout, &tree, Some(fork))
+}
+
+// The tree of the repository at `checkout` with its copied folders as they stand in the copy, every other path
+// as HEAD holds it.
+fn laid_tree(checkout: &Path, content: &Content) -> Result<String, String> {
+  let index = IndexCopy::of(checkout)?;
+  let git_dir = git_line(checkout, &["rev-parse", "--absolute-git-dir"])?;
+  let root = &content.root;
+  let work_tree = root.to_string_lossy();
+  // The index's caches describe the repository's own folder, not the copy.
+  let under = [
+    ("GIT_INDEX_FILE", index.file.as_str()),
+    ("GIT_DIR", git_dir.as_str()),
+    ("GIT_WORK_TREE", &*work_tree),
+    ("GIT_CONFIG_COUNT", "2"),
+    ("GIT_CONFIG_KEY_0", "core.fsmonitor"),
+    ("GIT_CONFIG_VALUE_0", "false"),
+    ("GIT_CONFIG_KEY_1", "core.untrackedCache"),
+    ("GIT_CONFIG_VALUE_1", "false"),
+  ];
+  let paths: Vec<String> = content.paths.iter().map(|path| format!(":(literal){path}")).collect();
+  let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+
+  if !paths.is_empty() {
+    let others: Vec<String> =
+      content.paths.iter().map(|path| format!(":(exclude,literal){path}")).collect();
+    let mut reset = vec!["reset", "--quiet", "HEAD", "--", "."];
+
+    reset.extend(others.iter().map(String::as_str));
+    git(root, &reset, &under)?;
+  }
+
+  git(root, &[&["add", "--all", "--"][..], &paths].concat(), &under)?;
+
+  if !paths.is_empty() {
+    drop_ignored(checkout, root, &under)?;
+  }
+
+  written_tree(root, &under)
+}
+
+// The copy of some folders holds none of the ignore files above them, so what was added is asked of the
+// repository itself and what it ignores is taken out again.
+fn drop_ignored(checkout: &Path, root: &Path, under: &[(&str, &str)]) -> Result<(), String> {
+  let added = ["diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=A", "HEAD"];
+  let added = git(root, &added, under)?;
+
+  if added.is_empty() {
+    return Ok(());
+  }
+
+  // Ends with 1 where nothing asked about is ignored.
+  let ignored = git_fed(checkout, &["check-ignore", "-z", "--stdin"], &[], Some(&added), &[0, 1])?;
+
+  if !ignored.is_empty() {
+    git_fed(root, &["update-index", "--force-remove", "-z", "--stdin"], under, Some(&ignored), &[0])?;
+  }
+
+  Ok(())
+}
+
+fn written_tree(dir: &Path, under: &[(&str, &str)]) -> Result<String, String> {
+  Ok(String::from_utf8_lossy(&git(dir, &["write-tree"], under)?).trim().to_owned())
+}
+
+// A copy of a checkout's index, to build a tree in: copied, so the files git already knows unchanged are not
+// read again.
+struct IndexCopy {
+  file: String,
+  _dir: tempfile::TempDir,
+}
+
+impl IndexCopy {
+  fn of(checkout: &Path) -> Result<Self, String> {
+    let unwritten = |why: std::io::Error| fill_marks(&RUNNERS.words.no_index, &[("why", &why.to_string())]);
+    let dir = tempfile::tempdir().map_err(unwritten)?;
+    let index = dir.path().join("index");
+    let own = git_line(checkout, &["rev-parse", "--git-path", "index"])?;
+
+    std::fs::copy(checkout.join(own), &index).map_err(unwritten)?;
+
+    Ok(Self {
+      file: index.to_string_lossy().into_owned(),
+      _dir: dir,
+    })
+  }
 }
 
 fn now() -> std::time::Duration {

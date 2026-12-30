@@ -11,6 +11,7 @@ use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::measures::MEASURES;
+use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::stop::Stop;
@@ -1916,4 +1917,32 @@ fn a_step_missing_a_program_is_not_run_rather_than_failed_and_a_failure_beside_i
 
   assert_eq!(failed.code, 1);
   assert_eq!(failed.failed, ["types"]);
+}
+
+#[test]
+fn a_step_that_failed_on_a_runner_is_named_with_the_address_of_its_run() {
+  let (dir, base) = checkout();
+  let planned = plan(
+    &repo(dir.path()),
+    &CheckAsk {
+      since: Some(base),
+      files: vec![],
+    },
+  )
+  .unwrap();
+  let url = "https://example.org/run/7";
+  let said = fill_shown(&RUNNERS.words.failed_there, &[("code", &101), ("url", &url)]);
+  let checked = run_check(dir.path(), &planned, &dir.path().join("check.log"), &|_, step| {
+    if step.tests { ran(101, &format!("{said}\n")) } else { ran(0, "fine\n") }
+  });
+  let tests = &planned.steps.iter().find(|step| step.tests).unwrap().name;
+  let there = |failed: &str| fill_shown(&RUNNERS.words.step_there, &[("failed", &failed), ("url", &url)]);
+  let words = &SUITE.check;
+  let line = fill_shown(
+    &words.step,
+    &[("outcome", &words.failed), ("name", tests), ("code", &101), ("ran", &1), ("waited", &0)],
+  );
+
+  assert!(checked.lines.contains(&there(&line)), "{:?}", checked.lines);
+  assert_eq!(checked.failed, [there(tests)]);
 }

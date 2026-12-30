@@ -4,7 +4,7 @@
 //! first and no other once one of those fails, every step written to one log, and what the tests came to
 //! read back by the `log` verb. What the change touches is `touched`'s answer alone.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -20,6 +20,7 @@ use bmo_testbed_core::policy::declaration::DECLARATION;
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::measures::MEASURES;
+use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
@@ -836,6 +837,8 @@ pub struct CheckGoing<'a> {
   lines: Vec<String>,
   written: String,
   failed: Vec<String>,
+  // The address of the run on GitHub Actions' runners each step that failed there ran in.
+  there: HashMap<String, String>,
   // The steps not run for want of a program.
   unrun: Vec<String>,
   // Whether a step running test files came to an end, whose log the `log` verb then reads.
@@ -865,6 +868,7 @@ impl<'a> CheckGoing<'a> {
       lines: Vec::new(),
       written: String::new(),
       failed: Vec::new(),
+      there: HashMap::new(),
       unrun: Vec::new(),
       tested: false,
       waited_seconds: 0.0,
@@ -1062,19 +1066,22 @@ impl<'a> CheckGoing<'a> {
       _ => &words.failed,
     };
 
-    self.said(
-      say,
-      fill_shown(
-        &words.step,
-        &[
-          ("outcome", outcome),
-          ("name", &step.name),
-          ("code", &done.code),
-          ("ran", &format!("{:.0}", done.ran_seconds.max(0.0))),
-          ("waited", &format!("{:.0}", done.waited_seconds.max(0.0))),
-        ],
-      ),
+    let line = fill_shown(
+      &words.step,
+      &[
+        ("outcome", outcome),
+        ("name", &step.name),
+        ("code", &done.code),
+        ("ran", &format!("{:.0}", done.ran_seconds.max(0.0))),
+        ("waited", &format!("{:.0}", done.waited_seconds.max(0.0))),
+      ],
     );
+    let line = match failed_there(&done.output) {
+      Some(url) if done.code != 0 && !unprovided => step_there(&line, url),
+      _ => line,
+    };
+
+    self.said(say, line);
 
     if unprovided {
       self.unrun.push(step.name.clone());
@@ -1098,6 +1105,10 @@ impl<'a> CheckGoing<'a> {
 
     if done.code != 0 {
       self.failed.push(step.name.clone());
+
+      if let Some(url) = failed_there(&done.output) {
+        self.there.insert(step.name.clone(), url.to_owned());
+      }
 
       self.raises.iter().for_each(Stop::raise);
 
@@ -1149,6 +1160,12 @@ impl<'a> CheckGoing<'a> {
 
     // Steps beside one another end in any order; they are named in the plan's.
     failed.sort_by_key(|name| self.plan.steps.iter().position(|step| step.name == *name));
+
+    for name in &mut failed {
+      if let Some(url) = self.there.get(name) {
+        *name = step_there(name, url);
+      }
+    }
 
     let mut unrun = std::mem::take(&mut self.unrun);
 
@@ -1646,6 +1663,23 @@ impl<'a> SetShared<'a> {
 // never leaves the set's lines, its log or its seats behind.
 fn held<T>(lock: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
   lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+// The address of the run on GitHub Actions' runners a step's output says it failed in.
+fn failed_there(output: &str) -> Option<&str> {
+  let opening = RUNNERS.words.failed_there.split('{').next().unwrap_or_default();
+
+  output
+    .lines()
+    .rev()
+    .find(|line| line.starts_with(opening))?
+    .rsplit_once(": ")
+    .map(|(_, url)| url)
+}
+
+// A failed step's line, or its name, saying it ran there.
+fn step_there(failed: &str, url: &str) -> String {
+  fill_shown(&RUNNERS.words.step_there, &[("failed", &failed), ("url", &url)])
 }
 
 // What a failing step's output says failed, as the lines under its step line: its totals where a language

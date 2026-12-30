@@ -52,6 +52,7 @@ pub mod git_ignored;
 mod held_trees;
 mod hold;
 mod http;
+mod laid;
 mod machines;
 mod mover;
 pub mod named_paths;
@@ -865,6 +866,9 @@ impl MachinePlacement {
       ready_bench(&bench, &source)?;
       None
     };
+
+    laid::record((purpose, self.on_this_machine()), Path::new(&path), checkout, &source.trees)
+      .map_err(|why| fill_marks(&LANES.placed.failed, &[("said", &why.to_string())]))?;
 
     if !purpose.open_files() {
       self.remove_stale_benches(checkout, commit, &path, &places);

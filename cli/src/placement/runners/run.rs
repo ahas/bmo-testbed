@@ -23,7 +23,7 @@ use super::plan::{Tree, mean_seconds, names_a_path, shares, splits, tools, trees
 use super::{
   BINARY_ASSET, Cleared, Fault, Github, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools, Rest, Run,
   Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, git_line, held_commit, released, rest,
-  rest_of, resting, snapshot, tag, url,
+  rest_of, resting, snapshot, snapshot_laid, tag, url,
 };
 use crate::placement::{BENCH_BRANCH, LetGo, Raced, RunnerSettings, standing, words_there};
 use crate::runner::JobResult;
@@ -239,12 +239,8 @@ impl RunnerPlacement {
   ) -> Result<Option<(Github, Sent)>, Unsent> {
     let words = words_there(BINARY, ask);
 
-    // A runner's output is one stream, and it holds no database server.
-    if words
-      .iter()
-      .take_while(|word| *word != "--")
-      .any(|word| word == "--json" || word == "--database")
-    {
+    // A runner's output is one stream.
+    if words.iter().take_while(|word| *word != "--").any(|word| word == "--json") {
       return Ok(None);
     }
 
@@ -266,7 +262,10 @@ impl RunnerPlacement {
     let snapshots = ready
       .trees
       .iter()
-      .map(|tree| snapshot(&tree.top, &tree.origin))
+      .map(|tree| match &tree.laid {
+        Some(content) => snapshot_laid(&tree.top, &tree.origin, content),
+        None => snapshot(&tree.top, &tree.origin),
+      })
       .collect::<Result<Vec<Snapshot>, String>>()?;
 
     if let Some(rev) = since(&words)
@@ -652,6 +651,13 @@ impl RunnerPlacement {
         }
 
         let _ = stdout.flush();
+
+        if code != 0 {
+          let values = [("code", code.to_string()), ("url", run.html_url.clone())];
+          let values = values.each_ref().map(|(mark, value)| (*mark, value.as_str()));
+
+          eprintln!("{}", fill_marks(&RUNNERS.words.failed_there, &values));
+        }
 
         Raced::Ended(u8::try_from(code).unwrap_or(1))
       }

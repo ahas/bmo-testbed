@@ -74,7 +74,7 @@ async fn repository(State(hub): State<Arc<Hub>>, Part(name): Part<String>) -> Re
     return StatusCode::FORBIDDEN.into_response();
   }
 
-  axum::Json(json!({"full_name": format!("one/{name}"), "private": false})).into_response()
+  axum::Json(json!({"full_name": format!("one/{name}"), "private": name == "private"})).into_response()
 }
 
 async fn release(State(hub): State<Arc<Hub>>) -> Response {

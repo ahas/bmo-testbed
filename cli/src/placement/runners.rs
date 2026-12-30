@@ -16,10 +16,10 @@ pub use binary::{BINARY_ASSET, BINARY_BRANCH, Unbuilt, released, tag, url};
 pub use clean::{Cleared, Screen};
 pub use github::{Artifact, Fault, Github, Job, Run, Slug, Step};
 pub use outage::{REST_DIR, Rest, rest, rest_of, resting};
-pub use plan::{Tree, mean_seconds, names_a_path, placed_trees, shares, splits, trees};
+pub use plan::{Content, Tree, mean_seconds, names_a_path, placed_trees, shares, splits, trees};
 pub use run::{CommitAsk, RunnerPlacement, RunnersState};
 pub use seats::Seats;
-pub use snapshot::{Snapshot, Uploaded, held_commit, snapshot};
+pub use snapshot::{Snapshot, Uploaded, held_commit, snapshot, snapshot_laid};
 
 use std::cell::RefCell;
 use std::fs::{File, TryLockError};
@@ -51,6 +51,17 @@ fn ended_by<T>(let_go: LetGo, work: impl FnOnce() -> T) -> T {
 // Git run in `dir` under the variables given, none that would name another repository inherited; what it wrote,
 // or the line saying what it said.
 fn git(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<Vec<u8>, String> {
+  git_fed(dir, args, envs, None, &[0])
+}
+
+// As `git`, `input` handed to it where given, any code of `ended` being an end it may come to.
+fn git_fed(
+  dir: &Path,
+  args: &[&str],
+  envs: &[(&str, &str)],
+  input: Option<&[u8]>,
+  ended: &[i32],
+) -> Result<Vec<u8>, String> {
   let mut command = Command::new("git");
 
   command.arg("-C").arg(dir).args(args).stdin(Stdio::null());
@@ -67,10 +78,10 @@ fn git(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<Vec<u8>, Stri
   // Bounded, so a remote that stops answering never holds a run that has ended elsewhere.
   let until = Instant::now() + Duration::from_secs(RUNNERS.github.git_seconds);
   let bound = ENDED.with_borrow(Clone::clone).or(LetGo::when(move || Instant::now() >= until));
-  let done = connection::output(command.envs(envs.iter().copied()), None, &bound)
+  let done = connection::output(command.envs(envs.iter().copied()), input, &bound)
     .map_err(|why| failed(&why.to_string()))?;
 
-  if done.status.success() {
+  if done.status.code().is_some_and(|code| ended.contains(&code)) {
     Ok(done.stdout)
   } else {
     Err(failed(String::from_utf8_lossy(&done.stderr).trim()))

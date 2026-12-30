@@ -11,6 +11,7 @@ use bmo_testbed_core::verb::BINARY;
 use bmo_testbed_deploy::expansion::{Reach, normalize, outside_trees};
 
 use super::{PlanTools, git_line};
+use crate::placement::laid;
 use crate::placement::named_paths::{bound, spellings};
 
 /// Whether the words name an absolute path of this machine, the checkout's own among them: the runners are
@@ -64,12 +65,32 @@ pub fn mean_seconds(past: &[TurnRun]) -> Option<f64> {
 /// One repository placed under the bench.
 #[derive(Clone, Debug)]
 pub struct Tree {
+  /// The repository holding its objects.
   pub top: PathBuf,
+  /// What goes up in place of the working tree at `top`: a close's bench holds a copy of it that is no
+  /// repository.
+  pub laid: Option<Content>,
   /// Its folder under the bench.
   pub at: String,
   pub origin: String,
   /// What its declaration says is no personal data.
   pub allowed: Vec<String>,
+}
+
+/// A copy of a repository's folders.
+#[derive(Clone, Debug)]
+pub struct Content {
+  /// The folder standing for the repository's top.
+  pub root: PathBuf,
+  /// The folders under it that were copied, from the top; empty where the whole repository was.
+  pub paths: Vec<String>,
+}
+
+// A repository to place: where its objects are, the path its top is named by here, and its copy.
+struct Placed {
+  top: PathBuf,
+  at: PathBuf,
+  laid: Option<Content>,
 }
 
 /// The checkout and every tree outside it a run reads, the checkout first. A layout that would take a folder
@@ -90,29 +111,67 @@ pub fn trees(checkout: &Path, home: &Path) -> Result<Vec<Tree>, String> {
 
 /// The checkout and the repositories of the `named` paths beside it, placed as `trees` places them.
 pub fn placed_trees(checkout: &Path, named: &[PathBuf], home: &Path) -> Result<Vec<Tree>, String> {
+  let records = laid::read(checkout);
   // Each tree's repository, at the path it is named by here, a link among them left as it is.
-  let mut tops: Vec<(PathBuf, PathBuf)> = vec![(checkout.to_path_buf(), checkout.to_path_buf())];
+  let mut tops = vec![Placed {
+    top: checkout.to_path_buf(),
+    at: checkout.to_path_buf(),
+    laid: None,
+  }];
 
   for named in named.iter().map(|tree| normalize(tree)) {
     let unread = |why: std::io::Error| format!("{}: {why}", named.display());
     let real = std::fs::canonicalize(&named).map_err(unread)?;
-    let top = PathBuf::from(git_line(&real, &["rev-parse", "--show-toplevel"])?);
+    // Asked before git, which would take a copy that is no repository for one around it.
+    let copied = laid::source_of(&records, &real).filter(|(at, _)| *at != checkout);
+    let (top, source) = match copied {
+      Some((at, from)) => {
+        let top = PathBuf::from(git_line(from, &["rev-parse", "--show-toplevel"])?);
 
-    if top == checkout {
+        (top, from.join(real.strip_prefix(at).map_err(|why| why.to_string())?))
+      }
+      None => (PathBuf::from(git_line(&real, &["rev-parse", "--show-toplevel"])?), real.clone()),
+    };
+
+    if copied.is_none() && top == checkout {
       continue;
     }
 
-    let within = real.strip_prefix(&top).map_err(|why| why.to_string())?.components().count();
+    let within = source.strip_prefix(&top).map_err(|why| why.to_string())?.components().count();
     let at = named.ancestors().nth(within).unwrap_or(&named).to_path_buf();
+    let laid = match copied {
+      Some((_, from)) => {
+        let path = from.strip_prefix(&top).map_err(|why| why.to_string())?.to_string_lossy();
 
-    if !tops.iter().any(|(_, placed)| *placed == at) {
-      tops.push((top, at));
+        Some(Content {
+          root: real.ancestors().nth(within).unwrap_or(&real).to_path_buf(),
+          paths: Some(path.into_owned()).filter(|path| !path.is_empty()).into_iter().collect(),
+        })
+      }
+      None => None,
+    };
+    let Some(placed) = tops.iter_mut().find(|placed| placed.at == at) else {
+      tops.push(Placed { top, at, laid });
+      continue;
+    };
+
+    // Two folders copied from one repository go up together.
+    if let (Some(known), Some(more)) = (&mut placed.laid, laid)
+      && placed.top == top
+    {
+      if more.paths.is_empty() {
+        known.paths.clear();
+      } else if !known.paths.is_empty() {
+        known.paths.extend(more.paths);
+        known.paths.sort();
+        known.paths.dedup();
+      }
     }
   }
 
   let mut shared = checkout.parent().unwrap_or(checkout).to_path_buf();
 
-  for (_, at) in &tops {
+  for Placed { at, .. } in &tops {
     while !at.parent().unwrap_or(at).starts_with(&shared) {
       shared.pop();
     }
@@ -124,29 +183,44 @@ pub fn placed_trees(checkout: &Path, named: &[PathBuf], home: &Path) -> Result<V
 
   tops
     .into_iter()
-    .map(|(top, named)| {
-      let at = named.strip_prefix(&shared).map_err(|why| why.to_string())?;
-      let at = at
-        .components()
-        .filter_map(|part| match part {
-          Component::Normal(name) => name.to_str(),
-          _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/");
-      let origin = git_line(&top, &["config", "--get", "remote.origin.url"])?;
-      let allowed = Repository::read(&top)
-        .map(|repo| repo.declaration.check.personal_data_allowed)
-        .unwrap_or_default();
+    .map(
+      |Placed {
+         top,
+         at: named,
+         laid,
+       }| {
+        let at = named.strip_prefix(&shared).map_err(|why| why.to_string())?;
+        let at = at
+          .components()
+          .filter_map(|part| match part {
+            Component::Normal(name) => name.to_str(),
+            _ => None,
+          })
+          .collect::<Vec<_>>()
+          .join("/");
+        let origin = origin_of(&top)?;
+        let allowed = Repository::read(&top)
+          .map(|repo| repo.declaration.check.personal_data_allowed)
+          .unwrap_or_default();
 
-      Ok(Tree {
-        top,
-        at,
-        origin,
-        allowed,
-      })
-    })
+        Ok(Tree {
+          top,
+          laid,
+          at,
+          origin,
+          allowed,
+        })
+      },
+    )
     .collect()
+}
+
+// A close's bench names no remote of its own: the repository it was laid from does.
+fn origin_of(top: &Path) -> Result<String, String> {
+  let records = laid::read(top);
+  let from = laid::source_of(&records, top).map_or(top, |(_, from)| from);
+
+  git_line(from, &["config", "--get", "remote.origin.url"])
 }
 
 /// The tools of this machine the runner installs, and the dependency cache's key.

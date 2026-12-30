@@ -1947,8 +1947,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   each of its heavy steps waits on its own. A run made as the checkout stands, waiting here
   `after_seconds`, is pushed to the runners and runs there once every job of it stands at its command; a seat
   freed earlier takes it and cancels the run there. The run stands in its line under the address of the run
-  there, and its output comes back once it has ended. A caller sending words of its own, a `suite --json`,
-  a run on a database server, a command naming an absolute path, its own checkout's among them, and a testbed running from no live release send nothing. The testbed's own `cargo test`
+  there, and its output comes back once it has ended; one that failed there is said so with the run's address, which
+  the change check's line of the failed step carries too. A step on the test database starts the server on the
+  runner. A caller sending words of its own, a `suite --json`,
+  a command naming an absolute path, its own checkout's among them, and a testbed running from no live release send nothing. The testbed's own `cargo test`
   and `suite` are split into shares by their past run time, within the free seats and eight; anything else is
   one job. A job's exit code is trusted as one from this machine; a result that does not come back whole, or
   of other commits, share or testbed, runs the run again from its beginning without the runners. After GitHub
@@ -1956,7 +1958,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   rest ten minutes; a repository whose runner lacks a program it needs rests a day. Each rest sends
   `runners-resting` once, and a run meanwhile goes as with no runners. The runners' testbed binary is the
   release `runner-<commit>` of the testbed's repository, built there by one push where it is missing, and no
-  run is sent until it stands. A checkout goes up as its own commit where
+  run is sent until it stands. A close's bench on this machine goes up as the repositories it was laid from
+  (「The close's benches」). A checkout goes up as its own commit where
   nothing is open and GitHub's main holds it, else as one commit of its whole tree under a neutral author and
   message; every line and new path it adds to that main is read for personal data, secret shapes and the listed
   names first, a changed file that is not text counts as a finding, and any finding keeps the run here. Only
@@ -2220,6 +2223,12 @@ here. Every other run keeps its own place.
   never placed whole again. A set a file of its own keeps on this machine (「Placement」) runs in its
   checkouts, since git may ignore that file and a bench then lacks it. The close's benches here are swept
   after each such run.
+- **A bench of this machine keeps which folder each tree beside it, and itself, was copied from.** Sent to
+  GitHub Actions' runners, a copy goes up as it stands in the bench, as commits of the repository it was copied
+  from, whose index, branches and working tree stay as they were: a path that was not copied stands as that
+  repository's `HEAD` holds it, and what its ignore files name stays out. Which repository it is, whether it is
+  public and what its declaration says is no personal data are read from that repository, so a copy of a
+  private one, or of one with no remote, keeps the run here.
 
 ### The placement endpoint
 

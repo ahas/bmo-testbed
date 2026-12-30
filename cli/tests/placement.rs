@@ -21,6 +21,7 @@ mod runner_verb;
 mod runners_binary;
 mod runners_clean;
 mod runners_github;
+mod runners_laid;
 mod runners_outage;
 mod runners_race;
 mod runners_seats;
