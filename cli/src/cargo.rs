@@ -7,7 +7,6 @@
 //! the directory stands over its ceiling or its last prune is old enough. The invocation, the plan, the removal,
 //! the enforcement and the locks are the suite crate's; this is the verbs' side of them.
 
-use std::collections::HashSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -42,9 +41,9 @@ use bmo_testbed_suite::prune::{
   BUILD_LOW_SENT_MARK_NAME, DAY_MS, HOUR_MS, MINUTE_MS, OVER_SENT_MARK_NAME, PLACED_LOW_SENT_MARK_NAME,
   PLACED_SWEPT_MARK_NAME, PRUNED_MARK_NAME, PrunePlan, TRIM_LOCK_NAME, TRIMMED_MARK_NAME, directory_bytes,
   disk_free_bytes, keeps_access_times, mark, marked_at, placed_floor, plan_clear, plan_prune,
-  take_prune_locks,
 };
 use bmo_testbed_suite::shared_units::usable_units;
+use bmo_testbed_suite::taking::{self, Reading, TakeAsk, Taker};
 use serde_json::json;
 
 use crate::placement::{FarDisk, MachinePlacement, PlacedMachines, PlacementSettings, named_paths};
@@ -450,98 +449,90 @@ fn prune_shared(
     return (refused, None);
   }
 
-  // What the prune removes at `now` from the profile directories `held` while the deployments `building` names run,
-  // which are read once the prune holds the build locks.
-  let plan_at = |now: i64, building: &[PathBuf], held: Option<&HashSet<PathBuf>>| {
-    if args.all {
-      plan_clear(root, held)
-    } else {
-      let older = (days * DAY_MS as f64) as i64;
-
-      plan_prune(root, older, now, (hours * HOUR_MS as f64) as i64, building, held)
-    }
-  };
-
-  // What the enforcement of the ceiling may remove once the plan made at `now` is carried out, read before anything
-  // is: the directory's holding then is what it holds now less what the plan takes, and its filesystem's room the
-  // same.
-  let ceiling_plan = |planned: &PrunePlan, now: i64| {
-    let held = directory_bytes(root).saturating_sub(planned.bytes);
-    let free = free_of(root).saturating_add(planned.bytes);
-
-    CeilingPlan::of(
-      root,
-      &planned.paths(),
-      Ceiling::of(setting, held, free, floor),
-      held,
-      now,
-      &passed_lately(now),
-    )
-  };
-
-  if args.dry_run {
-    let now = now_ms();
-    let building = deployments.building();
-    let planned = plan_at(now, &building, None);
-    let mut out = said_of(root, args, days, hours, &planned, &said.dry);
-
-    // The enforcement plans as though the prune held every build lock.
-    if !args.all {
-      let keepers = Keepers::read(root, &process_env(), &data_root(), None, &building);
-
-      out.extend(said_of_ceiling(&ceiling_plan(&planned, now).enforce(&keepers, false), &said.dry));
-      out.push(said_of_store(root));
-    }
-
-    let planned = Said {
-      out,
-      ..Said::default()
-    };
-
-    return (planned, None);
-  }
-
-  let locks = take_prune_locks(root);
-
-  for profile in &locks.left {
-    eprintln!("{}", fill_marks(&said.locked, &[("profile", &profile.to_string_lossy())]));
-  }
-
+  let keepers = || Keepers::read(root, &process_env(), &data_root(), &deployments.building());
   let before = free_of(root);
   let now = now_ms();
-  let building = deployments.building();
-  let planned = plan_at(now, &building, Some(&locks.held));
-  let enforcing = (!args.all).then(|| ceiling_plan(&planned, now));
-
-  planned.apply();
-
-  let enforcement = enforcing.map(|enforcing| {
-    enforcing
-      .enforce(&Keepers::read(root, &process_env(), &data_root(), Some(&locks.held), &building), true)
+  // Made before anything is measured, since it first deletes what an earlier prune left half deleted.
+  let mut taker = Taker::new(TakeAsk {
+    root,
+    keepers: &keepers,
+    delete: &taking::delete,
+    remove: !args.dry_run,
   });
+  let reading = if args.dry_run { Reading::ToCount } else { Reading::ToTake };
+  let held = directory_bytes(root);
+  let planned = if args.all {
+    plan_clear(root)
+  } else {
+    let older = (days * DAY_MS as f64) as i64;
+    let incremental = (hours * HOUR_MS as f64) as i64;
 
-  drop(locks);
+    plan_prune(root, older, now, incremental, &deployments.building(), reading)
+  };
+  // What the enforcement of the ceiling may remove is read before the plan is carried out, and is read at all
+  // where the directory stands over its ceiling before that.
+  let enforcing = (!args.all).then(|| {
+    let ceiling = Ceiling::of(setting, held, free_of(root), floor);
 
+    CeilingPlan::of(root, &planned.paths(), ceiling, held, now, &passed_lately(now), reading)
+  });
+  let went = planned.apply(&mut taker);
+  let enforcement = enforcing.map(|enforcing| enforcing.enforce(&mut taker));
+  let verb = if args.dry_run { &said.dry } else { &said.removed };
   let mut answer = Said {
-    out: said_of(root, args, days, hours, &planned, &said.removed),
+    out: said_of(root, args, days, hours, &went, verb),
     ..Said::default()
   };
 
-  answer.out.push(fill_marks(
-    &said.free,
-    &[("before", &gigabytes(before)), ("after", &gigabytes(free_of(root)))],
-  ));
+  if !args.dry_run {
+    answer.out.push(fill_marks(
+      &said.free,
+      &[("before", &gigabytes(before)), ("after", &gigabytes(free_of(root)))],
+    ));
+  }
 
   if let Some(enforcement) = &enforcement {
-    answer.out.extend(said_of_ceiling(enforcement, &said.removed));
-    send_over(root, enforcement, hook);
+    answer.out.extend(said_of_ceiling(enforcement, verb));
+  }
+
+  if !args.dry_run {
+    answer.out.extend(said_of_taking(&taker));
+
+    if let Some(enforcement) = &enforcement {
+      send_over(root, enforcement, hook);
+    }
   }
 
   if !args.all {
     answer.out.push(said_of_store(root));
   }
 
-  (answer, enforcement)
+  (answer, enforcement.filter(|_| !args.dry_run))
+}
+
+// What the removals left for builds: the profile directories a build held, the paths that could not be moved,
+// how many stayed for being used since they were chosen, and the longest a build lock was held.
+fn said_of_taking(taker: &Taker<'_>) -> Vec<String> {
+  let said = &VERBS.prune;
+
+  for profile in taker.locked() {
+    eprintln!("{}", fill_marks(&said.locked, &[("profile", &profile.to_string_lossy())]));
+  }
+
+  let mut lines: Vec<String> = taker
+    .unmoved()
+    .iter()
+    .map(|(path, why)| {
+      fill_marks(&said.build_not_removed, &[("target", &path.to_string_lossy()), ("why", why)])
+    })
+    .collect();
+
+  lines.push(fill_marks(&said.used_since, &[("count", &taker.used().to_string())]));
+  lines.push(fill_marks(
+    &said.held_longest,
+    &[("millis", &taker.longest_hold().as_millis().to_string())],
+  ));
+  lines
 }
 
 // How many of the shared store's units a new checkout can be laid, as it stands now.
@@ -745,7 +736,8 @@ pub fn not_due(args: &PruneArgs, root: &Path, ceiling: CeilingAsk<'_>, now: i64)
   let shown = gigabytes(ceiling.bytes);
   // The deployments' checkouts are read only where the machine sets them a ceiling of their own.
   let over = held > ceiling.bytes
-    || (setting.deployments.is_some() && CeilingPlan::of(root, &[], ceiling, held, now, &[]).is_over());
+    || (setting.deployments.is_some()
+      && CeilingPlan::of(root, &[], ceiling, held, now, &[], Reading::ToCount).is_over());
 
   (!over).then(|| {
     fill_marks(
@@ -769,16 +761,21 @@ fn trim_incremental(args: &PruneArgs, root: &Path, deployments: &Deployments, no
 
   let said = &VERBS.prune;
   let verb = if args.dry_run { &said.dry } else { &said.removed };
-  let keepers = Keepers::read(root, &process_env(), &data_root(), None, &deployments.building());
+  let keepers = || Keepers::read(root, &process_env(), &data_root(), &deployments.building());
+  let mut taker = Taker::new(TakeAsk {
+    root,
+    keepers: &keepers,
+    delete: &taking::delete,
+    remove: !args.dry_run,
+  });
   let idle_limit = PRUNE.incremental_idle_gigabytes.saturating_mul(1_000_000_000);
   let trimmed = IncrementalTrim {
     root,
     now,
     idle_limit,
-    keepers: &keepers,
     passed: &passed_lately(now),
   }
-  .run(!args.dry_run);
+  .run(&mut taker);
   let mut lines = Vec::new();
 
   if trimmed.superseded > 0 {

@@ -739,6 +739,9 @@ by_deployment = "a running deployment"
 by_program = "a program built there running"
 by_turn = "a command holding or waiting for the machine's turn there"
 by_close_line = "a close of it standing in the close line"
+# What the removals of a prune left for builds: {count} removals, and {millis} milliseconds.
+used_since = "  {count} removals left, built or read again since they were chosen"
+held_longest = "  a build lock was held {millis} ms at the longest"
 # The deployments' build trees (docs/deploy.md, 「The releases」): {days} their span, {count} and {named} the
 # deploy roots whose target directories went, {target} one that did not and {why} what it came to.
 build_heading = "prune: deploy build trees' target/ directories, last deployed over {days} days ago with no deployment running, {verb}"

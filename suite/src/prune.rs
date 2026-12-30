@@ -3,8 +3,9 @@
 //! its build script's directory. A unit of a checkout's own crates goes once no live checkout's record names it
 //! and it was built more than the grace ago; any other once none of its files has been read or changed for the
 //! span. A unit that stays keeps every unit it was built from, and a unit a live checkout's target directory
-//! holds a hard link to stays. The caller takes the build locks with [`take_prune_locks`], which waits for none, and
-//! holds them while it plans and removes; nothing goes from a profile directory whose lock a build holds.
+//! holds a hard link to stays. A plan is made holding no lock and carried out one removal at a time
+//! ([`crate::taking`]), so nothing goes that was built or read since it was planned, nor from a profile directory
+//! whose lock a build holds.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{DirEntry, Metadata};
@@ -15,7 +16,6 @@ use std::process::{Command, Stdio};
 
 use bmo_testbed_core::declaration::root_of;
 use bmo_testbed_core::policy::prune::PRUNE;
-use bmo_testbed_core::queue::try_flock;
 use bmo_testbed_core::release_target::is_release_target;
 use serde_json::Value;
 
@@ -28,8 +28,9 @@ use crate::own_binary::BINARY;
 use crate::shared_files::{Walked, is_shared};
 use crate::shared_units::VERSION_NAME;
 use crate::superseded::{
-  BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME, HeldBuildLock, UNIT_DIRS, read_record, recorded_units, unit_hash,
+  BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME, UNIT_DIRS, read_record, recorded_units, unit_hash,
 };
+use crate::taking::{Gathered, Heeds, ReadBy, Reading, Removal, TAKEN_DIR_NAME, Taker};
 
 /// The folder of the build directory holding each checkout's own build directory.
 pub(crate) const CHECKOUTS_DIR_NAME: &str = "checkouts";
@@ -101,7 +102,7 @@ pub struct PrunedUnit {
 }
 
 /// What a prune removes from the build directory.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct PrunePlan {
   pub units: Vec<PrunedUnit>,
   /// A crate's incremental sessions and their locks, which carry no unit hash, or the crate's whole incremental
@@ -120,6 +121,8 @@ pub struct PrunePlan {
   pub stray_targets: Vec<PathBuf>,
   /// About how much disk removing them frees: the allocated size of each file none of whose links stays.
   pub bytes: u64,
+  // Each removal as it was read, by the first of its paths.
+  removals: HashMap<PathBuf, Removal>,
 }
 
 impl PrunePlan {
@@ -137,16 +140,45 @@ impl PrunePlan {
       .collect()
   }
 
-  /// The plan carried out; a path already gone or one that cannot be removed is passed over, and so is a stray
-  /// `target/` that is no stray any more: the reading between the plan and its removal can take minutes, in
-  /// which a deployment may mark it or a build begin in it.
-  pub fn apply(&self) {
-    for path in self.paths() {
-      if self.stray_targets.iter().any(|stray| stray == path) && !still_stray(path) {
-        continue;
-      }
+  /// The plan carried out through `taker`, or counted where that only counts: what went, a removal `taker`
+  /// left passed over, and a stray `target/` only while it is still a stray.
+  pub fn apply(&self, taker: &mut Taker<'_>) -> PrunePlan {
+    let was = taker.freed();
+    let mut goes =
+      |path: &PathBuf| self.removals.get(path).is_some_and(|removal| taker.take(removal).is_ok());
+    let mut kept = |paths: &[PathBuf]| paths.iter().filter(|path| goes(path)).cloned().collect::<Vec<_>>();
+    let mut went = PrunePlan {
+      checkouts: kept(&self.checkouts),
+      incremental: kept(&self.incremental),
+      loose: kept(&self.loose),
+      cleared: kept(&self.cleared),
+      ..PrunePlan::default()
+    };
 
-      remove_path(path);
+    went.units = self
+      .units
+      .iter()
+      .filter(|unit| unit.paths.first().is_some_and(&mut goes))
+      .cloned()
+      .collect();
+    went.stray_targets = self
+      .stray_targets
+      .iter()
+      .filter(|path| {
+        self
+          .removals
+          .get(*path)
+          .is_some_and(|removal| taker.take_in_place(removal, still_stray))
+      })
+      .cloned()
+      .collect();
+    went.bytes = taker.freed() - was;
+    went
+  }
+
+  fn hold(&mut self, removal: Removal) {
+    if let Some(path) = removal.path() {
+      self.removals.insert(path.to_path_buf(), removal);
     }
   }
 
@@ -234,19 +266,6 @@ pub fn last_use(path: &Path) -> i64 {
   let mut newest = i64::MIN;
 
   walk(path, &mut |_, held| newest = newest.max(used_at(held)));
-
-  newest
-}
-
-// The same of a checkout's unit: a shared file's times move as any other checkout reads it.
-fn last_own_use(path: &Path) -> i64 {
-  let mut newest = i64::MIN;
-
-  walk(path, &mut |_, held| {
-    if !is_shared(held) {
-      newest = newest.max(used_at(held));
-    }
-  });
 
   newest
 }
@@ -480,7 +499,9 @@ pub fn profile_dirs(root: &Path) -> Vec<PathBuf> {
   let mut dirs: Vec<PathBuf> = entries_of(root)
     .iter()
     .filter(|entry| {
-      is_dir(entry) && ![CHECKOUTS_DIR_NAME, GATE_DIR_NAME].contains(&name_of(entry).as_str())
+      let left = [CHECKOUTS_DIR_NAME, GATE_DIR_NAME, TAKEN_DIR_NAME];
+
+      is_dir(entry) && !left.contains(&name_of(entry).as_str())
     })
     .flat_map(|entry| {
       let path = entry.path();
@@ -625,6 +646,7 @@ struct UnitFiles {
   built: i64,
   // Held by a hard link in a live checkout's target directory.
   live: bool,
+  gathered: Gathered,
 }
 
 /// What a prune judges every profile directory by, apart from its spans.
@@ -633,8 +655,9 @@ struct Standing {
   live_inodes: HashSet<u64>,
   // The units live checkouts' records name, as `<profile>:<hash>`.
   recorded: HashSet<String>,
-  // When a unit whose files are at the paths was last used.
-  used: fn(&Path) -> i64,
+  // Whose times say when a unit was last used: a checkout's shared files move as any other checkout reads them.
+  read_by: ReadBy,
+  reading: Reading,
 }
 
 /// The times a profile directory's output must be older than to go, its spans counted back from one moment.
@@ -658,33 +681,36 @@ impl Cutoffs {
   }
 }
 
-// `base` is the build directory the profile stands in, which the records name its profile from.
-fn plan_profile(base: &Path, profile: &Path, cutoffs: Cutoffs, standing: &Standing, plan: &mut PrunePlan) {
-  let Cutoffs {
-    unread: cutoff,
-    incremental: incremental_cutoff,
-    own: own_cutoff,
-  } = cutoffs;
+// Every unit of the profile directory, each path walked once for all a prune judges and removes it by, with the
+// fingerprint of each and the package it belongs to.
+fn read_units(
+  profile: &Path,
+  standing: &Standing,
+) -> (BTreeMap<String, UnitFiles>, HashMap<String, UnitFingerprint>, HashMap<String, String>) {
   let mut units: BTreeMap<String, UnitFiles> = BTreeMap::new();
-  let mut fingerprints: HashMap<String, UnitFingerprint> = HashMap::new();
-  let mut packages: HashMap<String, String> = HashMap::new();
-  let mut add = |hash: &str, path: PathBuf| {
-    let unit = units.entry(hash.to_owned()).or_insert(UnitFiles {
+  let mut fingerprints = HashMap::new();
+  let mut packages = HashMap::new();
+
+  for found in unit_entries(profile) {
+    let unit = units.entry(found.hash.clone()).or_insert_with(|| UnitFiles {
       paths: Vec::new(),
       used: i64::MIN,
       built: i64::MIN,
       live: false,
+      gathered: Gathered::default(),
     });
-    walk(&path, &mut |_, held| {
-      unit.live |= held.is_file() && standing.live_inodes.contains(&held.ino());
-    });
-    unit.used = unit.used.max((standing.used)(&path));
-    unit.built = unit.built.max(last_change(&path));
-    unit.paths.push(path);
-  };
 
-  for found in unit_entries(profile) {
-    add(&found.hash, found.path);
+    walk(&found.path, &mut |path, held| {
+      unit.live |= held.is_file() && standing.live_inodes.contains(&held.ino());
+      unit.built = unit.built.max(modified_ms(held));
+
+      if standing.read_by == ReadBy::EveryFile || !is_shared(held) {
+        unit.used = unit.used.max(used_at(held));
+      }
+
+      unit.gathered.note(path, held, standing.read_by, standing.reading);
+    });
+    unit.paths.push(found.path);
 
     if let Some(dir) = found.fingerprint {
       fingerprints.insert(found.hash.clone(), read_fingerprint(&dir));
@@ -695,30 +721,96 @@ fn plan_profile(base: &Path, profile: &Path, cutoffs: Cutoffs, standing: &Standi
     }
   }
 
-  for entry in entries_of(profile) {
-    if is_loose(&entry) && last_use(&entry.path()) < cutoff {
-      plan.loose.push(entry.path());
+  (units, fingerprints, packages)
+}
+
+// Files loose in the profile directory that no build read within the span.
+fn plan_loose(profile: &Path, dir: &Path, cutoff: i64, reading: Reading, plan: &mut PrunePlan) {
+  for entry in entries_of(profile).iter().filter(|entry| is_loose(entry)) {
+    let path = entry.path();
+    let mut newest = i64::MIN;
+    let mut gathered = Gathered::default();
+
+    walk(&path, &mut |at, held| {
+      newest = newest.max(used_at(held));
+      gathered.note(at, held, ReadBy::EveryFile, reading);
+    });
+
+    if newest < cutoff {
+      plan.loose.push(path.clone());
+      plan.hold(
+        Removal::of(vec![path], vec![profile.to_path_buf()], dir, gathered).heeding(Heeds::Deployment),
+      );
     }
   }
+}
+
+// The sessions of one crate that nothing changed within the span, or the crate's whole directory where that is
+// every one of them.
+fn plan_crate(profile: &Path, dir: &Path, krate: &Path, cutoff: i64, plan: &mut PrunePlan) {
+  let removal = |path: PathBuf, gathered: Gathered| {
+    Removal::of(vec![path], vec![profile.to_path_buf()], dir, gathered).heeding(Heeds::Deployment)
+  };
+  let sessions = entries_of(krate);
+  let mut stale = Vec::new();
+
+  for session in &sessions {
+    let path = session.path();
+    let mut changed = i64::MIN;
+    let mut gathered = Gathered::default();
+
+    walk(&path, &mut |at, held| {
+      changed = changed.max(modified_ms(held));
+      gathered.note(at, held, ReadBy::EveryFile, Reading::ToCount);
+    });
+
+    if changed < cutoff {
+      stale.push((path, gathered));
+    }
+  }
+
+  if stale.len() == sessions.len() {
+    let mut whole = Gathered::default();
+
+    for (_, gathered) in stale {
+      whole.add(gathered);
+    }
+
+    plan.incremental.push(krate.to_path_buf());
+    plan.hold(removal(krate.to_path_buf(), whole));
+  } else {
+    for (path, gathered) in stale {
+      plan.incremental.push(path.clone());
+      plan.hold(removal(path, gathered));
+    }
+  }
+}
+
+// `base` is the build directory the profile stands in, which the records name its profile from, and `dir` the
+// directory a deployment keeps it by.
+fn plan_profile(
+  base: &Path,
+  profile: &Path,
+  dir: &Path,
+  cutoffs: Cutoffs,
+  standing: &Standing,
+  plan: &mut PrunePlan,
+) {
+  let Cutoffs {
+    unread: cutoff,
+    incremental: incremental_cutoff,
+    own: own_cutoff,
+  } = cutoffs;
+  let (mut units, fingerprints, packages) = read_units(profile, standing);
+
+  plan_loose(profile, dir, cutoff, standing.reading, plan);
 
   // A build reads a crate's incremental state again only while the crate keeps its hash and its session is the
   // latest: a session and its lock go once nothing in them changed for the incremental span, judged by
   // modification time alone, since a session is written once and only read after; a crate whose every session
   // goes goes whole, as the directory of a hash a moved lock left behind does.
-  for krate in entries_of(&profile.join("incremental")) {
-    if !is_dir(&krate) {
-      continue;
-    }
-
-    let sessions: Vec<PathBuf> = entries_of(&krate.path()).iter().map(DirEntry::path).collect();
-    let stale: Vec<PathBuf> =
-      sessions.iter().filter(|path| last_change(path) < incremental_cutoff).cloned().collect();
-
-    if stale.len() == sessions.len() {
-      plan.incremental.push(krate.path());
-    } else {
-      plan.incremental.extend(stale);
-    }
+  for krate in entries_of(&profile.join("incremental")).iter().filter(|entry| is_dir(entry)) {
+    plan_crate(profile, dir, &krate.path(), incremental_cutoff, plan);
   }
 
   // A checkout's own crates are the packages the records' units belong to. Their units stay while a record
@@ -773,36 +865,58 @@ fn plan_profile(base: &Path, profile: &Path, cutoffs: Cutoffs, standing: &Standi
     }
   }
 
-  let gone: Vec<PrunedUnit> = units
-    .iter()
-    .filter(|(hash, _)| !kept.contains(hash.as_str()))
-    .map(|(hash, unit)| {
-      let mut paths = unit.paths.clone();
+  let gone: Vec<String> = units.keys().filter(|hash| !kept.contains(hash.as_str())).cloned().collect();
 
-      paths.sort();
+  for hash in gone {
+    let Some(mut unit) = units.remove(&hash) else { continue };
 
-      PrunedUnit {
-        hash: hash.clone(),
-        paths,
-      }
-    })
-    .collect();
+    unit.paths.sort();
+    plan.units.push(PrunedUnit {
+      hash,
+      paths: unit.paths.clone(),
+    });
+    plan.hold(
+      Removal::of(unit.paths, vec![profile.to_path_buf()], dir, unit.gathered).heeding(Heeds::Deployment),
+    );
+  }
+}
 
-  plan.units.extend(gone);
+// The whole build directory of a checkout or a project that no longer exists, which goes while that is still so.
+fn plan_gone(dir: PathBuf, cutoff: i64, plan: &mut PrunePlan) {
+  let asked = dir.clone();
+  let removal =
+    Removal::read(vec![dir.clone()], profile_dirs(&dir), &dir, ReadBy::EveryFile, Reading::ToCount)
+      .heeding(Heeds::Deployment)
+      .going_while(move || checkout_gone(&asked, cutoff))
+      .emptying_its_checkout();
+
+  plan.checkouts.push(dir);
+  plan.hold(removal);
+}
+
+// The stray `target/` directories, as they stand.
+fn plan_strays(root: &Path, plan: &mut PrunePlan) {
+  for target in stray_targets(root) {
+    let removal =
+      Removal::read(vec![target.clone()], Vec::new(), &target, ReadBy::EveryFile, Reading::ToCount);
+
+    plan.stray_targets.push(target);
+    plan.hold(removal);
+  }
 }
 
 /// What a prune of the build directory at `root` removes, leaving alone what was read or changed within
 /// `older_than_ms` of `now`, and incremental state changed within `incremental_older_than_ms`; a deployment's
 /// checkout counted back from its last deployment's build instead, a close bench's from its last close's, and nothing of the directories the running
-/// deployments' checkouts and build trees `deploying` build in. Nothing goes from a profile directory outside
-/// `held`, nor whole from a checkout's directory holding one; none plans as though the prune held every lock.
+/// deployments' checkouts and build trees `deploying` build in. `reading` says whether the plan is to be carried
+/// out or only counted.
 pub fn plan_prune(
   root: &Path,
   older_than_ms: i64,
   now: i64,
   incremental_older_than_ms: i64,
   deploying: &[PathBuf],
-  held: Option<&HashSet<PathBuf>>,
+  reading: Reading,
 ) -> PrunePlan {
   let cutoff = now - older_than_ms;
   let mut plan = PrunePlan::default();
@@ -825,9 +939,7 @@ pub fn plan_prune(
     let dir = entry.path();
 
     if checkout_gone(&dir, cutoff) {
-      if holds_every_profile(held, &dir) {
-        plan.checkouts.push(dir);
-      }
+      plan_gone(dir, cutoff, &mut plan);
     } else {
       hold_links(&dir);
       live_checkouts.push(dir.clone());
@@ -843,12 +955,13 @@ pub fn plan_prune(
   let standing = Standing {
     live_inodes,
     recorded,
-    used: last_use,
+    read_by: ReadBy::EveryFile,
+    reading,
   };
   let cutoffs = |at: i64| Cutoffs::back_from(at, older_than_ms, incremental_older_than_ms);
 
-  for profile in profile_dirs(root).iter().filter(|profile| holds(held, profile)) {
-    plan_profile(root, profile, cutoffs(now), &standing, &mut plan);
+  for profile in &profile_dirs(root) {
+    plan_profile(root, profile, profile, cutoffs(now), &standing, &mut plan);
   }
 
   // A live checkout builds in its own directory, so its files' standing there keeps none of them: what stays is
@@ -858,7 +971,8 @@ pub fn plan_prune(
   let within = Standing {
     live_inodes: HashSet::new(),
     recorded: standing.recorded.clone(),
-    used: last_own_use,
+    read_by: ReadBy::OwnFiles,
+    reading,
   };
   let deploying = checkout_dirs(root, deploying);
 
@@ -874,19 +988,19 @@ pub fn plan_prune(
 
     for profile in profile_dirs(checkout)
       .iter()
-      .filter(|profile| holds(held, profile) && !gone.iter().any(|project| profile.starts_with(project)))
+      .filter(|profile| !gone.iter().any(|project| profile.starts_with(project)))
     {
-      plan_profile(checkout, profile, cutoffs(counted_from), &within, &mut plan);
+      plan_profile(checkout, profile, checkout, cutoffs(counted_from), &within, &mut plan);
     }
 
-    plan
-      .checkouts
-      .extend(gone.into_iter().filter(|project| holds_every_profile(held, project)));
+    for project in gone {
+      plan_gone(project, counted_from - older_than_ms, &mut plan);
+    }
   }
 
   // Every build belongs to the shared directory, so the own `target/` of a live checkout or of a project is a
   // stray the prune takes away whole, unless a build is working in it or it is a deployment's release build's own.
-  plan.stray_targets.extend(stray_targets(root));
+  plan_strays(root, &mut plan);
   plan.measured()
 }
 
@@ -898,16 +1012,6 @@ pub(crate) fn checkout_dirs(root: &Path, checkouts: &[PathBuf]) -> HashSet<PathB
     .collect()
 }
 
-// Whether the prune may remove from the profile directory: none for `held` stands for every lock.
-fn holds(held: Option<&HashSet<PathBuf>>, profile: &Path) -> bool {
-  held.is_none_or(|held| held.contains(profile))
-}
-
-// Whether the prune may remove the checkout's directory whole.
-fn holds_every_profile(held: Option<&HashSet<PathBuf>>, checkout: &Path) -> bool {
-  profile_dirs(checkout).iter().all(|profile| holds(held, profile))
-}
-
 /// The lock files Cargo keeps in a profile directory and their queues, which a clear and the ceiling's
 /// enforcement leave standing so a build waiting on one meets the same file once the prune lets it go.
 pub(crate) fn is_cargo_lock(name: &str) -> bool {
@@ -916,53 +1020,59 @@ pub(crate) fn is_cargo_lock(name: &str) -> bool {
 
 /// Everything in the build directory at `root` but the locks of its profile directories and the compile cache's
 /// gate: every compiled unit, every checkout's target directory and whatever else stands there. Every checkout builds afresh after it, so
-/// it is run only when asked. What stands outside `held` stays, as in [`plan_prune`].
-pub fn plan_clear(root: &Path, held: Option<&HashSet<PathBuf>>) -> PrunePlan {
+/// it is run only when asked. It goes however lately it was used, but from no profile directory a build holds.
+pub fn plan_clear(root: &Path) -> PrunePlan {
   let mut plan = PrunePlan::default();
 
   // Read before the checkouts' target directories, whose records name them, are planned away.
-  plan.stray_targets.extend(stray_targets(root));
+  plan_strays(root, &mut plan);
 
   let profiles: HashSet<PathBuf> = profile_dirs(root).into_iter().collect();
+  let kept = [GATE_DIR_NAME, TRIM_LOCK_NAME, TAKEN_DIR_NAME];
 
   for entry in entries_of(root) {
     let path = entry.path();
 
     if name_of(&entry) == CHECKOUTS_DIR_NAME {
-      let checkouts = entries_of(&path).into_iter().map(|checkout| checkout.path());
-
-      plan.checkouts.extend(checkouts.filter(|checkout| holds_every_profile(held, checkout)));
+      for checkout in entries_of(&path).into_iter().map(|checkout| checkout.path()) {
+        plan.hold(cleared_removal(checkout.clone(), profile_dirs(&checkout)));
+        plan.checkouts.push(checkout);
+      }
     } else if profiles.contains(&path) {
-      clear_profile(&path, held, &mut plan);
+      clear_profile(&path, &mut plan);
     } else if profiles.iter().any(|profile| profile.starts_with(&path)) {
       // A target's folder stays, its profile directories cleared as any other.
       for inside in entries_of(&path).iter().map(DirEntry::path) {
         if profiles.contains(&inside) {
-          clear_profile(&inside, held, &mut plan);
+          clear_profile(&inside, &mut plan);
         } else {
-          plan.cleared.push(inside);
+          clear_entry(inside, Vec::new(), &mut plan);
         }
       }
-    } else if ![GATE_DIR_NAME, TRIM_LOCK_NAME].contains(&name_of(&entry).as_str()) {
-      plan.cleared.push(path);
+    } else if !kept.contains(&name_of(&entry).as_str()) {
+      clear_entry(path, Vec::new(), &mut plan);
     }
   }
 
   plan.measured()
 }
 
-// Everything in the profile directory but Cargo's lock files, where the prune holds its lock.
-fn clear_profile(profile: &Path, held: Option<&HashSet<PathBuf>>, plan: &mut PrunePlan) {
-  if !holds(held, profile) {
-    return;
-  }
+fn cleared_removal(path: PathBuf, profiles: Vec<PathBuf>) -> Removal {
+  Removal::read(vec![path.clone()], profiles, &path, ReadBy::EveryFile, Reading::ToCount)
+    .heeding(Heeds::Nothing)
+    .going_anyway()
+}
 
-  plan.cleared.extend(
-    entries_of(profile)
-      .iter()
-      .filter(|inside| !is_cargo_lock(&name_of(inside)))
-      .map(DirEntry::path),
-  );
+fn clear_entry(path: PathBuf, profiles: Vec<PathBuf>, plan: &mut PrunePlan) {
+  plan.hold(cleared_removal(path.clone(), profiles));
+  plan.cleared.push(path);
+}
+
+// Everything in the profile directory but Cargo's lock files.
+fn clear_profile(profile: &Path, plan: &mut PrunePlan) {
+  for inside in entries_of(profile).iter().filter(|inside| !is_cargo_lock(&name_of(inside))) {
+    clear_entry(inside.path(), vec![profile.to_path_buf()], plan);
+  }
 }
 
 /// Whether the disk the build directory stands on keeps access times, which the whole prune is judged by.
@@ -996,43 +1106,6 @@ pub fn directory_bytes(root: &Path) -> u64 {
   });
 
   bytes
-}
-
-/// Cargo's build locks as one prune holds them, let go when this is dropped.
-pub struct PruneLocks {
-  /// The profile directories whose lock the prune holds.
-  pub held: HashSet<PathBuf>,
-  /// The profile directories to be left as they stand, a build holding their lock.
-  pub left: Vec<PathBuf>,
-  _locks: Vec<HeldBuildLock>,
-}
-
-/// Cargo's build lock in each profile directory of the build directory at `root`, each asked for once: a prune
-/// waiting on one while it holds others would stall every build that needs those.
-pub fn take_prune_locks(root: &Path) -> PruneLocks {
-  let mut taken = PruneLocks {
-    held: HashSet::new(),
-    left: Vec::new(),
-    _locks: Vec::new(),
-  };
-  // Each checkout builds in a directory of its own, so its profile directories carry locks of their own.
-  let checkouts = entries_of(&root.join(CHECKOUTS_DIR_NAME))
-    .into_iter()
-    .filter(is_dir)
-    .map(|entry| entry.path());
-  let profiles = profile_dirs(root).into_iter().chain(checkouts.flat_map(|dir| profile_dirs(&dir)));
-
-  for profile in profiles {
-    match try_flock(&profile.join(CARGO_BUILD_LOCK_NAME)) {
-      Some(lock) => {
-        taken._locks.push(HeldBuildLock(lock));
-        taken.held.insert(profile);
-      }
-      None => taken.left.push(profile),
-    }
-  }
-
-  taken
 }
 
 /// What the disk a path stands on has free for this account, in bytes; nought where it cannot be read.

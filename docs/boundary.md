@@ -897,7 +897,9 @@ bmo-testbed prune --placed
 ```
 
 - Prunes the shared Cargo build directory (`docs/deploy.md`, 「The Cargo build directory」), leaving every
-  profile directory whose build lock a build holds and waiting for none, and removes the target directory of
+  profile directory whose build lock a build holds and waiting for none. It chooses what goes holding no lock,
+  takes a lock only to move one thing out of its directory, leaves what was built or read since it was chosen,
+  and says how many it left so and the longest it held a lock. It also removes the target directory of
   every deployment's build tree whose last deployment is three days old (`docs/deploy.md`, 「The
   releases」). Exits 2 for a unit span of a day or less or a disk that keeps no access times.
 - Given `--when-due` and no `--dry-run`, it first ends what a gone tied `placed` run of this data root left,

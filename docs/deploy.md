@@ -1627,8 +1627,8 @@ flowchart TD
   `build/<package>/<hash>/`.
 - **The prune,** the `prune` verb, run every five minutes by `bmo-cargo-prune.timer` in `bmo-upkeep.slice`
   where one is due (below),
-  holding Cargo's own build lock in every profile directory of the build root and of each checkout's
-  directory that no build holds (below), never standing in the testbed's line, removes:
+  choosing what goes while it holds no lock and then removing it one thing at a time (below), never standing
+  in the testbed's line, removes:
   - from a profile directory standing at the build root itself, a unit of a checkout's own crates no live
     checkout's record names, built more than half a day ago, and any other unit no build has read for
     two days, or `--older-than` days, never a day or less;
@@ -1647,8 +1647,8 @@ flowchart TD
   - the whole `target/` directory of a live checkout or of a project inside it, a stray a build typed
     outside the Cargo verb left, where it stands apart from the build root, no Cargo process and no testbed
     run is working in the checkout and neither it nor the checkout's `target/` carries a release build's
-    mark, each asked again just before it is removed, since the prune's other reading may have taken
-    minutes since it was found;
+    mark, each asked again just before it is removed where it stands, since the prune's other reading may have
+    taken minutes since it was found;
   - never a unit a live checkout's current outputs or record stand on, nor anything Cargo does not name
     by a unit hash, nor a `target/` a Cargo process or a testbed run is working in or that is the build root
     itself, nor a deployment's build tree's `target/`, which carries the release build's mark and goes only
@@ -1689,7 +1689,7 @@ flowchart TD
   `<target>/<profile>`, and in each checkout's directory the same way. The prune reads both, and `--all`
   clears a target's folder as it does a profile directory, leaving its locks and what a build holds.
 - **Incremental state is held down by every prune but `--all`,** a timed one that is not due among them,
-  holding Cargo's build lock of the one profile directory it removes from and passing over one a build holds:
+  each removal made as below and passing over a profile directory a build holds:
   - a crate keeps its latest finished session and that session's lock alone; a crate with no finished
     session is left as it stands;
   - the checkouts none of whose sessions changed for an hour keep 20 GB of incremental state together (the
@@ -1716,9 +1716,7 @@ flowchart TD
     for no longer than the growth of five minutes and one prune, while the rules counted in days and hours
     still run at least every two hours.
   - **Reading what the directory holds costs a walk of it,** seconds on a directory of a hundred gigabytes,
-    with no lock held and at the slice's idle priority, so no build waits on it. Only a prune that is due
-    takes Cargo's build locks all together, which a build waits on while the prune holds them; the incremental
-    pass takes one profile directory's lock at a time, and only to remove from it.
+    with no lock held and at the slice's idle priority, so no build waits on it.
   - **When the last prune ended is the modification time of a mark** the prune writes at the build root once
     it has pruned, a dry run excepted, whether timed or run by hand. A build root holding no mark is due.
 - **The filesystem is trimmed where its last trim is old enough,** by `prune --trim` and after a prune run by
@@ -1727,7 +1725,7 @@ flowchart TD
   filesystem was last trimmed. A trim takes every free block of the filesystem, whatever freed it, so one
   trim gives back what every prune before it freed. When the last trim began is the modification time of a
   second mark at the build root, written as the trim command starts, so a trim that failed is tried again at
-  the same span. A prune run by hand trims once its removals are done and the build locks let go. The trim
+  the same span. A prune run by hand trims once its removals are done. The trim
   runs the prune policy's
   trim command, which runs `fstrim` through `sudo`, on the build root, and the free blocks of the filesystem
   holding it go back to whatever that filesystem stands on. On a virtual disk, as a WSL machine's is inside its host's drive,
@@ -1744,15 +1742,29 @@ flowchart TD
     as its standard input, so it stays held until the command ends even where the prune is killed first. A
     prune finding it held says so and starts none, `--all` included, and a clear leaves the file standing.
   - A dry run, a refused prune and a build root that does not exist trim nothing.
-- **A lock a build holds is not waited for.** The prune asks for each lock once, says on a line which profile
-  directory a build holds, and leaves it, and a checkout's directory holding it, to a later prune. A prune
-  waiting on one lock while it held others would stall every build that needs those.
+- **A build waits on a prune only for the moment one thing is taken from its directory.** Measuring and
+  choosing take no lock. Each removal then takes Cargo's build lock of the profile directories it stands in
+  alone, compares its files with what was read as it was chosen, renames it into `.prune-taken/` at the build
+  root, lets the lock go and deletes it from there; what a prune cut off left in that folder, the next one
+  deletes. A checkout's directory that goes whole takes every lock in it.
+  - **What was built or read since it was chosen stays:** a file the reading did not hold, or one whose
+    modification or access time moved. A shared file's access time is left out in a checkout's directory, and a
+    directory's times are left out everywhere. A file already gone is no change. The line says how many
+    removals stayed for it, and the longest a build lock was held.
+  - **A read within a day is made to show.** A relatime disk moves no access time of a file read within a day
+    of its last read, so as a fingerprint file standing so is read for the choosing, its mode is set again to
+    what it is, after which the next read moves the time. A dry run sets nothing.
+  - **A lock a build holds is not waited for.** It is asked for once a removal; the prune says on a line which
+    profile directory a build holds, and that removal is left to a later prune.
+  - **A checkout that no longer exists is asked for again under its locks,** so one made again meanwhile stays.
+  - **What keeps output is read again** during the removals, once the last reading is a second old, and before
+    every removal that empties a checkout's directory.
 - **Every prune but `--all` says how much of the store is usable:** the units a new checkout can be laid,
   of those the store holds, judged as a laying judges them and read without counting as their use.
 - **`--dry-run`** says what it would remove, the build trees' target directories and what enforcing the
-  ceiling would take with it, and trims nothing; it plans as though it held every build lock;
-  **`--all`**, run by hand only, clears the whole directory but Cargo's lock files, what a build holds the lock
-  over, the trim's lock file and the compile cache's `compile-cache/`, which running builds compile through,
+  ceiling would take with it, and trims nothing; it takes no build lock and counts what would go;
+  **`--all`**, run by hand only, clears the whole directory, however lately it was used, but Cargo's lock
+  files, what a build holds the lock over, the trim's lock file and the compile cache's `compile-cache/`, which running builds compile through,
   and trims after it.
 - **Its ceiling is a setting of the machine:** `BMO_CARGO_TARGET_CEILING_GB`, in gigabytes of a thousand
   million bytes, and 240 where the environment names no positive whole number (the prune policy's). The
@@ -1822,11 +1834,14 @@ flowchart TD
     alike the one built from the other goes first, so what stays is whole however early the rule stops. The
     reading is taken before the prune removes anything, so no removal of its
     own makes a directory look used, and the prune's own reads leave access times where they were. A dry run
-    therefore orders the removals as the run would.
+    therefore orders the removals as the run would. It is taken where the directory stands over its ceiling
+    before the rules above remove anything.
+  - **A removal that stays for having been used counts nothing,** and the next in its rule's order goes in its
+    place.
   - **A removal that frees nothing is passed over,** such as a unit whose every file a live checkout's
     directory still links: its disk goes only with that link.
-  - **It never removes** Cargo's lock files and their queues; anything in a profile directory whose build
-    lock the prune does not hold, such as one a build was running in as the prune took its locks; the
+  - **It never removes** Cargo's lock files and their queues; anything from a profile directory whose build
+    lock a build holds; what was built or read since it was chosen; the
     directory of the checkout or the build tree of a deployment of the machine's registry that is running,
     whose release build's own target directory stands outside the build root under its own span;
     the directory of a checkout a program built there is running from; the directory of a checkout whose

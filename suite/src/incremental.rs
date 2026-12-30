@@ -1,22 +1,19 @@
 //! The incremental state every prune but a clear holds down, whether or not the rest of it is due
 //! (docs/deploy.md, 「The Cargo build directory」): a crate keeps its latest finished session alone, and the
 //! checkouts whose state has stood unchanged keep no more than a limit of it together. Each removal is made
-//! holding Cargo's build lock of the profile directory, and a directory a build holds is passed over.
+//! through [`crate::taking`], and a profile directory a build holds is passed over.
 
 use std::collections::HashSet;
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::policy::prune::PRUNE;
-use bmo_testbed_core::queue::try_flock;
 
-use crate::ceiling::{Keepers, Kind, Kinds};
+use crate::ceiling::{Kind, Kinds};
 use crate::prune::{
   CHECKOUTS_DIR_NAME, HOUR_MS, checkout_dirs, entries_of, is_dir, last_change, name_of, profile_dirs,
-  remove_path,
 };
 use crate::shared_files::Walked;
-use crate::superseded::{CARGO_BUILD_LOCK_NAME, HeldBuildLock};
+use crate::taking::{Heeds, Left, ReadBy, Reading, Removal, Taker};
 
 const INCREMENTAL_DIR_NAME: &str = "incremental";
 
@@ -26,7 +23,6 @@ pub struct IncrementalTrim<'a> {
   pub now: i64,
   /// The most the idle checkouts keep together, in bytes.
   pub idle_limit: u64,
-  pub keepers: &'a Keepers,
   /// The checkouts that passed a check lately.
   pub passed: &'a [PathBuf],
 }
@@ -90,23 +86,6 @@ fn crate_dirs(profile: &Path) -> Vec<PathBuf> {
     .collect()
 }
 
-fn lock_of(profile: &Path) -> Option<HeldBuildLock> {
-  try_flock(&profile.join(CARGO_BUILD_LOCK_NAME)).map(HeldBuildLock)
-}
-
-// The paths removed from `dir`, its modification time put back so the ceiling does not take it for lately used.
-fn remove_keeping_date(dir: &Path, paths: &[PathBuf]) {
-  let modified = std::fs::metadata(dir).and_then(|held| held.modified());
-
-  for path in paths {
-    remove_path(path);
-  }
-
-  if let Ok(modified) = modified {
-    drop(File::open(dir).and_then(|dir| dir.set_modified(modified)));
-  }
-}
-
 // One idle checkout's incremental state: when its latest session changed, and its files.
 struct Idle {
   dir: PathBuf,
@@ -116,13 +95,12 @@ struct Idle {
 }
 
 impl IncrementalTrim<'_> {
-  /// The state held down; where `remove` does not hold, nothing is removed and no lock taken, and what would be
-  /// is counted.
-  pub fn run(&self, remove: bool) -> Trimmed {
+  /// The state held down through `taker`, or counted where that only counts.
+  pub fn run(&self, taker: &mut Taker<'_>) -> Trimmed {
     let mut trimmed = Trimmed::default();
-    let gone = self.take_superseded(remove, &mut trimmed);
+    let gone = self.take_superseded(taker, &mut trimmed);
 
-    self.take_idle(remove, &gone, &mut trimmed);
+    self.take_idle(taker, &gone, &mut trimmed);
     trimmed
   }
 
@@ -135,46 +113,46 @@ impl IncrementalTrim<'_> {
   }
 
   // Every crate's superseded sessions taken: what went, so a dry run counts the rest without them.
-  fn take_superseded(&self, remove: bool, trimmed: &mut Trimmed) -> HashSet<PathBuf> {
-    let checkouts = self.checkouts().into_iter().filter(|dir| !self.keepers.deploying.contains(dir));
-    let profiles = profile_dirs(self.root).into_iter().chain(checkouts.flat_map(|dir| profile_dirs(&dir)));
+  fn take_superseded(&self, taker: &mut Taker<'_>, trimmed: &mut Trimmed) -> HashSet<PathBuf> {
+    let deploying = &taker.current_keepers().deploying;
+    let checkouts = self.checkouts().into_iter().filter(|dir| !deploying.contains(dir));
+    let profiles: Vec<(PathBuf, PathBuf)> = profile_dirs(self.root)
+      .into_iter()
+      .map(|profile| (profile.clone(), profile))
+      .chain(
+        checkouts.flat_map(|dir| profile_dirs(&dir).into_iter().map(move |profile| (profile, dir.clone()))),
+      )
+      .collect();
     let mut gone = HashSet::new();
-    let mut files = Walked::default();
 
-    for profile in profiles {
-      let crates: Vec<PathBuf> = crate_dirs(&profile)
-        .into_iter()
-        .filter(|krate| !superseded_of(krate).is_empty())
-        .collect();
-
-      if crates.is_empty() {
-        continue;
-      }
-
-      let lock = if remove { lock_of(&profile) } else { None };
-
-      if remove && lock.is_none() {
-        continue;
-      }
-
-      for krate in crates {
-        // Listed again under the lock, a build having perhaps finished a session since.
+    for (profile, dir) in profiles {
+      for krate in crate_dirs(&profile) {
         let paths = superseded_of(&krate);
 
-        for path in &paths {
-          files.add(path);
+        if paths.is_empty() {
+          continue;
         }
 
-        if remove {
-          remove_keeping_date(&krate, &paths);
-        }
+        let listed = paths.clone();
+        let asked = krate.clone();
+        let removal = Removal::read(paths, vec![profile.clone()], &dir, ReadBy::EveryFile, Reading::ToCount)
+          .heeding(Heeds::Deployment)
+          // Listed again under the lock, a build having perhaps finished a session since.
+          .going_while(move || {
+            let now = superseded_of(&asked);
 
-        gone.extend(paths);
+            listed.iter().all(|path| now.contains(path) || !path.exists())
+          })
+          .keeping_date_of(&krate);
+
+        if let Ok(freed) = taker.take(&removal) {
+          trimmed.superseded += removal.paths().len();
+          trimmed.superseded_bytes += freed;
+          gone.extend(removal.paths().iter().cloned());
+        }
       }
     }
 
-    trimmed.superseded = gone.len();
-    trimmed.superseded_bytes = files.freed();
     gone
   }
 
@@ -207,7 +185,7 @@ impl IncrementalTrim<'_> {
 
   // While the idle checkouts hold more than the limit, one's state taken whole: the working ones' first, then
   // the close benches', the deployments' last, each kind's longest unchanged first.
-  fn take_idle(&self, remove: bool, gone: &HashSet<PathBuf>, trimmed: &mut Trimmed) {
+  fn take_idle(&self, taker: &mut Taker<'_>, gone: &HashSet<PathBuf>, trimmed: &mut Trimmed) {
     let kinds = Kinds {
       now: self.now,
       passed: checkout_dirs(self.root, self.passed),
@@ -226,31 +204,32 @@ impl IncrementalTrim<'_> {
         break;
       }
 
-      if self.keepers.holder_of(&checkout.dir).is_some() {
+      let profiles = profile_dirs(&checkout.dir);
+      let paths: Vec<PathBuf> = profiles
+        .iter()
+        .map(|profile| profile.join(INCREMENTAL_DIR_NAME))
+        .filter(|path| path.exists())
+        .collect();
+      let removal = Removal::read(paths, profiles, &checkout.dir, ReadBy::EveryFile, Reading::ToCount);
+
+      // A build may have run since the checkout was listed; one after this reading shows under the locks.
+      if self.idle(&checkout.dir, &kinds, gone).is_none() {
+        held = held.saturating_sub(size(&checkout));
         continue;
       }
 
-      let profiles = profile_dirs(&checkout.dir);
-
-      if remove {
-        let Some(_locks) = profiles.iter().map(|profile| lock_of(profile)).collect::<Option<Vec<_>>>()
-        else {
-          continue;
-        };
-
-        // A build may have run since the checkout was read.
-        if self.idle(&checkout.dir, &kinds, gone).is_none() {
+      let freed = match taker.take(&removal) {
+        Ok(freed) => freed,
+        // Built since it was read, so it is idle no longer.
+        Err(Left::Used) => {
           held = held.saturating_sub(size(&checkout));
           continue;
         }
-
-        for profile in &profiles {
-          remove_path(&profile.join(INCREMENTAL_DIR_NAME));
-        }
-      }
+        Err(_) => continue,
+      };
 
       held = held.saturating_sub(size(&checkout));
-      trimmed.idle_bytes += checkout.files.freed();
+      trimmed.idle_bytes += freed;
       trimmed
         .idle
         .extend(checkout.dir.file_name().map(|name| name.to_string_lossy().into_owned()));

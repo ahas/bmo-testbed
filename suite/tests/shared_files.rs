@@ -10,6 +10,7 @@ use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_suite::ceiling::{Ceiling, CeilingPlan, CeilingSetting, Enforcement, Keepers};
 use bmo_testbed_suite::crates::CHECKOUT_RECORD_NAME;
 use bmo_testbed_suite::prune::{DAY_MS, HOUR_MS, PrunePlan, directory_bytes, plan_prune};
+use bmo_testbed_suite::taking::{self, ReadBy, Reading, Removal, TakeAsk, Taker};
 
 use crate::stand::now;
 
@@ -90,8 +91,19 @@ fn pruned(root: &Path) -> PrunePlan {
     now(),
     PRUNE.incremental_hours * HOUR_MS,
     &[],
-    None,
+    Reading::ToTake,
   )
+}
+
+fn apply(root: &Path, plan: &PrunePlan) {
+  let keepers = Keepers::default;
+
+  plan.apply(&mut Taker::new(TakeAsk {
+    root,
+    keepers: &keepers,
+    delete: &taking::delete,
+    remove: true,
+  }));
 }
 
 // The enforcement down to nothing once the prune's rules have removed `gone`.
@@ -100,15 +112,32 @@ fn emptied(root: &Path, gone: &[&Path], keepers: &Keepers, remove: bool) -> Enfo
 }
 
 fn enforced_to(bytes: u64, root: &Path, gone: &[&Path], keepers: &Keepers, remove: bool) -> Enforcement {
-  let held = directory_bytes(root) - gone.iter().map(|path| directory_bytes(path)).sum::<u64>();
+  let held = directory_bytes(root);
   let setting = CeilingSetting {
     bytes,
     named: true,
     deployments: None,
   };
+  let current = || keepers.clone();
+  let mut taker = Taker::new(TakeAsk {
+    root,
+    keepers: &current,
+    delete: &taking::delete,
+    remove,
+  });
+  let ceiling = Ceiling::of(setting, held, u64::MAX / 2, None);
+  let plan = CeilingPlan::of(root, gone, ceiling, held, now(), &[], Reading::ToTake);
 
-  CeilingPlan::of(root, gone, Ceiling::of(setting, held, u64::MAX / 2, None), held, now(), &[])
-    .enforce(keepers, remove)
+  // What the prune's rules would have removed by now, counted on the taker the enforcement goes on with.
+  if !gone.is_empty() {
+    let paths = gone.iter().map(|path| path.to_path_buf()).collect();
+
+    taker
+      .take(&Removal::read(paths, Vec::new(), root, ReadBy::EveryFile, Reading::ToCount))
+      .unwrap();
+  }
+
+  plan.enforce(&mut taker)
 }
 
 fn counts(enforcement: &Enforcement) -> Vec<usize> {
@@ -139,7 +168,7 @@ fn an_idle_checkout_s_unit_goes_however_lately_another_read_its_shared_file_and_
   let idle = now() - 90 * DAY_MS;
   let (root, store, profiles) = shared(scratch.path(), &[("a-0123456789ab", idle)], now());
 
-  pruned(&root).apply();
+  apply(&root, &pruned(&root));
 
   assert!(!fingerprint(&profiles[0]).exists() && !library(&profiles[0]).exists());
   assert!(fingerprint(&store).exists() && library(&store).exists());

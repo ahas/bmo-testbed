@@ -14,6 +14,7 @@ use bmo_testbed_core::close_line::{
 };
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
+use bmo_testbed_core::queue::try_flock;
 use bmo_testbed_suite::ceiling::{
   CEILING_VARIABLE, Ceiling, CeilingPlan, CeilingSetting, DEPLOYMENT_CEILING_VARIABLE, Enforcement, HeldBy,
   Holder, Keepers,
@@ -21,8 +22,9 @@ use bmo_testbed_suite::ceiling::{
 use bmo_testbed_suite::crates::{
   CHECKOUT_RECORD_NAME, CLOSE_MARK_NAME, DEPLOYMENT_MARK_NAME, checkout_target_name,
 };
-use bmo_testbed_suite::prune::{HOUR_MS, directory_bytes, disk_free_bytes, take_prune_locks};
+use bmo_testbed_suite::prune::{HOUR_MS, directory_bytes, disk_free_bytes};
 use bmo_testbed_suite::superseded::CARGO_BUILD_LOCK_NAME;
+use bmo_testbed_suite::taking::{self, Reading, TakeAsk, Taker};
 
 use crate::stand::{git, now};
 
@@ -194,8 +196,26 @@ fn enforce_with(
 ) -> Enforcement {
   let held = directory_bytes(root);
 
-  CeilingPlan::of(root, &[], ceiling_of(ceiling, deployments, held), held, now(), &[])
-    .enforce(keepers, remove)
+  let ceiling = ceiling_of(ceiling, deployments, held);
+
+  enforced(
+    root,
+    CeilingPlan::of(root, &[], ceiling, held, now(), &[], Reading::ToTake),
+    keepers,
+    remove,
+  )
+}
+
+// The plan enforced through a taker of its own.
+fn enforced(root: &Path, plan: CeilingPlan, keepers: &Keepers, remove: bool) -> Enforcement {
+  let current = || keepers.clone();
+
+  plan.enforce(&mut Taker::new(TakeAsk {
+    root,
+    keepers: &current,
+    delete: &taking::delete,
+    remove,
+  }))
 }
 
 // "On the placed machine the room is the placement floor and a margin where that is more than the 50 GB ... A build
@@ -445,8 +465,9 @@ fn a_close_bench_is_emptied_only_after_the_checkouts_that_passed_lately() {
   write(&root.join("checkouts/bench-0123456789ab").join(CLOSE_MARK_NAME), 0, now - HOUR_MS);
 
   let held = directory_bytes(&root);
-  let plan = CeilingPlan::of(&root, &[], ceiling_of(held - 1, None, held), held, now, &[passed_checkout]);
-  let enforcement = plan.enforce(&Keepers::default(), true);
+  let ceiling = ceiling_of(held - 1, None, held);
+  let plan = CeilingPlan::of(&root, &[], ceiling, held, now, &[passed_checkout], Reading::ToTake);
+  let enforcement = enforced(&root, plan, &Keepers::default(), true);
 
   assert!(!enforcement.over(), "{enforcement:?}");
   assert!(all_exist(&bench[0]) && none_exist(&passed[0]), "{enforcement:?}");
@@ -464,8 +485,9 @@ fn a_checkout_that_passed_lately_is_emptied_only_after_the_other_working_ones() 
   let passed = checkout_of(&root, &name, 1, 1, now - 60 * HOUR_MS, false);
   let idle = checkout_of(&root, "idle-0123456789ab", 2, 1, now - HOUR_MS, false);
   let held = directory_bytes(&root);
-  let plan = CeilingPlan::of(&root, &[], ceiling_of(held - 1, None, held), held, now, &[passed_checkout]);
-  let enforcement = plan.enforce(&Keepers::default(), true);
+  let ceiling = ceiling_of(held - 1, None, held);
+  let plan = CeilingPlan::of(&root, &[], ceiling, held, now, &[passed_checkout], Reading::ToTake);
+  let enforcement = enforced(&root, plan, &Keepers::default(), true);
 
   assert!(!enforcement.over(), "{enforcement:?}");
   assert!(all_exist(&passed[0]) && none_exist(&idle[0]));
@@ -571,7 +593,7 @@ fn the_checkouts_in_a_close_line_or_waiting_for_the_turn_stay_and_only_the_idle_
 
   assert_eq!((lined.checking.len(), lined.waiting.len()), (1, 0));
 
-  let keepers = Keepers::read(&root, &env, &data, None, &[]);
+  let keepers = Keepers::read(&root, &env, &data, &[]);
   let enforcement = enforce(&root, 0, &keepers, true);
 
   let _ = waiter.kill();
@@ -639,13 +661,9 @@ fn a_unit_in_a_profile_directory_whose_lock_the_prune_does_not_hold_stays_and_is
   let scratch = tempfile::tempdir().unwrap();
   let built = built(scratch.path());
   let held_profile = built.root.join("checkouts").join("b-0123456789ab").join("debug");
-  let locks = take_prune_locks(&built.root);
-  let mut keepers = Keepers::read(&built.root, &HashMap::new(), scratch.path(), Some(&locks.held), &[]);
-
-  // A build holds checkout `b`'s lock: the prune took every other.
-  assert!(keepers.locked.as_mut().unwrap().remove(&held_profile));
-
-  let enforcement = enforce(&built.root, 0, &keepers, true);
+  // A build holds checkout `b`'s lock.
+  let _building = try_flock(&held_profile.join(CARGO_BUILD_LOCK_NAME)).unwrap();
+  let enforcement = enforce(&built.root, 0, &Keepers::default(), true);
 
   assert!(all_exist(&built.b_unit) && all_exist(&built.b_rest));
   assert!(none_exist(&built.a_unit) && none_exist(&built.a_rest));
@@ -676,4 +694,26 @@ fn a_dry_run_removes_nothing_and_counts_what_the_run_then_removes() {
   let run = enforce(&built.root, ceiling, &Keepers::default(), true);
 
   assert_eq!(dry, run);
+}
+
+// "what was built or read since it was chosen stays": a unit used after the reading stays, the next read longest
+// ago goes in its place, and the ceiling holds.
+#[test]
+fn a_unit_used_since_it_was_chosen_stays_and_the_next_oldest_goes_in_its_place() {
+  let scratch = tempfile::tempdir().unwrap();
+  let root = scratch.path().join("build");
+  let now = now();
+  let older = unit(&root.join("debug"), 1, now - 60 * HOUR_MS);
+  let newer = unit(&root.join("debug"), 2, now - 50 * HOUR_MS);
+  let newest = unit(&root.join("debug"), 3, now - HOUR_MS);
+  let held = directory_bytes(&root);
+  let ceiling = ceiling_of(held - 1, None, held);
+  let plan = CeilingPlan::of(&root, &[], ceiling, held, now, &[], Reading::ToTake);
+
+  std::fs::write(&older[1], vec![b'b'; 64 * 1024]).unwrap();
+
+  let enforcement = enforced(&root, plan, &Keepers::default(), true);
+
+  assert!(!enforcement.over(), "{enforcement:?}");
+  assert!(all_exist(&older) && none_exist(&newer) && all_exist(&newest));
 }

@@ -52,7 +52,7 @@ flowchart TD
   (`docs/suite.md`), the Cargo verb where its Cargo command compiles, and a deployment's build steps
   (`docs/deploy.md`). Formatting and Cargo's reading verbs run where they stand.
 - **Never through it: the prune of the shared Cargo build directory.** It takes Cargo's own build
-  lock only where no build holds it, leaving the rest and waiting for none, and does no work the
+  lock only to move one thing out of a directory and only where no build holds it, waiting for none, and does no work the
   machine's threads are wanted for; behind the wide lane's queue it would wait out every heavy command
   while the disk fills (`docs/deploy.md`, 「The Cargo build directory」).
 - **The narrow lane** is for a heavy command that takes gigabytes but only a few threads: a front-end

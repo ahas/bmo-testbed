@@ -3,13 +3,14 @@
 //! directory leaves it with the policy's room free. Once the prune's rules have run, the enforcement removes
 //! rebuildable output by nine rules in order, each taking its own by least recent read, until the directory
 //! holds no more than its ceiling: the shared units and the working checkouts' first, then those of the working
-//! checkouts that passed a check lately, then the close benches', the deployments' checkouts' last, never in a profile directory whose build lock the prune does not hold, never a lock file, and never what a
+//! checkouts that passed a check lately, then the close benches', the deployments' checkouts' last, never from a profile directory whose build lock a build holds, never what was built or read since it was chosen, never a lock file, and never what a
 //! running deployment builds in or a running program was built in. Where the machine sets the deployments'
 //! checkouts a ceiling of their own, the last two rules also run on until they hold no more than it. A rule of
 //! units leaves a unit sharing a file with a build directory outside it, and the shared units' rule runs again
 //! after each kind of checkout's two, taking what their emptying let go. That rule also leaves a unit one staying
 //! is built from, and reads a unit as lately as whatever is built from it. What it may remove is read before the
-//! prune removes anything, so a dry run orders it as the run does.
+//! prune removes anything, holding no lock, so a dry run orders it as the run does, and each removal is made
+//! through [`crate::taking`].
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -23,11 +24,11 @@ use bmo_testbed_core::turn::{Env, Lane, leading_number, read_lane};
 use crate::crates::{close_built_at, is_deployment_checkout};
 use crate::prune::{
   UnitFingerprint, checkout_dirs, entries_of, is_cargo_lock, is_dir, name_of, processes, profile_dirs,
-  read_fingerprint, remove_path, unit_entries, used_at, walk_where,
+  read_fingerprint, unit_entries, used_at, walk_where,
 };
 use crate::shared_files::is_shared;
 use crate::shared_units::built_from_hashes;
-use crate::taking::{FileSeen, Links, ReadBy};
+use crate::taking::{Gathered, Left, ReadBy, Reading, Removal, Taker};
 
 /// The variable naming the ceiling, in gigabytes of a thousand million bytes.
 pub const CEILING_VARIABLE: &str = "BMO_CARGO_TARGET_CEILING_GB";
@@ -161,9 +162,6 @@ pub struct Holder {
 /// What keeps output from the enforcement whatever its turn.
 #[derive(Clone, Debug, Default)]
 pub struct Keepers {
-  /// The profile directories whose build lock the prune holds; none where it plans as though it held every
-  /// lock, as a dry run does.
-  pub locked: Option<HashSet<PathBuf>>,
   /// The directories under the build root's `checkouts/` that a running deployment builds in.
   pub deploying: HashSet<PathBuf>,
   /// The executables of the running processes.
@@ -177,17 +175,11 @@ pub struct Keepers {
 }
 
 impl Keepers {
-  /// What keeps output in the build directory at `root`: the profile directories outside `locked`, none where
-  /// none is given; the directories of the checkouts and build trees `deploying` names;
+  /// What keeps output in the build directory at `root`: the directories of the checkouts and build trees
+  /// `deploying` names;
   /// every program running; the checkouts of every command holding or waiting for the machine's turn as `env`
   /// finds its lanes; and the checkouts standing in a close line under `data_root`.
-  pub fn read(
-    root: &Path,
-    env: &Env,
-    data_root: &Path,
-    locked: Option<&HashSet<PathBuf>>,
-    deploying: &[PathBuf],
-  ) -> Self {
+  pub fn read(root: &Path, env: &Env, data_root: &Path, deploying: &[PathBuf]) -> Self {
     let turns = Lane::ALL.iter().flat_map(|lane| {
       let queue = read_lane(env, *lane);
 
@@ -195,24 +187,11 @@ impl Keepers {
     });
 
     Self {
-      locked: locked.cloned(),
       deploying: checkout_dirs(root, deploying),
       running: processes().into_iter().filter_map(|process| process.exe).collect(),
       turns: build_dirs_of(root, turns),
       closing: build_dirs_of(root, close_line_checkouts(data_root)),
     }
-  }
-
-  // What keeps a removal: a profile directory it stands in whose lock the prune does not hold, or the running
-  // deployment, turn or program its directory answers for.
-  fn holder(&self, candidate: &Candidate) -> Option<(PathBuf, HeldBy)> {
-    if let Some(locked) = &self.locked
-      && let Some(profile) = candidate.profiles.iter().find(|profile| !locked.contains(*profile))
-    {
-      return Some((profile.clone(), HeldBy::BuildLock));
-    }
-
-    self.holder_of(&candidate.dir).map(|by| (candidate.dir.clone(), by))
   }
 
   /// What keeps the directory under the build root's `checkouts/` apart from its build locks.
@@ -246,7 +225,7 @@ fn build_dirs_of(root: &Path, paths: impl IntoIterator<Item = String>) -> HashSe
 
 /// One removal the enforcement may make.
 struct Candidate {
-  paths: Vec<PathBuf>,
+  removal: Removal,
   /// When anything in it was last read or changed, by the files [`ReadBy`] counts, or where its rule keeps what
   /// is built from, when anything built from it last was.
   read: i64,
@@ -256,46 +235,41 @@ struct Candidate {
   unit: UnitFingerprint,
   /// How long the longest chain of units built on it is, so those go first among removals read alike.
   rank: usize,
-  /// The profile directories it stands in, whose build locks must be the prune's.
-  profiles: Vec<PathBuf>,
+  paths: Vec<PathBuf>,
   /// The directory a running deployment or program keeps it by.
   dir: PathBuf,
-  files: Vec<FileSeen>,
 }
+
+/// What the candidates of one reading share: what is gone, whose times count and what they are read for.
+struct Gone(HashSet<PathBuf>, Reading);
 
 impl Candidate {
   // The removal of `paths`, read with whatever `gone` holds left out.
   fn of(paths: Vec<PathBuf>, profiles: Vec<PathBuf>, dir: &Path, gone: &Gone, read_by: ReadBy) -> Self {
     let mut read = i64::MIN;
-    let mut files = Vec::new();
+    let mut gathered = Gathered::default();
 
     for path in &paths {
-      walk_where(path, &|path| !gone.holds(path), &mut |_, held| {
-        if matches!(read_by, ReadBy::EveryFile) || !is_shared(held) {
+      walk_where(path, &|path| !gone.holds(path), &mut |path, held| {
+        if read_by == ReadBy::EveryFile || !is_shared(held) {
           read = read.max(used_at(held));
         }
 
-        if held.is_file() {
-          files.push(FileSeen::of(held));
-        }
+        gathered.note(path, held, read_by, gone.1);
       });
     }
 
     Self {
-      paths,
+      removal: Removal::of(paths.clone(), profiles, dir, gathered),
       read,
       fingerprint: None,
       unit: UnitFingerprint::default(),
       rank: 0,
-      profiles,
+      paths,
       dir: dir.to_path_buf(),
-      files,
     }
   }
 }
-
-/// The paths gone already, or that the prune's own rules remove in a run that removes nothing.
-struct Gone(HashSet<PathBuf>);
 
 impl Gone {
   fn holds(&self, path: &Path) -> bool {
@@ -599,7 +573,12 @@ impl Rule for CheckoutDirectories<'_> {
           .map(|entry| entry.path())
           .collect();
 
-        (!paths.is_empty()).then(|| Candidate::of(paths, profiles, &checkout, gone, ReadBy::OwnFiles))
+        (!paths.is_empty()).then(|| {
+          let mut emptying = Candidate::of(paths, profiles, &checkout, gone, ReadBy::OwnFiles);
+
+          emptying.removal = emptying.removal.emptying_its_checkout();
+          emptying
+        })
       })
       .collect()
   }
@@ -686,8 +665,6 @@ pub struct CeilingPlan {
   shared: Option<RulePlan>,
   /// The units' and directories' rules of each kind of checkout, in the order the enforcement takes them.
   kinds: Vec<[RulePlan; 2]>,
-  /// The links left once the prune's own rules have removed what `gone` names.
-  links: Links,
   /// What the deployments' checkouts hold, where the machine sets them a ceiling of their own.
   deployments_held: u64,
 }
@@ -700,8 +677,8 @@ impl CeilingPlan {
       || self.ceiling.setting.deployments.is_some_and(|limit| self.deployments_held > limit)
   }
 
-  /// What the enforcement may remove from the build directory at `root`, which holds `held` once the prune's
-  /// rules have removed every path `gone` names, its deployments' checkouts judged at `now` and `passed` the
+  /// What the enforcement may remove from the build directory at `root`, which holds `held` before the prune's
+  /// rules remove any of the paths `gone` names, its deployments' checkouts judged at `now` and `passed` the
   /// checkouts that passed a check lately: each rule's removals in its order of least recent read, the working
   /// checkouts' rules read only where `held` is over `ceiling` and the deployments' checkouts' also where they
   /// hold more than the ceiling the machine sets them.
@@ -712,8 +689,9 @@ impl CeilingPlan {
     held: u64,
     now: i64,
     passed: &[PathBuf],
+    reading: Reading,
   ) -> Self {
-    let gone = Gone(gone.iter().map(|path| path.to_path_buf()).collect());
+    let gone = Gone(gone.iter().map(|path| path.to_path_buf()).collect(), reading);
     let kinds = Kinds {
       now,
       passed: checkout_dirs(root, passed),
@@ -726,7 +704,7 @@ impl CeilingPlan {
         .map(|dir| {
           let seen = Candidate::of(profile_dirs(dir), Vec::new(), dir, &gone, ReadBy::OwnFiles);
 
-          seen.files.iter().map(|file| file.bytes).sum::<u64>()
+          seen.removal.files().iter().map(|file| file.bytes).sum::<u64>()
         })
         .sum()
     });
@@ -759,36 +737,28 @@ impl CeilingPlan {
       taken.push(Kind::Deployment);
     }
 
-    let mut links = Links::default();
-    let pruned: Vec<PathBuf> = gone.0.iter().cloned().collect();
-
-    links.take(&Candidate::of(pruned, Vec::new(), root, &Gone(HashSet::new()), ReadBy::EveryFile).files);
-
     Self {
       ceiling,
       held,
       shared,
       kinds: taken.into_iter().map(of_kind).collect(),
-      links,
       deployments_held,
     }
   }
 
   /// The ceiling enforced: while the directory holds more than its ceiling, each rule's removals made in its
-  /// order, the next rule beginning only where the one before leaves it over, passing over a removal `keepers`
-  /// keep, that frees nothing, that by a rule of units shares a file with what stays, or that by the shared
+  /// order, the next rule beginning only where the one before leaves it over, passing over a removal that frees nothing, that by a rule of units shares a file with what stays, or that by the shared
   /// units' rule a unit staying is built from; the shared units' rule run again after each kind of checkout's
   /// two; the deployments' checkouts' two rules last, running on while those hold more than
-  /// their own ceiling where the machine sets one. Where `remove` does not hold, nothing is removed and what would
-  /// be is counted.
-  pub fn enforce(self, keepers: &Keepers, remove: bool) -> Enforcement {
+  /// their own ceiling where the machine sets one. Each removal is made through `taker`, after whatever it has
+  /// removed already; one it leaves stays, and the next is taken.
+  pub fn enforce(self, taker: &mut Taker<'_>) -> Enforcement {
     let ceiling = self.ceiling;
+    let before = self.held.saturating_sub(taker.freed());
     let mut enforcing = Enforcing {
-      keepers,
-      remove,
+      taker,
       ceiling,
-      links: self.links,
-      after: self.held,
+      after: before,
       deployments_after: self.deployments_held,
       holders: BTreeMap::new(),
     };
@@ -825,7 +795,7 @@ impl CeilingPlan {
 
     Enforcement {
       ceiling,
-      before: self.held,
+      before,
       after: enforcing.after,
       rules: enforced,
       holders,
@@ -833,18 +803,16 @@ impl CeilingPlan {
   }
 }
 
-// The enforcement under way: what is left of each link and of the two holdings, and what holds output back.
-struct Enforcing<'a> {
-  keepers: &'a Keepers,
-  remove: bool,
+// The enforcement under way: what is left of the two holdings, and what holds output back.
+struct Enforcing<'a, 'take> {
+  taker: &'a mut Taker<'take>,
   ceiling: Ceiling,
-  links: Links,
   after: u64,
   deployments_after: u64,
   holders: BTreeMap<(PathBuf, HeldBy), HashMap<(u64, u64), u64>>,
 }
 
-impl Enforcing<'_> {
+impl Enforcing<'_, '_> {
   // A rule stops once the directory is under its ceiling, one of the deployments' checkouts' once they are under
   // their own as well.
   fn is_under(&self, deployments: bool) -> bool {
@@ -879,41 +847,47 @@ impl Enforcing<'_> {
         return true;
       }
 
-      if let Some(held_by) = self.keepers.holder(candidate) {
-        let held = self.holders.entry(held_by).or_default();
+      let links = self.taker.links();
+      let files = candidate.removal.files();
 
-        held.extend(candidate.files.iter().map(|file| (file.inode, file.bytes)));
-        return true;
-      }
-
-      let frees = self.links.frees(&candidate.files);
-
-      if frees == 0
+      if links.frees(files) == 0
         || built_on.holds(candidate)
-        || (leaves_linked && self.links.linked_elsewhere(&candidate.files))
+        || (leaves_linked && links.linked_elsewhere(files))
       {
         return true;
       }
 
-      if self.remove {
-        for path in &candidate.paths {
-          remove_path(path);
-        }
-      }
+      let was = self.taker.freed();
+      let taken = self.taker.take(&candidate.removal);
+      let freed = self.taker.freed() - was;
 
-      self.links.take(&candidate.files);
-      built_on.take(candidate);
-      self.after = self.after.saturating_sub(frees);
+      self.after = self.after.saturating_sub(freed);
 
       if deployments {
-        self.deployments_after = self.deployments_after.saturating_sub(frees);
+        self.deployments_after = self.deployments_after.saturating_sub(freed);
       }
 
-      done.count += 1;
-      done.bytes += frees;
-      done.names.extend(name.clone());
+      match taken {
+        Ok(_) => {
+          built_on.take(candidate);
+          done.count += 1;
+          done.bytes += freed;
+          done.names.extend(name.clone());
+          false
+        }
+        Err(Left::Held(path, by)) => {
+          let held = self.holders.entry((path, by)).or_default();
 
-      false
+          held.extend(candidate.removal.files().iter().map(|file| (file.inode, file.bytes)));
+          true
+        }
+        Err(Left::Gone) => {
+          built_on.take(candidate);
+          false
+        }
+        // What is built from it stays held, as it does itself.
+        Err(Left::Used | Left::Unmoved(..)) => false,
+      }
     });
 
     Some(done)

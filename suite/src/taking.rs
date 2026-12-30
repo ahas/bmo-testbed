@@ -2,8 +2,9 @@
 //! lock of its profile directories is held only while it is checked against that reading and renamed into
 //! `.prune-taken` at the build root; it is deleted once the lock is let go.
 
-use std::collections::HashMap;
-use std::fs::Metadata;
+use std::collections::{BTreeSet, HashMap};
+use std::fmt;
+use std::fs::{File, Metadata};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::queue::try_flock;
 
 use crate::ceiling::{HeldBy, Keepers};
-use crate::prune::{DAY_MS, entries_of, walk};
+use crate::prune::{DAY_MS, entries_of, remove_path, walk};
 use crate::shared_files::is_shared;
 use crate::superseded::{CARGO_BUILD_LOCK_NAME, HeldBuildLock};
 
@@ -183,6 +184,59 @@ impl Seen {
   }
 }
 
+/// What was read of the files under a removal's paths in the walk that chose it.
+#[derive(Debug, Default)]
+pub(crate) struct Gathered {
+  seen: Seen,
+  files: Vec<FileSeen>,
+}
+
+impl Gathered {
+  pub(crate) fn note(&mut self, path: &Path, held: &Metadata, read_by: ReadBy, reading: Reading) {
+    self.seen.note(path, held, read_by, reading);
+
+    if held.is_file() {
+      self.files.push(FileSeen::of(held));
+    }
+  }
+
+  pub(crate) fn add(&mut self, other: Gathered) {
+    self.seen.files.extend(other.seen.files);
+    self.seen.untold |= other.seen.untold;
+    self.files.extend(other.files);
+  }
+}
+
+/// What a removal still has to be, when it comes to be made, to be made.
+enum Goes {
+  /// Unused since it was read.
+  Unused,
+  /// What chose it still says so, asked again before and under the locks.
+  While(Box<dyn Fn() -> bool>),
+  /// Whatever was done to it since: a clear.
+  Anyway,
+}
+
+impl fmt::Debug for Goes {
+  fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    out.write_str(match self {
+      Self::Unused => "Unused",
+      Self::While(_) => "While",
+      Self::Anyway => "Anyway",
+    })
+  }
+}
+
+/// Which of what keeps output a removal answers to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Heeds {
+  All,
+  /// A running deployment alone, as the rules by age do.
+  Deployment,
+  /// The build locks alone, as a clear does.
+  Nothing,
+}
+
 /// One thing a prune may remove, as it stood when it was chosen.
 #[derive(Debug)]
 pub struct Removal {
@@ -193,8 +247,11 @@ pub struct Removal {
   dir: PathBuf,
   // It empties a checkout's directory, so what keeps that is read again however lately it was.
   whole: bool,
-  seen: Seen,
-  files: Vec<FileSeen>,
+  heeds: Heeds,
+  goes: Goes,
+  // A directory its paths are taken out of, whose modification time is put back.
+  dated: Option<PathBuf>,
+  gathered: Gathered,
 }
 
 impl Removal {
@@ -206,26 +263,26 @@ impl Removal {
     read_by: ReadBy,
     reading: Reading,
   ) -> Self {
-    let mut seen = Seen::default();
-    let mut files = Vec::new();
+    let mut gathered = Gathered::default();
 
     for path in &paths {
-      walk(path, &mut |path, held| {
-        seen.note(path, held, read_by, reading);
-
-        if held.is_file() {
-          files.push(FileSeen::of(held));
-        }
-      });
+      walk(path, &mut |path, held| gathered.note(path, held, read_by, reading));
     }
 
+    Self::of(paths, profiles, dir, gathered)
+  }
+
+  /// The removal of `paths` with what the walk that chose them read.
+  pub(crate) fn of(paths: Vec<PathBuf>, profiles: Vec<PathBuf>, dir: &Path, gathered: Gathered) -> Self {
     Self {
       paths,
       profiles,
       dir: dir.to_path_buf(),
       whole: false,
-      seen,
-      files,
+      heeds: Heeds::All,
+      goes: Goes::Unused,
+      dated: None,
+      gathered,
     }
   }
 
@@ -237,16 +294,62 @@ impl Removal {
     }
   }
 
-  // Whether anything of it stands, and if so that none of it was used since it was read.
+  pub(crate) fn heeding(self, heeds: Heeds) -> Self {
+    Self { heeds, ..self }
+  }
+
+  pub(crate) fn going_while(self, still: impl Fn() -> bool + 'static) -> Self {
+    Self {
+      goes: Goes::While(Box::new(still)),
+      ..self
+    }
+  }
+
+  pub(crate) fn going_anyway(self) -> Self {
+    Self {
+      goes: Goes::Anyway,
+      ..self
+    }
+  }
+
+  pub(crate) fn keeping_date_of(self, dir: &Path) -> Self {
+    Self {
+      dated: Some(dir.to_path_buf()),
+      ..self
+    }
+  }
+
+  pub(crate) fn paths(&self) -> &[PathBuf] {
+    &self.paths
+  }
+
+  pub(crate) fn path(&self) -> Option<&Path> {
+    self.paths.first().map(PathBuf::as_path)
+  }
+
+  pub(crate) fn files(&self) -> &[FileSeen] {
+    &self.gathered.files
+  }
+
+  // Whether anything of it stands, and if so that it still goes.
   fn unchanged(&self) -> Result<(), Left> {
+    let compared = matches!(self.goes, Goes::Unused);
     let mut stands = false;
-    let mut used = self.seen.untold;
+    let mut used = compared && self.gathered.seen.untold;
 
     for path in &self.paths {
-      walk(path, &mut |_, held| {
-        stands = true;
-        used |= held.is_file() && !self.seen.unused(held);
-      });
+      if compared {
+        walk(path, &mut |_, held| {
+          stands = true;
+          used |= held.is_file() && !self.gathered.seen.unused(held);
+        });
+      } else {
+        stands |= std::fs::symlink_metadata(path).is_ok();
+      }
+    }
+
+    if let Goes::While(still) = &self.goes {
+      used = !still();
     }
 
     match (stands, used) {
@@ -282,12 +385,21 @@ pub struct TakeAsk<'a> {
   pub remove: bool,
 }
 
+/// Deletes what was renamed away, a directory with everything under it.
+pub fn delete(path: &Path) {
+  remove_path(path);
+}
+
 /// Makes a prune's removals one at a time, counting what each frees.
 pub struct Taker<'a> {
   ask: TakeAsk<'a>,
   keepers: Option<(Instant, Keepers)>,
   links: Links,
-  taken: u64,
+  freed: u64,
+  renamed: u64,
+  used: usize,
+  locked: BTreeSet<PathBuf>,
+  unmoved: Vec<(PathBuf, String)>,
   longest_hold: Duration,
 }
 
@@ -304,7 +416,11 @@ impl<'a> Taker<'a> {
       ask,
       keepers: None,
       links: Links::default(),
-      taken: 0,
+      freed: 0,
+      renamed: 0,
+      used: 0,
+      locked: BTreeSet::new(),
+      unmoved: Vec::new(),
       longest_hold: Duration::ZERO,
     }
   }
@@ -314,28 +430,102 @@ impl<'a> Taker<'a> {
     self.longest_hold
   }
 
+  /// The disk its removals have freed, or would, with what was found gone already.
+  pub fn freed(&self) -> u64 {
+    self.freed
+  }
+
+  /// How many removals stayed for having been built or read again since they were chosen.
+  pub fn used(&self) -> usize {
+    self.used
+  }
+
+  /// The profile directories a removal stayed in for a build holding their lock.
+  pub fn locked(&self) -> impl Iterator<Item = &Path> {
+    self.locked.iter().map(PathBuf::as_path)
+  }
+
+  /// The paths that could not be renamed away, each with why.
+  pub fn unmoved(&self) -> &[(PathBuf, String)] {
+    &self.unmoved
+  }
+
+  pub(crate) fn links(&self) -> &Links {
+    &self.links
+  }
+
   /// The removal made, or counted, and the disk it frees; or why it stays.
   pub fn take(&mut self, removal: &Removal) -> Result<u64, Left> {
-    // Compared once before any lock, which brings the files' inodes into the cache for the comparison under it, and
-    // before what keeps the removal is read, so that reading is not left to age over a long walk.
-    if self.ask.remove {
-      removal.unchanged()?;
-    }
-
-    if let Some(by) = self.keepers(removal.whole).holder_of(&removal.dir) {
-      return Err(Left::Held(removal.dir.clone(), by));
-    }
-
-    let moved = if self.ask.remove { self.rename_away(removal)? } else { Vec::new() };
-    let freed = self.links.frees(&removal.files);
-
-    self.links.take(&removal.files);
+    let moved = self.rename_away(removal).inspect_err(|left| self.record(removal, left))?;
+    let freed = self.count(removal);
 
     for path in &moved {
       (self.ask.delete)(path);
     }
 
     Ok(freed)
+  }
+
+  /// The removal of a path outside the build directory, which no build lock covers, deleted where it stands
+  /// while `still` holds of it and nothing of it was used; whether it went.
+  pub(crate) fn take_in_place(&mut self, removal: &Removal, still: fn(&Path) -> bool) -> bool {
+    if self.ask.remove {
+      if !removal.paths.iter().all(|path| still(path)) {
+        return false;
+      }
+
+      if let Err(left) = removal.unchanged() {
+        self.record(removal, &left);
+        return false;
+      }
+
+      for path in &removal.paths {
+        (self.ask.delete)(path);
+      }
+    }
+
+    self.count(removal);
+    true
+  }
+
+  fn count(&mut self, removal: &Removal) -> u64 {
+    let freed = self.links.frees(removal.files());
+
+    self.links.take(removal.files());
+    self.freed += freed;
+    freed
+  }
+
+  fn record(&mut self, removal: &Removal, left: &Left) {
+    match left {
+      Left::Held(profile, HeldBy::BuildLock) => {
+        self.locked.insert(profile.clone());
+      }
+      Left::Held(..) => {}
+      Left::Used => self.used += 1,
+      // Somebody else freed it.
+      Left::Gone => {
+        self.count(removal);
+      }
+      Left::Unmoved(path, why) => self.unmoved.push((path.clone(), why.clone())),
+    }
+  }
+
+  fn kept(&mut self, removal: &Removal, afresh: bool) -> Result<(), Left> {
+    let by = match removal.heeds {
+      Heeds::Nothing => None,
+      Heeds::All => self.keepers(afresh).holder_of(&removal.dir),
+      Heeds::Deployment => {
+        self.keepers(afresh).deploying.contains(&removal.dir).then_some(HeldBy::Deployment)
+      }
+    };
+
+    by.map_or(Ok(()), |by| Err(Left::Held(removal.dir.clone(), by)))
+  }
+
+  /// What keeps output, as read within the last moments.
+  pub(crate) fn current_keepers(&mut self) -> &Keepers {
+    self.keepers(false)
   }
 
   fn keepers(&mut self, afresh: bool) -> &Keepers {
@@ -345,8 +535,20 @@ impl<'a> Taker<'a> {
     &self.keepers.insert(held.unwrap_or_else(|| (Instant::now(), (self.ask.keepers)()))).1
   }
 
-  // The removal's paths renamed into the taken folder under its build locks: where each now stands.
+  // The removal's paths renamed into the taken folder under its build locks: where each now stands, nowhere
+  // where the removal is only counted.
   fn rename_away(&mut self, removal: &Removal) -> Result<Vec<PathBuf>, Left> {
+    self.kept(removal, false)?;
+
+    if !self.ask.remove {
+      return Ok(Vec::new());
+    }
+
+    // Compared once before any lock, which brings the files' inodes into the cache for the comparison under it,
+    // and what keeps the removal is read again after it, a long walk leaving that reading old.
+    removal.unchanged()?;
+    self.kept(removal, removal.whole)?;
+
     let taken = self.ask.root.join(TAKEN_DIR_NAME);
 
     std::fs::create_dir_all(&taken).map_err(|why| Left::Unmoved(taken.clone(), why.to_string()))?;
@@ -371,12 +573,16 @@ impl<'a> Taker<'a> {
 
     removal.unchanged()?;
 
+    let dated = removal
+      .dated
+      .as_deref()
+      .and_then(|dir| Some((dir, std::fs::metadata(dir).and_then(|held| held.modified()).ok()?)));
     let mut moved = Vec::new();
 
     for path in &removal.paths {
-      self.taken += 1;
+      self.renamed += 1;
 
-      let to = taken.join(format!("{}-{}", std::process::id(), self.taken));
+      let to = taken.join(format!("{}-{}", std::process::id(), self.renamed));
 
       match std::fs::rename(path, &to) {
         Ok(()) => moved.push(to),
@@ -384,6 +590,11 @@ impl<'a> Taker<'a> {
         // What was renamed already is left for the next taker to delete.
         Err(why) => return Err(Left::Unmoved(path.clone(), why.to_string())),
       }
+    }
+
+    if let Some((dir, modified)) = dated {
+      // A time that cannot be put back leaves the directory looking lately used, which keeps it.
+      drop(File::open(dir).and_then(|dir| dir.set_modified(modified)));
     }
 
     Ok(moved)

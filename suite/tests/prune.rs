@@ -3,7 +3,6 @@
 // state, loose files and the target directories of checkouts live and gone (docs/deploy.md, 「The Cargo build
 // directory」).
 
-use crate::stand::PATIENCE;
 use std::collections::HashSet;
 use std::fs::{DirEntry, File, FileTimes, Metadata};
 use std::os::unix::fs::MetadataExt as _;
@@ -20,9 +19,9 @@ use bmo_testbed_suite::crates::{
 use bmo_testbed_suite::incremental::{IncrementalTrim, Trimmed};
 use bmo_testbed_suite::prune::{
   DAY_MS, HOUR_MS, PROJECTS_DIR_NAME, PrunePlan, UnitFingerprint, plan_clear, read_fingerprint,
-  take_prune_locks,
 };
 use bmo_testbed_suite::superseded::{BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME};
+use bmo_testbed_suite::taking::{self, Reading, TAKEN_DIR_NAME, TakeAsk, Taker};
 
 use crate::stand::{git, now};
 
@@ -59,6 +58,18 @@ fn date_as(path: &Path, accessed: i64, modified: i64) {
 
 // The prune over the build directory at `root` with the policy's spans and no deployment running, as the verb runs
 // it unless told others.
+// The plan carried out with nothing but the build locks keeping anything: what went.
+fn apply(root: &Path, plan: &PrunePlan) -> PrunePlan {
+  let keepers = Keepers::default;
+
+  plan.apply(&mut Taker::new(TakeAsk {
+    root,
+    keepers: &keepers,
+    delete: &taking::delete,
+    remove: true,
+  }))
+}
+
 fn plan_prune(root: &Path, now: i64) -> PrunePlan {
   plan_prune_deploying(root, now, &[])
 }
@@ -71,7 +82,7 @@ fn plan_prune_deploying(root: &Path, now: i64, deploying: &[PathBuf]) -> PrunePl
     now,
     PRUNE.incremental_hours * HOUR_MS,
     deploying,
-    None,
+    Reading::ToTake,
   )
 }
 
@@ -259,7 +270,7 @@ fn a_prune_removes_what_nobody_read_within_the_span_and_keeps_what_a_live_checko
   assert_eq!(sorted(plan.checkouts.clone()), sorted(vec![gone_dir.clone(), idle_dir.clone()]));
   assert!(plan.bytes > 0);
 
-  plan.apply();
+  apply(&root, &plan);
 
   for kept in [&recent_top, &under_recent, &live_top, &under_live] {
     assert!(library(&profile, kept).exists(), "{}", kept.name);
@@ -295,12 +306,13 @@ fn a_clear_removes_everything_but_the_profile_directories_locks_and_the_compile_
   write(&root.join("compile-cache/sccache"), "", recent);
   checkout_dir(&root, &checkout_target_name(&live), &profile, &recent_top, Some(&live), recent);
 
-  let plan = plan_clear(&root, None);
+  let plan = plan_clear(&root);
 
-  plan.apply();
+  apply(&root, &plan);
 
   assert!(plan.bytes > 0);
-  assert_eq!(names_in(&root), ["checkouts", "compile-cache", "debug"]);
+  assert_eq!(names_in(&root), [TAKEN_DIR_NAME, "checkouts", "compile-cache", "debug"]);
+  assert!(names_in(&root.join(TAKEN_DIR_NAME)).is_empty());
   assert_eq!(names_in(&root.join("compile-cache")), ["sccache"]);
   assert!(names_in(&root.join("checkouts")).is_empty());
   assert_eq!(names_in(&profile), [CARGO_BUILD_LOCK_NAME, ".cargo-build-lock.queue", ".cargo-lock"]);
@@ -335,7 +347,7 @@ fn a_live_checkouts_own_target_is_a_stray_the_prune_takes_away_whole() {
   assert_eq!(plan.stray_targets, vec![own_target.clone()]);
   assert!(plan.bytes > 0);
 
-  plan.apply();
+  apply(&root, &plan);
 
   assert!(!own_target.exists());
   assert!(checkout.exists());
@@ -370,12 +382,12 @@ fn a_target_marked_as_a_deployment_s_release_build_is_no_stray_even_when_marked_
   assert_eq!(found.stray_targets, vec![own_target.clone()]);
 
   mark_release_target(&own_target).unwrap();
-  found.apply();
+  apply(&root, &found);
 
   assert!(binary.exists());
   assert!(plan_prune(&root, now).stray_targets.is_empty());
 
-  plan_clear(&root, None).apply();
+  apply(&root, &plan_clear(&root));
 
   assert!(binary.exists());
 }
@@ -414,7 +426,7 @@ fn a_target_is_no_stray_while_a_testbed_run_works_in_its_checkout() {
     .spawn()
     .unwrap();
 
-  found.apply();
+  apply(&root, &found);
 
   assert!(binary.exists());
   assert!(plan_prune(&root, now).stray_targets.is_empty());
@@ -610,38 +622,26 @@ fn a_live_checkouts_own_directory_keeps_what_its_record_names_and_what_was_read_
 }
 
 #[test]
-fn the_locks_are_cargos_own_build_lock_and_one_a_build_holds_is_passed_over_without_waiting() {
+fn a_plan_is_made_holding_no_build_lock() {
   let scratch = tempfile::tempdir().unwrap();
+  let now = now();
+  let old = now - (PRUNE.older_than_days + 1) * DAY_MS;
   let root = scratch.path().join("locks");
-  let (debug, release) = (root.join("debug"), root.join("release"));
+  let profiles = [root.join("debug"), root.join("checkouts/live-0123456789ab/release")];
 
-  std::fs::create_dir_all(debug.join(".fingerprint")).unwrap();
-  std::fs::create_dir_all(release.join(".fingerprint")).unwrap();
-
-  let building = try_flock(&debug.join(CARGO_BUILD_LOCK_NAME)).unwrap();
-  let locks = take_prune_locks(&root);
-
-  assert_eq!(locks.held, HashSet::from([release.clone()]));
-  assert_eq!(locks.left, std::slice::from_ref(&debug));
-  assert!(try_flock(&release.join(CARGO_BUILD_LOCK_NAME)).is_none());
-
-  drop(locks);
-  drop(building);
-
-  // A child another test's thread forks holds this process's lock files until it execs, so the release is
-  // waited for, with a bound.
-  let both = HashSet::from([debug, release]);
-  let deadline = SystemTime::now() + PATIENCE;
-
-  while take_prune_locks(&root).held != both && SystemTime::now() < deadline {
-    std::thread::sleep(Duration::from_millis(10));
+  for profile in &profiles {
+    unit(profile, 1, "left_behind", old, &[]);
   }
 
-  assert_eq!(take_prune_locks(&root).held, both);
+  let _plans = [plan_prune(&root, now), plan_clear(&root)];
+
+  for profile in &profiles {
+    assert!(try_flock(&profile.join(CARGO_BUILD_LOCK_NAME)).is_some(), "{}", profile.display());
+  }
 }
 
 #[test]
-fn a_prune_and_a_clear_remove_nothing_from_a_profile_directory_whose_lock_a_build_holds() {
+fn a_prune_and_a_clear_leave_a_profile_a_build_holds_and_a_checkout_that_came_back() {
   let scratch = tempfile::tempdir().unwrap();
   let now = now();
   let old = now - (PRUNE.older_than_days + 1) * DAY_MS;
@@ -650,59 +650,44 @@ fn a_prune_and_a_clear_remove_nothing_from_a_profile_directory_whose_lock_a_buil
     let made = unit(&profile, 1, "left_behind", old, &[]);
 
     write(&profile.join("loose"), "", old);
-    write(&profile.join("incremental/left_behind-0abc/s-old/dep-graph.bin"), "", old);
     date_dirs(&profile, old);
 
-    (library(&profile, &made), profile)
+    library(&profile, &made)
   };
-  let gone = |name: &str| root.join("checkouts").join(checkout_target_name(&scratch.path().join(name)));
-  let (busy_gone, idle_gone) = (gone("removed-while-building"), gone("removed"));
-  let (busy_library, busy) = filled(root.join("debug"));
-  let (idle_library, _) = filled(root.join("release"));
-  let (_, busy_checkout_profile) = filled(busy_gone.join("debug"));
+  let gone = |name: &str| {
+    let dir = root.join("checkouts").join(checkout_target_name(&scratch.path().join(name)));
+
+    write(&dir.join(CHECKOUT_RECORD_NAME), &scratch.path().join(name).to_string_lossy(), old);
+    dir
+  };
+  let (busy_gone, idle_gone, returning) =
+    (gone("removed-while-building"), gone("removed"), gone("returning"));
+  let busy_library = filled(root.join("debug"));
+  let idle_library = filled(root.join("release"));
+  let busy_checkout_library = filled(busy_gone.join("debug"));
 
   filled(idle_gone.join("debug"));
-  write(
-    &busy_gone.join(CHECKOUT_RECORD_NAME),
-    &scratch.path().join("removed-while-building").to_string_lossy(),
-    old,
-  );
-  write(
-    &idle_gone.join(CHECKOUT_RECORD_NAME),
-    &scratch.path().join("removed").to_string_lossy(),
-    old,
-  );
+  filled(returning.join("debug"));
 
-  let _building =
-    [&busy, &busy_checkout_profile].map(|profile| try_flock(&profile.join(CARGO_BUILD_LOCK_NAME)).unwrap());
-  let locks = take_prune_locks(&root);
-  let pruned = bmo_testbed_suite::prune::plan_prune(
-    &root,
-    PRUNE.older_than_days * DAY_MS,
-    now,
-    PRUNE.incremental_hours * HOUR_MS,
-    &[],
-    Some(&locks.held),
-  );
-  let cleared = plan_clear(&root, Some(&locks.held));
+  let _building = [root.join("debug"), busy_gone.join("debug")]
+    .map(|profile| try_flock(&profile.join(CARGO_BUILD_LOCK_NAME)).unwrap());
+  let pruned = plan_prune(&root, now);
 
-  for plan in [&pruned, &cleared] {
-    assert!(
-      !plan.paths().iter().any(|path| path.starts_with(&busy) || path.starts_with(&busy_gone)),
-      "{plan:?}"
-    );
-    assert_eq!(plan.checkouts, std::slice::from_ref(&idle_gone));
-  }
+  assert!(pruned.checkouts.contains(&returning), "{pruned:?}");
+  std::fs::create_dir_all(scratch.path().join("returning")).unwrap();
 
-  assert!(pruned.paths().contains(&idle_library.as_path()), "{pruned:?}");
-  assert!(!pruned.paths().contains(&busy_library.as_path()));
-  assert!(cleared.cleared.iter().any(|path| idle_library.starts_with(path)), "{cleared:?}");
+  let went = apply(&root, &pruned);
+
+  assert_eq!(went.checkouts, std::slice::from_ref(&idle_gone));
+  assert!(!idle_library.exists() && !idle_gone.exists());
+  assert!(busy_library.exists() && busy_checkout_library.exists() && returning.exists());
+
+  apply(&root, &plan_clear(&root));
+
+  assert!(busy_library.exists() && busy_checkout_library.exists());
+  assert!(!returning.exists());
 }
 
-// "a deployment's checkout's spans counted back from its last deployment's build"; "Once the mark is older than
-// the span ... the directory is a working checkout's again"; "Nothing goes from the directory a running deployment
-// builds in": four live checkouts each holding a crate's incremental state written an hour before a deployment last
-// built there and another's written past the incremental span before it, the working one with no mark at all
 #[test]
 fn a_deployment_s_checkout_counts_its_spans_back_from_its_last_build_and_a_running_one_loses_nothing() {
   let scratch = tempfile::tempdir().unwrap();
@@ -868,25 +853,13 @@ fn a_named_targets_folder_a_build_holds_stays_through_a_prune_and_a_clear() {
 
   date_dirs(&profile, old);
 
-  let building = try_flock(&profile.join(CARGO_BUILD_LOCK_NAME)).unwrap();
-  let locks = take_prune_locks(&root);
-  let pruned = bmo_testbed_suite::prune::plan_prune(
-    &root,
-    PRUNE.older_than_days * DAY_MS,
-    now,
-    PRUNE.incremental_hours * HOUR_MS,
-    &[],
-    Some(&locks.held),
-  );
-  let cleared = plan_clear(&root, Some(&locks.held));
+  let _building = try_flock(&profile.join(CARGO_BUILD_LOCK_NAME)).unwrap();
 
-  for plan in [&pruned, &cleared] {
-    let library = library(&profile, &made);
+  apply(&root, &plan_prune(&root, now));
+  assert!(library(&profile, &made).exists());
 
-    assert!(!plan.paths().iter().any(|path| library.starts_with(path)), "{plan:?}");
-  }
-
-  drop(building);
+  apply(&root, &plan_clear(&root));
+  assert!(library(&profile, &made).exists());
 }
 
 // One crate's session, finished unless `working`, with its lock, all written at `at`.
@@ -900,14 +873,20 @@ fn session(profile: &Path, krate: &str, time: &str, rest: &str, bytes: usize, at
 }
 
 fn trim(root: &Path, now: i64, idle_limit: u64, keepers: &Keepers) -> Trimmed {
+  let current = || keepers.clone();
+
   IncrementalTrim {
     root,
     now,
     idle_limit,
-    keepers,
     passed: &[],
   }
-  .run(true)
+  .run(&mut Taker::new(TakeAsk {
+    root,
+    keepers: &current,
+    delete: &taking::delete,
+    remove: true,
+  }))
 }
 
 #[test]
@@ -1018,17 +997,10 @@ fn a_projects_unread_units_go_and_its_recent_ones_and_those_a_build_locks_stay()
   }
 
   let _building = profiles.map(|profile| try_flock(&profile.join(CARGO_BUILD_LOCK_NAME)).unwrap());
-  let locks = take_prune_locks(&root);
-  let held = bmo_testbed_suite::prune::plan_prune(
-    &root,
-    PRUNE.older_than_days * DAY_MS,
-    now,
-    PRUNE.incremental_hours * HOUR_MS,
-    &[],
-    Some(&locks.held),
-  );
 
-  assert!(!held.paths().iter().any(|path| path.starts_with(&project_dir)), "{held:?}");
+  apply(&root, &plan_prune(&root, now));
+
+  assert!(libraries.iter().all(|(unread, fresh)| unread.exists() && fresh.exists()));
 }
 
 #[test]
@@ -1056,17 +1028,9 @@ fn a_removed_projects_build_directory_goes_and_nothing_else_of_its_checkout() {
   assert_eq!(found.paths(), [project_dir.as_path()]);
 
   let _building = try_flock(&profile.join(CARGO_BUILD_LOCK_NAME)).unwrap();
-  let locks = take_prune_locks(&root);
-  let held = bmo_testbed_suite::prune::plan_prune(
-    &root,
-    PRUNE.older_than_days * DAY_MS,
-    now,
-    PRUNE.incremental_hours * HOUR_MS,
-    &[],
-    Some(&locks.held),
-  );
 
-  assert!(held.paths().is_empty(), "{held:?}");
+  assert!(apply(&root, &found).checkouts.is_empty());
+  assert!(project_dir.exists());
 }
 
 #[test]
@@ -1093,7 +1057,7 @@ fn a_projects_own_target_is_a_stray_unless_its_checkout_releases_or_runs() {
     .spawn()
     .unwrap();
 
-  found.apply();
+  apply(&root, &found);
 
   assert!(binary.exists());
   assert!(plan_prune(&root, now).stray_targets.is_empty());
@@ -1107,7 +1071,7 @@ fn a_projects_own_target_is_a_stray_unless_its_checkout_releases_or_runs() {
   assert!(plan_prune(&root, now).stray_targets.is_empty());
 
   std::fs::remove_dir_all(checkout.join("target")).unwrap();
-  plan_prune(&root, now).apply();
+  apply(&root, &plan_prune(&root, now));
 
   assert!(!own_target.exists());
 }
