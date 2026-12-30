@@ -124,7 +124,7 @@ fn an_endpoint_that_does_not_answer_or_does_not_read_leaves_the_run_here() {
   let dir = tempfile::tempdir().unwrap();
   // A port nothing listens on, on the IPv6 loopback: the IPv4 one refuses nowhere a mirrored-network WSL machine
   // runs the suite.
-  let gone = std::net::TcpListener::bind("[::1]:0").unwrap().local_addr().unwrap();
+  let gone = bmo_app_testing::HeldPort::take_at(std::net::Ipv6Addr::LOCALHOST).address();
   let unread = endpoint(json!({ "place": "moon" }), Vec::new());
   let opening = fill_marks(&LANES.placed.local, &[("endpoint", "")]);
   let opening = opening.split("{why}").next().unwrap().split(" gave").next().unwrap();

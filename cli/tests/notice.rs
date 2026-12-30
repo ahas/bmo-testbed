@@ -148,7 +148,7 @@ fn a_notice_not_queued_says_why_and_leaves_the_event_on_standard_error() {
   assert!(refused.err.contains("the receiver answered 403"), "{}", refused.err);
   assert!(refused.err.contains(&event_line), "{}", refused.err);
 
-  let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+  let gone = bmo_app_testing::HeldPort::take().address();
   let unreached = noticed(
     &dir,
     "placed-unreachable",
