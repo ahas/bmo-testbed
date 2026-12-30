@@ -39,6 +39,8 @@ pub(crate) enum Ways {
   Unrun,
   /// The run ends before its jobs reach their command.
   Broken,
+  /// The same, GitHub holding no log of the failed job.
+  Unlogged,
   /// The same, the run called off on GitHub.
   CalledOff,
   Refusing,
@@ -141,7 +143,8 @@ async fn one_run(State(hub): State<Arc<Hub>>) -> Response {
 
 async fn jobs(State(hub): State<Arc<Hub>>) -> Response {
   let count = hub.plan()["jobs"].as_array().unwrap().len();
-  let step = if matches!(hub.ways, Ways::Preparing | Ways::Broken | Ways::CalledOff) {
+  let broken = matches!(hub.ways, Ways::Broken | Ways::Unlogged | Ways::CalledOff);
+  let step = if broken || hub.ways == Ways::Preparing {
     hub.tell();
     "queued"
   } else {
@@ -153,12 +156,38 @@ async fn jobs(State(hub): State<Arc<Hub>>) -> Response {
   });
   let jobs: Vec<Value> = (0..count)
     .map(|at| {
-      json!({"id": at, "name": format!("bench {at}"), "status": "in_progress", "conclusion": null,
-      "steps": [{"name": "run", "status": step, "conclusion": conclusion}]})
+      json!({"id": at, "name": format!("bench {at}"), "status": "in_progress",
+      "conclusion": broken.then_some("failure"),
+      "steps": [
+        {"name": "packages", "status": "completed", "conclusion": broken.then_some("failure")},
+        {"name": "run", "status": step, "conclusion": conclusion},
+      ]})
     })
     .collect();
 
   axum::Json(json!({"total_count": count, "jobs": jobs})).into_response()
+}
+
+async fn log(State(hub): State<Arc<Hub>>) -> Response {
+  if hub.ways == Ways::Unlogged {
+    return StatusCode::NOT_FOUND.into_response();
+  }
+
+  // Put together here, so this file holds no run of the shape.
+  let token = format!("ghp_{}", "a1B2".repeat(9));
+  let lines = [
+    "##[group]Run apt-get",
+    "env: listed in the group",
+    "##[endgroup]",
+    &format!("fetched with {token}"),
+    "E: Unable to locate package mold",
+    "##[error]Process completed with exit code 100.",
+  ];
+
+  lines
+    .map(|line| format!("2026-01-01T00:00:00.0000000Z {line}\n"))
+    .concat()
+    .into_response()
 }
 
 async fn artifacts(State(hub): State<Arc<Hub>>) -> Response {
@@ -312,6 +341,7 @@ fn served(hub: Arc<Hub>) -> String {
         .route(runs_at, get(runs))
         .route(&format!("{runs_at}/7"), get(one_run))
         .route(&format!("{runs_at}/7/jobs"), get(jobs))
+        .route("/repos/one/open/actions/jobs/{id}/logs", get(log))
         .route(&format!("{runs_at}/7/artifacts"), get(artifacts))
         .route(&format!("{runs_at}/7/cancel"), post(cancelled))
         .route("/repos/one/open/actions/artifacts/{at}/zip", get(archive))

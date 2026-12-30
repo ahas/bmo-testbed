@@ -245,7 +245,7 @@ fn stays_inside(at: &str) -> bool {
   !at.is_empty() && Path::new(at).components().all(|part| matches!(part, Component::Normal(_)))
 }
 
-fn redacted(text: &str) -> String {
+pub(crate) fn redacted(text: &str) -> String {
   bmo_secret_shapes::redact(text, bmo_secret_shapes::MARKER).text.into_owned()
 }
 

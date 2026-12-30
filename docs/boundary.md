@@ -2010,7 +2010,11 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   setup lines run by name that this machine finds as files; of them the workflow installs `uv`
   alone. Where a job's result says its runner ran no command, what it said is kept in a log directly under the
   data root's `testbed/`, with the run, the repository, the job, the whole reason and the result; the rest's
-  `why` and the line of the lost run give the reason, cut short, and the log's absolute path. Each rest sends
+  `why` and the line of the lost run give the reason, cut short, and the log's absolute path. Where a run ended
+  before its jobs' commands without being cancelled, `why` names the failed step of the first failed job, that
+  job's log is read from GitHub and kept the same way with every secret shape taken out, and `why` adds its first
+  error line, the line above it where that stands outside every group, and the log's path; where the jobs or the
+  log were not had, `why` says so and the rest stands the same. Each rest sends
   `runners-resting` once, and a run meanwhile goes as with no runners. The runners' testbed binary is the
   release `runner-<commit>` of the testbed's repository, built there by one push where it is missing, and no
   run is sent until it stands: a run or a gate waiting meanwhile says so, asks every minute and is sent once it

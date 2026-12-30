@@ -28,7 +28,7 @@ use super::{
   kept, released, rest, rest_of, resting, snapshot, snapshot_laid, tag, url,
 };
 use crate::placement::{BENCH_BRANCH, LetGo, Raced, RunnerSettings, standing, words_there};
-use crate::runner::JobResult;
+use crate::runner::{JobResult, redacted};
 
 /// The runners as `status` reads them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -594,6 +594,41 @@ fn unless_settled<T>(runtime: &Runtime, race: &Race, asked: impl Future<Output =
   })
 }
 
+// The first line a job's log marks as an error, after the line above it where that one stands outside every
+// group: a group lists a step's script and environment.
+fn errors_of(log: &str) -> Vec<&str> {
+  let mut above = None;
+  let mut grouped = false;
+
+  for line in log.lines().map(unstamped) {
+    if let Some(error) = line.strip_prefix("##[error]") {
+      return above.into_iter().chain([error]).collect();
+    }
+
+    if line.starts_with("##[group]") {
+      grouped = true;
+      above = None;
+    } else if line.starts_with("##[endgroup]") {
+      grouped = false;
+      above = None;
+    } else if !grouped {
+      above = Some(line).filter(|line| !line.is_empty());
+    }
+  }
+
+  Vec::new()
+}
+
+// A line of a job's log without the time GitHub opens it with.
+fn unstamped(line: &str) -> &str {
+  let line = line.trim_start_matches('\u{feff}');
+
+  line
+    .split_once(' ')
+    .filter(|(stamp, _)| chrono::DateTime::parse_from_rfc3339(stamp).is_ok())
+    .map_or(line, |(_, said)| said)
+}
+
 // The words with a `--since` naming a revision here replaced by the commit it names.
 fn pinned(words: &[String], checkout: &Path) -> Vec<String> {
   let commit = |rev: &str| {
@@ -669,7 +704,9 @@ impl RunnerPlacement {
 
             // One called off on GitHub says nothing about the repository.
             if run.conclusion.as_deref() != Some("cancelled") {
-              self.rest(Some(&sent.slug), &RUNNERS.words.ended_early, RUNNERS.send.rest_seconds);
+              let why = runtime.block_on(self.broke_early(github, sent, run.id));
+
+              self.rest(Some(&sent.slug), &why, RUNNERS.send.rest_seconds);
             }
 
             return None;
@@ -697,6 +734,54 @@ impl RunnerPlacement {
 
       std::thread::sleep(self.look);
     }
+  }
+
+  // Why a run ended before its jobs reached their command: the failed step of its first failed job, with that
+  // job's log kept on this machine, or as much of it as GitHub gave.
+  async fn broke_early(&self, github: &Github, sent: &Sent, run: u64) -> String {
+    let words = &RUNNERS.words;
+    let early = words.ended_early.as_str();
+    let jobs = match github.jobs(&sent.slug, run).await {
+      Ok(jobs) => jobs,
+      Err(fault) => {
+        return fill_marks(&words.jobs_unread, &[("why", early), ("error", &fault.to_string())]);
+      }
+    };
+    let failed = |conclusion: &Option<String>| conclusion.as_deref() == Some("failure");
+    let Some(job) = jobs.iter().find(|job| failed(&job.conclusion)) else {
+      return early.to_owned();
+    };
+    let why = match job.steps.iter().find(|step| failed(&step.conclusion)) {
+      Some(step) => {
+        fill_marks(&words.early_step, &[("why", early), ("step", &step.name), ("job", &job.name)])
+      }
+      None => fill_marks(&words.early_job, &[("why", early), ("job", &job.name)]),
+    };
+    let log = match self.job_log(github, &sent.slug, job.id).await {
+      Ok(log) => redacted(&log),
+      Err(fault) => {
+        return fill_marks(&words.log_unread, &[("why", &why), ("error", &fault.to_string())]);
+      }
+    };
+    let why = errors_of(&log)
+      .into_iter()
+      .fold(why, |why, said| fill_marks(&words.early_said, &[("why", &why), ("said", said)]));
+    let record =
+      format!("run: {run}\nrepository: {}\njob: {}\nwhy: {why}\nlog:\n{log}", sent.slug, job.name);
+
+    kept(&self.data_root, &why, &record)
+  }
+
+  // GitHub may not hold the log of a job just ended yet.
+  async fn job_log(&self, github: &Github, slug: &Slug, job: u64) -> Result<String, Fault> {
+    for _ in 0..RUNNERS.send.log_retries {
+      match github.job_log(slug, job).await {
+        Err(Fault::Refused(404)) => tokio::time::sleep(self.look).await,
+        answered => return answered,
+      }
+    }
+
+    github.job_log(slug, job).await
   }
 
   // The run followed for the place `at` in the race, its output printed.

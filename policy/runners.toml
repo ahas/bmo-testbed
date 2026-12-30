@@ -43,6 +43,8 @@ record_seconds = 86400
 cancel_looks = 6
 # The most characters of a runner's reason a rest and its line carry; the log keeps it whole.
 why_characters = 300
+# How often a failed job's log GitHub does not hold yet is asked for again.
+log_retries = 2
 
 # The one commit a checkout with open files or unpushed commits goes up as.
 [snapshot]
@@ -123,3 +125,8 @@ ended_early = "the run ended before its jobs reached their command"
 incomplete = "not every job's result came back whole"
 local_path = "the command names a path of this machine"
 kept = "{why} (what the runner said: {log})"
+early_job = "{why}: job {job} failed"
+early_step = "{why}: step {step} of job {job} failed"
+early_said = "{why}: {said}"
+jobs_unread = "{why}; the run's jobs could not be read: {error}"
+log_unread = "{why}; the job's log could not be read: {error}"

@@ -1,5 +1,6 @@
 //! The runners rest after a refusal or an unfit runner, and runs go on here.
 
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -36,6 +37,18 @@ fn a_runner_unfit_for_the_repository_rests_it_alone() {
   assert_eq!(rests[0].repository.as_deref(), Some("one/open"));
 }
 
+// Each log kept of a runner, with its path.
+fn runner_logs(root: &Path) -> Vec<(String, String)> {
+  std::fs::read_dir(root.join("testbed"))
+    .into_iter()
+    .flatten()
+    .map(|entry| entry.unwrap().path())
+    .filter(|path| path.to_string_lossy().contains("-runners-"))
+    .filter(|path| path.extension().is_some_and(|extension| extension == "log"))
+    .map(|path| (path.display().to_string(), std::fs::read_to_string(path).unwrap()))
+    .collect()
+}
+
 fn ms_from_now(span: Duration) -> i64 {
   i64::try_from((SystemTime::now().duration_since(UNIX_EPOCH).unwrap() + span).as_millis()).unwrap()
 }
@@ -68,16 +81,10 @@ fn a_runner_that_ran_no_command_leaves_what_it_said_in_a_log_the_rest_names() {
 
     assert_eq!(stand.run(|| stand.told()), (None, 1));
 
-    let (log, record) = std::fs::read_dir(stand.root.join("testbed"))
-      .unwrap()
-      .map(|entry| entry.unwrap().path())
-      .filter(|path| path.extension().is_some_and(|extension| extension == "log"))
-      .map(|path| (path.display().to_string(), std::fs::read_to_string(path).unwrap()))
-      .find(|(_, text)| text.contains("said there"))
-      .unwrap();
+    let (log, record) = runner_logs(&stand.root).remove(0);
     let why = resting(&stand.root).remove(0).why;
 
-    assert!(record.contains(UNRUN_WHY), "{record}");
+    assert!(record.contains(UNRUN_WHY) && record.contains("said there"), "{record}");
     assert!(why.contains(UNRUN_WHY) && why.contains(&log), "{why}");
     assert!(stand.runners().state().lines().join("\n").contains(&log));
     assert!(std::fs::read_to_string(stand.root.join("payloads")).unwrap().contains(&log));
@@ -94,6 +101,39 @@ fn a_run_called_off_on_github_rests_nothing() {
 
   assert_eq!(stand.run(|| stand.told()), (None, 1));
   assert!(resting(&stand.root).is_empty());
+  assert!(runner_logs(&stand.root).is_empty());
+}
+
+// "a run that ended before its command names the failed step, and keeps that job's log here"
+#[test]
+fn a_run_that_broke_before_its_command_names_the_step_and_keeps_its_log() {
+  let stand = stand(Ways::Broken);
+
+  assert_eq!(stand.run(|| stand.told()), (None, 1));
+
+  let (log, record) = runner_logs(&stand.root).remove(0);
+  let why = resting(&stand.root).remove(0).why;
+
+  assert!(why.contains("step packages of job bench 0"), "{why}");
+  assert!(why.contains("E: Unable to locate package mold"), "{why}");
+  assert!(why.contains("Process completed with exit code 100.") && why.contains(&log), "{why}");
+  assert!(
+    record.contains("env: listed in the group") && !why.contains("listed in the group"),
+    "{why}"
+  );
+  assert!(!record.contains("ghp_"), "{record}");
+}
+
+#[test]
+fn a_log_github_does_not_hold_still_rests_naming_the_step() {
+  let stand = stand(Ways::Unlogged);
+
+  assert_eq!(stand.run(|| stand.told()), (None, 1));
+
+  let why = resting(&stand.root).remove(0).why;
+
+  assert!(why.contains("step packages of job bench 0") && why.contains("404"), "{why}");
+  assert!(runner_logs(&stand.root).is_empty());
 }
 
 // "a rest begun by many at once is told once"

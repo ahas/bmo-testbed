@@ -53,6 +53,7 @@ pub struct SendNumbers {
   /// How often a run cancelled before GitHub lists it is looked for.
   pub cancel_looks: u64,
   pub why_characters: usize,
+  pub log_retries: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -115,6 +116,11 @@ pub struct RunnerWords {
   pub incomplete: String,
   pub local_path: String,
   pub kept: String,
+  pub early_job: String,
+  pub early_step: String,
+  pub early_said: String,
+  pub jobs_unread: String,
+  pub log_unread: String,
 }
 
 /// The files whose lines of public digests look like secrets: in them the one shape is not read.
