@@ -456,10 +456,15 @@ flowchart TD
   that takes, saying every minute that it still waits. The Cargo
   verb and a declared check step that asks for it do so (`docs/declaration.md`); a plain `run` does
   not. A command ended as hung is not run again, since it would hang again.
-- **A failed run during which a fence it stands in reached its own ceiling is not run again,** whether
-  or not the machine's count of out-of-memory kills could be read or moved: the fence's own count says
-  the ceiling was met, and the same run would meet it again. The line names the fence, its ceiling and
-  how the run ended.
+- **A kill is judged by the groups the command stands in:** its fence, and this process's group where it
+  did not get into one, each by the kernel's count of the processes of that group alone. A failed run is
+  taken for the command's own kill where that count rose in a `bmo-run-` or `bmo-check-` scope; for a
+  kill of unknown owner where it rose in a shared group, or could not be read while the machine's count
+  rose; and otherwise for the command's own failure, which ends after that one run. Both kinds of kill
+  run again, and the lines say which it was.
+- **A failed run during which a ceiling was reached is not run again,** that of a group holding the
+  command, or of one above it where a process of that group was killed, whether or not a kill was
+  counted: the same run would meet it again. The line names the fence, its ceiling and how the run ended.
 - **A run a signal ended and nothing took for a memory kill says so** on a line naming the signal and
   the exit code it ends on, 1, so a command killed from outside never reads as one that failed.
 

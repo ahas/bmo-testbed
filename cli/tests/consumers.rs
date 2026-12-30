@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use bmo_testbed_cli::consumers::{Stood, Verdict, verdict};
+use bmo_testbed_cli::consumers::{Verdict, verdict};
 use bmo_testbed_core::close_line::{close_line_path, read_close_line};
 use bmo_testbed_core::fence::user_bus_refusal;
-use bmo_testbed_core::memory::{MemoryFence, RunEnd};
+use bmo_testbed_core::memory::{MemoryFence, OwnGroup, RunEnd, Standing};
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::process::{process_alive, user_bus};
 use bmo_testbed_core::queue::{LockWait, queue_tickets, take_lock};
@@ -1001,16 +1001,21 @@ fn a_consumer_that_runs_past_its_fence_s_ceiling_fails_alone_and_says_so() {
   assert!(passed_check(&dir).is_none());
 }
 
-// "a build killed for memory was never judged, so it excuses nothing"
+// "a build the kernel may have killed a process of for memory is never told as broken before the change"
 #[test]
 fn only_a_failure_that_met_no_kill_for_memory_may_be_excused() {
-  let stood = |reached: u64, kills: u64| Stood {
+  let stood = |reached: u64, own: Option<u64>, machine: u64| Standing {
     ceilings: vec![MemoryFence {
       cgroup: "/user.slice/job".to_owned(),
       ceiling_bytes: 320 * MIB,
       ceiling_reached: reached,
     }],
-    kills: Some(kills),
+    groups: vec![OwnGroup {
+      cgroup: "/user.slice/job".to_owned(),
+      kills: own,
+      holds: true,
+    }],
+    machine_kills: Some(machine),
   };
   let failed = RunEnd {
     code: Some(101),
@@ -1020,13 +1025,14 @@ fn only_a_failure_that_met_no_kill_for_memory_may_be_excused() {
     code: None,
     signal: Some(9),
   };
-  let before = stood(1, 3);
+  let before = stood(1, Some(3), 3);
 
   assert_eq!(
-    verdict(failed, &before, &stood(2, 4)),
-    Verdict::OverCeiling(stood(2, 4).ceilings[0].clone())
+    verdict(failed, &before, &stood(2, Some(4), 4)),
+    Verdict::OverCeiling(stood(2, Some(4), 4).ceilings[0].clone())
   );
-  assert_eq!(verdict(failed, &before, &stood(1, 4)), Verdict::Unjudged);
-  assert_eq!(verdict(killed, &before, &stood(1, 3)), Verdict::Unjudged);
-  assert_eq!(verdict(failed, &before, &stood(1, 3)), Verdict::Excusable);
+  assert_eq!(verdict(failed, &before, &stood(1, Some(4), 4)), Verdict::Unjudged);
+  assert_eq!(verdict(failed, &before, &stood(1, None, 4)), Verdict::Unjudged);
+  assert_eq!(verdict(killed, &before, &stood(1, Some(3), 3)), Verdict::Unjudged);
+  assert_eq!(verdict(failed, &before, &stood(1, Some(3), 4)), Verdict::Excusable);
 }

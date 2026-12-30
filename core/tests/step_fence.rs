@@ -131,6 +131,7 @@ fn a_command_that_cannot_move_into_its_fence_still_runs_and_says_why() {
   assert_eq!(status.code(), Some(3));
   assert!(why.contains(&fence.unit) && why.contains("No such file or directory"), "{why}");
   assert!(why.contains("the service manager did not move it"), "{why}");
+  assert!(fence.missed());
 }
 
 // "The command moves itself into the scope before it executes, so it ... is born inside"
@@ -151,6 +152,7 @@ fn a_command_started_into_a_fence_of_the_machine_s_manager_is_born_inside_it() {
   let output = child.unwrap().wait_with_output().unwrap();
 
   assert_eq!(missed, None);
+  assert!(!fence.missed());
   assert!(String::from_utf8_lossy(&output.stdout).trim().ends_with(&format!("/{}", fence.unit)));
   assert!(fence.group.ends_with(&format!("/{CHECK_SLICE}/{}", fence.unit)), "{}", fence.group);
 }

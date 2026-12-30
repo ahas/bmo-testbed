@@ -469,7 +469,7 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
     dir: root.to_path_buf(),
     own_build,
   });
-  hands.command_fence = fence.as_ref().map(|fence| fence.group.clone());
+  hands.command_fence = fence.as_ref();
   hands.race = race.clone();
   run_in_turn(&mut hands, &MemoryLimits::default(), &mut || {
     remove_superseded_after(root, args, &mut |line| eprintln!("{line}"));

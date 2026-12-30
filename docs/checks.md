@@ -868,8 +868,8 @@
   against its ceilings and not against whoever asked for the check. **A build that reaches the ceiling ends
   alone:** its line names the consumer, the ceiling and the fence, the change is not built before it for that
   consumer, a consumer reading it is not built, the others still are, the set beside the check goes on, and
-  the check fails. A build the kernel killed for memory without that is never told as broken before the
-  change.
+  the check fails. A build during which the kernel may have killed a process of its own for
+  memory, judged by its own groups (`docs/testbed.md`, 「Memory」), is never told as broken before the change.
 - **A consumer that does not build fails the check** on a line naming it, the changed repositories and their
   commits, and the first error with its place; a consumer reading it is not built and is told so, and no
   further consumer is built. One that

@@ -10,11 +10,8 @@ use bmo_testbed_core::placement::DEPLOY_UNIT_VARIABLE;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::process::command_line;
-use bmo_testbed_core::step_fence::{CHECK_SLICE, STEP_MARK, step_limits};
+use bmo_testbed_core::step_fence::{CHECK_SLICE, RUN_MARK, STEP_MARK, step_limits};
 use bmo_testbed_core::turn::leading_number;
-
-/// The start of the name of the scope a testbed run stands in.
-pub const RUN_MARK: &str = "bmo-run-";
 
 /// The limits: the gigabytes the declaration names unless `BMO_SUITE_MEMORY_GB` names another positive
 /// number.

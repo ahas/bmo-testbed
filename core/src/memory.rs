@@ -1,5 +1,5 @@
-//! A heavy command run in the machine's turn and run again where the kernel killed it for want of the
-//! machine's memory rather than at the ceiling of a fence it stands in (docs/testbed.md, 「Memory」). The
+//! A heavy command run in the machine's turn and run again where the kernel killed a process in a group it
+//! stands in for want of memory, not at a ceiling it met (docs/testbed.md, 「Memory」). The
 //! Cargo verb runs every compiling command so, as does a declared check step that asks for it. Each ends
 //! on a line saying how long it waited and how long it ran.
 
@@ -10,6 +10,7 @@ use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::short_run::Invocation;
 use crate::silence::{HUNG_EXIT_CODE, Waited, speak_for_holder};
+use crate::step_fence::{RUN_MARK, STEP_MARK, StepFence};
 use crate::stop::Stop;
 use crate::turn::{
   Env, Lane, NOT_RUN_EXIT_CODE, Race, TestbedTurn, TurnAsk, record_turn_times, take_turn_moving,
@@ -113,12 +114,10 @@ pub trait HeavyHands {
   fn take_turn(&mut self) -> TestbedTurn;
   /// One run of the command, inside the turn it is handed.
   fn run(&mut self, turn: &TestbedTurn) -> RunEnd;
-  /// The kernel's count of out-of-memory kills since boot, and the memory available now; none where the
-  /// machine does not say.
-  fn oom_kills(&self) -> Option<u64>;
+  /// The ceilings and kill counts the command's runs are judged by, as they stand now.
+  fn standing(&self) -> Standing;
+  /// The memory available now; none where the machine does not say.
   fn available_bytes(&self) -> Option<u64>;
-  /// The memory fences the command stands in, as they stand now.
-  fn fences(&self) -> Vec<MemoryFence>;
   fn sleep(&mut self, how_long: Duration);
   /// Seconds on a clock that only moves forward.
   fn now(&self) -> f64;
@@ -169,9 +168,12 @@ fn own_cgroup() -> Option<String> {
 /// sign, since a kill of the whole machine's shortage counts in the victim's group as well. None where the
 /// machine keeps no unified hierarchy.
 pub fn machine_fences() -> Vec<MemoryFence> {
-  let Some(own) = own_cgroup() else { return Vec::new() };
+  own_cgroup().map(|own| fences_up_from(&own)).unwrap_or_default()
+}
 
-  Path::new(&own)
+// The group and every group above it that has a ceiling.
+fn fences_up_from(group: &str) -> Vec<MemoryFence> {
+  Path::new(group)
     .ancestors()
     .filter(|group| !matches!(group.to_str(), Some("/" | "")))
     .filter_map(|group| read_fence(Path::new(CGROUP_ROOT), &group.to_string_lossy()))
@@ -202,15 +204,134 @@ pub fn fence_reached<'a>(before: &[MemoryFence], after: &'a [MemoryFence]) -> Op
   })
 }
 
-/// Whether a run is taken for the kernel's out-of-memory kill: it failed while the kernel's count of such
-/// kills rose. The kill may land on a process the command started rather than the command itself, and the
-/// command then fails with a code of its own rather than the signal. A failure of the code that met an
-/// unrelated kill only runs once more, and fails again without one. A count that cannot be read takes
-/// nothing for a kill, and neither does a run ended as hung, which would hang again.
-pub fn killed_for_memory(run: RunEnd, before: Option<u64>, after: Option<u64>) -> bool {
-  !run.passed()
-    && run.code != Some(i32::from(HUNG_EXIT_CODE))
-    && matches!((before, after), (Some(before), Some(after)) if after > before)
+/// A group a command may stand in, and the kernel's count of the processes of that group itself it killed for
+/// want of memory, those of the groups under it left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnGroup {
+  pub cgroup: String,
+  /// None where the count cannot be read.
+  pub kills: Option<u64>,
+  /// Whether the command stands, or has stood, in it.
+  pub holds: bool,
+}
+
+impl OwnGroup {
+  /// The group at `cgroup` under the hierarchy laid out at `root`.
+  pub fn read(root: &Path, cgroup: &str, holds: bool) -> Self {
+    let events = root.join(cgroup.trim_start_matches('/')).join("memory.events.local");
+
+    Self {
+      cgroup: cgroup.to_owned(),
+      kills: proc_number(&events, "oom_kill"),
+      holds,
+    }
+  }
+
+  // A scope the testbed started for one run or step alone; every other group is shared with others.
+  fn dedicated(&self) -> bool {
+    let name = self.cgroup.rsplit('/').next().unwrap_or_default();
+
+    name.ends_with(".scope") && [RUN_MARK, STEP_MARK].iter().any(|mark| name.starts_with(mark))
+  }
+}
+
+/// What a command's runs are judged by, read before and after each.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Standing {
+  /// The ceilings of the groups the command may stand in and of the groups above them.
+  pub ceilings: Vec<MemoryFence>,
+  pub groups: Vec<OwnGroup>,
+  /// The whole machine's count of out-of-memory kills.
+  pub machine_kills: Option<u64>,
+}
+
+impl Standing {
+  /// The standing of a command started into `fence`, or beside this process where it has none or did not get
+  /// into it. This process's own group is read either way, so a command that misses its fence during a run has
+  /// a count from before it.
+  pub fn read(fence: Option<&StepFence>) -> Self {
+    let root = Path::new(CGROUP_ROOT);
+    let fenced = fence.map(|fence| fence.group.as_str());
+    let own = own_cgroup();
+    let beside = fence.is_none_or(StepFence::missed);
+
+    Self {
+      ceilings: fenced.into_iter().chain(own.as_deref()).flat_map(fences_up_from).collect(),
+      groups: fenced
+        .map(|group| OwnGroup::read(root, group, true))
+        .into_iter()
+        .chain(own.map(|group| OwnGroup::read(root, &group, beside)))
+        .collect(),
+      machine_kills: machine_oom_kills(),
+    }
+  }
+
+  // The groups holding the command now, each with its count at `before` and now.
+  fn counted<'a>(
+    &'a self,
+    before: &'a Self,
+  ) -> impl Iterator<Item = (&'a OwnGroup, Option<(u64, u64)>)> + 'a {
+    self.groups.iter().filter(|group| group.holds).map(|group| {
+      let earlier = before.groups.iter().find(|one| one.cgroup == group.cgroup).and_then(|one| one.kills);
+
+      (group, earlier.zip(group.kills))
+    })
+  }
+
+  // The groups holding the command in which a process was killed since `before`.
+  fn struck<'a>(&'a self, before: &'a Self) -> impl Iterator<Item = &'a OwnGroup> + 'a {
+    self
+      .counted(before)
+      .filter(|(_, counts)| counts.is_some_and(|(earlier, now)| now > earlier))
+      .map(|(group, _)| group)
+  }
+}
+
+/// The ceiling that ended a run between the two readings: that of a group holding the command, or of one above
+/// such a group only where a process of that group was killed, since others share the one above.
+pub fn ceiling_met<'a>(before: &Standing, after: &'a Standing) -> Option<&'a MemoryFence> {
+  after.ceilings.iter().find(|fence| {
+    let held = after.groups.iter().any(|group| group.holds && group.cgroup == fence.cgroup);
+    let above_struck =
+      after.struck(before).any(|group| Path::new(&group.cgroup).starts_with(&fence.cgroup));
+
+    (held || above_struck) && fence_reached(&before.ceilings, std::slice::from_ref(*fence)).is_some()
+  })
+}
+
+/// Whose process a failed run's kill for want of memory ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kill {
+  /// No kill is taken to have touched the run.
+  None,
+  /// One of the command's own, in a scope the testbed started for it alone.
+  Own,
+  /// One of the command's or another's, which the counts do not tell apart.
+  Unknown,
+}
+
+/// What a run is taken for, by the counts read before and after it. The kill may land on a process the command
+/// started rather than the command itself, and the command then fails with a code of its own rather than the
+/// signal. A passed run is taken for none, and so is a run ended as hung, which would hang again.
+pub fn judge_kill(run: RunEnd, before: &Standing, after: &Standing) -> Kill {
+  if run.passed() || run.code == Some(i32::from(HUNG_EXIT_CODE)) {
+    return Kill::None;
+  }
+
+  if after.struck(before).any(OwnGroup::dedicated) {
+    return Kill::Own;
+  }
+
+  let unread =
+    after.counted(before).next().is_none() || after.counted(before).any(|(_, counts)| counts.is_none());
+  let machine_rose =
+    matches!((before.machine_kills, after.machine_kills), (Some(before), Some(after)) if after > before);
+
+  if after.struck(before).next().is_some() || (unread && machine_rose) {
+    Kill::Unknown
+  } else {
+    Kill::None
+  }
 }
 
 /// Bytes as a line names them, in gigabytes to one decimal.
@@ -318,9 +439,11 @@ fn runs(
   let what = hands.what();
   let runs = limits.runs.to_string();
 
+  // Whether every kill so far was of a process of this command.
+  let mut all_own = true;
+
   for run in 1.. {
-    let before = hands.oom_kills();
-    let fences_before = hands.fences();
+    let before = hands.standing();
     let done = hands.run(turn);
 
     if done.passed() {
@@ -329,12 +452,11 @@ fn runs(
       return 0;
     }
 
-    let after = hands.oom_kills();
-    let fences_after = hands.fences();
+    let after = hands.standing();
 
-    // A fence's own ceiling is looked at first: its own count says the ceiling was met even where the machine's
-    // count of out-of-memory kills cannot be read or did not move, and such a run would meet it again.
-    if let Some(fence) = fence_reached(&fences_before, &fences_after) {
+    // A ceiling is looked at first: its own count says it was met even where no kill count can be read or moved,
+    // and such a run would meet it again.
+    if let Some(fence) = ceiling_met(&before, &after) {
       let line = fill_marks(
         &said.fenced,
         &[
@@ -350,7 +472,9 @@ fn runs(
       return done.exit_code();
     }
 
-    if !killed_for_memory(done, before, after) {
+    let kill = judge_kill(done, &before, &after);
+
+    if kill == Kill::None {
       if done.signal.is_some() {
         let code = done.exit_code().to_string();
 
@@ -363,15 +487,27 @@ fn runs(
       return done.exit_code();
     }
 
+    all_own &= kill == Kill::Own;
+
     if run >= limits.runs {
-      say(hands, &fill_marks(&said.spent, &[("what", &what), ("runs", &runs)]));
+      let whose = if all_own { &said.whose_own } else { &said.whose_unknown };
+      let line = if limits.runs == 1 { &said.once } else { &said.spent };
+
+      say(hands, &fill_marks(line, &[("what", &what), ("whose", whose), ("runs", &runs)]));
 
       return 1;
     }
 
+    let whose = if kill == Kill::Own { &said.whose_own } else { &said.whose_unknown };
     let line = fill_marks(
       &said.again,
-      &[("what", &what), ("end", &done.words()), ("run", &run.to_string()), ("runs", &runs)],
+      &[
+        ("what", &what),
+        ("end", &done.words()),
+        ("whose", whose),
+        ("run", &run.to_string()),
+        ("runs", &runs),
+      ],
     );
 
     say(hands, &line);
@@ -386,8 +522,9 @@ fn runs(
 }
 
 /// The machine's own hands for a command of `lane`: its turn taken with the waiting said on standard error
-/// under the mark, the machine's memory and fences read, and each run started by `start`, handed the turn it
-/// runs under, whose variable a command started under it carries and whose share of the width it runs on.
+/// under the mark, the machine's memory and the command's standing read, and each run started by `start`, handed
+/// the turn it runs under, whose variable a command started under it carries and whose share of the width it
+/// runs on.
 pub struct MachineHands<'a> {
   pub what: String,
   pub lane: Lane,
@@ -396,8 +533,8 @@ pub struct MachineHands<'a> {
   /// The words the command runs and the folder they run in, where their test files may show it to be short.
   pub invocation: Option<Invocation>,
   pub start: &'a mut dyn FnMut(&TestbedTurn) -> RunEnd,
-  /// A fence the command stands in that this process does not, by its group's path: a check step's own.
-  pub command_fence: Option<String>,
+  /// The fence the command is started into, which this process does not stand in: a check step's own.
+  pub command_fence: Option<&'a StepFence>,
   /// Gives up the wait for the turn, and any run after it, once raised.
   pub stop: Stop,
   /// Settled for here once the turn is had; settled for there, the wait is given up and nothing runs here.
@@ -455,21 +592,12 @@ impl HeavyHands for MachineHands<'_> {
     (self.start)(turn)
   }
 
-  fn oom_kills(&self) -> Option<u64> {
-    machine_oom_kills()
+  fn standing(&self) -> Standing {
+    Standing::read(self.command_fence)
   }
 
   fn available_bytes(&self) -> Option<u64> {
     machine_available_bytes()
-  }
-
-  fn fences(&self) -> Vec<MemoryFence> {
-    let command = self
-      .command_fence
-      .as_deref()
-      .and_then(|group| read_fence(Path::new(CGROUP_ROOT), group));
-
-    machine_fences().into_iter().chain(command).collect()
   }
 
   // A wait for memory is no silence: each pause ends by telling the holder above that the command still stands.

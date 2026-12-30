@@ -1057,7 +1057,7 @@ pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race
       dir: cwd.clone(),
       own_build: false,
     });
-    hands.command_fence = fence.as_ref().map(|fence| fence.group.clone());
+    hands.command_fence = fence.as_ref();
     hands.stop = stop.clone();
     hands.race = race.clone();
 

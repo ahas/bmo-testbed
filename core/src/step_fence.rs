@@ -10,7 +10,7 @@ use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::fence::{FenceLimits, FenceSeams, LiveFence, attach_call, start_scope, user_bus_refusal};
 use crate::memory::{CGROUP_ROOT, MemoryFence, fence_reached, gigabytes, read_fence};
@@ -23,6 +23,9 @@ pub const CHECK_SLICE: &str = "bmo-check.slice";
 
 /// The start of the name of every step's scope.
 pub const STEP_MARK: &str = "bmo-check-";
+
+/// The start of the name of the scope a testbed run stands in.
+pub const RUN_MARK: &str = "bmo-run-";
 
 // The keeper's script, given the scope's name and the cgroup root: it waits for the pipe its holder keeps to end,
 // which happens only where the holder died without ending it, then kills everything in its own group, that
@@ -62,6 +65,8 @@ pub struct StepFence {
   procs: CString,
   opened: Option<MemoryFence>,
   keeper: Child,
+  // Whether a command started here was ever left outside the scope.
+  missed: AtomicBool,
   // The environment the manager is asked in, and whether a command tries to move itself before it is moved.
   env: Vec<(String, String)>,
   moves_itself: bool,
@@ -106,6 +111,7 @@ impl StepFence {
       unit,
       group,
       keeper,
+      missed: AtomicBool::new(false),
       moves_itself: seams.moves_itself(),
       env,
     })
@@ -121,6 +127,8 @@ impl StepFence {
   /// stand in the scope where it does not; a command that could not be moved still runs.
   pub fn spawn(&self, command: &mut Command) -> (std::io::Result<Child>, Option<String>) {
     let (Some((told, telling)), Some((waiting, going))) = (pipe(), pipe()) else {
+      self.missed.store(true, Ordering::Relaxed);
+
       return (
         offered_first(command).spawn(),
         Some(self.unjoined("no pipe could be made to tell the move")),
@@ -183,6 +191,10 @@ impl StepFence {
 
       let missed = moving.join().unwrap_or_else(|_| Some(self.unjoined("the move could not be told")));
 
+      if missed.is_some() {
+        self.missed.store(true, Ordering::Relaxed);
+      }
+
       (child, missed)
     })
   }
@@ -215,6 +227,11 @@ impl StepFence {
 
   fn unjoined(&self, why: &str) -> String {
     fill_marks(&STATIC_CHECK.fence_unjoined, &[("unit", &self.unit), ("why", why)])
+  }
+
+  /// Whether a command started here ever stayed outside the scope, so it stood beside its starter.
+  pub fn missed(&self) -> bool {
+    self.missed.load(Ordering::Relaxed)
   }
 
   /// The scope as it stands, where its own ceiling has been reached since it was opened.

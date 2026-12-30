@@ -16,8 +16,8 @@ use bmo_testbed_core::declaration::{QuickCheck, Repository};
 use bmo_testbed_core::languages::{LANGUAGES, failures_of_log};
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::memory::{
-  CGROUP_ROOT, MachineHands, MemoryFence, MemoryLimits, RunEnd, fence_reached, gigabytes,
-  killed_for_memory, machine_fences, machine_oom_kills, proc_number, read_fence, run_in_turn,
+  Kill, MachineHands, MemoryFence, MemoryLimits, RunEnd, Standing, ceiling_met, gigabytes, judge_kill,
+  run_in_turn,
 };
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::policy::suite::SUITE;
@@ -269,7 +269,7 @@ fn in_turn<'a>(
     &mut start,
   );
 
-  hands.command_fence = fence.as_ref().map(|fence| fence.group.clone());
+  hands.command_fence = fence.as_ref();
   hands.stop = ask.stop.clone();
   hands.race = race.clone();
 
@@ -631,49 +631,24 @@ impl Outcome {
   }
 }
 
-/// What a build's memory is judged by: the ceilings it stands under, and the kills for memory counted where it
-/// runs, its own fence's or, with no fence, the machine's.
-pub struct Stood {
-  pub ceilings: Vec<MemoryFence>,
-  pub kills: Option<u64>,
-}
-
 /// What a failed build comes to, by its end and its memory read before and after it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {
   /// It reached the ceiling of this fence.
   OverCeiling(MemoryFence),
-  /// A signal or a kill for memory ended it, so it was never judged and excuses nothing.
+  /// A signal ended it, or a kill for memory may have, so it was never judged and excuses nothing.
   Unjudged,
   /// It may be excused as broken before the change.
   Excusable,
 }
 
-pub fn verdict(ended: RunEnd, before: &Stood, after: &Stood) -> Verdict {
-  if let Some(reached) = fence_reached(&before.ceilings, &after.ceilings) {
+pub fn verdict(ended: RunEnd, before: &Standing, after: &Standing) -> Verdict {
+  if let Some(reached) = ceiling_met(before, after) {
     Verdict::OverCeiling(reached.clone())
-  } else if ended.signal.is_some() || killed_for_memory(ended, before.kills, after.kills) {
+  } else if ended.signal.is_some() || judge_kill(ended, before, after) != Kill::None {
     Verdict::Unjudged
   } else {
     Verdict::Excusable
-  }
-}
-
-fn stood(fence: Option<&StepFence>) -> Stood {
-  let root = Path::new(CGROUP_ROOT);
-
-  match fence {
-    Some(fence) => Stood {
-      ceilings: read_fence(root, &fence.group).into_iter().collect(),
-      kills: proc_number(
-        &root.join(fence.group.trim_start_matches('/')).join("memory.events.local"),
-        "oom_kill",
-      ),
-    },
-    None => Stood {
-      ceilings: machine_fences(),
-      kills: machine_oom_kills(),
-    },
   }
 }
 
@@ -918,19 +893,13 @@ impl<'a> Laid<'a> {
       sharing.lay(&mut |line| (self.ask.say)(line));
     }
 
-    // Read before the start for either place the command may come to stand.
-    let unfenced = stood(None);
-    let fenced = had.fence.map(|fence| (fence, stood(Some(fence))));
+    let before = Standing::read(had.fence);
     let (started, missed) = spawn_heavy(&mut command, had.fence);
 
     if let Some(why) = &missed {
       say_none(&DEPENDENTS.consumers.holder, why);
     }
 
-    let (joined, before) = match fenced.filter(|_| missed.is_none()) {
-      Some((fence, before)) => (Some(fence), before),
-      None => (None, unfenced),
-    };
     let mut child = started.map_err(|why| {
       self.machine_fault(fill_shown(
         &SUITE.cargo.unstarted,
@@ -941,7 +910,7 @@ impl<'a> Laid<'a> {
 
     let ended = RunEnd::from(&waited);
     let passed = waited.hung.is_none() && ended.passed();
-    let came_to = (!passed).then(|| verdict(ended, &before, &stood(joined)));
+    let came_to = (!passed).then(|| verdict(ended, &before, &Standing::read(had.fence)));
 
     if let Some(Verdict::OverCeiling(reached)) = &came_to {
       return Err(Broke {
