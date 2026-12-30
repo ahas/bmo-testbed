@@ -73,6 +73,9 @@ due_hours = 2
 # block whatever freed it, and runs for minutes on a large disk, so prunes close together share one.
 trim_hours = 2
 
+# How old a reading of what keeps output (running deployments, turns, closes, programs) may be for a removal to
+# go by it, in seconds; a removal emptying a checkout's directory reads it afresh whatever its age.
+keepers_stale_seconds = 1
 
 # The trim `prune --trim` runs, and a prune that is neither a dry run nor run with `--when-due` once it is done,
 # the build root handed to it as its last word (docs/deploy.md, 「The Cargo build directory」): fstrim needs root, and `-n` keeps sudo from waiting on a

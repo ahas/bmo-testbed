@@ -46,6 +46,7 @@ mod stand;
 mod static_check;
 mod suite;
 mod superseded;
+mod taking;
 mod template;
 mod test_targets;
 mod toolchain;

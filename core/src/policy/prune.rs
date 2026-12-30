@@ -23,6 +23,7 @@ pub struct Prune {
   pub passed_hours: i64,
   pub due_hours: i64,
   pub trim_hours: i64,
+  pub keepers_stale_seconds: u64,
   pub trim_command: Vec<String>,
   pub placed_disk_free_gigabytes: f64,
 }

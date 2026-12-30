@@ -38,6 +38,7 @@ pub mod shared_units;
 pub mod static_check;
 pub mod superseded;
 pub mod sweep;
+pub mod taking;
 pub mod template;
 pub mod test_server;
 pub mod test_targets;

@@ -12,7 +12,6 @@
 //! prune removes anything, so a dry run orders it as the run does.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::close_line::close_line_checkouts;
@@ -28,6 +27,7 @@ use crate::prune::{
 };
 use crate::shared_files::is_shared;
 use crate::shared_units::built_from_hashes;
+use crate::taking::{FileSeen, Links, ReadBy};
 
 /// The variable naming the ceiling, in gigabytes of a thousand million bytes.
 pub const CEILING_VARIABLE: &str = "BMO_CARGO_TARGET_CEILING_GB";
@@ -244,25 +244,6 @@ fn build_dirs_of(root: &Path, paths: impl IntoIterator<Item = String>) -> HashSe
   checkout_dirs(root, &checkouts)
 }
 
-/// One file as the enforcement counts it: its inode, how many links it has, its allocated size and whether build
-/// directories share it.
-#[derive(Clone, Copy, Debug)]
-struct FileSeen {
-  inode: (u64, u64),
-  links: u64,
-  bytes: u64,
-  shared: bool,
-}
-
-/// Whose times say when a removal was last read.
-#[derive(Clone, Copy)]
-enum ReadBy {
-  /// Every file's: a removal from the build root.
-  EveryFile,
-  /// Those of the files that are not shared: a checkout's, as another checkout's read moves a shared one's.
-  OwnFiles,
-}
-
 /// One removal the enforcement may make.
 struct Candidate {
   paths: Vec<PathBuf>,
@@ -295,12 +276,7 @@ impl Candidate {
         }
 
         if held.is_file() {
-          files.push(FileSeen {
-            inode: (held.dev(), held.ino()),
-            links: held.nlink(),
-            bytes: held.blocks() * 512,
-            shared: is_shared(held),
-          });
+          files.push(FileSeen::of(held));
         }
       });
     }
@@ -324,52 +300,6 @@ struct Gone(HashSet<PathBuf>);
 impl Gone {
   fn holds(&self, path: &Path) -> bool {
     path.ancestors().any(|at| self.0.contains(at))
-  }
-}
-
-/// The links each inode has left once the removals made so far are made, so a removal counts the disk it frees:
-/// a file's size once its last link goes.
-#[derive(Default)]
-struct Links(HashMap<(u64, u64), u64>);
-
-impl Links {
-  // Each inode among `files` with how many of their paths link it, its links and its size.
-  fn grouped(files: &[FileSeen]) -> HashMap<(u64, u64), (u64, FileSeen)> {
-    let mut grouped: HashMap<(u64, u64), (u64, FileSeen)> = HashMap::new();
-
-    for file in files {
-      grouped.entry(file.inode).or_insert((0, *file)).0 += 1;
-    }
-
-    grouped
-  }
-
-  fn left(&self, file: &FileSeen) -> u64 {
-    self.0.get(&file.inode).copied().unwrap_or(file.links)
-  }
-
-  // Whether a shared file among `files` keeps a link outside them.
-  fn linked_elsewhere(&self, files: &[FileSeen]) -> bool {
-    Self::grouped(files)
-      .values()
-      .any(|(count, file)| file.shared && self.left(file) > *count)
-  }
-
-  // The disk removing `files` frees: each file whose last links they are, and none an earlier removal took.
-  fn frees(&self, files: &[FileSeen]) -> u64 {
-    Self::grouped(files)
-      .values()
-      .filter(|(count, file)| (1..=*count).contains(&self.left(file)))
-      .map(|(_, file)| file.bytes)
-      .sum()
-  }
-
-  fn take(&mut self, files: &[FileSeen]) {
-    for (count, file) in Self::grouped(files).into_values() {
-      let left = self.left(&file).saturating_sub(count);
-
-      self.0.insert(file.inode, left);
-    }
   }
 }
 
