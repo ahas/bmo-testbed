@@ -14,6 +14,7 @@ mod snapshot;
 
 pub use crate::runner::{JobResult, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools};
 pub use binary::{BINARY_ASSET, BINARY_BRANCH, Unbuilt, released, tag, url};
+use binary::{failed_build, from_now, set_aside};
 pub use clean::{Cleared, Screen};
 pub use github::{Artifact, Fault, Github, Job, Run, Slug, Step};
 pub use left::{PUSHED_DIR, Pushed};

@@ -11,6 +11,8 @@ permissions:
 
 jobs:
   binary:
+    # A failed build leaves the run successful, so GitHub mails nobody; the missing release says it failed.
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

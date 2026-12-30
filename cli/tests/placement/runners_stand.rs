@@ -48,6 +48,8 @@ pub(crate) enum Ways {
   Refusing,
   /// The testbed's binary is not released until `released` says so.
   Unbuilt,
+  /// The build of the testbed's binary fails, so none is released.
+  Unbuildable,
   /// Every job reaches its command and the run goes on.
   Running,
 }
@@ -95,7 +97,7 @@ async fn repository(State(hub): State<Arc<Hub>>, Part(name): Part<String>) -> Re
 async fn release(State(hub): State<Arc<Hub>>) -> Response {
   let asked_before = hub.releases.fetch_add(1, Ordering::SeqCst);
 
-  if hub.ways == Ways::Unbuilt && !hub.released.load(Ordering::SeqCst) {
+  if matches!(hub.ways, Ways::Unbuilt | Ways::Unbuildable) && !hub.released.load(Ordering::SeqCst) {
     // Told once, so a test listening again hears what follows the release.
     if asked_before == 0 {
       hub.tell();
@@ -140,6 +142,28 @@ async fn one_run(State(hub): State<Arc<Hub>>) -> Response {
   }
 
   axum::Json(run(&hub, "", "completed")).into_response()
+}
+
+async fn builds(
+  State(hub): State<Arc<Hub>>,
+  Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+  let status = if hub.ways == Ways::Unbuildable { "completed" } else { "in_progress" };
+  let build = json!({"id": 7, "status": status, "conclusion": (status == "completed").then_some("success"),
+    "html_url": "https://example.org/build/7", "head_sha": query["head_sha"], "head_branch": "bmo-bench-binary",
+    "head_repository": {"full_name": "one/testbed"}, "event": "push", "path": ".github/workflows/binary.yml"});
+
+  axum::Json(json!({"workflow_runs": [build]})).into_response()
+}
+
+async fn build_jobs() -> Response {
+  let job = json!({"id": 0, "name": "binary", "status": "completed", "conclusion": "failure",
+  "steps": [
+    {"name": "tools", "status": "completed", "conclusion": "success"},
+    {"name": "build", "status": "completed", "conclusion": "failure"},
+  ]});
+
+  axum::Json(json!({"total_count": 1, "jobs": [job]})).into_response()
 }
 
 async fn jobs(State(hub): State<Arc<Hub>>) -> Response {
@@ -339,6 +363,9 @@ fn served(hub: Arc<Hub>) -> String {
       let router = Router::new()
         .route("/repos/one/{name}", get(repository))
         .route("/repos/one/testbed/releases/tags/{tag}", get(release))
+        .route("/repos/one/testbed/actions/runs", get(builds))
+        .route("/repos/one/testbed/actions/runs/7/jobs", get(build_jobs))
+        .route("/repos/one/testbed/actions/jobs/{id}/logs", get(log))
         .route(runs_at, get(runs))
         .route(&format!("{runs_at}/7"), get(one_run))
         .route(&format!("{runs_at}/7/jobs"), get(jobs))

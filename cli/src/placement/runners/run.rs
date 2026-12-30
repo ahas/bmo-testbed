@@ -24,8 +24,9 @@ use super::left::cleared;
 use super::plan::{Tree, mean_seconds, names_a_path, needed_programs, shares, splits, tools, trees};
 use super::{
   BINARY_ASSET, Cleared, Fault, Github, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools, Pushed,
-  Rest, Run, Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, git_line, held_commit,
-  kept, released, rest, rest_of, resting, snapshot, snapshot_laid, tag, url,
+  Rest, Run, Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, failed_build, from_now,
+  git_line, held_commit, kept, released, rest, rest_of, resting, set_aside, snapshot, snapshot_laid, tag,
+  url,
 };
 use crate::placement::{BENCH_BRANCH, LetGo, Raced, RunnerSettings, standing, words_there};
 use crate::runner::{JobResult, redacted};
@@ -96,7 +97,15 @@ enum Unsent {
 struct Awaited {
   github: Github,
   testbed: Slug,
-  tag: String,
+  commit: String,
+}
+
+// What stands of the runners' binary.
+enum Build {
+  Stands,
+  Awaited,
+  /// Its build failed and the runners rest.
+  Failed,
 }
 
 impl From<String> for Unsent {
@@ -280,11 +289,21 @@ impl RunnerPlacement {
       }
 
       if Instant::now() >= next {
-        let asked = binary.github.release_asset(&binary.testbed, &binary.tag, BINARY_ASSET);
+        let asked = async {
+          let tag = tag(&binary.commit);
+
+          if binary.github.release_asset(&binary.testbed, &tag, BINARY_ASSET).await? {
+            return Ok::<_, Fault>(Some(true));
+          }
+
+          let failed = self.build_failed(&binary.github, &binary.testbed, &binary.commit).await?;
+
+          Ok(failed.then_some(false))
+        };
 
         match unless_settled(runtime, race, asked) {
-          Ok(Ok(true)) => return true,
-          Ok(Ok(false)) => next = Instant::now() + self.release_look,
+          Ok(Ok(Some(stands))) => return stands,
+          Ok(Ok(None)) => next = Instant::now() + self.release_look,
           Ok(Err(fault)) => {
             self.stays(fault.into());
             return false;
@@ -297,6 +316,28 @@ impl RunnerPlacement {
     }
 
     false
+  }
+
+  // Whether the build of the binary of `commit` ended with no release; the runners are rested where it did.
+  async fn build_failed(&self, github: &Github, testbed: &Slug, commit: &str) -> Result<bool, Fault> {
+    let Some((pushed, run)) = failed_build(github, testbed, commit, &self.data_root).await? else {
+      return Ok(false);
+    };
+    let what = &RUNNERS.words.binary_failed;
+    let why = self.failure(github, testbed, run, what, Some("binary")).await;
+
+    // Kept whatever settles this run meanwhile.
+    ended_by(LetGo::default(), || {
+      // Taken before the rest begins, so another build may start as soon as that ends.
+      let next = from_now(Duration::from_secs(RUNNERS.send.rest_seconds));
+
+      self.rest(None, &why, RUNNERS.send.rest_seconds);
+
+      if let Err(error) = set_aside(&self.data_root, commit, &pushed, next) {
+        eprintln!("{error}");
+      }
+    });
+    Ok(true)
   }
 
   fn rest(&self, repository: Option<&Slug>, why: &str, seconds: u64) {
@@ -397,7 +438,7 @@ impl RunnerPlacement {
       release: url(&testbed, &testbed_commit),
     };
 
-    if !self.built(
+    let build = self.built(
       race,
       runtime,
       &github,
@@ -406,12 +447,18 @@ impl RunnerPlacement {
       (&testbed_origin, &planned_testbed, &tools),
       &screen,
       main,
-    )? {
-      return Err(Unsent::Unbuilt(Box::new(Awaited {
-        github,
-        tag: tag(&testbed_commit),
-        testbed,
-      })));
+    )?;
+
+    match build {
+      Build::Stands => {}
+      Build::Failed => return Ok(None),
+      Build::Awaited => {
+        return Err(Unsent::Unbuilt(Box::new(Awaited {
+          github,
+          testbed,
+          commit: testbed_commit,
+        })));
+      }
     }
 
     Ok(Some(Ready {
@@ -509,7 +556,7 @@ impl RunnerPlacement {
     }))
   }
 
-  // Whether the runners' binary of the live testbed release stands; its build is started where it does not.
+  // What stands of the runners' binary of the live testbed release; its build is started where none does.
   #[allow(clippy::too_many_arguments)]
   fn built(
     &self,
@@ -521,12 +568,19 @@ impl RunnerPlacement {
     (origin, planned, tools): (&str, &PlanTestbed, &PlanTools),
     screen: &Screen,
     from: &Tree,
-  ) -> Result<bool, Unsent> {
+  ) -> Result<Build, Unsent> {
     let (tag, commit) = (tag(&planned.commit), &planned.commit);
+    let asked = async {
+      if github.release_asset(testbed, &tag, BINARY_ASSET).await? {
+        return Ok::<_, Fault>(Some(Build::Stands));
+      }
+
+      Ok(self.build_failed(github, testbed, commit).await?.then_some(Build::Failed))
+    };
 
     // The testbed's trees are read only where a build has to be asked for.
-    if unless_settled(runtime, race, github.release_asset(testbed, &tag, BINARY_ASSET))?? {
-      return Ok(true);
+    if let Some(build) = unless_settled(runtime, race, asked)?? {
+      return Ok(build);
     }
 
     let repositories = trees(release, &self.home)?;
@@ -571,10 +625,12 @@ impl RunnerPlacement {
 
     let asked = released(github, testbed, commit, &self.data_root, (&from.top, origin, &text));
 
-    runtime.block_on(asked).map_err(|unbuilt| match unbuilt {
+    let stands = runtime.block_on(asked).map_err(|unbuilt| match unbuilt {
       Unbuilt::Github(fault) => fault.into(),
       Unbuilt::Push(why) => Unsent::Rest(None, why),
-    })
+    })?;
+
+    Ok(if stands { Build::Stands } else { Build::Awaited })
   }
 }
 

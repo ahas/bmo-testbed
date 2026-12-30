@@ -46,7 +46,7 @@ pub struct SendNumbers {
   pub rest_seconds: u64,
   /// How long a repository rests after a runner lacked a program it needs.
   pub unfit_rest_seconds: u64,
-  /// How long a build of the runners' binary is waited for before another is started.
+  /// How long a build of the runners' binary is waited for, and left to run before another is started.
   pub binary_seconds: u64,
   pub release_look_seconds: u64,
   pub record_seconds: u64,
@@ -102,6 +102,7 @@ pub struct RunnerWords {
   pub linked_within: String,
   pub unbuilt: String,
   pub binary_late: String,
+  pub binary_failed: String,
   pub rested: String,
   pub lacking: String,
   pub slow_start: String,
