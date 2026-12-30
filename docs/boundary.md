@@ -290,7 +290,8 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
   - `placement`: how the settings stand: `placed` where they name a placed machine or the runners, `paused` where they name
     neither, `none` where no settings file stands, and `unread` where it does not read;
   - `runners`: GitHub Actions' runners as this machine sends to them, with `seatsHeld`, `concurrent` and
-    `resting` (each rest with `repository`, null where every one rests, `why` and `until`, epoch milliseconds),
+    `resting` (each rest with `repository`, null where every one rests, `why`, which names the log where one was
+    kept, and `until`, epoch milliseconds),
     or null where no `[runners]` table stands. Without `--json` it is a line, and a line for each rest;
   - `closeLine`: the repository's close line, with `holder` (a close entry or null), `checking` (a list of
     close entries whose check has still to pass) and `waiting` (a list of close entries waiting for their turn,
@@ -1487,7 +1488,7 @@ keep (`docs/deploy.md`, 「The unit links」).
   | `placed-unreachable` | `machine` (that placed machine's label), `since` (when the outage began, RFC 3339), `command` (the words of the run that told it), `said` (what `ssh` said). Sent once for each machine's outage, by the first run that found that placed machine not answering and passed on (「The placed machine」) |
   | `placed-recovered` | `machine`, `since` (when the outage began). Sent once that placed machine answers again after an outage `placed-unreachable` told, by the one process that finds it so |
   | `placed-release-failed` | `machine`, `command`, `live` (the live testbed release's commit), `far` (the commit the testbed there names, or null), `said` (what bringing it came to). Sent once for each machine and live release, by the first run whose placed machine answers but whose testbed could not be brought to that release; that run and every one after it passes on down the order. A run that finds the testbed there at the live release clears this, so a failure after it is sent again (「The placed machine」) |
-  | `runners-resting` | `repository` (the one resting alone, or null for every one), `why`, `until` (when the rest ends). Sent once as a rest of that scope begins (「Placement」) |
+  | `runners-resting` | `repository` (the one resting alone, or null for every one), `why` (naming the log where one was kept), `until` (when the rest ends). Sent once as a rest of that scope begins (「Placement」) |
   | `placed-disk-low` | `machine` (that placed machine's label), `floor_bytes`, `disks`, each with `path` (as the settings name it), `source` (the filesystem's source, the drive itself for a WSL drive mount) and `free_bytes`. Sent once as a disk there comes to stand below the floor, and again only every two hours one stays below |
   | `placed-compile-cache-missing` | `machine` (that placed machine's label), `program` (the compile cache's program name). Sent once as the sweep of the benches finds that program off the search path there, and again only every two hours it stays off (「The placed machine」) |
   | `placed-compile-cache-broken` | `machine` (that placed machine's label), `said` (what that machine's `compile-cache` wrote of what stays broken). Sent once as the sweep of the benches finds that written there, and again only once a sweep has found it gone (「The placed machine」) |
@@ -2007,7 +2008,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   could not run a job, or whose run ended before its jobs' commands without being cancelled, ten minutes. A
   plan's `programs` are the check steps' declared ones, the `[test] programs` of the declaration and those its
   setup lines run by name that this machine finds as files; of them the workflow installs `uv`
-  alone. Each rest sends
+  alone. Where a job's result says its runner ran no command, what it said is kept in a log directly under the
+  data root's `testbed/`, with the run, the repository, the job, the whole reason and the result; the rest's
+  `why` and the line of the lost run give the reason, cut short, and the log's absolute path. Each rest sends
   `runners-resting` once, and a run meanwhile goes as with no runners. The runners' testbed binary is the
   release `runner-<commit>` of the testbed's repository, built there by one push where it is missing, and no
   run is sent until it stands: a run or a gate waiting meanwhile says so, asks every minute and is sent once it

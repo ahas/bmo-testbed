@@ -52,6 +52,7 @@ pub struct SendNumbers {
   pub record_seconds: u64,
   /// How often a run cancelled before GitHub lists it is looked for.
   pub cancel_looks: u64,
+  pub why_characters: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -113,6 +114,7 @@ pub struct RunnerWords {
   pub ended_early: String,
   pub incomplete: String,
   pub local_path: String,
+  pub kept: String,
 }
 
 /// The files whose lines of public digests look like secrets: in them the one shape is not read.

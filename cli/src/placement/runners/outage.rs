@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bmo_testbed_core::events::{Event, Hook};
+use bmo_testbed_core::logs::{logs_dir, shown_log};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_core::run::log_name;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -88,6 +90,28 @@ pub fn rest(data_root: &Path, hook: &Hook, repository: Option<&Slug>, why: &str,
     summary,
     detail: json!({"repository": rest.repository, "why": rest.why, "until": rest.ends()}),
   });
+}
+
+/// `record` kept in a log of its own, and `why`, cut, naming it; `why` alone where it could not be written.
+pub(super) fn kept(data_root: &Path, why: &str, record: &str) -> String {
+  let short: String = why.chars().take(RUNNERS.send.why_characters).collect();
+  let dir = logs_dir(data_root);
+  let log = dir.join(log_name(now_ms(), "runners"));
+
+  match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&log, record)) {
+    Ok(()) => {
+      let log = shown_log(&log.to_string_lossy());
+
+      fill_marks(&RUNNERS.words.kept, &[("log", &log), ("why", &short)])
+    }
+    Err(error) => {
+      let log = log.display().to_string();
+      let error = error.to_string();
+
+      eprintln!("{}", fill_marks(&RUNNERS.words.unwritten, &[("path", &log), ("why", &error)]));
+      short
+    }
+  }
 }
 
 fn read(file: &PathBuf) -> Option<Rest> {

@@ -48,6 +48,9 @@ pub(crate) enum Ways {
   Running,
 }
 
+/// The reason a runner that ran no command gives.
+pub(crate) const UNRUN_WHY: &str = "the reason it gave";
+
 pub(crate) struct Hub {
   ways: Ways,
   remote: PathBuf,
@@ -67,7 +70,7 @@ impl Hub {
     }
   }
 
-  fn plan(&self) -> Value {
+  pub(crate) fn plan(&self) -> Value {
     let plan = git(&self.remote, &["show", "bmo-bench:plan.json"]);
 
     serde_json::from_str(&plan).unwrap()
@@ -185,7 +188,9 @@ async fn archive(State(hub): State<Arc<Hub>>, Part(at): Part<usize>) -> Response
     .iter()
     .map(|one| json!([one["at"], one["commit"]]))
     .collect();
-  let result = json!({"ran": !lacking && hub.ways != Ways::Unrun, "lacks_program": lacking, "code": code, "why": null, "share": share,
+  let unrun = lacking || hub.ways == Ways::Unrun;
+  let why = unrun.then_some(UNRUN_WHY);
+  let result = json!({"ran": !unrun, "lacks_program": lacking, "code": code, "why": why, "share": share,
     "commits": commits, "testbed": plan["testbed"]["commit"], "tools": [], "prepare_seconds": 1.0,
     "run_seconds": 50.0, "lowest_free_bytes": 1,
     "flaky": if at + 1 == jobs.len() { json!([["one_test", "crate/"]]) } else { json!([]) }});

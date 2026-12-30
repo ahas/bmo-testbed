@@ -25,7 +25,7 @@ use super::plan::{Tree, mean_seconds, names_a_path, needed_programs, shares, spl
 use super::{
   BINARY_ASSET, Cleared, Fault, Github, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools, Pushed,
   Rest, Run, Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, git_line, held_commit,
-  released, rest, rest_of, resting, snapshot, snapshot_laid, tag, url,
+  kept, released, rest, rest_of, resting, snapshot, snapshot_laid, tag, url,
 };
 use crate::placement::{BENCH_BRANCH, LetGo, Raced, RunnerSettings, standing, words_there};
 use crate::runner::JobResult;
@@ -967,6 +967,26 @@ impl RunnerPlacement {
     }
   }
 
+  // Why a job's runner ran no command, `unsaid` where it gave no reason, with all it said kept on this machine.
+  fn unrun(
+    &self,
+    sent: &Sent,
+    run: u64,
+    index: usize,
+    result: &JobResult,
+    said: &str,
+    unsaid: &str,
+  ) -> String {
+    let why = result.why.as_deref().unwrap_or(unsaid);
+    let record = format!(
+      "run: {run}\nrepository: {}\njob: bench {index}\nwhy: {why}\nresult: {}\noutput:\n{said}",
+      sent.slug,
+      serde_json::json!(result),
+    );
+
+    kept(&self.data_root, why, &record)
+  }
+
   // A job's code stands where its result is of the commits, share and testbed the plan sent.
   async fn results(
     &self,
@@ -986,14 +1006,14 @@ impl RunnerPlacement {
       let (result, said) = github.result(&sent.slug, artifact.id).await?;
 
       if result.lacks_program {
-        let why = result.why.unwrap_or_else(|| RUNNERS.words.lacking.clone());
+        let why = self.unrun(sent, run, index, &result, &said, &RUNNERS.words.lacking);
 
         return Err(Lost::Rest(Some(sent.slug.clone()), why, RUNNERS.send.unfit_rest_seconds));
       }
 
       // A runner that could not run the repository would fail its next run the same way.
       if !result.ran {
-        let why = result.why.unwrap_or_else(|| RUNNERS.words.incomplete.clone());
+        let why = self.unrun(sent, run, index, &result, &said, &RUNNERS.words.incomplete);
 
         return Err(Lost::Rest(Some(sent.slug.clone()), why, RUNNERS.send.rest_seconds));
       }
