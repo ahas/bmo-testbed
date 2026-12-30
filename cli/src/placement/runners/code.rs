@@ -37,7 +37,7 @@ patterns! {
   // A line's last code asking for a right side.
   ASKS_MORE = r"(?:[|&^%*/=:.?<]|(?:^|[^+])\+|(?:^|[^-])-|(?:[=-]|\s>?)>|(?:^|\s)(?:or|and|else))$";
   // A line's first code asking for a left side; `<` not where it opens a tag.
-  LEADS_ON = r"^(?:[.?:+*=>&|^%,/-]|!=|<(?:[^A-Za-z/!]|$)|(?:or|and|else)\b)";
+  LEADS_ON = r"^(?:[.?:+*=>&|^%,(\[-]|/(?:[^>]|$)|!=|<(?:[^A-Za-z/!]|$)|(?:or|and)\b|else(?:[^\w:]|$))";
   QUOTED_KEY = r#"^(?:"[^"\n]*"|'[^'\n]*')\s*(?::|=>)"#;
   DIGITS = r"[0-9]+";
   WORD = r"[A-Z]*[a-z]+|[A-Z]+";

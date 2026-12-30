@@ -166,6 +166,8 @@ const CODE: &[&str] = &[
   "def load_value(source):\n    return source\n\n{n} = load_value(defaults)\n",
   "const previousValue = read(fallbackValue);\nconst {n} = previousValue ||\n  fallbackValue;\n",
   "const previousValue = read(fallbackValue);\nconst {n}: Held<Value> = previousValue\n</script>\n",
+  "show(item);\n<Row\n  {n}={item.identifier}\n/>\nshow(item);\n",
+  "def load_value(source):\n    return source\n\nif ready:\n    {n} = load_value(defaults)\nelse:\n    fail(\"missing-credentials\")\n",
   "# Überschrift — café\nfrom store import (read_value)\r\n{n} = read_value(defaults)\r\nread_value(1)\r\n",
 ];
 
@@ -441,6 +443,8 @@ const OVER_LINES: &[&str] = &[
   "const {n} = settings.stored\n  ||\"{v}\";\n",
   "const {n} = settings.stored\n  // the default\n  || \"{v}\";\n",
   "const {n} = settings.stored\n  \"{v}\"\n",
+  "const {n} = settings.stored\n  (\"{v}\")\n",
+  "const {n} = settings.stored\n  [\"{v}\"]\n",
   "const {n} = settings.stored,\n  \"{v}\";\n",
   "const {n} = load(settings,\n  \"{v}\");\n",
   "const {n} = settings.stored =\n  \"{v}\";\n",
@@ -463,9 +467,9 @@ fn a_value_on_a_following_line_is_kept_here() {
     })
     .collect();
   // What reading on finds is no proof: a value ending in the sign is not made code by the call under it.
-  let padded = format!("{}==", made.of(LETTERS, 22));
+  let padded = "correct_horse_battery==";
 
-  files.push(("padded.txt".into(), format!("import x\n\n{name} = {padded}\nload(settings);\n")));
+  files.push(("padded.txt".into(), format!("{code}{name} = {padded}\nload(settings);\n")));
   files.push(("open.js".into(), format!("{code}const {name} = settings.stored ||")));
 
   let said = screened(&files);
