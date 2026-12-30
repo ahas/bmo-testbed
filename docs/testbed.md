@@ -278,8 +278,8 @@ flowchart TD
 - **While it waits it says where it stands** every thirty seconds: how long it has waited, the close it waits
   for, by its scope and checkout, and why. A wait begins as its check has passed, or as a close it would stand on
   has still to say its commit; the time it checks is not counted.
-- **What a close waited behind is recorded** with it, however its queue ends, one that stopped without saying how
-  it ended among them.
+- **What a close waited behind is recorded** with it as it ends, and also where its input closes or its harness
+  goes without it saying how it ended.
 - **A wait that lasts is told.** Behind one close for twenty minutes, `close-queue` sends `close-line-held` to the
   machine's event hook (`docs/boundary.md`, 「Events」), once for the close waited behind, whoever waits.
 - What a close does inside its turn is its consumer's; the testbed supplies the line, the hold on the
