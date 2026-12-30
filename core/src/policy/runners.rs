@@ -48,6 +48,7 @@ pub struct SendNumbers {
   pub unfit_rest_seconds: u64,
   /// How long a build of the runners' binary is waited for before another is started.
   pub binary_seconds: u64,
+  pub release_look_seconds: u64,
   /// How often a run cancelled before GitHub lists it is looked for.
   pub cancel_looks: u64,
 }
@@ -96,6 +97,8 @@ pub struct RunnerWords {
   pub failed_there: String,
   pub step_there: String,
   pub linked_within: String,
+  pub unbuilt: String,
+  pub binary_late: String,
   pub rested: String,
   pub lacking: String,
   pub slow_start: String,

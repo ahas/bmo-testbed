@@ -617,6 +617,17 @@ fn every_share_passing_there_is_a_passed_gate() {
 }
 
 #[test]
+fn a_gate_waiting_while_the_binary_is_built_is_sent_once_it_stands() {
+  let (stand, ahead) = started_ahead(Ways::Unbuilt);
+
+  stand.listen_again();
+  stand.hub.released.store(true, std::sync::atomic::Ordering::SeqCst);
+  stand.told();
+
+  assert!(ahead.outcome().is_some_and(|outcome| outcome.passed));
+}
+
+#[test]
 fn one_share_failing_there_fails_the_gate() {
   let (_stand, outcome) = ahead_of(Ways::Ends(4));
   let outcome = outcome.expect("the runners judged it");

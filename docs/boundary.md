@@ -1958,7 +1958,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   rest ten minutes; a repository whose runner lacks a program it needs rests a day. Each rest sends
   `runners-resting` once, and a run meanwhile goes as with no runners. The runners' testbed binary is the
   release `runner-<commit>` of the testbed's repository, built there by one push where it is missing, and no
-  run is sent until it stands. A close's bench on this machine goes up as the repositories it was laid from
+  run is sent until it stands: a run or a gate waiting meanwhile says so, asks every minute and is sent once it
+  stands, unless a seat comes here, the runners rest or 45 minutes pass first. A close's bench on this machine goes up as the repositories it was laid from
   (「The close's benches」). A checkout goes up as its own commit where
   nothing is open and GitHub's main holds it, else as one commit of its whole tree under a neutral author and
   message; every line and new path it adds to that main is read for personal data, secret shapes and the listed

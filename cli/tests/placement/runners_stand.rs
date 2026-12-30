@@ -2,7 +2,7 @@
 
 use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -36,6 +36,7 @@ pub(crate) enum Ways {
   /// A runner lacks a program.
   Lacking,
   Refusing,
+  /// The testbed's binary is not released until `released` says so.
   Unbuilt,
   /// Every job reaches its command and the run goes on.
   Running,
@@ -48,6 +49,7 @@ pub(crate) struct Hub {
   pub cancelled: AtomicUsize,
   pub removed: AtomicUsize,
   pub releases: AtomicUsize,
+  pub released: AtomicBool,
   /// Told once the stand-in has been asked for the run's jobs, or for its results.
   told: Mutex<Option<mpsc::Sender<()>>>,
 }
@@ -78,10 +80,14 @@ async fn repository(State(hub): State<Arc<Hub>>, Part(name): Part<String>) -> Re
 }
 
 async fn release(State(hub): State<Arc<Hub>>) -> Response {
-  hub.releases.fetch_add(1, Ordering::SeqCst);
+  let asked_before = hub.releases.fetch_add(1, Ordering::SeqCst);
 
-  if hub.ways == Ways::Unbuilt {
-    hub.tell();
+  if hub.ways == Ways::Unbuilt && !hub.released.load(Ordering::SeqCst) {
+    // Told once, so a test listening again hears what follows the release.
+    if asked_before == 0 {
+      hub.tell();
+    }
+
     return StatusCode::NOT_FOUND.into_response();
   }
 
@@ -254,6 +260,7 @@ pub(crate) fn stand(ways: Ways) -> Stand {
     cancelled: AtomicUsize::new(0),
     removed: AtomicUsize::new(0),
     releases: AtomicUsize::new(0),
+    released: AtomicBool::new(false),
     told: Mutex::new(Some(tell)),
   });
   let api = served(Arc::clone(&hub));
@@ -305,6 +312,7 @@ impl Stand {
       concurrent: 4,
       after: Duration::from_millis(1),
       look: Duration::from_millis(20),
+      release_look: Duration::from_millis(20),
       start_limit: Duration::from_secs(60),
       names_file: None,
       token_file: Some(self.root.join("token")),

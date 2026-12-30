@@ -64,6 +64,8 @@ pub struct RunnerPlacement {
   /// How long a run waits here before it is sent.
   pub after: Duration,
   pub look: Duration,
+  /// How often a run waiting for the testbed's binary asks whether it stands.
+  pub release_look: Duration,
   /// How long every job is waited for to reach its command.
   pub start_limit: Duration,
   pub names_file: Option<PathBuf>,
@@ -84,6 +86,15 @@ enum Unsent {
   Rest(Option<Slug>, String),
   /// No seat is free now.
   Full,
+  /// The runners' testbed binary is not released yet.
+  Unbuilt(Box<Awaited>),
+}
+
+// The binary a run waits for.
+struct Awaited {
+  github: Github,
+  testbed: Slug,
+  tag: String,
 }
 
 impl From<String> for Unsent {
@@ -149,6 +160,7 @@ impl RunnerPlacement {
       concurrent: settings.concurrent,
       after: Duration::from_secs(settings.after_seconds),
       look: Duration::from_secs(RUNNERS.github.look_seconds),
+      release_look: Duration::from_secs(RUNNERS.send.release_look_seconds),
       start_limit: Duration::from_secs(RUNNERS.send.start_seconds),
       names_file: settings.names_file.as_ref().map(expanded),
       token_file: settings.token_file.as_ref().map(expanded),
@@ -180,6 +192,7 @@ impl RunnerPlacement {
   ) -> Raced {
     let pause = Stop::look_every().min(self.look);
     let mut runtime = None;
+    let mut built_by = None;
 
     while race.side().is_none() {
       if rest_of(&self.data_root, None).is_some() {
@@ -211,18 +224,76 @@ impl RunnerPlacement {
         Ok(Some((github, sent))) => return self.followed(at, ask, race, runtime, &github, &sent),
         Ok(None) => return Raced::Stayed,
         Err(Unsent::Full) => std::thread::sleep(self.look),
-        Err(Unsent::Held(why)) => {
-          eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &why)]));
-          return Raced::Stayed;
+        Err(Unsent::Unbuilt(binary)) => {
+          if !self.released_later(&binary, race, runtime, &mut built_by) {
+            return Raced::Stayed;
+          }
         }
-        Err(Unsent::Rest(repository, why)) => {
-          self.rest(repository.as_ref(), &why, RUNNERS.send.rest_seconds);
+        Err(unsent) => {
+          self.stays(unsent);
           return Raced::Stayed;
         }
       }
     }
 
     Raced::Stayed
+  }
+
+  // Why a run that will not be sent stays here, said; the runners rested where that is why.
+  fn stays(&self, unsent: Unsent) {
+    match unsent {
+      Unsent::Held(why) => eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &why)])),
+      Unsent::Rest(repository, why) => self.rest(repository.as_ref(), &why, RUNNERS.send.rest_seconds),
+      Unsent::Full | Unsent::Unbuilt(_) => {}
+    }
+  }
+
+  // Waits for the binary's release, `until` being when the wait that began it is given up; false where the run
+  // is not to be sent any more.
+  fn released_later(
+    &self,
+    binary: &Awaited,
+    race: &Race,
+    runtime: &Runtime,
+    until: &mut Option<Instant>,
+  ) -> bool {
+    let words = &RUNNERS.words;
+    let seconds = RUNNERS.send.binary_seconds;
+    let until = *until.get_or_insert_with(|| {
+      eprintln!("{}", words.unbuilt);
+      Instant::now() + Duration::from_secs(seconds)
+    });
+    let mut next = Instant::now() + self.release_look;
+
+    while race.side().is_none() {
+      if let Some(rest) = rest_of(&self.data_root, None) {
+        eprintln!("{}", fill_marks(&words.off, &[("why", &rest.why)]));
+        return false;
+      }
+
+      if Instant::now() >= until {
+        self.stays(Unsent::Held(fill_marks(&words.binary_late, &[("seconds", &seconds.to_string())])));
+        return false;
+      }
+
+      if Instant::now() >= next {
+        let asked = binary.github.release_asset(&binary.testbed, &binary.tag, BINARY_ASSET);
+
+        match unless_settled(runtime, race, asked) {
+          Ok(Ok(true)) => return true,
+          Ok(Ok(false)) => next = Instant::now() + self.release_look,
+          Ok(Err(fault)) => {
+            self.stays(fault.into());
+            return false;
+          }
+          Err(_) => return false,
+        }
+      }
+
+      std::thread::sleep(Stop::look_every().min(self.release_look));
+    }
+
+    false
   }
 
   fn rest(&self, repository: Option<&Slug>, why: &str, seconds: u64) {
@@ -331,7 +402,11 @@ impl RunnerPlacement {
       &screen,
       main,
     )? {
-      return Ok(None);
+      return Err(Unsent::Unbuilt(Box::new(Awaited {
+        github,
+        tag: tag(&testbed_commit),
+        testbed,
+      })));
     }
 
     Ok(Some(Ready {
@@ -693,6 +768,7 @@ impl RunnerPlacement {
 
       LetGo::when(move || race.side().is_some())
     };
+    let mut built_by = None;
     let (github, sent) = loop {
       if race.side().is_some() || rest_of(&self.data_root, None).is_some() {
         return None;
@@ -704,12 +780,13 @@ impl RunnerPlacement {
         Ok(Some(sent)) => break sent,
         Ok(None) => return None,
         Err(Unsent::Full) => std::thread::sleep(self.look),
-        Err(Unsent::Held(why)) => {
-          eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &why)]));
-          return None;
+        Err(Unsent::Unbuilt(binary)) => {
+          if !self.released_later(&binary, race, &runtime, &mut built_by) {
+            return None;
+          }
         }
-        Err(Unsent::Rest(repository, why)) => {
-          self.rest(repository.as_ref(), &why, RUNNERS.send.rest_seconds);
+        Err(unsent) => {
+          self.stays(unsent);
           return None;
         }
       }

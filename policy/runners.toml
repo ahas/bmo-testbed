@@ -37,6 +37,7 @@ start_seconds = 300
 rest_seconds = 600
 unfit_rest_seconds = 86400
 binary_seconds = 2700
+release_look_seconds = 60
 cancel_looks = 6
 
 # The one commit a checkout with open files or unpushed commits goes up as.
@@ -109,6 +110,8 @@ unpushed_since = "--since {rev} names a commit GitHub's main does not hold"
 status_line = "runners: {held} of {concurrent} seats in use"
 status_resting = "runners rest until {until}: {why}"
 linked_within = "{path} is a link to a folder inside a repository, whose copy the runners cannot be handed"
+unbuilt = "the runners' testbed binary is being built; the run is sent once it stands"
+binary_late = "the runners' testbed binary was not released within {seconds} seconds"
 far_apart = "the checkout and its sibling trees share no folder under the home"
 no_rust = "rustc says no version here"
 unreleased = "this testbed runs from no live release"
