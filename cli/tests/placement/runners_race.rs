@@ -3,6 +3,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use bmo_testbed_core::turn::read_turn_times;
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
 use super::runners_stand::{Stand, Ways, stand};
@@ -15,6 +16,11 @@ fn a_run_the_runners_take_first_ends_with_their_code_and_never_runs_here() {
   let (ended, here) = stand.run(|| stand.told());
 
   assert_eq!((ended, here), (Some(5), 0));
+  // A second run reads where the first went, and the runners stand past every placed machine.
+  let went: Vec<_> =
+    read_turn_times(&stand.root.join("times")).into_iter().map(|one| one.machine).collect();
+
+  assert_eq!(went, [Some(LANES.placed.runners.clone())]);
   assert_eq!(stand.hub.removed.load(Ordering::SeqCst), 1);
   assert!(!stand.bench().is_empty());
 }

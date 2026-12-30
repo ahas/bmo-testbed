@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use zip::write::SimpleFileOptions;
 
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::take_turn_moving;
+use bmo_testbed_core::turn::{TURN_TIMES_VARIABLE, take_turn_moving};
 
 use super::*;
 
@@ -336,6 +336,7 @@ impl Stand {
     }
 
     env.insert(MOVE_PACE_VARIABLE.to_owned(), "20".to_owned());
+    env.insert(TURN_TIMES_VARIABLE.to_owned(), self.root.join("times").to_string_lossy().into_owned());
 
     let placement = PlacedMachines {
       machines: Vec::new(),
