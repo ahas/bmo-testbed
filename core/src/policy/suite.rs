@@ -121,7 +121,7 @@ pub struct LineWords {
   pub building_tests: String,
   pub building: String,
   pub tests: String,
-  pub library_tests: String,
+  pub libraries: String,
   pub binaries: String,
   pub build_part: String,
   pub plan: String,

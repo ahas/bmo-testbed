@@ -11,6 +11,7 @@ fn target(name: &str, path: &str) -> TestTarget {
   TestTarget {
     name: name.to_owned(),
     path: path.to_owned(),
+    nameable: true,
   }
 }
 

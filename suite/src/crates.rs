@@ -1,6 +1,7 @@
 //! The crates of the Rust workspace, as Cargo itself reads them (docs/checks.md, 「Which tests a change
 //! runs」), and the paths every crate stands on. Nothing here keeps a list of crates.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -40,8 +41,11 @@ pub struct CrateDeclaration {
   pub binaries: Vec<String>,
   /// Whether it has a library of its own.
   pub library: bool,
+  /// Whether that library has tests of its own: its manifest does not say `test = false`.
+  pub library_tested: bool,
   /// Its test targets, the integration tests Cargo builds as binaries of their own.
   pub tests: Vec<TestTarget>,
+  pub benches: Vec<BenchTarget>,
 }
 
 /// One test target of a crate: its name, which `--test` takes, and its source from the checkout's root.
@@ -49,6 +53,16 @@ pub struct CrateDeclaration {
 pub struct TestTarget {
   pub name: String,
   pub path: String,
+  /// Whether naming it builds nothing but what `--tests` builds, and is no error: its `test` is on and it
+  /// requires no features.
+  pub nameable: bool,
+}
+
+/// One bench target of a crate.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BenchTarget {
+  pub name: String,
+  pub requires_features: bool,
 }
 
 /// Whether a path, from the checkout's root, is one of the workspace's own files rather than a package's: its
@@ -436,6 +450,7 @@ pub fn workspace_crates(root: &Path) -> Result<Vec<CrateDeclaration>, String> {
           .filter_map(|target| target["name"].as_str().map(str::to_owned))
           .collect(),
         library: targets(one).any(|target| of_kind(target, LIBRARY_KINDS)),
+        library_tested: targets(one).any(|target| of_kind(target, LIBRARY_KINDS) && is_tested(target)),
         tests: targets(one)
           .filter(|target| of_kind(target, &["test"]))
           .filter_map(|target| {
@@ -444,6 +459,16 @@ pub fn workspace_crates(root: &Path) -> Result<Vec<CrateDeclaration>, String> {
             Some(TestTarget {
               name: target["name"].as_str()?.to_owned(),
               path: source.strip_prefix(&root).ok()?.to_string_lossy().into_owned(),
+              nameable: is_tested(target) && !requires_features(target),
+            })
+          })
+          .collect(),
+        benches: targets(one)
+          .filter(|target| of_kind(target, &["bench"]))
+          .filter_map(|target| {
+            Some(BenchTarget {
+              name: target["name"].as_str()?.to_owned(),
+              requires_features: requires_features(target),
             })
           })
           .collect(),
@@ -465,6 +490,14 @@ fn of_kind(target: &Value, kinds: &[&str]) -> bool {
     .is_some_and(|named| named.iter().any(|kind| kind.as_str().is_some_and(|kind| kinds.contains(&kind))))
 }
 
+fn is_tested(target: &Value) -> bool {
+  target["test"].as_bool() == Some(true)
+}
+
+fn requires_features(target: &Value) -> bool {
+  target["required-features"].as_array().is_some_and(|features| !features.is_empty())
+}
+
 /// The crate a path lies in, the one whose directory is the longest that holds it; none where none does. A
 /// crate standing at the workspace's root has no directory of its own here: it holds what nothing else of
 /// the layout holds, which is the selection's rule.
@@ -475,13 +508,38 @@ pub fn owning_crate<'a>(crates: &'a [CrateDeclaration], path: &str) -> Option<&'
     .max_by_key(|one| one.dir.len())
 }
 
-/// The crates' libraries' own tests built, run by nothing, by one command over every crate the run reaches, so
-/// with the features the whole build settles (docs/suite.md, 「Heavy units run in a lane of one」).
-pub fn library_tests_build_args(names: &[String]) -> Vec<String> {
-  let mut args: Vec<String> = ["test", "--locked", "--no-run", "--lib"].map(str::to_owned).to_vec();
+/// The libraries and integration tests of every crate the run reaches, built ahead of the crates' tests by one
+/// command; none where no library among them has tests of its own (docs/suite.md, 「Heavy units run in a lane
+/// of one」). Cargo counts dev-dependencies into the features only where a test or example target is named, so
+/// with no integration test to name it names the examples.
+pub fn libraries_build_args(crates: &[CrateDeclaration]) -> Option<Vec<String>> {
+  if !crates.iter().any(|one| one.library_tested) {
+    return None;
+  }
 
-  args.extend(packages(names));
-  args
+  let targets = || crates.iter().flat_map(|one| &one.tests);
+  // `--test` names a target in every package of the command, so a name one crate cannot have named is left out.
+  let held_back: BTreeSet<&str> =
+    targets().filter(|one| !one.nameable).map(|one| one.name.as_str()).collect();
+  let named: BTreeSet<&str> = targets()
+    .map(|one| one.name.as_str())
+    .filter(|name| !held_back.contains(name))
+    .collect();
+  let mut args: Vec<String> =
+    ["build", "--locked", "--profile", "test", "--lib"].map(str::to_owned).to_vec();
+
+  if named.is_empty() {
+    args.push("--examples".to_owned());
+  }
+
+  for name in named {
+    args.extend(["--test".to_owned(), name.to_owned()]);
+  }
+
+  let names: Vec<String> = crates.iter().map(|one| one.name.clone()).collect();
+
+  args.extend(packages(&names));
+  Some(args)
 }
 
 /// The crates' tests built and run by one command over every crate the run reaches, each test binary handed to

@@ -1,7 +1,7 @@
 use bmo_testbed_core::turn::{Env, FRONT_VARIABLE};
 use bmo_testbed_suite::crates::{
-  DEPLOYMENT_MARK_NAME, cargo_environment, checkout_target_dir, deployment_built_at,
-  mark_deployment_checkout, set_by_cargo, shared_environment,
+  CrateDeclaration, DEPLOYMENT_MARK_NAME, TestTarget, cargo_environment, checkout_target_dir,
+  deployment_built_at, libraries_build_args, mark_deployment_checkout, set_by_cargo, shared_environment,
 };
 
 #[test]
@@ -88,4 +88,65 @@ fn only_the_first_consumers_folder_s_build_directory_is_marked_as_a_deployment_s
   });
 
   assert_eq!(marked, [true, false]);
+}
+
+fn krate(name: &str, library_tested: bool, tests: &[(&str, bool)]) -> CrateDeclaration {
+  CrateDeclaration {
+    name: name.to_owned(),
+    library: true,
+    library_tested,
+    tests: tests
+      .iter()
+      .map(|(name, nameable)| TestTarget {
+        name: (*name).to_owned(),
+        nameable: *nameable,
+        ..TestTarget::default()
+      })
+      .collect(),
+    ..CrateDeclaration::default()
+  }
+}
+
+fn first_build(crates: &[CrateDeclaration]) -> Option<String> {
+  libraries_build_args(crates).map(|args| args.join(" "))
+}
+
+#[test]
+fn the_first_build_names_every_crate_and_integration_test_where_any_library_has_tests() {
+  let crates = [
+    krate("a", true, &[("works", true)]),
+    krate("b", false, &[("works", true), ("more", true)]),
+  ];
+
+  assert_eq!(
+    first_build(&crates).as_deref(),
+    Some("build --locked --profile test --lib --test more --test works -p a -p b")
+  );
+}
+
+#[test]
+fn no_first_build_where_no_library_has_tests_of_its_own() {
+  assert_eq!(first_build(&[krate("a", false, &[("works", true)]), krate("b", false, &[])]), None);
+}
+
+// Without a test or example target named, Cargo leaves dev-dependencies out of the features.
+#[test]
+fn the_first_build_names_the_examples_where_there_is_no_integration_test() {
+  assert_eq!(
+    first_build(&[krate("a", true, &[])]).as_deref(),
+    Some("build --locked --profile test --lib --examples -p a")
+  );
+}
+
+#[test]
+fn a_test_name_any_crate_cannot_have_named_is_left_out() {
+  let crates = [
+    krate("a", true, &[("off", false), ("shared", true), ("kept", true)]),
+    krate("b", true, &[("shared", false)]),
+  ];
+
+  assert_eq!(
+    first_build(&crates).as_deref(),
+    Some("build --locked --profile test --lib --test kept -p a -p b")
+  );
 }

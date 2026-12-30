@@ -9,7 +9,7 @@ use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::declaration::glob_matches;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
-use bmo_testbed_suite::crates::{CrateDeclaration, workspace_crates};
+use bmo_testbed_suite::crates::{BenchTarget, CrateDeclaration, workspace_crates};
 use bmo_testbed_suite::imports::{Loads, module_loads};
 use bmo_testbed_suite::log::failed_files_of;
 use bmo_testbed_suite::resolution::{Closure, ImportGraph, WorkspacePackage};
@@ -677,6 +677,8 @@ mod the_crates {
       binaries: Vec::new(),
       library: true,
       tests: Vec::new(),
+      library_tested: true,
+      benches: Vec::new(),
     };
 
     vec![
@@ -759,6 +761,8 @@ mod the_crates {
       binaries: Vec::new(),
       library: true,
       tests: Vec::new(),
+      library_tested: true,
+      benches: Vec::new(),
     };
     let layout = Layout {
       crates: vec![
@@ -817,6 +821,8 @@ mod the_crates {
       binaries: words(&["delta-tool"]),
       library: true,
       tests: Vec::new(),
+      library_tested: true,
+      benches: Vec::new(),
     });
 
     let selection = select_packages(
@@ -864,9 +870,10 @@ mod the_crates {
       ("Cargo.toml", "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n"),
       (
         "crates/alpha/Cargo.toml",
-        "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[package.metadata.bmo]\nreads = [\"docs/alpha.md\"]\n",
+        "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[package.metadata.bmo]\nreads = [\"docs/alpha.md\"]\n\n[lib]\ntest = false\n\n[[bench]]\nname = \"speed\"\n",
       ),
       ("crates/alpha/src/lib.rs", ""),
+      ("crates/alpha/benches/speed.rs", "fn main() {}\n"),
       (
         "crates/beta/Cargo.toml",
         "[package]\nname = \"beta\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nalpha = { path = \"../alpha\" }\n",
@@ -888,7 +895,12 @@ mod the_crates {
           reads: words(&["docs/alpha.md"]),
           binaries: vec![],
           library: true,
+          library_tested: false,
           tests: Vec::new(),
+          benches: vec![BenchTarget {
+            name: "speed".to_owned(),
+            requires_features: false,
+          }],
         },
         CrateDeclaration {
           dir: "crates/beta".to_owned(),
@@ -897,7 +909,9 @@ mod the_crates {
           reads: vec![],
           binaries: words(&["beta"]),
           library: false,
+          library_tested: false,
           tests: Vec::new(),
+          benches: Vec::new(),
         },
       ]
     );
@@ -1260,6 +1274,8 @@ mod a_repository_with_no_packages {
       binaries: Vec::new(),
       library: true,
       tests: Vec::new(),
+      library_tested: true,
+      benches: Vec::new(),
     }
   }
 
@@ -1394,6 +1410,8 @@ mod a_tool_checked_by_its_manifest {
       binaries: Vec::new(),
       library: true,
       tests: Vec::new(),
+      library_tested: true,
+      benches: Vec::new(),
     };
     let layout = Layout::of_parts(&fixture.repo(), vec![held]);
 

@@ -30,7 +30,7 @@ use crate::cargo::{HeldLock, cargo_verb_line};
 use crate::check::StepTime;
 use crate::crate_tests::{RunRecord, binaries_once_more, read_record, runner_config, write_down};
 use crate::crates::{
-  CrateDeclaration, cargo_environment, crate_build_args, library_tests_build_args, set_by_cargo,
+  CrateDeclaration, cargo_environment, crate_build_args, libraries_build_args, set_by_cargo,
   tests_build_args, workspace_crates,
 };
 use crate::fence::{LiveClear, clear_fence, fence_limits, fence_suite, fenced_build_jobs};
@@ -708,10 +708,11 @@ fn run_held(
   };
 
   // A library and its own tests compile the same source twice, a crate's two heaviest compiles, which Cargo
-  // would start side by side; the libraries' tests go first and alone, so the two never meet in the fence.
+  // would start side by side; where a library has tests of its own, the libraries and integration tests are
+  // built first, so the two never meet in the fence.
   let tests_built: Option<i32> = (!units.crates.is_empty()).then(|| {
-    if units.reached_crates.iter().any(|one| one.library) {
-      prebuild(&building_tests(&SUITE.lines.library_tests), library_tests_build_args(&reached));
+    if let Some(args) = libraries_build_args(&units.reached_crates) {
+      prebuild(&building_tests(&SUITE.lines.libraries), args);
     }
 
     prebuild(&building_tests(&SUITE.lines.tests), tests_build.clone())

@@ -170,12 +170,12 @@ server_settings_held = "database: the test server runs with settings other than 
 on_postgres = "database: the database tests run on PostgreSQL, each file on a clone of {template}"
 template_stands = "database: the template stands"
 template_failed = "database: the template could not be made: {why}"
-# A Cargo build ahead of the guards: the {what} — `tests` or `library_tests` — of the {count} crates the run
+# A Cargo build ahead of the guards: the {what} — `tests` or `libraries` — of the {count} crates the run
 # reaches, in one command; and the `binaries` of one {crate} its test files start.
 building_tests = "building {what} of {count} crate(s): exit {code}"
 building = "building {what} of {crate}: exit {code}"
 tests = "the tests"
-library_tests = "the libraries' own tests"
+libraries = "the libraries and integration tests"
 binaries = "the binaries"
 # The part of a run's times the builds before its units took.
 build_part = "the build before the units"

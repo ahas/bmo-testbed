@@ -80,13 +80,16 @@
     change marked on a selected run, before any word narrows the run to some of them. A run naming one
     crate's unit stands on the same build as the run it narrows and builds nothing again where nothing
     changed. A run whose words leave it no crate builds none.
-  - **The libraries' own tests go first, alone,** by the same command over the same crates kept to their
-    libraries, then everything else, so a library and its own tests, a crate's two heaviest compiles,
-    never run side by side.
+  - **The libraries and integration tests are built first,** by one command over the same crates, under
+    the test profile and building no library's own tests, then everything else, so a library and its own
+    tests, a crate's two heaviest compiles, never run side by side.
+  - **That first command names each integration test** that declares neither `test = false` nor required
+    features, and the examples where no name is left, so it settles the features the test build settles.
+    Where no library the run reaches has tests of its own (`test = false`), it is skipped.
   - **The build names its tests by Cargo's `--tests`:** each library's and each binary's own tests and
     every integration test. A crate's documentation examples are not run as tests.
-- **Cargo's own runner writes each test binary down.** The second command runs the tests as Cargo runs
-  them, with a runner of the testbed's own (`crate-tests record`, `docs/boundary.md`) that runs no test:
+- **Cargo's own runner writes each test binary down.** The command that runs the tests runs them as
+  Cargo does, with a runner of the testbed's own (`crate-tests record`, `docs/boundary.md`) that runs no test:
   for each test binary it writes down the binary, its package, the folder Cargo runs it from and the
   variables Cargo hands it, `CARGO`, `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH`, the package's
   `CARGO_PKG_` values and the library path, into a record of the run's own, and ends at once. The
