@@ -1,6 +1,6 @@
 //! The line naming a command that was not there, and the machine (docs/testbed.md, 「The result」).
 
-use bmo_testbed_core::missing::{missing_line, missing_lines};
+use bmo_testbed_core::missing::{missing_line, missing_lines, unfound_programs};
 
 // What bash and dash each write is caught, and so is the line a run under this one already made; another exit,
 // and a 127 with no such line, are not.
@@ -16,4 +16,25 @@ fn a_shell_s_words_for_no_such_command_are_named_with_the_machine() {
   }
 
   assert_eq!(missing_line(Some(127), "no file: found nothing\n", "far"), None);
+}
+
+#[test]
+fn only_a_bare_name_a_shell_or_a_runtime_could_not_find_is_a_program_not_found() {
+  let output = r#"sh: 1: alpha: not found
+bash: line 1: bravo: command not found
+zsh:1: command not found: charlie
+E       FileNotFoundError: [Errno 2] No such file or directory: 'delta'
+error: Executable not found in $PATH: "echo-tool"
+Error: spawn foxtrot ENOENT
+Error: spawnSync golf ENOENT
+sh: 1: alpha: not found
+FileNotFoundError: [Errno 2] No such file or directory: 'data/input.json'
+bash: line 2: ./hotel: command not found
+error: module india: not found
+Error: ENOENT: no such file or directory, open 'juliett'"#;
+
+  assert_eq!(
+    unfound_programs(output),
+    ["alpha", "bravo", "charlie", "delta", "echo-tool", "foxtrot", "golf"]
+  );
 }

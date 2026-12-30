@@ -19,6 +19,7 @@ use bmo_testbed_core::turn_runs::TurnRuns;
 use bmo_testbed_core::verb::BINARY;
 use bmo_testbed_deploy::deployment::BuiltAhead;
 use bmo_testbed_deploy::release::{built_from, live_release_real};
+use bmo_testbed_suite::crates::on_path;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::runtime::Runtime;
@@ -1356,6 +1357,14 @@ impl RunnerPlacement {
 
       if result.lacks_program {
         let why = self.unrun(sent, run, index, &result, &said, &RUNNERS.words.lacking);
+
+        return Err(Lost::Rest(Some(sent.slug.clone()), why, RUNNERS.send.unfit_rest_seconds));
+      }
+
+      // A test that found no program this machine has failed for the runner's want of it.
+      if let Some(program) = result.unfound.iter().find(|program| on_path(program).is_some()) {
+        let unsaid = fill_marks(&RUNNERS.words.no_program, &[("program", program)]);
+        let why = self.unrun(sent, run, index, &result, &said, &unsaid);
 
         return Err(Lost::Rest(Some(sent.slug.clone()), why, RUNNERS.send.unfit_rest_seconds));
       }

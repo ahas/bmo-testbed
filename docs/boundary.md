@@ -175,7 +175,7 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   wide lane, and without the workflow's tokens, its command files and the variables that mark a CI run.
 - **`<folder>/output.log`** holds what the command said, every secret shape taken out, and nothing of it
   is printed. **`<folder>/result.json`** holds `ran`, `code`, `why`, `share`, `commits`, `testbed`,
-  `tools`, `prepare_seconds`, `run_seconds`, `lowest_free_bytes` and `lacks_program`.
+  `tools`, `prepare_seconds`, `run_seconds`, `lowest_free_bytes`, `lacks_program` and `unfound`.
 - Before the job, the workflow lists what the runner holds where the plan asks (`runner-holds`, into
   `<folder>/holds.json`), sets up what the repository names (`runner-tools`) and installs the packages
   `runner-packages` names. A list that could not be made fails nothing.
@@ -184,6 +184,8 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   failed. Where the command's run ends 75 and names no missing program, `why` is the last line of the
   output that is neither empty nor indented. `lacks_program` is true where a program of the plan is missing, or the run ended 75 or 127 on a
   line naming a command that was not found, which `why` then is; 2 where the plan does not read or holds no such job.
+- `unfound` lists, for a command ending with any code but 0, each bare program name that a shell (dash, bash, zsh,
+  Bun's), Python, Bun or Node says in the output it could not find and that the runner's `PATH` does not hold.
 
 ### `runner-packages`
 
@@ -2151,7 +2153,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   its artifacts are gone; `prune --placed` sees to the records no process holds, removing an ended run's
   artifacts, cancelling a run still going for the next prune to clear, and dropping a record a day old. After GitHub
   refused (403, 429) or was not reached, a push failed or the jobs did not start in five minutes, the runners
-  rest ten minutes; a repository whose runner lacks a program it needs rests a day, and one whose runner
+  rest ten minutes; a repository whose runner lacks a program it needs, among them one a job's `unfound` names that
+  this machine's `PATH` holds, rests a day, the run going again from its beginning without the runners, and one whose runner
   could not run a job, or whose run ended without being cancelled before its jobs' commands or without a job's
   result, ten minutes. A
   plan's `programs` are the check steps' declared ones, the `[test] programs` of the declaration, the programs

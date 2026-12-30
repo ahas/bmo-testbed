@@ -140,6 +140,18 @@ fn a_setup_that_finds_no_program_is_a_lacking_program() {
 }
 
 #[test]
+fn a_failed_command_names_the_programs_it_could_not_find_on_the_runner() {
+  let dir = tempfile::tempdir().unwrap();
+  // The second line names a program the runner has, the third reads a file that does not stand.
+  let script = "sh -c no-such-program-5964; echo 'sh: 1: git: not found'; cat no-such-file; exit 1";
+
+  let (done, result, output) = job(dir.path(), script, &[]);
+
+  assert_eq!((done.code, result.ran, result.code), (1, true, Some(1)), "{output}");
+  assert_eq!(result.unfound, ["no-such-program-5964"], "{output}");
+}
+
+#[test]
 fn a_setup_that_failed_is_named_and_what_it_wrote_is_kept() {
   let dir = tempfile::tempdir().unwrap();
   // The word is put together by the shell, so the line quoting the command does not hold it.

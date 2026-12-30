@@ -64,6 +64,58 @@ pub fn missing_lines(log: &str) -> Vec<String> {
   seen
 }
 
+/// Every program `output` says a shell or a runtime could not find, each once: a bare name, none that is a path.
+pub fn unfound_programs(output: &str) -> Vec<String> {
+  let mut seen: Vec<String> = Vec::new();
+
+  for name in output.lines().filter_map(|line| unfound_program(line.trim_end())) {
+    let bare =
+      !name.is_empty() && !name.contains(|one: char| one.is_whitespace() || "/\\'\"".contains(one));
+
+    if bare && !seen.iter().any(|one| one == name) {
+      seen.push(name.to_owned());
+    }
+  }
+
+  seen
+}
+
+// The name in one line of dash, bash, zsh and Bun's shell, Python, Bun or Node saying it found no program.
+fn unfound_program(line: &str) -> Option<&str> {
+  let quoted = |mark: &str, quote: char| {
+    let (_, said) = line.split_once(mark)?;
+
+    said.strip_prefix(quote)?.strip_suffix(quote)
+  };
+
+  if let Some(name) = quoted("FileNotFoundError: [Errno 2] No such file or directory: ", '\'')
+    .or_else(|| quoted("Executable not found in $PATH: ", '"'))
+  {
+    return Some(name);
+  }
+
+  if let Some((_, name)) = line.split_once(": command not found: ") {
+    return Some(name);
+  }
+
+  if let Some(said) = line.strip_suffix(": command not found") {
+    return said.rsplit_once(": ").map(|(_, name)| name);
+  }
+
+  // Dash names the line the command stood on, which tells its words from any other thing not found.
+  if let Some(said) = line.strip_suffix(": not found") {
+    let (before, name) = said.rsplit_once(": ")?;
+    let (_, number) = before.rsplit_once(": ")?;
+
+    return number.parse::<u32>().is_ok().then_some(name);
+  }
+
+  let (before, _) = line.split_once(" ENOENT")?;
+  let (before, name) = before.rsplit_once(' ')?;
+
+  (before.ends_with("spawn") || before.ends_with("spawnSync")).then_some(name)
+}
+
 /// A line added on a line of its own at the end of `text`.
 pub fn push_line(text: &mut String, line: &str) {
   if !text.is_empty() && !text.ends_with('\n') {

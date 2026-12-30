@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::declaration::Declaration;
-use bmo_testbed_core::missing::missing_lines;
+use bmo_testbed_core::missing::{missing_lines, unfound_programs};
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
@@ -95,6 +95,10 @@ pub struct JobResult {
   /// The runner is unfit for want of a program, which holds for every run of this repository.
   #[serde(default)]
   pub lacks_program: bool,
+  /// The programs a failed command said it could not find that are on no `PATH` of the runner. Whether that is
+  /// the runner's want is for the sending machine to say, which knows what it has itself.
+  #[serde(default)]
+  pub unfound: Vec<String>,
   pub code: Option<i32>,
   pub why: Option<String>,
   pub share: Option<String>,
@@ -146,6 +150,7 @@ pub fn runner(args: &RunnerArgs) -> u8 {
   let mut result = JobResult {
     ran: false,
     lacks_program,
+    unfound: Vec::new(),
     code: None,
     why: unfit.err(),
     share: job.share.clone(),
@@ -169,6 +174,11 @@ pub fn runner(args: &RunnerArgs) -> u8 {
       Ok(ended) => {
         output = redacted(&ended.output);
         result.lowest_free_bytes = result.lowest_free_bytes.min(ended.lowest_free_bytes);
+
+        if ended.code != 0 {
+          result.unfound = unfound_programs(&output);
+          result.unfound.retain(|program| on_path(program).is_none());
+        }
 
         // A command or a setup that found no program ends so, naming it on a line of its own.
         let missing = [i32::from(NOT_RUN_EXIT_CODE), 127]

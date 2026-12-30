@@ -53,6 +53,28 @@ fn a_run_whose_results_do_not_come_back_whole_runs_once_more_here() {
   assert!(rests[0].why.contains("bench 0"), "{}", rests[0].why);
 }
 
+// "a test that found no program on the runner that this computer has is no failed check"
+#[test]
+fn a_run_that_found_no_program_on_the_runner_runs_once_more_here() {
+  let stand = stand(Ways::Unfound("sh"));
+
+  assert_eq!(stand.run(|| stand.told()), (None, 1));
+
+  let rests = resting(&stand.root);
+
+  assert_eq!(rests.len(), 1);
+  assert_eq!(rests[0].repository.as_deref(), Some("one/open"));
+  assert!(rests[0].why.contains("the program sh "), "{}", rests[0].why);
+}
+
+#[test]
+fn a_program_this_computer_lacks_too_leaves_the_runner_s_failure_standing() {
+  let stand = stand(Ways::Unfound("no-such-program-5964"));
+
+  assert_eq!(stand.run(|| stand.told()), (Some(1), 0));
+  assert!(resting(&stand.root).is_empty());
+}
+
 // "a claimed run called off on GitHub runs again here and rests nothing"
 #[test]
 fn a_claimed_run_called_off_without_a_result_rests_nothing() {

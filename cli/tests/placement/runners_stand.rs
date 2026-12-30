@@ -37,6 +37,8 @@ pub(crate) enum Ways {
   Dropped,
   /// A runner lacks a program.
   Lacking,
+  /// The command fails there, saying it found no program of this name.
+  Unfound(&'static str),
   /// A runner could not run the job.
   Unrun,
   /// The run ends before its jobs reach their command.
@@ -243,6 +245,7 @@ async fn archive(State(hub): State<Arc<Hub>>, Part(at): Part<usize>) -> Response
   let lacking = hub.ways == Ways::Lacking;
   let code = match hub.ways {
     Ways::Ends(code) if at + 1 == jobs.len() => code,
+    Ways::Unfound(_) => 1,
     _ => 0,
   };
   let share = if hub.ways == Ways::OtherShare { json!("9/9") } else { jobs[at]["share"].clone() };
@@ -254,7 +257,11 @@ async fn archive(State(hub): State<Arc<Hub>>, Part(at): Part<usize>) -> Response
     .collect();
   let unrun = lacking || hub.ways == Ways::Unrun;
   let why = unrun.then_some(UNRUN_WHY);
-  let result = json!({"ran": !unrun, "lacks_program": lacking, "code": code, "why": why, "share": share,
+  let unfound = match hub.ways {
+    Ways::Unfound(program) => vec![program],
+    _ => Vec::new(),
+  };
+  let result = json!({"ran": !unrun, "lacks_program": lacking, "unfound": unfound, "code": code, "why": why, "share": share,
     "commits": commits, "testbed": plan["testbed"]["commit"], "tools": [], "prepare_seconds": 1.0,
     "run_seconds": 50.0, "lowest_free_bytes": 1,
     "flaky": if at + 1 == jobs.len() { json!([["one_test", "crate/"]]) } else { json!([]) }});
