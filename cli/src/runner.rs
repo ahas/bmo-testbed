@@ -235,7 +235,7 @@ struct FlakyTest {
   test: String,
 }
 
-fn read_plan(path: &Path) -> Result<Plan, String> {
+pub(crate) fn read_plan(path: &Path) -> Result<Plan, String> {
   let text = std::fs::read_to_string(path).map_err(|why| why.to_string())?;
 
   serde_json::from_str(&text).map_err(|why| why.to_string())

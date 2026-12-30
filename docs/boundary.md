@@ -173,13 +173,28 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
 - **`<folder>/output.log`** holds what the command said, every secret shape taken out, and nothing of it
   is printed. **`<folder>/result.json`** holds `ran`, `code`, `why`, `share`, `commits`, `testbed`,
   `tools`, `prepare_seconds`, `run_seconds`, `lowest_free_bytes` and `lacks_program`.
-- Where the plan's `programs` name `uv`, the workflow first unpacks a release of it into `~/.local/bin`, taken
-  only where its hash is the one the workflow pins.
+- Before the job, the workflow unpacks a release of `uv` into `~/.local/bin`, taken only where its hash is the
+  one the workflow pins, then installs the packages `runner-packages` names.
 - Ends with the command's code; 75 where the runner could not run it, `ran` false and `why` saying so: a
   program of the plan missing, too little disk, a repository that could not be placed, or a setup that
   failed. Where the command's run ends 75 and names no missing program, `why` is the last line of the
   output that is neither empty nor indented. `lacks_program` is true where a program of the plan is missing, or the run ended 75 or 127 on a
   line naming a command that was not found, which `why` then is; 2 where the plan does not read or holds no such job.
+
+### `runner-packages`
+
+```
+bmo-testbed runner-packages --plan <file> --index <file>
+```
+
+- Run by the workflow before `runner`, on the runner. Hidden from the usage list.
+- **The index** is the distribution's command index: deb822 paragraphs, each a package's `name` and its
+  `commands`, comma separated.
+- Prints, one a line and each once, the package giving each program of the plan the `PATH` finds none of: the
+  one of the program's own name where several give it, else the first the index lists. A program no package
+  of the index gives prints nothing. A program's name is only compared with the index's command names, so
+  nothing of a declaration reaches a command line.
+- Exits 0; 2 where the plan or the index does not read.
 
 ### `step`
 
@@ -2048,8 +2063,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   could not run a job, or whose run ended without being cancelled before its jobs' commands or without a job's
   result, ten minutes. A
   plan's `programs` are the check steps' declared ones, the `[test] programs` of the declaration and those its
-  setup lines run by name that this machine finds as files; of them the workflow installs `uv`
-  alone. Where a job's result says its runner ran no command, what it said is kept in a log directly under the
+  setup lines run by name that this machine finds as files; the workflow installs `uv`, and the
+  distribution package of each other one its command index gives a package for. Where a job's result says its
+  runner ran no command, what it said is kept in a log directly under the
   data root's `testbed/`, with the run, the repository, the job, the whole reason and the result; the rest's
   `why` and the line of the lost run give the reason, cut short, and the log's absolute path. Where a run ended
   without being cancelled before its jobs' commands or without a job's result, `why` names the failed step of the

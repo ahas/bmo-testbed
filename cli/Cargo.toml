@@ -38,6 +38,7 @@ bmo-text.workspace = true
 brush-parser.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 clap.workspace = true
+deb822-fast.workspace = true
 futures-util.workspace = true
 libc.workspace = true
 regex.workspace = true

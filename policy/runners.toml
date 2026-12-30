@@ -81,6 +81,7 @@ most_artifact_bytes = 67108864
 
 [words]
 unread_plan = "runner: the plan {path} does not read: {why}"
+unread_index = "runner-packages: the index {path} does not read: {why}"
 no_job = "runner: the plan holds no job {job}"
 no_home = "runner: HOME names no folder to stand the bench under"
 outside = "runner: {at} is not a folder under the bench"

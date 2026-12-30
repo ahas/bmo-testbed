@@ -60,6 +60,7 @@ pub struct SendNumbers {
 #[serde(deny_unknown_fields)]
 pub struct RunnerWords {
   pub unread_plan: String,
+  pub unread_index: String,
   pub no_job: String,
   pub no_home: String,
   pub outside: String,

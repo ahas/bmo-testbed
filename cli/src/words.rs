@@ -36,6 +36,8 @@ pub enum Verb {
   Placed(PlacedArgs),
   #[command(hide = true)]
   Runner(RunnerArgs),
+  #[command(hide = true)]
+  RunnerPackages(RunnerPackagesArgs),
   Step(StepArgs),
   CrateTests(CrateTestsArgs),
   Status(StatusArgs),
@@ -384,6 +386,16 @@ pub struct RunnerArgs {
   /// The folder the output and the result are written to.
   #[arg(long, value_name = "PATH")]
   pub out: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct RunnerPackagesArgs {
+  /// The plan the pushed commit holds.
+  #[arg(long, value_name = "PATH")]
+  pub plan: PathBuf,
+  /// The distribution's command index.
+  #[arg(long, value_name = "PATH")]
+  pub index: PathBuf,
 }
 
 #[derive(Debug, Args)]
@@ -1037,6 +1049,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     .mut_subcommand("runs", |verb| verb.override_help(usage(&said.runs)))
     .mut_subcommand("placed", |verb| verb.override_help(usage(&said.placed)))
     .mut_subcommand("runner", |verb| verb.override_help(usage(&said.runner)))
+    .mut_subcommand("runner-packages", |verb| verb.override_help(usage(&said.runner_packages)))
     .mut_subcommand("crate-tests", |verb| {
       ["record", "run", "share"]
         .iter()

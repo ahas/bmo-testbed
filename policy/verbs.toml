@@ -474,6 +474,11 @@ usage: {verb} runner --plan <file> --job <number> --out <folder>
 One job of a plan run on a GitHub Actions runner: the plan's repositories placed under ~/bench at their
 commits, the job's command run there, its output with every secret shape taken out and its result written
 to the folder. Exits with the command's code, or 75 where the runner could not run it."""
+runner_packages = """
+usage: {verb} runner-packages --plan <file> --index <file>
+
+The distribution packages giving the programs of a plan the PATH finds none of, one a line, read off the
+distribution's command index. Exits 2 where the plan or the index does not read."""
 crate_tests = """
 usage: {verb} crate-tests record <record> <executable> [<argument>…]
        {verb} crate-tests run <record> <package>
