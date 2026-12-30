@@ -225,9 +225,15 @@ fn a_secret_in_the_copy_beside_the_bench_keeps_the_run_here() {
 #[test]
 fn a_private_sibling_of_a_bench_keeps_the_run_here() {
   let closed = closed("private", "lib", &[]);
+  let asked = || closed.stand.hub.asked.load(Ordering::SeqCst) > 0;
+  let heard = || {
+    until("the hub is asked", asked, Duration::from_secs(30));
+    closed.stand.told_within(Duration::from_millis(500));
+  };
 
-  kept_here(&closed);
-  assert!(closed.stand.hub.asked.load(Ordering::SeqCst) > 0);
+  assert_eq!(closed.stand.run(heard), (None, 1));
+  assert_eq!(closed.stand.bench(), "");
+  assert_eq!(git(&closed.lib_remote, &["for-each-ref", "refs/bmo-bench"]), "");
 }
 
 // "a link into a repository is copied under a name its folders there do not end with"
