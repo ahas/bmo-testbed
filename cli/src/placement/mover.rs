@@ -24,7 +24,7 @@ use bmo_testbed_core::turn::{
 
 use super::bench::{git, kept_outside_copy, place_in_checkout};
 use super::board::Board;
-use super::choice::{Choice, Reason};
+use super::choice::{Choice, Missed, Reason};
 use super::machines::{Choosing, holds_build};
 use super::named_paths;
 use super::survey::Wanted;
@@ -281,13 +281,18 @@ impl PlacedMachines {
         }
 
         let pause = match self.looked(at, ask, race, &entry, pace, board) {
-          Some(Ok(placed)) => match machine.sent(at, sending, race, &placed) {
-            Raced::Stayed => {
-              board.left(at);
-              pace.rest
+          Some(Ok(placed)) => {
+            self.say(&Choosing::among(&self.order), &board.choice(at));
+
+            match machine.sent(at, sending, race, &placed) {
+              Raced::Stayed => {
+                board.found(at, Some(Missed::Refused));
+                board.left(at);
+                pace.rest
+              }
+              went => return went,
             }
-            went => return went,
-          },
+          }
           Some(Err(())) => pace.rest,
           None => pace.every,
         };
@@ -328,7 +333,9 @@ impl PlacedMachines {
     let mut choosing = Choosing::among(&left);
 
     while race.side().is_none() {
-      let Some((at, held)) = self.named_first(&left, ask, &mut choosing) else { break };
+      let Some((at, held)) = self.named_first(&left, ask, &mut choosing, board) else {
+        break;
+      };
       let machine = &self.machines[at];
 
       // Its own thread is there already where this side stood before the choice was made.
@@ -342,6 +349,7 @@ impl PlacedMachines {
 
         if held {
           choosing.refused.push(Ordered::Placed(at));
+          board.found(at, Some(Missed::Refused));
         }
 
         continue;
@@ -368,6 +376,7 @@ impl PlacedMachines {
     order: &[Ordered],
     ask: &PlaceAsk<'_>,
     choosing: &mut Choosing,
+    board: &Board,
   ) -> Option<(usize, bool)> {
     let order = &PlacementSettings::machines_of(order)[..];
     let placed = |order: &[Ordered]| order.iter().filter(|ordered| **ordered != Ordered::Here).count();
@@ -413,6 +422,10 @@ impl PlacedMachines {
         }
       }
     };
+    if let Some(answers) = &answers {
+      board.learns(answers);
+    }
+
     let held = |place| match place {
       Ordered::Placed(at) => holds_build(answers.as_ref().and_then(|answers| answers.get(&at))),
       Ordered::Here | Ordered::Runners => false,
@@ -559,7 +572,11 @@ impl PlacedMachines {
     let room = seen.taken + pending < seen.seats
       && seen.memory.is_none_or(|bytes| bytes.saturating_sub(promised) >= needed);
 
-    if !room || !seen.disk_room || race.side().is_some() {
+    let takes = room && seen.disk_room;
+
+    board.found(at, (!takes).then_some(Missed::Refused));
+
+    if !takes || race.side().is_some() {
       return None;
     }
 
@@ -575,6 +592,7 @@ impl PlacedMachines {
     }
 
     if !machine.ready_for(ask) {
+      board.found(at, Some(Missed::Refused));
       board.left(at);
       return Some(Err(()));
     }

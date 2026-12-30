@@ -6,7 +6,7 @@ use std::io::Write as _;
 
 use bmo_testbed_core::placement::SetAsk;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::Side;
+use bmo_testbed_core::turn::{Side, take_turn_moving};
 
 use super::order::{far_apart, holding};
 use super::*;
@@ -233,6 +233,95 @@ fn a_run_a_free_machine_would_stand_for_is_sent_first_to_the_holder_of_its_build
 
     assert_eq!(move_building(&dir, &placement), ran);
   }
+}
+
+#[test]
+fn of_two_machines_freeing_together_a_waiting_run_goes_once_to_the_holder_of_its_build() {
+  let (_held, dir) = scene();
+  let shown = dir.display();
+  // Full as the run first chooses; then free, answering once both are asked, the holder later in the order.
+  let waited = |at: usize, built: &str| {
+    let case = format!(
+      "*'status --fill --built '*) echo '3 3 99999999999 {built}'; exit 0 ;; \
+       *'status --fill'*) : > '{shown}/heard-{at}'; \
+       while [ $(ls '{shown}' | grep -c '^heard-') -lt 2 ] && [ -d '{shown}' ]; do sleep 0.02; done; \
+       echo '0 3 99999999999'; exit 0 ;;"
+    );
+    let mut machine = machine(&dir, at, Far::Takes);
+
+    machine.settings.ssh = vec![far_ssh(&dir, &format!("ssh-waited-{at}"), &case)];
+    machine.grace = PATIENCE;
+    machine
+  };
+  let mut placement = placed(vec![waited(0, ""), waited(1, "600")]);
+
+  placement.order = vec![Ordered::Here, Ordered::Placed(0), Ordered::Placed(1)];
+
+  // The one seat here, held by a process of its own since a line never shows a waiter its own holder's.
+  let lock = dir.join("here.lock");
+  let free = dir.join("free");
+  // Gives the seat up by itself after a minute, so a run that never moves ends here and fails the test.
+  let until_free = format!(
+    "n=0; while [ ! -e '{}' ] && [ -d '{shown}' ] && [ $n -lt 3000 ]; do sleep 0.02; n=$((n+1)); done",
+    free.display()
+  );
+  let mut holder = testbed(
+    &dir.join("repo"),
+    &dir.join("holder"),
+    &["run", "--adapter", "plain", "--", "sh", "-c", &until_free],
+  )
+  .env("BMO_TESTBED_LOCK", &lock)
+  .env("BMO_TESTBED_SEATS", "1")
+  .env("HOME", &dir)
+  .spawn()
+  .unwrap();
+
+  until("the seat here held", || !read_queue(&lock).holders.is_empty(), PATIENCE);
+
+  let marker = dir.join("marker");
+  let line = format!("echo \"$BMO_TESTBED_MACHINE\" >> '{}'", marker.display());
+  let command = ["sh".to_owned(), "-c".to_owned(), line];
+  let mut env = here(&dir);
+
+  env.insert("BMO_TESTBED_SEATS".to_owned(), "1".to_owned());
+  env.insert("BMO_TESTBED_SEAT_FREE_GB".to_owned(), "0".to_owned());
+  // The head start, four paces, outlasts the first choice, so this side stands once that has been heard.
+  env.insert(MOVE_PACE_VARIABLE.to_owned(), "500".to_owned());
+
+  let ask = PlaceAsk {
+    command: &command,
+    adapter: Some("plain"),
+    lane: Lane::Wide,
+    programs: &[],
+    cwd: dir.join("repo"),
+    env: &env,
+    turn: None,
+    invocation: None,
+    begun: None,
+    build: Some("build:debug"),
+  };
+  let mut ran_here = false;
+
+  placement.place_moving(&ask, &mut |race| {
+    let turn = TurnAsk {
+      command: "a check".to_owned(),
+      invocation: None,
+      lane: Lane::Wide,
+      say: &|_| {},
+      path: None,
+      env: env.clone(),
+      checkout: dir.join("repo").to_string_lossy().into_owned(),
+      poll: Some(Duration::from_millis(10)),
+      notice_seconds: None,
+    };
+
+    ran_here = take_turn_moving(&turn, &Stop::default(), race).had();
+  });
+  std::fs::write(&free, "").unwrap();
+  holder.wait().unwrap();
+
+  assert!(!ran_here);
+  assert_eq!(std::fs::read_to_string(marker).unwrap(), "machine-3\n");
 }
 
 #[test]

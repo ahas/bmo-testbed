@@ -1906,7 +1906,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   machine's line at once, and while it waits there it looks at each placed machine of the order and moves
   (`docs/testbed.md`, 「A run on another machine」). Whichever has a seat for it first runs it, once; a far side
   holds its seat until it is told to go (「The placed machine」), and every call to another machine is let go
-  once the run is settled. A run that went to a machine and lost its connection is raced again from its
+  once the run is settled. Of the machines that have a seat for a waiting run at once, one that held its build
+  when the run first chose goes before one that did not, nothing being asked again for it, and a run that moves
+  says why on the line a choice says (above). A run that went to a machine and lost its connection is raced again from its
   beginning without that machine, and runs here where none is left. A change check and a set, and every run
   under an order naming one place alone or the placement endpoint, are placed before they stand.
 - **With `balance` set to `even` in the settings, a run goes to the least full machine instead:** each machine of

@@ -539,7 +539,7 @@ flowchart TD
   there and not yet started counted as holding one, the machine is not loaded, its disks stand above the floor
   and its free memory is at least the larger of the command's expected peak and a seat's least. Where several
   have room, those still being asked are waited for a second and the run goes to the first of the order, or
-  with an even placement the least full. It then makes the bench ready and stands there too, holding its place
+  with an even placement the least full; a machine that held the run's build when it first chose goes before both. It then makes the bench ready and stands there too, holding its place
   here until the seat there is had; only where it has not started within the head start is it sent to a second
   machine as well. A try that failed, the machine out of reach, the bench unready or in use at another state,
   or the far side ending before its turn, rests that machine sixty seconds.
