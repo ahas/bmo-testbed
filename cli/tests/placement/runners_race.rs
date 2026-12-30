@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use bmo_testbed_cli::placement::runners::{PUSHED_DIR, Pushed, Slug};
 use bmo_testbed_core::turn::read_turn_times;
-
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
 use super::runners_stand::{Stand, Ways, stand};
