@@ -29,8 +29,8 @@ use bmo_testbed_deploy::again::{AskAgain, Asked, judged};
 use bmo_testbed_deploy::artifact_deploy::checked;
 use bmo_testbed_deploy::console::{LayerPin, LayerRelease, PinnedLayer};
 use bmo_testbed_deploy::deployment::{
-  BuildAsk, DEPENDENTS_STEP, DeployAsk, DeployPlaces, Gate, GateAsk, GateFault, GateFooting, GateOutcome,
-  GateStep, LaidUnits, Machine, PROGRAMS_STEP, Passed, SuitePassed, deploy as deploy_run, iso,
+  BuildAsk, BuildFallback, DEPENDENTS_STEP, DeployAsk, DeployPlaces, Gate, GateAsk, GateFault, GateFooting,
+  GateOutcome, GateStep, LaidUnits, Machine, PROGRAMS_STEP, Passed, SuitePassed, deploy as deploy_run, iso,
   passed_before,
 };
 use bmo_testbed_deploy::line::{
@@ -63,8 +63,9 @@ use bmo_testbed_suite::run::{SuiteAsk, SuiteWords, ask_of};
 use bmo_testbed_suite::static_check::{check_steps, deploying_steps, run_static_check, spawn_step};
 use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 
+use crate::placement::runners::RunnerPlacement;
 use crate::placement::{
-  BenchFor, FarEnd, MachinePlacement, Ordered, PLACEMENT_VARIABLE, PlacedMachines, ReadyBench,
+  BenchFor, FarEnd, LastResort, MachinePlacement, Ordered, PLACEMENT_VARIABLE, PlacedMachines, ReadyBench,
 };
 use crate::recorded::{part_times, suite_record};
 use crate::settings::release_settings;
@@ -73,6 +74,7 @@ use crate::words::{BINARY, CancelArgs, DeployFlags, FirstArgs, RemoveArgs, Rollb
 
 mod runners_gate;
 
+use runners_gate::judged_now;
 pub use runners_gate::{RunnersGate, runners_of};
 
 /// The gate a deployment passes: the declared static check over the range from what was live, then the
@@ -277,7 +279,8 @@ pub struct PlacedGate {
 /// over, and where every one is and none broke, the gate comes here. Where every one broke, the work comes here if
 /// the placement order names this machine and
 /// answers broken otherwise, which the run tries again (docs/deploy.md, 「A connection that breaks under the
-/// placed machine」).
+/// placed machine」). Under an order leaving this machine out, a gate no machine judged goes to the runners, then
+/// by the last resort.
 pub struct PlacedGates<'a> {
   pub machines: Vec<PlacedGate>,
   pub here: &'a dyn Gate,
@@ -285,6 +288,10 @@ pub struct PlacedGates<'a> {
   pub checked: bool,
   /// Whether the placement order names this machine, where broken work then comes.
   pub here_in_order: bool,
+  /// Where the order leaves this machine out, what becomes of work no place off it does.
+  pub left_out: Option<LastResort>,
+  /// The runners the gate is asked of where no machine judged it, with the deployed repository's name.
+  pub runners: Option<(RunnerPlacement, String)>,
   // The machine the work goes to first: the line's seat's, then the one that passed the gate.
   first: Cell<usize>,
 }
@@ -304,6 +311,8 @@ impl<'a> PlacedGates<'a> {
       here,
       checked,
       here_in_order,
+      left_out: None,
+      runners: None,
       first: Cell::new(0),
     }
   }
@@ -414,16 +423,70 @@ impl<'a> PlacedGates<'a> {
   // connection that breaks under the placed machine」). Said on its line where it does.
   fn comes_here(&self, work: &str, broke: &[usize]) -> bool {
     if self.here_in_order {
-      eprintln!(
-        "{}",
-        fill_marks(
-          &LANES.placed.here_instead,
-          &[("machine", &self.named(broke)), ("work", work), ("said", &self.broke(broke))],
-        )
-      );
+      self.say_here_instead(work, broke);
     }
 
     self.here_in_order
+  }
+
+  fn say_here_instead(&self, work: &str, broke: &[usize]) {
+    eprintln!(
+      "{}",
+      fill_marks(
+        &LANES.placed.here_instead,
+        &[("machine", &self.named(broke)), ("work", work), ("said", &self.broke(broke))],
+      )
+    );
+  }
+
+  // The gate no machine judged, under an order leaving this machine out: the runners are asked first, then the
+  // last resort decides. Where it waits, the answer is broken, so the run tries again and ends on its reason.
+  fn judged_away(
+    &self,
+    ask: &GateAsk<'_>,
+    programs: &[String],
+    unplaced: Unplaced<GateOutcome, Vec<GateStep>>,
+  ) -> GateOutcome {
+    let runners = self.runners.as_ref();
+
+    if let Some(judged) = runners.and_then(|(runners, repository)| judged_now(runners, repository, ask)) {
+      return judged;
+    }
+
+    if self.left_out != Some(LastResort::Wait) {
+      if !unplaced.broke.is_empty() {
+        self.say_here_instead("gate", &unplaced.broke);
+      }
+
+      if let Some((at, judged)) = &unplaced.unrun {
+        self.say_unrun(&LANES.placed.unrun_here, *at, &judged.reason);
+      }
+
+      return self.here.pass(ask);
+    }
+
+    // What a machine that ran none of the suite answered stands, as one the run tries again.
+    if let Some((_, judged)) = unplaced.unrun {
+      return GateOutcome {
+        passed: false,
+        broken: true,
+        ..judged
+      };
+    }
+
+    let reason = if unplaced.broke.is_empty() {
+      fill_marks(&DEPLOY.run.gate_unprovided_away, &[("programs", &programs.join(", "))])
+    } else {
+      self.broke(&unplaced.broke)
+    };
+
+    GateOutcome {
+      passed: false,
+      reason,
+      broken: true,
+      steps: unplaced.left.unwrap_or_default(),
+      ..GateOutcome::default()
+    }
   }
 
   // What `run` answers for every machine, all asked at once, in the settings' order.
@@ -908,6 +971,7 @@ impl Gate for PlacedGates<'_> {
 
         judged
       }
+      Err(unplaced) if self.left_out.is_some() => self.judged_away(ask, &programs, unplaced),
       // Trying again would find a machine that could not run it as before, whatever broke beside it: the gate
       // comes here or ends on what that one said.
       Err(Unplaced {
@@ -944,7 +1008,20 @@ impl Gate for PlacedGates<'_> {
     self.here.dependents(ask)
   }
 
+  fn build_fallback(&self) -> BuildFallback {
+    match self.left_out {
+      Some(LastResort::Wait) => BuildFallback::NextOnly,
+      Some(LastResort::Local) => BuildFallback::NextThenHere,
+      None => BuildFallback::Here,
+    }
+  }
+
   fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
+    // No machine to ask: only an order whose last resort is this machine names none.
+    if self.machines.is_empty() {
+      return None;
+    }
+
     let send = |machine: &PlacedGate| match machine.built(ask) {
       Err(GateFault::Broken(_)) => Err(()),
       built => Ok(built),
@@ -953,6 +1030,13 @@ impl Gate for PlacedGates<'_> {
 
     match built {
       Ok((at, built)) => Some(built.map(|()| self.label(at).to_owned())),
+      Err(unplaced) if self.left_out == Some(LastResort::Wait) => {
+        Some(Err(GateFault::Broken(self.broke(&unplaced.broke))))
+      }
+      Err(unplaced) if self.left_out.is_some() => {
+        self.say_here_instead("build", &unplaced.broke);
+        None
+      }
       Err(unplaced) if self.comes_here("build", &unplaced.broke) => None,
       // A machine skipped for its C library has its build here anyway, so the others being away keeps nothing.
       Err(unplaced) if !ask.skipped.is_empty() => {
@@ -1245,9 +1329,11 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
   let suite = SuiteGate { repo, hook: &hook };
   let here: &dyn Gate = if no_check { &Passed } else { &suite };
   let runners = runners_of(placed.as_ref(), repo, env);
-  // With no machine named, the gate is this machine's own.
-  let placed = placed.filter(|placed| !placed.machines.is_empty()).map(|placed| {
+  // With no machine named, the gate is this machine's own, unless the order leaves it out.
+  let placed = placed.filter(|placed| kept_out || !placed.machines.is_empty()).map(|placed| {
     let here_in_order = placed.order.contains(&Ordered::Here);
+    let left_out = kept_out.then_some(placed.last_resort);
+    let away = runners.clone().map(|runners| (runners, repo.name()));
     let machines = placed
       .machines
       .into_iter()
@@ -1258,7 +1344,11 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
       })
       .collect();
 
-    PlacedGates::new(machines, here, !no_check, here_in_order)
+    let mut gates = PlacedGates::new(machines, here, !no_check, here_in_order);
+
+    gates.left_out = left_out;
+    gates.runners = away;
+    gates
   });
   let gate: &dyn Gate = placed.as_ref().map_or(here, |placed| placed);
   let ahead = runners.map(|runners| {

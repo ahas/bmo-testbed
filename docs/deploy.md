@@ -358,16 +358,28 @@
   the start, saying so on a line. A build a machine makes that runs here as it came lets its mark go. A record
   naming no machine is read as the first machine's. Where every machine still to be asked breaks or does not
   answer and another is so kept, the build runs here, whatever the order says.
+  Where the order leaves this machine out (`docs/boundary.md`, 「The placed machine」), a build asking for a
+  newer library is asked of the next machine at once; with every machine kept so, `last_resort` `local` builds
+  here and `wait` fails the stage, naming the machines, the binaries and `deploy-built-here.json`, and so does a
+  try whose remaining machines break, which names those kept. Such a mark under `wait` holds every later
+  deployment of the repository until this machine's library moves or the file is removed.
   The declared `[build]` steps, which write into the release and read the data
   root, run where the deployment runs, as does everything after the build. **The gate and the build never
   run on this machine where the settings name placed machines, unless the deployment holds this machine's
   seat of the line, every placed machine breaks under them or their builds ask for a newer C library than
-  this machine's (above), or every one lacks a program of the gate (below):** where no placed machine can be reached, before the deployment has begun there or
+  this machine's (above), or every one lacks a program of the gate (below)** (an order leaving this machine
+  out keeps its own rule, below)**:** where no placed machine can be reached, before the deployment has begun there or
   after, the work comes to this machine where the placement order names it, and the machines are otherwise
   waited for and the work tried again
   (「A connection that breaks under the placed machine」), the stage failing once the tries are spent; a
   bench that cannot be made ready while the machine answers fails the stage. The flaky tests a placed
   gate found stay in that machine's record, so the deployment reports none.
+- **Where the order leaves this machine out, a gate no placed machine judged is asked of the runners at once,**
+  where the order names them, whether the machines broke, lack a program or ran none of the suite, and where
+  none is named at all. Where they come to no whole result, `last_resort` decides: `local` judges here; `wait`
+  answers the gate broken with why, so it is tried again and the stage fails once the tries are spent. A release
+  build no machine takes is likewise built here or tried again, and with no placed machine named it is built
+  here.
 - **The gate goes only to a machine whose `PATH` finds every program its static check needs** (the steps'
   `programs`, `docs/declaration.md`). A placed machine lacking one is named on a line and passed over. Where
   every one lacks one and none broke, the gate comes to this machine, whatever the order says. This machine
@@ -749,6 +761,11 @@ flowchart TD
   code, whether or not the machine answers by then, or where a bench that could not be made ready or
   binaries that could not be read back leave the machine not answering. A machine that does not answer at
   all is passed over the same way.
+- **Where the order leaves this machine out and names the runners or sets `last_resort` `wait`**
+  (`docs/boundary.md`, 「The placed machine」), the two points after this one give way to `last_resort`, after
+  the runners for a gate (「Where a deployment runs」): with `local` the gate or build comes here at the first
+  try in which the machines broke, said on the same line; with `wait` it is tried again as one broken try and
+  nothing comes here.
 - **Where the placement order names this machine, work no placed machine did comes here:** the deployment
   says so on a line naming the machines and the work, and runs that work here from its beginning: the whole
   gate as this machine's own, or the build in this machine's build directory. Machines that are down never
@@ -769,7 +786,8 @@ flowchart TD
 - **A placed machine that runs nothing of the gate's suite passes the whole gate on,** as where its test
   server does not stand (`docs/suite.md`, 「The test database」): the next placed machine takes it, and where
   none is left it runs here if the order names this machine, and otherwise the stage fails at
-  once with that machine's reason, with no further try.
+  once with that machine's reason, with no further try. Under an order leaving this machine out, the runners and
+  then `last_resort` take it instead (「Where a deployment runs」).
 - **A run that is no deployment's is not tried there again:** it passes on down the order, to the next
   machine that takes it or here (`docs/boundary.md`, 「The placed machine」).
 

@@ -22,8 +22,8 @@ use bmo_testbed_core::turn::{Env, Race, Side};
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 use bmo_testbed_core::verb::{BINARY, DATA_ROOT_VARIABLE};
 use bmo_testbed_deploy::deployment::{
-  Ahead, AheadAsk, BuildAsk, BuiltAhead, Gate, GateAsk, GateFault, GateFooting, GateOutcome, GateStep,
-  LaidUnits,
+  Ahead, AheadAsk, BuildAsk, BuildFallback, BuiltAhead, Gate, GateAsk, GateFault, GateFooting, GateOutcome,
+  GateStep, LaidUnits,
 };
 use bmo_testbed_deploy::expansion::{committed_head, outside_roots_ahead};
 use bmo_testbed_deploy::run::run_quiet;
@@ -134,6 +134,10 @@ impl Gate for RunnersGate<'_> {
     self.inner.build(ask)
   }
 
+  fn build_fallback(&self) -> BuildFallback {
+    self.inner.build_fallback()
+  }
+
   fn lay_units(&self, laid: &LaidUnits<'_>) -> Vec<(String, Result<(), String>)> {
     self.inner.lay_units(laid)
   }
@@ -149,6 +153,31 @@ impl Gate for RunnersGate<'_> {
   fn dependents(&self, ask: &GateAsk<'_>) -> GateOutcome {
     self.inner.dependents(ask)
   }
+}
+
+/// The gate asked of the runners at once, where no machine judged it; none where they come to no whole result.
+pub(super) fn judged_now(
+  runners: &RunnerPlacement,
+  repository: &str,
+  ask: &GateAsk<'_>,
+) -> Option<GateOutcome> {
+  let job = Job {
+    runners: RunnerPlacement {
+      after: Duration::ZERO,
+      ..runners.clone()
+    },
+    repository: repository.to_owned(),
+    root: ask.root.to_path_buf(),
+    commit: ask.commit.to_owned(),
+    since: ask.since.map(str::to_owned),
+    suite: ask.suite,
+    declaration: ask.declaration.clone(),
+  };
+
+  // On a thread of its own: the runners' client blocks on a runtime, and the caller stands inside one.
+  std::thread::scope(|scope| scope.spawn(move || job.run(&Race::default(), &|| false)).join())
+    .unwrap_or_else(|why| std::panic::resume_unwind(why))
+    .map(|came| came.outcome)
 }
 
 struct Came {

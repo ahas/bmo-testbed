@@ -8,7 +8,7 @@
 //! check and run, which the binary answers so this crate stands on no other crate of the testbed; and the
 //! commands it runs, the service manager's among them, so a test drives a whole deployment with stand-ins.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -75,8 +75,8 @@ use crate::tree::{
 };
 use crate::unit::first_chars;
 pub use gate::{
-  Ahead, AheadAsk, BuildAsk, BuiltAhead, DEPENDENTS_STEP, Gate, GateAsk, GateFault, GateFooting,
-  GateOutcome, GateStep, HereWork, LaidUnits, PROGRAMS_STEP, Passed, SuitePassed, gate_ground,
+  Ahead, AheadAsk, BuildAsk, BuildFallback, BuiltAhead, DEPENDENTS_STEP, Gate, GateAsk, GateFault,
+  GateFooting, GateOutcome, GateStep, HereWork, LaidUnits, PROGRAMS_STEP, Passed, SuitePassed, gate_ground,
   gate_left_out_before, gate_passed, none_earlier, passed_before, passed_suite, suite_left_out,
 };
 pub use machine::{DeployHands, Machine, StepAsk, StepRan, release_build, unit_files, workspace_binaries};
@@ -763,73 +763,18 @@ impl<'a> Laying<'a> {
     let built = target.join(if profile == "dev" { "debug" } else { profile.as_str() });
 
     if cargo {
-      let step = OwnStep::CargoRelease.name();
-      // A machine whose last build of this repository asked for a newer C library than this machine's, which this
-      // machine still has, is asked for none; with every one of them so, the build runs here from the start.
-      let has = self.ask.c_library.clone().unwrap_or_else(machine_glibc);
-      let machines = gate.machines();
-      let marked = built_here(&self.places.deploy_root, &has, &machines);
-      let skipped: Vec<String> = marked.keys().cloned().collect();
-      let all_marked = !machines.is_empty() && machines.iter().all(|machine| marked.contains_key(machine));
-      let ask = BuildAsk {
+      let asked = BuildAsk {
         root: &self.repo.root,
         commit: &self.commit,
         tree: &tree,
         profile,
         binaries: &binaries,
         built: &built,
-        skipped: &skipped,
+        skipped: &[],
         version: &self.version,
         warn: &|line| self.warn(line),
       };
-      let (elsewhere, tries) = if all_marked {
-        (None, 0)
-      } else {
-        self.tried(
-          step,
-          || gate.build(&ask),
-          |built| match built {
-            Some(Err(GateFault::Broken(said))) => Some(said.clone()),
-            _ => None,
-          },
-        )
-      };
-
-      if all_marked {
-        let mut named: Vec<&str> = marked.values().flatten().map(String::as_str).collect();
-
-        named.sort_unstable();
-        named.dedup();
-        self.say(&fill_marks(
-          &DEPLOY.run.built_here_again,
-          &[("binaries", &named.join(", ")), ("has", &has)],
-        ));
-      }
-
-      let here = match elsewhere {
-        Some(Ok(machine)) => self.built_above_c_library(&machines, &machine, &binaries, &built),
-        Some(Err(GateFault::Failed {
-          code: Some(code),
-          said: why,
-        })) => {
-          return Err(fill_marks(
-            &said.build_failed,
-            &[("step", step), ("code", &code.to_string()), ("said", &why)],
-          ));
-        }
-        Some(Err(GateFault::Failed {
-          code: None,
-          said: why,
-        })) => {
-          return Err(fill_marks(&said.build_unfinished, &[("step", step), ("said", &why)]));
-        }
-        Some(Err(GateFault::Broken(broke))) => {
-          let lost = fill_marks(&said.connection_lost, &[("said", &broke), ("tries", &tries.to_string())]);
-
-          return Err(fill_marks(&said.build_unfinished, &[("step", step), ("said", &lost)]));
-        }
-        None => true,
-      };
+      let here = self.built_elsewhere(gate, asked)?;
 
       if here {
         self.build_here(profile, &tree, &target, &built)?;
@@ -899,6 +844,107 @@ impl<'a> Laying<'a> {
     Ok(())
   }
 
+  // The release build `ask` names asked of the gate's machines: whether it is still to be built here.
+  fn built_elsewhere(&self, gate: &dyn Gate, ask: BuildAsk<'_>) -> Result<bool, String> {
+    let said = &DEPLOY.run;
+    let step = OwnStep::CargoRelease.name();
+    // A machine whose last build of this repository asked for a newer C library than this machine's, which this
+    // machine still has, is asked for none; with every one of them so, the build runs here from the start.
+    let has = self.ask.c_library.clone().unwrap_or_else(machine_glibc);
+    let machines = gate.machines();
+    let fallback = gate.build_fallback();
+
+    loop {
+      let marked = built_here(&self.places.deploy_root, &has, &machines);
+      let skipped: Vec<String> = marked.keys().cloned().collect();
+
+      if !machines.is_empty() && machines.iter().all(|machine| marked.contains_key(machine)) {
+        return self.every_machine_above(fallback, &has, marked).map(|()| true);
+      }
+
+      let ask = BuildAsk {
+        skipped: &skipped,
+        ..ask
+      };
+      let (elsewhere, tries) = self.tried(
+        step,
+        || gate.build(&ask),
+        |built| match built {
+          Some(Err(GateFault::Broken(said))) => Some(said.clone()),
+          _ => None,
+        },
+      );
+
+      return match elsewhere {
+        Some(Ok(machine)) => {
+          let above = self.built_above_c_library(&machines, &machine, ask.binaries, ask.built, fallback);
+
+          if above && fallback != BuildFallback::Here {
+            continue;
+          }
+
+          Ok(above)
+        }
+        Some(Err(GateFault::Failed {
+          code: Some(code),
+          said: why,
+        })) => Err(fill_marks(
+          &said.build_failed,
+          &[("step", step), ("code", &code.to_string()), ("said", &why)],
+        )),
+        Some(Err(GateFault::Failed {
+          code: None,
+          said: why,
+        })) => Err(fill_marks(&said.build_unfinished, &[("step", step), ("said", &why)])),
+        Some(Err(GateFault::Broken(broke))) => {
+          let mut lost =
+            fill_marks(&said.connection_lost, &[("said", &broke), ("tries", &tries.to_string())]);
+
+          // Where this machine builds none, the ones asked for none are named beside those out of reach.
+          if fallback == BuildFallback::NextOnly && !marked.is_empty() {
+            let (machines, binaries) = named_above(&marked);
+
+            lost = fill_marks(
+              &said.built_above_beside,
+              &[("said", &lost), ("machines", &machines), ("binaries", &binaries)],
+            );
+          }
+
+          Err(fill_marks(&said.build_unfinished, &[("step", step), ("said", &lost)]))
+        }
+        None => Ok(true),
+      };
+    }
+  }
+
+  // Every machine's last build asked for a newer C library than this machine has: the line saying the build runs
+  // here, or why the deployment fails where it may not.
+  fn every_machine_above(
+    &self,
+    fallback: BuildFallback,
+    has: &str,
+    marked: BTreeMap<String, Vec<String>>,
+  ) -> Result<(), String> {
+    let (machines, binaries) = named_above(&marked);
+
+    if fallback == BuildFallback::NextOnly {
+      let record = self.places.deploy_root.join(BUILT_HERE_FILE);
+
+      return Err(fill_marks(
+        &DEPLOY.run.built_above_everywhere,
+        &[
+          ("machines", &machines),
+          ("binaries", &binaries),
+          ("has", has),
+          ("record", &record.to_string_lossy()),
+        ],
+      ));
+    }
+
+    self.say(&fill_marks(&DEPLOY.run.built_here_again, &[("binaries", &binaries), ("has", has)]));
+    Ok(())
+  }
+
   // Whether binaries a placed machine built ask the C library for more than the machine the release runs on
   // has, said on a line, kept against that machine and taken out of `built` so the build here makes them afresh
   // rather than reading them as already built (docs/deploy.md, 「Where a deployment runs」).
@@ -908,6 +954,7 @@ impl<'a> Laying<'a> {
     machine: &str,
     binaries: &[String],
     built: &Path,
+    fallback: BuildFallback,
   ) -> bool {
     let has = self.ask.c_library.clone().unwrap_or_else(machine_glibc);
     let above = above_c_library(binaries, built, &has);
@@ -927,8 +974,13 @@ impl<'a> Laying<'a> {
       .map(|(binary, needed)| format!("{binary} (glibc {needed})"))
       .collect::<Vec<_>>();
 
+    let line = match fallback {
+      BuildFallback::Here => &DEPLOY.run.built_above_c_library,
+      _ => &DEPLOY.run.built_above_moves_on,
+    };
+
     self.say(&fill_marks(
-      &DEPLOY.run.built_above_c_library,
+      line,
       &[("machine", machine), ("binaries", &named.join(", ")), ("has", &has)],
     ));
     marked.insert(machine.to_owned(), named);
@@ -1914,6 +1966,14 @@ async fn laid(
     Ok(()) => 0,
     Err(code) => code,
   }
+}
+
+// The machines kept as asking for a newer C library, and the binaries that did, each said once.
+fn named_above(marked: &BTreeMap<String, Vec<String>>) -> (String, String) {
+  let machines = marked.keys().cloned().collect::<Vec<_>>().join(", ");
+  let binaries: BTreeSet<&str> = marked.values().flatten().map(String::as_str).collect();
+
+  (machines, binaries.into_iter().collect::<Vec<_>>().join(", "))
 }
 
 // Where a deploy root keeps the machines whose last release build of its repository asked for a newer C library

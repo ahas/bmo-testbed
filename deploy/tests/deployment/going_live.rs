@@ -41,6 +41,10 @@ impl Gate for BuiltElsewhere {
 struct BuiltAgainstACLibrary {
   further: usize,
   built: RefCell<Vec<String>>,
+  fallback: BuildFallback,
+  // The machine whose binary asks for no library, and the one out of reach.
+  plain: Option<&'static str>,
+  away: Option<&'static str>,
 }
 
 impl Gate for BuiltAgainstACLibrary {
@@ -58,10 +62,77 @@ impl Gate for BuiltAgainstACLibrary {
   fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
     let machine = self.machines().into_iter().find(|machine| !ask.skipped.contains(machine))?;
 
+    if self.away == Some(machine.as_str()) {
+      return Some(Err(GateFault::Broken(format!("{machine} is out of reach"))));
+    }
+
     self.built.borrow_mut().push(machine.clone());
     std::fs::create_dir_all(ask.built).unwrap();
-    std::fs::copy(std::env::current_exe().unwrap(), ask.built.join("app")).unwrap();
+
+    if self.plain == Some(machine.as_str()) {
+      std::fs::write(ask.built.join("app"), "built elsewhere").unwrap();
+    } else {
+      std::fs::copy(std::env::current_exe().unwrap(), ask.built.join("app")).unwrap();
+    }
+
     Some(Ok(machine))
+  }
+
+  fn build_fallback(&self) -> BuildFallback {
+    self.fallback
+  }
+}
+
+// An order without this machine: a build this machine's library cannot run is asked of the next machine, and with
+// none left it is built here, or fails the deployment naming machines and binaries, the live release untouched.
+#[test]
+fn a_build_asking_a_newer_c_library_goes_to_the_next_machine() {
+  let moves = "so that build is not used";
+
+  for (fallback, plain, away, code, says) in [
+    (BuildFallback::NextThenHere, Some("machine-3"), None, 0, moves),
+    (BuildFallback::NextOnly, Some("machine-3"), None, 0, moves),
+    (
+      BuildFallback::NextThenHere,
+      None,
+      None,
+      0,
+      "so the release build runs here from the start",
+    ),
+    (
+      BuildFallback::NextOnly,
+      None,
+      None,
+      1,
+      "on machine-2, machine-3, asks for a newer C library",
+    ),
+    (BuildFallback::NextOnly, None, Some("machine-3"), 1, "no build is asked of machine-2"),
+  ] {
+    let scene = Scene::over_an_outside_tree();
+    let hands = Hands::default();
+    let gate = BuiltAgainstACLibrary {
+      further: 1,
+      fallback,
+      plain,
+      away,
+      ..BuiltAgainstACLibrary::default()
+    };
+    let ask = DeployAsk {
+      record: Some(scene.at("data")),
+      c_library: Some("2.0".to_owned()),
+      ..DeployAsk::default()
+    };
+    let ran = scene.run_with(&ask, &gate, &hands, &scene.env());
+    let case = format!("{fallback:?} {plain:?} {away:?}\n{}", said(&hands));
+
+    assert_eq!(ran, code, "{case}");
+    assert!(said(&hands).contains(says), "{case}");
+    assert_eq!(scene.at("live/deploy/bin/app").exists(), code == 0, "{case}");
+
+    if plain.is_some() {
+      assert_eq!(*gate.built.borrow(), ["machine-2", "machine-3"], "{case}");
+      assert_eq!(std::fs::read_to_string(scene.at("live/deploy/bin/app")).unwrap(), "built elsewhere");
+    }
   }
 }
 

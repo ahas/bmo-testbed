@@ -246,6 +246,18 @@ pub enum BuiltAhead {
   Failed(String),
 }
 
+/// Where a release build goes once a machine's binaries ask for a newer C library than this machine's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BuildFallback {
+  /// It is built here.
+  #[default]
+  Here,
+  /// The next machine is asked, and it is built here where none is left to ask.
+  NextThenHere,
+  /// The next machine is asked, and the deployment fails where none is left to ask.
+  NextOnly,
+}
+
 /// The gate a deployment passes before anything changes: the declared static check and the suite; and the
 /// Cargo release build and the units marked for them, where the gate has other machines.
 pub trait Gate {
@@ -276,6 +288,11 @@ pub trait Gate {
   /// label of the machine that built them; none where the build runs here.
   fn build(&self, _: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
     None
+  }
+
+  /// What the deployment does with a release build built elsewhere that this machine's C library cannot run.
+  fn build_fallback(&self) -> BuildFallback {
+    BuildFallback::Here
   }
 
   /// The units laid on each of the gate's machines and their timers started there: each machine's label, with

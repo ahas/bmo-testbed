@@ -262,6 +262,12 @@ placed = "placed {count} binaries; changed: {changed}"
 built_above_c_library = "built on the placed machine {machine}, {binaries} ask for a newer C library than this machine's glibc {has}, so the release build runs here"
 # A repository whose last build on each placed machine asked for a newer C library than this machine's, which it still has.
 built_here_again = "every placed machine's last release build of this repository, {binaries}, asked for a newer C library than this machine's glibc {has}, so the release build runs here from the start"
+# As `built_above_c_library`, where the order leaves this machine out.
+built_above_moves_on = "built on the placed machine {machine}, {binaries} ask for a newer C library than this machine's glibc {has}, so that build is not used"
+# Where the order leaves this machine out and its runs wait rather than come here.
+built_above_everywhere = "every placed machine's release build of this repository, on {machines}, asks for a newer C library than this machine's glibc {has} ({binaries}), and this machine builds none; {record} keeps it"
+built_above_beside = "{said}; no build is asked of {machines}, whose {binaries} ask for a newer C library than this machine's"
+gate_unprovided_away = "no placed machine has every program the gate needs ({programs}), and this machine runs none of it"
 before_failed = "the step {step} before the flip failed (exit {code}): {said}; nothing was flipped"
 unrecorded = "the deployment record could not be written: {why}; nothing was flipped"
 recorded = "recorded in {path}"

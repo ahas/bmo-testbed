@@ -754,3 +754,63 @@ fn a_suite_that_ran_nothing_ends_the_gate_on_its_reason_though_another_machine_i
   assert!(!judged.passed && !judged.broken, "{judged:?}");
   assert!(judged.reason.contains(&unrun_verdict()), "{judged:?}");
 }
+
+// A gate of this machine's that passes and counts what it was asked.
+#[derive(Default)]
+struct AskedHere(std::cell::Cell<usize>);
+
+impl Gate for AskedHere {
+  fn pass(&self, _: &GateAsk<'_>) -> bmo_testbed_deploy::deployment::GateOutcome {
+    self.0.set(self.0.get() + 1);
+    bmo_testbed_deploy::deployment::GateOutcome {
+      passed: true,
+      ..Default::default()
+    }
+  }
+}
+
+// An order without this machine whose machines cannot judge: where it waits, the gate is answered broken with why
+// and nothing is asked here; where the last resort is this machine, it is asked here.
+#[test]
+fn a_gate_no_machine_judges_comes_here_only_where_the_last_resort_is_this_machine() {
+  for (wait, lacks, comes) in [(true, true, 0), (true, false, 0), (false, true, 1), (false, false, 1)] {
+    let held = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(held.path()).unwrap();
+    let mut machine = providing_machine(&dir, "machine-2", false);
+
+    if !lacks {
+      away(&mut machine, &dir);
+    }
+
+    checkout(
+      &dir.join("repo"),
+      "testbed = 0\n\n[[check.step]]\nid = \"native\"\nprograms = [\"sample-program\"]\ncommand = \"true\"\n",
+    );
+
+    let here = AskedHere::default();
+    let mut gate = gates(vec![machine], false);
+
+    gate.here = &here;
+    gate.here_in_order = false;
+    gate.left_out = Some(if wait { LastResort::Wait } else { LastResort::Local });
+
+    let repo = dir.join("repo");
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    let declared = Repository::read(&repo).unwrap().declaration;
+    let judged = gate.pass(&GateAsk {
+      root: &repo,
+      tree: &repo,
+      commit: &commit,
+      since: None,
+      suite: false,
+      heads: &[],
+      declaration: &declared,
+      earlier: &none_earlier,
+    });
+    let why = if lacks { "sample-program" } else { "machine-2" };
+
+    assert_eq!(here.0.get(), comes, "{wait} {lacks} {judged:?}");
+    assert_eq!((judged.passed, judged.broken), (!wait, wait), "{wait} {lacks} {judged:?}");
+    assert!(!wait || judged.reason.contains(why), "{wait} {lacks} {judged:?}");
+  }
+}

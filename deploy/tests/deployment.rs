@@ -42,9 +42,9 @@ use bmo_testbed_core::turn::Env;
 use bmo_testbed_core::version::platform_day;
 use bmo_testbed_deploy::console::{ConsoleHands, MachineConsole};
 use bmo_testbed_deploy::deployment::{
-  BuildAsk, DeployAsk, DeployHands, DeployPlaces, Gate, GateAsk, GateFault, GateFooting, GateOutcome,
-  HereWork, LaidUnits, Machine, Passed, StepAsk, StepRan, SuitePassed, deploy, gate_ground, major_change,
-  none_earlier, passed_before, release_build, version_major, workspace_binaries,
+  BuildAsk, BuildFallback, DeployAsk, DeployHands, DeployPlaces, Gate, GateAsk, GateFault, GateFooting,
+  GateOutcome, HereWork, LaidUnits, Machine, Passed, StepAsk, StepRan, SuitePassed, deploy, gate_ground,
+  major_change, none_earlier, passed_before, release_build, version_major, workspace_binaries,
 };
 use bmo_testbed_deploy::expansion::{build_target, committed_tree, mirrored};
 use bmo_testbed_deploy::line::{

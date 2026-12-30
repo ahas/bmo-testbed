@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use bmo_testbed_cli::deploy::RunnersGate;
+use bmo_testbed_cli::deploy::{PlacedGates, RunnersGate};
+use bmo_testbed_cli::placement::LastResort;
 use bmo_testbed_client::{
   Deployment, DeploymentState, DeploymentStep, StepState, TestRun, TestRunKind, TestRunState, TestRunsQuery,
 };
@@ -18,7 +19,9 @@ use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::now_ms;
-use bmo_testbed_deploy::deployment::{Ahead, AheadAsk, BuiltAhead, Gate, GateOutcome, Passed};
+use bmo_testbed_deploy::deployment::{
+  Ahead, AheadAsk, BuiltAhead, Gate, GateAsk, GateOutcome, Passed, none_earlier,
+};
 use bmo_testbed_deploy::expansion::expansion_tree;
 use bmo_testbed_record::{Record, TestRunEnd};
 use std::sync::atomic::Ordering;
@@ -720,4 +723,50 @@ fn only_the_testbed_s_own_deployment_builds_the_runners_binary_ahead() {
     assert_eq!(gate(true).build_ahead(&tree, &commit), Some(BuiltAhead::Going));
     assert_eq!(built(&stand), "");
   });
+}
+
+// An order without this machine whose machines judge nothing, here with none named: the runners are asked before
+// the last resort, from inside the runtime a deployment runs on.
+#[test]
+fn a_gate_no_machine_judges_is_asked_of_the_runners_first() {
+  for (ways, comes) in [(Ways::Ends(0), 0), (Ways::Resultless, 1)] {
+    let stand = stand(ways);
+    let here = CountedHere::default();
+    let mut gate = PlacedGates::new(Vec::new(), &here, true, false);
+
+    gate.left_out = Some(LastResort::Local);
+    gate.runners = Some((stand.runners(), "sample".to_owned()));
+
+    let commit = git(&stand.work, &["rev-parse", "HEAD"]);
+    let declaration = Repository::read(&stand.work).unwrap().declaration;
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let outcome = runtime.block_on(async {
+      gate.pass(&GateAsk {
+        root: &stand.work,
+        tree: &stand.work,
+        commit: &commit,
+        since: None,
+        suite: true,
+        heads: &[],
+        declaration: &declaration,
+        earlier: &none_earlier,
+      })
+    });
+
+    assert!(outcome.passed, "{}", outcome.reason);
+    assert_eq!(here.0.get(), comes);
+  }
+}
+
+#[derive(Default)]
+struct CountedHere(std::cell::Cell<usize>);
+
+impl Gate for CountedHere {
+  fn pass(&self, _: &GateAsk<'_>) -> GateOutcome {
+    self.0.set(self.0.get() + 1);
+    GateOutcome {
+      passed: true,
+      ..GateOutcome::default()
+    }
+  }
 }
