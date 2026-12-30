@@ -29,7 +29,7 @@ use super::mover::{Pace, record_sent};
 use super::runners::RunnerPlacement;
 use super::survey::{Answers, Wanted, survey, surveyed_lacking};
 use super::{
-  Answered, Balance, Laying, LetGo, MachinePlacement, MachineState, Ordered, PlacementSettings,
+  Answered, Balance, LastResort, Laying, LetGo, MachinePlacement, MachineState, Ordered, PlacementSettings,
   running_deploy_tree,
 };
 
@@ -43,6 +43,8 @@ pub struct PlacedMachines {
   pub combined_order: Vec<Ordered>,
   /// How a run chooses among the machines of its order.
   pub balance: Balance,
+  /// What a run does where no place off this machine takes it and `order` leaves this machine out.
+  pub last_resort: LastResort,
   /// GitHub Actions' runners, where the settings have them.
   pub runners: Option<RunnerPlacement>,
 }
@@ -138,6 +140,7 @@ impl PlacedMachines {
     let order = settings.order()?;
     let combined_order = settings.combined_order()?;
     let balance = settings.balance();
+    let last_resort = settings.last_resort();
     let runners = settings
       .runners
       .as_ref()
@@ -164,8 +167,14 @@ impl PlacedMachines {
       order,
       combined_order,
       balance,
+      last_resort,
       runners,
     })
+  }
+
+  /// Whether `order` leaves this machine out (docs/boundary.md, 「Placement」).
+  pub fn leaves_here_out(&self) -> bool {
+    PlacementSettings::leaves_here_out(&self.order, self.last_resort)
   }
 
   /// The machine of `order` whose lane stands least full, each read as its share of its own seats and the first

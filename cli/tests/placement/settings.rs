@@ -316,7 +316,6 @@ fn the_runners_table_adds_the_runners_after_this_machine() {
   assert_eq!(left_out.order().unwrap(), [Ordered::Here]);
 
   for refused in [
-    "destination = \"stand\"\ncombined_order = [\"runners\"]\n[runners]\n",
     "destination = \"stand\"\nmachine = \"runners\"\n[runners]\n",
     "[runners]\nconcurrent = 0\n",
     "[runners]\nunknown = 1\n",
@@ -374,4 +373,52 @@ fn ask<'a>(dir: &Path, env: &'a Env) -> PlaceAsk<'a> {
     begun: None,
     build: None,
   }
+}
+
+// "`wait` ... needs `local` or a placed machine in `order`"; "an order leaves this machine out where it does not
+// name `local` and names `runners` or `last_resort` is `wait`"
+#[test]
+fn last_resort_and_an_order_say_whether_this_machine_is_left_out() {
+  let dir = tempfile::tempdir().unwrap();
+  let left_out = |text: &str| {
+    let read = read_settings(dir.path(), text).unwrap();
+
+    PlacementSettings::leaves_here_out(&read.order().unwrap(), read.last_resort())
+  };
+  let machine = "destination = \"stand\"\n";
+
+  assert!(!left_out(machine));
+  assert!(!left_out(&format!("{machine}order = [\"stand\"]\n")));
+  assert!(left_out(&format!("{machine}order = [\"stand\"]\nlast_resort = \"wait\"\n")));
+  assert!(left_out(&format!("{machine}order = [\"stand\", \"runners\"]\n[runners]\n")));
+  assert!(!left_out(&format!("{machine}last_resort = \"wait\"\n")));
+  assert!(!left_out(&format!("{machine}order = [\"runners\", \"local\"]\n[runners]\n")));
+
+  for refused in [
+    "order = [\"runners\"]\nlast_resort = \"wait\"\n[runners]\n",
+    "destination = \"stand\"\nlast_resort = \"never\"\n",
+  ] {
+    let why = read_settings(dir.path(), refused).unwrap_err();
+
+    assert!(why.contains("last_resort"), "{why}");
+  }
+}
+
+// "`runners` may stand in `combined_order`; named nowhere, it is added where `order` names the runners and not
+// `local`"
+#[test]
+fn a_set_takes_the_runners_as_named_and_by_default_only_where_this_machine_is_left_out() {
+  let dir = tempfile::tempdir().unwrap();
+  let set = |text: &str| {
+    let text = format!("destination = \"stand\"\n{text}[runners]\n");
+
+    read_settings(dir.path(), &text).unwrap().combined_order().unwrap()
+  };
+
+  assert_eq!(set(""), [Ordered::Placed(0)]);
+  assert_eq!(set("order = [\"stand\", \"runners\"]\n"), [Ordered::Placed(0), Ordered::Runners]);
+  assert_eq!(
+    set("combined_order = [\"runners\", \"stand\", \"local\"]\n"),
+    [Ordered::Runners, Ordered::Placed(0), Ordered::Here]
+  );
 }

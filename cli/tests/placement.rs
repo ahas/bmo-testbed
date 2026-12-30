@@ -277,6 +277,7 @@ fn placed(machines: Vec<MachinePlacement>) -> PlacedMachines {
     combined_order: every,
     machines,
     balance: bmo_testbed_cli::placement::Balance::Order,
+    last_resort: bmo_testbed_cli::placement::LastResort::Local,
     runners: None,
   }
 }

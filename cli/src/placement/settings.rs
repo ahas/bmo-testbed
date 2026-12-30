@@ -104,6 +104,20 @@ pub struct PlacementSettings {
   combined_order: Option<Vec<String>>,
   /// How a run chooses among the machines of its order (docs/boundary.md, 「Placement」).
   balance: Balance,
+  /// What a run does where no place off this machine takes it and the order leaves this machine out.
+  last_resort: LastResort,
+}
+
+/// What a run does where no place off this machine takes it and the order leaves this machine out
+/// (docs/boundary.md, 「Placement」).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LastResort {
+  /// It runs on this machine.
+  #[default]
+  Local,
+  /// It waits for a place off this machine.
+  Wait,
 }
 
 /// How a run chooses among the places of its order.
@@ -239,6 +253,7 @@ impl PlacementSettings {
     let combined_order = taken(&mut table, "combined_order")?;
     let balance = taken(&mut table, "balance")?.unwrap_or_default();
     let runners: Option<RunnerSettings> = taken(&mut table, "runners")?;
+    let last_resort = taken(&mut table, "last_resort")?.unwrap_or_default();
     let own: MachineSettings = read_as(toml::Value::Table(table))?;
     let mut machines = Vec::with_capacity(listed.len() + 1);
 
@@ -292,9 +307,16 @@ impl PlacementSettings {
       order,
       combined_order,
       balance,
+      last_resort,
     };
 
-    settings.order()?;
+    let order = settings.order()?;
+    let nowhere = !order.iter().any(|ordered| matches!(ordered, Ordered::Here | Ordered::Placed(_)));
+
+    if last_resort == LastResort::Wait && nowhere {
+      return Err(fill_marks(&words.wait_nowhere, &[("here", &words.here)]));
+    }
+
     settings.combined_order()?;
 
     Ok(settings)
@@ -303,6 +325,17 @@ impl PlacementSettings {
   /// How a run chooses among the machines of its order.
   pub fn balance(&self) -> Balance {
     self.balance
+  }
+
+  /// What a run does where no place off this machine takes it and the order leaves this machine out.
+  pub fn last_resort(&self) -> LastResort {
+    self.last_resort
+  }
+
+  /// Whether `order` leaves this machine out: it does not name it, and names the runners or the run waits
+  /// rather than fall to it.
+  pub fn leaves_here_out(order: &[Ordered], last_resort: LastResort) -> bool {
+    !order.contains(&Ordered::Here) && (order.contains(&Ordered::Runners) || last_resort == LastResort::Wait)
   }
 
   /// The placement order, first choice first: the machines the settings' `order` names, each by its label or
@@ -323,23 +356,21 @@ impl PlacementSettings {
 
   /// The order a change check over several checkouts walks, first choice first: the machines the settings'
   /// `combined_order` names, read as `order` is, or every placed machine where it names none, so the set never
-  /// falls to this machine.
+  /// falls to this machine; the runners after them where `order` names them and not this machine.
   pub fn combined_order(&self) -> Result<Vec<Ordered>, String> {
-    match &self.combined_order {
-      Some(names) => {
-        let order = self.ordered(names)?;
-
-        if order.contains(&Ordered::Runners) {
-          let words = &LANES.placed;
-
-          return Err(fill_marks(&words.combined_runners, &[("runners", &words.runners)]));
-        }
-
-        Ok(order)
-      }
-      None if self.machines.is_empty() => Ok(vec![Ordered::Here]),
-      None => Ok(self.every_machine().collect()),
+    if let Some(names) = &self.combined_order {
+      return self.ordered(names);
     }
+
+    let order = self.order()?;
+    let runners = order.contains(&Ordered::Runners) && !order.contains(&Ordered::Here);
+    let mut set: Vec<Ordered> = self.every_machine().chain(runners.then_some(Ordered::Runners)).collect();
+
+    if set.is_empty() {
+      set.push(Ordered::Here);
+    }
+
+    Ok(set)
   }
 
   /// Whether `order` names this machine and another place both, the case work waits on them at once in.

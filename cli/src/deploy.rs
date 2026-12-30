@@ -1220,10 +1220,8 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
     .map(|(name, value)| format!("--setenv={name}={value}"))
     .chain([this_again()[0].clone(), "backups".to_owned()])
     .collect();
-  // An order naming the runners and not this machine leaves it no seat of the line.
-  let kept_out = placed.as_ref().is_some_and(|placed| {
-    placed.order.contains(&Ordered::Runners) && !placed.order.contains(&Ordered::Here)
-  });
+  // An order leaving this machine out leaves it no seat of the line.
+  let kept_out = placed.as_ref().is_some_and(PlacedMachines::leaves_here_out);
   let seats = placed.as_ref().map_or(1, |placed| {
     if kept_out { placed.machines.len().max(1) } else { placed.machines.len() + 1 }
   });

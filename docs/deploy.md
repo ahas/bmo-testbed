@@ -444,9 +444,9 @@ flowchart TD
 ```
 
 - **The deployment line has a seat for each machine that builds deployments:** one for this machine and
-  one for each placed machine the settings name. Where the placement order names GitHub Actions' runners and not
-  this machine, the line has no seat of this machine's: one for each placed machine, and one where none is named.
-  Every deployment stands in it, the lock `deploy-line.lock` under the testbed
+  one for each placed machine the settings name. Where the placement order leaves this machine out
+  (`docs/boundary.md`, 「Placement」), the line has no seat of this machine's: one for each placed machine, and one
+  where none is named. Every deployment stands in it, the lock `deploy-line.lock` under the testbed
   data root's `locks/` and `deploy-line-seat2.lock` and on beside it, the first to ask going first. A deployment on
   a placed machine's seat, counted as the settings write the machines, passes its gate and its release build
   there first; one on the last seat, this machine's, passes them on this machine, while the units and the testbed

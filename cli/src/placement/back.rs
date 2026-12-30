@@ -118,6 +118,7 @@ impl PlacedMachines {
       order: left(&self.order),
       combined_order: left(&self.combined_order),
       balance: self.balance,
+      last_resort: self.last_resort,
       runners: self.runners.clone(),
     }
   }

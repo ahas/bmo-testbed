@@ -206,6 +206,7 @@ impl PlacedMachines {
       order: self.order.clone(),
       combined_order: self.combined_order.clone(),
       balance: self.balance,
+      last_resort: self.last_resort,
       runners: None,
     }
   }

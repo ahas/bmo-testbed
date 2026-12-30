@@ -1969,6 +1969,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   placed as with `even`. A Cargo verb's command, a suite and a change check of a Rust workspace ask each
   machine, in the same `status --fill`, whether the checkout's build of their kind stands there; this machine
   reads its own (「`status`」).
+- **The order leaves this machine out** where it does not name `local`, and names `runners` or the settings'
+  `last_resort` is `wait`.
 - **Where the order names `local` and no place has a seat free, a run placed by `soonest` stands in this
   machine's line,** looking on as below, and joins no other machine's line.
 - **Where the order does not name `local` and holds two machines or more, a run placed by `soonest` that
@@ -2100,7 +2102,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 
 - **The settings** are one TOML file, `<data root>/env/placement.toml`, naming any number of machines. The
   top-level keys name the first machine where they hold a `destination`, and each `[[machines]]` table names
-  one more, in the order written. A table takes every key below but `order`, `combined_order` and `balance`,
+  one more, in the order written. A table takes every key below but `order`, `combined_order`, `balance` and `last_resort`,
   which stand at the top level for all of them, and it must name a `destination`. No two machines bear one
   label and none bears `local`; a file that breaks either rule, or holds a table naming no `destination`,
   does not read. A `[runners]` table stands apart from the machines (「GitHub Actions' runners」, below).
@@ -2119,8 +2121,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   | `disk_free_gigabytes` | number | 50, the prune policy's | The free space, in gigabytes of a thousand million bytes, below which a disk of that machine sends `placed-disk-low` from this machine's prune and takes no placed run. It is also laid at the build root there, whose prune then leaves it and the prune policy's margin free where that is more than its own room, and a build disk seen below it starts that prune (「Placement」; `docs/deploy.md`, 「The Cargo build directory」). Not negative |
   | `disk_paths` | list of strings | none | Paths on that machine whose disks' free space the prune reads beside `cargo_target`'s. A machine on a virtual disk names the mount of the host drive the disk file stands on, `/mnt/c` for a WSL machine whose disk file is on `C:`, since the virtual disk's own free space says nothing of that drive |
   | `after_seconds` | whole number | none: 3, and the machine sent to first | The seconds a run waits in this machine's line before it looks at that machine; a run that waits here too is not sent there before it stands here. For a machine that is slow to reach or to build on, so a short wait ends here first |
+  | `last_resort` | string | `local` | What a run does where no place off this machine takes it and `order` leaves this machine out: `local`, it runs here; `wait`, it waits for a place off it. It means nothing where `order` names `local`. `wait` needs `local` or a placed machine in `order`; any other value does not read |
   | `order` | list of strings | every placed machine as written, then `local`; `local` alone where placement is paused; then `runners` where the `[runners]` table stands | The machines a run that can be placed goes to, first choice first (「Placement」): a placed machine by its label, `machine` or else `destination`, this machine as `local`, and GitHub Actions' runners as `runners` where their table stands. Each at most once and none other; an empty list does not read. A machine it leaves out takes no run. A deployment's gate and release build go to the placed machines whatever it says, in the order written from the line's seat on (`docs/deploy.md`, 「Where a deployment runs」) |
-  | `combined_order` | list of strings | every placed machine as written; `local` alone where placement is paused | The machines a change check over several checkouts goes to, first choice first, read as `order` is (「Placement」). Left at its default the set never runs on this machine and waits for a seat (「Placement」), or runs here where no machine is placed; `runners` may not stand in it; naming `local` lets the set fall to this machine as `order` lets a run |
+  | `combined_order` | list of strings | every placed machine as written; `local` alone where placement is paused | The machines a change check over several checkouts goes to, first choice first, read as `order` is (「Placement」), `runners` among them; at its default the runners stand after the machines where `order` names `runners` and not `local`. Left at its default the set never runs on this machine and waits for a seat (「Placement」), or runs here where no machine is placed; naming `local` lets the set fall to this machine as `order` lets a run |
   | `balance` | string | `soonest` | How a run, or a set, chooses among the machines of its order (「Placement」): `soonest`, the one it is expected to end on first; `even`, the one whose lane stands least full; or `order`, the first that takes it. Any other value does not read |
 
   A `~` opening a path there is that machine's home. A file that does not read is no placement, said

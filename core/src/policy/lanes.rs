@@ -197,7 +197,7 @@ pub struct PlacedWords {
   pub here: String,
   pub runners: String,
   pub machine_runners: String,
-  pub combined_runners: String,
+  pub wait_nowhere: String,
   pub no_concurrent: String,
   pub order_empty: String,
   pub order_twice: String,
