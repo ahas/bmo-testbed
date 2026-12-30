@@ -24,7 +24,7 @@ use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::{HeldSeats, LockWait, SeatWait, Spare, now_ms, take_seats};
 use bmo_testbed_core::silence::{Output, Silence, Watch};
-use bmo_testbed_core::step_fence::{StepFence, say_none};
+use bmo_testbed_core::step_fence::{StepFence, say_none, spawn_heavy};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, TestbedTurn, seat_paths};
 use bmo_testbed_core::verb::local_path;
@@ -900,10 +900,7 @@ impl<'a> Laid<'a> {
     // Read before the start for either place the command may come to stand.
     let unfenced = stood(None);
     let fenced = had.fence.map(|fence| (fence, stood(Some(fence))));
-    let (started, missed) = match had.fence {
-      Some(fence) => fence.spawn(&mut command),
-      None => (command.spawn(), None),
-    };
+    let (started, missed) = spawn_heavy(&mut command, had.fence);
 
     if let Some(why) = &missed {
       say_none(&DEPENDENTS.consumers.holder, why);

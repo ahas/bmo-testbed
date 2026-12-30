@@ -216,6 +216,8 @@
   - **Where the scope cannot be had,** no user service manager reached, the manager refusing it, or the
     command moved into it neither by itself nor by the manager, a line on standard error says why and the
     step runs where its caller stands.
+- **A step or consumer build that gets no fence is offered to the kernel's out-of-memory killer first,** with
+  what it starts, so where memory runs out under the check the kernel ends that and not the check.
 - **A step a signal ended says the signal.** Its line, and the check's failing line where it is the
   first to fail, name the signal in place of an exit code, so a command killed from outside is never
   read as a lint or a test that failed; it counts as exit code 1 for a caller.

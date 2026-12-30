@@ -14,7 +14,7 @@ use bmo_testbed_core::memory::gigabytes;
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
-use bmo_testbed_core::step_fence::{StepFence, start_in};
+use bmo_testbed_core::step_fence::{StepFence, Stepped, start_in};
 use bmo_testbed_suite::consumers::{Changed, GIT_PLACE_VARIABLES};
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use bmo_testbed_suite::workspace::git_lines;
@@ -198,8 +198,11 @@ fn run(judged: &Judged<'_>, input: &str, checked: &mut ConsumersChecked) -> Resu
 
   let name = judged.changed.name.as_str();
   let fence = StepFence::open_for(name);
-  let mut running = start_in(&mut command, fence.as_ref().map(|fence| (name, fence)))
-    .map_err(|why| format!("{program}: {why}"))?;
+  let step = Stepped {
+    name,
+    fence: fence.as_ref(),
+  };
+  let mut running = start_in(&mut command, Some(step)).map_err(|why| format!("{program}: {why}"))?;
 
   // A command that ends without reading its input is judged by its code, so a broken pipe says nothing.
   if let Some(mut stdin) = running.stdin.take() {

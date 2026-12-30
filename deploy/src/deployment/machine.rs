@@ -10,7 +10,7 @@ use std::time::Instant;
 use bmo_testbed_core::memory::RunEnd;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
-use bmo_testbed_core::step_fence::{StepFence, over_ceiling_line, start_in};
+use bmo_testbed_core::step_fence::{StepFence, Stepped, over_ceiling_line, start_in};
 use bmo_testbed_core::turn::{FRONT_VARIABLE, Lane, NOT_RUN_EXIT_CODE, TurnAsk, process_env, take_turn};
 use serde_json::Value;
 
@@ -145,7 +145,11 @@ impl DeployHands for Machine {
       .process_group(0);
 
     let fence = ask.build.then(|| StepFence::open_for(&ask.id)).flatten();
-    let mut child = match start_in(&mut command, fence.as_ref().map(|fence| (ask.id.as_str(), fence))) {
+    let step = ask.build.then(|| Stepped {
+      name: &ask.id,
+      fence: fence.as_ref(),
+    });
+    let mut child = match start_in(&mut command, step) {
       Ok(child) => child,
       Err(why) => {
         return StepRan {

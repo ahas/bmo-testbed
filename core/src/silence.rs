@@ -18,7 +18,7 @@ use crate::declaration::Repository;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::process::{command_line, process_alive, processor_ticks, processor_wait_ns, ticks_per_second};
-use crate::step_fence::{StepFence, start_in};
+use crate::step_fence::{Stepped, start_in};
 use crate::stop::Stop;
 use crate::turn::{descendants_of, signal};
 
@@ -621,19 +621,19 @@ pub fn said_while_quiet<T>(
 /// counted as the command writing and the holder above this process told while bytes come, and ended as hung
 /// once it has neither written nor worked for `silence`'s limit; `what` names it on the hung line and on the line
 /// said on standard error, at most once every `working_every`, while it works with none of its output coming.
-/// The end of its standard error comes back with how it ended. With a `fence`, named as its lines name the
-/// command, it is started inside it.
+/// The end of its standard error comes back with how it ended. A `step` is started
+/// as `start_in` starts a heavy step.
 pub fn run_passed_on(
   command: &mut Command,
   silence: Silence,
   what: &str,
   working_every: Duration,
-  fence: Option<(&str, &StepFence)>,
+  step: Option<Stepped<'_>>,
 ) -> std::io::Result<(Waited, String)> {
   let count = Arc::new(AtomicU64::new(0));
   let watch = Watch::new(Output::Read(Arc::clone(&count)), silence).saying_work(working_every);
   command.envs(watch.variable()).stdout(Stdio::piped()).stderr(Stdio::piped());
-  let mut child = start_in(command, fence)?;
+  let mut child = start_in(command, step)?;
   let (done, finished) = mpsc::channel::<()>();
   let mut streams = 0;
 

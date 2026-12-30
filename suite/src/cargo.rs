@@ -21,7 +21,7 @@ use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
-use bmo_testbed_core::step_fence::{StepFence, start_in};
+use bmo_testbed_core::step_fence::{StepFence, Stepped, start_in};
 use bmo_testbed_core::turn::{
   Env, Lane, NOT_RUN_EXIT_CODE, Race, Side, TestbedTurn, lane_width, machine_threads, process_env,
 };
@@ -419,7 +419,11 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
       sharing.lay(&mut |line| eprintln!("{line}"));
     }
 
-    let ended = match start_in(&mut command, fence.as_ref().map(|fence| (what.as_str(), fence))) {
+    let step = (own_build && compiling).then(|| Stepped {
+      name: &what,
+      fence: fence.as_ref(),
+    });
+    let ended = match start_in(&mut command, step) {
       Ok(mut child) => {
         let waited = watch.wait(&mut child, &what);
 

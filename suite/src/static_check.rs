@@ -16,7 +16,7 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::static_check::STATIC_CHECK;
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
-use bmo_testbed_core::step_fence::{StepFence, over_ceiling_line, start_in};
+use bmo_testbed_core::step_fence::{StepFence, Stepped, over_ceiling_line, start_in};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
   Lane, NOT_RUN_EXIT_CODE, Race, TURN_TIMES_VARIABLE, TestbedTurn, process_env, read_turn_times,
@@ -475,7 +475,7 @@ fn output_of(
   times: &Path,
   held: Option<(&'static str, String)>,
   watched: Watched<'_>,
-  fence: Option<(&str, &StepFence)>,
+  step: Option<Stepped<'_>>,
 ) -> Outcome {
   let Watched { silence, stop } = watched;
 
@@ -512,7 +512,7 @@ fn output_of(
         .stdout(out)
         .stderr(errors);
 
-      start_in(&mut started, fence)
+      start_in(&mut started, step)
     })
     .map(|mut child| watch.wait(&mut child, &command.join(" ")));
   let taken = |path: &Path| String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned();
@@ -601,9 +601,12 @@ pub fn run_fenced(
 ) -> TimedRun {
   let fence = StepFence::open_for(name);
   let mut done = timed(|times| {
-    let joined = fence.as_ref().map(|fence| (name, fence));
+    let step = Stepped {
+      name,
+      fence: fence.as_ref(),
+    };
 
-    output_of(command, cwd, env, times, None, Watched { silence, stop }, joined)
+    output_of(command, cwd, env, times, None, Watched { silence, stop }, Some(step))
   });
 
   if done.code != 0
@@ -812,7 +815,10 @@ pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race
   };
   let silence = Silence::at(root);
   let fence = StepFence::open_for(&step.id);
-  let joined = fence.as_ref().map(|fence| (step.id.as_str(), fence));
+  let stepped = Stepped {
+    name: &step.id,
+    fence: fence.as_ref(),
+  };
 
   timed(|times| {
     let mut output = String::new();
@@ -826,7 +832,7 @@ pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race
       };
       let timing = TimeReport::of(&process_env(), &cwd, &step.command);
       let command = timing.as_ref().map_or(step.command.as_slice(), TimeReport::command);
-      let done = output_of(command, &cwd, &step.env, times, held, watched, joined);
+      let done = output_of(command, &cwd, &step.env, times, held, watched, Some(stepped));
 
       if let Some(timing) = timing {
         timing.keep(turn.peak_bytes());

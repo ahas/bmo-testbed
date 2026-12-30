@@ -1189,3 +1189,28 @@ fn a_check_of_a_repository_declaring_no_database_goes_on_without_a_server() {
   assert_ne!(done.code, 75, "{}\n{}", done.out, done.err);
   assert!(done.out.contains("cargo test"), "{}\n{}", done.out, done.err);
 }
+
+// With no service manager to be had a step stands in one group beside the check, so the kernel must kill it first.
+#[test]
+fn a_step_with_no_fence_runs_ahead_of_the_check_for_the_memory_killer() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("alpha");
+
+  // The step reads its own score, then that of the testbed process it stands under.
+  std::fs::write(
+    dir.path().join("score.sh"),
+    "cat /proc/self/oom_score_adj > step\np=$$\nwhile [ \"$p\" -gt 1 ] && [ \"$(cat /proc/$p/comm)\" != bmo-testbed ]; do\n  p=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$p/status)\ndone\ncat /proc/$p/oom_score_adj > above\n",
+  )
+  .unwrap();
+  set_checkout(
+    &repo,
+    "testbed = 0\nname = \"alpha\"\n\n[[check.step]]\nid = \"score\"\ncommand = \"sh ../score.sh\"\n",
+  );
+
+  let done = ran(&mut testbed(&repo, &dir.path().join("data"), &["check", "--checkout", "."]));
+  let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(read(&repo.join("step")), "1000\n");
+  assert_eq!(read(&repo.join("above")), read(std::path::Path::new("/proc/self/oom_score_adj")));
+}

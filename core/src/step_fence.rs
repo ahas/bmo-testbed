@@ -119,7 +119,10 @@ impl StepFence {
   /// stand in the scope where it does not; a command that could not be moved still runs.
   pub fn spawn(&self, command: &mut Command) -> (std::io::Result<Child>, Option<String>) {
     let (Some((told, telling)), Some((waiting, going))) = (pipe(), pipe()) else {
-      return (command.spawn(), Some(self.unjoined("no pipe could be made to tell the move")));
+      return (
+        offered_first(command).spawn(),
+        Some(self.unjoined("no pipe could be made to tell the move")),
+      );
     };
     let procs = self.procs.clone();
     let tell = telling.as_raw_fd();
@@ -156,9 +159,14 @@ impl StepFence {
         message[4..].copy_from_slice(&libc::getpid().to_ne_bytes());
         libc::write(tell, message.as_ptr().cast(), message.len());
 
-        let mut go = [0u8; 1];
+        let mut moved = [1u8; 1];
 
-        libc::read(wait, go.as_mut_ptr().cast(), 1);
+        libc::read(wait, moved.as_mut_ptr().cast(), 1);
+
+        if moved[0] == 0 {
+          offer_to_killer();
+        }
+
         Ok(())
       });
     }
@@ -189,7 +197,7 @@ impl StepFence {
     let pid = u32::from_ne_bytes(message[4..].try_into().unwrap_or_default());
     let (moved, said) = LiveFence.call(&attach_call(&self.unit, pid), &self.env);
 
-    let _ = std::fs::File::from(going).write_all(&[1]);
+    let _ = std::fs::File::from(going).write_all(&[u8::from(moved)]);
 
     if moved {
       return None;
@@ -224,19 +232,62 @@ impl Drop for StepFence {
   }
 }
 
-/// `command` started inside the fence of the step `name` where it has one, saying why on standard error where
-/// it does not stand in it.
-pub fn start_in(command: &mut Command, fence: Option<(&str, &StepFence)>) -> std::io::Result<Child> {
-  let Some((name, fence)) = fence else {
+/// A heavy step to be started: what its lines name it by, and its fence where one could be had.
+#[derive(Clone, Copy)]
+pub struct Stepped<'a> {
+  pub name: &'a str,
+  pub fence: Option<&'a StepFence>,
+}
+
+/// A heavy step's command started inside `fence`; where it gets none it stands beside whoever starts it, so it
+/// and what it starts are offered to the kernel's out-of-memory killer first. The answer is `StepFence::spawn`'s.
+pub fn spawn_heavy(
+  command: &mut Command,
+  fence: Option<&StepFence>,
+) -> (std::io::Result<Child>, Option<String>) {
+  match fence {
+    Some(fence) => fence.spawn(command),
+    None => (offered_first(command).spawn(), None),
+  }
+}
+
+/// `command` started as `spawn_heavy` starts it where it is a heavy step's, saying why on standard error where
+/// it does not stand in its fence, and as it is where it is none.
+pub fn start_in(command: &mut Command, step: Option<Stepped<'_>>) -> std::io::Result<Child> {
+  let Some(step) = step else {
     return command.spawn();
   };
-  let (child, missed) = fence.spawn(command);
+  let (child, missed) = spawn_heavy(command, step.fence);
 
   if let Some(why) = missed {
-    say_none(name, &why);
+    say_none(step.name, &why);
   }
 
   child
+}
+
+fn offered_first(command: &mut Command) -> &mut Command {
+  // SAFETY: between fork and exec the closure calls only what `offer_to_killer` does, each safe there.
+  unsafe {
+    command.pre_exec(|| {
+      offer_to_killer();
+      Ok(())
+    })
+  }
+}
+
+// The process's own score raised to the highest, which needs no right; one that cannot be leaves it as the
+// kernel would have judged it anyway. Only open, write and close, so it may run between fork and exec.
+fn offer_to_killer() {
+  // SAFETY: the path and the bytes are constants, and the descriptor is this function's own.
+  unsafe {
+    let fd = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+
+    if fd >= 0 {
+      libc::write(fd, b"1000".as_ptr().cast(), 4);
+      libc::close(fd);
+    }
+  }
 }
 
 /// The line saying that `what`, which ended as `end` says, met its fence's own ceiling; none where the fence

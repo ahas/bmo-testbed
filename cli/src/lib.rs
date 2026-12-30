@@ -63,7 +63,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::silence::{Silence, run_passed_on};
-use bmo_testbed_core::step_fence::{StepFence, over_ceiling_line};
+use bmo_testbed_core::step_fence::{StepFence, Stepped, over_ceiling_line};
 use bmo_testbed_core::turn::{Env, GO_VARIABLE, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{self, REFUSED_EXIT_CODE, RunWords, VerbGround, data_root};
 use bmo_testbed_suite::check::DATABASE_VARIABLE;
@@ -282,9 +282,9 @@ fn watched(
   command: &mut Command,
   what: &str,
   silence: Silence,
-  fence: Option<(&str, &StepFence)>,
+  step: Option<Stepped<'_>>,
 ) -> Option<(i32, String)> {
-  match run_passed_on(command, silence, what, placement::standing_every(), fence) {
+  match run_passed_on(command, silence, what, placement::standing_every(), step) {
     Ok((waited, said)) => {
       if let Some(hung) = &waited.hung {
         eprintln!("{hung}");
@@ -396,8 +396,11 @@ fn placed(args: PlacedArgs) -> u8 {
       }
 
       let fence = StepFence::open_for(line);
-      let fenced = fence.as_ref().map(|fence| (line, fence));
-      let (code, said) = watched(&mut command, line, silence, fenced).unwrap_or((1, String::new()));
+      let step = Stepped {
+        name: line,
+        fence: fence.as_ref(),
+      };
+      let (code, said) = watched(&mut command, line, silence, Some(step)).unwrap_or((1, String::new()));
       let end = RunEnd {
         code: Some(code),
         signal: None,
