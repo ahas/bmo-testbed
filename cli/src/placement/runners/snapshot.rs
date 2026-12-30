@@ -45,15 +45,7 @@ fn on(checkout: &Path, rev: &str, main: &str) -> bool {
 pub fn snapshot(checkout: &Path, remote: &str) -> Result<Snapshot, String> {
   let words = &RUNNERS.words;
   let checkout = PathBuf::from(git_line(checkout, &["rev-parse", "--show-toplevel"])?);
-  let listed = git_line(&checkout, &["ls-remote", "--exit-code", remote, "refs/heads/main"])?;
-  let main = listed.split_whitespace().next().unwrap_or_default().to_owned();
-
-  if git(&checkout, &["cat-file", "-e", &format!("{main}^{{commit}}")], &[]).is_err() {
-    // No ref of the checkout moves, `FETCH_HEAD` among them.
-    let fetch = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance"];
-
-    git(&checkout, &[&fetch[..], &[remote, &main]].concat(), &[])?;
-  }
+  let main = fetched_main(&checkout, remote)?;
 
   let head = git_line(&checkout, &["rev-parse", "HEAD"])?;
   // Without the optional lock, `status` leaves the index as it is.
@@ -76,6 +68,40 @@ pub fn snapshot(checkout: &Path, remote: &str) -> Result<Snapshot, String> {
     commit,
     made,
   })
+}
+
+/// A commit of the checkout's repository as it goes up: one the main of `remote` holds, never one made here.
+pub fn held_commit(checkout: &Path, remote: &str, commit: &str) -> Result<Snapshot, String> {
+  let checkout = checkout.to_path_buf();
+  let main = fetched_main(&checkout, remote)?;
+
+  if !on(&checkout, commit, &main) {
+    return Err(fill_marks(&RUNNERS.words.unpushed_since, &[("rev", commit)]));
+  }
+
+  Ok(Snapshot {
+    checkout,
+    remote: remote.to_owned(),
+    main,
+    fork: commit.to_owned(),
+    commit: commit.to_owned(),
+    made: false,
+  })
+}
+
+// The commit the main of `remote` stands on, its objects held here.
+fn fetched_main(checkout: &Path, remote: &str) -> Result<String, String> {
+  let listed = git_line(checkout, &["ls-remote", "--exit-code", remote, "refs/heads/main"])?;
+  let main = listed.split_whitespace().next().unwrap_or_default().to_owned();
+
+  if git(checkout, &["cat-file", "-e", &format!("{main}^{{commit}}")], &[]).is_err() {
+    // No ref of the checkout moves, `FETCH_HEAD` among them.
+    let fetch = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance"];
+
+    git(checkout, &[&fetch[..], &[remote, &main]].concat(), &[])?;
+  }
+
+  Ok(main)
 }
 
 impl Cleared {

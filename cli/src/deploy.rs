@@ -65,6 +65,10 @@ use crate::recorded::{part_times, suite_record};
 use crate::suite::repository;
 use crate::words::{BINARY, CancelArgs, DeployFlags, FirstArgs, RemoveArgs, RollbackArgs};
 
+mod runners_gate;
+
+pub use runners_gate::{RunnersGate, runners_of};
+
 /// The gate a deployment passes: the declared static check over the range from what was live, then the
 /// suite over the same range, what failed run once more, unless the deployment left the suite out; nothing
 /// where an earlier pass stands on the same footing.
@@ -1207,6 +1211,7 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
   let no_check = ask.no_check;
   let suite = SuiteGate { repo, hook: &hook };
   let here: &dyn Gate = if no_check { &Passed } else { &suite };
+  let runners = runners_of(placed.as_ref(), repo, env);
   // With no machine named, the gate is this machine's own.
   let placed = placed.filter(|placed| !placed.machines.is_empty()).map(|placed| {
     let here_in_order = placed.order.contains(&Ordered::Here);
@@ -1223,6 +1228,12 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
     PlacedGates::new(machines, here, !no_check, here_in_order)
   });
   let gate: &dyn Gate = placed.as_ref().map_or(here, |placed| placed);
+  let ahead = runners.map(|runners| RunnersGate {
+    inner: gate,
+    runners,
+    repository: repo.name(),
+  });
+  let gate: &dyn Gate = ahead.as_ref().map_or(gate, |ahead| ahead);
   let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
     Ok(runtime) => runtime,
     Err(why) => return refused(&why.to_string()),

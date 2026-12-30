@@ -1936,6 +1936,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   message; every line and new path it adds to that main is read for personal data, secret shapes and the listed
   names first, a changed file that is not text counts as a finding, and any finding keeps the run here. Only
   repositories GitHub confirms public are sent.
+  A deployment's gate is sent too once it has waited `after_seconds` for its seat of the line: the static
+  check as one job and the suite in shares, over the commit and its siblings' main heads; a repository whose
+  declaration keeps its runs here keeps its gate here (`docs/deploy.md`, 「The deployment line」).
 
   | Key | Type | Default | Meaning |
   |---|---|---|---|

@@ -8,14 +8,19 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use bmo_testbed_cli::deploy::RunnersGate;
 use bmo_testbed_client::{TestRun, TestRunKind, TestRunState, TestRunsQuery};
+use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_deploy::deployment::{Ahead, AheadAsk, Gate, GateOutcome, Passed};
 use bmo_testbed_deploy::expansion::expansion_tree;
 use bmo_testbed_record::{Record, TestRunEnd};
+use std::sync::atomic::Ordering;
 
+use crate::placement::runners_stand::{Ways, stand};
 use crate::stand::{Ran, finished, git, install, ran, testbed};
 
 // A declaration whose one check runs the package its setup installs, ending 0.
@@ -493,4 +498,104 @@ fn a_deployment_whose_first_placed_machine_is_off_passes_its_gate_on_the_second(
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert!(scene.deployed(), "{}", done.err);
   assert!(dir.join("machine-3").exists(), "{}", done.err);
+}
+
+// The gate run ahead on a stand-in GitHub over the stand's checkout, its suite split in two by its past runs.
+fn ahead_of(ways: Ways) -> (crate::placement::runners_stand::Stand, Option<GateOutcome>) {
+  let (stand, ahead) = started_ahead(ways);
+  let outcome = ahead.outcome();
+
+  (stand, outcome)
+}
+
+// The same, left under way once the stand-in has been asked what follows its claim.
+fn started_ahead(ways: Ways) -> (crate::placement::runners_stand::Stand, Box<dyn Ahead>) {
+  let stand = stand(ways);
+  let mut record = Record::open(&stand.root).unwrap();
+  let run = TestRun {
+    id: 0,
+    kind: TestRunKind::Suite,
+    checkout: "/a/checkout".to_owned(),
+    repository_name: Some("sample".to_owned()),
+    commit: None,
+    whole: Some(true),
+    clean: Some(true),
+    set: None,
+    command: "bmo-testbed suite".to_owned(),
+    scope: None,
+    unit_name: None,
+    pid: i64::from(std::process::id()),
+    state: TestRunState::Running,
+    passed_count: 0,
+    failed_count: 0,
+    skipped_count: 0,
+    log_path: String::new(),
+    started_at: now_ms() - 90_000,
+    ended_at: None,
+  };
+  let begun = record.begin_test_run(&run).unwrap();
+  let end = TestRunEnd {
+    state: TestRunState::Passed,
+    passed_count: 1,
+    failed_count: 0,
+    skipped_count: 0,
+    ended_at: now_ms(),
+  };
+
+  record.end_test_run(begun.id, &end).unwrap();
+
+  let gate = RunnersGate {
+    inner: &Passed,
+    runners: stand.runners(),
+    repository: "sample".to_owned(),
+  };
+  let commit = git(&stand.work, &["rev-parse", "HEAD"]);
+  let declaration = Repository::read(&stand.work).unwrap().declaration;
+  let ahead = gate
+    .ahead(&AheadAsk {
+      root: &stand.work,
+      commit: &commit,
+      since: None,
+      suite: true,
+      declaration: &declaration,
+    })
+    .unwrap();
+
+  stand.told();
+
+  (stand, ahead)
+}
+
+#[test]
+fn a_gate_called_off_after_its_claim_is_cancelled_there() {
+  let (stand, ahead) = started_ahead(Ways::Running);
+
+  drop(ahead);
+
+  assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn every_share_passing_there_is_a_passed_gate() {
+  let (stand, outcome) = ahead_of(Ways::Ends(0));
+  let outcome = outcome.expect("the runners judged it");
+  let plan = git(&stand.remote, &["show", "bmo-bench:plan.json"]);
+
+  assert!(outcome.passed, "{}", outcome.reason);
+  assert!(plan.contains(r#""share":"1/2""#) && plan.contains(r#""share":"2/2""#), "{plan}");
+  assert_eq!(outcome.flaky, [("one_test".to_owned(), "crate/".to_owned())]);
+}
+
+#[test]
+fn one_share_failing_there_fails_the_gate() {
+  let (_stand, outcome) = ahead_of(Ways::Ends(4));
+  let outcome = outcome.expect("the runners judged it");
+
+  assert!(!outcome.passed && !outcome.broken);
+  assert_eq!(outcome.steps.iter().map(|step| step.code).collect::<Vec<_>>(), [0, 4]);
+}
+
+#[test]
+fn a_result_missing_there_leaves_the_gate_to_the_line() {
+  assert_eq!(ahead_of(Ways::Resultless).1, None);
 }

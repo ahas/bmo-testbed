@@ -3,7 +3,7 @@
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bmo_testbed_cli::placement::runners::{Seats, names_home, shares, splits, trees};
+use bmo_testbed_cli::placement::runners::{Seats, mean_seconds, names_home, shares, splits, trees};
 use bmo_testbed_core::turn_runs::TurnRun;
 
 use super::*;
@@ -59,7 +59,7 @@ fn only_the_testbed_s_own_tests_split_and_by_their_past_time() {
   };
   let words = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
 
-  assert_eq!((shares(&[]), shares(&[past(130.0)]), shares(&[past(100_000.0)])), (1, 3, 8));
+  assert_eq!((shares(None), shares(mean_seconds(&[past(130.0)])), shares(Some(100_000.0))), (1, 3, 8));
 
   for split in ["bmo-testbed cargo test", "bmo-testbed step --name=a --dir=. -- bmo-testbed suite"] {
     assert!(splits(&words(split)), "{split}");

@@ -458,6 +458,25 @@ pub fn outside_roots(tree: &Path, checkout: &Path, reach: Reach) -> Result<Vec<P
   Ok(kept)
 }
 
+/// The trees `outside_roots_at` finds at a commit, as paths from the checkout, read from a worktree of its
+/// own name so a laying of the same commit may read beside it.
+pub fn outside_roots_ahead(
+  checkout: &Path,
+  commit: &str,
+  data_root: &Path,
+  run: CommandRun<'_>,
+) -> Result<Vec<PathBuf>, String> {
+  let roots = roots_read_at("ahead", None, checkout, commit, Reach::Chained, data_root, run)?;
+
+  Ok(
+    roots
+      .iter()
+      .filter_map(|source| upward(checkout, source))
+      .map(|relative| normalize(&checkout.join(relative)))
+      .collect(),
+  )
+}
+
 /// The trees outside the repository its workspace names at a commit, as `outside_roots` reads them, read from
 /// a detached worktree of the commit made beside the checkout for the reading and taken away after it
 /// (docs/deploy.md, 「The releases」): a tree's own manifests resolve nothing until the trees they name stand,
@@ -471,13 +490,25 @@ pub fn outside_roots_at(
   data_root: &Path,
   run: CommandRun<'_>,
 ) -> Result<Vec<PathBuf>, String> {
+  roots_read_at("at", Some(tree), checkout, commit, reach, data_root, run)
+}
+
+fn roots_read_at(
+  mark: &str,
+  tree: Option<&Path>,
+  checkout: &Path,
+  commit: &str,
+  reach: Reach,
+  data_root: &Path,
+  run: CommandRun<'_>,
+) -> Result<Vec<PathBuf>, String> {
   // A commit carrying no Cargo manifest at its root names no tree to read a workspace for.
   if !git(run, &["cat-file", "-e", &format!("{commit}:Cargo.toml")], checkout).ok {
     return Ok(Vec::new());
   }
 
   let name = checkout.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-  let reading = checkout.with_file_name(format!(".{name}.at-{}", short(commit)));
+  let reading = checkout.with_file_name(format!(".{name}.{mark}-{}", short(commit)));
 
   take_reading_away(&reading, checkout, data_root, run)?;
   // A reading taken away by hand is still registered, and git refuses a second worktree under its name.
@@ -515,7 +546,7 @@ pub fn outside_roots_at(
 
   // The reading holds the commit's own files, its submodules left out: a workspace's members stand in the
   // repository itself, and bringing a submodule would clone it again for a reading of manifests alone.
-  let read = outside_roots(tree, &reading, reach);
+  let read = outside_roots(tree.unwrap_or(&reading), &reading, reach);
   let taken_away = take_reading_away(&reading, checkout, data_root, run);
   let roots = read?;
 
@@ -622,6 +653,14 @@ fn holding_repository(tree: &Path, checkout: &Path) -> Result<(PathBuf, PathBuf)
   let inside = target.strip_prefix(&top).map(Path::to_path_buf).unwrap_or_default();
 
   Ok((top, inside))
+}
+
+/// The repository holding the tree at `source` and the head of its main branch, which a laying puts it at.
+pub fn committed_head(source: &Path, checkout: &Path) -> Result<(PathBuf, String), String> {
+  let (repository, _) = holding_repository(source, checkout)?;
+  let head = head_of_main(source, &repository)?;
+
+  Ok((repository, head))
 }
 
 fn head_of_main(tree: &Path, top: &Path) -> Result<String, String> {

@@ -2,6 +2,7 @@
 //! with a remote of its own in temporary directories: the gate and the service manager stand-ins, every other
 //! command real.
 
+mod ahead;
 mod build_tree;
 mod cancelling;
 mod connection;

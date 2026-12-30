@@ -34,7 +34,7 @@ use bmo_testbed_core::version::{deployed_version, platform_day};
 use bmo_testbed_record::Record;
 use serde_json::{Value, json};
 
-use self::stages::Judged;
+use self::stages::{Early, Judged};
 use crate::adopt::prune_retired;
 use crate::again::failed_gate;
 use crate::artifact_deploy::machine_glibc;
@@ -72,8 +72,8 @@ use crate::tree::{
 };
 use crate::unit::first_chars;
 pub use gate::{
-  BuildAsk, DEPENDENTS_STEP, Gate, GateAsk, GateFault, GateFooting, GateOutcome, GateStep, HereWork,
-  LaidUnits, PROGRAMS_STEP, Passed, SuitePassed, gate_ground, gate_left_out_before, gate_passed,
+  Ahead, AheadAsk, BuildAsk, DEPENDENTS_STEP, Gate, GateAsk, GateFault, GateFooting, GateOutcome, GateStep,
+  HereWork, LaidUnits, PROGRAMS_STEP, Passed, SuitePassed, gate_ground, gate_left_out_before, gate_passed,
   none_earlier, passed_before, passed_suite, suite_left_out,
 };
 pub use machine::{DeployHands, Machine, StepAsk, StepRan, release_build, unit_files, workspace_binaries};
@@ -1619,10 +1619,42 @@ async fn laid(
   }
 
   let line_taken_now = held_line.is_none() && ask.line.is_some();
+  // The gate run ahead of its turn while the line is waited for, under the root's turn, which keeps what is
+  // live as it stands.
+  let since = read_deploy_record(&places.record).map(|previous| previous.commit);
+  let ahead =
+    (line_taken_now && !carried && !ask.no_check && ask.rollback.is_none() && repo.declaration.deploy.gate)
+      .then(|| {
+        gate.ahead(&AheadAsk {
+          root: source,
+          commit: &commit,
+          since: since.as_deref(),
+          suite: ask
+            .record
+            .as_deref()
+            .and_then(|data| passed_suite(data, &repo.name(), &commit))
+            .is_none(),
+          declaration: &repo.declaration,
+        })
+      })
+      .flatten();
+  // Whether that gate failed before the seat came, which leaves the line.
+  let left = std::cell::Cell::new(false);
+  let gone_or_failed = || {
+    let gone = gone();
+
+    left.set(!gone && ahead.as_ref().is_some_and(|ahead| ahead.failed()));
+    gone || left.get()
+  };
   let line = match held_line {
     Some(held) => Some(held),
-    None => match ask.line.as_ref().map(|line| line.take_unless(&ticket, &|line| run.say(line), &gone)) {
+    None => match ask
+      .line
+      .as_ref()
+      .map(|line| line.take_unless(&ticket, &|line| run.say(line), &gone_or_failed))
+    {
       Some(crate::line::Waited::Held(held)) => Some(held),
+      Some(crate::line::Waited::Gone) if left.get() => None,
       Some(crate::line::Waited::Gone) => {
         drop(root_turn);
         return ended_live(&run);
@@ -1630,6 +1662,16 @@ async fn laid(
       _ => None,
     },
   };
+
+  if let (Some(ahead), Some(_)) = (&ahead, &line) {
+    ahead.seat_came();
+  }
+
+  let early = ahead.map(|ahead| Early {
+    ahead,
+    since,
+    left: left.get(),
+  });
 
   // The line's turn may come long after the root's: a deployment asked meanwhile for a commit that carries this
   // one is put live in its place the same way, holding both turns, so the repository is built once for all.
@@ -1648,6 +1690,8 @@ async fn laid(
       root: root_turn,
       line,
     };
+
+    drop(early);
 
     return Box::pin(laid(checkout, &original, &joined, env, gate, hands, hook, turns)).await;
   }
@@ -1780,6 +1824,7 @@ async fn laid(
     relinks: &relinks,
     whole,
     carried,
+    early,
   };
 
   match run.lay_down(gate, line, &judged, env).await {

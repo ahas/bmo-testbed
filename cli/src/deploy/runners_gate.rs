@@ -1,0 +1,399 @@
+//! A deployment's gate run on GitHub Actions' runners while the deployment waits for its seat of the line
+//! (docs/boundary.md, 「GitHub Actions' runners」): the static check one job and the suite split into shares, over
+//! the commits the gate in line would judge. Whatever does not come to a whole result leaves the gate to the line.
+
+use std::cell::OnceCell;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use bmo_testbed_client::{CommandRun, PartTime, TestRunKind, TestRunsQuery};
+use bmo_testbed_core::declaration::{Declaration, Repository};
+use bmo_testbed_core::policy::deploy::DEPLOY;
+use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
+use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::stop::Stop;
+use bmo_testbed_core::turn::{Env, Race, Side};
+use bmo_testbed_core::verb::BINARY;
+use bmo_testbed_deploy::deployment::{
+  Ahead, AheadAsk, BuildAsk, Gate, GateAsk, GateFault, GateFooting, GateOutcome, GateStep, LaidUnits,
+};
+use bmo_testbed_deploy::expansion::{committed_head, outside_roots_ahead};
+use bmo_testbed_deploy::run::run_quiet;
+use bmo_testbed_record::Record;
+
+use super::{gate_programs, logged_reason, suite_reason};
+use crate::kept_here;
+use crate::placement::runners::{CommitAsk, JobResult, RunnerPlacement, placed_trees};
+use crate::placement::{Ordered, PlacedMachines};
+
+// How many ended runs of the suite its mean time is read from.
+const PAST_RUNS: usize = 5;
+
+/// The runners a deployment's gate may go to: the settings' own where their order names them, and none for a
+/// repository whose declaration keeps its runs here.
+pub fn runners_of(
+  placed: Option<&PlacedMachines>,
+  repo: &Repository,
+  env: &Env,
+) -> Option<RunnerPlacement> {
+  placed
+    .filter(|placed| placed.order.contains(&Ordered::Runners))
+    .and_then(|placed| placed.runners.clone())
+    .filter(|_| matches!(kept_here(env, Some(repo)), Ok(None)))
+}
+
+/// `inner` with its check and suite also run ahead on the runners.
+pub struct RunnersGate<'a> {
+  pub inner: &'a dyn Gate,
+  pub runners: RunnerPlacement,
+  /// The deployed repository's name.
+  pub repository: String,
+}
+
+impl Gate for RunnersGate<'_> {
+  fn ahead(&self, ask: &AheadAsk<'_>) -> Option<Box<dyn Ahead>> {
+    let job = Job {
+      runners: self.runners.clone(),
+      repository: self.repository.clone(),
+      root: ask.root.to_path_buf(),
+      commit: ask.commit.to_owned(),
+      since: ask.since.map(str::to_owned),
+      suite: ask.suite,
+      declaration: ask.declaration.clone(),
+    };
+    let race = Race::default();
+    let off = Arc::new(AtomicBool::new(false));
+    let came: Arc<Mutex<Option<Came>>> = Arc::default();
+    let thread = {
+      let (race, off, came) = (race.clone(), Arc::clone(&off), Arc::clone(&came));
+
+      std::thread::spawn(move || {
+        let ran = job.run(&race, &|| off.load(Ordering::Relaxed));
+
+        if let Ok(mut came) = came.lock() {
+          *came = ran;
+        }
+      })
+    };
+
+    Some(Box::new(Running {
+      race,
+      off,
+      came,
+      root: ask.root.to_path_buf(),
+      thread: Mutex::new(Some(thread)),
+      standing: OnceCell::new(),
+    }))
+  }
+
+  fn pass(&self, ask: &GateAsk<'_>) -> GateOutcome {
+    self.inner.pass(ask)
+  }
+
+  fn start_at(&self, seat: usize) {
+    self.inner.start_at(seat);
+  }
+
+  fn machines(&self) -> Vec<String> {
+    self.inner.machines()
+  }
+
+  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
+    self.inner.build(ask)
+  }
+
+  fn lay_units(&self, laid: &LaidUnits<'_>) -> Vec<(String, Result<(), String>)> {
+    self.inner.lay_units(laid)
+  }
+
+  fn bring_testbed(&self, release: &Path, commit: &str) -> Vec<(String, Result<Vec<String>, String>)> {
+    self.inner.bring_testbed(release, commit)
+  }
+
+  fn here(&self) -> Option<&dyn Gate> {
+    self.inner.here()
+  }
+
+  fn dependents(&self, ask: &GateAsk<'_>) -> GateOutcome {
+    self.inner.dependents(ask)
+  }
+}
+
+struct Came {
+  outcome: GateOutcome,
+  /// The trees the commit's manifests name outside the checkout.
+  roots: Vec<PathBuf>,
+}
+
+// The gate under way on its own thread.
+struct Running {
+  race: Race,
+  off: Arc<AtomicBool>,
+  came: Arc<Mutex<Option<Came>>>,
+  root: PathBuf,
+  thread: Mutex<Option<JoinHandle<()>>>,
+  // Whether its failure stood when first seen.
+  standing: OnceCell<bool>,
+}
+
+impl Running {
+  fn join(&self) {
+    if let Ok(mut thread) = self.thread.lock()
+      && let Some(thread) = thread.take()
+    {
+      let _ = thread.join();
+    }
+  }
+}
+
+impl Ahead for Running {
+  fn failed(&self) -> bool {
+    if let Some(stood) = self.standing.get() {
+      return *stood;
+    }
+
+    let Ok(came) = self.came.lock() else { return false };
+    let Some(Came { outcome, roots }) = came.as_ref() else {
+      return false;
+    };
+
+    if outcome.passed {
+      return false;
+    }
+
+    // A sibling that moved since may be what mends it, so the gate in line judges that.
+    *self.standing.get_or_init(|| {
+      let now = roots
+        .iter()
+        .map(|root| committed_head(root, &self.root).map(|(_, head)| head))
+        .collect::<Result<BTreeSet<_>, _>>();
+      let judged: Option<BTreeSet<String>> =
+        outcome.footing.as_ref().map(|footing| footing.heads.iter().cloned().collect());
+
+      now.ok() == judged
+    })
+  }
+
+  fn seat_came(&self) {
+    self.race.claim(Side::Here);
+  }
+
+  fn outcome(&self) -> Option<GateOutcome> {
+    // Unclaimed, it is called off and nothing is waited for.
+    if !matches!(self.race.side(), Some(Side::There(_))) {
+      return None;
+    }
+
+    self.join();
+    self.came.lock().ok()?.as_ref().map(|came| came.outcome.clone())
+  }
+}
+
+impl Drop for Running {
+  fn drop(&mut self) {
+    self.race.claim(Side::Here);
+    self.off.store(true, Ordering::Relaxed);
+    self.join();
+  }
+}
+
+// What the thread is asked, owned by it.
+struct Job {
+  runners: RunnerPlacement,
+  repository: String,
+  root: PathBuf,
+  commit: String,
+  since: Option<String>,
+  suite: bool,
+  declaration: Declaration,
+}
+
+// Each tree the commit's manifests name, its repository and the head it is laid at.
+struct Laid {
+  root: PathBuf,
+  top: PathBuf,
+  head: String,
+}
+
+impl Job {
+  // As the gate in line lays them; a list that cannot be read sends nothing, since a runner lacking a sibling
+  // would fail the commit for it.
+  fn laid(&self) -> Result<Vec<Laid>, String> {
+    let run = |line: &[String], cwd: &Path| run_quiet(line, Some(cwd));
+
+    outside_roots_ahead(&self.root, &self.commit, &self.runners.data_root, &run)?
+      .into_iter()
+      .map(|root| committed_head(&root, &self.root).map(|(top, head)| Laid { root, top, head }))
+      .collect()
+  }
+
+  // What the gate came to once the line has been waited for long enough; none where it is left to the line.
+  fn run(&self, race: &Race, off: &dyn Fn() -> bool) -> Option<Came> {
+    let began = Instant::now();
+
+    while began.elapsed() < self.runners.after {
+      if race.side().is_some() || off() {
+        return None;
+      }
+
+      std::thread::sleep(Stop::look_every().min(Duration::from_millis(100)));
+    }
+
+    let said = |why: String| eprintln!("{why}");
+    let laid = self.laid().map_err(said).ok()?;
+    let ask = self.commit_ask(&laid).map_err(said).ok()?;
+    let jobs = self.runners.run_commits(&ask, race, off)?;
+    let heads = laid.iter().map(|one| one.head.clone()).collect();
+
+    Some(Came {
+      outcome: outcome(&jobs, heads, &self.log_dir(), &self.commit),
+      roots: laid.into_iter().map(|one| one.root).collect(),
+    })
+  }
+
+  fn log_dir(&self) -> PathBuf {
+    self.runners.data_root.join("testbed")
+  }
+
+  fn commit_ask(&self, laid: &[Laid]) -> Result<CommitAsk, String> {
+    let mut named: Vec<PathBuf> = laid.iter().map(|one| one.root.clone()).collect();
+
+    named.extend(self.declaration.test.sibling_trees.iter().map(|tree| self.root.join(tree)));
+
+    let placed = placed_trees(&self.root, &named, &self.runners.home)?
+      .into_iter()
+      .enumerate()
+      .map(|(at, tree)| {
+        let commit = if at == 0 {
+          self.commit.clone()
+        } else if let Some(one) = laid.iter().find(|one| one.top == tree.top) {
+          one.head.clone()
+        } else {
+          committed_head(&tree.top, &self.root)?.1
+        };
+
+        Ok((tree, commit))
+      })
+      .collect::<Result<Vec<_>, String>>()?;
+    let since = self.since.iter().flat_map(|since| ["--since".to_owned(), since.clone()]);
+    let words = |verb: &[&str]| {
+      std::iter::once(BINARY)
+        .chain(verb.iter().copied())
+        .map(str::to_owned)
+        .chain(since.clone())
+        .collect::<Vec<_>>()
+    };
+    let repo = Repository {
+      root: self.root.clone(),
+      declaration: self.declaration.clone(),
+    };
+
+    Ok(CommitAsk {
+      checkout: self.root.clone(),
+      placed,
+      since: self.since.clone(),
+      programs: gate_programs(&repo, self.since.as_deref()),
+      mean: mean_suite(&self.runners.data_root, &self.repository),
+      whole: vec![words(&["check", "static", "--deploying", "--json"])],
+      split: self.suite.then(|| words(&["suite", "--again", "--json"])),
+    })
+  }
+}
+
+// The mean time of the repository's newest ended suite runs in the record; none where it holds none.
+fn mean_suite(data_root: &Path, repository: &str) -> Option<f64> {
+  let query = TestRunsQuery {
+    limit: Some(200),
+    ..TestRunsQuery::default()
+  };
+  let runs = Record::open(data_root).and_then(|record| record.test_runs(&query)).ok()?;
+  let took: Vec<f64> = runs
+    .items
+    .iter()
+    .filter(|run| run.kind == TestRunKind::Suite && run.repository_name.as_deref() == Some(repository))
+    .filter_map(|run| run.ended_at.map(|ended| (ended - run.started_at) as f64 / 1000.0))
+    .take(PAST_RUNS)
+    .collect();
+
+  (!took.is_empty()).then(|| took.iter().sum::<f64>() / took.len() as f64)
+}
+
+// The gate's answer from its jobs: the static check's first, then the suite's shares.
+fn outcome(jobs: &[(JobResult, String)], heads: Vec<String>, log_dir: &Path, commit: &str) -> GateOutcome {
+  let step = |name: &str, jobs: &[(JobResult, String)]| GateStep {
+    name: name.to_owned(),
+    code: jobs
+      .iter()
+      .filter_map(|(result, _)| result.code)
+      .find(|code| *code != 0)
+      .unwrap_or(0)
+      .into(),
+    waited_seconds: 0.0,
+    ran_seconds: jobs
+      .iter()
+      .map(|(result, _)| result.prepare_seconds + result.run_seconds)
+      .fold(0.0, f64::max),
+  };
+  let (check, suite) = jobs.split_at(jobs.len().min(1));
+  let mut steps = vec![step("check", check)];
+  // The check's failure comes first, as in line, where its failure leaves the suite unrun.
+  let failed_check = steps[0].code != 0;
+
+  if !failed_check && !suite.is_empty() {
+    steps.push(step(OwnStep::Tests.name(), suite));
+  }
+
+  let code = steps.iter().map(|step| step.code).find(|code| *code != 0).unwrap_or(0);
+  // The failing job's output kept here, which the reason names.
+  let log = jobs.iter().position(|(result, _)| result.code != Some(0)).and_then(|at| {
+    let file = log_dir.join(format!("runners-gate-{}-{at}.log", &commit[..commit.len().min(12)]));
+    let written = std::fs::create_dir_all(log_dir).and_then(|()| std::fs::write(&file, &jobs[at].1));
+
+    written.map_err(|why| eprintln!("{why}")).ok().map(|()| file)
+  });
+  let reason = if failed_check {
+    logged_reason(fill_marks(&DEPLOY.run.gate_check, &[("code", &code.to_string())]), log.as_deref())
+  } else {
+    suite_reason(code, log.as_deref())
+  };
+  let mut parts: Vec<PartTime> = Vec::new();
+
+  // The jobs ran beside one another, so a part takes its longest.
+  for (_, said) in jobs {
+    let run = said.lines().rev().find_map(|line| serde_json::from_str::<CommandRun>(line).ok());
+
+    for part in run.into_iter().flat_map(|run| run.parts) {
+      match parts.iter_mut().find(|held| held.name == part.name) {
+        Some(held) => held.millis = held.millis.max(part.millis),
+        None => parts.push(part),
+      }
+    }
+  }
+
+  let mut toolchains: Vec<String> = jobs
+    .iter()
+    .flat_map(|(result, _)| &result.tools)
+    .map(|(_, said)| said.clone())
+    .collect();
+
+  toolchains.sort();
+  toolchains.dedup();
+
+  GateOutcome {
+    passed: code == 0,
+    reason,
+    flaky: jobs.iter().flat_map(|(result, _)| result.flaky.iter().cloned()).collect(),
+    steps,
+    parts,
+    footing: Some(GateFooting {
+      heads,
+      toolchains: toolchains.join("\n"),
+      machine: Some("GitHub".to_owned()),
+    }),
+    ..GateOutcome::default()
+  }
+}

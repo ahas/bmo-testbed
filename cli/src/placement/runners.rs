@@ -11,15 +11,15 @@ mod run;
 mod seats;
 mod snapshot;
 
-pub use crate::runner::{Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools};
+pub use crate::runner::{JobResult, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools};
 pub use binary::{BINARY_ASSET, BINARY_BRANCH, Unbuilt, released, tag, url};
 pub use clean::{Cleared, Screen};
 pub use github::{Artifact, Fault, Github, Job, Run, Slug, Step};
 pub use outage::{REST_DIR, Rest, rest, rest_of, resting};
-pub use plan::{Tree, mean_seconds, names_home, shares, splits, trees};
-pub use run::{RunnerPlacement, RunnersState};
+pub use plan::{Tree, mean_seconds, names_home, placed_trees, shares, splits, trees};
+pub use run::{CommitAsk, RunnerPlacement, RunnersState};
 pub use seats::Seats;
-pub use snapshot::{Snapshot, Uploaded, snapshot};
+pub use snapshot::{Snapshot, Uploaded, held_commit, snapshot};
 
 use std::cell::RefCell;
 use std::fs::{File, TryLockError};

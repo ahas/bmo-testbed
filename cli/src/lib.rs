@@ -117,7 +117,7 @@ pub fn placement_of(env: &Env, dir: &Path) -> Box<dyn Placement> {
 // What keeps a run of the repository here: a variable its declaration names as this machine's, set in the
 // environment, else a file it names so, which its checkout holds. A declaration that does not read names
 // nothing; a file under a home the environment does not name is the line saying so.
-fn kept_here(env: &Env, repo: Option<&Repository>) -> Result<Option<KeptHere>, String> {
+pub(crate) fn kept_here(env: &Env, repo: Option<&Repository>) -> Result<Option<KeptHere>, String> {
   let Some(repo) = repo else {
     return Ok(None);
   };

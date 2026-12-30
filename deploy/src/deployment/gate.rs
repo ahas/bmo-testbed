@@ -213,10 +213,37 @@ pub struct LaidUnits<'a> {
   pub timers: &'a [String],
 }
 
+/// What a gate run ahead of its turn is asked, while the deployment waits for its seat of the line.
+pub struct AheadAsk<'a> {
+  /// The checkout the commit is taken from.
+  pub root: &'a Path,
+  pub commit: &'a str,
+  pub since: Option<&'a str>,
+  pub suite: bool,
+  pub declaration: &'a Declaration,
+}
+
+/// A gate under way ahead of the deployment's turn. Dropped, it is called off.
+pub trait Ahead {
+  /// Whether it has failed, on the sibling heads as they stand now.
+  fn failed(&self) -> bool;
+
+  /// The deployment's seat of the line came: it is called off where it has not claimed the gate.
+  fn seat_came(&self);
+
+  /// What it came to, waited for where it claimed the gate; none where the gate is still to be run.
+  fn outcome(&self) -> Option<GateOutcome>;
+}
+
 /// The gate a deployment passes before anything changes: the declared static check and the suite; and the
 /// Cargo release build and the units marked for them, where the gate has other machines.
 pub trait Gate {
   fn pass(&self, ask: &GateAsk<'_>) -> GateOutcome;
+
+  /// The gate started ahead of its turn; none where it runs in the line alone.
+  fn ahead(&self, _: &AheadAsk<'_>) -> Option<Box<dyn Ahead>> {
+    None
+  }
 
   /// The seat of the deployment line the run holds, which says the machine the gate's work goes to first
   /// (docs/deploy.md, 「The deployment line」).

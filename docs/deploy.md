@@ -570,6 +570,15 @@ flowchart TD
   reader answers from that: `testbed/deploy` (「The hosted deploy tool」), `deploy history` (「The deploy
   history: `deploy_history`」) and whoever reads the progress record, which tells a deployment that put its
   commit live from one that laid nothing down by `containedIn` alone.
+- **The gate may run ahead of the seat** where the placement order names GitHub Actions' runners
+  (`docs/boundary.md`, 「GitHub Actions' runners」). A deployment with a gate that has waited their
+  `after_seconds` for the line sends the static check and the suite there, over its commit and the main head
+  of every sibling. A seat that comes before the runners claim the gate calls them off, and the gate runs in
+  the line; one that comes after is held while the results are waited for. A pass over the same commit and
+  sibling heads, compared since the live commit or an earlier one, stands for the gate, and the release is
+  still built in the line. A failure that comes while the deployment waits takes it out of the line and ends
+  it as a failed gate. A result that is not whole, or of sibling heads that have moved, leaves the gate to
+  the line. A cancel and a later commit taking the deployment's place call the runners off.
 - **It holds the line from the gate to the end of the build** (steps 3 to 6), then lets it go. What
   follows waits on services rather than on any machine's threads, so the next deployment's gate begins
   while this one restarts, where the next deployment is of another deploy root; one of the same deploy

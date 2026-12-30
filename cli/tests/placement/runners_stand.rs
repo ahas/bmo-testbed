@@ -22,7 +22,7 @@ use super::*;
 
 /// How the stand-in answers.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Ways {
+pub(crate) enum Ways {
   /// Every job reaches its command; the last ends with this code and the others with 0.
   Ends(i32),
   /// A job's result is of another share than it was asked.
@@ -37,9 +37,11 @@ pub(super) enum Ways {
   Lacking,
   Refusing,
   Unbuilt,
+  /// Every job reaches its command and the run goes on.
+  Running,
 }
 
-pub(super) struct Hub {
+pub(crate) struct Hub {
   ways: Ways,
   remote: PathBuf,
   pub asked: AtomicUsize,
@@ -90,7 +92,11 @@ async fn runs(
   State(hub): State<Arc<Hub>>,
   Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-  let status = if matches!(hub.ways, Ways::Preparing) { "in_progress" } else { "completed" };
+  let status = if matches!(hub.ways, Ways::Preparing | Ways::Running) {
+    "in_progress"
+  } else {
+    "completed"
+  };
 
   axum::Json(json!({"workflow_runs": [run(&query["head_sha"], status)]})).into_response()
 }
@@ -101,7 +107,12 @@ fn run(commit: &str, status: &str) -> Value {
     "event": "push", "path": ".github/workflows/bench.yml"})
 }
 
-async fn one_run(State(_): State<Arc<Hub>>) -> Response {
+async fn one_run(State(hub): State<Arc<Hub>>) -> Response {
+  if hub.ways == Ways::Running {
+    hub.tell();
+    return axum::Json(run("", "in_progress")).into_response();
+  }
+
   axum::Json(run("", "completed")).into_response()
 }
 
@@ -156,7 +167,8 @@ async fn archive(State(hub): State<Arc<Hub>>, Part(at): Part<usize>) -> Response
     .collect();
   let result = json!({"ran": !lacking, "lacks_program": lacking, "code": code, "why": null, "share": share,
     "commits": commits, "testbed": plan["testbed"]["commit"], "tools": [], "prepare_seconds": 1.0,
-    "run_seconds": 1.0, "lowest_free_bytes": 1});
+    "run_seconds": 1.0, "lowest_free_bytes": 1,
+    "flaky": if at + 1 == jobs.len() { json!([["one_test", "crate/"]]) } else { json!([]) }});
   let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
 
   for (name, text) in [("result.json", result.to_string()), ("output.log", "said there\n".to_owned())] {
@@ -189,7 +201,7 @@ impl Drop for Held {
   }
 }
 
-pub(super) struct Stand {
+pub(crate) struct Stand {
   _dir: tempfile::TempDir,
   pub root: PathBuf,
   pub work: PathBuf,
@@ -200,7 +212,7 @@ pub(super) struct Stand {
   pub api: String,
 }
 
-pub(super) fn stand(ways: Ways) -> Stand {
+pub(crate) fn stand(ways: Ways) -> Stand {
   let dir = tempfile::tempdir().unwrap();
   let root = std::fs::canonicalize(dir.path()).unwrap();
   let seed = root.join("seed");

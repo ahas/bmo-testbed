@@ -13,11 +13,13 @@ use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
 use bmo_testbed_core::verb::REFUSED_EXIT_CODE;
 use bmo_testbed_suite::crates::on_path;
+use bmo_testbed_suite::once_more::flaky_record_path;
 use bmo_testbed_suite::own_binary::running_testbed;
 use bmo_testbed_suite::prune::disk_free_bytes;
 use bmo_testbed_suite::share::SHARE_VARIABLE;
 use serde::{Deserialize, Serialize};
 
+use crate::data_root;
 use crate::words::RunnerArgs;
 
 pub(crate) const OUTPUT_NAME: &str = "output.log";
@@ -95,6 +97,9 @@ pub struct JobResult {
   pub prepare_seconds: f64,
   pub run_seconds: f64,
   pub lowest_free_bytes: u64,
+  /// Each test that passed only when run once more, with its unit.
+  #[serde(default)]
+  pub flaky: Vec<(String, String)>,
 }
 
 /// `runner`: the command's code, 75 where the runner could not run it, 2 where the plan does not read.
@@ -142,6 +147,7 @@ pub fn runner(args: &RunnerArgs) -> u8 {
     prepare_seconds: began.elapsed().as_secs_f64(),
     run_seconds: 0.0,
     lowest_free_bytes: disk_free_bytes(&bench),
+    flaky: Vec::new(),
   };
   let mut output = String::new();
 
@@ -165,6 +171,8 @@ pub fn runner(args: &RunnerArgs) -> u8 {
       }
       Err(why) => result.why = Some(fill_shown(&said.unstarted, &[("why", &why)])),
     }
+
+    result.flaky = flaky_in(&flaky_record_path(&data_root()));
   }
 
   // A reason may quote what git or the system said.
@@ -182,6 +190,29 @@ pub fn runner(args: &RunnerArgs) -> u8 {
   }
 
   result.code.map_or(NOT_RUN_EXIT_CODE, |code| u8::try_from(code).unwrap_or(1))
+}
+
+/// The tests a flaky record names, as `(test, unit)`, redacted.
+pub fn flaky_in(record: &Path) -> Vec<(String, String)> {
+  let text = std::fs::read_to_string(record).unwrap_or_default();
+
+  text
+    .lines()
+    .filter_map(|line| serde_json::from_str::<FlakyLine>(line).ok())
+    .flat_map(|line| line.tests)
+    .map(|one| (redacted(&one.test), redacted(&one.file)))
+    .collect()
+}
+
+#[derive(Deserialize)]
+struct FlakyLine {
+  tests: Vec<FlakyTest>,
+}
+
+#[derive(Deserialize)]
+struct FlakyTest {
+  file: String,
+  test: String,
 }
 
 fn read_plan(path: &Path) -> Result<Plan, String> {

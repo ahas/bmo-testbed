@@ -24,7 +24,7 @@ mod runners_outage;
 mod runners_race;
 mod runners_seats;
 mod runners_snapshot;
-mod runners_stand;
+pub(crate) mod runners_stand;
 mod sets;
 mod settings;
 

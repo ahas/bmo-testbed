@@ -47,9 +47,9 @@ pub fn splits(words: &[String]) -> bool {
   }
 }
 
-/// How many shares a split run is given by its past runs' time.
-pub fn shares(past: &[TurnRun]) -> u64 {
-  mean_seconds(past)
+/// How many shares a split run is given by the mean time of its past runs.
+pub fn shares(mean: Option<f64>) -> u64 {
+  mean
     .map_or(1.0, |mean| (mean / RUNNERS.send.share_seconds as f64).ceil())
     .clamp(1.0, RUNNERS.send.most_shares as f64) as u64
 }
@@ -62,7 +62,7 @@ pub fn mean_seconds(past: &[TurnRun]) -> Option<f64> {
 }
 
 /// One repository placed under the bench.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Tree {
   pub top: PathBuf,
   /// Its folder under the bench.
@@ -85,6 +85,11 @@ pub fn trees(checkout: &Path, home: &Path) -> Result<Vec<Tree>, String> {
       .map(|tree| checkout.join(tree)),
   );
 
+  placed_trees(checkout, &named, home)
+}
+
+/// The checkout and the repositories of the `named` paths beside it, placed as `trees` places them.
+pub fn placed_trees(checkout: &Path, named: &[PathBuf], home: &Path) -> Result<Vec<Tree>, String> {
   // Each tree's repository, at the path it is named by here, a link among them left as it is.
   let mut tops: Vec<(PathBuf, PathBuf)> = vec![(checkout.to_path_buf(), checkout.to_path_buf())];
 

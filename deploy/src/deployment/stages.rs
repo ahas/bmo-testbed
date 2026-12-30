@@ -17,9 +17,9 @@ use serde_json::json;
 
 use super::slow_check::{CheckTime, tell_slow_check};
 use super::{
-  Gate, GateAsk, GateFooting, LaidUnits, Laying, StepAsk, SuitePassed, gate_ground, gate_left_out_before,
-  gate_passed, iso, listed, major_change, none_earlier, passed_suite, pinned_layer, suite_left_out,
-  unit_files,
+  Ahead, Gate, GateAsk, GateFooting, GateOutcome, LaidUnits, Laying, StepAsk, SuitePassed, gate_ground,
+  gate_left_out_before, gate_passed, iso, listed, major_change, none_earlier, passed_suite, pinned_layer,
+  suite_left_out, unit_files,
 };
 use crate::adopt::{Adopting, adopt};
 use crate::backup::{BackupPlan, BackupTaken, take_backup};
@@ -51,6 +51,15 @@ pub(super) struct Judged<'a> {
   pub(super) whole: bool,
   /// Whether the run carries on the one whose unit it stands in, which holds the turns already.
   pub(super) carried: bool,
+  pub(super) early: Option<Early>,
+}
+
+/// The gate started ahead of the deployment's turn, over the range from `since`.
+pub(super) struct Early {
+  pub(super) ahead: Box<dyn Ahead>,
+  pub(super) since: Option<String>,
+  /// It failed before the seat came, so the run holds none and ends on that failure.
+  pub(super) left: bool,
 }
 
 // The commit's units as their marks name them, once linked.
@@ -85,6 +94,7 @@ impl Laying<'_> {
       relinks,
       whole,
       carried,
+      ref early,
     } = judged;
 
     self.adopt_stage()?;
@@ -94,7 +104,7 @@ impl Laying<'_> {
     // stood before the gate is captured, so it is put back there once the gate answers and everything it says
     // afterwards, a failed stage's line with it, is read from the deployment unit's journal.
     let unit_cgroup = self.ask.unit.is_some().then(own_cgroup).flatten();
-    let flaky = self.gate_stage(gate, unit_cgroup.as_deref())?;
+    let flaky = self.gate_stage(gate, early.as_ref(), unit_cgroup.as_deref())?;
 
     self.dependents_stage(gate, unit_cgroup.as_deref())?;
 
@@ -195,7 +205,34 @@ impl Laying<'_> {
   }
 
   // 3. The gate, which a rollback leaves out: its release went live once already.
-  fn gate_stage(&self, gate: &dyn Gate, unit_cgroup: Option<&str>) -> Result<Vec<(String, String)>, u8> {
+  // What the gate run ahead of the turn came to, where it stands for the gate this run would ask: a failure
+  // that already left the line as it is, anything else over the same heads and a range no shorter.
+  fn taken_ahead(&self, early: &Early, heads: &[String], since: Option<&str>) -> Option<GateOutcome> {
+    let outcome = early.ahead.outcome().filter(|outcome| !outcome.broken)?;
+    let sorted = |heads: &[String]| {
+      let mut heads = heads.to_vec();
+
+      heads.sort();
+      heads.dedup();
+      heads
+    };
+    let covers = early.since.as_deref() == since
+      || early
+        .since
+        .as_deref()
+        .zip(since)
+        .is_some_and(|(earlier, later)| self.carries(later, earlier));
+    let same = outcome.footing.as_ref().is_some_and(|footing| sorted(&footing.heads) == sorted(heads));
+
+    (early.left || same && covers).then_some(outcome)
+  }
+
+  fn gate_stage(
+    &self,
+    gate: &dyn Gate,
+    early: Option<&Early>,
+    unit_cgroup: Option<&str>,
+  ) -> Result<Vec<(String, String)>, u8> {
     let said = &DEPLOY.run;
     let ask = self.ask;
     let repo = &self.repo;
@@ -259,19 +296,23 @@ impl Laying<'_> {
       };
 
       let timed = RefCell::new(CheckTime::default());
+      let mut early = early;
       // The gate is asked again while the connection to its machine breaks under it, every try's steps written.
       let (passed, tries) = self.tried(
         &said.gate_work,
         || {
-          let passed = gate.pass(&GateAsk {
-            root: source,
-            tree: &tree,
-            commit: &commit,
-            since: since.as_deref(),
-            suite: passed_here.is_none(),
-            heads: &heads,
-            declaration: &repo.declaration,
-            earlier: &earlier,
+          let ran_ahead = early.take().and_then(|early| self.taken_ahead(early, &heads, since.as_deref()));
+          let passed = ran_ahead.unwrap_or_else(|| {
+            gate.pass(&GateAsk {
+              root: source,
+              tree: &tree,
+              commit: &commit,
+              since: since.as_deref(),
+              suite: passed_here.is_none(),
+              heads: &heads,
+              declaration: &repo.declaration,
+              earlier: &earlier,
+            })
           });
 
           if let Some(cgroup) = unit_cgroup {
