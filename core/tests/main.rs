@@ -5,6 +5,7 @@ mod close_line;
 mod declaration;
 mod events;
 mod file_runs;
+mod guidance;
 mod lane_settings;
 mod languages;
 mod leftovers;
