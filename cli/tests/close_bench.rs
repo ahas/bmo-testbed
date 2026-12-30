@@ -13,7 +13,7 @@ use bmo_testbed_core::turn::SEATS_VARIABLE;
 use bmo_testbed_suite::crates::{CLOSE_MARK_NAME, checkout_target_name};
 
 use crate::consumers::{WIDER, changed, machine};
-use crate::stand::{Ran, checkout, git, ran, testbed, with_toolchain};
+use crate::stand::{Ran, Running, checkout, finished, git, ran, testbed, with_toolchain};
 
 fn commit(at: &Path) {
   git(at, &["add", "-A"]);
@@ -381,7 +381,7 @@ fn a_close_waits_and_says_so_while_every_slot_of_its_repository_is_held() {
   std::fs::create_dir_all(&locks).unwrap();
 
   let held = [try_flock(&locks.join("1")).unwrap(), try_flock(&locks.join("2")).unwrap()];
-  let mut run = closing(&home, &at, &base).spawn().unwrap();
+  let mut run = closing(&home, &at, &base).spawn().map(Running).unwrap();
   let mut errors = BufReader::new(run.stderr.take().unwrap());
   let mut line = String::new();
 
@@ -395,7 +395,7 @@ fn a_close_waits_and_says_so_while_every_slot_of_its_repository_is_held() {
   let mut rest = String::new();
 
   errors.read_to_string(&mut rest).unwrap();
-  assert!(run.wait_with_output().unwrap().status.success(), "{rest}");
+  assert_eq!(finished(run).code, 0, "{rest}");
 }
 
 #[test]

@@ -101,6 +101,7 @@ impl Apart {
       .stdout(std::process::Stdio::piped())
       .stderr(std::process::Stdio::piped())
       .spawn()
+      .map(Running)
       .unwrap();
 
     until(
@@ -343,6 +344,7 @@ fn a_consumer_check_is_built_on_whichever_of_two_placed_machines_frees_first() {
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::piped())
     .spawn()
+    .map(Running)
     .unwrap();
 
   until(
@@ -387,6 +389,7 @@ fn a_consumer_check_whose_machine_breaks_under_it_ends_once_on_the_other() {
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::piped())
     .spawn()
+    .map(Running)
     .unwrap();
 
   until("the check ended on the third", || apart.built_on("machine-3"), PATIENCE);

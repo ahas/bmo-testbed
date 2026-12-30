@@ -15,7 +15,7 @@ use bmo_testbed_core::queue::{LockWait, queue_tickets, take_lock};
 use bmo_testbed_core::turn::SEATS_VARIABLE;
 
 use crate::close_line::Queued;
-use crate::stand::{PATIENCE, Ran, checkout, finished, git, install, ran, testbed, until};
+use crate::stand::{PATIENCE, Ran, Running, checkout, finished, git, install, ran, testbed, until};
 
 const POINT: &str = "pub struct Point {\n    pub x: u32,\n}\n";
 
@@ -325,6 +325,7 @@ fn a_lock_commit_is_made_on_the_close_ahead_and_pushed_once_it_leaves() {
     let locks = testbed(&dir.join("shared"), &data, &["dependents", "--locks", "--checkout", &word])
       .env("BMO_CARGO_TARGET_DIR", dir.join("target"))
       .spawn()
+      .map(Running)
       .unwrap();
     let line = close_line_path(&data, &app).unwrap();
 
@@ -598,6 +599,7 @@ fn a_check_waiting_for_its_turn_keeps_no_other_check_from_building() {
     .stdout(Stdio::null())
     .stderr(Stdio::null())
     .spawn()
+    .map(Running)
     .unwrap();
 
   // The set's own steps wait on that lock too, so the consumer check's ticket is told by its name.

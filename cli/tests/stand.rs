@@ -2,7 +2,9 @@
 //! close line there, standing for no harness, inside no turn and placed nowhere unless the test names an
 //! endpoint; and a git checkout made for a test.
 
+use std::borrow::{Borrow, BorrowMut};
 use std::io::Read as _;
+use std::ops::{Deref, DerefMut};
 use std::os::fd::{AsRawFd as _, FromRawFd as _};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
@@ -82,8 +84,47 @@ pub fn testbed(dir: &Path, data: &Path, args: &[&str]) -> Command {
   command
 }
 
+/// A started run killed and reaped as it is dropped, so a test that fails leaves none running.
+pub struct Running(pub Child);
+
+impl Drop for Running {
+  fn drop(&mut self) {
+    // Both refuse a run already waited out, which leaves nothing to end.
+    let _ = self.0.kill();
+    let _ = self.0.wait();
+  }
+}
+
+impl Deref for Running {
+  type Target = Child;
+
+  fn deref(&self) -> &Child {
+    &self.0
+  }
+}
+
+impl DerefMut for Running {
+  fn deref_mut(&mut self) -> &mut Child {
+    &mut self.0
+  }
+}
+
+impl Borrow<Child> for Running {
+  fn borrow(&self) -> &Child {
+    &self.0
+  }
+}
+
+impl BorrowMut<Child> for Running {
+  fn borrow_mut(&mut self) -> &mut Child {
+    &mut self.0
+  }
+}
+
 /// A started run waited out.
-pub fn finished(mut run: Child) -> Ran {
+pub fn finished(mut started: impl BorrowMut<Child>) -> Ran {
+  let run = started.borrow_mut();
+
   drop(run.stdin.take());
 
   let out = drained(run.stdout.take());

@@ -79,7 +79,8 @@ use std::io::{BufRead as _, BufReader};
 use std::sync::mpsc::RecvTimeoutError;
 
 use crate::stand::{
-  PATIENCE, Ran, ReceiverStand, checkout, finished, git, install, ran, testbed, until, with_toolchain,
+  PATIENCE, Ran, ReceiverStand, Running, checkout, finished, git, install, ran, testbed, until,
+  with_toolchain,
 };
 
 // A stand-in `ssh` that runs the line it is handed on this machine, past its options and its destination,
