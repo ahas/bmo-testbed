@@ -2,18 +2,20 @@
 //! of machines nor one slow to answer adds to the time a run takes to be placed.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use bmo_testbed_core::placement::{Closed, Fill, LOADED_EXIT_CODE};
+use bmo_testbed_core::placement::{Closed, Fill, LOADED_EXIT_CODE, PlaceAsk};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::turn::Lane;
 
-use super::bench::{quoted, succeeded};
-use super::{LetGo, MachinePlacement, said};
+use super::bench::{far_path, quoted, succeeded};
+use super::mover::checkout_of;
+use super::{BenchFor, LetGo, MachinePlacement, said};
 
 /// What a machine answered of a lane.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,13 +34,34 @@ pub enum Answered {
 /// settled.
 pub(super) type Answers = BTreeMap<usize, Answered>;
 
+/// The build a run would go to a machine for: the checkout it is of, and its kind.
+pub(super) struct Wanted<'a> {
+  pub checkout: PathBuf,
+  pub build: &'a str,
+}
+
+impl<'a> Wanted<'a> {
+  pub(super) fn of(ask: &PlaceAsk<'a>) -> Option<Self> {
+    ask.build.map(|build| Self {
+      checkout: checkout_of(&ask.cwd),
+      build,
+    })
+  }
+}
+
 impl MachinePlacement {
-  /// What the machine's `status --fill` answers of the lane; a machine whose testbed does not answer that yet is
+  /// What the machine's `status --fill answers of the lane; a machine whose testbed does not answer that yet is
   /// read from its `status --free`, a free seat counted as an empty lane and a full one as a full lane, so it
-  /// still takes runs until it is brought to the live release.
-  pub(super) fn answered(&self, lane: Lane) -> Answered {
+  /// still takes runs until it is brought to the live release. Asked too, in the same call, what the `wanted`
+  /// build takes from nothing where the checkout's bench there holds it.
+  pub(super) fn answered(&self, lane: Lane, wanted: Option<&Wanted<'_>>) -> Answered {
     let narrow = if lane == Lane::Narrow { " --narrow" } else { "" };
-    let asked = self.ran_there(&format!("{} status --fill{narrow}", self.settings.testbed));
+    let built = wanted.map_or_else(String::new, |wanted| {
+      let bench = BenchFor::Run.bench_place(&self.settings, &wanted.checkout, &self.home);
+
+      format!(" --built {} --build {}", far_path(&bench), quoted(wanted.build))
+    });
+    let asked = self.ran_there(&format!("{} status --fill{narrow}{built}", self.settings.testbed));
 
     match &asked {
       // 255 is `ssh`'s own.
@@ -77,18 +100,22 @@ fn longest_ask(asked: &[(usize, &MachinePlacement)]) -> Duration {
 
 /// The machines asked, each on a thread of its own, until `settled` says no answer still to come can change what
 /// follows from those in hand. Where more than one is asked, it is settled too `survey_grace_milliseconds` after
-/// the first answer that takes a run, and at the latest after `ask_seconds`, the machines silent by then answered
+/// the first answer that takes a run, or after the asking where the run is `hurried`, a seat for it standing free
+/// elsewhere already, and at the latest after `ask_seconds`, the machines silent by then answered
 /// as not reached. The calls still out are let go.
 pub(super) fn survey(
   asked: &[(usize, &MachinePlacement)],
   lane: Lane,
+  wanted: Option<&Wanted<'_>>,
+  hurried: bool,
   settled: impl Fn(&Answers) -> bool,
 ) -> Answers {
   let mut answers = Answers::new();
   let over = Arc::new(AtomicBool::new(false));
-  let timed = asked.len() > 1;
+  let timed = asked.len() > 1 || hurried;
   let deadline = Instant::now() + longest_ask(asked);
-  let mut graced: Option<Instant> = None;
+  let longest_grace = asked.iter().map(|(_, machine)| machine.grace).max().unwrap_or_default();
+  let mut graced = hurried.then(|| Instant::now() + longest_grace);
 
   if settled(&answers) {
     return answers;
@@ -102,7 +129,7 @@ pub(super) fn survey(
       let over = Arc::clone(&over);
       let machine = machine.letting_go(LetGo::when(move || over.load(Ordering::Relaxed)));
 
-      scope.spawn(move || send.send((*at, machine.answered(lane))));
+      scope.spawn(move || send.send((*at, machine.answered(lane, wanted))));
     }
 
     drop(send);

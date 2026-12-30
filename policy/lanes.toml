@@ -112,6 +112,9 @@ runs = 4
 # percent, of the units its mark counted (docs/deploy.md, 「The Cargo build directory」).
 [built]
 kept_percent = 80
+# The shortest build from nothing, in seconds, that a run goes to the machine holding it for (docs/boundary.md,
+# 「Placement」).
+worth_seconds = 30
 
 # A run waiting here looks at each placed machine once it has waited `after_seconds`, or that machine's own,
 # then every `every_seconds`, rests a machine `rest_seconds` after a try there failed, and one sent to a machine
@@ -418,6 +421,17 @@ stays_unwritten = "testbed: {path} is an absolute path, which the placement endp
 stays_build = "testbed: what this Cargo command builds is read on this machine, so it runs here; to go elsewhere, use cargo check, clippy or test without --no-run, or join the build and its use in one bmo-testbed run -- sh -c '<build> && <use>'"
 stays_front = "testbed: a front-end build writes files that would not come back, so this runs here; without the build, the rest may go elsewhere"
 stays_caller = "testbed: BMO_TESTBED_PLACED is set, so this runs here; without it, it may go elsewhere"
+# Why a run choosing between places goes where it does (docs/boundary.md, 「Placement」), {machine} the place, and
+# {seconds} what the build it holds takes from nothing; then, on the same line, each place holding the build that
+# the run passes, {why} one of the three after it.
+chosen_built = "testbed: chose {machine}: it holds this checkout's build, {seconds}s from nothing"
+chosen_least = "testbed: chose {machine}: its lane stands least full"
+chosen_order = "testbed: chose {machine}: first in the order to take the run"
+chosen_waits = "testbed: chose {machine}: no place takes the run now, and it waits in this one's line"
+missed_holder = "; passed {machine}, which holds the build: {why}"
+missed_full = "every seat of its lane is taken"
+missed_loaded = "it is loaded"
+missed_refused = "it did not take the run"
 # The line a testbed run on a placed machine writes on standard error each time a turn it takes comes there; the
 # machine that placed it reads it off the run's output, takes the run for running there, and does not pass it on
 # (docs/boundary.md, 「A run placed elsewhere stands here too」). Both machines run one release, so they read it

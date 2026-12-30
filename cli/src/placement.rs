@@ -44,6 +44,7 @@ use crate::words::BINARY;
 mod back;
 mod bench;
 mod board;
+mod choice;
 mod close_bench;
 pub mod connection;
 mod far_log;
@@ -72,6 +73,7 @@ use bench::{
   SharedCopy, another_shared_copy, far_path, git, kept_outside_copy, laid_over, place_in_checkout, quoted,
   reaching, said, shell_line, succeeded,
 };
+pub use choice::{Choice, Missed, Reason, Standing, holder, missed};
 pub use close_bench::{Slot, close_here};
 pub use connection::LetGo;
 use connection::{RSYNC_BROKE, SSH_BROKE, again, broke_on, connecting, held, output, tried};

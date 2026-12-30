@@ -4,6 +4,7 @@
 
 mod back;
 mod bench;
+mod choice;
 mod connection;
 mod consumers;
 mod deploy_bench;

@@ -1852,8 +1852,20 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   machine, `local`. A run goes to the first in the order that takes a run now, a seat of its lane free, nobody
   waiting for one and the machine not loaded (`docs/testbed.md`, 「A run on another machine」). Where none does,
   it waits in the line of the last in the order that answered and is not loaded, this machine among them.
-- **With one placed machine left to go to, it is not asked before the run is its turn;** with two and more they
-  are all asked at once, their `status --fill` of the run's lane, this machine's seats and load read from its
+- **A run that makes a Cargo build goes first where that build stands.** A Cargo verb's command, a suite and
+  a change check of a Rust workspace ask each machine, in the same `status --fill`, what the checkout's build of
+  their kind takes from nothing there; this machine reads its own (「`status`」). Among the places that answered,
+  are not loaded, have a seat free and hold a build taking 30 seconds or more, the run goes to the least full,
+  the earlier in the order where two stand alike, whether the settings place by order or by `even`. A full,
+  loaded, silent or disk-short holder keeps no run waiting: the run is then placed as below. Such a run does
+  not stop asking at a free machine that holds no build, and asks even where the order's first place would
+  take it; where this machine has a seat free, it stops asking a second after it began. A change check over
+  several checkouts and every other command are placed without regard to builds.
+- **A run choosing between places says why on one line of its standard error:** the place, and that it holds the
+  build with the seconds from nothing, stands least full, comes first in the order, or is the line to wait in;
+  then each place holding the build that it passed, and why.
+- **With one placed machine left to go to, a run making no such build does not ask it before the run is its
+  turn;** with two and more they are all asked at once, their `status --fill` of the run's lane, this machine's seats and load read from its
   lanes and its kernel. The choice is made once no answer still to come can change it; a second after a placed
   machine first answers that it takes the run, so one slow to answer holds nothing back; or after the time the
   connection's question is given at the latest. The calls still out are let go. A machine passed over is said

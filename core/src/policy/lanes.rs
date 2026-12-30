@@ -68,6 +68,7 @@ pub struct ConnectionNumbers {
 #[serde(deny_unknown_fields)]
 pub struct BuiltNumbers {
   pub kept_percent: u64,
+  pub worth_seconds: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -163,6 +164,14 @@ pub struct SettledWords {
 #[serde(deny_unknown_fields)]
 pub struct PlacedWords {
   pub heard: String,
+  pub chosen_built: String,
+  pub chosen_least: String,
+  pub chosen_order: String,
+  pub chosen_waits: String,
+  pub missed_holder: String,
+  pub missed_full: String,
+  pub missed_loaded: String,
+  pub missed_refused: String,
   pub local: String,
   pub failed: String,
   pub unpushed: String,

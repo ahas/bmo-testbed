@@ -528,7 +528,9 @@ flowchart TD
   machines, below, stands in this machine's line beside the lines there), and a run no machine of the order takes
   runs where it was started, in this machine's line. Several placed machines are asked at once, and one slow to
   answer is passed over (`docs/boundary.md`, 「Placement」). So the order says whose seats are used first, where
-  a run waits behind a machine that is merely full, and where a loaded machine sends it back instead.
+  a run waits behind a machine that is merely full, and where a loaded machine sends it back instead. A run whose
+  Cargo build stands on a machine with a seat free goes there before the order is asked (`docs/boundary.md`,
+  「Placement」).
 - **Under an order naming this machine and placed ones, a `run`, a `suite`, a compiling Cargo command and the
   consumer check (`docs/checks.md`, 「The consumer check」) waiting here look at each placed machine.** A thread
   a machine beside the line looks once the run has waited three seconds, or the machine's `after_seconds`, then

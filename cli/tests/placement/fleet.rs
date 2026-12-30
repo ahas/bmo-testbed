@@ -18,6 +18,9 @@ enum Far {
   Full,
   // Free as the machines are asked, its seats all held by the time it is gone to.
   Filled,
+  // Takes a run and holds the checkout's build, which it says when asked about it.
+  Holds,
+  HoldsLowDisk,
 }
 
 // A stand-in `ssh` on a far side of its own, `case` answering the lines it names before any runs there.
@@ -45,8 +48,10 @@ fn machine(dir: &Path, at: usize, far: Far) -> MachinePlacement {
     go = dir.join("let-go").display(),
     out = dir.join("waited-out").display(),
   );
+  let holds = "*'status --fill --built '*' --build build:debug'*) echo '1 3 99999999999 600'; exit 0 ;;";
   let case = match far {
     Far::Takes | Far::LowDisk => "",
+    Far::Holds | Far::HoldsLowDisk => holds,
     Far::Down => &down,
     Far::Hung => &hung,
     Far::Loaded => "*'status --fill'*|*'status --free'*) echo 'loaded'; exit 3 ;;",
@@ -56,7 +61,7 @@ fn machine(dir: &Path, at: usize, far: Far) -> MachinePlacement {
 
   machine.settings.ssh = vec![far_ssh(dir, &format!("ssh-{label}"), case)];
 
-  if far == Far::LowDisk {
+  if matches!(far, Far::LowDisk | Far::HoldsLowDisk) {
     machine.settings.disk_paths = vec![dir.to_string_lossy().into_owned()];
     machine.settings.disk_free_gigabytes = Some(1e9);
   }
@@ -79,6 +84,11 @@ fn here(dir: &Path) -> Env {
 
 // The run placed, and the machines it ran on, one a line.
 fn run_on(dir: &Path, placement: &PlacedMachines) -> (Option<u8>, String) {
+  run_building(dir, placement, None)
+}
+
+// The same run, making the build named.
+fn run_building(dir: &Path, placement: &PlacedMachines, build: Option<&str>) -> (Option<u8>, String) {
   let marker = dir.join("marker");
   let command = vec![
     "sh".to_owned(),
@@ -96,7 +106,7 @@ fn run_on(dir: &Path, placement: &PlacedMachines) -> (Option<u8>, String) {
     turn: None,
     invocation: None,
     begun: None,
-    build: None,
+    build,
   };
   let code = placement.place(&ask);
 
@@ -136,6 +146,45 @@ fn only_the_machines_down_loaded_or_short_of_disk_are_passed_over_and_the_run_go
       assert_eq!(outage_stands(&dir, &format!("machine-{}", at + 2)), *far == Far::Down, "machine {at}");
     }
   }
+}
+
+#[test]
+fn a_run_goes_to_the_machine_that_holds_its_build_by_order_or_even() {
+  for even in [false, true] {
+    let (_held, dir) = scene();
+    let mut placement = fleet(&dir, &[Far::Takes, Far::Holds]);
+
+    placement.even = even;
+
+    let ran = run_building(&dir, &placement, Some("build:debug"));
+
+    assert_eq!(ran, (Some(7), "machine-3\n".to_owned()), "even: {even}");
+  }
+}
+
+#[test]
+fn a_holder_short_of_disk_passes_the_run_to_another_machine_once() {
+  let (_held, dir) = scene();
+  let placement = fleet(&dir, &[Far::Takes, Far::HoldsLowDisk]);
+
+  assert_eq!(run_building(&dir, &placement, Some("build:debug")), (Some(7), "machine-2\n".to_owned()));
+}
+
+#[test]
+fn a_machine_that_hangs_keeps_no_building_run_from_this_machine() {
+  let (_held, dir) = scene();
+  let mut placement = fleet(&dir, &[Far::Hung]);
+
+  placement.order = vec![Ordered::Here, Ordered::Placed(0)];
+  placement.machines[0].grace = Duration::from_secs(1);
+  placement.machines[0].ask_within = PATIENCE * 2;
+
+  let ran = run_building(&dir, &placement, Some("build:debug"));
+  let waited_out = dir.join("waited-out").exists();
+
+  std::fs::write(dir.join("let-go"), "").unwrap();
+  assert_eq!(ran, (None, String::new()));
+  assert!(!waited_out, "the run waited for the hanging machine's answer");
 }
 
 #[test]
