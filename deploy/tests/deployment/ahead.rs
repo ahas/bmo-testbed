@@ -169,7 +169,6 @@ fn a_pass_ahead_is_not_used_for_a_later_commit_joined_at_the_seat() {
   let earlier = scene.push("second");
   let (told, heard) = std::sync::mpsc::channel();
   let (told_later, heard_later) = std::sync::mpsc::channel();
-  let given_up = Instant::now() + Duration::from_secs(60);
 
   let asked = DeployAsk {
     commit: Some(earlier),
@@ -187,7 +186,7 @@ fn a_pass_ahead_is_not_used_for_a_later_commit_joined_at_the_seat() {
       scene.run_with(&asked, &gate, &hands, &scene.env())
     });
 
-    heard_until(&heard, &["waiting for the deployment line"], given_up);
+    heard_until(&heard, &["waiting for the deployment line"]);
 
     scene.write("notes.txt", "third\n");
     let later = scene.push("third");
@@ -206,7 +205,7 @@ fn a_pass_ahead_is_not_used_for_a_later_commit_joined_at_the_seat() {
       scene.run_with(&asked_later, gate, &hands, &scene.env())
     });
 
-    heard_until(&heard_later, &[words_of(&DEPLOY.run.root_waiting)], given_up);
+    heard_until(&heard_later, &[words_of(&DEPLOY.run.root_waiting)]);
     drop(held);
     assert_eq!((deploying.join().unwrap(), deploying_later.join().unwrap()), (0, 0));
   });
