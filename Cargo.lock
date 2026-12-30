@@ -413,6 +413,7 @@ name = "bmo-testbed-cli"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "bmo-app-transport",
  "bmo-secret-shapes",
  "bmo-testbed-backup",
@@ -431,6 +432,7 @@ dependencies = [
  "chrono",
  "clap",
  "deb822-fast",
+ "ed25519-dalek",
  "futures-util",
  "libc",
  "regex",
