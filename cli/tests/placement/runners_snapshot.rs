@@ -108,7 +108,10 @@ fn a_push_writes_no_ref_but_the_senders_own() {
     assert!(push(&work, &to, spec).is_err(), "{spec}");
   }
 
-  assert_eq!(git(&remote, &["for-each-ref", "--format=%(refname) %(objectname)"]), format!("refs/heads/main {main}"));
+  assert_eq!(
+    git(&remote, &["for-each-ref", "--format=%(refname) %(objectname)"]),
+    format!("refs/heads/main {main}")
+  );
 
   for spec in [
     "+HEAD:refs/heads/bmo-bench",
