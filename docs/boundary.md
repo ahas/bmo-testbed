@@ -130,7 +130,7 @@ bmo-testbed placed [--setup] [--tied [--go]] [--database] [--checkout <path>…]
   once its standard input ends it ends the run whole, and again each second after, and exits with the code the
   ended command gives, or 75 where the caller was gone before the command started. A run ended whole is every
   process below this verb, every process carrying its mark and every process below any of those, sent TERM and
-  then KILL past the silence grace, a script that takes the TERM and goes on included. The verb does the same
+  then KILL past the silence grace, a script that takes the TERM and goes on included; what a step's fence of the run holds goes with the fence's keeper, which the TERM does not end (`docs/checks.md`, 「The static check」). The verb does the same
   before it ends by any other way, so a tied run that ended leaves nothing running. The placing machine always ties its
   runs and holds the input open until the run ends; so whatever ends the caller there, even a KILL that
   leaves its `ssh` standing, the input ends with it and nothing it started stays running here holding a

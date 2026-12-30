@@ -65,7 +65,7 @@ use bmo_testbed_core::placement::{
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::verbs::VERBS;
-use bmo_testbed_core::process::{TIED_VARIABLE, TiedMark, end_run};
+use bmo_testbed_core::process::{Ending, TIED_VARIABLE, TiedMark, end_run};
 use bmo_testbed_core::silence::{Silence, run_passed_on};
 use bmo_testbed_core::step_fence::{StepFence, Stepped, over_ceiling_line};
 use bmo_testbed_core::turn::{Env, GO_VARIABLE, Lane, NOT_RUN_EXIT_CODE, process_env};
@@ -264,7 +264,7 @@ static ENDING: Mutex<()> = Mutex::new(());
 fn end_tied_run(tied: Option<&TiedMark>) {
   let _ending = ENDING.lock().unwrap_or_else(PoisonError::into_inner);
 
-  end_run(Some(i64::from(std::process::id())), tied);
+  end_run(Some(i64::from(std::process::id())), tied, &Ending::default());
 }
 
 // The tied run ended whole as `placed` leaves, by whatever way it leaves, a panic over a broken stream included.

@@ -227,7 +227,7 @@ fn tied_turn(lock: &Path, tied: String, go: Option<&Path>, stop: &Stop) -> JoinH
 fn gave_up(turn: JoinHandle<TestbedTurn>, stop: &Stop) -> bool {
   let began = Instant::now();
 
-  while !turn.is_finished() && began.elapsed() < Duration::from_secs(5) {
+  while !turn.is_finished() && began.elapsed() < PATIENCE {
     std::thread::sleep(Duration::from_millis(5));
   }
 

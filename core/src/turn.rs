@@ -26,7 +26,7 @@ use crate::placement::PLACED_VARIABLE;
 use crate::places::{Chain, Places};
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
-use crate::process::{TIED_VARIABLE, TiedMark, own_process_mark, process_alive, process_named};
+use crate::process::{Ending, TIED_VARIABLE, TiedMark, own_process_mark, process_alive, process_named};
 use crate::queue::{
   LockWait, Look, Rank, SeatWait, Spare, holder_record_path, now_ms, queue_tickets, take_seats,
 };
@@ -1064,7 +1064,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
 
     // Whatever the machine's lane settings, since a run long gone may stand in a seat.
     if let Ok(root) = data_root_of(env) {
-      leftovers::sweep(&root);
+      leftovers::sweep(&root, &Ending::default());
     }
 
     if let Some(hold) = hold {

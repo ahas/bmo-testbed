@@ -26,8 +26,10 @@ pub const STEP_MARK: &str = "bmo-check-";
 
 // The keeper's script, given the scope's name and the cgroup root: it waits for the pipe its holder keeps to end,
 // which happens only where the holder died without ending it, then kills everything in its own group, that
-// group's name checked first, since a keeper never moved stands in the holder's caller's group.
+// group's name checked first, since a keeper never moved stands in the holder's caller's group. It ignores TERM,
+// so whoever ends a run whole cannot end it before it has ended its group.
 const KEEPER: &str = r#"
+trap '' TERM
 while read -r _; do :; done
 read -r own < /proc/self/cgroup
 own=${own#0::}

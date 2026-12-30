@@ -17,6 +17,7 @@ use std::ffi::OsStr;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use crate::policy::lanes::LANES;
 
@@ -117,14 +118,31 @@ pub enum Outcome {
   Standing,
 }
 
+/// How a run is ended: what a process is sent by, and how long it is given after the TERM, and again after the
+/// KILL. A test hands in a short grace, and a `send` that loses a signal stands for a process it cannot end.
+pub struct Ending {
+  pub grace: Duration,
+  pub send: fn(i64, i32),
+}
+
+impl Default for Ending {
+  fn default() -> Self {
+    Self {
+      grace: Duration::from_secs(LANES.numbers.silence_grace_seconds),
+      send: signal,
+    }
+  }
+}
+
 /// One tied run ended whole: every process below `placed`, every process carrying the run's mark and every
 /// process below any of those, this one left out. Each is sent TERM as it is found and KILL once the silence
 /// grace has passed; the call returns once none stands, or a second grace after the KILL, with each it met.
-pub fn end_run(placed: Option<i64>, tied: Option<&TiedMark>) -> Vec<Ended> {
+pub fn end_run(placed: Option<i64>, tied: Option<&TiedMark>, ending: &Ending) -> Vec<Ended> {
   let own = i64::from(std::process::id());
   let carried = tied.map(|tied| format!("{TIED_VARIABLE}={}", tied.words()));
-  let grace = std::time::Duration::from_secs(LANES.numbers.silence_grace_seconds);
-  let kill_at = std::time::Instant::now() + grace;
+  let kill_at = Instant::now() + ending.grace;
+  // The second grace is counted from the first KILL, so no process is given up unsent.
+  let mut given_up_at = None::<Instant>;
   // Each with its mark, so a number taken up by another process is never signalled, and its place in `met`.
   let mut found: HashMap<i64, (String, usize)> = HashMap::new();
   let mut met: Vec<Ended> = Vec::new();
@@ -133,7 +151,7 @@ pub fn end_run(placed: Option<i64>, tied: Option<&TiedMark>) -> Vec<Ended> {
     // Before the walk: the processes below a number taken up anew are not this run's.
     found.retain(|pid, (mark, _)| process_mark(*pid).as_ref() == Some(mark));
 
-    let killing = std::time::Instant::now() >= kill_at;
+    let killing = Instant::now() >= kill_at;
     // Kept across the looks: a process whose parent has ended is below nothing this run can still name.
     let mut roots: Vec<i64> = found.keys().copied().collect();
 
@@ -166,12 +184,12 @@ pub fn end_run(placed: Option<i64>, tied: Option<&TiedMark>) -> Vec<Ended> {
         });
 
         if !killing {
-          signal(pid, libc::SIGTERM);
+          (ending.send)(pid, libc::SIGTERM);
         }
       }
     }
 
-    if found.is_empty() || std::time::Instant::now() >= kill_at + grace {
+    if found.is_empty() || given_up_at.is_some_and(|at| Instant::now() >= at) {
       for (_, at) in found.values() {
         met[*at].outcome = Outcome::Standing;
       }
@@ -180,9 +198,11 @@ pub fn end_run(placed: Option<i64>, tied: Option<&TiedMark>) -> Vec<Ended> {
     }
 
     if killing {
+      given_up_at.get_or_insert_with(|| Instant::now() + ending.grace);
+
       for (pid, (mark, at)) in &found {
         if process_mark(*pid).as_ref() == Some(mark) {
-          signal(*pid, libc::SIGKILL);
+          (ending.send)(*pid, libc::SIGKILL);
           met[*at].outcome = Outcome::Kill;
         }
       }

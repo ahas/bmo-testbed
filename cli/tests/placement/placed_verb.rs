@@ -383,7 +383,7 @@ fn a_tied_placed_run_leaves_nothing_of_a_script_that_takes_the_term_and_goes_on(
     .spawn()
     .expect("the binary starts");
 
-  until("the script runs", || left.exists(), Duration::from_secs(30));
+  until("the script runs", || left.exists(), PATIENCE);
 
   let pid: i64 = std::fs::read_to_string(&left).unwrap().trim().parse().unwrap();
 
@@ -421,14 +421,16 @@ fn a_tied_placed_run_ends_once_its_caller_says_no_more_that_it_waits() {
     .spawn()
     .expect("the binary starts");
 
-  until("the script runs", || left.exists(), Duration::from_secs(30));
+  until("the script runs", || left.exists(), PATIENCE);
 
   let pid: i64 = std::fs::read_to_string(&left).unwrap().trim().parse().unwrap();
 
   // Said for longer than the gap in all, each time well within it.
-  for _ in 0..5 {
+  let began = std::time::Instant::now();
+
+  while began.elapsed() < Duration::from_secs(3) {
     writeln!(child.stdin.as_mut().unwrap(), "{}", LANES.placed.alive).unwrap();
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(100));
   }
 
   assert!(child.try_wait().unwrap().is_none(), "a caller still heard keeps its run");
@@ -508,7 +510,7 @@ fn a_placed_run_s_tie_says_its_caller_waits() {
   std::fs::create_dir_all(dir.join("read")).unwrap();
   // The first line of the tie is taken before the far side starts; bounded, so a silent tie fails the test.
   let taking = format!(
-    "case \"$*\" in *' placed --tied'*) timeout 20 head -n 1 >> {} ;; esac\nexec sh -c",
+    "case \"$*\" in *' placed --tied'*) timeout 240 head -n 1 >> {} ;; esac\nexec sh -c",
     heard.display()
   );
 
@@ -524,7 +526,7 @@ fn a_placed_run_s_tie_says_its_caller_waits() {
   // A read of the bench is waited for on a tie of its own.
   let (placement, bench, _) = racing(&dir.join("read"));
   let read_heard = dir.join("read-heard");
-  let taking = format!("#!/bin/sh\ntimeout 20 head -n 1 > {}\n", read_heard.display());
+  let taking = format!("#!/bin/sh\ntimeout 240 head -n 1 > {}\n", read_heard.display());
 
   install(&taking, &dir.join("read/ssh"));
 

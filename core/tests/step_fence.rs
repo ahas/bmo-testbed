@@ -9,10 +9,14 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::fence::{FenceSeams, LiveFence, user_bus_refusal};
+use bmo_testbed_core::leftovers::sweep;
 use bmo_testbed_core::memory::CGROUP_ROOT;
 use bmo_testbed_core::policy::static_check::STATIC_CHECK;
-use bmo_testbed_core::process::user_bus;
+use bmo_testbed_core::process::{Ending, TIED_VARIABLE, user_bus};
 use bmo_testbed_core::step_fence::{CHECK_SLICE, StepFence, step_limits, step_unit};
+
+use crate::leftovers::gone_placed;
+use crate::stand::{TakenDown, until};
 
 // A manager that answers as told, which moves the keeper into a scope that stands nowhere on the machine.
 struct Manager {
@@ -289,4 +293,73 @@ fn a_fence_ended_by_its_holder_leaves_what_runs_in_it() {
   unsafe { libc::kill(sleeper.id() as i32, libc::SIGTERM) };
 
   assert_eq!(sleeper.wait().unwrap().signal(), Some(libc::SIGTERM));
+}
+
+const ORPHANED: &str = "BMO_TESTBED_FENCE_TEST_ORPHANED";
+
+// A holder whose fence also holds a process with no environment and no parent left, which only the scope can
+// still name: it tells the fence's group and that process, and waits to be ended.
+#[test]
+fn orphaned_fence_holder_stand_in() {
+  let Some(told) = std::env::var_os(ORPHANED) else { return };
+  let fence = StepFence::open(step_limits(), &mut LiveFence).unwrap();
+  let mut leaving = Command::new("sh");
+
+  leaving
+    .args(["-c", "env -i sleep 600 </dev/null >/dev/null 2>&1 & echo $!"])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped());
+
+  let (left, missed) = fence.spawn(&mut leaving);
+  let output = left.unwrap().wait_with_output().unwrap();
+
+  assert_eq!(missed, None);
+
+  let mut sleeper = sleep_in(&fence);
+  let part = Path::new(&told).with_extension("part");
+  let orphan = String::from_utf8_lossy(&output.stdout);
+
+  std::fs::write(&part, format!("{}\n{}\n{}", fence.group, sleeper.id(), orphan.trim())).unwrap();
+  std::fs::rename(&part, &told).unwrap();
+  sleeper.wait().unwrap();
+}
+
+#[test]
+fn a_sweep_reaches_what_the_fence_of_a_gone_run_holds() {
+  if user_bus_refusal(&user_bus()).is_some() {
+    return;
+  }
+
+  let dir = tempfile::tempdir().unwrap();
+  let told = dir.path().join("told");
+  let _holder = TakenDown(
+    Command::new(std::env::current_exe().unwrap())
+      .args(["--exact", "step_fence::orphaned_fence_holder_stand_in", "--test-threads", "1"])
+      .env(ORPHANED, &told)
+      .env(TIED_VARIABLE, gone_placed(dir.path()))
+      .stdin(Stdio::null())
+      .stdout(Stdio::null())
+      .stderr(Stdio::null())
+      .spawn()
+      .unwrap(),
+  );
+
+  until("the holder's fence", || told.is_file());
+
+  let said = std::fs::read_to_string(&told).unwrap();
+  let mut lines = said.lines();
+  let group = lines.next().unwrap();
+  let inside: Vec<&str> = lines.collect();
+  let procs = Path::new(CGROUP_ROOT).join(group.trim_start_matches('/')).join("cgroup.procs");
+  let held = || {
+    std::fs::read_to_string(&procs)
+      .is_ok_and(|members| members.lines().any(|member| inside.contains(&member)))
+  };
+
+  assert_eq!(inside.len(), 2, "{said}");
+  assert!(held());
+
+  sweep(dir.path(), &Ending::default());
+
+  until("the end of what the fence held", || !held());
 }

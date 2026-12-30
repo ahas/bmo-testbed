@@ -7,12 +7,12 @@ use std::path::Path;
 use crate::logs::{logs_dir, run_stamp};
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
-use crate::process::{Ended, Outcome, TiedMark, end_run, tied_marks};
+use crate::process::{Ended, Ending, Outcome, TiedMark, end_run, tied_marks};
 use crate::queue::{now_ms, try_flock};
 
 /// Ends what every gone `placed` of this data root left, each run logged under `logs_dir`; one sweep of a
 /// data root at a time, and a call meeting one under way leaves it to that one.
-pub fn sweep(data_root: &Path) {
+pub fn sweep(data_root: &Path, ending: &Ending) {
   let logs = logs_dir(data_root);
   let _ = std::fs::create_dir_all(&logs);
   let Some(_held) = try_flock(&logs.join("leftovers.lock")) else {
@@ -21,14 +21,14 @@ pub fn sweep(data_root: &Path) {
 
   for tied in tied_marks() {
     if tied.data_root() == data_root && tied.gone() {
-      end_left(&logs, &tied);
+      end_left(&logs, &tied, ending);
     }
   }
 }
 
-fn end_left(logs: &Path, tied: &TiedMark) {
+fn end_left(logs: &Path, tied: &TiedMark, ending: &Ending) {
   let started = now_ms();
-  let ended = end_run(None, Some(tied));
+  let ended = end_run(None, Some(tied), ending);
 
   if ended.is_empty() {
     return;

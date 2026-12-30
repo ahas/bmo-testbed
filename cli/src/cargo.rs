@@ -22,6 +22,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
+use bmo_testbed_core::process::Ending;
 use bmo_testbed_core::queue::{now_ms, try_flock};
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
@@ -1097,7 +1098,7 @@ pub fn prune(args: &PruneArgs) -> u8 {
 
   // The timer is what looks where nobody waits for a seat.
   if args.when_due && !args.dry_run {
-    leftovers::sweep(&data_root());
+    leftovers::sweep(&data_root(), &Ending::default());
   }
 
   let ceiling = CeilingAsk::of(&env, &root);
