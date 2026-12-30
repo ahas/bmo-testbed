@@ -147,6 +147,17 @@ pub fn checked(dir: &Path, base: &str) -> Ran {
   ran(&mut check_of(dir, "shared", base))
 }
 
+// Whether this machine's record holds a passed check of `shared`.
+fn passed_check(dir: &Path) -> Option<()> {
+  let checkout = dir.join("shared");
+
+  bmo_testbed_record::Record::open(&dir.join("data"))
+    .unwrap()
+    .last_passed_check("shared", &checkout.to_string_lossy())
+    .unwrap()
+    .map(|_| ())
+}
+
 fn scratch() -> (tempfile::TempDir, PathBuf) {
   let dir = tempfile::tempdir().unwrap();
   let path = std::fs::canonicalize(dir.path()).unwrap();
@@ -910,6 +921,7 @@ fn a_consumer_that_writes_more_than_the_caller_s_memory_limit_still_builds() {
 
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert!(done.out.contains("consumers: ok app\n"), "{}\n{}", done.out, done.err);
+  assert!(passed_check(&dir).is_some());
 }
 
 // A build script that, in a check's fence other than the one the test itself runs in, lowers that fence's
@@ -983,6 +995,8 @@ fn a_consumer_that_runs_past_its_fence_s_ceiling_fails_alone_and_says_so() {
   assert!(done.out.contains("consumers: ok side\n"), "{}", done.out);
   assert!(dir.join("ended").is_file() && !done.out.contains("stopped own-step"), "{}", done.out);
   assert!(!done.out.contains("before this change either"), "{}", done.out);
+  // Every step passed, and no pass is recorded.
+  assert!(passed_check(&dir).is_none());
 }
 
 #[test]
