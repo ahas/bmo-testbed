@@ -1757,7 +1757,10 @@ flowchart TD
   remove, while the directory still holds more than its ceiling, the prune removes build output Cargo
   rebuilds when it is next wanted, by nine rules in this order, each taking its own in order of least
   recent read and the next rule beginning only where the one before it leaves the directory over:
-  1. **shared units:** a unit in a profile directory standing at the build root itself;
+  1. **shared units:** a unit in a profile directory standing at the build root itself, never one that a
+     unit staying there is built from, as its fingerprint names it, in whichever profile directory of the
+     build root either stands: a unit stays whether a link, a lock or anything else holds it. A unit whose
+     fingerprint does not read stays too, with what it or its shared version names as built from;
   2. **live checkouts' own units:** a unit in a profile directory of a working checkout's directory, its
      dependencies as much as its own crates, across every working checkout at once;
   3. **live checkouts' target directories:** whatever else a working checkout's profile directories hold,
@@ -1773,14 +1776,17 @@ flowchart TD
   9. **deployments' checkouts' target directories:** as rule 3, for the same.
   - **A shared file** is one with two links or more and no write permission.
   - **A rule of units (1, 2, 4, 6, 8) leaves a unit whose shared file keeps a link outside it,** as removing
-    it would free little of what it holds. **The shared units' rule runs again** after rules 3, 5, 7 and 9
+    it would free little of what it holds. The shared units' rule also leaves every unit a staying one is
+    built from (rule 1). **The shared units' rule runs again** after rules 3, 5, 7 and 9
     while the directory is still over, taking the units whose other links those removals took away.
   - **It stops as soon as the directory holds no more than its ceiling,** counting the disk each removal
     frees: a file's allocated size once its last link goes, the links the rules above removed among them.
   - **Read is measured by the one reading the rules above judge "unread" by:** the newest access or
     modification time of any file the unit or directory carries, a directory counted by its modification
     time alone. A shared file's times are left out of a checkout's units and directories, as any other
-    checkout's read moves them. The reading is taken before the prune removes anything, so no removal of its
+    checkout's read moves them. A shared unit is read as lately as anything built from it, and of two read
+    alike the one built from the other goes first, so what stays is whole however early the rule stops. The
+    reading is taken before the prune removes anything, so no removal of its
     own makes a directory look used, and the prune's own reads leave access times where they were. A dry run
     therefore orders the removals as the run would.
   - **A removal that frees nothing is passed over,** such as a unit whose every file a live checkout's

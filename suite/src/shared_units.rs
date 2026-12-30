@@ -22,7 +22,7 @@ use crate::cargo::{CargoInvocation, WRAPPER_VARIABLE};
 use crate::compile_cache::{GATE_DIR_NAME, wrapper_path};
 use crate::prune::{
   CHECKOUTS_DIR_NAME, UnitFingerprint, entries_of, fingerprint_value, is_dir, name_of, read_fingerprint,
-  remove_path, unit_entries,
+  read_quietly, remove_path, unit_entries,
 };
 use crate::superseded::{CARGO_BUILD_LOCK_NAME, HeldBuildLock, UNIT_DIRS};
 
@@ -235,7 +235,18 @@ struct Version {
 }
 
 fn read_version(unit: &Unit) -> Option<Version> {
-  let text = std::fs::read_to_string(unit.fingerprint.as_ref()?.join(VERSION_NAME)).ok()?;
+  version_in(unit.fingerprint.as_ref()?)
+}
+
+// The hashes of the units the version in a fingerprint directory says its unit was built from.
+pub(crate) fn built_from_hashes(fingerprint: &Path) -> Vec<String> {
+  version_in(fingerprint)
+    .map(|version| version.with.into_keys().collect())
+    .unwrap_or_default()
+}
+
+fn version_in(fingerprint: &Path) -> Option<Version> {
+  let text = read_quietly(&fingerprint.join(VERSION_NAME)).ok()?;
   let value: Value = serde_json::from_str(&text).ok()?;
 
   Some(Version {

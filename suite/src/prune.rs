@@ -25,6 +25,7 @@ use crate::crates::{
 };
 use crate::own_binary::BINARY;
 use crate::shared_files::{Walked, is_shared};
+use crate::shared_units::VERSION_NAME;
 use crate::superseded::{
   BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME, HeldBuildLock, UNIT_DIRS, read_record, recorded_units, unit_hash,
 };
@@ -257,7 +258,7 @@ pub fn last_change(path: &Path) -> i64 {
 
 // A file read without moving its access time, so a prune never makes what it read look used; a plain read
 // where the kernel refuses that, as it does for a file of another owner.
-fn read_quietly(path: &Path) -> std::io::Result<String> {
+pub(crate) fn read_quietly(path: &Path) -> std::io::Result<String> {
   let quiet = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOATIME).open(path);
   let mut file = match quiet {
     Err(why) if why.raw_os_error() == Some(libc::EPERM) => std::fs::File::open(path)?,
@@ -276,6 +277,8 @@ fn read_quietly(path: &Path) -> std::io::Result<String> {
 pub struct UnitFingerprint {
   pub values: Vec<String>,
   pub dependencies: Vec<String>,
+  /// Whether something it records did not read, so it may stand under or on more than is named here.
+  pub unread: bool,
 }
 
 // A fingerprint value as Cargo writes it into a unit's hash file: the 64-bit number's bytes, least significant
@@ -293,26 +296,29 @@ pub(crate) fn fingerprint_value(hex: &str) -> Option<String> {
 /// A unit's fingerprint directory read: beside each kind of output Cargo keeps a hash file and its JSON, whose
 /// `deps` name every unit it was built from by that unit's fingerprint value, fourth.
 pub fn read_fingerprint(dir: &Path) -> UnitFingerprint {
-  let mut read = UnitFingerprint::default();
+  let mut read = UnitFingerprint {
+    unread: std::fs::read_dir(dir).is_err(),
+    ..UnitFingerprint::default()
+  };
 
   for entry in entries_of(dir) {
     let name = name_of(&entry);
     let Some(stem) = name.strip_suffix(".json") else { continue };
 
-    if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+    if name == VERSION_NAME || !entry.file_type().is_ok_and(|kind| kind.is_file()) {
       continue;
     }
 
-    // A file Cargo is not writing any more but left half made: its unit is judged by time alone.
-    let Ok(hash) = read_quietly(&dir.join(stem)) else { continue };
-    let Some(recorded) = read_quietly(&entry.path())
+    // A file Cargo is not writing any more but left half made.
+    let value = read_quietly(&dir.join(stem)).ok().and_then(|hash| fingerprint_value(hash.trim()));
+    let recorded = read_quietly(&entry.path())
       .ok()
-      .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    else {
-      continue;
-    };
+      .and_then(|text| serde_json::from_str::<Value>(&text).ok());
 
-    read.values.extend(fingerprint_value(hash.trim()));
+    read.unread |= value.is_none() || recorded.is_none();
+    read.values.extend(value);
+
+    let Some(recorded) = recorded else { continue };
 
     for dependency in recorded["deps"].as_array().into_iter().flatten() {
       match &dependency[3] {

@@ -441,6 +441,7 @@ fn reading_a_fingerprint_leaves_its_access_time_where_it_was() {
     UnitFingerprint {
       values: vec![value_of(9).to_string()],
       dependencies: vec![value_of(10).to_string()],
+      unread: false,
     }
   );
 

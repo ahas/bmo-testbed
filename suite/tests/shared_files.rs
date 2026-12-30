@@ -96,14 +96,18 @@ fn pruned(root: &Path) -> PrunePlan {
 
 // The enforcement down to nothing once the prune's rules have removed `gone`.
 fn emptied(root: &Path, gone: &[&Path], keepers: &Keepers, remove: bool) -> Enforcement {
+  enforced_to(0, root, gone, keepers, remove)
+}
+
+fn enforced_to(bytes: u64, root: &Path, gone: &[&Path], keepers: &Keepers, remove: bool) -> Enforcement {
   let held = directory_bytes(root) - gone.iter().map(|path| directory_bytes(path)).sum::<u64>();
   let setting = CeilingSetting {
-    bytes: 0,
+    bytes,
     named: true,
     deployments: None,
   };
 
-  CeilingPlan::of(root, gone, Ceiling::of(setting, held, 0, None), held, now(), &[])
+  CeilingPlan::of(root, gone, Ceiling::of(setting, held, u64::MAX / 2, None), held, now(), &[])
     .enforce(keepers, remove)
 }
 
@@ -176,4 +180,104 @@ fn the_links_the_prune_s_own_rules_remove_no_longer_keep_a_shared_unit() {
   let enforcement = emptied(&root, &gone, &Keepers::default(), false);
 
   assert_eq!(enforcement.rules[0].count, 1, "{enforcement:?}");
+}
+
+// A finished unit at the build root, numbered `value`, built from the units numbered `on`, last read at `at`.
+fn store_unit(store: &Path, value: u8, on: &[u8], at: i64) -> PathBuf {
+  let hash = format!("{value:016x}");
+  let dir = store.join(".fingerprint").join(format!("unit-{hash}"));
+  let recorded = format!("{value:02x}{}", "0".repeat(14));
+  let deps: Vec<String> = on.iter().map(|value| format!("[0,\"dep\",false,{value}]")).collect();
+  let json = format!("{{\"deps\":[{}]}}", deps.join(","));
+  let library = store.join("deps").join(format!("libunit-{hash}.rlib"));
+
+  write(&library, 64 * 1024, at);
+
+  for (name, text) in [("lib-unit", recorded), ("lib-unit.json", json)] {
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(name), text).unwrap();
+    date_as(&dir.join(name), at, at);
+  }
+
+  date_as(&dir, at, at);
+  library
+}
+
+#[test]
+fn a_unit_a_checkout_s_linked_one_is_built_from_stays_at_the_build_root_until_that_one_goes() {
+  let scratch = tempfile::tempdir().unwrap();
+  let root = scratch.path().join("build");
+  let store = root.join("debug");
+  let dependency = store_unit(&store, 1, &[], now() - 90 * HOUR_MS);
+  let user = store_unit(&store, 2, &[1], now() - HOUR_MS);
+  let checkout = root.join("checkouts").join("a-0123456789ab");
+  let profile = checkout.join("debug");
+
+  std::fs::set_permissions(&user, Permissions::from_mode(0o444)).unwrap();
+  own_part(&profile, now() - HOUR_MS);
+  std::fs::create_dir_all(profile.join("deps")).unwrap();
+  std::fs::hard_link(&user, library(&profile)).unwrap();
+  std::fs::write(checkout.join(CHECKOUT_RECORD_NAME), scratch.path().to_string_lossy().as_bytes()).unwrap();
+
+  let in_use = Keepers {
+    turns: [checkout.clone()].into(),
+    ..Keepers::default()
+  };
+  let held = emptied(&root, &[], &in_use, true);
+
+  assert_eq!(held.rules[0].count, 0, "{held:?}");
+  assert!(dependency.exists() && user.exists());
+
+  let dry = emptied(&root, &[], &Keepers::default(), false);
+  let run = emptied(&root, &[], &Keepers::default(), true);
+
+  assert_eq!(dry, run);
+  assert!(!dependency.exists() && !user.exists(), "{run:?}");
+}
+
+#[test]
+fn the_unit_built_from_another_goes_before_it_and_is_read_as_lately_for_both() {
+  let scratch = tempfile::tempdir().unwrap();
+  let root = scratch.path().join("build");
+  let store = root.join("debug");
+  let dependency = store_unit(&store, 1, &[], now() - 90 * HOUR_MS);
+  let user = store_unit(&store, 2, &[1], now() - 2 * HOUR_MS);
+  let other = store_unit(&store, 3, &[], now() - HOUR_MS);
+  let held = directory_bytes(&root);
+
+  // Just under two of the three alike units, so two go.
+  let dry = enforced_to(held / 3 * 2 - 1, &root, &[], &Keepers::default(), false);
+  let run = enforced_to(held / 3 * 2 - 1, &root, &[], &Keepers::default(), true);
+
+  assert_eq!(dry, run);
+  assert_eq!(run.rules[0].count, 2, "{run:?}");
+  assert!(!user.exists() && !dependency.exists() && other.exists());
+}
+
+#[test]
+fn a_unit_that_does_not_read_stays_at_the_build_root_with_what_it_is_built_from() {
+  let scratch = tempfile::tempdir().unwrap();
+  let root = scratch.path().join("build");
+  let store = root.join("debug");
+  let old = now() - 90 * HOUR_MS;
+  let under_broken_hash = store_unit(&store, 1, &[], old);
+  let broken_hash = store_unit(&store, 2, &[1], old);
+  let under_broken_record = store_unit(&store, 3, &[], old);
+  let broken_record = store_unit(&store, 4, &[3], old);
+  let other = store_unit(&store, 5, &[], old);
+  let fingerprint = |value: u8| store.join(".fingerprint").join(format!("unit-{value:016x}"));
+
+  std::fs::remove_file(fingerprint(2).join("lib-unit")).unwrap();
+  std::fs::write(fingerprint(4).join("lib-unit.json"), "{").unwrap();
+  std::fs::write(
+    fingerprint(4).join("shared-unit.json"),
+    format!("{{\"id\":\"b\",\"with\":{{\"{:016x}\":\"a\"}}}}", 3),
+  )
+  .unwrap();
+
+  let run = emptied(&root, &[], &Keepers::default(), true);
+
+  assert!(under_broken_hash.exists() && broken_hash.exists(), "{run:?}");
+  assert!(under_broken_record.exists() && broken_record.exists(), "{run:?}");
+  assert!(!other.exists(), "{run:?}");
 }

@@ -7,7 +7,8 @@
 //! running deployment builds in or a running program was built in. Where the machine sets the deployments'
 //! checkouts a ceiling of their own, the last two rules also run on until they hold no more than it. A rule of
 //! units leaves a unit sharing a file with a build directory outside it, and the shared units' rule runs again
-//! after each kind of checkout's two, taking what their emptying let go. What it may remove is read before the
+//! after each kind of checkout's two, taking what their emptying let go. That rule also leaves a unit one staying
+//! is built from, and reads a unit as lately as whatever is built from it. What it may remove is read before the
 //! prune removes anything, so a dry run orders it as the run does.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -22,10 +23,11 @@ use bmo_testbed_core::turn::{Env, Lane, leading_number, read_lane};
 
 use crate::crates::{close_built_at, is_deployment_checkout};
 use crate::prune::{
-  checkout_dirs, entries_of, is_cargo_lock, is_dir, name_of, processes, profile_dirs, remove_path,
-  unit_entries, used_at, walk_where,
+  UnitFingerprint, checkout_dirs, entries_of, is_cargo_lock, is_dir, name_of, processes, profile_dirs,
+  read_fingerprint, remove_path, unit_entries, used_at, walk_where,
 };
 use crate::shared_files::is_shared;
+use crate::shared_units::built_from_hashes;
 
 /// The variable naming the ceiling, in gigabytes of a thousand million bytes.
 pub const CEILING_VARIABLE: &str = "BMO_CARGO_TARGET_CEILING_GB";
@@ -264,8 +266,15 @@ enum ReadBy {
 /// One removal the enforcement may make.
 struct Candidate {
   paths: Vec<PathBuf>,
-  /// When anything in it was last read or changed, by the files [`ReadBy`] counts.
+  /// When anything in it was last read or changed, by the files [`ReadBy`] counts, or where its rule keeps what
+  /// is built from, when anything built from it last was.
   read: i64,
+  /// A unit's fingerprint directory.
+  fingerprint: Option<PathBuf>,
+  /// What its fingerprint names, where its rule keeps what is built from.
+  unit: UnitFingerprint,
+  /// How long the longest chain of units built on it is, so those go first among removals read alike.
+  rank: usize,
   /// The profile directories it stands in, whose build locks must be the prune's.
   profiles: Vec<PathBuf>,
   /// The directory a running deployment or program keeps it by.
@@ -299,6 +308,9 @@ impl Candidate {
     Self {
       paths,
       read,
+      fingerprint: None,
+      unit: UnitFingerprint::default(),
+      rank: 0,
       profiles,
       dir: dir.to_path_buf(),
       files,
@@ -361,6 +373,124 @@ impl Links {
   }
 }
 
+/// How many of the removals still standing are built from the unit of each fingerprint value.
+#[derive(Default)]
+struct BuiltOn(HashMap<String, usize>);
+
+impl BuiltOn {
+  // The values a removal's unit is built from, each once and none of its own.
+  fn values(candidate: &Candidate) -> HashSet<&String> {
+    let unit = &candidate.unit;
+
+    unit.dependencies.iter().filter(|value| !unit.values.contains(value)).collect()
+  }
+
+  fn of<'a>(candidates: impl IntoIterator<Item = &'a Candidate>) -> Self {
+    let mut built_on = Self::default();
+
+    for value in candidates.into_iter().flat_map(Self::values) {
+      *built_on.0.entry(value.clone()).or_default() += 1;
+    }
+
+    built_on
+  }
+
+  // Whether a removal's unit stays for this rule: one still standing is built from it, or it did not read.
+  fn holds(&self, candidate: &Candidate) -> bool {
+    let unit = &candidate.unit;
+
+    unit.unread || unit.values.iter().any(|value| self.0.get(value).is_some_and(|count| *count > 0))
+  }
+
+  fn take(&mut self, candidate: &Candidate) {
+    for value in Self::values(candidate) {
+      if let Some(count) = self.0.get_mut(value) {
+        *count = count.saturating_sub(1);
+      }
+    }
+  }
+}
+
+// A unit that did not read whole is built from what its version in the store names as well.
+fn stand_unread_on_their_versions(units: &mut [Candidate]) {
+  let mut values: HashMap<String, Vec<String>> = HashMap::new();
+
+  for unit in units.iter() {
+    if let Some(name) = unit.fingerprint.as_deref().and_then(Path::file_name)
+      && let Some((_, hash)) = name.to_string_lossy().rsplit_once('-')
+    {
+      values.entry(hash.to_owned()).or_default().extend(unit.unit.values.iter().cloned());
+    }
+  }
+
+  for unit in units.iter_mut().filter(|unit| unit.unit.unread) {
+    let Some(dir) = &unit.fingerprint else { continue };
+    let named = built_from_hashes(dir).into_iter().filter_map(|hash| values.get(&hash));
+
+    unit.unit.dependencies.extend(named.flatten().cloned());
+  }
+}
+
+// Each unit's fingerprint read, and each unit dated as lately as whatever is built from it and ranked after it.
+fn read_as_built_from(units: &mut [Candidate]) {
+  fn visit(at: usize, built_from: &[Vec<usize>], seen: &mut [bool], ordered: &mut Vec<usize>) {
+    if std::mem::replace(&mut seen[at], true) {
+      return;
+    }
+
+    for dependency in &built_from[at] {
+      visit(*dependency, built_from, seen, ordered);
+    }
+
+    ordered.push(at);
+  }
+
+  for unit in units.iter_mut() {
+    if let Some(dir) = &unit.fingerprint {
+      unit.unit = read_fingerprint(dir);
+    }
+  }
+
+  stand_unread_on_their_versions(units);
+
+  let mut by_value: HashMap<String, Vec<usize>> = HashMap::new();
+
+  for (at, unit) in units.iter().enumerate() {
+    for value in &unit.unit.values {
+      by_value.entry(value.clone()).or_default().push(at);
+    }
+  }
+
+  let built_from: Vec<Vec<usize>> = units
+    .iter()
+    .enumerate()
+    .map(|(at, unit)| {
+      BuiltOn::values(unit)
+        .into_iter()
+        .filter_map(|value| by_value.get(value))
+        .flatten()
+        .copied()
+        .filter(|dependency| *dependency != at)
+        .collect()
+    })
+    .collect();
+  let mut seen = vec![false; units.len()];
+  let mut ordered = Vec::new();
+
+  for at in 0..units.len() {
+    visit(at, &built_from, &mut seen, &mut ordered);
+  }
+
+  for at in ordered.into_iter().rev() {
+    let (read, rank) = (units[at].read, units[at].rank + 1);
+
+    for &dependency in &built_from[at] {
+      units[dependency].read = units[dependency].read.max(read);
+      units[dependency].rank = units[dependency].rank.max(rank);
+    }
+  }
+}
+
 /// One rule of the enforcement: the output it may remove, in no order, and how its line names it.
 trait Rule {
   /// How the prune's line names what it removes.
@@ -382,17 +512,25 @@ trait Rule {
 
 // Every unit in the profile directory that `gone` has not taken, `dir` keeping it.
 fn units_of(profile: &Path, dir: &Path, gone: &Gone, read_by: ReadBy) -> Vec<Candidate> {
-  let mut units: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+  let mut units: BTreeMap<String, (Vec<PathBuf>, Option<PathBuf>)> = BTreeMap::new();
 
   for found in unit_entries(profile) {
     if !gone.holds(&found.path) {
-      units.entry(found.hash).or_default().push(found.path);
+      let (paths, fingerprint) = units.entry(found.hash).or_default();
+
+      paths.push(found.path);
+      *fingerprint = fingerprint.take().or(found.fingerprint);
     }
   }
 
   units
     .into_values()
-    .map(|paths| Candidate::of(paths, vec![profile.to_path_buf()], dir, gone, read_by))
+    .map(|(paths, fingerprint)| {
+      let mut unit = Candidate::of(paths, vec![profile.to_path_buf()], dir, gone, read_by);
+
+      unit.fingerprint = fingerprint;
+      unit
+    })
     .collect()
 }
 
@@ -414,10 +552,13 @@ impl Rule for SharedUnits {
   }
 
   fn candidates(&self, root: &Path, gone: &Gone) -> Vec<Candidate> {
-    profile_dirs(root)
+    let mut units: Vec<Candidate> = profile_dirs(root)
       .iter()
       .flat_map(|profile| units_of(profile, profile, gone, ReadBy::EveryFile))
-      .collect()
+      .collect();
+
+    read_as_built_from(&mut units);
+    units
   }
 
   fn leaves_linked(&self) -> bool {
@@ -576,16 +717,22 @@ struct RulePlan {
   candidates: Vec<(Candidate, Option<String>)>,
   deployments: bool,
   leaves_linked: bool,
+  built_on: BuiltOn,
 }
 
 impl RulePlan {
   fn read(rule: &dyn Rule, deployments: bool, root: &Path, gone: &Gone) -> Self {
     let mut candidates = rule.candidates(root, gone);
 
-    candidates.sort_by(|one, other| one.read.cmp(&other.read).then_with(|| one.paths.cmp(&other.paths)));
+    candidates.sort_by(|one, other| {
+      (one.read, one.rank)
+        .cmp(&(other.read, other.rank))
+        .then_with(|| one.paths.cmp(&other.paths))
+    });
 
     Self {
       words: rule.words(),
+      built_on: BuiltOn::of(&candidates),
       candidates: candidates
         .into_iter()
         .map(|candidate| {
@@ -699,8 +846,9 @@ impl CeilingPlan {
 
   /// The ceiling enforced: while the directory holds more than its ceiling, each rule's removals made in its
   /// order, the next rule beginning only where the one before leaves it over, passing over a removal `keepers`
-  /// keep, that frees nothing or, by a rule of units, that shares a file with what stays; the shared units' rule run
-  /// again after each kind of checkout's two; the deployments' checkouts' two rules last, running on while those hold more than
+  /// keep, that frees nothing, that by a rule of units shares a file with what stays, or that by the shared
+  /// units' rule a unit staying is built from; the shared units' rule run again after each kind of checkout's
+  /// two; the deployments' checkouts' two rules last, running on while those hold more than
   /// their own ceiling where the machine sets one. Where `remove` does not hold, nothing is removed and what would
   /// be is counted.
   pub fn enforce(self, keepers: &Keepers, remove: bool) -> Enforcement {
@@ -787,9 +935,16 @@ impl Enforcing<'_> {
       bytes: 0,
       names: Vec::new(),
     };
-    let (deployments, leaves_linked) = (rule.deployments, rule.leaves_linked);
+    let RulePlan {
+      candidates,
+      deployments,
+      leaves_linked,
+      built_on,
+      ..
+    } = rule;
+    let (deployments, leaves_linked) = (*deployments, *leaves_linked);
 
-    rule.candidates.retain(|(candidate, name)| {
+    candidates.retain(|(candidate, name)| {
       if self.is_under(deployments) {
         return true;
       }
@@ -803,7 +958,10 @@ impl Enforcing<'_> {
 
       let frees = self.links.frees(&candidate.files);
 
-      if frees == 0 || (leaves_linked && self.links.linked_elsewhere(&candidate.files)) {
+      if frees == 0
+        || built_on.holds(candidate)
+        || (leaves_linked && self.links.linked_elsewhere(&candidate.files))
+      {
         return true;
       }
 
@@ -814,6 +972,7 @@ impl Enforcing<'_> {
       }
 
       self.links.take(&candidate.files);
+      built_on.take(candidate);
       self.after = self.after.saturating_sub(frees);
 
       if deployments {
