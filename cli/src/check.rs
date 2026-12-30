@@ -28,12 +28,12 @@ use bmo_testbed_core::witness::{
   LongSeen, Marked, RunBegun, RunEnded, RunVerdict, RunWitness, StepSeen, TELL_VARIABLE, marker_line,
 };
 use bmo_testbed_record::{Record, say_unwritten};
+use bmo_testbed_suite::built;
 use bmo_testbed_suite::check::{
   CheckAsk, CheckPlan, DATABASE_VARIABLE, PassedGround, SetAsking, SetMember, Step, StepTime, default_log,
   default_set_log, default_since, passed_ground, plan, plan_over, run_check_saying, run_set, run_standing,
   run_step, run_step_apart,
 };
-use bmo_testbed_suite::built;
 use bmo_testbed_suite::consumers::Changed;
 use bmo_testbed_suite::crates::missing_programs;
 use bmo_testbed_suite::own_binary::running_testbed;
