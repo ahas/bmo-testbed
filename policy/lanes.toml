@@ -57,7 +57,9 @@ hung_process_chars = 200
 placed_lock_seconds = 300
 # How often a command run on the placed machine over `ssh` asks the connection to answer, and how many asks in a
 # row may go unanswered before `ssh` ends it as broken: a connection that died under a silent command is found
-# within two minutes and the run passes on (docs/boundary.md, 「The placed machine」).
+# within two minutes and the run passes on (docs/boundary.md, 「The placed machine」). The input a tied run is
+# held by says at the same pace that its caller still waits, and the far side counts a caller silent for as many
+# as gone (「`placed`」).
 alive_seconds = 30
 alive_misses = 4
 placed_standing_seconds = 60
@@ -416,6 +418,8 @@ stays_caller = "testbed: BMO_TESTBED_PLACED is set, so this runs here; without i
 turn_came = "testbed: placed run's turn came"
 # Written on the input of a `placed --go` run by the machine that placed it: the seat it holds is to be used.
 go = "testbed: placed run go"
+# Written on the input of a tied `placed` run as it is waited for, at once and every `alive_seconds` after.
+alive = "testbed: placed run still wanted"
 # A run waiting here that was sent to a placed machine too and did not go: its far side ended before its turn
 # there came, or its bench there could not be made ready, {said} why.
 stayed = "testbed: the run did not start on {machine}, so it waits here"

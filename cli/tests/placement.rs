@@ -41,8 +41,8 @@ use axum::routing::{get, post};
 use bmo_testbed_cli::cargo::{placed_disk, prune_machines, prune_placed, watch_placed};
 use bmo_testbed_cli::deploy::{PlacedGate, PlacedGates, SuiteGate, brings_testbed};
 use bmo_testbed_cli::placement::{
-  BenchFor, CACHE_MISSING_DIR, LetGo, MOVE_PACE_VARIABLE, MachinePlacement, MachineSettings, MachineState,
-  Ordered, PlacedMachines, PlacementSettings, PlacementState, ReadyBench, ReleaseFailure,
+  BenchFor, CACHE_MISSING_DIR, GAP_VARIABLE, LetGo, MOVE_PACE_VARIABLE, MachinePlacement, MachineSettings,
+  MachineState, Ordered, PlacedMachines, PlacementSettings, PlacementState, ReadyBench, ReleaseFailure,
   STANDING_VARIABLE, reachable_remote,
 };
 use bmo_testbed_core::declaration::{Declaration, Repository};

@@ -132,9 +132,13 @@ bmo-testbed placed [--setup] [--tied [--go]] [--database] [--checkout <path>…]
   process below this verb, every process carrying its mark and every process below any of those, sent TERM and
   then KILL past the silence grace, a script that takes the TERM and goes on included. The verb does the same
   before it ends by any other way, so a tied run that ended leaves nothing running. The placing machine always ties its
-  runs and holds the input open, writing nothing to it but the go of `--go`, until the run ends; so
-  whatever ends the caller there, even a KILL that leaves its `ssh` standing, the input ends with it and nothing it started stays running
-  here holding a seat.
+  runs and holds the input open until the run ends; so whatever ends the caller there, even a KILL that
+  leaves its `ssh` standing, the input ends with it and nothing it started stays running here holding a
+  seat. While it waits on a run's end it writes the line `testbed: placed run still wanted` there, at once
+  and every `alive_seconds` of the lanes policy after. Once that line has arrived, a caller from which no
+  further one arrives for `alive_seconds` times `alive_misses` counts as gone, as at the input's end, so a
+  connection that dies without the input ending holds nothing here; an input that never carried the line is
+  not timed. Every other line but the go is ignored.
 - **`--go` holds the command's seat until the caller says so.** The command's turn says it came as for any
   placed run, then keeps its seat and starts nothing until the line `testbed: placed run go` arrives on this
   verb's standard input; the turns the run takes after that wait for nothing, and a turn the setup takes
@@ -1327,6 +1331,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_TOKEN` | `serve`, `mcp` | The HTTP service's bearer token |
 | `BMO_TESTBED_SERVICE` | `mcp` | The HTTP service's address the reading tools call |
 | `BMO_TESTBED_PLACEMENT` | `run`, `suite`, `deploy` | The placement endpoint, over the settings and the declaration. Set empty for `deploy`, the testbed's deployment leaves every placed machine's testbed as it stands (`docs/deploy.md`, 「Where a deployment runs」) |
+| `BMO_TESTBED_PLACED_GAP_MS` | `placed` | How long a tied run's caller may be silent, once it has said it still waits, before it counts as gone, in milliseconds, over the lane policy's; anything that is not a positive whole number means the policy's |
 | `BMO_TESTBED_PLACED_STANDING_MS` | every placed run, `placed` | How often a placed run whose output has not come back says it still runs there, and how often the `placed` verb says its command still works while none of its output passes, in milliseconds, over the lane policy's; anything that is not a positive whole number means the policy's |
 | `BMO_TESTBED_PLACED_PAUSE_MS` | every command a run or a deployment runs on a placed machine, `status` | The pause between the tries of a command whose connection is refused or breaks, in milliseconds, over each of the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_PLACED_ASK_MS` | every run that may be placed, `status` | How long a question of a placed machine is given, in milliseconds, over the lane policy's `ask_seconds`; anything that is not a whole number means the policy's |

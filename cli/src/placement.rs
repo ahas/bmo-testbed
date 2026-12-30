@@ -1631,11 +1631,28 @@ pub const STANDING_VARIABLE: &str = "BMO_TESTBED_PLACED_STANDING_MS";
 /// output has not come back, and the `placed` verb there, of a command that works without writing.
 /// `placed_standing_seconds`, or the milliseconds `BMO_TESTBED_PLACED_STANDING_MS` names.
 pub fn standing_every() -> Duration {
-  std::env::var(STANDING_VARIABLE)
+  given_milliseconds(STANDING_VARIABLE)
+    .unwrap_or_else(|| Duration::from_secs(LANES.numbers.placed_standing_seconds))
+}
+
+/// The variable naming how long a tied `placed` run waits for its caller's next word, in milliseconds, over the
+/// lanes policy's; a test sets it short.
+pub const GAP_VARIABLE: &str = "BMO_TESTBED_PLACED_GAP_MS";
+
+/// How long a tied run's caller, once it has said it still waits, may be silent before it counts as gone:
+/// `alive_misses` of `alive_seconds`, or the milliseconds `BMO_TESTBED_PLACED_GAP_MS` names.
+pub fn caller_gap() -> Duration {
+  given_milliseconds(GAP_VARIABLE).unwrap_or_else(|| {
+    Duration::from_secs(LANES.numbers.alive_seconds.saturating_mul(LANES.numbers.alive_misses))
+  })
+}
+
+fn given_milliseconds(variable: &str) -> Option<Duration> {
+  std::env::var(variable)
     .ok()
     .and_then(|given| given.parse::<u64>().ok())
     .filter(|ms| *ms > 0)
-    .map_or_else(|| Duration::from_secs(LANES.numbers.placed_standing_seconds), Duration::from_millis)
+    .map(Duration::from_millis)
 }
 
 // `work`, a run placed on `machine`, done while a line says it still runs there at the end of every

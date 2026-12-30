@@ -256,6 +256,7 @@ pub struct PlacedWords {
   pub stays_caller: String,
   pub turn_came: String,
   pub go: String,
+  pub alive: String,
   pub bench_busy: String,
   pub consumer_toolchain: String,
   pub stayed: String,

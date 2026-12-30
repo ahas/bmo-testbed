@@ -1,6 +1,6 @@
 //! The tie to a run held elsewhere: its standard input, at whose end the `placed` verb there ends everything
-//! below it, never written but for the line telling a run held for this side's say to go (docs/boundary.md,
-//! 「`placed`」).
+//! below it, written with the line saying this side still waits and the one telling a run held for this side's
+//! say to go (docs/boundary.md, 「`placed`」).
 
 use std::io::{self, Write as _};
 use std::process::{Child, ChildStdin, ExitStatus};
@@ -155,10 +155,18 @@ pub(super) fn waited_moving(
   going: &dyn Fn(),
 ) -> io::Result<ExitStatus> {
   let mut tie = child.stdin.take();
+  let every = Duration::from_secs(LANES.numbers.alive_seconds);
+  let mut last_said = None::<Instant>;
 
   while !stop.raised() {
     if let Some(status) = child.try_wait()? {
       return Ok(status);
+    }
+
+    if last_said.is_none_or(|at| at.elapsed() >= every) {
+      // A tie that refuses has nobody at its other end, which the child's own end says.
+      let _ = tie.as_mut().map(|tie| writeln!(tie, "{}", LANES.placed.alive));
+      last_said = Some(Instant::now());
     }
 
     if moving.is_some_and(|moving| !moving.moved(&mut tie, going)) {

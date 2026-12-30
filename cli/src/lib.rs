@@ -45,11 +45,13 @@ pub mod wait;
 pub mod words;
 
 use std::ffi::OsString;
-use std::io::Write as _;
+use std::io::{BufRead as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use bmo_testbed_core::close_line::close_line_path;
 use bmo_testbed_core::declaration::Repository;
@@ -232,20 +234,28 @@ fn go_file(data_root: &Path) -> PathBuf {
   file
 }
 
-// Reads standard input to the line saying go and makes `file`; nothing where the input ends first.
-fn hear_go(input: &mut impl std::io::BufRead, file: &Path) -> std::io::Result<()> {
-  let mut line = String::new();
+// Hears a tied run's caller until it is gone: its lines end, or it said it still waits and then not again within
+// `gap`. `go` is made at the line saying go.
+fn hear_caller(lines: &Receiver<Vec<u8>>, mut go: Option<PathBuf>, gap: Duration) -> std::io::Result<()> {
+  let mut until = None::<Instant>;
 
-  while input.read_line(&mut line)? > 0 {
-    if line.strip_suffix('\n') == Some(LANES.placed.go.as_str()) {
+  loop {
+    let line = match until {
+      Some(until) => lines.recv_timeout(until.saturating_duration_since(Instant::now())).ok(),
+      None => lines.recv().ok(),
+    };
+    let Some(line) = line else {
+      return Ok(());
+    };
+
+    if line == LANES.placed.alive.as_bytes() {
+      until = Instant::now().checked_add(gap);
+    } else if line == LANES.placed.go.as_bytes()
+      && let Some(file) = go.take()
+    {
       std::fs::File::create(file)?;
-      break;
     }
-
-    line.clear();
   }
-
-  Ok(())
 }
 
 // Held by whichever is ending the tied run, so its input's end and the run's own never do at once.
@@ -266,33 +276,36 @@ impl Drop for EndedWhole {
   }
 }
 
-// Set once standard input ends: the tied run is ended then, and again each second after, so nothing started in
+// Set once the caller is gone: the tied run is ended then, and again each second after, so nothing started in
 // the meantime outlives the caller either.
 fn tie_to_caller(go: Option<PathBuf>, tied: Option<TiedMark>) -> Arc<AtomicBool> {
   let gone = Arc::new(AtomicBool::new(false));
   let set = Arc::clone(&gone);
+  let (heard, lines) = mpsc::channel();
 
+  // Read apart from the hearing, which a silent input would otherwise hold.
   std::thread::spawn(move || {
     // An input that cannot be read is one the caller no longer holds, as an ended one is.
-    let mut input = std::io::stdin().lock();
-
-    match go.map_or(Ok(()), |file| hear_go(&mut input, &file)) {
-      Ok(()) => {
-        let _ = std::io::copy(&mut input, &mut std::io::sink());
+    for line in std::io::stdin().lock().split(b'\n').map_while(Result::ok) {
+      if heard.send(line).is_err() {
+        break;
       }
+    }
+  });
+  std::thread::spawn(move || {
+    // Nothing is written for a silent caller: the stream may be full, and the run is still to be ended.
+    if let Err(why) = hear_caller(&lines, go, placement::caller_gap()) {
       // A go that cannot be handed on would hold the seat for ever. The stream may have nobody reading it, which
       // must not end this thread before it ends the run.
-      Err(why) => {
-        let line = fill_marks(&LANES.placed.go_unheard, &[("why", &why.to_string())]);
-        let _ = writeln!(std::io::stderr(), "{line}");
-      }
+      let line = fill_marks(&LANES.placed.go_unheard, &[("why", &why.to_string())]);
+      let _ = writeln!(std::io::stderr(), "{line}");
     }
 
     set.store(true, Ordering::SeqCst);
 
     loop {
       end_tied_run(tied.as_ref());
-      std::thread::sleep(std::time::Duration::from_secs(1));
+      std::thread::sleep(Duration::from_secs(1));
     }
   });
 

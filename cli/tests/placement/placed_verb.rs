@@ -403,6 +403,88 @@ fn a_tied_placed_run_leaves_nothing_of_a_script_that_takes_the_term_and_goes_on(
   assert_eq!(seats_held, 0);
 }
 
+#[test]
+fn a_tied_placed_run_ends_once_its_caller_says_no_more_that_it_waits() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let left = dir.join("left");
+  let line = format!("sleep 600 & echo $! > {0}.part && mv {0}.part {0}; wait", left.display());
+
+  checkout(&repo, "testbed = 0\n");
+
+  let mut child = testbed(&repo, &dir, &["placed", "--tied", "--", "sh", "-c", &line])
+    .env(GAP_VARIABLE, "2000")
+    .stdin(Stdio::piped())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn()
+    .expect("the binary starts");
+
+  until("the script runs", || left.exists(), Duration::from_secs(30));
+
+  let pid: i64 = std::fs::read_to_string(&left).unwrap().trim().parse().unwrap();
+
+  // Said for longer than the gap in all, each time well within it.
+  for _ in 0..5 {
+    writeln!(child.stdin.as_mut().unwrap(), "{}", LANES.placed.alive).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+  }
+
+  assert!(child.try_wait().unwrap().is_none(), "a caller still heard keeps its run");
+
+  // The input stays open and silent.
+  let status = ended(&mut child);
+
+  assert!(!status.success(), "{status:?}");
+  assert!(!process_alive(pid), "the script outlived the run");
+}
+
+// A caller that never says it still waits is not timed, so one of an older release keeps its run.
+#[test]
+fn a_tied_placed_run_never_told_its_caller_waits_is_not_timed() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let mut child = testbed(&repo, &dir, &["placed", "--tied", "--go", "--", "sh", "-c", "sleep 2; exit 7"])
+    .env(GAP_VARIABLE, "200")
+    .stdin(Stdio::piped())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn()
+    .expect("the binary starts");
+
+  writeln!(child.stdin.as_mut().unwrap(), "{}", LANES.placed.go).unwrap();
+
+  assert_eq!(ended(&mut child).code(), Some(7));
+}
+
+#[test]
+fn a_placed_run_s_tie_says_its_caller_waits() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let ssh = dir.join("ssh");
+  let heard = dir.join("heard");
+  // The first line of the tie is taken before the far side starts; bounded, so a silent tie fails the test.
+  let taking = format!(
+    "case \"$*\" in *' placed --tied'*) timeout 20 head -n 1 >> {} ;; esac\nexec sh -c",
+    heard.display()
+  );
+
+  install(&SSH.replace("exec sh -c", &taking), &ssh);
+  settle(&dir, &ssh, "stand");
+  checkout(&repo, "testbed = 0\n");
+
+  let done = on_machine(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", "exit 0"]);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(std::fs::read_to_string(&heard).unwrap(), format!("{}\n", LANES.placed.alive));
+}
+
 // "a command that computes without a word is working", and "what the `placed` verb hears without a byte passing
 // it says over the connection": a command writing nothing, whose process under it spins past the declared limit of
 // a second until the line saying it still works has counted past that limit, ends on its own code.
@@ -645,7 +727,8 @@ fn racing(dir: &Path) -> (MachinePlacement, ReadyBench, PathBuf) {
       "exec sh -c",
       &format!(
         "unset BMO_TESTBED_HELD BMO_TESTBED_PLACED BMO_TESTBED_SCOPE BMO_TESTBED_FRONT BMO_TESTBED_NEXT \
-         BMO_TESTBED_TIMES BMO_TESTBED_GO BMO_TESTBED_TIED CLAUDE_PID\n\
+         BMO_TESTBED_TIMES BMO_TESTBED_GO BMO_TESTBED_TIED BMO_TESTBED_PLACED_GAP_MS \
+         CLAUDE_PID\n\
          export BMO_TESTBED_LOCK={0}/testbed.lock BMO_DATA_DIR={0} XDG_RUNTIME_DIR={0} BMO_TESTBED_SEATS=1 \
          BMO_TESTBED_SEAT_FREE_GB=0\nexec sh -c",
         far.display()
