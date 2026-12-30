@@ -985,8 +985,9 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     why: None,
   };
   // The wait goes on until the turn comes; only a gone harness or a gone `placed` ends it, since nobody is left
-  // to run what it waits for. The notice says where the waiter stands now and again, and each time it is said a holder that has
-  // kept its seat past what this machine's lane settings allow is ended, so no run long gone keeps the line.
+  // to run what it waits for. The notice says where the waiter stands now and again, and each time it is said a
+  // holder that has kept its seat past what this machine's lane settings allow is ended, so no run long gone
+  // keeps the line.
   let hold = crate::lane_settings::LaneSettings::named(env).hold_ms();
   // What the gate last answered; it is asked only where a seat is free and nobody ahead keeps this waiter back.
   let verdict = Cell::new(Verdict::default());
