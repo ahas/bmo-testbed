@@ -44,7 +44,9 @@ use bmo_testbed_suite::quick::shared_versions::{
   SET_SHARED_VARIABLE, moves_shared_versions, shared_versions_report,
 };
 use bmo_testbed_suite::quick::tailored::{Line as TailoredLine, added_tailored, tailored_report};
-use bmo_testbed_suite::quick::{Checked, enabled_checks, language_check_whole, quick_check};
+use bmo_testbed_suite::quick::{
+  Checked, enabled_checks, function_length_check, language_check_whole, quick_check,
+};
 use bmo_testbed_suite::setup::{Ready, Readying, ready_checkout, run_setup_line, setup_lines};
 use bmo_testbed_suite::static_check::{
   CheckStep, OwnPackages, TimedRun, cargo_format, cargo_lint, check_steps, deploying_steps,
@@ -101,7 +103,7 @@ pub fn check(args: CheckArgs) -> u8 {
         );
       }
 
-      let refused = quick_refusal(&repo, &env, false);
+      let refused = quick_refusal(&repo, &env, &since, args.json, false);
       // A change the quick checks refuse is checked here: sending it elsewhere would only delay the answer.
       let placed = refused
         .is_none()
@@ -126,9 +128,10 @@ fn tell_added(changes: &[Change<'_>], json: bool, env: &Env) {
     .for_each(|line| say_line(line, json));
 }
 
-// What the quick checks say where they find a fault, read before anything else of a change check is done;
-// `language` takes the language check in, declared or not.
-fn quick_refusal(repo: &Repository, env: &Env, language: bool) -> Option<String> {
+// What the quick checks and the function-length check of the change since `since` say where they find a fault,
+// read before anything else of a change check is done; `language` takes the language check in, declared or
+// not. Where they pass, their notices are said here, by the call the job made.
+fn quick_refusal(repo: &Repository, env: &Env, since: &str, json: bool, language: bool) -> Option<String> {
   let part = CheckPart::Quick {
     all: false,
     since: None,
@@ -136,8 +139,21 @@ fn quick_refusal(repo: &Repository, env: &Env, language: bool) -> Option<String>
   };
 
   let said = checked_part(part, repo, env, &called_from());
+  let lengths = function_length_check(repo, since);
 
-  (said.code != 0).then(|| said.out.join("\n"))
+  if said.code != 0 || lengths.faulted {
+    return Some([said.out, lengths.lines].concat().join("\n"));
+  }
+
+  if env.get(PLACED_VARIABLE).is_none_or(|value| value.is_empty()) {
+    lengths
+      .lines
+      .iter()
+      .filter(|line| line.starts_with("notice: "))
+      .for_each(|line| say_line(line, json));
+  }
+
+  None
 }
 
 // The change check placed whole where the machine's placement sends it elsewhere (docs/testbed.md, 「A run on
@@ -453,7 +469,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
   let mut refused = Vec::new();
 
   for (repo, since) in read {
-    match quick_refusal(&repo, &quick_env, true) {
+    match quick_refusal(&repo, &quick_env, &since, json, true) {
       Some(said) => {
         refusals.push(said);
         refused.push((repo, since));
@@ -1029,15 +1045,19 @@ fn step_hands(placeable: bool, moves: bool) -> impl Fn(&Path, &Step, &Stop) -> T
 }
 
 // The close's pre-check (docs/checks.md, 「The close's pre-check: `check quick --all`」): every enabled
-// quick check and the language check over the whole tree, then the Cargo workspace's own formatting and
-// lints — no declared steps, no tests, and the changed-paths filter nowhere: the whole branch stands
-// judged whichever base its caller named. 1 where anything failed.
-fn quick_all(repo: &Repository, env: &Env) -> Said {
+// quick check and the language check over the whole tree, the function-length check of the change since the
+// base, then the Cargo workspace's own formatting and lints — no declared steps and no tests, and the
+// changed-paths filter nowhere else: the whole branch stands judged. 1 where anything failed.
+fn quick_all(repo: &Repository, env: &Env, since: Option<&str>) -> Said {
   let mut checks = enabled_checks(repo, env);
 
   if !repo.declaration.check.quick.contains(&QuickCheck::Language) {
     checks.push(language_check_whole(repo, env));
   }
+
+  let since = since.map_or_else(|| default_since(repo), str::to_owned);
+
+  checks.push(function_length_check(repo, &since));
 
   let mut answer = printed(&checks);
 
@@ -1307,7 +1327,7 @@ pub fn checked_part(part: CheckPart, repo: &Repository, env: &Env, base: &Path) 
 
       return printed(&checks);
     }
-    CheckPart::Quick { .. } => return quick_all(repo, env),
+    CheckPart::Quick { since, .. } => return quick_all(repo, env, since.as_deref()),
     CheckPart::Copies { json, .. } => return measured(env, *json),
     CheckPart::Tailored { json, .. } => return listed(repo, *json),
     CheckPart::Static {

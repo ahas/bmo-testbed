@@ -725,8 +725,9 @@ bmo-testbed check language [--kinds] [--settle] [<prefix>]
 bmo-testbed check dashes <file…> [--write]
 ```
 
-- With no part named, the change check (`docs/checks.md`, 「The change check」): the quick checks are read
-  before any placement, setup or consumer build, and a fault they find, or a failed step that reads the tree
+- With no part named, the change check (`docs/checks.md`, 「The change check」): the quick checks and the
+  change's `function-length` check (`docs/checks.md`, 「`function-length`」), which `check quick --all` also
+  runs over the change since its `--since`, are read before any placement, setup or consumer build, and a fault they find, or a failed step that reads the tree
   alone, starts no step that runs part of the tree. It exits 1 where any step
   failed, 2 where the change could not be read, and 75 where the checkout's setup, run first where
   the checkout is not ready (`docs/checks.md`, 「The checkout's setup」), failed or changed what git does not
@@ -811,10 +812,10 @@ bmo-testbed check dashes <file…> [--write]
   machine」).
 - **`check quick --all`** is the close's pre-check (`docs/checks.md`, 「The close's pre-check:
   `check quick --all`): every enabled quick check, the language check whether or not the declaration
-  enables it, and the Cargo workspace's own formatting and lints, over the whole branch and with the
-  changed-paths filter ignored; no declared step and no test. `--since` names the branch's base; the
-  checks run whole and the range narrows nothing. It exits 1 where anything failed; plain `quick` is
-  unchanged.
+  enables it, `function-length`, and the Cargo workspace's own formatting and lints, over the whole branch
+  and with the changed-paths filter ignored; no declared step and no test. `--since` names the branch's
+  base, by default its merge base with the declared main, and `function-length` alone judges the change
+  since it. It exits 1 where anything failed; plain `quick` does not run `function-length`.
 - With a part named, that quick check alone, or for `quick` every enabled one, `artifact`, which every
   declaration with `[artifact]` owes, and `empty-line`, which every repository standing on `bmo-ui` owes
   (`docs/checks.md`, 「The quick checks」). `language --settle`

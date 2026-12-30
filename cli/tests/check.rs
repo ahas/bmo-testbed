@@ -1233,3 +1233,49 @@ fn a_step_with_no_fence_runs_ahead_of_the_check_for_the_memory_killer() {
   assert_eq!(read(&repo.join("step")), "1000\n");
   assert_eq!(read(&repo.join("above")), read(std::path::Path::new("/proc/self/oom_score_adj")));
 }
+
+// A Rust function of `lines` counted lines.
+fn long_function(name: &str, lines: usize) -> String {
+  let body: String = (0..lines - 2).map(|at| format!("  let v{at} = {at};\n")).collect();
+
+  format!("fn {name}() {{\n{body}}}\n")
+}
+
+#[test]
+fn a_function_added_past_the_limit_fails_the_check_and_the_pre_check_and_no_static_check() {
+  let dir = tempfile::tempdir().unwrap();
+  let repo = dir.path().join("repo");
+
+  checkout(&repo, "testbed = 0\n");
+  std::fs::write(repo.join("stood.rs"), long_function("stood", 160)).unwrap();
+  git(&repo, &["add", "-A"]);
+  git(&repo, &["commit", "-qm", "stood"]);
+
+  let run = |given: &[&str]| ran(&mut testbed(&repo, &dir.path().join("data"), given));
+  let passed = run(&["check", "quick", "--all", "--since", "HEAD"]);
+
+  assert_eq!(passed.code, 0, "{} {}", passed.out, passed.err);
+
+  std::fs::write(repo.join("added.rs"), long_function("added", 151)).unwrap();
+
+  for given in [
+    &["check"][..],
+    &["check", "--checkout", "."],
+    &["check", "quick", "--all", "--since", "HEAD"],
+  ] {
+    let refused = run(given);
+
+    assert_eq!(refused.code, 1, "{given:?}: {} {}", refused.out, refused.err);
+    assert!(
+      refused.out.contains("added.rs:1: added holds 151 lines"),
+      "{given:?}: {} {}",
+      refused.out,
+      refused.err
+    );
+    assert!(!refused.out.contains("stood holds"), "{given:?}: {}", refused.out);
+  }
+
+  let gate = run(&["check", "static", "--since", "HEAD"]);
+
+  assert_eq!(gate.code, 0, "{} {}", gate.out, gate.err);
+}

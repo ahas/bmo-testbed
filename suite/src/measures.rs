@@ -37,7 +37,7 @@ pub(crate) fn marked_generated(bytes: &[u8]) -> bool {
 }
 
 // What git printed, byte for byte.
-fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
   let done = Command::new("git")
     .args(args)
     .current_dir(root)
@@ -75,6 +75,14 @@ fn lines_at(root: &Path, since: &str, path: &str) -> Result<usize, String> {
   Ok(line_count(&git_bytes(root, &["show", &format!("{since}:{path}")])?))
 }
 
+// Whether a path holds somebody else's words or code, which no measure reads: recorded input, a vendored folder
+// or a submodule.
+pub(crate) fn left_out_path(path: &str, submodules: &[String]) -> bool {
+  is_recorded(path)
+    || MEASURES.left_out.vendored_folders.iter().any(|folder| under(path, folder))
+    || submodules.iter().any(|sub| Path::new(path).starts_with(sub))
+}
+
 /// The code files among `changed` that hold more lines than the measure and more than they did at `since`,
 /// the longest first; none where `since` is no commit this checkout's history holds, since nothing says
 /// then what the change grew.
@@ -83,16 +91,10 @@ pub fn grown_files(root: &Path, since: &str, changed: &[String]) -> Result<Vec<G
     return Ok(Vec::new());
   }
 
-  let left_out = &MEASURES.left_out;
   let submodules = submodule_paths(root);
   let long: Vec<(&String, usize)> = changed
     .iter()
-    .filter(|path| {
-      is_code(path)
-        && !is_recorded(path)
-        && !left_out.vendored_folders.iter().any(|folder| under(path, folder))
-        && !submodules.iter().any(|sub| Path::new(path).starts_with(sub))
-    })
+    .filter(|path| is_code(path) && !left_out_path(path, &submodules))
     .filter_map(|path| {
       let bytes = std::fs::read(root.join(path)).ok()?;
       let lines = line_count(&bytes);

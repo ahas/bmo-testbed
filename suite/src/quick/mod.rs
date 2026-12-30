@@ -20,6 +20,7 @@ pub mod dashes;
 pub mod dependencies;
 pub mod empty_line;
 pub mod files;
+pub mod function_length;
 pub mod functions;
 pub mod language;
 pub mod layout;
@@ -323,6 +324,21 @@ fn empty_line_check(repo: &Repository) -> Option<Checked> {
   };
 
   Some(Checked::of(&words.name, &faults, &clean))
+}
+
+/// The functions the change since `since` added or grew past the limit of their length, and a `notice:` line for
+/// what it could not read. The change check and the close's pre-check alone owe it, for every repository.
+pub fn function_length_check(repo: &Repository, since: &str) -> Checked {
+  let words = &QUICK_CHECKS.function_length;
+  let clean = fill_marks(&words.clean, &[("limit", &words.limit.to_string())]);
+  let (faults, notices) = match function_length::judge(&repo.root, since) {
+    Ok(judged) => (judged.faults, judged.notices),
+    Err(why) => (vec![why], Vec::new()),
+  };
+  let mut checked = Checked::of(&words.name, &faults, &clean);
+
+  checked.lines.extend(notices);
+  checked
 }
 
 /// Every quick check the declaration enables, in the order it names them, then the `artifact` check where it

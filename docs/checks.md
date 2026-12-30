@@ -467,6 +467,35 @@
 - **`quick` runs every enabled one, and `artifact` and `empty-line` where they are owed,** and prints a
   line for each, ending non-zero where any failed.
 
+### `function-length`
+
+The one check that judges a change rather than the tree. Every repository owes it and no declaration names
+it: the change check and the close's pre-check run it, `check quick` and `check static` do not, so a
+deployment's gate and the whole suite never fail on a function already on main.
+
+- **A function fails** where the change adds it with more than 150 counted lines, or grows it past that. One
+  that stood longer at the base and is no longer now passes. Each fault names the file, the line, the
+  function and its counted lines, with those it had before.
+- **The lines counted** run from the first line of the signature to the closing line, attributes, decorators
+  and doc comments before it left out. Blank lines and lines holding only a comment do not count, a Python
+  docstring among the comments; a line of code with a comment after it does. Lines a formatter wrapped count.
+- **A function is** a function, method, constructor or accessor, each arm of a `macro_rules!` macro, and, in
+  TypeScript and JavaScript, a function value bound to a name or passed to a call. One inside another counts
+  in the outer one, and only the outermost is measured. A test is held to the same limit; the callback of a
+  test group (`describe`) is none, and each function in it is measured by itself.
+- **The languages read** are Rust, TypeScript and JavaScript, the scripts of a Vue screen and an HTML page,
+  Python, shell, PowerShell, Swift and SQL's `CREATE FUNCTION` and `PROCEDURE`.
+- **The files left out** are generated ones (a mark among the first five lines), those under `vendor`,
+  `vendored`, `third_party`, `fixtures/` or `node_modules/`, and a submodule's.
+- **The length before** is that of the longest function of the same name in the same file at the base; else
+  that of a function gone from the change's files whose counted lines the new one shares more than half of,
+  counted from both sides, so a renamed or moved function is not new. Else the function is new. A function
+  moved in from another repository has no base here and counts as new.
+- **A file its parser cannot read** is named on a `notice:` line and fails nothing; one syntax error leaves
+  the whole file unread. A base the checkout's history does not hold judges nothing and is said the same way.
+- **What it cannot see:** C++, C#, Kotlin, Lua and other languages not named above, a function written inside
+  a macro invocation, a Rust or Swift closure bound outside a function, and a Python `lambda`.
+
 ## Code repeated across repositories
 
 - **A change is told the copies it adds.** `check` says one line opening `notice: ` for each run of lines a
@@ -509,16 +538,15 @@
 ## The close's pre-check: `check quick --all`
 
 - **One call answers for the whole branch before a close:** `check quick --all`. It runs the enabled
-  quick checks, `artifact` and `empty-line` where they are owed, the language check, and the Cargo
-  workspace's own formatting and lints, and runs no declared step and no test.
+  quick checks, `artifact` and `empty-line` where they are owed, the language check, `function-length`,
+  and the Cargo workspace's own formatting and lints, and runs no declared step and no test.
 - **The changed-paths filter is ignored, whole by design.** The quick checks read the whole tree as
   they always do; the language check is run even where the declaration does not enable it, held to its
   declared ledger or, where the declaration names none, to no ledger at all — which allows no line with
   a letter that is not English in any file; and the formatting and lints run wherever the repository
   holds a Cargo workspace with a member of its own, whether or not any change marks a crate.
-  `--since <commit>` names the base the branch is read since, as `check static` reads a base; the
-  checks run whole all the same, and the range narrows nothing, so a base that names no commit this
-  checkout holds changes the answer none.
+  `--since <commit>` names the base the branch is read since, by default its merge base with the declared
+  main; the range narrows none of those checks, and `function-length` alone judges the change since it.
 - **What each part says is what the plain part says,** the formatting and lints saying their step lines
   as the static check says them. It ends 1 where anything failed and 0 where none did.
 - **`check quick` without `--all` is unchanged:** the enabled quick checks, `artifact` and `empty-line`
@@ -592,10 +620,11 @@
   long it ran and what runs once more, and under it what failed, as under a failing step.
 - **Every step runs in a fence of its own,** the test files' among them, as a static step does (「The
   static check」).
-- **The quick checks come before anything else.** The check reads them first: ahead of placing the run on
-  another machine, setting the checkout up, starting the test database server and building a consumer. A
-  clean answer says nothing and the check goes on. A fault cuts the check to its quick check step, run on
-  this machine, and it ends as any failed check does, exit code 1.
+- **The quick checks come before anything else,** `function-length` of the change with them. The check reads
+  them first: ahead of placing the run on another machine, setting the checkout up, starting the test
+  database server and building a consumer. A clean answer says nothing but its notices and the check goes on.
+  A fault cuts the check to its quick check step, run on this machine, and it ends as any failed check does,
+  exit code 1.
 - **A failed reading step starts no heavy one.** The steps that read the tree alone (the quick checks, the
   Cargo workspace's formatting, a declared step the declaration says reads the tree alone) run first, every
   one of them; where one fails, no step that runs part of the tree starts. Otherwise each of those runs to
@@ -753,8 +782,8 @@
   project's own check script and a tool's check run whole, whatever browser tests they drive. A run that left
   some out still answers `passed --check`.
 - **The language check runs beside the quick checks** whether or not the declaration enables it.
-- **The quick checks come before anything else,** the language check among them, right after the checkouts
-  are read. Where any checkout's fail, the set is those checkouts alone, each cut to its quick check step
+- **The quick checks come before anything else,** the language check and `function-length` among them, right
+  after the checkouts are read. Where any checkout's fail, the set is those checkouts alone, each cut to its quick check step
   and run on this machine: no setup, no database server, no placement and no consumer build.
 - **The steps that read the tree alone come first, over every checkout.** Each plan holds steps that read
   the tree and steps that run part of it: the quick checks, the Cargo workspace's formatting, and a declared

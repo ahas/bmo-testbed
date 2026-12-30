@@ -234,7 +234,7 @@ usage: {verb} check [--since <commit> | <file…>] [--log <path>] [--json]
        {verb} check dashes <file…> [--write]
 
 With no part named, the check a change owes, the steps that read the tree alone first and no other once
-one of them fails: the enabled quick checks, read
+one of them fails: the enabled quick checks and the function-length check of the change, read
 before anything else is done, the declared static steps the change reaches, cargo check on every crate
 it marks, the test files it touches, cargo test on the crates it touches itself, and the check of every
 tool and project it reaches (docs/checks.md). The change is the files given, or every path changed since --since, by
@@ -255,8 +255,9 @@ and 75 where the placed machine could not be reached.
 
 quick         every quick check the declaration enables, and artifact where it has [artifact]; with
               --all the close's pre-check: those checks, the language check, and the workspace's
-              formatting and lints over the whole branch, the changed-paths filter ignored and --since
-              naming its base (docs/checks.md)
+              formatting and lints over the whole branch, the changed-paths filter ignored, and the
+              function-length check of the change since --since, by default the commit the branch was
+              made from (docs/checks.md)
 static        the static check a deployment's gate passes, alone: the quick checks, the declared
               steps the change since --since reaches, then the workspace's formatting and lints; no
               test runs

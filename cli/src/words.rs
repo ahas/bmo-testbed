@@ -725,7 +725,7 @@ pub enum CheckPart {
     #[arg(long)]
     all: bool,
     /// With `--all`, the base the whole branch is read since; its merge base with the declared main by
-    /// default. The checks run whole: the range narrows nothing.
+    /// default. The checks run whole: the range narrows only the function-length check.
     #[arg(long)]
     since: Option<String>,
     /// The enabled quick checks and the language check, declared or not.
