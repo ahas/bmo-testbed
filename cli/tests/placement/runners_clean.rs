@@ -164,6 +164,8 @@ const CODE: &[&str] = &[
   "use crate::signing::SigningMaterial;\nfn f(raw_bytes: &[u8]) {\n  let {n} = SigningMaterial::from_bytes(raw_bytes);\n}\n",
   "const {n} = `${prefix}.${suffix}`;\nbuild(prefix, suffix);\n",
   "def load_value(source):\n    return source\n\n{n} = load_value(defaults)\n",
+  "const previousValue = read(fallbackValue);\nconst {n} = previousValue ||\n  fallbackValue;\n",
+  "const previousValue = read(fallbackValue);\nconst {n}: Held<Value> = previousValue\n</script>\n",
   "# Überschrift — café\nfrom store import (read_value)\r\n{n} = read_value(defaults)\r\nread_value(1)\r\n",
 ];
 
@@ -418,4 +420,60 @@ fn a_run_starts_with_the_cleared_plan_on_the_bench_branch() {
     ".github/workflows/bench.yml\nplan.json"
   );
   assert_eq!(git(&remote, &["show", "bmo-bench:plan.json"]), "{\"jobs\":[]}");
+}
+
+// A value's name on one line and what follows it, `{n}` the name and `{v}` the value.
+const OVER_LINES: &[&str] = &[
+  "const {n} = settings.stored ||\n  \"{v}\";\n",
+  "const {n} = settings.stored &&\n  \"{v}\";\n",
+  "const {n} = settings.stored ??\n  \"{v}\";\n",
+  "const {n} = settings.stored +\n  \"{v}\";\n",
+  "const {n} = settings.stored -\n  \"{v}\";\n",
+  "const {n} = settings.stored ?\n  \"{v}\" : settings;\n",
+  "const {n} = settings.stored ? settings.other :\n  \"{v}\";\n",
+  "const {n} = settings.stored or\n  \"{v}\"\n",
+  "const {n} = settings.stored>\n  \"{v}\";\n",
+  "const {n} = settings.stored || // the default\n  \"{v}\";\n",
+  "const {n} = settings.stored || /* the default */\n  \"{v}\";\n",
+  "const {n} = settings.stored || # the default\n  \"{v}\"\n",
+  "const {n} = settings.stored ||\n  // the default\n  \"{v}\";\n",
+  "const {n} = settings.stored\n  +\"{v}\";\n",
+  "const {n} = settings.stored\n  ||\"{v}\";\n",
+  "const {n} = settings.stored\n  // the default\n  || \"{v}\";\n",
+  "const {n} = settings.stored\n  \"{v}\"\n",
+  "const {n} = settings.stored,\n  \"{v}\";\n",
+  "const {n} = load(settings,\n  \"{v}\");\n",
+  "const {n} = settings.stored =\n  \"{v}\";\n",
+  "const {n} = settings.stored \\\n  \"{v}\"\n",
+];
+
+// "a value on the line after its name is read with the name"
+#[test]
+fn a_value_on_a_following_line_is_kept_here() {
+  let mut made = Made(0x7c31);
+  let code = "import { load, settings } from \"./x\";\nload(settings);\n";
+  let name = "token";
+  let mut files: Vec<(String, String)> = OVER_LINES
+    .iter()
+    .enumerate()
+    .map(|(at, lines)| {
+      let lines = lines.replace("{n}", name).replace("{v}", &made.of(LETTERS, 24));
+
+      (format!("over{at:02}.js"), format!("{code}{lines}"))
+    })
+    .collect();
+  // What reading on finds is no proof: a value ending in the sign is not made code by the call under it.
+  let padded = format!("{}==", made.of(LETTERS, 22));
+
+  files.push(("padded.txt".into(), format!("import x\n\n{name} = {padded}\nload(settings);\n")));
+  files.push(("open.js".into(), format!("{code}const {name} = settings.stored ||")));
+
+  let said = screened(&files);
+  let passed: Vec<&str> = files
+    .iter()
+    .map(|(path, _)| path.as_str())
+    .filter(|path| !said.iter().any(|one| one.starts_with(&format!("{path}:3: a secret shape"))))
+    .collect();
+
+  assert_eq!(passed, Vec::<&str>::new());
 }

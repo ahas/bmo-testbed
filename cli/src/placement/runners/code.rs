@@ -34,6 +34,11 @@ patterns! {
   NAME = r"^[A-Za-z_$][A-Za-z0-9_$]*";
   NUMBER = r"^[0-9][0-9A-Za-z_.]*";
   GOES_ON = r"^\s*(?:\.|\?|&&|\|\||[+:=<>]\s)";
+  // A line's last code asking for a right side.
+  ASKS_MORE = r"(?:[|&^%*/=:.?<]|(?:^|[^+])\+|(?:^|[^-])-|(?:[=-]|\s>?)>|(?:^|\s)(?:or|and|else))$";
+  // A line's first code asking for a left side; `<` not where it opens a tag.
+  LEADS_ON = r"^(?:[.?:+*=>&|^%,/-]|!=|<(?:[^A-Za-z/!]|$)|(?:or|and|else)\b)";
+  QUOTED_KEY = r#"^(?:"[^"\n]*"|'[^'\n]*')\s*(?::|=>)"#;
   DIGITS = r"[0-9]+";
   WORD = r"[A-Z]*[a-z]+|[A-Z]+";
   SET = r#"(["']?)([ \t]*)([=:])([ \t]*)$"#;
@@ -385,6 +390,45 @@ fn short_words(inside: &str) -> bool {
     .all(|word| word.chars().count() < RUNNERS.clean.code_literal_characters)
 }
 
+// The length of the comment that opens at `at`.
+fn comment(text: &str, at: usize) -> Option<usize> {
+  let rest = &text[at..];
+  let spaced = |at: usize| rest.as_bytes().get(at).is_some_and(u8::is_ascii_whitespace);
+  let apart = text[..at].ends_with(|c: char| c.is_ascii_whitespace());
+  let marked = apart && (rest.starts_with('#') && spaced(1) || rest.starts_with("--") && spaced(2));
+
+  if marked || rest.starts_with("//") {
+    Some(rest.find('\n').unwrap_or(rest.len()))
+  } else if rest.starts_with("/*") {
+    rest.find("*/").map(|end| end + 2)
+  } else if rest.starts_with("<!--") {
+    rest.find("-->").map(|end| end + 3)
+  } else {
+    None
+  }
+}
+
+// Where the next code after `at` starts, past blank space and comments.
+fn next_code(text: &str, mut at: usize) -> &str {
+  loop {
+    at = text.len() - text[at..].trim_start().len();
+
+    let Some(length) = comment(text, at) else { return &text[at..] };
+
+    at += length;
+  }
+}
+
+// Whether code is a string that is no key of an entry of its own.
+fn loose_string(code: &str) -> bool {
+  code.starts_with(['"', '\'', '`']) && !QUOTED_KEY.is_match(code)
+}
+
+fn asks_more(code: &str) -> bool {
+  // A `>` with no `<` before it closes no type.
+  ASKS_MORE.is_match(code) || code.ends_with('>') && !code.contains('<')
+}
+
 // The expression from `from`, over its brackets and the lines that go on; none where anything in it is not
 // plain code.
 fn expression(text: &str, from: usize) -> Option<Expression<'_>> {
@@ -393,30 +437,49 @@ fn expression(text: &str, from: usize) -> Option<Expression<'_>> {
   let mut closing = Vec::new();
   let mut names = Vec::new();
   let (mut called, mut scoped) = (false, false);
+  // Where the last code ends, and what was read where a line may only seem to end it.
+  let (mut last, mut after_code) = (from, false);
+  let mut stop = None;
   let spaced = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_whitespace);
 
   while at < bytes.len() {
     let rest = text.get(at..)?;
     let byte = bytes[at];
 
+    if after_code {
+      last = at;
+    }
+
+    after_code = false;
+
+    if let Some(length) = comment(text, at) {
+      at += length;
+      continue;
+    }
+
+    if byte.is_ascii_whitespace() {
+      if byte == b'\n' && closing.is_empty() && !GOES_ON.is_match(rest) {
+        let next = next_code(text, at);
+
+        if !asks_more(&text[from..last]) && !LEADS_ON.is_match(next) && !loose_string(next) {
+          break;
+        }
+
+        // Reading on can refuse and proves nothing: what is returned ends here.
+        stop.get_or_insert((at, names.len(), called, scoped));
+      }
+
+      at += 1;
+      continue;
+    }
+
+    after_code = true;
     scoped |= rest.starts_with("::");
 
-    let apart = at > 0 && spaced(at - 1);
-
     match byte {
-      // A comment behind the value: its words are no part of the expression.
-      b'#' if apart && spaced(at + 1) => {
-        at += rest.find('\n').unwrap_or(rest.len());
-        continue;
-      }
-      b'-' if apart && rest.starts_with("--") && spaced(at + 2) => {
-        at += rest.find('\n').unwrap_or(rest.len());
-        continue;
-      }
-      b'<' if rest.starts_with("<!--") => {
-        at += rest.find("-->")? + 3;
-        continue;
-      }
+      // An unclosed comment.
+      b'/' if rest.starts_with("/*") => return None,
+      b'<' if rest.starts_with("<!--") => return None,
       b'(' => {
         let before = text[..at].chars().next_back();
 
@@ -430,15 +493,15 @@ fn expression(text: &str, from: usize) -> Option<Expression<'_>> {
         Some(expected) if expected != byte => return None,
         Some(_) => {}
       },
-      b',' | b';' if closing.is_empty() => break,
-      b'\n' if closing.is_empty() && !GOES_ON.is_match(rest) => break,
-      b'/' if rest.starts_with("//") => {
-        at += rest.find('\n').unwrap_or(rest.len());
-        continue;
-      }
-      b'/' if rest.starts_with("/*") => {
-        at += rest.find("*/")? + 2;
-        continue;
+      b';' if closing.is_empty() => break,
+      b',' if closing.is_empty() => {
+        let next = next_code(text, at + 1);
+
+        if !text[at..text.len() - next.len()].contains('\n') || !loose_string(next) {
+          break;
+        }
+
+        stop.get_or_insert((at, names.len(), called, scoped));
       }
       // A slash with nothing to divide opens a pattern.
       b'/' => {
@@ -501,7 +564,6 @@ fn expression(text: &str, from: usize) -> Option<Expression<'_>> {
         }
       }
       b'.' | b':' | b'?' | b'!' | b'&' | b'|' | b'*' | b'+' | b'-' | b'=' | b'<' | b'>' | b',' | b';' => {}
-      _ if byte.is_ascii_whitespace() => {}
       _ => {
         let found = NAME.find(rest)?.as_str();
         let glued = at > 0 && matches!(bytes[at - 1], b')' | b']' | b'-');
@@ -519,12 +581,20 @@ fn expression(text: &str, from: usize) -> Option<Expression<'_>> {
     at += 1;
   }
 
-  closing.is_empty().then_some(Expression {
-    end: at,
-    names,
-    called,
-    scoped,
-  })
+  if after_code {
+    last = at;
+  }
+
+  // The text ends where a right side is still asked for.
+  if !closing.is_empty() || (at >= bytes.len() && asks_more(&text[from..last])) {
+    return None;
+  }
+
+  let (end, held, called, scoped) = stop.unwrap_or((at, names.len(), called, scoped));
+
+  names.truncate(held);
+
+  Some(Expression { end, names, called, scoped })
 }
 
 // Whether a name reads as words rather than as random characters.
