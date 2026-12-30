@@ -1,8 +1,13 @@
 //! This machine's own numbers for its lanes (docs/testbed.md, 「This machine's lane settings」), read from
-//! `<data root>/env/lanes.toml`: each key may be left out, and one left out, or a file that does not read, is the
-//! lane policy's. A variable a run's environment names stands over both.
+//! `<data root>/env/lanes.toml`: each key may be left out, and one left out is the lane policy's. A file that does
+//! not read leaves what this process last read from it, and the policy's where it has read none. A variable a
+//! run's environment names stands over both.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -12,6 +17,59 @@ use crate::verb::data_root_of;
 
 /// The settings file's name under the data root's `env` folder.
 pub const LANE_SETTINGS: &str = "lanes.toml";
+
+// What this process keeps of each settings file it has read.
+static KEPT: LazyLock<Mutex<HashMap<PathBuf, Kept>>> = LazyLock::new(Mutex::default);
+
+#[derive(Default)]
+struct Kept {
+  read: Option<LaneSettings>,
+  // Since when a file once read has stood blank or gone.
+  emptied: Option<Instant>,
+  // The fault already said, so one is said once.
+  said: Option<String>,
+}
+
+impl Kept {
+  fn answer(&mut self, path: &Path, text: std::io::Result<String>, settle: Duration) -> LaneSettings {
+    let why = match text {
+      Ok(text) if !text.trim().is_empty() => match toml::from_str::<LaneSettings>(&text) {
+        Ok(read) => {
+          *self = Self {
+            read: Some(read.clone()),
+            ..Self::default()
+          };
+          return read;
+        }
+        Err(why) => why.to_string(),
+      },
+      Err(why) if why.kind() != ErrorKind::NotFound => why.to_string(),
+      // Blank or gone, as a file being written over is for a moment.
+      _ => {
+        if self.emptied.get_or_insert_with(Instant::now).elapsed() >= settle {
+          *self = Self::default();
+        }
+
+        return self.read.clone().unwrap_or_default();
+      }
+    };
+
+    self.emptied = None;
+
+    if self.said.as_ref() != Some(&why) {
+      let standing = if self.read.is_some() {
+        "the numbers last read from it"
+      } else {
+        "the lane policy's numbers"
+      };
+
+      eprintln!("bmo-testbed: {} does not read, so {standing} stand: {why}", path.display());
+      self.said = Some(why);
+    }
+
+    self.read.clone().unwrap_or_default()
+  }
+}
 
 /// What the settings file names, each where it is named.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -30,9 +88,8 @@ pub struct LaneSettings {
 }
 
 impl LaneSettings {
-  /// The settings the environment's data root holds; the policy's alone where the file does not stand, and where
-  /// it does not read, said on the error stream. An environment naming no data root is refused on the line naming
-  /// both variables.
+  /// The settings the environment's data root holds, as `at` reads them. An environment naming no data root is
+  /// refused on the line naming both variables.
   pub fn of(env: &Env) -> Result<Self, String> {
     data_root_of(env).map(|root| Self::at(&root.join("env").join(LANE_SETTINGS)))
   }
@@ -44,19 +101,19 @@ impl LaneSettings {
     Self::of(env).unwrap_or_else(|why| panic!("{why}"))
   }
 
-  /// The settings the file at `path` holds, as `of` reads them.
+  /// The settings the file at `path` holds, read anew at every call. Where it does not read, said on the error
+  /// stream, the ones this process last read from it, else the policy's; a file once read that stands blank or
+  /// gone for the policy's settling time is the policy's.
   pub fn at(path: &Path) -> Self {
-    let Ok(text) = std::fs::read_to_string(path) else {
-      return Self::default();
-    };
+    Self::at_settling(path, Duration::from_secs(LANES.numbers.settings_settle_seconds))
+  }
 
-    toml::from_str(&text).unwrap_or_else(|why| {
-      eprintln!(
-        "bmo-testbed: {} does not read, so the lane policy's numbers stand: {why}",
-        path.display()
-      );
-      Self::default()
-    })
+  /// `at` with the settling time given; a test sets it short.
+  pub fn at_settling(path: &Path, settle: Duration) -> Self {
+    let text = std::fs::read_to_string(path);
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+
+    kept.entry(path.to_path_buf()).or_default().answer(path, text, settle)
   }
 
   /// The wide lane's own seats: the settings', else the policy's, never fewer than one.

@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
 use bmo_testbed_core::lane_settings::{LaneSettings, calm};
 use bmo_testbed_core::placement::{Fill, loaded_percent};
@@ -60,10 +61,33 @@ fn the_settings_stand_over_the_policy_and_a_missing_or_unreadable_file_is_the_po
   assert_eq!(named.loaded_percent(), 80);
   assert_eq!(named.hold_ms(), Some(90 * 60_000));
 
-  let unreadable = LaneSettings::named(&env_with(data.path(), Some("seats = \"many\"\n")));
+  let fresh = tempfile::tempdir().unwrap();
+  let unreadable = LaneSettings::named(&env_with(fresh.path(), Some("seats = \"many\"\n")));
 
-  assert_eq!(unreadable, LaneSettings::default(), "a file that does not read is the policy's");
+  assert_eq!(unreadable, LaneSettings::default(), "a file never read is the policy's");
   assert_eq!(LaneSettings::default().hold_ms(), None, "no hold limit by default");
+}
+
+#[test]
+fn a_file_that_stops_reading_keeps_what_was_last_read_and_an_emptied_one_only_while_it_settles() {
+  let data = tempfile::tempdir().unwrap();
+  let file = data.path().join("env/lanes.toml");
+  let seats = |text: &str| LaneSettings::named(&env_with(data.path(), Some(text))).seats();
+
+  assert_eq!(seats("seats = 1\n"), 1);
+  assert_eq!(seats("seats = \"many\"\n"), 1);
+  assert_eq!(seats("seats = 2\n"), 2);
+  assert_eq!(seats(""), 2);
+
+  std::fs::remove_file(&file).unwrap();
+
+  assert_eq!(LaneSettings::at(&file).seats(), 2);
+  assert_eq!(LaneSettings::at_settling(&file, Duration::ZERO), LaneSettings::default());
+  assert_eq!(
+    LaneSettings::at(&file),
+    LaneSettings::default(),
+    "what was forgotten does not come back"
+  );
 }
 
 #[test]

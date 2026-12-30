@@ -1078,6 +1078,7 @@ impl DeployLine {
         first,
         SeatWait {
           lock: wait,
+          seats: None,
           deployment_seat: None,
           front: false,
           spare: &|| Spare::Start,

@@ -233,6 +233,7 @@ impl MachinePlacement {
           rank: Rank::Next,
           ..LockWait::default()
         },
+        seats: None,
         deployment_seat: None,
         front: false,
         spare: &|| Spare::Start,

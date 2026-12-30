@@ -152,8 +152,7 @@ flowchart TD
 ## This machine's lane settings
 
 - **Each machine keeps its own numbers for its lanes** in `<data root>/env/lanes.toml`, every key optional: a key
-  left out, or a file that does not read, is the lane policy's, and a variable of the run's environment stands
-  over both. A run's environment naming no data root, neither `BMO_DATA_DIR` nor `HOME`, is refused on the line
+  left out is the lane policy's, and a variable of the run's environment stands over both. A run's environment naming no data root, neither `BMO_DATA_DIR` nor `HOME`, is refused on the line
   naming both, as the binary refuses to start without one.
   - `seats`: the wide lane's own seats.
   - `calm_percent` and `calm_seats`: while the machine's load figure stands below that share of its threads it is
@@ -166,6 +165,12 @@ flowchart TD
     silence grace, and says so naming it: a run whose caller is long gone, or whose command hangs where silence
     does not reach it, never keeps the line waiting. A wide lane's waiter ends so a short command past its time
     too. None by default.
+- **The number of seats is followed while a run waits:** a run waiting for the wide lane asks it
+  anew at every look, so a raised number lets the waiting runs in, in their order, and a lowered one leaves every
+  running one to its end and holds those that start from then on to it.
+- **A file that does not read** leaves what the process last read from it, and the lane policy's numbers where it
+  has read none. A file once read that stands blank or gone for `settings_settle_seconds` of `[numbers]` in the
+  lane policy, two, is the policy's.
 - **A placed machine reads its own,** so each machine's seats and limits are set where it stands.
 
 ## The turn
@@ -185,7 +190,8 @@ flowchart TD
   moment it was first so, and for `pass_seconds` of `[memory_gate]` in the lane policy, 120, from then stands
   ahead of nobody either, so the waiters behind it that fit start; past that it keeps them waiting again
   until it starts. The first ticket neither seated nor passed so takes any free seat open to it, where the
-  memory gate lets it.
+  memory gate lets it. A seat of the lane held past the number it now has counts against that number, the
+  deployment's seat not counted.
 - **A job keeps its place for its next short test.** A turn of at most `place_run_seconds`, twenty, leaves
   its checkout, under the data root's `testbed/places/`, when it first stood in line and how long it has run
   from there, while that sum stays at most `place_total_seconds`, sixty; a longer one ends the place. A test

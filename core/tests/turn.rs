@@ -21,14 +21,15 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::{TIED_VARIABLE, TiedMark, own_process_mark};
 use bmo_testbed_core::queue::{
   HeldSeats, LockWait, Rank, SeatWait, Spare, WaitOn, now_ms, queue_tickets, take_lock, take_seats,
+  try_flock,
 };
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
   Env, FRONT_VARIABLE, GO_VARIABLE, HELD_VARIABLE, Lane, OVERRUN_VARIABLE, Race, SEAT_FREE_VARIABLE,
-  SEATS_VARIABLE, Seats, Side, TestbedTurn, TurnAsk, TurnEntry, WaitReason, lane_width, lock_path,
-  over_lock_path, own_lock_path, read_lane, read_queue, seat_paths, short_lock_path, take_lane_turn,
-  take_turn, take_turn_moving, take_turn_until,
+  SEATS_VARIABLE, Seats, Side, TestbedTurn, TurnAsk, TurnEntry, WaitReason, front_seat_path, lane_width,
+  lock_path, over_lock_path, own_lock_path, read_lane, read_queue, seat_paths, short_lock_path,
+  take_lane_turn, take_turn, take_turn_moving, take_turn_until,
 };
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
@@ -347,6 +348,7 @@ fn seat_wait<'a>(holder: &str, wait_on: Option<WaitOn<'a>>) -> SeatWait<'a> {
       poll: Some(Duration::from_millis(5)),
       ..LockWait::default()
     },
+    seats: None,
     deployment_seat: None,
     front: false,
     spare: &spare,
@@ -1784,4 +1786,141 @@ fn a_short_command_s_start_and_move_leave_a_stall_standing() {
 
   until("it to move", || read_queue(&over_lock_path(&env)).holders.len() == 1);
   assert!(turn.had() && mark.exists());
+}
+
+// The data root's lane settings at `dir` written as `text`, whole in one step.
+fn lane_settings(dir: &Path, text: &str) {
+  std::fs::create_dir_all(dir.join("env")).unwrap();
+  std::fs::write(dir.join("env/lanes.toml.new"), text).unwrap();
+  std::fs::rename(dir.join("env/lanes.toml.new"), dir.join("env/lanes.toml")).unwrap();
+}
+
+// The variables of the machine's own lines at `lock`, the wide lane's seats named by the lane settings alone.
+fn by_settings(lock: &Path) -> Env {
+  let mut env = machine(lock, 1);
+
+  env.remove(SEATS_VARIABLE);
+  env
+}
+
+// "a seat held past that number counts against it": lowered to one seat with only the third held, the next
+// run, one at the front with the deployment's seat held among them, starts once the third lets go
+#[test]
+fn a_seat_held_past_a_lowered_number_keeps_the_next_run_waiting() {
+  for front in [false, true] {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = lock_in(dir.path());
+    let seats = seat_paths(&lock, 3);
+    let deployment = front_seat_path(&lock);
+    let [first, second, third] =
+      ["first", "second", "third"].map(|name| take_seats(&seats, 1.0, seat_wait(name, None)).unwrap());
+
+    drop((first, second));
+
+    let _deploying = try_flock(&deployment).expect("the deployment's seat is free");
+    let next = std::thread::spawn(move || {
+      let mut wait_on = |_: Option<&str>| -> Option<i64> { Some(now_ms() + 10) };
+      let wait = seat_wait("next", Some(&mut wait_on));
+
+      take_seats(
+        &seats,
+        0.01,
+        SeatWait {
+          seats: Some(&|| 1),
+          deployment_seat: Some(&deployment),
+          front,
+          ..wait
+        },
+      )
+      .and_then(|held| held.ordinal())
+    });
+
+    a_while();
+    assert!(!next.is_finished(), "one seat of one is held, though not the first");
+
+    drop(third);
+
+    assert_eq!(next.join().unwrap(), Some(0));
+  }
+}
+
+#[test]
+fn a_raised_number_lets_the_waiting_runs_in_at_once_in_the_order_asked() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  lane_settings(dir.path(), "seats = 1\n");
+
+  let first = take_turn(&ask(&lock, by_settings(&lock)));
+  let second = named(&lock, by_settings(&lock), "second");
+
+  until("the second's ticket", || queue_tickets(&lock).len() == 2);
+
+  let third = named(&lock, by_settings(&lock), "third");
+
+  until("the third's ticket", || queue_tickets(&lock).len() == 3);
+  lane_settings(dir.path(), "seats = 3\n");
+  until("both waiters", || second.is_finished() && third.is_finished());
+
+  let (second, third) = (second.join().unwrap(), third.join().unwrap());
+  let holders: Vec<String> = read_queue(&lock).holders.into_iter().map(|one| one.command).collect();
+
+  assert_eq!(holders, ["a check", "second", "third"]);
+  assert_eq!((second.width(24), third.width(24)), (8, 8));
+  drop(first);
+}
+
+#[test]
+fn a_lowered_number_leaves_the_running_runs_and_holds_the_waiting_one_to_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let env = by_settings(&lock);
+  let turn = |env: Env| take_lane_turn(&of_command(&lock, env, "/checkout", "a check"));
+
+  lane_settings(dir.path(), "seats = 3\n");
+
+  let [first, second, third] = [(); 3].map(|()| turn(env.clone()));
+  let waiter = command_aside(&lock, &env, "/checkout", "a later check");
+
+  until("the waiter's ticket", || queue_tickets(&lock).len() == 4);
+  lane_settings(dir.path(), "seats = 1\n");
+  a_while();
+  assert_eq!(read_queue(&lock).holders.len(), 3, "every run started goes on");
+
+  drop((first, second));
+  a_while();
+  assert!(!waiter.is_finished(), "the third seat's run is the one the lane has");
+
+  let (_, pid) = third.held_variable().unwrap();
+  let mut under = env.clone();
+
+  under.insert(HELD_VARIABLE.to_owned(), pid);
+
+  let child = command_aside(&lock, &under, "/checkout", "its command");
+
+  until("the command under the third seat", || child.is_finished());
+  assert!(matches!(child.join().unwrap(), TestbedTurn::Inside { .. }));
+
+  drop(third);
+
+  assert_eq!(waiter.join().unwrap().width(24), 24);
+}
+
+#[test]
+fn settings_that_stop_reading_keep_a_waiter_waiting_on_the_numbers_last_read() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  lane_settings(dir.path(), "seats = 1\n");
+
+  let first = take_turn(&ask(&lock, by_settings(&lock)));
+  let second = aside(&lock, by_settings(&lock));
+
+  until("the waiter's ticket", || queue_tickets(&lock).len() == 2);
+  lane_settings(dir.path(), "seats = \n");
+  a_while();
+  assert!(!second.is_finished(), "the policy's seats are not taken up");
+
+  lane_settings(dir.path(), "seats = 2\n");
+
+  assert!(second.join().unwrap().had());
+  drop(first);
 }

@@ -269,7 +269,7 @@ pub fn lane_seats_held(path: &Path) -> usize {
 
 // The lane's own seats as they stand on the disk, whatever number its takers were given: the first one's lock
 // and each further one whose lock stands, in order.
-fn lane_seats(path: &Path) -> Vec<PathBuf> {
+pub(crate) fn lane_seats(path: &Path) -> Vec<PathBuf> {
   let mut seats = vec![path.to_path_buf()];
 
   while let Some(next) = seat_paths(path, seats.len() + 1).pop().filter(|next| next.exists()) {
@@ -906,15 +906,47 @@ pub fn take_lane_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
   turn_until(ask, &Stop::default(), false, &Race::default())
 }
 
+// The line a turn stands in.
+struct TurnLine {
+  path: PathBuf,
+  seats: Vec<PathBuf>,
+  deployment_seat: Option<PathBuf>,
+  // The lane asked for, whose number of seats is followed while waited for.
+  asked: bool,
+}
+
+impl TurnLine {
+  fn of(env: &Env, path: PathBuf, seats: usize, short: bool, own_build: bool) -> Self {
+    let fixed = |path: PathBuf, seats: usize| Self {
+      seats: seat_paths(&path, seats),
+      path,
+      deployment_seat: None,
+      asked: false,
+    };
+
+    if short {
+      fixed(short_lock_path(env), LANES.short_runs.seats)
+    } else if own_build {
+      fixed(own_lock_path(env), LANES.own_builds.seats)
+    } else {
+      Self {
+        seats: seat_paths(&path, seats),
+        deployment_seat: Some(front_seat_path(&path)),
+        path,
+        asked: true,
+      }
+    }
+  }
+}
+
 fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -> TestbedTurn {
   let env = &ask.env;
   let path = ask.path.clone().unwrap_or_else(|| lock_path(env, ask.lane));
   // One for every line: beside the wide lane's lock, or the lock the turn was handed.
   let gate = beside(&ask.path.clone().unwrap_or_else(|| lock_path(env, Lane::Wide)), "-gate.lock");
-  let seats = seat_paths(&path, ask.lane.seats(env));
-  let front_seat = front_seat_path(&path);
-  let mut inside =
-    seats_held_by_caller(&[seats.as_slice(), std::slice::from_ref(&front_seat)].concat(), env);
+  let asked_seats = || ask.lane.seats(env);
+  // Every seat standing, so one past a number since lowered still counts as its caller's.
+  let mut inside = seats_held_by_caller(&standing_seats(&path), env);
 
   // A seat of the other lane counts as one of this lane's, or the two commands would wait on each other. A turn
   // handed a lock of its own knows that lock alone.
@@ -932,7 +964,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     return TestbedTurn::Inside {
       seats: Seats {
         held: inside,
-        of: seats.len(),
+        of: asked_seats(),
       },
     };
   }
@@ -955,20 +987,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   let short = may_be_short && expected.is_some_and(|expected| expected.short);
   // Read before the wait, while the files it names still stand as they were judged.
   let leave = leave_seconds(&ask.command, invocation);
-  // The line stood in; a turn's share of the width stays that of one seat of the lane asked for.
-  let (line_path, line_seats, deployment_seat) = if short {
-    let path = short_lock_path(env);
-    let seats = seat_paths(&path, LANES.short_runs.seats);
-
-    (path, seats, None)
-  } else if own_build {
-    let path = own_lock_path(env);
-    let seats = seat_paths(&path, LANES.own_builds.seats);
-
-    (path, seats, None)
-  } else {
-    (path, seats.clone(), Some(front_seat.as_path()))
-  };
+  let line = TurnLine::of(env, path, asked_seats(), short, own_build);
   // A deployment's turn, a close's and one held for others neither keep a place nor take one.
   let places = (may_be_short && !next).then(|| Places::of(env, &ask.checkout)).flatten();
   // Read after the key and the place, which ask git, so the moment arrived is the moment the ticket is stood.
@@ -1079,7 +1098,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     }
 
     if let Some(hold) = hold {
-      end_overdue_holders(&line_seats, hold);
+      end_overdue_holders(&lane_seats(&line.path), hold);
 
       // A command that ran past a short one's time keeps a wide waiter out as a wide holder does.
       if !short && !own_build && ask.lane == Lane::Wide && ask.path.is_none() {
@@ -1094,10 +1113,10 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     } else {
       ask.lane.words()
     };
-    let line = waiting_line(ask, lane, &read_queue(&line_path), (now - arrived) as f64 / 1000.0);
+    let said = waiting_line(ask, lane, &read_queue(&line.path), (now - arrived) as f64 / 1000.0);
 
     // A seat taken up meanwhile leaves the last answer behind, so each notice starts it anew.
-    (ask.say)(&(line + &memory_words(verdict.take())));
+    (ask.say)(&(said + &memory_words(verdict.take())));
 
     due.set(true);
     next_notice = now + (notice * 1000.0) as i64;
@@ -1105,7 +1124,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     Some(next_notice.min(now + look_ms))
   };
   let held = take_seats(
-    &line_seats,
+    &line.seats,
     first_wait.min(Stop::look_every().as_secs_f64()),
     SeatWait {
       lock: LockWait {
@@ -1122,7 +1141,8 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
         stood: inherited.map(|place| place.stood),
         ..LockWait::default()
       },
-      deployment_seat,
+      seats: line.asked.then_some(&asked_seats),
+      deployment_seat: line.deployment_seat.as_deref(),
       front,
       spare: &spare,
       looked: Some(&looked),
@@ -1141,7 +1161,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   }
 
   let Some(taken) = taken else {
-    let queue = read_queue(&line_path);
+    let queue = read_queue(&line.path);
 
     return TestbedTurn::Queued {
       waited_seconds,
@@ -1149,6 +1169,9 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
       holders: queue.holders,
     };
   };
+
+  // The share of the width is that of the number standing as the seat is taken.
+  let of = asked_seats();
 
   // A short command and an own build start while the bigger ones may still stand still for memory.
   if let Some(stall) = stall.as_ref().filter(|_| !front && !short && !own_build) {
@@ -1195,10 +1218,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   TestbedTurn::Own {
     waited_seconds,
     held: Holding {
-      seats: Seats {
-        held: 1,
-        of: seats.len(),
-      },
+      seats: Seats { held: 1, of },
       timing: key
         .as_ref()
         .map(|key| Box::new(Timing::start(TurnRuns::keyed(key), waited_seconds, short, &ask.checkout))),

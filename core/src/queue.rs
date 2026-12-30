@@ -28,6 +28,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::policy::lanes::LANES;
 use crate::process::process_named;
+use crate::turn::{lane_seats, seat_paths};
 
 const FRONT_MARK: &str = "0-";
 const NEXT_MARK: &str = "0.";
@@ -426,6 +427,9 @@ pub fn take_lock(path: &Path, wait_seconds: f64, mut wait: LockWait<'_>) -> Opti
 pub struct SeatWait<'a> {
   /// The name it stands under, how it waits, its rank and how often it looks, as for one lock.
   pub lock: LockWait<'a>,
+  /// How many of its own seats the lane has now, asked at every look, a seat held past that number counting
+  /// against it; none keeps the seats given.
+  pub seats: Option<&'a dyn Fn() -> usize>,
   /// The lane's deployment's seat, made to stand whoever takes, and none for a lane that keeps none.
   pub deployment_seat: Option<&'a Path>,
   /// Whether the taker stands at the front, so it tries the deployment's seat before the lane's own.
@@ -464,6 +468,7 @@ pub enum Look {
 /// descriptor closed.
 pub struct HeldSeats {
   seat: PathBuf,
+  ordinal: Option<usize>,
   _file: File,
   ticket: PathBuf,
 }
@@ -472,6 +477,11 @@ impl HeldSeats {
   /// The seat held, by its lock's path.
   pub fn seat(&self) -> &Path {
     &self.seat
+  }
+
+  /// Where the seat stands among the lane's own, from 0; none for the deployment's seat.
+  pub fn ordinal(&self) -> Option<usize> {
+    self.ordinal
   }
 
   /// The ticket the seat is counted by, standing while it is held.
@@ -486,9 +496,43 @@ impl Drop for HeldSeats {
   }
 }
 
-// The first of `open` free to take, let go when its file is dropped.
-fn free_seat(open: &[&Path]) -> Option<(PathBuf, File)> {
-  open.iter().find_map(|seat| try_flock(seat).map(|file| (seat.to_path_buf(), file)))
+// A seat taken: its lock, the descriptor holding it and where it stands among the lane's own.
+type FreeSeat = (PathBuf, File, Option<usize>);
+
+// The first of the lane's own seats free to take, let go when its file is dropped.
+fn free_seat(own: &[PathBuf]) -> Option<FreeSeat> {
+  own
+    .iter()
+    .enumerate()
+    .find_map(|(at, seat)| try_flock(seat).map(|file| (seat.clone(), file, Some(at))))
+}
+
+// Whether fewer than `seats` of a lane's own seats are held, those standing past that number counted too.
+fn room_among(first: &Path, seats: usize) -> bool {
+  lane_seats(first).iter().filter(|seat| try_flock(seat).is_none()).count() < seats
+}
+
+// The seat a taker may have now: the deployment's where it is given one and that is free, else one of its own,
+// and none of those while a lane asked for its number holds that many.
+fn open_seat(deployment: Option<&Path>, own: &[PathBuf], counted: bool) -> Option<FreeSeat> {
+  if let Some(seat) = deployment
+    && let Some(file) = try_flock(seat)
+  {
+    return Some((seat.to_path_buf(), file, None));
+  }
+
+  if counted && !own.first().is_some_and(|first| room_among(first, own.len())) {
+    return None;
+  }
+
+  free_seat(own)
+}
+
+// Every one of these seats made to stand on the disk, where whoever reads the lane finds it.
+fn stand_seats<'a>(seats: impl IntoIterator<Item = &'a Path>) {
+  for seat in seats {
+    let _ = OpenOptions::new().append(true).create(true).open(seat);
+  }
 }
 
 // The gate held for one judgement, none where another taker holds it; a taker with no gate has nothing to hold.
@@ -515,20 +559,18 @@ fn mark_ticket(ticket: &Path, mark: &str) {
 /// The first of `seats` free now, taken without waiting, its ticket standing in the first one's queue under
 /// `words` and marked seated from the moment it stands; none where every one is held.
 pub(crate) fn take_free_seat(seats: &[PathBuf], words: &str) -> Option<HeldSeats> {
-  for seat in seats {
-    let _ = OpenOptions::new().append(true).create(true).open(seat);
-  }
+  stand_seats(seats.iter().map(PathBuf::as_path));
 
   let queue = queue_dir_of(seats.first()?);
   let _ = std::fs::create_dir_all(&queue);
-  let open: Vec<&Path> = seats.iter().map(PathBuf::as_path).collect();
-  let (seat, file) = free_seat(&open)?;
+  let (seat, file, ordinal) = free_seat(seats)?;
   let ticket = queue.join(ticket_name(Rank::Ordinary, None));
 
   stand_ticket(&ticket, &format!("{words}\n{SEATED_MARK}")).ok()?;
 
   Some(HeldSeats {
     seat,
+    ordinal,
     _file: file,
     ticket,
   })
@@ -538,16 +580,13 @@ pub(crate) fn take_free_seat(seats: &[PathBuf], words: &str) -> Option<HeldSeats
 /// the wait: for a taker given the lane's deployment's seat, that seat first. Only the first ticket neither seated
 /// nor passed for want of memory takes a seat.
 pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) -> Option<HeldSeats> {
-  let own = seats.iter().map(PathBuf::as_path);
-  let open: Vec<&Path> =
-    wait.deployment_seat.filter(|_| wait.front).into_iter().chain(own.clone()).collect();
+  let first = seats.first()?;
+  let mut own = seats.to_vec();
+  let front_seat = wait.deployment_seat.filter(|_| wait.front);
 
-  // Every seat of the lane stands on the disk, where whoever reads the lane finds it.
-  for seat in own.clone().chain(wait.deployment_seat) {
-    let _ = OpenOptions::new().append(true).create(true).open(seat);
-  }
+  stand_seats(own.iter().map(PathBuf::as_path).chain(wait.deployment_seat));
 
-  let queue = queue_dir_of(seats.first()?);
+  let queue = queue_dir_of(first);
   let _ = std::fs::create_dir_all(&queue);
   let ticket = ticket_name(wait.lock.rank, wait.lock.stood.filter(|_| wait.lock.rank == Rank::Ordinary));
   let ticket_path = queue.join(&ticket);
@@ -560,14 +599,24 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
   // As for one lock, a seat is only ever tried without waiting on it, so the kernel never hands one to a
   // taker over a ticket stood ahead of it meanwhile.
   loop {
+    // Asked by every waiter, so each holds what was last read when its turn comes to judge.
+    if let Some(count) = wait.seats {
+      let now = seat_paths(first, count().max(1));
+
+      if now.len() != own.len() {
+        stand_seats(now.iter().map(PathBuf::as_path));
+        own = now;
+      }
+    }
+
     let mut ahead = ticket_ahead(&queue, &ticket, true);
 
     let look = if ahead.is_some() {
       Some(Look::Behind)
     } else if let Some(_gate) = enter_gate(wait.gate) {
-      match free_seat(&open) {
+      match open_seat(front_seat, &own, wait.seats.is_some()) {
         None => Some(Look::Full),
-        Some((seat, file)) => {
+        Some((seat, file, ordinal)) => {
           // Read again with the seat in hand: a ticket may have stood ahead since the first reading.
           ahead = ticket_ahead(&queue, &ticket, true);
 
@@ -580,6 +629,7 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
 
                 return Some(HeldSeats {
                   seat,
+                  ordinal,
                   _file: file,
                   ticket: ticket_path,
                 });

@@ -81,6 +81,9 @@ calm_seats = 0
 # How long a run may hold a seat of a lane before a run waiting for one ends it, in minutes: a run whose caller is
 # long gone, or whose command hangs past what silence notices, never keeps a seat from the line; none by default.
 hold_minutes = 0
+# How long a lane settings file once read has to stand blank or gone before the policy's numbers take over, so a
+# file caught in the middle of being written over changes nothing.
+settings_settle_seconds = 2
 
 # A command on the placed machine whose connection is refused or breaks is tried again after each of these
 # pauses, six tries in all; one connection is given `connect_seconds` to come up; the whole question whether the

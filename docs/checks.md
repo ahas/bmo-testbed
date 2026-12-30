@@ -865,7 +865,7 @@ deployment's gate and the whole suite never fail on a function already on main.
   of its crates. A change that reaches no consumer fetches, locks and lays nothing.
 - **It is made by the machine holding the registry,** beside the set, wherever the set runs: that machine
   selects the consumers, keeps their passes and says the closing lines. It builds in a consumers folder of a pool under the data root, `testbed/consumers/`, then
-  `testbed/consumers-2/` and so on, one more than the wide lane has seats and each used by one check at a time, where every
+  `testbed/consumers-2/` and so on, one more than the wide lane has seats at the time, a waiting check following that number, and each used by one check at a time, where every
   repository a consumer's build reads stands as a worktree at its own path below it. Every registered
   checkout's main is fetched first, the turn of the wide lane is had next and the folder is taken inside it, so
   a check waiting for its turn holds no folder; the consumers are then selected anew.

@@ -495,7 +495,8 @@ fn made_folder(folder: &Path) -> Result<PathBuf, String> {
 fn take_folder(ask: &ConsumerAsk<'_>) -> Result<Option<Folder>, String> {
   let words = &DEPENDENTS.consumers;
   let lock = ask.data_root.join("locks").join(&words.lock);
-  let seats = seat_paths(&lock, Lane::Wide.seats(ask.env) + 1);
+  let folders = || Lane::Wide.seats(ask.env) + 1;
+  let seats = seat_paths(&lock, folders());
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
   let millis = |span: Duration| i64::try_from(span.as_millis()).unwrap_or(i64::MAX);
   let look = Stop::look_every();
@@ -525,6 +526,7 @@ fn take_folder(ask: &ConsumerAsk<'_>) -> Result<Option<Folder>, String> {
       wait_on: Some(&mut wait_on),
       ..LockWait::default()
     },
+    seats: Some(&folders),
     deployment_seat: None,
     front: false,
     spare: &|| Spare::Start,
@@ -536,9 +538,8 @@ fn take_folder(ask: &ConsumerAsk<'_>) -> Result<Option<Folder>, String> {
   else {
     return Ok(None);
   };
-  let at = seats
-    .iter()
-    .position(|seat| seat == held.seat())
+  let at = held
+    .ordinal()
     .ok_or_else(|| format!("{} is no consumers folder's lock", held.seat().display()))?;
 
   Ok(Some(Folder {
