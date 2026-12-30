@@ -573,8 +573,9 @@ impl PlacedMachines {
       && seen.memory.is_none_or(|bytes| bytes.saturating_sub(promised) >= needed);
 
     let takes = room && seen.disk_room;
+    let missed = if seen.taken + pending >= seen.seats { Missed::Full } else { Missed::Refused };
 
-    board.found(at, (!takes).then_some(Missed::Refused));
+    board.found(at, (!takes).then_some(missed));
 
     if !takes || race.side().is_some() {
       return None;
