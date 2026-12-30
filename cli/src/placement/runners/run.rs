@@ -13,8 +13,9 @@ use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::placement::{PlaceAsk, PlacedRun};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::runners::{BENCH_WORKFLOW_PATH, RUNNERS};
+use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Env, Race, Side, TurnEntry};
+use bmo_testbed_core::turn::{Env, PlaceReason, Race, Side, TurnEntry};
 use bmo_testbed_core::turn_runs::TurnRuns;
 use bmo_testbed_core::verb::BINARY;
 use bmo_testbed_deploy::deployment::BuiltAhead;
@@ -94,8 +95,30 @@ enum Unsent {
   Rest(Option<Slug>, String),
   /// No seat is free now.
   Full,
+  /// The repository rests until this moment, in milliseconds.
+  Resting(i64),
   /// The runners' testbed binary is not released yet.
   Unbuilt(Box<Awaited>),
+}
+
+impl Unsent {
+  // Why the runners took no run, as the run's line keeps it; none while their binary is awaited.
+  fn reason(&self) -> Option<PlaceReason> {
+    match self {
+      Self::Held(why) => Some(PlaceReason::Unsendable { why: why.clone() }),
+      Self::Rest(..) => {
+        let rest_ms = RUNNERS.send.rest_seconds.saturating_mul(1000);
+        let until_ms = now_ms().saturating_add(i64::try_from(rest_ms).unwrap_or(i64::MAX));
+
+        Some(PlaceReason::Resting { until_ms })
+      }
+      Self::Full => Some(PlaceReason::Full),
+      Self::Resting(until_ms) => Some(PlaceReason::Resting {
+        until_ms: *until_ms,
+      }),
+      Self::Unbuilt(_) => None,
+    }
+  }
 }
 
 // The binary a run waits for.
@@ -200,20 +223,24 @@ impl RunnerPlacement {
   }
 
   /// The thread beside the line here: once `waits` says the run has waited long enough, it is sent, and
-  /// claimed for the place `at` in the race.
+  /// claimed for the place `at` in the race. Why it is not sent goes to `note`.
   pub(crate) fn follow(
     &self,
     at: usize,
     ask: &PlaceAsk<'_>,
     race: &Race,
     waits: &(dyn Fn(Duration) -> Option<TurnEntry> + Sync),
+    note: &(dyn Fn(PlaceReason) + Sync),
   ) -> Raced {
     let pause = Stop::look_every().min(self.look);
     let mut runtime = None;
     let mut built_by = None;
 
     while race.side().is_none() {
-      if rest_of(&self.data_root, None).is_some() {
+      if let Some(rest) = rest_of(&self.data_root, None) {
+        note(PlaceReason::Resting {
+          until_ms: rest.until,
+        });
         return Raced::Stayed;
       }
 
@@ -241,15 +268,23 @@ impl RunnerPlacement {
         Err(_) if race.side().is_some() => return Raced::Stayed,
         Ok(Some((github, sent))) => return self.followed(at, ask, race, runtime, &github, &sent),
         Ok(None) => return Raced::Stayed,
-        Err(Unsent::Full) => std::thread::sleep(self.look),
-        Err(Unsent::Unbuilt(binary)) => {
-          if !self.released_later(&binary, race, runtime, &mut built_by) {
-            return Raced::Stayed;
-          }
-        }
         Err(unsent) => {
-          self.stays(unsent);
-          return Raced::Stayed;
+          if let Some(why) = unsent.reason() {
+            note(why);
+          }
+
+          match unsent {
+            Unsent::Full => std::thread::sleep(self.look),
+            Unsent::Unbuilt(binary) => {
+              if !self.released_later(&binary, race, runtime, &mut built_by) {
+                return Raced::Stayed;
+              }
+            }
+            unsent => {
+              self.stays(unsent);
+              return Raced::Stayed;
+            }
+          }
         }
       }
     }
@@ -262,7 +297,7 @@ impl RunnerPlacement {
     match unsent {
       Unsent::Held(why) => eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &why)])),
       Unsent::Rest(repository, why) => self.rest(repository.as_ref(), &why, RUNNERS.send.rest_seconds),
-      Unsent::Full | Unsent::Unbuilt(_) => {}
+      Unsent::Full | Unsent::Resting(_) | Unsent::Unbuilt(_) => {}
     }
   }
 
@@ -551,8 +586,8 @@ impl RunnerPlacement {
     let main = &trees[0];
     let slug = Slug::of(&main.origin).ok_or_else(|| RUNNERS.words.elsewhere.clone())?;
 
-    if rest_of(&self.data_root, Some(&slug)).is_some() {
-      return Ok(None);
+    if let Some(rest) = rest_of(&self.data_root, Some(&slug)) {
+      return Err(Unsent::Resting(rest.until));
     }
 
     let release = self

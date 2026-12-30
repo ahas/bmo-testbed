@@ -613,6 +613,7 @@ impl<'a> PlacedRun<'a> {
         pid: i64::from(pid),
         process_start: own_process_mark(),
         why: None,
+        places: Vec::new(),
         front: stands_at_front(ask.env),
         next: stands_next(ask.env),
         short: false,

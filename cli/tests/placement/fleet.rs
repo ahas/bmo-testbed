@@ -10,7 +10,7 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Side, take_turn_moving};
+use bmo_testbed_core::turn::{PlaceReason, Side, read_lane, take_turn_moving};
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
 use super::order::{far_apart, holding};
@@ -1129,4 +1129,44 @@ fn a_waiting_step_is_not_moved_to_a_machine_that_lacks_its_program_or_hangs_on_t
     assert_eq!(waiting.ran(), "here\n", "{answer}\n{}", done.err);
     assert!(freed.elapsed() < PATIENCE, "{answer} {:?}", freed.elapsed());
   }
+}
+
+#[test]
+fn a_run_no_machine_takes_waits_off_this_machine_saying_why_each_took_none() {
+  let (_held, dir) = scene();
+  let go = dir.join("go");
+  let mut placement = fleet(&dir, &[Far::Takes, Far::Down, Far::Loaded]);
+  let filled = format!("*'status --fill'*) [ -e '{}' ] || {{ echo '3 3'; exit 0; }} ;;", go.display());
+
+  placement.machines[0].settings.ssh = vec![far_ssh(&dir, "ssh-filled", &filled)];
+  placement.order = placement.combined_order.clone();
+  placement.balance = Balance::Soonest;
+
+  let mut env = here(&dir);
+
+  env.insert(MOVE_PACE_VARIABLE.to_owned(), "50".to_owned());
+
+  let places = || {
+    let line = read_lane(&env, Lane::Wide);
+
+    line.waiting.into_iter().flat_map(|entry| entry.places).collect::<Vec<_>>()
+  };
+  let ran = std::thread::scope(|scope| {
+    let run = scope.spawn(|| run_in(&dir, &placement, &env, None));
+
+    until("the reason of every machine", || places().len() == 3, PATIENCE);
+
+    let mut told = places();
+
+    told.sort_by(|one, other| one.place.cmp(&other.place));
+    std::fs::write(&go, "").unwrap();
+
+    let reasons: Vec<PlaceReason> = told.into_iter().map(|wait| wait.why).collect();
+
+    assert_eq!(reasons, [PlaceReason::Full, PlaceReason::Unreached, PlaceReason::Loaded]);
+    run.join().unwrap()
+  });
+
+  assert_eq!(ran, (Some(7), "machine-2\n".to_owned()));
+  assert_eq!(places(), [], "a run that went waits no more");
 }

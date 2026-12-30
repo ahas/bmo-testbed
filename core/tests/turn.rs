@@ -26,10 +26,7 @@ use bmo_testbed_core::queue::{
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  Env, FRONT_VARIABLE, GO_VARIABLE, HELD_VARIABLE, Lane, OVERRUN_VARIABLE, Race, SEAT_FREE_VARIABLE,
-  SEATS_VARIABLE, Seats, Side, TestbedTurn, TurnAsk, TurnEntry, WaitReason, front_seat_path, lane_width,
-  lock_path, over_lock_path, own_lock_path, read_lane, read_queue, seat_paths, short_lock_path,
-  take_lane_turn, take_turn, take_turn_moving, take_turn_until,
+  Env, FRONT_VARIABLE, GO_VARIABLE, HELD_VARIABLE, Lane, OVERRUN_VARIABLE, Race, SEAT_FREE_VARIABLE, SEATS_VARIABLE, Seats, Side, TestbedTurn, TurnAsk, TurnEntry, WaitReason, front_seat_path, lane_width, lock_path, over_lock_path, own_lock_path, read_lane, read_queue, seat_paths, short_lock_path, take_lane_turn, take_turn, take_turn_moving, take_turn_until, AwayWait, PlaceReason, PlaceWait, away_lock_path, lane_seats_held,
 };
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
@@ -1923,4 +1920,41 @@ fn settings_that_stop_reading_keep_a_waiter_waiting_on_the_numbers_last_read() {
 
   assert!(second.join().unwrap().had());
   drop(first);
+}
+
+#[test]
+fn a_run_waiting_off_this_machine_stands_in_its_lane_s_line_with_its_reasons_and_holds_no_seat() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let env = Env::from([("BMO_TESTBED_LOCK".to_owned(), lock.to_string_lossy().into_owned())]);
+  let mut ended = std::process::Command::new("true").spawn().unwrap();
+  let gone = i64::from(ended.id());
+
+  ended.wait().unwrap();
+  stand_ticket(&away_lock_path(&env, Lane::Wide), 1, 1, gone, "a run of a process now gone");
+
+  let waiting = AwayWait::stand(&env, Lane::Wide, "/checkout", "a check", now_ms());
+
+  waiting.note("machine-2", PlaceReason::Unreached);
+  waiting.note("machine-3", PlaceReason::Full);
+  waiting.note("machine-2", PlaceReason::Loaded);
+
+  let line = read_lane(&env, Lane::Wide);
+  let kept = |place: &str, why| PlaceWait {
+    place: place.to_owned(),
+    why,
+  };
+
+  assert_eq!(line.holders, []);
+  assert_eq!(line.waiting.len(), 1, "{:?}", line.waiting);
+  assert_eq!(line.waiting[0].command, "a check");
+  assert_eq!(
+    line.waiting[0].places,
+    [kept("machine-2", PlaceReason::Loaded), kept("machine-3", PlaceReason::Full)]
+  );
+  assert_eq!(lane_seats_held(&lock), 0);
+  assert_eq!(read_queue(&lock).waiting, [], "it stands in no line of this machine's seats");
+
+  drop(waiting);
+  assert_eq!(read_lane(&env, Lane::Wide).waiting, []);
 }

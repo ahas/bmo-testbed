@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use bmo_testbed_core::expected::Expected;
 use bmo_testbed_core::placement::Fill;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::Race;
+use bmo_testbed_core::turn::{AwayWait, PlaceReason, Race};
 
 use super::choice::{Choice, Reason};
 use super::survey::Answers;
@@ -25,7 +25,9 @@ enum State {
 // A machine not named stands idle.
 type States = BTreeMap<usize, State>;
 
-pub(super) struct Board {
+pub(super) struct Board<'a> {
+  // The run's line off this machine, where it stands in one.
+  line: Option<&'a AwayWait>,
   order: Vec<Ordered>,
   balance: Balance,
   // What the run is expected to take on each place, and the label each machine's turns are kept by.
@@ -36,19 +38,28 @@ pub(super) struct Board {
   changed: Condvar,
 }
 
-impl Board {
+impl<'a> Board<'a> {
   pub(super) fn new(
     order: &[Ordered],
     balance: Balance,
     expected: Option<(Expected, Vec<String>)>,
+    line: Option<&'a AwayWait>,
   ) -> Self {
     Self {
+      line,
       order: order.to_vec(),
       balance,
       expected,
       states: Mutex::default(),
       holds: Mutex::default(),
       changed: Condvar::new(),
+    }
+  }
+
+  /// Keeps why `place` took no run in the run's line off this machine.
+  pub(super) fn note(&self, place: &str, why: PlaceReason) {
+    if let Some(line) = self.line {
+      line.note(place, why);
     }
   }
 

@@ -16,7 +16,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::silence::speak_for_holder;
-use bmo_testbed_core::turn::{BACK_ON_VARIABLE, Env, Lane, Race, process_env};
+use bmo_testbed_core::turn::{AwayWait, BACK_ON_VARIABLE, Env, Lane, PlaceReason, Race, process_env};
 use bmo_testbed_core::turn_runs::TurnRuns;
 use bmo_testbed_core::verb::home_of;
 use bmo_testbed_suite::built;
@@ -72,27 +72,52 @@ fn none_free(answers: &Answers) -> bool {
     && !answers.values().any(|answer| matches!(answer, Answered::Free(_)))
 }
 
-// The wait of a run for a seat on any machine, said as a turn's wait is.
+// The wait of a run for a seat on any machine: it stands in the line of those waiting off this machine, and is
+// said as a turn's wait is.
 #[derive(Default)]
 struct Waiting {
-  since: Option<Instant>,
+  asked: Option<i64>,
   said: Option<Instant>,
+  line: Option<AwayWait>,
 }
 
 impl Waiting {
-  fn pause(&mut self, env: &Env) {
-    let since = *self.since.get_or_insert_with(Instant::now);
+  // One pause of the wait, the reason each machine of `answers` took no run kept in the line.
+  fn pause(&mut self, ask: &PlaceAsk<'_>, machines: &[MachinePlacement], answers: &Answers) {
+    let asked = *self.asked.get_or_insert_with(now_ms);
+    let line = self.line.get_or_insert_with(|| {
+      let command = ask.turn.map_or_else(|| ask.command.join(" "), str::to_owned);
+
+      AwayWait::stand(ask.env, ask.lane, &ask.cwd.to_string_lossy(), &command, asked)
+    });
+
+    for (at, answer) in answers {
+      let why = match answer {
+        Answered::Full(_) => PlaceReason::Full,
+        Answered::Loaded(_) => PlaceReason::Loaded,
+        Answered::Unreached(_) => PlaceReason::Unreached,
+        Answered::Free(_) => continue,
+      };
+
+      line.note(machines[*at].settings.label(), why);
+    }
+
     let due = Duration::from_secs(LANES.numbers.notice_seconds);
 
     if self.said.is_none_or(|said| said.elapsed() >= due) {
-      let seconds = since.elapsed().as_secs().to_string();
+      let seconds = ((now_ms() - asked) / 1000).to_string();
 
       eprintln!("{}", fill_marks(&LANES.placed.waits_for_seat, &[("seconds", &seconds)]));
       self.said = Some(Instant::now());
     }
 
     speak_for_holder();
-    std::thread::sleep(Pace::of(env).every);
+    std::thread::sleep(Pace::of(ask.env).every);
+  }
+
+  // Out of the line while the run is sent.
+  fn leave(&mut self) {
+    self.line = None;
   }
 }
 
@@ -401,7 +426,7 @@ impl PlacedMachines {
           return None;
         }
 
-        waiting.pause(ask.env);
+        waiting.pause(ask, &self.machines, &answers);
         continue;
       }
 
@@ -421,7 +446,7 @@ impl PlacedMachines {
         let (choice, answers) = self.weighed(&left, ask.env, ask.lane, wanted.as_ref(), expected.as_ref());
 
         if waits_unsent && none_free(&answers) {
-          waiting.pause(ask.env);
+          waiting.pause(ask, &self.machines, &answers);
           continue;
         }
 
@@ -461,6 +486,8 @@ impl PlacedMachines {
         Some(Answered::Free(fill) | Answered::Full(fill)) if wanted.is_some() => Some(fill.holds),
         _ => None,
       };
+
+      waiting.leave();
 
       // With no other place that answers, it waits in this one's line though its seat went since it was asked.
       if let Some(code) = send(&self.machines[at], last || !another, another, holds) {

@@ -18,8 +18,8 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  Env, Race, Side, TurnEntry, leading_number, lock_path, read_queue, record_turn_times, seat_free_bytes,
-  short_lock_path,
+  AwayWait, Env, PlaceReason, Race, Side, TurnEntry, leading_number, lock_path, read_queue,
+  record_turn_times, seat_free_bytes, short_lock_path,
 };
 
 use super::bench::{git, kept_outside_copy, place_in_checkout};
@@ -128,17 +128,27 @@ impl PlacedMachines {
     let started = Instant::now();
     let pace = Pace::of(ask.env);
     let mut order = self.order.clone();
+    let line = self.leaves_here_out().then(|| {
+      let command = ask.turn.map_or_else(|| ask.command.join(" "), str::to_owned);
+
+      AwayWait::stand(ask.env, ask.lane, &ask.cwd.to_string_lossy(), &command, now_ms())
+    });
 
     while order.iter().any(|ordered| *ordered != Ordered::Here) {
       let race = Race::default();
+      let labels = self.machines.iter().map(|machine| machine.settings.label().to_owned()).collect();
+      let expected = self.expected(ask).map(|expected| (expected, labels));
+      let board = Board::new(&self.order, self.balance, expected, line.as_ref());
       let (stand, stood) = mpsc::channel::<()>();
       let went = std::thread::scope(|scope| {
-        let mover = scope.spawn(|| self.raced(ask, sending, &order, &race, &pace, stand));
+        let mover = scope.spawn(|| self.raced(ask, sending, &order, &race, &pace, &board, stand));
         let runners = runners.filter(|_| order.contains(&Ordered::Runners)).map(|runners| {
-          let (at, race) = (self.machines.len(), &race);
+          let (at, race, board) = (self.machines.len(), &race, &board);
 
           scope.spawn(move || {
-            runners.follow(at, ask, race, &|after| waiting_here(ask).filter(|entry| waited(entry) >= after))
+            let waits = |after| waiting_here(ask).filter(|entry| waited(entry) >= after);
+
+            runners.follow(at, ask, race, &waits, &|why| board.note(&LANES.placed.runners, why))
           })
         });
 
@@ -213,6 +223,7 @@ impl PlacedMachines {
 
   // The threads beside the line here, one a machine of `order` and one for the run sent first: `stand` is
   // dropped once this side is to stand in it.
+  #[allow(clippy::too_many_arguments)]
   fn raced(
     &self,
     ask: &PlaceAsk<'_>,
@@ -220,15 +231,13 @@ impl PlacedMachines {
     order: &[Ordered],
     race: &Race,
     pace: &Pace,
+    board: &Board<'_>,
     stand: Sender<()>,
   ) -> Raced {
     let racing = self.racing(race);
-    let labels = self.machines.iter().map(|machine| machine.settings.label().to_owned()).collect();
-    let board =
-      Board::new(&self.order, self.balance, self.expected(ask).map(|expected| (expected, labels)));
 
     std::thread::scope(|scope| {
-      let (racing, board) = (&racing, &board);
+      let racing = &racing;
       // A short run a short command's seat here takes now is not sent off before it stands.
       let first = (!takes_short_run(ask))
         .then(|| scope.spawn(move || racing.send_first(order, ask, sending, race, pace, board, stand)));
@@ -258,7 +267,7 @@ impl PlacedMachines {
     sending: &Sending<'_>,
     race: &Race,
     pace: &Pace,
-    board: &Board,
+    board: &Board<'_>,
   ) -> Raced {
     let machine = &self.machines[at];
     let after = machine.settings.after_seconds.map_or(pace.after, Duration::from_secs);
@@ -275,6 +284,7 @@ impl PlacedMachines {
         match machine.lacking(unasked) {
           Ok(lacking) if !lacking.is_empty() => {
             machine.say_lacking(&lacking);
+            board.note(machine.settings.label(), PlaceReason::Lacking { programs: lacking });
             return Raced::Stayed;
           }
           Ok(_) => unasked = &[],
@@ -319,7 +329,7 @@ impl PlacedMachines {
     sending: &Sending<'_>,
     race: &Race,
     pace: &Pace,
-    board: &Board,
+    board: &Board<'_>,
     stand: Sender<()>,
   ) -> Raced {
     let mut left: Vec<Ordered> = order
@@ -371,7 +381,7 @@ impl PlacedMachines {
     order: &[Ordered],
     ask: &PlaceAsk<'_>,
     choosing: &mut Choosing,
-    board: &Board,
+    board: &Board<'_>,
   ) -> Option<usize> {
     let order = &PlacementSettings::machines_of(order)[..];
     let placed = |order: &[Ordered]| order.iter().filter(|ordered| **ordered != Ordered::Here).count();
@@ -537,14 +547,20 @@ impl PlacedMachines {
     race: &Race,
     entry: &TurnEntry,
     pace: &Pace,
-    board: &Board,
+    board: &Board<'_>,
   ) -> Option<Result<PlacedRun<'a>, ()>> {
     let machine = &self.machines[at];
     let _turn = machine.look_lock(race, entry)?;
 
     board.asking(at);
 
-    let Ok(seen) = machine.seen_there(ask.lane, pace.every) else { return Some(Err(())) };
+    let Ok(seen) = machine.seen_there(ask.lane, pace.every) else {
+      if race.side().is_none() {
+        board.note(machine.settings.label(), PlaceReason::Unreached);
+      }
+
+      return Some(Err(()));
+    };
     // A run sent there that had not started as the answer was given holds a seat the answer does not count.
     let pending = read_placed(&lock_path(ask.env, ask.lane))
       .iter()
@@ -556,8 +572,20 @@ impl PlacedMachines {
     let room = seen.taken + pending < seen.seats
       && seen.memory.is_none_or(|bytes| bytes.saturating_sub(promised) >= needed);
 
-    let takes = room && seen.disk_room;
-    if !takes || race.side().is_some() {
+    let refused = if !seen.disk_room {
+      Some(PlaceReason::DiskLow)
+    } else if seen.loaded {
+      Some(PlaceReason::Loaded)
+    } else {
+      (!room).then_some(PlaceReason::Full)
+    };
+
+    if let Some(why) = refused {
+      board.note(machine.settings.label(), why);
+      return None;
+    }
+
+    if race.side().is_some() {
       return None;
     }
 

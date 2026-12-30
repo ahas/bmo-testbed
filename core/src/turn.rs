@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::mem::discriminant;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,8 @@ use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::process::{Ending, TIED_VARIABLE, TiedMark, own_process_mark, process_alive, process_named};
 use crate::queue::{
-  LockWait, Look, Rank, SeatWait, Spare, holder_record_path, now_ms, queue_tickets, take_seats,
+  LockWait, Look, Rank, SeatWait, Spare, holder_record_path, now_ms, queue_tickets, reword_ticket,
+  stand_apart, take_seats,
 };
 use crate::short_run::{Invocation, expectation, narrows_tests, runs_test_files, usual_seconds};
 use crate::stop::Stop;
@@ -151,6 +152,12 @@ pub fn over_lock_path(env: &Env) -> PathBuf {
 /// The lock of the first seat of the builds of a checkout's own binary, beside the wide lane's.
 pub fn own_lock_path(env: &Env) -> PathBuf {
   beside(&lock_path(env, Lane::Wide), "-own.lock")
+}
+
+/// The lock naming a lane's line of the runs waiting for a seat off this machine, beside the lane's: it has no
+/// seat and nobody takes it.
+pub fn away_lock_path(env: &Env, lane: Lane) -> PathBuf {
+  beside(&lock_path(env, lane), "-away.lock")
 }
 
 // The lock standing beside `path` whose name ends in `ending` in place of `.lock`.
@@ -415,6 +422,105 @@ pub struct TurnEntry {
   /// Why it waits, as its last look found; none once its turn came, and before it first looked.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub why: Option<WaitReason>,
+  /// Why each place off this machine took no run as it was last looked at, where it waits for one.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub places: Vec<PlaceWait>,
+}
+
+/// A place off this machine a run waits for, by the label the lines name it by, and why it took none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceWait {
+  pub place: String,
+  #[serde(flatten)]
+  pub why: PlaceReason,
+}
+
+/// Why a place off this machine took no run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum PlaceReason {
+  /// Every seat of it is held or waited for, or it lacks the memory for one more.
+  Full,
+  /// It takes no run for its load.
+  Loaded,
+  Unreached,
+  /// A disk of it is below the free floor.
+  DiskLow,
+  Lacking {
+    programs: Vec<String>,
+  },
+  /// No run is sent there before this moment, in milliseconds.
+  Resting {
+    until_ms: i64,
+  },
+  /// This run is not sent there.
+  Unsendable {
+    why: String,
+  },
+}
+
+/// A run's place in the line of those waiting for a seat off this machine, which holds no seat here and is left
+/// when dropped. A line that cannot be written keeps nobody from waiting.
+pub struct AwayWait {
+  ticket: Option<PathBuf>,
+  entry: Mutex<TurnEntry>,
+}
+
+impl AwayWait {
+  /// Stands the run of `command` from `checkout` in the lane's line, as waiting since `asked`.
+  pub fn stand(env: &Env, lane: Lane, checkout: &str, command: &str, asked: i64) -> Self {
+    let (front, next) = (stands_at_front(env), stands_next(env));
+    let entry = TurnEntry {
+      scope: scope_of(env),
+      checkout: checkout.to_owned(),
+      command: command.to_owned(),
+      asked,
+      pid: i64::from(std::process::id()),
+      process_start: own_process_mark(),
+      front,
+      next,
+      ..TurnEntry::default()
+    };
+    let rank = match (front, next) {
+      (true, _) => Rank::Front,
+      (_, true) => Rank::Next,
+      _ => Rank::Ordinary,
+    };
+    let ticket = serde_json::to_string(&entry)
+      .ok()
+      .and_then(|words| stand_apart(&away_lock_path(env, lane), rank, &words));
+
+    Self {
+      ticket,
+      entry: Mutex::new(entry),
+    }
+  }
+
+  /// Keeps `why` as the last reason `place` took no run.
+  pub fn note(&self, place: &str, why: PlaceReason) {
+    let mut entry = self.entry.lock().unwrap_or_else(PoisonError::into_inner);
+
+    match entry.places.iter_mut().find(|kept| kept.place == place) {
+      Some(kept) if kept.why == why => return,
+      Some(kept) => kept.why = why,
+      None => entry.places.push(PlaceWait {
+        place: place.to_owned(),
+        why,
+      }),
+    }
+
+    if let (Some(ticket), Ok(words)) = (&self.ticket, serde_json::to_string(&*entry)) {
+      reword_ticket(ticket, &words);
+    }
+  }
+}
+
+impl Drop for AwayWait {
+  fn drop(&mut self) {
+    if let Some(ticket) = &self.ticket {
+      let _ = std::fs::remove_file(ticket);
+    }
+  }
 }
 
 impl TurnEntry {
@@ -524,7 +630,7 @@ pub fn read_queue(path: &Path) -> TestbedQueue {
   TestbedQueue { holders, waiting }
 }
 
-/// A lane as its readers see it: its own line, and for the wide lane the holders and waiters of the own
+/// A lane as its readers see it: its own line and those waiting for a seat off this machine, and for the wide lane the holders and waiters of the own
 /// binary's builds and of the short commands after its own, those past their time last.
 pub fn read_lane(env: &Env, lane: Lane) -> TestbedQueue {
   let mut queue = read_queue(&lock_path(env, lane));
@@ -542,6 +648,8 @@ pub fn read_lane(env: &Env, lane: Lane) -> TestbedQueue {
     // Read after the short line, so a command moving between the two is never missed.
     queue.holders.extend(read_queue(&over_lock_path(env)).holders);
   }
+
+  queue.waiting.extend(read_queue(&away_lock_path(env, lane)).waiting);
 
   queue
 }
@@ -1014,6 +1122,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     expected_bytes: expected.and_then(|expected| expected.expected_bytes),
     came: inherited.map(|_| arrived),
     why: None,
+    places: Vec::new(),
   };
   // The wait goes on until the turn comes; only a gone harness or a gone `placed` ends it, since nobody is left
   // to run what it waits for. The notice says where the waiter stands now and again, and each time it is said a

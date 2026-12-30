@@ -1724,7 +1724,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   every seat runs on), `holders` (a list of queue entries, one for each seat held, in the seats'
   order, the lane's deployment's seat last, so a holder of several seats stands in it once for each; the
   wide lane's lists the short commands' holders after these, then those of the short commands past their
-  time, and its `waiting` the short commands' waiters after its own),
+  time, and its `waiting` the short commands' waiters after its own; each lane's `waiting` ends with the runs
+  waiting off this machine),
   `holder` (the first of `holders`,
   or null where no seat is held), `waiting` (a list of queue entries, in the order they will be
   served), `placed` (a list of queue entries, one for each run of this lane this machine placed on
@@ -1977,6 +1978,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   finds no seat free on any stands in no machine's line:** it asks them again at the mover's pace, saying every
   half minute that it waits, and is placed as above once one has a seat. A machine that did not take it is gone
   to again once it has rested as a mover's failed try rests. A set walking `combined_order` waits the same way.
+- **A run waiting so stands in the lane's line of the runs waiting off this machine,** which holds no seat here
+  and closes no lane to anyone; `status` and `GET /queues` list it among the lane's waiting. Its entry keeps,
+  for each place, why it last took no run: full, loaded, not reached, a disk below the floor, a program it
+  lacks, the runners resting and until when, or the run not sent there.
 - **What says how long is the turns kept on the asking machine** (`docs/testbed.md`, 「The result」): of every run
   it ran or placed, the machine, the checkout, the command, the seconds without waiting and whether it built
   from nothing. A suite is kept under the name its turn is taken under, and a change check placed whole, over

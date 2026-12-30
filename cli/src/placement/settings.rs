@@ -335,7 +335,8 @@ impl PlacementSettings {
   /// Whether `order` leaves this machine out: it does not name it, and names the runners or the run waits
   /// rather than fall to it.
   pub fn leaves_here_out(order: &[Ordered], last_resort: LastResort) -> bool {
-    !order.contains(&Ordered::Here) && (order.contains(&Ordered::Runners) || last_resort == LastResort::Wait)
+    !order.contains(&Ordered::Here)
+      && (order.contains(&Ordered::Runners) || last_resort == LastResort::Wait)
   }
 
   /// The placement order, first choice first: the machines the settings' `order` names, each by its label or

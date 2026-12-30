@@ -85,6 +85,9 @@ pub(super) struct Seen {
   pub seats: usize,
   pub memory: Option<u64>,
   pub disk_room: bool,
+  /// It takes no run for its load, which its seats here read as full.
+  #[serde(default)]
+  pub loaded: bool,
   pub asked_at: i64,
 }
 
@@ -168,9 +171,10 @@ impl MachinePlacement {
     let done = self
       .ran_there(&format!("{} status --fill{flag}", self.settings.testbed))
       .map_err(drop)?;
+    let loaded = done.status.code() == Some(i32::from(LOADED_EXIT_CODE));
     let fill = match done.status.code() {
       Some(0) => Fill::read(&String::from_utf8_lossy(&done.stdout)).ok_or(())?,
-      Some(code) if code == i32::from(LOADED_EXIT_CODE) => Fill {
+      Some(_) if loaded => Fill {
         taken: 1,
         seats: 1,
         memory: None,
@@ -193,6 +197,7 @@ impl MachinePlacement {
       seats: fill.seats,
       memory: fill.memory,
       disk_room,
+      loaded,
       asked_at,
     };
     let keep = KeptSeen {
