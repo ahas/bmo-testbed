@@ -291,6 +291,16 @@ pub struct BackupArgs {
   pub word: BackupWord,
 }
 
+#[derive(Debug, Args)]
+pub struct BackupDrillArgs {
+  /// Remove what a drill that was cut off left, where none runs.
+  #[arg(long, conflicts_with = "worker")]
+  pub clear: bool,
+  /// The drill itself, as the watching run starts it.
+  #[arg(long, hide = true)]
+  pub worker: bool,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum BackupWord {
   /// The databases dumped and the data folders packed, sent and rotated.
@@ -298,7 +308,7 @@ pub enum BackupWord {
   /// The media and the large files packed and sent.
   Media,
   /// The newest snapshot restored and counted.
-  Drill,
+  Drill(BackupDrillArgs),
   /// The rotation alone.
   Prune(BackupPruneArgs),
 }

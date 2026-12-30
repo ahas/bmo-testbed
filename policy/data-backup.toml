@@ -12,6 +12,8 @@ hourly_slots = 4
 daily_days = 7
 releases_kept = 2
 drill_max_age_hours = 3
+# How long live talks may hold one drill.
+drill_hold_minutes = 120
 # What a destination's disk keeps free after a send, where the destination names its disk: 10 GiB.
 room_floor_bytes = 10737418240
 s3_command = "aws"
@@ -53,6 +55,15 @@ download_tries = 3
 # The port in the name of the drill server's socket, and how often it is asked whether it answers yet.
 server_port = 5432
 server_start_poll_milliseconds = 100
+# The computer is full where memory stalls as the lanes' `thrashing_percent` says, or where a group beside
+# the drill's top slice stalls on the disk this share of the last ten seconds. It may hold one drill this long.
+full_io_percent = 20
+full_hold_minutes = 30
+# How often the drill looks whether to give way, and how long all must be quiet before it goes on.
+give_way_look_seconds = 5
+give_way_quiet_seconds = 30
+# The memory the drill's work is held to in its own group: 2 GiB.
+work_memory_high_bytes = 2147483648
 # How much of what a command said a line quotes.
 quoted_chars = 300
 
@@ -99,6 +110,13 @@ drill_database = "restored {database}: {tables} tables, {rows} rows, {seconds}s"
 drill_data = "read {file} through: {entries} entries, as the manifest says"
 drill_passed = "drill passed: {seconds}s"
 drill_failed = "drill failed: {failed} mismatch(es) or step(s), {seconds}s"
+drill_held = "drill held: {why}"
+drill_held_talk = "the drill_hold command says to wait"
+drill_held_full = "the computer is full"
+drill_released = "drill goes on after {seconds}s held"
+drill_hold_unknown = "the drill_hold command answered neither way, so it holds nothing: {why}"
+drill_no_group = "the drill has no group of its own, so it gives way only before it starts: {why}"
+drill_worker_ended = "the drill's worker ended before its verdict: {how}"
 no_snapshot = "no destination holds a snapshot"
 too_old = "the newest snapshot was taken {taken_at}, more than {hours} hours ago"
 sha_mismatch = "{file} did not download whole: its size or SHA-256 differs from the manifest's"

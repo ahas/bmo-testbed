@@ -4,6 +4,7 @@
 
 use std::os::fd::AsFd as _;
 use std::os::unix::fs::MetadataExt as _;
+use std::path::Path;
 
 use bmo_testbed_backup::drill::drill;
 use bmo_testbed_backup::media::media;
@@ -15,11 +16,13 @@ use bmo_testbed_backup::snapshot::{media_names, snapshot};
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
-use bmo_testbed_core::queue::{LockWait, take_lock};
-use bmo_testbed_core::turn::{NOT_RUN_EXIT_CODE, process_env};
+use bmo_testbed_core::queue::{HeldLock, LockWait, take_lock};
+use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root, home_of};
+use bmo_testbed_deploy::remove::remove_tree;
 
-use crate::words::BackupWord;
+use crate::drill_watch::watch;
+use crate::words::{BackupDrillArgs, BackupWord};
 
 /// `backup <word>`: 0 where every step passed, and where no settings file stands at all, the machine
 /// being set to back up nothing, 1 where any failed, 2 where the settings file does not read, 75 where
@@ -53,39 +56,124 @@ pub fn backup(word: &BackupWord) -> u8 {
       return REFUSED_EXIT_CODE;
     }
   };
-  // The prune takes the snapshot's lock, since a snapshot ends with the same rotation.
-  let (holder, lock) = match word {
-    BackupWord::Snapshot | BackupWord::Prune(_) => (&words.snapshot_holder, "backup-snapshot.lock"),
-    BackupWord::Media => (&words.media_holder, "backup-media.lock"),
-    BackupWord::Drill => (&words.drill_holder, "backup-drill.lock"),
-  };
+  match word {
+    BackupWord::Drill(args) if args.clear => clear(&plan, &root),
+    // The watching run holds the lock for its worker.
+    BackupWord::Drill(args) if args.worker => {
+      let outcome = drill(&plan, chrono::Local::now(), &mut say);
+
+      reported(word, &outcome, &env, &mut say)
+    }
+    _ => locked(word, &plan, &env, &root, &mut say),
+  }
+}
+
+// The lock of a word, taken without waiting; the prune takes the snapshot's, since a snapshot ends with the
+// same rotation.
+fn lock_of(word: &BackupWord, root: &Path) -> Option<HeldLock> {
+  let (holder, lock) = holder_of(word);
   let wait = LockWait {
     holder: holder.clone(),
     ..LockWait::default()
   };
   let _ = std::fs::create_dir_all(root.join("locks"));
-  let Some(_held) = take_lock(&root.join("locks").join(lock), 0.0, wait) else {
-    eprintln!("{}", fill_marks(&words.locked, &[("holder", holder)]));
+
+  take_lock(&root.join("locks").join(lock), 0.0, wait)
+}
+
+fn holder_of(word: &BackupWord) -> (&'static String, &'static str) {
+  let words = &BACKUP.words;
+
+  match word {
+    BackupWord::Snapshot | BackupWord::Prune(_) => (&words.snapshot_holder, "backup-snapshot.lock"),
+    BackupWord::Media => (&words.media_holder, "backup-media.lock"),
+    BackupWord::Drill(_) => (&words.drill_holder, "backup-drill.lock"),
+  }
+}
+
+// What a drill left removed, where none runs.
+fn clear(plan: &Plan, root: &Path) -> u8 {
+  let word = BackupWord::Drill(BackupDrillArgs {
+    clear: true,
+    worker: false,
+  });
+  let Some(_held) = lock_of(&word, root) else {
+    return 0;
+  };
+
+  match remove_tree(&plan.staging.join(&BACKUP.names.drill), &plan.root) {
+    Ok(()) => 0,
+    Err(why) => {
+      eprintln!("{why}");
+      1
+    }
+  }
+}
+
+// A run of a word under its lock, its failures reported.
+fn locked(word: &BackupWord, plan: &Plan, env: &Env, root: &Path, say: &mut Printed) -> u8 {
+  let Some(_held) = lock_of(word, root) else {
+    eprintln!("{}", fill_marks(&BACKUP.words.locked, &[("holder", holder_of(word).0)]));
     return NOT_RUN_EXIT_CODE;
   };
   let now = chrono::Local::now();
   let outcome: Outcome = match word {
-    BackupWord::Snapshot => snapshot(&plan, now, &mut say),
-    BackupWord::Media => media(&plan, &mut say),
-    BackupWord::Drill => drill(&plan, now, &mut say),
+    BackupWord::Snapshot => snapshot(plan, now, say),
+    BackupWord::Media => media(plan, say),
+    BackupWord::Drill(_) => return watched(word, plan, env, root, say),
     BackupWord::Prune(args) => {
-      let media = media_names(&plan);
+      let media = media_names(plan);
 
-      rotate(&plan, &Rotation::of(&plan, now.date_naive(), &media), args.dry_run, &mut say)
+      rotate(plan, &Rotation::of(plan, now.date_naive(), &media), args.dry_run, say)
     }
   };
+
+  reported(word, &outcome, env, say)
+}
+
+// The drill run as a worker and watched; one that ended without its verdict is reported here, and whatever
+// it left is removed.
+fn watched(word: &BackupWord, plan: &Plan, env: &Env, root: &Path, say: &mut Printed) -> u8 {
+  let ended = watch(plan, env, root, say);
+  let dir = plan.staging.join(&BACKUP.names.drill);
+  let removed = remove_tree(&dir, &plan.root);
+  let mut outcome = Outcome::default();
+  // The worker reports its own verdict, which its exit code says.
+  let (why, verdict) = match ended {
+    Ok(status) => match status.code() {
+      Some(code @ (0 | 1)) => (None, u8::from(code == 1)),
+      _ => (Some(fill_shown(&BACKUP.words.drill_worker_ended, &[("how", &status)])), 1),
+    },
+    Err(why) => (Some(why), 1),
+  };
+
+  if let Some(why) = why {
+    say.failure(&why);
+    outcome.fail("worker", "", why);
+  }
+
+  if let Err(why) = removed {
+    say.failure(&why);
+    outcome.fail("remove", &dir.display().to_string(), why);
+  }
+
+  if outcome.passed() {
+    return verdict;
+  }
+
+  reported(word, &outcome, env, say)
+}
+
+// 0 where every step passed; otherwise 1, with the word's event sent.
+fn reported(word: &BackupWord, outcome: &Outcome, env: &Env, say: &mut Printed) -> u8 {
+  let words = &BACKUP.words;
 
   if outcome.passed() {
     return 0;
   }
 
   let (event, summary, verb) = match word {
-    BackupWord::Drill => ("restore-drill-failed", &words.drill_failed_summary, "drill"),
+    BackupWord::Drill(_) => ("restore-drill-failed", &words.drill_failed_summary, "drill"),
     BackupWord::Snapshot => ("data-backup-failed", &words.failed_summary, "snapshot"),
     BackupWord::Media => ("data-backup-failed", &words.failed_summary, "media"),
     BackupWord::Prune(_) => ("data-backup-failed", &words.failed_summary, "prune"),
@@ -94,7 +182,7 @@ pub fn backup(word: &BackupWord) -> u8 {
   let summary = fill_marks(summary, &[("count", &outcome.failed.len().to_string())]);
 
   say.failure(&fill_marks(&words.failed_event, &[("event", event), ("summary", &summary)]));
-  Hook::of(repo.as_ref(), &env).send(&Event {
+  Hook::of(repo.as_ref(), env).send(&Event {
     name: event,
     commit: None,
     summary,

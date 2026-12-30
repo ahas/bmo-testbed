@@ -421,7 +421,7 @@ send, the rest sent all the same."""
 backup = """
 usage: {verb} backup snapshot
        {verb} backup media
-       {verb} backup drill
+       {verb} backup drill [--clear]
        {verb} backup prune [--dry-run]
 
 Backs up the databases and data folders the settings file names (docs/backup.md), the file being
@@ -430,8 +430,9 @@ backup.toml under the data root's env folder.
 snapshot   every database dumped and the data folders packed, sent to each destination's hourly
            slot and the day's folder, the release archives beside them, then the rotation
 media      each media set and the large files packed as an archive of its own and sent
-drill      the newest snapshot any destination holds restored into scratch databases, its rows
-           counted against its manifest
+drill      the newest snapshot any destination holds restored on a server of its own, its rows
+           counted against its manifest; it gives way to a live talk or a full computer, and
+           --clear removes what a cut-off drill left where none runs
 prune      the rotation alone; --dry-run says what it would remove
 
 Exits 1 where any step failed, the rest done all the same, 2 where the settings do not read, and 75

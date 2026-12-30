@@ -19,6 +19,7 @@ pub mod delete_log;
 pub mod dependents;
 pub mod deploy;
 pub mod deploy_history;
+pub mod drill_watch;
 pub mod full;
 pub mod identity;
 pub mod imports;

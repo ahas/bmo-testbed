@@ -1183,13 +1183,14 @@ bmo-testbed backups
 ```
 bmo-testbed backup snapshot
 bmo-testbed backup media
-bmo-testbed backup drill
+bmo-testbed backup drill [--clear]
 bmo-testbed backup prune [--dry-run]
 ```
 
 - Backs up what the settings file under the data root names (`docs/backup.md`): `snapshot` the
   databases and the data folders, sent and rotated; `media` the media sets and the large files; `drill`
-  the newest snapshot restored and counted; `prune` the rotation alone, `--dry-run` saying what it would
+  the newest snapshot restored and counted, giving way to a live talk or a full computer, `--clear` removing
+  what a drill that was cut off left where none runs; `prune` the rotation alone, `--dry-run` saying what it would
   remove.
 - Thin: a line for each dump, archive, send and removal, with its bytes and seconds, and one closing line.
   A step that failed is said on a line of its own, and a run that failed ends with a line naming its event,
@@ -1198,7 +1199,7 @@ bmo-testbed backup prune [--dry-run]
 - Exits 0 where every step passed, and where no settings file stands at all, the machine being set to back
   up nothing, which the run says in one line; 1 where any step failed, the rest done all the same; 2
   where the settings file does not read; and 75 where another run of the same word holds its lock; `prune`
-  shares the snapshot's.
+  shares the snapshot's, and `drill --clear` exits 0 where a drill holds the drill's.
 
 ### `dedupe`
 
@@ -1332,7 +1333,7 @@ verb's own name, and each noun takes what that verb takes.
 | `deploy cancel` | the words `deploy cancel` takes | `deploy cancel` |
 | `backup snapshot` | nothing | `backup snapshot` |
 | `backup media` | nothing | `backup media` |
-| `backup drill` | nothing | `backup drill` |
+| `backup drill` | the words `backup drill` takes | `backup drill` |
 | `backup prune` | the words `backup prune` takes | `backup prune` |
 | `dedupe` | the words `dedupe` takes | `dedupe` |
 | `install` | the words `install` takes | `install` |
@@ -1360,6 +1361,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_FRONT` | the turn | `1` stands the caller at the front, unless it is inside a harness's call |
 | `BMO_TESTBED_NEXT` | the turn | `1` stands the caller next after the front |
 | `BMO_TESTBED_BACK_ON` | the placement | The machine a second run of a failed step goes back to (「Placement」): a placed machine's name, or `local`. Set by the change check on that run alone, with `BMO_TESTBED_NEXT` |
+| `BMO_TESTBED_DRILL_FULL_MINUTES` | `backup drill` | The minutes a full computer may hold one drill, over the backup policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_OVERRUN_SECONDS` | the turn | The seconds of its turn after which a short command leaves its short command's seat, over the lane policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_HEARD` | the turn | Set by a holder watching its command for silence: a file of its own. A watch under it touches the file while its own command writes, which the holder counts as its command writing |
 | `BMO_TESTBED_WAIT_WRITER_MS` | `wait log` | How often it looks for the log's writer, in milliseconds, over the wait policy's; anything that is not a whole number means the policy's |

@@ -636,7 +636,7 @@ fn beside_held(group: &Path) -> Option<Option<f64>> {
 }
 
 /// The groups directly under a group; none for one that has gone.
-pub(crate) fn subgroups(group: &Path) -> impl Iterator<Item = PathBuf> {
+pub fn subgroups(group: &Path) -> impl Iterator<Item = PathBuf> {
   std::fs::read_dir(group)
     .into_iter()
     .flatten()
@@ -645,8 +645,9 @@ pub(crate) fn subgroups(group: &Path) -> impl Iterator<Item = PathBuf> {
     .map(|entry| entry.path())
 }
 
-// The `some avg10` of a kernel pressure file, a line of `name=value` words no library of ours reads.
-fn some_avg10(file: &Path) -> Option<f64> {
+/// The `some avg10` of a kernel pressure file.
+// Its lines are `name=value` words no library of ours reads.
+pub fn some_avg10(file: &Path) -> Option<f64> {
   std::fs::read_to_string(file)
     .ok()?
     .lines()

@@ -56,8 +56,8 @@ pub trait HoldTeller {
   fn unit(&self) -> Option<&str>;
 }
 
-// What one ask of a hold's command answered.
-enum Answered {
+/// What one ask of a hold's command came to.
+pub enum Answered {
   Free,
   Holds(String),
   Unknown(String),
@@ -274,8 +274,9 @@ fn reaches(hold: &DeployHold, declared: &[LiveRelease], repository: &str) -> boo
   names.iter().any(|name| same_name(name, repository))
 }
 
-// One ask of a hold's command, run in the release declaring it and ended where it outlasts `bound`.
-async fn ask(command: &str, release: &Path, bound: Duration) -> Answered {
+/// One ask of a hold's command, run in `release` and ended where it outlasts `bound`: exit 0 free, 1 holding,
+/// anything else unknown.
+pub async fn ask(command: &str, release: &Path, bound: Duration) -> Answered {
   let words = &DEPLOY.hold;
   let Ok(done) = tokio::time::timeout(bound, group_output(command, release)).await else {
     let seconds = bound.as_secs().to_string();

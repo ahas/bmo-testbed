@@ -5,6 +5,7 @@
 pub mod destination;
 pub mod drill;
 pub mod dump;
+pub mod give_way;
 pub mod manifest;
 pub mod media;
 pub mod outcome;

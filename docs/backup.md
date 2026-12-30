@@ -98,6 +98,24 @@
 ## The restore drill
 
 - **`backup drill`, daily:** the newest snapshot any destination holds, restored and counted.
+- **The run is a watcher and its worker.** The watcher holds the drill's lock and starts the drill itself as
+  a process of its own, so that the snapshot is chosen only after any wait. Where the watcher stands alone in
+  a control group it may divide, as under its unit, the worker runs in a group of its own held to the
+  policy's memory ceiling; otherwise, as by hand, the run gives way only before it starts, and says so.
+- **It gives way** while one of these holds, looked at every few seconds, and goes on once all has been quiet
+  for a while, the policy saying both:
+  - **a live talk:** the settings' `drill_hold` command answers 1; 0 is free, and any other answer is
+    unknown and holds nothing;
+  - **a full computer:** memory stalls as much as holds further commands back, or a group beside the
+    drill's top slice stalls on the disk. What runs inside that slice, the builds among it, is not counted.
+  The worker's group is frozen meanwhile, and each hold and release is said with its reason. Each of the two
+  has a time of its own for one run, `drill_hold_minutes` for talks and the policy's for a full computer; a
+  reason whose time is used up holds no more, so a drill always ends.
+- **Nothing is left however it ends.** The watcher kills what is left in the worker's group and removes
+  `<staging>/drill/`, and a worker that ended without its verdict fails the drill with the watcher's event.
+  `backup drill --clear`, which the unit runs after it stops, removes the folder where no drill holds the
+  lock, and ends 0 either way.
+- **What the worker does:**
   1. Every destination's hourly manifests are read; the newest wins, from the first destination in the
      settings' order holding it. One older than `drill_max_age_hours` fails the drill.
   2. Its files are downloaded into `<staging>/drill/`, and each held to the manifest's size and SHA-256.
@@ -152,6 +170,8 @@ key the testbed does not know refuses the run.
 | `daily_days` | 7 | How many days of daily snapshots a destination keeps |
 | `releases_kept` | 2 | How many of each release folder's newest archives a destination keeps |
 | `drill_max_age_hours` | 3 | How old the newest snapshot may be before the drill fails on it |
+| `drill_hold` | none | A command saying whether the drill should wait, as a `[[deploy.hold]]` command answers (`docs/deploy.md`, 「A deployment that waits on a hold」) |
+| `drill_hold_minutes` | 120 | How long live talks may hold one drill |
 | `room_floor_bytes` | 10737418240 | What a destination's disk keeps free after a send, where the destination names its disk |
 | `[[media]]` | none | A media set: `name`, and `folders` under `root` |
 | `[releases] folders` | none | Globs of the folders holding release archives, `*.tar.zst`; each folder's key is the name of the folder above it |

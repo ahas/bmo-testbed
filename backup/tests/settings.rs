@@ -112,3 +112,17 @@ fn a_database_with_an_address_file_is_dumped_through_what_the_file_holds() {
       .is_err()
   );
 }
+
+#[test]
+fn the_drills_hold_is_read_and_defaults_to_none() {
+  let ground = Ground::new();
+  let plain = ground.plan(&ground.settings("folders = []\ndatabases = []"));
+  let held = ground.plan(
+    &ground.settings("folders = []\ndatabases = []\ndrill_hold = \"talks --live\"\ndrill_hold_minutes = 7"),
+  );
+
+  assert_eq!(plain.drill_hold, None);
+  assert_eq!(plain.drill_hold_minutes, 120);
+  assert_eq!(held.drill_hold.as_deref(), Some("talks --live"));
+  assert_eq!(held.drill_hold_minutes, 7);
+}

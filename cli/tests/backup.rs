@@ -4,11 +4,68 @@
 //! is written at the journal's error priority only where the output is the journal.
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 
 use bmo_testbed_cli::backup::{failure_lines, output_is_journal};
 use bmo_testbed_cli::words::{BackupPruneArgs, BackupWord, Verb, read};
+use bmo_testbed_core::queue::{LockWait, take_lock};
 
 use crate::stand::{ran, testbed};
+
+const FULL_MINUTES: &str = "BMO_TESTBED_DRILL_FULL_MINUTES";
+
+// A data root whose settings stage under itself and send to a stand-in rclone, and the drill's folder with
+// something left in it.
+fn left_behind(command: &str) -> (tempfile::TempDir, PathBuf) {
+  let dir = tempfile::tempdir().unwrap();
+  let settings = format!(
+    "root = \"{root}/kept\"\nfolders = []\ndatabases = []\nstaging = \"{root}/staging\"\n\
+     [[destination]]\nname = \"local\"\nkind = \"rclone\"\nremote = \"{root}/store\"\ncommand = \"{command}\"\n",
+    root = dir.path().display(),
+  );
+  let drill = dir.path().join("staging/drill");
+
+  std::fs::create_dir_all(dir.path().join("env")).unwrap();
+  std::fs::write(dir.path().join("env/backup.toml"), settings).unwrap();
+  std::fs::create_dir_all(drill.join("server")).unwrap();
+  (dir, drill)
+}
+
+#[test]
+fn clearing_removes_what_a_drill_left_and_nothing_under_a_running_one() {
+  let (dir, drill) = left_behind("true");
+  let lock = dir.path().join("locks/backup-drill.lock");
+
+  std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+
+  let held = take_lock(&lock, 0.0, LockWait::default()).unwrap();
+  let printed = ran(&mut testbed(dir.path(), dir.path(), &["backup", "drill", "--clear"]));
+
+  assert_eq!(printed.code, 0, "{}", printed.err);
+  assert!(drill.exists());
+  drop(held);
+
+  let printed = ran(&mut testbed(dir.path(), dir.path(), &["backup", "drill", "--clear"]));
+
+  assert_eq!(printed.code, 0, "{}", printed.err);
+  assert!(!drill.exists());
+}
+
+#[test]
+fn a_drill_whose_worker_is_killed_leaves_nothing_and_fails() {
+  // The store's program is the worker's own child, so it ends the worker in the middle of its run. It is
+  // the shell reading a script named by a setting's destination, so nothing just written is executed.
+  let (dir, drill) = left_behind("/bin/sh");
+
+  std::fs::write(dir.path().join("lsjson"), "kill -KILL $PPID\n").unwrap();
+
+  let printed = ran(testbed(dir.path(), dir.path(), &["backup", "drill"]).env(FULL_MINUTES, "0"));
+
+  assert_eq!(printed.code, 1, "{}", printed.err);
+  assert!(printed.out.contains("ended before its verdict"), "{}", printed.out);
+  assert!(printed.out.contains("restore-drill-failed"), "{}", printed.out);
+  assert!(!drill.exists());
+}
 
 #[test]
 fn a_data_root_with_no_settings_says_nothing_is_backed_up_and_ends_well() {
@@ -91,9 +148,8 @@ fn a_drill_that_fails_ends_with_its_event_and_no_priority_off_the_journal() {
   std::fs::create_dir_all(dir.path().join("env")).unwrap();
   std::fs::write(dir.path().join("env/backup.toml"), settings).unwrap();
 
-  // No hook of the machine's is sent the failure.
-  let printed =
-    ran(testbed(dir.path(), dir.path(), &["backup", "drill"]).env_remove("BMO_TESTBED_EVENT_HOOK"));
+  // No hook of the machine's is sent the failure, and no load of its holds the drill back.
+  let printed = ran(testbed(dir.path(), dir.path(), &["backup", "drill"]).env(FULL_MINUTES, "0"));
 
   assert_eq!(printed.code, 1, "{}", printed.err);
   assert!(!printed.out.contains("<3>"), "{}", printed.out);

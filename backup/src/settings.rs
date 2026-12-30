@@ -77,6 +77,8 @@ pub struct Settings {
   pub daily_days: Option<u64>,
   pub releases_kept: Option<usize>,
   pub drill_max_age_hours: Option<u64>,
+  pub drill_hold: Option<String>,
+  pub drill_hold_minutes: Option<u64>,
   pub room_floor_bytes: Option<u64>,
   #[serde(default)]
   pub media: Vec<MediaSettings>,
@@ -123,6 +125,9 @@ pub struct Plan {
   pub daily_days: u64,
   pub releases_kept: usize,
   pub drill_max_age_hours: u64,
+  /// The command saying whether the drill should wait, where one is named.
+  pub drill_hold: Option<String>,
+  pub drill_hold_minutes: u64,
   pub room_floor_bytes: u64,
   pub media: Vec<MediaSet>,
   pub release_folders: Vec<String>,
@@ -269,6 +274,8 @@ impl Plan {
       daily_days: settings.daily_days.unwrap_or(defaults.daily_days),
       releases_kept: settings.releases_kept.unwrap_or(defaults.releases_kept),
       drill_max_age_hours: settings.drill_max_age_hours.unwrap_or(defaults.drill_max_age_hours),
+      drill_hold: settings.drill_hold,
+      drill_hold_minutes: settings.drill_hold_minutes.unwrap_or(defaults.drill_hold_minutes),
       room_floor_bytes: settings.room_floor_bytes.unwrap_or(defaults.room_floor_bytes),
       media,
       release_folders: settings

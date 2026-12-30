@@ -155,9 +155,10 @@ pub fn machine_available_bytes() -> Option<u64> {
 /// Where the kernel lays its control groups out as folders.
 pub const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 
+/// This process's control group, its path under the hierarchy.
 // The unified hierarchy's line of /proc/self/cgroup is its id, an empty list of controllers and the group's
 // path, colon to colon; the path is everything after the second colon.
-fn own_cgroup() -> Option<String> {
+pub fn own_cgroup() -> Option<String> {
   let text = std::fs::read_to_string("/proc/self/cgroup").ok()?;
 
   text.lines().find_map(|line| line.strip_prefix("0::")).map(str::to_owned)
