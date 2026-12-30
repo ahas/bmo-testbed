@@ -272,6 +272,7 @@ pub struct PruneWords {
   pub trim_failed_summary: String,
   pub trim_waits: String,
   pub trim_running: String,
+  pub prune_running: String,
   pub trim_gone: String,
   pub no_placed: String,
   pub disk_low_summary: String,

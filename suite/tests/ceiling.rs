@@ -168,7 +168,7 @@ fn built(scratch: &Path) -> Built {
 // A ceiling of `bytes` set by the environment, with the deployments' own of `deployments` where it is given, on a
 // filesystem with room enough for it.
 fn ceiling_of(bytes: u64, deployments: Option<u64>, held: u64) -> Ceiling {
-  Ceiling::of(
+  let ceiling = Ceiling::of(
     CeilingSetting {
       bytes,
       named: true,
@@ -177,7 +177,13 @@ fn ceiling_of(bytes: u64, deployments: Option<u64>, held: u64) -> Ceiling {
     held,
     bytes.saturating_add(PRUNE.ceiling_room_gigabytes * GIGABYTE),
     None,
-  )
+  );
+
+  // No slack, so each test sees where a rule stops at the ceiling itself.
+  Ceiling {
+    slack_percent: 0,
+    ..ceiling
+  }
 }
 
 // The enforcement over the build directory with nothing gone before it and the prune holding every lock, the
@@ -716,4 +722,24 @@ fn a_unit_used_since_it_was_chosen_stays_and_the_next_oldest_goes_in_its_place()
 
   assert!(!enforcement.over(), "{enforcement:?}");
   assert!(all_exist(&older) && none_exist(&newer) && all_exist(&newest));
+}
+
+#[test]
+fn the_slack_alone_takes_nothing_from_a_deployments_checkout() {
+  let scratch = tempfile::tempdir().unwrap();
+  let root = scratch.path().join("build");
+  let now = now();
+  let deployment = checkout_of(&root, "deployed-0123456789ab", 1, 1, now - 50 * HOUR_MS, true);
+  let working = checkout_of(&root, "working-0123456789ab", 2, 1, now - HOUR_MS, false);
+  let held = directory_bytes(&root);
+  // Over by a byte, and a slack no removal of a working checkout's can reach.
+  let ceiling = Ceiling {
+    slack_percent: 90,
+    ..ceiling_of(held - 1, None, held)
+  };
+  let plan = CeilingPlan::of(&root, &[], ceiling, held, now, &[], Reading::ToTake);
+
+  enforced(&root, plan, &Keepers::default(), true);
+
+  assert!(none_exist(&working[0]) && all_exist(&deployment[0]));
 }

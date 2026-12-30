@@ -88,6 +88,8 @@ pub struct Ceiling {
   pub fits: u64,
   /// The free space the ceiling always leaves: the policy's, or more where a placement floor asks for it.
   pub room: u64,
+  /// How far below a ceiling it stands over the enforcement empties the directory, in percent of that ceiling.
+  pub slack_percent: u64,
 }
 
 impl Ceiling {
@@ -105,7 +107,20 @@ impl Ceiling {
       setting,
       fits,
       room,
+      slack_percent: PRUNE.ceiling_slack_percent,
     }
+  }
+
+  // What the enforcement empties a holding of `held` to under the ceiling `limit`: the slack below it where
+  // the holding stands over it.
+  fn emptied_to(&self, held: u64, limit: u64) -> u64 {
+    if held <= limit {
+      return limit;
+    }
+
+    let slack = u128::from(limit) * u128::from(self.slack_percent.min(100)) / 100;
+
+    limit - slack as u64
   }
 }
 
@@ -746,8 +761,9 @@ impl CeilingPlan {
     }
   }
 
-  /// The ceiling enforced: while the directory holds more than its ceiling, each rule's removals made in its
-  /// order, the next rule beginning only where the one before leaves it over, passing over a removal that frees nothing, that by a rule of units shares a file with what stays, or that by the shared
+  /// The ceiling enforced: where the directory held more than its ceiling before the prune's rules, emptied to
+  /// the slack below it, the deployments' checkouts' rules only to the ceiling itself, and their own ceiling,
+  /// where they held more than it, to the slack below that. Each rule's removals are made in its order, the next rule beginning only where the one before leaves it over, passing over a removal that frees nothing, that by a rule of units shares a file with what stays, or that by the shared
   /// units' rule a unit staying is built from; the shared units' rule run again after each kind of checkout's
   /// two; the deployments' checkouts' two rules last, running on while those hold more than
   /// their own ceiling where the machine sets one. Each removal is made through `taker`, after whatever it has
@@ -758,6 +774,9 @@ impl CeilingPlan {
     let mut enforcing = Enforcing {
       taker,
       ceiling,
+      target: ceiling.emptied_to(self.held, ceiling.bytes),
+      deployments_target: (ceiling.setting.deployments)
+        .map(|limit| ceiling.emptied_to(self.deployments_held, limit)),
       after: before,
       deployments_after: self.deployments_held,
       holders: BTreeMap::new(),
@@ -807,18 +826,25 @@ impl CeilingPlan {
 struct Enforcing<'a, 'take> {
   taker: &'a mut Taker<'take>,
   ceiling: Ceiling,
+  /// What every rule but the deployments' checkouts' two empties the directory to.
+  target: u64,
+  /// What the deployments' checkouts are emptied to, where the machine sets them a ceiling of their own.
+  deployments_target: Option<u64>,
   after: u64,
   deployments_after: u64,
   holders: BTreeMap<(PathBuf, HeldBy), HashMap<(u64, u64), u64>>,
 }
 
 impl Enforcing<'_, '_> {
-  // A rule stops once the directory is under its ceiling, one of the deployments' checkouts' once they are under
-  // their own as well.
+  // A rule stops once the directory is down to its target, one of the deployments' checkouts' once the directory
+  // is under its ceiling and they are down to their own target.
   fn is_under(&self, deployments: bool) -> bool {
+    if !deployments {
+      return self.after <= self.target;
+    }
+
     self.after <= self.ceiling.bytes
-      && (!deployments
-        || self.ceiling.setting.deployments.is_none_or(|limit| self.deployments_after <= limit))
+      && self.deployments_target.is_none_or(|target| self.deployments_after <= target)
   }
 
   // What a run of the rule removed, none where it had no need to run; a removal made leaves the rule.

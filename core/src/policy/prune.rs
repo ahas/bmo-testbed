@@ -18,6 +18,7 @@ pub struct Prune {
   pub close_build_days: i64,
   pub ceiling_gigabytes: u64,
   pub ceiling_room_gigabytes: u64,
+  pub ceiling_slack_percent: u64,
   pub placed_disk_margin_gigabytes: u64,
   pub deployment_ceiling_gigabytes: u64,
   pub passed_hours: i64,

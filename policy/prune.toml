@@ -52,6 +52,10 @@ passed_hours = 6
 # Where no floor is laid at the build root, a prune that leaves less than this free sends `build-disk-low`.
 ceiling_room_gigabytes = 50
 
+# How far below a ceiling it stands over the enforcement empties the build directory, in percent of that ceiling,
+# so what one prune frees lasts a while of builds.
+ceiling_slack_percent = 15
+
 # What the ceiling leaves free beyond the placement floor on a machine another one places runs on, in gigabytes of a
 # thousand million bytes: room for the builds between two timed prunes, so the disk does not end a prune at the floor.
 # `build-disk-low` is also told anew only once the disk has stood this much above its floor.

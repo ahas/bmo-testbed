@@ -18,7 +18,8 @@ use bmo_testbed_suite::crates::{
 };
 use bmo_testbed_suite::incremental::{IncrementalTrim, Trimmed};
 use bmo_testbed_suite::prune::{
-  DAY_MS, HOUR_MS, PROJECTS_DIR_NAME, PrunePlan, UnitFingerprint, plan_clear, read_fingerprint,
+  DAY_MS, HOUR_MS, PROJECTS_DIR_NAME, PRUNE_LOCK_NAME, PrunePlan, UnitFingerprint, plan_clear,
+  read_fingerprint,
 };
 use bmo_testbed_suite::superseded::{BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME};
 use bmo_testbed_suite::taking::{self, Reading, TAKEN_DIR_NAME, TakeAsk, Taker};
@@ -304,6 +305,7 @@ fn a_clear_removes_everything_but_the_profile_directories_locks_and_the_compile_
   write(&profile.join("service-core"), "", recent);
   write(&root.join(".rustc_info.json"), "{}", recent);
   write(&root.join("compile-cache/sccache"), "", recent);
+  write(&root.join(PRUNE_LOCK_NAME), "", recent);
   checkout_dir(&root, &checkout_target_name(&live), &profile, &recent_top, Some(&live), recent);
 
   let plan = plan_clear(&root);
@@ -311,7 +313,10 @@ fn a_clear_removes_everything_but_the_profile_directories_locks_and_the_compile_
   apply(&root, &plan);
 
   assert!(plan.bytes > 0);
-  assert_eq!(names_in(&root), [TAKEN_DIR_NAME, "checkouts", "compile-cache", "debug"]);
+  assert_eq!(
+    names_in(&root),
+    [PRUNE_LOCK_NAME, TAKEN_DIR_NAME, "checkouts", "compile-cache", "debug"]
+  );
   assert!(names_in(&root.join(TAKEN_DIR_NAME)).is_empty());
   assert_eq!(names_in(&root.join("compile-cache")), ["sccache"]);
   assert!(names_in(&root.join("checkouts")).is_empty());

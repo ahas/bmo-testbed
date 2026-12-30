@@ -125,7 +125,10 @@ fn enforced_to(bytes: u64, root: &Path, gone: &[&Path], keepers: &Keepers, remov
     delete: &taking::delete,
     remove,
   });
-  let ceiling = Ceiling::of(setting, held, u64::MAX / 2, None);
+  let ceiling = Ceiling {
+    slack_percent: 0,
+    ..Ceiling::of(setting, held, u64::MAX / 2, None)
+  };
   let plan = CeilingPlan::of(root, gone, ceiling, held, now(), &[], Reading::ToTake);
 
   // What the prune's rules would have removed by now, counted on the taker the enforcement goes on with.

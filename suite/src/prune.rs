@@ -54,6 +54,9 @@ pub const TRIMMED_MARK_NAME: &str = ".trim-began";
 /// The file at the build root a trim holds locked while it runs, so no second one starts.
 pub const TRIM_LOCK_NAME: &str = ".trim-lock";
 
+/// The file at the build root a prune holds the lock on while it runs, so one at a time removes from it.
+pub const PRUNE_LOCK_NAME: &str = ".prune-lock";
+
 /// The mark at the build root whose modification time says when `cargo-target-over-ceiling` last went out for it,
 /// standing only while the directory stays over its ceiling.
 pub const OVER_SENT_MARK_NAME: &str = ".over-ceiling-sent";
@@ -1018,8 +1021,8 @@ pub(crate) fn is_cargo_lock(name: &str) -> bool {
   name.strip_prefix(".cargo-").is_some_and(|rest| rest.contains("lock"))
 }
 
-/// Everything in the build directory at `root` but the locks of its profile directories and the compile cache's
-/// gate: every compiled unit, every checkout's target directory and whatever else stands there. Every checkout builds afresh after it, so
+/// Everything in the build directory at `root` but the locks of its profile directories, of the prune and of the
+/// trim, and the compile cache's gate: every compiled unit, every checkout's target directory and whatever else stands there. Every checkout builds afresh after it, so
 /// it is run only when asked. It goes however lately it was used, but from no profile directory a build holds.
 pub fn plan_clear(root: &Path) -> PrunePlan {
   let mut plan = PrunePlan::default();
@@ -1028,7 +1031,7 @@ pub fn plan_clear(root: &Path) -> PrunePlan {
   plan_strays(root, &mut plan);
 
   let profiles: HashSet<PathBuf> = profile_dirs(root).into_iter().collect();
-  let kept = [GATE_DIR_NAME, TRIM_LOCK_NAME, TAKEN_DIR_NAME];
+  let kept = [GATE_DIR_NAME, PRUNE_LOCK_NAME, TRIM_LOCK_NAME, TAKEN_DIR_NAME];
 
   for entry in entries_of(root) {
     let path = entry.path();

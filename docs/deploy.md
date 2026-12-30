@@ -1742,6 +1742,9 @@ flowchart TD
     as its standard input, so it stays held until the command ends even where the prune is killed first. A
     prune finding it held says so and starts none, `--all` included, and a clear leaves the file standing.
   - A dry run, a refused prune and a build root that does not exist trim nothing.
+- **One prune at a time removes from a build directory,** since two would each free the same excess. It holds a
+  lock on a file at the build root until it ends; another prune finding it held says so and removes nothing,
+  ending with 0 given `--when-due` and with 75 otherwise. A dry run, `--trim` and `--placed` take none.
 - **A build waits on a prune only for the moment one thing is taken from its directory.** Measuring and
   choosing take no lock. Each removal then takes Cargo's build lock of the profile directories it stands in
   alone, compares its files with what was read as it was chosen, renames it into `.prune-taken/` at the build
@@ -1764,7 +1767,7 @@ flowchart TD
 - **`--dry-run`** says what it would remove, the build trees' target directories and what enforcing the
   ceiling would take with it, and trims nothing; it takes no build lock and counts what would go;
   **`--all`**, run by hand only, clears the whole directory, however lately it was used, but Cargo's lock
-  files, what a build holds the lock over, the trim's lock file and the compile cache's `compile-cache/`, which running builds compile through,
+  files, what a build holds the lock over, the prune's and the trim's lock files and the compile cache's `compile-cache/`, which running builds compile through,
   and trims after it.
 - **Its ceiling is a setting of the machine:** `BMO_CARGO_TARGET_CEILING_GB`, in gigabytes of a thousand
   million bytes, and 240 where the environment names no positive whole number (the prune policy's). The
@@ -1825,7 +1828,12 @@ flowchart TD
     it would free little of what it holds. The shared units' rule also leaves every unit a staying one is
     built from (rule 1). **The shared units' rule runs again** after rules 3, 5, 7 and 9
     while the directory is still over, taking the units whose other links those removals took away.
-  - **It stops as soon as the directory holds no more than its ceiling,** counting the disk each removal
+  - **It empties past the ceiling,** so what one prune frees lasts a while of builds: a directory over its ceiling
+    before the rules above remove anything is brought the prune policy's slack, 15 percent of the ceiling, below
+    it, even where those rules alone brought it under. Rules 8 and 9 go no further than the ceiling itself for
+    the directory's sake; deployments' checkouts over their own ceiling are brought the same slack below that
+    one. Whether a prune is due and whether the directory stays over are judged by the ceilings themselves.
+  - **It stops as soon as the directory holds no more than that,** counting the disk each removal
     frees: a file's allocated size once its last link goes, the links the rules above removed among them.
   - **Read is measured by the one reading the rules above judge "unread" by:** the newest access or
     modification time of any file the unit or directory carries, a directory counted by its modification

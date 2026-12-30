@@ -758,6 +758,9 @@ trim_failed_summary = "The filesystem holding the shared Cargo build directory {
 trim_waits = "prune: the filesystem holding {path} was last trimmed {minutes} minutes ago, so it is trimmed again once {hours} hours have passed"
 # A trim asked while another holds the trim lock at {path}, the build root.
 trim_running = "prune: the filesystem holding {path} is being trimmed already, so no second trim starts"
+
+# A prune finding another pruning the build directory.
+prune_running = "prune: {path} is being pruned already, so no second prune starts"
 # `prune --trim` where the build root does not stand, and `prune --placed` where the settings name no machine.
 trim_gone = "prune: {root} does not exist, so there is no filesystem to trim"
 no_placed = "prune: the placement settings name no placed machine, so there is none to read"

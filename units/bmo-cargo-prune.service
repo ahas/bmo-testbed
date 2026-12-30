@@ -4,11 +4,12 @@ Description=Prune of the shared Cargo build directory: what no live checkout's b
 # deployment of this repository links with this unit and starts, here and on the placed machine
 # (docs/deploy.md, 「The unit links」). It prunes only where the directory stands over its ceiling or its last
 # prune ended two hours ago or more, and otherwise says what the directory holds and ends. Due or not, it first
-# ends what a gone tied placed run left running (docs/testbed.md, 「A holder that dies lets go」). It takes Cargo's
-# own build locks without waiting and never stands in the testbed's line, so it never removes anything under a
-# build and never waits out a queue of heavy commands while the disk fills. While the directory stands over its
-# ceiling, `BMO_CARGO_TARGET_CEILING_GB` from the environment file below, it then removes rebuildable output
-# by least recent read until it is under. Where the directory stays over its ceiling, or the prune leaves its
+# ends what a gone tied placed run left running (docs/testbed.md, 「A holder that dies lets go」). One prune at a
+# time removes. It chooses what goes holding no lock and takes Cargo's own build lock, without waiting, only to
+# move one thing out of its directory, and never stands in the testbed's line, so it never removes anything under
+# a build and never waits out a queue of heavy commands while the disk fills. Where the directory stands over its
+# ceiling, `BMO_CARGO_TARGET_CEILING_GB` from the environment file below, it then removes rebuildable output by
+# least recent read until it is some way below. Where the directory stays over its ceiling, or the prune leaves its
 # disk below its floor, it sends an event to the hook its environment or the declaration names.
 
 [Service]

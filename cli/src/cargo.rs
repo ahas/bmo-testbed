@@ -39,8 +39,9 @@ use bmo_testbed_suite::fence::fence_run;
 use bmo_testbed_suite::incremental::IncrementalTrim;
 use bmo_testbed_suite::prune::{
   BUILD_LOW_SENT_MARK_NAME, DAY_MS, HOUR_MS, MINUTE_MS, OVER_SENT_MARK_NAME, PLACED_LOW_SENT_MARK_NAME,
-  PLACED_SWEPT_MARK_NAME, PRUNED_MARK_NAME, PrunePlan, TRIM_LOCK_NAME, TRIMMED_MARK_NAME, directory_bytes,
-  disk_free_bytes, keeps_access_times, mark, marked_at, placed_floor, plan_clear, plan_prune,
+  PLACED_SWEPT_MARK_NAME, PRUNE_LOCK_NAME, PRUNED_MARK_NAME, PrunePlan, TRIM_LOCK_NAME, TRIMMED_MARK_NAME,
+  directory_bytes, disk_free_bytes, keeps_access_times, mark, marked_at, placed_floor, plan_clear,
+  plan_prune,
 };
 use bmo_testbed_suite::shared_units::usable_units;
 use bmo_testbed_suite::taking::{self, Reading, TakeAsk, Taker};
@@ -1089,7 +1090,8 @@ fn placed_alone(root: &Path, env: &Env, hook: &Hook) -> Said {
 /// names where it is due. Unless it waits for its due as the timer does, the filesystem holding the build directory
 /// is then trimmed with the prune policy's command where its trim is due, and, unless it clears the directory whole,
 /// every placed machine's benches are swept and its free disk read where the settings name any. `--trim` and
-/// `--placed` run one of those two alone. Its events go to the hook the environment or the repository it is run in
+/// `--placed` run one of those two alone. One prune at a time removes from the build directory: another, a dry run
+/// apart, says so and ends, with 0 where it waits for its due and as a command that did not run otherwise. Its events go to the hook the environment or the repository it is run in
 /// names.
 pub fn prune(args: &PruneArgs) -> u8 {
   let env = process_env();
@@ -1110,6 +1112,21 @@ pub fn prune(args: &PruneArgs) -> u8 {
     leftovers::sweep(&data_root(), &Ending::default());
   }
 
+  // Held to the end: two prunes would each free the same excess.
+  let _pruning = if args.dry_run || !root.exists() {
+    None
+  } else {
+    let Some(lock) = try_flock(&root.join(PRUNE_LOCK_NAME)) else {
+      return Said {
+        out: vec![fill_marks(&VERBS.prune.prune_running, &[("path", &root.to_string_lossy())])],
+        code: if args.when_due { 0 } else { NOT_RUN_EXIT_CODE },
+        ..Said::default()
+      }
+      .print();
+    };
+
+    Some(lock)
+  };
   let ceiling = CeilingAsk::of(&env, &root);
 
   // Every placed machine's disk is pruned too where the settings name one, under the home `HOME` names there;

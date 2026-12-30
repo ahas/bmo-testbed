@@ -28,8 +28,8 @@ use bmo_testbed_deploy::progress::{DeployRun, DeployStart, Outcome, begin_deploy
 use bmo_testbed_suite::ceiling::CeilingSetting;
 use bmo_testbed_suite::crates::{CHECKOUT_RECORD_NAME, checkout_target_name};
 use bmo_testbed_suite::prune::{
-  BUILD_LOW_SENT_MARK_NAME, HOUR_MS, OVER_SENT_MARK_NAME, PLACED_FLOOR_NAME, PRUNED_MARK_NAME,
-  TRIM_LOCK_NAME, TRIMMED_MARK_NAME, mark, marked_at,
+  BUILD_LOW_SENT_MARK_NAME, HOUR_MS, OVER_SENT_MARK_NAME, PLACED_FLOOR_NAME, PRUNE_LOCK_NAME,
+  PRUNED_MARK_NAME, TRIM_LOCK_NAME, TRIMMED_MARK_NAME, directory_bytes, mark, marked_at,
 };
 use bmo_testbed_suite::superseded::CARGO_BUILD_LOCK_NAME;
 use serde_json::Value;
@@ -1011,4 +1011,58 @@ fn a_timed_prune_ends_what_a_gone_placed_left_and_a_dry_run_leaves_it() {
   assert!(after_dry.is_none(), "a dry run ends nothing");
   assert!(pruned.out.contains(" GB of its ceiling "), "not due: {}", pruned.out);
   assert!(after.is_some(), "what the gone run left was ended: {}", pruned.err);
+}
+
+#[test]
+fn a_prune_emptied_below_its_ceiling_waits_while_the_directory_grows_a_little() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().join("target");
+  let when_due = prune_words(&["--when-due"]).unwrap();
+  let built = "built".repeat(20_000);
+  let unit = |index: u32| root.join(format!("debug/deps/libunit-{index:016x}.rlib"));
+
+  // What makes a folder a profile directory, whose units the enforcement takes.
+  std::fs::create_dir_all(root.join("debug/.fingerprint")).unwrap();
+
+  for index in 0..20 {
+    write(&unit(index), &built);
+  }
+
+  let ceiling = directory_bytes(&root) - 1;
+  let ask = || CeilingAsk {
+    setting: CeilingSetting {
+      bytes: ceiling,
+      named: true,
+      deployments: None,
+    },
+    free: &roomy_disk,
+    floor: None,
+  };
+
+  prune_in(&when_due, &root, &Deployments::default(), &[], ask(), &no_hook());
+
+  assert!(directory_bytes(&root) < ceiling / 100 * 90);
+
+  write(&unit(20), &built);
+
+  assert!(not_due(&when_due, &root, ask(), now_ms()).is_some());
+}
+
+#[test]
+fn a_prune_finding_another_under_way_removes_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = dir.path();
+  let built = dir.join("target/debug/deps/libunit-0123456789abcdef.rlib");
+
+  write(&built, "built");
+
+  let _under_way = try_flock(&dir.join("target").join(PRUNE_LOCK_NAME)).unwrap();
+  let line = fill_marks(&VERBS.prune.prune_running, &[("path", &dir.join("target").to_string_lossy())]);
+
+  for (given, code) in [(&["prune", "--all"][..], 75), (&["prune", "--when-due"][..], 0)] {
+    let run = ran(&mut timed(dir, given));
+
+    assert_eq!((run.code, run.out.trim()), (code, line.as_str()), "{}", run.err);
+    assert!(built.exists());
+  }
 }
