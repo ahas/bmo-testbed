@@ -130,7 +130,11 @@ pub struct Restored {
 
 /// A dump restored into a new database of the given name on the drill's server, its rows counted, and the
 /// database dropped, so the server holds one restored database at a time.
-pub async fn restore_and_count(server: &DrillServer, database: &str, file: &Path) -> Result<Restored, String> {
+pub async fn restore_and_count(
+  server: &DrillServer,
+  database: &str,
+  file: &Path,
+) -> Result<Restored, String> {
   let mut admin = PgConnection::connect_with(&server.database("postgres"))
     .await
     .map_err(|why| why.to_string())?;

@@ -58,12 +58,12 @@ impl DrillServer {
     let also_said = said.try_clone().map_err(|why| format!("{}: {why}", log.display()))?;
     let mut command = Command::new(bin.join("postgres"));
 
-    command
-      .arg("-D")
-      .arg(&data)
-      .arg("-k")
-      .arg(&socket)
-      .args(["-p", &BACKUP.numbers.server_port.to_string(), "-c", "listen_addresses="]);
+    command.arg("-D").arg(&data).arg("-k").arg(&socket).args([
+      "-p",
+      &BACKUP.numbers.server_port.to_string(),
+      "-c",
+      "listen_addresses=",
+    ]);
 
     for (name, value) in &BACKUP.server_settings {
       command.args(["-c", &format!("{name}={value}")]);

@@ -172,7 +172,7 @@ fn a_drill_needs_nothing_of_the_server_the_snapshot_was_taken_from() {
 #[test]
 fn a_dump_that_does_not_restore_fails_the_drill_and_leaves_nothing() {
   let (source, ground, plan) = snapshotted();
-  let slot = slot_of(chrono::Local::now(), plan.hourly_slots);
+  let slot = manifest_at(ground.path("staging/latest").join(&BACKUP.names.manifest)).slot;
   let held = ground.path("s3/bucket").join(format!("data-backup/hourly/{slot}"));
   let dump = format!("{}{}", source.name(), BACKUP.names.dump_suffix);
   let mut manifest = manifest_at(held.join(&BACKUP.names.manifest));
