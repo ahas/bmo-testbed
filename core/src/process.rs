@@ -285,6 +285,18 @@ pub(crate) fn processor_ticks(pid: i64) -> Option<u64> {
   kernel_record(pid).map(|record| record.used_ticks)
 }
 
+/// How long a process's threads now standing have been ready to run with no processor to run on, in nanoseconds;
+/// none of it where the process has gone.
+pub(crate) fn processor_wait_ns(pid: i64) -> u64 {
+  let Ok(threads) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return 0 };
+
+  threads
+    .flatten()
+    .filter_map(|thread| std::fs::read_to_string(thread.path().join("schedstat")).ok())
+    .filter_map(|line| line.split_whitespace().nth(1)?.parse::<u64>().ok())
+    .sum()
+}
+
 // How much later than the entry's own moment a process may appear to have begun and still be the entry's:
 // the machine's clock moved over the entry's own, and the entry's moment is taken after its process began.
 fn slack_ms() -> i64 {

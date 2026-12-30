@@ -201,6 +201,101 @@ fn a_command_working_without_a_word_past_the_limit_runs_until_it_ends() {
   assert_eq!((waited.code(), waited.hung), (Some(0), None));
 }
 
+// The first processor this process may run on.
+fn a_processor() -> String {
+  // SAFETY: an all-zero set is an empty one, which the call fills for this process within the size it is told.
+  let mut allowed: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+  let read = unsafe { libc::sched_getaffinity(0, std::mem::size_of_val(&allowed), &raw mut allowed) };
+
+  assert_eq!(read, 0, "{}", std::io::Error::last_os_error());
+
+  (0..libc::CPU_SETSIZE as usize)
+    // SAFETY: every number below the set's size stands inside it.
+    .find(|&one| unsafe { libc::CPU_ISSET(one, &allowed) })
+    .expect("a processor to run on")
+    .to_string()
+}
+
+// Twenty processes spinning on one processor until the test takes them down.
+fn crowd(processor: &str) -> Vec<TakenDown> {
+  (0..20)
+    .map(|_| {
+      TakenDown(
+        Command::new("taskset")
+          .args(["-c", processor, "sh", "-c", "while :; do :; done"])
+          .process_group(0)
+          .spawn()
+          .unwrap(),
+      )
+    })
+    .collect()
+}
+
+// Whether every one of the crowd still spins, without which its processor was not crowded.
+fn crowding(crowd: &mut [TakenDown]) -> bool {
+  crowd.iter_mut().all(|one| one.0.try_wait().unwrap().is_none())
+}
+
+// "a process ready to run and given no processor is working": the command spins on one processor beside so many
+// others that it gets far less than the working share of it, and is not ended.
+#[test]
+fn a_command_starved_of_the_processor_is_not_taken_for_a_silent_one() {
+  let dir = tempfile::tempdir().unwrap();
+  let out = dir.path().join("out.log");
+  let done = dir.path().join("done");
+  // A look as long as the limit, so one reading decides over a stretch in which the share is what it is.
+  let silence = Silence {
+    limit: Duration::from_secs(1),
+    look: Duration::from_secs(1),
+    ..short()
+  };
+  let watch = Watch::new(Output::Files(vec![out.clone()]), silence);
+  let processor = a_processor();
+  let mut crowd = crowd(&processor);
+  let started_at = Instant::now();
+  let mut child = started(
+    &format!("taskset -c {processor} sh -c 'while [ ! -e {} ]; do :; done' & wait $!", done.display()),
+    &out,
+    &watch,
+    true,
+  );
+  let waited = std::thread::scope(|scope| {
+    scope.spawn(|| {
+      std::thread::sleep(silence.limit * 3);
+      std::fs::write(&done, "").unwrap();
+    });
+    watch.wait(&mut child.0, "the starved command")
+  });
+
+  assert!(crowding(&mut crowd), "the processor was not crowded");
+  assert_eq!((waited.code(), waited.hung), (Some(0), None));
+  assert!(started_at.elapsed() > silence.limit * 2, "the command did not run past the limit");
+}
+
+// "a process waiting on a child burns next to none, so a waiting command stays silent": counting the wait for a
+// processor leaves a waiting command hung where its processor is crowded too.
+#[test]
+fn a_waiting_command_on_a_crowded_processor_is_still_ended_as_hung() {
+  let dir = tempfile::tempdir().unwrap();
+  let out = dir.path().join("out.log");
+  let left = dir.path().join("left");
+  let watch = Watch::new(Output::Files(vec![out.clone()]), short());
+  let processor = a_processor();
+  let mut crowd = crowd(&processor);
+  let mut child = started(
+    &format!("exec taskset -c {processor} sh -c 'sleep 600 & echo $! > {}; wait'", left.display()),
+    &out,
+    &watch,
+    true,
+  );
+  let slept = sleeping(&left);
+  let waited = watch.wait(&mut child.0, "the waiting command");
+
+  assert!(crowding(&mut crowd), "the processor was not crowded");
+  assert_eq!(waited.code(), Some(i32::from(HUNG_EXIT_CODE)), "{:?}", waited.hung);
+  assert!(!process_alive(slept), "what it waited on was ended with it");
+}
+
 // "a command whose output is a terminal or a pipe is not watched": where any stream is not a regular file there
 // is nothing to watch, and a command with nothing to watch is waited for until it ends.
 #[test]

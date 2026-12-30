@@ -1,7 +1,7 @@
 //! A command holding a lane's turn that neither writes nor works for the silence limit is ended as hung, and the
 //! turn passes on (docs/testbed.md, 「A holder whose command falls silent lets go」). The holder watches where the
 //! command's output goes, the file it hands the command for a watch under it to touch, and the processor time the
-//! command's processes use; once none of them has moved for the limit, the command's process group and every
+//! command's processes use or wait for; once none of them has moved for the limit, the command's process group and every
 //! process under it are sent a TERM, and whatever still stands after the grace a KILL. A command whose output this
 //! process passes on as its own, as a placed run's is, is counted byte by byte as it goes through.
 
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::declaration::Repository;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
-use crate::process::{command_line, process_alive, processor_ticks, ticks_per_second};
+use crate::process::{command_line, process_alive, processor_ticks, processor_wait_ns, ticks_per_second};
 use crate::stop::Stop;
 use crate::turn::{descendants_of, signal};
 
@@ -420,48 +420,71 @@ impl Watch {
   }
 }
 
-/// The processor time a command's processes have used, each process's own as the kernel last counted it, and
-/// when it was read: what tells a command that computes without a word from one that waits.
+/// The processor time a command's processes have used and waited for, each process's own as the kernel last
+/// counted it, and when it was read: what tells a command that computes without a word from one that waits. The
+/// wait for a processor counts, so a command a crowded machine gives little of one is not taken for a waiting one.
 struct Work {
-  ticks: HashMap<i64, u64>,
+  taken: HashMap<i64, Taken>,
   at: Instant,
+}
+
+// What a process has had of the processors: the time it ran, and the time it stood ready to run.
+#[derive(Clone, Copy, Default)]
+struct Taken {
+  ticks: u64,
+  waited_ns: u64,
 }
 
 impl Work {
   fn of(leader: u32) -> Self {
     Self {
-      ticks: tree_ticks(leader),
+      taken: tree_taken(leader),
       at: Instant::now(),
     }
   }
 
-  // Whether the command's processes used at least the policy's share of one processor since the last reading,
-  // a process new since then counting all it used; the reading kept for the next.
+  // Whether the command's processes asked at least the policy's share of one processor since the last reading,
+  // a process new since then counting all it had; the reading kept for the next.
   fn went_on(&mut self, leader: u32) -> bool {
-    let now = tree_ticks(leader);
-    let used: u64 = now
+    let now = tree_taken(leader);
+    let asked: f64 = now
       .iter()
-      .map(|(pid, ticks)| ticks.saturating_sub(self.ticks.get(pid).copied().unwrap_or(0)))
+      .map(|(pid, taken)| {
+        let before = self.taken.get(pid).copied().unwrap_or_default();
+
+        taken.ticks.saturating_sub(before.ticks) as f64 / ticks_per_second()
+          + Duration::from_nanos(taken.waited_ns.saturating_sub(before.waited_ns)).as_secs_f64()
+      })
       .sum();
     let share = LANES.numbers.working_share_percent as f64 / 100.0;
-    let owed = self.at.elapsed().as_secs_f64() * ticks_per_second() * share;
+    let owed = self.at.elapsed().as_secs_f64() * share;
 
-    self.ticks = now;
+    self.taken = now;
     self.at = Instant::now();
 
-    used as f64 >= owed && used > 0
+    asked >= owed && asked > 0.0
   }
 }
 
-// The processor time each process of a command's tree has used, the command it started among them, by its pid.
-fn tree_ticks(leader: u32) -> HashMap<i64, u64> {
+// What each process of a command's tree has had of the processors, the command it started among them, by its pid.
+fn tree_taken(leader: u32) -> HashMap<i64, Taken> {
   let leader = i64::from(leader);
   let mut tree = descendants_of(leader);
 
   tree.push(leader);
   tree
     .into_iter()
-    .filter_map(|pid| processor_ticks(pid).map(|ticks| (pid, ticks)))
+    .filter_map(|pid| {
+      let ticks = processor_ticks(pid)?;
+
+      Some((
+        pid,
+        Taken {
+          ticks,
+          waited_ns: processor_wait_ns(pid),
+        },
+      ))
+    })
     .collect()
 }
 

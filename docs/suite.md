@@ -188,7 +188,7 @@
 - **What fails at the limit runs once more** as any failing unit does (「What failed runs once more」).
 - **A unit that neither writes nor works for the silence limit is ended as hung** (`docs/testbed.md`, 「A holder
   whose command falls silent lets go」): the run watches the pipes it reads the unit's output through, ends
-  the unit's process group once they stay silent and the unit's processes burn no processor time, and the unit fails with exit code 124, the line naming it
+  the unit's process group once they stay silent and the unit's processes neither use nor wait for processor time, and the unit fails with exit code 124, the line naming it
   in its output. While a unit writes or works, the run touches the file its own holder handed it in
   `BMO_TESTBED_HEARD`, since the unit's output reaches the run's own only once the unit ends. A unit that
   writes but never ends holds the run open until someone stops it.

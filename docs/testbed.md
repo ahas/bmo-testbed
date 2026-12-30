@@ -317,7 +317,7 @@ flowchart TD
 - **A slow command is not a silent one, and the limit is never stretched for a slow one.** A static check
   or a deployment's gate gets no longer limit than any other command, and a check needs no warm build
   directory to stay under it. A command that computes without a word, such as a typechecker that speaks
-  only once it ends or a bundler transforming its modules, burns processor time the whole while, so it is
+  only once it ends or a bundler transforming its modules, asks for a processor the whole while, so it is
   working, however slow the machine and however long it lasts. A command that neither writes nor works for
   ten minutes is waiting on something, a lock, the network or a process that will not end, and that wait is
   the hang the limit is there to end. A repository whose own work waits longer by its nature, and not
@@ -325,12 +325,13 @@ flowchart TD
 - **The holder watches where its command's output goes,** every three seconds: the log of a `run`, the
   files a check step's output is taken into, the pipes a suite's unit, a deployment's heavy step or a placed
   run's command is read through, and the files the Cargo verb's own standard output and error stand in.
-- **At every look it also reads the processor time the command's processes have used,** the command it
-  started and every process under it, as the kernel counts each one's time. Where they used at least the
-  lane policy's share of one processor since the last look, the command is working. A process waiting on a
-  lock, a socket or a child burns next to none, so a waiting command stays silent however many processes
-  stand under it. A command spinning with nothing to show is working by this reading, and runs until a
-  person stops it.
+- **At every look it also reads the processor time the command's processes have used and waited for,** the
+  command it started and every process under it, as the kernel counts each one's time: the time it ran, and
+  the time it stood ready to run with no processor free. Where together they came to at least the lane
+  policy's share of one processor since the last look, the command is working, so a computing command a
+  crowded machine gives little of a processor is working still. A process waiting on a lock, a socket or a
+  child neither runs nor stands ready, so a waiting command stays silent however many processes stand under
+  it. A command spinning with nothing to show is working by this reading, and runs until a person stops it.
 - **Once none of its output has grown and it has not worked for the limit, the command is hung.**
 - **A command under it that is watched in turn speaks for it.** The holder hands its command
   `BMO_TESTBED_HEARD`, a file of its own; a watch under it, such as a suite's over a unit whose output it

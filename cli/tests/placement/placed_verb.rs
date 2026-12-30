@@ -331,7 +331,7 @@ fn a_tied_placed_run_ends_what_it_runs_once_its_standard_input_ends() {
 
 // "a command that computes without a word is working", and "what the `placed` verb hears without a byte passing
 // it says over the connection": a command writing nothing, whose process under it spins past the declared limit of
-// a second until the test lets it end, ends on its own code, and the line saying it still works came meanwhile.
+// a second until the line saying it still works has counted past that limit, ends on its own code.
 #[test]
 fn the_placed_verb_keeps_a_working_command_and_says_it_works_over_the_connection() {
   let dir = tempfile::tempdir().unwrap();
@@ -339,21 +339,39 @@ fn the_placed_verb_keeps_a_working_command_and_says_it_works_over_the_connection
   let repo = dir.join("repo");
   let done = dir.join("done");
   let line = format!("sh -c 'while [ ! -e {} ]; do :; done' & wait", done.display());
-
-  checkout(&repo, "testbed = 0\n\n[test]\nsilence_seconds = 1\n");
-
-  let ended = std::thread::scope(|scope| {
-    scope.spawn(|| {
-      std::thread::sleep(Duration::from_millis(2500));
-      std::fs::write(&done, "").unwrap();
-    });
-    ran(testbed(&repo, &dir, &["placed", "--", "sh", "-c", &line]).env(STANDING_VARIABLE, "200"))
-  });
   let working = LANES.silence.working.split("{seconds}").next().unwrap();
   let working = fill_marks(working, &[("command", &format!("sh -c {line}"))]);
 
-  assert_eq!(ended.code, 0, "{}\n{}", ended.out, ended.err);
-  assert!(ended.err.lines().any(|said| said.starts_with(&working)), "{}", ended.err);
+  checkout(&repo, "testbed = 0\n\n[test]\nsilence_seconds = 1\n");
+
+  let mut run = testbed(&repo, &dir, &["placed", "--", "sh", "-c", &line])
+    .env(STANDING_VARIABLE, "200")
+    .spawn()
+    .expect("the binary starts");
+  let mut said = String::new();
+
+  for heard in BufReader::new(run.stderr.take().unwrap()).lines().map(Result::unwrap) {
+    let seconds = heard.strip_prefix(&working).map(|rest| {
+      rest
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse::<u64>()
+        .unwrap()
+    });
+
+    if seconds.is_some_and(|seconds| seconds >= 2) {
+      std::fs::write(&done, "").unwrap();
+    }
+
+    said.push_str(&heard);
+    said.push('\n');
+  }
+
+  let ended = finished(run);
+
+  assert_eq!(ended.code, 0, "{}\n{said}", ended.out);
+  assert!(done.exists(), "it never said it works past the limit: {said}");
 }
 
 // "the setup steps and the command pass their output on through pipes it counts": while the command writes, the

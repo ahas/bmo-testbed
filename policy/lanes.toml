@@ -34,8 +34,8 @@ seats = 3
 seat_free_gigabytes = 4
 # How long a command holding a turn may neither write nor work before it is ended as hung, how long it is given
 # to end once sent a TERM before whatever still stands is sent a KILL, how often its output and its processor
-# time are looked at, and the share of one processor, in percent, its processes have to use between two looks
-# to count as working (docs/testbed.md, 「A holder whose command falls silent lets go」).
+# time are looked at, and the share of one processor, in percent, its processes have to use or wait for between
+# two looks to count as working (docs/testbed.md, 「A holder whose command falls silent lets go」).
 silence_seconds = 600
 silence_grace_seconds = 10
 silence_look_seconds = 3
