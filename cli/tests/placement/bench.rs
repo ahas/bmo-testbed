@@ -780,7 +780,11 @@ fn a_bench_in_use_is_shared_at_the_same_state_and_left_alone_at_another() {
   let started = dir.join("started");
 
   install(
-    &SSH.replace("exec sh -c", "export BMO_TESTBED_LOCK=\"$BMO_DATA_DIR/far.lock\"; exec sh -c"),
+    &SSH.replace(
+      "exec sh -c",
+      "export BMO_TESTBED_LOCK=\"$BMO_DATA_DIR/far.lock\" BMO_TESTBED_SEATS=2 BMO_TESTBED_SEAT_FREE_GB=0; \
+       exec sh -c",
+    ),
     &ssh,
   );
   settle(&dir, &ssh, "stand");
@@ -803,7 +807,11 @@ fn a_bench_in_use_is_shared_at_the_same_state_and_left_alone_at_another() {
   let run = |line: &str| {
     let mut command = testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", line]);
 
-    command.env("HOME", &dir);
+    // Two seats there, whatever the machine the test runs on has: a run beside the first needs the second.
+    command
+      .env("HOME", &dir)
+      .env("BMO_TESTBED_SEATS", "2")
+      .env("BMO_TESTBED_SEAT_FREE_GB", "0");
     command
   };
   let holding = run(&format!(
