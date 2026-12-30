@@ -173,16 +173,11 @@ impl Queue {
   fn look(&mut self) {
     // Had before the lines are read, so what changed under them is told ahead of `held`.
     let held = self.stand.try_hold();
-    let mut unknown = false;
+    let ontos = self.stand.ontos();
+    let unknown = ontos.is_none();
 
-    for (at, last) in self.told.iter_mut().enumerate() {
-      let onto = self.stand.onto(at);
-
-      unknown |= onto.is_none();
-
-      if let Some(onto) = onto
-        && last.as_ref() != Some(&onto)
-      {
+    for (last, onto) in self.told.iter_mut().zip(ontos.into_iter().flatten()) {
+      if last.as_ref() != Some(&onto) {
         tell(&Told::Onto(&onto));
         *last = Some(onto);
       }

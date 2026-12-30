@@ -262,11 +262,15 @@ impl Stood {
       .unwrap_or_default()
   }
 
-  // The living tickets ahead of this one in its line.
-  fn ahead(&self) -> Vec<QueueTicket> {
+  // Those of its line's living tickets that stand ahead of its own.
+  fn ahead_of(&self, queue: &[QueueTicket]) -> Vec<QueueTicket> {
     let own = self.name();
 
-    queue_tickets(&self.line).into_iter().take_while(|ticket| ticket.name < own).collect()
+    queue.iter().take_while(|ticket| ticket.name < own).cloned().collect()
+  }
+
+  fn ahead(&self) -> Vec<QueueTicket> {
+    self.ahead_of(&queue_tickets(&self.line))
   }
 
   fn reword(&self) {
@@ -363,14 +367,19 @@ impl CloseStand {
     }
   }
 
+  // The living tickets of each of its lines, read once for all that one look judges.
+  fn queues(&self) -> Vec<Vec<QueueTicket>> {
+    self.stood.iter().map(|stood| queue_tickets(&stood.line)).collect()
+  }
+
   // The closes ahead in any of its lines, oldest first.
-  fn seen(&self) -> Vec<Seen> {
+  fn seen(&self, queues: &[Vec<QueueTicket>]) -> Vec<Seen> {
     let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
 
-    for stood in &self.stood {
+    for (stood, queue) in self.stood.iter().zip(queues) {
       let holder = read_holder(&stood.line);
 
-      for ticket in stood.ahead() {
+      for ticket in stood.ahead_of(queue) {
         let entry = entry_of(&ticket);
         let one = seen.entry(ticket.name.clone()).or_default();
         let order = &mut one.order;
@@ -396,25 +405,24 @@ impl CloseStand {
   }
 
   // The tickets that have passed it.
-  fn passers(&self) -> BTreeSet<String> {
-    let own: Vec<String> = self.stood.iter().map(Stood::name).collect();
+  fn passers(&self, queues: &[Vec<QueueTicket>]) -> BTreeSet<String> {
+    let own = self.stood.first().map(Stood::name).unwrap_or_default();
 
-    self
-      .stood
+    queues
       .iter()
-      .flat_map(|stood| queue_tickets(&stood.line))
-      .filter(|ticket| own.contains(&ticket.name))
-      .flat_map(|ticket| ticket.passed)
+      .flatten()
+      .filter(|ticket| ticket.name == own)
+      .flat_map(|ticket| ticket.passed.iter().cloned())
       .collect()
   }
 
   // What it stands on, kept while the closes picked stand at the same commits: one that left is dropped, and a
   // changed commit picks anew. A doubted close, and one passed as often as the line allows, stands on main.
-  fn settle(&mut self, seen: &[Seen]) {
+  fn settle(&mut self, seen: &[Seen], passed: usize) {
     let alone = self
       .stood
       .iter()
-      .any(|stood| stood.entry.doubted || protected(stood.entry.follows, self.passers().len()));
+      .any(|stood| stood.entry.doubted || protected(stood.entry.follows, passed));
 
     if alone {
       self.picked = Some(Vec::new());
@@ -448,41 +456,53 @@ impl CloseStand {
     });
   }
 
-  /// What the close stands on in its `at`th line, none while a close it would stand on has said no commit.
-  pub fn onto(&mut self, at: usize) -> Option<Onto> {
+  /// What the close stands on in each of its lines, in their order; none while a close it would stand on has
+  /// said no commit.
+  pub fn ontos(&mut self) -> Option<Vec<Onto>> {
     let _gate = hold_gate(&self.gate);
-    let seen = self.seen();
+    let queues = self.queues();
+    let seen = self.seen(&queues);
+    let passers = self.passers(&queues);
 
-    self.settle(&seen);
+    self.settle(&seen, passers.len());
 
-    let line = &self.stood[at].line;
-    let here: Vec<&CloseEntry> = self
+    let picked: Vec<&Seen> = self
       .picked
       .as_ref()?
       .iter()
       .filter_map(|picked| seen.iter().find(|one| one.order.name == picked.name))
-      .filter_map(|one| one.entries.get(line))
       .collect();
-    let newest = here.last();
-    let mut also_holds: Vec<String> = here.iter().flat_map(|one| one.holds.clone()).collect();
+    let living: BTreeSet<&String> = queues.iter().flatten().map(|ticket| &ticket.name).collect();
+    let passed = passers.iter().filter(|passer| !living.contains(passer)).count();
 
-    also_holds.sort();
-    also_holds.dedup();
+    Some(
+      self
+        .stood
+        .iter()
+        .map(|stood| {
+          let here: Vec<&CloseEntry> =
+            picked.iter().filter_map(|one| one.entries.get(&stood.line)).collect();
+          let newest = here.last();
+          let mut also_holds: Vec<String> = here.iter().flat_map(|one| one.holds.clone()).collect();
 
-    let living: BTreeSet<String> = self
-      .stood
-      .iter()
-      .flat_map(|stood| queue_tickets(&stood.line))
-      .map(|ticket| ticket.name)
-      .collect();
+          also_holds.sort();
+          also_holds.dedup();
 
-    Some(Onto {
-      checkout: self.stood[at].entry.checkout.clone(),
-      commit: newest.and_then(|newest| newest.commit.clone()),
-      from: newest.map(|newest| newest.checkout.clone()),
-      also_holds,
-      passed: self.passers().difference(&living).count(),
-    })
+          Onto {
+            checkout: stood.entry.checkout.clone(),
+            commit: newest.and_then(|newest| newest.commit.clone()),
+            from: newest.map(|newest| newest.checkout.clone()),
+            also_holds,
+            passed,
+          }
+        })
+        .collect(),
+    )
+  }
+
+  /// The same in its `at`th line alone.
+  pub fn onto(&mut self, at: usize) -> Option<Onto> {
+    self.ontos()?.into_iter().nth(at)
   }
 
   /// The close stands on `commit` in its `at`th line, its check still to pass; locks it held are let go.
@@ -490,9 +510,9 @@ impl CloseStand {
     let _gate = hold_gate(&self.gate);
 
     if self.picked.is_none() {
-      let seen = self.seen();
+      let queues = self.queues();
 
-      self.settle(&seen);
+      self.settle(&self.seen(&queues), self.passers(&queues).len());
     }
 
     let under: Option<Vec<String>> =
@@ -567,13 +587,13 @@ impl CloseStand {
   /// all or none, so no close keeps one while it waits for another. Each close so passed is marked. True only as
   /// the locks are taken.
   pub fn try_hold(&mut self) -> bool {
-    if self.holds() || self.checking() || self.kept_out(&self.seen()) {
+    if self.holds() || self.checking() || self.kept_out(&self.seen(&self.queues())) {
       return false;
     }
 
     let _gate = hold_gate(&self.gate);
     // Judged again where no ticket can change under it.
-    let seen = self.seen();
+    let seen = self.seen(&self.queues());
 
     if self.kept_out(&seen) {
       return false;
