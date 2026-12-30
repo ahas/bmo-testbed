@@ -1,13 +1,13 @@
 // The machine's store of registry units: what a passed build gives it and what a checkout is laid from it
 // (docs/deploy.md, 「The Cargo build directory」).
 
-use std::fs::File;
+use std::fs::{File, FileTimes};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use bmo_testbed_suite::cargo::CargoInvocation;
-use bmo_testbed_suite::shared_units::{GIVEN_NAME, LAID_NAME, Sharing};
+use bmo_testbed_suite::shared_units::{GIVEN_NAME, LAID_NAME, Sharing, usable_units};
 
 use crate::stand::{words, write};
 
@@ -418,9 +418,26 @@ fn a_checkout_that_got_nothing_replaces_what_was_built_on_a_lost_unit() {
   machine.built(&first, "user", &["dep"]);
   first.give(&mut quiet);
   lose(&machine, "dep");
+
+  let long_ago = UNIX_EPOCH + Duration::from_secs(1_000_000);
+  let kept = [
+    fingerprint(&machine.store(), "user").join("lib"),
+    fingerprint(&machine.store(), "user").join("shared-unit.json"),
+  ];
+  let accessed = |path: &PathBuf| std::fs::metadata(path).unwrap().accessed().unwrap();
+
+  for path in &kept {
+    File::open(path).unwrap().set_times(FileTimes::new().set_accessed(long_ago)).unwrap();
+  }
+
+  assert_eq!(usable_units(&machine.store()), (0, 1));
+  assert!(kept.iter().all(|path| accessed(path) == long_ago));
+
   machine.built(&second, "dep", &[]);
   machine.built(&second, "user", &["dep"]);
   second.give(&mut quiet);
+
+  assert_eq!(usable_units(&machine.store()), (2, 2));
 
   let new = laid(&machine, "new");
 

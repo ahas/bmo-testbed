@@ -853,6 +853,8 @@ bmo-testbed prune --placed
   more, and sends `cargo-target-over-ceiling` where it stays over, once as it comes to stand over and again
   only every two hours it stays over (`docs/deploy.md`, 「The Cargo build directory」); a dry run says what
   it would remove and how far over the directory stands, and `--all` enforces nothing.
+- After that it says on one line how many of the units in the shared store a new checkout can be laid, of
+  how many the store holds; a dry run says the count as it stands, and `--all` says none.
 - Once everything it removes is gone, sends `build-disk-low` where the disk holding the build directory has less
   free than the floor laid at the build root, or 50 GB where none is laid: once as it comes below, and again
   only every two hours it stays below. It counts as recovered only once 30 GB above that floor. A dry run and

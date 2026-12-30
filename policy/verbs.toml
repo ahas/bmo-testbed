@@ -748,6 +748,8 @@ disk_low_outside = "The directory is within its ceiling, so the rest is taken by
 # A prune run with --when-due that is not due: {held} what the directory holds, {ceiling} its ceiling, {minutes}
 # since the last prune ended.
 not_due = "prune: {root} holds {held} of its ceiling {ceiling} and was last pruned {minutes} minutes ago, so no prune is due"
+# The shared store after a prune: {usable} of the {held} units it holds that a new checkout can be laid.
+store_usable = "prune: the shared store can lay a new checkout {usable} of the {held} units it holds"
 # The incremental state held down before the rest: {count} and {size} what went, {limit} the idle checkouts' limit
 # and {names} the checkouts whose state went whole.
 superseded = "prune: {count} incremental sessions and locks a later session superseded {verb}, about {size}"

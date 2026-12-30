@@ -21,8 +21,8 @@ use sha2::{Digest, Sha256};
 use crate::cargo::{CargoInvocation, WRAPPER_VARIABLE};
 use crate::compile_cache::{GATE_DIR_NAME, wrapper_path};
 use crate::prune::{
-  CHECKOUTS_DIR_NAME, UnitFingerprint, entries_of, fingerprint_value, is_dir, name_of, read_fingerprint,
-  read_quietly, remove_path, unit_entries,
+  CHECKOUTS_DIR_NAME, UnitFingerprint, entries_of, fingerprint_value, is_dir, name_of, profile_dirs,
+  read_fingerprint, read_quietly, remove_path, unit_entries,
 };
 use crate::superseded::{CARGO_BUILD_LOCK_NAME, HeldBuildLock, UNIT_DIRS};
 
@@ -157,7 +157,7 @@ impl Units {
 
     for key in self.ordered() {
       let unit = &self.by_key[&key];
-      let finished = unit.fingerprint.as_deref().is_some_and(is_complete);
+      let finished = unit.fingerprint.as_deref().is_some_and(|dir| is_complete(dir, read_as_use));
       let on_whole = self.dependencies(unit).is_some_and(|dependencies| {
         dependencies
           .iter()
@@ -199,14 +199,22 @@ impl Units {
   }
 }
 
+// How a unit's small files are read: as a build's use of them, which the prune judges by their access time, or
+// quietly.
+type Read = fn(&Path) -> std::io::Result<String>;
+
+fn read_as_use(path: &Path) -> std::io::Result<String> {
+  std::fs::read_to_string(path)
+}
+
 // Whether Cargo finished the unit: each JSON of its fingerprint has the hash written beside it.
-fn is_complete(fingerprint: &Path) -> bool {
+fn is_complete(fingerprint: &Path, read: Read) -> bool {
   let hashes: Vec<bool> = entries_of(fingerprint)
     .iter()
     .filter_map(|entry| {
       let name = name_of(entry);
       let stem = name.strip_suffix(".json").filter(|_| name != VERSION_NAME)?;
-      let hash = std::fs::read_to_string(fingerprint.join(stem)).unwrap_or_default();
+      let hash = read(&fingerprint.join(stem)).unwrap_or_default();
 
       Some(fingerprint_value(hash.trim()).is_some())
     })
@@ -236,16 +244,64 @@ struct Version {
   with: BTreeMap<String, String>,
 }
 
-// A plain read: a build's use of the unit, which the prune judges by its access time.
 fn read_version(unit: &Unit) -> Option<Version> {
-  parse_version(&std::fs::read_to_string(unit.fingerprint.as_ref()?.join(VERSION_NAME)).ok()?)
+  version_in(unit.fingerprint.as_ref()?, read_as_use)
+}
+
+fn version_in(fingerprint: &Path, read: Read) -> Option<Version> {
+  parse_version(&read(&fingerprint.join(VERSION_NAME)).ok()?)
+}
+
+// The unit's version where it can be laid beside the units `laid`: finished, and every unit it was built from
+// among them in the version it names.
+fn layable(units: &Units, unit: &Unit, laid: &HashMap<Key, String>, read: Read) -> Option<Version> {
+  let fingerprint = unit.fingerprint.as_deref()?;
+  let version = version_in(fingerprint, read)?;
+  let stands = is_complete(fingerprint, read)
+    && units
+      .dependencies(unit)?
+      .iter()
+      .all(|key| laid.get(key).is_some_and(|id| version.with.get(&key.1) == Some(id)));
+
+  stands.then_some(version)
+}
+
+/// How many units the store at `store` holds a laying could use and how many it holds: each profile directory
+/// read as a laying reads it, a target's beside the host's, and nothing read counted as a use.
+pub fn usable_units(store: &Path) -> (usize, usize) {
+  let (mut usable, mut held) = (0, 0);
+
+  for dir in profile_dirs(store) {
+    let Ok(profile) = dir.strip_prefix(store) else { continue };
+    let host = profile.file_name().map(PathBuf::from).filter(|host| host != profile);
+    let profiles: Vec<PathBuf> = host.into_iter().chain([profile.to_path_buf()]).collect();
+    let units = Units::read(store, &profiles);
+    let mut laid = HashMap::new();
+
+    for key in units.ordered() {
+      let unit = &units.by_key[&key];
+
+      if unit.fingerprint.is_none() {
+        continue;
+      }
+
+      let counted = usize::from(key.0 + 1 == profiles.len());
+
+      held += counted;
+
+      if let Some(version) = layable(&units, unit, &laid, read_quietly) {
+        usable += counted;
+        laid.insert(key, version.id);
+      }
+    }
+  }
+
+  (usable, held)
 }
 
 // The hashes of the units the version in a fingerprint directory says its unit was built from.
 pub(crate) fn built_from_hashes(fingerprint: &Path) -> Vec<String> {
-  read_quietly(&fingerprint.join(VERSION_NAME))
-    .ok()
-    .and_then(|text| parse_version(&text))
+  version_in(fingerprint, read_quietly)
     .map(|version| version.with.into_keys().collect())
     .unwrap_or_default()
 }
@@ -629,18 +685,12 @@ impl Sharing {
 
     for unit_key in theirs.ordered() {
       let unit = &theirs.by_key[&unit_key];
-      let Some(version) = read_version(unit) else { continue };
-      let in_step = unit.package.as_ref().is_some_and(|package| sourced.contains_key(package))
-        && unit.fingerprint.as_deref().is_some_and(is_complete)
-        && theirs.dependencies(unit).is_some_and(|dependencies| {
-          dependencies
-            .iter()
-            .all(|key| ids.get(key).is_some_and(|id| version.with.get(&key.1) == Some(id)))
-        });
 
-      if !in_step {
+      if !unit.package.as_ref().is_some_and(|package| sourced.contains_key(package)) {
         continue;
       }
+
+      let Some(version) = layable(&theirs, unit, &ids, read_as_use) else { continue };
 
       let held = ours.by_key.get(&unit_key);
       let stands = held.is_some_and(|held| {
@@ -755,7 +805,7 @@ impl Sharing {
       if !unit.package.as_ref().is_some_and(|package| sourced.contains_key(package))
         || !dependencies.iter().all(|dependency| ids.contains_key(dependency))
         || dependencies.iter().any(|dependency| started_after(&ours.by_key[dependency], unit))
-        || !is_complete(fingerprint)
+        || !is_complete(fingerprint, read_as_use)
         || !self.is_sourced(&ours, unit)
       {
         continue;

@@ -40,6 +40,7 @@ use bmo_testbed_suite::prune::{
   disk_free_bytes, keeps_access_times, mark, marked_at, placed_floor, plan_clear, plan_prune,
   take_prune_locks,
 };
+use bmo_testbed_suite::shared_units::usable_units;
 use serde_json::json;
 
 use crate::placement::{FarDisk, MachinePlacement, PlacedMachines, PlacementSettings, named_paths};
@@ -482,6 +483,7 @@ fn prune_shared(
       let keepers = Keepers::read(root, &process_env(), &data_root(), None, &building);
 
       out.extend(said_of_ceiling(&ceiling_plan(&planned, now).enforce(&keepers, false), &said.dry));
+      out.push(said_of_store(root));
     }
 
     let planned = Said {
@@ -528,7 +530,21 @@ fn prune_shared(
     send_over(root, enforcement, hook);
   }
 
+  if !args.all {
+    answer.out.push(said_of_store(root));
+  }
+
   (answer, enforcement)
+}
+
+// How many of the shared store's units a new checkout can be laid, as it stands now.
+fn said_of_store(root: &Path) -> String {
+  let (usable, held) = usable_units(root);
+
+  fill_marks(
+    &VERBS.prune.store_usable,
+    &[("usable", &usable.to_string()), ("held", &held.to_string())],
+  )
 }
 
 /// The deployments whose build trees the prune reads (docs/deploy.md, 「The Cargo build directory」): the

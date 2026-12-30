@@ -264,6 +264,7 @@ pub struct PruneWords {
   pub disk_low_held: String,
   pub disk_low_outside: String,
   pub not_due: String,
+  pub store_usable: String,
   pub superseded: String,
   pub idle: String,
   pub placed_heading: String,

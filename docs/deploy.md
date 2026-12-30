@@ -1721,6 +1721,8 @@ flowchart TD
 - **A lock a build holds is not waited for.** The prune asks for each lock once, says on a line which profile
   directory a build holds, and leaves it, and a checkout's directory holding it, to a later prune. A prune
   waiting on one lock while it held others would stall every build that needs those.
+- **Every prune but `--all` says how much of the store is usable:** the units a new checkout can be laid,
+  of those the store holds, judged as a laying judges them and read without counting as their use.
 - **`--dry-run`** says what it would remove, the build trees' target directories and what enforcing the
   ceiling would take with it, and trims nothing; it plans as though it held every build lock;
   **`--all`**, run by hand only, clears the whole directory but Cargo's lock files, what a build holds the lock
