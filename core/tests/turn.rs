@@ -1261,7 +1261,7 @@ fn a_run_told_to_go_ahead_passes_what_asked_lately_but_not_what_has_waited_longe
     ..entry_on(i64::from(std::process::id()), long_ago, own_process_mark())
   };
 
-  stand_ticket(&lock, long_ago, 1, old.pid, &entry_words(&old));
+  let old_ticket = stand_ticket(&lock, long_ago, 1, old.pid, &entry_words(&old));
 
   let later = command_aside(&lock, &env, &other, "later");
 
@@ -1298,10 +1298,11 @@ fn a_run_told_to_go_ahead_passes_what_asked_lately_but_not_what_has_waited_longe
   assert!(stood.asked < asked && stood.came == Some(asked), "a wait for another machine too");
 
   drop(away);
-  std::fs::remove_dir_all(lock.with_extension("lock.queue")).unwrap();
+  std::fs::remove_file(old_ticket).unwrap();
   drop(holder);
 
-  for waiter in [later, listed, next] {
+  // In the order they are served, as each holds the one seat until dropped.
+  for waiter in [next, listed, later] {
     drop(waiter.join().unwrap());
   }
 }
