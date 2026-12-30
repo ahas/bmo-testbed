@@ -186,8 +186,8 @@ fn ceiling_of(bytes: u64, deployments: Option<u64>, held: u64) -> Ceiling {
   }
 }
 
-// The enforcement over the build directory with nothing gone before it and the prune holding every lock, the
-// deployments' checkouts given no ceiling of their own.
+// The enforcement over the build directory with nothing gone before it, the deployments' checkouts given no
+// ceiling of their own.
 fn enforce(root: &Path, ceiling: u64, keepers: &Keepers, remove: bool) -> Enforcement {
   enforce_with(root, ceiling, None, keepers, remove)
 }

@@ -1,7 +1,7 @@
 //! `cargo` and `prune` (docs/deploy.md, 「The Cargo build directory」): Cargo run over the shared build
 //! directory the way every verb of the testbed runs it, and what no build reads any more removed from that
-//! directory, holding Cargo's own build lock in every profile directory no build holds, waiting for none and
-//! standing in no line, and its ceiling enforced; then the target directories of the deployments' build trees
+//! directory, chosen holding no lock and taken one thing at a time under Cargo's own build lock, waiting for none
+//! and standing in no line, and its ceiling enforced; then the target directories of the deployments' build trees
 //! that outlived their span; then the filesystem holding the build directory trimmed where its trim is due, so its
 //! freed blocks go back to the drive it stands on. Its timer runs it every few minutes, and it prunes only where
 //! the directory stands over its ceiling or its last prune is old enough. The invocation, the plan, the removal,
