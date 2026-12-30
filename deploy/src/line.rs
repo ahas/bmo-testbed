@@ -908,8 +908,10 @@ pub struct DeployLine {
   /// How often a waiting deployment looks; none is the lanes' pace. A test sets it short.
   pub poll: Option<Duration>,
   /// How many deployments pass their gate and build at once: one for each machine that builds them, each placed
-  /// machine the settings name and this one.
+  /// machine the settings name, and this one where `own_seat` says so.
   pub seats: usize,
+  /// Whether the last seat is this machine's own, whose holder passes its gate and builds here.
+  pub own_seat: bool,
 }
 
 fn millis(duration: Duration) -> i64 {
@@ -960,6 +962,7 @@ impl DeployLine {
       say_every: Duration::from_secs(numbers.line_say_seconds),
       poll: None,
       seats: 1,
+      own_seat: true,
     }
   }
 
@@ -1091,7 +1094,7 @@ impl DeployLine {
 
         LineHeld {
           seat,
-          here: seat == self.seats - 1,
+          here: self.own_seat && seat == self.seats - 1,
           _lock: None,
           _seats: Some(seats),
         }

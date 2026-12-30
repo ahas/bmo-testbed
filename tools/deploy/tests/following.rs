@@ -778,6 +778,7 @@ fn a_commit_behind_a_held_deployment_is_answered_with_what_holds_the_one_ahead()
     say_every: Duration::from_millis(5),
     poll: Some(Duration::from_millis(5)),
     seats: 1,
+    own_seat: true,
   };
   let holder = line.take(&DeployTicket::asked("bmo-other", "fedcba987654", None), &|_| {}).unwrap();
   let waiting = DeployTicket::asked("bmo-agency", "0123456789ab", Some(UNIT));

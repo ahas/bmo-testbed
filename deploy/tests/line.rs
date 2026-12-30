@@ -26,6 +26,7 @@ fn line_in(dir: &Path) -> DeployLine {
     say_every: Duration::from_millis(5),
     poll: Some(Duration::from_millis(5)),
     seats: 1,
+    own_seat: true,
   }
 }
 
@@ -600,6 +601,41 @@ fn a_line_of_two_seats_holds_two_deployments_at_once_and_a_third_takes_the_seat_
     );
     drop(second);
     assert_eq!(heard.recv_timeout(PATIENCE), Ok(true), "the third takes the further seat let go");
+  });
+  drop(first);
+}
+
+/// a line with no seat of this machine's: neither holder's gate and build run here, nor the third's once a seat is
+/// let go
+#[test]
+fn a_line_without_this_machine_s_seat_sends_every_holder_elsewhere() {
+  let dir = tempfile::tempdir().unwrap();
+  let line = DeployLine {
+    seats: 2,
+    own_seat: false,
+    ..line_in(dir.path())
+  };
+  let first = line.take(&ticket("a1", None), &|_| {}).unwrap();
+  let second = line.take(&ticket("b2", None), &|_| {}).unwrap();
+
+  assert_eq!((first.here, second.here), (false, false));
+
+  let (taken, heard) = channel();
+
+  std::thread::scope(|scope| {
+    let line = &line;
+
+    scope.spawn(move || {
+      let third = line.take(&ticket("c3", None), &|_| {}).unwrap();
+      let _ = taken.send(third.here);
+    });
+
+    assert!(
+      heard.recv_timeout(Duration::from_millis(200)).is_err(),
+      "a third waits while both seats are held"
+    );
+    drop(second);
+    assert_eq!(heard.recv_timeout(PATIENCE), Ok(false));
   });
   drop(first);
 }

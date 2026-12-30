@@ -1220,12 +1220,20 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
     .map(|(name, value)| format!("--setenv={name}={value}"))
     .chain([this_again()[0].clone(), "backups".to_owned()])
     .collect();
+  // An order naming the runners and not this machine leaves it no seat of the line.
+  let kept_out = placed.as_ref().is_some_and(|placed| {
+    placed.order.contains(&Ordered::Runners) && !placed.order.contains(&Ordered::Here)
+  });
+  let seats = placed.as_ref().map_or(1, |placed| {
+    if kept_out { placed.machines.len().max(1) } else { placed.machines.len() + 1 }
+  });
   let ask = DeployAsk {
     upload: Some(upload),
     record: Some(data_root()),
     layer_pin: Some(pinned_layer),
     line: Some(DeployLine {
-      seats: placed.as_ref().map_or(1, |placed| placed.machines.len() + 1),
+      seats,
+      own_seat: !kept_out,
       ..DeployLine::under(&data_root())
     }),
     restart: Some(RestartTurn::under(&data_root())),
