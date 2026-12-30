@@ -655,8 +655,9 @@ fn a_run_first_for_a_full_placed_machine_starts_here_once_a_seat_frees() {
 #[test]
 fn a_run_whose_connection_breaks_after_it_went_runs_here_once() {
   let breaks = far_apart(&format!(
-    "case \"$*\" in *\" placed \"*) echo \"{}\" >&2; read go; : > \"$BMO_DATA_DIR/broke\"; exit 255 ;; esac",
-    LANES.placed.turn_came
+    "case \"$*\" in *\" placed \"*) echo \"{}\" >&2; {}; : > \"$BMO_DATA_DIR/broke\"; exit 255 ;; esac",
+    LANES.placed.turn_came,
+    reading_to_go()
   ));
   let both = Both::new(["machine-2", &LANES.placed.here], &breaks);
   // The seat here is held until the connection has broken, so the run goes there first.

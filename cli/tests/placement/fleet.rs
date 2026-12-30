@@ -416,8 +416,9 @@ fn a_run_whose_machine_breaks_under_it_ends_once_on_another() {
   let broke = |at: usize| {
     if at == 0 {
       format!(
-        "*\" placed \"*) echo \"{}\" >&2; read go; : > \"$BMO_DATA_DIR/broke\"; exit 255 ;;",
-        LANES.placed.turn_came
+        "*\" placed \"*) echo \"{}\" >&2; {}; : > \"$BMO_DATA_DIR/broke\"; exit 255 ;;",
+        LANES.placed.turn_came,
+        reading_to_go()
       )
     } else {
       String::new()

@@ -373,8 +373,9 @@ fn a_consumer_check_whose_machine_breaks_under_it_ends_once_on_the_other() {
   changed(&apart.dir, "used/src/lib.rs", PASSING);
 
   let breaks = format!(
-    "case \"$*\" in *--build*) echo \"{}\" >&2; read go; exit 255 ;; esac",
-    LANES.placed.turn_came
+    "case \"$*\" in *--build*) echo \"{}\" >&2; {}; exit 255 ;; esac",
+    LANES.placed.turn_came,
+    reading_to_go()
   );
 
   apart.placed_twice(["machine-2", &LANES.placed.here, "machine-3"], &breaks);

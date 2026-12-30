@@ -98,6 +98,11 @@ shift
 exec sh -c "$*"
 "#;
 
+// The shell words by which a stand-in reads its input up to the line telling a held run to go.
+fn reading_to_go() -> String {
+  format!("while read -r said && [ \"$said\" != '{}' ]; do :; done", LANES.placed.go)
+}
+
 // Whether the error stream says the run still runs on `machine`, at any of the seconds a test's run lasts.
 fn says_still_running(err: &str, machine: &str) -> bool {
   let line = fill_marks(&LANES.placed.still_running, &[("machine", machine)]);
