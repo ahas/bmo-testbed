@@ -1084,6 +1084,7 @@ fn a_service_checkout_s_change_runs_exactly_what_its_own_declaration_and_layout_
 
   let format = DeployStep::CargoFormat.name();
   let lint = DeployStep::CargoLint.name();
+  let own = OwnPackages::of(dir.path());
 
   // A path of the crate standing at the root and its tests' shared module are the root crate's own: the
   // workspace formatted and linted, the declared lint that only repeats it left out, and the crate tested.
@@ -1094,7 +1095,7 @@ fn a_service_checkout_s_change_runs_exactly_what_its_own_declaration_and_layout_
     assert_eq!(planned.steps[1].step.left_out, Some(LeftOut::Covered(DeployStep::CargoLint)), "{file}");
     assert_eq!(
       planned.steps[2..4].iter().map(|step| step.step.clone()).collect::<Vec<_>>(),
-      [cargo_format(&OwnPackages::Workspace, None), cargo_lint(&OwnPackages::Workspace)],
+      [cargo_format(&own, None), cargo_lint(&own)],
       "{file}"
     );
     assert_eq!(planned.touched.checked_crates, ["service"], "{file}");

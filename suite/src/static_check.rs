@@ -2,7 +2,7 @@
 //! (docs/checks.md, 「The static check」 and 「Which tests a change runs」). The change check and a
 //! deployment's static check each ask here, so the two cannot check differently.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -135,50 +135,78 @@ pub fn quick_check_with_language() -> CheckStep {
   CheckStep::own(DeployStep::Quick, false, testbed_line(&["check", "quick", "--language"]))
 }
 
-/// The packages of a Cargo workspace its formatting and lints judge: the repository's own, none of a sibling
-/// repository's (docs/checks.md, 「The static check」).
+/// The packages of a Cargo workspace its formatting and lints judge, the repository's own and none of a
+/// sibling repository's, and the targets of theirs the lints and type checks compile (docs/checks.md,
+/// 「The static check」).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum OwnPackages {
-  /// The whole workspace, where every member stands inside the repository's root, or where Cargo cannot read
-  /// the workspace.
-  Workspace,
-  /// The members inside the root, by name, where a member stands outside it.
-  Named(Vec<String>),
+pub struct OwnPackages {
+  /// The members inside the root, by name, where a member stands outside it; none where the whole workspace is
+  /// judged: every member stands inside the root, or Cargo cannot read the workspace.
+  pub named: Option<Vec<String>>,
+  /// Cargo's words naming the targets.
+  pub targets: Vec<String>,
 }
+
+// Every target Cargo knows, which builds a library or binary as a test even where it declares it has none.
+const ALL_TARGETS: &str = "--all-targets";
 
 impl OwnPackages {
   /// The packages of the workspace at `root`, as Cargo reads its members.
   pub fn of(root: &Path) -> Self {
-    workspace_crates(root).map_or(Self::Workspace, |crates| Self::among(&crates))
+    workspace_crates(root).map_or_else(
+      |_| Self {
+        named: None,
+        targets: vec![ALL_TARGETS.to_owned()],
+      },
+      |crates| Self::among(&crates),
+    )
   }
 
   /// The packages among a workspace's crates, a crate outside the root named by its whole path.
   pub fn among(crates: &[CrateDeclaration]) -> Self {
-    if crates.iter().all(|one| !Path::new(&one.dir).is_absolute()) {
-      return Self::Workspace;
-    }
+    let own: Vec<&CrateDeclaration> =
+      crates.iter().filter(|one| !Path::new(&one.dir).is_absolute()).collect();
 
-    Self::Named(
-      crates
-        .iter()
-        .filter(|one| !Path::new(&one.dir).is_absolute())
-        .map(|one| one.name.clone())
-        .collect(),
-    )
+    Self {
+      named: (own.len() < crates.len()).then(|| own.iter().map(|one| one.name.clone()).collect()),
+      targets: target_words(&own),
+    }
   }
 
   // Cargo's words selecting them, `whole` the words for the whole workspace.
   pub fn args(&self, whole: &[&str]) -> Vec<String> {
-    match self {
-      Self::Workspace => whole.iter().map(|&word| word.to_owned()).collect(),
-      Self::Named(names) => names.iter().flat_map(|name| ["-p".to_owned(), name.clone()]).collect(),
+    match &self.named {
+      None => whole.iter().map(|&word| word.to_owned()).collect(),
+      Some(names) => names.iter().flat_map(|name| ["-p".to_owned(), name.clone()]).collect(),
     }
   }
 
   /// Whether there is anything of the repository's own to judge.
   pub fn any(&self) -> bool {
-    !matches!(self, Self::Named(names) if names.is_empty())
+    self.named.as_ref().is_none_or(|names| !names.is_empty())
   }
+}
+
+// The words naming every target of the packages, a bench by its name: `--benches` and `--all-targets` also
+// build each library and binary as a test, one declaring `test = false` included. Naming a bench that requires
+// features is an error where they are off, so such a workspace keeps `--all-targets`.
+fn target_words(own: &[&CrateDeclaration]) -> Vec<String> {
+  let benches = || own.iter().flat_map(|one| &one.benches);
+
+  if benches().any(|one| one.requires_features) {
+    return vec![ALL_TARGETS.to_owned()];
+  }
+
+  // `--lib` is an error where no package selected has a library.
+  let library = own.iter().any(|one| one.library).then_some("--lib");
+  let named: BTreeSet<&str> = benches().map(|one| one.name.as_str()).collect();
+
+  library
+    .into_iter()
+    .chain(["--bins", "--tests", "--examples"])
+    .chain(named.into_iter().flat_map(|name| ["--bench", name]))
+    .map(str::to_owned)
+    .collect()
 }
 
 /// The formatting of the repository's own packages, through the Cargo verb, which runs it at once since it
@@ -202,7 +230,8 @@ pub fn cargo_format(own: &OwnPackages, toolchain: Option<&str>) -> CheckStep {
 pub fn cargo_lint(own: &OwnPackages) -> CheckStep {
   let args: Vec<String> = std::iter::once("clippy".to_owned())
     .chain(own.args(&["--workspace"]))
-    .chain(["--all-targets", "--locked", "--", "-D", "warnings"].into_iter().map(str::to_owned))
+    .chain(own.targets.iter().cloned())
+    .chain(["--locked", "--", "-D", "warnings"].into_iter().map(str::to_owned))
     .collect();
 
   CheckStep {
@@ -215,7 +244,8 @@ pub fn cargo_lint(own: &OwnPackages) -> CheckStep {
 // before `--` or alone after it. They mirror what `cargo_format` judges, so the two change together.
 const FORMAT_COVERS: [&str; 4] = ["--check", "--all", "-q", "--quiet"];
 
-// The words of a Cargo lint or type check the workspace's lints cover. They mirror what `cargo_lint` judges.
+// The words of a Cargo lint or type check the workspace's lints cover. They mirror what `cargo_lint` judges:
+// `--all-targets` adds to the targets it names only test builds of targets declaring they have no tests.
 const LINT_COVERS: [&str; 8] = [
   "--all",
   "--workspace",

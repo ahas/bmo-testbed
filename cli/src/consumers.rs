@@ -839,9 +839,9 @@ impl<'a> Laid<'a> {
       return Ok(());
     }
 
-    let args: Vec<String> = ["check", "--all-targets", "--locked"]
-      .into_iter()
-      .map(str::to_owned)
+    let args: Vec<String> = std::iter::once("check".to_owned())
+      .chain(own.targets.iter().cloned())
+      .chain(["--locked".to_owned()])
       .chain(own.args(&["--workspace"]))
       .collect();
 

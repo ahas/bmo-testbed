@@ -15,7 +15,7 @@ use bmo_testbed_core::silence::{HUNG_EXIT_CODE, Silence};
 use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, TURN_TIMES_VARIABLE, times_words};
 use bmo_testbed_core::witness::{LongSeen, Progress, marker_line};
 use bmo_testbed_suite::cargo::cargo_invocation;
-use bmo_testbed_suite::crates::CrateDeclaration;
+use bmo_testbed_suite::crates::{BenchTarget, CrateDeclaration};
 use bmo_testbed_suite::static_check::{
   CheckStep, LeftOut, OwnPackages, StepDone, TimedRun, cargo_format, cargo_lint, check_steps,
   deploying_steps, quick_check, run_static_check, run_timed, spawn_step, step_words,
@@ -164,10 +164,9 @@ mod which_steps_a_change_owes {
     let steps = check_steps(&space.repo(), Some(&start));
 
     assert_eq!(ids(&steps), [DeployStep::Quick.name(), "types", "cargo format", "cargo lint"]);
-    assert_eq!(
-      owed(&steps)[2..],
-      [&cargo_format(&OwnPackages::Workspace, None), &cargo_lint(&OwnPackages::Workspace)]
-    );
+    let own = OwnPackages::of(&space.repo().root);
+
+    assert_eq!(owed(&steps)[2..], [&cargo_format(&own, None), &cargo_lint(&own)]);
   }
 
   // "`format_toolchain`: the Rust toolchain, as rustup names it, the Cargo workspace's formatting runs on"
@@ -183,10 +182,11 @@ mod which_steps_a_change_owes {
       ("crates/alpha/src/lib.rs", "pub fn one() -> u8 { 1 }\n"),
     ]);
     let steps = check_steps(&space.repo(), None);
-    let format = cargo_format(&OwnPackages::Workspace, Some("nightly"));
+    let own = OwnPackages::of(&space.repo().root);
+    let format = cargo_format(&own, Some("nightly"));
 
     assert_eq!(format.command[1..], ["cargo", "+nightly", "fmt", "--check"]);
-    assert_eq!(steps, [format, cargo_lint(&OwnPackages::Workspace)]);
+    assert_eq!(steps, [format, cargo_lint(&own)]);
   }
 
   // "a run with no range and one that cannot be read owe every step"
@@ -671,16 +671,34 @@ mod the_gate_judges_the_repository_alone {
     CrateDeclaration {
       name: name.to_owned(),
       dir: dir.to_owned(),
+      library: true,
       ..CrateDeclaration::default()
     }
+  }
+
+  fn with_bench(name: &str, requires_features: bool) -> CrateDeclaration {
+    CrateDeclaration {
+      benches: vec![BenchTarget {
+        name: name.to_owned(),
+        requires_features,
+      }],
+      ..member(name, name)
+    }
+  }
+
+  fn lint_words(own: &OwnPackages) -> String {
+    cargo_lint(own).command[1..].join(" ")
   }
 
   // "a workspace inside its root is judged whole, and one reaching outside names its own members"
   #[test]
   fn a_workspace_inside_its_root_is_judged_whole_and_one_reaching_outside_names_its_own_members() {
-    let inside = [member("app", "crates/app"), member("root", "")];
+    let inside = OwnPackages::among(&[member("app", "crates/app"), member("root", "")]);
 
-    assert_eq!(OwnPackages::among(&inside), OwnPackages::Workspace);
+    assert_eq!(
+      lint_words(&inside),
+      "cargo clippy --workspace --lib --bins --tests --examples --locked -- -D warnings"
+    );
 
     let reaching = [
       member("app", "crates/app"),
@@ -689,35 +707,43 @@ mod the_gate_judges_the_repository_alone {
     ];
     let own = OwnPackages::among(&reaching);
 
-    assert_eq!(own, OwnPackages::Named(vec!["app".to_owned(), "tool".to_owned()]));
     assert_eq!(
       cargo_format(&own, None).command[1..],
       ["cargo", "fmt", "--check", "-p", "app", "-p", "tool"]
     );
     assert_eq!(
-      cargo_lint(&own).command[1..],
-      [
-        "cargo",
-        "clippy",
-        "-p",
-        "app",
-        "-p",
-        "tool",
-        "--all-targets",
-        "--locked",
-        "--",
-        "-D",
-        "warnings"
-      ]
-    );
-    assert_eq!(
-      cargo_lint(&OwnPackages::Workspace).command[1..],
-      ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]
+      lint_words(&own),
+      "cargo clippy -p app -p tool --lib --bins --tests --examples --locked -- -D warnings"
     );
     // The lint step runs in no lane of its own, so it is watched for silence itself; the formatting is not.
     assert!(cargo_lint(&own).watched && !cargo_format(&own, None).watched);
-    assert_eq!(cargo_format(&OwnPackages::Workspace, None).command[1..], ["cargo", "fmt", "--check"]);
-    assert!(!OwnPackages::Named(Vec::new()).any());
+    assert_eq!(cargo_format(&inside, None).command[1..], ["cargo", "fmt", "--check"]);
+    assert!(!OwnPackages::among(&[member("other", "/elsewhere/other")]).any());
+  }
+
+  #[test]
+  fn the_lints_name_each_bench_and_no_library_where_the_repository_s_own_packages_have_none() {
+    let tool = CrateDeclaration {
+      library: false,
+      ..with_bench("speed", false)
+    };
+    let own = OwnPackages::among(&[tool, member("other", "/elsewhere/other")]);
+
+    assert_eq!(
+      lint_words(&own),
+      "cargo clippy -p speed --bins --tests --examples --bench speed --locked -- -D warnings"
+    );
+  }
+
+  #[test]
+  fn the_lints_keep_all_targets_where_a_bench_requires_features_or_the_workspace_cannot_be_read() {
+    let whole = "cargo clippy --workspace --all-targets --locked -- -D warnings";
+    let unreadable = tempfile::tempdir().unwrap();
+
+    std::fs::write(unreadable.path().join("Cargo.toml"), "[workspace\n").unwrap();
+
+    assert_eq!(lint_words(&OwnPackages::among(&[with_bench("speed", true)])), whole);
+    assert_eq!(lint_words(&OwnPackages::of(unreadable.path())), whole);
   }
 }
 

@@ -139,11 +139,15 @@
   A change check sends a step this machine lacks a program for to a placed machine that has it
   (`docs/boundary.md`, 「Placement」).
 - **A Cargo workspace's check comes last,** where a crate is marked: `cargo fmt --check`, then
-  `cargo clippy --all-targets --locked` with every warning an error, both through the Cargo verb, in
+  `cargo clippy --locked` over its targets with every warning an error, both through the Cargo verb, in
   the wide lane, run again where the kernel killed it for want of memory; formatting compiles nothing
   and runs at once. `--locked` holds the lock's registry and git packages as they stand; its path
   packages, a sibling repository's crates among them, are first brought to the versions their manifests
   name (`docs/deploy.md`, 「The Cargo build directory」), so a sibling's new version never fails it.
+  - **The lints name the targets,** `--lib --bins --tests --examples` and each bench by `--bench`, so a
+    target declaring `test = false` is not built as a test. `--lib` is left out where no package of the
+    repository's own has a library. Where a bench of theirs requires features, or Cargo cannot read the
+    workspace, they run with `--all-targets`.
   - **The formatting runs on the toolchain the declaration names for it,** `[check] format_toolchain`
     (`docs/declaration.md`), as `cargo +<toolchain> fmt --check`, and on the account's default toolchain
     where it names none. A `rustfmt.toml` using options only a nightly rustfmt knows is read whole by that
@@ -169,7 +173,8 @@
     - `clippy` or `check`, besides `--all`, `--workspace`, `--all-targets`, `--locked`, `--offline`,
       `--frozen`, `-q` or `--quiet`, and for `clippy` nothing after `--` but every warning denied, as
       `-D warnings` or `-Dwarnings`, which the workspace's lints cover, since they check every crate as
-      they lint it and deny every warning.
+      they lint it and deny every warning. What `--all-targets` adds to the targets those lints name is only
+      test builds of targets declaring they have no tests.
   - **Any other word runs the step as declared:** a feature, a package, a target selection, a lint, a
     manifest path, a toolchain, a variable set before the command, a shell operator, and a `fmt` that
     rewrites rather than checks; so does a step declaring another directory. Where no crate is marked,
@@ -544,7 +549,7 @@
   two never check differently (「The static check」): the enabled quick checks, the declared steps the
   change reaches, and, where the change marks a crate, the Cargo workspace's `cargo fmt --check`, on the
   toolchain the declaration names for it, and
-  `cargo clippy --all-targets --locked` with every warning an error over the repository's own packages,
+  `cargo clippy --locked` with every warning an error over the targets of the repository's own packages,
   through the Cargo verb in the shared build directory.
   - **The lints are its type check:** they check every crate as they lint it, so no `cargo check` runs
     beside them.
@@ -855,8 +860,8 @@
   no such version fits, naming each package and its way in from a path package. A mended lock is said on one
   line and holds to the shared versions where the consumer's declaration checks them. The consumer's own
   checkout is never written.
-- **Then its own packages are compiled,** `cargo check --all-targets --locked`, and no test runs. The
-  consumers of a check take one turn of the wide lane and build one after another, each after those it reads,
+- **Then its own packages are compiled,** `cargo check --locked` over the targets the static check's lints
+  name, and no test runs. The consumers of a check take one turn of the wide lane and build one after another, each after those it reads,
   in the build directory of its folder (`docs/deploy.md`, 「The Cargo build directory」). Checks in different
   folders build side by side as the machine's seats and memory allow.
 - **A turn's builds stand in one fence,** as a check step does (「The static check」), so what they take counts

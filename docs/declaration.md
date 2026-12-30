@@ -192,8 +192,9 @@ testbed does not do.
 Where either check runs the Cargo workspace's own formatting and lints, a declared step whose command
 only repeats them, such as `cargo fmt --all --check` or
 `cargo clippy --workspace --all-targets -- -D warnings` at the root, is left out and counts as passed
-(`docs/checks.md`, 「The static check」 and 「The change check」). Where a change marks no crate, it
-runs as declared.
+(`docs/checks.md`, 「The static check」 and 「The change check」). Its `--all-targets` is covered although the
+testbed's lints name their targets: it adds only test builds of targets declaring they have no tests. Where
+a change marks no crate, the step runs as declared.
 
 A deployment's static check leaves out a step whose `id` and `dir` are both those of a `[[build.step]]`,
 saying the deployment's build runs it: the build runs before any service is touched, and a failure there
