@@ -17,6 +17,9 @@
 //! moment it was first so, and for the lane policy's seconds from then stands ahead of nobody either; only the
 //! first ticket neither seated nor passed so goes for a seat.
 //!
+//! A close line's ticket is also marked, a line to each, with the ticket of every close that has passed it
+//! (「The close line」).
+//!
 //! A ticket stands for its taker's process alone: whoever reads the queue takes away the tickets whose
 //! process is gone, so a number the machine recycled never keeps a place in the line behind it.
 
@@ -34,6 +37,7 @@ const FRONT_MARK: &str = "0-";
 const NEXT_MARK: &str = "0.";
 const SEATED_MARK: &str = "seated";
 const BLOCKED_MARK: &str = "blocked ";
+const PASSED_MARK: &str = "passed ";
 
 static TICKETS: AtomicU64 = AtomicU64::new(0);
 
@@ -129,6 +133,8 @@ pub struct QueueTicket {
   pub seated: bool,
   /// It waits for memory and may still be passed by the takers behind it.
   pub passable: bool,
+  /// The tickets that have passed it in a close line, each once.
+  pub passed: Vec<String>,
 }
 
 fn sorted_names(queue: &Path) -> Option<Vec<String>> {
@@ -183,6 +189,18 @@ fn seated(lines: &[String]) -> bool {
   lines.iter().skip(1).any(|line| line == SEATED_MARK)
 }
 
+fn passed_by(lines: &[String]) -> Vec<String> {
+  let mut names: Vec<String> = lines
+    .iter()
+    .skip(1)
+    .filter_map(|line| line.strip_prefix(PASSED_MARK).map(str::to_owned))
+    .collect();
+
+  names.sort();
+  names.dedup();
+  names
+}
+
 // Whether a ticket was first short of memory too recently to keep those behind it waiting.
 fn passable(lines: &[String]) -> bool {
   let since = lines
@@ -217,6 +235,7 @@ pub fn queue_tickets(path: &Path) -> Vec<QueueTicket> {
       next: name.starts_with(NEXT_MARK),
       seated: seated(&lines),
       passable: passable(&lines),
+      passed: passed_by(&lines),
       name,
     });
   }
@@ -261,6 +280,36 @@ fn flock_waited(file: &File) -> std::io::Result<()> {
   }
 }
 
+/// The lock at `gate`, waited for and held until dropped. A process holding it must not ask for it again.
+pub(crate) fn hold_gate(gate: &Path) -> Option<File> {
+  let file = OpenOptions::new().append(true).create(true).open(gate).ok()?;
+
+  flock_waited(&file).ok()?;
+  Some(file)
+}
+
+/// The ticket of this name in the queue of the lock at `path`.
+pub(crate) fn ticket_path(path: &Path, name: &str) -> PathBuf {
+  queue_dir_of(path).join(name)
+}
+
+/// A standing ticket marked as passed by the ticket named `by`.
+pub(crate) fn mark_passed(ticket: &Path, by: &str) {
+  mark_ticket(ticket, &format!("{PASSED_MARK}{by}"));
+}
+
+/// A ticket's passed marks taken away, its words and other marks kept.
+pub(crate) fn clear_passed(ticket: &Path) {
+  let Ok(text) = std::fs::read_to_string(ticket) else { return };
+  let kept: Vec<&str> = text
+    .split('\n')
+    .enumerate()
+    .filter(|(at, line)| *at == 0 || !line.starts_with(PASSED_MARK))
+    .map(|(_, line)| line)
+    .collect();
+  let _ = stand_ticket(ticket, &kept.join("\n"));
+}
+
 /// One taker's tickets in the queues of several locks, each under its own words, stood as one: under the lock at
 /// `gate`, so no other such stand comes between them, and under one name whose moment is later than that of every
 /// ticket in those queues. Two takers so standing are in one order in every queue they share.
@@ -271,8 +320,7 @@ pub(crate) fn stand_together(gate: &Path, stands: &[(&Path, String)]) -> Vec<Pat
     let _ = std::fs::create_dir_all(queue);
   }
 
-  let gate = OpenOptions::new().append(true).create(true).open(gate);
-  let _held = gate.and_then(|file| flock_waited(&file).map(|()| file));
+  let _held = hold_gate(gate);
   let latest = queues
     .iter()
     .filter_map(|queue| sorted_names(queue))

@@ -2,6 +2,7 @@ mod account;
 mod answer;
 mod cargo_lock;
 mod close_line;
+mod close_order;
 mod declaration;
 mod events;
 mod expected;

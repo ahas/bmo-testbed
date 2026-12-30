@@ -1,4 +1,4 @@
-# What the repository's close line says and the number it keeps to (docs/testbed.md, 「The close
+# What the repository's close line says and the numbers it keeps to (docs/testbed.md, 「The close
 # line」): the line a close writes while it waits for the line, and what it says of the wide lane it holds
 # through its check. A harness reads the words, so they are English. Each `{name}` is filled in with what it names.
 
@@ -21,21 +21,20 @@ gone = "close line: the harness this close ran for is gone before every line cam
 
 # What the `close-queue` verb says on standard error (docs/boundary.md, 「`close-queue`」): a path naming no
 # checkout; two checkouts of one repository, {path} the later; a line of its standard input that does not read or
-# names no checkout it was given, {why} which; its harness gone; and, {ahead} closes to go, what a close that
-# stepped aside waits for.
+# names no checkout it was given, {why} which; and its harness gone.
 [queue]
 not_a_checkout = "close-queue: {path} names no checkout of a git repository"
 same_repository = "close-queue: {path} is a second checkout of one repository"
 unread = "close-queue: standard input does not read: {why}"
 unknown_checkout = "{checkout} is no checkout this verb was given"
 gone = "close line: the harness this close ran for is gone; it has left its lines"
-aside = "close line: stood aside, waiting ({seconds}s so far) for {ahead} ahead to leave"
 
 # How often a close waiting for the line says where it stands; and the line's lock file name, its
 # repository's name made safe for a file and cut to `lock_name_chars` from the front, then that many hex
-# digits of the whole name's digest.
+# digits of the whole name's digest. A close that `pass_limit` closes have passed is passed no further.
 [numbers]
 notice_seconds = 30
+pass_limit = 2
 lock_name_chars = 64
 lock_digest_chars = 12
 

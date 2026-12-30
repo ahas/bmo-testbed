@@ -1,6 +1,6 @@
 //! The lock commit of `dependents --locks` in its repository's close line (docs/boundary.md, 「`dependents`」):
-//! made on what the close just ahead stands on, so the checks behind it hold, and pushed once it is first and the
-//! remote's main is what it was made over.
+//! made on the commit of the closes ahead it can stand on, and pushed once it is first and the remote's main is
+//! what it was made over.
 
 use bmo_testbed_core::close_line::{CloseStand, LineOf, Notice, look_interval};
 use bmo_testbed_core::main_branch::MainBranch;
@@ -20,10 +20,10 @@ pub(crate) enum Made {
   Ends(Pushed),
 }
 
-// The commit, if one was needed, made over `base`; `ahead` where that is a commit of a close ahead.
+// The commit, if one was needed, made over `base`; `behind` where a close stood ahead as it was made.
 struct Built {
   base: String,
-  ahead: bool,
+  behind: bool,
   commit: Option<(String, Pushed)>,
 }
 
@@ -42,7 +42,7 @@ pub(crate) fn push_in_line(
   let job = harness_pid(env);
   let came = now_ms();
   let mut notice = Notice::every(None);
-  let mut stand = CloseStand::stand(&[line], env, Some(false));
+  let mut stand = CloseStand::follow(&[line], env, Some(false));
   let mut built: Option<Built> = None;
   let mut attempts = 0;
 
@@ -64,7 +64,8 @@ pub(crate) fn push_in_line(
         if attempts >= words.attempts || main.fetch().is_err() || main.published_head()? == made.base {
           return Ok(Pushed::Left(why));
         }
-      } else if !made.ahead {
+      // A close ahead that landed moved main as the line allows.
+      } else if !made.behind {
         attempts += 1;
 
         if attempts >= words.attempts {
@@ -82,6 +83,7 @@ pub(crate) fn push_in_line(
 
     if let Some(onto) = onto {
       let ahead = onto.commit.is_some();
+      let behind = stand.behind();
       let base = match &onto.commit {
         Some(commit) => commit.clone(),
         None => {
@@ -104,7 +106,7 @@ pub(crate) fn push_in_line(
       stand.checked();
       built = Some(Built {
         base,
-        ahead,
+        behind,
         commit,
       });
       continue;

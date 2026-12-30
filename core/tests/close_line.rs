@@ -483,25 +483,25 @@ fn a_close_stands_on_the_commit_just_ahead_of_it() {
     |close: &str| CloseStand::stand(&lines(dir.path(), close, &["shop"]), &Env::new(), Some(false));
   let mut first = stand("first");
   let mut second = stand("second");
-  let third = stand("third");
-  let onto = |close: &CloseStand| close.onto(0).map(|onto| (onto.commit, onto.from));
+  let mut third = stand("third");
+  let onto = |close: &mut CloseStand| close.onto(0).map(|onto| (onto.commit, onto.from));
 
-  assert_eq!(onto(&first), Some((None, None)));
-  assert_eq!(onto(&third), None);
+  assert_eq!(onto(&mut first), Some((None, None)));
+  assert_eq!(onto(&mut third), None);
 
   first.stands(0, "a".to_owned());
   second.stands(0, "b".to_owned());
 
   let on = |commit: &str, from: &str| Some((Some(commit.to_owned()), Some(format!("{from}/shop"))));
 
-  assert_eq!(onto(&third), on("b", "second"));
+  assert_eq!(onto(&mut third), on("b", "second"));
   drop(second);
-  assert_eq!(onto(&third), on("a", "first"));
+  assert_eq!(onto(&mut third), on("a", "first"));
 
   first.checked();
   assert!(first.try_hold());
   drop(first);
-  assert_eq!(onto(&third), Some((None, None)));
+  assert_eq!(onto(&mut third), Some((None, None)));
 }
 
 // "an entry that carries the machine's mark for its process is nobody's once a later process holds the
@@ -528,4 +528,61 @@ fn a_close_line_record_of_a_number_taken_up_by_a_later_process_is_taken_away() {
 
   assert_eq!(read_close_line(&line).holder.map(|holder| holder.pid), Some(me));
   assert!(record.exists());
+}
+
+// A stand whose check passed over a commit in every one of its lines.
+fn passed_check(dir: &Path, close: &str, repositories: &[&str]) -> CloseStand {
+  let mut stand = CloseStand::stand(&lines(dir, close, repositories), &Env::new(), Some(false));
+
+  for at in 0..repositories.len() {
+    stand.onto(at);
+    stand.stands(at, close.to_owned());
+  }
+  stand.checked();
+  stand
+}
+
+#[test]
+fn a_close_of_many_repositories_is_passed_only_as_often_as_the_line_allows() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut many =
+    CloseStand::stand(&lines(dir.path(), "many", &["shop", "ledger"]), &Env::new(), Some(false));
+
+  for at in 0..CLOSE_LINE.numbers.pass_limit {
+    let mut one = passed_check(dir.path(), &format!("one{at}"), &["shop"]);
+
+    assert!(one.try_hold(), "the close {at} passes the one still checking");
+  }
+
+  let mut late = passed_check(dir.path(), "late", &["shop"]);
+
+  assert!(!late.try_hold());
+
+  many.stands(0, "a".to_owned());
+  many.stands(1, "b".to_owned());
+  many.checked();
+  assert!(many.try_hold());
+  drop(many);
+  assert!(late.try_hold());
+}
+
+#[test]
+fn a_pass_is_marked_through_a_reword_and_told_once_the_passer_has_left() {
+  let dir = tempfile::tempdir().unwrap();
+  let mut many =
+    CloseStand::stand(&lines(dir.path(), "many", &["shop", "ledger"]), &Env::new(), Some(false));
+  let mut one = passed_check(dir.path(), "one", &["shop"]);
+
+  assert!(one.try_hold());
+  many.stands(0, "a".to_owned());
+  many.stands(1, "b".to_owned());
+
+  for repository in ["shop", "ledger"] {
+    let ticket = &queue_tickets(&dir.path().join(format!("{repository}.lock")))[0];
+
+    assert_eq!(ticket.passed.len(), 1, "{repository}");
+  }
+  assert_eq!(many.onto(0).map(|onto| onto.passed), Some(0));
+  drop(one);
+  assert_eq!(many.onto(0).map(|onto| onto.passed), Some(1));
 }

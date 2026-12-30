@@ -17,6 +17,7 @@ pub struct LineWords {
 #[serde(deny_unknown_fields)]
 pub struct LineNumbers {
   pub notice_seconds: u64,
+  pub pass_limit: usize,
   pub lock_name_chars: usize,
   pub lock_digest_chars: usize,
 }
@@ -46,7 +47,6 @@ pub struct QueueWords {
   pub unread: String,
   pub unknown_checkout: String,
   pub gone: String,
-  pub aside: String,
 }
 
 #[derive(Debug, Deserialize)]

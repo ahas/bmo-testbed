@@ -1,9 +1,10 @@
 //! The repository's close line (docs/testbed.md, 「The close line」): every close of one repository on this
-//! machine stands in it, a close stands in the lines of all its repositories at once, the first to ask goes
-//! first, and the one first in every line of its own holds them all. A close waits its turn out while its harness
-//! lives, saying where it stands as it waits, and leaves the lines once its harness is gone. And the close's hold
-//! on the wide lane through each part of its check.
+//! machine stands in it, a close stands in the lines of all its repositories at once, and it holds them all as
+//! the line's order allows (`close_order`). A close waits its turn out while its harness lives, saying where it
+//! stands as it waits, and leaves the lines once its harness is gone. And the close's hold on the wide lane
+//! through each part of its check.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,17 +15,19 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::close_order::{Ahead, choose, may_land, protected};
 use crate::declaration::Repository;
 use crate::policy::close_line::CLOSE_LINE;
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::process::{own_process_mark, process_alive, process_named};
 use crate::queue::{
-  QueueTicket, holder_record_path, now_ms, queue_tickets, reword_ticket, stand_together, try_flock,
+  QueueTicket, clear_passed, hold_gate, holder_record_path, mark_passed, now_ms, queue_tickets,
+  reword_ticket, stand_together, ticket_path, try_flock,
 };
 use crate::turn::{self, Env, Lane, TestbedTurn, TurnAsk, harness_pid, scope_of, watch_harness};
 
-// The lock every stand in the lines is made under; its name keeps it out of the lines' own lock files.
+// The lock every stand in the lines and every write of their tickets is made under; its name keeps it out of the lines' own lock files.
 const STAND_GATE: &str = "close-lines.stand";
 
 /// Who stands in the line, or holds it.
@@ -52,6 +55,18 @@ pub struct CloseEntry {
   /// Whether its check passed; none for a close that takes its lines without saying.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub checked: Option<bool>,
+  /// The lock of every line its close stands in.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub locks: Vec<PathBuf>,
+  /// The tickets of the closes its commits stand on; none until it has said a commit.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub under: Option<Vec<String>>,
+  /// It failed over a close ahead, and stands on main alone.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub doubted: bool,
+  /// It passes no close: a lock commit, or a push by hand.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub follows: bool,
 }
 
 impl CloseEntry {
@@ -215,8 +230,8 @@ pub fn close_line_checkouts(data_root: &Path) -> Vec<String> {
     .collect()
 }
 
-/// What a close stands on in one of its lines: the commit of the close just ahead of it, or the remote's main
-/// where none is ahead.
+/// What a close stands on in one of its lines: the commit of the newest close it stands on there, or the remote's
+/// main where it stands on none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Onto {
@@ -224,8 +239,10 @@ pub struct Onto {
   pub commit: Option<String>,
   /// The checkout of the close that commit is in.
   pub from: Option<String>,
-  /// The names of the repositories the closes ahead in this line hold.
+  /// The names of the repositories the closes it stands on in this line hold.
   pub also_holds: Vec<String>,
+  /// How many of the closes that passed this one have left.
+  pub passed: usize,
 }
 
 // A close's ticket in one of its lines, and the words it stands under.
@@ -236,13 +253,18 @@ struct Stood {
 }
 
 impl Stood {
-  // The living tickets ahead of this one in its line.
-  fn ahead(&self) -> Vec<QueueTicket> {
-    let own = self
+  // The ticket's name, the same in every line of its close.
+  fn name(&self) -> String {
+    self
       .ticket
       .file_name()
       .map(|name| name.to_string_lossy().into_owned())
-      .unwrap_or_default();
+      .unwrap_or_default()
+  }
+
+  // The living tickets ahead of this one in its line.
+  fn ahead(&self) -> Vec<QueueTicket> {
+    let own = self.name();
 
     queue_tickets(&self.line).into_iter().take_while(|ticket| ticket.name < own).collect()
   }
@@ -252,18 +274,44 @@ impl Stood {
   }
 }
 
+// A close ahead as the order's rules read it, and its entry in each line it shares with the one looking.
+#[derive(Default)]
+struct Seen {
+  order: Ahead,
+  entries: BTreeMap<PathBuf, CloseEntry>,
+}
+
+// A close this one stands on, with the commits it was picked at.
+struct Picked {
+  name: String,
+  commits: BTreeMap<PathBuf, String>,
+}
+
 /// A close's place in the lines of all its repositories, given up when dropped: its records and tickets taken
 /// away and the locks it holds let go.
 pub struct CloseStand {
   stood: Vec<Stood>,
   held: Vec<File>,
+  gate: PathBuf,
+  // The closes it stands on, none until they are settled; an empty pick stands on main.
+  picked: Option<Vec<Picked>>,
 }
 
 impl CloseStand {
   /// Stood in every line of `lines` at once; `checked` is none for a close that takes its lines without saying
   /// where its check stands.
   pub fn stand(lines: &[LineOf], env: &Env, checked: Option<bool>) -> Self {
+    Self::stood(lines, env, checked, false)
+  }
+
+  /// The same for a stand that passes no close: a lock commit, or a push by hand.
+  pub fn follow(lines: &[LineOf], env: &Env, checked: Option<bool>) -> Self {
+    Self::stood(lines, env, checked, true)
+  }
+
+  fn stood(lines: &[LineOf], env: &Env, checked: Option<bool>, follows: bool) -> Self {
     let holds: Vec<String> = lines.iter().map(|line| line.repository.clone()).collect();
+    let locks: Vec<PathBuf> = lines.iter().map(|line| line.lock.clone()).collect();
     let mark = own_process_mark();
     let entries: Vec<CloseEntry> = lines
       .iter()
@@ -277,6 +325,10 @@ impl CloseStand {
         commit: None,
         holds: holds.clone(),
         checked,
+        locks: locks.clone(),
+        under: None,
+        doubted: false,
+        follows,
       })
       .collect();
     let stands: Vec<(&Path, String)> = lines
@@ -306,39 +358,152 @@ impl CloseStand {
     Self {
       stood,
       held: Vec::new(),
+      gate,
+      picked: None,
     }
   }
 
-  /// What the close stands on in its `at`th line, none while the close just ahead has said no commit.
-  pub fn onto(&self, at: usize) -> Option<Onto> {
-    let stood = &self.stood[at];
-    let ahead: Vec<CloseEntry> = stood.ahead().iter().map(entry_of).collect();
-    let before = ahead.last();
+  // The closes ahead in any of its lines, oldest first.
+  fn seen(&self) -> Vec<Seen> {
+    let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
 
-    if before.is_some_and(|before| before.commit.is_none()) {
-      return None;
+    for stood in &self.stood {
+      let holder = read_holder(&stood.line);
+
+      for ticket in stood.ahead() {
+        let entry = entry_of(&ticket);
+        let one = seen.entry(ticket.name.clone()).or_default();
+        let order = &mut one.order;
+
+        order.name = ticket.name;
+        order.lines.extend(entry.locks.iter().cloned().chain([stood.line.clone()]));
+        if let Some(commit) = &entry.commit {
+          order.commits.insert(stood.line.clone(), commit.clone());
+        }
+        order.under = entry.under.clone();
+        order.doubted = entry.doubted;
+        order.checked = entry.checked == Some(true);
+        order.follows = entry.follows;
+        order.passed = order.passed.max(ticket.passed.len());
+        order.holding |= holder.as_ref().is_some_and(|holder| {
+          (holder.pid, holder.asked, &holder.checkout) == (entry.pid, entry.asked, &entry.checkout)
+        });
+        one.entries.insert(stood.line.clone(), entry);
+      }
     }
 
-    let mut also_holds: Vec<String> = ahead.iter().flat_map(|one| one.holds.clone()).collect();
+    seen.into_values().collect()
+  }
+
+  // The tickets that have passed it.
+  fn passers(&self) -> BTreeSet<String> {
+    let own: Vec<String> = self.stood.iter().map(Stood::name).collect();
+
+    self
+      .stood
+      .iter()
+      .flat_map(|stood| queue_tickets(&stood.line))
+      .filter(|ticket| own.contains(&ticket.name))
+      .flat_map(|ticket| ticket.passed)
+      .collect()
+  }
+
+  // What it stands on, kept while the closes picked stand at the same commits: one that left is dropped, and a
+  // changed commit picks anew. A doubted close, and one passed as often as the line allows, stands on main.
+  fn settle(&mut self, seen: &[Seen]) {
+    let alone = self
+      .stood
+      .iter()
+      .any(|stood| stood.entry.doubted || protected(stood.entry.follows, self.passers().len()));
+
+    if alone {
+      self.picked = Some(Vec::new());
+      return;
+    }
+
+    let standing = |name: &str| seen.iter().find(|one| one.order.name == name);
+    let moved = self
+      .picked
+      .iter()
+      .flatten()
+      .any(|picked| standing(&picked.name).is_some_and(|one| one.order.commits != picked.commits));
+
+    if let Some(picked) = self.picked.as_mut().filter(|_| !moved) {
+      picked.retain(|picked| standing(&picked.name).is_some());
+      return;
+    }
+
+    let own: BTreeSet<PathBuf> = self.stood.iter().map(|stood| stood.line.clone()).collect();
+    let ahead: Vec<Ahead> = seen.iter().map(|one| one.order.clone()).collect();
+
+    self.picked = choose(&own, &ahead).ok().map(|names| {
+      names
+        .into_iter()
+        .filter_map(|name| {
+          let commits = standing(&name)?.order.commits.clone();
+
+          Some(Picked { name, commits })
+        })
+        .collect()
+    });
+  }
+
+  /// What the close stands on in its `at`th line, none while a close it would stand on has said no commit.
+  pub fn onto(&mut self, at: usize) -> Option<Onto> {
+    let _gate = hold_gate(&self.gate);
+    let seen = self.seen();
+
+    self.settle(&seen);
+
+    let line = &self.stood[at].line;
+    let here: Vec<&CloseEntry> = self
+      .picked
+      .as_ref()?
+      .iter()
+      .filter_map(|picked| seen.iter().find(|one| one.order.name == picked.name))
+      .filter_map(|one| one.entries.get(line))
+      .collect();
+    let newest = here.last();
+    let mut also_holds: Vec<String> = here.iter().flat_map(|one| one.holds.clone()).collect();
 
     also_holds.sort();
     also_holds.dedup();
 
+    let living: BTreeSet<String> = self
+      .stood
+      .iter()
+      .flat_map(|stood| queue_tickets(&stood.line))
+      .map(|ticket| ticket.name)
+      .collect();
+
     Some(Onto {
-      checkout: stood.entry.checkout.clone(),
-      commit: before.and_then(|before| before.commit.clone()),
-      from: before.map(|before| before.checkout.clone()),
+      checkout: self.stood[at].entry.checkout.clone(),
+      commit: newest.and_then(|newest| newest.commit.clone()),
+      from: newest.map(|newest| newest.checkout.clone()),
       also_holds,
+      passed: self.passers().difference(&living).count(),
     })
   }
 
   /// The close stands on `commit` in its `at`th line, its check still to pass; locks it held are let go.
   pub fn stands(&mut self, at: usize, commit: String) {
+    let _gate = hold_gate(&self.gate);
+
+    if self.picked.is_none() {
+      let seen = self.seen();
+
+      self.settle(&seen);
+    }
+
+    let under: Option<Vec<String>> =
+      self.picked.as_ref().map(|picked| picked.iter().map(|one| one.name.clone()).collect());
+
     self.let_go();
     self.stood[at].entry.commit = Some(commit);
 
     for stood in &mut self.stood {
       stood.entry.checked = Some(false);
+      stood.entry.under.clone_from(&under);
       stood.reword();
     }
   }
@@ -349,9 +514,29 @@ impl CloseStand {
       return;
     }
 
+    let _gate = hold_gate(&self.gate);
+
     for stood in &mut self.stood {
       stood.entry.checked = Some(true);
       stood.reword();
+    }
+  }
+
+  /// The close failed over a close ahead: it keeps its place, stands on main alone from now on with no commit
+  /// said, and starts again as one nothing has passed.
+  pub fn doubt(&mut self) {
+    let _gate = hold_gate(&self.gate);
+
+    self.let_go();
+    self.picked = Some(Vec::new());
+
+    for stood in &mut self.stood {
+      stood.entry.commit = None;
+      stood.entry.under = Some(Vec::new());
+      stood.entry.doubted = true;
+      stood.entry.checked = Some(false);
+      stood.reword();
+      clear_passed(&stood.ticket);
     }
   }
 
@@ -360,11 +545,37 @@ impl CloseStand {
     self.stood.iter().any(|stood| stood.entry.checked == Some(false))
   }
 
-  /// Takes every line's lock, where the close has nothing left to check and stands first in all of them: all or
-  /// none, so no close keeps one while it waits for another. True only as they are taken.
+  /// Whether it holds its lines.
+  pub fn holds(&self) -> bool {
+    !self.held.is_empty()
+  }
+
+  /// Whether any close stands ahead of it.
+  pub fn behind(&self) -> bool {
+    self.stood.iter().any(|stood| !stood.ahead().is_empty())
+  }
+
+  // Whether the order keeps it from taking its lines, judged by what its commits stand on.
+  fn kept_out(&self, seen: &[Seen]) -> bool {
+    let Some(entry) = self.stood.first().map(|stood| &stood.entry) else { return false };
+    let ahead: Vec<Ahead> = seen.iter().map(|one| one.order.clone()).collect();
+
+    may_land(entry.follows, entry.under.as_deref().unwrap_or_default(), &ahead).is_err()
+  }
+
+  /// Takes every line's lock, where the close has nothing left to check and may pass every close still ahead:
+  /// all or none, so no close keeps one while it waits for another. Each close so passed is marked. True only as
+  /// the locks are taken.
   pub fn try_hold(&mut self) -> bool {
-    if !self.held.is_empty() || self.checking() || self.stood.iter().any(|stood| !stood.ahead().is_empty())
-    {
+    if self.holds() || self.checking() || self.kept_out(&self.seen()) {
+      return false;
+    }
+
+    let _gate = hold_gate(&self.gate);
+    // Judged again where no ticket can change under it.
+    let seen = self.seen();
+
+    if self.kept_out(&seen) {
       return false;
     }
 
@@ -383,6 +594,14 @@ impl CloseStand {
       let _ = std::fs::write(holder_record_path(&stood.line), words);
     }
 
+    let own = self.stood.first().map(Stood::name).unwrap_or_default();
+
+    for one in &seen {
+      for lock in &one.order.lines {
+        mark_passed(&ticket_path(lock, &one.order.name), &own);
+      }
+    }
+
     self.held = held;
     true
   }
@@ -399,15 +618,6 @@ impl CloseStand {
     }
 
     self.held.clear();
-  }
-
-  /// The tickets ahead of the close in every line, each with its line.
-  pub fn ahead(&self) -> Vec<(PathBuf, String)> {
-    self
-      .stood
-      .iter()
-      .flat_map(|stood| stood.ahead().into_iter().map(|ticket| (stood.line.clone(), ticket.name)))
-      .collect()
   }
 
   /// Where the close stands after waiting since `came`, in the first of its lines it is not first in.
@@ -433,6 +643,8 @@ impl CloseStand {
 
 impl Drop for CloseStand {
   fn drop(&mut self) {
+    let _gate = hold_gate(&self.gate);
+
     self.let_go();
 
     for stood in &self.stood {
@@ -505,13 +717,13 @@ pub struct CloseLineAsk<'a> {
   pub watch: bool,
 }
 
-/// The close lines' turn, waited out: had once every close that asked before this one has left them, or none
-/// where the harness this close runs for is gone before then.
+/// The close lines' turn, waited out by a stand that passes no close: had once every close that asked before this
+/// one has left them, or none where the harness this close runs for is gone before then.
 pub fn take_close_line(ask: &CloseLineAsk<'_>) -> Option<CloseTurn> {
   let job = harness_pid(&ask.env);
   let came = now_ms();
   let mut notice = Notice::every(ask.notice_seconds);
-  let mut stand = CloseStand::stand(&ask.lines, &ask.env, None);
+  let mut stand = CloseStand::follow(&ask.lines, &ask.env, None);
 
   while !stand.try_hold() {
     if job.is_some_and(|job| !process_alive(job)) {

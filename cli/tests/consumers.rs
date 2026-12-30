@@ -13,6 +13,7 @@ use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::process::{process_alive, user_bus};
 use bmo_testbed_core::queue::{LockWait, queue_tickets, take_lock};
 use bmo_testbed_core::turn::SEATS_VARIABLE;
+use serde_json::json;
 
 use crate::close_line::Queued;
 use crate::stand::{PATIENCE, Ran, Running, checkout, finished, git, install, ran, testbed, until};
@@ -1037,4 +1038,55 @@ fn only_a_failure_that_met_no_kill_for_memory_may_be_excused() {
   assert_eq!(verdict(failed, &before, &stood(1, None, 4)), Verdict::Unjudged);
   assert_eq!(verdict(killed, &before, &stood(1, Some(3), 3)), Verdict::Unjudged);
   assert_eq!(verdict(failed, &before, &stood(1, Some(3), 4)), Verdict::Excusable);
+}
+
+// "Whoever holds the lines pushes only what was checked on main as it then stands": a lock commit a close has
+// passed is made again over what that close landed.
+#[test]
+fn a_lock_commit_passed_by_a_close_is_made_again_over_what_it_landed() {
+  let (_held, dir) = scratch();
+  let (base, app, origin) = landed_over_a_stale_lock(&dir);
+  let data = dir.join("data");
+
+  git(&dir, &["clone", "-q", "app.git", "clone"]);
+  write(&dir.join("clone"), "ahead.txt", "ahead");
+
+  let passing = committed(&dir.join("clone"));
+  // Holding a second repository, it is neither stood on nor landing, so the close behind passes both.
+  let many = Queued::on(&dir, &data, &["clone", "front"]);
+
+  many.next("onto");
+
+  let word = format!(".@{base}");
+  let locks = testbed(&dir.join("shared"), &data, &["dependents", "--locks", "--checkout", &word])
+    .env("BMO_CARGO_TARGET_DIR", dir.join("target"))
+    .spawn()
+    .unwrap();
+  let line = close_line_path(&data, &app).unwrap();
+
+  until(
+    "the lock commit stands in the line",
+    || {
+      read_close_line(&line)
+        .waiting
+        .iter()
+        .any(|one| one.pid == i64::from(locks.id()) && one.commit.is_some())
+    },
+    PATIENCE,
+  );
+
+  let mut close = Queued::on(&dir, &data, &["clone"]);
+
+  close.next("onto");
+  close.stands("clone", &passing);
+  close.say(json!({ "checked": true }));
+  assert_eq!(close.next("held"), true);
+  git(&dir.join("clone"), &["push", "-q", "origin", &format!("{passing}:main")]);
+  close.end();
+  many.end();
+
+  let done = finished(locks);
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(git(&origin, &["rev-parse", "main~1"]), passing);
 }

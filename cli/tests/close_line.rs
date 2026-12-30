@@ -108,7 +108,7 @@ impl Queued {
     }
   }
 
-  fn say(&mut self, line: Value) {
+  pub(crate) fn say(&mut self, line: Value) {
     writeln!(self.run.stdin.as_mut().expect("its input"), "{line}").expect("written");
   }
 
@@ -140,6 +140,12 @@ impl Queued {
     }
   }
 
+  // Its process ended where it stands, saying nothing.
+  fn kill(mut self) {
+    self.run.kill().expect("killed");
+    self.run.wait().expect("gone");
+  }
+
   pub(crate) fn end(mut self) {
     self.say(json!({ "ended": {} }));
 
@@ -155,14 +161,13 @@ fn repositories(dir: &Path, names: &[&str]) {
   }
 }
 
-// "held is said only to a close first in every line": one behind a close of two repositories passes its check
-// first and is held once that one ends, while one sharing no repository is held at once; and the status tells the
-// checking close from the waiting one.
+// "A close may pass those ahead of it": one of a single repository is held while one of two ahead of it is still
+// checking, which is told once that one has left; and the status tells the checking close from the holder.
 #[test]
-fn a_close_behind_is_held_only_once_the_one_ahead_ends() {
+fn a_close_passes_one_of_two_repositories_still_checking() {
   let dir = tempfile::tempdir().unwrap();
 
-  repositories(dir.path(), &["shop", "ledger", "other"]);
+  repositories(dir.path(), &["shop", "ledger"]);
 
   let mut long = Queued::start(dir.path(), &["shop", "ledger"]);
 
@@ -173,57 +178,101 @@ fn a_close_behind_is_held_only_once_the_one_ahead_ends() {
   let mut short = Queued::start(dir.path(), &["shop"]);
   let onto = short.next("onto");
 
-  assert_eq!(onto["commit"], "a1");
-  assert_eq!(onto["from"], json!(dir.path().join("shop")));
-  assert_eq!(onto["alsoHolds"].as_array().map(Vec::len), Some(2));
+  assert_eq!(onto["commit"], Value::Null);
+  assert_eq!(onto["alsoHolds"], json!([]));
   short.stands("shop", "b");
   short.say(json!({ "checked": true }));
-  short.says_no("held");
+  assert_eq!(short.next("held"), true);
 
   let status = close_line_at(&dir.path().join("shop"), dir.path());
 
+  assert_eq!(status["holder"]["pid"], i64::from(short.run.id()), "{status}");
   assert_eq!(status["checking"][0]["pid"], i64::from(long.run.id()), "{status}");
-  assert_eq!(status["waiting"][0]["pid"], i64::from(short.run.id()), "{status}");
 
-  let mut apart = Queued::start(dir.path(), &["other"]);
-
-  apart.stands("other", "c");
-  apart.say(json!({ "checked": true }));
-  assert_eq!(apart.next("held"), true);
-  apart.end();
-
-  long.say(json!({ "checked": true }));
-  assert_eq!(long.next("held"), true);
-  long.end();
-  assert_eq!(short.next("onto")["commit"], Value::Null);
-  assert_eq!(short.next("held"), true);
   short.end();
+  while long.next("onto")["passed"] != 1 {}
+  long.end();
 }
 
-// "A close may step aside": told clear once those ahead have left, it stands again at the back and is told what
-// it stands on anew.
+// "A close may step aside": told clear at once, it keeps its place, is told anew in every line that it stands on
+// main, and passes the close it failed over.
 #[test]
-fn a_close_stood_aside_is_told_clear_and_stands_again() {
+fn a_close_stood_aside_is_told_clear_and_stands_on_main() {
   let dir = tempfile::tempdir().unwrap();
 
-  repositories(dir.path(), &["shop"]);
+  repositories(dir.path(), &["shop", "ledger"]);
 
-  let mut ahead = Queued::start(dir.path(), &["shop"]);
+  let mut ahead = Queued::start(dir.path(), &["shop", "ledger"]);
 
-  ahead.stands("shop", "a");
+  ahead.stands("shop", "a1");
+  ahead.stands("ledger", "a2");
   ahead.next("onto");
+
+  let mut behind = Queued::start(dir.path(), &["shop", "ledger"]);
+
+  for _ in 0..2 {
+    assert_ne!(behind.next("onto")["commit"], Value::Null);
+  }
+  behind.stands("shop", "b1");
+  behind.stands("ledger", "b2");
+  behind.say(json!({ "aside": true }));
+  assert_eq!(behind.next("clear"), true);
+
+  let anew = [behind.next("onto"), behind.next("onto")];
+
+  assert!(anew.iter().all(|onto| onto["commit"] == Value::Null), "{anew:?}");
+  assert_ne!(anew[0]["checkout"], anew[1]["checkout"]);
+  behind.stands("shop", "c1");
+  behind.stands("ledger", "c2");
+  behind.say(json!({ "checked": true }));
+  assert_eq!(behind.next("held"), true);
+  behind.end();
+  ahead.end();
+}
+
+// "A holder that dies lets go": neither a killed close that was passed no further nor one stood on keeps anyone
+// waiting.
+#[test]
+fn a_killed_close_keeps_nobody_waiting() {
+  let dir = tempfile::tempdir().unwrap();
+
+  repositories(dir.path(), &["shop", "ledger"]);
+
+  let many = Queued::start(dir.path(), &["shop", "ledger"]);
+
+  many.next("onto");
+
+  let passes = |commit: &str| {
+    let mut one = Queued::start(dir.path(), &["shop"]);
+
+    one.next("onto");
+    one.stands("shop", commit);
+    one.say(json!({ "checked": true }));
+    one
+  };
+
+  for commit in ["b", "c"] {
+    let one = passes(commit);
+
+    assert_eq!(one.next("held"), true);
+    one.end();
+  }
+
+  let kept_out = passes("d");
+
+  kept_out.says_no("held");
 
   let mut behind = Queued::start(dir.path(), &["shop"]);
 
-  assert_eq!(behind.next("onto")["commit"], "a");
-  behind.stands("shop", "b");
-  behind.say(json!({ "aside": true }));
-  behind.says_no("clear");
-  ahead.end();
-  assert_eq!(behind.next("clear"), true);
-  behind.stands("shop", "c");
-  assert_eq!(behind.next("onto")["commit"], Value::Null);
+  assert_eq!(behind.next("onto")["commit"], "d");
+  behind.stands("shop", "e");
   behind.say(json!({ "checked": true }));
+
+  many.kill();
+  assert_eq!(kept_out.next("held"), true);
+  behind.says_no("held");
+  kept_out.kill();
+  while behind.next("onto")["commit"] != Value::Null {}
   assert_eq!(behind.next("held"), true);
   behind.end();
 }
@@ -260,7 +309,7 @@ fn a_holder_standing_anew_keeps_its_place_until_its_input_ends() {
 }
 
 // "It stands in every line at once": a push by hand over two repositories and a close over the same two, the
-// close asking between, never each hold a line the other waits for.
+// close asking between, never each hold a line the other waits for, whichever is first once the one ahead ends.
 #[test]
 fn a_push_by_hand_and_a_close_of_the_same_repositories_both_finish() {
   let dir = tempfile::tempdir().unwrap();
@@ -282,21 +331,28 @@ fn a_push_by_hand_and_a_close_of_the_same_repositories_both_finish() {
 
   let mut close = Queued::start(dir.path(), &["shop", "ledger"]);
 
+  // Told what it stands on, the one ahead among it, before it says where it stands.
+  close.next("onto");
+  close.next("onto");
   close.stands("shop", "b1");
   close.stands("ledger", "b2");
   close.say(json!({ "checked": true }));
+  close.says_no("held");
+
+  let (input, out) = (hand.stdin.take(), hand.stdout.take().expect("its output"));
+  let by_hand = std::thread::spawn(move || {
+    let mut said = String::new();
+
+    BufReader::new(out).read_line(&mut said).expect("a line");
+    drop(input);
+    said
+  });
+
   first.end();
-
-  let mut said = String::new();
-
-  BufReader::new(hand.stdout.as_mut().expect("its output"))
-    .read_line(&mut said)
-    .expect("a line");
-  assert!(!said.is_empty());
-  drop(hand.stdin.take());
-  assert_eq!(finished(hand).code, 0);
   assert_eq!(close.next("held"), true);
   close.end();
+  assert!(!by_hand.join().expect("the push by hand was had").is_empty());
+  assert_eq!(finished(hand).code, 0);
 }
 
 // A bounded wait for a process to stand waiting in the close line of the repository at `repo`.

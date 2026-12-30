@@ -7,13 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 
 use bmo_testbed_core::close_line::{
-  CloseLineAsk, CloseStand, CloseTurn, LineOf, Notice, Onto, close_line_of, look_interval, seconds_since,
-  take_close_line,
+  CloseLineAsk, CloseStand, CloseTurn, LineOf, Notice, Onto, close_line_of, look_interval, take_close_line,
 };
 use bmo_testbed_core::policy::close_line::CLOSE_LINE;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::process::process_alive;
-use bmo_testbed_core::queue::{now_ms, queue_tickets};
+use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, harness_pid, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_record::{CloseRecord, Record, say_unwritten};
@@ -125,36 +124,17 @@ fn record_close(data_root: &Path, ended: serde_json::Value) {
   }
 }
 
-// Where the close is: in its lines, with what it was last told it stands on in each, or stood aside, with the
-// tickets that were ahead of it.
-enum Place {
-  Standing {
-    stand: CloseStand,
-    told: Vec<Option<Onto>>,
-  },
-  Aside {
-    ahead: Vec<(PathBuf, String)>,
-    cleared: bool,
-  },
-}
-
 struct Queue {
   lines: Vec<LineOf>,
   cwd: PathBuf,
-  env: Env,
-  place: Place,
+  stand: CloseStand,
+  // What the close was last told it stands on in each line.
+  told: Vec<Option<Onto>>,
   came: i64,
   notice: Notice,
 }
 
 impl Queue {
-  fn standing(lines: &[LineOf], env: &Env) -> Place {
-    Place::Standing {
-      stand: CloseStand::stand(lines, env, Some(false)),
-      told: vec![None; lines.len()],
-    }
-  }
-
   // One line of the close's, acted on; the words of why where it does not read.
   fn hear(&mut self, line: &str) -> Result<Acted, String> {
     let heard: Heard = serde_json::from_str(line).map_err(|why| why.to_string())?;
@@ -168,31 +148,19 @@ impl Queue {
           .position(|one| Path::new(&one.checkout) == named)
           .ok_or_else(|| fill_marks(&CLOSE_LINE.queue.unknown_checkout, &[("checkout", &checkout)]))?;
 
-        if matches!(self.place, Place::Aside { .. }) {
-          self.place = Self::standing(&self.lines, &self.env);
-          self.came = now_ms();
-        }
-        if let Place::Standing { stand, .. } = &mut self.place {
-          stand.stands(at, commit);
-        }
+        self.stand.stands(at, commit);
       }
       Heard::Checked(true) => {
-        if let Place::Standing { stand, .. } = &mut self.place {
-          stand.checked();
-          // What the close waits from now on is its turn.
-          self.came = now_ms();
-        }
+        self.stand.checked();
+        // What the close waits from now on is its turn.
+        self.came = now_ms();
       }
       Heard::Aside(true) => {
-        if let Place::Standing { stand, .. } = &self.place {
-          let ahead = stand.ahead();
-
-          self.came = now_ms();
-          self.place = Place::Aside {
-            ahead,
-            cleared: false,
-          };
-        }
+        self.stand.doubt();
+        tell(&Told::Clear(true));
+        // The close drops what it was told as it hears `clear`, so every line is told anew.
+        self.told.fill(None);
+        self.came = now_ms();
       }
       Heard::Checked(false) | Heard::Aside(false) => {}
       Heard::Ended(ended) => return Ok(Acted::Ended(ended)),
@@ -203,49 +171,31 @@ impl Queue {
 
   // One look at the lines: what changed is told, what each stands on ahead of the locks being had.
   fn look(&mut self) {
-    match &mut self.place {
-      Place::Standing { stand, told } => {
-        // Had before the lines are read, so what changed under them is told ahead of `held`.
-        let held = stand.try_hold();
-        let mut unknown = false;
+    // Had before the lines are read, so what changed under them is told ahead of `held`.
+    let held = self.stand.try_hold();
+    let mut unknown = false;
 
-        for (at, last) in told.iter_mut().enumerate() {
-          let onto = stand.onto(at);
+    for (at, last) in self.told.iter_mut().enumerate() {
+      let onto = self.stand.onto(at);
 
-          unknown |= onto.is_none();
+      unknown |= onto.is_none();
 
-          if let Some(onto) = onto
-            && last.as_ref() != Some(&onto)
-          {
-            tell(&Told::Onto(&onto));
-            *last = Some(onto);
-          }
-        }
-
-        if held {
-          tell(&Told::Held(true));
-        }
-
-        let waits = unknown || (!stand.checking() && !stand.ahead().is_empty());
-
-        if waits && self.notice.due() {
-          eprintln!("{}", stand.waiting_words(self.came));
-        }
+      if let Some(onto) = onto
+        && last.as_ref() != Some(&onto)
+      {
+        tell(&Told::Onto(&onto));
+        *last = Some(onto);
       }
-      Place::Aside { ahead, cleared } => {
-        ahead.retain(|(line, name)| queue_tickets(line).iter().any(|ticket| ticket.name == *name));
+    }
 
-        if ahead.is_empty() && !*cleared {
-          tell(&Told::Clear(true));
-          *cleared = true;
-        } else if !*cleared && self.notice.due() {
-          let words = [("seconds", seconds_since(self.came)), ("ahead", ahead.len().to_string())];
-          let words: Vec<(&str, &str)> =
-            words.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    if held {
+      tell(&Told::Held(true));
+    }
 
-          eprintln!("{}", fill_marks(&CLOSE_LINE.queue.aside, &words));
-        }
-      }
+    let waits = unknown || (!self.stand.checking() && !self.stand.holds());
+
+    if waits && self.notice.due() {
+      eprintln!("{}", self.stand.waiting_words(self.came));
     }
   }
 }
@@ -286,10 +236,10 @@ pub fn close_queue(args: &CloseLineArgs) -> u8 {
   });
 
   let mut queue = Queue {
-    place: Queue::standing(&lines, &env),
+    stand: CloseStand::stand(&lines, &env, Some(false)),
+    told: vec![None; lines.len()],
     lines,
     cwd,
-    env,
     came: now_ms(),
     notice: Notice::every(None),
   };

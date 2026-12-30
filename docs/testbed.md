@@ -246,21 +246,30 @@ flowchart TD
 
 ## The close line
 
-- **One line per repository on a machine,** every close of that repository standing in it, the first
-  to ask going first, from whichever clone or worktree of it the close runs. Its lock stands under the
+- **One line per repository on a machine,** every close of that repository standing in it in the order it
+  asked, from whichever clone or worktree of it the close runs. Its lock stands under the
   data root's locks, keyed by the name the repository's declaration gives it (`docs/declaration.md`), so
   every clone and every worktree of one repository shares it. A checkout whose declaration names none,
   or does not read, is keyed by its common git directory, which its worktrees share and a separate clone
   does not.
 - **A close stands in the lines of all its repositories at once,** so two closes are in one order in every
   line they share, and closes sharing none never wait for each other.
-- **A close checks while it waits** (`docs/boundary.md`, 「`close-queue`」). Each stands on the commit of the
-  close just ahead of it in each line, or on the remote's main where none is ahead, so a close that lands leaves
-  the checks behind it as they were. A close whose check passed takes its lines' locks once it is first in every
-  one of them, all or none.
-- **A lock commit of `dependents --locks` stands in the line as a close does,** so it voids no check behind it.
-- **A close may step aside** where what it stands on fails it: it leaves its lines, is told once the closes that
-  were ahead of it have left, and stands again at the back.
+- **A close checks while it waits** (`docs/boundary.md`, 「`close-queue`」), on the commits of the closes ahead it
+  stands on, or on the remote's main where it stands on none. Taken oldest first, a close ahead is stood on only
+  where all of its repositories are among this one's, and in each of its lines the closes picked so far are just
+  those its own commits stand on; a doubted one only once its check passed. While one that would be picked has
+  said no commit, the close is told nothing. The pick is kept while the closes picked stand at the same commits.
+- **A close passes those ahead of it that are not ready.** Its check passed and everything it stands on gone, it
+  takes all its lines' locks, or none, unless a close still ahead holds the line, lands next, its check passed
+  with nothing under it left, or has been passed as often as the line allows, which is twice. Every close it
+  passes is marked, and one passed that often stands on main alone, so a close of many repositories lands in the end.
+- **A close may step aside** where what it stands on fails it: it keeps its place, is doubted, so it stands on
+  main alone and nothing stands on it until its check passes, and counts as one nothing has passed.
+- **A lock commit of `dependents --locks` and a push by hand stand in the line as a close does, and pass
+  nobody.** Any close may pass them, however often, and none stands on one while a close it does not stand on is
+  ahead of it.
+- **A close that has ended holds nobody:** the passes marked on it go with its tickets, and what stood on it
+  picks again.
 - **A deployment takes a passed whole suite of its commit as its own.** A whole suite is a
   test run in the record of the machine it ran on, with the commit and whether the tree was clean as it
   began; where it passed, the deployment's gate runs its static check and leaves its suite out

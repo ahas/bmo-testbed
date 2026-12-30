@@ -15,6 +15,7 @@ pub mod answer;
 pub mod artifact;
 pub mod cargo_lock;
 pub mod close_line;
+pub mod close_order;
 pub mod command_record;
 pub mod declaration;
 pub mod digest;

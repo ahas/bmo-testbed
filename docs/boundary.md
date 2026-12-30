@@ -312,8 +312,8 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow] [--built <che
     kept, and `until`, epoch milliseconds),
     or null where no `[runners]` table stands. Without `--json` it is a line, and a line for each rest;
   - `closeLine`: the repository's close line, with `holder` (a close entry or null), `checking` (a list of
-    close entries whose check has still to pass) and `waiting` (a list of close entries waiting for their turn,
-    in the order they will be served), each list in the line's order, or null outside a repository.
+    close entries whose check has still to pass) and `waiting` (a list of close entries waiting for their turn),
+    each list in the order its closes asked, or null outside a repository.
   - `deployLine`: the deployment line, with `holders` (a list of deployment tickets, one for each seat held,
     in the order their tickets stand), `holder` (the first of `holders`, or null where no seat is held)
     and `waiting` (a
@@ -363,8 +363,8 @@ bmo-testbed close-line --checkout <path>…
   push by hand, from the moment every line is its own until its standard input ends. A path is
   read from the directory the verb runs in, given once for each checkout; checkouts of one repository, clones and
   worktrees alike, stand in its one line once.
-- **It stands in every line at once** and takes them all once it is first in each, waiting however long that
-  takes and saying where it stands every thirty seconds on standard error.
+- **It stands in every line at once,** passing nobody, and takes them all once it is first in each, waiting
+  however long that takes and saying where it stands every thirty seconds on standard error.
 - **Once every line is held** it prints one line on standard output naming how many it holds and their
   checkouts, and holds them until its standard input is closed or ends; it then lets every line go and exits 0.
 - **The lines are held by its process alone,** so they go the moment it ends, however it ends. Its harness's
@@ -387,12 +387,12 @@ bmo-testbed close-queue --checkout <path>…
 
   | From | Line | Meaning |
   |---|---|---|
-  | verb | `{"onto":{"checkout","commit","from","alsoHolds"}}` | What to stand on in that checkout, said again whenever it changes: `commit` of the close just ahead and `from` its checkout, both null where none is ahead and the remote's main is meant; `alsoHolds` names the repositories the closes ahead in that line hold, a repository by its declaration's `name`, else its common git directory. Nothing is said while the close just ahead has said no commit. |
-  | verb | `{"clear":true}` | After `aside`: every close that was ahead has left. |
-  | verb | `{"held":true}` | The close is first in every line and holds them all, so it may push. |
-  | close | `{"stands":{"checkout","commit"}}` | The commit that checkout stands on once rebased. It undoes `checked` and lets held locks go, the place kept. After `aside` the close stands again at the back of every line with no commit, and is told `onto` anew. |
+  | verb | `{"onto":{"checkout","commit","from","alsoHolds","passed"}}` | What to stand on in that checkout, said again whenever it changes: `commit` of the newest close it stands on there and `from` its checkout, both null where it stands on none and the remote's main is meant; `alsoHolds` names the repositories the closes it stands on in that line hold, a repository by its declaration's `name`, else its common git directory; `passed` counts the closes that passed this one and have left. Nothing is said while a close it would stand on has said no commit. |
+  | verb | `{"clear":true}` | The answer to `aside`, said at once. Every `onto` is said again after it. |
+  | verb | `{"held":true}` | The close holds every line (`docs/testbed.md`, 「The close line」), so it may push. |
+  | close | `{"stands":{"checkout","commit"}}` | The commit that checkout stands on once rebased. It undoes `checked` and lets held locks go, the place kept. |
   | close | `{"checked":true}` | The check passed. One said before every checkout has a commit is ignored, so it is said again. |
-  | close | `{"aside":true}` | The close leaves its lines. |
+  | close | `{"aside":true}` | The close failed over what it stood on: it keeps its place with no commit, and from then on stands on main alone. |
   | close | `{"ended":{…}}` | The close has ended; the verb leaves the lines, records it and exits. |
 
 - **What `ended` carries** is the close as recorded (「The record」), times in epoch milliseconds and spans in
@@ -581,8 +581,8 @@ bmo-testbed dependents --build <file>
   repository reading a crate the change touched (`docs/checks.md`, 「The consumer check」): the lock
   file alone, never forced. A line says each commit pushed or why a lock was not.
 - **The commit stands in that repository's close line** (`docs/testbed.md`, 「The close line」): it is made on the
-  commit of the close just ahead, or on the remote's main where none is, made again where what it stands on
-  changes, and pushed once it is first and main is what it was made over. Its caller stands in none of those
+  commit of the closes ahead it can stand on, or on the remote's main where there is none, made again where what
+  it stands on changes, and pushed once it is first and main is what it was made over. Its caller stands in none of those
   lines, a close having said `ended` before it asks. A consumers folder is held only while the commit is made.
 - With `--locks` it exits 0 where every lock that needed a commit has it, 1 where one was not pushed
   or could not be mended, 75 where a line or a consumers folder was not had, and 2 where a
