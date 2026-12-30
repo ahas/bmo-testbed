@@ -12,6 +12,7 @@ use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::placement::{PlaceAsk, PlacedRun};
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::runners::{BENCH_WORKFLOW_PATH, RUNNERS};
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
@@ -85,6 +86,20 @@ pub struct RunnerPlacement {
   pub deploy_tree: Option<PathBuf>,
   pub api: String,
   pub hook: Hook,
+}
+
+// Waits out a rest ending at `until_ms`, or until the run is settled.
+fn rest_until(until_ms: i64, pause: Duration, race: &Race) {
+  while race.side().is_none() && now_ms() < until_ms {
+    std::thread::sleep(pause);
+  }
+}
+
+// Why the runners took a run that is not theirs to take.
+fn not_sent() -> PlaceReason {
+  PlaceReason::Unsendable {
+    why: LANES.placed.not_sent.clone(),
+  }
 }
 
 // Why a run did not go.
@@ -223,12 +238,14 @@ impl RunnerPlacement {
   }
 
   /// The thread beside the line here: once `waits` says the run has waited long enough, it is sent, and
-  /// claimed for the place `at` in the race. Why it is not sent goes to `note`.
+  /// claimed for the place `at` in the race. Why it is not sent goes to `note`; one that outlasts rests looks
+  /// again once a rest ends.
   pub(crate) fn follow(
     &self,
     at: usize,
     ask: &PlaceAsk<'_>,
     race: &Race,
+    outlasts_rests: bool,
     waits: &(dyn Fn(Duration) -> Option<TurnEntry> + Sync),
     note: &(dyn Fn(PlaceReason) + Sync),
   ) -> Raced {
@@ -241,7 +258,13 @@ impl RunnerPlacement {
         note(PlaceReason::Resting {
           until_ms: rest.until,
         });
-        return Raced::Stayed;
+
+        if !outlasts_rests {
+          return Raced::Stayed;
+        }
+
+        rest_until(rest.until, pause, race);
+        continue;
       }
 
       let Some(waiting) = waits(self.after) else {
@@ -253,7 +276,12 @@ impl RunnerPlacement {
         Some(runtime) => runtime,
         None => match tokio::runtime::Builder::new_current_thread().enable_all().build() {
           Ok(built) => runtime.insert(built),
-          Err(_) => return Raced::Stayed,
+          Err(why) => {
+            note(PlaceReason::Unsendable {
+              why: why.to_string(),
+            });
+            return Raced::Stayed;
+          }
         },
       };
 
@@ -266,23 +294,55 @@ impl RunnerPlacement {
       match ended_by(let_go, || self.send(ask, &waiting, race, runtime)) {
         // Whatever failed once the run was settled elsewhere failed for that.
         Err(_) if race.side().is_some() => return Raced::Stayed,
-        Ok(Some((github, sent))) => return self.followed(at, ask, race, runtime, &github, &sent),
-        Ok(None) => return Raced::Stayed,
-        Err(unsent) => {
-          if let Some(why) = unsent.reason() {
-            note(why);
+        Ok(Some((github, sent))) => {
+          let went = self.followed(at, ask, race, runtime, &github, &sent);
+
+          if went == Raced::Stayed && race.side().is_none() {
+            note(not_sent());
           }
+
+          return went;
+        }
+        Ok(None) => {
+          if race.side().is_none() {
+            note(not_sent());
+          }
+
+          return Raced::Stayed;
+        }
+        Err(unsent) => {
+          let rests_until = unsent.reason().and_then(|why| {
+            let until = match why {
+              PlaceReason::Resting { until_ms } => Some(until_ms),
+              _ => None,
+            };
+
+            note(why);
+            until
+          });
 
           match unsent {
             Unsent::Full => std::thread::sleep(self.look),
             Unsent::Unbuilt(binary) => {
               if !self.released_later(&binary, race, runtime, &mut built_by) {
+                if outlasts_rests && rest_of(&self.data_root, None).is_some() {
+                  continue;
+                }
+
+                if race.side().is_none() {
+                  note(not_sent());
+                }
+
                 return Raced::Stayed;
               }
             }
             unsent => {
               self.stays(unsent);
-              return Raced::Stayed;
+
+              match rests_until.filter(|_| outlasts_rests) {
+                Some(until) => rest_until(until, pause, race),
+                None => return Raced::Stayed,
+              }
             }
           }
         }

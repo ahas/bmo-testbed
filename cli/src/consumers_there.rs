@@ -12,7 +12,7 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, Race, process_env};
+use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, PlaceReason, Race, process_env};
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::expansion::mirrored;
@@ -27,7 +27,7 @@ use crate::consumers::{
 };
 use crate::own::called_from;
 use crate::placement::{
-  ConsumerTrees, MachinePlacement, Ordered, PLACEMENT_VARIABLE, PlacedMachines, ReadyBench, Sending,
+  ConsumerTrees, MachinePlacement, Moved, Ordered, PLACEMENT_VARIABLE, PlacedMachines, ReadyBench, Sending,
 };
 use bmo_testbed_core::placement::Placement as _;
 
@@ -322,7 +322,7 @@ pub(crate) fn checked_on_both(
   let heard = || there.lock().unwrap_or_else(PoisonError::into_inner);
   let made = |machine: &MachinePlacement, at: usize, race: &Race| {
     let given_up = || race.side().is_some() || ask.stop.raised();
-    let (sent, bench, words) = sent_there(machine, ask, select, &given_up).unwrap_or_else(|why| {
+    let sent = sent_there(machine, ask, select, &given_up).unwrap_or_else(|why| {
       let marks = [("machine", machine.settings.label()), ("said", why.as_str())];
 
       // A sending given up for another machine's run is no fault of this one.
@@ -331,10 +331,13 @@ pub(crate) fn checked_on_both(
       }
 
       None
+    });
+    let (sent, bench, words) = sent.ok_or_else(|| PlaceReason::Unsendable {
+      why: LANES.placed.not_sent.clone(),
     })?;
 
     heard().insert(at, sent);
-    Some((bench, words))
+    Ok((bench, words))
   };
   let out = |at: usize, line: &[u8]| {
     if let Some(there) = heard().get_mut(&at) {
@@ -352,8 +355,12 @@ pub(crate) fn checked_on_both(
       out: Some(&out),
     }),
   );
-  let Some((moved, at)) = moved else {
-    return here.unwrap_or_else(|| checked_here(ask, select, names, notices, &Race::default()));
+  let (moved, at) = match moved {
+    Moved::There(ended, at) => (ended, at),
+    Moved::Here => {
+      return here.unwrap_or_else(|| checked_here(ask, select, names, notices, &Race::default()));
+    }
+    Moved::Nowhere => return Ok(unrun(&std::mem::take(&mut *heard()), names, notices)),
   };
   let mut sent = std::mem::take(&mut *heard());
 
@@ -373,23 +380,28 @@ pub(crate) fn checked_on_both(
     return Ok(checked);
   }
 
-  if ask.stop.raised() {
-    let passed =
-      |name: &str| sent.values().any(|sent| sent.passed.contains(name) || sent.passes.covers(name));
-    let unbuilt: Vec<&str> = names.iter().copied().filter(|name| !passed(name)).collect();
-    let mut lines = notices;
-
-    if !unbuilt.is_empty() {
-      lines.push(unbuilt_line(&unbuilt));
-    }
-    return Ok(ConsumersChecked {
-      code: NOT_RUN_EXIT_CODE,
-      lines,
-      ..ConsumersChecked::default()
-    });
+  if ask.stop.raised() || machines.waits_off() {
+    return Ok(unrun(&sent, names, notices));
   }
 
   checked_here(ask, select, names, notices, &Race::default())
+}
+
+// The check of consumers no place finished and this machine does not take up, with those none of them built.
+fn unrun(sent: &BTreeMap<usize, There>, names: &[&str], mut lines: Vec<String>) -> ConsumersChecked {
+  let passed =
+    |name: &str| sent.values().any(|sent| sent.passed.contains(name) || sent.passes.covers(name));
+  let unbuilt: Vec<&str> = names.iter().copied().filter(|name| !passed(name)).collect();
+
+  if !unbuilt.is_empty() {
+    lines.push(unbuilt_line(&unbuilt));
+  }
+
+  ConsumersChecked {
+    code: NOT_RUN_EXIT_CODE,
+    lines,
+    ..ConsumersChecked::default()
+  }
 }
 
 /// One event written as one line.

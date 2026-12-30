@@ -1949,8 +1949,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   placed machine, or under a placement endpoint. A run kept by a variable or a file of its declaration says
   its own line. `classify --json` answers a Cargo command's line before it starts
   (「`classify`」), so a caller that filters the output learns it before the wait.
-- **A short `run` or Cargo command stays here under a placed machine's settings** while a short command's seat
-  here takes it now: its kept runs on this machine show it to be short (`docs/testbed.md`, 「The lanes」), a
+- **A short `run` or Cargo command stays here under a placed machine's settings,** unless the order leaves this
+  machine out, while a short command's seat here takes it now: its kept runs on this machine show it to be short (`docs/testbed.md`, 「The lanes」), a
   seat is free with nobody waiting for one, this machine is not loaded and the run is no deployment's. The
   order is not asked. A `suite` and a change check follow the order whatever their records say.
 - **The runs that can be placed** are a `run`, a `suite`, the change check and the Cargo verb's `test`,
@@ -1982,6 +1982,17 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   and closes no lane to anyone; `status` and `GET /queues` list it among the lane's waiting. Its entry keeps,
   for each place, why it last took no run: full, loaded, not reached, a disk below the floor, a program it
   lacks, the runners resting and until when, or the run not sent there.
+- **A run of an order that leaves this machine out is waited for as one of an order naming this machine is**
+  (below), the line of the runs waiting off this machine standing in place of this machine's line: the runners
+  join once it has waited there `after_seconds`, and it runs once, on the place that has a seat first. It is
+  waited for so whatever it is, short or of a program this machine lacks. Its standard error says while it
+  waits why each place takes it not.
+- **Where no place takes such a run, `last_resort` says what becomes of it.** `local`: once every place has
+  answered and none is worth waiting for, it runs here; a place only full or loaded, a bench in use among them,
+  is worth waiting for, and so is a runners' seat. `wait`: it waits on, and looks at the runners again once a
+  rest of theirs ends; where no place will ever take it, each lacking a program or not sent the run, or each
+  has lost it once, it says so and ends not run, code 75. Under either, a run whose harness is gone while it
+  waits ends so too. A set walking `combined_order` waits on under `wait` the same way.
 - **What says how long is the turns kept on the asking machine** (`docs/testbed.md`, 「The result」): of every run
   it ran or placed, the machine, the checkout, the command, the seconds without waiting and whether it built
   from nothing. A suite is kept under the name its turn is taken under, and a change check placed whole, over
@@ -2020,7 +2031,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   steps it will run (`docs/declaration.md`, 「`[[check.step]]`」), asked by `command -v` in the `ssh` shell that
   runs it, once the machine is found on the live release; a run needing none asks nothing. A machine lacking one
   is named on a line with what it lacks and passed over; one that does not answer the question is one not
-  reached. **A run needing a program this machine lacks never stands in this machine's line:** the machines of
+  reached. **A run needing a program this machine lacks never stands in this machine's line:** where the order
+  leaves this machine out it is waited for as any other (above), and elsewhere the machines of
   the order are all asked at once what they lack, and it walks those that lack nothing. Where every one of those
   that answers is loaded it says so once and waits for one; where none takes it for any other reason it runs
   here, which says what is missing. A set placed whole needs the programs of every checkout's steps, and where
@@ -2043,7 +2055,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   once the run is settled. Of the machines that have a seat for a waiting run at once, it goes to the one it is
   expected to end on first, whether each held its build being as the run first chose, nothing asked again, and
   a run that moves says why on the line a choice says (above). A run that went to a machine and lost its connection is raced again from its
-  beginning without that machine, and runs here where none is left. A change check and a set, and every run
+  beginning without that machine, and runs here where none is left, or ends not run under `wait` (above). A change check and a set, and every run
   under an order naming one place alone or the placement endpoint, are placed before they stand.
 - **With `balance` set to `even` in the settings, a run goes to the least full machine instead:** each machine of
   its order is read for how full its lane stands — its seats held and the runs waiting for one, beside its seats,

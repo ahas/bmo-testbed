@@ -86,6 +86,7 @@ pub use held_trees::ConsumerTrees;
 pub use hold::BenchHold;
 pub use http::HttpPlacement;
 pub use machines::PlacedMachines;
+pub(crate) use mover::Moved;
 pub use mover::{MOVE_PACE_VARIABLE, Made, Sending, Sink};
 pub use outage::{OUTAGE_DIR, Outage, RELEASE_FAILED_DIR, ReleaseFailure};
 pub use settings::{

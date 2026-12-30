@@ -94,6 +94,14 @@ fn a_run_goes_to_the_first_machine_in_the_order_with_a_seat_free_and_falls_to_th
   assert!(!short.err.contains(&running), "{}", short.err);
   assert_eq!(placed.code, 10, "{}\n{}", placed.out, placed.err);
   assert!(placed.err.contains(&running), "{}", placed.err);
+
+  // Where the order leaves this machine out, the command short here goes out all the same.
+  order("[\"machine-2\"]\nlast_resort = \"wait\"");
+
+  let out = run(false, 9);
+
+  assert_eq!(out.code, 9, "{}\n{}", out.out, out.err);
+  assert!(out.err.contains(&running), "{}", out.err);
 }
 
 // "the placed machine answers for its own through `status --free`, whose line saying why it takes no run the

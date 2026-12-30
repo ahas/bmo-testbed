@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use super::board::why_words;
 use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::expected::Expected;
 use bmo_testbed_core::machine_hook::machine_hook;
@@ -16,6 +17,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::silence::speak_for_holder;
+use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
 use bmo_testbed_core::turn::{AwayWait, BACK_ON_VARIABLE, Env, Lane, PlaceReason, Race, process_env};
 use bmo_testbed_core::turn_runs::TurnRuns;
 use bmo_testbed_core::verb::home_of;
@@ -128,6 +130,21 @@ impl Waiting {
   // Why the machine at `at` turned the run away as it was sent there.
   fn declined(&mut self, at: usize, why: PlaceReason) {
     self.places.insert(at, why);
+  }
+
+  // Whether the machine at `at` takes the run at no later time.
+  fn never(&self, at: usize) -> bool {
+    self.places.get(&at).is_some_and(|why| !LastResort::Wait.waits_for(why))
+  }
+
+  fn reasons(&self, machines: &[MachinePlacement]) -> String {
+    let said: Vec<String> = self
+      .places
+      .iter()
+      .map(|(at, why)| format!("{}: {}", machines[*at].settings.label(), why_words(why)))
+      .collect();
+
+    said.join("; ")
   }
 
   // Out of the line while the run is sent.
@@ -404,6 +421,47 @@ impl PlacedMachines {
       .collect()
   }
 
+  // A short run stays in a short command's seat here, but not where the order leaves this machine out.
+  pub(super) fn stays_short(&self, ask: &PlaceAsk<'_>) -> bool {
+    !self.leaves_here_out() && takes_short_run(ask)
+  }
+
+  // Whether a run no place takes waits, or ends not run, rather than running here.
+  pub(crate) fn waits_off(&self) -> bool {
+    self.leaves_here_out() && self.last_resort == LastResort::Wait
+  }
+
+  // The set walked over `combined_order`, and walked again where the run waits and its order names no line here:
+  // it ends not run once no machine ever takes it.
+  fn walked_set(&self, ask: &SetAsk<'_>) -> Option<u8> {
+    let send = |machine: &MachinePlacement, last, _, _| machine.placed_set(ask, last);
+    let mut waiting = Waiting::default();
+
+    loop {
+      let ended = self.walked(&self.combined_order, &ask.run, send, &mut waiting);
+
+      if ended.is_some() || !self.waits_off() || self.combined_order.contains(&Ordered::Here) {
+        return ended;
+      }
+
+      let asked = self.asked(&self.combined_order);
+
+      for (at, programs) in surveyed_lacking(&asked, ask.run.programs) {
+        waiting.declined(at, PlaceReason::Lacking { programs });
+      }
+
+      if ask.stop.raised() || asked.iter().all(|(at, _)| waiting.never(*at)) {
+        eprintln!(
+          "{}",
+          fill_marks(&LANES.placed.runs_nowhere, &[("places", &waiting.reasons(&self.machines))])
+        );
+        return Some(NOT_RUN_EXIT_CODE);
+      }
+
+      waiting.pause(&ask.run, &self.machines);
+    }
+  }
+
   // The work sent down `order` as `send` sends it to one machine, told whether that one takes it though every
   // seat is held, and whether another place that answers is left to go to; the code it ended with there, or none
   // where it stays here. A machine that does not take it is left out, with those found loaded or not reached, and
@@ -415,6 +473,7 @@ impl PlacedMachines {
     order: &[Ordered],
     ask: &PlaceAsk<'_>,
     send: impl Fn(&MachinePlacement, bool, bool, Option<bool>) -> Result<u8, PlaceReason>,
+    waiting: &mut Waiting,
   ) -> Option<u8> {
     let here_too = order.contains(&Ordered::Here);
     let wanted = self.wanted(ask);
@@ -422,7 +481,6 @@ impl PlacedMachines {
     let mut left = PlacementSettings::machines_of(order);
     let mut choosing = Choosing::among(order);
     let waits_unsent = self.balance == Balance::Soonest && !here_too && left.len() > 1;
-    let mut waiting = Waiting::default();
     // Since when a machine has been left out of a waiting run.
     let mut passed: Option<Instant> = None;
 
@@ -454,7 +512,7 @@ impl PlacedMachines {
         };
 
         if self.asked(reach).len() <= 1 {
-          return self.in_turn(reach, ask, &choosing, here_too, &send);
+          return self.in_turn(reach, ask, &choosing, here_too, &send, waiting);
         }
 
         self.chosen(reach, ask, &mut choosing)?
@@ -558,6 +616,7 @@ impl PlacedMachines {
     choosing: &Choosing,
     here_too: bool,
     send: &impl Fn(&MachinePlacement, bool, bool, Option<bool>) -> Result<u8, PlaceReason>,
+    waiting: &mut Waiting,
   ) -> Option<u8> {
     for (at, ordered) in order.iter().enumerate() {
       let stands_last = at + 1 == order.len();
@@ -582,8 +641,9 @@ impl PlacedMachines {
         Ordered::Placed(machine) => {
           self.say(choosing, &by_order(Reason::Order));
 
-          if let Ok(code) = send(&self.machines[*machine], stands_last, here_too || !stands_last, None) {
-            return Some(code);
+          match send(&self.machines[*machine], stands_last, here_too || !stands_last, None) {
+            Ok(code) => return Some(code),
+            Err(why) => waiting.declined(*machine, why),
           }
         }
       }
@@ -697,7 +757,7 @@ impl PlacedMachines {
           machine.placed_timed(ask, last, another, holds)
         };
 
-        if let Some(code) = self.walked(&left, ask, send) {
+        if let Some(code) = self.walked(&left, ask, send, &mut Waiting::default()) {
           return Some(code);
         }
 
@@ -767,7 +827,7 @@ fn hook(data_root: &Path) -> Hook {
 
 impl Placement for PlacedMachines {
   fn moves(&self) -> bool {
-    PlacementSettings::names_both(&self.order)
+    PlacementSettings::names_both(&self.order) || self.leaves_here_out()
   }
 
   fn rewrites_paths(&self) -> bool {
@@ -801,13 +861,14 @@ impl Placement for PlacedMachines {
   /// took runs where it was started, in this machine's line. A short run a short command's seat here takes now
   /// stays, whatever the order says.
   fn place(&self, ask: &PlaceAsk<'_>) -> Option<u8> {
-    if kept_outside_copy(ask) || takes_short_run(ask) {
+    if kept_outside_copy(ask) || self.stays_short(ask) {
       return None;
     }
 
-    self.walked(&self.order, ask, |machine, last, another, holds| {
-      machine.placed_timed(ask, last, another, holds)
-    })
+    let send =
+      |machine: &MachinePlacement, last, another, holds| machine.placed_timed(ask, last, another, holds);
+
+    self.walked(&self.order, ask, send, &mut Waiting::default())
   }
 
   /// The set walks `combined_order` as a run walks `order`: by default the placed machines alone, so a set
@@ -819,6 +880,6 @@ impl Placement for PlacedMachines {
       return None;
     }
 
-    self.walked(&self.combined_order, &ask.run, |machine, last, _, _| machine.placed_set(ask, last))
+    self.walked_set(ask)
   }
 }

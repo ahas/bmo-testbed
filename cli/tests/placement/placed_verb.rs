@@ -489,7 +489,7 @@ fn a_run_whose_output_is_slow_to_take_is_still_heard_to_wait() {
     }
   };
   let sending = Sending {
-    made: &|_, _, _| None,
+    made: &|_, _, _| Err(bmo_testbed_core::turn::PlaceReason::Unreached),
     setup: true,
     stop: &Stop::default(),
     out: Some(&slow),
@@ -813,7 +813,7 @@ fn taking_a_turn(line: &str) -> Vec<String> {
 
 fn sent(placement: &MachinePlacement, bench: &ReadyBench, words: &[String], race: &Race) -> Raced {
   let sending = Sending {
-    made: &|_, _, _| None,
+    made: &|_, _, _| Err(bmo_testbed_core::turn::PlaceReason::Unreached),
     setup: true,
     stop: &Stop::default(),
     out: None,
@@ -930,7 +930,7 @@ fn a_run_stopped_while_it_waits_on_a_tie_that_hangs_comes_back() {
 
   let stop = Stop::default();
   let sending = Sending {
-    made: &|_, _, _| None,
+    made: &|_, _, _| Err(bmo_testbed_core::turn::PlaceReason::Unreached),
     setup: true,
     stop: &stop,
     out: None,

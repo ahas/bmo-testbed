@@ -4,22 +4,24 @@
 //! others, moving once a seat and memory are free there. Whichever has a seat for it first runs it, once.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::memory_gate::PeakRecord;
 use bmo_testbed_core::placement::{
-  EndedThere, Fill, PlaceAsk, PlacedRun, lane_closed, lane_takes, read_placed, takes_short_run,
+  EndedThere, Fill, PlaceAsk, PlacedRun, lane_closed, lane_takes, read_placed,
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
+use bmo_testbed_core::silence::speak_for_holder;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  AwayWait, Env, PlaceReason, Race, Side, TurnEntry, leading_number, lock_path, read_queue,
-  record_turn_times, seat_free_bytes, short_lock_path,
+  AwayWait, Env, PlaceReason, Race, Side, TurnEntry, away_lock_path, harness_pid, leading_number,
+  lock_path, read_queue, record_turn_times, seat_free_bytes, short_lock_path,
 };
 
 use super::bench::{git, kept_outside_copy, place_in_checkout};
@@ -43,7 +45,7 @@ pub type Sink<'a> = dyn Fn(usize, &[u8]) + Sync + 'a;
 /// Makes the bench ready on a machine, at its place in the settings, and the words run in it; none where the run
 /// cannot go, which it says itself.
 pub type Made<'a> =
-  dyn Fn(&MachinePlacement, usize, &Race) -> Option<(ReadyBench, Vec<String>)> + Sync + 'a;
+  dyn Fn(&MachinePlacement, usize, &Race) -> Result<(ReadyBench, Vec<String>), PlaceReason> + Sync + 'a;
 
 /// What a run waiting here and on the placed machines sends there.
 pub struct Sending<'a> {
@@ -91,10 +93,21 @@ impl Pace {
   }
 }
 
+/// Where a run waited for on several places ended up.
+pub(crate) enum Moved {
+  /// It ended there, on the place of this index.
+  There(EndedThere, usize),
+  /// `here` ran it.
+  Here,
+  /// No place took it and this machine is not to.
+  Nowhere,
+}
+
 impl PlacedMachines {
   /// The run waited for here and on every placed machine of the order, the checkout it was started in sent
   /// there where `sending` names nothing else: `here` stands it in this machine's line, under the race it is
-  /// handed, on the calling thread. How it ended there and on which machine, or none where `here` ran it. A
+  /// handed, on the calling thread. An order leaving this machine out waits on the others alone, `here` standing
+  /// the run only as the last resort. A
   /// machine whose connection breaks under the run is left out and the run raced again from its beginning. A
   /// run that went has its wait, up to when it was settled for its machine, and its run written for whoever
   /// times it.
@@ -103,10 +116,10 @@ impl PlacedMachines {
     ask: &PlaceAsk<'_>,
     here: &mut dyn FnMut(&Race),
     sending: Option<&Sending<'_>>,
-  ) -> Option<(EndedThere, usize)> {
+  ) -> Moved {
     if sending.is_none() && kept_outside_copy(ask) {
       here(&Race::default());
-      return None;
+      return Moved::Here;
     }
 
     let checkout = |machine: &MachinePlacement, _: usize, _: &Race| {
@@ -123,24 +136,21 @@ impl PlacedMachines {
     };
     // A caller sending words of its own reads the machine the race went to, so the runners take only the
     // checkout sent as it is.
-    let runners = self.runners.as_ref().filter(|_| sending.is_none() && !takes_short_run(ask));
+    let runners = self.runners.as_ref().filter(|_| sending.is_none() && !self.stays_short(ask));
     let sending = sending.unwrap_or(&of_checkout);
     let started = Instant::now();
     let pace = Pace::of(ask.env);
     let mut order = self.order.clone();
-    let line = self.leaves_here_out().then(|| {
-      let command = ask.turn.map_or_else(|| ask.command.join(" "), str::to_owned);
-
-      AwayWait::stand(ask.env, ask.lane, &ask.cwd.to_string_lossy(), &command, now_ms())
-    });
+    let away = self.leaves_here_out();
+    let (line, asked) = (OnceLock::new(), now_ms());
 
     while order.iter().any(|ordered| *ordered != Ordered::Here) {
       let race = Race::default();
       let labels = self.machines.iter().map(|machine| machine.settings.label().to_owned()).collect();
       let expected = self.expected(ask).map(|expected| (expected, labels));
-      let board = Board::new(&self.order, self.balance, expected, line.as_ref());
+      let board = Board::new(&self.order, self.balance, expected, away.then_some(&line));
       let (stand, stood) = mpsc::channel::<()>();
-      let went = std::thread::scope(|scope| {
+      let (went, given) = std::thread::scope(|scope| {
         let mover = scope.spawn(|| self.raced(ask, sending, &order, &race, &pace, &board, stand));
         let runners = runners.filter(|_| order.contains(&Ordered::Runners)).map(|runners| {
           let (at, race, board) = (self.machines.len(), &race, &board);
@@ -148,25 +158,46 @@ impl PlacedMachines {
           scope.spawn(move || {
             let waits = |after| waiting_here(ask).filter(|entry| waited(entry) >= after);
 
-            runners.follow(at, ask, race, &waits, &|why| board.note(&LANES.placed.runners, why))
+            let note = |why| board.note(at, &LANES.placed.runners, why);
+
+            runners.follow(at, ask, race, self.waits_off(), &waits, &note)
           })
         });
 
         // Over once the mover drops its end, or once the run sent first has had its head start.
         let _ = stood.recv_timeout(pace.head_start);
 
-        if !matches!(race.side(), Some(Side::There(_))) {
-          here(&race);
-        }
+        let given = if away {
+          let live = self.live(&order, runners.is_some());
+          let over = || mover.is_finished() && runners.as_ref().is_none_or(|thread| thread.is_finished());
 
-        // Settled whatever `here` did, so the mover ends.
+          self.stand_away(ask, &board, &race, asked);
+          self.watched(ask, sending.stop, &race, &board, &live, &over, asked)
+        } else {
+          if !matches!(race.side(), Some(Side::There(_))) {
+            here(&race);
+          }
+
+          None
+        };
+
+        // Settled whatever became of it, so the mover ends.
         race.claim(Side::Here);
         let went = mover.join().unwrap_or(Raced::Stayed);
         let there = runners.and_then(|thread| thread.join().ok()).unwrap_or(Raced::Stayed);
 
-        if there == Raced::Stayed { went } else { there }
+        (if there == Raced::Stayed { went } else { there }, given)
       });
-      let Some(Side::There(at)) = race.side() else { return None };
+
+      if let Some(given) = given {
+        if matches!(given, Moved::Here) {
+          here(&Race::default());
+        }
+
+        return given;
+      }
+
+      let Some(Side::There(at)) = race.side() else { return Moved::Here };
       let settled = race.settled_at().filter(|_| went != Raced::Stayed);
 
       // A run lost with its connection leaves its own wait and run too.
@@ -185,7 +216,7 @@ impl PlacedMachines {
             ran_seconds,
           };
 
-          return Some((ended, at));
+          return Moved::There(ended, at);
         }
       }
 
@@ -194,7 +225,89 @@ impl PlacedMachines {
       order.retain(|ordered| *ordered != lost);
     }
 
+    if self.waits_off() {
+      say_nowhere(&LANES.placed.cut_everywhere);
+      return Moved::Nowhere;
+    }
+
     here(&Race::default());
+    Moved::Here
+  }
+
+  // The places of `order` a race waits on, by where each stands.
+  fn live(&self, order: &[Ordered], runners: bool) -> Vec<usize> {
+    order
+      .iter()
+      .filter_map(|ordered| match ordered {
+        Ordered::Placed(at) => Some(*at),
+        Ordered::Runners => runners.then_some(self.machines.len()),
+        Ordered::Here => None,
+      })
+      .collect()
+  }
+
+  // The run stood in its line off this machine, once the one sent first has had its head start: the others are
+  // looked at only for a run standing in a line.
+  fn stand_away(&self, ask: &PlaceAsk<'_>, board: &Board<'_>, race: &Race, asked: i64) {
+    if race.side().is_some() {
+      return;
+    }
+
+    board.stand(|| {
+      let command = ask.turn.map_or_else(|| ask.command.join(" "), str::to_owned);
+
+      AwayWait::stand(ask.env, ask.lane, &ask.cwd.to_string_lossy(), &command, asked)
+    });
+  }
+
+  // Waits, where this machine stands in no line, until the run is settled on a place: what becomes of it where
+  // none takes it, its race then claimed so the threads end. It is given up too once `stop` is raised or the
+  // harness it runs for is gone, and `over` says no thread looks any more.
+  #[allow(clippy::too_many_arguments)]
+  fn watched(
+    &self,
+    ask: &PlaceAsk<'_>,
+    stop: &Stop,
+    race: &Race,
+    board: &Board<'_>,
+    live: &[usize],
+    over: &dyn Fn() -> bool,
+    asked: i64,
+  ) -> Option<Moved> {
+    let pause = Stop::look_every().min(Pace::of(ask.env).every);
+    let due = Duration::from_secs(LANES.numbers.notice_seconds);
+    let mut said: Option<Instant> = None;
+
+    while race.side().is_none() {
+      let abandoned = stop.raised() || harness_pid(ask.env).is_some_and(|pid| !process_alive(pid));
+
+      if abandoned || over() || board.given_up(live, |why| self.last_resort.waits_for(why)) {
+        if !race.claim(Side::Here) {
+          return None;
+        }
+
+        if !abandoned && !self.waits_off() {
+          return Some(Moved::Here);
+        }
+
+        say_nowhere(&board.reasons());
+        return Some(Moved::Nowhere);
+      }
+
+      let places = board.reasons();
+
+      if !places.is_empty() && said.is_none_or(|said| said.elapsed() >= due) {
+        let seconds = ((now_ms() - asked) / 1000).to_string();
+        let marks = [("places", places.as_str()), ("seconds", &seconds)];
+
+        eprintln!("{}", fill_marks(&LANES.placed.waits_away, &marks));
+        said = Some(Instant::now());
+      }
+
+      speak_for_holder();
+      std::thread::sleep(pause);
+    }
+
     None
   }
 
@@ -239,7 +352,7 @@ impl PlacedMachines {
     std::thread::scope(|scope| {
       let racing = &racing;
       // A short run a short command's seat here takes now is not sent off before it stands.
-      let first = (!takes_short_run(ask))
+      let first = (!self.stays_short(ask))
         .then(|| scope.spawn(move || racing.send_first(order, ask, sending, race, pace, board, stand)));
       let followers: Vec<_> = order
         .iter()
@@ -284,7 +397,7 @@ impl PlacedMachines {
         match machine.lacking(unasked) {
           Ok(lacking) if !lacking.is_empty() => {
             machine.say_lacking(&lacking);
-            board.note(machine.settings.label(), PlaceReason::Lacking { programs: lacking });
+            board.note(at, machine.settings.label(), PlaceReason::Lacking { programs: lacking });
             return Raced::Stayed;
           }
           Ok(_) => unasked = &[],
@@ -297,11 +410,12 @@ impl PlacedMachines {
             self.say(&Choosing::among(&self.order), &board.choice(at));
 
             match machine.sent(at, sending, race, &placed) {
-              Raced::Stayed => {
+              Err(why) => {
                 board.left(at);
+                board.note(at, machine.settings.label(), why);
                 pace.rest
               }
-              went => return went,
+              Ok(went) => return went,
             }
           }
           Some(Err(())) => pace.rest,
@@ -362,14 +476,12 @@ impl PlacedMachines {
 
       let placed = PlacedRun::stand(ask, &checkout_of(&ask.cwd), machine.settings.label())
         .building(board.holds_build(at));
-      let went = machine.sent(at, sending, race, &placed);
-
-      if went == Raced::Stayed {
+      return machine.sent(at, sending, race, &placed).unwrap_or_else(|why| {
+        board.note(at, machine.settings.label(), why);
         board.rests(at, Instant::now() + pace.rest);
         drop(stand);
-      }
-
-      return went;
+        Raced::Stayed
+      });
     }
 
     Raced::Stayed
@@ -422,6 +534,11 @@ impl PlacedMachines {
       choice?
     }
     .waiting_here();
+
+    // No machine's line is stood in from here by a run that waits off this one.
+    if self.leaves_here_out() && matches!(choice.why, Reason::Waits) {
+      return None;
+    }
 
     self.say(choosing, &choice);
 
@@ -486,11 +603,11 @@ impl MachinePlacement {
     sending: &Sending<'_>,
     race: &Race,
     placed: &PlacedRun<'_>,
-  ) -> Raced {
-    let Some((bench, words)) = (sending.made)(self, at, race) else { return Raced::Stayed };
+  ) -> Result<Raced, PlaceReason> {
+    let (bench, words) = (sending.made)(self, at, race)?;
 
     if race.side().is_some() {
-      return Raced::Stayed;
+      return Err(PlaceReason::Unreached);
     }
 
     let heard = Arc::new(AtomicU64::new(0));
@@ -503,34 +620,55 @@ impl MachinePlacement {
       placed.ran(code);
     }
 
-    if matches!(went, Raced::Stayed) && race.side().is_none() {
-      eprintln!("{}", fill_marks(&LANES.placed.stayed, &[("machine", self.settings.label())]));
+    if went != Raced::Stayed {
+      return Ok(went);
     }
 
-    went
+    if race.side().is_some() {
+      return Err(PlaceReason::Unreached);
+    }
+
+    eprintln!("{}", fill_marks(&LANES.placed.stayed, &[("machine", self.settings.label())]));
+    Err(self.unsent(&LANES.placed.not_sent))
+  }
+
+  // Why a run that did not go to a machine stayed: one that answers does not take this run for `why`.
+  fn unsent(&self, why: &str) -> PlaceReason {
+    if self.answers().is_ok() {
+      PlaceReason::Unsendable {
+        why: why.to_owned(),
+      }
+    } else {
+      PlaceReason::Unreached
+    }
   }
 
   // The checkout's bench there brought to where it stands; none where it cannot be or others run in it at
   // another state, said on a line unless the run was settled elsewhere meanwhile.
-  pub(super) fn bench_to_move_to(&self, ask: &PlaceAsk<'_>, laying: Laying) -> Option<ReadyBench> {
+  pub(super) fn bench_to_move_to(
+    &self,
+    ask: &PlaceAsk<'_>,
+    laying: Laying,
+  ) -> Result<ReadyBench, PlaceReason> {
     let checkout = checkout_of(&ask.cwd);
     let commit = git(&checkout, &["rev-parse", "HEAD"]);
     let machine = self.settings.label();
 
     match self.made_ready(&checkout, &commit, BenchFor::Run, &[], &[], laying) {
-      Ok(Some(bench)) => Some(ReadyBench {
+      Ok(Some(bench)) => Ok(ReadyBench {
         within: place_in_checkout(&ask.cwd),
         from: named_paths::spellings(ask.command, &checkout),
         ..bench
       }),
-      _ if self.let_go.raised() => None,
+      _ if self.let_go.raised() => Err(PlaceReason::Unreached),
+      // Others' run in it ends, so it is room the run waits for.
       Ok(None) => {
         eprintln!("{}", fill_marks(&LANES.placed.bench_busy, &[("machine", machine)]));
-        None
+        Err(PlaceReason::Full)
       }
       Err(said) => {
         eprintln!("{}", fill_marks(&LANES.placed.stayed_unready, &[("machine", machine), ("said", &said)]));
-        None
+        Err(self.unsent(&said))
       }
     }
   }
@@ -556,7 +694,7 @@ impl PlacedMachines {
 
     let Ok(seen) = machine.seen_there(ask.lane, pace.every) else {
       if race.side().is_none() {
-        board.note(machine.settings.label(), PlaceReason::Unreached);
+        board.note(at, machine.settings.label(), PlaceReason::Unreached);
       }
 
       return Some(Err(()));
@@ -581,7 +719,7 @@ impl PlacedMachines {
     };
 
     if let Some(why) = refused {
-      board.note(machine.settings.label(), why);
+      board.note(at, machine.settings.label(), why);
       return None;
     }
 
@@ -602,6 +740,7 @@ impl PlacedMachines {
 
     if !machine.ready_for(ask) {
       board.left(at);
+      board.note(at, machine.settings.label(), PlaceReason::Unreached);
       return Some(Err(()));
     }
 
@@ -611,15 +750,23 @@ impl PlacedMachines {
   }
 }
 
-// This process's own ticket where it stands waiting in a line of the lane here, under the run's turn where it
+fn say_nowhere(places: &str) {
+  eprintln!("{}", fill_marks(&LANES.placed.runs_nowhere, &[("places", places)]));
+}
+
+// This process's own ticket where it stands waiting in a line of the lane, here or off this machine, under the run's turn where it
 // names one: another turn of this process may stand in the line too.
 fn waiting_here(ask: &PlaceAsk<'_>) -> Option<TurnEntry> {
   let me = i64::from(std::process::id());
 
-  [lock_path(ask.env, ask.lane), short_lock_path(ask.env)]
-    .iter()
-    .flat_map(|lock| read_queue(lock).waiting)
-    .find(|entry| entry.pid == me && ask.turn.is_none_or(|turn| entry.command == turn))
+  [
+    lock_path(ask.env, ask.lane),
+    short_lock_path(ask.env),
+    away_lock_path(ask.env, ask.lane),
+  ]
+  .iter()
+  .flat_map(|lock| read_queue(lock).waiting)
+  .find(|entry| entry.pid == me && ask.turn.is_none_or(|turn| entry.command == turn))
 }
 
 pub(super) fn checkout_of(cwd: &Path) -> PathBuf {

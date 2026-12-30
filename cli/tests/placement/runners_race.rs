@@ -1,15 +1,20 @@
 //! A run waiting here and sent to the runners is taken once, by one side.
 
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use bmo_testbed_cli::placement::runners::{PUSHED_DIR, Pushed, Slug, needed_programs, resting};
+use bmo_testbed_cli::placement::LastResort;
+use bmo_testbed_cli::placement::runners::{PUSHED_DIR, Pushed, Slug, needed_programs, rest, resting};
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::turn::read_turn_times;
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
+use super::fleet::{Far, far_ssh, machine};
 use super::runners_stand::{Stand, Ways, stand};
 use super::*;
+
+const WORDS: &[&str] = &["sh", "-c", "exit 0"];
 
 // "the runners won: their code is the run's, nothing ran here, and the results are taken away there"
 #[test]
@@ -256,4 +261,92 @@ fn a_command_naming_its_checkout_is_never_pushed() {
 
   assert_eq!(stand.run_of(&["sh", "-c", &named], heard), (None, 1));
   assert_eq!((stand.hub.asked.load(Ordering::SeqCst), stand.bench()), (0, String::new()));
+}
+
+// A run of an order without this machine: this machine's seat is held, and it is not to run there.
+fn off(stand: &Stand, last_resort: LastResort, free: impl FnOnce() + Send) -> (Option<u8>, usize) {
+  stand.run_over(&stand.placed(vec![Ordered::Runners], last_resort), WORDS, free)
+}
+
+#[test]
+fn an_order_without_this_machine_sends_to_the_runners() {
+  let stand = stand(Ways::Ends(5));
+
+  assert_eq!(off(&stand, LastResort::Wait, || stand.told()), (Some(5), 0));
+}
+
+#[test]
+fn with_this_machine_the_last_resort_resting_runners_leave_it_the_run() {
+  let stand = stand(Ways::Ends(5));
+
+  rest(&stand.root, &writing_hook(&stand.root), None, "a test", Duration::from_secs(600));
+
+  assert_eq!(off(&stand, LastResort::Local, || {}), (None, 1));
+}
+
+#[test]
+fn a_waiting_run_goes_to_the_runners_once_their_rest_ends() {
+  let stand = stand(Ways::Ends(5));
+
+  rest(&stand.root, &writing_hook(&stand.root), None, "a test", Duration::from_millis(500));
+
+  assert_eq!(off(&stand, LastResort::Wait, || stand.told()), (Some(5), 0));
+}
+
+#[test]
+fn a_waiting_run_the_runners_lose_once_ends_not_run() {
+  let stand = stand(Ways::Resultless);
+
+  assert_eq!(off(&stand, LastResort::Wait, || stand.told()), (Some(NOT_RUN_EXIT_CODE), 0));
+}
+
+// The stand's runners beside one machine that answers full until `go` stands.
+fn beside_a_full_machine(stand: &Stand, go: &Path) -> PlacedMachines {
+  let mut machine = machine(&stand.root, 0, Far::Takes);
+  // The far side reads the checkout's repository where this side does.
+  let case = format!(
+    "*'status --fill'*) [ -e '{}' ] || {{ echo '3 3'; exit 0; }} ;; \
+     *'status --free'*) [ -e '{}' ] || exit 1 ;; \
+     *) export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0='url.{}.insteadOf' \
+     GIT_CONFIG_VALUE_0=https://github.com/one/open.git ;;",
+    go.display(),
+    go.display(),
+    stand.remote.display()
+  );
+
+  machine.settings.ssh = vec![far_ssh(&stand.root, "ssh-full", &case)];
+
+  let mut placement = stand.placed(vec![Ordered::Placed(0), Ordered::Runners], LastResort::Wait);
+
+  placement.machines = vec![machine];
+  placement
+}
+
+#[test]
+fn with_the_machine_full_a_run_goes_once_to_the_runners() {
+  let stand = stand(Ways::Ends(5));
+  let go = stand.root.join("go");
+  let placement = beside_a_full_machine(&stand, &go);
+
+  assert_eq!(stand.run_over(&placement, WORDS, || stand.told()), (Some(5), 0));
+  assert_eq!(went(&stand), [Some(LANES.placed.runners.clone())]);
+}
+
+#[test]
+fn a_machine_that_frees_while_the_runners_prepare_takes_the_run_once() {
+  let stand = stand(Ways::Preparing);
+  let go = stand.root.join("go");
+  let placement = beside_a_full_machine(&stand, &go);
+  let frees = || {
+    stand.told();
+    std::fs::write(&go, "").unwrap();
+  };
+
+  assert_eq!(stand.run_over(&placement, WORDS, frees), (Some(0), 0));
+  assert_eq!(went(&stand), [Some("machine-2".to_owned())]);
+  assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 1);
+}
+
+fn went(stand: &Stand) -> Vec<Option<String>> {
+  read_turn_times(&stand.root.join("times")).into_iter().map(|one| one.machine).collect()
 }

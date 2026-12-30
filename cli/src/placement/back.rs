@@ -7,10 +7,10 @@ use std::time::Instant;
 use bmo_testbed_core::placement::{EndedThere, PlaceAsk, PlacedRun, Placement as _};
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Race, Side};
+use bmo_testbed_core::turn::{NOT_RUN_EXIT_CODE, Race, Side};
 use bmo_testbed_suite::crates::missing_programs;
 
-use super::mover::{Sending, checkout_of, record_sent};
+use super::mover::{Moved, Sending, checkout_of, record_sent};
 use super::{Laying, MachinePlacement, Ordered, PlacedMachines, Raced, standing};
 
 impl PlacedMachines {
@@ -34,19 +34,34 @@ impl PlacedMachines {
 
     match self.back_to(at, ask) {
       Some(ended) => Some(ended),
-      None => self.without(at).by_order(ask, here),
+      None => {
+        let others = self.without(at);
+
+        // Where it was the order's one place, the run goes by the whole order again.
+        if others.order.is_empty() {
+          self.by_order(ask, here)
+        } else {
+          others.by_order(ask, here)
+        }
+      }
     }
   }
 
   // The run as any other goes: waiting here and there at once where the order names both, else placed before it
   // stands.
   pub(super) fn by_order(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
-    if !missing_programs(ask.programs).is_empty() {
+    let leaves = self.leaves_here_out();
+
+    if !leaves && !missing_programs(ask.programs).is_empty() {
       return self.sent_off(ask, here);
     }
 
     if self.moves() {
-      return self.moving(ask, here, None).map(|(ended, _)| ended);
+      return match self.moving(ask, here, None) {
+        Moved::There(ended, _) => Some(ended),
+        Moved::Here => None,
+        Moved::Nowhere => Some(EndedThere::untimed(NOT_RUN_EXIT_CODE)),
+      };
     }
 
     let ended = self.place(ask).map(EndedThere::untimed);
@@ -85,7 +100,7 @@ impl PlacedMachines {
     let placed = PlacedRun::stand(ask, &checkout_of(&ask.cwd), machine.settings.label());
     // No line of this machine speaks for a run waiting there alone, and a silent step is ended as hung.
     let went = standing(machine.settings.label(), &AtomicU64::new(0), &|| race.side().is_none(), || {
-      machine.sent(at, &sending, &race, &placed)
+      machine.sent(at, &sending, &race, &placed).unwrap_or(Raced::Stayed)
     });
 
     if went == Raced::Stayed || race.side() != Some(Side::There(at)) {

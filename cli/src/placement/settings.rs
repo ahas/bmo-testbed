@@ -6,6 +6,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::runners::RUNNERS;
+use bmo_testbed_core::turn::PlaceReason;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -118,6 +119,17 @@ pub enum LastResort {
   Local,
   /// It waits for a place off this machine.
   Wait,
+}
+
+impl LastResort {
+  // Whether a place that took no run for `why` is still one a run waits for: for this machine as the last resort
+  // one that only has no room now, and for waiting every one that may take it yet.
+  pub(super) fn waits_for(self, why: &PlaceReason) -> bool {
+    match self {
+      Self::Local => matches!(why, PlaceReason::Full | PlaceReason::Loaded),
+      Self::Wait => !matches!(why, PlaceReason::Lacking { .. } | PlaceReason::Unsendable { .. }),
+    }
+  }
 }
 
 /// How a run chooses among the places of its order.

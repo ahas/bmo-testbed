@@ -2,11 +2,13 @@
 //! and to a second one only once the first has had its head start.
 
 use std::collections::BTreeMap;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::expected::Expected;
 use bmo_testbed_core::placement::Fill;
+use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{AwayWait, PlaceReason, Race};
 
@@ -25,9 +27,13 @@ enum State {
 // A machine not named stands idle.
 type States = BTreeMap<usize, State>;
 
+// Why each place last took no run, by where it stands, with its label.
+type Heard = BTreeMap<usize, (String, PlaceReason)>;
+
 pub(super) struct Board<'a> {
   // The run's line off this machine, where it stands in one.
-  line: Option<&'a AwayWait>,
+  line: Option<&'a OnceLock<AwayWait>>,
+  heard: Mutex<Heard>,
   order: Vec<Ordered>,
   balance: Balance,
   // What the run is expected to take on each place, and the label each machine's turns are kept by.
@@ -43,10 +49,11 @@ impl<'a> Board<'a> {
     order: &[Ordered],
     balance: Balance,
     expected: Option<(Expected, Vec<String>)>,
-    line: Option<&'a AwayWait>,
+    line: Option<&'a OnceLock<AwayWait>>,
   ) -> Self {
     Self {
       line,
+      heard: Mutex::default(),
       order: order.to_vec(),
       balance,
       expected,
@@ -56,11 +63,41 @@ impl<'a> Board<'a> {
     }
   }
 
-  /// Keeps why `place` took no run in the run's line off this machine.
-  pub(super) fn note(&self, place: &str, why: PlaceReason) {
-    if let Some(line) = self.line {
-      line.note(place, why);
+  /// Keeps why the place at `at`, `place`, took no run, in the run's line off this machine too where it stands.
+  pub(super) fn note(&self, at: usize, place: &str, why: PlaceReason) {
+    if let Some(line) = self.line.and_then(OnceLock::get) {
+      line.note(place, why.clone());
     }
+
+    self.heard().insert(at, (place.to_owned(), why));
+  }
+
+  /// Stands the run in its line off this machine where it has none yet, with what was heard before.
+  pub(super) fn stand(&self, stood: impl FnOnce() -> AwayWait) {
+    let Some(line) = self.line else { return };
+    let line = line.get_or_init(stood);
+
+    for (place, why) in self.heard().values() {
+      line.note(place, why.clone());
+    }
+  }
+
+  /// Whether every place of `live` has said why it takes no run, and none says one `waits` for.
+  pub(super) fn given_up(&self, live: &[usize], waits: impl Fn(&PlaceReason) -> bool) -> bool {
+    let heard = self.heard();
+
+    live.iter().all(|at| heard.get(at).is_some_and(|(_, why)| !waits(why)))
+  }
+
+  /// Why each place took no run, as one line says it; empty where none has said.
+  pub(super) fn reasons(&self) -> String {
+    let said: Vec<String> = self
+      .heard()
+      .values()
+      .map(|(place, why)| format!("{place}: {}", why_words(why)))
+      .collect();
+
+    said.join("; ")
   }
 
   /// What the run is expected to take on each place, read once for the run.
@@ -134,6 +171,7 @@ impl<'a> Board<'a> {
     }
 
     self.set(states, at, State::Going(Instant::now()));
+    self.heard().remove(&at);
     true
   }
 
@@ -187,6 +225,7 @@ impl<'a> Board<'a> {
       return false;
     }
 
+    self.heard().remove(&at);
     states.insert(at, State::Room(fill));
     self.changed.notify_all();
 
@@ -243,12 +282,32 @@ impl<'a> Board<'a> {
     self.changed.notify_all();
   }
 
+  fn heard(&self) -> MutexGuard<'_, Heard> {
+    self.heard.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
   fn holds(&self) -> MutexGuard<'_, BTreeMap<usize, bool>> {
     self.holds.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
   fn states(&self) -> MutexGuard<'_, States> {
     self.states.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+}
+
+pub(super) fn why_words(why: &PlaceReason) -> String {
+  let words = &LANES.placed;
+
+  match why {
+    PlaceReason::Full => words.why_full.clone(),
+    PlaceReason::Loaded => words.why_loaded.clone(),
+    PlaceReason::Unreached => words.why_unreached.clone(),
+    PlaceReason::DiskLow => words.why_disk_low.clone(),
+    PlaceReason::Lacking { programs } => {
+      fill_marks(&words.why_lacking, &[("programs", &programs.join(", "))])
+    }
+    PlaceReason::Resting { .. } => words.why_resting.clone(),
+    PlaceReason::Unsendable { why } => fill_marks(&words.why_unsendable, &[("why", why)]),
   }
 }
 

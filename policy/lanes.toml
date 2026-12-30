@@ -445,6 +445,19 @@ chosen_least = "testbed: chose {machine}: its lane stands least full"
 chosen_order = "testbed: chose {machine}: first in the order to take the run"
 # Said while a run waits, sent nowhere, for a seat on any of its machines, {seconds} so far.
 waits_for_seat = "testbed: every seat of every machine is taken; waiting {seconds}s for the first to free"
+# Said while a run of an order that leaves this machine out waits, {places} saying why each place takes it not; what
+# is said where it runs nowhere; and each reason, {programs} the missing ones and {why} the refusal's own words.
+waits_away = "testbed: no place takes the run now ({places}); waiting {seconds}s so far"
+runs_nowhere = "testbed: no place takes this run, so it runs nowhere ({places})"
+cut_everywhere = "every place lost the run once"
+why_full = "every seat taken"
+why_loaded = "loaded"
+why_unreached = "not reached"
+why_disk_low = "a disk below the free floor"
+why_lacking = "lacks {programs}"
+why_resting = "resting"
+why_unsendable = "not sent there: {why}"
+not_sent = "this run does not go there"
 chosen_waits = "testbed: chose {machine}: no place takes the run now, and it waits in this one's line"
 # The line a testbed run on a placed machine writes on standard error each time a turn it takes comes there; the
 # machine that placed it reads it off the run's output, takes the run for running there, and does not pass it on

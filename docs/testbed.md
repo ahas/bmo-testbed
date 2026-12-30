@@ -570,7 +570,7 @@ flowchart TD
   build stands there, so neither load nor a full lane sends it to another machine, and it uses the bench as
   the first run left it.
 - **A short command whose seat here is free does not walk the order** (「The lanes」): sending it away costs
-  more than the seconds it runs.
+  more than the seconds it runs. Where the order leaves this machine out, it goes out as any other.
 - **A loaded machine takes no run wherever it stands in the order.** A machine is loaded where its load
   figure, the larger of the last-minute and last-five-minute averages as the kernel counts them, stands at or
   above a share of its threads: `loaded_percent` in the lane policy, sixty-seven, and
@@ -634,6 +634,9 @@ flowchart TD
   - a change check with a part named: the quick checks are light, and the static check alone is the part
     a deployment's gate runs in its own bench;
   - the light commands no lane takes, which cost less where they stand than the copy a placed run makes.
+
+  A run of an order that leaves this machine out, which no place takes, stays here or ends not run as
+  `last_resort` says (`docs/boundary.md`, 「Placement」).
 
   A run that could have gone says on one line why it stays and how to start it so it may go
   (`docs/boundary.md`, 「Placement」).

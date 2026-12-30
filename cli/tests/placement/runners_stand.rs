@@ -18,6 +18,8 @@ use zip::write::SimpleFileOptions;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{TURN_TIMES_VARIABLE, take_turn_moving};
 
+use bmo_testbed_cli::placement::LastResort;
+
 use super::*;
 
 /// How the stand-in answers.
@@ -436,6 +438,26 @@ impl Stand {
   }
 
   pub fn run_of(&self, words: &[&str], free: impl FnOnce() + Send) -> (Option<u8>, usize) {
+    self.run_over(&self.placed(vec![Ordered::Here, Ordered::Runners], LastResort::Local), words, free)
+  }
+
+  pub fn placed(&self, order: Vec<Ordered>, last_resort: LastResort) -> PlacedMachines {
+    PlacedMachines {
+      machines: Vec::new(),
+      order,
+      combined_order: Vec::new(),
+      balance: bmo_testbed_cli::placement::Balance::Order,
+      last_resort,
+      runners: Some(self.runners()),
+    }
+  }
+
+  pub fn run_over(
+    &self,
+    placement: &PlacedMachines,
+    words: &[&str],
+    free: impl FnOnce() + Send,
+  ) -> (Option<u8>, usize) {
     let lock = self.root.join("testbed.lock");
     let held = self.held(&lock);
     let mut env = data_env(&self.root);
@@ -451,14 +473,6 @@ impl Stand {
     env.insert(MOVE_PACE_VARIABLE.to_owned(), "20".to_owned());
     env.insert(TURN_TIMES_VARIABLE.to_owned(), self.root.join("times").to_string_lossy().into_owned());
 
-    let placement = PlacedMachines {
-      machines: Vec::new(),
-      order: vec![Ordered::Here, Ordered::Runners],
-      combined_order: Vec::new(),
-      balance: bmo_testbed_cli::placement::Balance::Order,
-      last_resort: bmo_testbed_cli::placement::LastResort::Local,
-      runners: Some(self.runners()),
-    };
     let command: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
     let ask = PlaceAsk {
       command: &command,

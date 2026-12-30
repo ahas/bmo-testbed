@@ -13,11 +13,13 @@ use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{PlaceReason, Side, read_lane, take_turn_moving};
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
+use bmo_testbed_cli::placement::LastResort;
+
 use super::order::{far_apart, holding};
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Far {
+pub(super) enum Far {
   Takes,
   Down,
   Hung,
@@ -32,7 +34,7 @@ enum Far {
 }
 
 // A stand-in `ssh` on a far side of its own, `case` answering the lines it names before any runs there.
-fn far_ssh(dir: &Path, name: &str, case: &str) -> String {
+pub(super) fn far_ssh(dir: &Path, name: &str, case: &str) -> String {
   let ssh = dir.join(name);
   let text =
     dropping_ssh(dir, 0).replacen("exec sh -c", &format!("case \"$*\" in {case} esac\nexec sh -c"), 1);
@@ -41,7 +43,7 @@ fn far_ssh(dir: &Path, name: &str, case: &str) -> String {
   ssh.to_string_lossy().into_owned()
 }
 
-fn machine(dir: &Path, at: usize, far: Far) -> MachinePlacement {
+pub(super) fn machine(dir: &Path, at: usize, far: Far) -> MachinePlacement {
   let label = format!("machine-{}", at + 2);
   let mut machine = listed(dir, &label);
 
@@ -1182,4 +1184,160 @@ fn a_run_no_machine_takes_waits_off_this_machine_saying_why_each_took_none() {
 
   assert_eq!(ran, (Some(7), "machine-2\n".to_owned()));
   assert_eq!(places(), [], "a run that went waits no more");
+}
+
+// The run as one waited for goes: its code, how often `here` was asked to take it, and the machines it ran on.
+fn run_moving(
+  dir: &Path,
+  placement: &PlacedMachines,
+  env: &Env,
+  programs: &[String],
+) -> (Option<u8>, usize, String) {
+  let marker = dir.join("marker");
+  let line = format!("echo \"$BMO_TESTBED_MACHINE\" >> '{}'; exit 7", marker.display());
+  let command = ["sh".to_owned(), "-c".to_owned(), line];
+  let ask = PlaceAsk {
+    command: &command,
+    adapter: Some("plain"),
+    lane: Lane::Wide,
+    programs,
+    cwd: dir.join("repo"),
+    env,
+    turn: None,
+    invocation: None,
+    begun: None,
+    build: None,
+  };
+  let mut here = 0;
+  let ended = placement.place_moving(&ask, &mut |_| here += 1);
+
+  (ended.map(|ended| ended.code), here, std::fs::read_to_string(marker).unwrap_or_default())
+}
+
+fn moving_env(dir: &Path) -> Env {
+  let mut env = here(dir);
+
+  env.insert(MOVE_PACE_VARIABLE.to_owned(), "50".to_owned());
+  env
+}
+
+// Machine `at` full until `go` stands.
+fn full_until(dir: &Path, placement: &mut PlacedMachines, at: usize, go: &Path) {
+  let go = go.display();
+  let case = format!(
+    "*'status --fill'*) [ -e '{go}' ] || {{ echo '3 3'; exit 0; }} ;; *'status --free'*) [ -e '{go}' ] || exit 1 ;;"
+  );
+
+  placement.machines[at].settings.ssh = vec![far_ssh(dir, &format!("ssh-full-{at}"), &case)];
+}
+
+// The order without this machine, the run waiting where no place takes it.
+fn waiting_off(placement: &mut PlacedMachines) {
+  placement.order = placement.combined_order.clone();
+  placement.balance = Balance::Soonest;
+  placement.last_resort = LastResort::Wait;
+}
+
+#[test]
+fn a_run_of_an_order_without_this_machine_waits_for_two_full_machines_and_goes_once_to_the_one_that_frees()
+{
+  let (_held, dir) = scene();
+  let (never, go) = (dir.join("never"), dir.join("go"));
+  let mut placement = fleet(&dir, &[Far::Takes, Far::Takes]);
+
+  full_until(&dir, &mut placement, 0, &never);
+  full_until(&dir, &mut placement, 1, &go);
+  waiting_off(&mut placement);
+
+  let env = moving_env(&dir);
+  let ran = std::thread::scope(|scope| {
+    // Freed however the test ends, so a failure never leaves the scope waiting on the run.
+    let freed = (Freed(&never), Freed(&go));
+    let run = scope.spawn(|| run_moving(&dir, &placement, &env, &[]));
+    let waits = || read_lane(&env, Lane::Wide).waiting.iter().any(|entry| entry.places.len() == 2);
+
+    until("both machines said why", waits, PATIENCE);
+    drop(freed.1);
+    run.join().unwrap()
+  });
+
+  assert_eq!(ran, (Some(7), 0, "machine-3\n".to_owned()));
+}
+
+#[test]
+fn with_this_machine_the_last_resort_it_takes_a_run_only_where_no_place_is_worth_waiting_for() {
+  let (_held, dir) = scene();
+  let go = dir.join("go");
+  let mut placement = fleet(&dir, &[Far::Takes, Far::Down]);
+
+  full_until(&dir, &mut placement, 0, &go);
+  waiting_off(&mut placement);
+  placement.order.push(Ordered::Runners);
+  placement.last_resort = LastResort::Local;
+
+  let env = moving_env(&dir);
+  let ran = std::thread::scope(|scope| {
+    let freed = Freed(&go);
+    let run = scope.spawn(|| run_moving(&dir, &placement, &env, &[]));
+    let waits = || read_lane(&env, Lane::Wide).waiting.iter().any(|entry| entry.places.len() == 2);
+
+    until("both machines said why", waits, PATIENCE);
+    drop(freed);
+    run.join().unwrap()
+  });
+
+  assert_eq!(ran, (Some(7), 0, "machine-2\n".to_owned()), "a full machine is waited for");
+
+  std::fs::remove_file(dir.join("marker")).unwrap();
+  placement.machines = fleet(&dir, &[Far::Down, Far::LowDisk]).machines;
+
+  assert_eq!(run_moving(&dir, &placement, &env, &[]), (None, 1, String::new()));
+}
+
+#[test]
+fn a_waiting_run_no_place_can_ever_take_ends_not_run() {
+  let (_held, dir) = scene();
+  let mut placement = fleet(&dir, &[Far::Takes, Far::Takes]);
+  let not_run = (Some(NOT_RUN_EXIT_CODE), 0, String::new());
+
+  waiting_off(&mut placement);
+
+  let env = moving_env(&dir);
+  // This machine lacks it too.
+  let lacked = ["no-such-program-5964".to_owned()];
+
+  assert_eq!(run_moving(&dir, &placement, &env, &lacked), not_run);
+
+  // Both answer, and no bench can be laid on either.
+  std::fs::write(dir.join("a-file"), "").unwrap();
+
+  for machine in &mut placement.machines {
+    machine.settings.bench = dir.join("a-file/bench").to_string_lossy().into_owned();
+  }
+
+  assert_eq!(run_moving(&dir, &placement, &env, &[]), not_run);
+
+  placement.order.push(Ordered::Runners);
+  placement.last_resort = LastResort::Local;
+
+  assert_eq!(run_moving(&dir, &placement, &env, &[]), (None, 1, String::new()));
+}
+
+#[test]
+fn a_waiting_run_whose_harness_is_gone_is_given_up() {
+  let (_held, dir) = scene();
+  let mut placement = fleet(&dir, &[Far::Down]);
+
+  waiting_off(&mut placement);
+
+  let mut gone = std::process::Command::new("true").spawn().unwrap();
+  let pid = gone.id();
+
+  gone.wait().unwrap();
+
+  let mut env = moving_env(&dir);
+
+  env.insert("CLAUDE_PID".to_owned(), pid.to_string());
+
+  assert_eq!(run_moving(&dir, &placement, &env, &[]), (Some(NOT_RUN_EXIT_CODE), 0, String::new()));
 }
