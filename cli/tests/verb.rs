@@ -2,7 +2,9 @@
 //! running binary shows, its output and its exit.
 
 use std::path::Path;
+use std::process::Stdio;
 
+use bmo_testbed_core::call_runs::{CALL_VARIABLE, CallState, runs_of};
 use bmo_testbed_core::placement::{LOADED_EXIT_CODE, LOADED_VARIABLE};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -15,7 +17,7 @@ use bmo_testbed_core::turn::{
 use bmo_testbed_suite::test_server::{own_test_postgres, test_server_up};
 
 use crate::stand::{
-  NO_SERVER, PATIENCE, Ran, checkout, ended, gone_harness, ran, testbed, until, without_server,
+  NO_SERVER, PATIENCE, Ran, Running, checkout, ended, gone_harness, ran, testbed, until, without_server,
 };
 
 fn run_in(dir: &Path, args: &[&str]) -> Ran {
@@ -449,4 +451,51 @@ fn a_step_asked_to_tell_its_long_tests_says_them_on_standard_error() {
 
   assert_eq!(done.code, 0, "{}", done.err);
   assert_eq!(told.long_tests[0].name, "a::slow");
+}
+
+// A run killed while it waits its turn never started; one killed after its command began did.
+#[test]
+fn a_call_s_run_killed_in_line_reads_never_started_and_one_killed_running_reads_started() {
+  let dir = tempfile::tempdir().unwrap();
+  let data = dir.path();
+  let under = |id: &str, line: &str| {
+    let mut command = testbed(data, data, &["run", "--", "sh", "-c", line]);
+
+    Running(
+      command
+        .env(CALL_VARIABLE, id)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap(),
+    )
+  };
+  let states = |id: &str| runs_of(data, id).iter().map(|run| run.state).collect::<Vec<_>>();
+  let holder = take_lock(
+    &data.join("testbed.lock"),
+    5.0,
+    LockWait {
+      holder: r#"{"place":"place-3","checkout":"/repo","command":"the close","asked":0,"pid":0}"#
+        .to_owned(),
+      ..LockWait::default()
+    },
+  )
+  .expect("a free lock is had");
+  let mut waiting = under("waiting", "exit 0");
+
+  until("the run stands in line", || states("waiting") == [CallState::Waiting], PATIENCE);
+  waiting.kill().unwrap();
+  waiting.wait().unwrap();
+  assert_eq!(states("waiting"), [CallState::NeverStarted]);
+  drop(holder);
+
+  // The command outlives the killed testbed, and ends on the gate or with the test's folder.
+  let line = "touch began; until [ -e gate ] || [ ! -e began ]; do sleep 0.02; done";
+  let mut running = under("running", line);
+
+  until("the command began", || data.join("began").exists(), PATIENCE);
+  running.kill().unwrap();
+  running.wait().unwrap();
+  std::fs::write(data.join("gate"), "").unwrap();
+  assert_eq!(states("running"), [CallState::Started]);
 }

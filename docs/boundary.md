@@ -477,6 +477,27 @@ bmo-testbed classify [--json] [--takes-turn <command>]… <shell line>
   `heavy` nor the exit code.
 - Exits 0 for light, 1 for heavy, 2 where its words do not read. A line the parser cannot read is light.
 
+### `call`
+
+```
+bmo-testbed call [--json] <id>…
+```
+
+- A call is an id a caller hands the runs it starts in `BMO_TESTBED_CALL`, of ASCII letters, digits, `_` and
+  `-`. Each `run` and `suite` under it stands a record before it waits for anything, under the data root's
+  `testbed/calls/<id>/`, and marks it started before its command can begin: here as the command is spawned;
+  a suite as its turn comes; on a placed machine as the run is told to go, or before the first `ssh` where it
+  is not held for that word; by the placement endpoint before it is asked; on the runners before anything is
+  pushed. A run without the variable, or with a word that is no id, stands none.
+- Answers each id's runs: the run's words, the folder they were given in and its state. **`waiting`**: not
+  started, and its process stands. **`started`**: its command was started, or may have been.
+  **`never-started`**: not started, and its process is gone.
+- A call with no record, or with a record that does not read, has no runs. Records are kept as long as logs.
+- Thin: one line for each run, `<id> <state> <words>`, and a line saying so for a call with no run.
+- **`--json`:** `{"calls": [{"id", "runs": [{"words": [..], "cwd", "state"}]}]}`, in the order the ids were
+  given. A call the answer's ceiling cuts is left out whole.
+- Exits 0, and 2 where a word is no id.
+
 ### `suite`
 
 ```
@@ -1403,6 +1424,7 @@ verb's own name, and each noun takes what that verb takes.
 | `PGHOST`, `PGPORT` | `install` | The PostgreSQL server, where `--postgres-host` and `--postgres-port` name none |
 | `BMO_INSTALL_VALKEY` | `install` | The Valkey, where `--valkey` names none |
 | `BMO_INSTALL_PREFIX` | an install's after-steps, restarts and verifications | Set by `install`: the install prefix |
+| `BMO_TESTBED_CALL` | `run`, `suite` | The id of the call a run is started under, whose start the `call` verb answers |
 | `BMO_TESTBED_SCOPE` | the turn, the record | The caller's opaque scope, which a ticket, a holder and a test run carry and the testbed never reads |
 | `BMO_TESTBED_TOKEN` | `serve`, `mcp` | The HTTP service's bearer token |
 | `BMO_TESTBED_SERVICE` | `mcp` | The HTTP service's address the reading tools call |

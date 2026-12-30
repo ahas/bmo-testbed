@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use bmo_testbed_core::call_runs;
 use bmo_testbed_core::placement::{PlaceAsk, PlacedRun, Placement};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -111,6 +112,9 @@ impl HttpPlacement {
       eprintln!("{}", fill_marks(&LANES.placed.local, &[("endpoint", &self.endpoint), ("why", why)]));
       None
     };
+
+    // The endpoint may start the run on being asked.
+    call_runs::started(ask.env);
 
     match self.asked(&client, &asked).await {
       Ok(Answer::Local) => None,

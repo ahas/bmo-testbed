@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Instant, SystemTime};
 
+use crate::call_runs::{self, prune_calls};
 use crate::declaration::Test;
 use crate::file_runs::TimeReport;
 use crate::languages::{
@@ -209,6 +210,7 @@ pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, St
 
   std::fs::create_dir_all(&ask.log_dir).map_err(no_log)?;
   prune_logs(&ask.log_dir, SystemTime::now());
+  prune_calls(&ask.log_dir, SystemTime::now());
 
   let started_at = now_ms();
   let log = ask.log_dir.join(log_name(started_at, ask.language.name()));
@@ -246,6 +248,8 @@ pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, St
     return Ok(not_run());
   };
   let watch = Watch::new(Output::Files(vec![log.clone()]), ask.silence);
+  call_runs::started(env);
+
   // A process group of its own, so what the command started stands together under it.
   let spawned = Command::new(program)
     .args(args)

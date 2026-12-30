@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use bmo_testbed_core::answer::{Cut, cap_items};
+use bmo_testbed_core::call_runs;
 use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::logs::shown_log;
@@ -32,7 +33,7 @@ use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 use bmo_testbed_suite::workspace::git_lines;
 use serde_json::json;
 
-use crate::own::run_own;
+use crate::own::{called_from, run_own};
 use crate::placement_of;
 use crate::recorded::{command_run, part_times, suite_record};
 use crate::said::Said;
@@ -72,6 +73,8 @@ pub fn suite(args: SuiteArgs) -> u8 {
     ..ask_of(&given, &repo.declaration.test)
   };
   let env = process_env();
+
+  call_runs::stand(&env, &command, &called_from());
 
   let mut ran = None;
   let mut here = |race: &Race| {

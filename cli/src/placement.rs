@@ -1202,7 +1202,12 @@ impl MachinePlacement {
       }
     };
 
+    // A run not held for this side's word starts there unasked.
     if moving.is_none() {
+      if let Some(placed) = placed {
+        placed.command_starts();
+      }
+
       eprintln!("{}", self.running_line(bench));
     }
 

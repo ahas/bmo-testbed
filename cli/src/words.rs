@@ -46,6 +46,7 @@ pub enum Verb {
   CloseQueue(CloseLineArgs),
   Closes(ClosesArgs),
   Classify(ClassifyArgs),
+  Call(CallArgs),
   Suite(SuiteArgs),
   Dependents(DependentsArgs),
   Passed(PassedArgs),
@@ -516,6 +517,14 @@ pub struct CloseLineArgs {
   /// A checkout whose repository's close line is stood in, given once for each.
   #[arg(long = "checkout", value_name = "PATH", required = true, value_parser = named)]
   pub checkouts: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct CallArgs {
+  #[arg(long)]
+  pub json: bool,
+  #[arg(required = true, allow_hyphen_values = true, value_name = "ID")]
+  pub ids: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -1082,6 +1091,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     .mut_subcommand("close-queue", |verb| verb.override_help(usage(&said.close_queue)))
     .mut_subcommand("closes", |verb| verb.override_help(usage(&said.closes)))
     .mut_subcommand("classify", |verb| verb.override_help(usage(&said.classify)))
+    .mut_subcommand("call", |verb| verb.override_help(usage(&said.call)))
     .mut_subcommand("suite", |verb| verb.override_help(usage(&said.suite)))
     .mut_subcommand("dependents", |verb| verb.override_help(usage(&said.dependents)))
     .mut_subcommand("passed", |verb| verb.override_help(usage(&said.passed)))

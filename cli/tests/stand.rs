@@ -51,6 +51,7 @@ pub fn testbed(dir: &Path, data: &Path, args: &[&str]) -> Command {
     .env_remove("BUN_OPTIONS")
     .env_remove("CLAUDE_PID")
     .env_remove("BMO_TESTBED_SCOPE")
+    .env_remove("BMO_TESTBED_CALL")
     .env_remove("BMO_TESTBED_SERVICE")
     .env_remove("BMO_TESTBED_TELL_RUNS")
     .env_remove("BMO_TESTBED_TOKEN")

@@ -4,6 +4,7 @@
 //! running its own binary.
 
 pub mod backup;
+pub mod call;
 pub mod cargo;
 pub mod check;
 pub mod classify;
@@ -781,6 +782,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
     Verb::CloseQueue(args) => close_line::close_queue(&args),
     Verb::Closes(args) => closes::closes(&args, &data_root()).print(),
     Verb::Classify(args) => classify(args),
+    Verb::Call(args) => call::call(&args, &data_root()).print(),
     Verb::Suite(args) => suite::suite(args),
     Verb::Dependents(args) => dependents::dependents(&args),
     Verb::Passed(args) => suite::passed(&args),

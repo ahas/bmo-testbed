@@ -6,6 +6,7 @@
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
+use crate::call_runs;
 use crate::close_line::{CloseEntry, read_close_line};
 use crate::languages::{LANGUAGES, language_for};
 use crate::placement::{
@@ -348,6 +349,14 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
   };
   let mut ran = None;
   let mut here = |race: &Race| ran = Some(run_in_testbed(&run_ask, race));
+
+  let asked: Vec<String> = [BINARY, "run", "--"]
+    .map(str::to_owned)
+    .into_iter()
+    .chain(words.command.iter().cloned())
+    .collect();
+
+  call_runs::stand(&env, &asked, &cwd);
 
   if kept_by_caller(&env) {
     ground.place.say_stays(&LANES.placed.stays_caller);

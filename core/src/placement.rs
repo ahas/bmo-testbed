@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use crate::call_runs;
 use crate::command_record::CommandKey;
 use crate::memory_gate::spare_bytes;
 use crate::missing::MACHINE_VARIABLE;
@@ -587,6 +588,7 @@ pub struct PlacedRun<'a> {
   came: AtomicBool,
   // The record the run's time there is kept in, where its command names one.
   record: Option<TurnRuns>,
+  env: &'a Env,
   // When its turn there came, once it has.
   since: OnceLock<Instant>,
   // Whether it builds from nothing there, where that is known.
@@ -632,6 +634,7 @@ impl<'a> PlacedRun<'a> {
       placed,
       came: AtomicBool::new(false),
       builds: ask.build.is_some(),
+      env: ask.env,
       record: ask.turn.and_then(|turn| TurnRuns::of(ask.env, &ask.cwd.to_string_lossy(), turn)),
       since: OnceLock::new(),
       cold: unbuilt(checkout),
@@ -662,6 +665,11 @@ impl<'a> PlacedRun<'a> {
     self.begun
   }
 
+  /// The command may begin there from now on: the call this process runs under keeps it as started.
+  pub fn command_starts(&self) {
+    call_runs::started(self.env);
+  }
+
   /// Its first turn there came: the entry says since when, once, whatever later turns there say.
   pub fn turn_came(&self) {
     let _ = self.since.set(Instant::now());
@@ -669,6 +677,8 @@ impl<'a> PlacedRun<'a> {
     if self.came.swap(true, Ordering::Relaxed) {
       return;
     }
+
+    self.command_starts();
 
     let placed = PlacedEntry {
       entry: TurnEntry {

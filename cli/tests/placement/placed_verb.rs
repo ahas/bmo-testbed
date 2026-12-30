@@ -7,8 +7,10 @@
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Child, Stdio};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use bmo_testbed_cli::placement::{Raced, Sending};
+use bmo_testbed_core::call_runs::{CALL_VARIABLE, CallState, runs_of, stand};
 use bmo_testbed_core::queue::queue_tickets;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
@@ -970,4 +972,99 @@ fn a_placed_setup_step_runs_fenced_and_the_command_where_its_caller_stands() {
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert!(in_own_step_fence(&recorded), "{recorded}");
   assert_eq!(done.out.lines().last().unwrap(), own_group().trim_end(), "{}", done.out);
+}
+
+#[test]
+fn a_call_s_run_reads_started_once_it_is_told_to_go_there_and_not_while_it_waits() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let (placement, bench, far) = racing(&dir);
+  let marker = dir.join("marker");
+  let words = taking_a_turn(&format!("echo ran >> {}", marker.display()));
+  let env = |id: &str| {
+    Env::from([
+      ("BMO_DATA_DIR".to_owned(), dir.to_string_lossy().into_owned()),
+      ("BMO_TESTBED_LOCK".to_owned(), dir.join("testbed.lock").to_string_lossy().into_owned()),
+      (CALL_VARIABLE.to_owned(), id.to_owned()),
+    ])
+  };
+  let state = |id: &str| runs_of(&dir, id).iter().map(|run| run.state).collect::<Vec<_>>();
+  let sent_as = |id: &str, race: &Race| {
+    let env = env(id);
+
+    stand(&env, &words, &dir);
+
+    let ask = PlaceAsk {
+      command: &words,
+      adapter: None,
+      lane: Lane::Wide,
+      programs: &[],
+      cwd: dir.clone(),
+      env: &env,
+      turn: None,
+      invocation: None,
+      begun: None,
+      build: None,
+    };
+    let placed = PlacedRun::stand(&ask, &dir, "far");
+    let sending = Sending {
+      made: &|_, _, _| None,
+      setup: true,
+      stop: &Stop::default(),
+      out: None,
+    };
+
+    placement.run_racing(&bench, &words, &sending, Some(&placed), &Default::default(), (race, 0))
+  };
+  // The one seat there held, so the run waits in the line there.
+  let holder = take_turn(&TurnAsk {
+    command: "a holder there".to_owned(),
+    invocation: None,
+    lane: Lane::Wide,
+    say: &|_| {},
+    path: Some(far.clone()),
+    env: Env::from([
+      (SEATS_VARIABLE.to_owned(), "1".to_owned()),
+      ("BMO_DATA_DIR".to_owned(), far.parent().unwrap().to_string_lossy().into_owned()),
+    ]),
+    checkout: "/checkout".to_owned(),
+    poll: None,
+    notice_seconds: None,
+  });
+  let race = Race::default();
+
+  std::thread::scope(|scope| {
+    let waiting = scope.spawn(|| sent_as("waits", &race));
+
+    // A failing assertion settles the run for here, so the scope's thread returns and ends the run there.
+    let _let_go = LetGoHere(&race);
+    let began = Instant::now();
+
+    while queue_tickets(&far).len() < 2 {
+      assert!(
+        began.elapsed() < Duration::from_secs(60),
+        "the run never stood in line there: {:?} {:?}",
+        queue_tickets(&far),
+        read_queue(&far)
+      );
+      std::thread::sleep(Duration::from_millis(20));
+    }
+
+    assert_eq!(state("waits"), [CallState::Waiting]);
+    assert!(race.claim(Side::Here));
+    assert_eq!(waiting.join().unwrap(), Raced::Stayed);
+  });
+  assert_eq!(state("waits"), [CallState::Waiting]);
+  drop(holder);
+
+  assert_eq!(sent_as("goes", &Race::default()), Raced::Ended(0));
+  assert_eq!(state("goes"), [CallState::Started]);
+}
+
+struct LetGoHere<'a>(&'a Race);
+
+impl Drop for LetGoHere<'_> {
+  fn drop(&mut self) {
+    self.0.claim(Side::Here);
+  }
 }

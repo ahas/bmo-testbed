@@ -1860,6 +1860,7 @@
     "close-queue",
     "closes",
     "classify",
+    "call",
     "suite",
     "dependents",
     "passed",

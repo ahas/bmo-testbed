@@ -26,6 +26,7 @@ pub struct UsageWords {
   pub close_queue: String,
   pub closes: String,
   pub classify: String,
+  pub call: String,
   pub suite: String,
   pub dependents: String,
   pub passed: String,
@@ -93,6 +94,16 @@ pub struct HistoryWords {
   pub nothing_laid: String,
   pub rollback: String,
   pub urgent: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallWords {
+  pub run: String,
+  pub none: String,
+  pub no_id: String,
+  pub unit: String,
+  pub how: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -313,6 +324,7 @@ pub struct Verbs {
   pub usage: UsageWords,
   pub runs: RunsWords,
   pub classify: ClassifyWords,
+  pub call: CallWords,
   pub account: AccountWords,
   pub own: OwnWords,
   pub log: LogWords,

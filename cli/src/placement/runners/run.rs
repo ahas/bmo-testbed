@@ -7,13 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::call_runs;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::placement::{PlaceAsk, PlacedRun};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::runners::{BENCH_WORKFLOW_PATH, RUNNERS};
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Race, Side, TurnEntry};
+use bmo_testbed_core::turn::{Env, Race, Side, TurnEntry};
 use bmo_testbed_core::turn_runs::TurnRuns;
 use bmo_testbed_core::verb::BINARY;
 use bmo_testbed_deploy::deployment::BuiltAhead;
@@ -515,7 +516,8 @@ impl RunnerPlacement {
       .collect();
     let repo = Repository::read(&checkout).map_err(|refusal| Unsent::Held(refusal.0))?;
     let programs = needed_programs(&repo, ask.programs);
-    let sent = self.pushed(race, &ready, snapshots, jobs, &programs, mean_seconds(&past), seats)?;
+    let sent =
+      self.pushed(race, &ready, snapshots, jobs, &programs, mean_seconds(&past), seats, Some(ask.env))?;
 
     Ok(sent.map(|sent| (ready.github, sent)))
   }
@@ -590,7 +592,7 @@ impl RunnerPlacement {
   }
 
   // The plan of `jobs` cleared and pushed with the snapshots it names; none where the run was settled
-  // meanwhile.
+  // meanwhile. A call `env` names keeps the run as started from here: its start there cannot be ruled out.
   #[allow(clippy::too_many_arguments)]
   fn pushed(
     &self,
@@ -601,6 +603,7 @@ impl RunnerPlacement {
     programs: &[String],
     mean: Option<f64>,
     seats: Seats,
+    env: Option<&Env>,
   ) -> Result<Option<Sent>, Unsent> {
     let main = &ready.trees[0];
     let slug = ready.slugs[0].clone();
@@ -643,6 +646,10 @@ impl RunnerPlacement {
 
     if race.side().is_some() {
       return Ok(None);
+    }
+
+    if let Some(env) = env {
+      call_runs::started(env);
     }
 
     let pushed = |why: String| Unsent::Rest(None, why);
@@ -1164,7 +1171,7 @@ impl RunnerPlacement {
         (1..=split).map(move |index| job(command, (split > 1).then(|| format!("{index}/{split}"))))
       }))
       .collect();
-    let sent = self.pushed(race, &ready, snapshots, jobs, &ask.programs, ask.mean, seats)?;
+    let sent = self.pushed(race, &ready, snapshots, jobs, &ask.programs, ask.mean, seats, None)?;
 
     Ok(sent.map(|sent| (ready.github, sent)))
   }

@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::call_runs;
 use bmo_testbed_core::declaration::{Repository, Test, glob_matches};
 use bmo_testbed_core::fence::LiveFence;
 use bmo_testbed_core::file_runs::{FileRecords, FileSeconds};
@@ -466,6 +467,8 @@ pub fn run_saying(repo: &Repository, ask: &SuiteAsk, heard: &(dyn Fn(&str) + Syn
       ..ended(NOT_RUN_EXIT_CODE)
     };
   }
+
+  call_runs::started(&env);
 
   if let (Some(record), Some(kind)) = (turn.timing(), built::whole_build(root, &env)) {
     record.built_from_nothing(!built::stands(&checkout_target_dir(root), &kind, now_ms()));
