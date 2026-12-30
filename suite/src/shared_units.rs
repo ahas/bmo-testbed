@@ -31,6 +31,8 @@ pub const LAID_NAME: &str = "shared-laid.json";
 
 /// The file in a checkout's build directory naming when the store was last given its units.
 pub const GIVEN_NAME: &str = "shared-given.json";
+// Raised where giving changes what it gives back, so every checkout gives whole once under the new rule.
+const GIVING_RULE: u32 = 2;
 
 /// The file in a unit's fingerprint directory naming its version and the versions it was built from.
 pub const VERSION_NAME: &str = "shared-unit.json";
@@ -398,21 +400,39 @@ fn copy_unit(unit: &Unit, from_base: &Path, to_base: &Path) -> std::io::Result<(
   std::fs::rename(making, to)
 }
 
-// The unit removed from the store and, with it, every unit built from it there.
-fn evict(units: &mut Units, key: &Key) {
-  let Some(unit) = units.by_key.remove(key) else { return };
+// Whether Cargo wrote into the unit's fingerprint since its version was.
+fn built_after_version(fingerprint: &Path) -> bool {
+  let written = |path: &Path| std::fs::metadata(path).and_then(|held| held.modified()).ok();
+  let Some(numbered) = written(&fingerprint.join(VERSION_NAME)) else { return true };
 
-  remove_unit(&unit);
-
-  let dependents: Vec<Key> = units
-    .by_key
+  entries_of(fingerprint)
     .iter()
-    .filter(|(_, unit)| read_version(unit).is_some_and(|version| version.with.contains_key(&key.1)))
-    .map(|(key, _)| key.clone())
-    .collect();
+    .any(|entry| written(&entry.path()).is_none_or(|at| at > numbered))
+}
 
-  for dependent in dependents {
-    evict(units, &dependent);
+// By unit hash, the units whose version names it as built from, read without counting as their use.
+fn dependents_of(units: &Units) -> HashMap<String, Vec<Key>> {
+  let mut dependents: HashMap<String, Vec<Key>> = HashMap::new();
+
+  for (key, unit) in &units.by_key {
+    for hash in unit.fingerprint.as_deref().map(built_from_hashes).unwrap_or_default() {
+      dependents.entry(hash).or_default().push(key.clone());
+    }
+  }
+
+  dependents
+}
+
+// The unit removed from the store where it stands and, standing or not, every unit built from it there.
+fn evict(units: &mut Units, dependents: &HashMap<String, Vec<Key>>, key: &Key) {
+  if let Some(unit) = units.by_key.remove(key) {
+    remove_unit(&unit);
+  }
+
+  for dependent in dependents.get(&key.1).into_iter().flatten() {
+    if units.by_key.contains_key(dependent) {
+      evict(units, dependents, dependent);
+    }
   }
 }
 
@@ -703,14 +723,16 @@ impl Sharing {
   }
 
   /// The build directory's finished registry units given to the store, each only where every unit it was built
-  /// from stands there in the same version. A unit the build directory got from the store and Cargo then built
-  /// again takes the store's place and takes the units built from the old one out. What it could not do it says
-  /// through `say`; it fails no build. Where no sourced unit was built since the last whole giving, it takes no
-  /// lock and reads no unit.
+  /// from stands there in the same version. A unit the store lost goes back under the version the build
+  /// directory holds, where that still names those and Cargo has not built the unit since. A unit the build
+  /// directory got from the store and Cargo then built again, and a store unit built from other versions than
+  /// stand there, give way to the build directory's and take the units built from them out. What it could not
+  /// do it says through `say`; it fails no build. Where no sourced unit was built since the last whole giving
+  /// under this rule, it takes no lock and reads no unit.
   pub fn give(&self, say: &mut dyn FnMut(&str)) {
     let Some(sourced) = sourced_packages(&self.tree) else { return };
     let began = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
-    let key = self.record_key();
+    let key = format!("{GIVING_RULE}|{}", self.record_key());
     let mut record = self.record(GIVEN_NAME);
     let given_at = record.get(&key).and_then(Value::as_u64).map(Duration::from_nanos);
 
@@ -722,6 +744,7 @@ impl Sharing {
     let Some(_locks) = self.locks() else { return };
     let ours = Units::read(&self.build_dir, &self.profiles);
     let mut theirs = Units::read(&self.store, &self.profiles);
+    let dependents = dependents_of(&theirs);
     let mut ids: HashMap<Key, String> = HashMap::new();
 
     for key in ours.ordered() {
@@ -738,10 +761,15 @@ impl Sharing {
         continue;
       }
 
+      let with: BTreeMap<String, String> =
+        dependencies.iter().map(|key| (key.1.clone(), ids[key].clone())).collect();
       let held = read_version(unit);
+      let stored = theirs.by_key.get(&key).and_then(read_version);
+      let lost = stored.is_none();
 
-      if let Some(stored) = theirs.by_key.get(&key).and_then(read_version) {
-        if held.is_none_or(|held| held.id != stored.id) {
+      // A store unit built from other versions than stand there can be laid to nobody, so it is not kept.
+      if let Some(stored) = stored.filter(|stored| stored.with == with) {
+        if held.as_ref().is_none_or(|held| held.id != stored.id) {
           continue;
         }
 
@@ -751,17 +779,24 @@ impl Sharing {
         }
       }
 
-      evict(&mut theirs, &key);
+      // Under its old version the units the store still holds, built from it, can be laid again.
+      let back = held.filter(|held| lost && held.with == with && !built_after_version(fingerprint));
+      let given = match back {
+        Some(held) => copy_unit(unit, &self.build_dir, &self.store).map(|()| held.id),
+        None => {
+          evict(&mut theirs, &dependents, &key);
 
-      let id = new_id(fingerprint);
-      let with: BTreeMap<&str, &str> =
-        dependencies.iter().map(|key| (key.1.as_str(), ids[key].as_str())).collect();
-      let version = format!("{}\n", json!({ "id": id, "with": with }));
-      let given = std::fs::write(fingerprint.join(VERSION_NAME), version)
-        .and_then(|()| copy_unit(unit, &self.build_dir, &self.store));
+          let id = new_id(fingerprint);
+          let version = format!("{}\n", json!({ "id": id, "with": with }));
+
+          std::fs::write(fingerprint.join(VERSION_NAME), version)
+            .and_then(|()| copy_unit(unit, &self.build_dir, &self.store))
+            .map(|()| id)
+        }
+      };
 
       match given {
-        Ok(()) => {
+        Ok(id) => {
           ids.insert(key, id);
         }
         Err(why) => {

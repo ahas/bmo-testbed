@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use bmo_testbed_suite::cargo::CargoInvocation;
-use bmo_testbed_suite::shared_units::{LAID_NAME, Sharing};
+use bmo_testbed_suite::shared_units::{GIVEN_NAME, LAID_NAME, Sharing};
 
 use crate::stand::{words, write};
 
@@ -104,6 +104,14 @@ fn started(at: &Sharing, package: &str, seconds: u64) {
     .unwrap();
 }
 
+// Dates the unit's hash file after whatever was just given, past the filesystem's coarse clock.
+fn written_later(at: &Sharing, package: &str) {
+  File::open(fingerprint(&at.build_dir, package).join("lib"))
+    .unwrap()
+    .set_modified(std::time::SystemTime::now() + Duration::from_secs(60))
+    .unwrap();
+}
+
 fn quiet(line: &str) {
   panic!("{line}");
 }
@@ -173,10 +181,7 @@ fn a_build_that_built_no_registry_unit_gives_nothing() {
 
   assert!(!library(&machine.store(), "dep").exists());
 
-  File::open(fingerprint(&first.build_dir, "dep").join("lib"))
-    .unwrap()
-    .set_modified(std::time::SystemTime::now() + Duration::from_secs(60))
-    .unwrap();
+  written_later(&first, "dep");
   first.give(&mut quiet);
 
   assert!(library(&machine.store(), "dep").exists());
@@ -348,6 +353,123 @@ fn a_unit_cargo_did_not_finish_is_not_given() {
 
   machine.built(&first, "dep", &[]);
   std::fs::remove_file(fingerprint(&first.build_dir, "dep").join("lib")).unwrap();
+  first.give(&mut quiet);
+
+  assert!(!library(&machine.store(), "dep").exists());
+}
+
+fn lose(machine: &Machine, package: &str) {
+  std::fs::remove_dir_all(fingerprint(&machine.store(), package)).unwrap();
+  std::fs::remove_file(library(&machine.store(), package)).unwrap();
+}
+
+fn laid(machine: &Machine, name: &str) -> Sharing {
+  let checkout = machine.checkout(name);
+
+  checkout.lay(&mut quiet);
+  checkout
+}
+
+#[test]
+fn a_unit_the_store_lost_goes_back_under_its_version() {
+  let machine = Machine::new();
+  let first = machine.checkout("first");
+
+  machine.built(&first, "dep", &[]);
+  machine.built(&first, "user", &["dep"]);
+  first.give(&mut quiet);
+  lose(&machine, "dep");
+  machine.built(&first, "other", &[]);
+  written_later(&first, "other");
+  first.give(&mut quiet);
+
+  let new = laid(&machine, "new");
+
+  assert!(library(&new.build_dir, "dep").exists() && library(&new.build_dir, "user").exists());
+}
+
+#[test]
+fn a_lost_unit_compiled_again_takes_out_what_was_built_on_it() {
+  let machine = Machine::new();
+  let first = machine.checkout("first");
+
+  machine.built(&first, "dep", &[]);
+  machine.built(&first, "user", &["dep"]);
+  first.give(&mut quiet);
+  lose(&machine, "dep");
+  compile_again(&first, "dep");
+  started(&first, "user", 1_000);
+  started(&first, "dep", 2_000);
+  written_later(&first, "dep");
+  first.give(&mut quiet);
+
+  let new = laid(&machine, "new");
+
+  assert_eq!(std::fs::read_to_string(library(&new.build_dir, "dep")).unwrap(), "again");
+  assert!(!library(&new.build_dir, "user").exists());
+}
+
+#[test]
+fn a_checkout_that_got_nothing_replaces_what_was_built_on_a_lost_unit() {
+  let machine = Machine::new();
+  let (first, second) = (machine.checkout("first"), machine.checkout("second"));
+
+  machine.built(&first, "dep", &[]);
+  machine.built(&first, "user", &["dep"]);
+  first.give(&mut quiet);
+  lose(&machine, "dep");
+  machine.built(&second, "dep", &[]);
+  machine.built(&second, "user", &["dep"]);
+  second.give(&mut quiet);
+
+  let new = laid(&machine, "new");
+
+  assert!(library(&new.build_dir, "dep").exists() && library(&new.build_dir, "user").exists());
+}
+
+#[test]
+fn a_store_unit_built_on_another_version_than_stands_is_replaced() {
+  let machine = Machine::new();
+  let (first, second) = (machine.checkout("first"), machine.checkout("second"));
+
+  machine.built(&first, "dep", &[]);
+  first.give(&mut quiet);
+  machine.built(&first, "user", &["dep"]);
+  written_later(&first, "user");
+  first.give(&mut quiet);
+  // The store's `dep` moved to another version and its `user` still names the old one.
+  write(
+    &fingerprint(&machine.store(), "dep"),
+    "shared-unit.json",
+    r#"{"id":"another","with":{}}"#,
+  );
+  second.lay(&mut quiet);
+  machine.built(&second, "user", &["dep"]);
+  second.give(&mut quiet);
+
+  let new = laid(&machine, "new");
+
+  assert!(library(&new.build_dir, "dep").exists() && library(&new.build_dir, "user").exists());
+}
+
+#[test]
+fn a_checkout_recorded_under_the_old_rule_gives_whole_once() {
+  let machine = Machine::new();
+  let first = machine.checkout("first");
+
+  machine.built(&first, "dep", &[]);
+  first.give(&mut quiet);
+  lose(&machine, "dep");
+
+  let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap() + Duration::from_secs(60);
+  let old = format!("{{\"{}|debug\":{}}}", machine.tree().display(), now.as_nanos());
+
+  std::fs::write(first.build_dir.join(GIVEN_NAME), old).unwrap();
+  first.give(&mut quiet);
+
+  assert!(library(&machine.store(), "dep").exists());
+
+  lose(&machine, "dep");
   first.give(&mut quiet);
 
   assert!(!library(&machine.store(), "dep").exists());

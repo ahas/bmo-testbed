@@ -1533,11 +1533,17 @@ flowchart TD
   - **A passed build gives** its finished units of the packages its lock takes from a registry or a git
     source, a path package's name excepted. Each unit's fingerprint directory, in the store and in the
     checkout, names its version and the versions of the units it was built from, and a unit is given only
-    where each of those stands in the store in that version. A unit the checkout got from the store and
-    Cargo built again replaces the store's and takes the units built from the old one out; a unit the
-    checkout built apart from the store's leaves the store's as it is.
+    where each of those stands in the store in that version.
+    A unit the store no longer holds goes back under the version the checkout's names, so that the units
+    built from it can be laid again, where the versions it was built from are those standing and Cargo has
+    not written its fingerprint since it got the version; any other unit given gets a new version and takes
+    the units built from the old one out. A unit the checkout got from the store and Cargo built again
+    replaces the store's, as does the checkout's for a store unit built from other versions than stand there,
+    which nobody can be laid. Otherwise a unit the checkout built apart from the store's leaves the store's
+    as it is.
     A build that built no such unit since the last whole giving, recorded in the checkout's directory as
-    `shared-given.json`, takes no lock and reads no unit.
+    `shared-given.json` under the giving rule it was made by, takes no lock and reads no unit; after the
+    rule changes, a checkout's next build gives whole again.
   - **A checkout is laid** before Cargo runs, where its lock's sourced packages or the command's profile
     directories differ from the last laying, recorded in its directory as `shared-laid.json`: every store
     unit of a sourced package whose dependencies are laid in the versions it names. A unit the checkout holds
