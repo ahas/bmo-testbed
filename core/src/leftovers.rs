@@ -44,7 +44,7 @@ fn end_left(logs: &Path, tied: &TiedMark) {
     text.push('\n');
   }
 
-  let count = ended.len().to_string();
+  let count = ended.iter().filter(|one| one.outcome != Outcome::Standing).count().to_string();
   let said = match std::fs::write(&log, text) {
     Ok(()) => {
       fill_marks(&words.said, &[("count", &count), ("placed", &placed), ("log", &log.to_string_lossy())])

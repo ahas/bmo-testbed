@@ -990,15 +990,17 @@ fn a_timed_prune_ends_what_a_gone_placed_left_and_a_dry_run_leaves_it() {
   std::fs::create_dir_all(dir.join("target")).unwrap();
 
   let mut placed = std::process::Command::new("sleep").arg("600").spawn().unwrap();
-  let mark = TiedMark::of(i64::from(placed.id()), dir).unwrap().words();
+  let gone = TiedMark::of(i64::from(placed.id()), dir).unwrap().words();
 
   placed.kill().unwrap();
   placed.wait().unwrap();
 
-  let mut left = std::process::Command::new("sleep").arg("600").env(TIED_VARIABLE, mark).spawn().unwrap();
+  let mut left = std::process::Command::new("sleep").arg("600").env(TIED_VARIABLE, gone).spawn().unwrap();
   let dry = ran(&mut timed(dir, &["prune", "--when-due", "--dry-run"]));
   let after_dry = left.try_wait().unwrap();
-  // The mark of a prune just ended makes this one not due, which the sweep does not wait for.
+  // A prune just ended leaves this one not due, which the sweep does not wait for.
+  mark(&dir.join("target").join(PRUNED_MARK_NAME));
+
   let pruned = ran(&mut timed(dir, &["prune", "--when-due"]));
   let after = left.try_wait().unwrap();
   let _ = left.kill();
@@ -1006,5 +1008,6 @@ fn a_timed_prune_ends_what_a_gone_placed_left_and_a_dry_run_leaves_it() {
 
   assert_eq!((dry.code, pruned.code), (0, 0), "{}\n{}", dry.err, pruned.err);
   assert!(after_dry.is_none(), "a dry run ends nothing");
+  assert!(pruned.out.contains(" GB of its ceiling "), "not due: {}", pruned.out);
   assert!(after.is_some(), "what the gone run left was ended: {}", pruned.err);
 }
