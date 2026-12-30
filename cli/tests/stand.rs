@@ -47,6 +47,8 @@ pub fn testbed(dir: &Path, data: &Path, args: &[&str]) -> Command {
     // A runtime directory holding no socket of the service manager's, as a test home's is.
     .env("XDG_RUNTIME_DIR", data)
     .env_remove("DBUS_SESSION_BUS_ADDRESS")
+    // The per-test limit a run of these tests hands them is not the one the binary under test hands on.
+    .env_remove("BUN_OPTIONS")
     .env_remove("CLAUDE_PID")
     .env_remove("BMO_TESTBED_SCOPE")
     .env_remove("BMO_TESTBED_SERVICE")

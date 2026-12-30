@@ -3,7 +3,9 @@
 
 use std::path::Path;
 
-use bmo_testbed_core::declaration::{Refusal, Repository};
+use bmo_testbed_core::declaration::{Refusal, Repository, Test};
+use bmo_testbed_core::languages::limit_variables;
+use bmo_testbed_core::turn::Env;
 
 use crate::cargo::build_environment;
 use crate::crates::{
@@ -47,19 +49,24 @@ pub fn project_environment(repo: &Repository, dir: &Path) -> Vec<(String, String
   env
 }
 
-/// What a step run in `dir` of the checkout at `root` is handed: its project's build environment, then the
-/// variables the step names itself, which win.
+/// What a step run in `dir` of the checkout at `root` is handed over `caller`'s environment: the per-test
+/// limit of its runners, its project's build environment, then the variables the step names itself, which win.
 pub fn step_environment(
+  caller: &Env,
   root: &Path,
   dir: &Path,
   own: &[(String, String)],
 ) -> Result<Vec<(String, String)>, Refusal> {
-  if dir == Path::new(".") {
-    return Ok(own.to_vec());
-  }
+  let (seconds, built) = if dir == Path::new(".") {
+    (Test::per_test_seconds_at(root), Vec::new())
+  } else {
+    let repo = Repository::read(root)?;
 
-  let mut env = project_environment(&Repository::read(root)?, dir);
+    (repo.declaration.test.per_test_seconds(), project_environment(&repo, dir))
+  };
+  let mut env = limit_variables(caller, seconds);
 
+  env.extend(built);
   env.extend(own.iter().cloned());
   Ok(env)
 }

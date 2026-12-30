@@ -752,6 +752,8 @@ flowchart TD
   - for a language whose runner takes a per-test limit, the words that hand it one, which the suite and the
     change check add to the caller's words unless those name a limit already or the files they run hold a
     browser file (`docs/suite.md`, 「How long a unit and a test may run」);
+  - for a language whose runner also reads the words of a per-test limit from an environment variable, that
+    variable's name, which is handed to the suite's units, the steps and a `run` command;
   - for a language whose runner says, while a test runs, that the test has been running long, that line
     read as the test and how long it had run, and its result line read as the test ended;
   - for a language that runs tests, whether a running process, by its program's path and its words, is its
@@ -786,8 +788,9 @@ flowchart TD
   - `bun`: `bun test` over anything but one test file; its test files are named `*.test.ts`, run by
     `bun test` handed each file as a path from where it runs (a word that is not written as a path
     is a filter bun matches within every test file's path) and `--timeout 0`, which lifts bun's own
-    per-test limit unless the words name one; it hands a per-test limit as `--timeout` in milliseconds, it
-    names a test file holding a failed test by the file's own heading above the test's `(fail)` line, its
+    per-test limit unless the words name one; it hands a per-test limit as `--timeout` in milliseconds, in its
+    words or in `BUN_OPTIONS`,
+    it names a test file holding a failed test by the file's own heading above the test's `(fail)` line, its
     configuration is `bunfig.toml`, and
     it runs a project's script with `bun run`. Its root configuration is `package.json`, `bun.lock`,
     `bunfig.toml` and `tsconfig.json`, and its lockfile `bun.lock`;

@@ -417,6 +417,39 @@ fn whole_run(repo: &Path, data: &Path) -> Ran {
   ended(command.spawn().unwrap())
 }
 
+// "a project's check script is handed the per-test limit, and a limit the script names itself wins": a test
+// taking longer than the declared limit fails under a bare `bun test` and passes under a script naming more.
+#[test]
+fn a_project_s_check_script_takes_the_declared_per_test_limit_unless_it_names_its_own() {
+  let dir = tempfile::tempdir().unwrap();
+  let (repo, data) = project_with_tests(
+    dir.path(),
+    "import { test } from \"bun:test\";\n\ntest(\"the road is long\", async () => {\n  \
+     await Bun.sleep(1500);\n});\n",
+  );
+
+  std::fs::write(
+    repo.join("testbed.toml"),
+    "testbed = 0\n\n[test]\nlanguages = [\"bun\"]\ntest_timeout_seconds = 1\n",
+  )
+  .unwrap();
+
+  let bare = whole_run(&repo, &data);
+
+  assert_eq!(bare.code, 1, "{}", bare.err);
+  assert!(bare.err.contains("timed out after 1000ms"), "{}", bare.err);
+
+  std::fs::write(
+    repo.join("road/package.json"),
+    r#"{ "name": "road", "scripts": { "check": "bun test --timeout 10000" } }"#,
+  )
+  .unwrap();
+
+  let own = whole_run(&repo, &data);
+
+  assert_eq!(own.code, 0, "{}", own.err);
+}
+
 // A project's Rust is built under the build root, where emptying the checkout for the next commit leaves it.
 #[test]
 fn a_rust_project_s_dependency_is_compiled_once_across_runs_on_an_emptied_checkout() {

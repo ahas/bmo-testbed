@@ -16,14 +16,14 @@ use std::time::{Duration, Instant};
 use bmo_testbed_core::declaration::{Repository, Test, glob_matches};
 use bmo_testbed_core::fence::LiveFence;
 use bmo_testbed_core::file_runs::{FileRecords, FileSeconds};
-use bmo_testbed_core::languages::{Cargo, LANGUAGES, Language, run_folder};
+use bmo_testbed_core::languages::{Cargo, LANGUAGES, Language, limit_variables, run_folder};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::run::log_name;
 use bmo_testbed_core::silence::Silence;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{self, Lane, NOT_RUN_EXIT_CODE, Race, TestbedTurn, TurnAsk};
+use bmo_testbed_core::turn::{self, Env, Lane, NOT_RUN_EXIT_CODE, Race, TestbedTurn, TurnAsk};
 use bmo_testbed_core::witness::{Progress, RunBegun, RunEnded, RunVerdict, RunWitness};
 
 use crate::built;
@@ -1158,12 +1158,15 @@ impl UnitCommands<'_> {
   // No unit inherits what a Cargo running this suite set for its own package: a unit that runs Cargo would
   // build as though for that package (docs/deploy.md, 「The Cargo build directory」). Nor does it inherit the
   // deployment's own variables, which name the live data rather than the test's (docs/suite.md, 「What a test
-  // unit is handed」); what the suite names for the unit itself is handed after them.
+  // unit is handed」); what the suite names for the unit itself is handed after them, then the per-test limit.
   fn unit_env(&self) -> Vec<(String, String)> {
-    std::env::vars()
+    let mut env: Env = std::env::vars()
       .filter(|(name, _)| !set_by_cargo(name) && !SUITE.environment.stripped.contains(name))
       .chain(self.handed.iter().cloned())
-      .collect()
+      .collect();
+
+    env.extend(limit_variables(&env, self.per_test_seconds));
+    env.into_iter().collect()
   }
 
   // A crate's unit running the test binaries a record holds for it: Cargo itself, in the checkout's own build

@@ -5,6 +5,7 @@
 use crate::missing::missing_lines;
 use crate::policy::measures::MEASURES;
 use crate::queue::now_ms;
+use crate::turn::Env;
 use crate::witness::LongSeen;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
@@ -185,6 +186,11 @@ pub trait Language: Sync {
   fn per_test_limit(&self, _words: &[String], _seconds: u64) -> Vec<String> {
     Vec::new()
   }
+  /// The environment variable its runner reads the words of a per-test limit from, which reaches every run
+  /// under the process handed it; none where the runner reads none.
+  fn limit_variable(&self) -> Option<&'static str> {
+    None
+  }
   /// Whether the command, run from `dir`, runs chosen tests of this language: test files it names, or a test
   /// run with words filtering its tests.
   fn narrows_tests(&self, _command: &[String], _dir: &Path) -> bool {
@@ -271,6 +277,25 @@ pub trait Language: Sync {
   fn install_command(&self) -> Option<&'static [&'static str]> {
     None
   }
+}
+
+/// The variables that hand every runner reading one a per-test limit of `seconds`, laid over `env`, whose own
+/// words stand before the limit; a variable already naming a limit, or not reading as shell words, is left.
+pub fn limit_variables(env: &Env, seconds: u64) -> Vec<(String, String)> {
+  LANGUAGES
+    .iter()
+    .filter_map(|language| {
+      let name = language.limit_variable()?;
+      let own = env.get(name).map_or("", String::as_str);
+      let limit = language.per_test_limit(&shlex::split(own)?, seconds);
+      let words: Vec<&str> = std::iter::once(own)
+        .chain(limit.iter().map(String::as_str))
+        .filter(|one| !one.is_empty())
+        .collect();
+
+      (!limit.is_empty()).then(|| (name.to_owned(), words.join(" ")))
+    })
+    .collect()
 }
 
 /// Whether the words already name a flag, alone or with its value after `=`.

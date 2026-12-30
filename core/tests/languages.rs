@@ -6,8 +6,8 @@ use std::path::Path;
 
 use bmo_testbed_core::languages::{
   AtOnce, Browser, Bun, Cargo, FrontEnd, LANGUAGES, Language, NamedTests, Node, PLAIN, Tally, TestClock,
-  TestProgress, cargo_named_component, cargo_placeable, failures_of_log, language_for, named_tests_of,
-  program_words, run_folder, tally_of_log, test_run_of, timed_command_of,
+  TestProgress, cargo_named_component, cargo_placeable, failures_of_log, language_for, limit_variables,
+  named_tests_of, program_words, run_folder, tally_of_log, test_run_of, timed_command_of,
 };
 use bmo_testbed_core::policy::lanes::LANES;
 
@@ -225,6 +225,21 @@ fn bun_is_handed_the_per_test_limit_unless_the_words_name_one_and_a_browser_file
   assert!(Bun.per_test_limit(&words(&["--timeout", "5000"]), 120).is_empty());
   assert!(Browser.per_test_limit(&[], 120).is_empty());
   assert!(Cargo.per_test_limit(&[], 120).is_empty());
+}
+
+// "a variable a runner reads its limit from is handed to every command, the caller's own words kept"
+#[test]
+fn the_limit_variable_keeps_the_caller_s_words_and_is_left_where_they_name_a_limit() {
+  let handed = |own: &[(&str, &str)]| limit_variables(&env(own).into_iter().collect(), 120);
+  let limit = |value: &str| vec![("BUN_OPTIONS".to_owned(), value.to_owned())];
+
+  assert_eq!(handed(&[]), limit("--timeout=120000"));
+  assert_eq!(handed(&[("BUN_OPTIONS", "")]), limit("--timeout=120000"));
+  assert_eq!(handed(&[("BUN_OPTIONS", "--smol")]), limit("--smol --timeout=120000"));
+  assert!(handed(&[("BUN_OPTIONS", "--timeout=5000")]).is_empty());
+  assert!(handed(&[("BUN_OPTIONS", "--smol --timeout 5000")]).is_empty());
+  // Words added after an open quote would be read as part of it.
+  assert!(handed(&[("BUN_OPTIONS", "--title 'open")]).is_empty());
 }
 
 // "hands Cargo the width as its jobs, unless the command names its own"

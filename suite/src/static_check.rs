@@ -993,7 +993,7 @@ pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race
   }
 
   let cwd = root.join(&step.dir);
-  let env = match step_environment(root, &step.dir, &step.env) {
+  let env = match step_environment(&process_env(), root, &step.dir, &step.env) {
     Ok(env) => env,
     Err(why) => return unread_declaration(&why),
   };

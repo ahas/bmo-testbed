@@ -1885,7 +1885,7 @@ pub fn run_step(root: &Path, step: &Step, stop: &Stop) -> TimedRun {
   }
 
   let dir = root.join(&step.step.dir);
-  let own = match step_environment(root, &step.step.dir, &step.step.env) {
+  let own = match step_environment(&process_env(), root, &step.step.dir, &step.step.env) {
     Ok(own) => own,
     Err(why) => return unread_declaration(&why),
   };

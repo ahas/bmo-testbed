@@ -8,8 +8,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Instant, SystemTime};
 
+use crate::declaration::Test;
 use crate::file_runs::TimeReport;
-use crate::languages::{Language, PLAIN, Tally, failures_of_log, tally_of_log, test_run_of};
+use crate::languages::{
+  Language, PLAIN, Tally, failures_of_log, limit_variables, tally_of_log, test_run_of,
+};
 use crate::logs::{prune_logs, run_stamp};
 use crate::missing::{machine_name, missing_line, push_line, unstarted_line};
 use crate::policy::fill_marks;
@@ -247,6 +250,7 @@ pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, St
   let spawned = Command::new(program)
     .args(args)
     .current_dir(&ask.cwd)
+    .envs(limit_variables(env, Test::per_test_seconds_at(&ask.cwd)))
     .envs(handed)
     .envs(&widened.env)
     .envs(turn.held_variable())

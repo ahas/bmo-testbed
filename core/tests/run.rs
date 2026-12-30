@@ -65,6 +65,29 @@ fn line(result: &TestbedResult, verdict: &str, counts: &str) -> String {
   )
 }
 
+// "a run is handed its runners' per-test limit: the folder's declared one, else the policy's"
+#[test]
+fn a_run_is_handed_the_per_test_limit_of_its_folder() {
+  let handed = |declaration: Option<&str>| {
+    let dir = tempfile::tempdir().unwrap();
+
+    if let Some(text) = declaration {
+      std::fs::write(dir.path().join("testbed.toml"), text).unwrap();
+    }
+
+    let result = run(&ask(dir.path(), &["sh", "-c", "echo \"limit $BUN_OPTIONS\""], &LANGUAGES));
+    let log = std::fs::read_to_string(result.log.unwrap()).unwrap();
+
+    log.lines().find_map(|line| line.strip_prefix("limit ")).map(str::to_owned)
+  };
+
+  assert_eq!(handed(None).as_deref(), Some("--timeout=120000"));
+  assert_eq!(
+    handed(Some("testbed = 0\n\n[test]\ntest_timeout_seconds = 7\n")).as_deref(),
+    Some("--timeout=7000")
+  );
+}
+
 // "keeps the whole output in its log and ends on one line with the counts every language read"
 #[test]
 fn a_run_keeps_its_whole_output_in_its_log_and_ends_on_one_line_with_the_counts_every_language_read() {

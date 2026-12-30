@@ -180,6 +180,13 @@ impl Test {
     self.test_timeout_seconds.unwrap_or(DECLARATION.defaults.test.test_timeout_seconds)
   }
 
+  /// The per-test seconds of the repository a command runs for in `dir`; the declaration policy's where the
+  /// declaration does not read, since the verb reading it refuses the run on its own.
+  pub fn per_test_seconds_at(dir: &Path) -> u64 {
+    Repository::read(dir)
+      .map_or_else(|_| Self::default().per_test_seconds(), |repo| repo.declaration.test.per_test_seconds())
+  }
+
   /// The members the declared languages name, in the declaration's order.
   pub fn languages(&self) -> Vec<&'static dyn Language> {
     self

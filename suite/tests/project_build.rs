@@ -1,10 +1,11 @@
 use std::path::Path;
 
 use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::turn::Env;
 use bmo_testbed_suite::crates::{
   CHECKOUT_RECORD_NAME, checkout_target_dir, checkout_target_name, resolved,
 };
-use bmo_testbed_suite::project_build::project_environment;
+use bmo_testbed_suite::project_build::{project_environment, step_environment};
 use bmo_testbed_suite::prune::PROJECTS_DIR_NAME;
 
 use crate::stand::{git, write};
@@ -77,4 +78,30 @@ fn a_project_with_no_rust_or_the_workspaces_crates_alone_is_handed_nothing() {
   }
 
   assert!(!checkout_target_dir(&repo.root).exists());
+}
+
+// "a step is handed the per-test limit in whatever folder it runs, and a variable it names itself wins"
+#[test]
+fn a_step_is_handed_the_per_test_limit_in_every_folder_unless_it_names_the_variable() {
+  let dir = tempfile::tempdir().unwrap();
+
+  git(dir.path(), &["init", "-q"]);
+  write(dir.path(), "testbed.toml", "testbed = 0\n\n[test]\ntest_timeout_seconds = 7\n");
+  write(dir.path(), "web/package.json", "{}");
+
+  let stepped = |folder: &str, own: &[(String, String)]| {
+    // Read as a command takes it: the later of two entries wins.
+    let env: Env = step_environment(&Env::new(), dir.path(), Path::new(folder), own)
+      .unwrap()
+      .into_iter()
+      .collect();
+
+    env.get("BUN_OPTIONS").cloned()
+  };
+  let own = [("BUN_OPTIONS".to_owned(), "--smol".to_owned())];
+
+  assert_eq!(stepped(".", &[]).as_deref(), Some("--timeout=7000"));
+  assert_eq!(stepped("web", &[]).as_deref(), Some("--timeout=7000"));
+  assert_eq!(stepped(".", &own).as_deref(), Some("--smol"));
+  assert_eq!(stepped("web", &own).as_deref(), Some("--smol"));
 }

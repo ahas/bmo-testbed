@@ -323,6 +323,10 @@ impl Language for Bun {
     vec![format!("--timeout={}", seconds.saturating_mul(1000))]
   }
 
+  fn limit_variable(&self) -> Option<&'static str> {
+    Some("BUN_OPTIONS")
+  }
+
   fn script_command(&self, script: &str) -> Option<Vec<String>> {
     Some(vec!["bun".to_owned(), "run".to_owned(), script.to_owned()])
   }
