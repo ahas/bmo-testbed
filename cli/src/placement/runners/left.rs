@@ -37,7 +37,8 @@ impl Pushed {
 
     std::fs::create_dir_all(&dir)?;
 
-    let name = format!("{}-{commit}", slug.to_string().replace('/', "_"));
+    // Two runs can push one commit in the same second, and each forgets its own record alone.
+    let name = format!("{}-{commit}-{}", slug.to_string().replace('/', "_"), std::process::id());
     let (new, path) = (dir.join(format!("{name}.new")), dir.join(format!("{name}.json")));
     let record = Record {
       repository: slug.url(),
@@ -127,6 +128,11 @@ impl RunnerPlacement {
       match runtime.block_on(swept(github, &slug, &record.commit)) {
         Ok(true) => remove(&path),
         Ok(false) => {}
+        // GitHub refusing for now refuses the rest as well.
+        Err(why @ Fault::Refused(403 | 429)) => {
+          failed.push(format!("{slug}: {why}"));
+          break;
+        }
         Err(why) => failed.push(format!("{slug}: {why}")),
       }
     }

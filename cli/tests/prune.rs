@@ -821,6 +821,32 @@ fn the_timed_prune_runs_no_trim_and_reaches_no_placed_machine_which_their_own_wo
   assert!(prune_words(&["--placed", "--trim"]).is_err());
 }
 
+// "`prune --placed` sweeps the runners' records where the settings name the runners, and not otherwise"
+#[test]
+fn a_placed_prune_drops_a_day_old_push_record_where_runners_are_named() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = dir.path();
+  let record = dir.join("testbed/runners-pushed/one_open-abc-1.json");
+  let old = r#"{"repository":"https://github.com/one/open.git","commit":"abc","at_ms":0}"#;
+
+  write(&record, old);
+
+  let watched = ran(&mut timed(dir, &["prune", "--placed"]));
+
+  assert_eq!(watched.code, 0, "{}\n{}", watched.out, watched.err);
+  assert!(record.exists());
+
+  let mut with_runners = timed(dir, &["prune", "--placed"]);
+  let settings = std::fs::read_to_string(dir.join("env/placement.toml")).unwrap();
+
+  write(&dir.join("env/placement.toml"), &format!("{settings}[runners]\n"));
+
+  let swept = ran(&mut with_runners);
+
+  assert_eq!(swept.code, 0, "{}\n{}", swept.out, swept.err);
+  assert!(!record.exists(), "{}\n{}", swept.out, swept.err);
+}
+
 #[test]
 fn a_trim_outliving_its_killed_prune_keeps_a_second_one_from_starting() {
   let dir = tempfile::tempdir().unwrap();
