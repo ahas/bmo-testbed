@@ -160,7 +160,7 @@ pub fn runner(args: &RunnerArgs) -> u8 {
 
     match ended {
       Ok(ended) => {
-        output = ended.output;
+        output = redacted(&ended.output);
         result.lowest_free_bytes = result.lowest_free_bytes.min(ended.lowest_free_bytes);
 
         // A command or a setup that found no program ends so, naming it on a line of its own.
@@ -177,7 +177,13 @@ pub fn runner(args: &RunnerArgs) -> u8 {
           result.lacks_program = true;
           result.why = Some(line);
         } else if ended.code == i32::from(NOT_RUN_EXIT_CODE) {
-          result.why = Some(said.not_run.clone());
+          // `placed` names what failed on an unindented line, with what that step wrote indented under it.
+          let failed = output
+            .lines()
+            .rev()
+            .find(|line| !line.is_empty() && !line.starts_with(char::is_whitespace));
+
+          result.why = Some(failed.map_or_else(|| said.not_run.clone(), str::to_owned));
         } else {
           result.ran = true;
           result.code = Some(ended.code);
@@ -192,7 +198,7 @@ pub fn runner(args: &RunnerArgs) -> u8 {
   // A reason may quote what git or the system said.
   result.why = result.why.map(|why| redacted(&why));
 
-  let written = std::fs::write(args.out.join(OUTPUT_NAME), redacted(&output)).and_then(|()| {
+  let written = std::fs::write(args.out.join(OUTPUT_NAME), &output).and_then(|()| {
     let text = serde_json::to_string_pretty(&result).map_err(std::io::Error::other)?;
 
     std::fs::write(args.out.join(RESULT_NAME), text)

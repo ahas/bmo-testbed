@@ -136,3 +136,24 @@ fn a_setup_that_finds_no_program_is_a_lacking_program() {
   assert_eq!((result.ran, result.lacks_program), (false, true), "{output}");
   assert!(result.why.unwrap().contains("no-such-program-5909"), "{output}");
 }
+
+#[test]
+fn a_setup_that_failed_is_named_and_what_it_wrote_is_kept() {
+  let dir = tempfile::tempdir().unwrap();
+  // The word is put together by the shell, so the line quoting the command does not hold it.
+  let declared = "testbed = 0\n[test]\nsetup = [\"printf 'bro%s\\\\n' ken >&2; exit 4\"]\n";
+
+  let (done, result, output) = job_declaring(dir.path(), declared, "echo ran", &[]);
+  let why = result.why.unwrap();
+
+  assert_eq!(done.code, 75, "{}\n{output}", done.err);
+  assert_eq!((result.ran, result.lacks_program), (false, false), "{output}");
+  assert!(why.contains("setup FAILED") && why.contains("ken >&2; exit 4"), "{why}");
+  assert!(output.contains("broken"), "{output}");
+  assert!(
+    !done.out.contains("broken") && !done.err.contains("broken"),
+    "{}\n{}",
+    done.out,
+    done.err
+  );
+}

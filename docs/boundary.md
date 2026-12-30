@@ -177,7 +177,8 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   only where its hash is the one the workflow pins.
 - Ends with the command's code; 75 where the runner could not run it, `ran` false and `why` saying so: a
   program of the plan missing, too little disk, a repository that could not be placed, or a setup that
-  failed. `lacks_program` is true where a program of the plan is missing, or the run ended 75 or 127 on a
+  failed. Where the command's run ends 75 and names no missing program, `why` is the last line of the
+  output that is neither empty nor indented. `lacks_program` is true where a program of the plan is missing, or the run ended 75 or 127 on a
   line naming a command that was not found, which `why` then is; 2 where the plan does not read or holds no such job.
 
 ### `step`
