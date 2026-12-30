@@ -1186,6 +1186,11 @@ fn a_run_no_machine_takes_waits_off_this_machine_saying_why_each_took_none() {
   assert_eq!(places(), [], "a run that went waits no more");
 }
 
+// The line a run writes where it ran, ending 7.
+fn marking(dir: &Path) -> String {
+  format!("echo \"$BMO_TESTBED_MACHINE\" >> '{}'; exit 7", dir.join("marker").display())
+}
+
 // The run as one waited for goes: its code, how often `here` was asked to take it, and the machines it ran on.
 fn run_moving(
   dir: &Path,
@@ -1193,9 +1198,17 @@ fn run_moving(
   env: &Env,
   programs: &[String],
 ) -> (Option<u8>, usize, String) {
-  let marker = dir.join("marker");
-  let line = format!("echo \"$BMO_TESTBED_MACHINE\" >> '{}'; exit 7", marker.display());
-  let command = ["sh".to_owned(), "-c".to_owned(), line];
+  run_line(dir, placement, env, programs, &marking(dir))
+}
+
+fn run_line(
+  dir: &Path,
+  placement: &PlacedMachines,
+  env: &Env,
+  programs: &[String],
+  line: &str,
+) -> (Option<u8>, usize, String) {
+  let command = ["sh".to_owned(), "-c".to_owned(), line.to_owned()];
   let ask = PlaceAsk {
     command: &command,
     adapter: Some("plain"),
@@ -1210,8 +1223,9 @@ fn run_moving(
   };
   let mut here = 0;
   let ended = placement.place_moving(&ask, &mut |_| here += 1);
+  let marker = std::fs::read_to_string(dir.join("marker")).unwrap_or_default();
 
-  (ended.map(|ended| ended.code), here, std::fs::read_to_string(marker).unwrap_or_default())
+  (ended.map(|ended| ended.code), here, marker)
 }
 
 fn moving_env(dir: &Path) -> Env {
@@ -1250,14 +1264,25 @@ fn a_run_of_an_order_without_this_machine_waits_for_two_full_machines_and_goes_o
   waiting_off(&mut placement);
 
   let env = moving_env(&dir);
+  let (started, over) = (dir.join("started"), dir.join("over"));
+  let line = format!(
+    "touch '{}'; while [ ! -e '{}' ]; do sleep 0.02; done; {}",
+    started.display(),
+    over.display(),
+    marking(&dir)
+  );
   let ran = std::thread::scope(|scope| {
     // Freed however the test ends, so a failure never leaves the scope waiting on the run.
     let freed = (Freed(&never), Freed(&go));
-    let run = scope.spawn(|| run_moving(&dir, &placement, &env, &[]));
+    let ends = Freed(&over);
+    let run = scope.spawn(|| run_line(&dir, &placement, &env, &[], &line));
     let waits = || read_lane(&env, Lane::Wide).waiting.iter().any(|entry| entry.places.len() == 2);
 
     until("both machines said why", waits, PATIENCE);
     drop(freed.1);
+    until("the run started there", || started.exists(), PATIENCE);
+    until("the run out of the line", || read_lane(&env, Lane::Wide).waiting.is_empty(), PATIENCE);
+    drop(ends);
     run.join().unwrap()
   });
 
@@ -1340,4 +1365,74 @@ fn a_waiting_run_whose_harness_is_gone_is_given_up() {
   env.insert("CLAUDE_PID".to_owned(), pid.to_string());
 
   assert_eq!(run_moving(&dir, &placement, &env, &[]), (Some(NOT_RUN_EXIT_CODE), 0, String::new()));
+}
+
+#[test]
+fn a_waiting_run_whose_far_side_ends_before_its_turn_is_sent_again() {
+  let (_held, dir) = scene();
+  let mut placement = fleet(&dir, &[Far::Takes]);
+  let once = dir.join("once");
+  let case = format!("*' placed '*) [ -e '{0}' ] || {{ touch '{0}'; exit 0; }} ;;", once.display());
+
+  placement.machines[0].settings.ssh = vec![far_ssh(&dir, "ssh-early", &case)];
+  waiting_off(&mut placement);
+
+  let ran = run_moving(&dir, &placement, &moving_env(&dir), &[]);
+
+  assert!(once.exists());
+  assert_eq!(ran, (Some(7), 0, "machine-2\n".to_owned()));
+}
+
+#[test]
+fn a_waiting_set_waits_out_machines_out_of_reach_and_ends_not_run_where_none_ever_takes_it() {
+  let (_held, dir) = scene();
+  let go = dir.join("go");
+  let mut placement = fleet(&dir, &[Far::Takes, Far::Takes]);
+
+  for at in 0..2 {
+    let case = format!("*) [ -e '{}' ] || exit 255 ;;", go.display());
+
+    placement.machines[at].settings.ssh = vec![far_ssh(&dir, &format!("ssh-away-{at}"), &case)];
+  }
+
+  waiting_off(&mut placement);
+
+  let env = moving_env(&dir);
+  let line = marking(&dir);
+  let words =
+    move |_: &[String]| ["run", "--adapter", "plain", "--", "sh", "-c", &line].map(str::to_owned).to_vec();
+  let command = ["check".to_owned()];
+  let checkouts = [dir.join("repo")];
+  let set = |programs: &[String]| {
+    placement.place_set(&SetAsk {
+      run: PlaceAsk {
+        command: &command,
+        adapter: None,
+        lane: Lane::Wide,
+        programs,
+        cwd: dir.join("repo"),
+        env: &env,
+        turn: Some(&LANES.choice.set_command),
+        invocation: None,
+        begun: None,
+        build: None,
+      },
+      checkouts: &checkouts,
+      words: &words,
+      heard: &|_| {},
+      stop: &Stop::default(),
+    })
+  };
+  let ran = std::thread::scope(|scope| {
+    let freed = Freed(&go);
+    let run = scope.spawn(|| set(&[]));
+    let waits = || !read_lane(&env, Lane::Wide).waiting.is_empty();
+
+    until("the set waiting", waits, PATIENCE);
+    drop(freed);
+    run.join().unwrap()
+  });
+
+  assert_eq!(ran, Some(7));
+  assert_eq!(set(&["no-such-program-5964".to_owned()]), Some(NOT_RUN_EXIT_CODE));
 }

@@ -7,7 +7,7 @@ use std::time::Duration;
 use bmo_testbed_cli::placement::LastResort;
 use bmo_testbed_cli::placement::runners::{PUSHED_DIR, Pushed, Slug, needed_programs, rest, resting};
 use bmo_testbed_core::declaration::Repository;
-use bmo_testbed_core::turn::read_turn_times;
+use bmo_testbed_core::turn::{PlaceReason, read_lane, read_turn_times};
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
 use super::fleet::{Far, far_ssh, machine};
@@ -349,4 +349,34 @@ fn a_machine_that_frees_while_the_runners_prepare_takes_the_run_once() {
 
 fn went(stand: &Stand) -> Vec<Option<String>> {
   read_turn_times(&stand.root.join("times")).into_iter().map(|one| one.machine).collect()
+}
+
+#[test]
+fn a_waiting_run_looks_at_the_runners_again_after_a_rest_its_own_run_there_began() {
+  let stand = stand(Ways::Broken);
+  let go = stand.root.join("go");
+  let placement = beside_a_full_machine(&stand, &go);
+  let mut env = data_env(&stand.root);
+
+  env.insert(
+    "BMO_TESTBED_LOCK".to_owned(),
+    stand.root.join("testbed.lock").to_string_lossy().into_owned(),
+  );
+
+  let frees = || {
+    let resting = || {
+      let waiting = read_lane(&env, Lane::Wide).waiting;
+
+      waiting
+        .iter()
+        .flat_map(|entry| &entry.places)
+        .any(|at| matches!(at.why, PlaceReason::Resting { .. }))
+    };
+
+    until("the runners resting", resting, Duration::from_secs(60));
+    std::fs::write(&go, "").unwrap();
+  };
+
+  assert_eq!(stand.run_over(&placement, WORDS, frees), (Some(0), 0));
+  assert_eq!(went(&stand), [Some("machine-2".to_owned())]);
 }

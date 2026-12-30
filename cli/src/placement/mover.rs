@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::memory_gate::PeakRecord;
@@ -142,7 +142,7 @@ impl PlacedMachines {
     let pace = Pace::of(ask.env);
     let mut order = self.order.clone();
     let away = self.leaves_here_out();
-    let (line, asked) = (OnceLock::new(), now_ms());
+    let (line, asked) = (Mutex::new(None), now_ms());
 
     while order.iter().any(|ordered| *ordered != Ordered::Here) {
       let race = Race::default();
@@ -172,7 +172,11 @@ impl PlacedMachines {
           let over = || mover.is_finished() && runners.as_ref().is_none_or(|thread| thread.is_finished());
 
           self.stand_away(ask, &board, &race, asked);
-          self.watched(ask, sending.stop, &race, &board, &live, &over, asked)
+          let given = self.watched(ask, sending.stop, &race, &board, &live, &over, asked);
+
+          // Left as soon as the run is settled, before its end is waited for.
+          *line.lock().unwrap_or_else(PoisonError::into_inner) = None;
+          given
         } else {
           if !matches!(race.side(), Some(Side::There(_))) {
             here(&race);
@@ -279,7 +283,7 @@ impl PlacedMachines {
     let mut said: Option<Instant> = None;
 
     while race.side().is_none() {
-      let abandoned = stop.raised() || harness_pid(ask.env).is_some_and(|pid| !process_alive(pid));
+      let abandoned = given_up(ask.env, stop);
 
       if abandoned || over() || board.given_up(live, |why| self.last_resort.waits_for(why)) {
         if !race.claim(Side::Here) {
@@ -564,11 +568,7 @@ impl MachinePlacement {
       return false;
     }
 
-    let expected = ask
-      .turn
-      .and_then(|turn| PeakRecord::of(ask.env, &ask.cwd.to_string_lossy(), turn))
-      .and_then(|peaks| peaks.expected_bytes());
-    let needed = expected.unwrap_or(0).max(seat_free_bytes(ask.env));
+    let needed = peak_bytes(ask).unwrap_or(0).max(seat_free_bytes(ask.env));
 
     match self.answered(ask.lane, None) {
       Answered::Free(fill) | Answered::Full(fill) => fill.memory.is_none_or(|bytes| bytes >= needed),
@@ -629,7 +629,8 @@ impl MachinePlacement {
     }
 
     eprintln!("{}", fill_marks(&LANES.placed.stayed, &[("machine", self.settings.label())]));
-    Err(self.unsent(&LANES.placed.not_sent))
+    // The far side ended before its turn came: a try that failed, as one of a machine out of reach.
+    Err(PlaceReason::Unreached)
   }
 
   // Why a run that did not go to a machine stayed: one that answers does not take this run for `why`.
@@ -705,7 +706,9 @@ impl PlacedMachines {
       .filter(|placed| placed.machine == machine.settings.label())
       .filter(|placed| placed.entry.since.is_none_or(|since| since > seen.asked_at))
       .count();
-    let needed = entry.expected_bytes.unwrap_or(0).max(seat_free_bytes(ask.env));
+    // A run's line off this machine keeps no peak of its own.
+    let expected = entry.expected_bytes.or_else(|| peak_bytes(ask));
+    let needed = expected.unwrap_or(0).max(seat_free_bytes(ask.env));
     let promised = needed.saturating_mul(pending as u64);
     let room = seen.taken + pending < seen.seats
       && seen.memory.is_none_or(|bytes| bytes.saturating_sub(promised) >= needed);
@@ -748,6 +751,16 @@ impl PlacedMachines {
 
     Some(Ok(placed.building(board.holds_build(at))))
   }
+}
+
+// Whether nobody is left to run a waiting run for.
+pub(super) fn given_up(env: &Env, stop: &Stop) -> bool {
+  stop.raised() || harness_pid(env).is_some_and(|pid| !process_alive(pid))
+}
+
+// The memory the run's kept turns show it to take.
+fn peak_bytes(ask: &PlaceAsk<'_>) -> Option<u64> {
+  PeakRecord::of(ask.env, &ask.cwd.to_string_lossy(), ask.turn?).and_then(|peaks| peaks.expected_bytes())
 }
 
 fn say_nowhere(places: &str) {

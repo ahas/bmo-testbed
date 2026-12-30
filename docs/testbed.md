@@ -597,7 +597,8 @@ flowchart TD
   here once it ended and named in the lines that come back as the copy here, and a failing log it keeps
   there brought here (below). The commit its `--since` names is resolved here and handed over as the commit itself, since a name such as `origin/main` names a commit only in this
   checkout and the bench there holds none of its references.
-- **Where the order names this machine and placed ones, a change check runs here** and each heavy step of it
+- **Where the order names this machine and placed ones, or leaves this machine out, a change check runs here**
+  and each heavy step of it
   waits on all of them on its own (`docs/boundary.md`, 「Placement」).
 - **A change check over several checkouts is otherwise placed whole as one set** (`docs/checks.md`, 「The change
   check over several checkouts」): every checkout laid in one bench there at the place it has under this

@@ -38,7 +38,7 @@ impl PlacedMachines {
         let others = self.without(at);
 
         // Where it was the order's one place, the run goes by the whole order again.
-        if others.order.is_empty() {
+        if self.leaves_here_out() && others.order.is_empty() {
           self.by_order(ask, here)
         } else {
           others.by_order(ask, here)

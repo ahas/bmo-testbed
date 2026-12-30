@@ -2,7 +2,7 @@
 //! and to a second one only once the first has had its head start.
 
 use std::collections::BTreeMap;
-use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::expected::Expected;
@@ -32,7 +32,7 @@ type Heard = BTreeMap<usize, (String, PlaceReason)>;
 
 pub(super) struct Board<'a> {
   // The run's line off this machine, where it stands in one.
-  line: Option<&'a OnceLock<AwayWait>>,
+  line: Option<&'a Mutex<Option<AwayWait>>>,
   heard: Mutex<Heard>,
   order: Vec<Ordered>,
   balance: Balance,
@@ -49,7 +49,7 @@ impl<'a> Board<'a> {
     order: &[Ordered],
     balance: Balance,
     expected: Option<(Expected, Vec<String>)>,
-    line: Option<&'a OnceLock<AwayWait>>,
+    line: Option<&'a Mutex<Option<AwayWait>>>,
   ) -> Self {
     Self {
       line,
@@ -65,7 +65,9 @@ impl<'a> Board<'a> {
 
   /// Keeps why the place at `at`, `place`, took no run, in the run's line off this machine too where it stands.
   pub(super) fn note(&self, at: usize, place: &str, why: PlaceReason) {
-    if let Some(line) = self.line.and_then(OnceLock::get) {
+    if let Some(line) = self.line
+      && let Some(line) = line.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+    {
       line.note(place, why.clone());
     }
 
@@ -75,7 +77,8 @@ impl<'a> Board<'a> {
   /// Stands the run in its line off this machine where it has none yet, with what was heard before.
   pub(super) fn stand(&self, stood: impl FnOnce() -> AwayWait) {
     let Some(line) = self.line else { return };
-    let line = line.get_or_init(stood);
+    let mut line = line.lock().unwrap_or_else(PoisonError::into_inner);
+    let line = line.get_or_insert_with(stood);
 
     for (place, why) in self.heard().values() {
       line.note(place, why.clone());

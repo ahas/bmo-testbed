@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::board::why_words;
+use super::mover::given_up;
 use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::expected::Expected;
 use bmo_testbed_core::machine_hook::machine_hook;
@@ -17,6 +18,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::silence::speak_for_holder;
+use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
 use bmo_testbed_core::turn::{AwayWait, BACK_ON_VARIABLE, Env, Lane, PlaceReason, Race, process_env};
 use bmo_testbed_core::turn_runs::TurnRuns;
@@ -450,7 +452,7 @@ impl PlacedMachines {
         waiting.declined(at, PlaceReason::Lacking { programs });
       }
 
-      if ask.stop.raised() || asked.iter().all(|(at, _)| waiting.never(*at)) {
+      if given_up(ask.run.env, ask.stop) || asked.iter().all(|(at, _)| waiting.never(*at)) {
         eprintln!(
           "{}",
           fill_marks(&LANES.placed.runs_nowhere, &[("places", &waiting.reasons(&self.machines))])
@@ -458,7 +460,12 @@ impl PlacedMachines {
         return Some(NOT_RUN_EXIT_CODE);
       }
 
-      waiting.pause(&ask.run, &self.machines);
+      // The order is walked again once a failed try has rested.
+      let again = Instant::now() + Pace::of(ask.run.env).rest;
+
+      while Instant::now() < again && !given_up(ask.run.env, ask.stop) {
+        waiting.pause(&ask.run, &self.machines);
+      }
     }
   }
 
@@ -495,7 +502,9 @@ impl PlacedMachines {
         let every = PlacementSettings::machines_of(order);
         let (_, answers) = self.weighed(&every, ask.env, ask.lane, None, None);
 
-        if !answers.values().any(|answer| matches!(answer, Answered::Full(_))) {
+        let nobody_waits = self.waits_off() && given_up(ask.env, &Stop::default());
+
+        if nobody_waits || !answers.values().any(|answer| matches!(answer, Answered::Full(_))) {
           return None;
         }
 
@@ -521,7 +530,9 @@ impl PlacedMachines {
 
         waiting.heard(&answers);
 
-        if waits_unsent && none_free(&answers) {
+        let nobody_waits = self.waits_off() && given_up(ask.env, &Stop::default());
+
+        if waits_unsent && none_free(&answers) && !nobody_waits {
           waiting.pause(ask, &self.machines);
           continue;
         }

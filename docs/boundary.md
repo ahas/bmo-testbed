@@ -1956,7 +1956,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **The runs that can be placed** are a `run`, a `suite`, the change check and the Cargo verb's `test`,
   `check` and `clippy` and any command given `--compile-only` (`docs/testbed.md`, 「A run on another
   machine」, which also names the runs that stay here and why). The consumer check of a change check moves to a placed machine the settings name
-  where their order names this machine too, and never to an endpoint (`docs/checks.md`, 「The consumer check」).
+  where their order names this machine too or leaves it out (below), and never to an endpoint (`docs/checks.md`, 「The consumer check」).
 - **The settings put the machines in order** (「The placed machine」, `order`): each placed machine and this
   machine, `local`. A run goes to the first in the order that takes a run now, a seat of its lane free, nobody
   waiting for one and the machine not loaded (`docs/testbed.md`, 「A run on another machine」). Where none does,
@@ -2056,7 +2056,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   expected to end on first, whether each held its build being as the run first chose, nothing asked again, and
   a run that moves says why on the line a choice says (above). A run that went to a machine and lost its connection is raced again from its
   beginning without that machine, and runs here where none is left, or ends not run under `wait` (above). A change check and a set, and every run
-  under an order naming one place alone or the placement endpoint, are placed before they stand.
+  under an order naming one place alone that does not leave this machine out, or the placement endpoint, are
+  placed before they stand.
 - **With `balance` set to `even` in the settings, a run goes to the least full machine instead:** each machine of
   its order is read for how full its lane stands — its seats held and the runs waiting for one, beside its seats,
   the calm seats among them while it is calm (`docs/testbed.md`, 「This machine's lane settings」) — this machine
@@ -2070,7 +2071,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   go to. A placed machine whose testbed does not answer `--fill` yet is read from its `status --free`, a free
   seat as an empty lane and a full one as a full lane, until it is brought to the live release. Where every
   machine is passed over, the run runs where it was started. A set chooses among `combined_order` the same way.
-- **Where the order names this machine and placed ones, a change check is not placed whole:** it runs here, its
+- **Where the order names this machine and placed ones, or leaves this machine out, a change check is not
+  placed whole:** it runs here, its
   test files' steps and the steps naming a lane as `step` verbs and its Cargo commands as the Cargo verb, each
   waiting on all of them on its own. A change check over several checkouts does so where `order` and
   `combined_order` each name this machine and a placed one; a close's runs so in its benches here (「The close's
@@ -2154,7 +2156,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   file, and its `--json` answers `placement` `paused` (「`status`」).
 - **GitHub Actions' runners** are named by a `[runners]` table; a file without it places nothing there and
   reads as if the runners did not exist. `runners` stands in the order for a place a run goes to only while it
-  waits here too, never in place of this machine. With no placed machine, an order naming `local` and
+  waits here too, or in the line of the runs waiting off this machine where the order leaves this machine out
+  (「Placement」). With no placed machine, an order naming `local` and
   `runners` is placement all the same: it is not paused, a change check over several checkouts runs here, and
   each of its heavy steps waits on its own. A run made as the checkout stands, waiting here
   `after_seconds`, is pushed to the runners and runs there once every job of it stands at its command; a seat

@@ -298,6 +298,11 @@ impl RunnerPlacement {
           let went = self.followed(at, ask, race, runtime, &github, &sent);
 
           if went == Raced::Stayed && race.side().is_none() {
+            // A rest it began is waited out; a run called off, which rests nothing, is not sent again.
+            if outlasts_rests && rest_of(&self.data_root, Some(&sent.slug)).is_some() {
+              continue;
+            }
+
             note(not_sent());
           }
 
@@ -326,6 +331,7 @@ impl RunnerPlacement {
             Unsent::Unbuilt(binary) => {
               if !self.released_later(&binary, race, runtime, &mut built_by) {
                 if outlasts_rests && rest_of(&self.data_root, None).is_some() {
+                  built_by = None;
                   continue;
                 }
 
