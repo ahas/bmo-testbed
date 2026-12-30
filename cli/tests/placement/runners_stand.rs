@@ -33,6 +33,8 @@ pub(crate) enum Ways {
   Preparing,
   /// The run ends with no result.
   Resultless,
+  /// The same, the run called off on GitHub once claimed.
+  Dropped,
   /// A runner lacks a program.
   Lacking,
   /// A runner could not run the job.
@@ -117,17 +119,16 @@ async fn runs(
     "completed"
   };
 
-  let mut run = run(&query["head_sha"], status);
-
-  if hub.ways == Ways::CalledOff {
-    run["conclusion"] = json!("cancelled");
-  }
-
-  axum::Json(json!({"workflow_runs": [run]})).into_response()
+  axum::Json(json!({"workflow_runs": [run(&hub, &query["head_sha"], status)]})).into_response()
 }
 
-fn run(commit: &str, status: &str) -> Value {
-  json!({"id": 7, "status": status, "conclusion": null, "html_url": "https://example.org/run/7",
+fn run(hub: &Hub, commit: &str, status: &str) -> Value {
+  let called_off =
+    matches!(hub.ways, Ways::CalledOff | Ways::Dropped) || hub.cancelled.load(Ordering::SeqCst) > 0;
+  // A run ends successful whatever its jobs came to, as the workflow asks.
+  let conclusion = (status == "completed").then(|| if called_off { "cancelled" } else { "success" });
+
+  json!({"id": 7, "status": status, "conclusion": conclusion, "html_url": "https://example.org/run/7",
     "head_sha": commit, "head_branch": "bmo-bench", "head_repository": {"full_name": "one/open"},
     "event": "push", "path": ".github/workflows/bench.yml"})
 }
@@ -135,10 +136,10 @@ fn run(commit: &str, status: &str) -> Value {
 async fn one_run(State(hub): State<Arc<Hub>>) -> Response {
   if hub.ways == Ways::Running {
     hub.tell();
-    return axum::Json(run("", "in_progress")).into_response();
+    return axum::Json(run(&hub, "", "in_progress")).into_response();
   }
 
-  axum::Json(run("", "completed")).into_response()
+  axum::Json(run(&hub, "", "completed")).into_response()
 }
 
 async fn jobs(State(hub): State<Arc<Hub>>) -> Response {
@@ -157,7 +158,7 @@ async fn jobs(State(hub): State<Arc<Hub>>) -> Response {
   let jobs: Vec<Value> = (0..count)
     .map(|at| {
       json!({"id": at, "name": format!("bench {at}"), "status": "in_progress",
-      "conclusion": broken.then_some("failure"),
+      "conclusion": (broken || hub.ways == Ways::Resultless).then_some("failure"),
       "steps": [
         {"name": "packages", "status": "completed", "conclusion": broken.then_some("failure")},
         {"name": "run", "status": step, "conclusion": conclusion},
@@ -191,7 +192,7 @@ async fn log(State(hub): State<Arc<Hub>>) -> Response {
 }
 
 async fn artifacts(State(hub): State<Arc<Hub>>) -> Response {
-  let count = if hub.ways == Ways::Resultless {
+  let count = if matches!(hub.ways, Ways::Resultless | Ways::Dropped) {
     0
   } else {
     hub.plan()["jobs"].as_array().unwrap().len()

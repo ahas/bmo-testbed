@@ -16,6 +16,8 @@ env:
 
 jobs:
   plan:
+    # A failed job leaves the run successful, so GitHub mails nobody; the results say what passed.
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -25,10 +27,14 @@ jobs:
         with:
           persist-credentials: false
       - id: read
-        run: echo "jobs=$(jq -c '[range(.jobs | length)]' plan.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          jobs="$(jq -c '[range(.jobs | length)]' plan.json)"
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
 
   bench:
     needs: plan
+    if: needs.plan.outputs.jobs != ''
+    continue-on-error: true
     name: bench ${{ matrix.job }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90

@@ -662,6 +662,10 @@ fn since(words: &[String]) -> Option<String> {
   })
 }
 
+fn cancelled(conclusion: Option<&str>) -> bool {
+  conclusion == Some("cancelled")
+}
+
 // What following a run there came to.
 enum Lost {
   Quiet(String),
@@ -703,8 +707,9 @@ impl RunnerPlacement {
             runtime.block_on(self.emptied(github, sent, run.id));
 
             // One called off on GitHub says nothing about the repository.
-            if run.conclusion.as_deref() != Some("cancelled") {
-              let why = runtime.block_on(self.broke_early(github, sent, run.id));
+            if !cancelled(run.conclusion.as_deref()) {
+              let early = &RUNNERS.words.ended_early;
+              let why = runtime.block_on(self.failure(github, &sent.slug, run.id, early, None));
 
               self.rest(Some(&sent.slug), &why, RUNNERS.send.rest_seconds);
             }
@@ -736,28 +741,38 @@ impl RunnerPlacement {
     }
   }
 
-  // Why a run ended before its jobs reached their command: the failed step of its first failed job, with that
-  // job's log kept on this machine, or as much of it as GitHub gave.
-  async fn broke_early(&self, github: &Github, sent: &Sent, run: u64) -> String {
+  // Why a run failed, `what` saying how: the failed step of the job named, else of its first failed job, with
+  // that job's log kept on this machine, or as much of it as GitHub gave.
+  async fn failure(
+    &self,
+    github: &Github,
+    slug: &Slug,
+    run: u64,
+    what: &str,
+    named: Option<&str>,
+  ) -> String {
     let words = &RUNNERS.words;
-    let early = words.ended_early.as_str();
-    let jobs = match github.jobs(&sent.slug, run).await {
+    let jobs = match github.jobs(slug, run).await {
       Ok(jobs) => jobs,
       Err(fault) => {
-        return fill_marks(&words.jobs_unread, &[("why", early), ("error", &fault.to_string())]);
+        return fill_marks(&words.jobs_unread, &[("why", what), ("error", &fault.to_string())]);
       }
     };
     let failed = |conclusion: &Option<String>| conclusion.as_deref() == Some("failure");
-    let Some(job) = jobs.iter().find(|job| failed(&job.conclusion)) else {
-      return early.to_owned();
+    let Some(job) = jobs
+      .iter()
+      .find(|job| named.map_or_else(|| failed(&job.conclusion), |name| job.name == name))
+    else {
+      return what.to_owned();
     };
     let why = match job.steps.iter().find(|step| failed(&step.conclusion)) {
       Some(step) => {
-        fill_marks(&words.early_step, &[("why", early), ("step", &step.name), ("job", &job.name)])
+        fill_marks(&words.early_step, &[("why", what), ("step", &step.name), ("job", &job.name)])
       }
-      None => fill_marks(&words.early_job, &[("why", early), ("job", &job.name)]),
+      None if failed(&job.conclusion) => fill_marks(&words.early_job, &[("why", what), ("job", &job.name)]),
+      None => what.to_owned(),
     };
-    let log = match self.job_log(github, &sent.slug, job.id).await {
+    let log = match self.job_log(github, slug, job.id).await {
       Ok(log) => redacted(&log),
       Err(fault) => {
         return fill_marks(&words.log_unread, &[("why", &why), ("error", &fault.to_string())]);
@@ -766,8 +781,7 @@ impl RunnerPlacement {
     let why = errors_of(&log)
       .into_iter()
       .fold(why, |why, said| fill_marks(&words.early_said, &[("why", &why), ("said", said)]));
-    let record =
-      format!("run: {run}\nrepository: {}\njob: {}\nwhy: {why}\nlog:\n{log}", sent.slug, job.name);
+    let record = format!("run: {run}\nrepository: {slug}\njob: {}\nwhy: {why}\nlog:\n{log}", job.name);
 
     kept(&self.data_root, &why, &record)
   }
@@ -1008,9 +1022,9 @@ impl RunnerPlacement {
       Lost::Quiet(fill_marks(&RUNNERS.words.overdue, &[("seconds", &seconds)]))
     };
 
-    loop {
+    let conclusion = loop {
       match runtime.block_on(github.run(&sent.slug, run)) {
-        Ok(found) if found.status == "completed" => break,
+        Ok(found) if found.status == "completed" => break found.conclusion,
         Ok(_) | Err(Fault::Unreached(_)) => {}
         Err(fault) => {
           let _ = runtime.block_on(github.cancel(&sent.slug, run));
@@ -1032,9 +1046,9 @@ impl RunnerPlacement {
       }
 
       std::thread::sleep(self.look);
-    }
+    };
 
-    let judged = runtime.block_on(self.results(github, sent, run));
+    let judged = runtime.block_on(self.results(github, sent, run, conclusion.as_deref()));
 
     runtime.block_on(self.emptied(github, sent, run));
     judged
@@ -1078,6 +1092,7 @@ impl RunnerPlacement {
     github: &Github,
     sent: &Sent,
     run: u64,
+    conclusion: Option<&str>,
   ) -> Result<Vec<(JobResult, String)>, Lost> {
     let artifacts = github.artifacts(&sent.slug, run).await?;
     let commits: Vec<(String, String)> =
@@ -1086,8 +1101,19 @@ impl RunnerPlacement {
 
     for (index, job) in sent.plan.jobs.iter().enumerate() {
       let name = format!("result-{index}");
-      let partial = || Lost::Quiet(RUNNERS.words.incomplete.clone());
-      let artifact = artifacts.iter().find(|one| one.name == name).ok_or_else(partial)?;
+      let Some(artifact) = artifacts.iter().find(|one| one.name == name) else {
+        let incomplete = &RUNNERS.words.incomplete;
+
+        // One called off on GitHub says nothing about the repository.
+        if cancelled(conclusion) {
+          return Err(Lost::Quiet(incomplete.clone()));
+        }
+
+        let job = format!("bench {index}");
+        let why = self.failure(github, &sent.slug, run, incomplete, Some(&job)).await;
+
+        return Err(Lost::Rest(Some(sent.slug.clone()), why, RUNNERS.send.rest_seconds));
+      };
       let (result, said) = github.result(&sent.slug, artifact.id).await?;
 
       if result.lacks_program {

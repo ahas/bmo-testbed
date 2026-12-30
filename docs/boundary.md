@@ -1997,7 +1997,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   runner. A caller sending words of its own, a `suite --json`,
   a command naming an absolute path, its own checkout's among them, and a testbed running from no live release send nothing. The testbed's own `cargo test`
   and `suite` are split into shares by their past run time, within the free seats and eight; anything else is
-  one job. A job's exit code is trusted as one from this machine; a result that does not come back whole, or
+  one job. A run there ends successful whatever its jobs came to, so GitHub mails nobody of a failed check; what
+  passed and what failed is read from the jobs' results alone. A job's exit code is trusted as one from this
+  machine; a result that does not come back whole, or
   of other commits, share or testbed, runs the run again from its beginning without the runners. The
   artifacts of a run that has ended are removed once read, whatever they came to, and a cancelled job uploads
   none. Each push is recorded under the data root's `testbed/runners-pushed/`, held by its run's process until
@@ -2005,13 +2007,15 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   artifacts, cancelling a run still going for the next prune to clear, and dropping a record a day old. After GitHub
   refused (403, 429) or was not reached, a push failed or the jobs did not start in five minutes, the runners
   rest ten minutes; a repository whose runner lacks a program it needs rests a day, and one whose runner
-  could not run a job, or whose run ended before its jobs' commands without being cancelled, ten minutes. A
+  could not run a job, or whose run ended without being cancelled before its jobs' commands or without a job's
+  result, ten minutes. A
   plan's `programs` are the check steps' declared ones, the `[test] programs` of the declaration and those its
   setup lines run by name that this machine finds as files; of them the workflow installs `uv`
   alone. Where a job's result says its runner ran no command, what it said is kept in a log directly under the
   data root's `testbed/`, with the run, the repository, the job, the whole reason and the result; the rest's
   `why` and the line of the lost run give the reason, cut short, and the log's absolute path. Where a run ended
-  before its jobs' commands without being cancelled, `why` names the failed step of the first failed job, that
+  without being cancelled before its jobs' commands or without a job's result, `why` names the failed step of the
+  first failed job, or of the job whose result is missing, that
   job's log is read from GitHub and kept the same way with every secret shape taken out, and `why` adds its first
   error line, the line above it where that stands outside every group, and the log's path; where the jobs or the
   log were not had, `why` says so and the rest stands the same. Each rest sends

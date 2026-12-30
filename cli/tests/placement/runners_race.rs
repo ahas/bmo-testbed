@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use bmo_testbed_cli::placement::runners::{PUSHED_DIR, Pushed, Slug};
+use bmo_testbed_cli::placement::runners::{PUSHED_DIR, Pushed, Slug, resting};
 use bmo_testbed_core::turn::read_turn_times;
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
@@ -44,6 +44,21 @@ fn a_run_whose_results_do_not_come_back_whole_runs_once_more_here() {
 
   assert_eq!((ended, here), (None, 1));
   assert_eq!(stand.hub.asked.load(Ordering::SeqCst), 2);
+
+  let rests = resting(&stand.root);
+
+  assert_eq!(rests.len(), 1);
+  assert_eq!(rests[0].repository.as_deref(), Some("one/open"));
+  assert!(rests[0].why.contains("bench 0"), "{}", rests[0].why);
+}
+
+// "a claimed run called off on GitHub runs again here and rests nothing"
+#[test]
+fn a_claimed_run_called_off_without_a_result_rests_nothing() {
+  let stand = stand(Ways::Dropped);
+
+  assert_eq!(stand.run(|| stand.told()), (None, 1));
+  assert!(resting(&stand.root).is_empty());
 }
 
 // "a run on the test database is sent as any other: the step on the runner starts the server there"
