@@ -8,6 +8,8 @@ upstreams = ["bmo-text"]
 
 [test]
 languages = ["cargo"]
+# Longer than any wait a test makes on a condition, and under the silence limit.
+test_timeout_seconds = 480
 
 # The backup's tests make their own databases on the server, so no template is named.
 [test.database]
