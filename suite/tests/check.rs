@@ -7,6 +7,7 @@ use crate::stand::PATIENCE;
 use std::path::Path;
 use std::time::Duration;
 
+use bmo_testbed_core::ahead::AHEAD_VARIABLE;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -1864,6 +1865,11 @@ fn a_first_failure_is_logged_and_said_before_the_step_runs_once_more() {
           !words.iter().any(|word| word.contains(BACK_ON_VARIABLE) || word.contains(NEXT_VARIABLE)),
           "{words:?}"
         );
+
+        let mut marked = step.step.clone();
+
+        marked.env.push((AHEAD_VARIABLE.to_owned(), "1".to_owned()));
+        assert_eq!(step_words(&marked, "tests", Lane::Wide), words);
 
         let written = std::fs::read_to_string(&log).unwrap();
         let heard = said.borrow().join("\n");

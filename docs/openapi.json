@@ -2050,6 +2050,7 @@
     "step",
     "crate-tests",
     "status",
+    "ahead",
     "runs",
     "close-line",
     "close-queue",

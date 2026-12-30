@@ -66,6 +66,7 @@ pub fn testbed(dir: &Path, data: &Path, args: &[&str]) -> Command {
     .env_remove("BMO_TESTBED_PLACED_GAP_MS")
     .env_remove("BMO_TESTBED_FRONT")
     .env_remove("BMO_TESTBED_NEXT")
+    .env_remove("BMO_TESTBED_AHEAD")
     .env_remove("BMO_TESTBED_BACK_ON")
     .env_remove("BMO_TESTBED_PLACEMENT")
     .env_remove("BMO_TESTBED_PLACED")

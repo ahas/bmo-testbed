@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::ahead::AHEAD_VARIABLE;
 use bmo_testbed_core::declaration::{QuickCheck, Repository, Test, glob_matches};
 use bmo_testbed_core::file_runs::TimeReport;
 use bmo_testbed_core::languages::{LANGUAGES, TestProgress, failures_of_log, tally_of_log};
@@ -1867,7 +1868,7 @@ pub fn step_words(step: &CheckStep, name: &str, lane: Lane) -> Vec<String> {
   for (variable, value) in &step.env {
     match variable.as_str() {
       // The verb reads these off its own environment, and a placed testbed is handed neither as a word.
-      BACK_ON_VARIABLE | NEXT_VARIABLE => {}
+      AHEAD_VARIABLE | BACK_ON_VARIABLE | NEXT_VARIABLE => {}
       DATABASE_VARIABLE => words.push("--database".to_owned()),
       _ => words.push(format!("--env={variable}={value}")),
     }

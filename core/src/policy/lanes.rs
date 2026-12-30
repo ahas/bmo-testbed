@@ -45,6 +45,8 @@ pub struct Numbers {
   pub calm_seats: usize,
   pub hold_minutes: u64,
   pub settings_settle_seconds: u64,
+  pub ahead_minutes: u64,
+  pub ahead_keep_seconds: u64,
 }
 
 #[derive(Debug, Deserialize)]

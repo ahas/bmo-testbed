@@ -31,16 +31,19 @@ fn a_caller_keeps_its_place_in_the_line_on_the_placed_machine() {
   let ssh = dir.join("ssh");
 
   // A stand-in that, as `ssh` does, hands the far side none of the caller's variables but those its line sets.
-  let unhanded = SSH.replace("exec sh -c", "unset BMO_TESTBED_FRONT BMO_TESTBED_NEXT; exec sh -c");
+  let unhanded =
+    SSH.replace("exec sh -c", "unset BMO_TESTBED_FRONT BMO_TESTBED_NEXT BMO_TESTBED_AHEAD; exec sh -c");
 
   install(&unhanded, &ssh);
   settle(&dir, &ssh, "stand");
   checkout(&repo, "testbed = 0\n");
 
-  let probe =
-    r#"test "$BMO_TESTBED_FRONT" = 1 && exit 10; test "$BMO_TESTBED_NEXT" = 1 && exit 11; exit 12"#;
+  let probe = r#"test "$BMO_TESTBED_FRONT" = 1 && exit 10; test "$BMO_TESTBED_NEXT" = 1 && exit 11; test "$BMO_TESTBED_AHEAD" = 1 && exit 13; exit 12"#;
   let args = ["run", "--adapter", "plain", "--", "sh", "-c", probe];
   let in_place = |variable: Option<&str>| {
+    // A command known to be short stays on this machine, so each run is one never seen.
+    let _ = std::fs::remove_dir_all(dir.join("testbed/turn-runs"));
+
     let mut command = testbed(&repo, &dir, &args);
 
     command.env("HOME", &dir).env_remove("BMO_TESTBED_PLACEMENT");
@@ -59,6 +62,14 @@ fn a_caller_keeps_its_place_in_the_line_on_the_placed_machine() {
   assert_eq!(front.code, 10, "{}\n{}", front.out, front.err);
   assert_eq!(next.code, 11, "{}\n{}", next.out, next.err);
   assert_eq!(neither.code, 12, "{}\n{}", neither.out, neither.err);
+
+  let told = ran(testbed(&repo, &dir, &["ahead", "--checkout", "."]).env("HOME", &dir));
+
+  assert_eq!(told.code, 0, "{}\n{}", told.out, told.err);
+
+  let listed = in_place(None);
+
+  assert_eq!(listed.code, 13, "{}\n{}", listed.out, listed.err);
 }
 
 // "a run whose environment sets a variable its checkout's declaration names in `[runner] local_variables` is
@@ -779,7 +790,7 @@ fn racing(dir: &Path) -> (MachinePlacement, ReadyBench, PathBuf) {
       "exec sh -c",
       &format!(
         "unset BMO_TESTBED_HELD BMO_TESTBED_PLACED BMO_TESTBED_SCOPE BMO_TESTBED_FRONT BMO_TESTBED_NEXT \
-         BMO_TESTBED_TIMES BMO_TESTBED_GO BMO_TESTBED_TIED BMO_TESTBED_PLACED_GAP_MS \
+         BMO_TESTBED_AHEAD BMO_TESTBED_TIMES BMO_TESTBED_GO BMO_TESTBED_TIED BMO_TESTBED_PLACED_GAP_MS \
          CLAUDE_PID\n\
          export BMO_TESTBED_LOCK={0}/testbed.lock BMO_DATA_DIR={0} XDG_RUNTIME_DIR={0} BMO_TESTBED_SEATS=1 \
          BMO_TESTBED_SEAT_FREE_GB=0\nexec sh -c",

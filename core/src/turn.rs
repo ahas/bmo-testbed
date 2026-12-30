@@ -484,13 +484,20 @@ impl AwayWait {
   /// Stands the run of `command` from `checkout` in the lane's line, as waiting since `asked`.
   pub fn stand(env: &Env, lane: Lane, checkout: &str, command: &str, asked: i64) -> Self {
     let (front, next) = (stands_at_front(env), stands_next(env));
+    let mark = own_process_mark();
+    let stood = if front || next || mark.is_none() {
+      asked
+    } else {
+      crate::ahead::moment(env, checkout, asked, asked)
+    };
     let entry = TurnEntry {
       scope: scope_of(env),
       checkout: checkout.to_owned(),
       command: command.to_owned(),
-      asked,
+      asked: stood,
+      came: (stood != asked).then_some(asked),
       pid: i64::from(std::process::id()),
-      process_start: own_process_mark(),
+      process_start: mark,
       front,
       next,
       ..TurnEntry::default()
@@ -502,7 +509,7 @@ impl AwayWait {
     };
     let ticket = serde_json::to_string(&entry)
       .ok()
-      .and_then(|words| stand_apart(&away_lock_path(env, lane), rank, asked, &words));
+      .and_then(|words| stand_apart(&away_lock_path(env, lane), rank, stood, &words));
 
     Self {
       ticket,
@@ -1083,6 +1090,45 @@ pub fn take_lane_turn(ask: &TurnAsk<'_>) -> TestbedTurn {
   turn_until(ask, &Stop::default(), false, &Race::default())
 }
 
+// When a turn arrived, and as of when it stands in line.
+struct Stood {
+  arrived: i64,
+  asked: i64,
+  // What the checkout's kept place goes on from, which no head start moves.
+  kept: i64,
+  ran_before: f64,
+}
+
+impl Stood {
+  // Only an ordinary taker with a process mark stands as of another moment than it arrived: a ticket older
+  // than its process reads as a gone one's without the mark.
+  fn of(ask: &TurnAsk<'_>, places: Option<&Places>, marked: bool, ordinary: bool) -> Self {
+    // Read after the key and the place, which ask git, so the moment arrived is the moment the ticket is stood.
+    let arrived = now_ms();
+    let inherited = places
+      .filter(|_| marked && ask.invocation.as_ref().is_some_and(narrows_tests))
+      .and_then(|places| places.take(arrived));
+    let kept = inherited.map_or(arrived, |place| place.stood);
+    let asked = if ordinary && marked {
+      crate::ahead::moment(&ask.env, &ask.checkout, arrived, kept)
+    } else {
+      kept
+    };
+
+    Self {
+      arrived,
+      asked,
+      kept,
+      ran_before: inherited.map_or(0.0, |place| place.ran_seconds),
+    }
+  }
+
+  // The moment the ticket is stood as, where that is not the one it arrived at.
+  fn moved(&self) -> Option<i64> {
+    (self.asked != self.arrived).then_some(self.asked)
+  }
+}
+
 // The line a turn stands in.
 struct TurnLine {
   path: PathBuf,
@@ -1167,27 +1213,22 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   let line = TurnLine::of(env, path, asked_seats(), short, own_build);
   // A deployment's turn, a close's and one held for others neither keep a place nor take one.
   let places = (may_be_short && !next).then(|| Places::of(env, &ask.checkout)).flatten();
-  // Read after the key and the place, which ask git, so the moment arrived is the moment the ticket is stood.
-  let arrived = now_ms();
   let mark = own_process_mark();
-  let inherited = places
-    .as_ref()
-    .filter(|_| mark.is_some() && ask.invocation.as_ref().is_some_and(narrows_tests))
-    .and_then(|places| places.take(arrived));
-  // The place stood in; every wait and notice is counted from the arrival.
-  let asked = inherited.map_or(arrived, |place| place.stood);
+  // Every wait and notice is counted from the arrival.
+  let stood = Stood::of(ask, places.as_ref(), mark.is_some(), !front && !next);
+  let arrived = stood.arrived;
   let entry = TurnEntry {
     scope: scope_of(env),
     checkout: ask.checkout.clone(),
     command: ask.command.clone(),
-    asked,
+    asked: stood.asked,
     pid: me,
     process_start: mark,
     front,
     next,
     short,
     expected_bytes: expected.and_then(|expected| expected.expected_bytes),
-    came: inherited.map(|_| arrived),
+    came: stood.moved().map(|_| arrived),
     stays: race.stays(),
     ..TurnEntry::default()
   };
@@ -1314,7 +1355,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
           Rank::Ordinary
         },
         poll: ask.poll,
-        stood: inherited.map(|place| place.stood),
+        stood: stood.moved(),
         ..LockWait::default()
       },
       seats: line.asked.then_some(&asked_seats),
@@ -1398,8 +1439,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
       timing: key
         .as_ref()
         .map(|key| Box::new(Timing::start(TurnRuns::keyed(key), waited_seconds, short, &ask.checkout))),
-      _place: places
-        .map(|places| Chain::start(places, asked, inherited.map_or(0.0, |place| place.ran_seconds))),
+      _place: places.map(|places| Chain::start(places, stood.kept, stood.ran_before)),
       measuring: Measuring::start(records),
       seat: if short {
         let limit = env

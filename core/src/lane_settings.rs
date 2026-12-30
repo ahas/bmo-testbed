@@ -85,6 +85,8 @@ pub struct LaneSettings {
   pub loaded_percent: Option<u64>,
   /// How long a run may hold a seat before a run waiting for one ends it, in minutes; 0 for never.
   pub hold_minutes: Option<u64>,
+  /// How many minutes before it was asked a run told to go ahead stands in line.
+  pub ahead_minutes: Option<u64>,
 }
 
 impl LaneSettings {
@@ -134,6 +136,13 @@ impl LaneSettings {
   /// The share at or above which the machine is loaded.
   pub fn loaded_percent(&self) -> u64 {
     self.loaded_percent.unwrap_or(LANES.numbers.loaded_percent)
+  }
+
+  /// The head start of a run told to go ahead, in milliseconds.
+  pub fn ahead_ms(&self) -> i64 {
+    let minutes = self.ahead_minutes.unwrap_or(LANES.numbers.ahead_minutes);
+
+    i64::try_from(minutes.saturating_mul(60_000)).unwrap_or(i64::MAX)
   }
 
   /// How long a run may hold a seat, in milliseconds; none for never.

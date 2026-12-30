@@ -165,6 +165,7 @@ flowchart TD
     silence grace, and says so naming it: a run whose caller is long gone, or whose command hangs where silence
     does not reach it, never keeps the line waiting. A wide lane's waiter ends so a short command past its time
     too. None by default.
+  - `ahead_minutes`: the head start of a run from a checkout others wait for (「The turn」); 0 for none.
 - **The number of seats is followed while a run waits:** a run waiting for the wide lane asks it
   anew at every look, so a raised number lets the waiting runs in, in their order, and a lowered one leaves every
   running one to its end and holds those that start from then on to it.
@@ -199,6 +200,12 @@ flowchart TD
   as of that first moment, so it goes ahead of what asked since; one such caller alone takes it. Its wait and
   its notices are counted from when it really asked. A deployment's turn, a close's and a turn held for others
   neither leave a place nor take one.
+- **A checkout others wait for is given a head start.** `bmo-testbed ahead` names the checkouts, and an ordinary
+  run from one of them stands as if asked `ahead_minutes` of `[numbers]` in the lane policy, twenty, earlier:
+  it goes ahead of what asked since then and stays behind what has waited longer, so nothing is passed for
+  ever. A deployment's turn and a close's stand as they do without it, a run already in line keeps where it
+  stands, and waits are counted from when a run really asked. A run sent to another machine takes the mark
+  `BMO_TESTBED_AHEAD` with it.
 - **Each waiter's ticket says who it is:** the caller's opaque scope where `BMO_TESTBED_SCOPE` names
   one, its checkout, the command, its process and when it asked.
 - **A ticket stands and moves in one step each.** Its words are written beside the queue and renamed in, so

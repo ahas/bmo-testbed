@@ -45,6 +45,8 @@ pub enum Verb {
   Step(StepArgs),
   CrateTests(CrateTestsArgs),
   Status(StatusArgs),
+  /// The checkouts whose runs go ahead in line, the whole list replaced (docs/boundary.md, 「`ahead`」).
+  Ahead(AheadArgs),
   Runs(RunsArgs),
   CloseLine(CloseLineArgs),
   CloseQueue(CloseLineArgs),
@@ -908,6 +910,13 @@ pub enum TestWord {
   DeleteLog(DeleteLogArgs),
   Template(TemplateArgs),
   Full(FullArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct AheadArgs {
+  /// A checkout whose runs go ahead; none empties the list.
+  #[arg(long = "checkout", value_name = "path")]
+  pub checkouts: Vec<PathBuf>,
 }
 
 #[derive(Debug, Args)]

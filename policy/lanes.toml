@@ -84,6 +84,11 @@ hold_minutes = 0
 # How long a lane settings file once read has to stand blank or gone before the policy's numbers take over, so a
 # file caught in the middle of being written over changes nothing.
 settings_settle_seconds = 2
+# How many minutes before it was asked a run of a checkout told to go ahead stands in line, so what has waited
+# longer than that still comes first; 0 for no head start (docs/testbed.md, 「The turn」). And for how long a list
+# once told counts, so a teller gone silent leaves nobody ahead.
+ahead_minutes = 20
+ahead_keep_seconds = 300
 
 # A command on the placed machine whose connection is refused or breaks is tried again after each of these
 # pauses, six tries in all; one connection is given `connect_seconds` to come up; the whole question whether the

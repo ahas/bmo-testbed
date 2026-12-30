@@ -10,6 +10,7 @@ use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::ahead::tell;
 use bmo_testbed_core::events::EVENT_HOOK_VARIABLE;
 use bmo_testbed_core::file_runs::{FileRecords, FileSeconds};
 use bmo_testbed_core::memory_gate::PeakRecord;
@@ -26,11 +27,11 @@ use bmo_testbed_core::queue::{
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  AwayWait, Env, FRONT_VARIABLE, GO_VARIABLE, HELD_VARIABLE, Lane, OVERRUN_VARIABLE, PlaceReason,
-  PlaceWait, Race, SEAT_FREE_VARIABLE, SEATS_VARIABLE, Seats, Side, TestbedTurn, TurnAsk, TurnEntry,
-  WaitReason, away_lock_path, front_seat_path, lane_seats_held, lane_width, lock_path, over_lock_path,
-  own_lock_path, read_lane, read_queue, seat_paths, short_lock_path, take_lane_turn, take_turn,
-  take_turn_moving, take_turn_until,
+  AwayWait, Env, FRONT_VARIABLE, GO_VARIABLE, HELD_VARIABLE, Lane, NEXT_VARIABLE, OVERRUN_VARIABLE,
+  PlaceReason, PlaceWait, Race, SEAT_FREE_VARIABLE, SEATS_VARIABLE, Seats, Side, TestbedTurn, TurnAsk,
+  TurnEntry, WaitReason, away_lock_path, front_seat_path, lane_seats_held, lane_width, lock_path,
+  over_lock_path, own_lock_path, read_lane, read_queue, seat_paths, short_lock_path, take_lane_turn,
+  take_turn, take_turn_moving, take_turn_until,
 };
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
@@ -1234,6 +1235,97 @@ fn a_test_takes_its_checkout_s_place_and_goes_ahead_of_what_asked_since_one_alon
   drop(first);
   drop(later.join().unwrap());
   drop(second.join().unwrap());
+}
+
+// The waiting tickets of the line at `lock` as their entries, in the order they stand.
+fn waiting_entries(lock: &Path) -> Vec<TurnEntry> {
+  queue_tickets(lock)
+    .iter()
+    .filter(|ticket| !ticket.seated)
+    .map(|ticket| serde_json::from_str(&ticket.holder).unwrap())
+    .collect()
+}
+
+#[test]
+fn a_run_told_to_go_ahead_passes_what_asked_lately_but_not_what_has_waited_longer() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let env = machine(&lock, 1);
+  let checkout = repository(dir.path());
+  let other = dir.path().to_string_lossy().into_owned();
+  let holder = take_turn(&of_command(&lock, env.clone(), &other, "holder"));
+  // Longer ago than the head start, as a run waiting that long stands.
+  let long_ago = now_ms() - i64::try_from(LANES.numbers.ahead_minutes + 1).unwrap() * 60_000;
+  let old = TurnEntry {
+    command: "old".to_owned(),
+    ..entry_on(i64::from(std::process::id()), long_ago, own_process_mark())
+  };
+
+  stand_ticket(&lock, long_ago, 1, old.pid, &entry_words(&old));
+
+  let later = command_aside(&lock, &env, &other, "later");
+
+  until("the later command's ticket", || waiting_entries(&lock).len() == 2);
+  tell(&env, &[PathBuf::from(&checkout)], now_ms()).unwrap();
+
+  let listed = command_aside(&lock, &env, &checkout, "listed");
+
+  until("the listed command's ticket", || waiting_entries(&lock).len() == 3);
+
+  let waiting = waiting_entries(&lock);
+  let order: Vec<&str> = waiting.iter().map(|one| one.command.as_str()).collect();
+
+  assert_eq!(order, ["old", "listed", "later"]);
+  assert!(
+    waiting[1].came.is_some_and(|came| came > waiting[1].asked),
+    "it says when it really came"
+  );
+
+  let mut next = env.clone();
+
+  next.insert(NEXT_VARIABLE.to_owned(), "1".to_owned());
+
+  let next = command_aside(&lock, &next, &checkout, "next");
+
+  until("the next command's ticket", || waiting_entries(&lock).len() == 4);
+  assert_eq!(waiting_entries(&lock)[0].command, "next");
+  assert_eq!(waiting_entries(&lock)[0].came, None, "a close keeps the moment it asked");
+
+  let asked = now_ms();
+  let away = AwayWait::stand(&env, Lane::Wide, &checkout, "away", asked);
+  let stood = &waiting_entries(&away_lock_path(&env, Lane::Wide))[0];
+
+  assert!(stood.asked < asked && stood.came == Some(asked), "a wait for another machine too");
+
+  drop(away);
+  std::fs::remove_dir_all(lock.with_extension("lock.queue")).unwrap();
+  drop(holder);
+
+  for waiter in [later, listed, next] {
+    drop(waiter.join().unwrap());
+  }
+}
+
+#[test]
+fn a_head_start_is_not_kept_as_the_checkout_s_place() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let env = machine(&lock, 1);
+  let checkout = repository(dir.path());
+
+  std::fs::write(Path::new(&checkout).join("one.test.ts"), "").unwrap();
+  tell(&env, &[PathBuf::from(&checkout)], now_ms()).unwrap();
+
+  let before = now_ms();
+
+  drop(take_turn(&of_files(&lock, &env, &checkout, &["one.test.ts"])));
+
+  let place = Places::of(&env, &checkout)
+    .unwrap()
+    .take(now_ms())
+    .expect("a short test keeps its place");
+
+  assert!(place.stood >= before);
 }
 
 #[test]

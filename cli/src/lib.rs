@@ -60,6 +60,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::ahead;
 use bmo_testbed_core::close_line::close_line_path;
 use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::fence::LiveFence;
@@ -95,8 +96,8 @@ use crate::placement::{
 };
 use crate::recorded::{Recorded, command_run};
 use crate::words::{
-  CargoArgs, CargoWord, ClassifyArgs, CountArgs, CrateTestsWord, DeleteLogArgs, DeployArgs, DeployWord,
-  LogArgs, PlacedArgs, RunArgs, TestArgs, TestWord, Verb,
+  AheadArgs, CargoArgs, CargoWord, ClassifyArgs, CountArgs, CrateTestsWord, DeleteLogArgs, DeployArgs,
+  DeployWord, LogArgs, PlacedArgs, RunArgs, TestArgs, TestWord, Verb,
 };
 
 /// The placement a run started in a directory asks: kept here where its environment sets a variable the
@@ -674,6 +675,16 @@ pub fn openapi_document() -> String {
   bmo_testbed_plugin::openapi_json(&verbs)
 }
 
+fn run_ahead(args: &AheadArgs) -> u8 {
+  match ahead::tell(&process_env(), &args.checkouts, now_ms()) {
+    Ok(()) => 0,
+    Err(why) => {
+      eprintln!("{why}");
+      REFUSED_EXIT_CODE
+    }
+  }
+}
+
 fn run_count(args: CountArgs) -> u8 {
   suite::count(&args, &std::env::current_dir().unwrap_or_default()).print()
 }
@@ -812,6 +823,7 @@ fn answered(args: impl IntoIterator<Item = OsString>) -> u8 {
       }
     }
     Verb::Status(args) => status(args.json),
+    Verb::Ahead(args) => run_ahead(&args),
     Verb::Runs(args) => runs::runs(&args).print(),
     Verb::CloseLine(args) => close_line::close_line(&args),
     Verb::CloseQueue(args) => close_line::close_queue(&args),

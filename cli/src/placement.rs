@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+use bmo_testbed_core::ahead::{AHEAD_VARIABLE, stands_ahead};
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::missing::MACHINE_VARIABLE;
@@ -1035,11 +1036,16 @@ impl MachinePlacement {
   fn placed_line(&self, bench: &ReadyBench, words: &[String], setup: bool, go: bool) -> String {
     let env = process_env();
     // The caller's place in the line goes with it, so a deployment stands at the front there as it does here.
-    let place = [(FRONT_VARIABLE, stands_at_front(&env)), (NEXT_VARIABLE, stands_next(&env))]
-      .into_iter()
-      .filter(|(_, stands)| *stands)
-      .map(|(name, _)| format!("{name}=1 "))
-      .collect::<String>();
+    let ahead = std::env::current_dir().is_ok_and(|dir| stands_ahead(&env, &dir));
+    let place = [
+      (FRONT_VARIABLE, stands_at_front(&env)),
+      (NEXT_VARIABLE, stands_next(&env)),
+      (AHEAD_VARIABLE, ahead),
+    ]
+    .into_iter()
+    .filter(|(_, stands)| *stands)
+    .map(|(name, _)| format!("{name}=1 "))
+    .collect::<String>();
     // Tied: the standard input this side holds open while it waits ends with this process, and whatever runs
     // there with it, so a caller ended here leaves nothing running there.
     // This machine keeps its own name.

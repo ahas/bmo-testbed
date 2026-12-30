@@ -250,7 +250,7 @@ bmo-testbed step --name <name> --dir <dir> [--narrow] [--retry-out-of-memory] [-
   its exit code too, and it ends by the signal that ended the command where one did. Its wait for a turn and
   its run are written into the file `BMO_TESTBED_TIMES` names.
 - While it waits it may move to a placed machine as a `run` does, and runs there as this verb on the same
-  words. A `--env` never carries `BMO_TESTBED_BACK_ON` or `BMO_TESTBED_NEXT`, which the verb reads off its own
+  words. A `--env` never carries `BMO_TESTBED_BACK_ON`, `BMO_TESTBED_NEXT` or `BMO_TESTBED_AHEAD`, which the verb reads off its own
   environment. Its wait and run are then those a moved run has (「The environment」, `BMO_TESTBED_TIMES`).
   **`--database` hands the command the address of the suite's database server of the machine it runs on,**
   started there first, as `BMO_TEST_POSTGRES`; an address is never among the words. Where that server
@@ -384,6 +384,18 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow] [--built <che
   takes none it prints one line saying why and ends on the code of that reason: 1 where every seat is held or
   waited for, 3 where the machine is loaded past its share. With `--narrow`, the same of the narrow lane. Every
   machine a placement order names is asked this, of the run's lane, before the run goes (「Placement」).
+
+### `ahead`
+
+```
+bmo-testbed ahead [--checkout <path>…]
+```
+
+- The checkouts whose runs go ahead in line (`docs/testbed.md`, 「The turn」). Each call replaces the whole
+  list, and one naming no checkout empties it. A run from a folder under a listed checkout is one of its runs.
+- The list is kept under the data root with the moment it was told, and counts for `ahead_keep_seconds` of
+  `[numbers]` in the lane policy, 300.
+- Exits 0; 2 where the list cannot be written.
 
 ### `runs`
 
@@ -1461,7 +1473,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_ALLOW_UNSIGNED_ARTIFACTS` | `deploy --artifact` | Set to `1`, an artifact whose manifest carries no signature is deployed; any other value or none refuses it |
 | `HOME` | the acts that read a place under the home | The account's home. Read only where a place stands under it, each refusing on a line naming it where it is unset or empty: a declared, registry or nightly set path beginning `~/`, the data root where `BMO_DATA_DIR` names none, a placed machine's benches, the supervisor's unit directory where `XDG_CONFIG_HOME` names none and its units' `%h`, a deployment's unit directory likewise, the data backup, `pack`'s cache, `install` and `upgrade`. The toolchain's home is the password database's, and `HOME`'s where it names none; a process that finds neither stops on the line naming `HOME`. Where neither it nor `BMO_DATA_DIR` names a data root, the binary and the hosted deploy tool refuse to start, naming both |
 | `BMO_NAMES_LIST` | the `names` quick check | A TOML file of the names no file of a checkout may hold (`docs/checks.md`, 「The quick checks」); unset, the check passes and says the names were not checked |
-| `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs, the record, the commands' memory peaks, each test file's kept runs under `file-runs/` and the time reports being written under `reports/`, the place each checkout keeps in line under `places/`, the consumer check's passes and what stays broken of the compile cache under `testbed/`, locks under `locks/`, the data backup's, the dedupe's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
+| `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs, the record, the commands' memory peaks, each test file's kept runs under `file-runs/` and the time reports being written under `reports/`, the place each checkout keeps in line under `places/`, the list `ahead` keeps, the consumer check's passes and what stays broken of the compile cache under `testbed/`, locks under `locks/`, the data backup's, the dedupe's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
 | `TMPDIR` | the turn | Where the lane locks stand, inside a test run the folder `BMO_TESTBED_TMPDIR` names. Default `/tmp`. A test run is handed its scratch folder here |
 | `BMO_TESTBED_SCRATCH` | every test run, the preloaded library | Set for a test run: its scratch folder, whose files are not synced; a testbed under it uses the same folder (`docs/testbed.md`, 「Test scratch」) |
 | `BMO_TESTBED_TMPDIR` | the turn, the compile cache | Set for a test run: the machine's own temporary folder |
@@ -1472,6 +1484,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_HELD` | the turn | Set by a holder for its children: its process number. A command finding it holding a seat of either lane, or a short command's, past its time or not, runs at once: in the holder's seats of its lane, else as one seat of its own lane |
 | `BMO_TESTBED_FRONT` | the turn | `1` stands the caller at the front, unless it is inside a harness's call |
 | `BMO_TESTBED_NEXT` | the turn | `1` stands the caller next after the front |
+| `BMO_TESTBED_AHEAD` | the turn | `1` says the run goes ahead in line, as one from a checkout `ahead` lists does. A run sent to another machine is handed it there |
 | `BMO_TESTBED_BACK_ON` | the placement | The machine a second run of a failed step goes back to (「Placement」): a placed machine's name, or `local`. Set by the change check on that run alone, with `BMO_TESTBED_NEXT` |
 | `BMO_TESTBED_DRILL_FULL_MINUTES` | `backup drill` | The minutes a full computer may hold one drill, over the backup policy's; anything that is not a whole number means the policy's |
 | `BMO_TESTBED_OVERRUN_SECONDS` | the turn | The seconds of its turn after which a short command leaves its short command's seat, over the lane policy's; anything that is not a whole number means the policy's |
