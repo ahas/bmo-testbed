@@ -14,6 +14,7 @@ use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::machine_hook::machine_hook;
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::missing::missing_lines;
+use bmo_testbed_core::policy::artifacts::ARTIFACTS;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
 use bmo_testbed_core::policy::fill_marks;
@@ -25,6 +26,7 @@ use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, FRONT_VARIABLE, Lane, NOT_RUN_EXIT_CODE, harness_pid, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::again::{AskAgain, Asked, judged};
+use bmo_testbed_deploy::artifact_deploy::checked;
 use bmo_testbed_deploy::console::{LayerPin, LayerRelease, PinnedLayer};
 use bmo_testbed_deploy::deployment::{
   BuildAsk, DEPENDENTS_STEP, DeployAsk, DeployPlaces, Gate, GateAsk, GateFault, GateFooting, GateOutcome,
@@ -1063,6 +1065,10 @@ pub fn deploy(args: &DeployFlags) -> u8 {
   let env = process_env();
 
   if let Some(archive) = &args.artifact {
+    if args.verify {
+      return verify_artifact(archive, &env);
+    }
+
     return from_artifact(archive, args, &env);
   }
 
@@ -1557,6 +1563,17 @@ pub fn backups() -> u8 {
   });
 
   1
+}
+
+// `deploy --artifact --verify`: the deployment's own check of the artifact and nothing after it.
+fn verify_artifact(archive: &Path, env: &Env) -> u8 {
+  match checked(archive, &ARTIFACTS.signing, env) {
+    Ok(_) => {
+      println!("{}", fill_marks(&ARTIFACTS.said.verified, &[("file", &archive.display().to_string())]));
+      0
+    }
+    Err(why) => refused(&why),
+  }
 }
 
 // A deployment from an artifact (docs/artifacts.md, 「A deployment from an artifact」): no checkout is read, and the

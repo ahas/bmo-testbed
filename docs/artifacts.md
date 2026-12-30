@@ -19,6 +19,7 @@
 ```
 bmo-testbed pack [--commit <sha>] [--out <dir>]
 bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
+bmo-testbed deploy --artifact <file> --verify
 ```
 
 - **`pack`** builds the repository at the commit, `HEAD` where none is named, into a release as a
@@ -27,6 +28,8 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
   under `--out`, the current directory where none is named. The manifest it writes carries no signature, which
   a deployment from an artifact refuses unless the machine's settings allow unsigned artifacts.
 - **`deploy --artifact`** puts the release an artifact holds live, as 「A deployment from an artifact」 states.
+- **`deploy --artifact --verify`** checks the artifact as that deployment would before it lays anything, and changes
+  nothing. It reads no declaration the artifact carries, so an older testbed can check a newer release.
 
 ## The declaration
 
@@ -129,6 +132,9 @@ One JSON object beside the artifact:
   the guided install says it, a check or a cross and the next thing to do. The testbed moves first, deployed by the
   binary its new artifact carries, since an older testbed cannot read a declaration a newer one writes; an upgrade
   that meets a declaration its testbed cannot read stops there, naming it, rather than leaving that repository behind.
+  A fetched testbed is unpacked and run only once the package's own testbed has checked its artifact
+  (`deploy --artifact --verify`). A refused one is left unrun, the person is told to update the `bmo` package and
+  run `/usr/bin/bmo upgrade`, and the upgrade goes on with the testbed standing.
   A testbed the install holds (`docs/install.md`, 「Holding a repository」) is not moved first, and the upgrade runs
   through it.
 - **`bmo install` before BMO stands is the guided install;** once the account holds BMO, `/usr/bin/bmo` hands every

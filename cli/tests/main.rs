@@ -22,6 +22,7 @@ mod notice;
 mod nouns;
 mod own;
 mod pack;
+mod package_upgrade;
 mod passed;
 mod placement;
 mod plugin;

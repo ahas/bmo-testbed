@@ -1001,6 +1001,7 @@ bmo-testbed deploy history [--repository <name>] [--limit <n>]
 bmo-testbed deploy history set|remove [<anything>…]
 bmo-testbed deploy remove [--yes]
 bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run] [--urgent <why> [--by <who>]] [--no-settings]
+bmo-testbed deploy --artifact <file> --verify
 ```
 
 - Puts the commit live (`docs/deploy.md`). `--message` is the reason the deploy is made, written into
@@ -1047,7 +1048,8 @@ bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run] [--urgent <wh
 - `deploy --artifact` puts the release an artifact holds live, as `docs/artifacts.md` 「A deployment from an
   artifact」 states: its digest, signature and floor checked first, then, once its deploy root's turn comes, which
   it waits for with no bound, the deployment from the release onward, with no fetch, gate or build. It exits 0 where the release went live, 1 where it failed or was rolled back, and 2 where
-  it refuses the artifact, with nothing changed.
+  it refuses the artifact, with nothing changed. With `--verify` it checks the artifact's digest, signature and
+  floor alone and changes nothing: it exits 0 where they hold and 2, saying why, where they do not.
 - `deploy urgent` makes a deployment that waits, on a hold or for its turn, wait on no hold, by its unit, with
   every one ahead of it for its repository's turn. It prints one line naming the unit, who and why, and exits
   0. It refuses with 2 a harness's shell, a name that is no deployment unit, a unit that is not running and one

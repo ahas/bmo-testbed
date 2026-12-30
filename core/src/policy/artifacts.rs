@@ -83,6 +83,7 @@ pub struct Said {
   pub rolled_back: String,
   pub live: String,
   pub planned: String,
+  pub verified: String,
 }
 
 super::part!(pub ARTIFACTS: Artifacts = "artifacts.toml");

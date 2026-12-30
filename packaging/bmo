@@ -32,11 +32,17 @@ if [ "${1:-}" = "upgrade" ]; then
       file="$(jq -r .file "$work/manifest.json")"
       fetch "$file" "$work/$file"
       cp "$work/manifest.json" "$work/${file%.tar.zst}.json"
-      mkdir -p "$work/new"
-      tar --zstd -xf "$work/$file" -C "$work/new"
-      "$work/new/bin/bmo-testbed" deploy --artifact "$work/$file" --message "bmo upgrade: the testbed first" > /dev/null 2>&1 ||
-        echo "  ✗ the testbed's own new release did not go live; the upgrade goes on with the one standing" >&2
-      testbed="$HOME/.local/bin/bmo-testbed"
+      # The package's own testbed checks the fetched one before any of it is unpacked or run.
+      if why="$(/usr/lib/bmo/bmo-testbed deploy --artifact "$work/$file" --verify 2>&1)"; then
+        mkdir -p "$work/new"
+        tar --zstd -xf "$work/$file" -C "$work/new"
+        "$work/new/bin/bmo-testbed" deploy --artifact "$work/$file" --message "bmo upgrade: the testbed first" > /dev/null 2>&1 ||
+          echo "  ✗ the testbed's own new release did not go live; the upgrade goes on with the one standing" >&2
+        testbed="$HOME/.local/bin/bmo-testbed"
+      else
+        printf '  ✗ the fetched testbed was refused and not run: %s\n' "$why" >&2
+        echo "    → run  sudo apt update && sudo apt install bmo  and then  /usr/bin/bmo upgrade" >&2
+      fi
     fi
   fi
   rm -rf "$work"

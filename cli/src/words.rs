@@ -184,6 +184,9 @@ pub struct DeployFlags {
     conflicts_with_all = ["commit", "no_check", "before_start", "force_live", "local_commit", "first"]
   )]
   pub artifact: Option<std::path::PathBuf>,
+  /// Check the artifact as a deployment of it would and change nothing.
+  #[arg(long, requires = "artifact")]
+  pub verify: bool,
 }
 
 /// `deploy first` and `deploy urgent`: a deployment named by its unit, raised to first in the deployment line or
