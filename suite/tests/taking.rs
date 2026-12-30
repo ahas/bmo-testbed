@@ -128,7 +128,15 @@ fn a_build_holding_a_profile_keeps_it_and_nothing_is_deleted_under_a_lock() {
   let _build = try_flock(&building_lock).unwrap();
   let deleted = Cell::new(0);
   let delete_unlocked = |path: &Path| {
-    assert!(try_flock(&idle_lock).is_some(), "deleted while the build lock was held");
+    // A child another test's thread forks holds this process's lock files until it execs, so the lock is
+    // waited for, with a bound.
+    let began = Instant::now();
+
+    while try_flock(&idle_lock).is_none() {
+      assert!(began.elapsed() < Duration::from_secs(5), "deleted while the build lock was held");
+      std::thread::sleep(Duration::from_millis(5));
+    }
+
     deleted.set(deleted.get() + 1);
     delete(path);
   };

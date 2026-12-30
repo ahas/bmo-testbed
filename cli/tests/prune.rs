@@ -664,7 +664,8 @@ fn a_timed_prune_that_is_not_due_still_takes_superseded_sessions_unless_it_only_
 
   let (said, waits) = run(&["--when-due"]);
 
-  assert_eq!((said.len(), waits.is_some()), (1, true));
+  // What went, then what the removal left and how long it held a build lock.
+  assert_eq!((said.len(), waits.is_some()), (3, true));
   assert!(!krate.join("s-1-r-svh").exists() && krate.join("s-2-r-svh").exists());
 }
 

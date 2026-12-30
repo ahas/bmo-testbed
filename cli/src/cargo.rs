@@ -460,7 +460,6 @@ fn prune_shared(
     remove: !args.dry_run,
   });
   let reading = if args.dry_run { Reading::ToCount } else { Reading::ToTake };
-  let held = directory_bytes(root);
   let planned = if args.all {
     plan_clear(root)
   } else {
@@ -472,6 +471,8 @@ fn prune_shared(
   // What the enforcement of the ceiling may remove is read before the plan is carried out, and is read at all
   // where the directory stands over its ceiling before that.
   let enforcing = (!args.all).then(|| {
+    // Read beside the free space, since builds write while the plan is made.
+    let held = directory_bytes(root);
     let ceiling = Ceiling::of(setting, held, free_of(root), floor);
 
     CeilingPlan::of(root, &planned.paths(), ceiling, held, now, &passed_lately(now), reading)
@@ -777,6 +778,12 @@ fn trim_incremental(args: &PruneArgs, root: &Path, deployments: &Deployments, no
   }
   .run(&mut taker);
   let mut lines = Vec::new();
+  // Said only where this pass took a build lock or left something.
+  let left = if !args.dry_run && (!taker.longest_hold().is_zero() || taker.used() > 0) {
+    said_of_taking(&taker)
+  } else {
+    Vec::new()
+  };
 
   if trimmed.superseded > 0 {
     lines.push(fill_marks(
@@ -802,6 +809,7 @@ fn trim_incremental(args: &PruneArgs, root: &Path, deployments: &Deployments, no
     ));
   }
 
+  lines.extend(left);
   lines
 }
 

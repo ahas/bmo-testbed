@@ -1075,3 +1075,22 @@ fn a_projects_own_target_is_a_stray_unless_its_checkout_releases_or_runs() {
 
   assert!(!own_target.exists());
 }
+
+#[test]
+fn a_unit_read_after_the_plan_stays_and_one_left_alone_goes() {
+  let scratch = tempfile::tempdir().unwrap();
+  let now = now();
+  let old = now - (PRUNE.older_than_days + 1) * DAY_MS;
+  let root = scratch.path().join("build");
+  let profile = root.join("debug");
+  let read = unit(&profile, 1, "read", old, &[]);
+  let alone = unit(&profile, 2, "alone", old, &[]);
+  let plan = plan_prune(&root, now);
+
+  std::fs::read(library(&profile, &read)).unwrap();
+
+  let went = apply(&root, &plan);
+
+  assert_eq!(went.units.iter().map(|unit| &unit.hash).collect::<Vec<_>>(), [&alone.hash]);
+  assert!(library(&profile, &read).exists() && !library(&profile, &alone).exists());
+}
