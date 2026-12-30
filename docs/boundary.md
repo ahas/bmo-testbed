@@ -1751,7 +1751,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   machine」), the `placed` verb's `--dir` and the endpoint's `directory` naming it.
 - **A Cargo command or a `step` naming what only this machine holds is never placed.** Its absolute paths may
   name the top of the checkout it runs from, by any spelling that leads there, and what stands below it: the
-  command goes, and each such path is written there as the bench's own (「`placed`」). It stays here where a word
+  command goes, and each such path is written there as the bench's own (「`placed`」). A step running the testbed
+  itself by its path goes too, sent as `bmo-testbed`, which each machine finds as its own. It stays here where a word
   holds any other absolute path but a device's under `/dev/`, a path under this machine's home, a path that
   leaves the checkout through `..` after its top, or a file below the top that git ignores, and where the line
   of its `sh -c` does not read. A relative path is not judged. A `run` is not held by the paths it names; those

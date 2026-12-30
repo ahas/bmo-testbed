@@ -693,7 +693,8 @@ impl RunnerPlacement {
       }
 
       match ended_by(let_go.clone(), || self.send_commits(ask, race, &runtime)) {
-        _ if race.side().is_some() => return None,
+        // A run already pushed goes on to be called off.
+        Err(_) if race.side().is_some() => return None,
         Ok(Some(sent)) => break sent,
         Ok(None) => return None,
         Err(Unsent::Full) => std::thread::sleep(self.look),

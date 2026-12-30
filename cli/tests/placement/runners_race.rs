@@ -1,6 +1,7 @@
 //! A run waiting here and sent to the runners is taken once, by one side.
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
@@ -82,4 +83,16 @@ fn a_run_that_skipped_its_command_leaves_the_run_waiting_here() {
 
   assert_eq!(stand.run(|| stand.told()), (None, 1));
   assert_eq!(stand.hub.removed.load(Ordering::SeqCst), 0);
+}
+
+// "no path of this machine reaches the push: a command naming its checkout stays here"
+#[test]
+fn a_command_naming_its_checkout_is_never_pushed() {
+  let stand = stand(Ways::Ends(0));
+  let named = format!("cat {}/Cargo.lock", stand.work.display());
+  // Long enough for a run that may go to be pushed and asked about.
+  let heard = || stand.told_within(Duration::from_millis(500));
+
+  assert_eq!(stand.run_of(&["sh", "-c", &named], heard), (None, 1));
+  assert_eq!((stand.hub.asked.load(Ordering::SeqCst), stand.bench()), (0, String::new()));
 }

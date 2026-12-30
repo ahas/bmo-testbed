@@ -945,6 +945,23 @@ fn a_command_naming_a_path_inside_its_checkout_goes_and_one_naming_a_path_outsid
   );
 }
 
+// A change check's Cargo steps run this testbed by its own path, which the other machine reads as its own.
+#[test]
+fn a_step_running_this_testbed_by_its_path_goes() {
+  let far = far_apart("printf '%s\\n' \"$*\" >> \"$BMO_DATA_DIR/lines\"");
+  let both = Both::new(["machine-2", &LANES.placed.here], &far);
+  let own = env!("CARGO_BIN_EXE_bmo-testbed");
+  let done = ran(
+    testbed(&both.repo, &both.dir, &["step", "--name=a-step", "--dir=.", "--", own, "--help"])
+      .env("HOME", &both.dir),
+  );
+  let lines = std::fs::read_to_string(both.dir.join("lines")).unwrap_or_default();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(lines.contains(" placed "), "{}", done.err);
+  assert!(lines.contains("-- bmo-testbed --help"), "{lines}");
+}
+
 // A command that stays says why while it still waits for this machine's turn; with no machine to go to, it
 // says nothing.
 #[test]

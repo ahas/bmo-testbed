@@ -415,6 +415,10 @@ impl Stand {
     self.told_at.lock().unwrap().recv_timeout(Duration::from_secs(60)).unwrap();
   }
 
+  pub fn told_within(&self, bound: Duration) {
+    let _ = self.told_at.lock().unwrap().recv_timeout(bound);
+  }
+
   pub fn bench(&self) -> String {
     git(&self.remote, &["for-each-ref", "--format=%(objectname)", "refs/heads/bmo-bench"])
   }

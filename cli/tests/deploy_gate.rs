@@ -7,9 +7,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use bmo_testbed_cli::deploy::RunnersGate;
-use bmo_testbed_client::{TestRun, TestRunKind, TestRunState, TestRunsQuery};
+use bmo_testbed_client::{
+  Deployment, DeploymentState, DeploymentStep, StepState, TestRun, TestRunKind, TestRunState, TestRunsQuery,
+};
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
@@ -21,7 +24,7 @@ use bmo_testbed_record::{Record, TestRunEnd};
 use std::sync::atomic::Ordering;
 
 use crate::placement::runners_stand::{Ways, stand};
-use crate::stand::{Ran, finished, git, install, ran, testbed};
+use crate::stand::{Ran, finished, git, install, ran, testbed, until};
 
 // A declaration whose one check runs the package its setup installs, ending 0.
 const PASSING: &str = r#"[test]
@@ -512,37 +515,39 @@ fn ahead_of(ways: Ways) -> (crate::placement::runners_stand::Stand, Option<GateO
 fn started_ahead(ways: Ways) -> (crate::placement::runners_stand::Stand, Box<dyn Ahead>) {
   let stand = stand(ways);
   let mut record = Record::open(&stand.root).unwrap();
-  let run = TestRun {
-    id: 0,
-    kind: TestRunKind::Suite,
-    checkout: "/a/checkout".to_owned(),
-    repository_name: Some("sample".to_owned()),
-    commit: None,
-    whole: Some(true),
-    clean: Some(true),
-    set: None,
-    command: "bmo-testbed suite".to_owned(),
-    scope: None,
-    unit_name: None,
-    pid: i64::from(std::process::id()),
-    state: TestRunState::Running,
-    passed_count: 0,
-    failed_count: 0,
-    skipped_count: 0,
-    log_path: String::new(),
-    started_at: now_ms() - 90_000,
+  let tests = DeploymentStep {
+    name: "tests".to_owned(),
+    stage: None,
+    part: None,
+    state: StepState::Ended,
+    exit_code: Some(0),
+    waited_ms: Some(0),
+    spent_ms: Some(90_000),
+    started_at: None,
     ended_at: None,
   };
-  let begun = record.begin_test_run(&run).unwrap();
-  let end = TestRunEnd {
-    state: TestRunState::Passed,
-    passed_count: 1,
-    failed_count: 0,
-    skipped_count: 0,
-    ended_at: now_ms(),
+  let deployed = Deployment {
+    id: 0,
+    repository_name: Some("sample".to_owned()),
+    unit_name: None,
+    pid: i64::from(std::process::id()),
+    commit: None,
+    state: DeploymentState::Live,
+    plan: Vec::new(),
+    stages: Vec::new(),
+    steps: vec![tests],
+    rolled_back: false,
+    rollback: None,
+    urgent: None,
+    held: Vec::new(),
+    contained_in: None,
+    stopped_for: None,
+    reason: None,
+    started_at: now_ms() - 90_000,
+    ended_at: Some(now_ms()),
   };
 
-  record.end_test_run(begun.id, &end).unwrap();
+  record.write_deployment(&deployed).unwrap();
 
   let gate = RunnersGate {
     inner: &Passed,
@@ -598,4 +603,41 @@ fn one_share_failing_there_fails_the_gate() {
 #[test]
 fn a_result_missing_there_leaves_the_gate_to_the_line() {
   assert_eq!(ahead_of(Ways::Resultless).1, None);
+}
+
+#[test]
+fn a_seat_that_comes_while_the_run_is_pushed_still_cancels_it_there() {
+  let stand = stand(Ways::Preparing);
+  let (pushing, go) = (stand.root.join("pushing"), stand.root.join("go"));
+  let hook = format!(
+    "#!/bin/sh\ntouch '{}'\nuntil [ -e '{}' ]; do sleep 0.02; done\n",
+    pushing.display(),
+    go.display()
+  );
+
+  install(&hook, &stand.remote.join("hooks/pre-receive"));
+
+  let gate = RunnersGate {
+    inner: &Passed,
+    runners: stand.runners(),
+    repository: "sample".to_owned(),
+  };
+  let commit = git(&stand.work, &["rev-parse", "HEAD"]);
+  let declaration = Repository::read(&stand.work).unwrap().declaration;
+  let ahead = gate
+    .ahead(&AheadAsk {
+      root: &stand.work,
+      commit: &commit,
+      since: None,
+      suite: true,
+      declaration: &declaration,
+    })
+    .unwrap();
+
+  until("the push is under way", || pushing.exists(), Duration::from_secs(60));
+  ahead.seat_came();
+  std::fs::write(&go, "").unwrap();
+  drop(ahead);
+
+  assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 1);
 }

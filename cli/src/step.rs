@@ -9,6 +9,7 @@ use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, Race, process_env, record_turn_times};
 use bmo_testbed_suite::check::{DATABASE_VARIABLE, step_words};
 use bmo_testbed_suite::crates::missing_programs;
+use bmo_testbed_suite::own_binary::running_testbed;
 use bmo_testbed_suite::static_check::{CheckStep, TimedRun, spawn_step_moving};
 use bmo_testbed_suite::test_server::{test_postgres, test_server_settled};
 
@@ -42,13 +43,22 @@ pub fn step(args: StepArgs) -> u8 {
     step.env.push((DATABASE_VARIABLE.to_owned(), String::new()));
   }
 
+  // Every machine has a testbed of its own under this name, so running ours names no path of this one.
+  let mut sent = step.clone();
+
+  if let Some(first) = sent.command.first_mut()
+    && *first == running_testbed().to_string_lossy()
+  {
+    BINARY.clone_into(first);
+  }
+
   let words: Vec<String> =
-    std::iter::once(BINARY.to_owned()).chain(step_words(&step, &args.name, lane)).collect();
+    std::iter::once(BINARY.to_owned()).chain(step_words(&sent, &args.name, lane)).collect();
   let programs = step.programs.clone();
   // The command stands last, where a shell's line is read from.
   let named: Vec<String> = std::iter::once(step.dir.to_string_lossy().into_owned())
     .chain(step.env.iter().map(|(_, value)| value.clone()))
-    .chain(step.command.iter().cloned())
+    .chain(sent.command.iter().cloned())
     .collect();
   let invocation = Invocation {
     words: step.command.clone(),

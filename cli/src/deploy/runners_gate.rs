@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use bmo_testbed_client::{CommandRun, PartTime, TestRunKind, TestRunsQuery};
+use bmo_testbed_client::{CommandRun, PageQuery, PartTime};
 use bmo_testbed_core::declaration::{Declaration, Repository};
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
@@ -30,7 +30,7 @@ use crate::kept_here;
 use crate::placement::runners::{CommitAsk, JobResult, RunnerPlacement, placed_trees};
 use crate::placement::{Ordered, PlacedMachines};
 
-// How many ended runs of the suite its mean time is read from.
+// How many passed runs of the suite its mean time is read from.
 const PAST_RUNS: usize = 5;
 
 /// The runners a deployment's gate may go to: the settings' own where their order names them, and none for a
@@ -304,18 +304,21 @@ impl Job {
   }
 }
 
-// The mean time of the repository's newest ended suite runs in the record; none where it holds none.
+// The mean time of the suite in the repository's newest deployments whose tests passed, which the record holds
+// wherever their gate ran; none where it holds none.
 fn mean_suite(data_root: &Path, repository: &str) -> Option<f64> {
-  let query = TestRunsQuery {
+  let query = PageQuery {
     limit: Some(200),
-    ..TestRunsQuery::default()
+    ..PageQuery::default()
   };
-  let runs = Record::open(data_root).and_then(|record| record.test_runs(&query)).ok()?;
-  let took: Vec<f64> = runs
+  let deployments = Record::open(data_root).and_then(|record| record.deployments(&query)).ok()?;
+  let took: Vec<f64> = deployments
     .items
     .iter()
-    .filter(|run| run.kind == TestRunKind::Suite && run.repository_name.as_deref() == Some(repository))
-    .filter_map(|run| run.ended_at.map(|ended| (ended - run.started_at) as f64 / 1000.0))
+    .filter(|one| one.repository_name.as_deref() == Some(repository))
+    .flat_map(|one| &one.steps)
+    .filter(|step| step.name == OwnStep::Tests.name() && step.exit_code == Some(0))
+    .filter_map(|step| step.spent_ms.map(|spent| spent as f64 / 1000.0))
     .take(PAST_RUNS)
     .collect();
 
