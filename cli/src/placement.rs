@@ -705,6 +705,26 @@ impl MachinePlacement {
     Ok(Some((copy, there)))
   }
 
+  // A deployment's bench lays the trees its commit's workspace names, never the checkout's working tree's
+  // (docs/deploy.md, 「The releases」); a run's lays what the checkout names as it stands.
+  fn built_trees(
+    &self,
+    checkout: &Path,
+    commit: &str,
+    purpose: BenchFor<'_>,
+  ) -> Result<Vec<PathBuf>, String> {
+    Ok(match purpose {
+      BenchFor::Deployment(_) => {
+        let git = |line: &[String], cwd: &Path| bmo_testbed_deploy::run::run_quiet(line, Some(cwd));
+
+        outside_roots_at(checkout, checkout, commit, Reach::Chained, &self.data_root, &git)?
+      }
+      BenchFor::Run | BenchFor::Close(_) => {
+        laid::outside(checkout).unwrap_or_else(|| outside_roots(checkout, checkout, Reach::Chained))?
+      }
+    })
+  }
+
   // The bench made ready, the release there taken as already compared, no tree laid at or under a place
   // `benches` names: those are benches of their own, made ready beside it. `set_copies` are the shared copies
   // every checkout of a set declares, known to the run beside this checkout's own. A run's bench is held for as
@@ -720,18 +740,7 @@ impl MachinePlacement {
   ) -> Result<Option<ReadyBench>, String> {
     // A bench of this machine takes its history from the push alone, with no remote to reach.
     let remote = if self.on_this_machine() { String::new() } else { reachable_remote(checkout) };
-    // A deployment's bench lays the trees its commit's workspace names, never the checkout's working tree's
-    // (docs/deploy.md, 「The releases」); a run's lays what the checkout names as it stands.
-    let mut trees = match purpose {
-      BenchFor::Deployment(_) => {
-        let git = |line: &[String], cwd: &Path| bmo_testbed_deploy::run::run_quiet(line, Some(cwd));
-
-        outside_roots_at(checkout, checkout, commit, Reach::Chained, &self.data_root, &git)?
-      }
-      BenchFor::Run | BenchFor::Close(_) => {
-        laid::outside(checkout).unwrap_or_else(|| outside_roots(checkout, checkout, Reach::Chained))?
-      }
-    };
+    let mut trees = self.built_trees(checkout, commit, purpose)?;
     // The shared versions' file as the shared checkout's main holds it, laid over that checkout's copy, since
     // the copy is its working tree and the run there reads the copy as it stands.
     let mut laid = Vec::new();
