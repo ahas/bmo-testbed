@@ -210,8 +210,9 @@ pub fn ended(repo: &Repository, run_suites: bool) -> DependentsEnded {
       fill_marks(&said.running, &[("name", &name), ("root", &consumer.root.to_string_lossy())])
     );
 
-    // A placement leaving this machine out takes the consumer's suite off it.
-    let ended = if placement_of(&env, &consumer.root).sends_every_step() {
+    // A placement leaving this machine out takes the consumer's suite off it, unless a caller keeps the run here.
+    let kept = env.get(PLACED_VARIABLE).is_some_and(|value| !value.is_empty() && value != PLACED_HERE);
+    let ended = if !kept && placement_of(&env, &consumer.root).sends_every_step() {
       SuiteCame::from_placed(consumer)
     } else {
       let ask = SuiteAsk {

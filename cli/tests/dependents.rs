@@ -110,4 +110,17 @@ fn an_order_without_this_machine_sends_each_consumers_suite() {
   let sent = std::fs::read_to_string(data.join("lines")).unwrap();
 
   assert!(sent.contains(" suite"), "{sent}");
+
+  // A caller keeping the run here keeps each consumer's suite here too.
+  std::fs::remove_file(data.join("lines")).unwrap();
+
+  let at = registry(dir.path(), &dir.path().join("passing"));
+  let mut command = testbed(&upstream, &data, &["dependents", "--run"]);
+
+  command.env("BMO_TESTBED_CHECKOUTS", &at).env("BMO_TESTBED_PLACED", "1");
+  let done = ran(&mut command);
+  let sent = std::fs::read_to_string(data.join("lines")).unwrap_or_default();
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(!sent.contains(" suite"), "{sent}");
 }
