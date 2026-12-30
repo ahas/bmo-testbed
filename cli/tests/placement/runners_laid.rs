@@ -363,3 +363,31 @@ fn a_folder_a_bench_lacks_keeps_the_run_here_and_is_named_in_one_line() {
   assert!(refused().contains(closed.lib_bench.to_str().unwrap()));
   kept_here(&closed);
 }
+
+// A command run from the bench on the placed machine alone.
+fn run_there(closed: &Closed, line: &str) -> Ran {
+  let (root, ssh) = (&closed.stand.root, closed.stand.root.join("ssh"));
+
+  install(SSH, &ssh);
+  settle_there(root, &ssh);
+  on_machine(&closed.bench, root, &["run", "--adapter", "plain", "--", "sh", "-c", line])
+}
+
+#[test]
+fn a_partly_copied_repository_goes_to_another_machine_without_what_it_ignores_above_the_folder() {
+  let closed = closed("lib", "lib/sub", &[]);
+
+  write(&closed.lib_bench, "sub/built.log", "a build\n");
+
+  let done = run_there(&closed, "test -f ../lib/sub/word && test ! -e ../lib/sub/built.log");
+
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+}
+
+#[test]
+fn the_copy_of_a_link_into_a_repository_keeps_a_run_off_another_machine() {
+  let closed = closed("lib", "linked", &[]);
+  let refused = run_there(&closed, "true");
+
+  assert_eq!(refused.code, i32::from(NOT_RUN_EXIT_CODE), "{}\n{}", refused.out, refused.err);
+}

@@ -264,14 +264,49 @@ fn drop_ignored(checkout: &Path, root: &Path, under: &[(&str, &str)]) -> Result<
     return Ok(());
   }
 
-  // Ends with 1 where nothing asked about is ignored.
-  let ignored = git_fed(checkout, &["check-ignore", "-z", "--stdin"], &[], Some(&added), &[0, 1])?;
+  let ignored = ignored_among(checkout, &added)?;
 
   if !ignored.is_empty() {
     git_fed(root, &["update-index", "--force-remove", "-z", "--stdin"], under, Some(&ignored), &[0])?;
   }
 
   Ok(())
+}
+
+// Those of the NUL-ended paths the repository at `checkout` ignores, each ended the same way.
+fn ignored_among(checkout: &Path, paths: &[u8]) -> Result<Vec<u8>, String> {
+  // Ends with 1 where nothing asked about is ignored.
+  git_fed(checkout, &["check-ignore", "-z", "--stdin"], &[], Some(paths), &[0, 1])
+}
+
+/// The files of the copy at `tree` of the folder `within` the repository at `checkout` that the repository ignores,
+/// each from the copy's top: the copy holds none of the ignore files above that folder.
+pub(in crate::placement) fn ignored_above(
+  checkout: &Path,
+  tree: &Path,
+  within: &str,
+) -> Result<Vec<Vec<u8>>, String> {
+  let above = format!("{within}/").into_bytes();
+  let git_dir = git_line(checkout, &["rev-parse", "--absolute-git-dir"])?;
+  let work_tree = tree.to_string_lossy();
+  let under = [("GIT_DIR", git_dir.as_str()), ("GIT_WORK_TREE", &*work_tree)];
+  let untracked = git(tree, &["ls-files", "-z", "--others"], &under)?;
+  let asked: Vec<u8> = untracked
+    .split_inclusive(|byte| *byte == 0)
+    .flat_map(|name| [above.as_slice(), name].concat())
+    .collect();
+
+  if asked.is_empty() {
+    return Ok(Vec::new());
+  }
+
+  Ok(
+    ignored_among(checkout, &asked)?
+      .split(|byte| *byte == 0)
+      .filter_map(|name| name.strip_prefix(above.as_slice()))
+      .map(<[u8]>::to_vec)
+      .collect(),
+  )
 }
 
 fn written_tree(dir: &Path, under: &[(&str, &str)]) -> Result<String, String> {

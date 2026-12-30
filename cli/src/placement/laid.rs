@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_deploy::expansion::{Reach, outside_roots};
 use serde::{Deserialize, Serialize};
 
-use super::runners::{Content, laid_tree};
+use super::runners::{Content, ignored_above, laid_tree};
 use super::{BenchFor, BenchTree, git, git_ignored};
 
 const RECORD: &str = ".git/testbed-laid.json";
@@ -110,13 +110,14 @@ pub(super) struct Copy<'a> {
   content: Content,
 }
 
-/// The tree as a copy the record names; none where the record names none holding it.
+/// The tree as a copy the record names; none where the record names none holding it, and for the copy of a link into
+/// a repository, whose folder there does not end with the folder it stands for.
 pub(super) fn copy_of<'a>(records: &[Laid], tree: &'a Path) -> Option<Copy<'a>> {
   let (at, from) = source_of(records, tree)?;
   let from = from.join(tree.strip_prefix(at).ok()?);
   let top = Some(git(&from, &["rev-parse", "--show-toplevel"])).filter(|top| !top.is_empty())?;
   let top = PathBuf::from(top);
-  let within = from.strip_prefix(&top).ok()?;
+  let within = from.strip_prefix(&top).ok().filter(|within| tree.ends_with(within))?;
   let root = tree.ancestors().nth(within.components().count())?.to_path_buf();
   let paths = Some(within.to_string_lossy().into_owned()).filter(|path| !path.is_empty());
   let content = Content {
@@ -132,7 +133,14 @@ impl Copy<'_> {
   pub(super) fn ignored(&self) -> Result<Vec<Vec<u8>>, String> {
     let git_dir = PathBuf::from(git(&self.top, &["rev-parse", "--absolute-git-dir"]));
 
-    git_ignored::ignored_under(self.tree, &[("GIT_DIR", &git_dir), ("GIT_WORK_TREE", &self.content.root)])
+    let envs = [("GIT_DIR", git_dir.as_path()), ("GIT_WORK_TREE", &self.content.root)];
+    let mut ignored = git_ignored::ignored_under(self.tree, &envs)?;
+
+    if let Some(within) = self.content.paths.first() {
+      ignored.extend(ignored_above(&self.top, self.tree, within)?);
+    }
+
+    Ok(ignored)
   }
 
   /// The tree git would write of the repository with the copy as it stands; none where it cannot be written.

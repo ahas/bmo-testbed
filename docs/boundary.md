@@ -2351,8 +2351,8 @@ here. Every other run keeps its own place.
   it sent to another machine or to GitHub Actions' runners takes along the trees it was laid with, the copy
   holding the shared versions aside, and the ones its own manifests name; what the manifests in a copied tree
   name beyond those is not asked for. A tree of them that is missing keeps the run here, and one line names it. A
-  copy sent to another machine leaves out what the repository it was copied from ignores, and it is the same
-  state as before where that repository would hold the same files.
+  copy sent to another machine leaves out what the repository it was copied from ignores, and a bench there is
+  shared while the copy's files are unchanged.
   Sent to the runners, a copy goes up as it stands in the bench, as commits of the repository it was copied
   from, whose index, branches and working tree stay as they were: a path that was not copied stands as that
   repository's `HEAD` holds it, and what its ignore files name stays out. Which repository it is, whether it is
