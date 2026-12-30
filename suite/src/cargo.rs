@@ -392,8 +392,13 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
   let tests = args.first().is_some_and(|first| first == "test" || first == "t");
   // The own build's fence; a Cargo verb's whole run stands in a scope already (docs/testbed.md, 「Memory」).
   let fence = (own_build && compiling).then(|| StepFence::open_for(&what)).flatten();
-  // When Cargo last started, none while it never has.
-  let started = Cell::new(None);
+  let target = checkout_target_dir(root);
+  let env_target = invocation
+    .named("CARGO_BUILD_TARGET")
+    .or_else(|| env.get("CARGO_BUILD_TARGET").map(String::as_str));
+  let kind = built::kind(args, env_target);
+  // How long the last started Cargo's build lasted, none while none has started.
+  let lasted = Cell::new(None);
   // Asked as the first start comes, and once for the starts after a kill.
   let handed = OnceCell::new();
   let start = |turn: Option<&TestbedTurn>| {
@@ -431,9 +436,11 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
     let starting = SystemTime::now();
     let ended = match start_in(&mut command, step) {
       Ok(mut child) => {
-        started.set(Some(starting));
-
         let waited = watch.wait(&mut child, &what);
+
+        if let Some(kind) = &kind {
+          lasted.set(Some(built::lasted(&target, kind, starting)));
+        }
 
         if let Some(hung) = &waited.hung {
           eprintln!("{hung}");
@@ -487,12 +494,8 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
     }
   });
   // Marked once the removal and the giving are done, whether the build passed or not.
-  let target = invocation
-    .named("CARGO_BUILD_TARGET")
-    .or_else(|| env.get("CARGO_BUILD_TARGET").map(String::as_str));
-
-  if let (Some(started), Some(kind)) = (started.get(), built::kind(args, target)) {
-    built::record(&checkout_target_dir(root), &kind, started, now_ms());
+  if let (Some(kind), Some(seconds)) = (&kind, lasted.get()) {
+    built::record(&target, kind, seconds, now_ms());
   }
 
   code

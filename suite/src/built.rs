@@ -55,26 +55,30 @@ fn marks(target: &Path) -> BTreeMap<String, Mark> {
     .unwrap_or_default()
 }
 
-/// Marks a run of Cargo that started at `started` in the build directory `target`, ended at `now`: its build
-/// lasted to the last file it wrote in a unit's fingerprint directory, so what ran afterwards is left out, and
-/// the longest build measured in this directory stands.
-pub fn record(target: &Path, kind: &str, started: SystemTime, now: i64) {
-  let units = fingerprints(target, kind);
-  let took = units
+/// How long the build of a Cargo run that started at `started` lasted in the build directory `target`: up to
+/// the last file it wrote in a unit's fingerprint directory, so what ran after the build is left out. Asked as
+/// Cargo ends, before anything else writes there.
+pub fn lasted(target: &Path, kind: &str, started: SystemTime) -> u64 {
+  fingerprints(target, kind)
     .iter()
     .flat_map(|unit| entries_of(unit))
     .filter_map(|file| file.metadata().and_then(|held| held.modified()).ok())
     .max()
     .and_then(|last| last.duration_since(started).ok())
-    .map_or(0, |took| took.as_secs());
+    .map_or(0, |lasted| lasted.as_secs())
+}
+
+/// Marks a build of `kind` that lasted `seconds` and ended at `now`, with the units the build directory
+/// `target` then holds; the longest build measured there stands.
+pub fn record(target: &Path, kind: &str, seconds: u64, now: i64) {
   let mut marks = marks(target);
-  let longest = marks.get(kind).map_or(took, |mark| mark.seconds.max(took));
+  let longest = marks.get(kind).map_or(seconds, |mark| mark.seconds.max(seconds));
 
   marks.insert(
     kind.to_owned(),
     Mark {
       seconds: longest,
-      units: units.len(),
+      units: fingerprints(target, kind).len(),
       ended: now,
     },
   );
