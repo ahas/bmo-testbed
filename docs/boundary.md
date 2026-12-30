@@ -1862,7 +1862,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   reads its own (「`status`」).
 - **Where the order does not name `local` and holds two machines or more, a run placed by `soonest` that
   finds no seat free on any stands in no machine's line:** it asks them again at the mover's pace, saying every
-  half minute that it waits, and is placed as above once one has a seat.
+  half minute that it waits, and is placed as above once one has a seat. A machine that did not take it is gone
+  to again once it has rested as a mover's failed try rests. A set waits in a machine's line.
 - **What says how long is the turns kept on the asking machine** (`docs/testbed.md`, 「The result」): of every
   run it ran or placed, the machine, the checkout, the command, the seconds without waiting and whether it
   built from nothing. A run the machine failed, killed, hung, cut off or not run, is not kept. A machine's pace

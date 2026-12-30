@@ -402,8 +402,7 @@ impl PlacedMachines {
       }
     } else {
       let wanted = self.wanted(ask);
-      let expected = self.expected(ask);
-      let (choice, answers) = self.weighed(order, ask.env, ask.lane, wanted.as_ref(), expected.as_ref());
+      let (choice, answers) = self.weighed(order, ask.env, ask.lane, wanted.as_ref(), board.expected());
 
       if wanted.is_some() {
         board.learns(&answers);

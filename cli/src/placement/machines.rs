@@ -347,11 +347,14 @@ impl PlacedMachines {
   // The work sent down `order` as `send` sends it to one machine, told whether that one takes it though every
   // seat is held, and whether another place that answers is left to go to; the code it ended with there, or none
   // where it stays here. A machine that does not take it is left out, with those found loaded or not reached, and
-  // the choice made again.
+  // the choice made again. Where `unsent` and no line here stands to look from, a run placed by when it ends is
+  // sent to no full machine's line: it asks again until a seat frees, a machine left out gone to again once it
+  // has rested.
   fn walked(
     &self,
     order: &[Ordered],
     ask: &PlaceAsk<'_>,
+    unsent: bool,
     send: impl Fn(&MachinePlacement, bool, bool, Option<bool>) -> Option<u8>,
   ) -> Option<u8> {
     let here_too = order.contains(&Ordered::Here);
@@ -359,11 +362,30 @@ impl PlacedMachines {
     let expected = self.expected(ask);
     let mut left = PlacementSettings::machines_of(order);
     let mut choosing = Choosing::among(order);
-    // With no line here to stand in and look from, a run placed by when it ends waits for a seat unsent.
-    let waits_unsent = self.balance == Balance::Soonest && !here_too && left.len() > 1;
+    let waits_unsent = unsent && self.balance == Balance::Soonest && !here_too && left.len() > 1;
     let mut waiting = Waiting::default();
+    // Since when a machine has been left out of a waiting run.
+    let mut passed: Option<Instant> = None;
 
     loop {
+      if waits_unsent && passed.is_some_and(|since| since.elapsed() >= Pace::of(ask.env).rest) {
+        left = PlacementSettings::machines_of(order);
+        passed = None;
+      }
+
+      // With every machine left out, it waits on while one of them is only full.
+      if waits_unsent && left.is_empty() {
+        let every = PlacementSettings::machines_of(order);
+        let (_, answers) = self.weighed(&every, ask.env, ask.lane, None, None);
+
+        if !answers.values().any(|answer| matches!(answer, Answered::Full(_))) {
+          return None;
+        }
+
+        waiting.pause(ask.env);
+        continue;
+      }
+
       let (choice, answers) = if self.balance == Balance::Order {
         // Nothing past this machine is gone to while it takes the run.
         let reach = match left.iter().position(|ordered| *ordered == Ordered::Here) {
@@ -391,11 +413,13 @@ impl PlacedMachines {
 
       let Ordered::Placed(at) = choice.place else { return None };
       // The place expected soonest was free as it was asked: one filled since passes the run on.
-      let last = match choice.why {
-        Reason::Soonest { .. } => false,
-        Reason::Waits => true,
-        Reason::LeastFull | Reason::Order => self.balance != Balance::Order,
-      };
+      // A run waiting unsent stands in no machine's line.
+      let last = !waits_unsent
+        && match choice.why {
+          Reason::Soonest { .. } => false,
+          Reason::Waits => true,
+          Reason::LeastFull | Reason::Order => self.balance != Balance::Order,
+        };
 
       left.retain(|ordered| match ordered {
         Ordered::Here => true,
@@ -405,7 +429,10 @@ impl PlacedMachines {
         }
       });
 
+      passed.get_or_insert_with(Instant::now);
+
       let another = here_too
+        || waits_unsent
         || self
           .asked(&left)
           .iter()
@@ -605,7 +632,7 @@ impl PlacedMachines {
           machine.placed_timed(ask, last, another, holds)
         };
 
-        if let Some(code) = self.walked(&left, ask, send) {
+        if let Some(code) = self.walked(&left, ask, true, send) {
           return Some(code);
         }
 
@@ -709,7 +736,7 @@ impl Placement for PlacedMachines {
       return None;
     }
 
-    self.walked(&self.order, ask, |machine, last, another, holds| {
+    self.walked(&self.order, ask, true, |machine, last, another, holds| {
       machine.placed_timed(ask, last, another, holds)
     })
   }
@@ -722,6 +749,8 @@ impl Placement for PlacedMachines {
       return None;
     }
 
-    self.walked(&self.combined_order, &ask.run, |machine, last, _, _| machine.placed_set(ask, last))
+    self.walked(&self.combined_order, &ask.run, false, |machine, last, _, _| {
+      machine.placed_set(ask, last)
+    })
   }
 }

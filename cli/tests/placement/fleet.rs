@@ -208,40 +208,50 @@ fn a_run_goes_to_a_fast_machine_over_a_slow_holder_until_the_build_costs_more_an
 }
 
 #[test]
-fn with_no_line_here_a_run_finding_every_machine_full_goes_to_the_one_that_frees() {
+fn with_no_line_here_a_run_whose_freed_seat_was_taken_still_goes_to_that_machine_when_it_frees_again() {
   let (_held, dir) = scene();
   let shown = dir.display();
-  // Full until the file of its own stands, each asking counted.
-  let full_until_freed = |at: usize| {
-    let case = format!(
-      "*'status --fill'*) echo >> '{shown}/asked-{at}'; \
-       if [ -e '{shown}/freed-{at}' ]; then echo '0 3 99999999999'; else echo '3 3 99999999999'; fi; exit 0 ;;"
-    );
-    let mut machine = machine(&dir, at, Far::Takes);
+  // Full until the file of its own stands, each asking counted; the first machine's freed seat is gone, once,
+  // by the time the run is sent to take it.
+  let machines: Vec<MachinePlacement> = (0..2)
+    .map(|at| {
+      let lost = if at == 0 {
+        format!("*'status --free'*) [ -e '{shown}/lost' ] || {{ : > '{shown}/lost'; exit 1; }} ;;")
+      } else {
+        String::new()
+      };
+      let case = format!(
+        "*'status --fill'*) echo >> '{shown}/asked-{at}'; \
+         if [ -e '{shown}/freed-{at}' ]; then echo '0 3 99999999999'; else echo '3 3 99999999999'; fi; exit 0 ;; \
+         {lost}"
+      );
+      let mut machine = machine(&dir, at, Far::Takes);
 
-    machine.settings.ssh = vec![far_ssh(&dir, &format!("ssh-freed-{at}"), &case)];
-    machine
-  };
-  let mut placement = placed(vec![full_until_freed(0), full_until_freed(1)]);
+      machine.settings.ssh = vec![far_ssh(&dir, &format!("ssh-freed-{at}"), &case)];
+      machine
+    })
+    .collect();
+  let mut placement = placed(machines);
 
   placement.balance = Balance::Soonest;
   placement.order = vec![Ordered::Placed(0), Ordered::Placed(1)];
+  kept(&dir, &[("machine-2", 10.0), ("machine-3", 40.0)], 20.0);
 
-  let asked_again =
-    || std::fs::read_to_string(dir.join("asked-1")).is_ok_and(|asked| asked.lines().count() > 1);
+  let asked = || std::fs::read_to_string(dir.join("asked-1")).unwrap_or_default().lines().count();
   let ran = std::thread::scope(|scope| {
     scope.spawn(|| {
-      until("both asked again while full", asked_again, PATIENCE);
-      std::fs::write(dir.join("freed-1"), "").unwrap();
+      until("both asked again while full", || asked() > 1, PATIENCE);
+      std::fs::write(dir.join("freed-0"), "").unwrap();
     });
 
     let mut env = here(&dir);
 
     env.insert(MOVE_PACE_VARIABLE.to_owned(), "100".to_owned());
-    run_in(&dir, &placement, &env, None)
+    run_in(&dir, &placement, &env, Some("build:debug"))
   });
 
-  assert_eq!(ran, (Some(7), "machine-3\n".to_owned()));
+  assert!(dir.join("lost").exists(), "the freed seat was not lost once");
+  assert_eq!(ran, (Some(7), "machine-2\n".to_owned()));
 }
 
 #[test]

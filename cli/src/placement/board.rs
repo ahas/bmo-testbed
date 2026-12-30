@@ -52,6 +52,11 @@ impl Board {
     }
   }
 
+  /// What the run is expected to take on each place, read once for the run.
+  pub(super) fn expected(&self) -> Option<&Expected> {
+    self.expected.as_ref().map(|(expected, _)| expected)
+  }
+
   /// Keeps which of the machines that answered the first choice hold the run's build.
   pub(super) fn learns(&self, answers: &Answers) {
     let heard = answers.iter().filter_map(|(at, answer)| {
