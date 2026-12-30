@@ -128,7 +128,7 @@ tree-sitter-rust = "0.24.2"
 tree-sitter-swift = "0.7.6"
 url = "2.5.8"
 # A runner's artifact, a zip archive, read in memory.
-zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "7.4.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # The build profiles bmo-chat's docs/conventions.md, 「Rust builds」, states, which the cargo-profile quick
 # check holds: debug information down to line numbers in a development build, none in a test binary, whose
