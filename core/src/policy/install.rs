@@ -3,6 +3,9 @@
 
 use serde::Deserialize;
 
+/// The install declaration's name at a repository's root.
+pub const FILE: &str = "install.toml";
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Install {
@@ -31,6 +34,8 @@ pub struct Missing {
   pub write: String,
   pub failed: String,
   pub ports_unread: String,
+  pub others_unread: String,
+  pub live_unread: String,
 }
 
 /// How the install writes a token it makes (docs/install.md, 「Tokens」).

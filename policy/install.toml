@@ -202,6 +202,8 @@ set = "give what is missing with {commands}"
 write = "write the file yourself"
 failed = "{file} could not be written: {said}"
 ports_unread = "{file} does not read, so no port is chosen: {said}"
+others_unread = "no settings file is written while a live release's install.toml does not read: {why}"
+live_unread = "the live release's install.toml does not read, so no settings file is judged or written: {why}"
 
 [upgrade]
 not_live_yet = "{name} is not live yet, so the upgrade leaves it to the install that adds it"

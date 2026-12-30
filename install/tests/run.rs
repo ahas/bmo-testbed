@@ -1632,3 +1632,106 @@ fn a_failed_release_whose_deployment_left_no_record_says_only_that() {
   assert_eq!(failed.status, Status::Failed);
   assert_eq!(failed.detail, "one's first release did not go live: no deployment record names it");
 }
+
+// Both repositories live, each release holding the declaration it was deployed from.
+fn both_live(ground: &Ground, machine: &Stand) {
+  std::fs::create_dir_all(ground.data_root.join("env")).unwrap();
+  std::fs::write(ground.data_root.join("env/one-owner"), "owner\n").unwrap();
+  std::fs::write(ground.data_root.join("env/two.minted"), "minted\n").unwrap();
+  run(ground, machine, solo(), false);
+  run(ground, machine, solo(), false);
+
+  for name in ["one", "two"] {
+    let checkout = ground.index.join("services").join(name);
+
+    std::fs::copy(checkout.join("install.toml"), checkout.join("deploy-root/deploy/install.toml")).unwrap();
+  }
+
+  let _ = std::fs::remove_file(ground.index.join("services/one/restarted"));
+  machine.deployments.borrow_mut().clear();
+}
+
+fn declare_more(ground: &Ground, name: &str, more: &str) {
+  let file = ground.index.join("services").join(name).join("install.toml");
+  let text = std::fs::read_to_string(&file).unwrap();
+
+  std::fs::write(file, format!("{text}\n{more}")).unwrap();
+}
+
+const NEW_FILE: &str = r#"
+[[token]]
+name = "one.extra"
+file = "env/one-extra.token"
+
+[[settings]]
+file = "env/extra.env"
+text = "K={{token.one.extra}}\n"
+"#;
+
+const NEEDS_INPUT: &str = r#"
+[[input]]
+name = "two.key"
+what = "A key the person holds"
+file = "env/two-key"
+
+[[settings]]
+file = "env/two-key.env"
+text = "K={{input.two.key}}\n"
+"#;
+
+fn upgrading() -> Mode {
+  Mode::Upgrade { nightly: true }
+}
+
+#[test]
+fn an_upgrade_writes_a_new_file_and_restarts_a_repository_at_its_target_already() {
+  let ground = ground();
+  let machine = Stand::default();
+
+  both_live(&ground, &machine);
+  declare_more(&ground, "one", NEW_FILE);
+
+  let (outcome, lines) = run(&ground, &machine, upgrading(), false);
+  let printed: Vec<String> = lines.iter().map(Line::json).collect();
+  let token = std::fs::read_to_string(ground.data_root.join("env/one-extra.token")).unwrap();
+
+  assert_eq!(outcome, Outcome::Done, "{printed:#?}");
+  assert_eq!(
+    std::fs::read_to_string(ground.data_root.join("env/extra.env")).unwrap(),
+    format!("K={token}")
+  );
+  assert!(ground.index.join("services/one/restarted").exists(), "{printed:#?}");
+  assert!(machine.deployments.borrow().is_empty());
+}
+
+#[test]
+fn an_upgrade_missing_an_input_deploys_nothing_unless_its_repository_is_held() {
+  let ground = ground();
+  let machine = Stand::default();
+
+  both_live(&ground, &machine);
+  declare_more(&ground, "one", NEW_FILE);
+  declare_more(&ground, "two", NEEDS_INPUT);
+  *machine.origin_main.borrow_mut() = "1111111111111111".to_owned();
+
+  let (outcome, lines) = run(&ground, &machine, upgrading(), false);
+
+  assert_eq!(outcome, Outcome::Failed);
+  assert!(machine.deployments.borrow().is_empty());
+  assert!(!ground.data_root.join("env/extra.env").exists());
+  assert!(lines.iter().any(|line| line.detail.contains("bmo install --set two.key")), "{lines:?}");
+
+  let held = Mode::Hold {
+    repository: "two".to_owned(),
+    held: true,
+  };
+
+  run(&ground, &machine, held, false);
+
+  let (outcome, lines) = run(&ground, &machine, upgrading(), false);
+
+  assert_eq!(outcome, Outcome::Done, "{lines:?}");
+  assert_eq!(machine.deployments.borrow().len(), 1);
+  // Redeployed with no binary of its own changed as far as the upgrade knows, so it is restarted onto its file.
+  assert!(ground.index.join("services/one/restarted").exists());
+}

@@ -92,6 +92,8 @@ pub struct RunWords {
   pub backup_in_data: String,
   pub backup_in_tree: String,
   pub env_missing: String,
+  pub settings_unread: String,
+  pub settings_written: String,
   pub fetch_failed: String,
   pub no_commit: String,
   pub commit_no_deploy: String,

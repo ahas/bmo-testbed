@@ -25,6 +25,7 @@ use bmo_testbed_core::policy::declaration::DECLARATION;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::install::FILE as INSTALL_FILE;
 use bmo_testbed_core::policy::versions::VERSIONS;
 use bmo_testbed_core::queue::HeldLock;
 use bmo_testbed_core::release_target::mark_release_target;
@@ -65,6 +66,7 @@ use crate::rollback::{
   roll_back, rolled_back_detail,
 };
 use crate::run::{Ran, shell_words, words};
+use crate::settings::{SettingsAsk, SettingsHand, SettingsSaid, declaration_of};
 use crate::tree::{
   CommitStanding, DEPLOY_LOG, DEPLOY_RECORD, DeployRecord, commit_standing, mark_built_from,
   read_deploy_record, root_held_by_other, short, shown_names, tree_fault, unit_dir_under, unit_link_plan,
@@ -213,6 +215,9 @@ pub struct DeployAsk {
   pub c_library: Option<String>,
   /// The hook a check that ran long is told to, the machine's own and naming the repository; none tells none.
   pub slow_hook: Option<Hook>,
+  /// How the settings files the commit declares are judged and written; none leaves them to the caller, as an
+  /// install's or an upgrade's deployment does.
+  pub settings: Option<SettingsHand>,
 }
 
 /// A moment, epoch milliseconds, as an ISO 8601 time in UTC.
@@ -253,6 +258,10 @@ struct Laying<'a> {
   /// The testbed's environment the run was handed, which the holds' places are read by.
   env: &'a Env,
   warnings: std::cell::RefCell<Vec<String>>,
+  /// The install declaration the commit carries.
+  installs: Option<String>,
+  /// Whether this run wrote a settings file or made a token, which every unit bound to a binary then reads anew.
+  wrote: std::cell::Cell<bool>,
 }
 
 impl<'a> Laying<'a> {
@@ -514,6 +523,50 @@ impl<'a> Laying<'a> {
     }
 
     Ok(())
+  }
+
+  // What the hand answers of the commit's settings files, against the live release read now; nothing where the
+  // run goes back, has no hand or the commit declares nothing to install.
+  fn settings(&self, name: &str, deploy_dir: &Path, write: bool) -> Result<SettingsSaid, String> {
+    let (Some(hand), Some(declared), None) = (self.ask.settings, &self.installs, &self.ask.rollback) else {
+      return Ok(SettingsSaid::default());
+    };
+    let live = declaration_of(deploy_dir)?;
+
+    hand(&SettingsAsk {
+      name,
+      declared,
+      live: live.as_deref(),
+      deploy_dir,
+      checkouts: &self.ask.checkouts,
+      env: self.env,
+      write,
+    })
+  }
+
+  // The install declaration a commit carries, read from the commit among its tracked files.
+  fn install_declaration_at(&self, commit: &str, tracked: &[String]) -> Result<Option<String>, String> {
+    if !tracked.iter().any(|path| path == INSTALL_FILE) {
+      return Ok(None);
+    }
+
+    let named = format!("{commit}:{INSTALL_FILE}");
+    let shown = self.git(&["show", &named], &self.places.source);
+
+    if shown.ok {
+      Ok(Some(shown.out))
+    } else {
+      Err(fill_marks(&DEPLOY.run.settings_unread, &[("file", &named), ("why", &shown.out)]))
+    }
+  }
+
+  // Each warning once, though the files are judged again before they are written.
+  fn warn_once(&self, lines: Vec<String>) {
+    for line in lines {
+      if !self.warnings.borrow().contains(&line) {
+        self.warn(line);
+      }
+    }
   }
 
   // The checkout's root with the declaration a commit carries, read from the commit among its tracked files:
@@ -1098,6 +1151,7 @@ fn declared_places(
   places: &DeployPlaces,
   env: &Env,
   commit: &str,
+  stands: &[PathBuf],
 ) -> Result<DeployPlaces, String> {
   let said = &DEPLOY.run;
   let shown = |path: &Path| path.to_string_lossy().into_owned();
@@ -1135,7 +1189,7 @@ fn declared_places(
   let missing = declared.declaration.deploy.env_links.iter().find_map(|link| {
     let target = under_data(&at_commit.data_root, &link.target);
 
-    (!target.exists()).then(|| {
+    (!target.exists() && !stands.contains(&target)).then(|| {
       fill_marks(
         &said.env_missing,
         &[("target", &shown(&target)), ("link", &link.link.to_string_lossy())],
@@ -1317,6 +1371,8 @@ async fn laid(
     urgent: std::cell::RefCell::new(ask.urgent.as_ref().map(urgent_of)),
     env,
     warnings: std::cell::RefCell::new(Vec::new()),
+    installs: None,
+    wrote: Default::default(),
   };
 
   // 1. Where it stands.
@@ -1439,7 +1495,23 @@ async fn laid(
     Err(why) => return run.refused(why),
   };
 
-  match declared_places(repo, &declared, places, env, &commit) {
+  // The settings files judged while a refusal still changes nothing, ahead of the env links that may name one.
+  run.installs = match run.install_declaration_at(&commit, &tracked) {
+    Ok(installs) => installs,
+    Err(why) => return run.refused(why),
+  };
+  let judged = match run.settings(&declared.name(), &places.deploy_dir, false) {
+    Ok(judged) => judged,
+    Err(why) => return run.refused(why),
+  };
+
+  if !judged.refused.is_empty() {
+    return run.refused(judged.refused.join("; "));
+  }
+
+  run.warn_once(judged.warnings);
+
+  match declared_places(repo, &declared, places, env, &commit, &judged.stands) {
     Ok(at_commit) => run.places = at_commit,
     Err(why) => return run.refused(why),
   }

@@ -67,6 +67,7 @@ impl Install<'_> {
 
     // 1. Every checkout of the install, cloned and installed alike, moved to its target.
     let mut targets: BTreeMap<String, String> = BTreeMap::new();
+    let before = self.declared_now(index, presets, &resolved.units);
 
     for name in resolved.clone.iter().chain(&resolved.units) {
       let unit = resolved.units.contains(name);
@@ -92,12 +93,49 @@ impl Install<'_> {
       return self.outcome();
     }
 
-    // 2. Every installed repository put live at its checkout's target, in the install's order.
+    // 2. Every settings file the targets declare and this machine lacks, before anything is deployed.
+    let filled =
+      self
+        .gathered(index, presets, &resolved.units, &state, before, &rerun)
+        .and_then(|mut filling| {
+          let found = self.fill(index, &mut filling, &rerun);
+
+          if found || self.ask.dry_run { Ok(filling) } else { Err(()) }
+        });
+    let Ok(mut filling) = filled else {
+      let step = self.failed.clone().unwrap_or_default();
+
+      (self.say)(&Line::new("done", Status::Failed, mark(&said.done_failed, &[("step", &step)]), rerun));
+      return self.outcome();
+    };
+    // A repository at its target already is not deployed again, so it is restarted onto its files now.
+    let at_target: Vec<String> = resolved
+      .units
+      .iter()
+      .filter(|name| {
+        let unit = Unit {
+          name: (*name).clone(),
+          checkout: Self::checkout_of(index, presets, name),
+          declaration: InstallDeclaration::default(),
+          testbed: Repository::read(&Self::checkout_of(index, presets, name))
+            .ok()
+            .map(|one| one.declaration),
+        };
+
+        unit.live_commit(&self.ask).as_ref() == targets.get(*name)
+      })
+      .cloned()
+      .collect();
+
+    self.restart_due(&mut filling, |name| at_target.iter().any(|one| one == name), false);
+
+    // 3. Every installed repository put live at its checkout's target, in the install's order.
     let message = mark(
       &said.message,
       &[("target", if nightly { &said.message_nightly } else { &said.message_release })],
     );
     let mut count = 0usize;
+    let mut passed: Vec<String> = Vec::new();
 
     for name in &resolved.units {
       let checkout = Self::checkout_of(index, presets, name);
@@ -132,7 +170,15 @@ impl Install<'_> {
       if !self.redeploy(&unit, commit, &message, &rerun) {
         break;
       }
+
+      passed.push(name.clone());
+      self.fill_waiting(index, &mut filling, &rerun);
+      self.restart_due(&mut filling, |name| passed.iter().any(|one| one == name), true);
     }
+
+    // A rerun finds these files standing, so what was written is taken up now even where the run stopped short.
+    self.restart_due(&mut filling, |_| true, false);
+    self.still_waiting(&filling);
 
     let count = count.to_string();
 

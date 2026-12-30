@@ -19,6 +19,7 @@ use crate::template::{Values, resolve};
 
 mod checkouts;
 mod deploying;
+mod filling;
 mod finishing;
 mod hold;
 mod upgrade;
@@ -123,6 +124,26 @@ impl Default for Services {
     }
   }
 }
+
+impl Services {
+  /// Each server as named, else as its variable says, else the default.
+  pub fn named(given: [Option<String>; 3], variable: impl Fn(&str) -> Option<String>) -> Self {
+    let defaults = Self::default();
+    let [host, port, valkey] = given;
+    let pick = |given: Option<String>, name: &str, default: String| {
+      given.or_else(|| variable(name).filter(|value| !value.is_empty())).unwrap_or(default)
+    };
+
+    Self {
+      postgres_host: pick(host, "PGHOST", defaults.postgres_host),
+      postgres_port: pick(port, "PGPORT", defaults.postgres_port),
+      valkey: pick(valkey, "BMO_INSTALL_VALKEY", defaults.valkey),
+    }
+  }
+}
+
+/// The variables the servers are read from where no word names them.
+pub const SERVICE_VARIABLES: [&str; 3] = ["PGHOST", "PGPORT", "BMO_INSTALL_VALKEY"];
 
 /// How a run ended.
 #[derive(Debug, PartialEq, Eq)]

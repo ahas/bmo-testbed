@@ -287,7 +287,14 @@ impl ServiceHands for Services<'_> {
   fn restart(&self) -> bool {
     self.run.systemctl(&["daemon-reload"]);
 
-    for unit in binary_restarts(&self.bound, &self.differing, &[]) {
+    // The units restarted onto a file written now are restarted back onto the release left standing.
+    let due = if self.run.wrote.get() {
+      self.bound.iter().map(|(unit, _)| unit.clone()).collect()
+    } else {
+      binary_restarts(&self.bound, &self.differing, &[])
+    };
+
+    for unit in due {
       self.run.systemctl(&["restart", &unit]);
     }
 

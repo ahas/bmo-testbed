@@ -23,6 +23,10 @@ impl Ran {
   }
 }
 
+// The word telling a deployment its caller fills the settings files, so it judges and writes none: the deployment
+// sees only what is live, and the caller knows the repositories still to come.
+const SETTINGS_FILLED: &str = "--no-settings";
+
 pub trait Machine {
   /// Whether a program stands on the `PATH`.
   fn has_program(&self, program: &str) -> bool;
@@ -312,7 +316,7 @@ impl Machine for Host {
         .arg("deploy")
         .arg("--artifact")
         .arg(archive)
-        .args(["--message", message])
+        .args(["--message", message, SETTINGS_FILLED])
         .env("PATH", path)
         .env_remove("CLAUDE_PID"),
     )
@@ -325,7 +329,7 @@ impl Machine for Host {
       Ok(path) => path,
       Err(said) => return (Ran { code: -1, said }, None),
     };
-    let mut words = vec!["deploy", "--no-check"];
+    let mut words = vec!["deploy", "--no-check", SETTINGS_FILLED];
 
     words.extend(["--commit", commit, "--message", message]);
 

@@ -164,6 +164,9 @@ pub struct DeployFlags {
   /// Put the commit live all the same though it is not merged or not pushed, said on a warning.
   #[arg(long)]
   pub local_commit: bool,
+  /// Judge and write no settings file: an install or an upgrade, which fills them for every repository, asks it.
+  #[arg(long)]
+  pub no_settings: bool,
   /// Mark the deployment first in the deployment line, with this English reason.
   #[arg(long, value_parser = named)]
   pub first: Option<String>,

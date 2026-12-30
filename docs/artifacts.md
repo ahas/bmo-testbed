@@ -78,6 +78,9 @@ One JSON object beside the artifact:
   run does, in order」): the data root and backup checks, the deploy root's turn, the backup, then the release
   laid, the steps before the flip, the flip, the restart, the wait for the services to stay up and the steps
   after it, with the same record, events and rollback.
+- **It writes the settings files the release declares and the machine lacks** before its env links are laid,
+  by the source road's rules (bmo-testbed's `docs/install.md`, 「A settings file that is absent」): one it cannot
+  fill and the live release did not declare stops the run.
 - **It waits for the deploy root's turn, not in the deployment line** (`docs/deploy.md`, 「The deployment
   line」): it has no gate and no build to take a seat for, and it holds the turn to its end.
 - **It waits on the holds** before the steps before the flip and again after them (`docs/deploy.md`, 「A

@@ -72,18 +72,10 @@ pub fn install(args: &InstallArgs) -> u8 {
     }
   };
   let prefix = args.prefix.clone().unwrap_or_else(|| home.join(".local/share"));
-  let named = |given: &Option<String>, variable: &str, default: String| {
-    given
-      .clone()
-      .or_else(|| std::env::var(variable).ok().filter(|value| !value.is_empty()))
-      .unwrap_or(default)
-  };
-  let defaults = Services::default();
-  let services = Services {
-    postgres_host: named(&args.postgres_host, "PGHOST", defaults.postgres_host),
-    postgres_port: named(&args.postgres_port, "PGPORT", defaults.postgres_port),
-    valkey: named(&args.valkey, "BMO_INSTALL_VALKEY", defaults.valkey),
-  };
+  let services = Services::named(
+    [args.postgres_host.clone(), args.postgres_port.clone(), args.valkey.clone()],
+    |name| std::env::var(name).ok(),
+  );
   let data_root = args.data_root.clone().unwrap_or_else(data_root);
   let checkouts = match registry_path(&data_root, &process_env()) {
     Ok(checkouts) => checkouts,

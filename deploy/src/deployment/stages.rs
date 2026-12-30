@@ -107,6 +107,7 @@ impl Laying<'_> {
     let flaky = self.gate_stage(gate, early.as_ref(), unit_cgroup.as_deref())?;
 
     self.dependents_stage(gate, unit_cgroup.as_deref())?;
+    self.settings_stage()?;
 
     let backup = self.backup_stage()?;
     let changed = self.release_stage(gate, release, live.as_deref(), whole)?;
@@ -145,6 +146,27 @@ impl Laying<'_> {
     self.prune_stage(release, live);
     self.placed_stage(gate, &linked.files, release);
     self.finish_stage(&backup, &flaky);
+    Ok(())
+  }
+
+  // The settings files the commit declares and the machine lacks, written ahead of the backup, which holds them.
+  fn settings_stage(&self) -> Result<(), u8> {
+    let failed = |why: String| self.failed(Stage::Check, why, Outcome::Failed);
+    let said = self.settings(&self.repo.name(), &self.places.deploy_dir, true).map_err(failed)?;
+
+    if !said.refused.is_empty() {
+      return Err(failed(said.refused.join("; ")));
+    }
+
+    self.warn_once(said.warnings);
+
+    for file in &said.written {
+      let file = file.display().to_string();
+
+      self.say(&fill_marks(&DEPLOY.run.settings_written, &[("file", &file)]));
+    }
+
+    self.wrote.set(!said.written.is_empty());
     Ok(())
   }
 
@@ -889,8 +911,9 @@ impl Laying<'_> {
 
     let bound_units: Vec<(String, String)> =
       bound.iter().map(|path| (base_name(path), read(path))).collect();
-    // A rollback moves every unit of the repository together, so none keeps running from the release left.
-    let due = if rolling {
+    // A rollback moves every unit of the repository together, so none keeps running from the release left, and
+    // a file written now is read by any of them.
+    let due = if rolling || self.wrote.get() {
       bound_units.iter().map(|(unit, _)| unit.clone()).collect()
     } else {
       binary_restarts(&bound_units, changed, linked_now)

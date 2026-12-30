@@ -38,6 +38,7 @@ pub mod runs;
 pub mod said;
 mod seen_outside;
 pub mod serve;
+mod settings;
 pub mod shell;
 mod step;
 pub mod suite;

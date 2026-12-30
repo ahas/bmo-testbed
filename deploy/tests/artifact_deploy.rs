@@ -94,6 +94,7 @@ fn a_deployment_from_an_artifact_waits_for_its_deploy_roots_turn_and_holds_it() 
     root_poll: Some(Duration::from_millis(5)),
     line: line.clone(),
     restart: None,
+    settings: None,
   };
   let run = |ask: &ArtifactAsk, say: &dyn Fn(&str)| {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();

@@ -40,6 +40,7 @@ use bmo_testbed_deploy::release::primary_checkout;
 use bmo_testbed_deploy::removal::{self, RemovalHands};
 use bmo_testbed_deploy::restart_turn::RestartTurn;
 use bmo_testbed_deploy::run::run_quiet;
+use bmo_testbed_deploy::settings::SettingsHand;
 use bmo_testbed_deploy::tree::{commit_standing, short, tree_fault};
 use bmo_testbed_deploy::unit::{
   DEPLOY_SLICE, DEPLOY_UNIT_PREFIX, DeployUnitStart, deploy_unit_name, deploy_unit_of_process,
@@ -48,6 +49,7 @@ use bmo_testbed_deploy::unit::{
 use bmo_testbed_deploy::upload::{
   AwsHands, BackupNames, Remote, send_backups, upload_failed_detail, upload_failed_summary,
 };
+use bmo_testbed_install::run::{INDEX_VARIABLE, SERVICE_VARIABLES};
 use bmo_testbed_record::Record;
 use bmo_testbed_suite::crates::missing_programs;
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
@@ -62,6 +64,7 @@ use crate::placement::{
   BenchFor, FarEnd, MachinePlacement, Ordered, PLACEMENT_VARIABLE, PlacedMachines, ReadyBench,
 };
 use crate::recorded::{part_times, suite_record};
+use crate::settings::release_settings;
 use crate::suite::repository;
 use crate::words::{BINARY, CancelArgs, DeployFlags, FirstArgs, RemoveArgs, RollbackArgs};
 
@@ -990,13 +993,14 @@ fn handed(places: &DeployPlaces, env: &Env) -> Vec<(String, String)> {
     handed.push((PLACEMENT_VARIABLE.to_owned(), String::new()));
   }
 
-  for name in [
+  // What a settings file's values are read from where no standing file holds them.
+  for name in SERVICE_VARIABLES.into_iter().chain([INDEX_VARIABLE]).chain([
     "BMO_UNIT",
     "BMO_TESTBED_EVENT_HOOK",
     "BMO_CARGO_TARGET_DIR",
     "BMO_TESTBED_LOCK",
     "BMO_TESTBED_CHECKOUTS",
-  ] {
+  ]) {
     if let Some(value) = env.get(name).filter(|value| !value.is_empty()) {
       handed.push((name.to_owned(), value.clone()));
     }
@@ -1088,6 +1092,7 @@ pub fn deploy(args: &DeployFlags) -> u8 {
   }
 
   let ask = DeployAsk {
+    settings: (!args.no_settings).then_some(release_settings as SettingsHand),
     commit: args.commit.clone(),
     message: args.message.clone(),
     dry_run: args.dry_run,
@@ -1561,6 +1566,7 @@ fn from_artifact(archive: &std::path::Path, args: &DeployFlags, env: &bmo_testbe
     root_poll: None,
     line: DeployLine::under(&data_root()).lock,
     restart: Some(RestartTurn::under(&data_root())),
+    settings: (!args.no_settings).then_some(release_settings as SettingsHand),
   };
   let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
     Ok(runtime) => runtime,

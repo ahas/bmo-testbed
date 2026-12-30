@@ -200,6 +200,12 @@ bmo-testbed upgrade [--nightly] [--index <dir>] [--data-root <dir>] [--prefix <d
   changes not committed, standing on a branch other than its main branch, or whose main branch cannot move to its
   remote's head without a merge, is a `failed` step that names which, and the run stops after the checkouts, since a
   service builds against the base libraries checked out beside it and one left behind would build a mixed set.
+- **Every absent settings file is written before the first deployment** (「A settings file that is absent」), from
+  every moved repository's declarations at once, with the new tokens and ports of them all, so a repository
+  deployed early reads what a later one declares. A value found nowhere deploys nothing. A file of a held
+  repository or of one not live yet is left alone. A file waiting for a `{{file.…}}` is tried again after each
+  deployment. A live repository whose files were written is restarted by the command it declares, the one at
+  its target already at once, and its deployments judge no settings file of their own.
 - **Each repository is deployed as a later release is,** at once: without `--no-check`'s gate, since every
   commit on a main branch and every release tag passed its suite; a repository whose live commit is the target
   already is `ok` and is not deployed again, and one that deploys nothing is `ok`. A deployment is waited for

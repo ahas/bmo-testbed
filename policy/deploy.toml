@@ -108,6 +108,8 @@ data_missing = "the data root {data} does not exist, so there is nothing to back
 backup_in_data = "the backup directory {backup} stands inside the data root {data}, where nothing the backup writes could be taken away again; put it outside"
 backup_in_tree = "the backup directory {backup} sits inside the git work tree at {tree}; put it outside"
 env_missing = "the env file {target} that {link} links to is missing, and the services cannot start without it"
+settings_unread = "{file} does not read, so the settings files it declares cannot be judged: {why}"
+settings_written = "{file} written for the settings the commit declares"
 fetch_failed = "git fetch failed, so what the remote has cannot be known: {said}"
 no_commit = "{commit} names no commit of this checkout"
 # The declaration the commit carries, where the deployment cannot run by it: {commit} a short commit, {source}

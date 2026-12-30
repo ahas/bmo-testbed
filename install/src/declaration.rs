@@ -9,8 +9,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::install::INSTALL;
 use serde::Deserialize;
 
-/// The file's name at a repository's root.
-pub const FILE: &str = "install.toml";
+pub use bmo_testbed_core::policy::install::FILE;
 
 /// The schema's major this testbed reads.
 pub const MAJOR: u64 = 1;

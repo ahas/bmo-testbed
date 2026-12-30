@@ -12,6 +12,7 @@ mod gate_left_out;
 mod going_live;
 mod holding;
 mod restarting;
+mod settings;
 mod slow_check;
 mod waiting;
 

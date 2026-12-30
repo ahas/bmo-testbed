@@ -1,3 +1,4 @@
+mod artifact_settings;
 mod backup;
 mod check;
 mod classify;

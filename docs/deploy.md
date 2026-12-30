@@ -980,7 +980,11 @@ flowchart TD
    `--local-commit` lifts that refusal with one warning line naming the commit. Read the commit's
    declaration, and stop where it does not read, names
    the repository otherwise than the checkout's, places the deployment elsewhere or deploys nothing, or
-   where an env file it declares is missing. Check every unit link will still find its unit file. From
+   where an env file it declares is missing. Judge the settings files the commit's `install.toml` declares and the
+   machine lacks (bmo-testbed's `docs/install.md`, 「A settings file that is absent」): stop where one the live
+   release did not declare cannot be filled, warn of the others, and count a file this run will write as standing
+   for the env links. A rollback judges none, and a deployment an install or an upgrade makes leaves them to it
+   (`--no-settings`). Check every unit link will still find its unit file. From
    here on, read the repository through its primary checkout (「The releases」). Then
    take the deploy root's turn once no other deployment of it is under way, stand in the deployment line
    until its turn comes or its bound passes, and read the deployment record
@@ -1074,6 +1078,8 @@ flowchart TD
      before it; where they differ, the deployment runs `dependents --run` (`docs/suite.md`, 「The dependents of a major
      change」) after the gate and before the backup. A consumer's failure stops the deployment with
      nothing changed. `--no-check` leaves the gate out but not this run.
+   Before the backup the settings files are judged again against the live release as it then stands and written,
+   a machine-wide lock keeping one writer at a time; a value found nowhere now fails the check stage.
 4. **Take the backup,** before anything changes (「Backups」).
 5. **Prepare the release,** pruning the releases first. A release of that commit still standing is taken
    away and the release made afresh (「The releases」).
@@ -1118,6 +1124,8 @@ flowchart TD
       (「Rollback」). The deploy output says which of them it was, how long it waited and what the last
       ask heard.
     - Then the `retire` units go.
+    Where this run wrote a settings file or made a token, every unit bound to a binary is restarted, a changed
+    binary or not, and an automatic rollback restarts them all back.
 11. **Probe the console face,** where the declaration brings a console screen (`docs/declaration.md`,
     `[deploy.console]`): the probe asks the service as a console would, point by point, and the first
     point it refuses fails the deployment, which says the point and rolls back as a service that did not
@@ -1434,6 +1442,8 @@ flowchart TD
   refusal above stands. A rollback is not refused for it, its release having gone live once already.
 - **A unit link the commit would leave dangling** with no single file of its name to relink to.
 - **A data root inside a git work tree,** and **a missing env file** the commit's declaration links.
+- **A settings file the live release did not declare and that cannot be filled,** and one that is to be written
+  while another live release's `install.toml` does not read.
 - **A commit whose declaration does not read,** names the repository otherwise than the checkout's,
   places the deployment elsewhere than the checkout's does, or deploys nothing. The two names of one
   repository, with and without a leading `bmo-`, are one repository's: a commit that only adds or takes

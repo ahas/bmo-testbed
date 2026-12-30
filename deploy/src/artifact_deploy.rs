@@ -26,6 +26,7 @@ use crate::release::{flip, live_release, put_link, release_dir};
 use crate::restart_turn::{RestartTurn, Restarting};
 use crate::rollback::with_waited;
 use crate::run::run_quiet;
+use crate::settings::{SettingsAsk, SettingsHand, declaration_of};
 use crate::tree::{
   DeployRecord, UnitMark, base_name, link_units, marked_units, read_deploy_record, root_held_by_other,
   set_aside_plain_units, timer_service, unit_links, units_to_link, write_deploy_record,
@@ -48,6 +49,8 @@ pub struct ArtifactAsk {
   pub line: PathBuf,
   /// The machine's restart turn the run holds from its steps before the flip to its end; none takes none.
   pub restart: Option<RestartTurn>,
+  /// How the settings files the release declares are written; none leaves them to the caller.
+  pub settings: Option<SettingsHand>,
 }
 
 // A deployment from an artifact keeps no record and has no unit, so it hears no urgent mark and says alone.
@@ -277,6 +280,9 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
   // Held to the end, so a rollback runs under it too.
   let _turn = root.take(&ticket, &|line| say(line));
 
+  // What is live is read before the release is laid, which may replace the live one's own folder.
+  let live_installs = declaration_of(&places.deploy_dir)?;
+
   // The release laid afresh from the artifact, its env links made into the data root.
   let _ = std::fs::remove_dir_all(&release);
   std::fs::create_dir_all(&release).map_err(|why| format!("{shown}: {why}"))?;
@@ -292,6 +298,30 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
   let deploy = &repository.declaration.deploy;
 
   std::fs::create_dir_all(&places.data_root).map_err(|why| why.to_string())?;
+
+  if let (Some(hand), Some(declared)) = (ask.settings, declaration_of(&release)?) {
+    let settled = hand(&SettingsAsk {
+      name: &name,
+      declared: &declared,
+      live: live_installs.as_deref(),
+      deploy_dir: &places.deploy_dir,
+      checkouts: &ask.checkouts,
+      env,
+      write: true,
+    })?;
+
+    if !settled.refused.is_empty() {
+      return Err(settled.refused.join("; "));
+    }
+
+    for line in settled.warnings {
+      teller.warn(line);
+    }
+
+    for file in settled.written {
+      say(&fill_marks(&DEPLOY.run.settings_written, &[("file", &file.display().to_string())]));
+    }
+  }
 
   for link in &deploy.env_links {
     let target = if link.target.is_absolute() {

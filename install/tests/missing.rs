@@ -6,6 +6,7 @@ use std::path::Path;
 use bmo_testbed_install::Services;
 use bmo_testbed_install::declaration::InstallDeclaration;
 use bmo_testbed_install::missing::{Coming, Laid, Reach, Site, Verdict, judge, lay};
+use bmo_testbed_install::release::{Release, settle};
 use bmo_testbed_install::run::PORTS_FILE;
 
 use crate::run::Stand;
@@ -122,7 +123,8 @@ fn a_newly_declared_file_is_written_with_the_values_that_stand_and_no_standing_f
   }];
   let judged = judge(&site(root, &machine), &coming, &[&peer], Reach::New).unwrap();
 
-  assert_eq!(judged[0].verdict, Verdict::Fill);
+  assert_eq!(judged.files[0].verdict, Verdict::Fill);
+  assert_eq!(judged.tokens, [root.join("env/one.token")]);
   assert_eq!(held(root, "env/one.env"), None);
   assert_eq!(held(root, "env/one.token"), None);
   assert_eq!(held(root, PORTS_FILE), None);
@@ -302,4 +304,32 @@ text = "C={{file.env/never}}\n"
   assert_eq!(verdicts(&done), [Verdict::Fill, Verdict::Fill, Verdict::Waiting(never.clone())]);
   assert!(done.judged[2].said().unwrap().contains(&never));
   assert_eq!(held(root, "env/third.env"), None);
+}
+
+#[test]
+fn a_declaration_that_does_not_read_stops_nothing_of_the_repository_s_own_and_everything_of_another_s() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path();
+  let machine = Stand::default();
+  let new = "install = 1\n\n[[settings]]\nfile = \"env/one.env\"\ntext = \"A={{data_root}}\\n\"\n";
+  let settled = |live: Option<&str>, others: &[(String, Result<String, String>)]| {
+    let release = Release {
+      name: "one",
+      declared: new,
+      live,
+      others,
+    };
+
+    settle(&site(root, &machine), &release, true).unwrap()
+  };
+
+  let own = settled(Some("not a declaration"), &[]);
+
+  assert!(own.refused.is_empty() && !own.warnings.is_empty());
+
+  let other = settled(Some(LIVE), &[("two".to_owned(), Ok("not a declaration".to_owned()))]);
+
+  assert_eq!(other.refused.len(), 1);
+  assert_eq!(held(root, "env/one.env"), None);
+  assert_eq!(settled(Some(LIVE), &[]).written, [root.join("env/one.env")]);
 }

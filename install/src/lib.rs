@@ -7,6 +7,7 @@ pub mod line;
 pub mod machine;
 pub mod missing;
 pub mod presets;
+pub mod release;
 pub mod run;
 pub mod standing;
 pub mod template;

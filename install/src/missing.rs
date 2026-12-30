@@ -3,6 +3,7 @@
 //! that stands is only ever read.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -102,6 +103,15 @@ impl Judged {
   }
 }
 
+/// What judging came to.
+#[derive(Debug, Default)]
+pub struct Judgement {
+  /// Every absent settings file of the repositories coming.
+  pub files: Vec<Judged>,
+  /// The token files a writing would make.
+  pub tokens: Vec<PathBuf>,
+}
+
 /// What writing came to: every absent file judged, and what was written, made and chosen.
 #[derive(Debug, Default)]
 pub struct Laid {
@@ -121,10 +131,13 @@ pub fn judge(
   coming: &[Coming],
   others: &[&InstallDeclaration],
   reach: Reach,
-) -> Result<Vec<Judged>, String> {
+) -> Result<Judgement, String> {
   let finder = Finder::new(site, coming, others)?;
 
-  Ok(finder.judge(&finder.absent(coming), reach))
+  Ok(Judgement {
+    files: finder.judge(&finder.absent(coming), reach),
+    tokens: finder.to_make.keys().cloned().collect(),
+  })
 }
 
 /// The new tokens and ports of the repositories coming made, and each absent file that can be written, written.
@@ -135,6 +148,8 @@ pub fn lay(
   others: &[&InstallDeclaration],
   reach: Reach,
 ) -> Result<Laid, String> {
+  // One writer at a time on the machine: the ports file is read, added to and written back.
+  let _held = locked(&site.data_root.join(LOCK_FILE))?;
   let finder = Finder::new(site, coming, others)?;
   let absent = finder.absent(coming);
   let mut laid = Laid {
@@ -207,6 +222,23 @@ pub fn lay(
   }
 
   Ok(laid)
+}
+
+const LOCK_FILE: &str = "install/settings.lock";
+
+fn locked(path: &Path) -> Result<File, String> {
+  let open = || {
+    if let Some(parent) = path.parent() {
+      std::fs::create_dir_all(parent)?;
+    }
+
+    let file = File::options().create(true).truncate(false).write(true).open(path)?;
+
+    file.lock()?;
+    Ok::<_, std::io::Error>(file)
+  };
+
+  open().map_err(|why| failed(path, &why.to_string()))
 }
 
 fn failed(path: &Path, why: &str) -> String {
