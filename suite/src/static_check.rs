@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use bmo_testbed_core::declaration::{self, Repository, glob_matches};
+use bmo_testbed_core::declaration::{self, Refusal, Repository, glob_matches};
 use bmo_testbed_core::file_runs::TimeReport;
 use bmo_testbed_core::languages::TestClock;
 use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, run_in_turn};
@@ -29,11 +29,13 @@ use bmo_testbed_core::turn::{
   Lane, NOT_RUN_EXIT_CODE, Race, TURN_TIMES_VARIABLE, TestbedTurn, process_env, read_turn_times,
   times_words,
 };
+use bmo_testbed_core::verb::REFUSED_EXIT_CODE;
 use bmo_testbed_core::witness::{LongSeen, Progress, marker_of};
 
 use crate::cargo::cargo_verb_line;
 use crate::crates::{CrateDeclaration, missing_programs, workspace_crates};
 use crate::own_binary::testbed_line;
+use crate::project_build::step_environment;
 use crate::quick::empty_line;
 use crate::selection::{ChangedPaths, Layout, changed_paths, reach, reached_crates};
 
@@ -790,6 +792,23 @@ fn unstarted_for_want(step: &str, absent: &[String]) -> TimedRun {
   }
 }
 
+/// What a step comes to where the declaration saying how it builds cannot be read: not run, with why.
+pub(crate) fn unread_declaration(why: &Refusal) -> TimedRun {
+  let mut output = String::new();
+
+  push_line(&mut output, &why.0);
+
+  TimedRun {
+    code: i32::from(REFUSED_EXIT_CODE),
+    signal: None,
+    output,
+    waited_seconds: 0.0,
+    ran_seconds: 0.0,
+    stopped: false,
+    machine: None,
+  }
+}
+
 // A name no two runs of this process share.
 fn run_number() -> u64 {
   use std::sync::atomic::{AtomicU64, Ordering};
@@ -944,12 +963,16 @@ pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race
   }
 
   let cwd = root.join(&step.dir);
+  let env = match step_environment(root, &step.dir, &step.env) {
+    Ok(env) => env,
+    Err(why) => return unread_declaration(&why),
+  };
   let Some(lane) = step.lane else {
     let silence = step.watched.then(|| Silence::at(root));
 
     let timing = TimeReport::of(&process_env(), &cwd, &step.command);
     let command = timing.as_ref().map_or(step.command.as_slice(), TimeReport::command);
-    let done = run_fenced(&step.id, command, &cwd, &step.env, silence, stop, step.heard.as_deref());
+    let done = run_fenced(&step.id, command, &cwd, &env, silence, stop, step.heard.as_deref());
 
     if let Some(timing) = timing {
       timing.keep(None);
@@ -977,7 +1000,7 @@ pub fn spawn_step_moving(root: &Path, step: &CheckStep, stop: &Stop, race: &Race
       };
       let timing = TimeReport::of(&process_env(), &cwd, &step.command);
       let command = timing.as_ref().map_or(step.command.as_slice(), TimeReport::command);
-      let done = output_of(command, &cwd, &step.env, times, held, watched, Some(stepped));
+      let done = output_of(command, &cwd, &env, times, held, watched, Some(stepped));
 
       if let Some(timing) = timing {
         timing.keep(turn.peak_bytes());

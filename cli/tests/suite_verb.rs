@@ -417,6 +417,62 @@ fn whole_run(repo: &Path, data: &Path) -> Ran {
   ended(command.spawn().unwrap())
 }
 
+// A project's Rust is built under the build root, where emptying the checkout for the next commit leaves it.
+#[test]
+fn a_rust_project_s_dependency_is_compiled_once_across_runs_on_an_emptied_checkout() {
+  let dir = tempfile::tempdir().unwrap();
+  let (repo, data) = (dir.path().join("repo"), dir.path().join("data"));
+  let built = dir.path().join("built");
+  let package =
+    |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+
+  checkout(&repo, "testbed = 0\n\n[test]\nlanguages = [\"bun\"]\n");
+  std::fs::create_dir_all(repo.join("desk/src")).unwrap();
+  std::fs::create_dir_all(repo.join("desk/leaf/src")).unwrap();
+  std::fs::create_dir_all(&data).unwrap();
+  std::fs::write(
+    repo.join("desk/package.json"),
+    r#"{ "name": "desk", "scripts": { "check": "cargo build 2>> ../../built" } }"#,
+  )
+  .unwrap();
+  std::fs::write(repo.join("desk/bun.lock"), "{}").unwrap();
+  std::fs::write(
+    repo.join("desk/Cargo.toml"),
+    format!("{}\n[dependencies]\nleaf = {{ path = \"leaf\" }}\n\n[workspace]\n", package("desk")),
+  )
+  .unwrap();
+  std::fs::write(repo.join("desk/leaf/Cargo.toml"), package("leaf")).unwrap();
+  std::fs::write(repo.join("desk/src/lib.rs"), "").unwrap();
+  std::fs::write(repo.join("desk/leaf/src/lib.rs"), "").unwrap();
+  git(&repo, &["add", "."]);
+  git(&repo, &["commit", "-qm", "a project of its own in Rust"]);
+
+  let run = || {
+    let mut command = testbed(&repo, &data, &["suite"]);
+
+    command.env("BMO_CARGO_TARGET_DIR", dir.path().join("cargo-target"));
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+
+    let done = ended(command.spawn().unwrap());
+
+    assert_eq!(done.code, 0, "{}", done.err);
+
+    let said = std::fs::read_to_string(&built).unwrap();
+
+    std::fs::remove_file(&built).unwrap();
+    said
+  };
+  let first = run();
+
+  assert!(first.contains("Compiling leaf"), "{first}");
+  git(&repo, &["clean", "-qfdx"]);
+
+  let second = run();
+
+  assert!(!second.contains("Compiling"), "{second}");
+  assert!(!repo.join("desk/target").exists());
+}
+
 // "a project of its own runs its own tests, through its check script and in no other way": a test failing
 // under it fails the run as the project's unit, and the file is no unit of the run's own.
 #[test]

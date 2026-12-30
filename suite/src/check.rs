@@ -44,11 +44,12 @@ use crate::measures::{GrownFile, grown_files};
 use crate::once_more::{Flaky, FlakySeen, write_flaky};
 use crate::outside_change::Moved;
 use crate::own_binary::testbed_line;
+use crate::project_build::step_environment;
 use crate::run::{browser_file, file_groups, limit_words, script_runner};
 use crate::selection::{ChangedPaths, Layout, changed_paths, tracked_paths};
 use crate::static_check::{
   CheckStep, LeftOut, TimedRun, quick_check, quick_check_with_language, run_fenced, spawn_step_apart,
-  spawn_step_until, static_steps_within,
+  spawn_step_until, static_steps_within, unread_declaration,
 };
 use crate::test_server::test_postgres;
 use crate::test_targets::TargetTests;
@@ -1877,6 +1878,10 @@ pub fn run_step(root: &Path, step: &Step, stop: &Stop) -> TimedRun {
   }
 
   let dir = root.join(&step.step.dir);
+  let own = match step_environment(root, &step.step.dir, &step.step.env) {
+    Ok(own) => own,
+    Err(why) => return unread_declaration(&why),
+  };
   let ask = TurnAsk {
     command: step.step.command.join(" "),
     invocation: Some(Invocation {
@@ -1906,7 +1911,7 @@ pub fn run_step(root: &Path, step: &Step, stop: &Stop) -> TimedRun {
     };
   }
 
-  let mut handed = step.step.env.clone();
+  let mut handed = own;
 
   handed.extend(turn.held_variable().map(|(name, value)| (name.to_owned(), value)));
 

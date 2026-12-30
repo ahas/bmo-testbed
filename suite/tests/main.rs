@@ -15,6 +15,7 @@ mod moved_imports;
 mod moved_siblings;
 mod once_more;
 mod outside_change;
+mod project_build;
 mod prune;
 mod quick;
 mod quick_cargo_profile;

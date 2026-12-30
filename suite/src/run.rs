@@ -36,6 +36,7 @@ use crate::crates::{
 use crate::fence::{LiveClear, clear_fence, fence_limits, fence_suite, fenced_build_jobs};
 use crate::log::{FailedTest, failed_tests_of, tally_of};
 use crate::own_binary::{running_testbed, testbed_line};
+use crate::project_build::project_environment;
 use crate::selection::{
   ChangedPaths, Layout, Selection, changed_paths, select_packages, selected_tests, selection_lines,
 };
@@ -813,6 +814,11 @@ fn run_held(
     units: &units,
     record: &record,
     project_browser: &project_browser,
+    project_environments: units
+      .projects
+      .iter()
+      .map(|project| (project.dir.clone(), project_environment(repo, Path::new(&project.dir))))
+      .collect(),
   };
   let silence = test.silence();
   // Each unit that failed and ran once more.
@@ -1119,6 +1125,8 @@ struct UnitCommands<'a> {
   units: &'a Units,
   record: &'a RunRecord,
   project_browser: &'a [(String, String)],
+  // What each project the run checks builds its Rust in, by its folder.
+  project_environments: HashMap<String, Vec<(String, String)>>,
 }
 
 impl UnitCommands<'_> {
@@ -1205,7 +1213,10 @@ impl UnitCommands<'_> {
         .and_then(|runner| runner.script_command(&self.repo.declaration.projects.check_script))
         .unwrap_or_default();
 
-      return UnitCommand::of(line, self.root.join(&project.dir), base, None);
+      let mut env = base;
+
+      env.extend(self.project_environment_of(project));
+      return UnitCommand::of(line, self.root.join(&project.dir), env, None);
     }
 
     if let Some(tool) = self.units.tool_units.get(file)
@@ -1234,9 +1245,24 @@ impl UnitCommands<'_> {
 
     // A test file listed has a runner, since a repository with none lists no test file; it runs from the
     // folder of its runner's configuration.
-    self
+    let mut command = self
       .files_command(self.root, std::slice::from_ref(file))
-      .unwrap_or_else(|| UnitCommand::of(Vec::new(), self.root.to_path_buf(), base, None))
+      .unwrap_or_else(|| UnitCommand::of(Vec::new(), self.root.to_path_buf(), base, None));
+    let declared_by = self
+      .project_browser
+      .iter()
+      .find(|(one, _)| one == file)
+      .and_then(|(_, unit)| self.units.project_units.get(unit));
+
+    if let Some(project) = declared_by {
+      command.env.extend(self.project_environment_of(project));
+    }
+
+    command
+  }
+
+  fn project_environment_of(&self, project: &OwnProject) -> Vec<(String, String)> {
+    self.project_environments.get(&project.dir).cloned().unwrap_or_default()
   }
 
   // What a unit that failed runs once more, read from its first run, and what the line before it says runs
@@ -1291,7 +1317,9 @@ impl UnitCommands<'_> {
 
       let held = !failed.is_empty() && failed.iter().all(|one| under.join(one).is_file());
 
-      if let Some(command) = held.then(|| self.files_command(&under, &failed)).flatten() {
+      if let Some(mut command) = held.then(|| self.files_command(&under, &failed)).flatten() {
+        command.env.extend(self.project_environment_of(project));
+
         let what = fill_marks(&again_said.files, &[("names", &failed.join(&again_said.joiner))]);
 
         return (command, what, None);

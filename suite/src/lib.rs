@@ -23,6 +23,7 @@ pub mod moved_siblings;
 pub mod once_more;
 pub mod outside_change;
 pub mod own_binary;
+pub mod project_build;
 pub mod prune;
 pub mod quick;
 pub mod resolution;

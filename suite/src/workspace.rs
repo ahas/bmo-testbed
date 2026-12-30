@@ -309,7 +309,7 @@ fn project_files(
 
 // Whether a project of `projects` standing inside `project` holds `path`, its own directory counting: such a
 // path is that project's, not the one holding it.
-fn nested_project_holds(projects: &[OwnProject], project: &OwnProject, path: &str) -> bool {
+pub(crate) fn nested_project_holds(projects: &[OwnProject], project: &OwnProject, path: &str) -> bool {
   let inside = |dir: &str, above: &str| dir.starts_with(&format!("{above}/"));
 
   projects

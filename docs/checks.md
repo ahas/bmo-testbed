@@ -551,6 +551,8 @@
   - **A declared step that only repeats them is left out** as the static check leaves it out: its line
     is an `ok` line saying it was left out and which of the workspace check's steps covers it, with no
     wait and no run, and it counts as passed.
+- **A step run inside a project of its own holding a crate apart from the workspace** builds in that project's
+  own build directory, set where the step starts, so a step sent to another machine names no path of this one.
 - **The change is read two ways.** Given files, it is those files. Given none, it is every path changed
   since `--since`, by default the merge base with the main branch, with the working tree and the
   untracked files. A `--since` that names no commit this checkout's history holds, such as another

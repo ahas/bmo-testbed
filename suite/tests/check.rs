@@ -28,6 +28,7 @@ use bmo_testbed_suite::static_check::{
 };
 
 use crate::stand::{git, write};
+use bmo_testbed_suite::crates::checkout_target_dir;
 
 // The declaration of the scratch checkout: the quick checks on, one file named as a browser file, a type
 // check every change owes, the web front end's own type check only a change under it reaches, and a tools
@@ -1946,4 +1947,56 @@ fn a_step_that_failed_on_a_runner_is_named_with_the_address_of_its_run() {
 
   assert!(checked.lines.contains(&there(&line)), "{:?}", checked.lines);
   assert_eq!(checked.failed, [there(tests)]);
+}
+
+// The plan is sent to another machine as it stands, so the build directory is set only where a step starts.
+#[test]
+fn a_rust_projects_step_is_planned_with_no_build_path_and_builds_only_what_changed() {
+  let (dir, _) = checkout();
+  let root = dir.path();
+
+  write(
+    root,
+    "testbed.toml",
+    "testbed = 0\n\n[test]\nlanguages = [\"bun\"]\n\n[projects]\npaths = [\"desk\"]\n",
+  );
+  write(
+    root,
+    "desk/package.json",
+    "{ \"name\": \"desk\", \"scripts\": { \"check\": \"cargo build\" } }\n",
+  );
+  write(
+    root,
+    "desk/Cargo.toml",
+    "[package]\nname = \"desk\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nleaf = { path = \"leaf\" }\n\n[workspace]\n",
+  );
+  write(root, "desk/src/lib.rs", "");
+  write(
+    root,
+    "desk/leaf/Cargo.toml",
+    "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+  );
+  write(root, "desk/leaf/src/lib.rs", "");
+  git(root, &["add", "-A"]);
+  git(root, &["commit", "-qm", "a project of its own in Rust"]);
+
+  let planned = plan(&repo(root), &files(&["desk/src/lib.rs"])).unwrap();
+  let mut step = planned.steps.iter().find(|step| step.name == "desk/ check").unwrap().clone();
+
+  assert!(step.step.env.iter().all(|(name, _)| name != "CARGO_TARGET_DIR"), "{:?}", step.step.env);
+  // Run where it stands, so the test waits in no lane of the machine's.
+  step.step.lane = None;
+
+  let first = run_step(root, &step, &Stop::default());
+
+  assert_eq!(first.code, 0, "{}", first.output);
+  assert!(first.output.contains("Compiling leaf"), "{}", first.output);
+  git(root, &["clean", "-qfdx"]);
+
+  let second = run_step(root, &step, &Stop::default());
+
+  assert_eq!(second.code, 0, "{}", second.output);
+  assert!(!second.output.contains("Compiling"), "{}", second.output);
+  assert!(!root.join("desk/target").exists());
+  std::fs::remove_dir_all(checkout_target_dir(&repo(root).root)).unwrap();
 }
