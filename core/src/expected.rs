@@ -10,11 +10,12 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 // What keeps a command that ends at once from dividing by nothing.
 const LEAST_SECONDS: f64 = 0.1;
 
-// A command's recent run times on one machine, the reusing ones apart from those that built from nothing.
+// A command's recent run times on one machine: reusing, built from nothing, and not known to be either.
 #[derive(Default)]
 struct Times {
   reused: Vec<f64>,
   cold: Vec<f64>,
+  unknown: Vec<f64>,
 }
 
 type Machines<'a> = BTreeMap<Option<&'a str>, Times>;
@@ -30,7 +31,8 @@ pub struct Expected {
 impl Expected {
   /// Read off `commands`, every command's kept turns with whether it is the run's own, those ended within the
   /// policy's days of `now`; `builds` where the run makes a build. None where no kept turn says how long its
-  /// command takes reused, or, for one that builds, from nothing.
+  /// command takes, or, for one that builds, how long reused and from nothing. A turn not known to have built
+  /// from nothing or not says nothing of a machine's pace, nor of a run that builds.
   pub fn of(commands: &[(bool, Vec<TurnRun>)], builds: bool, now: i64) -> Option<Self> {
     let since = now - i64::try_from(LANES.choice.days).unwrap_or(i64::MAX / DAY_MS) * DAY_MS;
     let read: Vec<(bool, Machines<'_>)> =
@@ -45,7 +47,11 @@ impl Expected {
           .collect(),
       )
     };
-    let reused = at_pace_one(&|times| median(times.reused.clone()))?;
+    let reused = at_pace_one(&|times| {
+      let unknown = times.unknown.iter().filter(|_| !builds);
+
+      median(times.reused.iter().chain(unknown).copied().collect())
+    })?;
     let build = if builds {
       at_pace_one(&|times| Some((median(times.cold.clone())? - median(times.reused.clone())?).max(0.0)))?
     } else {
@@ -71,10 +77,14 @@ fn machines_of(runs: &[TurnRun], since: i64) -> Machines<'_> {
   let mut machines = Machines::new();
 
   for run in runs.iter().filter(|run| run.ended >= since) {
-    let Some(cold) = run.cold else { continue };
     let times = machines.entry(run.machine.as_deref()).or_default();
+    let kept = match run.cold {
+      Some(true) => &mut times.cold,
+      Some(false) => &mut times.reused,
+      None => &mut times.unknown,
+    };
 
-    if cold { &mut times.cold } else { &mut times.reused }.push(run.ran_seconds);
+    kept.push(run.ran_seconds);
   }
 
   machines
@@ -118,8 +128,12 @@ fn pace_of(pace: &BTreeMap<Option<String>, f64>, machine: Option<&str>) -> f64 {
   pace.get(&machine.map(str::to_owned)).copied().unwrap_or(1.0).max(f64::MIN_POSITIVE)
 }
 
-// The middle one, the upper of two.
+// The middle one, halfway between the two middle ones of an even number.
 fn median(mut values: Vec<f64>) -> Option<f64> {
   values.sort_unstable_by(f64::total_cmp);
-  values.get(values.len() / 2).copied()
+
+  let middle = values.len() / 2;
+  let upper = *values.get(middle)?;
+
+  Some(if values.len().is_multiple_of(2) { f64::midpoint(values[middle - 1], upper) } else { upper })
 }

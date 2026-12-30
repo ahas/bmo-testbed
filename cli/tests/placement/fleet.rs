@@ -7,6 +7,7 @@ use std::io::Write as _;
 use bmo_testbed_cli::placement::Balance;
 use bmo_testbed_core::placement::SetAsk;
 use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Side, take_turn_moving};
@@ -566,7 +567,7 @@ fn a_set_passes_a_machine_that_is_down_and_runs_once_on_the_next() {
       programs: &[],
       cwd: dir.join("repo"),
       env: &env,
-      turn: None,
+      turn: Some(&LANES.choice.set_command),
       invocation: None,
       begun: None,
       build: None,
@@ -579,6 +580,12 @@ fn a_set_passes_a_machine_that_is_down_and_runs_once_on_the_next() {
 
   assert_eq!(placement.place_set(&ask), Some(7));
   assert_eq!(std::fs::read_to_string(marker).unwrap(), "machine-3\n");
+
+  let kept = TurnRuns::of(&env, &dir.join("repo").to_string_lossy(), &LANES.choice.set_command)
+    .unwrap()
+    .every_run();
+
+  assert_eq!(kept.last().and_then(|run| run.machine.as_deref()), Some("machine-3"));
 }
 
 // This machine and `count` placed ones of a seat each, every lane held, a run of the binary waiting here.
@@ -844,6 +851,58 @@ fn an_even_waiting_run_goes_to_the_least_full_of_the_machines_with_room() {
   drop(here);
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
   assert_eq!(waiting.ran(), "machine-3\n", "{}", done.err);
+}
+
+#[test]
+fn a_whole_suite_and_a_whole_check_go_where_they_are_expected_to_end_first_and_are_kept() {
+  for (verb, kept_as) in [("suite", &SUITE.run.whole), ("check", &LANES.choice.check_command)] {
+    let waiting = Waiting::new(2, false, &plain, &plain);
+    let env = data_env(&waiting.dir);
+    let runs = TurnRuns::of(&env, &waiting.repo.to_string_lossy(), kept_as).unwrap();
+
+    // A check is placed whole only where the order leaves this machine out.
+    let file = waiting.dir.join("env/placement.toml");
+    let settings = std::fs::read_to_string(&file).unwrap();
+
+    std::fs::write(&file, settings.replace(&format!(", \"{}\"]", LANES.placed.here), "]")).unwrap();
+    // The time there counts from the first turn, so the check takes one.
+    std::fs::write(
+      waiting.repo.join("testbed.toml"),
+      "testbed = 0\n\n[[check.step]]\nid = \"turn\"\ncommand = \"true\"\nlane = \"wide\"\n",
+    )
+    .unwrap();
+
+    // The later of the two is the faster, which the least full would not choose.
+    for (machine, ran_seconds) in [("machine-2", 40.0), ("machine-3", 10.0)] {
+      for _ in 0..LANES.choice.least_runs {
+        runs.keep(TurnRun {
+          ran_seconds,
+          ended: now_ms(),
+          machine: Some(machine.to_owned()),
+          cold: Some(false),
+          ..TurnRun::default()
+        });
+      }
+    }
+
+    // The stand-in far side shares the data root, so its own turn is kept too, under no machine.
+    let sent = || runs.every_run().into_iter().filter_map(|run| run.machine).collect::<Vec<_>>();
+    let before = sent().len();
+    let mut command = testbed(&waiting.repo, &waiting.dir, &[verb]);
+
+    command
+      .env("HOME", &waiting.dir)
+      .env_remove("BMO_TESTBED_MACHINE")
+      .env("BMO_TESTBED_SEAT_FREE_GB", "0")
+      .stdout(std::process::Stdio::piped())
+      .stderr(std::process::Stdio::piped());
+
+    let done = finished(command.spawn().expect("the binary starts"));
+    let kept = sent();
+
+    assert_eq!(kept.len(), before + 1, "{verb}\n{}\n{}", done.out, done.err);
+    assert_eq!(kept.last().map(String::as_str), Some("machine-3"), "{verb}\n{}", done.err);
+  }
 }
 
 // Lets every held command go, a failed assertion's too.

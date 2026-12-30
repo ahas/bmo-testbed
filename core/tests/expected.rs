@@ -87,14 +87,34 @@ fn nothing_is_said_without_a_recent_record_of_the_command_or_of_its_build() {
 }
 
 #[test]
-fn a_run_that_does_not_say_whether_it_built_tells_nothing() {
-  let mut commands = command(&[(None, 10.0)], &[]);
+fn a_machine_with_no_record_stands_between_the_two_that_have_one() {
+  let speeds = [(Some("fast"), 10.0), (Some("slow"), 40.0)];
+  let expected = Expected::of(&command(&speeds, &[]), false, NOW).unwrap();
+  let unknown = expected.seconds(Some("new"), true);
+
+  assert!(expected.seconds(Some("fast"), true) < unknown);
+  assert!(unknown < expected.seconds(Some("slow"), true));
+}
+
+#[test]
+fn a_run_not_known_to_have_built_tells_its_time_to_a_run_that_builds_nothing_alone() {
+  let mut commands = command(&[(None, 10.0), (Some("other"), 40.0)], &[(None, 20.0)]);
 
   for run in &mut commands[0].1 {
-    run.cold = None;
+    if run.cold == Some(false) {
+      run.cold = None;
+    }
   }
 
-  assert!(Expected::of(&commands, false, NOW).is_none());
+  assert!(Expected::of(&commands, true, NOW).is_none());
+
+  let expected = Expected::of(&commands, false, NOW).unwrap();
+
+  assert_eq!(
+    expected.seconds(None, true),
+    expected.seconds(Some("other"), true),
+    "no pace is read off them"
+  );
 }
 
 #[test]

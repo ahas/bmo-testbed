@@ -75,6 +75,9 @@ pub struct BuiltNumbers {
 pub struct ChoiceNumbers {
   pub days: u64,
   pub least_runs: usize,
+  /// The names a whole change check and one over several checkouts, placed elsewhere, are kept under.
+  pub check_command: String,
+  pub set_command: String,
 }
 
 #[derive(Debug, Deserialize)]

@@ -1866,13 +1866,17 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   finds no seat free on any stands in no machine's line:** it asks them again at the mover's pace, saying every
   half minute that it waits, and is placed as above once one has a seat. A machine that did not take it is gone
   to again once it has rested as a mover's failed try rests. A set walking `combined_order` waits the same way.
-- **What says how long is the turns kept on the asking machine** (`docs/testbed.md`, 「The result」): of every
-  run it ran or placed, the machine, the checkout, the command, the seconds without waiting and whether it
-  built from nothing. A run the machine failed, killed, hung, cut off or not run, is not kept. A machine's pace
-  is the median, over the commands two or more machines have run often enough, of its usual reused seconds
-  against the median of theirs; a machine with no such record counts as 1. Only turns ended within the lane
-  policy's days are read, so a machine that grew slower or faster is seen. A machine found slow still gets the
-  runs the others have no seat for, and once its turns are older than that it counts as usual again and is
+- **What says how long is the turns kept on the asking machine** (`docs/testbed.md`, 「The result」): of every run
+  it ran or placed, the machine, the checkout, the command, the seconds without waiting and whether it built
+  from nothing. A suite is kept under the name its turn is taken under, and a change check placed whole, over
+  one checkout or several, under a name of its own. Where nothing told whether a run in a Cargo workspace built
+  from nothing, that stays unknown: the run says nothing of a machine's pace nor of a run that builds, and its
+  seconds count only for a run of its command that makes no build. A run the machine failed, killed, hung, cut
+  off or not run, is not kept. A machine's pace is the median, over the commands two or more machines have run
+  often enough, of its usual reused seconds against the median of theirs, the median of an even number being
+  halfway between its two middle ones; a machine with no such record counts as 1. Only turns ended within the
+  lane policy's days are read, so a machine that grew slower or faster is seen. A machine found slow still gets
+  the runs the others have no seat for, and once its turns are older than that it counts as usual again and is
   tried anew.
 - **A run choosing between places says why on one line of its standard error:** the place, and that it is
   expected to end soonest there with the seconds, beside the next best place and its seconds, stands least

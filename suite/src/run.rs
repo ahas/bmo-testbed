@@ -26,11 +26,12 @@ use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{self, Lane, NOT_RUN_EXIT_CODE, Race, TestbedTurn, TurnAsk};
 use bmo_testbed_core::witness::{Progress, RunBegun, RunEnded, RunVerdict, RunWitness};
 
+use crate::built;
 use crate::cargo::{HeldLock, cargo_verb_line};
 use crate::check::StepTime;
 use crate::crate_tests::{RunRecord, binaries_once_more, read_record, runner_config, write_down};
 use crate::crates::{
-  CrateDeclaration, cargo_environment, crate_build_args, libraries_build_args, set_by_cargo,
+  CrateDeclaration, cargo_environment, checkout_target_dir, crate_build_args, libraries_build_args, set_by_cargo,
   tests_build_args, workspace_crates,
 };
 use crate::fence::{LiveClear, clear_fence, fence_limits, fence_suite, fenced_build_jobs};
@@ -464,6 +465,10 @@ pub fn run_saying(repo: &Repository, ask: &SuiteAsk, heard: &(dyn Fn(&str) + Syn
       waited_seconds: turn.waited_seconds(),
       ..ended(NOT_RUN_EXIT_CODE)
     };
+  }
+
+  if let (Some(record), Some(kind)) = (turn.timing(), built::whole_build(root, &env)) {
+    record.built_from_nothing(!built::stands(&checkout_target_dir(root), &kind, now_ms()));
   }
 
   let started = Instant::now();

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::languages::cargo_built_as;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::prune::PRUNE;
+use bmo_testbed_core::turn::Env;
 use serde::{Deserialize, Serialize};
 
 use crate::crates::put_in_place;
@@ -32,6 +33,14 @@ pub fn kind(args: &[String], env_target: Option<&str>) -> Option<String> {
     .collect();
 
   Some(format!("{built}:{}", profiles.join(",")))
+}
+
+/// The kind of build a suite's or a change check's run of the checkout at `root` makes: its tests' build in a
+/// Cargo workspace, none elsewhere.
+pub fn whole_build(root: &Path, env: &Env) -> Option<String> {
+  let target = env.get("CARGO_BUILD_TARGET").map(String::as_str);
+
+  root.join("Cargo.toml").is_file().then(|| kind(&["test".to_owned()], target)).flatten()
 }
 
 // The fingerprint directory of every unit in the profile directories a kind names.

@@ -1645,7 +1645,9 @@ impl MachinePlacement {
       }
     }
 
-    self.ended_there(&knowing(&benches[0]), &words, Some(&placed), heard, ask.stop)
+    self
+      .ended_there(&knowing(&benches[0]), &words, Some(&placed), heard, ask.stop)
+      .inspect(|code| placed.ran(*code))
   }
 }
 

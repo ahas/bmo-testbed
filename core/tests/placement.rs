@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use bmo_testbed_core::turn_runs::TurnRuns;
 use bmo_testbed_core::placement::{
   Closed, Fill, LOADED_VARIABLE, PlaceAsk, PlacedEntry, PlacedRun, lane_takes, load_figure, loaded,
   loaded_percent, read_placed,
@@ -173,4 +174,35 @@ fn a_fill_line_says_its_seats_then_the_memory_and_the_build_where_it_tells_them(
   assert_eq!(read("1 3 4096"), Some((Some(4096), false)));
   assert_eq!(read("1 3 4096 built"), Some((Some(4096), true)));
   assert_eq!(Fill::read("1 3 4096 built").map(|fill| fill.said()).as_deref(), Some("1 3 4096 built"));
+}
+
+#[test]
+fn a_run_sent_with_no_word_of_a_build_is_unknown_only_where_cargo_could_have_built() {
+  for (cargo, cold) in [(true, None), (false, Some(false))] {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().join("repo");
+
+    std::fs::create_dir_all(&checkout).unwrap();
+    std::fs::write(checkout.join("testbed.toml"), "testbed = 0\n").unwrap();
+
+    if cargo {
+      std::fs::write(checkout.join("Cargo.toml"), "[workspace]\n").unwrap();
+    }
+
+    let env = Env::from([("BMO_DATA_DIR".to_owned(), dir.path().to_string_lossy().into_owned())]);
+    let command = ["a".to_owned()];
+    let asked = PlaceAsk {
+      cwd: checkout.clone(),
+      turn: Some("a check"),
+      ..ask(&command, &env)
+    };
+    let run = PlacedRun::stand(&asked, &checkout, "machine-2");
+
+    run.turn_came();
+    run.ran(0);
+
+    let kept = TurnRuns::of(&env, &checkout.to_string_lossy(), "a check").unwrap().every_run();
+
+    assert_eq!(kept.last().map(|run| run.cold), Some(cold), "{cargo}");
+  }
 }

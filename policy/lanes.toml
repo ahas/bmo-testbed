@@ -115,10 +115,13 @@ kept_percent = 80
 # Which place a run goes to where the settings' `balance` is `soonest` (docs/boundary.md, 「Placement」): the
 # kept turns ended within `days` say how long a command takes and how fast a machine is, so a machine that grew
 # slower or faster is seen, and one not run on for that long counts as usual again; a command counts towards a
-# machine's pace once it has `least_runs` reused runs there.
+# machine's pace once it has `least_runs` reused runs there. A change check placed whole, over one checkout or
+# several, keeps its times under `check_command` or `set_command`.
 [choice]
 days = 7
 least_runs = 3
+check_command = "change check"
+set_command = "change check over checkouts"
 
 # A run waiting here looks at each placed machine once it has waited `after_seconds`, or that machine's own,
 # then every `every_seconds`, rests a machine `rest_seconds` after a try there failed, and one sent to a machine

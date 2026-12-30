@@ -128,6 +128,12 @@ fn runs_of(file: &Path) -> Vec<TurnRun> {
     .map_or_else(Vec::new, |kept| kept.runs)
 }
 
+/// What a run in `folder` that nobody told of a build is kept as: not from nothing where no Cargo workspace
+/// holds the folder, unknown where one does.
+pub(crate) fn unbuilt(folder: &Path) -> Option<bool> {
+  (!folder.ancestors().any(|folder| folder.join("Cargo.toml").is_file())).then_some(false)
+}
+
 /// A turn from the moment it came; its wait and run are kept when it is dropped, unless the machine failed it.
 #[derive(Debug)]
 pub struct Timing {
@@ -136,7 +142,7 @@ pub struct Timing {
   short: bool,
   came: Instant,
   checkout: String,
-  cold: Cell<bool>,
+  cold: Cell<Option<bool>>,
   spoiled: Cell<bool>,
 }
 
@@ -148,14 +154,14 @@ impl Timing {
       short,
       came: Instant::now(),
       checkout: checkout.to_owned(),
-      cold: Cell::new(false),
+      cold: Cell::new(unbuilt(Path::new(checkout))),
       spoiled: Cell::new(false),
     }
   }
 
   /// Says whether the turn's command builds from nothing.
   pub fn built_from_nothing(&self, cold: bool) {
-    self.cold.set(cold);
+    self.cold.set(Some(cold));
   }
 
   /// Says the machine failed the command, whose time then says nothing of it.
@@ -177,7 +183,7 @@ impl Drop for Timing {
       ended: now_ms(),
       machine: None,
       checkout: std::mem::take(&mut self.checkout),
-      cold: Some(self.cold.get()),
+      cold: self.cold.get(),
     });
   }
 }

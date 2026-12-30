@@ -26,7 +26,7 @@ use crate::turn::{
   Env, HELD_VARIABLE, Lane, NOT_RUN_EXIT_CODE, Race, TurnEntry, lane_seats_held, leading_number, lock_path,
   machine_threads, read_queue, scope_of, short_lock_path, stands_at_front, stands_next,
 };
-use crate::turn_runs::{TurnRun, TurnRuns};
+use crate::turn_runs::{TurnRun, TurnRuns, unbuilt};
 use crate::witness::Marked;
 
 /// The variable a deployment's or a whole run's unit is named by inside it.
@@ -570,7 +570,7 @@ pub struct PlacedRun<'a> {
   record: Option<TurnRuns>,
   // When its turn there came, once it has.
   since: OnceLock<Instant>,
-  // Whether it builds from nothing there, where the machine said what it holds.
+  // Whether it builds from nothing there, where that is known.
   cold: Option<bool>,
 }
 
@@ -615,7 +615,7 @@ impl<'a> PlacedRun<'a> {
       builds: ask.build.is_some(),
       record: ask.turn.and_then(|turn| TurnRuns::of(ask.env, &ask.cwd.to_string_lossy(), turn)),
       since: OnceLock::new(),
-      cold: None,
+      cold: unbuilt(checkout),
     };
 
     let _ = std::fs::create_dir_all(&dir);
@@ -667,7 +667,10 @@ impl PlacedRun<'_> {
   /// The run, having `holds` its build or not as the machine said, kept as building from nothing where it
   /// makes a build the machine does not hold.
   pub fn building(mut self, holds: Option<bool>) -> Self {
-    self.cold = if self.builds { holds.map(|holds| !holds) } else { Some(false) };
+    if self.builds {
+      self.cold = holds.map(|holds| !holds);
+    }
+
     self
   }
 

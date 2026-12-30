@@ -33,6 +33,7 @@ use bmo_testbed_suite::check::{
   default_set_log, default_since, passed_ground, plan, plan_over, run_check_saying, run_set, run_standing,
   run_step, run_step_apart,
 };
+use bmo_testbed_suite::built;
 use bmo_testbed_suite::consumers::Changed;
 use bmo_testbed_suite::crates::missing_programs;
 use bmo_testbed_suite::own_binary::running_testbed;
@@ -207,7 +208,7 @@ fn placed_change(
     .flatten()
     .unwrap_or_default();
 
-  let build = crate::suite::whole_build(&repo.root, env);
+  let build = built::whole_build(&repo.root, env);
 
   place.place(&PlaceAsk {
     command: &command,
@@ -216,7 +217,7 @@ fn placed_change(
     programs: &programs,
     cwd: called_from(),
     env,
-    turn: None,
+    turn: Some(&LANES.choice.check_command),
     invocation: None,
     begun: None,
     build: build.as_deref(),
@@ -435,6 +436,28 @@ fn checkout_words<'a>(paths: impl IntoIterator<Item = (String, &'a String)>, jso
   words
 }
 
+// The set as one run asked about, its times kept under its first checkout's repository.
+fn set_run<'a>(
+  command: &'a [String],
+  programs: &'a [String],
+  roots: &[PathBuf],
+  base: &Path,
+  env: &'a Env,
+) -> PlaceAsk<'a> {
+  PlaceAsk {
+    command,
+    adapter: None,
+    lane: Lane::Wide,
+    programs,
+    cwd: roots.first().map_or(base, PathBuf::as_path).to_path_buf(),
+    env,
+    turn: Some(&LANES.choice.set_command),
+    invocation: None,
+    begun: None,
+    build: None,
+  }
+}
+
 // The change check over several checkouts (docs/checks.md, 「The change check over several checkouts」): every
 // checkout read first, the set placed as one run where the machine's placement sends it elsewhere or refuses
 // it, and otherwise run here in one wide turn.
@@ -571,18 +594,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
     let programs = programs_of(&looked.borrow().plans);
     let ask = SetAsk {
       heard: &heard,
-      run: PlaceAsk {
-        command: &command,
-        adapter: None,
-        lane: Lane::Wide,
-        programs: &programs,
-        cwd: base.clone(),
-        env,
-        turn: None,
-        invocation: None,
-        begun: None,
-        build: None,
-      },
+      run: set_run(&command, &programs, &roots, &base, env),
       checkouts: &roots,
       words: &far,
       stop: &stops.set,
