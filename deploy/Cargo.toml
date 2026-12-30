@@ -12,6 +12,9 @@ autotests = false
 [package.metadata.bmo]
 reads = ["policy/artifacts.toml", "policy/versions.toml"]
 
+[lib]
+test = false
+
 [dependencies]
 bmo-console-face.workspace = true
 bmo-testbed-client = { path = "../client", default-features = false }

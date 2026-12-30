@@ -9,6 +9,9 @@ license.workspace = true
 # docs/conventions.md, 「Rust builds」).
 autotests = false
 
+[lib]
+test = false
+
 [dependencies]
 # The policy loader, the lock and the event hook.
 bmo-testbed-core = { path = "../core" }

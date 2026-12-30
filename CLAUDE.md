@@ -37,7 +37,8 @@ These rules hold every change to this repository.
 
 ## Code and tests
 
-- Tests live in each crate's `tests/` directory, not in the source files.
+- Tests live in each crate's `tests/` directory, not in the source files, and each library says
+  `test = false`: a test written into one does not run.
 - The testbed's own fixed numbers and words stand in `policy/` and are read through `core`'s policy
   loader, not written into the code.
 - A verb's answer is English, thin by default, with `--json` for structure, cut at 30,000 characters

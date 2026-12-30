@@ -9,6 +9,9 @@ license.workspace = true
 # docs/conventions.md, 「Rust builds」).
 autotests = false
 
+[lib]
+test = false
+
 [dependencies]
 bmo-text.workspace = true
 chrono = { workspace = true, features = ["clock"] }

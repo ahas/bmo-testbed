@@ -9,6 +9,9 @@ license.workspace = true
 # docs/conventions.md, 「Rust builds」).
 autotests = false
 
+[lib]
+test = false
+
 [[bin]]
 name = "deploy-tool"
 path = "src/main.rs"

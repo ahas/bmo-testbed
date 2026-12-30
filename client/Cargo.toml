@@ -11,6 +11,9 @@ default = ["http"]
 # The HTTP client, road included; a crate taking the types alone leaves both out.
 http = ["dep:reqwest", "dep:bmo-app-transport"]
 
+[lib]
+test = false
+
 [dependencies]
 # The road a call to the testbed service takes within one machine.
 bmo-app-transport = { workspace = true, optional = true }

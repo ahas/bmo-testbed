@@ -12,6 +12,7 @@ autotests = false
 [lib]
 name = "bmo_testbed_cli"
 path = "src/lib.rs"
+test = false
 
 [[bin]]
 name = "bmo-testbed"

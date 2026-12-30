@@ -9,6 +9,9 @@ license.workspace = true
 # docs/conventions.md, 「Rust builds」).
 autotests = false
 
+[lib]
+test = false
+
 [dependencies]
 sha2.workspace = true
 base64.workspace = true
