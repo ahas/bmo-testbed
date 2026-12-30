@@ -372,5 +372,6 @@ fn ask<'a>(dir: &Path, env: &'a Env) -> PlaceAsk<'a> {
     turn: None,
     invocation: None,
     begun: None,
+    build: None,
   }
 }

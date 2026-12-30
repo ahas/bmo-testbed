@@ -528,6 +528,7 @@ impl PlacedMachines {
       taken: seen.taken + pending,
       seats: seen.seats,
       memory: seen.memory,
+      built_seconds: None,
     };
 
     if !board.claims(at, fill, (pace.head_start, machine.grace), race) {

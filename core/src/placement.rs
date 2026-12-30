@@ -50,6 +50,9 @@ pub struct PlaceAsk<'a> {
   pub invocation: Option<&'a Invocation>,
   /// Told the log of this machine that fills with what the run placed elsewhere writes, as it starts.
   pub begun: Option<&'a (dyn Fn(&Path) + Sync)>,
+  /// The kind of Cargo build the run makes, by which a machine says whether it holds the checkout's build; none
+  /// where the run is not known to make one.
+  pub build: Option<&'a str>,
 }
 
 /// A change check over several checkouts asked about before its turn (docs/boundary.md, 「Placement」): the run as
@@ -417,6 +420,7 @@ pub fn lane_taken(env: &Env, lane: Lane) -> Fill {
     taken: lane_seats_held(&lock) + moved_beside(env, lane) + read_queue(&lock).waiting.len(),
     seats: lane.seats(env),
     memory: None,
+    built_seconds: None,
   }
 }
 
@@ -427,6 +431,9 @@ pub struct Fill {
   pub taken: usize,
   pub seats: usize,
   pub memory: Option<u64>,
+  /// The seconds a build from nothing takes there of the checkout asked about, where its build stands; told
+  /// only where the bytes are.
+  pub built_seconds: Option<u64>,
 }
 
 impl Fill {
@@ -437,7 +444,11 @@ impl Fill {
 
   /// The line `status --fill` answers: taken first, then the seats, then the bytes where they are told.
   pub fn said(&self) -> String {
-    let memory = self.memory.map_or_else(String::new, |bytes| format!(" {bytes}"));
+    let memory = self.memory.map_or_else(String::new, |bytes| {
+      let built = self.built_seconds.map_or_else(String::new, |seconds| format!(" {seconds}"));
+
+      format!(" {bytes}{built}")
+    });
 
     format!("{} {}{memory}", self.taken, self.seats)
   }
@@ -448,11 +459,13 @@ impl Fill {
     let taken = words.next()?.parse().ok()?;
     let seats = words.next()?.parse().ok().filter(|seats| *seats > 0)?;
     let memory = words.next().and_then(|bytes| bytes.parse().ok());
+    let built_seconds = words.next().and_then(|seconds| seconds.parse().ok());
 
     Some(Self {
       taken,
       seats,
       memory,
+      built_seconds,
     })
   }
 

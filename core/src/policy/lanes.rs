@@ -66,6 +66,12 @@ pub struct ConnectionNumbers {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct BuiltNumbers {
+  pub kept_percent: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MoverNumbers {
   pub after_seconds: u64,
   pub every_seconds: u64,
@@ -394,6 +400,7 @@ pub struct Lanes {
   pub memory_limits: MemoryLimitNumbers,
   pub memory_gate: MemoryGateNumbers,
   pub held: HeldWords,
+  pub built: BuiltNumbers,
   pub mover: MoverNumbers,
   pub short_runs: ShortRunNumbers,
   pub waiting: WaitingWords,

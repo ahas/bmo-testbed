@@ -106,6 +106,7 @@ pub fn step(args: StepArgs) -> u8 {
         turn: Some(&args.name),
         invocation: Some(&invocation),
         begun: None,
+        build: None,
       };
 
       place.place_moving(&ask, &mut here)

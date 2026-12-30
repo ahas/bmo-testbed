@@ -2,6 +2,7 @@
 //! files, its Rust workspace and its TypeScript imports against its declaration; and a run of them, each unit
 //! in a process of its own under a guard of its own, inside the machine's turn and a fence of its own.
 
+pub mod built;
 pub mod cargo;
 pub mod ceiling;
 pub mod check;

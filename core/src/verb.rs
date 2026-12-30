@@ -368,6 +368,7 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
       turn: Some(&turn_command),
       invocation: run_ask.turn.invocation.as_ref(),
       begun,
+      build: None,
     };
 
     if let Some(there) = ground.place.place_moving(&ask, &mut here) {

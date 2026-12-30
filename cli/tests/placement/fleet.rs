@@ -96,6 +96,7 @@ fn run_on(dir: &Path, placement: &PlacedMachines) -> (Option<u8>, String) {
     turn: None,
     invocation: None,
     begun: None,
+    build: None,
   };
   let code = placement.place(&ask);
 
@@ -251,6 +252,7 @@ fn a_set_passes_a_machine_that_is_down_and_runs_once_on_the_next() {
       turn: None,
       invocation: None,
       begun: None,
+      build: None,
     },
     checkouts: &checkouts,
     words: &words,
@@ -632,6 +634,7 @@ fn moved(dir: &Path, placement: &PlacedMachines, programs: &[String]) -> (Option
     turn: None,
     invocation: None,
     begun: None,
+    build: None,
   };
   let mut here_too = false;
   let ended = placement.place_moving(&ask, &mut |_| here_too = true);
@@ -664,6 +667,7 @@ fn a_machine_lacking_a_program_is_passed_over_and_none_is_asked_where_no_program
       turn: None,
       invocation: None,
       begun: None,
+      build: None,
     });
     let ran = std::fs::read_to_string(dir.join("marker")).unwrap_or_default();
     let lines = std::fs::read_to_string(dir.join("lines")).unwrap();

@@ -441,6 +441,7 @@ impl Stand {
       turn: Some("a check"),
       invocation: None,
       begun: None,
+      build: None,
     };
     let mut ran = 0;
 

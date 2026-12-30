@@ -99,6 +99,7 @@ fn placed(env: &Env) -> PlaceAsk<'_> {
     turn: None,
     invocation: None,
     begun: None,
+    build: None,
   }
 }
 

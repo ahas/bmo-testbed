@@ -29,6 +29,15 @@ fn subcommand(args: &[String]) -> Option<&str> {
     .map(String::as_str)
 }
 
+/// What a compiling Cargo command leaves built, `check` or `build`; none where its build is of neither.
+pub fn built_as(args: &[String]) -> Option<&'static str> {
+  match subcommand(args)? {
+    "check" | "c" | "clippy" => Some("check"),
+    "test" | "t" | "nextest" | "build" | "b" | "bench" => Some("build"),
+    _ => None,
+  }
+}
+
 /// The toolchain a Cargo command names with its leading `+`, and the component of that toolchain its
 /// subcommand runs that a toolchain may be installed without: formatting's rustfmt. None for a command naming
 /// no toolchain or running no such component.

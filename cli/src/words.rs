@@ -467,6 +467,12 @@ pub struct StatusArgs {
   /// With `--free` or `--fill`, ask the narrow lane instead.
   #[arg(long)]
   pub narrow: bool,
+  /// With `--fill`, say too what a build from nothing takes here of this checkout, where its build stands.
+  #[arg(long, value_name = "PATH", requires_all = ["fill", "build"])]
+  pub built: Option<PathBuf>,
+  /// The kind of build `--built` asks about, as `check:debug`.
+  #[arg(long, value_name = "KIND", requires = "built")]
+  pub build: Option<String>,
 }
 
 /// `closes`: the closes the record holds, with their totals.

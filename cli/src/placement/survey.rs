@@ -59,6 +59,7 @@ impl MachinePlacement {
       taken,
       seats: 1,
       memory: None,
+      built_seconds: None,
     };
 
     match self.asked_lane(lane).closed {

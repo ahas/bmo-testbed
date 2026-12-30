@@ -219,6 +219,7 @@ fn the_placed_run_is_running_once_the_far_side_says_its_turn_came() {
       turn: None,
       invocation: None,
       begun: None,
+      build: None,
     },
     &dir,
     "machine-2",

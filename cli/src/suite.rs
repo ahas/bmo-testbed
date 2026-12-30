@@ -15,11 +15,12 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::verbs::VERBS;
-use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, Race, process_env};
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::deployment::iso;
 use bmo_testbed_deploy::tree::short;
 use bmo_testbed_record::Record;
+use bmo_testbed_suite::built;
 use bmo_testbed_suite::count::{GitRange, count_range, tree_count};
 use bmo_testbed_suite::log::{
   failed_files_of, failed_tests_of, failures_of, standing_text, tally_of, unstarted_of, verdict_of,
@@ -94,6 +95,7 @@ pub fn suite(args: SuiteArgs) -> u8 {
   if runs_here(&env) {
     here(&Race::default());
   } else {
+    let build = whole_build(&repo.root, &env);
     let place = PlaceAsk {
       command: &command,
       adapter: None,
@@ -104,6 +106,7 @@ pub fn suite(args: SuiteArgs) -> u8 {
       turn: None,
       invocation: None,
       begun: None,
+      build: build.as_deref(),
     };
 
     if let Some(there) = placement_of(&env, &repo.root).place_moving(&place, &mut here) {
@@ -236,6 +239,17 @@ pub fn toolchain(args: &ToolchainArgs) -> u8 {
   }
 
   0
+}
+
+// The kind of build a whole check or suite run makes in a Rust workspace at `root`, by which it is placed.
+pub(crate) fn whole_build(root: &Path, env: &Env) -> Option<String> {
+  let target = env.get("CARGO_BUILD_TARGET").map(String::as_str);
+
+  root
+    .join("Cargo.toml")
+    .is_file()
+    .then(|| built::kind(&["test".to_owned()], target))
+    .flatten()
 }
 
 /// `count`: the tests the checkout holds, and with a range the tests it removed, each accounted for or not.

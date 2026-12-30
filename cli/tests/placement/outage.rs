@@ -37,6 +37,7 @@ fn an_outage_and_its_end_reach_the_owner_s_supervisor_as_one_notice_each_through
     turn: None,
     invocation: None,
     begun: None,
+    build: None,
   };
   let codes = || receiver.noticed().iter().map(|one| one.body["kind"].clone()).collect::<Vec<_>>();
 
@@ -136,6 +137,7 @@ fn an_outage_is_told_once_however_many_runs_pass_on_and_its_end_once_to_the_mach
     turn: None,
     invocation: None,
     begun: None,
+    build: None,
   };
 
   // The order names this machine after the one away, so each run passes on to run here.
@@ -255,6 +257,7 @@ fn a_run_passes_on_at_once_from_a_machine_out_of_reach() {
     turn: None,
     invocation: None,
     begun: None,
+    build: None,
   };
 
   assert_eq!(alone(&machine).place(&ask), None);
@@ -291,6 +294,7 @@ fn a_run_whose_connection_breaks_under_it_passes_on() {
     turn: None,
     invocation: None,
     begun: None,
+    build: None,
   };
 
   assert_eq!(alone(&machine).place(&ask), None, "the broken run passes on");
@@ -413,6 +417,7 @@ fn each_machine_s_outage_is_told_and_ended_on_its_own() {
     turn: None,
     invocation: None,
     begun: None,
+    build: None,
   };
   let mut placement = placed(machines);
 

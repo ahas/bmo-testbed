@@ -207,6 +207,8 @@ fn placed_change(
     .flatten()
     .unwrap_or_default();
 
+  let build = crate::suite::whole_build(&repo.root, env);
+
   place.place(&PlaceAsk {
     command: &command,
     adapter: None,
@@ -217,6 +219,7 @@ fn placed_change(
     turn: None,
     invocation: None,
     begun: None,
+    build: build.as_deref(),
   })
 }
 
@@ -578,6 +581,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
         turn: None,
         invocation: None,
         begun: None,
+        build: None,
       },
       checkouts: &roots,
       words: &far,

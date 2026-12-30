@@ -56,7 +56,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::close_line::close_line_path;
-use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::fence::LiveFence;
 use bmo_testbed_core::languages::LANGUAGES;
 use bmo_testbed_core::memory::RunEnd;
@@ -68,12 +68,15 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::process::{Ending, TIED_VARIABLE, TiedMark, end_run};
+use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::silence::{Silence, run_passed_on};
 use bmo_testbed_core::step_fence::{StepFence, Stepped, over_ceiling_line};
 use bmo_testbed_core::turn::{Env, GO_VARIABLE, Lane, NOT_RUN_EXIT_CODE, process_env};
 use bmo_testbed_core::verb::{self, REFUSED_EXIT_CODE, RunWords, VerbGround, data_root};
+use bmo_testbed_suite::built;
 use bmo_testbed_suite::check::DATABASE_VARIABLE;
 use bmo_testbed_suite::crate_tests;
+use bmo_testbed_suite::crates::checkout_target_dir;
 use bmo_testbed_suite::dependents::CHECKOUTS_VARIABLE;
 use bmo_testbed_suite::fence::fence_run;
 use bmo_testbed_suite::setup::{LineEnd, Readying, ready_checkout, setup_lines};
@@ -740,7 +743,13 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
       let env = process_env();
 
       match bmo_testbed_core::placement::lane_fill(&env, lane) {
-        Some(fill) => {
+        Some(mut fill) => {
+          fill.built_seconds =
+            args.built.as_deref().zip(args.build.as_deref()).and_then(|(checkout, kind)| {
+              let root = root_of(checkout).unwrap_or_else(|| checkout.to_path_buf());
+
+              built::seconds(&checkout_target_dir(&root), kind, now_ms())
+            });
           println!("{}", fill.said());
           0
         }

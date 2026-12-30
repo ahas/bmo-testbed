@@ -1087,6 +1087,7 @@ fn a_run_passes_the_machine_away_and_runs_once_on_the_next() {
     turn: None,
     invocation: None,
     begun: None,
+    build: None,
   };
   let bench = next.settings.place_of(BenchFor::Run, &dir.join("repo"), &dir);
   let lock = format!("bench-machine-3-{}.lock", checkout_target_name(Path::new(&bench)));

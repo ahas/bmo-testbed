@@ -237,7 +237,7 @@ bmo-testbed crate-tests share <executable> [<argument>…]
 ### `status`
 
 ```
-bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
+bmo-testbed status [--json | --free [--narrow] | --fill [--narrow] [--built <checkout> --build <kind>]]
 ```
 
 - **`--fill`** prints how full the wide lane stands, its seats held and its waiters together, then its seats, the
@@ -246,7 +246,10 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow]]
   largest 64-bit number where no command holds a seat or the gate is off), and exits 0; where the machine is
   loaded it prints the line saying so and exits 3. With `--narrow`, the narrow lane's. A reader of a line
   holding the first two numbers alone takes the memory as not told. A run choosing a machine reads a placed
-  machine through it (「Placement」).
+  machine through it (「Placement」). With `--built` and `--build`, given together, the line ends on one more
+  number where the checkout at `<checkout>`, taken at its top level, has a build of `<kind>` standing on this
+  machine: the seconds such a build from nothing takes there. `<kind>` is `check` or `build`, a colon, and the
+  profile directories the build stands in, comma-separated, as `check:debug`.
 - Prints each lane, its width, a `holding it:` line for each seat held, naming its holder, or one
   saying nobody, its waiters in order with their age and their front and next marks, the short commands'
   holders and waiters after the wide lane's own and marked `(a short command)`, the holders of the short

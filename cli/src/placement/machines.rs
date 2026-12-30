@@ -138,6 +138,7 @@ impl PlacedMachines {
         taken: 1,
         seats: 1,
         memory: None,
+        built_seconds: None,
       }),
       answer => fill_of(answer),
     };

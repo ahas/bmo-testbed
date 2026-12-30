@@ -310,6 +310,7 @@ async fn a_run_placed_elsewhere_answers_in_its_lanes_placed_runs() {
       turn: None,
       invocation: None,
       begun: None,
+      build: None,
     },
     std::path::Path::new("/checkout"),
     "machine-2",

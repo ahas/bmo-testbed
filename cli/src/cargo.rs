@@ -31,6 +31,7 @@ use bmo_testbed_deploy::expansion::{
   deployment_running, expansion_tree, idle_build_target, remove_build_target,
 };
 use bmo_testbed_record::{Record, say_unwritten};
+use bmo_testbed_suite::built;
 use bmo_testbed_suite::cargo::{run_cargo, run_cargo_moving, turn_name};
 use bmo_testbed_suite::ceiling::{Ceiling, CeilingPlan, CeilingSetting, Enforcement, Keepers};
 use bmo_testbed_suite::crates::cargo_target_root;
@@ -72,6 +73,8 @@ pub fn cargo(words: &[String]) -> u8 {
       .chain(words.iter().cloned())
       .collect();
     let turn = turn_name(words);
+    let target = env.get("CARGO_BUILD_TARGET").map(String::as_str);
+    let build = built::kind(words, target);
     let ask = PlaceAsk {
       command: &command,
       adapter: None,
@@ -82,6 +85,7 @@ pub fn cargo(words: &[String]) -> u8 {
       turn: Some(&turn),
       invocation: None,
       begun: None,
+      build: build.as_deref(),
     };
 
     let place = placement_of(&env, &root);

@@ -315,6 +315,7 @@ pub(crate) fn checked_on_both(
     turn: Some(holder),
     invocation: None,
     begun: None,
+    build: None,
   };
   // What each machine the check was sent to has said, by its place in the settings.
   let there: Mutex<BTreeMap<usize, There>> = Mutex::default();

@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use bmo_testbed_core::placement::{
-  Closed, LOADED_VARIABLE, PlaceAsk, PlacedEntry, PlacedRun, lane_takes, load_figure, loaded,
+  Closed, Fill, LOADED_VARIABLE, PlaceAsk, PlacedEntry, PlacedRun, lane_takes, load_figure, loaded,
   loaded_percent, read_placed,
 };
 use bmo_testbed_core::policy::fill_marks;
@@ -24,6 +24,7 @@ fn ask<'a>(command: &'a [String], env: &'a Env) -> PlaceAsk<'a> {
     turn: None,
     invocation: None,
     begun: None,
+    build: None,
   }
 }
 
@@ -162,4 +163,14 @@ fn the_loaded_share_is_the_policys_unless_the_variable_names_a_whole_number() {
   assert_eq!(named("150"), 150);
   assert_eq!(named("-1"), LANES.numbers.loaded_percent);
   assert_eq!(named("many"), LANES.numbers.loaded_percent);
+}
+
+#[test]
+fn a_fill_line_of_two_three_or_four_numbers_reads() {
+  let read = |line: &str| Fill::read(line).map(|fill| (fill.memory, fill.built_seconds));
+
+  assert_eq!(read("1 3"), Some((None, None)));
+  assert_eq!(read("1 3 4096"), Some((Some(4096), None)));
+  assert_eq!(read("1 3 4096 90"), Some((Some(4096), Some(90))));
+  assert_eq!(Fill::read("1 3 4096 90").map(|fill| fill.said()).as_deref(), Some("1 3 4096 90"));
 }

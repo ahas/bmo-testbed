@@ -1,5 +1,6 @@
 //! The suite crate's tests, one module to an area, built as one test binary.
 
+mod built;
 mod cargo;
 mod ceiling;
 mod check;

@@ -10,15 +10,17 @@
 //! passed removes, inside the same turn, what the checkout's earlier build of its shape left, and gives its
 //! registry units to the machine's store, from which a compiling command is first laid what its lock can use.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
 
 use bmo_testbed_core::cargo_lock::{Alignment, align_path_packages};
 use bmo_testbed_core::languages::{Cargo, Language as _, cargo_compiles as compiles};
 use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, run_in_turn};
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
+use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
 use bmo_testbed_core::step_fence::{StepFence, Stepped, start_in};
@@ -26,6 +28,7 @@ use bmo_testbed_core::turn::{
   Env, Lane, NOT_RUN_EXIT_CODE, Race, Side, TestbedTurn, lane_width, machine_threads, process_env,
 };
 
+use crate::built;
 use crate::compile_cache::{GATE_DIR_NAME, place_refusing_wrapper, place_wrapper};
 use crate::crate_tests::share_config;
 use crate::crates::{
@@ -389,6 +392,8 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
   let tests = args.first().is_some_and(|first| first == "test" || first == "t");
   // The own build's fence; a Cargo verb's whole run stands in a scope already (docs/testbed.md, 「Memory」).
   let fence = (own_build && compiling).then(|| StepFence::open_for(&what)).flatten();
+  // When Cargo last started, none while it never has.
+  let started = Cell::new(None);
   // Asked as the first start comes, and once for the starts after a kill.
   let handed = OnceCell::new();
   let start = |turn: Option<&TestbedTurn>| {
@@ -423,8 +428,11 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
       name: &what,
       fence: fence.as_ref(),
     });
+    let starting = SystemTime::now();
     let ended = match start_in(&mut command, step) {
       Ok(mut child) => {
+        started.set(Some(starting));
+
         let waited = watch.wait(&mut child, &what);
 
         if let Some(hung) = &waited.hung {
@@ -471,11 +479,21 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
   });
   hands.command_fence = fence.as_ref();
   hands.race = race.clone();
-  run_in_turn(&mut hands, &MemoryLimits::default(), &mut || {
+  let code = run_in_turn(&mut hands, &MemoryLimits::default(), &mut || {
     remove_superseded_after(root, args, &mut |line| eprintln!("{line}"));
 
     if let Some(sharing) = &sharing {
       sharing.give(&mut |line| eprintln!("{line}"));
     }
-  })
+  });
+  // Marked once the removal and the giving are done, whether the build passed or not.
+  let target = invocation
+    .named("CARGO_BUILD_TARGET")
+    .or_else(|| env.get("CARGO_BUILD_TARGET").map(String::as_str));
+
+  if let (Some(started), Some(kind)) = (started.get(), built::kind(args, target)) {
+    built::record(&checkout_target_dir(root), &kind, started, now_ms());
+  }
+
+  code
 }

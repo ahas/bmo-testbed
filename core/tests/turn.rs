@@ -1037,6 +1037,7 @@ fn a_command_never_run_is_short_by_the_files_it_names() {
     turn: Some(&new.command),
     invocation: new.invocation.as_ref(),
     begun: None,
+    build: None,
   }));
 
   let turn = take_turn(&new);

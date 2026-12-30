@@ -174,6 +174,7 @@ impl MachinePlacement {
         taken: 1,
         seats: 1,
         memory: None,
+        built_seconds: None,
       },
       _ => return Err(()),
     };
