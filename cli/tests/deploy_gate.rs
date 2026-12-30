@@ -511,10 +511,8 @@ fn ahead_of(ways: Ways) -> (crate::placement::runners_stand::Stand, Option<GateO
   (stand, outcome)
 }
 
-// The same, left under way once the stand-in has been asked what follows its claim.
-fn started_ahead(ways: Ways) -> (crate::placement::runners_stand::Stand, Box<dyn Ahead>) {
-  let stand = stand(ways);
-  let mut record = Record::open(&stand.root).unwrap();
+// A live deployment of the stand's repository whose tests passed in that time.
+fn deployed(spent_ms: i64, at: i64) -> Deployment {
   let tests = DeploymentStep {
     name: "tests".to_owned(),
     stage: None,
@@ -522,11 +520,11 @@ fn started_ahead(ways: Ways) -> (crate::placement::runners_stand::Stand, Box<dyn
     state: StepState::Ended,
     exit_code: Some(0),
     waited_ms: Some(0),
-    spent_ms: Some(90_000),
+    spent_ms: Some(spent_ms),
     started_at: None,
     ended_at: None,
   };
-  let deployed = Deployment {
+  Deployment {
     id: 0,
     repository_name: Some("sample".to_owned()),
     unit_name: None,
@@ -543,12 +541,25 @@ fn started_ahead(ways: Ways) -> (crate::placement::runners_stand::Stand, Box<dyn
     contained_in: None,
     stopped_for: None,
     reason: None,
-    started_at: now_ms() - 90_000,
+    started_at: now_ms() - 90_000 + at,
     ended_at: Some(now_ms()),
-  };
+  }
+}
 
-  record.write_deployment(&deployed).unwrap();
+// The same, left under way once the stand-in has been asked what follows its claim.
+fn started_ahead(ways: Ways) -> (crate::placement::runners_stand::Stand, Box<dyn Ahead>) {
+  let stand = stand(ways);
+  let mut record = Record::open(&stand.root).unwrap();
+  record.write_deployment(&deployed(90_000, 0)).unwrap();
 
+  let ahead = asked_ahead(&stand);
+
+  (stand, ahead)
+}
+
+// A gate asked ahead over the stand's commit, left under way once the stand-in has been asked what follows its
+// claim.
+fn asked_ahead(stand: &crate::placement::runners_stand::Stand) -> Box<dyn Ahead> {
   let gate = RunnersGate {
     inner: &Passed,
     runners: stand.runners(),
@@ -568,7 +579,7 @@ fn started_ahead(ways: Ways) -> (crate::placement::runners_stand::Stand, Box<dyn
 
   stand.told();
 
-  (stand, ahead)
+  ahead
 }
 
 #[test]
@@ -589,6 +600,20 @@ fn every_share_passing_there_is_a_passed_gate() {
   assert!(outcome.passed, "{}", outcome.reason);
   assert!(plan.contains(r#""share":"1/2""#) && plan.contains(r#""share":"2/2""#), "{plan}");
   assert_eq!(outcome.flaky, [("one_test".to_owned(), "crate/".to_owned())]);
+
+  // A deployment records the longest share, which leaves the next gate's split as it was.
+  let mut record = Record::open(&stand.root).unwrap();
+
+  for at in 1..=5 {
+    record.write_deployment(&deployed(1_000, at)).unwrap();
+  }
+
+  stand.listen_again();
+  assert!(asked_ahead(&stand).outcome().is_some());
+
+  let next = git(&stand.remote, &["show", "bmo-bench:plan.json"]);
+
+  assert!(next.contains(r#""share":"2/2""#), "{next}");
 }
 
 #[test]

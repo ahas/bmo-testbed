@@ -167,7 +167,7 @@ async fn archive(State(hub): State<Arc<Hub>>, Part(at): Part<usize>) -> Response
     .collect();
   let result = json!({"ran": !lacking, "lacks_program": lacking, "code": code, "why": null, "share": share,
     "commits": commits, "testbed": plan["testbed"]["commit"], "tools": [], "prepare_seconds": 1.0,
-    "run_seconds": 1.0, "lowest_free_bytes": 1,
+    "run_seconds": 50.0, "lowest_free_bytes": 1,
     "flaky": if at + 1 == jobs.len() { json!([["one_test", "crate/"]]) } else { json!([]) }});
   let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
 
@@ -409,6 +409,14 @@ impl Stand {
 
     until("the seat is held", || !read_queue(lock).holders.is_empty(), Duration::from_secs(60));
     Held { free, child }
+  }
+
+  // The next run is told of anew.
+  pub fn listen_again(&self) {
+    let (tell, told) = mpsc::channel();
+
+    *self.hub.told.lock().unwrap() = Some(tell);
+    *self.told_at.lock().unwrap() = told;
   }
 
   pub fn told(&self) {

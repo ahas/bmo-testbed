@@ -945,7 +945,7 @@ fn a_command_naming_a_path_inside_its_checkout_goes_and_one_naming_a_path_outsid
   );
 }
 
-// A change check's Cargo steps run this testbed by its own path, which the other machine reads as its own.
+// A step of a change check may run this testbed by its own path, which the other machine reads as its own.
 #[test]
 fn a_step_running_this_testbed_by_its_path_goes() {
   let far = far_apart("printf '%s\\n' \"$*\" >> \"$BMO_DATA_DIR/lines\"");

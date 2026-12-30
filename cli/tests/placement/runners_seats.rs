@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use bmo_testbed_cli::placement::runners::{Seats, mean_seconds, names_a_path, shares, splits, trees};
 use bmo_testbed_core::turn_runs::TurnRun;
 
+use std::cell::RefCell;
+
 use super::*;
 
 // "several runs taking seats at once never hold more together than the limit"
@@ -35,13 +37,20 @@ fn runs_taking_seats_at_once_hold_no_more_than_the_limit_together() {
   assert!(most.load(Ordering::SeqCst) <= 5);
 
   // A process another test is starting holds a lock's file for the moment before it becomes that program.
+  let all = RefCell::new(None);
+
   until(
     "every seat is free again",
-    || Seats::take(dir.path(), 5, 9).is_some_and(|seats| seats.count() == 5),
+    || {
+      // What a short take held is let go before the next ask.
+      all.replace(None);
+      all.replace(Seats::take(dir.path(), 5, 9));
+      all.borrow().as_ref().is_some_and(|seats| seats.count() == 5)
+    },
     std::time::Duration::from_secs(30),
   );
 
-  let all = Seats::take(dir.path(), 5, 9).unwrap();
+  let all = all.into_inner().unwrap();
 
   assert_eq!((all.count(), Seats::held(dir.path(), 5)), (5, 5));
   assert!(Seats::take(dir.path(), 5, 1).is_none());

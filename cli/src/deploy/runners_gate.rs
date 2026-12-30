@@ -15,9 +15,11 @@ use bmo_testbed_core::declaration::{Declaration, Repository};
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, Race, Side};
-use bmo_testbed_core::verb::BINARY;
+use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
+use bmo_testbed_core::verb::{BINARY, DATA_ROOT_VARIABLE};
 use bmo_testbed_deploy::deployment::{
   Ahead, AheadAsk, BuildAsk, Gate, GateAsk, GateFault, GateFooting, GateOutcome, GateStep, LaidUnits,
 };
@@ -27,11 +29,14 @@ use bmo_testbed_record::Record;
 
 use super::{gate_programs, logged_reason, suite_reason};
 use crate::kept_here;
-use crate::placement::runners::{CommitAsk, JobResult, RunnerPlacement, placed_trees};
+use crate::placement::runners::{CommitAsk, JobResult, RunnerPlacement, mean_seconds, placed_trees};
 use crate::placement::{Ordered, PlacedMachines};
 
 // How many passed runs of the suite its mean time is read from.
 const PAST_RUNS: usize = 5;
+
+// The name the suite's times on the runners are kept under.
+const SUITE_TIMES: &str = "gate suite on the runners";
 
 /// The runners a deployment's gate may go to: the settings' own where their order names them, and none for a
 /// repository whose declaration keeps its runs here.
@@ -249,10 +254,37 @@ impl Job {
     let jobs = self.runners.run_commits(&ask, race, off)?;
     let heads = laid.iter().map(|one| one.head.clone()).collect();
 
+    self.keep_suite_time(&jobs);
+
     Some(Came {
       outcome: outcome(&jobs, heads, &self.log_dir(), &self.commit),
       roots: laid.into_iter().map(|one| one.root).collect(),
     })
+  }
+
+  // The suite's time as its shares add up, which the deployment's own record, holding the longest, does not say.
+  fn keep_suite_time(&self, jobs: &[(JobResult, String)]) {
+    let shares = jobs.get(1..).unwrap_or_default();
+
+    if shares.is_empty() || shares.iter().any(|(result, _)| result.code != Some(0)) {
+      return;
+    }
+
+    if let Some(times) = suite_times(&self.runners.data_root, &self.root) {
+      times.keep(TurnRun {
+        waited_seconds: 0.0,
+        ran_seconds: shares.iter().map(|(result, _)| result.run_seconds).sum(),
+        short: false,
+        ended: now_ms(),
+      });
+    }
+  }
+
+  // The suite's mean time: from its shares' where the runners have run it, else from past deployments.
+  fn mean_suite(&self) -> Option<f64> {
+    let kept = suite_times(&self.runners.data_root, &self.root).map_or_else(Vec::new, |times| times.runs());
+
+    mean_seconds(&kept).or_else(|| deployed_suite(&self.runners.data_root, &self.repository))
   }
 
   fn log_dir(&self) -> PathBuf {
@@ -297,16 +329,23 @@ impl Job {
       placed,
       since: self.since.clone(),
       programs: gate_programs(&repo, self.since.as_deref()),
-      mean: mean_suite(&self.runners.data_root, &self.repository),
+      mean: self.mean_suite(),
       whole: vec![words(&["check", "static", "--deploying", "--json"])],
       split: self.suite.then(|| words(&["suite", "--again", "--json"])),
     })
   }
 }
 
+fn suite_times(data_root: &Path, root: &Path) -> Option<TurnRuns> {
+  let data = data_root.to_string_lossy().into_owned();
+  let env = Env::from([(DATA_ROOT_VARIABLE.to_owned(), data)]);
+
+  TurnRuns::of(&env, &root.to_string_lossy(), SUITE_TIMES)
+}
+
 // The mean time of the suite in the repository's newest deployments whose tests passed, which the record holds
 // wherever their gate ran; none where it holds none.
-fn mean_suite(data_root: &Path, repository: &str) -> Option<f64> {
+fn deployed_suite(data_root: &Path, repository: &str) -> Option<f64> {
   let query = PageQuery {
     limit: Some(200),
     ..PageQuery::default()
