@@ -11,6 +11,7 @@
 //! could have been moved over: a machine whose clock is corrected after a process began still tells that
 //! process by the same mark.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -36,6 +37,51 @@ struct KernelRecord {
   start_ticks: u64,
 }
 
+/// The variable a tied `placed` run hands everything it starts, naming itself (`TiedMark`).
+pub const TIED_VARIABLE: &str = "BMO_TESTBED_TIED";
+
+/// The tied `placed` run a process belongs to: that run's process, its mark and its data root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TiedMark {
+  pid: i64,
+  process_start: String,
+  data_root: PathBuf,
+}
+
+impl TiedMark {
+  /// The mark naming the living process `pid`; none where the machine marks no process of the number.
+  pub fn of(pid: i64, data_root: &Path) -> Option<Self> {
+    Some(Self {
+      pid,
+      process_start: process_mark(pid)?,
+      data_root: data_root.to_path_buf(),
+    })
+  }
+
+  /// The mark `words` hold, as `words` writes it.
+  pub fn read(words: &str) -> Option<Self> {
+    // The data root comes last, since it alone may hold spaces.
+    let mut parts = words.splitn(4, ' ');
+    let pid = parts.next()?.parse().ok()?;
+    let (boot, start) = (parts.next()?, parts.next()?);
+
+    Some(Self {
+      pid,
+      process_start: format!("{boot} {start}"),
+      data_root: PathBuf::from(parts.next()?),
+    })
+  }
+
+  pub fn words(&self) -> String {
+    format!("{} {} {}", self.pid, self.process_start, self.data_root.display())
+  }
+
+  /// Whether the run's `placed` process stands no more.
+  pub fn gone(&self) -> bool {
+    !process_named(self.pid, Some(&self.process_start), 0)
+  }
+}
+
 /// Whether a process of this number stands: the machine has it, and it has not ended and gone uncollected.
 /// A process of another account, whose record the machine will not let this one read, answers that it
 /// stands.
@@ -45,9 +91,78 @@ pub fn end_tree(pid: i64) {
   end_all(&tree_of(pid));
 }
 
-/// Every process below `pid` ended as `end_tree` ends them, `pid` itself left standing.
-pub fn end_below(pid: i64) {
-  end_all(tree_of(pid).get(1..).unwrap_or_default());
+/// One tied run ended whole: every process below `placed`, every process carrying the run's mark and every
+/// process below any of those, this one left out. Each is sent TERM as it is found and KILL once the silence
+/// grace has passed; the call returns once none stands, or a second grace after the KILL.
+pub fn end_run(placed: Option<i64>, tied: Option<&TiedMark>) {
+  let own = i64::from(std::process::id());
+  let carried = tied.map(|tied| format!("{TIED_VARIABLE}={}", tied.words()));
+  let grace = std::time::Duration::from_secs(LANES.numbers.silence_grace_seconds);
+  let kill_at = std::time::Instant::now() + grace;
+  // Each with its mark, so a number taken up by another process is never signalled.
+  let mut found: HashMap<i64, String> = HashMap::new();
+
+  loop {
+    let killing = std::time::Instant::now() >= kill_at;
+    // Kept across the looks: a process whose parent has ended is below nothing this run can still name.
+    let mut roots: Vec<i64> = found.keys().copied().collect();
+
+    roots.extend(placed.into_iter().flat_map(children_of));
+
+    if let Some(carried) = &carried {
+      roots.extend(carrying(carried));
+    }
+
+    let new: Vec<(i64, String)> = roots
+      .into_iter()
+      .flat_map(tree_of)
+      .filter(|pid| *pid != own && !found.contains_key(pid))
+      .filter_map(|pid| Some((pid, process_mark(pid)?)))
+      .collect();
+
+    found.retain(|pid, mark| process_mark(*pid).as_ref() == Some(mark));
+
+    for (pid, mark) in new {
+      if found.insert(pid, mark).is_none() && !killing {
+        signal(pid, libc::SIGTERM);
+      }
+    }
+
+    if found.is_empty() || std::time::Instant::now() >= kill_at + grace {
+      return;
+    }
+
+    if killing {
+      for (pid, mark) in &found {
+        if process_mark(*pid).as_ref() == Some(mark) {
+          signal(*pid, libc::SIGKILL);
+        }
+      }
+    }
+
+    std::thread::sleep(std::time::Duration::from_millis(100));
+  }
+}
+
+// The processes whose environment holds the word `carried`; one this account may not read holds nothing here.
+fn carrying(carried: &str) -> Vec<i64> {
+  let Ok(processes) = std::fs::read_dir("/proc") else { return Vec::new() };
+
+  processes
+    .flatten()
+    .filter_map(|process| process.file_name().to_str()?.parse::<i64>().ok())
+    .filter(|pid| {
+      std::fs::read(format!("/proc/{pid}/environ"))
+        .is_ok_and(|words| words.split(|byte| *byte == 0).any(|word| word == carried.as_bytes()))
+    })
+    .collect()
+}
+
+fn signal(pid: i64, sent: i32) {
+  if let Ok(pid) = i32::try_from(pid) {
+    // SAFETY: a signal to one process this machine's kernel named.
+    unsafe { libc::kill(pid, sent) };
+  }
 }
 
 // The process `pid` and every process below it, `pid` first.
@@ -69,19 +184,12 @@ fn end_all(tree: &[i64]) {
     return;
   }
 
-  let send = |sent: i32| {
-    for pid in tree {
-      if let Ok(pid) = i32::try_from(*pid) {
-        // SAFETY: a signal to one process this machine's kernel named as the holder or below it.
-        unsafe { libc::kill(pid, sent) };
-      }
-    }
-  };
+  let send = |sent: i32| tree.iter().for_each(|pid| signal(*pid, sent));
 
   send(libc::SIGTERM);
 
-  let grace = std::time::Instant::now()
-    + std::time::Duration::from_secs(crate::policy::lanes::LANES.numbers.silence_grace_seconds);
+  let grace =
+    std::time::Instant::now() + std::time::Duration::from_secs(LANES.numbers.silence_grace_seconds);
 
   while tree.iter().any(|pid| process_alive(*pid)) {
     if std::time::Instant::now() >= grace {

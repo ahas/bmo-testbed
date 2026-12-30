@@ -45,10 +45,11 @@ pub mod wait;
 pub mod words;
 
 use std::ffi::OsString;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use bmo_testbed_core::close_line::close_line_path;
 use bmo_testbed_core::declaration::Repository;
@@ -62,6 +63,7 @@ use bmo_testbed_core::placement::{
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::verbs::VERBS;
+use bmo_testbed_core::process::{TIED_VARIABLE, TiedMark, end_run};
 use bmo_testbed_core::silence::{Silence, run_passed_on};
 use bmo_testbed_core::step_fence::{StepFence, Stepped, over_ceiling_line};
 use bmo_testbed_core::turn::{Env, GO_VARIABLE, Lane, NOT_RUN_EXIT_CODE, process_env};
@@ -246,9 +248,27 @@ fn hear_go(input: &mut impl std::io::BufRead, file: &Path) -> std::io::Result<()
   Ok(())
 }
 
-// Set once standard input ends: every process below this one is ended then, and again each second after, so
-// nothing started in the meantime outlives the caller either.
-fn tie_to_caller(go: Option<PathBuf>) -> Arc<AtomicBool> {
+// Held by whichever is ending the tied run, so its input's end and the run's own never do at once.
+static ENDING: Mutex<()> = Mutex::new(());
+
+fn end_tied_run(tied: Option<&TiedMark>) {
+  let _ending = ENDING.lock().unwrap_or_else(PoisonError::into_inner);
+
+  end_run(Some(i64::from(std::process::id())), tied);
+}
+
+// The tied run ended whole as `placed` leaves, by whatever way it leaves, a panic over a broken stream included.
+struct EndedWhole(Option<TiedMark>);
+
+impl Drop for EndedWhole {
+  fn drop(&mut self) {
+    end_tied_run(self.0.as_ref());
+  }
+}
+
+// Set once standard input ends: the tied run is ended then, and again each second after, so nothing started in
+// the meantime outlives the caller either.
+fn tie_to_caller(go: Option<PathBuf>, tied: Option<TiedMark>) -> Arc<AtomicBool> {
   let gone = Arc::new(AtomicBool::new(false));
   let set = Arc::clone(&gone);
 
@@ -260,14 +280,18 @@ fn tie_to_caller(go: Option<PathBuf>) -> Arc<AtomicBool> {
       Ok(()) => {
         let _ = std::io::copy(&mut input, &mut std::io::sink());
       }
-      // A go that cannot be handed on would hold the seat for ever.
-      Err(why) => eprintln!("{}", fill_marks(&LANES.placed.go_unheard, &[("why", &why.to_string())])),
+      // A go that cannot be handed on would hold the seat for ever. The stream may have nobody reading it, which
+      // must not end this thread before it ends the run.
+      Err(why) => {
+        let line = fill_marks(&LANES.placed.go_unheard, &[("why", &why.to_string())]);
+        let _ = writeln!(std::io::stderr(), "{line}");
+      }
     }
 
     set.store(true, Ordering::SeqCst);
 
     loop {
-      bmo_testbed_core::process::end_below(i64::from(std::process::id()));
+      end_tied_run(tied.as_ref());
       std::thread::sleep(std::time::Duration::from_secs(1));
     }
   });
@@ -317,7 +341,10 @@ fn placed(args: PlacedArgs) -> u8 {
   // caller holds open while it waits ends with it.
   let go = args.go.then(|| go_file(&data_root()));
   let _go_taken_away = go.clone().map(TakenAway);
-  let gone = args.tied.then(|| tie_to_caller(go.clone()));
+  let tied = args.tied.then(|| TiedMark::of(i64::from(std::process::id()), &data_root())).flatten();
+  // Declared after the go file's removal, so that the run is ended first.
+  let _ended_whole = args.tied.then(|| EndedWhole(tied.clone()));
+  let gone = args.tied.then(|| tie_to_caller(go.clone(), tied.clone()));
   let caller_gone = || gone.as_ref().is_some_and(|gone| gone.load(Ordering::SeqCst));
   let said = &LANES.placed;
   let cwd = std::env::current_dir().unwrap_or_default();
@@ -374,6 +401,10 @@ fn placed(args: PlacedArgs) -> u8 {
 
     if let Some(file) = &registry {
       command.env(CHECKOUTS_VARIABLE, file);
+    }
+
+    if let Some(tied) = &tied {
+      command.env(TIED_VARIABLE, tied.words());
     }
   };
 

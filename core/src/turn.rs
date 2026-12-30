@@ -25,7 +25,7 @@ use crate::placement::PLACED_VARIABLE;
 use crate::places::{Chain, Places};
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
-use crate::process::{own_process_mark, process_alive, process_named};
+use crate::process::{TIED_VARIABLE, TiedMark, own_process_mark, process_alive, process_named};
 use crate::queue::{
   LockWait, Look, Rank, SeatWait, Spare, holder_record_path, now_ms, queue_tickets, take_seats,
 };
@@ -926,6 +926,10 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   }
 
   let job = harness_pid(env);
+  // A run tied to a `placed` that is gone has nobody left to tell it to go or to read what it answers.
+  let tied = env.get(TIED_VARIABLE).and_then(|words| TiedMark::read(words));
+  let abandoned =
+    || job.is_some_and(|job| !process_alive(job)) || tied.as_ref().is_some_and(TiedMark::gone);
   let front = stands_at_front(env);
   let next = stands_next(env);
   let notice = ask.notice_seconds.unwrap_or(LANES.numbers.notice_seconds as f64);
@@ -980,8 +984,8 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     came: inherited.map(|_| arrived),
     why: None,
   };
-  // The wait goes on until the turn comes; only a gone harness ends it, since nobody is left to run what it
-  // waits for. The notice says where the waiter stands now and again, and each time it is said a holder that has
+  // The wait goes on until the turn comes; only a gone harness or a gone `placed` ends it, since nobody is left
+  // to run what it waits for. The notice says where the waiter stands now and again, and each time it is said a holder that has
   // kept its seat past what this machine's lane settings allow is ended, so no run long gone keeps the line.
   let hold = crate::lane_settings::LaneSettings::named(env).hold_ms();
   // What the gate last answered; it is asked only where a seat is free and nobody ahead keeps this waiter back.
@@ -1039,8 +1043,8 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
     })
     .ok()
   };
-  // A harness already gone when the turn is asked for is seen at once, not a notice later.
-  let first_wait = if job.is_some_and(|job| !process_alive(job)) { 0.0 } else { notice };
+  // One already gone when the turn is asked for is seen at once, not a notice later.
+  let first_wait = if abandoned() { 0.0 } else { notice };
   let look_ms = Stop::look_every().as_millis() as i64;
   let mut next_notice = arrived + (first_wait * 1000.0) as i64;
   let mut wait_on = |_: Option<&str>| -> Option<i64> {
@@ -1048,7 +1052,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
 
     let moved = matches!(race.side(), Some(Side::There(_)));
 
-    if moved || stop.raised() || job.is_some_and(|job| !process_alive(job)) {
+    if moved || stop.raised() || abandoned() {
       return None;
     }
 
@@ -1148,7 +1152,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   }
 
   if let Some(go) = go.filter(|go| !go.is_empty())
-    && !go_given(Path::new(go), stop, job)
+    && !go_given(Path::new(go), stop, &abandoned)
   {
     let _ = std::fs::remove_file(holder_record_path(&path));
 
@@ -1200,16 +1204,19 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
 }
 
 // Waits, the seat held, for the file standing once the caller says go; false where nobody is left to run it.
-fn go_given(go: &Path, stop: &Stop, job: Option<i64>) -> bool {
-  while !go.exists() {
-    if stop.raised() || job.is_some_and(|job| !process_alive(job)) {
+fn go_given(go: &Path, stop: &Stop, abandoned: &dyn Fn() -> bool) -> bool {
+  loop {
+    // Asked before the file, which a `placed` that died may have left standing.
+    if stop.raised() || abandoned() {
       return false;
+    }
+
+    if go.exists() {
+      return true;
     }
 
     std::thread::sleep(Stop::look_every());
   }
-
-  true
 }
 
 /// A command's wait and run written into the file the environment names, with the placed machine it ran on,

@@ -18,17 +18,17 @@ use bmo_testbed_core::placement::{LOADED_VARIABLE, PlaceAsk, lane_fill, takes_sh
 use bmo_testbed_core::places::Places;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
-use bmo_testbed_core::process::own_process_mark;
+use bmo_testbed_core::process::{TIED_VARIABLE, TiedMark, own_process_mark};
 use bmo_testbed_core::queue::{
   HeldSeats, LockWait, Rank, SeatWait, Spare, WaitOn, now_ms, queue_tickets, take_lock, take_seats,
 };
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
-  Env, FRONT_VARIABLE, HELD_VARIABLE, Lane, OVERRUN_VARIABLE, Race, SEAT_FREE_VARIABLE, SEATS_VARIABLE,
-  Seats, Side, TestbedTurn, TurnAsk, TurnEntry, WaitReason, lane_width, lock_path, over_lock_path,
-  own_lock_path, read_lane, read_queue, seat_paths, short_lock_path, take_lane_turn, take_turn,
-  take_turn_moving, take_turn_until,
+  Env, FRONT_VARIABLE, GO_VARIABLE, HELD_VARIABLE, Lane, OVERRUN_VARIABLE, Race, SEAT_FREE_VARIABLE,
+  SEATS_VARIABLE, Seats, Side, TestbedTurn, TurnAsk, TurnEntry, WaitReason, lane_width, lock_path,
+  over_lock_path, own_lock_path, read_lane, read_queue, seat_paths, short_lock_path, take_lane_turn,
+  take_turn, take_turn_moving, take_turn_until,
 };
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
@@ -205,6 +205,87 @@ fn a_turn_not_had_because_its_harness_went_away_says_who_holds_it() {
       .words()
       .contains(&fill_marks(&LANES.waiting.held_by, &[("who", &holder.words())]))
   );
+}
+
+// The mark of a tied run whose `placed` has ended.
+fn gone_placed(data_root: &Path) -> String {
+  let mut placed = Command::new("sleep").arg("60").spawn().unwrap();
+  let mark = TiedMark::of(i64::from(placed.id()), data_root).unwrap();
+
+  placed.kill().unwrap();
+  placed.wait().unwrap();
+  mark.words()
+}
+
+// A turn of the one seat for a tied run waiting for `go`, asked on a thread of its own.
+fn tied_turn(lock: &Path, tied: String, go: Option<&Path>, stop: &Stop) -> JoinHandle<TestbedTurn> {
+  let mut env = seated(1, 0);
+
+  env.insert(TIED_VARIABLE.to_owned(), tied);
+
+  if let Some(go) = go {
+    env.insert(GO_VARIABLE.to_owned(), go.to_string_lossy().into_owned());
+  }
+
+  let (lock, stop) = (lock.to_path_buf(), stop.clone());
+
+  std::thread::spawn(move || take_turn_until(&ask(&lock, env), &stop))
+}
+
+// Whether the turn was given up by itself, the stop raised where it was not so that the thread ends.
+fn gave_up(turn: JoinHandle<TestbedTurn>, stop: &Stop) -> bool {
+  let began = Instant::now();
+
+  while !turn.is_finished() && began.elapsed() < Duration::from_secs(5) {
+    std::thread::sleep(Duration::from_millis(5));
+  }
+
+  let by_itself = turn.is_finished();
+
+  stop.raise();
+  !turn.join().unwrap().had() && by_itself
+}
+
+#[test]
+fn a_turn_held_for_a_go_is_given_up_once_its_placed_run_is_gone() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let go = dir.path().join("go");
+  let stop = Stop::default();
+  let turn = tied_turn(&lock, gone_placed(dir.path()), Some(&go), &stop);
+
+  assert!(gave_up(turn, &stop));
+  assert!(read_queue(&lock).holders.is_empty());
+}
+
+#[test]
+fn a_turn_in_line_is_given_up_once_its_placed_run_is_gone() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let held = take_turn(&ask(&lock, seated(1, 0)));
+  let stop = Stop::default();
+  let turn = tied_turn(&lock, gone_placed(dir.path()), None, &stop);
+
+  assert!(held.had());
+  assert!(gave_up(turn, &stop));
+  assert!(read_queue(&lock).waiting.is_empty());
+}
+
+#[test]
+fn a_turn_held_for_a_go_waits_while_its_placed_run_stands() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let go = dir.path().join("go");
+  let standing = TiedMark::of(i64::from(std::process::id()), dir.path()).unwrap();
+  let turn = tied_turn(&lock, standing.words(), Some(&go), &Stop::default());
+
+  until("the seat is taken", || !read_queue(&lock).holders.is_empty());
+  a_while();
+  assert!(!turn.is_finished());
+
+  std::fs::write(&go, "").unwrap();
+
+  assert!(turn.join().unwrap().had());
 }
 
 // "the narrow lane runs beside it on a quarter of the width": the machine's width over the policy's

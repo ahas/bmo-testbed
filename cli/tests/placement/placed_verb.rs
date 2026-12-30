@@ -347,6 +347,62 @@ fn a_tied_placed_run_ends_what_it_runs_once_its_standard_input_ends() {
   assert!(!below_left, "the process below the run was ended with it");
 }
 
+// A script that takes the TERM and goes on, under a `run` that does not: it is gone, and the seat free, by the
+// time the tied run has ended.
+#[test]
+fn a_tied_placed_run_leaves_nothing_of_a_script_that_takes_the_term_and_goes_on() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let repo = dir.join("repo");
+  let left = dir.join("left");
+  let script = format!(
+    "trap : TERM; echo $$ > {0}.part && mv {0}.part {0}; while :; do sleep 0.1; done",
+    left.display()
+  );
+  let testbed_path = env!("CARGO_BIN_EXE_bmo-testbed");
+
+  checkout(&repo, "testbed = 0\n");
+
+  let args = [
+    "placed",
+    "--tied",
+    "--",
+    testbed_path,
+    "run",
+    "--adapter",
+    "plain",
+    "--",
+    "sh",
+    "-c",
+    &script,
+  ];
+  let mut child = testbed(&repo, &dir, &args)
+    .stdin(Stdio::piped())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn()
+    .expect("the binary starts");
+
+  until("the script runs", || left.exists(), Duration::from_secs(30));
+
+  let pid: i64 = std::fs::read_to_string(&left).unwrap().trim().parse().unwrap();
+
+  drop(child.stdin.take());
+  ended(&mut child);
+
+  // Looked at once, as the run ends: waiting here would hide a script ended late.
+  let script_left = process_alive(pid);
+  let seats_held = read_queue(&wide_line(&dir)).holders.len();
+
+  if script_left {
+    // SAFETY: the script this test started, ended so that a failing run leaves nothing.
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+  }
+
+  assert!(!script_left, "the script outlived the run");
+  assert_eq!(seats_held, 0);
+}
+
 // "a command that computes without a word is working", and "what the `placed` verb hears without a byte passing
 // it says over the connection": a command writing nothing, whose process under it spins past the declared limit of
 // a second until the line saying it still works has counted past that limit, ends on its own code.
@@ -589,7 +645,7 @@ fn racing(dir: &Path) -> (MachinePlacement, ReadyBench, PathBuf) {
       "exec sh -c",
       &format!(
         "unset BMO_TESTBED_HELD BMO_TESTBED_PLACED BMO_TESTBED_SCOPE BMO_TESTBED_FRONT BMO_TESTBED_NEXT \
-         BMO_TESTBED_TIMES BMO_TESTBED_GO CLAUDE_PID\n\
+         BMO_TESTBED_TIMES BMO_TESTBED_GO BMO_TESTBED_TIED CLAUDE_PID\n\
          export BMO_TESTBED_LOCK={0}/testbed.lock BMO_DATA_DIR={0} XDG_RUNTIME_DIR={0} BMO_TESTBED_SEATS=1 \
          BMO_TESTBED_SEAT_FREE_GB=0\nexec sh -c",
         far.display()

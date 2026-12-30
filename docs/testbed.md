@@ -304,6 +304,9 @@ flowchart TD
   a deployment its own process never ended: `killed` where the machine stood the while and so saw its
   process go, `lost` where the machine's own boot began after the entry was written, so nothing says how it
   ended (`docs/boundary.md`, 「The record」).
+- **A tied placed run leaves nothing behind:** its `placed` verb ends everything the run started before it
+  ends itself, and a turn of that run whose `placed` is gone is given up, in line or held for the go
+  (`docs/boundary.md`, 「`placed`」).
 - **A harness that dies holding the turn lets it go too.** The holder of a harness's turn watches the harness's
   process named in `CLAUDE_PID`; once that process is gone the watch kills the holder and every process
   under it at once, since nobody is left to read what they would answer, and its seats go with them.
