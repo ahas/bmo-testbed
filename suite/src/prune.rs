@@ -13,6 +13,7 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use bmo_testbed_core::declaration::root_of;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::queue::try_flock;
 use bmo_testbed_core::release_target::is_release_target;
@@ -32,6 +33,9 @@ use crate::superseded::{
 
 /// The folder of the build directory holding each checkout's own build directory.
 pub(crate) const CHECKOUTS_DIR_NAME: &str = "checkouts";
+
+/// The folder of a checkout's build directory holding the build directory of each project built apart from it.
+pub const PROJECTS_DIR_NAME: &str = "projects";
 
 pub const HOUR_MS: i64 = 60 * 60 * 1000;
 
@@ -105,14 +109,14 @@ pub struct PrunePlan {
   pub incremental: Vec<PathBuf>,
   /// A file a build handed back into a profile directory of the build directory itself.
   pub loose: Vec<PathBuf>,
-  /// The target directory of a checkout that no longer exists.
+  /// The build directory of a checkout, or of a project built apart from one, that no longer exists.
   pub checkouts: Vec<PathBuf>,
   /// Everything else a clear of the whole directory removes; a prune by age leaves it empty.
   pub cleared: Vec<PathBuf>,
-  /// The whole `target/` directory of a live checkout, which every build belongs to the shared directory
-  /// rather than: a build typed outside the Cargo verb left it, and no build reads it any more. Never the
-  /// shared directory itself, never one a Cargo process or a testbed run is working in, and never a deployment's build tree's,
-  /// which carries the release build's mark.
+  /// The whole `target/` directory of a live checkout or of a project built apart from it, which every build
+  /// belongs to the shared directory rather than: a build typed outside the Cargo verb left it, and no build
+  /// reads it any more. Never the shared directory itself, never one a Cargo process or a testbed run is working
+  /// in, and never a deployment's build tree's, which carries the release build's mark.
   pub stray_targets: Vec<PathBuf>,
   /// About how much disk removing them frees: the allocated size of each file none of whose links stays.
   pub bytes: u64,
@@ -375,10 +379,17 @@ fn stray_target(checkout_root: &Path, shared: &Path) -> Option<PathBuf> {
   still_stray(&target).then_some(target)
 }
 
-// Whether the checkout's `target/` at `target` is still a stray as it stands now: it carries no release build's
-// mark and no Cargo process and no testbed run is working in its checkout.
+// Whether the `target/` at `target`, a checkout's or a project's inside one, is still a stray as it stands now:
+// neither it nor its checkout's carries a release build's mark, and no Cargo process and no testbed run is
+// working in that checkout.
 fn still_stray(target: &Path) -> bool {
-  !is_release_target(target) && target.parent().is_some_and(|checkout| !build_or_run_in(checkout))
+  target.parent().is_some_and(|folder| {
+    let checkout = root_of(folder).unwrap_or_else(|| folder.to_path_buf());
+
+    !is_release_target(target)
+      && !is_release_target(&checkout.join("target"))
+      && !build_or_run_in(&checkout)
+  })
 }
 
 /// A process as `/proc` shows it to this account: the name of the program it was started as, its working
@@ -431,17 +442,27 @@ fn build_or_run_in(root: &Path) -> bool {
   })
 }
 
-/// The `target/` directories of the live checkouts recorded under `root`, each a stray the prune removes
-/// where it stands apart from the shared directory, no build is working in it and no deployment marked it as
-/// its release build's own.
+// The build directories of the projects built apart from the checkout whose build directory is `checkout`.
+fn project_dirs(checkout: &Path) -> Vec<PathBuf> {
+  entries_of(&checkout.join(PROJECTS_DIR_NAME))
+    .iter()
+    .filter(|entry| is_dir(entry))
+    .map(DirEntry::path)
+    .collect()
+}
+
+/// The `target/` directories of the live checkouts and projects recorded under `root`, each a stray the prune
+/// removes where it stands apart from the shared directory, no build is working in it and no deployment marked
+/// it as its release build's own.
 fn stray_targets(root: &Path) -> Vec<PathBuf> {
   let shared = resolved(root);
   let mut strays: Vec<PathBuf> = entries_of(&root.join(CHECKOUTS_DIR_NAME))
     .iter()
-    .filter_map(|entry| {
-      let recorded = recorded_checkout(&entry.path())?;
+    .flat_map(|entry| std::iter::once(entry.path()).chain(project_dirs(&entry.path())))
+    .filter_map(|dir| {
+      let recorded = recorded_checkout(&dir)?;
 
-      records_live(&recorded, &name_of(entry))
+      records_live(&recorded, &dir.file_name()?.to_string_lossy())
         .then(|| stray_target(Path::new(&recorded), &shared))
         .flatten()
     })
@@ -453,7 +474,8 @@ fn stray_targets(root: &Path) -> Vec<PathBuf> {
 
 /// The profile directories of the build directory, outside `checkouts/`: each one holding fingerprints, or, where
 /// Cargo keeps a unit whole under `build/`, that folder beside Cargo's build lock. They stand in the build
-/// directory itself or, for a build of a named target, in that target's folder there.
+/// directory itself or, for a build of a named target, in that target's folder there; those of a checkout's
+/// projects stand so in each project's own directory.
 pub fn profile_dirs(root: &Path) -> Vec<PathBuf> {
   let mut dirs: Vec<PathBuf> = entries_of(root)
     .iter()
@@ -462,6 +484,10 @@ pub fn profile_dirs(root: &Path) -> Vec<PathBuf> {
     })
     .flat_map(|entry| {
       let path = entry.path();
+
+      if name_of(entry) == PROJECTS_DIR_NAME {
+        return project_dirs(root).iter().flat_map(|project| profile_dirs(project)).collect();
+      }
 
       if is_profile_dir(&path) {
         return vec![path];
@@ -840,13 +866,26 @@ pub fn plan_prune(
     let deployed = deployment_built_at(checkout).filter(|_| is_deployment_checkout(checkout, now));
     let counted_from = deployed.max(close_built_at(checkout, now)).map_or(now, |at| at.min(now));
 
-    for profile in profile_dirs(checkout).iter().filter(|profile| holds(held, profile)) {
+    // A removed project's directory goes whole, as a removed checkout's does, and nothing apart from it.
+    let gone: Vec<PathBuf> = project_dirs(checkout)
+      .into_iter()
+      .filter(|project| checkout_gone(project, counted_from - older_than_ms))
+      .collect();
+
+    for profile in profile_dirs(checkout)
+      .iter()
+      .filter(|profile| holds(held, profile) && !gone.iter().any(|project| profile.starts_with(project)))
+    {
       plan_profile(checkout, profile, cutoffs(counted_from), &within, &mut plan);
     }
+
+    plan
+      .checkouts
+      .extend(gone.into_iter().filter(|project| holds_every_profile(held, project)));
   }
 
-  // Every build belongs to the shared directory, so a live checkout's own `target/` is a stray the prune takes
-  // away whole, unless a build is working in it or it is a deployment's release build's own.
+  // Every build belongs to the shared directory, so the own `target/` of a live checkout or of a project is a
+  // stray the prune takes away whole, unless a build is working in it or it is a deployment's release build's own.
   plan.stray_targets.extend(stray_targets(root));
   plan.measured()
 }

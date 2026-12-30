@@ -18,8 +18,8 @@ use crate::quick::dependencies::{Origin, checkout_outside_paths};
 pub const OUTSIDE_RECORD_NAME: &str = "outside-sources";
 
 /// How deep under a checkout's directory the build root keeps Cargo's records: a profile's folder, or a target
-/// platform's and then its profile's.
-const FINGERPRINT_DEPTH: usize = 3;
+/// platform's and then its profile's, either of them also under a project's own directory.
+const FINGERPRINT_DEPTH: usize = 5;
 
 /// Where each path the checkout's Cargo manifests lead outside it resolves now: the path as it stands beside the
 /// checkout, a tab, and the folder it resolves to, empty where it resolves to none; one line each, in order.

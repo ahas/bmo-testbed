@@ -145,13 +145,21 @@ fn a_sibling_resolving_elsewhere_has_its_packages_compiled_again_and_nothing_els
 fn a_package_named_is_forgotten_in_every_profile() {
   let target = tempfile::tempdir().unwrap();
 
-  for profile in ["debug", "release", "x86_64-unknown-linux-gnu/debug"] {
+  let profiles = [
+    "debug",
+    "release",
+    "x86_64-unknown-linux-gnu/debug",
+    "projects/app-0123456789ab/debug",
+    "projects/app-0123456789ab/x86_64-pc-windows-gnu/debug",
+  ];
+
+  for profile in profiles {
     std::fs::create_dir_all(target.path().join(profile).join(".fingerprint/lib-chain-abc123")).unwrap();
   }
 
   forget(target.path(), &BTreeSet::from(["lib-chain".to_owned()]));
 
-  for profile in ["debug", "release", "x86_64-unknown-linux-gnu/debug"] {
+  for profile in profiles {
     assert!(!target.path().join(profile).join(".fingerprint/lib-chain-abc123").exists(), "{profile}");
   }
 }

@@ -406,6 +406,30 @@ fn the_deployments_checkouts_go_after_the_working_ones_and_a_running_one_stays_n
   );
 }
 
+#[test]
+fn a_projects_units_count_as_its_checkouts_and_stay_while_that_checkout_deploys() {
+  let scratch = tempfile::tempdir().unwrap();
+  let root = scratch.path().join("build");
+  let at = now() - 60 * HOUR_MS;
+  let project = |checkout: &str, profile: &str, index| {
+    let dir = root.join("checkouts").join(checkout);
+
+    unit(&dir.join("projects/app-0123456789ab").join(profile), index, at)
+  };
+  let running = project("deploying-0123456789ab", "debug", 1);
+  let working =
+    ["debug", "x86_64-pc-windows-gnu/debug"].map(|profile| project("working-0123456789ab", profile, 2));
+  let keepers = Keepers {
+    deploying: [root.join("checkouts").join("deploying-0123456789ab")].into(),
+    ..Keepers::default()
+  };
+
+  enforce(&root, 0, &keepers, true);
+
+  assert!(working.iter().all(|one| none_exist(one)));
+  assert!(all_exist(&running));
+}
+
 // A close bench goes after a checkout that passed lately: one unit over its ceiling, the bench read longest ago
 // keeps its units and the passed checkout loses one; with more over, the bench's go too.
 #[test]

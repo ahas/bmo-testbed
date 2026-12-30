@@ -19,11 +19,12 @@ use bmo_testbed_suite::crates::{
 };
 use bmo_testbed_suite::incremental::{IncrementalTrim, Trimmed};
 use bmo_testbed_suite::prune::{
-  DAY_MS, HOUR_MS, PrunePlan, UnitFingerprint, plan_clear, read_fingerprint, take_prune_locks,
+  DAY_MS, HOUR_MS, PROJECTS_DIR_NAME, PrunePlan, UnitFingerprint, plan_clear, read_fingerprint,
+  take_prune_locks,
 };
 use bmo_testbed_suite::superseded::{BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME};
 
-use crate::stand::now;
+use crate::stand::{git, now};
 
 fn entries_of(dir: &Path) -> Vec<DirEntry> {
   std::fs::read_dir(dir).map(|read| read.flatten().collect()).unwrap_or_default()
@@ -974,4 +975,139 @@ fn idle_checkouts_give_up_incremental_state_down_to_the_limit_and_one_lately_wri
 
   assert_eq!(trimmed.idle, ["newer", "deployment"]);
   assert!(kept(&held) && kept(&fresh));
+}
+
+// A live checkout in a repository of its own with its build directory, and that of a project inside it.
+fn with_project(scratch: &Path, root: &Path, project: &str, at: i64) -> (PathBuf, PathBuf, PathBuf) {
+  let checkout = scratch.join("with-project");
+  let folder = checkout.join(project);
+  let checkout_dir = root.join("checkouts").join(checkout_target_name(&checkout));
+
+  std::fs::create_dir_all(root.join("debug").join(".fingerprint")).unwrap();
+  std::fs::create_dir_all(&folder).unwrap();
+  git(&checkout, &["init", "--quiet"]);
+
+  let project_dir = checkout_dir.join(PROJECTS_DIR_NAME).join(checkout_target_name(&folder));
+
+  write(&checkout_dir.join(CHECKOUT_RECORD_NAME), &checkout.to_string_lossy(), at);
+  write(&project_dir.join(CHECKOUT_RECORD_NAME), &folder.to_string_lossy(), at);
+
+  (checkout, folder, project_dir)
+}
+
+#[test]
+fn a_projects_unread_units_go_and_its_recent_ones_and_those_a_build_locks_stay() {
+  let scratch = tempfile::tempdir().unwrap();
+  let now = now();
+  let old = now - (PRUNE.older_than_days + 1) * DAY_MS;
+  let root = scratch.path().join("build");
+  let (_, _, project_dir) = with_project(scratch.path(), &root, "app", now);
+  let profiles = ["debug", "x86_64-pc-windows-gnu/debug"].map(|profile| project_dir.join(profile));
+  let libraries = profiles.clone().map(|profile| {
+    let unread = unit(&profile, 1, "unread", old, &[]);
+    let fresh = unit(&profile, 2, "fresh", now - HOUR_MS, &[]);
+
+    write(&profile.join(CARGO_BUILD_LOCK_NAME), "", now);
+    (library(&profile, &unread), library(&profile, &fresh))
+  });
+  let found = plan_prune(&root, now);
+
+  for (unread, fresh) in &libraries {
+    assert!(found.paths().contains(&unread.as_path()), "{found:?}");
+    assert!(!found.paths().contains(&fresh.as_path()), "{found:?}");
+  }
+
+  let _building = profiles.map(|profile| try_flock(&profile.join(CARGO_BUILD_LOCK_NAME)).unwrap());
+  let locks = take_prune_locks(&root);
+  let held = bmo_testbed_suite::prune::plan_prune(
+    &root,
+    PRUNE.older_than_days * DAY_MS,
+    now,
+    PRUNE.incremental_hours * HOUR_MS,
+    &[],
+    Some(&locks.held),
+  );
+
+  assert!(!held.paths().iter().any(|path| path.starts_with(&project_dir)), "{held:?}");
+}
+
+#[test]
+fn a_removed_projects_build_directory_goes_and_nothing_else_of_its_checkout() {
+  let scratch = tempfile::tempdir().unwrap();
+  let now = now();
+  let old = now - (PRUNE.older_than_days + 1) * DAY_MS;
+  let root = scratch.path().join("build");
+  let (checkout, folder, project_dir) = with_project(scratch.path(), &root, "app", now);
+  let kept = checkout.join("kept");
+  let kept_dir = project_dir.with_file_name(checkout_target_name(&kept));
+  let profile = project_dir.join("debug");
+
+  std::fs::create_dir_all(&kept).unwrap();
+  write(&kept_dir.join(CHECKOUT_RECORD_NAME), &kept.to_string_lossy(), now);
+  unit(&profile, 1, "unread", old, &[]);
+  write(&profile.join(CARGO_BUILD_LOCK_NAME), "", now);
+
+  assert!(plan_prune(&root, now).checkouts.is_empty());
+
+  std::fs::remove_dir_all(&folder).unwrap();
+
+  let found = plan_prune(&root, now);
+
+  assert_eq!(found.paths(), [project_dir.as_path()]);
+
+  let _building = try_flock(&profile.join(CARGO_BUILD_LOCK_NAME)).unwrap();
+  let locks = take_prune_locks(&root);
+  let held = bmo_testbed_suite::prune::plan_prune(
+    &root,
+    PRUNE.older_than_days * DAY_MS,
+    now,
+    PRUNE.incremental_hours * HOUR_MS,
+    &[],
+    Some(&locks.held),
+  );
+
+  assert!(held.paths().is_empty(), "{held:?}");
+}
+
+#[test]
+fn a_projects_own_target_is_a_stray_unless_its_checkout_releases_or_runs() {
+  use std::os::unix::process::CommandExt as _;
+
+  let scratch = tempfile::tempdir().unwrap();
+  let now = now();
+  let root = scratch.path().join("build");
+  let (checkout, folder, _) = with_project(scratch.path(), &root, "app", now);
+  let own_target = folder.join("target");
+  let binary = own_target.join("debug").join("app");
+
+  write(&binary, "built", now);
+
+  let found = plan_prune(&root, now);
+
+  assert_eq!(found.stray_targets, vec![own_target.clone()]);
+
+  let mut run = std::process::Command::new("sleep")
+    .arg("600")
+    .arg0("bmo-testbed")
+    .current_dir(&checkout)
+    .spawn()
+    .unwrap();
+
+  found.apply();
+
+  assert!(binary.exists());
+  assert!(plan_prune(&root, now).stray_targets.is_empty());
+
+  run.kill().unwrap();
+  run.wait().unwrap();
+
+  std::fs::create_dir_all(checkout.join("target")).unwrap();
+  mark_release_target(&checkout.join("target")).unwrap();
+
+  assert!(plan_prune(&root, now).stray_targets.is_empty());
+
+  std::fs::remove_dir_all(checkout.join("target")).unwrap();
+  plan_prune(&root, now).apply();
+
+  assert!(!own_target.exists());
 }

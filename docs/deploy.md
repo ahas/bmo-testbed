@@ -1499,6 +1499,9 @@ flowchart TD
   Cargo holds one lock over a build directory for the whole of a build, so a directory of its own is
   what lets the checkouts' builds run side by side, each in its own seat. A dependency from a registry or
   a git source is shared between those directories through the machine's store (below).
+- **A project built apart from its checkout's workspace** builds under `projects/` in the checkout's
+  directory, one directory a project, recording the project's path as a checkout's directory records the
+  checkout's. Its units fall under the checkout directory's prune rules, build locks, ceiling and keepers.
 - **A build keeps incremental state in every profile,** as Cargo's own default for the development and
   test profiles does and as its `incremental` setting allows a release. The Cargo verb sets
   `CARGO_PROFILE_DEV_INCREMENTAL`, `CARGO_PROFILE_TEST_INCREMENTAL` and `CARGO_PROFILE_RELEASE_INCREMENTAL`
@@ -1622,11 +1625,12 @@ flowchart TD
   - incremental state unchanged for three hours, or `--incremental-older-than` hours, at the build root
     and in each live checkout's directory, a deployment's checkout's counted back the same way;
   - the directory of a checkout that no longer exists, a deployment's bench removed among them, since no
-    deployment builds there again;
-  - the whole `target/` directory of a live checkout, a stray a build typed outside the Cargo verb
-    left, where it stands apart from the build root, no Cargo process and no testbed run is working in its
-    checkout and it carries no release build's mark, each asked again just before it is removed, since the
-    prune's other reading may have taken minutes since it was found;
+    deployment builds there again, and likewise the directory of a project its checkout no longer holds;
+  - the whole `target/` directory of a live checkout or of a project inside it, a stray a build typed
+    outside the Cargo verb left, where it stands apart from the build root, no Cargo process and no testbed
+    run is working in the checkout and neither it nor the checkout's `target/` carries a release build's
+    mark, each asked again just before it is removed, since the prune's other reading may have taken
+    minutes since it was found;
   - never a unit a live checkout's current outputs or record stand on, nor anything Cargo does not name
     by a unit hash, nor a `target/` a Cargo process or a testbed run is working in or that is the build root
     itself, nor a deployment's build tree's `target/`, which carries the release build's mark and goes only
