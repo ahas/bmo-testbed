@@ -2066,7 +2066,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   (「The close's benches」). A checkout goes up as its own commit where
   nothing is open and GitHub's main holds it, else as one commit of its whole tree under a neutral author and
   message; every line and new path it adds to that main is read for personal data, secret shapes and the listed
-  names first, a changed file that is not text counts as a finding, and any finding keeps the run here. Only
+  names first, a changed file that is not text counts as a finding, and any finding keeps the run here. In a
+  changed file's lines, a value set to a secret's name is no secret where it is an expression of names the same
+  file uses elsewhere as code; where that is not proven it is one, as it is in the plan, the command, a path and
+  the words sent beside them. A finding names the file and the line, never what was found. Only
   repositories GitHub confirms public are sent. A push writes the branch `bmo-bench`, the branch
   `bmo-bench-binary` or a ref under `refs/bmo-bench/`, and any other is refused.
   A deployment's gate is sent too once it has waited `after_seconds` for its seat of the line: the static

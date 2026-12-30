@@ -58,6 +58,18 @@ digest_files = ["Cargo.lock"]
 digest_shape = "hex-64"
 spanning_shapes = ["pem-private-key"]
 name_sections = ["[private]", "[hosts]"]
+# In a changed file, what this shape finds is no finding where it is proven to be code.
+code_shape = "named-value"
+# A string of code holds no run of characters this long, a backtick string not this many in all.
+code_literal_characters = 12
+# The most characters of a number in code.
+code_number_characters = 8
+# A name holding a run of digits this long is not read as a name.
+code_name_digits = 5
+# A name of more than two pieces of mixed case is read where they are this long on average.
+code_part_letters = 2.5
+# The most lowercase words between the last mark and the name a value is given to.
+code_left_words = 4
 
 [github]
 api = "https://api.github.com"
@@ -84,8 +96,10 @@ unrelated = "the checkout shares no commit with the main of {remote}"
 no_index = "the checkout's index could not be copied: {why}"
 unremoved = "runner: {name} could not be taken off the repository: {why}"
 no_names = "the names file does not read: {why}"
-secret = "{place}: a secret shape ({kind})"
-name = "{place}: a listed name"
+shape = "{place}:{line}: a secret shape ({kind})"
+shape_unlined = "{place}: a secret shape ({kind})"
+name = "{place}:{line}: a listed name"
+name_unlined = "{place}: a listed name"
 unreadable = "{place}: not readable as text"
 unread_path = "a changed path does not read"
 a_path = "a changed path"

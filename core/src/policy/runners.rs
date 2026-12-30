@@ -78,8 +78,10 @@ pub struct RunnerWords {
   pub bad_name: String,
   pub the_plan: String,
   pub no_plan: String,
-  pub secret: String,
+  pub shape: String,
+  pub shape_unlined: String,
   pub name: String,
+  pub name_unlined: String,
   pub unreadable: String,
   pub unread_path: String,
   pub a_path: String,
@@ -134,6 +136,13 @@ pub struct CleanNumbers {
   pub spanning_shapes: Vec<String>,
   /// The lines of a names file at which its names end.
   pub name_sections: Vec<String>,
+  /// The shape whose values in a changed file are read for being code, and what that reading holds to.
+  pub code_shape: String,
+  pub code_literal_characters: usize,
+  pub code_number_characters: usize,
+  pub code_name_digits: usize,
+  pub code_part_letters: f64,
+  pub code_left_words: usize,
 }
 
 /// How GitHub is asked.

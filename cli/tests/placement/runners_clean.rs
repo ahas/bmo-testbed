@@ -39,7 +39,13 @@ fn a_secret_personal_data_or_a_listed_name_clears_nothing_and_is_not_said() {
   let made = snapshot(&work, &remote.to_string_lossy()).unwrap();
   let findings = screen.clear(made, &[], None, &[("the command", &token)]).unwrap_err().join("\n");
 
-  assert!(findings.contains("the command") && !findings.contains(&token), "{findings}");
+  assert!(findings.contains("the command:1:") && !findings.contains(&token), "{findings}");
+
+  std::fs::write(work.join("lines.txt"), "plain\nfor zephyrine\n").unwrap();
+
+  let made = snapshot(&work, &remote.to_string_lossy()).unwrap();
+
+  assert_eq!(screen.clear(made, &[], None, &[]).unwrap_err(), ["lines.txt:2: a listed name"]);
   assert!(Screen::reading(Some(&dir.path().join("absent"))).is_err());
 
   std::fs::write(&names, "one(\n").unwrap();
@@ -110,8 +116,280 @@ fn a_changed_file_is_read_in_the_lines_it_adds() {
   ] {
     let said = found(path, text);
 
-    assert!(said.contains(path) && !said.contains(&token), "{path}: {said}");
+    assert!(said.contains(&format!("{path}:")) && !said.contains(&token), "{path}: {said}");
   }
+}
+
+// What `files`, each a path and its text, come to when they are added to what main holds.
+fn screened(files: &[(String, String)]) -> Vec<String> {
+  let dir = tempfile::tempdir().unwrap();
+  let (remote, work) = published(dir.path());
+
+  for (path, text) in files {
+    std::fs::write(work.join(path), text).unwrap();
+  }
+
+  let made = snapshot(&work, &remote.to_string_lossy()).unwrap();
+
+  Screen::reading(None).unwrap().clear(made, &[], None, &[]).err().unwrap_or_default()
+}
+
+// Made-up values, the same on every run.
+struct Made(u64);
+
+impl Made {
+  fn of(&mut self, letters: &str, count: usize) -> String {
+    let letters: Vec<char> = letters.chars().collect();
+
+    (0..count)
+      .map(|_| {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        letters[(self.0 % letters.len() as u64) as usize]
+      })
+      .collect()
+  }
+}
+
+const LETTERS: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+const HEX: &str = "0123456789abcdef";
+
+// Ordinary code a value of each name is taken from, `{n}` standing for the name.
+const CODE: &[&str] = &[
+  "import { loadSettings, config } from \"./settings\";\nconst {n} = loadSettings(config);\n",
+  "function run(incomingValue: string) {\n  const {n} = incomingValue;\n}\n",
+  "import type { CredentialStore } from \"./store\";\ninterface Options {\n  {n}: CredentialStore;\n}\n",
+  "const previousValue = read(fallbackValue);\nconst {n} = previousValue ? previousValue : fallbackValue;\n",
+  "use crate::signing::SigningMaterial;\nfn f(raw_bytes: &[u8]) {\n  let {n} = SigningMaterial::from_bytes(raw_bytes);\n}\n",
+  "const {n} = `${prefix}.${suffix}`;\nbuild(prefix, suffix);\n",
+  "def load_value(source):\n    return source\n\n{n} = load_value(defaults)\n",
+  "# Überschrift — café\nfrom store import (read_value)\r\n{n} = read_value(defaults)\r\nread_value(1)\r\n",
+];
+
+// "a value of names the file uses elsewhere is code and keeps no run here"
+#[test]
+fn plain_code_under_a_secrets_name_goes_up() {
+  let mut files: Vec<(String, String)> = ["api_key", "token", "PASSWORD"]
+    .iter()
+    .flat_map(|name| {
+      CODE
+        .iter()
+        .enumerate()
+        .map(move |(at, code)| (format!("{name}{at}.txt"), code.replace("{n}", name)))
+    })
+    .collect();
+  let name = "key";
+
+  files.push((
+    "bound.vue".into(),
+    format!(
+      "<template>\n  <Row v-for=\"item in items\" :{name}=\"item.identifier\" />\n</template>\n<script setup>\nshow(item);\n</script>\n"
+    ),
+  ));
+  files.push((
+    "path.rs".into(),
+    format!(
+      "fn lifetime_of(session: u32) {{}}\nfn f() {{\n  let lifetime = {name}::lifetime_of(session);\n}}\n"
+    ),
+  ));
+  // A phrase whose first word the file uses as a name reads as code does, and goes up: what the reading is.
+  files.push(("phrase.js".into(), format!("correct(1);\nconst {name} = correct.horse.battery;\n")));
+
+  assert_eq!(screened(&files), Vec::<String>::new());
+}
+
+// "a line the public version holds may prove the code of an added one"
+#[test]
+fn a_public_line_proves_an_added_one() {
+  let dir = tempfile::tempdir().unwrap();
+  let (remote, work) = published(dir.path());
+  let to = remote.to_string_lossy().into_owned();
+  let before = "function loadSettings() {}\n";
+  let name = "token";
+
+  std::fs::write(work.join("a.js"), before).unwrap();
+  git(&work, &["add", "."]);
+  git(&work, &["commit", "-q", "-m", "public"]);
+  git(&work, &["push", "-q", "origin", "main"]);
+  std::fs::write(work.join("a.js"), format!("{before}const {name} = loadSettings();\n")).unwrap();
+
+  let made = snapshot(&work, &to).unwrap();
+
+  Screen::reading(None).unwrap().clear(made, &[], None, &[]).unwrap();
+}
+
+// Each file is kept here, named with its line, and its value is not said.
+fn caught(files: &[(String, String, String)]) {
+  let added: Vec<(String, String)> =
+    files.iter().map(|(path, text, _)| (path.clone(), text.clone())).collect();
+  let findings = screened(&added);
+  let said = findings.join("\n");
+
+  for (path, text, value) in files {
+    let line = 1 + text[..text.rfind(value.as_str()).unwrap()].matches('\n').count();
+    let place = format!("{path}:{line}: a secret shape");
+
+    assert!(findings.iter().any(|one| one.starts_with(&place)), "{place} missing for:\n{text}");
+    assert!(!said.contains(value.as_str()), "{path} says its value");
+  }
+}
+
+// "a made-up secret of every shape keeps the run here"
+#[test]
+fn a_secret_of_every_shape_is_kept_here() {
+  let mut made = Made(0x5982);
+  let marks = (':', '@', "PRIVATE");
+  let samples = [
+    ("pem-private-key", format!("-----BEGIN {} KEY-----", marks.2), String::new()),
+    (
+      "jwt",
+      format!("eyJ{}.eyJ{}.{}", made.of(LETTERS, 12), made.of(LETTERS, 12), made.of(LETTERS, 20)),
+      String::new(),
+    ),
+    ("sk-key", format!("sk-{}", made.of(LETTERS, 32)), String::new()),
+    ("github-token", format!("ghp_{}", made.of(LETTERS, 36)), String::new()),
+    ("slack-token", format!("xoxb-{}", made.of(LETTERS, 24)), String::new()),
+    (
+      "aws-access-key",
+      format!("AKIA{}", made.of("ABCDEFGHJKLMNPQRSTUVWXYZ234567", 16)),
+      String::new(),
+    ),
+    ("google-api-key", format!("AIza{}", made.of(LETTERS, 35)), String::new()),
+    ("hf-token", format!("hf_{}", made.of(LETTERS, 34)), String::new()),
+    ("telegram-bot-token", format!("123456789:{}", made.of(LETTERS, 35)), String::new()),
+    (
+      "url-password",
+      made.of(LETTERS, 16),
+      format!("https://user{}{{v}}{}h.example/a", marks.0, marks.1),
+    ),
+    ("basic-auth", made.of(LETTERS, 24), format!("Authorization{} Basic {{v}}", marks.0)),
+    ("bearer-token", made.of(LETTERS, 32), "sent Bearer {v}".to_owned()),
+    ("session-string", made.of(LETTERS, 320), String::new()),
+    ("hex-64", made.of(HEX, 64), String::new()),
+    ("named-value", made.of(LETTERS, 24), format!("api_key {} {{v}}", '=')),
+  ];
+  let named: Vec<&str> = samples.iter().map(|sample| sample.0).collect();
+  let held: Vec<&str> = bmo_secret_shapes::shapes().iter().map(|shape| shape.name()).collect();
+
+  assert_eq!(named, held);
+
+  let files: Vec<_> = samples
+    .into_iter()
+    .map(|(kind, value, around)| {
+      let line = if around.is_empty() { value.clone() } else { around.replace("{v}", &value) };
+
+      (format!("{kind}.txt"), format!("first\n{line}\n"), value)
+    })
+    .collect();
+
+  caught(&files);
+}
+
+// Where a value stands, `{n}` the name given it and `{v}` the value.
+const PLACES: &[&str] = &[
+  "{n}={v}\n",
+  "export {n}={v}\n",
+  "{n} = {v}\n",
+  "{n} = {v};\n",
+  "{n}: {v}\n",
+  "{user: me, {n}: {v}, host: db}\n",
+  "{n} = \"{v}\"\n",
+  "{\"{n}\": \"{v}\"}\n",
+  "{\"{n}\": {v}}\n",
+  "get https://h.example/x?{n}={v}&a=1\n",
+  "12:00 INFO sent {n}: {v}, ok\n",
+  "login ({n}={v})\n",
+  "X-{n}: {v}\n",
+  "const {n} = \"{v}\";\n",
+  "const {n} = {v};\n",
+  "// {n} = {v};\n",
+  "# {n}: {v},\n",
+  "/*\n {n} = {v};\n*/\n",
+  "Server=db;{n}={v};Port=1\n",
+  "const {n} = `{v}`;\n",
+  "const {n} = load(settings, \"{v}\");\n",
+  "<template>\n<Row :{n}=\"{v}\" />\n</template>\n",
+  "<Row {n}=\"{v}\" />\n",
+  "def f():\n  \"\"\"\n  {n} = {v};\n  \"\"\"\n",
+  "const x = `\n{n} = {v};\n`;\n",
+  "login({n}={v}, settings)\n",
+  "{n} = {v} # load(settings)\n",
+  "{n} = {v} -- load(settings)\n",
+  "{n} = {v} <!-- load(settings) -->\n",
+  "loadSettings(1);\n<Row :{n}=\"loadSettings('{v}')\" />\n",
+];
+
+// "what may be a value is one, wherever it stands: alone, written twice, or beside plain code"
+#[test]
+fn a_value_under_a_secrets_name_is_kept_here_wherever_it_stands() {
+  let mut made = Made(0x4a0b);
+  let values = [
+    made.of(LETTERS, 24),
+    made.of(HEX, 40),
+    made.of(&format!("{LETTERS}!@#$%^&*()-_=+[]{{}};:,.?/"), 20),
+    made.of("abcdefghijklmnopqrstuvwxyz", 16),
+    "correct.horse.battery".to_owned(),
+    "correct_horse_battery".to_owned(),
+    "correct-horse-battery".to_owned(),
+    "correct(horse)battery".to_owned(),
+    "Hunter2hunter2!".to_owned(),
+  ];
+  let code = "import { load, settings } from \"./x\";\nload(settings);\n";
+  let mut files = Vec::new();
+
+  for (place, around) in PLACES.iter().enumerate() {
+    for (kind, value) in values.iter().enumerate() {
+      let name = ["api_key", "PASSWORD", "token"][(place + kind) % 3];
+      let line = around.replace("{n}", name).replace("{v}", value);
+
+      for (surrounding, text) in
+        [line.clone(), format!("{line}{line}"), format!("{code}{line}")].into_iter().enumerate()
+      {
+        files.push((format!("{place}-{kind}-{surrounding}.txt"), text, value.clone()));
+      }
+    }
+  }
+
+  let value = made.of(LETTERS, 20);
+  let name = "token";
+  let word = "storedCredential";
+
+  for (path, text) in [
+    // One value of the line is code, the other is not.
+    ("both.js", format!("load({word});\nconst {name} = {word}, api_key = {value};\n")),
+    // A name used in a comment or a string alone proves nothing.
+    ("comment.js", format!("/*\n load({value});\n*/\nconst {name} = {value};\n")),
+    ("string.js", format!("const x = `\n load({value});\n`;\nconst {name} = {value};\n")),
+    ("crlf.txt", format!("first\r\nsecond\r\n{name}: {value}\r\n")),
+    ("accented.txt", format!("café — naïve\n{name}: {value}\n")),
+  ] {
+    files.push((path.to_owned(), text, value.clone()));
+  }
+
+  caught(&files);
+}
+
+// "the plan and the words sent beside the commit are not read for code"
+#[test]
+fn code_sent_beside_the_commit_is_kept_here() {
+  let dir = tempfile::tempdir().unwrap();
+  let (remote, work) = published(dir.path());
+  let made = snapshot(&work, &remote.to_string_lossy()).unwrap();
+  let name = "token";
+  let text = format!("load(config);\nconst {name} = loadSettings(config);\nloadSettings();");
+  let findings = Screen::reading(None)
+    .unwrap()
+    .clear(made, &[], Some(&text), &[("the command", &text)])
+    .unwrap_err();
+
+  assert_eq!(
+    findings,
+    [
+      "the command:2: a secret shape (named-value)",
+      "the plan:2: a secret shape (named-value)"
+    ]
+  );
 }
 
 // "a run starts with a commit holding the workflow and the plan as it was read, on the bench branch"

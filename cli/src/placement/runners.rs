@@ -4,6 +4,7 @@
 
 mod binary;
 mod clean;
+mod code;
 mod github;
 mod left;
 mod outage;
