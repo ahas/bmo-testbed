@@ -1,94 +1,80 @@
-//! The place a run goes to for the build it holds, over places as they stood when asked.
+//! The place a run is expected to end on first, over places as they stood when asked.
 
-use bmo_testbed_cli::placement::{Choice, Missed, Reason, Standing, holder, missed};
+use bmo_testbed_cli::placement::{Choice, Reason, Standing, soonest};
 use bmo_testbed_core::placement::Fill;
-use bmo_testbed_core::policy::lanes::LANES;
 
 use super::*;
 
-fn place(at: usize, taken: usize, built_seconds: Option<u64>) -> Standing {
+fn place(at: usize, taken: usize, holds: bool) -> Standing {
   Standing {
     place: Ordered::Placed(at),
     fill: Some(Fill {
       taken,
       seats: 3,
       memory: None,
-      built_seconds,
+      holds,
     }),
     loaded: false,
   }
 }
 
-fn chosen(places: &[Standing]) -> Option<Ordered> {
-  holder(places).map(|(standing, _)| standing.place)
+// Each place's seconds by its number, a build taking a hundred more where it is not held.
+fn chosen(places: &[Standing], seconds: &[f64]) -> Option<Ordered> {
+  soonest(places, |at, holds| match at {
+    Ordered::Placed(at) => seconds[at] + if holds { 0.0 } else { 100.0 },
+    Ordered::Here | Ordered::Runners => unreachable!("no such place stands here"),
+  })
+  .map(|choice| choice.place)
 }
 
 #[test]
-fn a_holder_with_a_seat_free_goes_before_emptier_places_among_one_two_or_five() {
-  let holds = Some(600);
-
-  assert_eq!(holder(&[place(0, 2, holds)]).map(|(_, seconds)| seconds), Some(600));
-  assert_eq!(chosen(&[place(0, 0, None), place(1, 2, holds)]), Some(Ordered::Placed(1)));
-
-  let five = [
-    place(0, 0, None),
-    place(1, 2, holds),
-    place(2, 1, holds),
-    place(3, 1, holds),
-    place(4, 0, None),
-  ];
-
-  assert_eq!(
-    chosen(&five),
-    Some(Ordered::Placed(2)),
-    "the least full holder, the earlier of two alike"
-  );
-}
-
-#[test]
-fn a_holder_that_is_full_loaded_silent_or_quick_to_build_is_not_gone_to() {
-  let holds = Some(600);
+fn a_full_loaded_or_silent_place_is_passed_by_for_the_next_soonest() {
   let loaded = Standing {
     loaded: true,
-    ..place(1, 0, holds)
+    ..place(1, 0, true)
   };
   let silent = Standing {
     fill: None,
-    ..place(2, 0, None)
+    ..place(2, 0, true)
   };
-  let quick = place(3, 0, Some(LANES.built.worth_seconds - 1));
+  let places = [place(0, 3, true), loaded, silent, place(3, 2, false), place(4, 0, false)];
 
-  assert_eq!(chosen(&[place(0, 3, holds), loaded, silent, quick]), None);
-  assert_eq!(chosen(&[place(0, 0, None), place(1, 1, None)]), None);
+  assert_eq!(chosen(&places, &[1.0, 1.0, 1.0, 5.0, 9.0]), Some(Ordered::Placed(3)));
+  assert_eq!(chosen(&places[..3], &[1.0, 1.0, 1.0]), None);
 }
 
 #[test]
-fn the_holders_a_run_passes_are_named_with_why() {
-  let loaded = Standing {
-    loaded: true,
-    ..place(1, 0, Some(600))
-  };
-  let places = [place(0, 3, Some(600)), loaded, place(2, 0, None)];
+fn places_expected_alike_go_to_the_least_full_and_the_earlier() {
+  let places = [place(0, 2, false), place(1, 1, false), place(2, 1, false)];
+
+  assert_eq!(chosen(&places, &[5.0, 5.0, 5.0]), Some(Ordered::Placed(1)));
+}
+
+#[test]
+fn the_choice_names_what_is_expected_there_and_at_the_next_best() {
+  let choice = soonest(&[place(0, 0, true), place(1, 0, true)], |at, _| match at {
+    Ordered::Placed(0) => 9.0,
+    _ => 4.0,
+  });
 
   assert_eq!(
-    missed(&places, Ordered::Placed(2), &[Ordered::Placed(3)]),
-    [
-      (Ordered::Placed(3), Missed::Refused),
-      (Ordered::Placed(0), Missed::Full),
-      (Ordered::Placed(1), Missed::Loaded),
-    ]
+    choice,
+    Some(Choice {
+      place: Ordered::Placed(1),
+      why: Reason::Soonest {
+        seconds: 4.0,
+        next: Some((Ordered::Placed(0), 9.0)),
+      },
+    })
   );
 }
 
 #[test]
-fn a_run_that_waits_here_passes_the_full_holder_it_would_have_waited_for() {
-  let waits = |place| Choice {
-    place,
+fn a_waiting_run_with_nowhere_to_go_stands_here() {
+  let waits = Choice {
+    place: Ordered::Placed(1),
     why: Reason::Waits,
-    missed: Vec::new(),
   };
-  let stands = waits(Ordered::Placed(1)).waiting_here(true);
 
-  assert_eq!((stands.place, stands.missed), (Ordered::Here, vec![(Ordered::Placed(1), Missed::Full)]));
-  assert_eq!(waits(Ordered::Here).waiting_here(false), waits(Ordered::Here));
+  assert_eq!(waits.waiting_here().place, Ordered::Here);
 }

@@ -100,6 +100,7 @@ fn split(ways: Ways) -> Stand {
     ran_seconds: 90.0,
     short: false,
     ended: 1,
+    ..TurnRun::default()
   });
   stand
 }

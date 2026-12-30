@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
 
+use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::turn::{Env, Lane, SEAT_FREE_VARIABLE, TurnAsk, take_turn};
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
@@ -64,9 +65,37 @@ fn the_same_command_keeps_its_runs_apart_by_folder_and_checkouts_share_each_fold
     ran_seconds: 1.0,
     short: false,
     ended: 0,
+    ..TurnRun::default()
   });
 
   assert_eq!(kept(&folder("two", "web")), 1);
   assert_eq!(kept(&folder("two", "tool")), 0);
   assert_eq!(kept(&folder("two", "")), 0);
+}
+
+#[test]
+fn another_machines_turns_and_builds_from_nothing_crowd_out_none_of_this_machines() {
+  let dir = tempfile::tempdir().unwrap();
+  let checkout = dir.path().join("web");
+
+  std::fs::create_dir_all(&checkout).unwrap();
+
+  let env = Env::from([("BMO_DATA_DIR".to_owned(), dir.path().to_string_lossy().into_owned())]);
+  let runs = TurnRuns::of(&env, &checkout.to_string_lossy(), "a check").unwrap();
+  let kept = |machine: Option<&str>, cold: bool| TurnRun {
+    machine: machine.map(str::to_owned),
+    cold: Some(cold),
+    ..TurnRun::default()
+  };
+
+  runs.keep(kept(None, false));
+
+  for _ in 0..LANES.memory_gate.kept_peaks * 2 {
+    runs.keep(kept(Some("other"), false));
+    runs.keep(kept(None, true));
+  }
+
+  assert!(runs.every_run().contains(&kept(None, false)));
+  assert_eq!(runs.every_run().len(), LANES.memory_gate.kept_peaks * 2 + 1);
+  assert!(runs.runs().iter().all(|run| run.machine.is_none()));
 }

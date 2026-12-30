@@ -744,12 +744,11 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
 
       match bmo_testbed_core::placement::lane_fill(&env, lane) {
         Some(mut fill) => {
-          fill.built_seconds =
-            args.built.as_deref().zip(args.build.as_deref()).and_then(|(checkout, kind)| {
-              let root = root_of(checkout).unwrap_or_else(|| checkout.to_path_buf());
+          fill.holds = args.built.as_deref().zip(args.build.as_deref()).is_some_and(|(checkout, kind)| {
+            let root = root_of(checkout).unwrap_or_else(|| checkout.to_path_buf());
 
-              built::seconds(&checkout_target_dir(&root), kind, now_ms())
-            });
+            built::stands(&checkout_target_dir(&root), kind, now_ms())
+          });
           println!("{}", fill.said());
           0
         }

@@ -113,13 +113,13 @@ fn a_fill_is_read_off_its_line_and_weighed_as_its_share_of_its_own_seats() {
     taken: 3,
     seats: 3,
     memory: None,
-    built_seconds: None,
+    holds: false,
   };
   let half = Fill {
     taken: 3,
     seats: 6,
     memory: None,
-    built_seconds: None,
+    holds: false,
   };
 
   assert_eq!(Fill::read(&full.said()), Some(full));
@@ -135,7 +135,7 @@ fn a_fill_is_read_off_its_line_and_weighed_as_its_share_of_its_own_seats() {
       taken: 1,
       seats: 1,
       memory: None,
-      built_seconds: None,
+      holds: false,
     }),
     "equally full is not less"
   );

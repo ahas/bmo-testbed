@@ -867,6 +867,7 @@ fn kept(env: &Env, checkout: &str, command: &str, seconds: u64, peak: Option<u64
     ran_seconds: seconds as f64,
     short: false,
     ended: now_ms(),
+    ..TurnRun::default()
   });
 
   if let Some(peak) = peak {

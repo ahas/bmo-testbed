@@ -366,6 +366,7 @@ pub(crate) fn checked_on_both(
         ran_seconds: moved.ran_seconds,
         short: false,
         ended: now_ms(),
+        ..TurnRun::default()
       });
     }
 

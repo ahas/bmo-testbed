@@ -273,7 +273,7 @@ fn placed(machines: Vec<MachinePlacement>) -> PlacedMachines {
     order: every.iter().copied().chain([Ordered::Here]).collect(),
     combined_order: every,
     machines,
-    even: false,
+    balance: bmo_testbed_cli::placement::Balance::Order,
     runners: None,
   }
 }

@@ -117,7 +117,7 @@ impl PlacedMachines {
       machines: self.machines.iter().map(|machine| machine.letting_go(machine.let_go.clone())).collect(),
       order: left(&self.order),
       combined_order: left(&self.combined_order),
-      even: self.even,
+      balance: self.balance,
       runners: self.runners.clone(),
     }
   }

@@ -272,6 +272,12 @@ pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, St
     timing.keep(turn.peak_bytes());
   }
 
+  if (waited.hung.is_some() || waited.stopped || waited.code().is_none())
+    && let Some(record) = turn.timing()
+  {
+    record.spoil();
+  }
+
   let code = waited.code();
   let mut text = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
 

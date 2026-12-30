@@ -4,9 +4,13 @@
 
 use std::io::Write as _;
 
+use bmo_testbed_cli::placement::Balance;
 use bmo_testbed_core::placement::SetAsk;
+use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Side, take_turn_moving};
+use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
 use super::order::{far_apart, holding};
 use super::*;
@@ -51,7 +55,7 @@ fn machine(dir: &Path, at: usize, far: Far) -> MachinePlacement {
     go = dir.join("let-go").display(),
     out = dir.join("waited-out").display(),
   );
-  let holds = "*'status --fill --built '*' --build build:debug'*) echo '1 3 99999999999 600'; exit 0 ;;";
+  let holds = "*'status --fill --built '*' --build build:debug'*) echo '1 3 99999999999 built'; exit 0 ;;";
   let case = match far {
     Far::Takes | Far::LowDisk => "",
     Far::Holds | Far::HoldsLowDisk => holds,
@@ -92,21 +96,24 @@ fn run_on(dir: &Path, placement: &PlacedMachines) -> (Option<u8>, String) {
 
 // The same run, making the build named.
 fn run_building(dir: &Path, placement: &PlacedMachines, build: Option<&str>) -> (Option<u8>, String) {
+  run_in(dir, placement, &here(dir), build)
+}
+
+fn run_in(dir: &Path, placement: &PlacedMachines, env: &Env, build: Option<&str>) -> (Option<u8>, String) {
   let marker = dir.join("marker");
   let command = vec![
     "sh".to_owned(),
     "-c".to_owned(),
     format!("echo \"$BMO_TESTBED_MACHINE\" >> '{}'; exit 7", marker.display()),
   ];
-  let env = here(dir);
   let ask = PlaceAsk {
     command: &command,
     adapter: Some("plain"),
     lane: Lane::Wide,
     programs: &[],
     cwd: dir.join("repo"),
-    env: &env,
-    turn: None,
+    env,
+    turn: build.map(|_| TURN),
     invocation: None,
     begun: None,
     build,
@@ -114,6 +121,31 @@ fn run_building(dir: &Path, placement: &PlacedMachines, build: Option<&str>) -> 
   let code = placement.place(&ask);
 
   (code, std::fs::read_to_string(marker).unwrap_or_default())
+}
+
+const TURN: &str = "a check";
+
+// The turns kept of the building run's command: each machine's reused seconds, and on the first a build from
+// nothing.
+fn kept(dir: &Path, speeds: &[(&str, f64)], from_nothing: f64) {
+  let runs = TurnRuns::of(&here(dir), &dir.join("repo").to_string_lossy(), TURN).unwrap();
+  let keep = |machine: &str, ran_seconds, cold| {
+    runs.keep(TurnRun {
+      ran_seconds,
+      ended: now_ms(),
+      machine: Some(machine.to_owned()),
+      cold: Some(cold),
+      ..TurnRun::default()
+    });
+  };
+
+  for (machine, seconds) in speeds {
+    for _ in 0..LANES.choice.least_runs {
+      keep(machine, *seconds, false);
+    }
+  }
+
+  keep(speeds[0].0, from_nothing, true);
 }
 
 fn scene() -> (tempfile::TempDir, PathBuf) {
@@ -152,23 +184,73 @@ fn only_the_machines_down_loaded_or_short_of_disk_are_passed_over_and_the_run_go
 }
 
 #[test]
-fn a_run_goes_to_the_machine_that_holds_its_build_by_order_or_even() {
-  for even in [false, true] {
+fn a_run_goes_to_a_fast_machine_over_a_slow_holder_until_the_build_costs_more_and_is_kept() {
+  for (from_nothing, ran) in [(20.0, "machine-2\n"), (1000.0, "machine-3\n")] {
     let (_held, dir) = scene();
     let mut placement = fleet(&dir, &[Far::Takes, Far::Holds]);
 
-    placement.even = even;
+    placement.balance = Balance::Soonest;
+    kept(&dir, &[("machine-2", 10.0), ("machine-3", 40.0)], from_nothing);
 
-    let ran = run_building(&dir, &placement, Some("build:debug"));
+    assert_eq!(run_building(&dir, &placement, Some("build:debug")), (Some(7), ran.to_owned()));
 
-    assert_eq!(ran, (Some(7), "machine-3\n".to_owned()), "even: {even}");
+    let runs = TurnRuns::of(&here(&dir), &dir.join("repo").to_string_lossy(), TURN)
+      .unwrap()
+      .every_run();
+    let last = runs.last().unwrap();
+
+    assert_eq!(
+      (last.machine.as_deref(), last.cold),
+      (Some(ran.trim()), Some(ran == "machine-2\n")),
+      "the run sent is kept with whether it built from nothing"
+    );
   }
+}
+
+#[test]
+fn with_no_line_here_a_run_finding_every_machine_full_goes_to_the_one_that_frees() {
+  let (_held, dir) = scene();
+  let shown = dir.display();
+  // Full until the file of its own stands, each asking counted.
+  let full_until_freed = |at: usize| {
+    let case = format!(
+      "*'status --fill'*) echo >> '{shown}/asked-{at}'; \
+       if [ -e '{shown}/freed-{at}' ]; then echo '0 3 99999999999'; else echo '3 3 99999999999'; fi; exit 0 ;;"
+    );
+    let mut machine = machine(&dir, at, Far::Takes);
+
+    machine.settings.ssh = vec![far_ssh(&dir, &format!("ssh-freed-{at}"), &case)];
+    machine
+  };
+  let mut placement = placed(vec![full_until_freed(0), full_until_freed(1)]);
+
+  placement.balance = Balance::Soonest;
+  placement.order = vec![Ordered::Placed(0), Ordered::Placed(1)];
+
+  let asked_again =
+    || std::fs::read_to_string(dir.join("asked-1")).is_ok_and(|asked| asked.lines().count() > 1);
+  let ran = std::thread::scope(|scope| {
+    scope.spawn(|| {
+      until("both asked again while full", asked_again, PATIENCE);
+      std::fs::write(dir.join("freed-1"), "").unwrap();
+    });
+
+    let mut env = here(&dir);
+
+    env.insert(MOVE_PACE_VARIABLE.to_owned(), "100".to_owned());
+    run_in(&dir, &placement, &env, None)
+  });
+
+  assert_eq!(ran, (Some(7), "machine-3\n".to_owned()));
 }
 
 #[test]
 fn a_holder_short_of_disk_passes_the_run_to_another_machine_once() {
   let (_held, dir) = scene();
-  let placement = fleet(&dir, &[Far::Takes, Far::HoldsLowDisk]);
+  let mut placement = fleet(&dir, &[Far::Takes, Far::HoldsLowDisk]);
+
+  placement.balance = Balance::Soonest;
+  kept(&dir, &[("machine-3", 10.0), ("machine-2", 10.0)], 100.0);
 
   assert_eq!(run_building(&dir, &placement, Some("build:debug")), (Some(7), "machine-2\n".to_owned()));
 }
@@ -178,6 +260,7 @@ fn a_machine_that_hangs_keeps_no_building_run_from_this_machine() {
   let (_held, dir) = scene();
   let mut placement = fleet(&dir, &[Far::Hung]);
 
+  placement.balance = Balance::Soonest;
   placement.order = vec![Ordered::Here, Ordered::Placed(0)];
   placement.machines[0].grace = Duration::from_secs(1);
   placement.machines[0].ask_within = PATIENCE * 2;
@@ -207,7 +290,7 @@ fn move_building(dir: &Path, placement: &PlacedMachines) -> String {
     programs: &[],
     cwd: dir.join("repo"),
     env: &env,
-    turn: None,
+    turn: Some(TURN),
     invocation: None,
     begun: None,
     build: Some("build:debug"),
@@ -229,6 +312,8 @@ fn a_run_a_free_machine_would_stand_for_is_sent_first_to_the_holder_of_its_build
     let (_held, dir) = scene();
     let mut placement = fleet(&dir, &[far]);
 
+    placement.balance = Balance::Soonest;
+    kept(&dir, &[("machine-2", 10.0)], 100.0);
     placement.order = vec![Ordered::Here, Ordered::Placed(0)];
 
     assert_eq!(move_building(&dir, &placement), ran);
@@ -253,7 +338,10 @@ fn of_two_machines_freeing_together_a_waiting_run_goes_once_to_the_holder_of_its
     machine.grace = PATIENCE;
     machine
   };
-  let mut placement = placed(vec![waited(0, ""), waited(1, "600")]);
+  let mut placement = placed(vec![waited(0, ""), waited(1, "built")]);
+
+  placement.balance = Balance::Soonest;
+  kept(&dir, &[("machine-2", 10.0), ("machine-3", 10.0)], 100.0);
 
   placement.order = vec![Ordered::Here, Ordered::Placed(0), Ordered::Placed(1)];
 
@@ -295,7 +383,7 @@ fn of_two_machines_freeing_together_a_waiting_run_goes_once_to_the_holder_of_its
     programs: &[],
     cwd: dir.join("repo"),
     env: &env,
-    turn: None,
+    turn: Some(TURN),
     invocation: None,
     begun: None,
     build: Some("build:debug"),
@@ -325,18 +413,19 @@ fn of_two_machines_freeing_together_a_waiting_run_goes_once_to_the_holder_of_its
 }
 
 #[test]
-fn the_one_machine_asked_for_its_build_is_waited_for_no_longer_than_the_question_is_given() {
+fn a_silent_machine_is_passed_by_for_one_that_answers_and_is_not_waited_out() {
   let (_held, dir) = scene();
-  let mut placement = fleet(&dir, &[Far::Hung]);
+  let mut placement = fleet(&dir, &[Far::Hung, Far::Takes]);
 
+  placement.balance = Balance::Soonest;
   placement.order = every(&placement);
-  placement.machines[0].ask_within = Duration::from_secs(1);
+  kept(&dir, &[("machine-2", 1.0), ("machine-3", 10.0)], 100.0);
 
   let ran = run_building(&dir, &placement, Some("build:debug"));
   let waited_out = dir.join("waited-out").exists();
 
   std::fs::write(dir.join("let-go"), "").unwrap();
-  assert_eq!(ran, (None, String::new()));
+  assert_eq!(ran, (Some(7), "machine-3\n".to_owned()));
   assert!(!waited_out, "the run waited for the hanging machine's answer");
 }
 

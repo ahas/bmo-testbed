@@ -511,8 +511,9 @@ flowchart TD
   placed straight away adds one with no wait. A line of a placed run names its machine. A static check reads its
   steps' waits back that way, and a change check where a failed step ran.
 - **Every turn taken is remembered by its repository, its folder from the checkout's top and its command,**
-  under `testbed/turn-runs/` in the data root, whatever checkout it ran in: what it waited and ran, whether it ran in a short command's seat, and when
-  it ended, however short it was, the last ten. A record no run has written for thirty days is taken away. A
+  under `testbed/turn-runs/` in the data root, whatever checkout it ran in: what it waited and ran, whether it ran in a short command's seat, whether it built from nothing, the checkout, the placed machine that ran it, and when
+  it ended, however short it was, the last ten of each machine, those that built from nothing counted apart. A
+  turn the machine failed is not remembered. A record no run has written for thirty days is taken away. A
   consumer check that moved to a placed machine is remembered among its turns here.
 
 ## A run on another machine
@@ -528,8 +529,8 @@ flowchart TD
   machines, below, stands in this machine's line beside the lines there), and a run no machine of the order takes
   runs where it was started, in this machine's line. Several placed machines are asked at once, and one slow to
   answer is passed over (`docs/boundary.md`, 「Placement」). So the order says whose seats are used first, where
-  a run waits behind a machine that is merely full, and where a loaded machine sends it back instead. A run whose
-  Cargo build stands on a machine with a seat free goes there before the order is asked (`docs/boundary.md`,
+  a run waits behind a machine that is merely full, and where a loaded machine sends it back instead. That is the order
+  with `balance` at `order`; by default the run goes where it is expected to end first (`docs/boundary.md`,
   「Placement」).
 - **Under an order naming this machine and placed ones, a `run`, a `suite`, a compiling Cargo command and the
   consumer check (`docs/checks.md`, 「The consumer check」) waiting here look at each placed machine.** A thread
@@ -539,7 +540,7 @@ flowchart TD
   there and not yet started counted as holding one, the machine is not loaded, its disks stand above the floor
   and its free memory is at least the larger of the command's expected peak and a seat's least. Where several
   have room, those still being asked are waited for a second and the run goes to the first of the order, or
-  with an even placement the least full; a machine that held the run's build when it first chose goes before both. It then makes the bench ready and stands there too, holding its place
+  with an even placement the least full, or by default the one the run is expected to end on first. It then makes the bench ready and stands there too, holding its place
   here until the seat there is had; only where it has not started within the head start is it sent to a second
   machine as well. A try that failed, the machine out of reach, the bench unready or in use at another state,
   or the far side ending before its turn, rests that machine sixty seconds.

@@ -52,8 +52,8 @@ impl<'a> Wanted<'a> {
 impl MachinePlacement {
   /// What the machine's `status --fill answers of the lane; a machine whose testbed does not answer that yet is
   /// read from its `status --free`, a free seat counted as an empty lane and a full one as a full lane, so it
-  /// still takes runs until it is brought to the live release. Asked too, in the same call, what the `wanted`
-  /// build takes from nothing where the checkout's bench there holds it.
+  /// still takes runs until it is brought to the live release. Asked too, in the same call, whether the
+  /// checkout's bench there holds the `wanted` build.
   pub(super) fn answered(&self, lane: Lane, wanted: Option<&Wanted<'_>>) -> Answered {
     let narrow = if lane == Lane::Narrow { " --narrow" } else { "" };
     let built = wanted.map_or_else(String::new, |wanted| {
@@ -82,7 +82,7 @@ impl MachinePlacement {
       taken,
       seats: 1,
       memory: None,
-      built_seconds: None,
+      holds: false,
     };
 
     match self.asked_lane(lane).closed {

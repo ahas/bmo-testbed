@@ -68,7 +68,13 @@ pub struct ConnectionNumbers {
 #[serde(deny_unknown_fields)]
 pub struct BuiltNumbers {
   pub kept_percent: u64,
-  pub worth_seconds: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChoiceNumbers {
+  pub days: u64,
+  pub least_runs: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -164,14 +170,12 @@ pub struct SettledWords {
 #[serde(deny_unknown_fields)]
 pub struct PlacedWords {
   pub heard: String,
-  pub chosen_built: String,
+  pub chosen_soonest: String,
+  pub chosen_soonest_alone: String,
   pub chosen_least: String,
   pub chosen_order: String,
   pub chosen_waits: String,
-  pub missed_holder: String,
-  pub missed_full: String,
-  pub missed_loaded: String,
-  pub missed_refused: String,
+  pub waits_for_seat: String,
   pub local: String,
   pub failed: String,
   pub unpushed: String,
@@ -410,6 +414,7 @@ pub struct Lanes {
   pub memory_gate: MemoryGateNumbers,
   pub held: HeldWords,
   pub built: BuiltNumbers,
+  pub choice: ChoiceNumbers,
   pub mover: MoverNumbers,
   pub short_runs: ShortRunNumbers,
   pub waiting: WaitingWords,

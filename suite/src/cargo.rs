@@ -13,7 +13,6 @@
 use std::cell::{Cell, OnceCell};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::SystemTime;
 
 use bmo_testbed_core::cargo_lock::{Alignment, align_path_packages};
 use bmo_testbed_core::languages::{Cargo, Language as _, cargo_compiles as compiles};
@@ -397,8 +396,8 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
     .named("CARGO_BUILD_TARGET")
     .or_else(|| env.get("CARGO_BUILD_TARGET").map(String::as_str));
   let kind = built::kind(args, env_target);
-  // How long the last started Cargo's build lasted, none while none has started.
-  let lasted = Cell::new(None);
+  // Whether a Cargo has started, so that a build of its kind is marked.
+  let started = Cell::new(false);
   // Asked as the first start comes, and once for the starts after a kill.
   let handed = OnceCell::new();
   let start = |turn: Option<&TestbedTurn>| {
@@ -433,17 +432,22 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
       name: &what,
       fence: fence.as_ref(),
     });
-    let starting = SystemTime::now();
+    if let (Some(kind), Some(record)) = (&kind, turn.and_then(TestbedTurn::timing)) {
+      record.built_from_nothing(!built::stands(&target, kind, now_ms()));
+    }
+
     let ended = match start_in(&mut command, step) {
       Ok(mut child) => {
         let waited = watch.wait(&mut child, &what);
 
-        if let Some(kind) = &kind {
-          lasted.set(Some(built::lasted(&target, kind, starting)));
-        }
+        started.set(true);
 
         if let Some(hung) = &waited.hung {
           eprintln!("{hung}");
+
+          if let Some(record) = turn.and_then(TestbedTurn::timing) {
+            record.spoil();
+          }
         }
 
         RunEnd::from(&waited)
@@ -494,8 +498,8 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
     }
   });
   // Marked once the removal and the giving are done, whether the build passed or not.
-  if let (Some(kind), Some(seconds)) = (&kind, lasted.get()) {
-    built::record(&target, kind, seconds, now_ms());
+  if let Some(kind) = kind.filter(|_| started.get()) {
+    built::record(&target, &kind, now_ms());
   }
 
   code

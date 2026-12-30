@@ -788,7 +788,11 @@ fn a_bench_in_use_is_shared_at_the_same_state_and_left_alone_at_another() {
   let file = dir.join("env/placement.toml");
   let text = std::fs::read_to_string(&file).unwrap();
 
-  std::fs::write(&file, format!("{text}order = [\"machine-2\", \"{}\"]\n", LANES.placed.here)).unwrap();
+  std::fs::write(
+    &file,
+    format!("{text}balance = \"order\"\norder = [\"machine-2\", \"{}\"]\n", LANES.placed.here),
+  )
+  .unwrap();
   let setups = dir.join("setups");
 
   checkout(

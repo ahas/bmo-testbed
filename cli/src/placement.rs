@@ -73,7 +73,7 @@ use bench::{
   SharedCopy, another_shared_copy, far_path, git, kept_outside_copy, laid_over, place_in_checkout, quoted,
   reaching, said, shell_line, succeeded,
 };
-pub use choice::{Choice, Missed, Reason, Standing, holder, missed};
+pub use choice::{Choice, Reason, Standing, soonest};
 pub use close_bench::{Slot, close_here};
 pub use connection::LetGo;
 use connection::{RSYNC_BROKE, SSH_BROKE, again, broke_on, connecting, held, output, tried};
@@ -88,8 +88,8 @@ pub use machines::PlacedMachines;
 pub use mover::{MOVE_PACE_VARIABLE, Made, Sending, Sink};
 pub use outage::{OUTAGE_DIR, Outage, RELEASE_FAILED_DIR, ReleaseFailure};
 pub use settings::{
-  FAR_UNIT_DIR, FarDisk, MachineSettings, Ordered, PLACEMENT_SETTINGS, PlacementSettings, PlacementState,
-  RunnerSettings,
+  Balance, FAR_UNIT_DIR, FarDisk, MachineSettings, Ordered, PLACEMENT_SETTINGS, PlacementSettings,
+  PlacementState, RunnerSettings,
 };
 use settings::{Mount, Mounts};
 pub use shared_answer::Running;
@@ -1485,10 +1485,12 @@ impl MachinePlacement {
   /// seat of the lane there is held or waited for while another machine follows this one in the order, or the
   /// machine is loaded. From the moment it goes there it says it still runs every minute none of its output came
   /// back.
-  fn placed(&self, ask: &PlaceAsk<'_>, last: bool, laying: Laying) -> Option<u8> {
+  fn placed(&self, ask: &PlaceAsk<'_>, last: bool, laying: Laying, holds: Option<bool>) -> Option<u8> {
     let heard = Arc::new(AtomicU64::new(0));
 
-    standing(self.settings.label(), &heard, &|| true, || self.placed_heard(ask, last, laying, &heard))
+    standing(self.settings.label(), &heard, &|| true, || {
+      self.placed_heard(ask, last, laying, holds, &heard)
+    })
   }
 
   // The run placed as `placed` places it, every byte of its output that comes back counted into `heard`.
@@ -1497,6 +1499,7 @@ impl MachinePlacement {
     ask: &PlaceAsk<'_>,
     last: bool,
     laying: Laying,
+    holds: Option<bool>,
     heard: &Arc<AtomicU64>,
   ) -> Option<u8> {
     if !self.ready_for(ask) || !self.takes_run(ask.lane, last) {
@@ -1505,7 +1508,7 @@ impl MachinePlacement {
 
     let found = git(&ask.cwd, &["rev-parse", "--show-toplevel"]);
     let checkout = if found.is_empty() { ask.cwd.clone() } else { PathBuf::from(found) };
-    let placed = PlacedRun::stand(ask, &checkout, self.settings.label());
+    let placed = PlacedRun::stand(ask, &checkout, self.settings.label()).building(holds);
     let commit = git(&checkout, &["rev-parse", "HEAD"]);
     let bench = match self.made_ready(&checkout, &commit, BenchFor::Run, &[], &[], laying) {
       Ok(Some(bench)) => ReadyBench {
@@ -1519,7 +1522,9 @@ impl MachinePlacement {
       }
       Err(said) => return self.passed_unready(&said),
     };
-    self.ended_there(&bench, &self.far_words(ask), Some(&placed), heard, &Stop::default())
+    self
+      .ended_there(&bench, &self.far_words(ask), Some(&placed), heard, &Stop::default())
+      .inspect(|code| placed.ran(*code))
   }
 
   // The words that run `ask` there: a verb of this binary, the suite's, as the same verb of the testbed there,

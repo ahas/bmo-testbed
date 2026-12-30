@@ -38,7 +38,7 @@ fn a_run_goes_to_the_first_machine_in_the_order_with_a_seat_free_and_falls_to_th
     let file = dir.join("env/placement.toml");
     let text = std::fs::read_to_string(&file).unwrap();
 
-    std::fs::write(&file, format!("{text}order = {names}\n")).unwrap();
+    std::fs::write(&file, format!("{text}balance = \"order\"\norder = {names}\n")).unwrap();
   };
   // Each command exits with its own code, so none counts as short for the runs of another.
   let run = |narrow: bool, code: u8| {
@@ -112,7 +112,7 @@ fn a_loaded_machine_takes_no_run_wherever_it_stands_and_a_run_none_takes_runs_wh
     let file = dir.join("env/placement.toml");
     let text = std::fs::read_to_string(&file).unwrap();
 
-    std::fs::write(&file, format!("{text}order = {order}\n")).unwrap();
+    std::fs::write(&file, format!("{text}balance = \"order\"\norder = {order}\n")).unwrap();
     ran(
       testbed(&repo, &dir, &["run", "--adapter", "plain", "--", "sh", "-c", "exit 7"])
         .env("HOME", &dir)
@@ -437,7 +437,11 @@ impl Both {
     let file = dir.join("env/placement.toml");
     let text = std::fs::read_to_string(&file).unwrap();
 
-    std::fs::write(&file, format!("{text}order = [\"{}\", \"{}\"]\n", order[0], order[1])).unwrap();
+    std::fs::write(
+      &file,
+      format!("{text}balance = \"order\"\norder = [\"{}\", \"{}\"]\n", order[0], order[1]),
+    )
+    .unwrap();
     checkout(&repo, "testbed = 0\n");
     Self {
       _keep: keep,

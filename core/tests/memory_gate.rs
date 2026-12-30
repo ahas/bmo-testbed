@@ -483,6 +483,7 @@ impl Lines {
       ran_seconds: 1.0,
       short: false,
       ended: now_ms(),
+      ..TurnRun::default()
     });
 
     Self {

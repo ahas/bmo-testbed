@@ -278,6 +278,7 @@ impl Job {
         ran_seconds: shares.iter().map(|(result, _)| result.run_seconds).sum(),
         short: false,
         ended: now_ms(),
+        ..TurnRun::default()
       });
     }
   }

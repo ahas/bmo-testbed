@@ -65,6 +65,7 @@ fn only_the_testbed_s_own_tests_split_and_by_their_past_time() {
     ran_seconds: seconds,
     short: false,
     ended: 0,
+    ..TurnRun::default()
   };
   let words = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
 

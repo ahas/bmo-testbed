@@ -440,6 +440,13 @@ fn runs(
     let before = hands.standing();
     let done = hands.run(turn);
 
+    // A run the machine ended says nothing of how long its command takes.
+    if (done.signal.is_some() || done.exit_code() == NOT_RUN_EXIT_CODE)
+      && let Some(timing) = turn.timing()
+    {
+      timing.spoil();
+    }
+
     if done.passed() {
       on_pass();
 
@@ -451,6 +458,10 @@ fn runs(
     // A ceiling is looked at first: its own count says it was met even where no kill count can be read or moved,
     // and such a run would meet it again.
     if let Some(fence) = ceiling_met(&before, &after) {
+      if let Some(timing) = turn.timing() {
+        timing.spoil();
+      }
+
       let line = fill_marks(
         &said.fenced,
         &[
@@ -482,6 +493,10 @@ fn runs(
     }
 
     all_own &= kill == Kill::Own;
+
+    if let Some(timing) = turn.timing() {
+      timing.spoil();
+    }
 
     if run >= limits.runs {
       let whose = if all_own { &said.whose_own } else { &said.whose_unknown };

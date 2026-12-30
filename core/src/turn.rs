@@ -658,12 +658,23 @@ pub enum TestbedTurn {
   },
 }
 
+impl TestbedTurn {
+  /// The record this turn's run is kept in, where it is kept: told of a build from nothing, or of a failure of
+  /// the machine's.
+  pub fn timing(&self) -> Option<&Timing> {
+    match self {
+      Self::Own { held, .. } => held.timing.as_deref(),
+      Self::Inside { .. } | Self::Queued { .. } | Self::Moved { .. } => None,
+    }
+  }
+}
+
 /// A lane's seats held by this process, let go when dropped: the watch on its harness stopped, their records
 /// taken away, the turn's wait and run kept, and the seats let go.
 pub struct Holding {
   seats: Seats,
   // Both dropped before the seats, so the turn and its peak are kept before the next taker asks.
-  _timing: Option<Box<Timing>>,
+  timing: Option<Box<Timing>>,
   _place: Option<Chain>,
   measuring: Measuring,
   seat: Seat,
@@ -1188,9 +1199,9 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
         held: 1,
         of: seats.len(),
       },
-      _timing: key
+      timing: key
         .as_ref()
-        .map(|key| Box::new(Timing::start(TurnRuns::keyed(key), waited_seconds, short))),
+        .map(|key| Box::new(Timing::start(TurnRuns::keyed(key), waited_seconds, short, &ask.checkout))),
       _place: places
         .map(|places| Chain::start(places, asked, inherited.map_or(0.0, |place| place.ran_seconds))),
       measuring: Measuring::start(records),

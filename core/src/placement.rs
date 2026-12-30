@@ -5,7 +5,9 @@
 //! here too」), one file for each run beside the lane's lock.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -18,11 +20,13 @@ use crate::policy::lanes::LANES;
 use crate::process::{own_process_mark, process_named};
 use crate::queue::now_ms;
 use crate::short_run::{Invocation, expectation};
+use crate::silence::HUNG_EXIT_CODE;
 use crate::stop::Stop;
 use crate::turn::{
-  Env, HELD_VARIABLE, Lane, Race, TurnEntry, lane_seats_held, leading_number, lock_path, machine_threads,
-  read_queue, scope_of, short_lock_path, stands_at_front, stands_next,
+  Env, HELD_VARIABLE, Lane, NOT_RUN_EXIT_CODE, Race, TurnEntry, lane_seats_held, leading_number, lock_path,
+  machine_threads, read_queue, scope_of, short_lock_path, stands_at_front, stands_next,
 };
+use crate::turn_runs::{TurnRun, TurnRuns};
 use crate::witness::Marked;
 
 /// The variable a deployment's or a whole run's unit is named by inside it.
@@ -420,7 +424,7 @@ pub fn lane_taken(env: &Env, lane: Lane) -> Fill {
     taken: lane_seats_held(&lock) + moved_beside(env, lane) + read_queue(&lock).waiting.len(),
     seats: lane.seats(env),
     memory: None,
-    built_seconds: None,
+    holds: false,
   }
 }
 
@@ -431,9 +435,8 @@ pub struct Fill {
   pub taken: usize,
   pub seats: usize,
   pub memory: Option<u64>,
-  /// The seconds a build from nothing takes there of the checkout asked about, where its build stands; told
-  /// only where the bytes are.
-  pub built_seconds: Option<u64>,
+  /// Whether the build asked about stands there; told only where the bytes are.
+  pub holds: bool,
 }
 
 impl Fill {
@@ -445,7 +448,7 @@ impl Fill {
   /// The line `status --fill` answers: taken first, then the seats, then the bytes where they are told.
   pub fn said(&self) -> String {
     let memory = self.memory.map_or_else(String::new, |bytes| {
-      let built = self.built_seconds.map_or_else(String::new, |seconds| format!(" {seconds}"));
+      let built = if self.holds { " built" } else { "" };
 
       format!(" {bytes}{built}")
     });
@@ -459,13 +462,13 @@ impl Fill {
     let taken = words.next()?.parse().ok()?;
     let seats = words.next()?.parse().ok().filter(|seats| *seats > 0)?;
     let memory = words.next().and_then(|bytes| bytes.parse().ok());
-    let built_seconds = words.next().and_then(|seconds| seconds.parse().ok());
+    let holds = words.next() == Some("built");
 
     Some(Self {
       taken,
       seats,
       memory,
-      built_seconds,
+      holds,
     })
   }
 
@@ -491,6 +494,9 @@ pub fn load_figure(written: &str) -> Option<f64> {
     .map_while(|figure| figure.parse::<f64>().ok())
     .reduce(f64::max)
 }
+
+// A code of this or more is a command ended by a signal.
+const SIGNALLED_EXIT_CODES: u8 = 128;
 
 static PLACED_RUNS: AtomicU64 = AtomicU64::new(0);
 
@@ -554,11 +560,18 @@ fn placed_stands(file: &Path, placed: &PlacedEntry) -> bool {
 /// A placed run standing in its lane here while it lasts, taken away when dropped. Writing it never changes
 /// the run: a file that cannot be written leaves the run unnamed here, and it goes all the same.
 pub struct PlacedRun<'a> {
+  builds: bool,
   begun: Option<&'a (dyn Fn(&Path) + Sync)>,
   heard: Option<&'a (dyn Fn(Marked) + Sync)>,
   file: PathBuf,
   placed: PlacedEntry,
   came: AtomicBool,
+  // The record the run's time there is kept in, where its command names one.
+  record: Option<TurnRuns>,
+  // When its turn there came, once it has.
+  since: OnceLock<Instant>,
+  // Whether it builds from nothing there, where the machine said what it holds.
+  cold: Option<bool>,
 }
 
 impl<'a> PlacedRun<'a> {
@@ -599,6 +612,10 @@ impl<'a> PlacedRun<'a> {
       file: dir.join(format!("{asked:015}-{counter:06}-{pid}")),
       placed,
       came: AtomicBool::new(false),
+      builds: ask.build.is_some(),
+      record: ask.turn.and_then(|turn| TurnRuns::of(ask.env, &ask.cwd.to_string_lossy(), turn)),
+      since: OnceLock::new(),
+      cold: None,
     };
 
     let _ = std::fs::create_dir_all(&dir);
@@ -628,6 +645,8 @@ impl<'a> PlacedRun<'a> {
 
   /// Its first turn there came: the entry says since when, once, whatever later turns there say.
   pub fn turn_came(&self) {
+    let _ = self.since.set(Instant::now());
+
     if self.came.swap(true, Ordering::Relaxed) {
       return;
     }
@@ -641,6 +660,33 @@ impl<'a> PlacedRun<'a> {
     };
 
     self.write(&placed);
+  }
+}
+
+impl PlacedRun<'_> {
+  /// The run, having `holds` its build or not as the machine said, kept as building from nothing where it
+  /// makes a build the machine does not hold.
+  pub fn building(mut self, holds: Option<bool>) -> Self {
+    self.cold = if self.builds { holds.map(|holds| !holds) } else { Some(false) };
+    self
+  }
+
+  /// The run ended there on `code`: its time since its turn came is kept, unless the machine failed it.
+  pub fn ran(&self, code: u8) {
+    let failed =
+      [NOT_RUN_EXIT_CODE, LOADED_EXIT_CODE, HUNG_EXIT_CODE].contains(&code) || code >= SIGNALLED_EXIT_CODES;
+    let (Some(record), Some(since), false) = (&self.record, self.since.get(), failed) else {
+      return;
+    };
+
+    record.keep(TurnRun {
+      ran_seconds: since.elapsed().as_secs_f64(),
+      ended: now_ms(),
+      machine: Some(self.placed.machine.clone()),
+      checkout: self.placed.entry.checkout.clone(),
+      cold: self.cold,
+      ..TurnRun::default()
+    });
   }
 }
 

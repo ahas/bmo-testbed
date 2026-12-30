@@ -4,6 +4,7 @@ mod cargo_lock;
 mod close_line;
 mod declaration;
 mod events;
+mod expected;
 mod file_runs;
 mod guidance;
 mod lane_settings;

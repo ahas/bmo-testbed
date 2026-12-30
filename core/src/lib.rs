@@ -20,6 +20,7 @@ pub mod declaration;
 pub mod digest;
 pub mod env_file;
 pub mod events;
+pub mod expected;
 pub mod fence;
 pub mod file_runs;
 pub mod identity;

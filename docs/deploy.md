@@ -1531,13 +1531,11 @@ flowchart TD
   first folder writes a deployment's mark into its directory, so it is kept as long as a deployment's checkout;
   the other folders' directories are pruned and held under the size ceiling as a checkout's. A check built on
   a placed machine uses that machine's own consumers folders and their directories.
-- **A checkout's directory says what a build from nothing takes there.** After each `check`, `clippy`,
-  `test`, `build`, `nextest` or `bench` the Cargo verb started, passed or not, its `built.json` holds for that
-  kind of build, `check` or `build` in the profile directories it builds in, the longest time such a build
-  took there, up to the last file it wrote in a unit's fingerprint directory, the units those directories
-  then held and when it ended. The build is taken to stand while that mark is no older than the span a
-  prune leaves a unit and most of its units are still there; `status --fill` answers it
-  (`docs/boundary.md`, 「`status`」).
+- **A checkout's directory says which builds stand in it.** After each `check`, `clippy`, `test`, `build`,
+  `nextest` or `bench` the Cargo verb started, passed or not, its `built.json` holds for that kind of build,
+  `check` or `build` in the profile directories it builds in, the units those directories then held and when
+  it ended. The build is taken to stand while that mark is no older than the span a prune leaves a unit and
+  most of its units are still there; `status --fill` answers it (`docs/boundary.md`, 「`status`」).
 - **A dependency compiled in one checkout is not compiled again in another** where the machine has the
   compile cache the Cargo Book names for sharing built dependencies between workspaces, `sccache`, on its
   search path: the verb names as `RUSTC_WRAPPER` a wrapper, written under the build root's

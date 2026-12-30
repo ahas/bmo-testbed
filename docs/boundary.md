@@ -246,9 +246,8 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow] [--built <che
   largest 64-bit number where no command holds a seat or the gate is off), and exits 0; where the machine is
   loaded it prints the line saying so and exits 3. With `--narrow`, the narrow lane's. A reader of a line
   holding the first two numbers alone takes the memory as not told. A run choosing a machine reads a placed
-  machine through it (「Placement」). With `--built` and `--build`, given together, the line ends on one more
-  number where the checkout at `<checkout>`, taken at its top level, has a build of `<kind>` standing on this
-  machine: the seconds such a build from nothing takes there. `<kind>` is `check` or `build`, a colon, and the
+  machine through it (「Placement」). With `--built` and `--build`, given together, the line ends on `built` where
+  the checkout at `<checkout>`, taken at its top level, has a build of `<kind>` standing on this machine. `<kind>` is `check` or `build`, a colon, and the
   profile directories the build stands in, comma-separated, as `check:debug`.
 - Prints each lane, its width, a `holding it:` line for each seat held, naming its holder, or one
   saying nobody, its waiters in order with their age and their front and next marks, the short commands'
@@ -1852,18 +1851,29 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   machine, `local`. A run goes to the first in the order that takes a run now, a seat of its lane free, nobody
   waiting for one and the machine not loaded (`docs/testbed.md`, 「A run on another machine」). Where none does,
   it waits in the line of the last in the order that answered and is not loaded, this machine among them.
-- **A run that makes a Cargo build goes first where that build stands.** A Cargo verb's command, a suite and
-  a change check of a Rust workspace ask each machine, in the same `status --fill`, what the checkout's build of
-  their kind takes from nothing there; this machine reads its own (「`status`」). Among the places that answered,
-  are not loaded, have a seat free and hold a build taking 30 seconds or more, the run goes to the least full,
-  the earlier in the order where two stand alike, whether the settings place by order or by `even`. A full,
-  loaded, silent or disk-short holder keeps no run waiting: the run is then placed as below. Such a run does
-  not stop asking at a free machine that holds no build, and asks even where the order's first place would
-  take it; where this machine has a seat free, it stops asking a second after it began. A change check over
-  several checkouts and every other command are placed without regard to builds.
-- **A run choosing between places says why on one line of its standard error:** the place, and that it holds the
-  build with the seconds from nothing, stands least full, comes first in the order, or is the line to wait in;
-  then each place holding the build that it passed, and why.
+- **With `balance` at `soonest`, its default, a run goes to the place it is expected to end on first.** Among
+  the places that answered, are not loaded and have a seat free, this machine among them, the seconds expected
+  at each are the command's usual reused seconds times the machine's pace, plus, where the run makes a Cargo
+  build the machine does not hold, the usual seconds such a build from nothing adds, times the pace. Places
+  expected alike go to the least full, then the earlier in the order. Where nothing says how long the command
+  takes reused, or for one that builds how long from nothing, and where no place has a seat free, the run is
+  placed as with `even`. A Cargo verb's command, a suite and a change check of a Rust workspace ask each
+  machine, in the same `status --fill`, whether the checkout's build of their kind stands there; this machine
+  reads its own (「`status`」).
+- **Where the order does not name `local` and holds two machines or more, a run placed by `soonest` that
+  finds no seat free on any stands in no machine's line:** it asks them again at the mover's pace, saying every
+  half minute that it waits, and is placed as above once one has a seat.
+- **What says how long is the turns kept on the asking machine** (`docs/testbed.md`, 「The result」): of every
+  run it ran or placed, the machine, the checkout, the command, the seconds without waiting and whether it
+  built from nothing. A run the machine failed, killed, hung, cut off or not run, is not kept. A machine's pace
+  is the median, over the commands two or more machines have run often enough, of its usual reused seconds
+  against the median of theirs; a machine with no such record counts as 1. Only turns ended within the lane
+  policy's days are read, so a machine that grew slower or faster is seen. A machine found slow still gets the
+  runs the others have no seat for, and once its turns are older than that it counts as usual again and is
+  tried anew.
+- **A run choosing between places says why on one line of its standard error:** the place, and that it is
+  expected to end soonest there with the seconds, beside the next best place and its seconds, stands least
+  full, comes first in the order, or is the line to wait in.
 - **With one placed machine left to go to, a run making no such build does not ask it before the run is its
   turn;** with two and more they are all asked at once, their `status --fill` of the run's lane, this machine's seats and load read from its
   lanes and its kernel. The choice is made once no answer still to come can change it; a second after a placed
@@ -1900,15 +1910,15 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   nothing of the order.
 - **Where the order names this machine and placed ones, a `run`, a `suite` and a compiling Cargo command wait
   on all of them at once,** never in one placed machine's line alone. Where the way the run chooses a machine,
-  by the order or by `even`, names a placed one, and that one has a seat free, takes the run and has the memory
+  as the settings choose, names a placed one, and that one has a seat free, takes the run and has the memory
   it needs, it is sent there first, and stands in this machine's line too where it has not started within the
   head start; one that turns it away is left out and the choice made again. Every other such run stands in this
   machine's line at once, and while it waits there it looks at each placed machine of the order and moves
   (`docs/testbed.md`, 「A run on another machine」). Whichever has a seat for it first runs it, once; a far side
   holds its seat until it is told to go (「The placed machine」), and every call to another machine is let go
-  once the run is settled. Of the machines that have a seat for a waiting run at once, one that held its build
-  when the run first chose goes before one that did not, nothing being asked again for it, and a run that moves
-  says why on the line a choice says (above). A run that went to a machine and lost its connection is raced again from its
+  once the run is settled. Of the machines that have a seat for a waiting run at once, it goes to the one it is
+  expected to end on first, whether each held its build being as the run first chose, nothing asked again, and
+  a run that moves says why on the line a choice says (above). A run that went to a machine and lost its connection is raced again from its
   beginning without that machine, and runs here where none is left. A change check and a set, and every run
   under an order naming one place alone or the placement endpoint, are placed before they stand.
 - **With `balance` set to `even` in the settings, a run goes to the least full machine instead:** each machine of
@@ -1994,7 +2004,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   | `after_seconds` | whole number | none: 3, and the machine sent to first | The seconds a run waits in this machine's line before it looks at that machine; a run that waits here too is not sent there before it stands here. For a machine that is slow to reach or to build on, so a short wait ends here first |
   | `order` | list of strings | every placed machine as written, then `local`; `local` alone where placement is paused; then `runners` where the `[runners]` table stands | The machines a run that can be placed goes to, first choice first (「Placement」): a placed machine by its label, `machine` or else `destination`, this machine as `local`, and GitHub Actions' runners as `runners` where their table stands. Each at most once and none other; an empty list does not read. A machine it leaves out takes no run. A deployment's gate and release build go to the placed machines whatever it says, in the order written from the line's seat on (`docs/deploy.md`, 「Where a deployment runs」) |
   | `combined_order` | list of strings | every placed machine as written; `local` alone where placement is paused | The machines a change check over several checkouts goes to, first choice first, read as `order` is (「Placement」). Left at its default the set never runs on this machine and waits in the last placed machine's line, or runs here where no machine is placed; `runners` may not stand in it; naming `local` lets the set fall to this machine as `order` lets a run |
-  | `balance` | string | `order` | How a run, or a set, chooses among the machines of its order (「Placement」): `order`, the first that takes it; or `even`, the one whose lane stands least full |
+  | `balance` | string | `soonest` | How a run, or a set, chooses among the machines of its order (「Placement」): `soonest`, the one it is expected to end on first; `even`, the one whose lane stands least full; or `order`, the first that takes it. Any other value does not read |
 
   A `~` opening a path there is that machine's home. A file that does not read is no placement, said
   on a line.

@@ -166,11 +166,11 @@ fn the_loaded_share_is_the_policys_unless_the_variable_names_a_whole_number() {
 }
 
 #[test]
-fn a_fill_line_of_two_three_or_four_numbers_reads() {
-  let read = |line: &str| Fill::read(line).map(|fill| (fill.memory, fill.built_seconds));
+fn a_fill_line_says_its_seats_then_the_memory_and_the_build_where_it_tells_them() {
+  let read = |line: &str| Fill::read(line).map(|fill| (fill.memory, fill.holds));
 
-  assert_eq!(read("1 3"), Some((None, None)));
-  assert_eq!(read("1 3 4096"), Some((Some(4096), None)));
-  assert_eq!(read("1 3 4096 90"), Some((Some(4096), Some(90))));
-  assert_eq!(Fill::read("1 3 4096 90").map(|fill| fill.said()).as_deref(), Some("1 3 4096 90"));
+  assert_eq!(read("1 3"), Some((None, false)));
+  assert_eq!(read("1 3 4096"), Some((Some(4096), false)));
+  assert_eq!(read("1 3 4096 built"), Some((Some(4096), true)));
+  assert_eq!(Fill::read("1 3 4096 built").map(|fill| fill.said()).as_deref(), Some("1 3 4096 built"));
 }

@@ -24,13 +24,12 @@ use bmo_testbed_core::turn::{
 
 use super::bench::{git, kept_outside_copy, place_in_checkout};
 use super::board::Board;
-use super::choice::{Choice, Missed, Reason};
-use super::machines::{Choosing, holds_build};
+use super::choice::{Choice, Reason};
+use super::machines::Choosing;
 use super::named_paths;
-use super::survey::Wanted;
 use super::{
-  Answered, BenchFor, Laying, LetGo, MachinePlacement, Ordered, PlacedMachines, PlacementSettings, Raced,
-  ReadyBench, standing,
+  Answered, Balance, BenchFor, Laying, LetGo, MachinePlacement, Ordered, PlacedMachines, PlacementSettings,
+  Raced, ReadyBench, standing,
 };
 
 /// The variable naming the pace of a run looking at the placed machine, in milliseconds, over the lanes
@@ -59,7 +58,7 @@ pub struct Sending<'a> {
 
 pub(super) struct Pace {
   after: Duration,
-  every: Duration,
+  pub(super) every: Duration,
   pub(super) rest: Duration,
   head_start: Duration,
 }
@@ -206,7 +205,7 @@ impl PlacedMachines {
       machines,
       order: self.order.clone(),
       combined_order: self.combined_order.clone(),
-      even: self.even,
+      balance: self.balance,
       runners: None,
     }
   }
@@ -223,7 +222,9 @@ impl PlacedMachines {
     stand: Sender<()>,
   ) -> Raced {
     let racing = self.racing(race);
-    let board = Board::new(&self.order, self.even);
+    let labels = self.machines.iter().map(|machine| machine.settings.label().to_owned()).collect();
+    let board =
+      Board::new(&self.order, self.balance, self.expected(ask).map(|expected| (expected, labels)));
 
     std::thread::scope(|scope| {
       let (racing, board) = (&racing, &board);
@@ -286,7 +287,6 @@ impl PlacedMachines {
 
             match machine.sent(at, sending, race, &placed) {
               Raced::Stayed => {
-                board.found(at, Some(Missed::Refused));
                 board.left(at);
                 pace.rest
               }
@@ -333,7 +333,7 @@ impl PlacedMachines {
     let mut choosing = Choosing::among(&left);
 
     while race.side().is_none() {
-      let Some((at, held)) = self.named_first(&left, ask, &mut choosing, board) else {
+      let Some(at) = self.named_first(&left, ask, &mut choosing, board) else {
         break;
       };
       let machine = &self.machines[at];
@@ -346,16 +346,11 @@ impl PlacedMachines {
       if !machine.takes_now(ask) {
         board.left(at);
         left.retain(|ordered| *ordered != Ordered::Placed(at));
-
-        if held {
-          choosing.refused.push(Ordered::Placed(at));
-          board.found(at, Some(Missed::Refused));
-        }
-
         continue;
       }
 
-      let placed = PlacedRun::stand(ask, &checkout_of(&ask.cwd), machine.settings.label());
+      let placed = PlacedRun::stand(ask, &checkout_of(&ask.cwd), machine.settings.label())
+        .building(board.holds_build(at));
       let went = machine.sent(at, sending, race, &placed);
 
       if went == Raced::Stayed {
@@ -369,74 +364,59 @@ impl PlacedMachines {
     Raced::Stayed
   }
 
-  // The placed machine of `order` the way a run chooses one names, with whether it holds the run's build; none
-  // where that is this machine or none.
+  // The placed machine of `order` the way a run chooses one names; none where that is this machine or none.
   fn named_first(
     &self,
     order: &[Ordered],
     ask: &PlaceAsk<'_>,
     choosing: &mut Choosing,
     board: &Board,
-  ) -> Option<(usize, bool)> {
+  ) -> Option<usize> {
     let order = &PlacementSettings::machines_of(order)[..];
     let placed = |order: &[Ordered]| order.iter().filter(|ordered| **ordered != Ordered::Here).count();
     let here_free = lane_takes(lane_closed(ask.env, ask.lane), false);
     let by_order = |place| Choice {
       place,
       why: Reason::Order,
-      missed: Vec::new(),
     };
     let only = order.iter().find_map(|ordered| match ordered {
       Ordered::Placed(at) => Some(*at),
       Ordered::Here | Ordered::Runners => None,
-    });
+    })?;
 
-    // With no machine left to go to, a choice is still made, and said, after one that did not take the run.
-    if only.is_none() && choosing.refused.is_empty() {
-      return None;
-    }
-
-    let wanted = Wanted::of(ask);
-    let (choice, answers) = if self.even {
-      let (choice, answers) = self.weighed(order, ask.env, ask.lane, wanted.as_ref(), &choosing.refused);
-
-      (choice?, Some(answers))
-    } else {
+    let choice = if self.balance == Balance::Order {
       let reach = match order.iter().position(|ordered| *ordered == Ordered::Here) {
-        Some(here) if wanted.is_none() && here_free => &order[..=here],
+        Some(here) if here_free => &order[..=here],
         _ => order,
       };
 
-      // With one machine to go to and no build to look for, nothing is asked before it is gone to.
+      // With one machine to go to, nothing is asked before it is gone to.
       match placed(reach) {
-        0 if wanted.is_none() => (by_order(Ordered::Here), None),
-        1 if wanted.is_none() => {
-          let goes = only.filter(|only| order.first() == Some(&Ordered::Placed(*only)) || !here_free);
+        0 => by_order(Ordered::Here),
+        1 => {
+          let goes = Some(only).filter(|only| order.first() == Some(&Ordered::Placed(*only)) || !here_free);
 
-          (by_order(goes.map_or(Ordered::Here, Ordered::Placed)), None)
+          by_order(goes.map_or(Ordered::Here, Ordered::Placed))
         }
-        _ => {
-          let (choice, answers) = self.chosen(reach, ask, wanted.as_ref(), choosing)?;
-
-          (choice, Some(answers))
-        }
+        _ => self.chosen(reach, ask, choosing)?.0,
       }
-    };
-    if let Some(answers) = &answers {
-      board.learns(answers);
-    }
+    } else {
+      let wanted = self.wanted(ask);
+      let expected = self.expected(ask);
+      let (choice, answers) = self.weighed(order, ask.env, ask.lane, wanted.as_ref(), expected.as_ref());
 
-    let held = |place| match place {
-      Ordered::Placed(at) => holds_build(answers.as_ref().and_then(|answers| answers.get(&at))),
-      Ordered::Here | Ordered::Runners => false,
-    };
-    let holds = held(choice.place);
-    let choice = choice.waiting_here(holds);
+      if wanted.is_some() {
+        board.learns(&answers);
+      }
+
+      choice?
+    }
+    .waiting_here();
 
     self.say(choosing, &choice);
 
     match choice.place {
-      Ordered::Placed(at) => Some((at, held(choice.place))),
+      Ordered::Placed(at) => Some(at),
       Ordered::Here | Ordered::Runners => None,
     }
   }
@@ -509,6 +489,10 @@ impl MachinePlacement {
       self.run_racing(&bench, &words, sending, Some(placed), &heard, (race, at))
     });
 
+    if let Raced::Ended(code) = went {
+      placed.ran(code);
+    }
+
     if matches!(went, Raced::Stayed) && race.side().is_none() {
       eprintln!("{}", fill_marks(&LANES.placed.stayed, &[("machine", self.settings.label())]));
     }
@@ -573,10 +557,6 @@ impl PlacedMachines {
       && seen.memory.is_none_or(|bytes| bytes.saturating_sub(promised) >= needed);
 
     let takes = room && seen.disk_room;
-    let missed = if seen.taken + pending >= seen.seats { Missed::Full } else { Missed::Refused };
-
-    board.found(at, (!takes).then_some(missed));
-
     if !takes || race.side().is_some() {
       return None;
     }
@@ -585,7 +565,7 @@ impl PlacedMachines {
       taken: seen.taken + pending,
       seats: seen.seats,
       memory: seen.memory,
-      built_seconds: None,
+      holds: false,
     };
 
     if !board.claims(at, fill, (pace.head_start, machine.grace), race) {
@@ -593,12 +573,13 @@ impl PlacedMachines {
     }
 
     if !machine.ready_for(ask) {
-      board.found(at, Some(Missed::Refused));
       board.left(at);
       return Some(Err(()));
     }
 
-    Some(Ok(PlacedRun::stand(ask, &checkout_of(&ask.cwd), machine.settings.label())))
+    let placed = PlacedRun::stand(ask, &checkout_of(&ask.cwd), machine.settings.label());
+
+    Some(Ok(placed.building(board.holds_build(at))))
   }
 }
 

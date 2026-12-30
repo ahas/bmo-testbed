@@ -427,7 +427,7 @@ impl Stand {
       machines: Vec::new(),
       order: vec![Ordered::Here, Ordered::Runners],
       combined_order: Vec::new(),
-      even: false,
+      balance: bmo_testbed_cli::placement::Balance::Order,
       runners: Some(self.runners()),
     };
     let command: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();

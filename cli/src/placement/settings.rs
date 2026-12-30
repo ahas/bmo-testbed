@@ -102,10 +102,21 @@ pub struct PlacementSettings {
   /// The machines a change check over several checkouts goes to, first choice first, by name; every placed
   /// machine where none is named (docs/boundary.md, 「Placement」).
   combined_order: Option<Vec<String>>,
-  /// How a run chooses among the machines of its order: `order`, the first that takes it, where none is named;
-  /// or `even`, the one whose lane stands least full, so the machines share the runs (docs/boundary.md,
-  /// 「Placement」).
-  balance: Option<String>,
+  /// How a run chooses among the machines of its order (docs/boundary.md, 「Placement」).
+  balance: Balance,
+}
+
+/// How a run chooses among the places of its order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Balance {
+  /// The one it is expected to end on first, and the least full one where nothing says how long it takes.
+  #[default]
+  Soonest,
+  /// The one whose lane stands least full, so the machines share the runs.
+  Even,
+  /// The first that takes it.
+  Order,
 }
 
 /// A place of the placement order: this machine, a placed machine by its place among the settings' machines,
@@ -226,7 +237,7 @@ impl PlacementSettings {
     let listed: Vec<toml::Table> = taken(&mut table, "machines")?.unwrap_or_default();
     let order = taken(&mut table, "order")?;
     let combined_order = taken(&mut table, "combined_order")?;
-    let balance = taken(&mut table, "balance")?;
+    let balance = taken(&mut table, "balance")?.unwrap_or_default();
     let runners: Option<RunnerSettings> = taken(&mut table, "runners")?;
     let own: MachineSettings = read_as(toml::Value::Table(table))?;
     let mut machines = Vec::with_capacity(listed.len() + 1);
@@ -289,9 +300,9 @@ impl PlacementSettings {
     Ok(settings)
   }
 
-  /// Whether a run chooses the least full machine of its order rather than the first that takes it.
-  pub fn even(&self) -> bool {
-    self.balance.as_deref().map(str::trim) == Some("even")
+  /// How a run chooses among the machines of its order.
+  pub fn balance(&self) -> Balance {
+    self.balance
   }
 
   /// The placement order, first choice first: the machines the settings' `order` names, each by its label or

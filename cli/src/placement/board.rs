@@ -5,13 +5,14 @@ use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::expected::Expected;
 use bmo_testbed_core::placement::Fill;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::Race;
 
-use super::choice::{Choice, Missed, Reason, worth_going};
+use super::choice::{Choice, Reason};
 use super::survey::Answers;
-use super::{Answered, Ordered};
+use super::{Answered, Balance, Ordered};
 
 #[derive(Clone, Copy)]
 enum State {
@@ -24,29 +25,29 @@ enum State {
 // A machine not named stands idle.
 type States = BTreeMap<usize, State>;
 
-// A machine holding the run's build: what the build takes from nothing, and why the run has not gone there.
-#[derive(Clone, Copy)]
-struct Holder {
-  seconds: u64,
-  missed: Option<Missed>,
-}
-
 pub(super) struct Board {
   order: Vec<Ordered>,
-  even: bool,
+  balance: Balance,
+  // What the run is expected to take on each place, and the label each machine's turns are kept by.
+  expected: Option<(Expected, Vec<String>)>,
   states: Mutex<States>,
-  // As the first choice heard them; none where the run makes no build or nothing was asked.
-  holders: Mutex<BTreeMap<usize, Holder>>,
+  // Whether each machine the first choice heard holds the run's build; none where nothing was asked.
+  holds: Mutex<BTreeMap<usize, bool>>,
   changed: Condvar,
 }
 
 impl Board {
-  pub(super) fn new(order: &[Ordered], even: bool) -> Self {
+  pub(super) fn new(
+    order: &[Ordered],
+    balance: Balance,
+    expected: Option<(Expected, Vec<String>)>,
+  ) -> Self {
     Self {
       order: order.to_vec(),
-      even,
+      balance,
+      expected,
       states: Mutex::default(),
-      holders: Mutex::default(),
+      holds: Mutex::default(),
       changed: Condvar::new(),
     }
   }
@@ -55,40 +56,48 @@ impl Board {
   pub(super) fn learns(&self, answers: &Answers) {
     let heard = answers.iter().filter_map(|(at, answer)| {
       let (Answered::Free(fill) | Answered::Full(fill)) = answer else { return None };
-      let missed = (!fill.free()).then_some(Missed::Full);
 
-      worth_going(fill).map(|seconds| (*at, Holder { seconds, missed }))
+      Some((*at, fill.holds))
     });
 
-    self.holders().extend(heard);
+    self.holds().extend(heard);
   }
 
-  /// Says how the machine at `at`, where it holds the run's build, answered a look or a send: why the run did
-  /// not go there, or none where it has room.
-  pub(super) fn found(&self, at: usize, missed: Option<Missed>) {
-    if let Some(holder) = self.holders().get_mut(&at) {
-      holder.missed = missed;
-    }
+  /// Whether the machine at `at` holds the run's build, where it said.
+  pub(super) fn holds_build(&self, at: usize) -> Option<bool> {
+    self.holds().get(&at).copied()
   }
 
-  /// Why a waiting run moves to the machine at `at`, with the holders of its build it passes.
+  /// Why a waiting run moves to the machine at `at`.
   pub(super) fn choice(&self, at: usize) -> Choice {
-    let holders = self.holders();
-    let why = match holders.get(&at) {
-      Some(holder) => Reason::Built(holder.seconds),
-      None if self.even => Reason::LeastFull,
-      None => Reason::Order,
+    let why = match self.seconds(at) {
+      Some(seconds) => Reason::Soonest {
+        seconds,
+        next: self
+          .states()
+          .iter()
+          .filter(|(other, state)| **other != at && matches!(state, State::Room(_)))
+          .filter_map(|(other, _)| Some((Ordered::Placed(*other), self.seconds(*other)?)))
+          .min_by(|one, other| one.1.total_cmp(&other.1)),
+      },
+      None if self.balance == Balance::Order => Reason::Order,
+      None => Reason::LeastFull,
     };
 
     Choice {
       place: Ordered::Placed(at),
       why,
-      missed: holders
-        .iter()
-        .filter(|(other, _)| **other != at)
-        .filter_map(|(other, holder)| holder.missed.map(|missed| (Ordered::Placed(*other), missed)))
-        .collect(),
     }
+  }
+
+  // The seconds the run is expected to take on the machine at `at`, where the kept turns say.
+  fn seconds(&self, at: usize) -> Option<f64> {
+    let holds = self.holds_build(at).unwrap_or(false);
+
+    self
+      .expected
+      .as_ref()
+      .map(|(expected, labels)| expected.seconds(Some(&labels[at]), holds))
   }
 
   /// Marks the machine asked, unless the run is on its way there.
@@ -189,18 +198,18 @@ impl Board {
     goes
   }
 
-  // A holder of the run's build before a machine holding none; else the order's earlier machine, or with an even
-  // placement the less full one, the earlier where two stand alike.
+  // The machine the run is expected to end on first; among equals, or with no such word, the order's earlier
+  // machine, or the less full one unless the run takes the order's first.
   fn stands_before(&self, one: (usize, Fill), other: (usize, Fill)) -> bool {
-    let holds = |at: usize| self.holders().contains_key(&at);
-
-    if holds(one.0) != holds(other.0) {
-      return holds(one.0);
+    if let (Some(mine), Some(theirs)) = (self.seconds(one.0), self.seconds(other.0))
+      && mine != theirs
+    {
+      return mine < theirs;
     }
 
     let rank = |at: usize| self.order.iter().position(|ordered| *ordered == Ordered::Placed(at));
 
-    if self.even {
+    if self.balance != Balance::Order {
       if one.1.less_than(&other.1) {
         return true;
       }
@@ -218,8 +227,8 @@ impl Board {
     self.changed.notify_all();
   }
 
-  fn holders(&self) -> MutexGuard<'_, BTreeMap<usize, Holder>> {
-    self.holders.lock().unwrap_or_else(PoisonError::into_inner)
+  fn holds(&self) -> MutexGuard<'_, BTreeMap<usize, bool>> {
+    self.holds.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
   fn states(&self) -> MutexGuard<'_, States> {
