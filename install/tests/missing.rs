@@ -1,0 +1,222 @@
+//! Absent settings files judged and written on an install already made (docs/install.md, 「A settings file that is
+//! absent」).
+
+use std::path::Path;
+
+use bmo_testbed_install::Services;
+use bmo_testbed_install::declaration::InstallDeclaration;
+use bmo_testbed_install::missing::{Coming, Laid, Reach, Site, Verdict, judge, lay};
+use bmo_testbed_install::run::PORTS_FILE;
+
+use crate::run::Stand;
+
+const PEER: &str = r#"
+install = 1
+
+[[port]]
+name = "peer.server"
+number = 3200
+
+[[token]]
+name = "peer.service"
+file = "env/peer.token"
+
+[[settings]]
+file = "env/peer.env"
+text = """
+PORT={{port.peer.server}}
+TOKEN={{token.peer.service}}
+"""
+"#;
+
+const LIVE: &str = r#"
+install = 1
+"#;
+
+const NEW: &str = r#"
+install = 1
+
+[[port]]
+name = "one.server"
+number = 4000
+
+[[token]]
+name = "one.service"
+file = "env/one.token"
+
+[[settings]]
+file = "env/one.env"
+mode = "640"
+text = """
+LISTEN={{port.one.server}}
+TOKEN={{token.one.service}}
+PEER_PORT={{port.peer.server}}
+PEER_TOKEN={{token.peer.service?}}
+"""
+"#;
+
+fn listening_on(port: u16) -> Stand {
+  let mut stand = Stand::default();
+
+  stand.taken_port = Some(port);
+  stand
+}
+
+fn parsed(text: &str) -> InstallDeclaration {
+  InstallDeclaration::parse(text).unwrap()
+}
+
+fn site<'a>(root: &Path, machine: &'a Stand) -> Site<'a> {
+  Site {
+    data_root: root.to_path_buf(),
+    home: root.to_path_buf(),
+    user: "tester".to_owned(),
+    prefix: root.to_path_buf(),
+    services: Services::default(),
+    index: None,
+    checkouts: root.join("checkouts.toml"),
+    machine,
+  }
+}
+
+fn put(root: &Path, file: &str, text: &str) {
+  let path = root.join(file);
+
+  std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+  std::fs::write(path, text).unwrap();
+}
+
+fn held(root: &Path, file: &str) -> Option<String> {
+  std::fs::read_to_string(root.join(file)).ok()
+}
+
+fn laid(root: &Path, machine: &Stand, new: &str, live: &str, other: &str, reach: Reach) -> Laid {
+  let (new, live, other) = (parsed(new), parsed(live), parsed(other));
+  let coming = [Coming {
+    declared: &new,
+    live: Some(&live),
+  }];
+
+  lay(&site(root, machine), &coming, &[&other], reach).unwrap()
+}
+
+fn verdicts(laid: &Laid) -> Vec<Verdict> {
+  laid.judged.iter().map(|judged| judged.verdict.clone()).collect()
+}
+
+#[test]
+fn a_newly_declared_file_is_written_with_the_values_that_stand_and_no_standing_file_changes() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path();
+  let standing = "PORT=13200\nTOKEN=standing-secret\n# kept by hand";
+
+  put(root, "env/peer.env", standing);
+
+  // The new port's declared number is taken, though the repository is live.
+  let machine = listening_on(4000);
+  let new = parsed(NEW);
+  let (live, peer) = (parsed(LIVE), parsed(PEER));
+  let coming = [Coming {
+    declared: &new,
+    live: Some(&live),
+  }];
+  let judged = judge(&site(root, &machine), &coming, &[&peer], Reach::New).unwrap();
+
+  assert_eq!(judged[0].verdict, Verdict::Fill);
+  assert_eq!(held(root, "env/one.env"), None);
+  assert_eq!(held(root, "env/one.token"), None);
+  assert_eq!(held(root, PORTS_FILE), None);
+
+  let done = laid(root, &machine, NEW, LIVE, PEER, Reach::New);
+  let token = held(root, "env/one.token").unwrap();
+
+  assert_eq!(done.written, [root.join("env/one.env")]);
+  assert_eq!(done.ports.get("one.server"), Some(&4001));
+  assert_eq!(
+    held(root, "env/one.env").unwrap(),
+    format!("LISTEN=4001\nTOKEN={}\nPEER_PORT=13200\nPEER_TOKEN=standing-secret\n", token.trim_end())
+  );
+  assert_eq!(held(root, "env/peer.env").unwrap(), standing);
+  assert_eq!(held(root, "env/peer.token"), None);
+}
+
+#[test]
+fn a_value_that_cannot_be_found_is_named_and_nothing_is_written() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path();
+  let machine = Stand::default();
+  let done = laid(root, &machine, NEW, LIVE, PEER, Reach::New);
+
+  // The peer's token was declared before, so it is not made though its file is absent, and `?` does not empty it;
+  // nothing listens on the peer's declared number.
+  assert_eq!(
+    verdicts(&done),
+    [Verdict::Unknown(vec!["port.peer.server".to_owned(), "token.peer.service".to_owned()])]
+  );
+  assert_eq!(held(root, "env/one.env"), None);
+  assert_eq!(held(root, "env/one.token"), None);
+  assert_eq!(held(root, "env/peer.token"), None);
+  assert_eq!(held(root, PORTS_FILE), None);
+
+  put(root, "env/peer.token", "secret-value\n");
+
+  let listening = listening_on(3200);
+
+  assert_eq!(verdicts(&laid(root, &listening, NEW, LIVE, PEER, Reach::New)), [Verdict::Fill]);
+  assert!(held(root, "env/one.env").unwrap().contains("PEER_PORT=3200\n"));
+}
+
+#[test]
+fn files_that_differ_are_not_settled_by_a_default_and_the_words_hold_no_value() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path();
+  let live = r#"
+install = 1
+
+[[input]]
+name = "one.address"
+what = "The address."
+file = "env/one.address"
+default = "http://default"
+
+[[settings]]
+file = "env/a.env"
+text = "A={{input.one.address}}\n"
+
+[[settings]]
+file = "env/b.env"
+text = "B={{input.one.address}}\n"
+"#;
+  let new =
+    format!("{live}\n[[settings]]\nfile = \"env/c.env\"\ntext = \"C={{{{input.one.address}}}}\\n\"\n");
+
+  put(root, "env/a.env", "A=http://first-secret\n");
+  put(root, "env/b.env", "B=http://second-secret\n");
+
+  let done = laid(root, &Stand::default(), &new, live, LIVE, Reach::New);
+  let said = done.judged[0].said().unwrap();
+
+  assert_eq!(verdicts(&done), [Verdict::Unknown(vec!["input.one.address".to_owned()])]);
+  assert!(said.contains("bmo install --set one.address"), "{said}");
+  assert!(!said.contains("secret") && !format!("{done:?}").contains("secret"), "{said}");
+}
+
+#[test]
+fn a_file_declared_before_is_left_by_a_deployment_and_written_by_an_upgrade() {
+  let folder = tempfile::tempdir().unwrap();
+  let root = folder.path();
+  let machine = Stand::default();
+
+  put(root, "env/peer.token", "standing-secret\n");
+  put(root, PORTS_FILE, "{\"peer.server\": 13200}");
+
+  let deployed = laid(root, &machine, PEER, PEER, LIVE, Reach::New);
+
+  assert_eq!(verdicts(&deployed), [Verdict::Old(Vec::new())]);
+  assert_eq!(held(root, "env/peer.env"), None);
+
+  let upgraded = laid(root, &machine, PEER, PEER, LIVE, Reach::All);
+
+  assert_eq!(verdicts(&upgraded), [Verdict::Fill]);
+  assert_eq!(held(root, "env/peer.env").unwrap(), "PORT=13200\nTOKEN=standing-secret\n");
+}

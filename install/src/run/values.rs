@@ -9,11 +9,10 @@ use bmo_testbed_core::turn::process_env;
 use bmo_testbed_suite::dependents::read_registry;
 
 use super::{
-  Deferred, Install, PORT_TRIES, PORTS_FILE, Unit, Wrote, canonical, holds_key, mark, mode_of, quoted,
-  write_whole,
+  Deferred, Install, PORTS_FILE, Unit, Wrote, canonical, free_port, fresh_value, holds_key, mark, mode_of,
+  quoted, write_whole,
 };
 use crate::line::Status;
-use crate::machine::Machine;
 use crate::presets::PresetsFile;
 use crate::template::{Absent, Source, Unfilled, Values, resolve};
 
@@ -65,15 +64,8 @@ impl Install<'_> {
         } else if self.ask.dry_run {
           self.line(step, Status::Planned, mark(&said.token_planned, &shown), "");
         } else {
-          let made =
-            self
-              .machine
-              .random(token.bytes.unwrap_or(INSTALL.numbers.token_bytes))
-              .and_then(|bytes| {
-                let text = token.encoding.text(&INSTALL.token.prefix, &bytes);
-
-                write_whole(&path, &format!("{text}\n"), 0o600)
-              });
+          let made = fresh_value(self.machine, token)
+            .and_then(|text| write_whole(&path, &format!("{text}\n"), 0o600));
 
           match made {
             Ok(()) => self.line(step, Status::Ok, mark(&said.token_made, &shown), ""),
@@ -325,12 +317,9 @@ impl Install<'_> {
         }
 
         let live = unit.deployed(&self.ask);
-        let free = |number: u16, taken: &BTreeMap<u16, String>, machine: &dyn Machine| {
-          !taken.contains_key(&number) && (live || machine.port_free(number))
-        };
-        let found = (0..PORT_TRIES)
-          .filter_map(|step| port.number.checked_add(step))
-          .find(|number| free(*number, &taken, self.machine));
+        let found = free_port(port.number, |number| {
+          !taken.contains_key(&number) && (live || self.machine.port_free(number))
+        });
 
         let Some(number) = found else {
           let number = port.number.to_string();

@@ -5,8 +5,10 @@
 pub mod declaration;
 pub mod line;
 pub mod machine;
+pub mod missing;
 pub mod presets;
 pub mod run;
+pub mod standing;
 pub mod template;
 
 pub use line::{Line, Status};

@@ -64,21 +64,14 @@ impl Values {
   }
 
   fn fill_within(&self, template: &str, depth: usize) -> Result<String, Unfilled> {
-    let mut out = String::new();
-    let mut rest = template;
+    let (literals, names) = cut(template).ok_or(Unfilled::Open)?;
+    let mut out = literals[0].to_owned();
 
-    while let Some(open) = rest.find("{{") {
-      out.push_str(&rest[..open]);
-
-      let after = &rest[open + 2..];
-      let close = after.find("}}").ok_or(Unfilled::Open)?;
-      let name = after[..close].trim();
-
+    for (name, literal) in names.iter().zip(&literals[1..]) {
       out.push_str(&self.value(name, depth)?);
-      rest = &after[close + 2..];
+      out.push_str(literal);
     }
 
-    out.push_str(rest);
     Ok(out)
   }
 
@@ -115,6 +108,25 @@ impl Values {
       _ => Err(Unfilled::Unknown(name.to_owned())),
     }
   }
+}
+
+/// A template cut at its marks: its literal parts, always one more than the marks' names between them; none where a
+/// mark opens and never closes.
+pub(crate) fn cut(template: &str) -> Option<(Vec<&str>, Vec<&str>)> {
+  let mut literals = Vec::new();
+  let mut names = Vec::new();
+  let mut rest = template;
+
+  while let Some((literal, after)) = rest.split_once("{{") {
+    let (name, after) = after.split_once("}}")?;
+
+    literals.push(literal);
+    names.push(name.trim());
+    rest = after;
+  }
+
+  literals.push(rest);
+  Some((literals, names))
 }
 
 /// A path as a declaration names it: under the data root, or under the home directory where it begins `~/`; an

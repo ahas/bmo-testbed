@@ -11,13 +11,13 @@ use bmo_testbed_install::run::{ARTIFACT_MARK, Outcome, STATE_FILE};
 use bmo_testbed_install::{Ask, Install, Line, Machine, Mode, Ran, Services, Status};
 
 #[derive(Default)]
-struct Stand {
+pub(crate) struct Stand {
   missing: BTreeSet<String>,
   databases: RefCell<BTreeSet<String>>,
   deployed: RefCell<Vec<String>>,
   ran: RefCell<Vec<String>>,
   checked_out: RefCell<Vec<String>>,
-  taken_port: Option<u16>,
+  pub(crate) taken_port: Option<u16>,
   /// The remote's main head, the first one where none is set.
   origin_main: RefCell<String>,
   /// Each checkout's own commit, where it moved from the first one.

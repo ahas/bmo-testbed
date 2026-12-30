@@ -233,6 +233,20 @@ fn quoted(said: &str) -> String {
   }
 }
 
+// A token's new value: random bytes of its length, written as its encoding says.
+pub(crate) fn fresh_value(machine: &dyn Machine, token: &Token) -> Result<String, String> {
+  let bytes = machine.random(token.bytes.unwrap_or(INSTALL.numbers.token_bytes))?;
+
+  Ok(token.encoding.text(&INSTALL.token.prefix, &bytes))
+}
+
+// The declared port number, or the first after it that is free.
+pub(crate) fn free_port(declared: u16, free: impl Fn(u16) -> bool) -> Option<u16> {
+  (0..PORT_TRIES)
+    .filter_map(|step| declared.checked_add(step))
+    .find(|number| free(*number))
+}
+
 /// A file written whole: beside its place first, then renamed over it, readable as its mode says.
 pub fn write_whole(path: &Path, text: &str, mode: u32) -> Result<(), String> {
   let parent = path.parent().ok_or_else(|| "no folder".to_owned())?;
@@ -255,7 +269,7 @@ fn listed(names: &[String]) -> String {
   if names.is_empty() { "none".to_owned() } else { names.join(", ") }
 }
 
-fn mode_of(named: Option<&str>) -> u32 {
+pub(crate) fn mode_of(named: Option<&str>) -> u32 {
   named.and_then(|mode| u32::from_str_radix(mode, 8).ok()).unwrap_or(0o600)
 }
 
@@ -556,7 +570,7 @@ impl<'a> Install<'a> {
     if self.ask.dry_run {
       self.line(step, Status::Planned, mark(&said.rotate_planned, &shown), "");
     } else {
-      match self.fresh_value(token) {
+      match fresh_value(self.machine, token) {
         Ok(new) => match write_whole(&path, &format!("{new}\n"), 0o600) {
           Ok(()) => {
             self.line(step, Status::Ok, mark(&said.rotate_done, &shown), "");
@@ -593,13 +607,6 @@ impl<'a> Install<'a> {
     }
 
     self.outcome()
-  }
-
-  // A token's new value: random bytes of its length, written as its encoding says.
-  fn fresh_value(&self, token: &Token) -> Result<String, String> {
-    let bytes = self.machine.random(token.bytes.unwrap_or(INSTALL.numbers.token_bytes))?;
-
-    Ok(token.encoding.text(&INSTALL.token.prefix, &bytes))
   }
 
   // Each declared settings file and line file of the install that stands and holds the value, with its owner, then

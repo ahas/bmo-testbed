@@ -14,7 +14,23 @@ pub struct Install {
   pub next: Next,
   pub detail: Detail,
   pub upgrade: Upgrade,
+  pub missing: Missing,
   pub refusal: Refusal,
+}
+
+/// What is said of a settings file that is absent and was not written (docs/install.md, 「A settings file that is
+/// absent」).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Missing {
+  pub unknown: String,
+  pub waiting: String,
+  pub old: String,
+  pub old_unknown: String,
+  pub set: String,
+  pub write: String,
+  pub failed: String,
+  pub ports_unread: String,
 }
 
 /// How the install writes a token it makes (docs/install.md, 「Tokens」).

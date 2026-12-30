@@ -370,6 +370,32 @@ runs. A name nothing declares fails the step naming it.
   install holds that one, as a preset without it leaves it out. A name declared twice refuses the install, naming both declarations.
 - **A filled value is never printed:** a line names a token, an input or a file by its name, never its content.
 
+### A settings file that is absent
+
+On an install already made, a declared `[[settings]]` file that does not stand is judged and written by these rules.
+
+- **A file that stands is only read.** A `[[line]]` changes a standing file, so it takes no part here.
+- **A value is taken from the first place that holds it,** and one found nowhere is never guessed:
+
+  | Value | Places, in order |
+  |---|---|
+  | token | its file; a standing settings file |
+  | input | its file; a standing settings file; its default; empty where it is optional |
+  | port | `install/ports.json`; a standing settings file; the declared number, where something listens on it |
+  | `postgres.*`, `valkey.url` | a standing settings file; the environment; the default |
+  | `checkout.<repository>` | the checkout of the registry of checkouts that declares the name |
+  | `index` | `BMO_INDEX` |
+
+- **A standing settings file gives a value** where a `key = value` line of it fits the line of its template under the
+  same table and key; lists of tables are passed over. A template that is one mark gives the file's content. Files
+  that give different values leave it unknown.
+- **A name ending in `?`** is empty only where no declaration declares it.
+- **Only a token and a port no live release declares are made:** a token declared before whose file is absent has its
+  value elsewhere. A port is chosen as under 「Ports」 and recorded.
+- **A file no live release declared** is written by a deployment, and stops it where a value is unknown. **A file
+  declared already** is only warned of by a deployment and is written by an upgrade. **A file waiting for a
+  `{{file.…}}`** is warned of. The words name the file, the unknown values' names and what to do, never a value.
+
 ### Inputs
 
 - **An input is kept where its declaration says,** `file` under the data root: a secret input, `secret = true`,

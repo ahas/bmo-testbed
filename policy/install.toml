@@ -193,6 +193,16 @@ done_waiting = "the install waits for answers a person gives: {count}"
 done_failed = "the install stopped at {step}"
 set = "{name} kept at {file}"
 
+[missing]
+unknown = "{file} is absent and cannot be written, since {names} cannot be found; {todo}"
+waiting = "{file} is absent and waits for {waiting}, which does not stand; {todo}"
+old = "{file} is absent; the live release declared it already, so it is not written here; {todo}"
+old_unknown = "{file} is absent; the live release declared it already, so it is not written here, and {names} cannot be found; {todo}"
+set = "give what is missing with {commands}"
+write = "write the file yourself"
+failed = "{file} could not be written: {said}"
+ports_unread = "{file} does not read, so no port is chosen: {said}"
+
 [upgrade]
 not_live_yet = "{name} is not live yet, so the upgrade leaves it to the install that adds it"
 held = "{name} is held, so its checkout and its live release stay as they are"
