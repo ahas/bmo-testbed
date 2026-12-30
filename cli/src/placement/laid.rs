@@ -4,9 +4,11 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use bmo_testbed_deploy::expansion::{Reach, outside_roots};
 use serde::{Deserialize, Serialize};
 
-use super::{BenchFor, BenchTree};
+use super::runners::{Content, laid_tree};
+use super::{BenchFor, BenchTree, git, git_ignored};
 
 const RECORD: &str = ".git/testbed-laid.json";
 
@@ -15,6 +17,9 @@ const RECORD: &str = ".git/testbed-laid.json";
 pub(super) struct Laid {
   at: PathBuf,
   from: PathBuf,
+  /// Whether it is the copy holding the shared versions, which the build does not read there.
+  #[serde(default)]
+  shared: bool,
 }
 
 /// The record of a close's bench laid on this machine written over the slot's last one, the bench itself and
@@ -25,7 +30,9 @@ pub(super) fn record(
   checkout: &Path,
   trees: &[BenchTree],
 ) -> std::io::Result<()> {
-  if !(here && matches!(purpose, BenchFor::Close(_))) {
+  let BenchFor::Close(slot) = purpose else { return Ok(()) };
+
+  if !here {
     return Ok(());
   }
 
@@ -39,6 +46,7 @@ pub(super) fn record(
       Ok(Laid {
         at: std::fs::canonicalize(at)?,
         from: std::fs::canonicalize(from)?,
+        shared: at.starts_with(&slot.shared),
       })
     })
     .collect::<std::io::Result<Vec<_>>>()?;
@@ -56,6 +64,81 @@ pub(super) fn read(dir: &Path) -> Vec<Laid> {
     .ok()
     .and_then(|text| serde_json::from_slice(&text).ok())
     .unwrap_or_default()
+}
+
+/// The trees outside the close's bench at `dir` that a run from it takes along: the ones it was laid with and the
+/// ones its own manifests name. Cargo is not asked to follow them, since a copied workspace names folders no
+/// build of the bench reads. None where the folder holds no record; else one line where one is missing.
+pub(super) fn outside(dir: &Path) -> Option<Result<Vec<PathBuf>, String>> {
+  let records = read(dir);
+
+  (!records.is_empty()).then(|| recorded_and_named(&records, dir))
+}
+
+fn recorded_and_named(records: &[Laid], bench: &Path) -> Result<Vec<PathBuf>, String> {
+  let own = std::fs::canonicalize(bench).map_err(|why| format!("{}: {why}", bench.display()))?;
+  let mut trees = records
+    .iter()
+    .filter(|one| !one.shared && one.at != own)
+    .map(|one| match std::fs::metadata(&one.at) {
+      Ok(_) => Ok(one.at.clone()),
+      Err(why) => Err(format!("{}: {why}", one.at.display())),
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+
+  trees.extend(outside_roots(bench, bench, Reach::Named).map_err(|why| one_line(&why))?);
+  trees.sort();
+  // A tree inside another goes along with that one.
+  trees.dedup_by(|inner, outer| inner.starts_with(outer));
+  Ok(trees)
+}
+
+/// Cargo's words as the one line a refusal is said in.
+pub(super) fn one_line(said: &str) -> String {
+  said
+    .lines()
+    .map(str::trim)
+    .filter(|line| !line.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
+/// A tree of a close's bench, which is no repository itself, as one of the repository it was laid from.
+pub(super) struct Copy<'a> {
+  tree: &'a Path,
+  top: PathBuf,
+  content: Content,
+}
+
+/// The tree as a copy the record names; none where the record names none holding it.
+pub(super) fn copy_of<'a>(records: &[Laid], tree: &'a Path) -> Option<Copy<'a>> {
+  let (at, from) = source_of(records, tree)?;
+  let from = from.join(tree.strip_prefix(at).ok()?);
+  let top = Some(git(&from, &["rev-parse", "--show-toplevel"])).filter(|top| !top.is_empty())?;
+  let top = PathBuf::from(top);
+  let within = from.strip_prefix(&top).ok()?;
+  let root = tree.ancestors().nth(within.components().count())?.to_path_buf();
+  let paths = Some(within.to_string_lossy().into_owned()).filter(|path| !path.is_empty());
+  let content = Content {
+    root,
+    paths: paths.into_iter().collect(),
+  };
+
+  Some(Copy { tree, top, content })
+}
+
+impl Copy<'_> {
+  /// The paths git ignores in the copy, by the rules and the index of its repository.
+  pub(super) fn ignored(&self) -> Result<Vec<Vec<u8>>, String> {
+    let git_dir = PathBuf::from(git(&self.top, &["rev-parse", "--absolute-git-dir"]));
+
+    git_ignored::ignored_under(self.tree, &[("GIT_DIR", &git_dir), ("GIT_WORK_TREE", &self.content.root)])
+  }
+
+  /// The tree git would write of the repository with the copy as it stands; none where it cannot be written.
+  pub(super) fn state(&self) -> Option<String> {
+    laid_tree(&self.top, &self.content).ok()
+  }
 }
 
 /// The deepest recorded folder `path` stands at or under, and the folder it was copied from.

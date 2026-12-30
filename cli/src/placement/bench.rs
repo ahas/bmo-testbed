@@ -12,7 +12,7 @@ use bmo_testbed_deploy::expansion::committed_tree;
 use serde::Deserialize;
 
 use super::connection::{LetGo, PUSH_BROKE, RSYNC_BROKE, SSH_BROKE, connecting, output, tried};
-use super::{BENCH_BRANCH, BenchHold, MachineSettings, Slot, Stood, git_ignored};
+use super::{BENCH_BRANCH, BenchHold, MachineSettings, Slot, Stood, git_ignored, laid};
 
 /// Where the caller's copy of its checkout stands on the placed machine.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -256,12 +256,11 @@ pub(super) fn laid_over(
 fn rsync_over(
   (pauses, let_go): (&[Duration], &LetGo),
   ssh_command: &str,
-  from: &Path,
+  (from, left_out): (&Path, &[Vec<u8>]),
   to: &str,
   kept: &[String],
   protected: &[Vec<u8>],
 ) -> Result<(), String> {
-  let left_out = git_ignored::ignored_in(from)?;
   let rule = |kind: &[u8], pattern: &[u8]| [kind, pattern, b"\0"].concat();
   let rules: Vec<u8> = left_out
     .iter()
@@ -420,9 +419,15 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
 
     let protected = listed.map(|done| git_ignored::listed(&done.stdout)).unwrap_or_default();
 
-    rsync_over(road, &ssh_command, checkout, &bench.at(&bench.path), &[], &protected)
+    git_ignored::ignored_in(checkout)
+      .and_then(|left_out| {
+        rsync_over(road, &ssh_command, (checkout, &left_out), &bench.at(&bench.path), &[], &protected)
+      })
       .map_err(|said| fill_marks(&said_of.uncopied, &[("said", &said)]))?;
   }
+
+  // A close's bench holds its trees as copies of repositories standing elsewhere.
+  let records = laid::read(checkout);
 
   for laid_tree in &source.trees {
     let (tree, place, repository) = match laid_tree {
@@ -474,9 +479,12 @@ pub fn ready_bench(bench: &Bench, source: &BenchSource<'_>) -> Result<(), String
       .map(|relative| format!("/{relative}*"))
       .collect();
     // What the copy keeps is what git ignores in the tree here, never what a repository there ignores.
-    rsync_over(road, &ssh_command, tree, &bench.at(place), &kept, &[]).map_err(|said| {
-      fill_marks(&said_of.tree_uncopied, &[("tree", &tree.to_string_lossy()), ("said", &said)])
-    })?;
+    laid::copy_of(&records, tree)
+      .map_or_else(|| git_ignored::ignored_in(tree), |copy| copy.ignored())
+      .and_then(|left_out| rsync_over(road, &ssh_command, (tree, &left_out), &bench.at(place), &kept, &[]))
+      .map_err(|said| {
+        fill_marks(&said_of.tree_uncopied, &[("tree", &tree.to_string_lossy()), ("said", &said)])
+      })?;
   }
 
   for (file, text) in &source.laid {

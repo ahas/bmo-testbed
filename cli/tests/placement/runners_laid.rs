@@ -14,6 +14,7 @@ use super::*;
 // A check of the stand's checkout closed with the sibling `lib` laid beside its bench.
 struct Closed {
   stand: Stand,
+  source: PathBuf,
   lib: PathBuf,
   lib_remote: PathBuf,
   bench: PathBuf,
@@ -36,6 +37,17 @@ fn read_as(repository: &Path, remote: &Path, name: &str) {
 // The bench laid by a real close of the checkout, `lib` published under the name `named`, the path `reads` of it
 // declared a sibling tree and the checkouts `set` closed beside it.
 fn closed(named: &str, reads: &str, set: &[&str]) -> Closed {
+  closed_over(named, reads, set, |_, _, _| String::new())
+}
+
+// `closed` over what `prepare` wrote in `lib`'s seed and the checkout, its answer added to the checkout's
+// declaration.
+fn closed_over(
+  named: &str,
+  reads: &str,
+  set: &[&str],
+  prepare: fn(&Path, &Path, &Path) -> String,
+) -> Closed {
   let mut stand = stand(Ways::Ends(0));
   let root = stand.root.clone();
   let (seed, lib, lib_remote) = (root.join("lib-seed"), root.join("lib"), root.join("lib.git"));
@@ -44,6 +56,9 @@ fn closed(named: &str, reads: &str, set: &[&str]) -> Closed {
   write(&seed, ".gitignore", "*.log\n");
   write(&seed, "sub/word", "published\n");
   write(&seed, "word", "published\n");
+
+  let more = prepare(&root, &seed, &stand.work);
+
   git(&seed, &["add", "."]);
   git(&seed, &["commit", "-q", "-m", "words"]);
   git(&root, &["clone", "-q", "--bare", "lib-seed", "lib.git"]);
@@ -54,11 +69,12 @@ fn closed(named: &str, reads: &str, set: &[&str]) -> Closed {
 
   let declared = format!(
     "testbed = 0\n\n[test]\nsibling_trees = [\"../{reads}\"]\n\n[[check.step]]\nid = \"at\"\n\
-     command = \"sh -c 'pwd >> $HOME/pwd'\"\n"
+     command = \"sh -c 'pwd >> $HOME/pwd'\"\n{more}"
   );
 
   write(&stand.work, "testbed.toml", &declared);
-  git(&stand.work, &["commit", "-q", "-a", "-m", "a sibling"]);
+  git(&stand.work, &["add", "."]);
+  git(&stand.work, &["commit", "-q", "-m", "a sibling"]);
   git(&stand.work, &["push", "-q", "origin", "main"]);
   write(&stand.work, "open.txt", "open\n");
   write(&lib, "sub/word", "edited\n");
@@ -77,10 +93,14 @@ fn closed(named: &str, reads: &str, set: &[&str]) -> Closed {
 
   // Read here in place of GitHub, as the checkout itself is.
   read_as(&bench, &stand.remote, "open");
+
+  let source = stand.work.clone();
+
   stand.work = bench.clone();
 
   Closed {
     stand,
+    source,
     lib,
     lib_remote,
     bench,
@@ -216,5 +236,130 @@ fn the_copy_of_a_link_into_a_repository_keeps_the_run_here() {
   let closed = closed("lib", "linked", &[]);
 
   assert!(trees(&closed.bench, &closed.stand.root).is_err());
+  kept_here(&closed);
+}
+
+fn package(at: &Path, name: &str, depends: &str) {
+  let text =
+    format!("[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\n");
+
+  write(at, "Cargo.toml", &(text + depends));
+  write(at, "src/lib.rs", "//! A fixture.\n");
+}
+
+// The checkout builds on one member of `lib`'s workspace, whose other member names `chat`, standing beside `lib`
+// alone, and takes its shared versions from `shared-base`.
+fn a_workspace_used_in_part(root: &Path, seed: &Path, work: &Path) -> String {
+  let shared = root.join("shared");
+
+  write(seed, "Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\nresolver = \"3\"\n");
+  package(&seed.join("a"), "a", "");
+  package(&seed.join("b"), "b", "chat = { path = \"../../chat\" }\n");
+  package(&root.join("chat"), "chat", "");
+  package(work, "work", "a = { path = \"../lib/a\" }\n\n[workspace]\n");
+  checkout(&shared, "testbed = 0\nname = \"shared-base\"\n");
+  write(&shared, "shared-versions.toml", "[snapshot]\n");
+  git(&shared, &["add", "."]);
+  git(&shared, &["commit", "-q", "-m", "pin"]);
+
+  let registered = format!("checkouts = [{:?}, {:?}]\n", work.to_string_lossy(), shared.to_string_lossy());
+
+  write(root, "testbed/checkouts.toml", &registered);
+  "\n[check.shared_versions]\nrepository = \"shared-base\"\n".to_owned()
+}
+
+// Each tree a run from the checkout sends to the runners, as its place under their bench and its repository.
+fn placed_at(checkout: &Path, home: &Path) -> Vec<(String, String)> {
+  let mut placed: Vec<(String, String)> =
+    trees(checkout, home).unwrap().into_iter().map(|tree| (tree.at, tree.origin)).collect();
+
+  placed.sort();
+  placed
+}
+
+#[test]
+fn a_bench_goes_to_the_runners_with_what_its_checkout_would_though_a_copied_workspace_names_more() {
+  let closed = closed_over("lib", "lib", &[], a_workspace_used_in_part);
+  let root = &closed.stand.root;
+
+  assert!(!closed.lib_bench.parent().unwrap().join("chat").exists());
+  assert_eq!(placed_at(&closed.bench, root), placed_at(&closed.source, root));
+  sent(&closed);
+}
+
+#[test]
+fn a_bench_is_taken_to_another_machine_though_a_copied_workspace_names_more() {
+  let closed = closed_over("lib", "lib", &[], a_workspace_used_in_part);
+  let (root, ssh) = (closed.stand.root.clone(), closed.stand.root.join("ssh"));
+  let (started, release) = (root.join("started"), root.join("release"));
+
+  install(
+    &SSH.replace("exec sh -c", "export BMO_TESTBED_LOCK=\"$BMO_DATA_DIR/far.lock\"; exec sh -c"),
+    &ssh,
+  );
+  settle(&root, &ssh, "stand");
+
+  let file = root.join("env/placement.toml");
+  let text = std::fs::read_to_string(&file).unwrap();
+  let order = format!("balance = \"order\"\norder = [\"machine-2\", \"{}\"]\n", LANES.placed.here);
+
+  std::fs::write(&file, text + &order).unwrap();
+  write(&closed.lib_bench, "built.log", "a build\n");
+
+  let run = |line: &str| {
+    let mut command = testbed(&closed.bench, &root, &["run", "--adapter", "plain", "--", "sh", "-c", line]);
+
+    command.env("HOME", &root);
+    command
+  };
+  let holding = run(&format!(
+    "test -f ../lib/a/Cargo.toml && test ! -e ../lib/built.log && : > {}; while [ ! -e {} ]; do sleep 0.02; done",
+    started.display(),
+    release.display()
+  ))
+  .spawn()
+  .expect("the binary starts");
+
+  until("the first run there", || started.exists(), PATIENCE);
+
+  // A second run from the bench at the same state shares what the first one laid there.
+  let second = ran(&mut run("true"));
+
+  std::fs::write(&release, "").unwrap();
+
+  let first = finished(holding);
+  let busy = fill_marks(&LANES.placed.bench_busy, &[("machine", "machine-2")]);
+
+  assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+  assert_eq!(second.code, 0, "{}\n{}", second.out, second.err);
+  assert!(!second.err.contains(&busy), "{}", second.err);
+  assert!(second.err.contains("machine-2"), "{}", second.err);
+  std::fs::remove_dir_all(&closed.lib_bench).unwrap();
+  // A run its past runs show as short stays here unasked.
+  std::fs::remove_dir_all(root.join("testbed/turn-runs")).unwrap();
+
+  let refused = ran(&mut run("true"));
+  let named = closed.lib_bench.to_str().unwrap();
+
+  assert!(refused.err.lines().any(|line| line.contains(named)), "{}", refused.err);
+}
+
+#[test]
+fn a_folder_a_bench_lacks_keeps_the_run_here_and_is_named_in_one_line() {
+  let closed = closed_over("lib", "lib", &[], a_workspace_used_in_part);
+  let refused = || {
+    let said = trees(&closed.bench, &closed.stand.root).unwrap_err();
+
+    assert!(!said.contains('\n'), "{said}");
+    said
+  };
+  let manifest = std::fs::read_to_string(closed.bench.join("Cargo.toml")).unwrap();
+
+  // Named by the bench's own manifest and never laid.
+  package(&closed.bench, "work", "gone = { path = \"../gone\" }\n\n[workspace]\n");
+  assert!(refused().contains("gone"));
+  write(&closed.bench, "Cargo.toml", &manifest);
+  std::fs::remove_dir_all(&closed.lib_bench).unwrap();
+  assert!(refused().contains(closed.lib_bench.to_str().unwrap()));
   kept_here(&closed);
 }

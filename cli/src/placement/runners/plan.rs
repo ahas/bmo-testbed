@@ -101,7 +101,9 @@ struct Placed {
 /// above the home into the bench is refused.
 pub fn trees(checkout: &Path, home: &Path) -> Result<Vec<Tree>, String> {
   let repo = Repository::read(checkout).ok();
-  let mut named = outside_trees(checkout, checkout, Reach::Chained)?;
+  let mut named = laid::outside(checkout).unwrap_or_else(|| {
+    outside_trees(checkout, checkout, Reach::Chained).map_err(|why| laid::one_line(&why))
+  })?;
 
   named.extend(
     repo

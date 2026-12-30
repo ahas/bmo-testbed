@@ -713,7 +713,9 @@ impl MachinePlacement {
 
         outside_roots_at(checkout, checkout, commit, Reach::Chained, &self.data_root, &git)?
       }
-      BenchFor::Run | BenchFor::Close(_) => outside_roots(checkout, checkout, Reach::Chained)?,
+      BenchFor::Run | BenchFor::Close(_) => {
+        laid::outside(checkout).unwrap_or_else(|| outside_roots(checkout, checkout, Reach::Chained))?
+      }
     };
     // The shared versions' file as the shared checkout's main holds it, laid over that checkout's copy, since
     // the copy is its working tree and the run there reads the copy as it stands.
@@ -846,7 +848,15 @@ impl MachinePlacement {
 
     let bench = self.settings.as_bench(path.clone());
     let hold = if matches!(purpose, BenchFor::Run) {
+      let records = laid::read(checkout);
       let mut trees = self::stood(&source.trees);
+
+      // A close bench's copy is no repository, so its state is read as its repository would hold it.
+      for one in &mut trees {
+        if let Some(copy) = laid::copy_of(&records, &one.tree) {
+          (one.commit, one.open) = (copy.state(), Some(None));
+        }
+      }
 
       trees.push(Stood::at(checkout, commit));
 

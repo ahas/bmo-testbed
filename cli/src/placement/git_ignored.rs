@@ -13,9 +13,15 @@ pub const LISTING: [&str; 7] =
 /// The paths git ignores in a tree here, as `LISTING` names them; what git said where it cannot list them, a
 /// tree no repository holds among them.
 pub fn ignored_in(tree: &Path) -> Result<Vec<Vec<u8>>, String> {
+  ignored_under(tree, &[])
+}
+
+/// `ignored_in` of a tree git is told the repository of by `envs`.
+pub(super) fn ignored_under(tree: &Path, envs: &[(&str, &Path)]) -> Result<Vec<Vec<u8>>, String> {
   let [program, args @ ..] = LISTING;
   let done = Command::new(program)
     .args(args)
+    .envs(envs.iter().copied())
     .current_dir(tree)
     .stdin(Stdio::null())
     .output()

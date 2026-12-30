@@ -217,7 +217,7 @@ fn committed(checkout: &Path, fork: &str) -> Result<String, String> {
 
 // The tree of the repository at `checkout` with its copied folders as they stand in the copy, every other path
 // as HEAD holds it.
-fn laid_tree(checkout: &Path, content: &Content) -> Result<String, String> {
+pub(in crate::placement) fn laid_tree(checkout: &Path, content: &Content) -> Result<String, String> {
   let index = IndexCopy::of(checkout)?;
   let git_dir = git_line(checkout, &["rev-parse", "--absolute-git-dir"])?;
   let root = &content.root;

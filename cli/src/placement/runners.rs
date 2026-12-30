@@ -26,6 +26,7 @@ pub use plan::{
 };
 pub use run::{CommitAsk, RunnerPlacement, RunnersState};
 pub use seats::Seats;
+pub(super) use snapshot::laid_tree;
 pub use snapshot::{Snapshot, Uploaded, held_commit, snapshot, snapshot_laid};
 
 use std::cell::RefCell;
