@@ -32,6 +32,7 @@ use bmo_testbed_core::turn::{
 };
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
+use crate::leftovers::gone_placed;
 use crate::stand::{PATIENCE, TakenDown, gone_harness, until};
 
 fn lock_in(dir: &Path) -> PathBuf {
@@ -205,16 +206,6 @@ fn a_turn_not_had_because_its_harness_went_away_says_who_holds_it() {
       .words()
       .contains(&fill_marks(&LANES.waiting.held_by, &[("who", &holder.words())]))
   );
-}
-
-// The mark of a tied run whose `placed` has ended.
-fn gone_placed(data_root: &Path) -> String {
-  let mut placed = Command::new("sleep").arg("60").spawn().unwrap();
-  let mark = TiedMark::of(i64::from(placed.id()), data_root).unwrap();
-
-  placed.kill().unwrap();
-  placed.wait().unwrap();
-  mark.words()
 }
 
 // A turn of the one seat for a tied run waiting for `go`, asked on a thread of its own.
@@ -595,11 +586,12 @@ fn seat_holder_stand_in() {
   drop(held);
 }
 
-fn holding_process(lock: &Path) -> TakenDown {
+fn holding_process(lock: &Path, tied: Option<&str>) -> TakenDown {
   TakenDown(
     Command::new(std::env::current_exe().unwrap())
       .args(["--exact", "turn::seat_holder_stand_in", "--nocapture", "--test-threads", "1"])
       .env(HOLD, lock)
+      .envs(tied.map(|tied| (TIED_VARIABLE, tied)))
       .stdout(Stdio::null())
       .stderr(Stdio::null())
       .spawn()
@@ -612,7 +604,7 @@ fn holding_process(lock: &Path) -> TakenDown {
 fn a_seat_whose_holder_dies_is_taken_by_the_next() {
   let dir = tempfile::tempdir().unwrap();
   let lock = lock_in(dir.path());
-  let mut holding = holding_process(&lock);
+  let mut holding = holding_process(&lock, None);
   let pid = i64::from(holding.0.id());
 
   until("the stand-in's seat", || read_queue(&lock).holder().is_some_and(|one| one.pid == pid));
@@ -628,12 +620,30 @@ fn a_seat_whose_holder_dies_is_taken_by_the_next() {
   assert!(next.join().unwrap().had());
 }
 
+#[test]
+fn a_waiter_ends_what_a_gone_placed_left_holding_the_seat_and_takes_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let mut left = holding_process(&lock, Some(&gone_placed(dir.path())));
+  let pid = i64::from(left.0.id());
+
+  until("the stand-in's seat", || read_queue(&lock).holder().is_some_and(|one| one.pid == pid));
+
+  let next = aside(&lock, seated(1, 0));
+
+  until("the seat is taken", || next.is_finished());
+
+  // The stand-in lets the seat go by itself only long after the wait above has failed.
+  assert!(left.0.try_wait().unwrap().is_some(), "what held the seat was ended");
+  assert!(next.join().unwrap().had());
+}
+
 // "a command that finds that number holding a seat of either lane takes the turn as its own"
 #[test]
 fn a_command_under_a_narrow_seat_runs_at_once_in_a_full_wide_lane() {
   let dir = tempfile::tempdir().unwrap();
   let lock = lock_in(dir.path());
-  let mut holding = holding_process(&lock);
+  let mut holding = holding_process(&lock, None);
   let pid = i64::from(holding.0.id());
 
   until("the stand-in's wide seat", || {
@@ -1333,7 +1343,7 @@ fn a_command_started_inside_a_short_seat_runs_at_once_in_a_full_wide_lane() {
 
   kept(&env, &checkout, "quick", 1, None);
 
-  let mut holding = holding_process(&lock);
+  let mut holding = holding_process(&lock, None);
   let pid = i64::from(holding.0.id());
 
   until("the stand-in's wide seat", || {

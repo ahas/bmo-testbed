@@ -444,6 +444,19 @@ line = "waited {waited}s, ran {ran}s"
 # {seconds} the silence limit, and {standing} the `standing` words where any process still stood under it,
 # nothing otherwise; {processes} those processes' command lines. `working` is what the `placed` verb says over
 # the connection while its command works with none of its output passing, {seconds} how long none has passed.
+# What a tied placed run left once its `placed` was gone, ended (docs/testbed.md, 「A holder that dies lets
+# go」): the log's first line, {placed} that verb's process number; a line for each process, {started} when it
+# began and {outcome} one of `term`, `kill` or `standing`; and the line said on standard error.
+[leftover]
+head = "what placed {placed} left once it was gone"
+process = "pid {pid}, started {started}: {command} ({outcome})"
+unknown = "unknown"
+term = "ended after TERM"
+kill = "ended after KILL"
+standing = "still standing after KILL"
+said = "testbed: processes left by the gone placed {placed} ended ({count}): {log}"
+unwritten = "testbed: processes left by the gone placed {placed} ended ({count}), their log not written: {why}"
+
 [silence]
 hung = "testbed: {command} ended as hung: nothing written to {output} and no processor time used for {seconds}s{standing}"
 standing = "; still standing under it: {processes}"

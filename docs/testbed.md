@@ -308,6 +308,11 @@ flowchart TD
   ends itself, and a turn of that run whose `placed` is gone is given up, in line or held for the go.
   A caller that said it still waits and then falls silent counts as gone, so a connection that died without
   the input ending holds nothing either (`docs/boundary.md`, 「`placed`」).
+- **What a gone `placed` left is found and ended.** A process carrying the mark of a tied run of this data root
+  whose `placed` stands no more is ended as that run would have ended it, each such run leaving a
+  `<start>-leftover-<pid>.log` under the data root's `testbed/` naming every process, when it began and whether
+  TERM or KILL ended it. A waiter in a lane looks at each notice, whatever the lane settings say, and the timed
+  prune looks each time it runs; one sweep runs at a time, and a run whose `placed` stands is left.
 - **A harness that dies holding the turn lets it go too.** The holder of a harness's turn watches the harness's
   process named in `CLAUDE_PID`; once that process is gone the watch kills the holder and every process
   under it at once, since nobody is left to read what they would answer, and its seats go with them.

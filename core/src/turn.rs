@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command_record::CommandKey;
 use crate::languages::{FrontEnd, LANGUAGES, front_end_of};
+use crate::leftovers;
 use crate::memory_gate::{Caller, Measuring, PeakRecord, Records, Verdict};
 use crate::memory_held::{Stall, Telling};
 use crate::over_line::Seat;
@@ -1059,6 +1060,11 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
 
     if now < next_notice {
       return Some(next_notice.min(now + look_ms));
+    }
+
+    // Whatever the machine's lane settings, since a run long gone may stand in a seat.
+    if let Ok(root) = data_root_of(env) {
+      leftovers::sweep(&root);
     }
 
     if let Some(hold) = hold {

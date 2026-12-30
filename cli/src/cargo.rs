@@ -16,6 +16,7 @@ use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::fence::LiveFence;
 use bmo_testbed_core::languages::{cargo_compiles, cargo_placeable};
+use bmo_testbed_core::leftovers;
 use bmo_testbed_core::placement::{PlaceAsk, kept_by_caller, runs_here};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -1092,6 +1093,11 @@ pub fn prune(args: &PruneArgs) -> u8 {
 
   if args.placed {
     return placed_alone(&root, &env, &hook).print();
+  }
+
+  // The timer is what looks where nobody waits for a seat.
+  if args.when_due && !args.dry_run {
+    leftovers::sweep(&data_root());
   }
 
   let ceiling = CeilingAsk::of(&env, &root);

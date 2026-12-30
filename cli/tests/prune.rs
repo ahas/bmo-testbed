@@ -20,6 +20,7 @@ use bmo_testbed_core::events::Hook;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
+use bmo_testbed_core::process::{TIED_VARIABLE, TiedMark};
 use bmo_testbed_core::queue::{now_ms, try_flock};
 use bmo_testbed_core::release_target::mark_release_target;
 use bmo_testbed_deploy::expansion::{build_target, expansion_tree};
@@ -979,4 +980,31 @@ fn a_disk_left_low_by_what_the_prune_may_not_take_names_what_holds_it() {
     told[0]["summary"].as_str().unwrap().contains(directory.to_string_lossy().as_ref()),
     "{told:?}"
   );
+}
+
+#[test]
+fn a_timed_prune_ends_what_a_gone_placed_left_and_a_dry_run_leaves_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = dir.path();
+
+  std::fs::create_dir_all(dir.join("target")).unwrap();
+
+  let mut placed = std::process::Command::new("sleep").arg("600").spawn().unwrap();
+  let mark = TiedMark::of(i64::from(placed.id()), dir).unwrap().words();
+
+  placed.kill().unwrap();
+  placed.wait().unwrap();
+
+  let mut left = std::process::Command::new("sleep").arg("600").env(TIED_VARIABLE, mark).spawn().unwrap();
+  let dry = ran(&mut timed(dir, &["prune", "--when-due", "--dry-run"]));
+  let after_dry = left.try_wait().unwrap();
+  // The mark of a prune just ended makes this one not due, which the sweep does not wait for.
+  let pruned = ran(&mut timed(dir, &["prune", "--when-due"]));
+  let after = left.try_wait().unwrap();
+  let _ = left.kill();
+  let _ = left.wait();
+
+  assert_eq!((dry.code, pruned.code), (0, 0), "{}\n{}", dry.err, pruned.err);
+  assert!(after_dry.is_none(), "a dry run ends nothing");
+  assert!(after.is_some(), "what the gone run left was ended: {}", pruned.err);
 }

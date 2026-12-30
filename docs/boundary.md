@@ -864,6 +864,9 @@ bmo-testbed prune --placed
   profile directory whose build lock a build holds and waiting for none, and removes the target directory of
   every deployment's build tree whose last deployment is three days old (`docs/deploy.md`, 「The
   releases」). Exits 2 for a unit span of a day or less or a disk that keeps no access times.
+- Given `--when-due` and no `--dry-run`, it first ends what a gone tied `placed` run of this data root left,
+  due or not, each run logged and said on standard error (`docs/testbed.md`, 「A holder that dies lets go」);
+  its exit code is not changed by it.
 - First, unless `--all` is given, takes the incremental sessions a later one superseded and holds the idle
   checkouts' incremental state to its limit (`docs/deploy.md`, 「The Cargo build directory」); a dry run says
   what it would take.

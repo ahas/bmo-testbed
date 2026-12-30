@@ -12,6 +12,7 @@
 //! process by the same mark.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::ffi::OsStr;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -76,35 +77,61 @@ impl TiedMark {
     format!("{} {} {}", self.pid, self.process_start, self.data_root.display())
   }
 
+  /// The number the run's `placed` process had.
+  pub fn pid(&self) -> i64 {
+    self.pid
+  }
+
+  pub fn data_root(&self) -> &Path {
+    &self.data_root
+  }
+
   /// Whether the run's `placed` process stands no more.
   pub fn gone(&self) -> bool {
     !process_named(self.pid, Some(&self.process_start), 0)
   }
 }
 
-/// Whether a process of this number stands: the machine has it, and it has not ended and gone uncollected.
-/// A process of another account, whose record the machine will not let this one read, answers that it
-/// stands.
 /// The process `pid` and every process below it ended: each sent TERM, and whatever still stands once the silence
 /// grace has passed sent KILL. A number that is no process is passed over.
 pub fn end_tree(pid: i64) {
   end_all(&tree_of(pid));
 }
 
+/// A process ending a run met, and how it went.
+#[derive(Debug, Clone)]
+pub struct Ended {
+  pub pid: i64,
+  /// Its command line, as much of it as the hung line would name.
+  pub command: String,
+  /// When it began, in milliseconds since the epoch; none where the machine does not say.
+  pub started_ms: Option<i64>,
+  pub outcome: Outcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+  Term,
+  Kill,
+  /// It still stood a grace after the KILL.
+  Standing,
+}
+
 /// One tied run ended whole: every process below `placed`, every process carrying the run's mark and every
 /// process below any of those, this one left out. Each is sent TERM as it is found and KILL once the silence
-/// grace has passed; the call returns once none stands, or a second grace after the KILL.
-pub fn end_run(placed: Option<i64>, tied: Option<&TiedMark>) {
+/// grace has passed; the call returns once none stands, or a second grace after the KILL, with each it met.
+pub fn end_run(placed: Option<i64>, tied: Option<&TiedMark>) -> Vec<Ended> {
   let own = i64::from(std::process::id());
   let carried = tied.map(|tied| format!("{TIED_VARIABLE}={}", tied.words()));
   let grace = std::time::Duration::from_secs(LANES.numbers.silence_grace_seconds);
   let kill_at = std::time::Instant::now() + grace;
-  // Each with its mark, so a number taken up by another process is never signalled.
-  let mut found: HashMap<i64, String> = HashMap::new();
+  // Each with its mark, so a number taken up by another process is never signalled, and its place in `met`.
+  let mut found: HashMap<i64, (String, usize)> = HashMap::new();
+  let mut met: Vec<Ended> = Vec::new();
 
   loop {
     // Before the walk: the processes below a number taken up anew are not this run's.
-    found.retain(|pid, mark| process_mark(*pid).as_ref() == Some(mark));
+    found.retain(|pid, (mark, _)| process_mark(*pid).as_ref() == Some(mark));
 
     let killing = std::time::Instant::now() >= kill_at;
     // Kept across the looks: a process whose parent has ended is below nothing this run can still name.
@@ -124,19 +151,39 @@ pub fn end_run(placed: Option<i64>, tied: Option<&TiedMark>) {
       .collect();
 
     for (pid, mark) in new {
-      if found.insert(pid, mark).is_none() && !killing {
-        signal(pid, libc::SIGTERM);
+      if let Entry::Vacant(slot) = found.entry(pid) {
+        slot.insert((mark, met.len()));
+        // Read before the TERM, after which there may be nothing to read.
+        met.push(Ended {
+          pid,
+          command: command_line(pid)
+            .unwrap_or_default()
+            .chars()
+            .take(LANES.numbers.hung_process_chars)
+            .collect(),
+          started_ms: kernel_record(pid).and_then(|record| process_started_ms(&record)),
+          outcome: Outcome::Term,
+        });
+
+        if !killing {
+          signal(pid, libc::SIGTERM);
+        }
       }
     }
 
     if found.is_empty() || std::time::Instant::now() >= kill_at + grace {
-      return;
+      for (_, at) in found.values() {
+        met[*at].outcome = Outcome::Standing;
+      }
+
+      return met;
     }
 
     if killing {
-      for (pid, mark) in &found {
+      for (pid, (mark, at)) in &found {
         if process_mark(*pid).as_ref() == Some(mark) {
           signal(*pid, libc::SIGKILL);
+          met[*at].outcome = Outcome::Kill;
         }
       }
     }
@@ -145,18 +192,42 @@ pub fn end_run(placed: Option<i64>, tied: Option<&TiedMark>) {
   }
 }
 
-// The processes whose environment holds the word `carried`; one this account may not read holds nothing here.
-fn carrying(carried: &str) -> Vec<i64> {
-  let Ok(processes) = std::fs::read_dir("/proc") else { return Vec::new() };
+/// The tied runs some process of this machine carries the mark of, each once.
+pub fn tied_marks() -> Vec<TiedMark> {
+  let named = format!("{TIED_VARIABLE}=");
+  let mut marks: Vec<TiedMark> = Vec::new();
 
-  processes
+  for (_, words) in environments() {
+    let carried = words
+      .split(|byte| *byte == 0)
+      .find_map(|word| TiedMark::read(std::str::from_utf8(word.strip_prefix(named.as_bytes())?).ok()?));
+
+    if let Some(mark) = carried
+      && !marks.contains(&mark)
+    {
+      marks.push(mark);
+    }
+  }
+
+  marks
+}
+
+// The processes whose environment holds the word `carried`.
+fn carrying(carried: &str) -> Vec<i64> {
+  environments()
+    .filter(|(_, words)| words.split(|byte| *byte == 0).any(|word| word == carried.as_bytes()))
+    .map(|(pid, _)| pid)
+    .collect()
+}
+
+// Each process with its environment; one this account may not read holds nothing here.
+fn environments() -> impl Iterator<Item = (i64, Vec<u8>)> {
+  std::fs::read_dir("/proc")
+    .into_iter()
+    .flatten()
     .flatten()
     .filter_map(|process| process.file_name().to_str()?.parse::<i64>().ok())
-    .filter(|pid| {
-      std::fs::read(format!("/proc/{pid}/environ"))
-        .is_ok_and(|words| words.split(|byte| *byte == 0).any(|word| word == carried.as_bytes()))
-    })
-    .collect()
+    .filter_map(|pid| Some((pid, std::fs::read(format!("/proc/{pid}/environ")).ok()?)))
 }
 
 fn signal(pid: i64, sent: i32) {
@@ -264,6 +335,9 @@ fn opened_for_writing(pid: u32, descriptor: &OsStr) -> bool {
     .is_some_and(|flags| flags & libc::O_ACCMODE != libc::O_RDONLY)
 }
 
+/// Whether a process of this number stands: the machine has it, and it has not ended and gone uncollected.
+/// A process of another account, whose record the machine will not let this one read, answers that it
+/// stands.
 pub fn process_alive(pid: i64) -> bool {
   if pid <= 0 {
     return false;
