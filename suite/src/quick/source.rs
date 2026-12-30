@@ -419,6 +419,27 @@ fn template_pieces(element: Node, text: &str, own_tag: bool, pieces: &mut Vec<Pi
   }
 }
 
+/// An attribute of a script element's opening tag.
+pub(crate) fn script_attribute<'t>(block: Node, text: &'t str, wanted: &str) -> Option<&'t str> {
+  children(block)
+    .into_iter()
+    .filter(|child| child.kind() == "start_tag")
+    .flat_map(children)
+    .filter(|child| child.kind() == "attribute")
+    .find_map(|attribute| {
+      let (name, value) = attribute_parts(attribute, text);
+
+      (name == wanted).then(|| value.map_or("", |value| node_text(value, text)))
+    })
+}
+
+/// The code of a script element and whether it is written as TSX; none where the element is empty.
+pub(crate) fn script_body<'n>(block: Node<'n>, text: &str) -> Option<(Node<'n>, bool)> {
+  let body = children(block).into_iter().find(|child| child.kind() == "raw_text")?;
+
+  Some((body, script_attribute(block, text, "lang") == Some("tsx")))
+}
+
 // A screen: its scripts read as TypeScript, every comment of its template, its style blocks counted as comments
 // since a stylesheet carries no words of its own, and in its template every text, every fixed attribute and the
 // literals of every expression.
@@ -435,18 +456,7 @@ fn screen_reading(text: &str) -> Reading {
   for block in children(tree.root_node()) {
     match block.kind() {
       "script_element" => {
-        let tsx = children(block)
-          .into_iter()
-          .filter(|child| child.kind() == "start_tag")
-          .flat_map(children)
-          .filter(|child| child.kind() == "attribute")
-          .any(|attribute| {
-            let (name, value) = attribute_parts(attribute, text);
-
-            name == "lang" && value.is_some_and(|value| node_text(value, text) == "tsx")
-          });
-
-        if let Some(body) = children(block).into_iter().find(|child| child.kind() == "raw_text") {
+        if let Some((body, tsx)) = script_body(block, text) {
           let script = script_reading(node_text(body, text), tsx)
             .moved(body.start_byte(), body.start_position().row + 1);
 

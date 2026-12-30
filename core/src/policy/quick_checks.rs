@@ -26,6 +26,24 @@ pub struct QuickChecks {
   pub plugged: PluggedWords,
   pub artifact: ArtifactWords,
   pub empty_line: EmptyLineWords,
+  pub function_length: FunctionLengthWords,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FunctionLengthWords {
+  pub name: String,
+  /// The most counted lines a function holds.
+  pub limit: usize,
+  /// The share of counted lines two functions have in common past which one is the other, moved or renamed.
+  pub kept_percent: usize,
+  /// The calls whose function value only groups what stands in it.
+  pub test_groups: Vec<String>,
+  pub clean: String,
+  pub new: String,
+  pub grown: String,
+  pub unread: String,
+  pub unread_base: String,
 }
 
 #[derive(Debug, Deserialize)]

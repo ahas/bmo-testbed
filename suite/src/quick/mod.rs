@@ -20,6 +20,7 @@ pub mod dashes;
 pub mod dependencies;
 pub mod empty_line;
 pub mod files;
+pub mod functions;
 pub mod language;
 pub mod layout;
 pub mod names;

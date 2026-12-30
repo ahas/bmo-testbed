@@ -527,3 +527,16 @@ empty_key = '(?:^|\.)(?:no_[a-z_]+|[a-z_]+_(?:empty|none)|empty|none|nothing)$|\
 moved_class = '^(?:[\w-]+:)*!?-?(?:text-(?:start|left|end|right|justify)$|(?:ps|pe|pl|pr|ms|me|ml|mr|mx)-)'
 # The word opening the comment that says why a place differs.
 marker = "empty-line"
+
+# The function-length check (docs/checks.md, 「The quick checks」): a function a change adds or grows past the
+# limit of counted lines.
+[function_length]
+name = "function-length"
+limit = 150
+kept_percent = 50
+test_groups = ["describe"]
+clean = "no function added or grown past {limit} lines"
+new = "{path}:{line}: {function} holds {lines} lines, over the limit of {limit}: take a step out of it"
+grown = "{path}:{line}: {function} holds {lines} lines, {before} before this change, over the limit of {limit}; lines the formatter wrapped count too: take a step out of it"
+unread = "notice: function-length: {path} was not read: its grammar cannot parse it"
+unread_base = "notice: function-length: not checked: the base commit {since} cannot be read"

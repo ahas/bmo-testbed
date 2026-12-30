@@ -23,6 +23,7 @@ mod quick_copies;
 mod quick_dashes;
 mod quick_dependencies;
 mod quick_empty_line;
+mod quick_functions;
 mod quick_language;
 mod quick_layout;
 mod quick_names;
