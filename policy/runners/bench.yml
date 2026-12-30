@@ -76,6 +76,7 @@ jobs:
         run: |
           echo "bun=$(jq -r .tools.bun plan.json)" >> "$GITHUB_OUTPUT"
           echo "cache=$(jq -r .cache plan.json)" >> "$GITHUB_OUTPUT"
+          echo "programs=$(jq -c '.programs // []' plan.json)" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: ${{ steps.plan.outputs.bun }}
@@ -86,6 +87,7 @@ jobs:
           chmod +x "$HOME/.local/bin/bmo-testbed"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: uv
+        if: contains(fromJSON(steps.plan.outputs.programs), 'uv')
         run: |
           archive="$(mktemp)"
           curl -fsSL --retry 3 https://github.com/astral-sh/uv/releases/download/0.12.18/uv-x86_64-unknown-linux-gnu.tar.gz -o "$archive"

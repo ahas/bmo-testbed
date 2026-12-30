@@ -173,8 +173,9 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
 - **`<folder>/output.log`** holds what the command said, every secret shape taken out, and nothing of it
   is printed. **`<folder>/result.json`** holds `ran`, `code`, `why`, `share`, `commits`, `testbed`,
   `tools`, `prepare_seconds`, `run_seconds`, `lowest_free_bytes` and `lacks_program`.
-- Before the job, the workflow unpacks a release of `uv` into `~/.local/bin`, taken only where its hash is the
-  one the workflow pins, then installs the packages `runner-packages` names.
+- Where the plan's `programs` name `uv`, the workflow first unpacks a release of it into `~/.local/bin`, taken
+  only where its hash is the one the workflow pins.
+- Before the job, the workflow installs the packages `runner-packages` names.
 - Ends with the command's code; 75 where the runner could not run it, `ran` false and `why` saying so: a
   program of the plan missing, too little disk, a repository that could not be placed, or a setup that
   failed. Where the command's run ends 75 and names no missing program, `why` is the last line of the
