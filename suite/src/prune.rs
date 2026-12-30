@@ -316,9 +316,9 @@ pub fn read_fingerprint(dir: &Path) -> UnitFingerprint {
       .and_then(|text| serde_json::from_str::<Value>(&text).ok());
 
     read.unread |= value.is_none() || recorded.is_none();
-    read.values.extend(value);
-
     let Some(recorded) = recorded else { continue };
+
+    read.values.extend(value);
 
     for dependency in recorded["deps"].as_array().into_iter().flatten() {
       match &dependency[3] {

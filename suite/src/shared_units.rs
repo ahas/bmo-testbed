@@ -234,20 +234,22 @@ struct Version {
   with: BTreeMap<String, String>,
 }
 
+// A plain read: a build's use of the unit, which the prune judges by its access time.
 fn read_version(unit: &Unit) -> Option<Version> {
-  version_in(unit.fingerprint.as_ref()?)
+  parse_version(&std::fs::read_to_string(unit.fingerprint.as_ref()?.join(VERSION_NAME)).ok()?)
 }
 
 // The hashes of the units the version in a fingerprint directory says its unit was built from.
 pub(crate) fn built_from_hashes(fingerprint: &Path) -> Vec<String> {
-  version_in(fingerprint)
+  read_quietly(&fingerprint.join(VERSION_NAME))
+    .ok()
+    .and_then(|text| parse_version(&text))
     .map(|version| version.with.into_keys().collect())
     .unwrap_or_default()
 }
 
-fn version_in(fingerprint: &Path) -> Option<Version> {
-  let text = read_quietly(&fingerprint.join(VERSION_NAME)).ok()?;
-  let value: Value = serde_json::from_str(&text).ok()?;
+fn parse_version(text: &str) -> Option<Version> {
+  let value: Value = serde_json::from_str(text).ok()?;
 
   Some(Version {
     id: value["id"].as_str()?.to_owned(),
