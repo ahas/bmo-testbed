@@ -513,7 +513,7 @@ fn over_its_ceiling_a_prune_keeps_what_a_running_deployment_builds_in_and_names_
     dry
       .out
       .iter()
-      .any(|line| line.contains("over its ceiling") && line.contains("(nothing removed)")),
+      .any(|line| line.contains("holds no more than") && line.contains("(nothing removed)")),
     "{:?}",
     dry.out
   );

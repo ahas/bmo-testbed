@@ -1,16 +1,18 @@
 //! The shared Cargo build directory's ceiling and its enforcement (docs/deploy.md, 「The Cargo build
 //! directory」). The ceiling is one size the environment sets, never more than the filesystem holding the
 //! directory leaves it with the policy's room free. Once the prune's rules have run, the enforcement removes
-//! rebuildable output by nine rules in order, each taking its own by least recent read, until the directory
-//! holds no more than its ceiling: the shared units and the working checkouts' first, then those of the working
-//! checkouts that passed a check lately, then the close benches', the deployments' checkouts' last, never from a profile directory whose build lock a build holds, never what was built or read since it was chosen, never a lock file, and never what a
-//! running deployment builds in or a running program was built in. Where the machine sets the deployments'
-//! checkouts a ceiling of their own, the last two rules also run on until they hold no more than it. A rule of
-//! units leaves a unit sharing a file with a build directory outside it, and the shared units' rule runs again
-//! after each kind of checkout's two, taking what their emptying let go. That rule also leaves a unit one staying
-//! is built from, and reads a unit as lately as whatever is built from it. What it may remove is read before the
-//! prune removes anything, holding no lock, so a dry run orders it as the run does, and each removal is made
-//! through [`crate::taking`].
+//! rebuildable output by nine rules in order, each taking its own by least recent read, until a directory that
+//! stood over its ceiling is the policy's slack below it: the shared units and the working checkouts' first, then
+//! those of the working checkouts that passed a check lately, then the close benches', the deployments' checkouts'
+//! last and only to the ceiling itself, never from a profile directory whose build lock a build holds, never what
+//! was built or read since it was chosen, never a lock file, and never what a running deployment builds in or a
+//! running program was built in. Where the machine sets the deployments' checkouts a ceiling of their own, the
+//! last two rules also run on until those holding more than it are the slack below it. A rule of units leaves a
+//! unit sharing a file with a build directory outside it, and the shared units' rule runs again after each kind of
+//! checkout's two, taking what their emptying let go. That rule also leaves a unit one staying is built from, and
+//! reads a unit as lately as whatever is built from it. What it may remove is read before the prune removes
+//! anything, holding no lock, so a dry run orders it as the run does, and each removal is made through
+//! [`crate::taking`].
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -619,6 +621,8 @@ pub struct Enforcement {
   pub ceiling: Ceiling,
   /// What the directory held before it.
   pub before: u64,
+  /// What it empties the directory to: the ceiling, or the slack below it.
+  pub target: u64,
   /// What the directory holds after it, as the disk each removal frees counts it.
   pub after: u64,
   /// Each rule that ran, in its order; none where the directory stood under its ceiling.
@@ -763,11 +767,12 @@ impl CeilingPlan {
 
   /// The ceiling enforced: where the directory held more than its ceiling before the prune's rules, emptied to
   /// the slack below it, the deployments' checkouts' rules only to the ceiling itself, and their own ceiling,
-  /// where they held more than it, to the slack below that. Each rule's removals are made in its order, the next rule beginning only where the one before leaves it over, passing over a removal that frees nothing, that by a rule of units shares a file with what stays, or that by the shared
-  /// units' rule a unit staying is built from; the shared units' rule run again after each kind of checkout's
-  /// two; the deployments' checkouts' two rules last, running on while those hold more than
-  /// their own ceiling where the machine sets one. Each removal is made through `taker`, after whatever it has
-  /// removed already; one it leaves stays, and the next is taken.
+  /// where they held more than it, to the slack below that. Each rule's removals are made in its order, the next
+  /// rule beginning only where the one before leaves more to empty, passing over a removal that frees nothing,
+  /// that by a rule of units shares a file with what stays, or that by the shared units' rule a unit staying is
+  /// built from; the shared units' rule run again after each kind of checkout's two, the deployments' checkouts'
+  /// two rules last. Each removal is made through `taker`, after whatever it has removed already; one it leaves
+  /// stays, and the next is taken.
   pub fn enforce(self, taker: &mut Taker<'_>) -> Enforcement {
     let ceiling = self.ceiling;
     let before = self.held.saturating_sub(taker.freed());
@@ -815,6 +820,7 @@ impl CeilingPlan {
     Enforcement {
       ceiling,
       before,
+      target: enforcing.target,
       after: enforcing.after,
       rules: enforced,
       holders,

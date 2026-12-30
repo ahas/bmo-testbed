@@ -1707,7 +1707,7 @@ flowchart TD
   the directory holds of its ceiling and how long ago it was last pruned, removes nothing but the
   incremental state above.
   - **It keeps to this machine.** Due or not, it trims nothing and reaches no placed machine, so neither a long
-    trim nor a machine that does not answer holds back the next one. Each of those has a timer and service of
+    trim nor a machine that does not answer holds back the next timed one. Each of those has a timer and service of
     its own, `bmo-disk-trim` running `prune --trim` and `bmo-placed-prune` running `prune --placed`, every
     five minutes.
   - **It is what bounds the directory between two whole prunes.** A day of many checkouts building at once
@@ -1744,7 +1744,8 @@ flowchart TD
   - A dry run, a refused prune and a build root that does not exist trim nothing.
 - **One prune at a time removes from a build directory,** since two would each free the same excess. It holds a
   lock on a file at the build root until it ends; another prune finding it held says so and removes nothing,
-  ending with 0 given `--when-due` and with 75 otherwise. A dry run, `--trim` and `--placed` take none.
+  ending with 0 given `--when-due` and with 75 otherwise. A dry run, `--trim` and `--placed` take none. A prune
+  run by hand holds it through its trim and the placed machines' sweep, so timed prunes remove nothing meanwhile.
 - **A build waits on a prune only for the moment one thing is taken from its directory.** Measuring and
   choosing take no lock. Each removal then takes Cargo's build lock of the profile directories it stands in
   alone, compares its files with what was read as it was chosen, renames it into `.prune-taken/` at the build
@@ -1800,12 +1801,12 @@ flowchart TD
   `BMO_CARGO_TARGET_DEPLOYMENT_CEILING_GB`, in gigabytes of a thousand million bytes, read as the ceiling
   is, and the prune policy's where the environment names no positive whole number. The policy's is 0, which
   sets none: by default the deployments' checkouts answer to the directory's ceiling alone. Where it names
-  one, the enforcement holds them to it as well: rules 8 and 9 below run on while they hold more, even with
-  the directory under its own ceiling, each removal freeing what it frees from both.
+  one, the enforcement holds them to it as well: where they hold more, rules 8 and 9 below run on until they are
+  the slack below it, even with the directory under its own ceiling, each removal freeing what it frees from both.
 - **The ceiling is enforced as the prune's last stage.** Once the rules above have removed what they
-  remove, while the directory still holds more than its ceiling, the prune removes build output Cargo
+  remove, the prune of a directory that stood over its ceiling removes build output Cargo
   rebuilds when it is next wanted, by nine rules in this order, each taking its own in order of least
-  recent read and the next rule beginning only where the one before it leaves the directory over:
+  recent read and the next rule beginning only where the one before it leaves more to empty:
   1. **shared units:** a unit in a profile directory standing at the build root itself, never one that a
      unit staying there is built from, as its fingerprint names it, in whichever profile directory of the
      build root either stands: a unit stays whether a link, a lock or anything else holds it. A unit whose
@@ -1827,7 +1828,7 @@ flowchart TD
   - **A rule of units (1, 2, 4, 6, 8) leaves a unit whose shared file keeps a link outside it,** as removing
     it would free little of what it holds. The shared units' rule also leaves every unit a staying one is
     built from (rule 1). **The shared units' rule runs again** after rules 3, 5, 7 and 9
-    while the directory is still over, taking the units whose other links those removals took away.
+    while there is more to empty, taking the units whose other links those removals took away.
   - **It empties past the ceiling,** so what one prune frees lasts a while of builds: a directory over its ceiling
     before the rules above remove anything is brought the prune policy's slack, 15 percent of the ceiling, below
     it, even where those rules alone brought it under. Rules 8 and 9 go no further than the ceiling itself for

@@ -213,7 +213,7 @@ fn said_of_ceiling(enforcement: &Enforcement, verb: &str) -> Vec<String> {
 
   lines.push(fill_marks(
     &said.enforce_heading,
-    &[("over", &gigabytes(enforcement.before.saturating_sub(ceiling.bytes))), ("verb", verb)],
+    &[("target", &gigabytes(enforcement.target)), ("verb", verb)],
   ));
 
   for rule in &enforcement.rules {

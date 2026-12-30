@@ -24,7 +24,7 @@ use bmo_testbed_suite::crates::{
 };
 use bmo_testbed_suite::prune::{HOUR_MS, directory_bytes, disk_free_bytes};
 use bmo_testbed_suite::superseded::CARGO_BUILD_LOCK_NAME;
-use bmo_testbed_suite::taking::{self, Reading, TakeAsk, Taker};
+use bmo_testbed_suite::taking::{self, ReadBy, Reading, Removal, TakeAsk, Taker};
 
 use crate::stand::{git, now};
 
@@ -742,4 +742,56 @@ fn the_slack_alone_takes_nothing_from_a_deployments_checkout() {
   enforced(&root, plan, &Keepers::default(), true);
 
   assert!(none_exist(&working[0]) && all_exist(&deployment[0]));
+}
+
+#[test]
+fn a_directory_over_before_the_prunes_rules_is_emptied_to_the_slack_though_they_brought_it_under() {
+  let scratch = tempfile::tempdir().unwrap();
+  let root = scratch.path().join("build");
+  let profile = root.join("debug");
+  let now = now();
+  let units: Vec<_> = (1..=3)
+    .map(|index| unit(&profile, index, now - (40 - index as i64) * HOUR_MS))
+    .collect();
+  let held = directory_bytes(&root);
+  let ceiling = Ceiling {
+    slack_percent: 50,
+    ..ceiling_of(held - 1, None, held)
+  };
+  let gone: Vec<&Path> = units[0].iter().map(PathBuf::as_path).collect();
+  let plan = CeilingPlan::of(&root, &gone, ceiling, held, now, &[], Reading::ToTake);
+  let keepers = Keepers::default;
+  let mut taker = Taker::new(TakeAsk {
+    root: &root,
+    keepers: &keepers,
+    delete: &taking::delete,
+    remove: true,
+  });
+
+  // The prune's rules' removal, which alone brings the directory under its ceiling.
+  taker
+    .take(&Removal::read(units[0].clone(), Vec::new(), &root, ReadBy::EveryFile, Reading::ToCount))
+    .unwrap();
+  plan.enforce(&mut taker);
+
+  assert!(none_exist(&units[1]) && all_exist(&units[2]));
+}
+
+#[test]
+fn deployments_over_their_own_ceiling_are_emptied_to_the_slack_below_it() {
+  let scratch = tempfile::tempdir().unwrap();
+  let root = scratch.path().join("build");
+  let now = now();
+  let deployment = checkout_of(&root, "deployed-0123456789ab", 1, 3, now - 50 * HOUR_MS, true);
+  let held = directory_bytes(&root);
+  let theirs: u64 = deployment.iter().map(|one| bytes_of(one)).sum();
+  let ceiling = Ceiling {
+    slack_percent: 50,
+    ..ceiling_of(held * 2, Some(theirs - 1), held)
+  };
+  let plan = CeilingPlan::of(&root, &[], ceiling, held, now, &[], Reading::ToTake);
+
+  enforced(&root, plan, &Keepers::default(), true);
+
+  assert_eq!(deployment.iter().filter(|one| all_exist(one)).count(), 1);
 }

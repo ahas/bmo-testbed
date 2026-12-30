@@ -1,5 +1,5 @@
 [Unit]
-Description=Prune of the shared Cargo build directory: what no live checkout's build stands on, gone checkouts' target directories, rebuildable output by least recent read while it is over its ceiling, and the target directories of deploy build trees idle three days, after ending what a gone tied placed run left running
+Description=Prune of the shared Cargo build directory: what no live checkout's build stands on, gone checkouts' target directories, rebuildable output by least recent read to below its ceiling once over it, and the target directories of deploy build trees idle three days, after ending what a gone tied placed run left running
 # docs/deploy.md, 「The Cargo build directory」. Started by its timer every five minutes, which every
 # deployment of this repository links with this unit and starts, here and on the placed machine
 # (docs/deploy.md, 「The unit links」). It prunes only where the directory stands over its ceiling or its last
