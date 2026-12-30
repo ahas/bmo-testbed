@@ -558,7 +558,7 @@ fn a_later_check_stands_on_the_checkout_s_pass_unless_asked_whole_or_placed() {
     assert!(!out.contains(&over) && stepped(&out), "{out}");
   }
 
-  let handed = r#"[{"commit":"handed","paths":[],"left":[],"moved":"nothing"}]"#;
+  let handed = r#"[{"commit":"handed","paths":[],"left":[],"moved":"nothing","rebased":false}]"#;
   let placed = check(&["--ground", handed], true);
 
   assert!(placed.contains("over the pass on handed") && !stepped(&placed), "{placed}");
