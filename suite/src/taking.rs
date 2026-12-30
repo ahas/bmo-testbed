@@ -316,6 +316,12 @@ impl<'a> Taker<'a> {
 
   /// The removal made, or counted, and the disk it frees; or why it stays.
   pub fn take(&mut self, removal: &Removal) -> Result<u64, Left> {
+    // Compared once before any lock, which brings the files' inodes into the cache for the comparison under it, and
+    // before what keeps the removal is read, so that reading is not left to age over a long walk.
+    if self.ask.remove {
+      removal.unchanged()?;
+    }
+
     if let Some(by) = self.keepers(removal.whole).holder_of(&removal.dir) {
       return Err(Left::Held(removal.dir.clone(), by));
     }
@@ -341,9 +347,6 @@ impl<'a> Taker<'a> {
 
   // The removal's paths renamed into the taken folder under its build locks: where each now stands.
   fn rename_away(&mut self, removal: &Removal) -> Result<Vec<PathBuf>, Left> {
-    // Compared once before locking, which brings the files' inodes into the cache for the comparison under it.
-    removal.unchanged()?;
-
     let taken = self.ask.root.join(TAKEN_DIR_NAME);
 
     std::fs::create_dir_all(&taken).map_err(|why| Left::Unmoved(taken.clone(), why.to_string()))?;
