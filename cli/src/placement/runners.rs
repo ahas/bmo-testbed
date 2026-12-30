@@ -16,7 +16,7 @@ pub use binary::{BINARY_ASSET, BINARY_BRANCH, Unbuilt, released, tag, url};
 pub use clean::{Cleared, Screen};
 pub use github::{Artifact, Fault, Github, Job, Run, Slug, Step};
 pub use outage::{REST_DIR, Rest, rest, rest_of, resting};
-pub use plan::{Tree, mean_seconds, names_home, placed_trees, shares, splits, trees};
+pub use plan::{Tree, mean_seconds, names_a_path, placed_trees, shares, splits, trees};
 pub use run::{CommitAsk, RunnerPlacement, RunnersState};
 pub use seats::Seats;
 pub use snapshot::{Snapshot, Uploaded, held_commit, snapshot};

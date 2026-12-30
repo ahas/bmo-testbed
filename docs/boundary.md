@@ -1923,7 +1923,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   `after_seconds`, is pushed to the runners and runs there once every job of it stands at its command; a seat
   freed earlier takes it and cancels the run there. The run stands in its line under the address of the run
   there, and its output comes back once it has ended. A caller sending words of its own, a `suite --json`,
-  a run on a database server, a command naming a path under the home, and a testbed running from no live release send nothing. The testbed's own `cargo test`
+  a run on a database server, a command naming an absolute path, its own checkout's among them, and a testbed running from no live release send nothing. The testbed's own `cargo test`
   and `suite` are split into shares by their past run time, within the free seats and eight; anything else is
   one job. A job's exit code is trusted as one from this machine; a result that does not come back whole, or
   of other commits, share or testbed, runs the run again from its beginning without the runners. After GitHub

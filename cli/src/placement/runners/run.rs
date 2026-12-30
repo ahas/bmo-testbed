@@ -19,7 +19,7 @@ use bmo_testbed_deploy::release::{built_from, live_release_real};
 use serde::Serialize;
 use tokio::runtime::Runtime;
 
-use super::plan::{Tree, mean_seconds, names_home, shares, splits, tools, trees};
+use super::plan::{Tree, mean_seconds, names_a_path, shares, splits, tools, trees};
 use super::{
   BINARY_ASSET, Cleared, Fault, Github, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools, Rest, Run,
   Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, git_line, held_commit, released, rest,
@@ -239,10 +239,6 @@ impl RunnerPlacement {
   ) -> Result<Option<(Github, Sent)>, Unsent> {
     let words = words_there(BINARY, ask);
 
-    if names_home(&words, &self.home) {
-      return Err(Unsent::Held(RUNNERS.words.local_path.clone()));
-    }
-
     // A runner's output is one stream, and it holds no database server.
     if words
       .iter()
@@ -253,6 +249,11 @@ impl RunnerPlacement {
     }
 
     let checkout = PathBuf::from(git_line(&ask.cwd, &["rev-parse", "--show-toplevel"])?);
+
+    if names_a_path(&words, &checkout, &self.home) {
+      return Err(Unsent::Held(RUNNERS.words.local_path.clone()));
+    }
+
     let within = git_line(&ask.cwd, &["rev-parse", "--show-prefix"])?;
     let within = Some(within.trim_end_matches('/').to_owned()).filter(|dir| !dir.is_empty());
     // Its past runs are kept under the name it waits by.

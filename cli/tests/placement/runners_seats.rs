@@ -3,7 +3,7 @@
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bmo_testbed_cli::placement::runners::{Seats, mean_seconds, names_home, shares, splits, trees};
+use bmo_testbed_cli::placement::runners::{Seats, mean_seconds, names_a_path, shares, splits, trees};
 use bmo_testbed_core::turn_runs::TurnRun;
 
 use super::*;
@@ -94,14 +94,22 @@ fn the_share_reaches_the_command_inside_a_step() {
   assert!(done.out.contains("share=2/3"), "{}{}", done.out, done.err);
 }
 
-// "a command naming a path of this machine's home stays here"
+// "a command naming an absolute path, its own checkout's among them, never goes to the runners"
 #[test]
-fn a_command_naming_a_path_of_the_home_is_known() {
+fn a_command_naming_a_path_of_this_machine_is_known() {
+  let dir = tempfile::tempdir().unwrap();
+  let top = std::fs::canonicalize(dir.path()).unwrap();
   let home = std::path::Path::new("/srv/one");
-  let words = |last: &str| ["bmo-testbed", "cargo", "test", last].map(str::to_owned);
+  let named = |last: String| {
+    let words = ["bmo-testbed", "cargo", "test", &last].map(str::to_owned);
 
-  assert!(names_home(&words("--manifest-path=/srv/one/x"), home));
-  assert!(!names_home(&words("--locked"), home));
+    names_a_path(&words, &top, home)
+  };
+
+  assert!(named(format!("--manifest-path={}/Cargo.toml", top.display())));
+  assert!(named("--manifest-path=/srv/one/x".to_owned()));
+  assert!(named("--target-dir=/var/x".to_owned()));
+  assert!(!named("--locked".to_owned()));
 }
 
 // "a sibling tree is placed where the checkout names it, whatever a link there points to"

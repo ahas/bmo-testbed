@@ -11,12 +11,12 @@ use bmo_testbed_core::verb::BINARY;
 use bmo_testbed_deploy::expansion::{Reach, normalize, outside_trees};
 
 use super::{PlanTools, git_line};
+use crate::placement::named_paths::{bound, spellings};
 
-/// Whether a word names a path under the home, which no runner holds.
-pub fn names_home(words: &[String], home: &Path) -> bool {
-  let home = format!("{}/", home.display());
-
-  words.iter().any(|word| word.contains(&home))
+/// Whether the words name an absolute path of this machine, the checkout's own among them: the runners are
+/// handed the words as they stand, so none such may go.
+pub fn names_a_path(words: &[String], top: &Path, home: &Path) -> bool {
+  !spellings(words, top).is_empty() || bound(words, top, home.to_str()).is_some()
 }
 
 /// Whether the words split into shares: the testbed's own `cargo test` and `suite`, wrapped or not, since
