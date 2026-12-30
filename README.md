@@ -44,7 +44,7 @@ and a release-based deployment of a repository onto the machine it runs on.
 |---|---|
 | `core/` | The queue, the lanes, the turn, the run and its result, the languages, memory limits, the declaration reader and the policy loader |
 | `suite/` | The whole-suite runner, change selection, the static check, the quick checks, the Cargo verb and the build directory prune |
-| `deploy/` | Releases, the deploy tree link, unit links, the deploy run, progress, rollback and backups |
+| `deploy/` | Releases, the deploy tree link, unit links, the deploy run, progress, rollback and backups, and in `guidance/` the service's share of the agents' prompts |
 | `install/` | The install: the presets file, the install declaration, a template's marks, and the run's stages against the machine |
 | `supervise/` | The supervisor: unit files read, their processes run, restarted and stopped, the control socket and the stand-ins |
 | `backup/` | The data backup: a machine's databases and data folders dumped, packed, sent to its destinations, rotated and restored by a drill |
