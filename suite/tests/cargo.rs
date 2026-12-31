@@ -203,6 +203,8 @@ fn a_build_after_a_stopped_compile_answers_as_one_from_nothing() {
   let mut invocation = cargo_invocation(root, &args);
   // The compile cache is left out, and the compiler is the only thing that writes.
   invocation.env.push((WRAPPER_VARIABLE.to_owned(), String::new()));
+  // A machine that builds without incremental state, as a GitHub runner does, would have nothing to cut.
+  invocation.env.push(("CARGO_INCREMENTAL".to_owned(), "1".to_owned()));
 
   let profiles = left_state_profiles(&invocation, &args);
   let checked = || {
