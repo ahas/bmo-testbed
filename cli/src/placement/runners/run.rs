@@ -2,6 +2,7 @@
 //! commits and a plan, checked, pushed, and claimed once every job is at its command. Whatever fails before
 //! that leaves the run waiting as it was; whatever fails after it runs it again from its beginning here.
 
+use std::cell::Cell;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
@@ -16,7 +17,7 @@ use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::runners::{BENCH_WORKFLOW_PATH, RUNNERS};
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Env, PlaceReason, Race, Side, TurnEntry};
+use bmo_testbed_core::turn::{Env, PlaceReason, Race, Side};
 use bmo_testbed_core::turn_runs::TurnRuns;
 use bmo_testbed_core::verb::BINARY;
 use bmo_testbed_deploy::deployment::BuiltAhead;
@@ -80,6 +81,8 @@ pub struct RunnerPlacement {
   pub release_look: Duration,
   /// How long every job is waited for to reach its command.
   pub start_limit: Duration,
+  /// How long a run sent ahead of the other places of its order is theirs to wait for.
+  pub lead: Duration,
   pub names_file: Option<PathBuf>,
   pub token_file: Option<PathBuf>,
   pub data_root: PathBuf,
@@ -88,6 +91,76 @@ pub struct RunnerPlacement {
   pub deploy_tree: Option<PathBuf>,
   pub api: String,
   pub hook: Hook,
+}
+
+/// Where a run stands with the runners, as their sender tells it. `Passed` says it goes to them no sooner
+/// than the other places; the sender may still look on and tell `Sent` afterwards, and tells `Passed` again
+/// where that send comes to nothing.
+#[derive(Clone, Debug)]
+pub enum RunnersStep {
+  Trying,
+  /// Pushed there at this moment.
+  Sent(Instant),
+  Passed(PlaceReason),
+}
+
+// Tells a run's steps to `to`, `Passed` among them however the sender returns while the run is unsettled.
+struct Told<'a> {
+  race: &'a Race,
+  to: &'a dyn Fn(RunnersStep),
+  begun: Cell<bool>,
+  passed: Cell<bool>,
+}
+
+impl<'a> Told<'a> {
+  fn new(race: &'a Race, to: &'a dyn Fn(RunnersStep)) -> Self {
+    Self {
+      race,
+      to,
+      begun: Cell::new(false),
+      passed: Cell::new(false),
+    }
+  }
+
+  fn trying(&self) {
+    if !self.begun.replace(true) {
+      (self.to)(RunnersStep::Trying);
+    }
+  }
+
+  fn sent(&self) {
+    self.passed.set(false);
+    (self.to)(RunnersStep::Sent(Instant::now()));
+  }
+
+  fn passed(&self, why: PlaceReason) {
+    if !self.passed.replace(true) {
+      (self.to)(RunnersStep::Passed(why));
+    }
+  }
+
+  fn unsendable(&self, why: &str) {
+    self.passed(PlaceReason::Unsendable {
+      why: why.to_owned(),
+    });
+  }
+}
+
+impl Drop for Told<'_> {
+  fn drop(&mut self) {
+    if self.race.side().is_none() {
+      self.passed(not_sent());
+    }
+  }
+}
+
+// What the thread beside the line here keeps between its sends.
+struct Beside<'a> {
+  race: &'a Race,
+  outlasts_rests: bool,
+  pause: Duration,
+  note: &'a (dyn Fn(PlaceReason) + Sync),
+  told: Told<'a>,
 }
 
 // Waits out a rest ending at `until_ms`, or until the run is settled.
@@ -110,6 +183,8 @@ enum Unsent {
   Held(String),
   /// The runners rest, `repository` alone where one is named.
   Rest(Option<Slug>, String),
+  /// It stays here for this run, with no line said of it.
+  Unsaid(String),
   /// No seat is free now.
   Full,
   /// The repository rests until this moment, in milliseconds.
@@ -122,7 +197,7 @@ impl Unsent {
   // Why the runners took no run, as the run's line keeps it; none while their binary is awaited.
   fn reason(&self) -> Option<PlaceReason> {
     match self {
-      Self::Held(why) => Some(PlaceReason::Unsendable { why: why.clone() }),
+      Self::Held(why) | Self::Unsaid(why) => Some(PlaceReason::Unsendable { why: why.clone() }),
       Self::Rest(..) => {
         let rest_ms = RUNNERS.send.rest_seconds.saturating_mul(1000);
         let until_ms = now_ms().saturating_add(i64::try_from(rest_ms).unwrap_or(i64::MAX));
@@ -220,6 +295,7 @@ impl RunnerPlacement {
       look: Duration::from_secs(RUNNERS.github.look_seconds),
       release_look: Duration::from_secs(RUNNERS.send.release_look_seconds),
       start_limit: Duration::from_secs(RUNNERS.send.start_seconds),
+      lead: Duration::from_secs(RUNNERS.send.lead_seconds),
       names_file: settings.names_file.as_ref().map(expanded),
       token_file: settings.token_file.as_ref().map(expanded),
       data_root: data_root.to_path_buf(),
@@ -240,48 +316,62 @@ impl RunnerPlacement {
   }
 
   /// The thread beside the line here: once `waits` says the run has waited long enough, it is sent, and
-  /// claimed for the place `at` in the race. Why it is not sent goes to `note`; one that outlasts rests looks
-  /// again once a rest ends.
+  /// claimed for the place `at` in the race. Why it is not sent goes to `note`, and where it stands to `tell`;
+  /// one that outlasts rests looks again once a rest ends.
+  #[allow(clippy::too_many_arguments)]
   pub(crate) fn follow(
     &self,
     at: usize,
     ask: &PlaceAsk<'_>,
     race: &Race,
     outlasts_rests: bool,
-    waits: &(dyn Fn(Duration) -> Option<TurnEntry> + Sync),
+    waits: &(dyn Fn(Duration) -> bool + Sync),
     note: &(dyn Fn(PlaceReason) + Sync),
+    tell: &dyn Fn(RunnersStep),
   ) -> Raced {
-    let pause = Stop::look_every().min(self.look);
+    let beside = Beside {
+      race,
+      outlasts_rests,
+      pause: Stop::look_every().min(self.look),
+      note,
+      told: Told::new(race, tell),
+    };
     let mut runtime = None;
     let mut built_by = None;
 
     while race.side().is_none() {
       if let Some(rest) = rest_of(&self.data_root, None) {
-        note(PlaceReason::Resting {
+        let resting = PlaceReason::Resting {
           until_ms: rest.until,
-        });
+        };
+
+        note(resting.clone());
+        beside.told.passed(resting);
 
         if !outlasts_rests {
           return Raced::Stayed;
         }
 
-        rest_until(rest.until, pause, race);
+        rest_until(rest.until, beside.pause, race);
         continue;
       }
 
-      let Some(waiting) = waits(self.after) else {
-        std::thread::sleep(pause);
+      if !waits(self.after) {
+        std::thread::sleep(beside.pause);
         continue;
-      };
+      }
 
       let runtime = match &runtime {
         Some(runtime) => runtime,
         None => match tokio::runtime::Builder::new_current_thread().enable_all().build() {
           Ok(built) => runtime.insert(built),
           Err(why) => {
-            note(PlaceReason::Unsendable {
+            let why = PlaceReason::Unsendable {
               why: why.to_string(),
-            });
+            };
+
+            note(why.clone());
+            beside.told.passed(why);
             return Raced::Stayed;
           }
         },
@@ -293,11 +383,15 @@ impl RunnerPlacement {
         LetGo::when(move || race.side().is_some())
       };
 
-      match ended_by(let_go, || self.send(ask, &waiting, race, runtime)) {
+      beside.told.trying();
+
+      match ended_by(let_go, || self.send(ask, race, runtime)) {
         // Whatever failed once the run was settled elsewhere failed for that.
         Err(_) if race.side().is_some() => return Raced::Stayed,
         Ok(Some((github, sent))) => {
-          let went = self.followed(at, ask, race, runtime, &github, &sent);
+          beside.told.sent();
+
+          let went = self.followed(at, ask, race, runtime, &github, &sent, &beside.told);
 
           if went == Raced::Stayed && race.side().is_none() {
             // A rest it began is waited out; a run called off, which rests nothing, is not sent again.
@@ -310,48 +404,10 @@ impl RunnerPlacement {
 
           return went;
         }
-        Ok(None) => {
-          if race.side().is_none() {
-            note(not_sent());
-          }
-
-          return Raced::Stayed;
-        }
+        Ok(None) => return Raced::Stayed,
         Err(unsent) => {
-          let rests_until = unsent.reason().and_then(|why| {
-            let until = match why {
-              PlaceReason::Resting { until_ms } => Some(until_ms),
-              _ => None,
-            };
-
-            note(why);
-            until
-          });
-
-          match unsent {
-            Unsent::Full => std::thread::sleep(self.look),
-            Unsent::Unbuilt(binary) => {
-              if !self.released_later(&binary, race, runtime, &mut built_by) {
-                if outlasts_rests && rest_of(&self.data_root, None).is_some() {
-                  built_by = None;
-                  continue;
-                }
-
-                if race.side().is_none() {
-                  note(not_sent());
-                }
-
-                return Raced::Stayed;
-              }
-            }
-            unsent => {
-              self.stays(unsent);
-
-              match rests_until.filter(|_| outlasts_rests) {
-                Some(until) => rest_until(until, pause, race),
-                None => return Raced::Stayed,
-              }
-            }
+          if !self.looks_on(unsent, &beside, runtime, &mut built_by) {
+            return Raced::Stayed;
           }
         }
       }
@@ -360,12 +416,63 @@ impl RunnerPlacement {
     Raced::Stayed
   }
 
+  // What a send that did not go leaves the thread to do: whether it looks again.
+  fn looks_on(
+    &self,
+    unsent: Unsent,
+    beside: &Beside<'_>,
+    runtime: &Runtime,
+    built_by: &mut Option<Instant>,
+  ) -> bool {
+    let rests_until = unsent.reason().and_then(|why| {
+      let until = match why {
+        PlaceReason::Resting { until_ms } => Some(until_ms),
+        _ => None,
+      };
+
+      (beside.note)(why.clone());
+      beside.told.passed(why);
+      until
+    });
+
+    match unsent {
+      Unsent::Full => std::thread::sleep(self.look),
+      Unsent::Unbuilt(binary) => {
+        beside.told.unsendable(&self.waiting_line(&binary.commit));
+
+        if !self.released_later(&binary, beside.race, runtime, built_by) {
+          if beside.outlasts_rests && rest_of(&self.data_root, None).is_some() {
+            *built_by = None;
+            return true;
+          }
+
+          if beside.race.side().is_none() {
+            (beside.note)(not_sent());
+          }
+
+          return false;
+        }
+      }
+      unsent => {
+        self.stays(unsent);
+
+        let Some(until) = rests_until.filter(|_| beside.outlasts_rests) else {
+          return false;
+        };
+
+        rest_until(until, beside.pause, beside.race);
+      }
+    }
+
+    true
+  }
+
   // Why a run that will not be sent stays here, said; the runners rested where that is why.
   fn stays(&self, unsent: Unsent) {
     match unsent {
       Unsent::Held(why) => eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &why)])),
       Unsent::Rest(repository, why) => self.rest(repository.as_ref(), &why, RUNNERS.send.rest_seconds),
-      Unsent::Full | Unsent::Resting(_) | Unsent::Unbuilt(_) => {}
+      Unsent::Unsaid(_) | Unsent::Full | Unsent::Resting(_) | Unsent::Unbuilt(_) => {}
     }
   }
 
@@ -570,7 +677,6 @@ impl RunnerPlacement {
   fn send(
     &self,
     ask: &PlaceAsk<'_>,
-    waiting: &TurnEntry,
     race: &Race,
     runtime: &Runtime,
   ) -> Result<Option<(Github, Sent)>, Unsent> {
@@ -578,7 +684,7 @@ impl RunnerPlacement {
 
     // A runner's output is one stream.
     if words.iter().take_while(|word| *word != "--").any(|word| word == "--json") {
-      return Ok(None);
+      return Err(Unsent::Unsaid(RUNNERS.words.one_stream.clone()));
     }
 
     let checkout = PathBuf::from(git_line(&ask.cwd, &["rev-parse", "--show-toplevel"])?);
@@ -589,9 +695,10 @@ impl RunnerPlacement {
 
     let within = git_line(&ask.cwd, &["rev-parse", "--show-prefix"])?;
     let within = Some(within.trim_end_matches('/').to_owned()).filter(|dir| !dir.is_empty());
-    // Its past runs are kept under the name it waits by.
+    // Its past runs are kept under the name it waits by, which it may not stand in a line under yet.
+    let name = ask.turn.map_or_else(|| ask.command.join(" "), str::to_owned);
     let past =
-      TurnRuns::of(ask.env, &waiting.checkout, &waiting.command).map_or_else(Vec::new, |runs| runs.runs());
+      TurnRuns::of(ask.env, &ask.cwd.to_string_lossy(), &name).map_or_else(Vec::new, |runs| runs.runs());
     let wanted = if splits(&words) { shares(mean_seconds(&past)) } else { 1 };
     let seats = Seats::take(&self.data_root, self.concurrent, wanted).ok_or(Unsent::Full)?;
     let repo = Repository::read(&checkout).map_err(|refusal| Unsent::Held(refusal.0))?;
@@ -599,7 +706,7 @@ impl RunnerPlacement {
 
     with_shared(&mut trees, &repo.declaration, ask.env)?;
 
-    let Some(ready) = self.ready(race, runtime, &checkout, trees)? else { return Ok(None) };
+    let ready = self.ready(race, runtime, &checkout, trees)?;
     let programs = needed_programs(&repo, ask.programs, std::slice::from_ref(&words), false);
 
     self.all_held(&repo, &programs)?;
@@ -647,14 +754,14 @@ impl RunnerPlacement {
     Err(Unsent::Held(fill_marks(&RUNNERS.words.lacks_needed, &[("names", &names)])))
   }
 
-  // What a push of `trees` stands on, the testbed's binary among it; none where the run does not go.
+  // What a push of `trees` stands on, the testbed's binary among it.
   fn ready(
     &self,
     race: &Race,
     runtime: &Runtime,
     checkout: &Path,
     trees: Vec<Tree>,
-  ) -> Result<Option<Ready>, Unsent> {
+  ) -> Result<Ready, Unsent> {
     let main = &trees[0];
     let slug = Slug::of(&main.origin).ok_or_else(|| RUNNERS.words.elsewhere.clone())?;
 
@@ -695,7 +802,7 @@ impl RunnerPlacement {
 
     match build {
       Build::Stands => {}
-      Build::Failed => return Ok(None),
+      Build::Failed => return Err(Unsent::Unsaid(RUNNERS.words.binary_failed.clone())),
       Build::Awaited => {
         return Err(Unsent::Unbuilt(Box::new(Awaited {
           github,
@@ -706,14 +813,14 @@ impl RunnerPlacement {
       }
     }
 
-    Ok(Some(Ready {
+    Ok(Ready {
       github,
       testbed: planned_testbed,
       tools,
       cache,
       trees,
       slugs,
-    }))
+    })
   }
 
   // The plan of `jobs` cleared and pushed with the snapshots it names; none where the run was settled
@@ -1021,7 +1128,14 @@ impl From<Fault> for Lost {
 impl RunnerPlacement {
   // The run there looked at until every job is at its command; none, called off, where it does not get there
   // or `race` is settled first.
-  fn at_command(&self, race: &Race, runtime: &Runtime, github: &Github, sent: &Sent) -> Option<Run> {
+  fn at_command(
+    &self,
+    race: &Race,
+    runtime: &Runtime,
+    github: &Github,
+    sent: &Sent,
+    told: &Told<'_>,
+  ) -> Option<Run> {
     let began = Instant::now();
     let mut found = None;
 
@@ -1041,6 +1155,7 @@ impl RunnerPlacement {
 
           if let Some(run) = run.filter(|run| run.status == "completed") {
             eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &RUNNERS.words.ended_early)]));
+            told.unsendable(&RUNNERS.words.ended_early);
             runtime.block_on(self.emptied(github, sent, run.id));
 
             // One called off on GitHub says nothing about the repository.
@@ -1055,7 +1170,12 @@ impl RunnerPlacement {
           }
         }
         Err(Lost::Rest(repository, why, seconds)) => {
+          let rest_ms = i64::try_from(seconds.saturating_mul(1000)).unwrap_or(i64::MAX);
+
           self.rest(repository.as_ref(), &why, seconds);
+          told.passed(PlaceReason::Resting {
+            until_ms: now_ms().saturating_add(rest_ms),
+          });
           self.called_off(runtime, github, sent, found);
           return None;
         }
@@ -1064,12 +1184,10 @@ impl RunnerPlacement {
 
       if began.elapsed() >= self.start_limit {
         let seconds = self.start_limit.as_secs().to_string();
+        let why = fill_marks(&RUNNERS.words.slow_start, &[("seconds", &seconds)]);
 
-        self.rest(
-          None,
-          &fill_marks(&RUNNERS.words.slow_start, &[("seconds", &seconds)]),
-          RUNNERS.send.rest_seconds,
-        );
+        self.rest(None, &why, RUNNERS.send.rest_seconds);
+        told.unsendable(&why);
         self.called_off(runtime, github, sent, found);
         return None;
       }
@@ -1144,8 +1262,9 @@ impl RunnerPlacement {
     runtime: &Runtime,
     github: &Github,
     sent: &Sent,
+    told: &Told<'_>,
   ) -> Raced {
-    let Some(run) = self.at_command(race, runtime, github, sent) else {
+    let Some(run) = self.at_command(race, runtime, github, sent, told) else {
       return Raced::Stayed;
     };
 
@@ -1206,13 +1325,15 @@ impl RunnerPlacement {
 
   /// The commands run over the commits, claimed on `race` once every job is at its command: each job's
   /// result and output, the whole commands first. None where they did not go or came to no whole result,
-  /// which leaves them to be run here; `off` cancels a claimed run.
+  /// which leaves them to be run here; `off` cancels a claimed run, and `tell` hears where the run stands.
   pub fn run_commits(
     &self,
     ask: &CommitAsk,
     race: &Race,
     off: &dyn Fn() -> bool,
+    tell: &dyn Fn(RunnersStep),
   ) -> Option<Vec<(JobResult, String)>> {
+    let told = Told::new(race, tell);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
     let let_go = {
       let race = race.clone();
@@ -1221,28 +1342,49 @@ impl RunnerPlacement {
     };
     let mut built_by = None;
     let (github, sent) = loop {
-      if race.side().is_some() || rest_of(&self.data_root, None).is_some() {
+      if race.side().is_some() {
         return None;
       }
+
+      if let Some(rest) = rest_of(&self.data_root, None) {
+        told.passed(PlaceReason::Resting {
+          until_ms: rest.until,
+        });
+        return None;
+      }
+
+      told.trying();
 
       match ended_by(let_go.clone(), || self.send_commits(ask, race, &runtime)) {
         // A run already pushed goes on to be called off.
         Err(_) if race.side().is_some() => return None,
         Ok(Some(sent)) => break sent,
         Ok(None) => return None,
-        Err(Unsent::Full) => std::thread::sleep(self.look),
+        Err(Unsent::Full) => {
+          told.passed(PlaceReason::Full);
+          std::thread::sleep(self.look);
+        }
         Err(Unsent::Unbuilt(binary)) => {
+          told.unsendable(&self.waiting_line(&binary.commit));
+
           if !self.released_later(&binary, race, &runtime, &mut built_by) {
             return None;
           }
         }
         Err(unsent) => {
+          if let Some(why) = unsent.reason() {
+            told.passed(why);
+          }
+
           self.stays(unsent);
           return None;
         }
       }
     };
-    let run = self.at_command(race, &runtime, &github, &sent)?;
+
+    told.sent();
+
+    let run = self.at_command(race, &runtime, &github, &sent, &told)?;
 
     if !race.claim(Side::There(0)) {
       self.called_off(&runtime, &github, &sent, Some(run.id));
@@ -1270,9 +1412,7 @@ impl RunnerPlacement {
     }
 
     let trees = ask.placed.iter().map(|(tree, _)| tree.clone()).collect();
-    let Some(ready) = self.ready(race, runtime, &ask.checkout, trees)? else {
-      return Ok(None);
-    };
+    let ready = self.ready(race, runtime, &ask.checkout, trees)?;
     let repo = Repository::read(&ask.checkout).map_err(|refusal| Unsent::Held(refusal.0))?;
 
     self.all_held(&repo, &ask.programs)?;

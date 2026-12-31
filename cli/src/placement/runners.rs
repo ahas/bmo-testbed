@@ -26,7 +26,7 @@ pub use plan::{
   Baseline, Content, Tree, mean_seconds, names_a_path, needed_programs, placed_trees, shares, splits,
   trees, with_shared,
 };
-pub use run::{CommitAsk, RunnerPlacement, RunnersState};
+pub use run::{CommitAsk, RunnerPlacement, RunnersState, RunnersStep};
 pub use seats::Seats;
 pub use snapshot::{Snapshot, Uploaded, held_commit, snapshot, snapshot_laid};
 pub(super) use snapshot::{ignored_above, laid_tree};

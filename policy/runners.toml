@@ -41,6 +41,9 @@ share_seconds = 60
 most_shares = 8
 least_limit_seconds = 600
 start_seconds = 300
+# Where the order names a place after the runners, how long a run sent to them is waited for before that
+# place is looked at too.
+lead_seconds = 90
 rest_seconds = 600
 unfit_rest_seconds = 86400
 binary_seconds = 2700
@@ -164,6 +167,10 @@ incomplete = "not every job's result came back whole"
 local_path = "the command names a path of this machine"
 shared_name = "the shared versions' name {repository} is no folder name, so the run stays here"
 shared_moved = "the shared versions of {repository} that would go differ from those on its main branch, so the run stays here"
+one_stream = "a runner's output is one stream, so --json does not go there"
+short_run = "a short command runs here"
+own_words = "the caller sends a command of its own"
+lacks_here = "this machine lacks a program the run needs"
 kept = "{why} (what the runner said: {log})"
 early_job = "{why}: job {job} failed"
 early_step = "{why}: step {step} of job {job} failed"

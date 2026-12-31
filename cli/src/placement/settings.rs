@@ -146,7 +146,7 @@ pub enum Balance {
 }
 
 /// A place of the placement order: this machine, a placed machine by its place among the settings' machines,
-/// or GitHub Actions' runners, which take only a run that waits here too.
+/// or GitHub Actions' runners, whose place in it `around_runners` reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ordered {
   Here,
@@ -401,6 +401,15 @@ impl PlacementSettings {
       && (combined_order.contains(&Ordered::Runners) || combined_order == [Ordered::Here]);
 
     runners_take || (Self::names_both(order) && Self::names_both(combined_order))
+  }
+
+  /// The places of `order` before the runners and after them, where the runners stand ahead of another place;
+  /// none where they stand last or nowhere, so their turn there is after every other place.
+  pub fn around_runners(order: &[Ordered]) -> Option<(&[Ordered], &[Ordered])> {
+    let at = order.iter().position(|ordered| *ordered == Ordered::Runners)?;
+    let after = &order[at + 1..];
+
+    (!after.is_empty()).then(|| (&order[..at], after))
   }
 
   /// `order` without the runners: the places a run can be sent to and wait in line at.

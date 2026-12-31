@@ -156,11 +156,11 @@ impl PlacedMachines {
           let (at, race, board) = (self.machines.len(), &race, &board);
 
           scope.spawn(move || {
-            let waits = |after| waiting_here(ask).filter(|entry| waited(entry) >= after);
+            let waits = |after| waiting_here(ask).is_some_and(|entry| waited(&entry) >= after);
 
             let note = |why| board.note(at, &LANES.placed.runners, why);
 
-            runners.follow(at, ask, race, self.waits_off(), &waits, &note)
+            runners.follow(at, ask, race, self.waits_off(), &waits, &note, &|_| {})
           })
         });
 

@@ -475,6 +475,7 @@ impl Stand {
       look: Duration::from_millis(20),
       release_look: Duration::from_millis(20),
       start_limit: Duration::from_secs(60),
+      lead: Duration::from_secs(60),
       names_file: self.names.clone(),
       token_file: Some(self.root.join("token")),
       data_root: self.root.clone(),

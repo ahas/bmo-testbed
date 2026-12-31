@@ -331,7 +331,7 @@ impl Job {
     let said = |why: String| eprintln!("{why}");
     let laid = self.laid().map_err(said).ok()?;
     let (ask, shared) = self.commit_ask(&laid).map_err(said).ok()?;
-    let jobs = self.runners.run_commits(&ask, race, off)?;
+    let jobs = self.runners.run_commits(&ask, race, off, &|_| {})?;
     let heads = laid.iter().map(|one| one.head.clone()).collect();
 
     self.keep_suite_time(&jobs);

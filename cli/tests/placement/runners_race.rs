@@ -1,13 +1,16 @@
 //! A run waiting here and sent to the runners is taken once, by one side.
 
+use std::cell::RefCell;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use bmo_testbed_cli::placement::LastResort;
-use bmo_testbed_cli::placement::runners::{PUSHED_DIR, Pushed, Slug, needed_programs, rest, resting};
+use bmo_testbed_cli::placement::runners::{
+  CommitAsk, PUSHED_DIR, Pushed, RunnerPlacement, RunnersStep, Slug, needed_programs, rest, resting, trees,
+};
 use bmo_testbed_core::declaration::Repository;
-use bmo_testbed_core::turn::{PlaceReason, read_lane, read_turn_times};
+use bmo_testbed_core::turn::{PlaceReason, Race, read_lane, read_turn_times};
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
 use super::fleet::{Far, far_ssh, machine};
@@ -402,4 +405,52 @@ fn a_waiting_run_looks_at_the_runners_again_after_a_rest_its_own_run_there_began
 
   assert_eq!(stand.run_over(&placement, WORDS, frees), (Some(0), 0));
   assert_eq!(went(&stand), [Some("machine-2".to_owned())]);
+}
+
+// What the sender tells of one command sent over the checkout's commit, a step to a word.
+fn told_of(stand: &Stand, runners: &RunnerPlacement) -> Vec<&'static str> {
+  let tree = trees(&stand.work, &stand.root).unwrap().remove(0);
+  let ask = CommitAsk {
+    checkout: stand.work.clone(),
+    placed: vec![(tree, git(&stand.work, &["rev-parse", "HEAD"]))],
+    since: None,
+    programs: Vec::new(),
+    mean: None,
+    whole: vec![WORDS.iter().map(|word| (*word).to_owned()).collect()],
+    split: None,
+  };
+  let steps = RefCell::new(Vec::new());
+  let came = runners.run_commits(&ask, &Race::default(), &|| false, &|step| {
+    steps.borrow_mut().push(match step {
+      RunnersStep::Trying => "trying",
+      RunnersStep::Sent(_) => "sent",
+      RunnersStep::Passed(PlaceReason::Resting { .. }) => "resting",
+      RunnersStep::Passed(_) => "passed",
+    });
+  });
+
+  assert!(came.is_none());
+  steps.into_inner()
+}
+
+#[test]
+fn the_sender_passes_a_resting_run_on_without_trying_it() {
+  let stand = stand(Ways::Ends(0));
+  let runners = stand.runners();
+
+  rest(&stand.root, &runners.hook, None, "full up", Duration::from_secs(600));
+
+  assert_eq!(told_of(&stand, &runners), ["resting"]);
+  assert_eq!(stand.hub.asked.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_run_sent_there_that_never_reaches_its_command_is_passed_on() {
+  let stand = stand(Ways::Preparing);
+  let runners = RunnerPlacement {
+    start_limit: Duration::from_millis(200),
+    ..stand.runners()
+  };
+
+  assert_eq!(told_of(&stand, &runners), ["trying", "sent", "passed"]);
 }

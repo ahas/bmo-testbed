@@ -426,3 +426,30 @@ fn a_set_takes_the_runners_as_named_and_by_default_only_where_this_machine_is_le
 
   assert_eq!(alone.combined_order().unwrap(), [Ordered::Here], "with no machine placed");
 }
+
+#[test]
+fn an_order_splits_around_the_runners_only_where_a_place_follows_them() {
+  let dir = tempfile::tempdir().unwrap();
+  let around = |order: &str| {
+    let text = format!("destination = \"stand\"\n{order}[runners]\n");
+    let order = read_settings(dir.path(), &text).unwrap().order().unwrap();
+
+    PlacementSettings::around_runners(&order).map(|(before, after)| (before.to_vec(), after.to_vec()))
+  };
+  let (stand, here) = (Ordered::Placed(0), Ordered::Here);
+
+  assert_eq!(
+    around("order = [\"runners\", \"stand\", \"local\"]\n"),
+    Some((vec![], vec![stand, here]))
+  );
+  assert_eq!(around("order = [\"stand\", \"runners\", \"local\"]\n"), Some((vec![stand], vec![here])));
+
+  for order in [
+    "order = [\"stand\", \"runners\"]\n",
+    "order = [\"runners\"]\n",
+    "order = [\"local\"]\n",
+    "",
+  ] {
+    assert_eq!(around(order), None, "{order}");
+  }
+}
