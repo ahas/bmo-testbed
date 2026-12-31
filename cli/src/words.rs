@@ -38,6 +38,10 @@ pub enum Verb {
   Runner(RunnerArgs),
   #[command(hide = true)]
   RunnerPackages(RunnerPackagesArgs),
+  #[command(hide = true)]
+  RunnerTools(RunnerToolsArgs),
+  #[command(hide = true)]
+  RunnerHolds(RunnerHoldsArgs),
   Step(StepArgs),
   CrateTests(CrateTestsArgs),
   Status(StatusArgs),
@@ -410,6 +414,29 @@ pub struct RunnerPackagesArgs {
   /// The distribution's command index.
   #[arg(long, value_name = "PATH")]
   pub index: PathBuf,
+  /// The repository's declaration as the pushed commit holds it.
+  #[arg(long, value_name = "PATH")]
+  pub declaration: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct RunnerToolsArgs {
+  /// The plan the pushed commit holds.
+  #[arg(long, value_name = "PATH")]
+  pub plan: PathBuf,
+  /// The repository's declaration as the pushed commit holds it.
+  #[arg(long, value_name = "PATH")]
+  pub declaration: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct RunnerHoldsArgs {
+  /// The distribution's command index.
+  #[arg(long, value_name = "PATH")]
+  pub index: PathBuf,
+  /// The distribution's package names, one a line.
+  #[arg(long, value_name = "PATH")]
+  pub packages: PathBuf,
 }
 
 #[derive(Debug, Args)]
@@ -1079,6 +1106,8 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     .mut_subcommand("placed", |verb| verb.override_help(usage(&said.placed)))
     .mut_subcommand("runner", |verb| verb.override_help(usage(&said.runner)))
     .mut_subcommand("runner-packages", |verb| verb.override_help(usage(&said.runner_packages)))
+    .mut_subcommand("runner-tools", |verb| verb.override_help(usage(&said.runner_tools)))
+    .mut_subcommand("runner-holds", |verb| verb.override_help(usage(&said.runner_holds)))
     .mut_subcommand("crate-tests", |verb| {
       ["record", "run", "share"]
         .iter()

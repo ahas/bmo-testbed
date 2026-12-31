@@ -54,6 +54,9 @@ pub(crate) enum Ways {
   Running,
 }
 
+/// The list a runner brings where the plan asks for one.
+pub(crate) const HOLDS: &str = r#"{"programs": ["sh"], "commands": [], "packages": ["mold"]}"#;
+
 /// The reason a runner that ran no command gives.
 pub(crate) const UNRUN_WHY: &str = "the reason it gave";
 
@@ -257,7 +260,13 @@ async fn archive(State(hub): State<Arc<Hub>>, Part(at): Part<usize>) -> Response
     "flaky": if at + 1 == jobs.len() { json!([["one_test", "crate/"]]) } else { json!([]) }});
   let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
 
-  for (name, text) in [("result.json", result.to_string()), ("output.log", "said there\n".to_owned())] {
+  let mut entries = vec![("result.json", result.to_string()), ("output.log", "said there\n".to_owned())];
+
+  if at == 0 && plan["holds"] == json!(true) {
+    entries.push(("holds.json", HOLDS.to_owned()));
+  }
+
+  for (name, text) in entries {
     zip.start_file(name, SimpleFileOptions::default()).unwrap();
     zip.write_all(text.as_bytes()).unwrap();
   }

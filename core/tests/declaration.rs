@@ -724,6 +724,42 @@ fn a_step_s_programs_are_read_and_a_name_the_path_cannot_find_is_refused() {
 }
 
 #[test]
+fn a_tool_a_rust_target_and_a_package_are_read_and_one_that_is_none_is_refused() {
+  let sha = "0f".repeat(32);
+  let tool = |url: &str, sha: &str, programs: &str| {
+    format!("[[test.tool]]\nurl = \"{url}\"\nsha256 = \"{sha}\"\nprograms = {{ {programs} }}\n")
+  };
+  let good = tool("https://example.org/a.tar.xz", &sha, "one = \"a/one\"");
+  let read = parse(&declared(&format!(
+    "[test]\nrust_targets = [\"x86_64-pc-windows-gnu\"]\npackages = [\"libwebkit2gtk-4.1-dev\", \"g++\"]\n{good}"
+  )))
+  .unwrap();
+
+  assert_eq!(read.test.tool[0].programs["one"], "a/one");
+  assert_eq!(read.test.rust_targets, ["x86_64-pc-windows-gnu"]);
+  assert_eq!(read.test.packages, ["libwebkit2gtk-4.1-dev", "g++"]);
+
+  for (key, broken) in [
+    ("test.tool", tool("file:///a.tar", &sha, "one = \"one\"")),
+    ("test.tool", tool("https://example.org/a", &sha[1..], "one = \"one\"")),
+    ("test.tool", tool("https://example.org/a", &sha.to_uppercase(), "one = \"one\"")),
+    ("test.tool", tool("https://example.org/a", &sha, "")),
+    ("test.tool", tool("https://example.org/a", &sha, "\"b/one\" = \"one\"")),
+    ("test.tool", tool("https://example.org/a", &sha, "\"..\" = \"one\"")),
+    ("test.tool", tool("https://example.org/a", &sha, "one = \"../one\"")),
+    ("test.tool", tool("https://example.org/a", &sha, "one = \"/bin/one\"")),
+    ("test.packages", "[test]\npackages = [\"-oAPT=a\"]\n".to_owned()),
+    ("test.packages", "[test]\npackages = [\"mold-\"]\n".to_owned()),
+    ("test.packages", "[test]\npackages = [\"a b\"]\n".to_owned()),
+    ("test.rust_targets", "[test]\nrust_targets = [\"--toolchain\"]\n".to_owned()),
+  ] {
+    let refusal = refused(&declared(&broken));
+
+    assert!(refusal.contains(key), "{broken}: {refusal}");
+  }
+}
+
+#[test]
 fn a_test_program_the_path_cannot_find_is_refused() {
   let refusal = refused(&declared("[test]\nprograms = [\"bin/litellm\"]\n"));
 

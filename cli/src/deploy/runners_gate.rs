@@ -29,7 +29,7 @@ use bmo_testbed_deploy::expansion::{committed_head, outside_roots_ahead};
 use bmo_testbed_deploy::run::run_quiet;
 use bmo_testbed_record::Record;
 
-use super::{gate_programs, logged_reason, suite_reason};
+use super::{gate_commands, gate_programs, logged_reason, suite_reason};
 use crate::kept_here;
 use crate::placement::runners::{
   CommitAsk, JobResult, RunnerPlacement, mean_seconds, needed_programs, placed_trees,
@@ -348,11 +348,14 @@ impl Job {
       declaration: self.declaration.clone(),
     };
 
+    let commands = gate_commands(&repo, self.since.as_deref());
+    let asked = gate_programs(&repo, self.since.as_deref());
+
     Ok(CommitAsk {
       checkout: self.root.clone(),
       placed,
       since: self.since.clone(),
-      programs: needed_programs(&repo, &gate_programs(&repo, self.since.as_deref())),
+      programs: needed_programs(&repo, &asked, &commands, true),
       mean: self.mean_suite(),
       whole: vec![words(&["check", "static", "--deploying", "--json"])],
       split: self.suite.then(|| words(&["suite", "--again", "--json"])),

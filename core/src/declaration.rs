@@ -4,7 +4,7 @@
 //! file is read; with no file, or outside any checkout, every default stands.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -41,6 +41,11 @@ impl std::error::Error for Refusal {}
 fn empty<T: DeserializeOwned>() -> T {
   toml::from_str("")
     .unwrap_or_else(|error| panic!("an empty table of the declaration does not read: {error}"))
+}
+
+// Whether a program's name is none the `PATH` could find.
+fn unnamed(name: &&String) -> bool {
+  name.is_empty() || name.contains(|one: char| one == '/' || one.is_whitespace())
 }
 
 fn yes() -> bool {
@@ -151,6 +156,15 @@ pub struct Test {
   /// The programs, by the names the PATH finds them by, its tests run that no setup line names.
   #[serde(default)]
   pub programs: Vec<String>,
+  /// The programs no distribution package gives, each set taken from a release archive on a runner.
+  #[serde(default)]
+  pub tool: Vec<Tool>,
+  /// The Rust targets its tests build for beside the machine's own.
+  #[serde(default)]
+  pub rust_targets: Vec<String>,
+  /// The distribution packages its tests need that no program of theirs names, such as a library to build against.
+  #[serde(default)]
+  pub packages: Vec<String>,
   /// The test database, where the repository's tests use PostgreSQL.
   pub database: Option<Database>,
   /// The test files that read paths beyond their imports, each set with the paths it reads.
@@ -201,6 +215,17 @@ impl Default for Test {
   fn default() -> Self {
     empty()
   }
+}
+
+/// `[[test.tool]]`: a release archive holding programs no distribution package gives.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Tool {
+  pub url: String,
+  /// The archive's SHA-256, which pins its version and is checked before it is unpacked.
+  pub sha256: String,
+  /// Each program's name, and its path in the archive.
+  pub programs: BTreeMap<String, String>,
 }
 
 /// `[test.database]`: the test database.
@@ -837,6 +862,60 @@ impl Declaration {
     None
   }
 
+  // The first of `[test]`'s tools, Rust targets and packages that reads as none, and what it asks for. Each is
+  // handed to a command as an argument, so none may open as an option does.
+  fn broken_need(&self) -> Option<(&'static str, String)> {
+    let why = &DECLARATION.refusal.why;
+    let lower = |one: char| one.is_ascii_lowercase() || one.is_ascii_digit();
+
+    for tool in &self.test.tool {
+      let said = |words: &str, value: &str| Some(("test.tool", fill_marks(words, &[("value", value)])));
+
+      if !(tool.url.starts_with("https://") || tool.url.starts_with("http://")) {
+        return said(&why.bad_tool_url, &tool.url);
+      }
+
+      if tool.sha256.len() != 64 || !tool.sha256.chars().all(|one| matches!(one, '0'..='9' | 'a'..='f')) {
+        return said(&why.bad_tool_sha256, &tool.sha256);
+      }
+
+      if tool.programs.is_empty() {
+        return said(&why.no_tool_programs, &tool.url);
+      }
+
+      for (name, path) in &tool.programs {
+        if unnamed(&name) || name.starts_with(['-', '.']) {
+          return said(&why.bad_tool_program, name);
+        }
+
+        let inside = Path::new(path).components().all(|part| matches!(part, Component::Normal(_)));
+
+        if path.is_empty() || !inside {
+          return said(&why.bad_tool_path, path);
+        }
+      }
+    }
+
+    // A trailing `-` would have `apt-get install` remove the package.
+    let package = |name: &str| {
+      name.starts_with(lower)
+        && !name.ends_with('-')
+        && name.chars().all(|one| lower(one) || "+-.".contains(one))
+    };
+    let target =
+      |name: &str| name.starts_with(lower) && name.chars().all(|one| lower(one) || "_-.".contains(one));
+
+    if let Some(name) = self.test.packages.iter().find(|name| !package(name)) {
+      return Some(("test.packages", fill_marks(&why.bad_package, &[("value", name)])));
+    }
+
+    if let Some(name) = self.test.rust_targets.iter().find(|name| !target(name)) {
+      return Some(("test.rust_targets", fill_marks(&why.bad_rust_target, &[("value", name)])));
+    }
+
+    None
+  }
+
   // The first key that breaks what the keys ask of each other, and what it asks for.
   fn broken_key(&self) -> Option<(&'static str, String)> {
     let why = &DECLARATION.refusal.why;
@@ -878,8 +957,9 @@ impl Declaration {
       return Some(("check.format_toolchain", fill_marks(&why.bad_toolchain, &[("name", toolchain)])));
     }
 
-    let unnamed =
-      |name: &&String| name.is_empty() || name.contains(|one: char| one == '/' || one.is_whitespace());
+    if let Some(broken) = self.broken_need() {
+      return Some(broken);
+    }
 
     if let Some(name) = self.test.programs.iter().find(unnamed) {
       return Some(("test.programs", fill_marks(&why.bad_test_program, &[("name", name)])));

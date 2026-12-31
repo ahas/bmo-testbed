@@ -248,6 +248,15 @@ fn gate_programs(repo: &Repository, since: Option<&str>) -> Vec<String> {
   programs.into_iter().collect()
 }
 
+// The words of the gate's static check's steps, for the programs they run.
+fn gate_commands(repo: &Repository, since: Option<&str>) -> Vec<Vec<String>> {
+  check_steps(repo, since)
+    .into_iter()
+    .filter(|step| step.left_out.is_none())
+    .map(|step| step.command)
+    .collect()
+}
+
 /// One placed machine's part of a deployment's gate (docs/deploy.md, 「Where a deployment runs」): the commit
 /// benched there with the checkout's outside trees, in the repository's own deployment bench, the static check
 /// and the suite run there as that machine's own verbs, the suite left out where that machine's record holds a

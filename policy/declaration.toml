@@ -68,6 +68,14 @@ bad_toolchain = "a format toolchain is one name rustup knows, without a leading 
 # {id} is the step and {name} what it names among its programs.
 bad_test_program = "`[test] programs` names \"{name}\", and a program is one name the PATH finds, with no slash and no space"
 bad_program = "the step {id} names the program \"{name}\", and a program is one name the PATH finds, with no slash and no space"
+# {value} is what the key holds.
+bad_tool_url = "`[[test.tool]] url` is an http or https address, and \"{value}\" is none"
+bad_tool_sha256 = "`[[test.tool]] sha256` is 64 lowercase hex digits, and \"{value}\" is not"
+no_tool_programs = "`[[test.tool]] programs` of {value} names no program"
+bad_tool_program = "`[[test.tool]] programs` names \"{value}\", and a program is one name the PATH finds"
+bad_tool_path = "`[[test.tool]] programs` gives the path \"{value}\", and it is a path inside the archive, with no `..`"
+bad_package = "`[test] packages` names \"{value}\", which is no distribution package's name"
+bad_rust_target = "`[test] rust_targets` names \"{value}\", which is no Rust target's name"
 # {id} is the id two steps share.
 duplicate_step = "two steps are named {id}"
 duplicate_rule = "two rules are named {id}"

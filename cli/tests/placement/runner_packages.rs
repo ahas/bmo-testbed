@@ -1,4 +1,4 @@
-//! The packages a runner installs for a plan's programs (docs/boundary.md, 「`runner-packages`」).
+//! The packages a runner installs for a plan's programs and a declaration's list (docs/boundary.md, 「`runner-packages`」).
 
 use bmo_testbed_cli::runner::{Plan, PlanTestbed, PlanTools};
 
@@ -21,6 +21,8 @@ name: stand-twice
 version: 1
 commands: stand-twice
 ";
+
+const DECLARED: &str = "testbed = 0\n[test]\npackages = [\"stand-twice\", \"libstand-dev\"]\n";
 
 #[test]
 fn a_runner_installs_the_listed_packages_of_the_programs_it_lacks_and_nothing_else() {
@@ -50,16 +52,27 @@ fn a_runner_installs_the_listed_packages_of_the_programs_it_lacks_and_nothing_el
     programs: programs.map(str::to_owned).to_vec(),
     jobs: Vec::new(),
     keep: Vec::new(),
+    holds: false,
   };
 
   std::fs::write(dir.path().join("plan.json"), serde_json::to_string(&plan).unwrap()).unwrap();
   std::fs::write(dir.path().join("index"), INDEX).unwrap();
+  std::fs::write(dir.path().join("testbed.toml"), DECLARED).unwrap();
 
   let done = ran(&mut testbed(
     dir.path(),
     &dir.path().join("data"),
-    &["runner-packages", "--plan", "plan.json", "--index", "index"],
+    &[
+      "runner-packages",
+      "--plan",
+      "plan.json",
+      "--index",
+      "index",
+      "--declaration",
+      "testbed.toml",
+    ],
   ));
+  let listed = "stand-utils\nstand-twice\nlibstand-dev\n";
 
-  assert_eq!((done.code, done.out.as_str()), (0, "stand-utils\nstand-twice\n"), "{}", done.err);
+  assert_eq!((done.code, done.out.as_str()), (0, listed), "{}", done.err);
 }

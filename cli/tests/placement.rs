@@ -19,6 +19,7 @@ mod outage;
 mod placed_verb;
 mod release;
 mod runner_packages;
+mod runner_tools;
 mod runner_verb;
 mod runners_binary;
 mod runners_clean;

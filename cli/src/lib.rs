@@ -36,7 +36,9 @@ pub mod placement;
 pub mod recorded;
 mod removed_names;
 pub mod runner;
+pub mod runner_holds;
 mod runner_packages;
+mod runner_tools;
 pub mod runs;
 pub mod said;
 mod seen_outside;
@@ -733,6 +735,8 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
     Verb::Placed(args) => placed(args),
     Verb::Runner(args) => runner::runner(&args),
     Verb::RunnerPackages(args) => runner_packages::runner_packages(&args),
+    Verb::RunnerTools(args) => runner_tools::runner_tools(&args),
+    Verb::RunnerHolds(args) => runner_holds::runner_holds(&args),
     Verb::Step(args) => step::step(args),
     Verb::CrateTests(args) => match args.word {
       CrateTestsWord::Record {

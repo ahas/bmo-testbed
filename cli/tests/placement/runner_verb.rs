@@ -65,6 +65,7 @@ fn job_declaring(dir: &Path, declared: &str, script: &str, programs: &[&str]) ->
       dir: None,
     }],
     keep: Vec::new(),
+    holds: false,
   };
   let home = dir.join("home");
 

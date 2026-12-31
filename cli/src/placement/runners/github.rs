@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::runner::{JobResult, OUTPUT_NAME, RESULT_NAME};
+use crate::runner_holds::HOLDS_NAME;
 
 /// A repository on github.com.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -325,8 +326,12 @@ impl Github {
     every(listed.artifacts, listed.total_count)
   }
 
-  /// What a job came to and what it said, out of its artifact.
-  pub async fn result(&self, slug: &Slug, artifact: u64) -> Result<(JobResult, String), Fault> {
+  /// What a job came to, what it said and the list it brought where it brought one, out of its artifact.
+  pub async fn result(
+    &self,
+    slug: &Slug,
+    artifact: u64,
+  ) -> Result<(JobResult, String, Option<Vec<u8>>), Fault> {
     let path = format!("/repos/{slug}/actions/artifacts/{artifact}/zip");
     let archive = whole(succeeded(self.sent(Method::GET, &path, None).await?)?).await?;
     let mut archive =
@@ -351,8 +356,10 @@ impl Github {
     let result = serde_json::from_slice(&entry(RESULT_NAME)?)
       .map_err(|why| Fault::Unwhole(format!("{RESULT_NAME}: {why}")))?;
     let output = String::from_utf8_lossy(&entry(OUTPUT_NAME)?).into_owned();
+    // The list is an extra: a run stands whether or not it came.
+    let list = entry(HOLDS_NAME).ok();
 
-    Ok((result, output))
+    Ok((result, output, list))
   }
 
   pub async fn remove_artifact(&self, slug: &Slug, artifact: u64) -> Result<(), Fault> {

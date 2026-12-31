@@ -23,6 +23,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::runtime::Runtime;
 
+use super::holds;
 use super::left::cleared;
 use super::plan::{Tree, mean_seconds, names_a_path, needed_programs, shares, splits, tools, trees};
 use super::{
@@ -491,6 +492,11 @@ impl RunnerPlacement {
     let seats = Seats::take(&self.data_root, self.concurrent, wanted).ok_or(Unsent::Full)?;
     let trees = trees(&checkout, &self.home)?;
     let Some(ready) = self.ready(race, runtime, &checkout, trees)? else { return Ok(None) };
+    let repo = Repository::read(&checkout).map_err(|refusal| Unsent::Held(refusal.0))?;
+    let programs = needed_programs(&repo, ask.programs, std::slice::from_ref(&words), false);
+
+    self.all_held(&repo, &programs)?;
+
     let snapshots = ready
       .trees
       .iter()
@@ -514,12 +520,23 @@ impl RunnerPlacement {
         dir: within.clone(),
       })
       .collect();
-    let repo = Repository::read(&checkout).map_err(|refusal| Unsent::Held(refusal.0))?;
-    let programs = needed_programs(&repo, ask.programs);
     let sent =
       self.pushed(race, &ready, snapshots, jobs, &programs, mean_seconds(&past), seats, Some(ask.env))?;
 
     Ok(sent.map(|sent| (ready.github, sent)))
+  }
+
+  // Refuses a run needing what no runner has or can be given, which would fail there.
+  fn all_held(&self, repo: &Repository, programs: &[String]) -> Result<(), Unsent> {
+    let lacking = holds::lacking(&self.data_root, &repo.declaration.test, programs);
+
+    if lacking.is_empty() {
+      return Ok(());
+    }
+
+    let names = lacking.join(", ");
+
+    Err(Unsent::Held(fill_marks(&RUNNERS.words.lacks_needed, &[("names", &names)])))
   }
 
   // What a push of `trees` stands on, the testbed's binary among it; none where the run does not go.
@@ -631,6 +648,7 @@ impl RunnerPlacement {
         bun: ready.tools.bun.clone(),
       },
       programs: programs.to_vec(),
+      holds: holds::wanted(&self.data_root),
       jobs,
       keep: Vec::new(),
     };
@@ -772,6 +790,7 @@ fn binary_plan(repositories: &[Tree], testbed: PlanTestbed, tools: PlanTools) ->
     cache: String::new(),
     tools,
     programs: Vec::new(),
+    holds: false,
     jobs: Vec::new(),
     keep: Vec::new(),
   })
@@ -1146,6 +1165,9 @@ impl RunnerPlacement {
     let Some(ready) = self.ready(race, runtime, &ask.checkout, trees)? else {
       return Ok(None);
     };
+    let repo = Repository::read(&ask.checkout).map_err(|refusal| Unsent::Held(refusal.0))?;
+
+    self.all_held(&repo, &ask.programs)?;
     let snapshots = ask
       .placed
       .iter()
@@ -1324,7 +1346,13 @@ impl RunnerPlacement {
 
         return Err(Lost::Rest(Some(sent.slug.clone()), why, RUNNERS.send.rest_seconds));
       };
-      let (result, said) = github.result(&sent.slug, artifact.id).await?;
+      let (result, said, list) = github.result(&sent.slug, artifact.id).await?;
+
+      if sent.plan.holds
+        && let Some(list) = list
+      {
+        holds::keep(&self.data_root, &list);
+      }
 
       if result.lacks_program {
         let why = self.unrun(sent, run, index, &result, &said, &RUNNERS.words.lacking);

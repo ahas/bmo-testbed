@@ -1,5 +1,6 @@
 //! The `runner-packages` verb (docs/boundary.md, 「`runner-packages`」): the distribution packages giving the
-//! programs of a plan a runner lacks, read off the distribution's command index.
+//! programs of a plan a runner lacks, read off the distribution's command index, and those the repository
+//! names.
 
 use std::path::Path;
 
@@ -9,7 +10,7 @@ use bmo_testbed_core::verb::REFUSED_EXIT_CODE;
 use bmo_testbed_suite::crates::missing_programs;
 use deb822_fast::Deb822;
 
-use crate::runner::read_plan;
+use crate::runner::{read_declaration, read_plan};
 use crate::words::RunnerPackagesArgs;
 
 /// `runner-packages`: the packages one a line; 2 where the plan or the index does not read.
@@ -30,14 +31,29 @@ pub(crate) fn runner_packages(args: &RunnerPackagesArgs) -> u8 {
     }
   };
 
-  for package in packages(&missing_programs(&plan.programs), &index) {
+  let declared = match read_declaration(&args.declaration) {
+    Ok(declaration) => declaration.test.packages,
+    Err(why) => {
+      eprintln!("{why}");
+      return REFUSED_EXIT_CODE;
+    }
+  };
+  let mut packages = packages(&missing_programs(&plan.programs), &index);
+
+  for package in &declared {
+    if !packages.contains(&package.as_str()) {
+      packages.push(package);
+    }
+  }
+
+  for package in packages {
     println!("{package}");
   }
 
   0
 }
 
-fn read_index(path: &Path) -> Result<Deb822, String> {
+pub(crate) fn read_index(path: &Path) -> Result<Deb822, String> {
   let text = std::fs::read_to_string(path).map_err(|why| why.to_string())?;
 
   text.parse().map_err(|why: deb822_fast::Error| why.to_string())

@@ -44,6 +44,20 @@
 | `setup` | list of commands | `[]` | Run in order to set up a fresh tree: a checkout the change check finds not ready (`docs/checks.md`, 「The checkout's setup」), which a setup must leave changed only where git ignores, the build tree at the commit a deployment's gate reads, by the steps that commit declares, a release adopted from a deploy tree that was still a directory, the daily whole run's tree and the nightly round's run in it, a bench copy on another machine. In a checkout, a bench and the daily whole run's tree the testbed installs each project's locked packages itself ahead of these (`docs/checks.md`, 「The checkout's setup」), so they are not declared for those; a deployment's build tree and an adopted release get these commands alone. No other release runs them (`docs/deploy.md`, 「The releases」). Whatever else the suite needs in a fresh tree beyond its tracked files and sibling trees, such as a built output its tests read that a project's own check would ready, is made here: the nightly round runs the suite with no static check before it, so a test never relies on a check step having run (`docs/suite.md`, 「The nightly round」) |
 | `programs` | list of names | `[]` | The programs, by the names the `PATH` finds them by, the tests run that no setup line names, each a command's name, never a package's; a run on GitHub Actions' runners needs them there and installs the distribution packages giving them, and a repository naming one the distribution's index lists in no package rests from the runners for a day (`docs/boundary.md`, 「GitHub Actions' runners」) |
 | `sibling_trees` | list of paths | `[]` | The trees outside the repository its tests read by a path no manifest names, such as a file a test opens in a neighbouring checkout, each a path from the repository's root. A bench on a placed machine lays each beside it as it lays a tree the workspace reads by a path (`docs/boundary.md`, 「The placed machine」); the daily whole run's tree, which the nightly round's run stands in too, lays each beside it at the same path, as a link into that repository's committed tree, at its main head in the daily whole run (`docs/suite.md`, 「The daily whole run」) and at the head the round read in the nightly round (`docs/suite.md`, 「The nightly round」); a run in a checkout reads them where they stand |
+| `packages` | list of names | `[]` | Distribution packages the tests need that no program of theirs names, such as a library to build against; a run on GitHub Actions' runners installs them |
+| `rust_targets` | list of names | `[]` | Rust targets the tests build for beside the machine's own, which a run on GitHub Actions' runners adds |
+
+### `[[test.tool]]`: programs no distribution package gives
+
+One table for each release archive. A run on GitHub Actions' runners downloads it, unpacks it only where its
+hash is the one named, and links each program into `~/.local/bin` (`docs/boundary.md`, 「`runner-tools`」). A
+program named here needs no entry in `programs`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `url` | http or https address | required | The archive, one the system's `tar` unpacks |
+| `sha256` | 64 lowercase hex digits | required | The archive's SHA-256 |
+| `programs` | table of name to path | required | Each program's name, and its path in the archive |
 
 ### `[test.database]`: the test database
 

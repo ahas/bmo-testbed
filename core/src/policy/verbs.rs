@@ -20,6 +20,8 @@ pub struct UsageWords {
   pub run: String,
   pub runner: String,
   pub runner_packages: String,
+  pub runner_tools: String,
+  pub runner_holds: String,
   pub status: String,
   pub runs: String,
   pub close_line: String,

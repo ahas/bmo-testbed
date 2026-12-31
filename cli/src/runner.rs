@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::declaration::Declaration;
 use bmo_testbed_core::missing::missing_lines;
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::runners::RUNNERS;
@@ -42,6 +43,9 @@ pub struct Plan {
   /// Programs a job needs on the runner.
   #[serde(default)]
   pub programs: Vec<String>,
+  /// Whether the first job brings back the list of what a runner has or can install.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub holds: bool,
   pub jobs: Vec<PlanJob>,
   /// Release tags a build of the testbed's binary leaves standing.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -242,6 +246,16 @@ pub(crate) fn read_plan(path: &Path) -> Result<Plan, String> {
   let text = std::fs::read_to_string(path).map_err(|why| why.to_string())?;
 
   serde_json::from_str(&text).map_err(|why| why.to_string())
+}
+
+/// The repository's declaration as the pushed commit carries it; a commit without the file takes every
+/// default.
+pub(crate) fn read_declaration(path: &Path) -> Result<Declaration, String> {
+  match std::fs::read_to_string(path) {
+    Ok(text) => Declaration::parse(&path.display().to_string(), &text).map_err(|refusal| refusal.0),
+    Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(Declaration::default()),
+    Err(why) => Err(format!("{}: {why}", path.display())),
+  }
 }
 
 fn stays_inside(at: &str) -> bool {

@@ -147,7 +147,7 @@ async fn an_artifact_is_a_result_only_whole() {
   .await;
   let github = github(&api);
   let slug = Slug::of(PUBLIC).unwrap();
-  let (result, output) = github.result(&slug, 1).await.unwrap();
+  let (result, output, _) = github.result(&slug, 1).await.unwrap();
 
   assert_eq!((result.code, output.as_str()), (Some(3), "said\n"));
 

@@ -40,6 +40,10 @@ binary_seconds = 2700
 release_look_seconds = 60
 # A push's record older than this is dropped; its artifacts are kept no longer there.
 record_seconds = 86400
+# The longest one tool's archive is downloaded for, and how old the list of what a runner holds may grow
+# before a run is asked for a new one.
+tool_seconds = 600
+holds_seconds = 86400
 cancel_looks = 6
 # The most characters of a runner's reason a rest and its line carry; the log keeps it whole.
 why_characters = 300
@@ -125,6 +129,14 @@ failed_there = "failed on GitHub Actions' runners with exit {code}: {url}"
 step_there = "{failed} (on GitHub Actions' runners: {url})"
 rested = "the runners rest until {until}: {why}"
 lacking = "a runner lacks a program the run needs"
+lacks_needed = "a runner neither has nor can install {names}"
+unread_holds = "runner-holds: {path} does not read: {why}"
+unfetched = "the tool {url} was not downloaded: {why}"
+other_hash = "the tool {url} has the SHA-256 {found}, not the {named} named"
+not_unpacked = "the tool {url} was not unpacked: {why}"
+not_inside = "the tool {url} holds no file {path}"
+unlinked = "the program {program} was not linked: {why}"
+no_targets = "the Rust targets were not added: {why}"
 slow_start = "the jobs did not start within {seconds} seconds"
 overdue = "the run did not end within {seconds} seconds"
 unpushed_since = "--since {rev} names a commit GitHub's main does not hold"

@@ -86,6 +86,23 @@ jobs:
           curl -fsSL --retry 3 "$(jq -r .testbed.release plan.json)" -o "$HOME/.local/bin/bmo-testbed"
           chmod +x "$HOME/.local/bin/bmo-testbed"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # What the runner has or can install, listed before the repository's own tools join it.
+      - name: holds
+        if: matrix.job == 0
+        continue-on-error: true
+        run: |
+          [ "$(jq -r '.holds // false' plan.json)" = true ] || exit 0
+          set -o pipefail
+          index="$(mktemp)"
+          packages="$(mktemp)"
+          list="$(mktemp)"
+          apt-get indextargets --format '$(FILENAME)' 'Created-By: CNF' | xargs -r /usr/lib/apt/apt-helper cat-file > "$index"
+          apt-cache pkgnames > "$packages"
+          bmo-testbed runner-holds --index "$index" --packages "$packages" > "$list"
+          mkdir -p out
+          mv "$list" out/holds.json
+      - name: tools
+        run: bmo-testbed runner-tools --plan plan.json --declaration testbed.toml
       - name: uv
         if: contains(fromJSON(steps.plan.outputs.programs), 'uv')
         run: |
@@ -99,7 +116,7 @@ jobs:
           index="$(mktemp)"
           packages="$(mktemp)"
           apt-get indextargets --format '$(FILENAME)' 'Created-By: CNF' | xargs -r /usr/lib/apt/apt-helper cat-file > "$index"
-          bmo-testbed runner-packages --plan plan.json --index "$index" > "$packages"
+          bmo-testbed runner-packages --plan plan.json --index "$index" --declaration testbed.toml > "$packages"
           if [ -s "$packages" ]; then
             xargs -a "$packages" sudo apt-get install -qq -y --no-install-recommends --
           fi

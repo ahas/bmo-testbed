@@ -12,11 +12,12 @@ use bmo_testbed_core::turn_runs::TurnRun;
 use bmo_testbed_core::verb::BINARY;
 use bmo_testbed_deploy::expansion::{Reach, normalize, outside_trees};
 use bmo_testbed_suite::setup::setup_lines;
+use bmo_testbed_suite::workspace::own_projects;
 
 use super::{PlanTools, git_line};
 use crate::placement::laid;
 use crate::placement::named_paths::{bound, spellings};
-use crate::shell::{basename, expanded, program_of, split};
+use crate::shell::{basename, expanded, program_of, script_of, split};
 
 /// Whether the words name an absolute path of this machine, the checkout's own among them: the runners are
 /// handed the words as they stand, so none such may go.
@@ -27,17 +28,7 @@ pub fn names_a_path(words: &[String], top: &Path, home: &Path) -> bool {
 /// Whether the words split into shares: the testbed's own `cargo test` and `suite`, wrapped or not, since
 /// they alone read the share they are handed.
 pub fn splits(words: &[String]) -> bool {
-  let mut words = words;
-
-  while let [first, verb, rest @ ..] = words {
-    if first != BINARY || !["step", "run"].contains(&verb.as_str()) {
-      break;
-    }
-
-    let Some(at) = rest.iter().position(|word| word == "--") else { return false };
-
-    words = &rest[at + 1..];
-  }
+  let Some(words) = unwrapped(words) else { return false };
 
   match words {
     [first, verb, ..] if first == BINARY && verb == "suite" => true,
@@ -50,6 +41,21 @@ pub fn splits(words: &[String]) -> bool {
     }
     _ => false,
   }
+}
+
+// The words past the testbed's `run` and `step` wrapping them; none where one hands no command.
+fn unwrapped(mut words: &[String]) -> Option<&[String]> {
+  while let [first, verb, rest @ ..] = words {
+    if first != BINARY || !["step", "run"].contains(&verb.as_str()) {
+      break;
+    }
+
+    let at = rest.iter().position(|word| word == "--")?;
+
+    words = &rest[at + 1..];
+  }
+
+  Some(words)
 }
 
 /// How many shares a split run is given by the mean time of its past runs.
@@ -237,28 +243,117 @@ fn origin_of(top: &Path) -> Result<String, String> {
   git_line(from, &["config", "--get", "remote.origin.url"])
 }
 
-/// The programs a runner needs for the repository beside those of `asked`: the ones its setup lines run and
-/// the ones its declaration names for its tests.
-pub fn needed_programs(repo: &Repository, asked: &[String]) -> Vec<String> {
-  let mut programs: BTreeSet<String> =
-    asked.iter().chain(&repo.declaration.test.programs).cloned().collect();
+/// The programs a runner needs for the repository beside those of `asked`: those its declaration names for its
+/// tests or gives with a tool, and those its setup lines and `commands` run. Where a command runs the suite, or
+/// a deployment's `gate` asks, the projects' check scripts are read too.
+pub fn needed_programs(
+  repo: &Repository,
+  asked: &[String],
+  commands: &[Vec<String>],
+  gate: bool,
+) -> Vec<String> {
+  let test = &repo.declaration.test;
+  let given = test.tool.iter().flat_map(|tool| tool.programs.keys());
+  let mut programs: BTreeSet<String> = asked.iter().chain(&test.programs).chain(given).cloned().collect();
+  let mut run = Ran {
+    programs: BTreeSet::new(),
+    suite: gate,
+  };
 
   for line in setup_lines(repo) {
-    let run = split(&line).commands.into_iter().filter_map(|command| {
+    run.line(&line);
+  }
+
+  for words in commands {
+    run.words(words);
+  }
+
+  let projects = own_projects(repo);
+
+  if run.suite {
+    for project in &projects {
+      if let Some(script) = check_script(repo, &project.dir) {
+        run.line(&script);
+      }
+    }
+  }
+
+  // A project's own package gives a program by its name in its scripts, which no runner has to.
+  let folders: Vec<PathBuf> = std::iter::once(repo.root.clone())
+    .chain(projects.iter().map(|project| repo.root.join(&project.dir)))
+    .collect();
+  let packaged =
+    |program: &str| folders.iter().any(|folder| folder.join("node_modules/.bin").join(program).exists());
+
+  programs.extend(
+    run
+      .programs
+      .into_iter()
+      .filter(|program| !packaged(program) && installed(&repo.root, program)),
+  );
+  programs.into_iter().collect()
+}
+
+fn check_script(repo: &Repository, project: &str) -> Option<String> {
+  let manifest = std::fs::read_to_string(repo.root.join(project).join("package.json")).ok()?;
+  let manifest: serde_json::Value = serde_json::from_str(&manifest).ok()?;
+
+  manifest["scripts"][&repo.declaration.projects.check_script].as_str().map(str::to_owned)
+}
+
+// What command lines and words run by name, and whether one of them is the testbed's suite.
+struct Ran {
+  programs: BTreeSet<String>,
+  suite: bool,
+}
+
+impl Ran {
+  fn line(&mut self, line: &str) {
+    for command in split(line).commands {
       let words: Vec<String> =
         command.words.iter().flat_map(|word| expanded(word, &HashMap::new())).collect();
 
-      let program = program_of(&words)?.program;
-
-      // A program a line names by a path is the checkout's own.
-      words.iter().find(|word| basename(word) == program).filter(|word| !word.contains('/'))?;
-      Some(program)
-    });
-
-    programs.extend(run.filter(|program| installed(&repo.root, program)));
+      self.words(&words);
+    }
   }
 
-  programs.into_iter().collect()
+  fn words(&mut self, words: &[String]) {
+    let Some(words) = unwrapped(words) else { return };
+    let Some(run) = program_of(words) else { return };
+
+    if let Some(script) = script_of(&run) {
+      self.line(&script);
+      return;
+    }
+
+    if run.program == BINARY {
+      match run.args.split_first() {
+        Some((verb, _)) if verb == "suite" => self.suite = true,
+        Some((verb, rest)) if verb == "cargo" => self.cargo(rest),
+        _ => {}
+      }
+
+      return;
+    }
+
+    // A program a line names by a path is the checkout's own.
+    let named = words.iter().find(|word| basename(word) == run.program);
+
+    if named.is_some_and(|word| !word.contains('/')) {
+      if run.program == "cargo" {
+        self.cargo(&run.args);
+      }
+
+      self.programs.insert(run.program);
+    }
+  }
+
+  // Cargo runs a plugin as a program of its own.
+  fn cargo(&mut self, args: &[String]) {
+    let verb = args.iter().find(|word| !word.starts_with(['-', '+']));
+
+    self.programs.extend(verb.map(|verb| format!("cargo-{verb}")));
+  }
 }
 
 // Whether this machine's shell finds the name as a program of its own: a word of the shell's own, `cd` or

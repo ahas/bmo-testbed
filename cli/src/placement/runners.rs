@@ -6,6 +6,7 @@ mod binary;
 mod clean;
 mod code;
 mod github;
+mod holds;
 mod left;
 mod outage;
 mod plan;

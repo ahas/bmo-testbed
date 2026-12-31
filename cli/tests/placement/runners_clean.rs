@@ -405,8 +405,13 @@ fn a_run_starts_with_the_cleared_plan_on_the_bench_branch() {
   let screen = Screen::reading(None).unwrap();
 
   std::fs::write(work.join("open.txt"), "open\n").unwrap();
+  std::fs::write(work.join("testbed.toml"), "testbed = 0\n").unwrap();
 
   let made = snapshot(&work, &to).unwrap();
+
+  // The declaration carried is the cleared commit's, never the working tree's.
+  std::fs::write(work.join("testbed.toml"), "testbed = 0\nname = \"later\"\n").unwrap();
+
   let parent = made.commit.clone();
   let cleared = screen.clear(made, &[], Some("{\"jobs\":[]}"), &[]).unwrap();
 
@@ -419,8 +424,9 @@ fn a_run_starts_with_the_cleared_plan_on_the_bench_branch() {
 
   assert_eq!(
     git(&remote, &["ls-tree", "-r", "--name-only", "bmo-bench"]),
-    ".github/workflows/bench.yml\nplan.json"
+    ".github/workflows/bench.yml\nplan.json\ntestbed.toml"
   );
+  assert_eq!(git(&remote, &["show", "bmo-bench:testbed.toml"]), "testbed = 0");
   assert_eq!(git(&remote, &["show", "bmo-bench:plan.json"]), "{\"jobs\":[]}");
 }
 

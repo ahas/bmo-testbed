@@ -166,8 +166,10 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   usage list: nothing on a person's machine runs it.
 - **The plan** is JSON: `testbed` (`commit`, `release`), `repositories` (each `url`, `commit` and `at`, a
   folder under `~/bench`), `main` (the `at` the commands run in), `cache_key`, `tools` (`rust`, `bun`),
-  `programs` and `jobs` (each `command`, and optionally `share` and `dir`), and optionally `keep`, release tags a
-  build of the testbed's binary leaves standing.
+  `programs` and `jobs` (each `command`, and optionally `share` and `dir`), optionally `holds`, true where the
+  first job brings the list `runner-holds` makes, and optionally `keep`, release tags a build of the testbed's
+  binary leaves standing.
+- The pushed commit holds the main repository's `testbed.toml` beside the plan, as the commit under test has it.
 - Every repository is placed under `~/bench` at its commit with its whole history and `origin/main`, and
   the job's command runs through `placed --setup`, with the share as `BMO_TESTBED_SHARE`, one seat of the
   wide lane, and without the workflow's tokens, its command files and the variables that mark a CI run.
@@ -176,7 +178,9 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   `tools`, `prepare_seconds`, `run_seconds`, `lowest_free_bytes` and `lacks_program`.
 - Where the plan's `programs` name `uv`, the workflow first unpacks a release of it into `~/.local/bin`, taken
   only where its hash is the one the workflow pins.
-- Before the job, the workflow installs the packages `runner-packages` names.
+- Before the job, the workflow lists what the runner holds where the plan asks (`runner-holds`, into
+  `<folder>/holds.json`), sets up what the repository names (`runner-tools`) and installs the packages
+  `runner-packages` names. A list that could not be made fails nothing.
 - Ends with the command's code; 75 where the runner could not run it, `ran` false and `why` saying so: a
   program of the plan missing, too little disk, a repository that could not be placed, or a setup that
   failed. Where the command's run ends 75 and names no missing program, `why` is the last line of the
@@ -186,7 +190,7 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
 ### `runner-packages`
 
 ```
-bmo-testbed runner-packages --plan <file> --index <file>
+bmo-testbed runner-packages --plan <file> --index <file> --declaration <file>
 ```
 
 - Run by the workflow before `runner`, on the runner. Hidden from the usage list.
@@ -194,9 +198,35 @@ bmo-testbed runner-packages --plan <file> --index <file>
   `commands`, comma separated.
 - Prints, one a line and each once, the package giving each program of the plan the `PATH` finds none of: the
   one of the program's own name where several give it, else the first the index lists. A program no package
-  of the index gives prints nothing. A program's name is only compared with the index's command names, so
-  nothing of a declaration reaches a command line.
-- Exits 0; 2 where the plan or the index does not read.
+  of the index gives prints nothing. A program's name is only compared with the index's command names.
+- Then prints each package the declaration's `[test] packages` names that is not printed yet. A declaration
+  file that does not stand reads as every default.
+- Exits 0; 2 where the plan, the index or the declaration does not read.
+
+### `runner-tools`
+
+```
+bmo-testbed runner-tools --plan <file> --declaration <file>
+```
+
+- Run by the workflow before `runner`, on the runner. Hidden from the usage list.
+- Downloads the archive of each `[[test.tool]]` of the declaration and, only where its SHA-256 is the named
+  one, unpacks it with the system's `tar` under the data root and links each of its programs into
+  `~/.local/bin`; then adds the `[test] rust_targets` with `rustup target add`, to the workflow's default
+  toolchain. Where the declaration names neither, or its file does not stand, nothing is asked of the network.
+- Exits 0; 1 with one line where a download, a hash, an unpacking, a named path, a link or a target failed; 2
+  where the plan or the declaration does not read.
+
+### `runner-holds`
+
+```
+bmo-testbed runner-holds --index <file> --packages <file>
+```
+
+- Run by the workflow on the runner before the repository's tools are set up. Hidden from the usage list.
+- Prints as JSON `programs`, the names of the executables its `PATH` finds; `commands`, those the command index
+  lists; and `packages`, the lines of the package file.
+- Exits 0; 2 where the index or the package file does not read.
 
 ### `step`
 
@@ -2125,9 +2155,17 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   rest ten minutes; a repository whose runner lacks a program it needs rests a day, and one whose runner
   could not run a job, or whose run ended without being cancelled before its jobs' commands or without a job's
   result, ten minutes. A
-  plan's `programs` are the check steps' declared ones, the `[test] programs` of the declaration and those its
-  setup lines run by name that this machine finds as files; the workflow installs `uv`, and the
-  distribution package of each other one its command index gives a package for. Where a job's result says its
+  plan's `programs` are the check steps' declared ones, the `[test] programs` of the declaration, the programs
+  of its `[[test.tool]]`, and those its setup lines and the run's command run by name that this machine finds as
+  files, a `sh -c` script read as its own lines and `cargo X` as `cargo-X`. Where the command is the suite, or
+  the run is a deployment's gate, each project's check script is read so too, and a gate's static steps'
+  commands; a name a project's own packages give is not one. The workflow installs `uv`, and the distribution
+  package of each other one its command index gives a package for. **A run needing what no runner has is not
+  sent:** where a program of the plan is neither in the kept list, `uv` nor a declared tool's, or a
+  `[test] packages` name is in no package of the list, the line names it and the run waits here, with no rest.
+  The list is the data root's `testbed/runners-holds.json`, brought by the first job of a run sent while none
+  is kept or the one kept is a day old; with none kept every run goes. What a test or a script starts from
+  inside is not read, so a runner lacking that rests the repository as above. Where a job's result says its
   runner ran no command, what it said is kept in a log directly under the
   data root's `testbed/`, with the run, the repository, the job, the whole reason and the result; the rest's
   `why` and the line of the lost run give the reason, cut short, and the log's absolute path. Where a run ended

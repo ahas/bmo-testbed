@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bmo_testbed_core::policy::declaration::DECLARATION;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::runners::{BENCH_WORKFLOW, BENCH_WORKFLOW_PATH, PLAN_PATH, RUNNERS};
 
@@ -133,13 +134,17 @@ fn fetched_main(checkout: &Path, remote: &str) -> Result<String, String> {
 }
 
 impl Cleared {
-  /// Starts the run: a commit holding the workflow and the cleared plan, its parent the cleared snapshot,
-  /// force-pushed to the bench branch of `to`. The commit is answered, which the run is found by.
+  /// Starts the run: a commit holding the workflow, the cleared plan and the declaration as the cleared
+  /// snapshot holds it, its parent that snapshot, force-pushed to the bench branch of `to`. The commit is answered, which the run is found by.
   pub fn start(&self, to: &str) -> Result<String, String> {
     let snapshot = self.snapshot();
     let checkout = &snapshot.checkout;
     let plan = self.plan().ok_or_else(|| RUNNERS.words.no_plan.clone())?;
-    let files = [(BENCH_WORKFLOW_PATH, BENCH_WORKFLOW), (PLAN_PATH, plan)];
+    let declared = declared_in(checkout, &snapshot.commit)?;
+    let mut files = vec![(BENCH_WORKFLOW_PATH, BENCH_WORKFLOW), (PLAN_PATH, plan)];
+
+    files.extend(declared.as_deref().map(|text| (DECLARATION.file.as_str(), text)));
+
     let commit = commit_of(checkout, &files, Some(&snapshot.commit))?;
     let spec = format!("+{commit}:refs/heads/{BENCH_BRANCH}");
 
@@ -148,6 +153,19 @@ impl Cleared {
 
     Ok(commit)
   }
+}
+
+// The declaration `commit` holds; none where it has none.
+fn declared_in(checkout: &Path, commit: &str) -> Result<Option<String>, String> {
+  let file = DECLARATION.file.as_str();
+
+  if git_line(checkout, &["ls-tree", "--name-only", commit, "--", file])?.is_empty() {
+    return Ok(None);
+  }
+
+  let text = git(checkout, &["cat-file", "blob", &format!("{commit}:{file}")], &[])?;
+
+  String::from_utf8(text).map(Some).map_err(|why| why.to_string())
 }
 
 /// A commit of the files given alone, on `parent` where one is named, made in the

@@ -6,7 +6,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bmo_testbed_cli::placement::runners::{rest, resting};
 
-use super::runners_stand::{UNRUN_WHY, Ways, stand};
+use super::git;
+use super::runners_stand::{HOLDS, UNRUN_WHY, Ways, stand};
 
 // "once refused, the next run asks the API nothing and runs on this computer"
 #[test]
@@ -149,4 +150,52 @@ fn a_rest_begun_by_many_at_once_is_told_once() {
   });
 
   assert_eq!(stand.events(), "runners-resting\n");
+}
+
+// "with no list a run goes as ever and its results leave one; a run needing what that list does not hold stays
+// here, nothing pushed and nothing rested, while another of the repository goes"
+#[test]
+fn a_run_needing_what_no_runner_has_stays_here_and_rests_nothing() {
+  let stand = stand(Ways::Ends(0));
+  let kept = stand.root.join("testbed/runners-holds.json");
+
+  assert_eq!(stand.run_of(&["git", "--version"], || stand.told()), (Some(0), 0));
+  assert_eq!(std::fs::read_to_string(&kept).unwrap(), HOLDS);
+
+  let pushed = git(&stand.remote, &["rev-parse", "bmo-bench"]);
+
+  assert_eq!(stand.run_of(&["git", "--version"], || {}), (None, 1));
+  assert_eq!(git(&stand.remote, &["rev-parse", "bmo-bench"]), pushed);
+  assert!(resting(&stand.root).is_empty());
+
+  stand.listen_again();
+  assert_eq!(stand.run(|| stand.told()), (Some(0), 0));
+  assert_ne!(git(&stand.remote, &["rev-parse", "bmo-bench"]), pushed);
+}
+
+// "a package no runner has keeps the run here, and a program a tool gives does not"
+#[test]
+fn a_declared_tool_counts_as_held_and_an_unlisted_package_does_not() {
+  let stand = stand(Ways::Ends(0));
+  let declared = |packages: &str| {
+    format!(
+      "testbed = 0\n[test]\nprograms = [\"stand-one\"]\npackages = [{packages}]\n[[test.tool]]\n\
+       url = \"https://example.org/a.tar\"\nsha256 = \"{}\"\nprograms = {{ stand-one = \"one\" }}\n",
+      "0f".repeat(32)
+    )
+  };
+
+  std::fs::create_dir_all(stand.root.join("testbed")).unwrap();
+  std::fs::write(stand.root.join("testbed/runners-holds.json"), HOLDS).unwrap();
+  std::fs::write(stand.work.join("testbed.toml"), declared("\"libstand-dev\"")).unwrap();
+  git(&stand.work, &["add", "testbed.toml"]);
+  git(&stand.work, &["commit", "-q", "-m", "needs"]);
+  git(&stand.work, &["push", "-q", "origin", "HEAD:main"]);
+
+  assert_eq!(stand.run(|| {}), (None, 1));
+  assert!(git(&stand.remote, &["branch", "--list", "bmo-bench"]).is_empty());
+
+  std::fs::write(stand.work.join("testbed.toml"), declared("\"mold\"")).unwrap();
+  stand.listen_again();
+  assert_eq!(stand.run(|| stand.told()), (Some(0), 0));
 }

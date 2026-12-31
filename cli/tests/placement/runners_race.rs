@@ -3,7 +3,8 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use bmo_testbed_cli::placement::runners::{PUSHED_DIR, Pushed, Slug, resting};
+use bmo_testbed_cli::placement::runners::{PUSHED_DIR, Pushed, Slug, needed_programs, resting};
+use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::turn::read_turn_times;
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 
@@ -71,23 +72,60 @@ fn a_step_on_the_test_database_goes_to_the_runners() {
   assert!(git(&stand.remote, &["show", "bmo-bench:plan.json"]).contains("--database"));
 }
 
-// "the plan names what the setup runs and what the declaration names for its tests"
+// "the plan names what the setup runs and what the declaration names for its tests or gives with a tool"
 #[test]
 fn a_plan_names_the_programs_the_repository_needs_on_a_runner() {
   let stand = stand(Ways::Ends(0));
-  let declared =
-    "testbed = 0\n[test]\nsetup = [\"cd . && git --version\", \"/bin/sh -c true\"]\nprograms = [\"uv\"]\n";
+  let declared = format!(
+    "testbed = 0\n[test]\nsetup = [\"cd . && git --version\", \"/bin/sh -c true\"]\nprograms = [\"uv\"]\n\
+     [[test.tool]]\nurl = \"https://example.org/a.tar\"\nsha256 = \"{}\"\nprograms = {{ stand-one = \"one\" }}\n",
+    "0f".repeat(32)
+  );
 
   std::fs::write(stand.work.join("testbed.toml"), declared).unwrap();
   git(&stand.work, &["add", "testbed.toml"]);
   git(&stand.work, &["commit", "-q", "-m", "setup"]);
+  // A hash GitHub's main does not hold yet is read as a secret and keeps the run here.
+  git(&stand.work, &["push", "-q", "origin", "HEAD:main"]);
 
   assert_eq!(stand.run(|| stand.told()), (Some(0), 0));
 
   let plan = git(&stand.remote, &["show", "bmo-bench:plan.json"]);
   let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
 
-  assert_eq!(plan["programs"], serde_json::json!(["git", "uv"]));
+  assert_eq!(plan["programs"], serde_json::json!(["git", "stand-one", "uv"]));
+}
+
+// "what a command runs through a shell is read, and the projects' check scripts where it runs the suite"
+#[test]
+fn the_programs_a_command_and_a_project_s_check_script_run_are_needed() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path();
+  let written = |path: &str, text: &str| {
+    std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    std::fs::write(root.join(path), text).unwrap();
+  };
+
+  written("testbed.toml", "testbed = 0\n[projects]\ndiscover = false\npaths = [\"app\"]\n");
+  written(
+    "app/package.json",
+    r#"{"scripts": {"check": "PATH=\"$HOME/bin:$PATH\" env git status && ls"}}"#,
+  );
+
+  let repo = Repository::read(root).unwrap();
+  let needed = |words: &[&str]| {
+    let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+
+    needed_programs(&repo, &[], &[words], false)
+  };
+  let script = "cd . && export A=1 && cat x && ./own.sh";
+
+  assert_eq!(needed(&["bmo-testbed", "run", "--", "sh", "-c", script]), ["cat"]);
+  assert_eq!(needed(&["bmo-testbed", "suite"]), ["git", "ls"]);
+
+  // A name the project's own packages give is theirs, though this machine has it too.
+  written("app/node_modules/.bin/git", "");
+  assert_eq!(needed(&["bmo-testbed", "suite"]), ["ls"]);
 }
 
 // The stand's checkout with runs of "a check" long enough to be split in two.

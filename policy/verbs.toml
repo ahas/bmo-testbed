@@ -491,10 +491,22 @@ One job of a plan run on a GitHub Actions runner: the plan's repositories placed
 commits, the job's command run there, its output with every secret shape taken out and its result written
 to the folder. Exits with the command's code, or 75 where the runner could not run it."""
 runner_packages = """
-usage: {verb} runner-packages --plan <file> --index <file>
+usage: {verb} runner-packages --plan <file> --index <file> --declaration <file>
 
 The distribution packages giving the programs of a plan the PATH finds none of, one a line, read off the
-distribution's command index. Exits 2 where the plan or the index does not read."""
+distribution's command index, and then those the declaration names. Exits 2 where the plan, the index or
+the declaration does not read."""
+runner_tools = """
+usage: {verb} runner-tools --plan <file> --declaration <file>
+
+Downloads each release archive the declaration names, unpacks it only where its SHA-256 is the named one,
+links its programs into ~/.local/bin and adds the Rust targets it names. Exits 0, 1 where one of these
+failed, 2 where the plan or the declaration does not read."""
+runner_holds = """
+usage: {verb} runner-holds --index <file> --packages <file>
+
+The programs the PATH finds, the commands of the distribution's index and its package names, as JSON.
+Exits 2 where one of the two files does not read."""
 crate_tests = """
 usage: {verb} crate-tests record <record> <executable> [<argument>…]
        {verb} crate-tests run <record> <package>
