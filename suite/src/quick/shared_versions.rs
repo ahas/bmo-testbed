@@ -676,24 +676,31 @@ pub fn hold(
 /// The check over the repository: its manifests and locks held to the shared versions its declaration
 /// names, with its exceptions; a declaration naming none holds nothing.
 pub fn checkout_shared_versions(repo: &Repository, env: &Env) -> Findings {
+  held_checkout(repo, env).unwrap_or_else(|why| Findings {
+    paths: 0,
+    findings: vec![why],
+  })
+}
+
+/// Why a run handed laid copies could not read the shared versions, which its caller left out and the commit
+/// did not; none where they read, and none for any other run, where that is a fault.
+pub fn not_handed(repo: &Repository, env: &Env) -> Option<String> {
+  let declared = repo.declaration.check.shared_versions.as_ref()?;
+
+  find_shared(&declared.repository, env).err().filter(|_| reads_laid_copies(env))
+}
+
+fn held_checkout(repo: &Repository, env: &Env) -> Result<Findings, String> {
   let Some(declared) = &repo.declaration.check.shared_versions else {
-    return Findings::default();
+    return Ok(Findings::default());
   };
+  let shared = find_shared(&declared.repository, env)?;
+  let held = hold(&repo.root, &shared, &declared.exceptions, &declared.exclude);
 
-  match find_shared(&declared.repository, env) {
-    Ok(shared) => {
-      let held = hold(&repo.root, &shared, &declared.exceptions, &declared.exclude);
-
-      Findings {
-        paths: held.entries,
-        findings: held.divergences.iter().map(Divergence::said).collect(),
-      }
-    }
-    Err(why) => Findings {
-      paths: 0,
-      findings: vec![why],
-    },
-  }
+  Ok(Findings {
+    paths: held.entries,
+    findings: held.divergences.iter().map(Divergence::said).collect(),
+  })
 }
 
 /// What `--report` came to: a line for each checkout of the registry, how many of them differ, and how

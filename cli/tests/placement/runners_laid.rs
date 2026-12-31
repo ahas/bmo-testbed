@@ -1,12 +1,16 @@
 //! A close's bench sent to the runners: what stands in it goes up, read by the filter, as commits of the
 //! repositories it was laid from, which stay as they were.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use bmo_testbed_cli::placement::runners::{Screen, snapshot_laid, trees};
-use serde_json::Value;
+use bmo_testbed_cli::deploy::RunnersGate;
+use bmo_testbed_cli::placement::runners::{Screen, snapshot_laid, trees, with_shared};
+use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_deploy::deployment::{AheadAsk, Gate, Passed};
+use serde_json::{Value, json};
 
 use super::runners_stand::{Stand, Ways, stand};
 use super::*;
@@ -267,6 +271,9 @@ fn a_workspace_used_in_part(root: &Path, seed: &Path, work: &Path) -> String {
   write(&shared, "shared-versions.toml", "[snapshot]\n");
   git(&shared, &["add", "."]);
   git(&shared, &["commit", "-q", "-m", "pin"]);
+  git(root, &["clone", "-q", "--bare", "shared", "shared.git"]);
+  git(&shared, &["remote", "add", "origin", "https://github.com/one/shared.git"]);
+  read_as(&shared, &root.join("shared.git"), "shared");
 
   let registered = format!("checkouts = [{:?}, {:?}]\n", work.to_string_lossy(), shared.to_string_lossy());
 
@@ -396,4 +403,131 @@ fn the_copy_of_a_link_into_a_repository_keeps_a_run_off_another_machine() {
   let refused = run_there(&closed, "true");
 
   assert_eq!(refused.code, i32::from(NOT_RUN_EXIT_CODE), "{}\n{}", refused.out, refused.err);
+}
+
+// The repositories of the newest plan pushed to the runners, the checkout's own left out.
+fn planned(stand: &Stand) -> BTreeSet<String> {
+  stand.hub.plan()["repositories"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .skip(1)
+    .map(|one| one["url"].as_str().unwrap().rsplit('/').next().unwrap().replace(".git", ""))
+    .collect()
+}
+
+#[test]
+fn shared_versions_no_manifest_names_go_to_the_runners_at_their_main_branch_s_commit() {
+  let stand = stand(Ways::Ends(0));
+  let base = stand.shares_versions("");
+  let head = git(&base, &["rev-parse", "HEAD"]);
+
+  write(&base, "shared-versions.toml", "[snapshot]\nhalf = \"1\"\n");
+
+  assert_eq!(stand.run(|| stand.told()), (Some(0), 0));
+
+  let plan = stand.hub.plan();
+  let shared = json!({"url": "https://github.com/one/base.git", "commit": head, "at": "shared/base"});
+
+  assert!(plan["repositories"].as_array().unwrap().contains(&shared), "{plan}");
+}
+
+#[test]
+fn shared_versions_going_as_a_sibling_go_once_and_keep_the_run_here_where_they_differ_from_main() {
+  let stand = stand(Ways::Running);
+  let base = stand.shares_versions("[test]\nsibling_trees = [\"../base\"]\n");
+  let declaration = Repository::read(&stand.work).unwrap().declaration;
+  let going = || {
+    let mut placed = trees(&stand.work, &stand.root).unwrap();
+
+    with_shared(&mut placed, &declaration, &stand.env()).map(|_| placed)
+  };
+  let placed: Vec<String> = going().unwrap().into_iter().map(|tree| tree.at).collect();
+
+  assert_eq!(placed, ["work", "base"]);
+
+  write(&base, "shared-versions.toml", "[snapshot]\nhalf = \"1\"\n");
+
+  let held = going().unwrap_err();
+
+  assert!(held.contains("base"), "{held}");
+}
+
+// The runners' two ways and the placed machine read the same repositories outside the checkout: one a manifest
+// names, one the tests read as a sibling and the shared versions'.
+#[test]
+fn every_way_a_check_is_sent_takes_the_same_repositories() {
+  let stand = stand(Ways::Ends(0));
+  let root = stand.root.clone();
+  let manifest = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n";
+  let lib = stand.publish("lib", &[("Cargo.toml", manifest), ("src/lib.rs", "")]);
+  let data = stand.publish("data", &[("held", "held\n")]);
+
+  write(
+    &stand.work,
+    "Cargo.toml",
+    "[package]\nname = \"work\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n",
+  );
+  write(&stand.work, "src/lib.rs", "");
+  git(&stand.work, &["add", "."]);
+
+  let base = stand.shares_versions("[test]\nsibling_trees = [\"../data\"]\n");
+  let every: BTreeSet<String> = ["base", "data", "lib"].map(str::to_owned).into();
+
+  assert_eq!(stand.run(|| stand.told()), (Some(0), 0));
+  assert_eq!(planned(&stand), every, "a run sent to the runners");
+
+  stand.listen_again();
+
+  let gate = RunnersGate {
+    inner: &Passed,
+    runners: stand.runners(),
+    env: stand.env(),
+    repository: "sample".to_owned(),
+    deploys_runners: false,
+  };
+  let commit = git(&stand.work, &["rev-parse", "HEAD"]);
+  let declaration = Repository::read(&stand.work).unwrap().declaration;
+  let ahead = gate
+    .ahead(&AheadAsk {
+      root: &stand.work,
+      commit: &commit,
+      since: None,
+      suite: false,
+      declaration: &declaration,
+    })
+    .unwrap();
+
+  stand.told();
+  until("the runners judged it", || ahead.outcome().is_some(), PATIENCE);
+  assert_eq!(planned(&stand), every, "a gate on the runners");
+
+  // The far machine reaches no remote here.
+  for one in [&stand.work, &lib, &data, &base] {
+    git(one, &["remote", "remove", "origin"]);
+  }
+
+  let ssh = root.join("ssh");
+
+  install(
+    &SSH.replace("exec sh -c", "export BMO_TESTBED_LOCK=\"$BMO_DATA_DIR/far.lock\"; exec sh -c"),
+    &ssh,
+  );
+  settle(&root, &ssh, "stand");
+
+  let file = root.join("env/placement.toml");
+  let text = std::fs::read_to_string(&file).unwrap();
+  let order = format!("balance = \"order\"\norder = [\"machine-2\", \"{}\"]\n", LANES.placed.here);
+
+  std::fs::write(&file, text + &order).unwrap();
+
+  let line = "cat \"$BMO_TESTBED_CHECKOUTS\" > \"$HOME/listed\"";
+  let done = ran(
+    testbed(&stand.work, &root, &["run", "--adapter", "plain", "--", "sh", "-c", line]).env("HOME", &root),
+  );
+  let listed = std::fs::read_to_string(root.join("listed")).unwrap_or_default();
+  let there: BTreeSet<String> =
+    every.iter().filter(|name| listed.contains(&format!("/{name}\""))).cloned().collect();
+
+  assert_eq!((done.code, there), (0, every), "a run on a placed machine\n{listed}\n{}", done.err);
 }

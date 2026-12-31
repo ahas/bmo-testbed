@@ -5,18 +5,22 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::declaration::{Declaration, Repository};
+use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::quick_checks::QUICK_CHECKS;
 use bmo_testbed_core::policy::runners::RUNNERS;
+use bmo_testbed_core::turn::Env;
 use bmo_testbed_core::turn_runs::TurnRun;
 use bmo_testbed_core::verb::BINARY;
 use bmo_testbed_deploy::expansion::{Reach, normalize, outside_trees};
+use bmo_testbed_suite::quick::shared_versions::main_shared_text;
 use bmo_testbed_suite::setup::setup_lines;
 use bmo_testbed_suite::workspace::own_projects;
 
-use super::{PlanTools, git_line};
-use crate::placement::laid;
+use super::{PlanTools, git, git_line};
 use crate::placement::named_paths::{bound, spellings};
+use crate::placement::{laid, reads};
 use crate::shell::{basename, expanded, program_of, script_of, split};
 
 /// Whether the words name an absolute path of this machine, the checkout's own among them: the runners are
@@ -80,6 +84,8 @@ pub struct Tree {
   /// What goes up in place of the working tree at `top`: a close's bench holds a copy of it that is no
   /// repository.
   pub laid: Option<Content>,
+  /// The commit that goes up in place of the working tree.
+  pub commit: Option<String>,
   /// Its folder under the bench.
   pub at: String,
   pub origin: String,
@@ -106,17 +112,13 @@ struct Placed {
 /// The checkout and every tree outside it a run reads, the checkout first. A layout that would take a folder
 /// above the home into the bench is refused.
 pub fn trees(checkout: &Path, home: &Path) -> Result<Vec<Tree>, String> {
-  let repo = Repository::read(checkout).ok();
   let mut named = laid::outside(checkout).unwrap_or_else(|| {
     outside_trees(checkout, checkout, Reach::Chained).map_err(|why| laid::one_line(&why))
   })?;
 
-  named.extend(
-    repo
-      .iter()
-      .flat_map(|repo| &repo.declaration.test.sibling_trees)
-      .map(|tree| checkout.join(tree)),
-  );
+  if let Ok(repo) = Repository::read(checkout) {
+    named.extend(reads::sibling_trees(&repo.declaration, checkout)?);
+  }
 
   placed_trees(checkout, &named, home)
 }
@@ -226,6 +228,7 @@ pub fn placed_trees(checkout: &Path, named: &[PathBuf], home: &Path) -> Result<V
         Ok(Tree {
           top,
           laid,
+          commit: None,
           at,
           origin,
           allowed,
@@ -233,6 +236,81 @@ pub fn placed_trees(checkout: &Path, named: &[PathBuf], home: &Path) -> Result<V
       },
     )
     .collect()
+}
+
+// The folder under the bench the shared versions' repository is placed in, under the name declared for it.
+const SHARED_AT: &str = "shared";
+
+/// The shared versions a check of a sent run reads: their checkout here and the commit of its main branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Baseline {
+  pub root: PathBuf,
+  pub head: String,
+}
+
+impl Baseline {
+  /// The checkout at `root` at its main branch's head, its remote asked first.
+  pub fn of(root: &Path) -> Result<Self, String> {
+    let repo = Repository::read(root).map_err(|refusal| refusal.0)?;
+    let main = MainBranch::new(root, &repo.declaration.check.main);
+    // A remote that cannot be asked leaves the head to what this machine already knows of it.
+    let _ = main.fetch();
+
+    Ok(Self {
+      root: root.to_path_buf(),
+      head: main.head()?,
+    })
+  }
+}
+
+/// `trees` with the repository of the shared versions the declaration names, at its main branch's commit, which
+/// is what a gate here reads; none where it names none. A tree already going under that name stands for it, and
+/// refuses the run where its shared versions are not that commit's, since the check there would read them.
+pub fn with_shared(
+  trees: &mut Vec<Tree>,
+  declaration: &Declaration,
+  env: &Env,
+) -> Result<Option<Baseline>, String> {
+  let Some((name, there)) = reads::shared_repository(declaration, env)? else {
+    return Ok(None);
+  };
+
+  if !matches!(Path::new(&name).components().collect::<Vec<_>>()[..], [Component::Normal(_)]) {
+    return Err(fill_marks(&RUNNERS.words.shared_name, &[("repository", &name)]));
+  }
+
+  let baseline = Baseline::of(&there.root)?;
+  let going = trees.iter().find(|tree| {
+    let root = tree.laid.as_ref().map_or(&tree.top, |content| &content.root);
+
+    Repository::read(root).is_ok_and(|repo| repo.name() == name)
+  });
+  let Some(going) = going else {
+    let top = PathBuf::from(git_line(&there.root, &["rev-parse", "--show-toplevel"])?);
+
+    trees.push(Tree {
+      origin: origin_of(&top)?,
+      at: format!("{SHARED_AT}/{name}"),
+      allowed: there.declaration.check.personal_data_allowed,
+      laid: None,
+      commit: Some(baseline.head.clone()),
+      top,
+    });
+    return Ok(Some(baseline));
+  };
+  let file = &QUICK_CHECKS.shared_versions.file;
+  let sent = match (&going.commit, &going.laid) {
+    (Some(commit), _) => git(&going.top, &["show", &format!("{commit}:{file}")], &[]).ok(),
+    (None, laid) => {
+      std::fs::read(laid.as_ref().map_or(&going.top, |content| &content.root).join(file)).ok()
+    }
+  };
+
+  if sent != Some(main_shared_text(&there)?.into_bytes()) {
+    return Err(fill_marks(&RUNNERS.words.shared_moved, &[("repository", &name)]));
+  }
+
+  Ok(Some(baseline))
 }
 
 // A close's bench names no remote of its own: the repository it was laid from does.

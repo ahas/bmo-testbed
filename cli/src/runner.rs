@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use bmo_testbed_client::CommandRun;
 use bmo_testbed_core::declaration::Declaration;
 use bmo_testbed_core::missing::{missing_lines, unfound_programs};
 use bmo_testbed_core::policy::fill_shown;
@@ -194,11 +195,13 @@ pub fn runner(args: &RunnerArgs) -> u8 {
           result.lacks_program = true;
           result.why = Some(line);
         } else if ended.code == i32::from(NOT_RUN_EXIT_CODE) {
-          // `placed` names what failed on an unindented line, with what that step wrote indented under it.
-          let failed = output
-            .lines()
-            .rev()
-            .find(|line| !line.is_empty() && !line.starts_with(char::is_whitespace));
+          // `placed` names what failed on an unindented line, with what that step wrote indented under it; a
+          // `--json` run's last line is its result, which says no reason.
+          let failed = output.lines().rev().find(|line| {
+            !line.is_empty()
+              && !line.starts_with(char::is_whitespace)
+              && serde_json::from_str::<CommandRun>(line).is_err()
+          });
 
           result.why = Some(failed.map_or_else(|| said.not_run.clone(), str::to_owned));
         } else {

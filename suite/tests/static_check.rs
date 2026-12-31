@@ -266,6 +266,21 @@ mod a_step_naming_programs {
     assert!(!mixed.unprovided);
     assert_eq!(mixed.step, "types");
   }
+
+  #[test]
+  fn an_input_not_handed_is_not_run_and_a_failure_beside_it_comes_first() {
+    let space = Space::with(&[("said", "testbed: input not read on there: no checkout declares base\n")]);
+    let unread = step(&space, "quick", "sh", "cat said; exit 75");
+    let failing = step(&space, "types", "sh", "false");
+    let answer = |steps: &[CheckStep]| {
+      run_static_check(space.root(), steps, &mut |_| {}, &spawn_step, &mut |_| {}).unwrap()
+    };
+    let alone = answer(std::slice::from_ref(&unread));
+
+    assert!(alone.unprovided);
+    assert!(alone.line.contains("declares base"), "{}", alone.line);
+    assert!(!answer(&[unread, failing]).unprovided);
+  }
 }
 
 mod running_the_check {

@@ -17,6 +17,8 @@ failed = "static check: FAILED, {step}, {end}"
 # A step no program was there for, {missing} the lines naming each; and what such a line says, {program} the
 # program and {name} the step.
 unprovided = "{mark} {step} has a program missing: {missing}"
+# A step whose input the machine was not handed, {missing} the lines saying why.
+unread = "{mark} {step} has an input missing: {missing}"
 unprovided_said = "{program}, which step {name} needs, is not on the PATH"
 # A step that runs where its caller stands, with no fence of its own, and why; {name} is the step's name.
 fence_none = "static check: {name} runs where its caller stands, with no fence of its own: {why}"

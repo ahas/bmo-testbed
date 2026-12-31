@@ -51,7 +51,7 @@ release. The version rules at the end are over this document.
 | 1 | Ran and failed: a test, a check, a step, a deployment |
 | 2 | Refused: words that do not read, a declaration that does not read or names another major, a change that cannot be read, an environment naming neither `BMO_DATA_DIR` nor `HOME`, or no `HOME` where the act reads a place under it (「The environment」), a refusal a verb names |
 | 3 | `status --free`: the machine is loaded past its share, so it takes no run (「`status`」); `install`: the install waits for input (`docs/install.md`); `wait log`: the program writing the log ended without what was waited for (「`wait`」) |
-| 75 | Not run: the harness it waited for went away before the turn came, or the placement endpoint's stream ended with no result; `wait`: a bound that ran out while its thing was still going, or a run that ended never run. Run the same command again. `check` and `placed --setup`: the checkout's setup failed, so nothing was tested; its line names the step and why, and the declaration or the checkout is mended before the command runs again. `check` and `full`: no step failed and one was not run, a program it names being on no `PATH` it was tried on; its line names the program. `suite`, `check`, `step --database`, a `cargo test` and a `run` of a test command: the test database server did not stand, so nothing was tested; its line says why (`docs/suite.md`, 「The test database」) |
+| 75 | Not run: the harness it waited for went away before the turn came, or the placement endpoint's stream ended with no result; `wait`: a bound that ran out while its thing was still going, or a run that ended never run. Run the same command again. `check` and `placed --setup`: the checkout's setup failed, so nothing was tested; its line names the step and why, and the declaration or the checkout is mended before the command runs again. `check` and `full`: no step failed and one was not run, a program it names being on no `PATH` it was tried on; its line names the program. `check` too where no step failed and one was not run for want of an input the machine was not handed; its line says why. `suite`, `check`, `step --database`, a `cargo test` and a `run` of a test command: the test database server did not stand, so nothing was tested; its line says why (`docs/suite.md`, 「The test database」) |
 | 124 | Ended as hung: the command holding a lane's turn neither wrote nor worked for the silence limit (`docs/testbed.md`, 「A holder whose command falls silent lets go」) |
 | any other | `run` only: the command's own exit code, passed through |
 
@@ -181,7 +181,7 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   `runner-packages` names. A list that could not be made fails nothing.
 - Ends with the command's code; 75 where the runner could not run it, `ran` false and `why` saying so: a
   program of the plan missing, too little disk, a repository that could not be placed, or a setup that
-  failed. Where the command's run ends 75 and names no missing program, `why` is the last line of the
+  failed. Where the command's run ends 75 and names no missing program, `why` is the last line, a `--json` result aside, of the
   output that is neither empty nor indented. `lacks_program` is true where a program of the plan is missing, or the run ended 75 or 127 on a
   line naming a command that was not found, which `why` then is; 2 where the plan does not read or holds no such job.
 - `unfound` lists, for a command ending with any code but 0, each bare program name that a shell (dash, bash, zsh,
@@ -832,7 +832,7 @@ bmo-testbed check dashes <file…> [--write]
   ignore: nothing is tested, the lines on standard error open `setup FAILED, nothing was tested:` and name the
   step, how it ended and its last output, and a `--json` command run carries 75 and no log. It exits 75 too
   where no step failed and one was not run for want of a program it names, `check static` among them: the step
-  is said `not run`, never `FAILED`, and a line names the program. A setup that ran
+  is said `not run`, never `FAILED`, and a line names the program; so too where one did not run for want of an input the machine was not handed, as the shared versions on a run handed copies, the line saying why. A setup that ran
   says so on one line opening `setup:`. It is 75 too, with no step started, where a step is handed the test
   database, as a declaring repository's tests are, and its server does not stand; the line says why. A
   repository declaring none whose crates' tests find no server is told so and checked. **`--json`** prints its lines on standard error
@@ -905,7 +905,7 @@ bmo-testbed check dashes <file…> [--write]
   and lints, and no test; a declared step that only repeats those formatting and lints is left out, said in
   one line and counted as passed, and every other step not owed says why in one line. **`--deploying`**
   leaves out a declared step the deployment's build runs next. **`--json`** prints on standard output one command
-  run (「Members」) with each step's time, everything else on standard error. It exits 1 where a step failed. A deployment
+  run (「Members」) with each step's time, everything else on standard error. It exits 1 where a step failed, and 75 where none did and one was not run for want of a program or an input. A deployment
   whose gate stands on a placed machine runs it there before the suite, with `--deploying` and `--json` (「The placed
   machine」).
 - **`check quick --all`** is the close's pre-check (`docs/checks.md`, 「The close's pre-check:
@@ -923,7 +923,8 @@ bmo-testbed check dashes <file…> [--write]
   `shared-versions --report` holds every checkout of the machine's registry to the shared versions, naming
   beside each pinned package what the checkout writes for it, and changes nothing; `dashes <file…>` rewrites the dashes
   between words in the markdown files named, only with `--write`, and otherwise prints each line it would
-  change. Each exits 1 where it finds anything, and 2 where the declaration does not enable it or names
+  change. Each exits 1 where it finds anything, 75 where it finds nothing and `shared-versions` was not run
+  on a run handed copies that do not hold the shared versions, and 2 where the declaration does not enable it or names
   none of its inputs.
 
 ### `imports`
@@ -2251,6 +2252,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   A deployment's gate is sent too once it has waited `after_seconds` for its seat of the line: the static
   check as one job and the suite in shares, over the commit and its siblings' main heads; a repository whose
   declaration keeps its runs here keeps its gate here (`docs/deploy.md`, 「The deployment line」).
+  A run and a gate take the repositories the checkout's manifests name, its declared sibling trees and the
+  repository of the shared versions its declaration names, the last at its main branch's head under
+  `shared/<name>` unless a tree already goes under that name. Where the file that tree would send is not that
+  head's, the run stays here.
 
   | Key | Type | Default | Meaning |
   |---|---|---|---|

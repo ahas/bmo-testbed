@@ -132,6 +132,8 @@ pub struct RunnerWords {
   pub ended_early: String,
   pub incomplete: String,
   pub local_path: String,
+  pub shared_name: String,
+  pub shared_moved: String,
   pub kept: String,
   pub early_job: String,
   pub early_step: String,

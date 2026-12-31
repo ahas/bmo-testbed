@@ -350,10 +350,11 @@ impl Laying<'_> {
     } else {
       let began = self.hands.now_ms();
       // The gate on this machine reads the commit's committed trees, never the checkout's working tree: the
-      // build tree put at the commit with its outside trees laid at their committed heads, set up by the steps
-      // the commit declares so a fresh tree holds the packages its check needs (docs/deploy.md, 「What the deploy
-      // run does, in order」).
-      let tree = self.put_commit_tree(true).and_then(|(tree, heads)| {
+      // build tree put at the commit with its outside and sibling trees laid at their committed heads, set up by
+      // the steps the commit declares so a fresh tree holds the packages its check needs (docs/deploy.md, 「What
+      // the deploy run does, in order」).
+      let tree = self.put_commit_tree(true).and_then(|(tree, mut heads)| {
+        heads.extend(self.lay_committed_siblings(&tree)?);
         // Begun beside the gate; what it answers is read before the flip.
         gate.build_ahead(&tree, &commit);
         self.set_up_test_tree(&repo.declaration.test.setup, &tree).map(|()| (tree, heads))

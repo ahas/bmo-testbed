@@ -36,6 +36,10 @@ fn job(dir: &Path, script: &str, programs: &[&str]) -> (Ran, JobResult, String) 
 }
 
 fn job_declaring(dir: &Path, declared: &str, script: &str, programs: &[&str]) -> (Ran, JobResult, String) {
+  job_of(dir, declared, &["sh", "-c", script], programs)
+}
+
+fn job_of(dir: &Path, declared: &str, command: &[&str], programs: &[&str]) -> (Ran, JobResult, String) {
   let (main_url, main_commit) = repository(&dir.join("main"), declared, "own", "own\n");
   let (side_url, side_commit) = repository(&dir.join("side"), "testbed = 0\n", "word", "beside\n");
   let placed = |url: String, commit: String, at: &str| PlanRepository {
@@ -60,7 +64,7 @@ fn job_declaring(dir: &Path, declared: &str, script: &str, programs: &[&str]) ->
     },
     programs: words(programs),
     jobs: vec![PlanJob {
-      command: words(&["sh", "-c", script]),
+      command: words(command),
       share: Some("2/3".to_owned()),
       dir: None,
     }],
@@ -170,4 +174,18 @@ fn a_setup_that_failed_is_named_and_what_it_wrote_is_kept() {
     done.out,
     done.err
   );
+}
+
+#[test]
+fn a_check_not_handed_its_shared_versions_did_not_run_and_names_them() {
+  let dir = tempfile::tempdir().unwrap();
+  let declared = "testbed = 0\n[check]\nquick = [\"shared-versions\"]\n\n[check.shared_versions]\nrepository = \"left-out\"\n";
+  let command = [env!("CARGO_BIN_EXE_bmo-testbed"), "check", "static", "--json"];
+
+  let (done, result, output) = job_of(dir.path(), declared, &command, &[]);
+  let why = result.why.unwrap_or_default();
+
+  assert_eq!(done.code, 75, "{}\n{output}", done.err);
+  assert_eq!((result.ran, result.lacks_program), (false, false), "{output}");
+  assert!(why.contains("left-out"), "{why}\n{output}");
 }

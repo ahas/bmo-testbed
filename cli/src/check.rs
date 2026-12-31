@@ -142,7 +142,8 @@ fn quick_refusal(repo: &Repository, env: &Env, since: &str, json: bool, language
   let said = checked_part(part, repo, env, &called_from());
   let lengths = function_length_check(repo, since);
 
-  if said.code != 0 || lengths.faulted {
+  // A check not run for want of an input is left to the quick step, which says so.
+  if ![0, NOT_RUN_EXIT_CODE].contains(&said.code) || lengths.faulted {
     return Some([said.out, lengths.lines].concat().join("\n"));
   }
 
@@ -1114,7 +1115,9 @@ fn quick_all(repo: &Repository, env: &Env, since: Option<&str>) -> Said {
     let failed =
       run_static_check(&repo.root, &steps, &mut |text| eprint!("{text}"), &spawn_step, &mut |_| {});
 
-    answer.code = u8::from(answer.code != 0 || failed.is_some());
+    if failed.is_some() {
+      answer.code = 1;
+    }
   }
 
   answer
@@ -1354,7 +1357,13 @@ fn say_line(line: &str, json: bool) {
 fn printed(checks: &[Checked]) -> Said {
   Said {
     out: checks.iter().flat_map(|check| check.lines.iter().cloned()).collect(),
-    code: u8::from(checks.iter().any(|check| check.faulted)),
+    code: if checks.iter().any(|check| check.faulted) {
+      1
+    } else if checks.iter().any(|check| check.unread) {
+      NOT_RUN_EXIT_CODE
+    } else {
+      0
+    },
     ..Said::default()
   }
 }

@@ -536,6 +536,9 @@ failure = "  {line}"
 unstarted = "testbed: {program} could not be started: {why}"
 # A command that was not there, {machine} the machine it is missing on and {said} the line saying so.
 missing = "testbed: missing command on {machine}: {said}"
+# An input a check reads that was not handed to the machine, {machine} the machine and {why} what reading it
+# came to.
+not_read = "testbed: input not read on {machine}: {why}"
 # What stands for a log a line would name once the log was removed since its run.
 log_gone = "removed since the run"
 # A run's log that could not be written.

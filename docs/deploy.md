@@ -595,11 +595,11 @@ flowchart TD
 - **The gate may run ahead of the seat** where the placement order names GitHub Actions' runners
   (`docs/boundary.md`, 「GitHub Actions' runners」). A deployment with a gate that has waited their
   `after_seconds` for the line sends the static check and the suite there, over its commit and the main head
-  of every sibling. A seat that comes before the runners claim the gate calls them off, and the gate runs in
+  of every sibling and of the shared versions' repository. A seat that comes before the runners claim the gate calls them off, and the gate runs in
   the line; one that comes after is held while the results are waited for. A pass over the same commit and
   sibling heads, compared since the live commit or an earlier one, stands for the gate, and the release is
   still built in the line. A failure that comes while the deployment waits takes it out of the line and ends
-  it as a failed gate. A result that is not whole, or of sibling heads that have moved, leaves the gate to
+  it as a failed gate. A result that is not whole, or of sibling heads or shared versions that have moved, leaves the gate to
   the line. A cancel and a later commit taking the deployment's place call the runners off.
 - **It holds the line from the gate to the end of the build** (steps 3 to 6), then lets it go. What
   follows waits on services rather than on any machine's threads, so the next deployment's gate begins
@@ -1059,7 +1059,7 @@ flowchart TD
      suite on it answers. Where nothing was live it runs the whole suite, and that run stands as any
      other whole run does.
    - **The gate reads the commit's committed trees.** On this machine it runs in the build tree, put at
-     the commit with the trees outside the repository laid at their committed heads (「The releases」)
+     the commit with the trees outside the repository, the declared sibling trees among them, laid at their committed heads (「The releases」)
      before the static check begins, and never in the checkout, whose working tree may stand anywhere; on
      a placed machine it runs in the bench, made ready the same way, every file the commit does not
      track taken away there, those its git ignores among them, so an earlier gate's installed packages and

@@ -14,7 +14,9 @@ use bmo_testbed_core::declaration::{self, Refusal, Repository, glob_matches};
 use bmo_testbed_core::file_runs::TimeReport;
 use bmo_testbed_core::languages::TestClock;
 use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, run_in_turn};
-use bmo_testbed_core::missing::{machine_name, missing_line, missing_lines, push_line, unstarted_line};
+use bmo_testbed_core::missing::{
+  machine_name, missing_line, missing_lines, not_read_lines, push_line, unstarted_line,
+};
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -97,11 +99,12 @@ impl CheckStep {
     }
   }
 
-  /// Whether `done` is the step not run for want of a program it names, which says nothing of the code.
+  /// Whether `done` is the step not run for want of a program it names or of an input the machine was not
+  /// handed, which says nothing of the code.
   pub fn unprovided(&self, done: &TimedRun) -> bool {
-    !self.programs.is_empty()
-      && done.code == i32::from(NOT_RUN_EXIT_CODE)
-      && !missing_lines(&done.output).is_empty()
+    done.code == i32::from(NOT_RUN_EXIT_CODE)
+      && (!self.programs.is_empty() && !missing_lines(&done.output).is_empty()
+        || !not_read_lines(&done.output).is_empty())
   }
 
   /// A step the repository declares, its command one line run through `sh` in the directory it names. What it
@@ -874,7 +877,7 @@ pub fn step_words(step: &CheckStep) -> String {
 pub struct Fell {
   pub step: String,
   pub line: String,
-  /// Whether the step was not run for want of a program, and no other step failed or missed its turn.
+  /// Whether the step was not run for want of a program or an input, and no other step failed or missed its turn.
   pub unprovided: bool,
 }
 
@@ -951,10 +954,13 @@ pub fn run_static_check(
 
     if step.unprovided(&result) {
       unprovided.get_or_insert_with(|| {
+        let unread = not_read_lines(&result.output).join("; ");
         let missing = missing_lines(&result.output).join("; ");
-        let marks = [("mark", &*said.not_run), ("step", &step_words(step)), ("missing", &missing)];
+        let (words, why) =
+          if unread.is_empty() { (&said.unprovided, missing) } else { (&said.unread, unread) };
+        let marks = [("mark", &*said.not_run), ("step", &step_words(step)), ("missing", &why)];
 
-        fell(fill_marks(&said.unprovided, &marks), true)
+        fell(fill_marks(words, &marks), true)
       });
     } else if result.code == i32::from(NOT_RUN_EXIT_CODE) {
       not_run.get_or_insert_with(|| {

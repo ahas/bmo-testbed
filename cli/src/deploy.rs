@@ -299,8 +299,9 @@ pub struct PlacedGates<'a> {
   pub here_in_order: bool,
   /// Where the order leaves this machine out, what becomes of work no place off it does.
   pub left_out: Option<LastResort>,
-  /// The runners the gate is asked of where no machine judged it, with the deployed repository's name.
-  pub runners: Option<(RunnerPlacement, String)>,
+  /// The runners the gate is asked of where no machine judged it, with the deployed repository's name and
+  /// where the checkouts of this machine are looked up.
+  pub runners: Option<(RunnerPlacement, String, Env)>,
   // The machine the work goes to first: the line's seat's, then the one that passed the gate.
   first: Cell<usize>,
 }
@@ -458,7 +459,9 @@ impl<'a> PlacedGates<'a> {
   ) -> GateOutcome {
     let runners = self.runners.as_ref();
 
-    if let Some(judged) = runners.and_then(|(runners, repository)| judged_now(runners, repository, ask)) {
+    if let Some(judged) =
+      runners.and_then(|(runners, repository, env)| judged_now(runners, env, repository, ask))
+    {
       return judged;
     }
 
@@ -1337,7 +1340,7 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
   let placed = placed.filter(|placed| kept_out || !placed.machines.is_empty()).map(|placed| {
     let here_in_order = placed.order.contains(&Ordered::Here);
     let left_out = kept_out.then_some(placed.last_resort);
-    let away = runners.clone().map(|runners| (runners, repo.name()));
+    let away = runners.clone().map(|runners| (runners, repo.name(), env.clone()));
     let machines = placed
       .machines
       .into_iter()
@@ -1363,6 +1366,7 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
     RunnersGate {
       inner: gate,
       runners,
+      env: env.clone(),
       repository: repo.name(),
       deploys_runners,
     }

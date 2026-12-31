@@ -13,6 +13,7 @@ use bmo_testbed_suite::quick::shared_versions::{
   SET_SHARED_VARIABLE, Shared, checkout_shared_versions, find_shared, hold, moves_shared_versions,
   read_shared, shared_versions_report,
 };
+use bmo_testbed_suite::quick::shared_versions_check;
 
 use crate::quick::{checkout, repository};
 use crate::stand::{git, write};
@@ -633,4 +634,22 @@ fn a_checkout_of_the_set_that_committed_a_move_of_the_shared_versions_is_read_at
   // Once main holds the commit, main is read again, however far it moves on.
   git(base.path(), &["merge", "-q", "--ff-only", "moved"]);
   assert!(!moves(&moved));
+}
+
+#[test]
+fn shared_versions_not_handed_to_a_placed_run_are_unread_and_missing_here_they_are_a_fault() {
+  let data = tempfile::tempdir().unwrap();
+  let unit = checkout(&[("testbed.toml", DECLARING)]);
+  let here = registry_env(data.path(), &[unit.path()]);
+  let mut there = here.clone();
+  let listed = data.path().join("testbed/checkouts.toml").to_string_lossy().into_owned();
+
+  there.insert("BMO_TESTBED_PLACED".to_owned(), "1".to_owned());
+  there.insert("BMO_TESTBED_CHECKOUTS".to_owned(), listed);
+
+  let unread = shared_versions_check(&repository(&unit), &there);
+  let faulted = shared_versions_check(&repository(&unit), &here);
+
+  assert_eq!((unread.unread, unread.faulted), (true, false), "{:?}", unread.lines);
+  assert_eq!((faulted.unread, faulted.faulted), (false, true), "{:?}", faulted.lines);
 }

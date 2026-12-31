@@ -414,6 +414,48 @@ fn served(hub: Arc<Hub>) -> String {
 }
 
 impl Stand {
+  pub fn env(&self) -> Env {
+    data_env(&self.root)
+  }
+
+  /// A repository `name` beside the checkout, holding `files`, published on a remote of its own.
+  pub fn publish(&self, name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = self.root.join(name);
+
+    checkout(&dir, &format!("testbed = 0\nname = \"{name}\"\n"));
+
+    for (path, text) in files {
+      std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+      std::fs::write(dir.join(path), text).unwrap();
+    }
+
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "files"]);
+
+    let bare = self.root.join(format!("{name}.git"));
+    let url = format!("https://github.com/one/{name}.git");
+
+    git(&self.root, &["clone", "-q", "--bare", name, bare.to_str().unwrap()]);
+    git(&dir, &["remote", "add", "origin", &url]);
+    git(&dir, &["config", &format!("url.{}.insteadOf", bare.display()), &url]);
+    dir
+  }
+
+  /// `base` published with the shared versions, listed in this machine's registry and named by the declaration
+  /// the checkout's pushed commit holds beside `declared`.
+  pub fn shares_versions(&self, declared: &str) -> PathBuf {
+    let base = self.publish("base", &[("shared-versions.toml", "[snapshot]\n")]);
+    let listed = format!("checkouts = [{:?}]\n", base.to_string_lossy());
+    let declaration = format!("testbed = 0\n{declared}\n[check.shared_versions]\nrepository = \"base\"\n");
+
+    std::fs::create_dir_all(self.root.join("testbed")).unwrap();
+    std::fs::write(self.root.join("testbed/checkouts.toml"), listed).unwrap();
+    std::fs::write(self.work.join("testbed.toml"), declaration).unwrap();
+    git(&self.work, &["commit", "-q", "-a", "-m", "shared versions"]);
+    git(&self.work, &["push", "-q", "origin", "HEAD:main"]);
+    base
+  }
+
   pub fn runners(&self) -> RunnerPlacement {
     RunnerPlacement {
       concurrent: 4,

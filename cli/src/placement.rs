@@ -29,11 +29,11 @@ use bmo_testbed_core::turn::{
   stands_next,
 };
 use bmo_testbed_core::witness::marker_of;
-use bmo_testbed_deploy::expansion::{Reach, normalize, outside_roots, outside_roots_at};
+use bmo_testbed_deploy::expansion::{Reach, outside_roots, outside_roots_at};
 use bmo_testbed_suite::cargo::CACHE_PROGRAM;
 use bmo_testbed_suite::check::DATABASE_VARIABLE;
 use bmo_testbed_suite::crates::{CLOSE_BENCH_VARIABLE, checkout_target_name};
-use bmo_testbed_suite::quick::shared_versions::{main_shared_text, shared_checkout};
+use bmo_testbed_suite::quick::shared_versions::main_shared_text;
 use bmo_testbed_suite::setup::setup_lines;
 use serde::Deserialize;
 use serde_json::json;
@@ -60,6 +60,7 @@ mod machines;
 mod mover;
 pub mod named_paths;
 mod outage;
+pub(crate) mod reads;
 pub mod runners;
 mod settings;
 mod shared_answer;
@@ -702,16 +703,15 @@ impl MachinePlacement {
     repo: &Repository,
     purpose: BenchFor<'_>,
   ) -> Result<Option<(SharedCopy, Repository)>, String> {
-    let Some(shared) = &repo.declaration.check.shared_versions else {
+    let Some((name, there)) = reads::shared_repository(&repo.declaration, &process_env())? else {
       return Ok(None);
     };
-    let there = shared_checkout(&shared.repository, &process_env())?;
     let place = match purpose {
-      BenchFor::Close(slot) => slot.shared_place(&there.root, &shared.repository)?,
+      BenchFor::Close(slot) => slot.shared_place(&there.root, &name)?,
       BenchFor::Run | BenchFor::Deployment(_) => self.settings.place_of(purpose, &there.root, &self.home),
     };
     let copy = SharedCopy {
-      repository: shared.repository.clone(),
+      repository: name,
       place,
     };
 
@@ -769,19 +769,9 @@ impl MachinePlacement {
       BenchFor::Run | BenchFor::Close(_) => Repository::read(checkout).ok(),
     };
 
-    // The trees its tests read by a path no manifest names, laid as a tree a manifest names is: at the path
-    // named, a link among them, since the tests there read that path.
-    for sibling in repo.iter().flat_map(|repo| &repo.declaration.test.sibling_trees) {
-      let named = checkout.join(sibling);
-
-      std::fs::canonicalize(&named).map_err(|why| {
-        fill_marks(
-          &LANES.placed.sibling_absent,
-          &[("tree", &sibling.to_string_lossy()), ("why", &why.to_string())],
-        )
-      })?;
-
-      trees.push(normalize(&named));
+    // The trees its tests read by a path no manifest names, laid as a tree a manifest names is.
+    if let Some(repo) = &repo {
+      trees.extend(reads::sibling_trees(&repo.declaration, checkout)?);
     }
 
     if let Some(repo) = &repo

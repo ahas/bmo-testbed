@@ -568,6 +568,7 @@ fn asked_ahead(stand: &crate::placement::runners_stand::Stand) -> Box<dyn Ahead>
   let gate = RunnersGate {
     inner: &Passed,
     runners: stand.runners(),
+    env: stand.env(),
     repository: "sample".to_owned(),
     deploys_runners: false,
   };
@@ -586,6 +587,31 @@ fn asked_ahead(stand: &crate::placement::runners_stand::Stand) -> Box<dyn Ahead>
   stand.told();
 
   ahead
+}
+
+#[test]
+fn a_gate_reads_the_shared_versions_at_their_main_commit_and_is_left_to_the_line_once_it_moves() {
+  for ends in [0, 4] {
+    let stand = stand(Ways::Ends(ends));
+    let base = stand.shares_versions("");
+    let head = git(&base, &["rev-parse", "HEAD"]);
+    let ahead = asked_ahead(&stand);
+
+    until("the runners judged it", || ahead.outcome().is_some(), Duration::from_secs(60));
+
+    let plan = stand.hub.plan();
+    let shared = serde_json::json!({
+      "url": "https://github.com/one/base.git", "commit": head, "at": "shared/base"
+    });
+
+    assert!(plan["repositories"].as_array().unwrap().contains(&shared), "{plan}");
+
+    git(&base, &["commit", "-q", "--allow-empty", "-m", "moved"]);
+    git(&base, &["push", "-q", "origin", "HEAD:main"]);
+
+    assert!(!ahead.failed());
+    assert_eq!(ahead.outcome(), None);
+  }
 }
 
 #[test]
@@ -679,6 +705,7 @@ fn a_seat_that_comes_while_the_run_is_pushed_still_cancels_it_there() {
   let gate = RunnersGate {
     inner: &Passed,
     runners: stand.runners(),
+    env: stand.env(),
     repository: "sample".to_owned(),
     deploys_runners: false,
   };
@@ -709,6 +736,7 @@ fn only_the_testbed_s_own_deployment_builds_the_runners_binary_ahead() {
   let gate = |deploys_runners| RunnersGate {
     inner: &Passed,
     runners: stand.runners(),
+    env: stand.env(),
     repository: "sample".to_owned(),
     deploys_runners,
   };
@@ -735,7 +763,7 @@ fn a_gate_no_machine_judges_is_asked_of_the_runners_first() {
     let mut gate = PlacedGates::new(Vec::new(), &here, true, false);
 
     gate.left_out = Some(LastResort::Local);
-    gate.runners = Some((stand.runners(), "sample".to_owned()));
+    gate.runners = Some((stand.runners(), "sample".to_owned(), stand.env()));
 
     let commit = git(&stand.work, &["rev-parse", "HEAD"]);
     let declaration = Repository::read(&stand.work).unwrap().declaration;

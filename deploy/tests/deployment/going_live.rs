@@ -1039,3 +1039,50 @@ fn a_gate_of_a_left_out_machine_comes_here_only_once_its_tries_are_spent() {
   assert_eq!(scene.run_with(&ask, &gate, &hands, &scene.env()), 0, "{}", said(&hands));
   assert_eq!((gate.there.get(), gate.here.0.get()), (2, 1), "{}", said(&hands));
 }
+
+// A gate here that keeps what the sibling tree beside its build tree holds and the heads it is handed.
+#[derive(Default)]
+struct SeesSibling(RefCell<Option<(String, Vec<String>)>>);
+
+impl Gate for SeesSibling {
+  fn pass(&self, ask: &GateAsk<'_>) -> GateOutcome {
+    let held = std::fs::read_to_string(ask.tree.join("../words/held")).unwrap_or_default();
+
+    *self.0.borrow_mut() = Some((held, ask.heads.to_vec()));
+    GateOutcome {
+      passed: true,
+      ..GateOutcome::default()
+    }
+  }
+}
+
+#[test]
+fn the_gate_here_reads_a_sibling_tree_at_its_committed_head() {
+  let scene = Scene::over_an_outside_tree();
+  let words = scene.at("words");
+
+  std::fs::create_dir_all(&words).unwrap();
+  std::fs::write(words.join("held"), "committed\n").unwrap();
+  must(&["init", "-q", "-b", "main"], &words);
+  must(&["add", "."], &words);
+  must(&["commit", "-q", "-m", "words"], &words);
+
+  let head = must(&["rev-parse", "HEAD"], &words).trim().to_owned();
+  let declared = std::fs::read_to_string(scene.source.join("testbed.toml")).unwrap();
+
+  std::fs::write(words.join("held"), "half written\n").unwrap();
+  scene.write("testbed.toml", &format!("{declared}\n[test]\nsibling_trees = [\"../words\"]\n"));
+  must(&["commit", "-q", "-a", "-m", "sibling"], &scene.source);
+  must(&["push", "-q", "origin", "HEAD:main"], &scene.source);
+
+  let gate = SeesSibling::default();
+  let hands = Hands::default();
+  let code = scene.run_with(&DeployAsk::default(), &gate, &hands, &scene.env());
+
+  assert_eq!(code, 0, "{}", said(&hands));
+
+  let (held, heads) = gate.0.take().expect("the gate was asked");
+
+  assert_eq!(held, "committed\n");
+  assert!(heads.contains(&head), "{heads:?}");
+}

@@ -23,8 +23,8 @@ pub fn machine_name() -> String {
   })
 }
 
-fn opening() -> &'static str {
-  LANES.run.missing.split("{machine}").next().unwrap_or_default()
+fn opening(template: &'static str) -> &'static str {
+  template.split("{machine}").next().unwrap_or_default()
 }
 
 fn line(machine: &str, said: &str) -> String {
@@ -43,7 +43,11 @@ pub fn missing_line(code: Option<i32>, output: &str, machine: &str) -> Option<St
     .map(str::trim)
     .rfind(|said| said.contains("command not found") || said.ends_with(": not found"))?;
 
-  Some(if said.starts_with(opening()) { said.to_owned() } else { line(machine, said) })
+  Some(if said.starts_with(opening(&LANES.run.missing)) {
+    said.to_owned()
+  } else {
+    line(machine, said)
+  })
 }
 
 /// The line for a program that could not be started in `cwd` because it is not there.
@@ -53,9 +57,23 @@ pub fn unstarted_line(program: &str, why: &std::io::Error, cwd: &Path, machine: 
 
 /// Every such line of a log, each once.
 pub fn missing_lines(log: &str) -> Vec<String> {
+  lines_opening(log, opening(&LANES.run.missing))
+}
+
+/// The line for a check whose input was not handed to this machine, which says nothing of the code.
+pub fn not_read_line(why: &str, machine: &str) -> String {
+  fill_marks(&LANES.run.not_read, &[("machine", machine), ("why", why)])
+}
+
+/// Every such line of a log, each once.
+pub fn not_read_lines(log: &str) -> Vec<String> {
+  lines_opening(log, opening(&LANES.run.not_read))
+}
+
+fn lines_opening(log: &str, opening: &str) -> Vec<String> {
   let mut seen: Vec<String> = Vec::new();
 
-  for line in log.lines().filter(|line| line.starts_with(opening())) {
+  for line in log.lines().filter(|line| line.starts_with(opening)) {
     if !seen.iter().any(|one| one == line) {
       seen.push(line.to_owned());
     }

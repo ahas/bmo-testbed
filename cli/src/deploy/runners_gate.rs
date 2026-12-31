@@ -32,9 +32,10 @@ use bmo_testbed_record::Record;
 use super::{gate_commands, gate_programs, logged_reason, suite_reason};
 use crate::kept_here;
 use crate::placement::runners::{
-  CommitAsk, JobResult, RunnerPlacement, mean_seconds, needed_programs, placed_trees,
+  Baseline, CommitAsk, JobResult, RunnerPlacement, Tree, mean_seconds, needed_programs, placed_trees,
+  with_shared,
 };
-use crate::placement::{Ordered, PlacedMachines};
+use crate::placement::{Ordered, PlacedMachines, reads};
 
 // How many passed runs of the suite its mean time is read from.
 const PAST_RUNS: usize = 5;
@@ -59,6 +60,8 @@ pub fn runners_of(
 pub struct RunnersGate<'a> {
   pub inner: &'a dyn Gate,
   pub runners: RunnerPlacement,
+  /// Where the checkouts of this machine are looked up.
+  pub env: Env,
   /// The deployed repository's name.
   pub repository: String,
   /// Whether the deployment puts live the testbed whose releases the runners run.
@@ -69,6 +72,7 @@ impl Gate for RunnersGate<'_> {
   fn ahead(&self, ask: &AheadAsk<'_>) -> Option<Box<dyn Ahead>> {
     let job = Job {
       runners: self.runners.clone(),
+      env: self.env.clone(),
       repository: self.repository.clone(),
       root: ask.root.to_path_buf(),
       commit: ask.commit.to_owned(),
@@ -158,6 +162,7 @@ impl Gate for RunnersGate<'_> {
 /// The gate asked of the runners at once, where no machine judged it; none where they come to no whole result.
 pub(super) fn judged_now(
   runners: &RunnerPlacement,
+  env: &Env,
   repository: &str,
   ask: &GateAsk<'_>,
 ) -> Option<GateOutcome> {
@@ -166,6 +171,7 @@ pub(super) fn judged_now(
       after: Duration::ZERO,
       ..runners.clone()
     },
+    env: env.clone(),
     repository: repository.to_owned(),
     root: ask.root.to_path_buf(),
     commit: ask.commit.to_owned(),
@@ -177,13 +183,26 @@ pub(super) fn judged_now(
   // On a thread of its own: the runners' client blocks on a runtime, and the caller stands inside one.
   std::thread::scope(|scope| scope.spawn(move || job.run(&Race::default(), &|| false)).join())
     .unwrap_or_else(|why| std::panic::resume_unwind(why))
+    .filter(|came| !came.moved())
     .map(|came| came.outcome)
 }
 
 struct Came {
   outcome: GateOutcome,
-  /// The trees the commit's manifests name outside the checkout.
+  /// The trees the commit's manifests and declaration name outside the checkout.
   roots: Vec<PathBuf>,
+  /// The shared versions it was judged against, where the declaration names any.
+  shared: Option<Baseline>,
+}
+
+impl Came {
+  // Whether the shared versions' main branch left the commit the runners read, so the gate here judges again.
+  fn moved(&self) -> bool {
+    self
+      .shared
+      .as_ref()
+      .is_some_and(|read| !Baseline::of(&read.root).is_ok_and(|now| now.head == read.head))
+  }
 }
 
 // The gate under way on its own thread.
@@ -214,9 +233,8 @@ impl Ahead for Running {
     }
 
     let Ok(came) = self.came.lock() else { return false };
-    let Some(Came { outcome, roots }) = came.as_ref() else {
-      return false;
-    };
+    let Some(came) = came.as_ref() else { return false };
+    let Came { outcome, roots, .. } = came;
 
     if outcome.passed {
       return false;
@@ -231,7 +249,7 @@ impl Ahead for Running {
       let judged: Option<BTreeSet<String>> =
         outcome.footing.as_ref().map(|footing| footing.heads.iter().cloned().collect());
 
-      now.ok() == judged
+      !came.moved() && now.ok() == judged
     })
   }
 
@@ -246,7 +264,12 @@ impl Ahead for Running {
     }
 
     self.join();
-    self.came.lock().ok()?.as_ref().map(|came| came.outcome.clone())
+
+    let came = self.came.lock().ok()?;
+    let came = came.as_ref()?;
+
+    // A failure already seen to stand has left the line, whatever moved since.
+    (self.standing.get() == Some(&true) || !came.moved()).then(|| came.outcome.clone())
   }
 }
 
@@ -261,6 +284,7 @@ impl Drop for Running {
 // What the thread is asked, owned by it.
 struct Job {
   runners: RunnerPlacement,
+  env: Env,
   repository: String,
   root: PathBuf,
   commit: String,
@@ -269,7 +293,10 @@ struct Job {
   declaration: Declaration,
 }
 
-// Each tree the commit's manifests name, its repository and the head it is laid at.
+// Each tree as it goes up, with the commit it goes up at.
+type Sent = Vec<(Tree, String)>;
+
+// Each tree the commit's manifests and declaration name, its repository and the head it is laid at.
 struct Laid {
   root: PathBuf,
   top: PathBuf,
@@ -284,6 +311,7 @@ impl Job {
 
     outside_roots_ahead(&self.root, &self.commit, &self.runners.data_root, &run)?
       .into_iter()
+      .chain(reads::sibling_trees(&self.declaration, &self.root)?)
       .map(|root| committed_head(&root, &self.root).map(|(top, head)| Laid { root, top, head }))
       .collect()
   }
@@ -302,7 +330,7 @@ impl Job {
 
     let said = |why: String| eprintln!("{why}");
     let laid = self.laid().map_err(said).ok()?;
-    let ask = self.commit_ask(&laid).map_err(said).ok()?;
+    let (ask, shared) = self.commit_ask(&laid).map_err(said).ok()?;
     let jobs = self.runners.run_commits(&ask, race, off)?;
     let heads = laid.iter().map(|one| one.head.clone()).collect();
 
@@ -311,6 +339,7 @@ impl Job {
     Some(Came {
       outcome: outcome(&jobs, heads, &self.log_dir(), &self.commit),
       roots: laid.into_iter().map(|one| one.root).collect(),
+      shared,
     })
   }
 
@@ -344,26 +373,32 @@ impl Job {
     self.runners.data_root.join("testbed")
   }
 
-  fn commit_ask(&self, laid: &[Laid]) -> Result<CommitAsk, String> {
-    let mut named: Vec<PathBuf> = laid.iter().map(|one| one.root.clone()).collect();
+  // Every repository that goes up at its commit: the checkout, the trees beside it and the shared versions'.
+  fn placed(&self, laid: &[Laid]) -> Result<(Sent, Option<Baseline>), String> {
+    let named: Vec<PathBuf> = laid.iter().map(|one| one.root.clone()).collect();
+    let mut trees = placed_trees(&self.root, &named, &self.runners.home)?;
 
-    named.extend(self.declaration.test.sibling_trees.iter().map(|tree| self.root.join(tree)));
+    for (at, tree) in trees.iter_mut().enumerate() {
+      tree.commit = Some(if at == 0 {
+        self.commit.clone()
+      } else if let Some(one) = laid.iter().find(|one| one.top == tree.top) {
+        one.head.clone()
+      } else {
+        committed_head(&tree.top, &self.root)?.1
+      });
+    }
 
-    let placed = placed_trees(&self.root, &named, &self.runners.home)?
+    let shared = with_shared(&mut trees, &self.declaration, &self.env)?;
+    let placed = trees
       .into_iter()
-      .enumerate()
-      .map(|(at, tree)| {
-        let commit = if at == 0 {
-          self.commit.clone()
-        } else if let Some(one) = laid.iter().find(|one| one.top == tree.top) {
-          one.head.clone()
-        } else {
-          committed_head(&tree.top, &self.root)?.1
-        };
+      .filter_map(|tree| tree.commit.clone().map(|commit| (tree, commit)))
+      .collect();
 
-        Ok((tree, commit))
-      })
-      .collect::<Result<Vec<_>, String>>()?;
+    Ok((placed, shared))
+  }
+
+  fn commit_ask(&self, laid: &[Laid]) -> Result<(CommitAsk, Option<Baseline>), String> {
+    let (placed, shared) = self.placed(laid)?;
     let since = self.since.iter().flat_map(|since| ["--since".to_owned(), since.clone()]);
     let words = |verb: &[&str]| {
       std::iter::once(BINARY)
@@ -380,7 +415,7 @@ impl Job {
     let commands = gate_commands(&repo, self.since.as_deref());
     let asked = gate_programs(&repo, self.since.as_deref());
 
-    Ok(CommitAsk {
+    let ask = CommitAsk {
       checkout: self.root.clone(),
       placed,
       since: self.since.clone(),
@@ -388,7 +423,9 @@ impl Job {
       mean: self.mean_suite(),
       whole: vec![words(&["check", "static", "--deploying", "--json"])],
       split: self.suite.then(|| words(&["suite", "--again", "--json"])),
-    })
+    };
+
+    Ok((ask, shared))
   }
 }
 

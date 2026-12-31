@@ -854,7 +854,7 @@ impl<'a> Laid<'a> {
 
     let checked = shared_versions_check(&repository, self.ask.env);
 
-    if checked.faulted {
+    if checked.faulted || checked.unread {
       return Err(Broke::of(self.real(&checked.lines.join("; "))));
     }
 

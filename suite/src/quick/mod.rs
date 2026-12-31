@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::artifact::pack_refusals;
 use bmo_testbed_core::declaration::{QuickCheck, Repository};
+use bmo_testbed_core::missing::{machine_name, not_read_line};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::quick_checks::QUICK_CHECKS;
 use bmo_testbed_core::turn::Env;
@@ -60,6 +61,8 @@ pub fn report(name: &str, faults: &[String], clean: &str) -> Vec<String> {
 pub struct Checked {
   pub lines: Vec<String>,
   pub faulted: bool,
+  /// Whether it was not run for want of an input the machine was not handed.
+  pub unread: bool,
 }
 
 impl Checked {
@@ -67,6 +70,7 @@ impl Checked {
     Self {
       lines: report(name, faults, clean),
       faulted: !faults.is_empty(),
+      unread: false,
     }
   }
 }
@@ -204,6 +208,14 @@ pub fn cargo_profile_check(repo: &Repository) -> Checked {
 /// The shared versions check over the checkout's manifests and locks, against the shared versions its
 /// declaration names.
 pub fn shared_versions_check(repo: &Repository, env: &Env) -> Checked {
+  if let Some(why) = shared_versions::not_handed(repo, env) {
+    return Checked {
+      lines: vec![not_read_line(&why, &machine_name())],
+      faulted: false,
+      unread: true,
+    };
+  }
+
   let found = shared_versions::checkout_shared_versions(repo, env);
 
   Checked::of(

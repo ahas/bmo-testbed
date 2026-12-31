@@ -28,7 +28,9 @@ use tokio::runtime::Runtime;
 
 use super::holds;
 use super::left::cleared;
-use super::plan::{Tree, mean_seconds, names_a_path, needed_programs, shares, splits, tools, trees};
+use super::plan::{
+  Tree, mean_seconds, names_a_path, needed_programs, shares, splits, tools, trees, with_shared,
+};
 use super::{
   BINARY_ASSET, Cleared, Fault, Github, Mark, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools,
   Pushed, Rest, Run, Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, failed_build,
@@ -592,9 +594,12 @@ impl RunnerPlacement {
       TurnRuns::of(ask.env, &waiting.checkout, &waiting.command).map_or_else(Vec::new, |runs| runs.runs());
     let wanted = if splits(&words) { shares(mean_seconds(&past)) } else { 1 };
     let seats = Seats::take(&self.data_root, self.concurrent, wanted).ok_or(Unsent::Full)?;
-    let trees = trees(&checkout, &self.home)?;
-    let Some(ready) = self.ready(race, runtime, &checkout, trees)? else { return Ok(None) };
     let repo = Repository::read(&checkout).map_err(|refusal| Unsent::Held(refusal.0))?;
+    let mut trees = trees(&checkout, &self.home)?;
+
+    with_shared(&mut trees, &repo.declaration, ask.env)?;
+
+    let Some(ready) = self.ready(race, runtime, &checkout, trees)? else { return Ok(None) };
     let programs = needed_programs(&repo, ask.programs, std::slice::from_ref(&words), false);
 
     self.all_held(&repo, &programs)?;
@@ -602,9 +607,10 @@ impl RunnerPlacement {
     let snapshots = ready
       .trees
       .iter()
-      .map(|tree| match &tree.laid {
-        Some(content) => snapshot_laid(&tree.top, &tree.origin, content),
-        None => snapshot(&tree.top, &tree.origin),
+      .map(|tree| match (&tree.commit, &tree.laid) {
+        (Some(commit), _) => held_commit(&tree.top, &tree.origin, commit),
+        (None, Some(content)) => snapshot_laid(&tree.top, &tree.origin, content),
+        (None, None) => snapshot(&tree.top, &tree.origin),
       })
       .collect::<Result<Vec<Snapshot>, String>>()?;
 

@@ -47,7 +47,8 @@ use crate::boot::{
 use crate::console::PinnedLayer;
 use crate::expansion::{
   BuildTree, PinnedHeads, Reach, TreeStore, bring_submodules, build_target, clear_mirror_folder,
-  committed_trees, expansion_folder, expansion_tree, lay_outside_trees, link_releases, put_build_tree,
+  committed_trees, expansion_folder, expansion_tree, lay_outside_trees, lay_sibling_trees, link_releases,
+  put_build_tree,
 };
 use crate::going_back::{held_from, release_stands, standing_releases, unreadable_migrations};
 use crate::hold::{HoldPace, urgent_of};
@@ -680,6 +681,25 @@ impl<'a> Laying<'a> {
       tree,
       &self.places.source,
       reach,
+      &TreeStore {
+        store: &store,
+        data_root: &self.places.data_root,
+        heads: &PinnedHeads::new(),
+      },
+      &run,
+    )
+  }
+
+  // The trees the tests read by a path no manifest names, laid beside `tree` as the trees a manifest names
+  // are, which the gate reads and no build does.
+  fn lay_committed_siblings(&self, tree: &Path) -> Result<Vec<String>, String> {
+    let run = |line: &[String], cwd: &Path| self.hands.run(line, cwd);
+    let store = committed_trees(&self.places.deploy_dir);
+
+    lay_sibling_trees(
+      tree,
+      &self.places.source,
+      &self.repo.declaration.test.sibling_trees,
       &TreeStore {
         store: &store,
         data_root: &self.places.data_root,
