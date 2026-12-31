@@ -7,6 +7,7 @@ use std::io::Write as _;
 use bmo_testbed_cli::placement::Balance;
 use bmo_testbed_core::placement::SetAsk;
 use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
@@ -1516,4 +1517,25 @@ fn a_machine_ahead_of_the_runners_takes_the_run_while_it_has_a_seat_and_passes_i
     assert_eq!(stand.run_over(&placement, &["sh", "-c", "exit 0"], || {}), (Some(code), 0), "{free}");
     assert_eq!(went(&stand), [Some(to.to_owned())]);
   }
+}
+
+#[test]
+fn a_run_of_a_program_this_machine_lacks_says_why_it_skips_the_runners_ahead() {
+  let (_held, dir) = scene();
+  let stand = stand(Ways::Ends(5));
+  let mut placement = placed(vec![providing(&dir, 0, true, "")]);
+
+  placement.order = vec![Ordered::Runners, Ordered::Placed(0), Ordered::Here];
+  placement.runners = Some(stand.runners());
+
+  let (code, here_too, _) = moved(&dir, &placement, &[PROGRAM.to_owned()]);
+
+  assert_eq!((code, here_too), (Some(7), false));
+  assert_eq!(
+    *stand.said.lock().unwrap(),
+    [bmo_testbed_core::policy::fill_marks(
+      &RUNNERS.words.held,
+      &[("why", &RUNNERS.words.lacks_here)]
+    )]
+  );
 }

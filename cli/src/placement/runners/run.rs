@@ -470,7 +470,7 @@ impl RunnerPlacement {
     runtime: &Runtime,
     built_by: &mut Option<Instant>,
   ) -> bool {
-    let rests_until = unsent.reason().and_then(|why| {
+    let rests_until = self.reason_of(&unsent).and_then(|why| {
       let until = match why {
         PlaceReason::Resting { until_ms } => Some(until_ms),
         _ => None,
@@ -500,7 +500,9 @@ impl RunnerPlacement {
         }
       }
       unsent => {
-        self.stays(unsent, beside.told.quiet);
+        if !matches!(unsent, Unsent::Rest(..)) {
+          self.stays(unsent, beside.told.quiet);
+        }
 
         let Some(until) = rests_until.filter(|_| beside.outlasts_rests) else {
           return false;
@@ -511,6 +513,21 @@ impl RunnerPlacement {
     }
 
     true
+  }
+
+  // Why a send did not go, a rest it calls for begun first so the reason names the one that stands.
+  fn reason_of(&self, unsent: &Unsent) -> Option<PlaceReason> {
+    let Unsent::Rest(repository, why) = unsent else { return unsent.reason() };
+
+    self.rest(repository.as_ref(), why, RUNNERS.send.rest_seconds);
+    self.rested(repository.as_ref()).or_else(|| unsent.reason())
+  }
+
+  // The rest standing for `repository`, as a reason.
+  fn rested(&self, repository: Option<&Slug>) -> Option<PlaceReason> {
+    rest_of(&self.data_root, repository).map(|rest| PlaceReason::Resting {
+      until_ms: rest.until,
+    })
   }
 
   // Why a run that will not be sent stays here, said; the runners rested where that is why.
@@ -1230,12 +1247,12 @@ impl RunnerPlacement {
           }
         }
         Err(Lost::Rest(repository, why, seconds)) => {
-          let rest_ms = i64::try_from(seconds.saturating_mul(1000)).unwrap_or(i64::MAX);
-
           self.rest(repository.as_ref(), &why, seconds);
-          told.passed(PlaceReason::Resting {
-            until_ms: now_ms().saturating_add(rest_ms),
-          });
+
+          if let Some(resting) = self.rested(repository.as_ref()) {
+            told.passed(resting);
+          }
+
           self.called_off(runtime, github, sent, found);
           return None;
         }
@@ -1434,11 +1451,14 @@ impl RunnerPlacement {
           }
         }
         Err(unsent) => {
-          if let Some(why) = unsent.reason() {
+          if let Some(why) = self.reason_of(&unsent) {
             told.passed(why);
           }
 
-          self.stays(unsent, false);
+          if !matches!(unsent, Unsent::Rest(..)) {
+            self.stays(unsent, false);
+          }
+
           return None;
         }
       }

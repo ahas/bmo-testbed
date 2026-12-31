@@ -331,6 +331,8 @@ impl PlacedMachines {
 
         thread
       });
+      // This machine taking it first, nothing is sent first past the runners.
+      let stand = (!here_first).then_some(stand);
       let mover = scope.spawn(move || self.raced(ask, run.sending, order, race, &run.pace, board, stand));
 
       // Over once the mover drops its end, or once the run sent first has had its head start.
@@ -497,8 +499,8 @@ impl PlacedMachines {
     }
   }
 
-  // The threads beside the line here, one a machine of `order` and one for the run sent first: `stand` is
-  // dropped once this side is to stand in it.
+  // The threads beside the line here, one a machine of `order` and one for the run sent first, where `stand`
+  // is given: it is dropped once this side is to stand in it.
   #[allow(clippy::too_many_arguments)]
   fn raced(
     &self,
@@ -508,15 +510,16 @@ impl PlacedMachines {
     race: &Race,
     pace: &Pace,
     board: &Board<'_>,
-    stand: Sender<()>,
+    stand: Option<Sender<()>>,
   ) -> Raced {
     let racing = self.racing(race);
 
     std::thread::scope(|scope| {
       let racing = &racing;
       // A short run a short command's seat here takes now is not sent off before it stands.
-      let first = (!self.stays_short(ask))
-        .then(|| scope.spawn(move || racing.send_first(order, ask, sending, race, pace, board, stand)));
+      let first = stand
+        .filter(|_| !self.stays_short(ask))
+        .map(|stand| scope.spawn(move || racing.send_first(order, ask, sending, race, pace, board, stand)));
       let followers: Vec<_> = order
         .iter()
         .filter_map(|ordered| match ordered {

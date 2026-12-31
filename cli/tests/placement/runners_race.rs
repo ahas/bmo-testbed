@@ -538,3 +538,16 @@ fn a_resting_or_a_json_run_says_why_and_goes_on() {
   assert_eq!(said(&json), [not_sent(&RUNNERS.words.one_stream)]);
   assert_eq!(json.hub.asked.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn a_run_that_rests_the_runners_says_what_rested_them() {
+  let stand = stand(Ways::Refusing);
+
+  assert_eq!(ahead(&stand, stand.runners(), WORDS), (None, 1));
+
+  let said = said(&stand);
+
+  assert_eq!(said.len(), 1, "{said:?}");
+  assert!(said[0].starts_with(&fill_marks(&RUNNERS.words.off, &[("why", "")])), "{said:?}");
+  assert!(said[0].contains("403"), "{said:?}");
+}

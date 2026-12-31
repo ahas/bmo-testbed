@@ -755,10 +755,16 @@ impl PlacedMachines {
   // A run of a program this machine lacks never stands in its line: it goes to a placed machine that has every
   // one, and to `here`, which says what is missing, where none takes it.
   pub(super) fn sent_off(&self, ask: &PlaceAsk<'_>, here: &mut dyn FnMut(&Race)) -> Option<EndedThere> {
-    let code = (!kept_outside_copy(ask)).then(|| self.providing(ask)).flatten();
+    let outside = kept_outside_copy(ask);
+
+    // One kept for its folder has said its own line.
+    if !outside {
+      self.says_unsent(&RUNNERS.words.lacks_here);
+    }
+
+    let code = (!outside).then(|| self.providing(ask)).flatten();
 
     if code.is_none() {
-      self.says_unsent(&RUNNERS.words.lacks_here);
       here(&self.kept_race(StaysKind::NoPlace));
     }
 
