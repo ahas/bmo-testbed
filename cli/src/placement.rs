@@ -33,7 +33,7 @@ use bmo_testbed_deploy::expansion::{Reach, outside_roots, outside_roots_at};
 use bmo_testbed_suite::cargo::CACHE_PROGRAM;
 use bmo_testbed_suite::check::DATABASE_VARIABLE;
 use bmo_testbed_suite::crates::{CLOSE_BENCH_VARIABLE, checkout_target_name};
-use bmo_testbed_suite::quick::shared_versions::main_shared_text;
+use bmo_testbed_suite::quick::shared_versions::checkout_shared_text;
 use bmo_testbed_suite::setup::setup_lines;
 use serde::Deserialize;
 use serde_json::json;
@@ -754,8 +754,8 @@ impl MachinePlacement {
     // A bench of this machine takes its history from the push alone, with no remote to reach.
     let remote = if self.on_this_machine() { String::new() } else { reachable_remote(checkout) };
     let mut trees = self.built_trees(checkout, commit, purpose)?;
-    // The shared versions' file as the shared checkout's main holds it, laid over that checkout's copy, since
-    // the copy is its working tree and the run there reads the copy as it stands.
+    // The shared versions' file as this run holds it, laid over the shared checkout's copy, since that copy is
+    // a working tree and the run there reads it as it stands.
     let mut laid = Vec::new();
     let mut shared_apart = None;
     let mut shared_copies = set_copies.to_vec();
@@ -779,7 +779,7 @@ impl MachinePlacement {
     {
       let file = &QUICK_CHECKS.shared_versions.file;
 
-      laid.push((format!("{}/{file}", copy.place), main_shared_text(&there)?));
+      laid.push((format!("{}/{file}", copy.place), checkout_shared_text(&there, &process_env())?));
 
       // A close bench holds the shared copy apart from the trees it reads by path, which may be the same
       // repository at the place the build reads it.

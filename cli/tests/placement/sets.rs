@@ -391,6 +391,59 @@ fn a_set_under_both_orders_is_checked_here_and_its_step_moves() {
   }
 }
 
+// A close's bench holds the shared versions' file in a copy that is no repository, and a step leaving it takes
+// that copy as laid, wherever their repository's main has moved to since.
+#[test]
+fn a_close_step_moves_with_the_shared_versions_its_bench_was_laid_with() {
+  // The shared main moves once the bench is laid, at the first line the step's move sends.
+  let moving = "if [ ! -e \"$HOME/moved\" ] && \
+     [ -n \"$(find \"$HOME/.local/share/bmo/close-bench\" -name shared-versions.toml 2>/dev/null)\" ]; then \
+     echo 'rt = \"2.0.0\"' >> \"$HOME/shared/shared-versions.toml\"; \
+     git -C \"$HOME/shared\" -c user.name=Test -c user.email=test@example.com commit -qam moved && \
+     : > \"$HOME/moved\"; fi";
+  let both = Both::new([&LANES.placed.here, "machine-2"], &far_apart(moving));
+  let shared = both.dir.join("shared");
+  let laid = "[snapshot]\nrt = \"1.0.0\"\n";
+  // Where it runs, and the shared versions as each checkout the run there knows holds them.
+  let look = "echo ran >> \"$BMO_DATA_DIR/marker\"\n\
+              for root in $(grep -o '\"/[^\"]*\"' \"$BMO_TESTBED_CHECKOUTS\" | tr -d '\"'); do\n\
+              cat \"$root/shared-versions.toml\" 2>/dev/null >> \"$BMO_DATA_DIR/read\"\n\
+              done\ntrue\n";
+
+  both_for_sets(&both.dir, [&LANES.placed.here, "machine-2"]);
+  checkout(&shared, "testbed = 0\nname = \"shared-base\"\n");
+  std::fs::write(shared.join("shared-versions.toml"), laid).unwrap();
+  git(&shared, &["add", "."]);
+  git(&shared, &["commit", "-q", "-m", "versions"]);
+  std::fs::create_dir_all(both.dir.join("testbed")).unwrap();
+  std::fs::write(both.dir.join("testbed/checkouts.toml"), format!("checkouts = [{shared:?}]\n")).unwrap();
+  checkout(&both.dir.join("beta"), "testbed = 0\n");
+  std::fs::write(both.repo.join("look.sh"), look).unwrap();
+  std::fs::write(
+    both.repo.join("testbed.toml"),
+    "testbed = 0\n\n[check.shared_versions]\nrepository = \"shared-base\"\n\n[[check.step]]\n\
+     id = \"look\"\nlane = \"wide\"\ncommand = \"sh look.sh\"\n",
+  )
+  .unwrap();
+  git(&both.repo, &["add", "."]);
+  git(&both.repo, &["commit", "-q", "-am", "a step"]);
+
+  let here = holding(&both.here_lock(), Lane::Wide);
+  let done = ran(
+    testbed(&both.repo, &both.dir, &["check", "--checkout", ".", "--checkout", "../beta"])
+      .env("HOME", &both.dir)
+      .env("BMO_TESTBED_SEATS", "1")
+      .env("BMO_TESTBED_NEXT", "1")
+      .env(MOVE_PACE_VARIABLE, "50"),
+  );
+
+  drop(here);
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert!(both.dir.join("moved").exists(), "{}\n{}", done.out, done.err);
+  assert_eq!(both.ran_lines(), 1, "{}\n{}", done.out, done.err);
+  assert_eq!(std::fs::read_to_string(both.dir.join("read")).unwrap_or_default(), laid);
+}
+
 #[test]
 fn a_set_of_an_order_without_this_machine_is_checked_here_and_its_step_moves() {
   let both = Both::new(["machine-2", &LANES.placed.runners], &far_apart(""));

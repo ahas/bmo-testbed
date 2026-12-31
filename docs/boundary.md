@@ -2340,7 +2340,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   and its untracked files taken away, ignored ones too, since a deployment builds committed trees only (`docs/deploy.md`,
   「The releases」); a tree no repository holds, or whose main branch does not stand, fails the step. The copy of
   the checkout holding the shared versions leaves their file out, and the caller writes it there instead
-  as that checkout's main branch holds it, whole or not at all, so no copy, its own or another run's
+  as that checkout's main branch holds it, or, from a placed run handed its checkouts, as the copy it was
+  handed holds it, whole or not at all, so no copy, its own or another run's
   copying the same tree, puts the working tree's file there; a placed run reads it as it stands
   (`docs/checks.md`, 「The quick checks」, `shared-versions`). The bench and
   every tree laid beside it are the checkouts the run there knows (「`placed`」), but for a checkout that is
@@ -2514,7 +2515,8 @@ here. Every other run keeps its own place.
 - **A bench of this machine keeps which folder each tree beside it, and itself, was copied from.** A run from
   it sent to another machine or to GitHub Actions' runners takes along the trees it was laid with, the copy
   holding the shared versions aside, and the ones its own manifests name; what the manifests in a copied tree
-  name beyond those is not asked for. A tree of them that is missing keeps the run here, and one line names it. A
+  name beyond those is not asked for. It takes the shared versions' file as the bench was laid with it, wherever
+  their repository's main stands by then. A tree of them that is missing keeps the run here, and one line names it. A
   copy sent to another machine leaves out what the repository it was copied from ignores, and a bench there is
   shared while the copy's files are unchanged.
   Sent to the runners, a copy goes up as it stands in the bench, as commits of the repository it was copied

@@ -291,14 +291,25 @@ pub fn shared_text(repository: &str, env: &Env) -> Result<(Repository, String), 
   let text = if in_set {
     text_at(&checkout.root, "HEAD")
       .map_err(|why| fill_marks(&words().not_at_head, &[("path", &shown), ("why", &why)]))?
-  } else if reads_laid_copies(env) {
-    std::fs::read_to_string(&path)
-      .map_err(|why| fill_marks(&words().not_shared, &[("path", &shown), ("why", &why.to_string())]))?
   } else {
-    main_shared_text(&checkout)?
+    checkout_shared_text(&checkout, env)?
   };
 
   Ok((checkout, text))
+}
+
+/// The shared versions' file of the checkout the registry finds, as the run holds it: the laid copy as it stands
+/// where the run was handed its checkouts, else as the main branch holds it.
+pub fn checkout_shared_text(checkout: &Repository, env: &Env) -> Result<String, String> {
+  if !reads_laid_copies(env) {
+    return main_shared_text(checkout);
+  }
+
+  let path = checkout.root.join(&words().file);
+
+  std::fs::read_to_string(&path).map_err(|why| {
+    fill_marks(&words().not_shared, &[("path", &path.to_string_lossy()), ("why", &why.to_string())])
+  })
 }
 
 /// One way a checkout differs from the shared versions.

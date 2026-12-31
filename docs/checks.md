@@ -349,7 +349,8 @@
     answer where main has it. A checkout that is no git repository, or whose main branch does not hold the
     file, is the check's one fault. A placed run handed its checkouts (`docs/boundary.md`,
     「The placed machine」) reads otherwise: there the copies are the caller's, which lays the file over its
-    copy as the caller's main holds it, so the run reads the file as it stands in the copy. Where such a run
+    copy as the caller's main holds it, so the run reads the file as it stands in the copy, and a run it sends
+    on takes that file. Where such a run
     cannot read the shared versions, the check is not run rather than failed, since the caller left them out,
     and the static check ends 75 where no other step failed. A placed run of a worker's
     copy of the shared repository itself knows that repository by the primary checkout's copy alone, so the
