@@ -1249,7 +1249,9 @@ fn what_runs_on_a_left_out_machine_is_among_what_status_lists_as_staying() {
                    test(\"held\", () => {\n  for (let left = 2400; left > 0 && !existsSync(\"go\"); left -= 1) \
                    Bun.sleepSync(50);\n}, 120000);\n";
   // The file a check's case changes, so that its one waiting step is planned.
-  let cases: [(&str, &[&str], Option<&str>, Option<&str>); 5] = [
+  type Case<'a> = (&'a str, &'a [&'a str], Option<&'a str>, Option<&'a str>);
+
+  let cases: [Case<'_>; 5] = [
     (
       "absolutePath",
       &["step", "--name", "held", "--dir", ".", "--", "sh", "-c", wait, "x", "/etc/hosts"],
