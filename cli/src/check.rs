@@ -58,7 +58,7 @@ use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 use bmo_testbed_suite::workspace::git_lines;
 
 use crate::consumers::{ConsumerRun, ConsumersChecked, worse};
-use crate::main_copies;
+use crate::main_copies::MainCopies;
 use crate::own::{called_from, run_own};
 use crate::placement::close_here;
 use crate::recorded::{Recorded, Standing, command_run, earlier_times, keep_times, part_times};
@@ -495,8 +495,10 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
   };
   let roots: Vec<PathBuf> = read.iter().map(|(repo, _)| repo.root.clone()).collect();
 
+  let mains = MainCopies::new(&roots, env);
+
   // Before anything reads them: what the change check narrows to is read from the trees as they then stand.
-  if let Err(why) = main_copies::bring_up(&roots, env) {
+  if let Err(why) = mains.bring_up() {
     eprintln!("{why}");
     return NOT_RUN_EXIT_CODE;
   }
@@ -623,8 +625,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
     let heard = |marked: Marked| followed.heard(&read, &started, env, marked);
     let stops = consumers.as_ref().map(ConsumerRun::stops).unwrap_or_default();
     let programs = programs_of(&looked.borrow().plans);
-    let unheld = RefCell::new(None);
-    let hold = || main_copies::hold(&roots, env).map_err(|why| *unheld.borrow_mut() = Some(why)).ok();
+    let hold = || mains.hold();
     let ask = SetAsk {
       hold: &hold,
       heard: &heard,
@@ -659,9 +660,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       });
 
       // Said after all else, since a close reads the last line as why it was refused.
-      if let Some(why) = unheld.take() {
-        eprintln!("{why}");
-      }
+      mains.say_refusal();
 
       let Looked { seen, stood, .. } = looked.into_inner();
 

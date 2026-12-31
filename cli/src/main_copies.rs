@@ -2,12 +2,12 @@
 //! laid from them (docs/checks.md, 「The main copies」). A close's check is refused where a repository it reads
 //! cannot be brought up; any other check says why and goes on.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use bmo_testbed_core::close_line::{close_line_path, read_close_line};
+use bmo_testbed_core::close_line::{CloseEntry, close_line_path, read_close_line};
 use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::main_copy::{CopyLock, MainCopy};
@@ -22,6 +22,14 @@ use bmo_testbed_suite::dependents::{read_registry, registry_path};
 
 // How often a held close line is looked at again.
 const LINE_LOOK: Duration = Duration::from_millis(500);
+
+// Where each copy moved or already standing there stands, how many moved, and why each of the rest did not.
+#[derive(Default)]
+struct Moves {
+  at: Vec<(usize, String)>,
+  count: usize,
+  failed: Vec<(usize, String)>,
+}
 
 /// The copies brought up, each with the commit it was brought to.
 struct Brought {
@@ -49,57 +57,104 @@ impl Brought {
   }
 }
 
-/// Every main copy brought up to its remote main for a check of the checkouts at `roots`; the line refusing a
-/// close's check where a repository it reads cannot be. Nothing is done inside a run that has begun.
-pub(crate) fn bring_up(roots: &[PathBuf], env: &Env) -> Result<(), String> {
-  if within_a_run(env) {
-    return Ok(());
-  }
-
-  brought(roots, env)?.say();
-  Ok(())
+/// The main copies as one check of the checkouts at `roots` brings them up and holds them: nothing is done
+/// inside a run that has begun.
+pub(crate) struct MainCopies<'a> {
+  roots: &'a [PathBuf],
+  env: &'a Env,
+  // The holders of close lines this check has waited its whole wait for, never waited for again.
+  given_up: RefCell<HashSet<(i64, i64)>>,
+  refusal: RefCell<Option<String>>,
 }
 
-/// The copies brought up again and held still until the locks are dropped; the line refusing a close's check
-/// where they cannot be.
-pub(crate) fn hold(roots: &[PathBuf], env: &Env) -> Result<Vec<CopyLock>, String> {
-  if within_a_run(env) {
-    return Ok(Vec::new());
+impl<'a> MainCopies<'a> {
+  pub(crate) fn new(roots: &'a [PathBuf], env: &'a Env) -> Self {
+    Self {
+      roots,
+      env,
+      given_up: RefCell::default(),
+      refusal: RefCell::default(),
+    }
   }
 
-  let limit = Duration::from_secs(MAIN_COPY.lock_seconds);
-
-  for round in 1..=MAIN_COPY.rounds {
-    let brought = brought(roots, env)?;
-
-    if brought.moved > 0 {
-      brought.say();
+  /// Every main copy brought up to its remote main; the line refusing a close's check where a repository it
+  /// reads cannot be.
+  pub(crate) fn bring_up(&self) -> Result<(), String> {
+    if !within_a_run(self.env) {
+      self.brought()?.say();
     }
 
-    let mut held = Vec::with_capacity(brought.copies.len());
+    Ok(())
+  }
 
-    for copy in &brought.copies {
-      match copy.held_still(limit) {
-        Ok(lock) => held.push(lock),
-        Err(why) => refused(unmoved(copy, &why), env)?,
+  /// The copies brought up again and held still until the locks are dropped; none where a close's check is
+  /// refused, the line saying why kept for `say_refusal`.
+  pub(crate) fn hold(&self) -> Option<Vec<CopyLock>> {
+    self.held().map_err(|why| *self.refusal.borrow_mut() = Some(why)).ok()
+  }
+
+  pub(crate) fn say_refusal(&self) {
+    if let Some(why) = self.refusal.take() {
+      eprintln!("{why}");
+    }
+  }
+
+  fn held(&self) -> Result<Vec<CopyLock>, String> {
+    if within_a_run(self.env) {
+      return Ok(Vec::new());
+    }
+
+    for round in 1..=MAIN_COPY.rounds {
+      let brought = self.brought()?;
+
+      if brought.moved > 0 {
+        brought.say();
+      }
+
+      let (held, locked) = self.still(&brought.copies)?;
+      let stable = brought
+        .at
+        .iter()
+        .filter(|(at, _)| locked.contains(at))
+        .all(|(at, commit)| brought.copies[*at].head().as_ref() == Some(commit));
+
+      if !stable && round == MAIN_COPY.rounds {
+        refused(MAIN_COPY.moving.clone(), self.env)?;
+      }
+
+      if stable || round == MAIN_COPY.rounds {
+        return Ok(held);
       }
     }
 
-    let stable = brought
-      .at
-      .iter()
-      .all(|(at, commit)| brought.copies[*at].head().as_ref() == Some(commit));
-
-    if !stable && round == MAIN_COPY.rounds {
-      refused(MAIN_COPY.moving.clone(), env)?;
-    }
-
-    if stable || round == MAIN_COPY.rounds {
-      return Ok(held);
-    }
+    Ok(Vec::new())
   }
 
-  Ok(Vec::new())
+  // The copies held shared, with their places; a busy one is waited for only where the check reads it.
+  fn still(&self, copies: &[MainCopy]) -> Result<(Vec<CopyLock>, HashSet<usize>), String> {
+    let read = OnceCell::new();
+    let mut held = Vec::with_capacity(copies.len());
+    let mut locked = HashSet::new();
+
+    for (at, copy) in copies.iter().enumerate() {
+      let lock = match copy.held_still(Duration::ZERO) {
+        Ok(lock) => lock,
+        Err(_) if !is_read(&read, self.roots, copy) => continue,
+        Err(_) => match copy.held_still(Duration::from_secs(MAIN_COPY.lock_seconds)) {
+          Ok(lock) => lock,
+          Err(why) => {
+            refused(unmoved(copy, &why), self.env)?;
+            continue;
+          }
+        },
+      };
+
+      locked.insert(at);
+      held.push(lock);
+    }
+
+    Ok((held, locked))
+  }
 }
 
 fn within_a_run(env: &Env) -> bool {
@@ -212,66 +267,97 @@ fn is_read(read: &OnceCell<Option<HashSet<PathBuf>>>, roots: &[PathBuf], copy: &
 }
 
 // Who holds the close line of the copy's repository, one of the checkouts under check aside.
-fn line_holder(data: &Path, copy: &MainCopy, roots: &[PathBuf]) -> Option<String> {
+fn line_holder(data: &Path, copy: &MainCopy, roots: &[PathBuf]) -> Option<CloseEntry> {
   let holder = read_close_line(&close_line_path(data, &copy.base)?).holder?;
   let held = std::fs::canonicalize(&holder.checkout).ok();
   let own = roots.iter().any(|root| held.is_some() && std::fs::canonicalize(root).ok() == held);
 
-  (!own).then(|| holder.words())
+  (!own).then_some(holder)
 }
 
-// The close lines of the repositories read waited for, so a push under way ends, and their remotes asked again.
-fn after_lines(
-  copies: &[MainCopy],
-  answers: &mut [Result<Option<String>, String>],
-  roots: &[PathBuf],
-  read: &OnceCell<Option<HashSet<PathBuf>>>,
-) {
+fn line_holders(copies: &[MainCopy], roots: &[PathBuf]) -> Vec<Option<CloseEntry>> {
   let data = data_root();
-  let held: Vec<usize> = (0..copies.len())
-    .filter(|&at| line_holder(&data, &copies[at], roots).is_some() && is_read(read, roots, &copies[at]))
-    .collect();
-  let limit = Duration::from_secs(MAIN_COPY.line_seconds);
-  let started = Instant::now();
 
-  for at in held {
-    let copy = &copies[at];
+  copies.iter().map(|copy| line_holder(&data, copy, roots)).collect()
+}
 
-    while let Some(who) = line_holder(&data, copy, roots) {
-      if started.elapsed() >= limit {
-        eprintln!(
-          "{}",
-          fill_marks(
-            &MAIN_COPY.line_held,
-            &[("repository", &name_of(copy)), ("who", &who), ("seconds", &limit.as_secs().to_string())]
-          )
-        );
-        break;
+impl MainCopies<'_> {
+  // Every remote asked, and asked again for a repository read whose close line was held before or after the
+  // asking, once that line is free: a push under way then, or ended meanwhile, leaves no older answer.
+  fn asked(
+    &self,
+    copies: &[MainCopy],
+    read: &OnceCell<Option<HashSet<PathBuf>>>,
+  ) -> Vec<Result<Option<String>, String>> {
+    let before = line_holders(copies, self.roots);
+    let mut answers = all_wanted(copies);
+    let after = line_holders(copies, self.roots);
+    let data = data_root();
+    let limit = Duration::from_secs(MAIN_COPY.line_seconds);
+    let started = Instant::now();
+    let held = (0..copies.len()).filter(|&at| before[at].is_some() || after[at].is_some());
+
+    for at in held {
+      let copy = &copies[at];
+
+      if !is_read(read, self.roots, copy) {
+        continue;
       }
 
-      std::thread::sleep(LINE_LOOK);
+      while let Some(holder) = line_holder(&data, copy, self.roots) {
+        let known = (holder.pid, holder.asked);
+
+        if self.given_up.borrow().contains(&known) {
+          break;
+        }
+
+        if started.elapsed() >= limit {
+          self.given_up.borrow_mut().insert(known);
+          let seconds = limit.as_secs().to_string();
+          let values = [("repository", name_of(copy)), ("who", holder.words()), ("seconds", seconds)];
+          let values = values.each_ref().map(|(name, value)| (*name, value.as_str()));
+
+          eprintln!("{}", fill_marks(&MAIN_COPY.line_held, &values));
+          break;
+        }
+
+        std::thread::sleep(LINE_LOOK);
+      }
+
+      answers[at] = wanted(copy);
     }
 
-    answers[at] = wanted(copy);
+    answers
   }
 }
 
-// One copy moved to `commit` under its lock, its submodules with it; whether it moved.
-fn moved(copy: &MainCopy, commit: &str) -> Result<bool, String> {
+// One copy moved to `commit` under its lock, waited for up to `limit`, its submodules with it; whether it
+// moved. One whose submodules cannot be brought goes back, so the next try moves it again.
+fn moved(copy: &MainCopy, commit: &str, limit: Duration) -> Result<bool, String> {
   if copy.head().as_deref() == Some(commit) {
     return Ok(false);
   }
 
-  let _alone = copy.held_alone(Duration::from_secs(MAIN_COPY.lock_seconds))?;
+  let _alone = copy.held_alone(limit)?;
+  let Some(before) = copy.head() else {
+    return Err(MAIN_COPY.headless.clone());
+  };
 
-  if copy.head().as_deref() == Some(commit) {
+  if before == commit {
     return Ok(false);
   }
 
   let git = |line: &[String], cwd: &Path| bmo_testbed_deploy::run::run_quiet(line, Some(cwd));
+  let submodules = || bring_submodules(&copy.tree, &data_root(), &git);
 
   copy.check_out(commit)?;
-  bring_submodules(&copy.tree, &data_root(), &git)?;
+
+  if let Err(why) = submodules() {
+    copy.check_out(&before)?;
+    let _ = submodules();
+    return Err(why);
+  }
+
   Ok(true)
 }
 
@@ -282,67 +368,81 @@ fn known(copy: &MainCopy) -> Option<String> {
   copy.precedes(&known).then_some(known)
 }
 
-// Every remote asked first and the repositories read judged, so a refusal moves nothing; then each copy moved
-// by itself.
-fn brought(roots: &[PathBuf], env: &Env) -> Result<Brought, String> {
-  let started = Instant::now();
-  let copies = match copies(roots, env) {
-    Ok(copies) => copies,
-    Err(line) => {
-      refused(line, env)?;
-      Vec::new()
-    }
-  };
-  let mut answers = all_wanted(&copies);
-  let read = OnceCell::new();
-
-  after_lines(&copies, &mut answers, roots, &read);
-
-  for (copy, answer) in copies.iter().zip(&answers) {
-    if let Err(why) = answer
-      && is_read(&read, roots, copy)
-    {
-      refused(unmoved(copy, why), env)?;
-    }
-  }
-
-  let mut at = Vec::new();
-  let mut count = 0;
-  let mut failed = Vec::new();
-
-  for (place, (copy, answer)) in copies.iter().zip(&answers).enumerate() {
-    let target = match answer {
-      Ok(commit) => commit.clone(),
-      Err(_) => known(copy),
-    };
-    let Some(commit) = target else { continue };
-
-    match moved(copy, &commit) {
-      Ok(did) => {
-        count += usize::from(did);
-        at.push((place, commit));
+impl MainCopies<'_> {
+  // Every remote asked first and the repositories read judged, so a refusal moves nothing; then each copy moved
+  // by itself.
+  fn brought(&self) -> Result<Brought, String> {
+    let started = Instant::now();
+    let copies = match copies(self.roots, self.env) {
+      Ok(copies) => copies,
+      Err(line) => {
+        refused(line, self.env)?;
+        Vec::new()
       }
-      Err(why) => failed.push((place, why)),
+    };
+    let read = OnceCell::new();
+    let answers = self.asked(&copies, &read);
+
+    for (copy, answer) in copies.iter().zip(&answers) {
+      if let Err(why) = answer
+        && is_read(&read, self.roots, copy)
+      {
+        refused(unmoved(copy, why), self.env)?;
+      }
     }
+
+    let Moves { at, count, failed } = self.moved_all(&copies, &answers, &read);
+    // A moved manifest may name a tree the checkouts did not read before.
+    let read = OnceCell::new();
+    let unasked = answers
+      .iter()
+      .enumerate()
+      .filter_map(|(place, answer)| answer.as_ref().err().map(|why| (place, why.clone())))
+      .filter(|_| stands_next(self.env));
+
+    for (place, why) in failed.into_iter().chain(unasked) {
+      if is_read(&read, self.roots, &copies[place]) {
+        refused(unmoved(&copies[place], &why), self.env)?;
+      }
+    }
+
+    Ok(Brought {
+      copies,
+      at,
+      moved: count,
+      took: started.elapsed(),
+    })
   }
 
-  // A moved manifest may name a tree the checkouts did not read before.
-  let read = OnceCell::new();
-  let unasked = answers
-    .iter()
-    .enumerate()
-    .filter_map(|(place, answer)| answer.as_ref().err().map(|why| (place, why.clone())));
+  // Each copy moved to its answer, or to the main already known where none came. A busy copy is waited for only where the check reads it.
+  fn moved_all(
+    &self,
+    copies: &[MainCopy],
+    answers: &[Result<Option<String>, String>],
+    read: &OnceCell<Option<HashSet<PathBuf>>>,
+  ) -> Moves {
+    let limit = Duration::from_secs(MAIN_COPY.lock_seconds);
+    let mut moves = Moves::default();
 
-  for (place, why) in failed.into_iter().chain(unasked.filter(|_| stands_next(env))) {
-    if is_read(&read, roots, &copies[place]) {
-      refused(unmoved(&copies[place], &why), env)?;
+    for (place, (copy, answer)) in copies.iter().zip(answers).enumerate() {
+      let target = match answer {
+        Ok(commit) => commit.clone(),
+        Err(_) => known(copy),
+      };
+      let Some(commit) = target else { continue };
+      let tried = moved(copy, &commit, Duration::ZERO).or_else(|why| {
+        if is_read(read, self.roots, copy) { moved(copy, &commit, limit) } else { Err(why) }
+      });
+
+      match tried {
+        Ok(did) => {
+          moves.count += usize::from(did);
+          moves.at.push((place, commit));
+        }
+        Err(why) => moves.failed.push((place, why)),
+      }
     }
-  }
 
-  Ok(Brought {
-    copies,
-    at,
-    moved: count,
-    took: started.elapsed(),
-  })
+    moves
+  }
 }

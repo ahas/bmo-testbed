@@ -14,6 +14,7 @@ pub struct MainCopyPolicy {
   pub line_held: String,
   pub moving: String,
   pub locked: String,
+  pub headless: String,
 }
 
 super::part!(pub MAIN_COPY: MainCopyPolicy = "main-copy.toml");

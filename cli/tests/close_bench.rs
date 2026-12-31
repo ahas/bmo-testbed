@@ -644,3 +644,67 @@ fn a_copy_stands_still_while_its_bench_is_laid_though_its_remote_moves() {
   passed(&ran(&mut closing(&home, &at, &base)));
   assert_eq!(read(&home.join("words")), "moved\n");
 }
+
+// A close of `app` started while every slot of its repository is held, so its benches are laid only once they
+// are let go: `meanwhile` runs between, and how the close then ends.
+fn closing_behind_held_slots(
+  home: &Path,
+  at: &Path,
+  base: &str,
+  meanwhile: impl FnOnce(),
+) -> (i32, String) {
+  let locks = home.join("testbed/close-bench-locks/this machine/app");
+
+  std::fs::create_dir_all(&locks).unwrap();
+
+  let held = [try_flock(&locks.join("1")).unwrap(), try_flock(&locks.join("2")).unwrap()];
+  let mut run = closing(home, at, base).spawn().map(Running).unwrap();
+  let mut errors = BufReader::new(run.stderr.take().unwrap());
+  let mut line = String::new();
+
+  while !line.contains("waiting for a close bench of app") {
+    line.clear();
+    assert_ne!(errors.read_line(&mut line).unwrap(), 0, "the run ended without waiting");
+  }
+
+  meanwhile();
+  drop(held);
+
+  let mut rest = String::new();
+
+  errors.read_to_string(&mut rest).unwrap();
+  (finished(run).code, rest)
+}
+
+#[test]
+fn a_close_that_waited_for_its_bench_reads_the_main_of_the_moment_its_bench_is_laid() {
+  let (_dir, home) = home();
+
+  main_copy(&home, "lib");
+
+  let (at, base) = reading_job(&home, &["lib"]);
+  let (code, said) = closing_behind_held_slots(&home, &at, &base, || {
+    pushed_elsewhere(&home, "lib", "merged while it waited\n");
+  });
+
+  assert_eq!(code, 0, "{said}");
+  assert_eq!(read(&home.join("words")), "merged while it waited\n");
+}
+
+#[test]
+fn a_close_whose_remote_is_gone_by_the_time_its_bench_is_laid_runs_nothing_and_says_why_last() {
+  let (_dir, home) = home();
+
+  main_copy(&home, "lib");
+
+  let (at, base) = reading_job(&home, &["lib"]);
+  let gone = home.join("remotes/gone.git");
+  let (code, said) = closing_behind_held_slots(&home, &at, &base, || {
+    git(&home.join("repos/lib"), &["remote", "set-url", "origin", &gone.to_string_lossy()]);
+  });
+  let last = said.lines().last().unwrap_or_default();
+
+  assert_eq!(code, 75, "{said}");
+  assert!(last.contains("main copy of lib") && last.contains("gone.git"), "{said}");
+  assert!(!home.join("words").exists());
+}
