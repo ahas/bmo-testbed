@@ -234,7 +234,6 @@ impl PlacedMachines {
     })
   }
 
-  /// Whether `order` leaves this machine out (docs/boundary.md, 「Placement」).
   /// What `status` lists as staying on this machine: nothing where the order leaves it in.
   pub fn stays_listed(&self) -> Vec<StaysKind> {
     // A set may land here by `combined_order`, and consumers are sent to no runner.
@@ -250,6 +249,7 @@ impl PlacedMachines {
     StaysKind::ALL.into_iter().filter(listed).collect()
   }
 
+  /// Whether `order` leaves this machine out (docs/boundary.md, 「Placement」).
   pub fn leaves_here_out(&self) -> bool {
     PlacementSettings::leaves_here_out(&self.order, self.last_resort)
   }

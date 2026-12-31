@@ -1346,3 +1346,35 @@ fn what_runs_on_a_left_out_machine_is_among_what_status_lists_as_staying() {
 
   assert!(listed.as_array().unwrap().iter().any(|one| one == "noPlace"), "{listed}");
 }
+
+// The line `classify` answers for a command staying on a left-out machine is of a kind `status` lists.
+#[test]
+fn a_stay_line_classify_answers_on_a_left_out_machine_is_of_a_kind_status_lists() {
+  let held = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(held.path()).unwrap();
+  let repo = dir.join("repo");
+
+  leaving_here_out(&dir);
+  checkout(&repo, "testbed = 0\n");
+
+  // Told only where the run would wait here.
+  let _held = holding(&dir.join("testbed.lock"), Lane::Wide);
+  let asked = |words: &[&str]| {
+    let mut command = testbed(&repo, &dir, words);
+
+    command
+      .env("HOME", &dir)
+      .env("BMO_TESTBED_SEATS", "1")
+      .env_remove("BMO_TESTBED_MACHINE")
+      .env_remove("BMO_TESTBED_PLACED");
+
+    let done = ran(&mut command);
+
+    serde_json::from_str::<serde_json::Value>(&done.out).expect(&done.err)
+  };
+  let line = asked(&["classify", "--json", "bmo-testbed cargo build"])["stays"].clone();
+  let listed = asked(&["status", "--json"])["staysHere"].clone();
+
+  assert!(line.is_string(), "{line}");
+  assert!(listed.as_array().unwrap().iter().any(|one| one == "resultFiles"), "{listed}");
+}
