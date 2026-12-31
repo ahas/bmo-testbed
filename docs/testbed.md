@@ -337,6 +337,22 @@ flowchart TD
   process named in `CLAUDE_PID`; once that process is gone the watch kills the holder and every process
   under it at once, since nobody is left to read what they would answer, and its seats go with them.
 
+## Test scratch
+
+- **A test run writes its temporary files in a folder of the testbed's own,** made once for each testbed
+  process under the machine's temporary folder and shared by the runs under it. `run` of a test command, the
+  Cargo verb's `test`, the change check's test steps and every suite unit are handed it as `TMPDIR`.
+- **A sync of a file in that folder is answered at once.** A small library built with the testbed is
+  preloaded into what the run starts and answers `fsync` and `fdatasync` for files under
+  `BMO_TESTBED_SCRATCH` alone. Every other file is synced as ever, so what a service keeps is as safe as
+  without it. Nothing but a test run is handed the library.
+- **Where the library cannot be preloaded,** the run goes as it would without the folder, and one line says
+  why.
+- **The folder goes as its testbed ends.** Its process holds a lock on it; a folder whose lock is free is
+  taken away when the next one is made and by the sweep of gone runs.
+- **What outlives a run stays on the machine's own temporary folder:** the lanes' locks, the database pools'
+  claims and the compile cache's server.
+
 ## A holder whose command falls silent lets go
 
 - **A command holding a lane's turn that neither writes nor works for the silence limit is ended as hung,**

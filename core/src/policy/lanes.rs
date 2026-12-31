@@ -324,6 +324,14 @@ pub struct LeftoverWords {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ScratchWords {
+  pub unavailable: String,
+  pub no_library: String,
+  pub no_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SilenceWords {
   pub hung: String,
   pub standing: String,
@@ -462,6 +470,7 @@ pub struct Lanes {
   pub times: TimesWords,
   pub silence: SilenceWords,
   pub leftover: LeftoverWords,
+  pub scratch: ScratchWords,
   pub run: RunWords,
   pub status: StatusWords,
   pub stays: StaysWords,

@@ -257,6 +257,8 @@
   tests alike — so a test reads its own environment and never the deployment's.
 - **What the suite names for a unit itself is handed after that list is taken away:** the turn it holds, the
   test server and its template, and the Cargo jobs and target the build reads.
+- **Every unit is handed a scratch folder** as `TMPDIR`, whose files are not synced (`docs/testbed.md`,
+  「Test scratch」).
 - **A project of its own holding a crate apart from the workspace** is handed, for its check script and its
   test files, the build directory of its own (`docs/deploy.md`, 「The Cargo build directory」).
 

@@ -20,6 +20,7 @@ use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::policy::suite::SUITE;
 use crate::queue::now_ms;
+use crate::scratch;
 use crate::silence::{Output, Silence, Watch};
 use crate::stop::Stop;
 use crate::turn::{
@@ -248,6 +249,11 @@ pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, St
     return Ok(not_run());
   };
   let watch = Watch::new(Output::Files(vec![log.clone()]), ask.silence);
+  let scratch = if test_run_of(ask.languages, &ask.command) {
+    scratch::test_variables(env)
+  } else {
+    Vec::new()
+  };
   call_runs::started(env);
 
   // A process group of its own, so what the command started stands together under it.
@@ -257,6 +263,7 @@ pub fn run_in_testbed(ask: &RunAsk<'_>, race: &Race) -> Result<TestbedResult, St
     .envs(limit_variables(env, Test::per_test_seconds_at(&ask.cwd)))
     .envs(handed)
     .envs(&widened.env)
+    .envs(scratch)
     .envs(turn.held_variable())
     .envs(watch.variable())
     .stdin(Stdio::null())

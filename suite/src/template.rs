@@ -11,6 +11,8 @@ use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::process::process_alive;
+use bmo_testbed_core::scratch;
+use bmo_testbed_core::turn::process_env;
 use regex::Regex;
 use sqlx::{Connection as _, PgConnection};
 
@@ -300,7 +302,7 @@ pub async fn sweep(server: &mut PgConnection, keep: &str) -> Result<(), String> 
   .fetch_all(&mut *server)
   .await
   .map_err(|why| why.to_string())?;
-  let claims = std::env::temp_dir();
+  let claims = scratch::machine_temp(&process_env());
 
   for template in
     superseded(&templates, keep, now_secs(), |prefix| pool_held(&claims, prefix, process_alive))

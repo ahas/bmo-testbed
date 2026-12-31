@@ -22,6 +22,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::run::log_name;
+use bmo_testbed_core::scratch;
 use bmo_testbed_core::silence::Silence;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{self, Env, Lane, NOT_RUN_EXIT_CODE, Race, TestbedTurn, TurnAsk};
@@ -1169,6 +1170,7 @@ impl UnitCommands<'_> {
       .collect();
 
     env.extend(limit_variables(&env, self.per_test_seconds));
+    env.extend(scratch::test_variables(&env));
     env.into_iter().collect()
   }
 
@@ -1176,10 +1178,12 @@ impl UnitCommands<'_> {
   // environment, with a home of its own as every test file has. Rust's test harness keeps no per-test limit,
   // so the run keeps it over the crate's tests.
   fn crate_command(&self, one: &CrateDeclaration, binaries: &Path) -> UnitCommand {
-    let home =
-      std::env::temp_dir().join(format!("bmo-testbed-crate-home-{}-{}", std::process::id(), one.name));
-    let _ = std::fs::create_dir_all(&home);
     let mut env = self.unit_env();
+    let scratch = env.iter().find(|(name, _)| name == scratch::SCRATCH_VARIABLE);
+    let beside = scratch.map_or_else(std::env::temp_dir, |(_, root)| PathBuf::from(root));
+    // Short, since sockets of its tests stand under it.
+    let home = beside.join(format!("home-{}-{}", std::process::id(), one.name));
+    let _ = std::fs::create_dir_all(&home);
 
     env.extend(self.cargo_env.iter().cloned());
     env.extend(std::env::var(SHARE_VARIABLE).ok().map(|share| (SHARE_VARIABLE.to_owned(), share)));

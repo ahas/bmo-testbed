@@ -24,6 +24,7 @@ mod policy;
 mod process;
 mod relations;
 mod run;
+mod scratch;
 mod silence;
 mod slow_library;
 mod stand;

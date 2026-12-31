@@ -26,6 +26,7 @@ use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_core::scratch;
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::Silence;
 use bmo_testbed_core::stop::Stop;
@@ -1969,6 +1970,7 @@ pub fn run_step_under(root: &Path, step: &Step, stop: &Stop, race: &Race) -> Tim
   let mut handed = own;
 
   handed.extend(turn.held_variable().map(|(name, value)| (name.to_owned(), value)));
+  handed.extend(scratch::test_variables(&ask.env));
 
   let timing = TimeReport::of(&ask.env, &dir, &step.step.command);
   let command = timing.as_ref().map_or(step.step.command.as_slice(), TimeReport::command);

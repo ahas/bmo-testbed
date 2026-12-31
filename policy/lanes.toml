@@ -505,6 +505,12 @@ standing = "still standing after KILL"
 said = "testbed: processes left by the gone placed {placed} ended ({count}): {log}"
 unwritten = "testbed: processes left by the gone placed {placed} ended ({count}), their log not written: {why}"
 
+# A test run started without its scratch folder (docs/testbed.md, 「Test scratch」), {why} the reason.
+[scratch]
+unavailable = "testbed: tests run without the unsynced scratch folder: {why}"
+no_library = "this target has no library to preload"
+no_name = "no free name for the folder"
+
 [silence]
 hung = "testbed: {command} ended as hung: nothing written to {output} and no processor time used for {seconds}s{standing}"
 standing = "; still standing under it: {processes}"

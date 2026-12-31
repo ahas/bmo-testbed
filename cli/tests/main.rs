@@ -29,6 +29,7 @@ mod passed;
 mod placement;
 mod plugin;
 mod prune;
+mod scratch;
 mod share;
 mod shell;
 mod stand;

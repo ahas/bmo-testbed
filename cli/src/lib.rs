@@ -729,6 +729,13 @@ fn print_nouns() -> u8 {
 
 /// The binary over its words; the code it ends with.
 pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
+  let code = answered(args);
+
+  bmo_testbed_core::scratch::remove_own();
+  code
+}
+
+fn answered(args: impl IntoIterator<Item = OsString>) -> u8 {
   bmo_testbed_core::open_files::raise_open_files();
 
   if let Some(refused) = bmo_testbed_core::verb::start_refused() {

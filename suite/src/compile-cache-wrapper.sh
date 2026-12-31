@@ -20,6 +20,17 @@ if [[ $dir && $crate && $suffix ]]; then
   done
 fi
 
+# The cache's server outlives the run whose scratch folder a test's compiler call would hand it.
+if [[ $BMO_TESTBED_SCRATCH && $TMPDIR == "$BMO_TESTBED_SCRATCH" ]]; then
+  export TMPDIR=$BMO_TESTBED_TMPDIR
+  kept=:$LD_PRELOAD:
+  kept=${kept//":$BMO_TESTBED_SCRATCH/quiet.so:"/:}
+  kept=${kept#:}
+  export LD_PRELOAD=${kept%:}
+  [[ $LD_PRELOAD ]] || unset LD_PRELOAD
+  unset BMO_TESTBED_SCRATCH BMO_TESTBED_TMPDIR
+fi
+
 if flock -sn "$gate/closing.lock" true; then
   flock -sno -E 213 "$gate/in-use.lock" sccache "$@"
   status=$?

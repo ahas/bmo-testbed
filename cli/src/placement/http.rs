@@ -145,7 +145,10 @@ impl HttpPlacement {
           fill_marks(&LANES.placed.running, &[("machine", &machine), ("bench", &bench.path)])
         );
 
-        Some(Self::streamed(&client, &machine, &run, &placed, heard).await)
+        // The run's address is the endpoint's answer, so its client is built from it.
+        let following = bmo_app_transport::client(&run).unwrap_or_default();
+
+        Some(Self::streamed(&following, &machine, &run, &placed, heard).await)
       }
       Err(why) => local(&why),
     }

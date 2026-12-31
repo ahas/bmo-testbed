@@ -22,6 +22,7 @@ use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, run_in_turn};
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_core::scratch;
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
 use bmo_testbed_core::slow_library::slow_libraries;
@@ -449,6 +450,10 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
       let watch = Watch::new(if compiling { Output::own() } else { Output::Files(Vec::new()) }, silence);
       let mut command = turn_command(&invocation, root, turn, &watch, &env);
       command.envs(server.iter().map(|(name, value)| (name, value)));
+
+      if tests {
+        command.envs(scratch::test_variables(&env));
+      }
 
       match start_in(&mut command, step) {
         Ok(mut child) => {

@@ -48,6 +48,7 @@ pub mod process;
 pub mod queue;
 pub mod release_target;
 pub mod run;
+pub mod scratch;
 pub mod short_run;
 pub mod silence;
 pub mod slow_library;

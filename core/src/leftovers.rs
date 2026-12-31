@@ -9,10 +9,14 @@ use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 use crate::process::{Ended, Ending, Outcome, TiedMark, end_run, tied_marks};
 use crate::queue::{now_ms, try_flock};
+use crate::scratch;
+use crate::turn::process_env;
 
 /// Ends what every gone `placed` of this data root left, each run logged under `logs_dir`; one sweep of a
 /// data root at a time, and a call meeting one under way leaves it to that one.
 pub fn sweep(data_root: &Path, ending: &Ending) {
+  scratch::sweep(&scratch::machine_temp(&process_env()));
+
   let logs = logs_dir(data_root);
   let _ = std::fs::create_dir_all(&logs);
   let Some(_held) = try_flock(&logs.join("leftovers.lock")) else {
