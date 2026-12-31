@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use bmo_testbed_cli::deploy::{PlacedGates, RunnersGate};
 use bmo_testbed_cli::placement::LastResort;
+use bmo_testbed_cli::placement::runners::{RunnerPlacement, Seats};
 use bmo_testbed_client::{
   Deployment, DeploymentState, DeploymentStep, StepState, TestRun, TestRunKind, TestRunState, TestRunsQuery,
 };
@@ -18,6 +19,7 @@ use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_deploy::deployment::{
   Ahead, AheadAsk, BuiltAhead, Gate, GateAsk, GateOutcome, Passed, none_earlier,
@@ -571,6 +573,7 @@ fn asked_ahead(stand: &crate::placement::runners_stand::Stand) -> Box<dyn Ahead>
     env: stand.env(),
     repository: "sample".to_owned(),
     deploys_runners: false,
+    first: false,
   };
   let commit = git(&stand.work, &["rev-parse", "HEAD"]);
   let declaration = Repository::read(&stand.work).unwrap().declaration;
@@ -708,6 +711,7 @@ fn a_seat_that_comes_while_the_run_is_pushed_still_cancels_it_there() {
     env: stand.env(),
     repository: "sample".to_owned(),
     deploys_runners: false,
+    first: false,
   };
   let commit = git(&stand.work, &["rev-parse", "HEAD"]);
   let declaration = Repository::read(&stand.work).unwrap().declaration;
@@ -739,6 +743,7 @@ fn only_the_testbed_s_own_deployment_builds_the_runners_binary_ahead() {
     env: stand.env(),
     repository: "sample".to_owned(),
     deploys_runners,
+    first: false,
   };
   let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
 
@@ -797,4 +802,88 @@ impl Gate for CountedHere {
       ..GateOutcome::default()
     }
   }
+}
+
+// A gate the runners have first, sent as it is asked however long the line's own wait for them is.
+fn first_ahead(
+  stand: &crate::placement::runners_stand::Stand,
+  lead: Duration,
+  after: Duration,
+) -> Box<dyn Ahead> {
+  let gate = RunnersGate {
+    inner: &Passed,
+    runners: RunnerPlacement {
+      lead,
+      after,
+      ..stand.runners()
+    },
+    env: stand.env(),
+    repository: "sample".to_owned(),
+    deploys_runners: false,
+    first: true,
+  };
+  let commit = git(&stand.work, &["rev-parse", "HEAD"]);
+  let declaration = Repository::read(&stand.work).unwrap().declaration;
+
+  gate
+    .ahead(&AheadAsk {
+      root: &stand.work,
+      commit: &commit,
+      since: None,
+      suite: true,
+      declaration: &declaration,
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_seat_that_comes_first_still_takes_the_result_of_runners_ahead_in_the_order() {
+  let stand = stand(Ways::Ends(0));
+  let (pushing, go) = (stand.root.join("pushing"), stand.root.join("go"));
+  let hook = format!(
+    "#!/bin/sh\ntouch '{}'\nuntil [ -e '{}' ]; do sleep 0.02; done\n",
+    pushing.display(),
+    go.display()
+  );
+
+  install(&hook, &stand.remote.join("hooks/pre-receive"));
+
+  let ahead = first_ahead(&stand, Duration::from_secs(60), Duration::from_secs(600));
+
+  until("the push is under way", || pushing.exists(), Duration::from_secs(60));
+  ahead.seat_came();
+  std::fs::write(&go, "").unwrap();
+
+  assert!(ahead.outcome().is_some_and(|outcome| outcome.passed));
+  assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_gate_runners_ahead_in_the_order_pass_on_is_left_to_the_line_at_once() {
+  let stand = stand(Ways::Ends(0));
+  let held = Seats::take(&stand.root, 4, 4).unwrap();
+  let ahead = first_ahead(&stand, Duration::from_secs(600), Duration::ZERO);
+
+  ahead.seat_came();
+
+  assert_eq!(ahead.outcome(), None);
+  assert_eq!(stand.hub.asked.load(Ordering::SeqCst), 0);
+  assert_eq!(
+    *stand.said.lock().unwrap(),
+    [fill_marks(&RUNNERS.words.held, &[("why", &LANES.placed.why_full)])]
+  );
+  drop(held);
+}
+
+#[test]
+fn a_gate_runners_ahead_in_the_order_do_not_start_within_their_lead_is_called_off() {
+  let stand = stand(Ways::Preparing);
+  let ahead = first_ahead(&stand, Duration::from_millis(500), Duration::ZERO);
+
+  stand.told();
+  ahead.seat_came();
+
+  assert_eq!(ahead.outcome(), None);
+  drop(ahead);
+  assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 1);
 }

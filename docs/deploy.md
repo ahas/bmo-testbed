@@ -601,6 +601,11 @@ flowchart TD
   still built in the line. A failure that comes while the deployment waits takes it out of the line and ends
   it as a failed gate. A result that is not whole, or of sibling heads or shared versions that have moved, leaves the gate to
   the line. A cancel and a later commit taking the deployment's place call the runners off.
+- **Where the order names a place after the runners, the gate is theirs first:** it is sent to them as soon as
+  the deployment asks for its seat of the line, and a seat that comes does not call them off. The gate step
+  waits until they claim it, pass it on or are late, their lead (`policy/runners.toml`, `lead_seconds`) counted
+  from the push, or, before the push, from the step's start; passed on or late, they are called off and the gate
+  runs in the line. The release is built in the line all the same.
 - **It holds the line from the gate to the end of the build** (steps 3 to 6), then lets it go. What
   follows waits on services rather than on any machine's threads, so the next deployment's gate begins
   while this one restarts, where the next deployment is of another deploy root; one of the same deploy

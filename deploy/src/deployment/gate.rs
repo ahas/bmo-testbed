@@ -230,7 +230,8 @@ pub trait Ahead {
   /// Whether it has failed, on the sibling heads as they stand now.
   fn failed(&self) -> bool;
 
-  /// The deployment's seat of the line came: it is called off where it has not claimed the gate.
+  /// The deployment's seat of the line came: it is called off where it has not claimed the gate, unless it has
+  /// the gate first, which its outcome then waits for.
   fn seat_came(&self);
 
   /// What it came to, waited for where it claimed the gate; none where the gate is still to be run.

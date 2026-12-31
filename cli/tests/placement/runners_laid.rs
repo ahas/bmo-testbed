@@ -508,6 +508,7 @@ fn every_way_a_check_is_sent_takes_the_same_repositories() {
     env: stand.env(),
     repository: "sample".to_owned(),
     deploys_runners: false,
+    first: false,
   };
   let commit = git(&stand.work, &["rev-parse", "HEAD"]);
   let declaration = Repository::read(&stand.work).unwrap().declaration;

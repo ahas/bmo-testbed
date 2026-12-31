@@ -1,6 +1,7 @@
 //! A deployment's gate run on GitHub Actions' runners while the deployment waits for its seat of the line
 //! (docs/boundary.md, 「GitHub Actions' runners」): the static check one job and the suite split into shares, over
 //! the commits the gate in line would judge. Whatever does not come to a whole result leaves the gate to the line.
+//! Under an order naming a place after the runners, the gate is sent to them at once and waited for.
 
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
@@ -18,7 +19,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Env, Race, Side};
+use bmo_testbed_core::turn::{Env, PlaceReason, Race, Side};
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 use bmo_testbed_core::verb::{BINARY, DATA_ROOT_VARIABLE};
 use bmo_testbed_deploy::deployment::{
@@ -32,8 +33,8 @@ use bmo_testbed_record::Record;
 use super::{gate_commands, gate_programs, logged_reason, suite_reason};
 use crate::kept_here;
 use crate::placement::runners::{
-  Baseline, CommitAsk, JobResult, RunnerPlacement, Tree, mean_seconds, needed_programs, placed_trees,
-  with_shared,
+  Baseline, CommitAsk, JobResult, RunnerPlacement, RunnersStep, Tree, mean_seconds, needed_programs,
+  placed_trees, with_shared,
 };
 use crate::placement::{Ordered, PlacedMachines, reads};
 
@@ -66,12 +67,25 @@ pub struct RunnersGate<'a> {
   pub repository: String,
   /// Whether the deployment puts live the testbed whose releases the runners run.
   pub deploys_runners: bool,
+  /// Whether the order names a place after the runners, the gate then being theirs first.
+  pub first: bool,
 }
 
 impl Gate for RunnersGate<'_> {
   fn ahead(&self, ask: &AheadAsk<'_>) -> Option<Box<dyn Ahead>> {
+    let mut runners = self.runners.clone();
+
+    if self.first {
+      runners.after = Duration::ZERO;
+    }
+
+    let stands: Arc<Mutex<Option<RunnersStep>>> = Arc::default();
+    let waited = self.first.then(|| First {
+      runners: runners.clone(),
+      stands: Arc::clone(&stands),
+    });
     let job = Job {
-      runners: self.runners.clone(),
+      runners,
       env: self.env.clone(),
       repository: self.repository.clone(),
       root: ask.root.to_path_buf(),
@@ -87,7 +101,12 @@ impl Gate for RunnersGate<'_> {
       let (race, off, came) = (race.clone(), Arc::clone(&off), Arc::clone(&came));
 
       std::thread::spawn(move || {
-        let ran = job.run(&race, &|| off.load(Ordering::Relaxed));
+        let tell = |step| {
+          if let Ok(mut stands) = stands.lock() {
+            *stands = Some(step);
+          }
+        };
+        let ran = job.run(&race, &|| off.load(Ordering::Relaxed), &tell);
 
         if let Ok(mut came) = came.lock() {
           *came = ran;
@@ -102,6 +121,7 @@ impl Gate for RunnersGate<'_> {
       root: ask.root.to_path_buf(),
       thread: Mutex::new(Some(thread)),
       standing: OnceCell::new(),
+      first: waited,
     }))
   }
 
@@ -181,7 +201,7 @@ pub(super) fn judged_now(
   };
 
   // On a thread of its own: the runners' client blocks on a runtime, and the caller stands inside one.
-  std::thread::scope(|scope| scope.spawn(move || job.run(&Race::default(), &|| false)).join())
+  std::thread::scope(|scope| scope.spawn(move || job.run(&Race::default(), &|| false, &|_| {})).join())
     .unwrap_or_else(|why| std::panic::resume_unwind(why))
     .filter(|came| !came.moved())
     .map(|came| came.outcome)
@@ -214,6 +234,14 @@ struct Running {
   thread: Mutex<Option<JoinHandle<()>>>,
   // Whether its failure stood when first seen.
   standing: OnceCell<bool>,
+  first: Option<First>,
+}
+
+// What a gate the runners have first is waited for by.
+struct First {
+  runners: RunnerPlacement,
+  // Where its sender last said it stands.
+  stands: Arc<Mutex<Option<RunnersStep>>>,
 }
 
 impl Running {
@@ -222,6 +250,54 @@ impl Running {
       && let Some(thread) = thread.take()
     {
       let _ = thread.join();
+    }
+  }
+
+  fn ended(&self) -> bool {
+    self
+      .thread
+      .lock()
+      .is_ok_and(|thread| thread.as_ref().is_none_or(JoinHandle::is_finished))
+  }
+
+  // Waits until the runners claim the gate, pass it on or are late, and then calls them off, saying why. A gate
+  // not yet pushed is given their lead to get there.
+  fn awaited(&self, first: &First) {
+    let lead = first.runners.lead;
+    let began = Instant::now();
+    let why = loop {
+      if self.race.side().is_some() {
+        return;
+      }
+
+      let ended = self.ended();
+      let step = first.stands.lock().ok().and_then(|stands| stands.clone());
+      let pushed = match &step {
+        Some(RunnersStep::Sent(at)) => Some(*at),
+        _ => None,
+      };
+
+      match step {
+        // Why one that cannot be sent stays is said by its sender.
+        Some(RunnersStep::Passed(why @ (PlaceReason::Full | PlaceReason::Resting { .. }))) => {
+          break Some(first.runners.passed_line(&why));
+        }
+        Some(RunnersStep::Passed(_)) => break None,
+        _ if ended => break None,
+        _ if pushed.unwrap_or(began).elapsed() >= lead => {
+          let seconds = lead.as_secs().to_string();
+
+          break Some(fill_marks(&RUNNERS.words.lead_over, &[("seconds", &seconds)]));
+        }
+        _ => std::thread::sleep(Stop::look_every().min(Duration::from_millis(100))),
+      }
+    };
+
+    // Claimed there meanwhile, their result is waited for and nothing is said.
+    if self.race.claim(Side::Here)
+      && let Some(why) = why
+    {
+      (first.runners.say.0)(&why);
     }
   }
 }
@@ -254,10 +330,17 @@ impl Ahead for Running {
   }
 
   fn seat_came(&self) {
-    self.race.claim(Side::Here);
+    // One the runners have first is waited for once its outcome is asked.
+    if self.first.is_none() {
+      self.race.claim(Side::Here);
+    }
   }
 
   fn outcome(&self) -> Option<GateOutcome> {
+    if let Some(first) = &self.first {
+      self.awaited(first);
+    }
+
     // Unclaimed, it is called off and nothing is waited for.
     if !matches!(self.race.side(), Some(Side::There(_))) {
       return None;
@@ -317,7 +400,7 @@ impl Job {
   }
 
   // What the gate came to once the line has been waited for long enough; none where it is left to the line.
-  fn run(&self, race: &Race, off: &dyn Fn() -> bool) -> Option<Came> {
+  fn run(&self, race: &Race, off: &dyn Fn() -> bool, tell: &dyn Fn(RunnersStep)) -> Option<Came> {
     let began = Instant::now();
 
     while began.elapsed() < self.runners.after {
@@ -331,7 +414,7 @@ impl Job {
     let said = |why: String| eprintln!("{why}");
     let laid = self.laid().map_err(said).ok()?;
     let (ask, shared) = self.commit_ask(&laid).map_err(said).ok()?;
-    let jobs = self.runners.run_commits(&ask, race, off, &|_| {})?;
+    let jobs = self.runners.run_commits(&ask, race, off, tell)?;
     let heads = laid.iter().map(|one| one.head.clone()).collect();
 
     self.keep_suite_time(&jobs);

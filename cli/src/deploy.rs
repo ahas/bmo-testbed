@@ -65,6 +65,7 @@ use bmo_testbed_suite::run::{SuiteAsk, SuiteWords, ask_of};
 use bmo_testbed_suite::static_check::{check_steps, deploying_steps, run_static_check, spawn_step_moving};
 use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 
+use crate::placement::PlacementSettings;
 use crate::placement::runners::RunnerPlacement;
 use crate::placement::{
   BenchFor, FarEnd, LastResort, MachinePlacement, Ordered, PLACEMENT_VARIABLE, PlacedMachines, ReadyBench,
@@ -1336,6 +1337,9 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
   };
   let here: &dyn Gate = if no_check { &Passed } else { &suite };
   let runners = runners_of(placed.as_ref(), repo, env);
+  let first = placed
+    .as_ref()
+    .is_some_and(|placed| PlacementSettings::around_runners(&placed.order).is_some());
   // With no machine named, the gate is this machine's own, unless the order leaves it out.
   let placed = placed.filter(|placed| kept_out || !placed.machines.is_empty()).map(|placed| {
     let here_in_order = placed.order.contains(&Ordered::Here);
@@ -1369,6 +1373,7 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
       env: env.clone(),
       repository: repo.name(),
       deploys_runners,
+      first,
     }
   });
   let gate: &dyn Gate = ahead.as_ref().map_or(gate, |ahead| ahead);
