@@ -192,6 +192,13 @@ struct Beside<'a> {
   told: Told<'a>,
 }
 
+// Waits out a rest ending at `until_ms` that no start lifts, or until the run is settled.
+fn wait_out(until_ms: i64, pause: Duration, race: &Race) {
+  while race.side().is_none() && now_ms() < until_ms {
+    std::thread::sleep(pause);
+  }
+}
+
 // Why the runners took a run that is not theirs to take.
 fn not_sent() -> PlaceReason {
   PlaceReason::Unsendable {
@@ -394,7 +401,7 @@ impl RunnerPlacement {
           return Raced::Stayed;
         }
 
-        self.rest_until(rest.until, beside.pause, race);
+        self.outstand(rest.until, beside.pause, race);
         continue;
       }
 
@@ -460,13 +467,9 @@ impl RunnerPlacement {
     Raced::Stayed
   }
 
-  // Waits out a rest ending at `until_ms`, until the run is settled or a start lifts the rest.
-  fn rest_until(&self, until_ms: i64, pause: Duration, race: &Race) {
-    let stands = || resting(&self.data_root).iter().any(|rest| rest.until == until_ms);
-    // One that could not be written stands nowhere and is waited out whole.
-    let marked = stands();
-
-    while race.side().is_none() && now_ms() < until_ms && (!marked || stands()) {
+  // Waits while the rest standing until `until_ms` stands, which a start may lift, or until the run is settled.
+  fn outstand(&self, until_ms: i64, pause: Duration, race: &Race) {
+    while race.side().is_none() && resting(&self.data_root).iter().any(|rest| rest.until == until_ms) {
       std::thread::sleep(pause);
     }
   }
@@ -509,7 +512,10 @@ impl RunnerPlacement {
         }
       }
       unsent => {
-        if !matches!(unsent, Unsent::Rest(..)) {
+        // A rest this send began is no late start's, and one that could not be written stands nowhere.
+        let began = matches!(unsent, Unsent::Rest(..));
+
+        if !began {
           self.stays(unsent, beside.told.quiet);
         }
 
@@ -517,7 +523,11 @@ impl RunnerPlacement {
           return false;
         };
 
-        self.rest_until(until, beside.pause, beside.race);
+        if began {
+          wait_out(until, beside.pause, beside.race);
+        } else {
+          self.outstand(until, beside.pause, beside.race);
+        }
       }
     }
 
