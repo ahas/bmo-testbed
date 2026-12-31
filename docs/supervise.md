@@ -72,6 +72,7 @@ continued lines, quoting and the specifiers `%h`, `%u`, `%U`, `%t`, `%n`, `%N`, 
 | `[Unit]` | `ConditionPathExists` | A start whose path does not stand, or stands where `!` says it must not, leaves the unit inactive and answers done |
 | `[Unit]` | `StartLimitIntervalSec`, `StartLimitBurst` | More starts than the burst within the interval fail the unit as `start-limit-hit`, 10 seconds and 5 where none is named |
 | `[Service]` | `Type` | `oneshot`: started once its process ended well, a start waiting for that; every other type is read as `simple`, started once its process runs |
+| `[Service]` | `ExecCondition` | Run before the lines below; one that ends from 1 to 254 leaves the unit inactive with result `exec-condition`, answers done and starts nothing again, one that a signal ends or that ends 255 fails the unit |
 | `[Service]` | `ExecStartPre`, `ExecStart` | Run in order, each line's words split as systemd splits them; the `-` prefix overlooks the line's failure, the other prefixes are read and need nothing of a user process |
 | `[Service]` | `WorkingDirectory` | Where the processes start, the home where none is named; `-` overlooks a missing one |
 | `[Service]` | `Environment`, `EnvironmentFile` | Laid over the supervisor's own environment in systemd's order, the files last and read as the unit starts; `-` overlooks a missing file |

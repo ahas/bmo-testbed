@@ -61,6 +61,8 @@ pub enum Event {
 // Where a unit's process stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
+  // The `ExecCondition=` line of this index runs.
+  Condition(usize),
   // The `ExecStartPre=` line of this index runs.
   Pre(usize),
   Main,
@@ -70,6 +72,11 @@ enum Phase {
 struct Running {
   pid: u32,
   phase: Phase,
+}
+
+// The phase a start goes on with once its conditions hold.
+fn first_of_start(service: &Service) -> Phase {
+  if service.start_pre.is_empty() { Phase::Main } else { Phase::Pre(0) }
 }
 
 // One unit and what is under way for it.
@@ -574,7 +581,7 @@ impl Supervisor {
         slot.then_start = true;
         slot.on_started.push(reply);
       } else if slot.state.sub_state == "start"
-        || matches!(slot.running.map(|running| running.phase), Some(Phase::Pre(_)))
+        || matches!(slot.running.map(|running| running.phase), Some(Phase::Condition(_) | Phase::Pre(_)))
       {
         slot.on_started.push(reply);
       } else {
@@ -628,7 +635,7 @@ impl Supervisor {
     slot.on_started.push(reply);
     slot.state.result = "success".to_owned();
 
-    let first = if service.start_pre.is_empty() { Phase::Main } else { Phase::Pre(0) };
+    let first = if service.start_conditions.is_empty() { first_of_start(service) } else { Phase::Condition(0) };
 
     self.spawn_phase(name, first);
   }
@@ -643,6 +650,7 @@ impl Supervisor {
     let Some(slot) = self.slots.get_mut(name) else { return };
     let Some(service) = slot.service().cloned() else { return };
     let line = match phase {
+      Phase::Condition(index) => service.start_conditions.get(index).cloned(),
       Phase::Pre(index) => service.start_pre.get(index).cloned(),
       Phase::Main => service.start.clone(),
     };
@@ -668,6 +676,7 @@ impl Supervisor {
     slot.state.main_pid = pid;
 
     match (phase, service.kind) {
+      (Phase::Condition(_), _) => slot.state.set("activating", "condition"),
       (Phase::Pre(_), _) => slot.state.set("activating", "start-pre"),
       (Phase::Main, ServiceType::Oneshot) => slot.state.set("activating", "start"),
       (Phase::Main, ServiceType::Simple) => {
@@ -733,6 +742,11 @@ impl Supervisor {
       return;
     }
 
+    if let Phase::Condition(index) = running.phase {
+      self.condition_ended(name, &service, index, ending, code);
+      return;
+    }
+
     if let Phase::Pre(index) = running.phase {
       if ending == Ending::Clean || service.start_pre[index].overlook_failure {
         let next = if index + 1 < service.start_pre.len() { Phase::Pre(index + 1) } else { Phase::Main };
@@ -792,6 +806,47 @@ impl Supervisor {
     }
 
     self.collect(name);
+  }
+
+  // What an `ExecCondition=` line's end means: on to the next, the start skipped, or the unit failed.
+  fn condition_ended(
+    &mut self,
+    name: &str,
+    service: &Service,
+    index: usize,
+    ending: Ending,
+    code: Option<i32>,
+  ) {
+    let Some(slot) = self.slots.get_mut(name) else { return };
+
+    if ending == Ending::Clean || service.start_conditions[index].overlook_failure {
+      let next = if index + 1 < service.start_conditions.len() {
+        Phase::Condition(index + 1)
+      } else {
+        first_of_start(service)
+      };
+
+      self.spawn_phase(name, next);
+      return;
+    }
+
+    match code {
+      Some(1..=254) => {
+        slot.state.set("inactive", "dead");
+        slot.state.result = "exec-condition".to_owned();
+
+        for waiter in slot.on_started.drain(..) {
+          let _ = waiter.send(Answer::ok());
+        }
+
+        for waiter in slot.on_ended.drain(..) {
+          let _ = waiter.send(Answer::failed(1, String::new()));
+        }
+
+        self.collect(name);
+      }
+      _ => fail(slot, "ExecCondition ended without an answer".to_owned(), result_of(ending)),
+    }
   }
 
   // A transient unit run with `--collect`, or one that ended well, let go of.

@@ -254,6 +254,37 @@ async fn conditions_and_environment_files_are_read_as_the_unit_starts() {
   assert_eq!(read(&bench.path("socket")).trim(), bench.places.socket().to_string_lossy());
 }
 
+// "a unit whose ExecCondition says no is skipped, neither failed nor started again, and one that says yes runs"
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exec_condition_skips_the_start_without_retrying() {
+  let bench = Bench::new();
+
+  bench.unit(
+    "guarded.service",
+    "[Service]\nType=oneshot\nExecCondition=/bin/sh -c 'test -e %h/ready'\nExecStart=/bin/sh -c 'echo ran >> %h/ran'\nRestart=on-failure\nRestartSec=10ms\n",
+    false,
+  );
+
+  let events = bench.run();
+  let start = || Request::Start {
+    units: units(&["guarded.service"]),
+  };
+
+  assert_eq!(ask(&events, start()).await.code, 0);
+
+  let skipped = state(&events, "guarded.service").await;
+
+  assert_eq!(
+    (skipped.active_state.as_str(), skipped.result.as_str(), skipped.n_restarts),
+    ("inactive", "exec-condition", 0)
+  );
+  assert!(!bench.path("ran").exists());
+
+  std::fs::write(bench.path("ready"), "").unwrap();
+  assert_eq!(ask(&events, start()).await.code, 0);
+  assert_eq!(read(&bench.path("ran")).trim(), "ran");
+}
+
 // "a transient run is answered once it ends with its code, and let go of with --collect"
 #[tokio::test(flavor = "multi_thread")]
 async fn a_transient_run_waits_and_collects() {

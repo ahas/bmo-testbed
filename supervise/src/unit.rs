@@ -166,6 +166,8 @@ pub struct Service {
   pub kind: ServiceType,
   pub start: Option<Line>,
   pub start_pre: Vec<Line>,
+  /// The `ExecCondition=` lines, run before the others: one that ends from 1 to 254 skips the start.
+  pub start_conditions: Vec<Line>,
   /// The working directory, and whether a missing one is overlooked.
   pub working_directory: Option<(PathBuf, bool)>,
   pub environment: Vec<(String, String)>,
@@ -220,6 +222,7 @@ impl Service {
         overlook_failure: false,
       }),
       start_pre: Vec::new(),
+      start_conditions: Vec::new(),
       working_directory: cwd.map(|dir| (dir, false)),
       environment,
       environment_files: Vec::new(),
@@ -382,6 +385,7 @@ fn service(body: &Option<Section>, all: &All<'_>, one: &One<'_>) -> Result<Servi
     kind,
     start,
     start_pre: lines("ExecStartPre")?,
+    start_conditions: lines("ExecCondition")?,
     working_directory: one(body, "WorkingDirectory").filter(|dir| dir != "~").map(optional),
     environment,
     environment_files: all(body, "EnvironmentFile")
