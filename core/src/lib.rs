@@ -1,7 +1,7 @@
 //! The testbed's core: what every verb of the testbed stands on (docs/testbed.md). The ticket-queue lock
 //! every lane is held through and the lanes' turns taken on it, the repository's close line, the
 //! languages a command is run and read by, a Cargo lock's path packages brought to their manifests, the
-//! head of a repository's main branch, the lock a repository's worktree commands run under, one run and its
+//! head of a repository's main branch, its main copies, the lock a repository's worktree commands run under, one run and its
 //! result, where a run is placed, the memory a run is given again for, what each command takes of that
 //! memory, how long each command's turns waited and ran, each test
 //! file's kept runs and what they say of a command never run, the place a job keeps for its next test, the mark that keeps a deployment's release build
@@ -36,6 +36,7 @@ pub mod leftovers;
 pub mod logs;
 pub mod machine_hook;
 pub mod main_branch;
+pub mod main_copy;
 pub mod memory;
 pub mod memory_gate;
 pub mod memory_held;

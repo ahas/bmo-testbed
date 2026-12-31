@@ -66,6 +66,33 @@ fn the_remotes_main_is_the_head_where_the_local_branch_stands_behind_and_parted_
   );
 }
 
+// "the remote is asked where its main stands after it moved, and one that is not there says why"
+#[test]
+fn the_remote_is_asked_where_its_main_stands_and_says_why_it_cannot_be() {
+  let root = tempfile::tempdir().unwrap();
+  let clone = remote_and_clone(root.path(), "checkout");
+  let other = root.path().join("other");
+
+  git(
+    root.path(),
+    &["clone", "-q", &root.path().join("remote.git").to_string_lossy(), "other"],
+  );
+  let pushed = commit(&other, "from another checkout");
+  git(&other, &["push", "-q", "origin", "main"]);
+
+  let main = MainBranch::new(&clone, "main");
+
+  assert_eq!(main.remote_commit(), Ok(Some(pushed)));
+
+  git(
+    &clone,
+    &["remote", "set-url", "origin", &root.path().join("gone.git").to_string_lossy()],
+  );
+  let why = main.remote_commit().unwrap_err();
+
+  assert!(why.contains("gone.git"), "{why}");
+}
+
 // "a fetch brings the main another checkout pushed, and a local branch ahead of the remote's is the head"
 #[test]
 fn a_fetch_brings_the_main_another_checkout_pushed() {

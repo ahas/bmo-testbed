@@ -90,6 +90,20 @@ impl Slot {
   }
 }
 
+/// Why a set was not laid.
+pub(super) enum Unlaid {
+  /// A bench could not be made ready, with the line saying why.
+  Unready(String),
+  /// The main copies could not be held still, which the set's caller says.
+  Unheld,
+}
+
+impl From<String> for Unlaid {
+  fn from(why: String) -> Self {
+    Self::Unready(why)
+  }
+}
+
 /// The slots a set holds, in the order of its checkouts, let go when this is dropped.
 pub(super) struct Slots {
   pub slots: Vec<Slot>,
@@ -305,8 +319,10 @@ impl MachinePlacement {
     &self,
     ask: &SetAsk<'_>,
     slots: Option<&Slots>,
-  ) -> Result<(Vec<ReadyBench>, Vec<String>), String> {
+  ) -> Result<(Vec<ReadyBench>, Vec<String>), Unlaid> {
     for _ in 0..2 {
+      // Held through the laying and the words, so every tree read is of one commit.
+      let _held = (ask.hold)().ok_or(Unlaid::Unheld)?;
       let benches = self.lay_set(ask.checkouts, slots)?;
       let paths: Vec<String> =
         benches.iter().map(|bench| path_from(&benches[0].path, &bench.path)).collect();
@@ -317,7 +333,7 @@ impl MachinePlacement {
       }
     }
 
-    Err(LANES.placed.close_moved.clone())
+    Err(Unlaid::Unready(LANES.placed.close_moved.clone()))
   }
 
   /// A close's check over several checkouts run in close benches of this machine, as the testbed's change
@@ -327,7 +343,11 @@ impl MachinePlacement {
     let Some(slots) = self.close_slots(ask.checkouts, ask.stop)? else {
       return Ok(None);
     };
-    let (benches, words) = self.lay_and_say(ask, Some(&slots))?;
+    let (benches, words) = match self.lay_and_say(ask, Some(&slots)) {
+      Ok(laid) => laid,
+      Err(Unlaid::Unheld) => return Ok(Some(NOT_RUN_EXIT_CODE)),
+      Err(Unlaid::Unready(why)) => return Err(why),
+    };
 
     for (checkout, bench) in ask.checkouts.iter().zip(&benches).skip(1) {
       if Repository::read(checkout).is_ok_and(|repo| !setup_lines(&repo).is_empty()) {

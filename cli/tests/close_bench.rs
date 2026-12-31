@@ -3,8 +3,9 @@
 //! closing checkout.
 
 use std::io::{BufRead as _, BufReader, Read as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::process::process_alive;
@@ -486,4 +487,160 @@ fn a_close_in_its_bench_shows_its_running_step_under_the_closing_checkout() {
     after.out
   );
   assert!(!after.out.contains(" running "), "{}", after.out);
+}
+
+// The repository's main checkout with a remote of its own, and a marked main copy of it under `mains/`.
+fn main_copy(home: &Path, name: &str) -> PathBuf {
+  let base = home.join("repos").join(name);
+  let remote = home.join("remotes").join(format!("{name}.git"));
+  let copy = home.join("mains").join(name);
+
+  repository(home, name, &format!("testbed = 0\nname = \"{name}\"\n"));
+  std::fs::create_dir_all(&remote).unwrap();
+  git(&remote, &["init", "-q", "--bare", "-b", "main"]);
+  git(&base, &["remote", "add", "origin", &remote.to_string_lossy()]);
+  git(&base, &["push", "-q", "-u", "origin", "HEAD:main"]);
+  git(&base, &["worktree", "add", "-q", "--detach", &copy.to_string_lossy()]);
+  std::fs::write(base.join(".git/worktrees").join(name).join("bmo-main-copy"), "").unwrap();
+  copy
+}
+
+// A commit onto the remote's main from a clone the base never hears of.
+fn pushed_elsewhere(home: &Path, name: &str, word: &str) {
+  let pusher = home.join("pushers").join(name);
+
+  if !pusher.exists() {
+    std::fs::create_dir_all(home.join("pushers")).unwrap();
+    git(
+      &home.join("pushers"),
+      &["clone", "-q", &home.join("remotes").join(format!("{name}.git")).to_string_lossy(), name],
+    );
+  }
+
+  write(&pusher, "word", word);
+  commit(&pusher);
+  git(&pusher, &["push", "-q", "origin", "HEAD:main"]);
+}
+
+// A job of `app`, which reads the `neighbours` beside it through links to their main copies, the registry
+// naming them.
+fn reading_job(home: &Path, neighbours: &[&str]) -> (PathBuf, String) {
+  let siblings: Vec<String> = neighbours.iter().map(|name| format!("\"../{name}\"")).collect();
+  let read: Vec<String> = neighbours.iter().map(|name| format!("../{name}/word")).collect();
+  let base = repository(
+    home,
+    "app",
+    &format!(
+      "testbed = 0\nname = \"app\"\n\n[test]\nsibling_trees = [{}]\n\n[[check.step]]\nid = \"at\"\n\
+       command = \"sh -c 'cat {} > $HOME/words'\"\n",
+      siblings.join(", "),
+      read.join(" ")
+    ),
+  );
+  let at = job(home, "a", "app");
+
+  for name in neighbours {
+    std::os::unix::fs::symlink(home.join("mains").join(name), home.join("jobs/a").join(name)).unwrap();
+  }
+
+  let registry: Vec<String> = neighbours.iter().map(|name| format!("\"../repos/{name}\"")).collect();
+
+  write(home, "testbed/checkouts.toml", &format!("checkouts = [{}]\n", registry.join(", ")));
+  (at, base)
+}
+
+fn head(at: &Path) -> String {
+  git(at, &["rev-parse", "HEAD"])
+}
+
+#[test]
+fn a_close_reads_the_remote_main_of_a_marked_copy_behind_it_and_moves_no_other_neighbour() {
+  let (_dir, home) = home();
+  let lib = main_copy(&home, "lib");
+
+  main_copy(&home, "other");
+  std::fs::remove_file(home.join("repos/other/.git/worktrees/other/bmo-main-copy")).unwrap();
+  pushed_elsewhere(&home, "lib", "remote\n");
+  pushed_elsewhere(&home, "other", "remote\n");
+
+  let (at, base) = reading_job(&home, &["lib", "other"]);
+  // The set's own close holds the line of a repository whose copy it reads, which it does not wait for.
+  let held = job(&home, "b", "lib");
+  let since = head(&home.join("repos/lib"));
+  let mut line = testbed(&at, &home, &["close-line", &held.to_string_lossy()]);
+  let mut holder = line.env("HOME", &home).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+  let mut said = String::new();
+
+  BufReader::new(holder.stdout.take().unwrap()).read_line(&mut said).unwrap();
+
+  let mut command = closing(&home, &at, &base);
+  let done = ran(command.args(["--checkout", &format!("{}@{since}", held.display())]));
+
+  drop(holder.stdin.take());
+  holder.wait().unwrap();
+  passed(&done);
+  assert!(!done.err.contains("still held"), "{}", done.err);
+  assert_eq!(read(&home.join("words")), "remote\nbefore\n");
+  assert_eq!(read(&lib.join("word")), "remote\n");
+  assert_eq!(read(&home.join("mains/other/word")), "before\n");
+}
+
+#[test]
+fn a_close_that_cannot_ask_a_remote_it_reads_ends_not_run_with_the_reason_and_moves_nothing() {
+  let (_dir, home) = home();
+  let lib = main_copy(&home, "lib");
+  let other = main_copy(&home, "other");
+
+  pushed_elsewhere(&home, "other", "remote\n");
+
+  let gone = home.join("remotes/gone.git");
+
+  git(&home.join("repos/lib"), &["remote", "set-url", "origin", &gone.to_string_lossy()]);
+
+  let (at, base) = reading_job(&home, &["lib", "other"]);
+  let before = [head(&lib), head(&other)];
+  let done = ran(&mut closing(&home, &at, &base));
+  let last = done.err.lines().last().unwrap_or_default();
+
+  assert_eq!(done.code, 75, "{}\n{}", done.out, done.err);
+  assert!(last.contains("main copy of lib") && last.contains("gone.git"), "{}", done.err);
+  assert_eq!([head(&lib), head(&other)], before);
+  assert!(!home.join("words").exists());
+}
+
+#[test]
+fn a_copy_stands_still_while_its_bench_is_laid_though_its_remote_moves() {
+  let (_dir, home) = home();
+  let lib = main_copy(&home, "lib");
+
+  pushed_elsewhere(&home, "lib", "remote\n");
+
+  let (at, base) = reading_job(&home, &["lib"]);
+  // Git runs this as the laying pushes the checkout into its bench: the remote moves then, and whether the
+  // copy could be moved is written down.
+  let mark = home.join("repos/lib/.git/worktrees/lib/bmo-main-copy");
+  let hook = home.join("repos/app/.git/hooks/pre-push");
+
+  pushed_elsewhere(&home, "lib", "remote\n\n");
+  write(
+    &home,
+    "repos/app/.git/hooks/pre-push",
+    &format!(
+      "#!/bin/sh\nunset GIT_DIR\nflock -n -x {mark} true; echo $? >> $HOME/movable\n\
+       cd $HOME/pushers/lib && echo moved > word &&\n\
+       git -c user.name=tester -c user.email=tester@example.com commit -qam moved && git push -q origin HEAD:main\n\
+       exit 0\n",
+      mark = mark.display()
+    ),
+  );
+  std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+  passed(&ran(&mut closing(&home, &at, &base)));
+  assert!(read(&home.join("movable")).lines().all(|code| code == "1"));
+  assert_eq!(read(&home.join("words")), "remote\n\n");
+  assert_eq!(read(&lib.join("word")), "remote\n\n");
+
+  std::fs::remove_file(&hook).unwrap();
+  passed(&ran(&mut closing(&home, &at, &base)));
+  assert_eq!(read(&home.join("words")), "moved\n");
 }

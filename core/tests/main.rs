@@ -16,6 +16,7 @@ mod left_state;
 mod leftovers;
 mod logs;
 mod main_branch;
+mod main_copy;
 mod memory;
 mod memory_gate;
 mod missing;

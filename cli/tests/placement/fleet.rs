@@ -581,6 +581,7 @@ fn a_set_passes_a_machine_that_is_down_and_runs_once_on_the_next() {
     words: &words,
     heard: &|_| {},
     stop: &Stop::default(),
+    hold: &|| Some(Vec::new()),
   };
 
   assert_eq!(placement.place_set(&ask), Some(7));
@@ -1457,6 +1458,7 @@ fn place_set(
     words: &words,
     heard: &|_| {},
     stop,
+    hold: &|| Some(Vec::new()),
   })
 }
 

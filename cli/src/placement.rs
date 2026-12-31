@@ -16,10 +16,12 @@ use std::time::Duration;
 use bmo_testbed_core::ahead::{AHEAD_VARIABLE, stands_ahead};
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::{Event, Hook};
+use bmo_testbed_core::main_copy::{CopyLock, MainCopy};
 use bmo_testbed_core::missing::MACHINE_VARIABLE;
 use bmo_testbed_core::placement::{Closed, LOADED_EXIT_CODE, PlaceAsk, PlacedRun, SetAsk, lane_takes};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::policy::main_copy::MAIN_COPY;
 use bmo_testbed_core::policy::quick_checks::QUICK_CHECKS;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::run::begun_log;
@@ -77,6 +79,7 @@ use bench::{
   reaching, said, shell_line, succeeded,
 };
 pub use choice::{Choice, Reason, Standing, soonest};
+use close_bench::Unlaid;
 pub use close_bench::{Slot, close_here};
 pub use connection::LetGo;
 use connection::{RSYNC_BROKE, SSH_BROKE, again, broke_on, connecting, held, output, tried};
@@ -775,10 +778,15 @@ impl MachinePlacement {
       trees.extend(reads::sibling_trees(&repo.declaration, checkout)?);
     }
 
+    // Held from before the shared versions are read until the bench is laid.
+    let mut _shared_held = Vec::new();
+
     if let Some(repo) = &repo
       && let Some((copy, there)) = self.shared_copy_of(repo, purpose)?
     {
       let file = &QUICK_CHECKS.shared_versions.file;
+
+      _shared_held = held_copies(purpose, std::slice::from_ref(&there.root))?;
 
       laid.push((format!("{}/{file}", copy.place), checkout_shared_text(&there, &process_env())?));
 
@@ -806,6 +814,9 @@ impl MachinePlacement {
 
     trees.sort();
     trees.dedup();
+
+    // Held from before the trees' state is read until the bench is laid.
+    let _held = held_copies(purpose, &trees)?;
 
     // A tree of the shared repository laid at any place but its registry copy's, a worker's checkout a sibling
     // link reaches or a borrowed work tree's link into the copy itself, is laid where the build reads it and left
@@ -1683,7 +1694,8 @@ impl MachinePlacement {
     let (benches, words) = match self.lay_and_say(ask, slots.as_ref()) {
       Ok(laid) => laid,
       Err(_) if ask.stop.raised() => return Ok(NOT_RUN_EXIT_CODE),
-      Err(said) => return self.passed_unready(&said),
+      Err(Unlaid::Unheld) => return Ok(NOT_RUN_EXIT_CODE),
+      Err(Unlaid::Unready(said)) => return self.passed_unready(&said),
     };
     let knowing = |bench: &ReadyBench| ReadyBench {
       hold: None,
@@ -1772,6 +1784,25 @@ fn standing<T>(
   };
 
   said_while_quiet(every, heard, &say, work)
+}
+
+// The main copies a run's bench reads beside it, held still; a close's set holds them all through its laying.
+fn held_copies(purpose: BenchFor<'_>, trees: &[PathBuf]) -> Result<Vec<CopyLock>, String> {
+  if !matches!(purpose, BenchFor::Run) {
+    return Ok(Vec::new());
+  }
+
+  let limit = Duration::from_secs(MAIN_COPY.lock_seconds);
+
+  trees
+    .iter()
+    .filter_map(|tree| MainCopy::holding(tree))
+    .map(|copy| {
+      copy.held_still(limit).map_err(|why| {
+        fill_marks(&MAIN_COPY.unmoved, &[("repository", &copy.tree.display().to_string()), ("why", &why)])
+      })
+    })
+    .collect()
 }
 
 // The command run after a bench's setup where the setup alone is asked for: one that does nothing.

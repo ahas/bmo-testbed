@@ -2,8 +2,11 @@
 //! repository's remote holds it, as far as this machine knows it, since a job's close pushes onto the remote's
 //! main and leaves the local branch of that name where it stood.
 
+use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use crate::policy::fill_marks;
 use crate::policy::main_branch::MAIN_BRANCH;
@@ -22,37 +25,46 @@ impl<'a> MainBranch<'a> {
     Self { repository, name }
   }
 
-  /// The remote's main branch fetched into its remote-tracking branch, with no prompt for credentials and a
-  /// transfer that stalls ended. A remote that cannot be asked leaves the remote-tracking branch as it was,
-  /// which the head is then read from; what git said where it could not.
+  /// The remote's main branch fetched into its remote-tracking branch, with no prompt for credentials, a
+  /// transfer that stalls ended, and a failed try made once more, since another process fetching the same
+  /// repository fails one. A remote that cannot be asked leaves the remote-tracking branch as it was, which the
+  /// head is then read from; what git said where it could not.
   pub fn fetch(&self) -> Result<(), String> {
     let Some(remote) = self.remote() else {
       return Ok(());
     };
-    let stall = MAIN_BRANCH.stall_seconds.to_string();
     let refspec = format!("+refs/heads/{}:{}", self.name, self.tracking(&remote));
-    let fetched = self
-      .git(&[
-        "-c",
-        "http.lowSpeedLimit=1",
-        "-c",
-        &format!("http.lowSpeedTime={stall}"),
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        "--no-write-fetch-head",
-        &remote,
-        &refspec,
-      ])
-      .env("GIT_TERMINAL_PROMPT", "0")
-      .output()
-      .map_err(|why| why.to_string())?;
+    let args = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", &remote, &refspec];
+    let once = || bounded(self.reaching(&args), Duration::from_secs(MAIN_BRANCH.fetch_seconds));
 
-    if fetched.status.success() {
-      Ok(())
-    } else {
-      Err(String::from_utf8_lossy(&fetched.stderr).trim().to_owned())
-    }
+    once().or_else(|_| once()).map(drop)
+  }
+
+  /// The commit the remote's main branch stands at, asked of the remote itself; none where the repository has
+  /// no remote, and what git said where the remote cannot be asked.
+  pub fn remote_commit(&self) -> Result<Option<String>, String> {
+    let Some(remote) = self.remote() else {
+      return Ok(None);
+    };
+    let reference = format!("refs/heads/{}", self.name);
+    let asked = self.reaching(&["ls-remote", &remote, &reference]);
+    let listed = bounded(asked, Duration::from_secs(MAIN_BRANCH.ask_seconds))?;
+
+    listed
+      .lines()
+      .filter_map(|line| line.split_once('\t'))
+      .find(|(_, named)| *named == reference)
+      .map(|(commit, _)| Some(commit.to_owned()))
+      .ok_or_else(|| fill_marks(&MAIN_BRANCH.absent, &[("main", self.name)]))
+  }
+
+  // A git command that reaches the remote: no prompt for credentials, a transfer that stalls ended.
+  fn reaching(&self, args: &[&str]) -> Command {
+    let stall = format!("http.lowSpeedTime={}", MAIN_BRANCH.stall_seconds);
+    let mut command = self.git(&["-c", "http.lowSpeedLimit=1", "-c", &stall]);
+
+    command.args(args).env("GIT_TERMINAL_PROMPT", "0");
+    command
   }
 
   /// The main branch as the remote is known to hold it, which a commit pushed there stands on; the head where
@@ -73,19 +85,8 @@ impl<'a> MainBranch<'a> {
     let remote = self
       .remote()
       .ok_or_else(|| fill_marks(&MAIN_BRANCH.no_remote, &[("main", self.name)]))?;
-    let stall = MAIN_BRANCH.stall_seconds.to_string();
     let pushed = self
-      .git(&[
-        "-c",
-        "http.lowSpeedLimit=1",
-        "-c",
-        &format!("http.lowSpeedTime={stall}"),
-        "push",
-        "--quiet",
-        &remote,
-        &format!("{commit}:refs/heads/{}", self.name),
-      ])
-      .env("GIT_TERMINAL_PROMPT", "0")
+      .reaching(&["push", "--quiet", &remote, &format!("{commit}:refs/heads/{}", self.name)])
       .output()
       .map_err(|why| why.to_string())?;
 
@@ -166,5 +167,34 @@ impl<'a> MainBranch<'a> {
 
     command.args(args).current_dir(self.repository).stdin(Stdio::null());
     command
+  }
+}
+
+// The command run to its end within `limit`, its whole process group ended where it is not, since what git
+// starts to reach a remote outlives it and holds its output open: what it printed where it passed.
+fn bounded(mut command: Command, limit: Duration) -> Result<String, String> {
+  let child = command
+    .process_group(0)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .map_err(|why| why.to_string())?;
+  let group = i32::try_from(child.id()).map_err(|why| why.to_string())?;
+  let (ended, ending) = mpsc::channel();
+
+  std::thread::spawn(move || ended.send(child.wait_with_output()));
+
+  let Ok(done) = ending.recv_timeout(limit) else {
+    // SAFETY: the group is the one `process_group(0)` made for the child still waited for.
+    unsafe { libc::killpg(group, libc::SIGKILL) };
+    let _ = ending.recv();
+    return Err(fill_marks(&MAIN_BRANCH.silent, &[("seconds", &limit.as_secs().to_string())]));
+  };
+  let done = done.map_err(|why| why.to_string())?;
+
+  if done.status.success() {
+    Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+  } else {
+    Err(String::from_utf8_lossy(&done.stderr).split_whitespace().collect::<Vec<_>>().join(" "))
   }
 }

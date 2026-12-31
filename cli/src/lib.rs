@@ -26,6 +26,7 @@ pub mod identity;
 pub mod imports;
 pub mod install;
 mod lock_line;
+mod main_copies;
 pub mod nightly;
 pub mod notice;
 pub mod nouns;

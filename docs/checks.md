@@ -721,6 +721,27 @@ deployment's gate and the whole suite never fail on a function already on main.
   it runs there sets up nothing again (`docs/boundary.md`, 「`placed`」). Each of its setup lines runs in a step
   fence of its own (「The static check」), and one that reached a ceiling says so.
 
+## The main copies
+
+- **A main copy is a work tree of a base checkout that other repositories read by path,** told by the file
+  `bmo-main-copy` in its git directory. A work tree without that file is never moved: a job's checkout, a
+  borrowed one and a base checkout are not. The copies known are those of the checkouts the registry names.
+- **The change check over several checkouts brings them up to their remote main before it reads anything:**
+  every remote is asked at once, and the copies behind are fetched and checked out there, their submodules
+  brought to their pins. One line says how many moved and how long it took. A run that has already begun, in a
+  bench or inside another run, moves none.
+- **The file is the lock:** a copy is moved while it is held alone and read while it is held shared. Nothing
+  asks to hold a copy alone while holding one shared. A close's benches and a run's bench are laid with the
+  copies they read held shared, so a bench holds one commit of each; a run that works in its checkout holds
+  none.
+- **Where the check reads a repository whose close line is held,** the line is waited for, so a push under way
+  ends; the check's own checkouts' lines are not. Past the wait, one line says so and the remote main of that
+  moment is taken.
+- **A close's check ends not run where a repository it reads cannot be brought up,** its remote not answering or
+  its copy's lock not free in time, the last line naming the repository and what was said; nothing moves where a
+  remote cannot be asked. Any other check says so and goes on with the main this machine already knows. A
+  repository the check does not read is passed over.
+
 ## The change check over several checkouts
 
 - **One call checks a change that spans several repositories:** the `check` verb given a repeated

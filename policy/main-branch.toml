@@ -6,9 +6,14 @@
 remote = "origin"
 # How long a fetch of the remote's main branch may move less than a byte a second before git ends it.
 stall_seconds = 30
+# How long asking the remote where its main branch stands may take, and fetching it, before git is ended.
+ask_seconds = 10
+fetch_seconds = 300
 
 # The refusals; {main} is the branch, {tracking} its remote-tracking branch, {local} and {remote} the commits
 # the two stand at.
+# What a git ended for taking too long is told as; {seconds} is how long it was given.
+silent = "git gave no answer in {seconds}s"
 absent = "its repository has no branch {main}"
 no_remote = "its repository has no remote to push {main} to"
 parted = "its branch {main} at {local} and {tracking} at {remote} have parted, each holding commits the other lacks"

@@ -58,6 +58,7 @@ use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 use bmo_testbed_suite::workspace::git_lines;
 
 use crate::consumers::{ConsumerRun, ConsumersChecked, worse};
+use crate::main_copies;
 use crate::own::{called_from, run_own};
 use crate::placement::close_here;
 use crate::recorded::{Recorded, Standing, command_run, earlier_times, keep_times, part_times};
@@ -459,6 +460,27 @@ fn set_run<'a>(
   }
 }
 
+// The run there is recorded there alone, and a reader here asks this machine's record.
+fn record_set_elsewhere(
+  read: &[(Repository, String)],
+  command: &str,
+  (seen, stood): (Vec<SeenCheckout>, Vec<Standing>),
+  followed: Followed,
+  (started_at, code): (i64, u8),
+  env: &Env,
+) {
+  let mut rows = followed.rows.into_inner().unwrap_or_else(PoisonError::into_inner);
+
+  for ((repo, _), stood) in read.iter().zip(stood) {
+    let record = elsewhere_record(repo, &seen);
+
+    match rows.remove(&repo.name()) {
+      Some(id) => record.closed_elsewhere(id, code),
+      None => record.ended_elsewhere(&begun_elsewhere(repo, command, started_at, env), stood, code),
+    }
+  }
+}
+
 // The change check over several checkouts (docs/checks.md, 「The change check over several checkouts」): every
 // checkout read first, the set placed as one run where the machine's placement sends it elsewhere or refuses
 // it, and otherwise run here in one wide turn.
@@ -471,6 +493,14 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
       return REFUSED_EXIT_CODE;
     }
   };
+  let roots: Vec<PathBuf> = read.iter().map(|(repo, _)| repo.root.clone()).collect();
+
+  // Before anything reads them: what the change check narrows to is read from the trees as they then stand.
+  if let Err(why) = main_copies::bring_up(&roots, env) {
+    eprintln!("{why}");
+    return NOT_RUN_EXIT_CODE;
+  }
+
   let changes: Vec<Change<'_>> =
     read.iter().map(|(repository, since)| Change { repository, since }).collect();
 
@@ -593,7 +623,10 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
     let heard = |marked: Marked| followed.heard(&read, &started, env, marked);
     let stops = consumers.as_ref().map(ConsumerRun::stops).unwrap_or_default();
     let programs = programs_of(&looked.borrow().plans);
+    let unheld = RefCell::new(None);
+    let hold = || main_copies::hold(&roots, env).map_err(|why| *unheld.borrow_mut() = Some(why)).ok();
     let ask = SetAsk {
+      hold: &hold,
       heard: &heard,
       run: set_run(&command, &programs, &roots, &base, env),
       checkouts: &roots,
@@ -624,20 +657,15 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
 
         worse(placed, said_consumers(run.finish(), json))
       });
-      // The run there is recorded there alone, and a reader here asks this machine's record.
-      let command = command.join(" ");
-      let Looked { seen, stood, .. } = looked.into_inner();
-      let mut rows = followed.rows.into_inner().unwrap_or_else(PoisonError::into_inner);
 
-      for ((repo, _), stood) in read.iter().zip(stood) {
-        let record = elsewhere_record(repo, &seen);
-
-        match rows.remove(&repo.name()) {
-          Some(id) => record.closed_elsewhere(id, code),
-          None => record.ended_elsewhere(&begun_elsewhere(repo, &command, started_at, env), stood, code),
-        }
+      // Said after all else, since a close reads the last line as why it was refused.
+      if let Some(why) = unheld.take() {
+        eprintln!("{why}");
       }
 
+      let Looked { seen, stood, .. } = looked.into_inner();
+
+      record_set_elsewhere(&read, &command.join(" "), (seen, stood), followed, (started_at, code), env);
       return code;
     }
 

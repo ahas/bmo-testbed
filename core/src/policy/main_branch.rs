@@ -8,6 +8,9 @@ use serde::Deserialize;
 pub struct MainBranchPolicy {
   pub remote: String,
   pub stall_seconds: u64,
+  pub ask_seconds: u64,
+  pub fetch_seconds: u64,
+  pub silent: String,
   pub absent: String,
   pub no_remote: String,
   pub parted: String,

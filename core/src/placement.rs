@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::call_runs;
 use crate::command_record::CommandKey;
+use crate::main_copy::CopyLock;
 use crate::memory_gate::spare_bytes;
 use crate::missing::MACHINE_VARIABLE;
 use crate::over_line::moved_into;
@@ -74,6 +75,9 @@ pub struct SetAsk<'a> {
   /// Raised where the check has already failed: the set is then let go wherever it waits or runs, and ends as
   /// not run.
   pub stop: &'a Stop,
+  /// The main copies the set reads brought up and held still until the locks given are dropped, asked for as
+  /// the set is laid; none where that is refused, which the caller says.
+  pub hold: &'a dyn Fn() -> Option<Vec<CopyLock>>,
 }
 
 /// The code a change check over several checkouts ends with where a placement refuses it.
