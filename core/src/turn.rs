@@ -807,9 +807,10 @@ impl Race {
     self.1
   }
 
-  /// Settles the run for `side` where nothing has yet; whether it is that side's.
+  /// Settles the run for `side` where nothing has yet; whether the caller has it. There is had by the one call
+  /// that settled it, since each call there starts a run; here by every call once settled here.
   pub fn claim(&self, side: Side) -> bool {
-    self.0.get_or_init(|| (side, Instant::now())).0 == side
+    self.0.set((side, Instant::now())).is_ok() || side == Side::Here && self.side() == Some(Side::Here)
   }
 
   pub fn side(&self) -> Option<Side> {

@@ -208,7 +208,8 @@ impl<'a> Board<'a> {
   }
 
   /// Whether the run goes to the machine at `at`, which has room: the others being asked are waited for, for
-  /// the survey's grace at the longest, and it goes where none with room is better and none was just gone to.
+  /// the survey's grace at the longest, and it goes where none with room is better, none was just gone to and
+  /// nothing else was marked of the machine meanwhile, the run on its way there included.
   pub(super) fn claims(
     &self,
     at: usize,
@@ -242,7 +243,10 @@ impl<'a> Board<'a> {
       State::Room(theirs) => *other != at && self.stands_before((*other, *theirs), (at, fill)),
       State::Asking | State::Going(_) | State::Resting(_) => false,
     });
-    let goes = !outdone && !going(&states, at, head_start) && race.side().is_none();
+    let goes = matches!(states.get(&at), Some(State::Room(_)))
+      && !outdone
+      && !going(&states, at, head_start)
+      && race.side().is_none();
 
     if goes {
       self.set(states, at, State::Going(Instant::now()));

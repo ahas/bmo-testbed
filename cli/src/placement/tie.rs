@@ -119,11 +119,15 @@ impl<'a> Moving<'a> {
 
   // Settles the run for there once its turn there came, and tells it to go; false where this side has it.
   fn moved(&self, tie: &Mutex<Option<ChildStdin>>, going: &dyn Fn()) -> bool {
-    if self.race.side().is_some_and(|side| side != self.side) {
+    if self.went() {
+      return true;
+    }
+
+    if self.race.side().is_some() {
       return false;
     }
 
-    if self.went() || !self.came.load(Ordering::SeqCst) {
+    if !self.came.load(Ordering::SeqCst) {
       return true;
     }
 

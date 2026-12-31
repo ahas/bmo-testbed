@@ -744,6 +744,46 @@ fn machines_freeing_at_the_same_moment_run_it_once() {
 }
 
 #[test]
+fn a_machine_the_run_was_sent_to_while_looked_at_is_not_sent_it_again() {
+  // Events force the overlap, however slow the computer: the run is sent first to machine-3 only once it is
+  // looked at there too, and that look ends only once machine-3 has what was sent first, which it holds until
+  // a second run arrives.
+  let wait = |file: &str, lines: u32, tries: u32| {
+    format!(
+      "n=0; while [ $(cat \"$BMO_DATA_DIR/{file}\" 2>/dev/null | wc -l) -lt {lines} ] && [ $n -lt {tries} ]; \
+       do sleep 0.05; n=$((n+1)); done"
+    )
+  };
+  let case = |at: usize| match at {
+    // Answers the choice of the one sent first once machine-3 was asked twice, the second time by its look.
+    0 => format!("*'status --fill'*) {}; sleep 1; echo loaded; exit 3 ;;", wait("asked", 2, 600)),
+    1 => format!(
+      "*'status --fill'*) echo >> \"$BMO_DATA_DIR/asked\" ;; *' placed '*) echo >> \"$BMO_DATA_DIR/sent\"; {} ;;",
+      wait("sent", 2, 100)
+    ),
+    // Never chosen first; its look holds machine-3's from going until the run was sent there.
+    _ => format!("*'status --fill'*) {}; echo loaded; exit 3 ;;", wait("sent", 1, 600)),
+  };
+  let keys = |at: usize| if at == 2 { "after_seconds = 0\n".to_owned() } else { String::new() };
+  let waiting = Waiting::new(3, true, &case, &keys);
+  let here = waiting.here();
+  let run = waiting
+    .command(&waiting.marking())
+    .env("BMO_TESTBED_PLACED_GRACE_MS", PATIENCE.as_millis().to_string())
+    .spawn()
+    .expect("the binary starts");
+  let done = finished(run);
+
+  drop(here);
+  assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+  assert_eq!(waiting.ran(), "machine-3\n", "{}", done.err);
+
+  let sent = std::fs::read_to_string(waiting.dir.join("sent")).unwrap();
+
+  assert_eq!(sent.lines().count(), 1, "{}", done.err);
+}
+
+#[test]
 fn a_run_whose_machine_breaks_under_it_ends_once_on_another() {
   let broke = |at: usize| {
     if at == 0 {

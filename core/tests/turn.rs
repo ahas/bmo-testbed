@@ -1664,6 +1664,34 @@ fn a_race_claimed_from_every_side_at_once_goes_to_one() {
 }
 
 #[test]
+fn a_race_for_one_place_there_claimed_by_many_at_once_is_had_once() {
+  for _ in 0..100 {
+    let race = Race::default();
+    let start = Arc::new(std::sync::Barrier::new(3));
+    let claims = [(); 3].map(|()| {
+      let (race, start) = (race.clone(), Arc::clone(&start));
+
+      std::thread::spawn(move || {
+        start.wait();
+        race.claim(Side::There(0))
+      })
+    });
+    let won = claims.map(|claim| claim.join().unwrap());
+
+    assert_eq!(won.iter().filter(|won| **won).count(), 1);
+  }
+}
+
+#[test]
+fn a_race_settled_here_is_had_by_every_claim_for_here() {
+  let race = Race::default();
+
+  assert!(race.claim(Side::Here));
+  assert!(race.claim(Side::Here));
+  assert!(!race.claim(Side::There(0)));
+}
+
+#[test]
 fn a_waiter_whose_run_went_to_the_other_side_leaves_no_seat_and_no_ticket() {
   let dir = tempfile::tempdir().unwrap();
   let lock = lock_in(dir.path());
