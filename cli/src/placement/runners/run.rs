@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};
 
@@ -91,6 +92,28 @@ pub struct RunnerPlacement {
   pub deploy_tree: Option<PathBuf>,
   pub api: String,
   pub hook: Hook,
+  /// Takes the line saying why a run of an order the runners stand ahead in did not go to them.
+  pub say: Say,
+}
+
+/// Where a line about a run goes.
+#[derive(Clone)]
+pub struct Say(pub Arc<dyn Fn(&str) + Send + Sync>);
+
+impl std::fmt::Debug for Say {
+  fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    formatter.write_str("Say")
+  }
+}
+
+/// How the thread beside the line here stands to the run's order.
+pub(crate) struct Stance {
+  /// The runners' place in the race.
+  pub at: usize,
+  /// Whether it looks again once a rest ends.
+  pub outlasts_rests: bool,
+  /// Whether the runners stand ahead of another place, the caller then saying why a run does not go.
+  pub ahead: bool,
 }
 
 /// Where a run stands with the runners, as their sender tells it. `Passed` says it goes to them no sooner
@@ -108,15 +131,18 @@ pub enum RunnersStep {
 struct Told<'a> {
   race: &'a Race,
   to: &'a dyn Fn(RunnersStep),
+  // Whether the sender says no line of its own why the run does not go.
+  quiet: bool,
   begun: Cell<bool>,
   passed: Cell<bool>,
 }
 
 impl<'a> Told<'a> {
-  fn new(race: &'a Race, to: &'a dyn Fn(RunnersStep)) -> Self {
+  fn new(race: &'a Race, to: &'a dyn Fn(RunnersStep), quiet: bool) -> Self {
     Self {
       race,
       to,
+      quiet,
       begun: Cell::new(false),
       passed: Cell::new(false),
     }
@@ -303,6 +329,7 @@ impl RunnerPlacement {
       deploy_tree: crate::placement::running_deploy_tree(),
       api: RUNNERS.github.api.clone(),
       hook,
+      say: Say(Arc::new(|line| eprintln!("{line}"))),
     }
   }
 
@@ -315,26 +342,45 @@ impl RunnerPlacement {
     }
   }
 
+  /// The line saying why a run that `why` passes on did not go to the runners.
+  pub(crate) fn passed_line(&self, why: &PlaceReason) -> String {
+    let words = &RUNNERS.words;
+    let held = |why: &str| fill_marks(&words.held, &[("why", why)]);
+
+    match why {
+      PlaceReason::Unsendable { why } => held(why),
+      PlaceReason::Resting { until_ms } => {
+        match resting(&self.data_root).into_iter().find(|rest| rest.until == *until_ms) {
+          Some(rest) => fill_marks(&words.off, &[("why", &rest.why)]),
+          None => held(&why.words()),
+        }
+      }
+      why => held(&why.words()),
+    }
+  }
+
   /// The thread beside the line here: once `waits` says the run has waited long enough, it is sent, and
-  /// claimed for the place `at` in the race. Why it is not sent goes to `note`, and where it stands to `tell`;
-  /// one that outlasts rests looks again once a rest ends.
-  #[allow(clippy::too_many_arguments)]
+  /// claimed for its place in the race. Why it is not sent goes to `note`, and where it stands to `tell`.
   pub(crate) fn follow(
     &self,
-    at: usize,
+    stance: Stance,
     ask: &PlaceAsk<'_>,
     race: &Race,
-    outlasts_rests: bool,
     waits: &(dyn Fn(Duration) -> bool + Sync),
     note: &(dyn Fn(PlaceReason) + Sync),
     tell: &dyn Fn(RunnersStep),
   ) -> Raced {
+    let Stance {
+      at,
+      outlasts_rests,
+      ahead,
+    } = stance;
     let beside = Beside {
       race,
       outlasts_rests,
       pause: Stop::look_every().min(self.look),
       note,
-      told: Told::new(race, tell),
+      told: Told::new(race, tell, ahead),
     };
     let mut runtime = None;
     let mut built_by = None;
@@ -440,7 +486,7 @@ impl RunnerPlacement {
       Unsent::Unbuilt(binary) => {
         beside.told.unsendable(&self.waiting_line(&binary.commit));
 
-        if !self.released_later(&binary, beside.race, runtime, built_by) {
+        if !self.released_later(&binary, beside.race, runtime, built_by, beside.told.quiet) {
           if beside.outlasts_rests && rest_of(&self.data_root, None).is_some() {
             *built_by = None;
             return true;
@@ -454,7 +500,7 @@ impl RunnerPlacement {
         }
       }
       unsent => {
-        self.stays(unsent);
+        self.stays(unsent, beside.told.quiet);
 
         let Some(until) = rests_until.filter(|_| beside.outlasts_rests) else {
           return false;
@@ -468,9 +514,10 @@ impl RunnerPlacement {
   }
 
   // Why a run that will not be sent stays here, said; the runners rested where that is why.
-  fn stays(&self, unsent: Unsent) {
+  fn stays(&self, unsent: Unsent, quiet: bool) {
     match unsent {
-      Unsent::Held(why) => eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &why)])),
+      Unsent::Held(why) if !quiet => eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &why)])),
+      Unsent::Held(_) => {}
       Unsent::Rest(repository, why) => self.rest(repository.as_ref(), &why, RUNNERS.send.rest_seconds),
       Unsent::Unsaid(_) | Unsent::Full | Unsent::Resting(_) | Unsent::Unbuilt(_) => {}
     }
@@ -484,23 +531,33 @@ impl RunnerPlacement {
     race: &Race,
     runtime: &Runtime,
     until: &mut Option<Instant>,
+    quiet: bool,
   ) -> bool {
     let words = &RUNNERS.words;
     let seconds = RUNNERS.send.binary_seconds;
     let until = *until.get_or_insert_with(|| {
-      eprintln!("{}", self.waiting_line(&binary.commit));
+      if !quiet {
+        eprintln!("{}", self.waiting_line(&binary.commit));
+      }
+
       Instant::now() + Duration::from_secs(seconds)
     });
     let mut next = Instant::now() + self.release_look;
 
     while race.side().is_none() {
       if let Some(rest) = rest_of(&self.data_root, None) {
-        eprintln!("{}", fill_marks(&words.off, &[("why", &rest.why)]));
+        if !quiet {
+          eprintln!("{}", fill_marks(&words.off, &[("why", &rest.why)]));
+        }
+
         return false;
       }
 
       if Instant::now() >= until {
-        self.stays(Unsent::Held(fill_marks(&words.binary_late, &[("seconds", &seconds.to_string())])));
+        self.stays(
+          Unsent::Held(fill_marks(&words.binary_late, &[("seconds", &seconds.to_string())])),
+          quiet,
+        );
         return false;
       }
 
@@ -519,7 +576,7 @@ impl RunnerPlacement {
           Ok(Ok(Some(stands))) => return stands,
           Ok(Ok(None)) => next = Instant::now() + self.release_look,
           Ok(Err(fault)) => {
-            self.stays(fault.into());
+            self.stays(fault.into(), quiet);
             return false;
           }
           Err(_) => return false,
@@ -1154,7 +1211,10 @@ impl RunnerPlacement {
           }
 
           if let Some(run) = run.filter(|run| run.status == "completed") {
-            eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &RUNNERS.words.ended_early)]));
+            if !told.quiet {
+              eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &RUNNERS.words.ended_early)]));
+            }
+
             told.unsendable(&RUNNERS.words.ended_early);
             runtime.block_on(self.emptied(github, sent, run.id));
 
@@ -1335,7 +1395,7 @@ impl RunnerPlacement {
     off: &dyn Fn() -> bool,
     tell: &dyn Fn(RunnersStep),
   ) -> Option<Vec<(JobResult, String)>> {
-    let told = Told::new(race, tell);
+    let told = Told::new(race, tell, false);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
     let let_go = {
       let race = race.clone();
@@ -1369,7 +1429,7 @@ impl RunnerPlacement {
         Err(Unsent::Unbuilt(binary)) => {
           told.unsendable(&self.waiting_line(&binary.commit));
 
-          if !self.released_later(&binary, race, &runtime, &mut built_by) {
+          if !self.released_later(&binary, race, &runtime, &mut built_by, false) {
             return None;
           }
         }
@@ -1378,7 +1438,7 @@ impl RunnerPlacement {
             told.passed(why);
           }
 
-          self.stays(unsent);
+          self.stays(unsent, false);
           return None;
         }
       }

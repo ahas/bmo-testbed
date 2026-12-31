@@ -1974,7 +1974,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   it; and for a `run`, a compiling Cargo command, a `suite` or a change
   check whose caller set `BMO_TESTBED_PLACED` itself, started outside a held turn and a deployment's or a
   whole run's unit. It is written only where the run could have gone: under settings whose order names a
-  placed machine, or under a placement endpoint. A run kept by a variable or a file of its declaration says
+  placed machine or names `runners` ahead of another place, or under a placement endpoint. A run kept by a variable or a file of its declaration says
   its own line. `classify --json` answers a Cargo command's line before it starts
   (「`classify`」), so a caller that filters the output learns it before the wait.
 - **A short `run` or Cargo command stays here under a placed machine's settings,** unless the order leaves this
@@ -1989,6 +1989,15 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   machine, `local`. A run goes to the first in the order that takes a run now, a seat of its lane free, nobody
   waiting for one and the machine not loaded (`docs/testbed.md`, 「A run on another machine」). Where none does,
   it waits in the line of the last in the order that answered and is not loaded, this machine among them.
+- **Runners the order names a place after take a run at their place in it.** A run that can be sent to them
+  goes first to a place before them that takes it now, chosen by `balance`; else it is pushed to them at
+  once, and they have it alone, this machine's line and every other place untouched, until they pass it on or
+  their lead after the push is over (`policy/runners.toml`, `lead_seconds`). They pass it on where no seat of
+  theirs is free, they rest, their binary is being built, the run cannot be sent or it ends there before its
+  command. It is then placed and waited for among the places as below, the runners still in the race where
+  they may yet take it, and it runs once. A short run that stays here, a caller sending words of its own and,
+  where the order names `local`, a run of a program this machine lacks are never sent to them. Each run that
+  does not go to them for one of these, or whose lead is over, says why in one line of its standard error.
 - **With `balance` at `soonest`, its default, a run goes to the place it is expected to end on first.** Among
   the places that answered, are not loaded and have a seat free, this machine among them, the seconds expected
   at each are the command's usual reused seconds times the machine's pace, plus, where the run makes a Cargo
@@ -2175,7 +2184,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   | `last_resort` | string | `local` | What a run does where no place off this machine takes it and `order` leaves this machine out: `local`, it runs here; `wait`, it waits for a place off it. It means nothing where `order` names `local`. It decides a deployment's gate and release build too (`docs/deploy.md`, 「Where a deployment runs」). `wait` needs `local` or a placed machine in `order`; any other value does not read |
   | `order` | list of strings | every placed machine as written, then `local`; `local` alone where placement is paused; then `runners` where the `[runners]` table stands | The machines a run that can be placed goes to, first choice first (「Placement」): a placed machine by its label, `machine` or else `destination`, this machine as `local`, and GitHub Actions' runners as `runners` where their table stands. Each at most once and none other; an empty list does not read. A machine it leaves out takes no run. A deployment's gate and release build go to the placed machines whatever it says, in the order written from the line's seat on (`docs/deploy.md`, 「Where a deployment runs」) |
   | `combined_order` | list of strings | every placed machine as written; `local` alone where placement is paused | The machines a change check over several checkouts goes to, first choice first, read as `order` is (「Placement」), `runners` among them; at its default the runners stand after the machines where `order` names `runners` and not `local` and a machine is placed. Left at its default the set never runs on this machine and waits for a seat (「Placement」), or runs here where no machine is placed; naming `local` lets the set fall to this machine as `order` lets a run |
-  | `balance` | string | `soonest` | How a run, or a set, chooses among the machines of its order (「Placement」): `soonest`, the one it is expected to end on first; `even`, the one whose lane stands least full; or `order`, the first that takes it. Any other value does not read |
+  | `balance` | string | `soonest` | How a run, or a set, chooses among the machines of its order (「Placement」): `soonest`, the one it is expected to end on first; `even`, the one whose lane stands least full; or `order`, the first that takes it, which also turns off the choice of the place a run is expected to end on first. The runners' turn follows their place in `order` whatever it is. Any other value does not read |
 
   A `~` opening a path there is that machine's home. A file that does not read is no placement, said
   on a line.
@@ -2187,12 +2196,12 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   since no placed machine stands to be named. `status` says on a line that placement is paused, naming the
   file, and its `--json` answers `placement` `paused` (「`status`」).
 - **GitHub Actions' runners** are named by a `[runners]` table; a file without it places nothing there and
-  reads as if the runners did not exist. `runners` stands in the order for a place a run goes to only while it
-  waits here too, or in the line of the runs waiting off this machine where the order leaves this machine out
-  (「Placement」). With no placed machine, an order naming `local` and
+  reads as if the runners did not exist. `runners` standing last in the order, as by default, is a place a run
+  goes to only while it waits here too, or in the line of the runs waiting off this machine where the order
+  leaves this machine out; named ahead of another place, it takes a run at its turn (「Placement」). With no placed machine, an order naming `local` and
   `runners` is placement all the same: it is not paused, a change check over several checkouts runs here, and
   each of its heavy steps waits on its own. A run made as the checkout stands, waiting here
-  `after_seconds`, is pushed to the runners and runs there once every job of it stands at its command; a seat
+  `after_seconds` or at the runners' turn in the order, is pushed to the runners and runs there once every job of it stands at its command; a seat
   freed earlier takes it and cancels the run there. The run stands in its line under the address of the run
   there, and its output comes back once it has ended; one that failed there is said so with the run's address, which
   the change check's line of the failed step carries too. A step on the test database starts the server on the
@@ -2268,7 +2277,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   | Key | Type | Default | Meaning |
   |---|---|---|---|
   | `concurrent` | whole number above 0 | 20 | The most runner jobs standing at once |
-  | `after_seconds` | whole number | 30 | The seconds a run waits for a seat before it is sent to the runners as well |
+  | `after_seconds` | whole number | 30 | The seconds a run waits for a seat before it is sent to the runners as well, where they stand last in `order` |
   | `names_file` | string | none | A file of names no push may carry: a regular expression to a line, read without regard to case, up to a `=>` where one is written; blank and `#` lines aside, ending at a `[private]` or `[hosts]` line. One that does not read sends nothing |
   | `token_file` | string | none: what `gh auth token` answers | The file holding the GitHub token |
 - **A run's bench is held while the run uses it.** This machine keeps a lock for each run bench there, and

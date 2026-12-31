@@ -15,6 +15,7 @@ use bmo_testbed_core::placement::{
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::silence::speak_for_holder;
 use bmo_testbed_core::stop::Stop;
@@ -757,6 +758,7 @@ impl PlacedMachines {
     let code = (!kept_outside_copy(ask)).then(|| self.providing(ask)).flatten();
 
     if code.is_none() {
+      self.says_unsent(&RUNNERS.words.lacks_here);
       here(&self.kept_race(StaysKind::NoPlace));
     }
 
@@ -879,8 +881,10 @@ impl Placement for PlacedMachines {
   }
 
   fn stays(&self, line: &str) -> Option<String> {
-    (PlacedMachines::leaves_here_out(self) || self.order.iter().any(|at| matches!(at, Ordered::Placed(_))))
-      .then(|| line.to_owned())
+    (PlacedMachines::leaves_here_out(self)
+      || PlacementSettings::around_runners(&self.order).is_some()
+      || self.order.iter().any(|at| matches!(at, Ordered::Placed(_))))
+    .then(|| line.to_owned())
   }
 
   fn moves_set(&self) -> bool {

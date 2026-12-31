@@ -551,7 +551,8 @@ flowchart TD
   answer is passed over (`docs/boundary.md`, 「Placement」). So the order says whose seats are used first, where
   a run waits behind a machine that is merely full, and where a loaded machine sends it back instead. That is the order
   with `balance` at `order`; by default the run goes where it is expected to end first (`docs/boundary.md`,
-  「Placement」).
+  「Placement」). GitHub Actions' runners named ahead of another place take a run at their turn, before the
+  places after them are looked at (`docs/boundary.md`, 「Placement」).
 - **Under an order naming this machine and placed ones, a `run`, a `suite`, a compiling Cargo command and the
   consumer check (`docs/checks.md`, 「The consumer check」) waiting here look at each placed machine.** A thread
   a machine beside the line looks once the run has waited three seconds, or the machine's `after_seconds`, then

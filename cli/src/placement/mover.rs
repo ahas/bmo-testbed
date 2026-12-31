@@ -4,8 +4,8 @@
 //! others, moving once a seat and memory are free there. Whichever has a seat for it first runs it, once.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
-use std::sync::mpsc::{self, Sender};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,7 @@ use bmo_testbed_core::placement::{
 };
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
+use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::queue::{HeldLock, LockWait, now_ms, take_lock};
 use bmo_testbed_core::silence::speak_for_holder;
@@ -29,6 +30,7 @@ use super::board::Board;
 use super::choice::{Choice, Reason};
 use super::machines::Choosing;
 use super::named_paths;
+use super::runners::{RunnerPlacement, RunnersStep, Stance};
 use super::{
   Answered, Balance, BenchFor, Laying, LetGo, MachinePlacement, Ordered, PlacedMachines, PlacementSettings,
   Raced, ReadyBench, standing,
@@ -56,6 +58,60 @@ pub struct Sending<'a> {
   pub stop: &'a Stop,
   /// What takes the standard output there; none where it is this process's.
   pub out: Option<&'a Sink<'a>>,
+}
+
+// What one run waited for keeps from one race to the next.
+struct Waited<'a> {
+  ask: &'a PlaceAsk<'a>,
+  sending: &'a Sending<'a>,
+  runners: Option<&'a RunnerPlacement>,
+  pace: Pace,
+  asked: i64,
+  // The run's line off this machine, where it stands in one.
+  line: Mutex<Option<AwayWait>>,
+  // Whether it was said why the run did not go to the runners.
+  said: AtomicBool,
+}
+
+// What the places ahead of the runners came to.
+enum Front {
+  /// The run went to a machine there.
+  Went(Raced),
+  /// This machine takes it now.
+  Here,
+  /// None takes it now.
+  Passed,
+}
+
+impl Waited<'_> {
+  fn say_once(&self, runners: &RunnerPlacement, line: &str) {
+    if !self.said.swap(true, Ordering::Relaxed) {
+      (runners.say.0)(line);
+    }
+  }
+
+  // Waits while the run is the runners' alone: until they pass it on, or their lead after it was sent is over.
+  fn led(&self, runners: &RunnerPlacement, race: &Race, steps: &Receiver<RunnersStep>) {
+    let pause = Stop::look_every().min(self.pace.every);
+    let mut until = None;
+
+    while race.side().is_none() && !given_up(self.ask.env, self.sending.stop) {
+      if until.is_some_and(|until| Instant::now() >= until) {
+        let seconds = runners.lead.as_secs().to_string();
+
+        self.say_once(runners, &fill_marks(&RUNNERS.words.lead_over, &[("seconds", &seconds)]));
+        return;
+      }
+
+      match steps.recv_timeout(pause) {
+        Ok(RunnersStep::Sent(at)) => until = Some(at + runners.lead),
+        Ok(RunnersStep::Passed(_)) | Err(RecvTimeoutError::Disconnected) => return,
+        Ok(RunnersStep::Trying) | Err(RecvTimeoutError::Timeout) => {}
+      }
+
+      speak_for_holder();
+    }
+  }
 }
 
 pub(super) struct Pace {
@@ -137,61 +193,32 @@ impl PlacedMachines {
     // A caller sending words of its own reads the machine the race went to, so the runners take only the
     // checkout sent as it is.
     let runners = self.runners.as_ref().filter(|_| sending.is_none() && !self.stays_short(ask));
-    let sending = sending.unwrap_or(&of_checkout);
+
+    if runners.is_none() {
+      let words = &RUNNERS.words;
+
+      self.says_unsent(if sending.is_some() { &words.own_words } else { &words.short_run });
+    }
+
+    let waited_for = Waited {
+      ask,
+      sending: sending.unwrap_or(&of_checkout),
+      runners,
+      pace: Pace::of(ask.env),
+      asked: now_ms(),
+      line: Mutex::new(None),
+      said: AtomicBool::new(false),
+    };
     let started = Instant::now();
-    let pace = Pace::of(ask.env);
     let mut order = self.order.clone();
     let away = self.leaves_here_out();
-    let (line, asked) = (Mutex::new(None), now_ms());
 
     while order.iter().any(|ordered| *ordered != Ordered::Here) {
       let race = Race::default();
       let labels = self.machines.iter().map(|machine| machine.settings.label().to_owned()).collect();
       let expected = self.expected(ask).map(|expected| (expected, labels));
-      let board = Board::new(&self.order, self.balance, expected, away.then_some(&line));
-      let (stand, stood) = mpsc::channel::<()>();
-      let (went, given) = std::thread::scope(|scope| {
-        let mover = scope.spawn(|| self.raced(ask, sending, &order, &race, &pace, &board, stand));
-        let runners = runners.filter(|_| order.contains(&Ordered::Runners)).map(|runners| {
-          let (at, race, board) = (self.machines.len(), &race, &board);
-
-          scope.spawn(move || {
-            let waits = |after| waiting_here(ask).is_some_and(|entry| waited(&entry) >= after);
-
-            let note = |why| board.note(at, &LANES.placed.runners, why);
-
-            runners.follow(at, ask, race, self.waits_off(), &waits, &note, &|_| {})
-          })
-        });
-
-        // Over once the mover drops its end, or once the run sent first has had its head start.
-        let _ = stood.recv_timeout(pace.head_start);
-
-        let given = if away {
-          let live = self.live(&order, runners.is_some());
-          let over = || mover.is_finished() && runners.as_ref().is_none_or(|thread| thread.is_finished());
-
-          self.stand_away(ask, &board, &race, asked);
-          let given = self.watched(ask, sending.stop, &race, &board, &live, &over, asked);
-
-          // Left as soon as the run is settled, before its end is waited for.
-          *line.lock().unwrap_or_else(PoisonError::into_inner) = None;
-          given
-        } else {
-          if !matches!(race.side(), Some(Side::There(_))) {
-            here(&race);
-          }
-
-          None
-        };
-
-        // Settled whatever became of it, so the mover ends.
-        race.claim(Side::Here);
-        let went = mover.join().unwrap_or(Raced::Stayed);
-        let there = runners.and_then(|thread| thread.join().ok()).unwrap_or(Raced::Stayed);
-
-        (if there == Raced::Stayed { went } else { there }, given)
-      });
+      let board = Board::new(&self.order, self.balance, expected, away.then_some(&waited_for.line));
+      let (went, given) = self.one_race(&waited_for, &order, &race, &board, here);
 
       if let Some(given) = given {
         if matches!(given, Moved::Here) {
@@ -236,6 +263,138 @@ impl PlacedMachines {
 
     here(&self.kept_race(StaysKind::NoPlace));
     Moved::Here
+  }
+
+  // Says why a run of an order the runners stand ahead in never goes to them.
+  pub(super) fn says_unsent(&self, why: &str) {
+    if let Some(runners) = &self.runners
+      && PlacementSettings::around_runners(&self.order).is_some()
+    {
+      (runners.say.0)(&fill_marks(&RUNNERS.words.held, &[("why", why)]));
+    }
+  }
+
+  // One race for the run over `order`. Where the runners stand ahead in it, the places before them are gone to
+  // first and the runners then have the run alone, before the others are looked at.
+  fn one_race(
+    &self,
+    run: &Waited<'_>,
+    order: &[Ordered],
+    race: &Race,
+    board: &Board<'_>,
+    here: &mut dyn FnMut(&Race),
+  ) -> (Raced, Option<Moved>) {
+    let ask = run.ask;
+    let around = run.runners.and_then(|_| PlacementSettings::around_runners(order));
+    let ahead = around.is_some();
+    let mut here_first = false;
+
+    if let Some((before, _)) = around {
+      match self.gone_to_first(before, run, race, board) {
+        Front::Went(went) => return (went, None),
+        Front::Here => here_first = true,
+        Front::Passed => {}
+      }
+    }
+
+    let alone = ahead && !here_first;
+    let (tell, steps) = mpsc::channel();
+    let (stand, stood) = mpsc::channel::<()>();
+
+    std::thread::scope(|scope| {
+      let runners = run.runners.filter(|_| order.contains(&Ordered::Runners)).map(|runners| {
+        let at = self.machines.len();
+        let thread = scope.spawn(move || {
+          let waits =
+            |after| alone || waiting_here(ask).is_some_and(|entry| ahead || waited(&entry) >= after);
+          let note = |why| board.note(at, &LANES.placed.runners, why);
+          let told = |step: RunnersStep| {
+            if ahead && let RunnersStep::Passed(why) = &step {
+              run.say_once(runners, &runners.passed_line(why));
+            }
+
+            // Nobody listens once the runners no longer have the run alone.
+            let _ = tell.send(step);
+          };
+          let stance = Stance {
+            at,
+            outlasts_rests: self.waits_off(),
+            ahead,
+          };
+
+          runners.follow(stance, ask, race, &waits, &note, &told)
+        });
+
+        if alone {
+          run.led(runners, race, &steps);
+        }
+
+        thread
+      });
+      let mover = scope.spawn(move || self.raced(ask, run.sending, order, race, &run.pace, board, stand));
+
+      // Over once the mover drops its end, or once the run sent first has had its head start.
+      let _ = stood.recv_timeout(run.pace.head_start);
+
+      let given = if self.leaves_here_out() {
+        let live = self.live(order, runners.is_some());
+        let over = || mover.is_finished() && runners.as_ref().is_none_or(|thread| thread.is_finished());
+
+        self.stand_away(ask, board, race, run.asked);
+        let given = self.watched(ask, run.sending.stop, race, board, &live, &over, run.asked);
+
+        // Left as soon as the run is settled, before its end is waited for.
+        *run.line.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        given
+      } else {
+        if !matches!(race.side(), Some(Side::There(_))) {
+          here(race);
+        }
+
+        None
+      };
+
+      // Settled whatever became of it, so the mover ends.
+      race.claim(Side::Here);
+      let went = mover.join().unwrap_or(Raced::Stayed);
+      let there = runners.and_then(|thread| thread.join().ok()).unwrap_or(Raced::Stayed);
+
+      (if there == Raced::Stayed { went } else { there }, given)
+    })
+  }
+
+  // The places ahead of the runners: the run goes to one of them that takes it now, chosen as any is.
+  fn gone_to_first(&self, before: &[Ordered], run: &Waited<'_>, race: &Race, board: &Board<'_>) -> Front {
+    let ask = run.ask;
+    let here_free = lane_takes(lane_closed(ask.env, ask.lane), false);
+    let mut left: Vec<Ordered> = before
+      .iter()
+      .copied()
+      .filter(|ordered| match ordered {
+        Ordered::Placed(at) => self.machines[*at].settings.after_seconds.is_none(),
+        Ordered::Here => here_free,
+        Ordered::Runners => false,
+      })
+      .collect();
+    let mut choosing = Choosing::among(&left);
+
+    while let Some(at) = self.named_first(&left, ask, &mut choosing, board) {
+      let machine = &self.machines[at];
+
+      if machine.takes_now(ask) {
+        let placed = PlacedRun::stand(ask, &checkout_of(&ask.cwd), machine.settings.label())
+          .building(board.holds_build(at));
+
+        match machine.sent(at, run.sending, race, &placed) {
+          Ok(went) => return Front::Went(went),
+          Err(why) => board.note(at, machine.settings.label(), why),
+        }
+      }
+
+      left.retain(|ordered| *ordered != Ordered::Placed(at));
+    }
+
+    if left.contains(&Ordered::Here) { Front::Here } else { Front::Passed }
   }
 
   // The places of `order` a race waits on, by where each stands.

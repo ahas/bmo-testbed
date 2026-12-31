@@ -11,7 +11,7 @@ use axum::extract::{Path as Part, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
-use bmo_testbed_cli::placement::runners::RunnerPlacement;
+use bmo_testbed_cli::placement::runners::{RunnerPlacement, Say};
 use serde_json::{Value, json};
 use zip::write::SimpleFileOptions;
 
@@ -60,6 +60,8 @@ pub(crate) enum Ways {
   Unbuildable,
   /// Every job reaches its command and the run goes on.
   Running,
+  /// Every job reaches its command, but not before it has been asked this often.
+  Late(usize),
 }
 
 /// The list a runner brings where the plan asks for one.
@@ -75,6 +77,8 @@ pub(crate) struct Hub {
   pub cancelled: AtomicUsize,
   pub removed: AtomicUsize,
   pub releases: AtomicUsize,
+  /// How often the run's jobs were asked for.
+  pub looked: AtomicUsize,
   pub released: AtomicBool,
   /// The release tags asked for, in order.
   pub tags: Mutex<Vec<String>>,
@@ -133,7 +137,8 @@ async fn runs(
 ) -> Response {
   // A cancelled run ends.
   let going = hub.cancelled.load(Ordering::SeqCst) == 0;
-  let status = if going && matches!(hub.ways, Ways::Preparing | Ways::Running) {
+  let late = matches!(hub.ways, Ways::Late(looks) if hub.looked.load(Ordering::SeqCst) < looks);
+  let status = if going && (late || matches!(hub.ways, Ways::Preparing | Ways::Running)) {
     "in_progress"
   } else {
     "completed"
@@ -187,7 +192,9 @@ async fn build_jobs() -> Response {
 async fn jobs(State(hub): State<Arc<Hub>>) -> Response {
   let count = hub.plan()["jobs"].as_array().unwrap().len();
   let broken = matches!(hub.ways, Ways::Broken | Ways::Unlogged | Ways::CalledOff);
-  let step = if broken || hub.ways == Ways::Preparing {
+  let looked = hub.looked.fetch_add(1, Ordering::SeqCst);
+  let late = matches!(hub.ways, Ways::Late(looks) if looked < looks);
+  let step = if broken || late || hub.ways == Ways::Preparing {
     hub.tell();
     "queued"
   } else {
@@ -327,6 +334,8 @@ pub(crate) struct Stand {
   pub names: Option<PathBuf>,
   /// What a run is handed beside this machine's own environment.
   pub handed: Vec<(String, String)>,
+  /// The lines saying why a run did not go to the runners.
+  pub said: Arc<Mutex<Vec<String>>>,
 }
 
 pub(crate) fn stand(ways: Ways) -> Stand {
@@ -371,6 +380,7 @@ pub(crate) fn stand(ways: Ways) -> Stand {
     cancelled: AtomicUsize::new(0),
     removed: AtomicUsize::new(0),
     releases: AtomicUsize::new(0),
+    looked: AtomicUsize::new(0),
     released: AtomicBool::new(false),
     tags: Mutex::default(),
     standing: Mutex::default(),
@@ -389,6 +399,7 @@ pub(crate) fn stand(ways: Ways) -> Stand {
     api,
     names: None,
     handed: Vec::new(),
+    said: Arc::default(),
   }
 }
 
@@ -483,6 +494,11 @@ impl Stand {
       deploy_tree: Some(self.root.join("deploy")),
       api: self.api.clone(),
       hook: writing_hook(&self.root),
+      say: Say(Arc::new({
+        let said = Arc::clone(&self.said);
+
+        move |line| said.lock().unwrap().push(line.to_owned())
+      })),
     }
   }
 

@@ -16,6 +16,8 @@ use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 use bmo_testbed_cli::placement::LastResort;
 
 use super::order::{far_apart, holding};
+use super::runners_race::{beside_a_full_machine, went};
+use super::runners_stand::{Ways, stand};
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1474,4 +1476,44 @@ fn a_set_let_go_while_every_machine_is_full_ends_not_run() {
   });
 
   assert_eq!(ran, Some(NOT_RUN_EXIT_CODE));
+}
+
+#[test]
+fn a_run_the_runners_pass_on_goes_to_the_next_machine_of_the_order() {
+  let stand = stand(Ways::Ends(5));
+  let go = stand.root.join("go");
+  let mut placement = beside_a_full_machine(&stand, &go);
+
+  placement.order = vec![Ordered::Runners, Ordered::Placed(0)];
+  std::fs::write(&go, "").unwrap();
+  bmo_testbed_cli::placement::runners::rest(
+    &stand.root,
+    &writing_hook(&stand.root),
+    None,
+    "a test",
+    Duration::from_secs(600),
+  );
+
+  assert_eq!(stand.run_over(&placement, &["sh", "-c", "exit 0"], || {}), (Some(0), 0));
+  assert_eq!(went(&stand), [Some("machine-2".to_owned())]);
+  assert_eq!(stand.hub.asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_machine_ahead_of_the_runners_takes_the_run_while_it_has_a_seat_and_passes_it_to_them_full() {
+  for (free, code, to) in [(true, 0, "machine-2"), (false, 5, LANES.placed.runners.as_str())] {
+    let stand = stand(Ways::Ends(5));
+    let go = stand.root.join("go");
+    let mut placement = beside_a_full_machine(&stand, &go);
+
+    placement.order = vec![Ordered::Placed(0), Ordered::Runners, Ordered::Here];
+    placement.last_resort = LastResort::Local;
+
+    if free {
+      std::fs::write(&go, "").unwrap();
+    }
+
+    assert_eq!(stand.run_over(&placement, &["sh", "-c", "exit 0"], || {}), (Some(code), 0), "{free}");
+    assert_eq!(went(&stand), [Some(to.to_owned())]);
+  }
 }

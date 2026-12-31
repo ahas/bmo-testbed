@@ -7,11 +7,14 @@ use std::time::Duration;
 
 use bmo_testbed_cli::placement::LastResort;
 use bmo_testbed_cli::placement::runners::{
-  CommitAsk, PUSHED_DIR, Pushed, RunnerPlacement, RunnersStep, Slug, needed_programs, rest, resting, trees,
+  CommitAsk, PUSHED_DIR, Pushed, RunnerPlacement, RunnersStep, Seats, Slug, needed_programs, rest, resting,
+  trees,
 };
 use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::turn::{PlaceReason, Race, read_lane, read_turn_times};
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
+use bmo_testbed_core::verb::BINARY;
 
 use super::fleet::{Far, far_ssh, machine};
 use super::runners_stand::{Stand, Ways, stand};
@@ -327,7 +330,7 @@ fn a_waiting_run_the_runners_lose_once_ends_not_run() {
 }
 
 // The stand's runners beside one machine that answers full until `go` stands.
-fn beside_a_full_machine(stand: &Stand, go: &Path) -> PlacedMachines {
+pub(super) fn beside_a_full_machine(stand: &Stand, go: &Path) -> PlacedMachines {
   let mut machine = machine(&stand.root, 0, Far::Takes);
   // The far side reads the checkout's repository where this side does.
   let case = format!(
@@ -373,7 +376,7 @@ fn a_machine_that_frees_while_the_runners_prepare_takes_the_run_once() {
   assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 1);
 }
 
-fn went(stand: &Stand) -> Vec<Option<String>> {
+pub(super) fn went(stand: &Stand) -> Vec<Option<String>> {
   read_turn_times(&stand.root.join("times")).into_iter().map(|one| one.machine).collect()
 }
 
@@ -453,4 +456,85 @@ fn a_run_sent_there_that_never_reaches_its_command_is_passed_on() {
   };
 
   assert_eq!(told_of(&stand, &runners), ["trying", "sent", "passed"]);
+}
+
+// The runners ahead of this machine, whose seat is free by the time the run could stand here.
+fn ahead(stand: &Stand, runners: RunnerPlacement, words: &[&str]) -> (Option<u8>, usize) {
+  let mut placement = stand.placed(vec![Ordered::Runners, Ordered::Here], LastResort::Local);
+
+  placement.runners = Some(runners);
+  stand.run_over(&placement, words, || {})
+}
+
+fn said(stand: &Stand) -> Vec<String> {
+  stand.said.lock().unwrap().clone()
+}
+
+fn not_sent(why: &str) -> String {
+  fill_marks(&RUNNERS.words.held, &[("why", why)])
+}
+
+#[test]
+fn runners_ahead_of_a_free_machine_take_the_run_though_they_are_slow_to_start_it() {
+  // Ten looks take longer than the head start a run sent first is given.
+  let stand = stand(Ways::Late(10));
+
+  assert_eq!(ahead(&stand, stand.runners(), WORDS), (Some(0), 0));
+  assert_eq!(went(&stand), [Some(LANES.placed.runners.clone())]);
+  assert_eq!(said(&stand), Vec::<String>::new());
+}
+
+#[test]
+fn runners_ahead_with_every_seat_taken_pass_the_run_on_at_once() {
+  let stand = stand(Ways::Ends(5));
+  let held = Seats::take(&stand.root, 4, 4).unwrap();
+
+  assert_eq!(ahead(&stand, stand.runners(), WORDS), (None, 1));
+  assert_eq!(stand.hub.asked.load(Ordering::SeqCst), 0);
+  assert_eq!(said(&stand), [not_sent(&LANES.placed.why_full)]);
+  drop(held);
+}
+
+#[test]
+fn a_run_the_runners_do_not_start_within_their_lead_goes_on_and_is_called_off_there() {
+  let stand = stand(Ways::Preparing);
+  let runners = RunnerPlacement {
+    lead: Duration::from_millis(200),
+    ..stand.runners()
+  };
+
+  assert_eq!(ahead(&stand, runners, WORDS), (None, 1));
+  assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 1);
+  assert_eq!(said(&stand), [fill_marks(&RUNNERS.words.lead_over, &[("seconds", "0")])]);
+}
+
+#[test]
+fn a_change_holding_a_secret_shape_is_not_pushed_and_says_why_once_before_going_on() {
+  let stand = stand(Ways::Ends(0));
+
+  std::fs::write(stand.work.join("key"), format!("token = \"ghp_{}\"\n", "a1B2".repeat(9))).unwrap();
+
+  assert_eq!(ahead(&stand, stand.runners(), WORDS), (None, 1));
+  assert_eq!(stand.bench(), "");
+
+  let said = said(&stand);
+
+  assert_eq!(said.len(), 1, "{said:?}");
+  assert!(said[0].starts_with(&not_sent("key")), "{said:?}");
+}
+
+#[test]
+fn a_resting_or_a_json_run_says_why_and_goes_on() {
+  let resting = stand(Ways::Ends(5));
+
+  rest(&resting.root, &writing_hook(&resting.root), None, "a test", Duration::from_secs(600));
+
+  assert_eq!(ahead(&resting, resting.runners(), WORDS), (None, 1));
+  assert_eq!(said(&resting), [fill_marks(&RUNNERS.words.off, &[("why", "a test")])]);
+
+  let json = stand(Ways::Ends(5));
+
+  assert_eq!(ahead(&json, json.runners(), &[BINARY, "check", "--json"]), (None, 1));
+  assert_eq!(said(&json), [not_sent(&RUNNERS.words.one_stream)]);
+  assert_eq!(json.hub.asked.load(Ordering::SeqCst), 0);
 }
