@@ -75,7 +75,7 @@ fn a_refused_connection_is_read_with_the_loopback_port_its_line_names() {
   let store = "the session store: IO Error: Os { code: 111, kind: ConnectionRefused, message: \"Connection refused\" }";
   let output = format!(
     "{store}\nError: connect ECONNREFUSED 127.0.0.1:6379\ncurl: localhost:5432: Connection refused\n\
-     dial tcp [::1]:8080: Connection refused\nConnection refused by 10.0.0.1:25\n  {store}\nlistening on 127.0.0.1:3000\n"
+     dial tcp [::1]:8080: Connection refused\nConnection refused by 203.0.113.1:25\n  {store}\nlistening on 127.0.0.1:3000\n"
   );
   let ports: Vec<Option<u16>> = refused_connections(&output).iter().map(|one| one.port).collect();
 
