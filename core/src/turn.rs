@@ -124,10 +124,8 @@ pub const OVERRUN_VARIABLE: &str = "BMO_TESTBED_OVERRUN_SECONDS";
 /// A lane's lock: the wide lane's in the machine's temporary directory, `BMO_TESTBED_LOCK` naming another,
 /// and the narrow lane's beside it.
 pub fn lock_path(env: &Env, lane: Lane) -> PathBuf {
-  let wide = named(env, "BMO_TESTBED_LOCK").map_or_else(
-    || crate::scratch::machine_temp(env).join("bmo-testbed.lock"),
-    PathBuf::from,
-  );
+  let wide = named(env, "BMO_TESTBED_LOCK")
+    .map_or_else(|| crate::scratch::machine_temp(env).join("bmo-testbed.lock"), PathBuf::from);
 
   match lane {
     Lane::Wide => wide,

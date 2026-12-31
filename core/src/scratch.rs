@@ -55,8 +55,9 @@ pub fn machine_temp(env: &Env) -> PathBuf {
 /// The variables a test run is started with, over `env`: the scratch folder this process stands in, else one
 /// made once. None where the library cannot be preloaded here, which is said once.
 pub fn test_variables(env: &Env) -> Vec<(String, String)> {
-  let inherited =
-    named(env, SCRATCH_VARIABLE).map(PathBuf::from).filter(|root| root.join(LIBRARY_NAME).is_file());
+  let inherited = named(env, SCRATCH_VARIABLE)
+    .map(PathBuf::from)
+    .filter(|root| root.join(LIBRARY_NAME).is_file());
   let root = inherited.or_else(|| {
     let own = OWN.get_or_init(|| {
       make(&machine_temp(env))
@@ -101,9 +102,10 @@ pub fn sweep(base: &Path) {
 
   for entry in std::fs::read_dir(base).into_iter().flatten().flatten() {
     let name = entry.file_name();
-    let ours = name.to_str().and_then(|name| name.strip_prefix(PREFIX)).is_some_and(|tail| {
-      tail.len() == DIGITS && tail.bytes().all(|byte| byte.is_ascii_hexdigit())
-    });
+    let ours = name
+      .to_str()
+      .and_then(|name| name.strip_prefix(PREFIX))
+      .is_some_and(|tail| tail.len() == DIGITS && tail.bytes().all(|byte| byte.is_ascii_hexdigit()));
     let path = entry.path();
 
     if ours
@@ -201,11 +203,7 @@ fn furnish(folder: &Path) -> Result<(), String> {
   std::fs::set_permissions(folder, Permissions::from_mode(0o1777)).map_err(why)?;
 
   // The loader says it cannot preload on standard error and runs the program all the same.
-  let tried = Command::new("true")
-    .env(PRELOAD, &library)
-    .stdin(Stdio::null())
-    .output()
-    .map_err(why)?;
+  let tried = Command::new("true").env(PRELOAD, &library).stdin(Stdio::null()).output().map_err(why)?;
 
   if tried.status.success() && tried.stderr.is_empty() {
     Ok(())
