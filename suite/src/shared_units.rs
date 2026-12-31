@@ -10,6 +10,7 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use bmo_testbed_core::left_state::CARGO_BUILD_LOCK_NAME;
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::suite::SUITE;
@@ -25,7 +26,7 @@ use crate::prune::{
   CHECKOUTS_DIR_NAME, UnitFingerprint, entries_of, fingerprint_value, is_dir, name_of, profile_dirs,
   read_fingerprint, read_quietly, remove_path, unit_entries,
 };
-use crate::superseded::{CARGO_BUILD_LOCK_NAME, HeldBuildLock, UNIT_DIRS};
+use crate::superseded::{HeldBuildLock, UNIT_DIRS};
 
 /// The file in a checkout's build directory naming the packages it was last laid for.
 pub const LAID_NAME: &str = "shared-laid.json";

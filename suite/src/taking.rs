@@ -9,13 +9,14 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use bmo_testbed_core::left_state::CARGO_BUILD_LOCK_NAME;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::queue::try_flock;
 
 use crate::ceiling::{HeldBy, Keepers};
 use crate::prune::{DAY_MS, entries_of, remove_path, walk};
 use crate::shared_files::is_shared;
-use crate::superseded::{CARGO_BUILD_LOCK_NAME, HeldBuildLock};
+use crate::superseded::HeldBuildLock;
 
 /// The folder of the build directory holding what was taken and is not deleted yet.
 pub const TAKEN_DIR_NAME: &str = ".prune-taken";

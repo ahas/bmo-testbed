@@ -12,6 +12,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use bmo_testbed_core::left_state::CARGO_BUILD_LOCK_NAME;
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::suite::SUITE;
@@ -29,9 +30,6 @@ pub const REPORTED_FORMAT: &str = "--message-format=json-render-diagnostics";
 
 /// The file in a checkout's own target directory naming the units each shape of its builds last stood on.
 pub const BUILT_UNITS_NAME: &str = "built-units.json";
-
-/// The lock every Cargo run holds in a profile directory of its build directory for its whole build.
-pub const CARGO_BUILD_LOCK_NAME: &str = ".cargo-build-lock";
 
 /// The directories of a profile directory whose entries Cargo names by a unit's hash.
 pub const UNIT_DIRS: [&str; 3] = [".fingerprint", "deps", "build"];

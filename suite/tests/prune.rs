@@ -9,6 +9,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use bmo_testbed_core::left_state::CARGO_BUILD_LOCK_NAME;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::queue::try_flock;
 use bmo_testbed_core::release_target::mark_release_target;
@@ -21,7 +22,7 @@ use bmo_testbed_suite::prune::{
   DAY_MS, HOUR_MS, PROJECTS_DIR_NAME, PRUNE_LOCK_NAME, PrunePlan, UnitFingerprint, plan_clear,
   read_fingerprint,
 };
-use bmo_testbed_suite::superseded::{BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME};
+use bmo_testbed_suite::superseded::BUILT_UNITS_NAME;
 use bmo_testbed_suite::taking::{self, Reading, TAKEN_DIR_NAME, TakeAsk, Taker};
 
 use crate::stand::{git, now};

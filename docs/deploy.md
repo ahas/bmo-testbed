@@ -1116,7 +1116,8 @@ flowchart TD
    declared binaries placed into the release's `bin/`, hard-linked or copied, the ones that differ
    noted. `bin/built-from` is written last. A
    library the release build took past the limit to compile, on either machine, is a warning of the
-   deployment, which goes on (「The Cargo build directory」). A
+   deployment, which goes on (「The Cargo build directory」), and so is build state the release build here
+   threw away (「The Cargo build directory」). A
    build that fails stops the deployment with every service untouched, its line naming the step and
    the exit code it ended on, or the connection where that broke (「A connection that breaks under the
    placed machine」). The deployment line is let go here, what the gate began beside it is waited for, the holds
@@ -1555,6 +1556,21 @@ flowchart TD
   bench it compiles the crate that changed in seconds where the whole of it is minutes. The one variable
   that sets incremental state for every profile is never set, since the compile cache refuses to run under
   it.
+- **What a stopped compile left is thrown away, not built on.** rustc writes some files of its last finished
+  incremental session in place (rust-lang/rust#81280), so a compile that is stopped changes state that had
+  finished, and a later build on it fails to link or makes a wrong program. Before each start of a compiling
+  command of the Cargo verb, of a consumer check's build and of a deployment's release build here, in the
+  profile directories it builds in and under Cargo's build lock:
+  - a crate whose latest finished session holds a file written after its `work-products.bin` loses its
+    incremental directory;
+  - a profile directory without the `.left-state` mark whose state holds `*.pre-lto.bc` files is emptied once;
+  - a build that then fails on what its compiles recorded as a metadata error, the compiler stopping by itself
+    or a link error naming a missing or doubled symbol the compiler made has its profile directories emptied
+    and is run once more, taking nothing from the store. A failure of the code, and a run that was not
+    started, was ended by a signal or was ended as hung, is not run again.
+
+  Emptying takes `incremental`, `.fingerprint`, `deps`, `build` and `examples`. Each thing thrown away is told
+  on a `notice:` line, which a deployment holds as a warning.
 - **A slow library is named.** After a passed build of a profile other than the development one, the Cargo
   verb writes on standard error a `notice:` line for each library it compiled for longer than the limit,
   with the time it took, read from the times Cargo leaves in the profile directory's fingerprints.

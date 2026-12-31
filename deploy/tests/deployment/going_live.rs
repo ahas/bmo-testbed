@@ -4,6 +4,7 @@
 //! which goes live with a warning once the run asks for it.
 
 use super::*;
+use bmo_testbed_core::left_state::names_left_state;
 
 // A gate whose machine builds elsewhere: it passes, and the Cargo release build it is asked puts a binary
 // of its own into the directory asked, keeping what it was asked.
@@ -1085,4 +1086,28 @@ fn the_gate_here_reads_a_sibling_tree_at_its_committed_head() {
 
   assert_eq!(held, "committed\n");
   assert!(heads.contains(&head), "{heads:?}");
+}
+
+#[test]
+fn a_release_build_that_failed_on_left_state_is_built_once_more_and_goes_live() {
+  let scene = Scene::over_an_outside_tree();
+  let hands = Hands {
+    left_state_builds: Some(Default::default()),
+    ..Hands::default()
+  };
+
+  assert_eq!(scene.run(&hands), 0, "{}", said(&hands));
+  assert_eq!(hands.left_state_builds.as_ref().unwrap().get(), 2);
+
+  let warnings = &scene.events()[0]["detail"]["warnings"];
+
+  assert_eq!(scene.names(), ["deployed"]);
+  assert!(
+    warnings
+      .as_array()
+      .unwrap()
+      .iter()
+      .any(|line| names_left_state(line.as_str().unwrap()) && line.as_str().unwrap().contains("E0786")),
+    "{warnings}"
+  );
 }

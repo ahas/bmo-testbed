@@ -975,6 +975,10 @@ bmo-testbed cargo [--compile-only] <cargo arguments…>
 - After a passed command that built a profile other than the development one, writes on standard error one
   `notice:` line for each library it compiled past the limit (`docs/deploy.md`, 「The Cargo build
   directory」). The line changes no exit code.
+- Before a command that compiles, throws away what a stopped compile left in the profile directories it
+  builds in, and runs a command that failed on such state once more (`docs/deploy.md`, 「The Cargo build
+  directory」). Each is told on a `notice: left build state:` line on standard error, and the exit code is
+  that of the last run.
 
 ### `prune`
 

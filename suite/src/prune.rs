@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use bmo_testbed_core::declaration::root_of;
+use bmo_testbed_core::left_state::CARGO_BUILD_LOCK_NAME;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::release_target::is_release_target;
 use serde_json::Value;
@@ -27,9 +28,7 @@ use crate::crates::{
 use crate::own_binary::BINARY;
 use crate::shared_files::{Walked, is_shared};
 use crate::shared_units::VERSION_NAME;
-use crate::superseded::{
-  BUILT_UNITS_NAME, CARGO_BUILD_LOCK_NAME, UNIT_DIRS, read_record, recorded_units, unit_hash,
-};
+use crate::superseded::{BUILT_UNITS_NAME, UNIT_DIRS, read_record, recorded_units, unit_hash};
 use crate::taking::{Gathered, Heeds, ReadBy, Reading, Removal, TAKEN_DIR_NAME, Taker};
 
 /// The folder of the build directory holding each checkout's own build directory.

@@ -1,5 +1,12 @@
+use std::os::unix::process::CommandExt as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
 use bmo_testbed_core::languages::cargo_compiles as compiles;
-use bmo_testbed_suite::cargo::{CargoInvocation, cargo_invocation, stands_built};
+use bmo_testbed_core::left_state::{Ended, check, guarded};
+use bmo_testbed_suite::cargo::{
+  CargoInvocation, WRAPPER_VARIABLE, cargo_invocation, left_state_profiles, stands_built,
+};
 use bmo_testbed_suite::crates::checkout_target_dir;
 
 use crate::stand::{words, write};
@@ -68,7 +75,7 @@ fn a_command_compiles_past_a_toolchain_and_the_options_before_it_and_a_reading_v
 // always did".
 #[test]
 fn a_build_keeps_incremental_state_in_every_profile_and_goes_through_the_machine_s_compile_cache() {
-  use bmo_testbed_suite::cargo::{INCREMENTAL_VARIABLES, WRAPPER_VARIABLE, build_cache};
+  use bmo_testbed_suite::cargo::{INCREMENTAL_VARIABLES, build_cache};
 
   let set = |name: &str, value: &str| (name.to_owned(), value.to_owned());
   let none = std::collections::HashMap::new();
@@ -137,4 +144,125 @@ fn a_build_stands_built_only_while_nothing_is_left_to_compile_and_asking_compile
 
   build();
   assert!(stands_built(root, &args));
+}
+
+// A crate of many modules, so that its compile writes for a while after it changed the finished session.
+// `seed` is what the first module's answer turns on.
+fn modules(root: &Path, seed: u64) {
+  const MODULES: u64 = 48;
+  let mut main = String::new();
+  let mut sum = "0u64".to_owned();
+
+  for module in 0..MODULES {
+    let seed = if module == 0 { seed } else { module };
+    let mut text = String::new();
+    let mut call = format!("{seed}u64");
+
+    for one in 0..24 {
+      text.push_str(&format!(
+        "pub fn f{one}(x: u64) -> u64 {{\n  (0..x % 7 + 2).map(|n| n.wrapping_mul({one} + {module}) ^ x).fold({one}, u64::wrapping_add)\n}}\n"
+      ));
+      call = format!("m{module}::f{one}({call})");
+    }
+
+    write(root, &format!("src/m{module}.rs"), &text);
+    main.push_str(&format!("mod m{module};\n"));
+    sum = format!("{sum}.wrapping_add({call})");
+  }
+
+  main.push_str(&format!("fn main() {{\n  println!(\"{{}}\", {sum});\n}}\n"));
+  write(root, "src/main.rs", &main);
+}
+
+// Whether a file of a finished session was written after rustc finished it, as a compile under way does.
+fn finished_session_changed(incremental: &Path) -> bool {
+  let entries = |dir: &Path| -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+      .into_iter()
+      .flatten()
+      .flatten()
+      .map(|entry| entry.path())
+      .collect()
+  };
+  let modified = |path: &Path| std::fs::metadata(path).and_then(|file| file.modified()).ok();
+
+  entries(incremental).iter().flat_map(|krate| entries(krate)).any(|session| {
+    let Some(finished) = modified(&session.join("work-products.bin")) else { return false };
+
+    !session.to_string_lossy().ends_with("-working")
+      && entries(&session).iter().any(|file| modified(file).is_some_and(|at| at > finished))
+  })
+}
+
+#[test]
+fn a_build_after_a_stopped_compile_answers_as_one_from_nothing() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path();
+  let target = Built(checkout_target_dir(root));
+  let args = words(&["build", "--release", "--offline", "-q"]);
+  let mut invocation = cargo_invocation(root, &args);
+  // The compile cache is left out, and the compiler is the only thing that writes.
+  invocation.env.push((WRAPPER_VARIABLE.to_owned(), String::new()));
+
+  let profiles = left_state_profiles(&invocation, &args);
+  let checked = || {
+    let mut said = Vec::new();
+
+    for profile in &profiles {
+      check(profile, &mut |line| said.push(line.to_owned()));
+    }
+
+    said
+  };
+  let build = || assert!(invocation.command(root).status().unwrap().success());
+  let answer = || Command::new(target.0.join("release/sample")).output().unwrap().stdout;
+  let incremental = target.0.join("release/incremental");
+
+  write(
+    root,
+    "Cargo.toml",
+    "[package]\nname = \"sample\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+  );
+  modules(root, 1);
+  // The first build goes through the guard, as the verb's does: what it made is not emptied by the next.
+  guarded(&profiles, &mut |_| {}, &mut |_, _| {
+    build();
+    ((), Ended::Passed)
+  });
+
+  let first = answer();
+
+  assert_eq!(checked(), Vec::<String>::new());
+
+  // A kill that lands after the compiler finished cuts nothing, so the cut is tried until one lands.
+  let cut = (2..12).any(|seed| {
+    modules(root, seed);
+
+    let mut child = invocation.command(root).process_group(0).spawn().unwrap();
+    let ended = loop {
+      if finished_session_changed(&incremental) {
+        // SAFETY: the group is the child's own, which has not been waited for.
+        unsafe { libc::kill(-i32::try_from(child.id()).unwrap(), libc::SIGKILL) };
+        break None;
+      }
+
+      if let Some(status) = child.try_wait().unwrap() {
+        break Some(status);
+      }
+
+      std::thread::yield_now();
+    };
+
+    child.wait().unwrap();
+    ended.is_none() && finished_session_changed(&incremental)
+  });
+
+  assert!(cut, "no kill landed while the compiler wrote");
+  modules(root, 1);
+
+  let said = checked();
+
+  assert_eq!(said.len(), 1, "{said:?}");
+  build();
+  assert_eq!(answer(), first);
 }

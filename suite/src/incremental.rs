@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use bmo_testbed_core::left_state::{INCREMENTAL_DIR_NAME, session_name};
 use bmo_testbed_core::policy::prune::PRUNE;
 
 use crate::ceiling::{Kind, Kinds};
@@ -14,8 +15,6 @@ use crate::prune::{
 };
 use crate::shared_files::Walked;
 use crate::taking::{Heeds, Left, ReadBy, Reading, Removal, Taker};
-
-const INCREMENTAL_DIR_NAME: &str = "incremental";
 
 /// What the incremental state is held down by.
 pub struct IncrementalTrim<'a> {
@@ -38,18 +37,8 @@ pub struct Trimmed {
   pub idle_bytes: u64,
 }
 
-// The time and the random part of a session's or a session lock's name, and what follows them in a session's.
-fn session_name(name: &str) -> Option<(u128, String, Option<&str>)> {
-  let mut parts = name.strip_prefix("s-")?.trim_end_matches(".lock").splitn(3, '-');
-  let time = parts.next()?;
-  let random = parts.next()?;
-
-  Some((u128::from_str_radix(time, 36).ok()?, format!("s-{time}-{random}"), parts.next()))
-}
-
 // The crate's sessions and locks but the latest finished session and its lock; none where no session finished.
-// rustc names a session `s-<time>-<random>-<hash>` once finished and `…-working` while it writes it, which,
-// under the build lock, only a compiler that was stopped leaves.
+// A session still named `…-working` under the build lock is one only a compiler that was stopped leaves.
 fn superseded_of(krate: &Path) -> Vec<PathBuf> {
   let entries = entries_of(krate);
   let latest = entries

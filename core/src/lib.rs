@@ -5,7 +5,8 @@
 //! result, where a run is placed, the memory a run is given again for, what each command takes of that
 //! memory, how long each command's turns waited and ran, each test
 //! file's kept runs and what they say of a command never run, the place a job keeps for its next test, the mark that keeps a deployment's release build
-//! from the prune, the set's version names, the watch that ends a held command fallen silent, the line naming
+//! from the prune, the set's version names, the watch that ends a held command fallen silent, what a stopped compile left in a
+//! build directory, the line naming
 //! a command that was not there, the witness a run tells its record through, the
 //! scopes of the service manager and the fence a step runs in, the
 //! verb over them, and the policy every number and word of theirs is read from.
@@ -29,6 +30,7 @@ pub mod file_runs;
 pub mod identity;
 pub mod lane_settings;
 pub mod languages;
+pub mod left_state;
 pub mod leftovers;
 pub mod logs;
 pub mod machine_hook;

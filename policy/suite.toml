@@ -378,3 +378,22 @@ path_beyond = "Cargo's resolution would move more than path packages"
 [slow_library]
 seconds = 240
 line = "notice: the library {library} took {minutes} min to compile in a release build, past the limit of {limit} min"
+
+# What a stopped compile leaves in a build directory. A build that failed is run once more from nothing where
+# what its compiles said is one of: an error of these codes, the compiler stopping by itself, or a link error
+# naming a missing or doubled symbol the compiler made.
+[left_state]
+mark = "notice: left build state:"
+changed = "{mark} a stopped compile had changed the finished incremental state of {crates}, which was thrown away"
+once = "{mark} the incremental state in {profile} is from before stopped compiles were checked for, so it is built from nothing this once"
+again = "{mark} the build failed on {why}, which an earlier build left and the code did not make; {profile} was thrown away and it is built once more"
+kept = "{mark} {path} could not be thrown away: {why}"
+codes = ["E0786", "E0460", "E0514"]
+internal = "internal compiler error"
+panicked = "the compiler unexpectedly panicked"
+compiler_stopped = "the compiler stopping by itself"
+symbol_errors = ["undefined symbol: ", "duplicate symbol: ", "undefined reference to ", "multiple definition of "]
+# A linker prints a Rust symbol demangled, as a path.
+symbol_holds = [".llvm.", "::"]
+symbol_opens = ["_R", "<"]
+symbol = "the symbol {symbol}"

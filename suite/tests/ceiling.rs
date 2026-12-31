@@ -12,6 +12,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use bmo_testbed_core::close_line::{
   CloseLineAsk, LineOf, close_line_path, read_close_line, take_close_line,
 };
+use bmo_testbed_core::left_state::CARGO_BUILD_LOCK_NAME;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::queue::try_flock;
@@ -23,7 +24,6 @@ use bmo_testbed_suite::crates::{
   CHECKOUT_RECORD_NAME, CLOSE_MARK_NAME, DEPLOYMENT_MARK_NAME, checkout_target_name,
 };
 use bmo_testbed_suite::prune::{HOUR_MS, directory_bytes, disk_free_bytes};
-use bmo_testbed_suite::superseded::CARGO_BUILD_LOCK_NAME;
 use bmo_testbed_suite::taking::{self, ReadBy, Reading, Removal, TakeAsk, Taker};
 
 use crate::stand::{git, now};

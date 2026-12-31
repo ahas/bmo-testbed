@@ -14,6 +14,7 @@ use bmo_testbed_core::cargo_lock::{Mend, mend_lock};
 use bmo_testbed_core::close_line::close_line_of;
 use bmo_testbed_core::declaration::{QuickCheck, Repository};
 use bmo_testbed_core::languages::{LANGUAGES, failures_of_log};
+use bmo_testbed_core::left_state::{self, Ended};
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::memory::{
   Kill, MachineHands, MemoryFence, MemoryLimits, RunEnd, Standing, ceiling_met, gigabytes, judge_kill,
@@ -30,7 +31,7 @@ use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, TestbedTurn, se
 use bmo_testbed_core::verb::local_path;
 use bmo_testbed_deploy::expansion::{BuildTree, mirrored, put_build_tree};
 use bmo_testbed_deploy::run::run_quiet;
-use bmo_testbed_suite::cargo::{shared_invocation, turn_command};
+use bmo_testbed_suite::cargo::{left_state_profiles, shared_invocation, turn_command};
 use bmo_testbed_suite::check::{SetStops, default_log, kept_log};
 use bmo_testbed_suite::consumers::{Changed, Consumer, Reached, Source, Unread, affected_consumers};
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
@@ -880,38 +881,64 @@ impl<'a> Laid<'a> {
     std::io::Write::write_all(&mut log, format!("== {} ({})\n", consumer.name, args.join(" ")).as_bytes())
       .map_err(unwritten)?;
 
-    let from = log.metadata().map_err(unwritten)?.len();
     let invocation = shared_invocation(&self.folder.path, self.folder.first, args);
-    let watch =
-      Watch::new(Output::files_only([self.log.clone()]), Silence::at(tree)).stopped_by(self.ask.stop);
-    let mut command: Command = turn_command(&invocation, tree, Some(had.turn), &watch, self.ask.env);
-
-    command.stdout(log.try_clone().map_err(unwritten)?).stderr(log);
-
     let sharing = Sharing::of(&invocation, tree, args);
+    // One build of the consumer: where its own words start in the log, and how it ended.
+    let mut attempt = |again: bool, say: &mut dyn FnMut(&str)| {
+      let mut start = || {
+        let from = log.metadata().map_err(unwritten)?.len();
+        let watch =
+          Watch::new(Output::files_only([self.log.clone()]), Silence::at(tree)).stopped_by(self.ask.stop);
+        let mut command: Command = turn_command(&invocation, tree, Some(had.turn), &watch, self.ask.env);
 
-    if let Some(sharing) = &sharing {
-      sharing.lay(&mut |line| (self.ask.say)(line));
-    }
+        command
+          .stdout(log.try_clone().map_err(unwritten)?)
+          .stderr(log.try_clone().map_err(unwritten)?);
 
-    let before = Standing::read(had.fence);
-    let (started, missed) = spawn_heavy(&mut command, had.fence);
+        if let Some(sharing) = sharing.as_ref().filter(|_| !again) {
+          sharing.lay(say);
+        }
 
-    if let Some(why) = &missed {
-      say_none(&DEPENDENTS.consumers.holder, why);
-    }
+        let before = Standing::read(had.fence);
+        let (started, missed) = spawn_heavy(&mut command, had.fence);
 
-    let mut child = started.map_err(|why| {
-      self.machine_fault(fill_shown(
-        &SUITE.cargo.unstarted,
-        &[("command", &invocation.command[0]), ("why", &why)],
-      ))
-    })?;
-    let waited = self.standing(&consumer.name, || watch.wait(&mut child, &consumer.name));
+        if let Some(why) = &missed {
+          say_none(&DEPENDENTS.consumers.holder, why);
+        }
 
-    let ended = RunEnd::from(&waited);
+        let mut child = started.map_err(|why| {
+          self.machine_fault(fill_shown(
+            &SUITE.cargo.unstarted,
+            &[("command", &invocation.command[0]), ("why", &why)],
+          ))
+        })?;
+        let waited = self.standing(&consumer.name, || watch.wait(&mut child, &consumer.name));
+        let ended = RunEnd::from(&waited);
+        let passed = waited.hung.is_none() && ended.passed();
+        let came_to = (!passed).then(|| verdict(ended, &before, &Standing::read(had.fence)));
+
+        Ok((from, waited, ended, came_to))
+      };
+      let built = start();
+      let ended = match &built {
+        Ok((_, waited, run, _)) if waited.hung.is_none() && run.passed() => Ended::Passed,
+        Ok((_, waited, run, came_to))
+          if waited.hung.is_none()
+            && !waited.stopped
+            && run.signal.is_none()
+            && !matches!(came_to, Some(Verdict::OverCeiling(_))) =>
+        {
+          Ended::Failed
+        }
+        _ => Ended::Stopped,
+      };
+
+      (built, ended)
+    };
+    let profiles = left_state_profiles(&invocation, args);
+    let (from, waited, ended, came_to) =
+      left_state::guarded(&profiles, &mut |line| (self.ask.say)(line), &mut attempt)?;
     let passed = waited.hung.is_none() && ended.passed();
-    let came_to = (!passed).then(|| verdict(ended, &before, &Standing::read(had.fence)));
 
     if let Some(Verdict::OverCeiling(reached)) = &came_to {
       return Err(Broke {

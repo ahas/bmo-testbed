@@ -17,6 +17,7 @@ use std::time::SystemTime;
 
 use bmo_testbed_core::cargo_lock::{Alignment, align_path_packages};
 use bmo_testbed_core::languages::{Cargo, Language as _, cargo_compiles as compiles};
+use bmo_testbed_core::left_state::{self, Ended};
 use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, run_in_turn};
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
@@ -417,58 +418,81 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
           };
         }
       };
-    let output = if compiling { Output::own() } else { Output::Files(Vec::new()) };
-    let watch = Watch::new(output, silence);
-    let mut command = turn_command(&invocation, root, turn, &watch, &env);
-    command.envs(server.iter().map(|(name, value)| (name, value)));
-
     let alignment = align_path_packages(root, args, &|| invocation.program());
 
     if let Some(said) = alignment.said() {
       eprintln!("{said}");
     }
 
-    if let Some(sharing) = &sharing {
-      sharing.lay(&mut |line| eprintln!("{line}"));
-    }
-
     let step = (own_build && compiling).then(|| Stepped {
       name: &what,
       fence: fence.as_ref(),
     });
-    if let (Some(kind), Some(record)) = (&kind, turn.and_then(TestbedTurn::timing)) {
-      record.built_from_nothing(!built::stands(&target, kind, now_ms()));
-    }
-
     since.get_or_init(SystemTime::now);
 
-    let ended = match start_in(&mut command, step) {
-      Ok(mut child) => {
-        let waited = watch.wait(&mut child, &what);
+    let mut attempt = |again: bool, say: &mut dyn FnMut(&str)| {
+      // What is built once more is built from nothing, and its time says nothing of the command's.
+      if again {
+        if let Some(record) = turn.and_then(TestbedTurn::timing) {
+          record.spoil();
+        }
+      } else {
+        if let Some(sharing) = &sharing {
+          sharing.lay(say);
+        }
 
-        started.set(true);
+        if let (Some(kind), Some(record)) = (&kind, turn.and_then(TestbedTurn::timing)) {
+          record.built_from_nothing(!built::stands(&target, kind, now_ms()));
+        }
+      }
 
-        if let Some(hung) = &waited.hung {
-          eprintln!("{hung}");
+      let watch = Watch::new(if compiling { Output::own() } else { Output::Files(Vec::new()) }, silence);
+      let mut command = turn_command(&invocation, root, turn, &watch, &env);
+      command.envs(server.iter().map(|(name, value)| (name, value)));
 
-          if let Some(record) = turn.and_then(TestbedTurn::timing) {
-            record.spoil();
+      match start_in(&mut command, step) {
+        Ok(mut child) => {
+          let waited = watch.wait(&mut child, &what);
+
+          started.set(true);
+
+          if let Some(hung) = &waited.hung {
+            eprintln!("{hung}");
+
+            if let Some(record) = turn.and_then(TestbedTurn::timing) {
+              record.spoil();
+            }
           }
-        }
 
-        RunEnd::from(&waited)
-      }
-      Err(why) => {
-        eprintln!(
-          "{}",
-          fill_shown(&SUITE.cargo.unstarted, &[("command", &invocation.command[0]), ("why", &why)])
-        );
+          let run = RunEnd::from(&waited);
+          let ended = match run {
+            run if run.passed() => Ended::Passed,
+            run if run.signal.is_some() || waited.hung.is_some() || waited.stopped => Ended::Stopped,
+            _ => Ended::Failed,
+          };
 
-        RunEnd {
-          code: Some(127),
-          signal: None,
+          (run, ended)
+        }
+        Err(why) => {
+          eprintln!(
+            "{}",
+            fill_shown(&SUITE.cargo.unstarted, &[("command", &invocation.command[0]), ("why", &why)])
+          );
+
+          let run = RunEnd {
+            code: Some(127),
+            signal: None,
+          };
+
+          (run, Ended::Stopped)
         }
       }
+    };
+    let mut say = |line: &str| eprintln!("{line}");
+    let ended = if compiling {
+      left_state::guarded(&left_state_profiles(&invocation, args), &mut say, &mut attempt)
+    } else {
+      attempt(false, &mut say).0
     };
 
     alignment.put_back();
@@ -529,4 +553,21 @@ fn say_slow_libraries(invocation: &CargoInvocation, args: &[String], since: Syst
       eprintln!("{line}");
     }
   }
+}
+
+/// The profile directories the compiling Cargo command `args` of `invocation` builds in, whose left state is
+/// checked before it starts.
+pub fn left_state_profiles(invocation: &CargoInvocation, args: &[String]) -> Vec<PathBuf> {
+  let Some(build_dir) = invocation.named("CARGO_BUILD_BUILD_DIR") else {
+    return Vec::new();
+  };
+  let env: Env = process_env();
+  let target = invocation
+    .named(TARGET_VARIABLE)
+    .or_else(|| env.get(TARGET_VARIABLE).map(String::as_str));
+
+  built_profiles(args, target)
+    .iter()
+    .map(|profile| Path::new(build_dir).join(profile))
+    .collect()
 }

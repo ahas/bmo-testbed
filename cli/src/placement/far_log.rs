@@ -5,6 +5,7 @@ use std::process::Child;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
+use bmo_testbed_core::left_state::names_left_state;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::suite::SUITE;
@@ -14,7 +15,7 @@ use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
 // The failing logs a far run's output named as kept there, gathered as its lines pass, each once; the last
 // line its standard output gave that was not blank, which a verb asked `--json` answers on; the lines naming the
 // run's own log there, held back until the log is brought here and the line can name the copy; and the lines
-// naming a library the build there was slow to compile.
+// naming a library the build there was slow to compile or left build state it threw away.
 #[derive(Debug, Default)]
 pub(super) struct KeptThere {
   pub(super) reached: AtomicBool,
@@ -59,11 +60,11 @@ impl HeldLine {
 
 impl KeptThere {
   // Notes the file a line names where it is a change check's `failing log kept:` line, and the line itself
-  // where it names a slow library.
+  // where it names a slow library or thrown-away build state.
   pub(super) fn hear(&self, line: &[u8]) {
     let line = String::from_utf8_lossy(line);
 
-    if names_slow_library(&line) {
+    if names_slow_library(&line) || names_left_state(&line) {
       let mut notices = self.notices.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
       notices.push(line.trim_end().to_owned());
@@ -109,7 +110,7 @@ impl KeptThere {
     self.paths.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
   }
 
-  // The lines naming a slow library, in the order they came.
+  // The lines naming a slow library or thrown-away build state, in the order they came.
   pub(super) fn notices(&self) -> Vec<String> {
     self.notices.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
   }

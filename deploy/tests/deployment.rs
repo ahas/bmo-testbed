@@ -79,6 +79,9 @@ struct Hands {
   told: Option<std::sync::mpsc::Sender<String>>,
   /// Whether the release build is stood in for by one that leaves the record of a slow library.
   slow_build: bool,
+  /// How many release builds were asked, where the first is stood in for by one that fails on state an
+  /// earlier build left.
+  left_state_builds: Option<std::cell::Cell<u32>>,
   /// How far the clock the deployment reads has been moved on.
   late_ms: std::sync::Arc<AtomicI64>,
 }
@@ -121,6 +124,14 @@ impl DeployHands for Hands {
   fn step(&self, ask: &StepAsk) -> StepRan {
     if self.slow_build && ask.id == OwnStep::CargoRelease.name() {
       return slow_build(&Path::new(ask.command.last().unwrap()).join("release"));
+    }
+
+    if let Some(asked) = &self.left_state_builds
+      && ask.id == OwnStep::CargoRelease.name()
+    {
+      asked.set(asked.get() + 1);
+
+      return left_state_build(&Path::new(ask.command.last().unwrap()).join("release"), asked.get() == 1);
     }
 
     Machine.step(ask)
@@ -166,6 +177,28 @@ fn slow_build(built: &Path) -> StepRan {
 
   StepRan {
     code: 0,
+    waited_seconds: 0.0,
+    ran_seconds: 0.0,
+    said: String::new(),
+  }
+}
+
+// A release build that fails, recording metadata it cannot read, or that leaves the `app` binary.
+fn left_state_build(built: &Path, failing: bool) -> StepRan {
+  if failing {
+    let unit = built.join(".fingerprint/app-0123456789abcdef");
+    let said =
+      r#"{"level":"error","message":"found invalid metadata files","code":{"code":"E0786"},"spans":[]}"#;
+
+    std::fs::create_dir_all(&unit).unwrap();
+    std::fs::write(unit.join("output-lib-app"), said).unwrap();
+  } else {
+    std::fs::create_dir_all(built).unwrap();
+    std::fs::write(built.join("app"), "").unwrap();
+  }
+
+  StepRan {
+    code: if failing { 101 } else { 0 },
     waited_seconds: 0.0,
     ran_seconds: 0.0,
     said: String::new(),

@@ -17,6 +17,7 @@ use bmo_testbed_cli::cargo::{
 };
 use bmo_testbed_cli::words::{PruneArgs, Verb, read};
 use bmo_testbed_core::events::Hook;
+use bmo_testbed_core::left_state::CARGO_BUILD_LOCK_NAME;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
@@ -31,7 +32,6 @@ use bmo_testbed_suite::prune::{
   BUILD_LOW_SENT_MARK_NAME, HOUR_MS, OVER_SENT_MARK_NAME, PLACED_FLOOR_NAME, PRUNE_LOCK_NAME,
   PRUNED_MARK_NAME, TRIM_LOCK_NAME, TRIMMED_MARK_NAME, directory_bytes, mark, marked_at,
 };
-use bmo_testbed_suite::superseded::CARGO_BUILD_LOCK_NAME;
 use serde_json::Value;
 
 use crate::stand::{PATIENCE, install, ran, testbed, until};

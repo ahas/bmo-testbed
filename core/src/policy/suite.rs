@@ -29,6 +29,26 @@ pub struct SlowLibraryWords {
   pub line: String,
 }
 
+/// What tells a failed build on state an earlier one left from one on the code, and the lines saying what
+/// was thrown away, each opening with `mark`: `{crates}`, `{profile}`, `{why}`, `{path}` and `{symbol}`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeftStateWords {
+  pub mark: String,
+  pub changed: String,
+  pub once: String,
+  pub again: String,
+  pub kept: String,
+  pub codes: Vec<String>,
+  pub internal: String,
+  pub panicked: String,
+  pub compiler_stopped: String,
+  pub symbol_errors: Vec<String>,
+  pub symbol_holds: Vec<String>,
+  pub symbol_opens: Vec<String>,
+  pub symbol: String,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunWords {
@@ -332,6 +352,7 @@ pub struct Suite {
   pub setup: SetupWords,
   pub cargo: CargoWords,
   pub slow_library: SlowLibraryWords,
+  pub left_state: LeftStateWords,
 }
 
 super::part!(pub SUITE: Suite = "suite.toml");

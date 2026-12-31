@@ -21,6 +21,7 @@ use bmo_testbed_client::{DeploymentRollback, DeploymentUrgent};
 use bmo_testbed_core::cargo_lock::align_path_packages;
 use bmo_testbed_core::declaration::{Declaration, DeployStep, Repository, same_name};
 use bmo_testbed_core::events::{Event, Hook};
+use bmo_testbed_core::left_state::{self, Ended};
 use bmo_testbed_core::policy::declaration::DECLARATION;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
@@ -860,7 +861,23 @@ impl<'a> Laying<'a> {
     }
 
     let since = SystemTime::now();
-    let ran = self.step(&ask);
+    let build_dir = self.env.get("CARGO_BUILD_BUILD_DIR").map_or(target, Path::new);
+    let profiles: Vec<PathBuf> = built
+      .strip_prefix(target)
+      .ok()
+      .map(|profile| build_dir.join(profile))
+      .into_iter()
+      .collect();
+    let ran = left_state::guarded(&profiles, &mut |line| self.warn(line.to_owned()), &mut |_, _| {
+      let ran = self.step(&ask);
+      let ended = match ran.code {
+        0 => Ended::Passed,
+        left_state::CARGO_FAILED_CODE => Ended::Failed,
+        _ => Ended::Stopped,
+      };
+
+      (ran, ended)
+    });
 
     alignment.put_back();
 

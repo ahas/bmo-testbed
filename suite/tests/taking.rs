@@ -7,9 +7,9 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use bmo_testbed_core::left_state::CARGO_BUILD_LOCK_NAME;
 use bmo_testbed_core::queue::try_flock;
 use bmo_testbed_suite::ceiling::{HeldBy, Keepers};
-use bmo_testbed_suite::superseded::CARGO_BUILD_LOCK_NAME;
 use bmo_testbed_suite::taking::{Left, ReadBy, Reading, Removal, TAKEN_DIR_NAME, TakeAsk, Taker};
 
 // A file at `path` read and changed more than a day ago, so any read of it moves its access time.
