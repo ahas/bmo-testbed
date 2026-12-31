@@ -118,7 +118,7 @@ fn the_programs_a_command_and_a_project_s_check_script_run_are_needed() {
 
     needed_programs(&repo, &[], &[words], false)
   };
-  let script = "cd . && export A=1 && cat x && ./own.sh";
+  let script = "cd . && export A=1 && command -v git && cat x && ./own.sh";
 
   assert_eq!(needed(&["bmo-testbed", "run", "--", "sh", "-c", script]), ["cat"]);
   assert_eq!(needed(&["bmo-testbed", "suite"]), ["git", "ls"]);

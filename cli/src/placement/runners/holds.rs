@@ -48,9 +48,8 @@ pub(super) fn lacking(data_root: &Path, test: &Test, programs: &[String]) -> Vec
   let Some(holds) = listed.and_then(|list| serde_json::from_slice::<Holds>(&list).ok()) else {
     return Vec::new();
   };
-  let given = |program: &str| {
-    test.tool.iter().chain(&RUNNERS.tool).any(|tool| tool.programs.contains_key(program))
-  };
+  let given =
+    |program: &str| test.tool.iter().chain(&RUNNERS.tool).any(|tool| tool.programs.contains_key(program));
 
   programs
     .iter()

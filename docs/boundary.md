@@ -2158,7 +2158,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   of its `[[test.tool]]`, and those its setup lines and the run's command run by name that this machine finds as
   files, a `sh -c` script read as its own lines and `cargo X` as `cargo-X`. Where the command is the suite, or
   the run is a deployment's gate, each project's check script is read so too, and a gate's static steps'
-  commands; a name a project's own packages give is not one. The workflow sets up the declared tools and the
+  commands; a name a project's own packages give is not one, nor one `command -v` only asks after. The workflow sets up the declared tools and the
   policy's, and installs the distribution package of each other one its command index gives a package for. **A run needing what no runner has is not
   sent:** where a program of the plan is neither in the kept list nor a declared or policy tool's, or a
   `[test] packages` name is in no package of the list, the line names it and the run waits here, with no rest.

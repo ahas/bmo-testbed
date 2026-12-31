@@ -269,11 +269,15 @@ pub fn needed_programs(
   }
 
   let projects = own_projects(repo);
+  let mut scripted = Ran {
+    programs: BTreeSet::new(),
+    suite: false,
+  };
 
   if run.suite {
     for project in &projects {
       if let Some(script) = check_script(repo, &project.dir) {
-        run.line(&script);
+        scripted.line(&script);
       }
     }
   }
@@ -285,11 +289,19 @@ pub fn needed_programs(
   let packaged =
     |program: &str| folders.iter().any(|folder| folder.join("node_modules/.bin").join(program).exists());
 
+  let found = |program: &str| installed(&repo.root, program).filter(|_| !packaged(program));
+  // A script also finds what its project's packages give, so a name an npm package gives here is one of those.
+  let of_a_package = |file: &Path| {
+    std::fs::canonicalize(file)
+      .is_ok_and(|file| file.components().any(|part| part.as_os_str() == "node_modules"))
+  };
+
+  programs.extend(run.programs.into_iter().filter(|program| found(program).is_some()));
   programs.extend(
-    run
+    scripted
       .programs
       .into_iter()
-      .filter(|program| !packaged(program) && installed(&repo.root, program)),
+      .filter(|program| found(program).is_some_and(|file| !of_a_package(&file))),
   );
   programs.into_iter().collect()
 }
@@ -320,6 +332,14 @@ impl Ran {
   fn words(&mut self, words: &[String]) {
     let Some(words) = unwrapped(words) else { return };
     let Some(run) = program_of(words) else { return };
+
+    // `command -v` asks after a program and runs none.
+    if words
+      .windows(2)
+      .any(|pair| pair[0] == "command" && ["-v", "-V"].contains(&pair[1].as_str()))
+    {
+      return;
+    }
 
     if let Some(script) = script_of(&run) {
       self.line(&script);
@@ -356,15 +376,18 @@ impl Ran {
   }
 }
 
-// Whether this machine's shell finds the name as a program of its own: a word of the shell's own, `cd` or
-// `export`, is answered by its name alone.
-fn installed(checkout: &Path, program: &str) -> bool {
-  Command::new("sh")
+// The file this machine's shell finds the name as, none where it is no program of its own: a word of the
+// shell's own, `cd` or `export`, is answered by its name alone.
+fn installed(checkout: &Path, program: &str) -> Option<PathBuf> {
+  let done = Command::new("sh")
     .args(["-c", "command -v -- \"$1\"", "sh", program])
     .current_dir(checkout)
     .stdin(Stdio::null())
     .output()
-    .is_ok_and(|done| done.status.success() && done.stdout.starts_with(b"/"))
+    .ok()
+    .filter(|done| done.status.success() && done.stdout.starts_with(b"/"))?;
+
+  Some(PathBuf::from(String::from_utf8_lossy(&done.stdout).trim_end()))
 }
 
 /// The tools of this machine the runner installs, and the dependency cache's key.
