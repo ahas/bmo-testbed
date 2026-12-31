@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
@@ -72,7 +73,11 @@ pub struct ConsumerAsk<'a> {
 pub struct ConsumerRun {
   stops: SetStops,
   running: std::thread::JoinHandle<ConsumersChecked>,
+  start: Start,
 }
+
+// What starts the check's thread, kept so it can be started once more.
+type Start = Arc<dyn Fn(SetStops) -> std::thread::JoinHandle<ConsumersChecked> + Send + Sync>;
 
 impl ConsumerRun {
   pub fn start(
@@ -81,37 +86,42 @@ impl ConsumerRun {
     env: Env,
     say: impl Fn(&str) + Send + Sync + 'static,
   ) -> Self {
+    let say = Arc::new(say);
+
+    Self::begun(Arc::new(move |watched| {
+      let (changed, data_root, env, say) = (changed.clone(), data_root.clone(), env.clone(), say.clone());
+
+      std::thread::spawn(move || {
+        let ask = ConsumerAsk {
+          changed: &changed,
+          data_root: &data_root,
+          env: &env,
+          say: &*say,
+          stop: &watched.failed,
+        };
+
+        checked_beside(&ask, &watched)
+      })
+    }))
+  }
+
+  fn begun(start: Start) -> Self {
     let stops = SetStops::default();
-    let watched = stops.clone();
-    let running = std::thread::spawn(move || {
-      let ask = ConsumerAsk {
-        changed: &changed,
-        data_root: &data_root,
-        env: &env,
-        say: &say,
-        stop: &watched.failed,
-      };
-      // The names first: they take seconds, and the two fetch the same remotes, so never at once.
-      let mut checked = check_removed_names(&ask);
+    let running = start(stops.clone());
 
-      // A set of one checkout runs every step, as where a step of it fails.
-      if checked.code != 0 && changed.len() > 1 {
-        watched.set.raise();
-        return checked;
-      }
+    Self {
+      stops,
+      running,
+      start,
+    }
+  }
 
-      let built = check_consumers(&ask);
+  /// This check ended and begun anew with signals of its own, for a set that runs once more.
+  pub fn again(self) -> Self {
+    let start = self.start.clone();
 
-      if !matches!(built.code, 0 | NOT_RUN_EXIT_CODE) && !built.over_ceiling_alone {
-        watched.set.raise();
-      }
-
-      checked.code = worse(checked.code, built.code);
-      checked.lines.extend(built.lines);
-      checked
-    });
-
-    Self { stops, running }
+    self.finish();
+    Self::begun(start)
   }
 
   /// The signals shared with the set checked beside it: its `failed` ends this check, and this check raises
@@ -124,6 +134,27 @@ impl ConsumerRun {
   pub fn finish(self) -> ConsumersChecked {
     self.running.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
   }
+}
+
+// The names first: they take seconds, and the two fetch the same remotes, so never at once.
+fn checked_beside(ask: &ConsumerAsk<'_>, watched: &SetStops) -> ConsumersChecked {
+  let mut checked = check_removed_names(ask);
+
+  // A set of one checkout runs every step, as where a step of it fails.
+  if checked.code != 0 && ask.changed.len() > 1 {
+    watched.set.raise();
+    return checked;
+  }
+
+  let built = check_consumers(ask);
+
+  if !matches!(built.code, 0 | NOT_RUN_EXIT_CODE) && !built.over_ceiling_alone {
+    watched.set.raise();
+  }
+
+  checked.code = worse(checked.code, built.code);
+  checked.lines.extend(built.lines);
+  checked
 }
 
 /// The code of two checks made side by side: a failure over a run that never had its turn, that over a pass.

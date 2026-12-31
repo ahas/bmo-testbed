@@ -16,12 +16,12 @@ use bmo_testbed_suite::crates::{CLOSE_MARK_NAME, checkout_target_name};
 use crate::consumers::{WIDER, changed, machine};
 use crate::stand::{Ran, Running, checkout, finished, git, ran, testbed, with_toolchain};
 
-fn commit(at: &Path) {
+pub(crate) fn commit(at: &Path) {
   git(at, &["add", "-A"]);
   git(at, &["commit", "-q", "-m", "a change"]);
 }
 
-fn write(at: &Path, path: &str, text: &str) {
+pub(crate) fn write(at: &Path, path: &str, text: &str) {
   let file = at.join(path);
 
   std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -29,7 +29,7 @@ fn write(at: &Path, path: &str, text: &str) {
 }
 
 // The repository's main checkout under `repos/`, and the base commit a job's change is read from.
-fn repository(home: &Path, name: &str, declaration: &str) -> String {
+pub(crate) fn repository(home: &Path, name: &str, declaration: &str) -> String {
   let main = home.join("repos").join(name);
 
   checkout(&main, declaration);
@@ -58,15 +58,15 @@ fn closing(home: &Path, at: &Path, base: &str) -> Command {
   command
 }
 
-fn passed(done: &Ran) {
+pub(crate) fn passed(done: &Ran) {
   assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
 }
 
-fn read(at: &Path) -> String {
+pub(crate) fn read(at: &Path) -> String {
   std::fs::read_to_string(at).unwrap()
 }
 
-fn home() -> (tempfile::TempDir, PathBuf) {
+pub(crate) fn home() -> (tempfile::TempDir, PathBuf) {
   let dir = tempfile::tempdir().unwrap();
   let home = std::fs::canonicalize(dir.path()).unwrap();
 
@@ -490,7 +490,7 @@ fn a_close_in_its_bench_shows_its_running_step_under_the_closing_checkout() {
 }
 
 // The repository's main checkout with a remote of its own, and a marked main copy of it under `mains/`.
-fn main_copy(home: &Path, name: &str) -> PathBuf {
+pub(crate) fn main_copy(home: &Path, name: &str) -> PathBuf {
   let base = home.join("repos").join(name);
   let remote = home.join("remotes").join(format!("{name}.git"));
   let copy = home.join("mains").join(name);
@@ -506,7 +506,7 @@ fn main_copy(home: &Path, name: &str) -> PathBuf {
 }
 
 // A commit onto the remote's main from a clone the base never hears of.
-fn pushed_elsewhere(home: &Path, name: &str, word: &str) {
+pub(crate) fn pushed_elsewhere(home: &Path, name: &str, word: &str) {
   let pusher = home.join("pushers").join(name);
 
   if !pusher.exists() {
@@ -524,17 +524,22 @@ fn pushed_elsewhere(home: &Path, name: &str, word: &str) {
 
 // A job of `app`, which reads the `neighbours` beside it through links to their main copies, the registry
 // naming them.
-fn reading_job(home: &Path, neighbours: &[&str]) -> (PathBuf, String) {
-  let siblings: Vec<String> = neighbours.iter().map(|name| format!("\"../{name}\"")).collect();
+pub(crate) fn reading_job(home: &Path, neighbours: &[&str]) -> (PathBuf, String) {
   let read: Vec<String> = neighbours.iter().map(|name| format!("../{name}/word")).collect();
+
+  reading_job_running(home, neighbours, &format!("cat {} > $HOME/words", read.join(" ")))
+}
+
+// `reading_job` whose one step runs `script`, which holds no quote of either kind but the double one escaped.
+pub(crate) fn reading_job_running(home: &Path, neighbours: &[&str], script: &str) -> (PathBuf, String) {
+  let siblings: Vec<String> = neighbours.iter().map(|name| format!("\"../{name}\"")).collect();
   let base = repository(
     home,
     "app",
     &format!(
       "testbed = 0\nname = \"app\"\n\n[test]\nsibling_trees = [{}]\n\n[[check.step]]\nid = \"at\"\n\
-       command = \"sh -c 'cat {} > $HOME/words'\"\n",
-      siblings.join(", "),
-      read.join(" ")
+       command = \"sh -c '{script}'\"\n",
+      siblings.join(", ")
     ),
   );
   let at = job(home, "a", "app");
@@ -549,7 +554,7 @@ fn reading_job(home: &Path, neighbours: &[&str]) -> (PathBuf, String) {
   (at, base)
 }
 
-fn head(at: &Path) -> String {
+pub(crate) fn head(at: &Path) -> String {
   git(at, &["rev-parse", "HEAD"])
 }
 

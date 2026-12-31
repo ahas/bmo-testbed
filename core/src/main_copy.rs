@@ -73,11 +73,11 @@ impl MainCopy {
     mark.is_file().then_some(Self { base, tree, mark })
   }
 
-  /// The commit the copy stands at.
+  /// The commit the copy stands at, read from its `HEAD` file, which holds the commit of a detached work tree.
   pub fn head(&self) -> Option<String> {
-    let done = git(&self.tree).args(["rev-parse", "HEAD"]).output().ok()?;
+    let head = std::fs::read_to_string(self.mark.with_file_name("HEAD")).ok()?;
 
-    done.status.success().then(|| String::from_utf8_lossy(&done.stdout).trim().to_owned())
+    Some(head.trim().to_owned())
   }
 
   /// Whether `commit` holds what the copy stands at, so a move there goes forward.

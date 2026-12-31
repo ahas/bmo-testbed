@@ -48,6 +48,7 @@ use bmo_testbed_suite::shared_units::usable_units;
 use bmo_testbed_suite::taking::{self, Reading, TakeAsk, Taker};
 use serde_json::json;
 
+use crate::main_copies::MainCopies;
 use crate::placement::{FarDisk, MachinePlacement, PlacedMachines, PlacementSettings, named_paths};
 use crate::placement_of;
 use crate::said::Said;
@@ -134,16 +135,41 @@ pub fn cargo(words: &[String], compile_only: bool) -> u8 {
   let here = std::env::current_dir().unwrap_or_default();
   let root = root_of(&here).unwrap_or(here);
   let env = process_env();
+  let roots = [root.clone()];
+  let mains = MainCopies::new(&roots, &env);
 
+  // What compiles reads the neighbours: a test run asks their remotes, any other takes what is known here.
+  if cargo_compiles(words) {
+    let brought = if cargo_tests(words) { mains.bring_up() } else { mains.bring_up_known() };
+
+    if let Err(why) = brought {
+      eprintln!("{why}");
+      return NOT_RUN_EXIT_CODE;
+    }
+  }
+
+  let code = placed_cargo(words, compile_only, &root, &env, &mains);
+
+  mains.say_end(code);
+  code
+}
+
+fn placed_cargo(
+  words: &[String],
+  compile_only: bool,
+  root: &Path,
+  env: &Env,
+  mains: &MainCopies<'_>,
+) -> u8 {
   let mut race = Race::default();
   // Placing the run and taking its turn share the one answer.
   let built = BuiltAsk::new(tests_stand_built);
 
   // Only a command that compiles stands in a line, so only one is placed or said to stay.
   if cargo_compiles(words) {
-    let place = placement_of(&env, &root);
+    let place = placement_of(env, root);
 
-    match way_of(words, compile_only, &root, &env, place.as_ref()) {
+    match way_of(words, compile_only, root, env, place.as_ref()) {
       Way::Here(why, line) => {
         if let Some(line) = line {
           eprintln!("{line}");
@@ -158,7 +184,7 @@ pub fn cargo(words: &[String], compile_only: bool) -> u8 {
         let build = built::kind(words, target);
         let invocation = Invocation {
           words: std::iter::once("cargo".to_owned()).chain(words.iter().cloned()).collect(),
-          dir: root.clone(),
+          dir: root.to_path_buf(),
           own_build: false,
           stands_built: Some(built.clone()),
         };
@@ -167,8 +193,8 @@ pub fn cargo(words: &[String], compile_only: bool) -> u8 {
           adapter: None,
           lane: Lane::Wide,
           programs: &[],
-          cwd: root.clone(),
-          env: &env,
+          cwd: root.to_path_buf(),
+          env,
           turn: Some(&turn),
           invocation: Some(&invocation),
           begun: None,
@@ -176,14 +202,48 @@ pub fn cargo(words: &[String], compile_only: bool) -> u8 {
         };
         let mut ran = NOT_RUN_EXIT_CODE;
         let ended =
-          place.place_moving(&ask, &mut |race| ran = run_cargo_moving(&root, words, race, &built));
+          place.place_moving(&ask, &mut |race| ran = cargo_in_place(root, words, race, &built, mains));
 
         return ended.map_or(ran, |there| there.code);
       }
     }
   }
 
-  run_cargo_moving(&root, words, &race, &built)
+  cargo_in_place(root, words, &race, &built, mains)
+}
+
+fn cargo_tests(words: &[String]) -> bool {
+  words.first().is_some_and(|first| first == "test" || first == "t")
+}
+
+// Cargo in this checkout: the moved copies set up first, and a test run that failed while one moved run once
+// more.
+fn cargo_in_place(
+  root: &Path,
+  words: &[String],
+  race: &Race,
+  built: &BuiltAsk,
+  mains: &MainCopies<'_>,
+) -> u8 {
+  if !cargo_compiles(words) {
+    return run_cargo_moving(root, words, race, built);
+  }
+
+  let ran = if cargo_tests(words) {
+    // A copy moved under the first run, so whether the build stands built is asked anew for the second.
+    let anew = BuiltAsk::new(tests_stand_built);
+
+    mains.run_here(|code| *code, &mut |again| {
+      run_cargo_moving(root, words, race, if again { &anew } else { built })
+    })
+  } else {
+    mains.set_up_moved().map(|()| run_cargo_moving(root, words, race, built))
+  };
+
+  ran.unwrap_or_else(|lines| {
+    lines.iter().for_each(|line| eprintln!("{line}"));
+    NOT_RUN_EXIT_CODE
+  })
 }
 
 pub(crate) fn gigabytes(bytes: u64) -> String {

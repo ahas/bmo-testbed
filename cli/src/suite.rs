@@ -29,12 +29,13 @@ use bmo_testbed_suite::log::{
   failed_files_of, failed_tests_of, failures_of, standing_text, tally_of, unstarted_of, verdict_of,
 };
 use bmo_testbed_suite::once_more::run_judged;
-use bmo_testbed_suite::run::{SuiteAsk, SuiteWords, ask_of, run, turn_name, verdict_line};
+use bmo_testbed_suite::run::{SuiteAsk, SuiteEnded, SuiteWords, ask_of, run, turn_name, verdict_line};
 use bmo_testbed_suite::template::{TemplateVerb, template as template_on};
 use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 use bmo_testbed_suite::workspace::git_lines;
 use serde_json::json;
 
+use crate::main_copies::MainCopies;
 use crate::own::{called_from, run_own};
 use crate::placement_of;
 use crate::recorded::{Standing, command_run, part_times, suite_record, suite_witness};
@@ -65,18 +66,32 @@ pub fn suite(args: SuiteArgs) -> u8 {
     Ok(repo) => repo,
     Err(code) => return code,
   };
+  let env = process_env();
+  let roots = [repo.root.clone()];
+  let mains = MainCopies::new(&roots, &env);
+
+  if let Err(why) = mains.bring_up() {
+    eprintln!("{why}");
+    return NOT_RUN_EXIT_CODE;
+  }
+
+  let code = placed_suite(args, &repo, &env, &mains);
+
+  mains.say_end(code);
+  code
+}
+
+fn placed_suite(args: SuiteArgs, repo: &Repository, env: &Env, mains: &MainCopies<'_>) -> u8 {
   let given = SuiteWords {
     since: args.since.clone(),
     words: args.words.clone(),
   };
   let command: Vec<String> = std::iter::once(BINARY.to_owned()).chain(std::env::args().skip(1)).collect();
   let ask = SuiteAsk {
-    record: Some(suite_record(&data_root(), &repo, command.join(" "))),
+    record: Some(suite_record(&data_root(), repo, command.join(" "))),
     ..ask_of(&given, &repo.declaration.test)
   };
-  let env = process_env();
-
-  call_runs::stand(&env, &command, &called_from());
+  call_runs::stand(env, &command, &called_from());
 
   let mut ran = None;
   let mut here = |race: &Race| {
@@ -85,26 +100,30 @@ pub fn suite(args: SuiteArgs) -> u8 {
       ..ask.clone()
     };
 
-    ran = Some(if args.again {
-      run_judged(&repo, &ask, &data_root(), &Hook::of(Some(&repo), &env)).0
-    } else {
-      run(&repo, &ask)
+    let ended = mains.run_here(|ended: &SuiteEnded| ended.code, &mut |_| {
+      if args.again {
+        run_judged(repo, &ask, &data_root(), &Hook::of(Some(repo), env)).0
+      } else {
+        run(repo, &ask)
+      }
     });
+
+    ran = ended.map_err(|lines| lines.iter().for_each(|line| eprintln!("{line}"))).ok();
   };
 
-  let kept = kept_by_caller(&env).then(|| {
-    let place = placement_of(&env, &repo.root);
+  let kept = kept_by_caller(env).then(|| {
+    let place = placement_of(env, &repo.root);
 
     place.say_stays(StaysKind::Caller, &LANES.placed.stays_caller);
     place.kept_race(StaysKind::Caller)
   });
 
   // A placed suite runs on the other machine as this same verb of the testbed there, on the same words.
-  if runs_here(&env) {
+  if runs_here(env) {
     here(&kept.unwrap_or_default());
   } else {
-    let build = built::whole_build(&repo.root, &env);
-    let placement = placement_of(&env, &repo.root);
+    let build = built::whole_build(&repo.root, env);
+    let placement = placement_of(env, &repo.root);
     // Named where this machine is left out, so a walk no place has them for ends rather than waits.
     let programs: &[String] =
       if placement.sends_every_step() { &repo.declaration.test.programs } else { &[] };
@@ -114,8 +133,8 @@ pub fn suite(args: SuiteArgs) -> u8 {
       lane: Lane::Wide,
       programs,
       cwd: std::env::current_dir().unwrap_or_default(),
-      env: &env,
-      turn: Some(turn_name(&repo, args.since.as_deref())),
+      env,
+      turn: Some(turn_name(repo, args.since.as_deref())),
       invocation: None,
       begun: None,
       build: build.as_deref(),
@@ -129,7 +148,7 @@ pub fn suite(args: SuiteArgs) -> u8 {
       let started = there.code != NOT_RUN_EXIT_CODE || there.ran_seconds > 0.0;
 
       if let Some((stood, started_at)) = kept.filter(|_| started) {
-        keep_sent(&repo, &ask, &env, stood, started_at, there.code);
+        keep_sent(repo, &ask, env, stood, started_at, there.code);
       }
 
       if args.json {

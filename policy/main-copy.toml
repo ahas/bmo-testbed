@@ -17,4 +17,10 @@ unreadable = "main copies not read: {why}"
 line_held = "close line of {repository} still held by {who} after {seconds}s: going on with its remote main as it is now"
 moving = "main copies kept moving while they were to be held still"
 headless = "its HEAD could not be read"
+# A branch behind its own {main} by {count} commits whose run reads newer commits of {repositories}: said as the
+# run starts, and again as it ends where it failed.
+behind = "{repository} is {count} commit(s) behind {main}, and reads commits of {repositories} newer than its base"
+behind_failed = "rebase {repository} onto {main} before reading this failure as its own: it is {count} commit(s) behind and read newer {repositories}"
+# A run that failed while a copy it reads moved.
+moved_under = "{repositories} moved while this ran, so it runs once more"
 locked = "its lock was not free within {seconds}s"

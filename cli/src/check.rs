@@ -58,7 +58,7 @@ use bmo_testbed_suite::toolchain::{toolchain_text, toolchains};
 use bmo_testbed_suite::workspace::git_lines;
 
 use crate::consumers::{ConsumerRun, ConsumersChecked, worse};
-use crate::main_copies::MainCopies;
+use crate::main_copies::{MAINS_VARIABLE, MainCopies};
 use crate::own::{called_from, run_own};
 use crate::placement::close_here;
 use crate::recorded::{Recorded, Standing, command_run, earlier_times, keep_times, part_times};
@@ -67,6 +67,8 @@ use crate::seen_outside::{Located, commit_named, located, outside_since, seen_tr
 use crate::suite::repository;
 use crate::words::{BINARY, CheckArgs, CheckPart, SetupArgs};
 use crate::{kept_in_place, placement_of, set_placement_of};
+use bmo_testbed_suite::check::Checked as Ran;
+use bmo_testbed_suite::check::SetChecked;
 
 /// `check`: the code the call ends with.
 pub fn check(args: CheckArgs) -> u8 {
@@ -90,31 +92,45 @@ pub fn check(args: CheckArgs) -> u8 {
 
       set_change(&args.checkouts, &scope, args.log, args.json, &env)
     }
-    None => {
-      let since = args.since.clone().unwrap_or_else(|| default_since(&repo));
-
-      // A since that names no commit is refused by the check itself.
-      if let Some(since) = commit_named(&repo.root, &since) {
-        tell_added(
-          &[Change {
-            repository: &repo,
-            since: &since,
-          }],
-          args.json,
-          &env,
-        );
-      }
-
-      let refused = quick_refusal(&repo, &env, &since, args.json, false);
-      // A change the quick checks refuse is checked here: sending it elsewhere would only delay the answer.
-      let placed = refused
-        .is_none()
-        .then(|| placed_change(args.since.as_deref(), &args.files, args.json, &repo, &env))
-        .flatten();
-
-      placed.unwrap_or_else(|| change(args.since, args.files, args.log, args.json, &repo, refused))
-    }
+    None => single_change(args, &repo, &env),
   }
+}
+
+// The change check of the checkout the call stands in, the main copies brought up before anything reads them.
+fn single_change(args: CheckArgs, repo: &Repository, env: &Env) -> u8 {
+  let roots = [repo.root.clone()];
+  let mains = MainCopies::new(&roots, env);
+
+  if let Err(why) = mains.bring_up() {
+    eprintln!("{why}");
+    return NOT_RUN_EXIT_CODE;
+  }
+
+  let since = args.since.clone().unwrap_or_else(|| default_since(repo));
+
+  // A since that names no commit is refused by the check itself.
+  if let Some(since) = commit_named(&repo.root, &since) {
+    tell_added(
+      &[Change {
+        repository: repo,
+        since: &since,
+      }],
+      args.json,
+      env,
+    );
+  }
+
+  let refused = quick_refusal(repo, env, &since, args.json, false);
+  // A change the quick checks refuse is checked here: sending it elsewhere would only delay the answer.
+  let placed = refused
+    .is_none()
+    .then(|| placed_change(args.since.as_deref(), &args.files, args.json, repo, env))
+    .flatten();
+  let code =
+    placed.unwrap_or_else(|| change((args.since, args.files), args.log, args.json, repo, refused, &mains));
+
+  mains.say_end(code);
+  code
 }
 
 // What the changes add that another repository already holds, and their lines tailored to one, said by the call
@@ -410,6 +426,13 @@ fn name_set_shared(plans: &mut [CheckPlan], word: Option<&str>) {
   }
 }
 
+// Every plan's steps told the main copies are as this check brought them, so none moves one under it.
+fn name_mains_current<'a>(plans: impl IntoIterator<Item = &'a mut CheckPlan>) {
+  for step in plans.into_iter().flat_map(|plan| &mut plan.steps) {
+    step.step.env.push((MAINS_VARIABLE.to_owned(), "1".to_owned()));
+  }
+}
+
 // The words handing each checkout's ground on to the machine a set is placed on; none where no checkout has
 // one, or where they are too long to hand on, and the set is then checked whole there.
 fn ground_words(grounds: &[Option<PassedGround>]) -> Vec<String> {
@@ -558,7 +581,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
 
     name_set_shared(&mut plans, shared.as_deref());
 
-    return set_here(read, plans, seen, None, log, json, env);
+    return set_here(read, plans, seen, None, log, json, &mains);
   }
 
   // The consumers are built on the machine holding the registry, beside the set wherever that runs.
@@ -661,6 +684,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
 
       // Said after all else, since a close reads the last line as why it was refused.
       mains.say_refusal();
+      mains.say_end(code);
 
       let Looked { seen, stood, .. } = looked.into_inner();
 
@@ -677,7 +701,7 @@ fn set_change(words: &[String], scope: &SetScope, log: Option<PathBuf>, json: bo
   } = looked.into_inner();
 
   name_set_shared(&mut plans, shared.as_deref());
-  set_here(read, plans, seen, consumers, log, json, env)
+  set_here(read, plans, seen, consumers, log, json, &mains)
 }
 
 // Whether this run is for a caller that keeps its runs too: run on a placed machine, or in a bench for a
@@ -919,6 +943,34 @@ fn seen_checkouts(read: &[(Repository, String)], outside: &[Option<Vec<Located>>
     .collect()
 }
 
+// Every checkout of a set with its plan, its own log and the command it is kept under.
+fn set_members(
+  read: Vec<(Repository, String)>,
+  plans: Vec<CheckPlan>,
+  data: &Path,
+  started_ms: i64,
+) -> Vec<SetMember> {
+  let mut members = Vec::with_capacity(read.len());
+
+  for ((repo, since), mut plan) in read.into_iter().zip(plans) {
+    plan.flaky_record = Some(data.to_path_buf());
+
+    if !plan.partial {
+      plan.earlier = earlier_times(data, &repo, &plan.since);
+    }
+
+    name_mains_current([&mut plan]);
+    members.push(SetMember {
+      command: checkout_words([(repo.root.display().to_string(), &since)], false).join(" "),
+      log: default_log(data, &repo.root, started_ms),
+      repo,
+      plan,
+    });
+  }
+
+  members
+}
+
 // The set run here: every checkout planned by its own declaration, every checkout's steps that read the tree
 // alone run first, then their steps that run part of it one checkout to a worker up to the machine's wide
 // seats, and each checkout kept as one test run of kind `check`.
@@ -926,32 +978,18 @@ fn set_here(
   read: Vec<(Repository, String)>,
   plans: Vec<CheckPlan>,
   seen: Vec<SeenCheckout>,
-  consumers: Option<ConsumerRun>,
+  mut consumers: Option<ConsumerRun>,
   log: Option<PathBuf>,
   json: bool,
-  env: &Env,
+  mains: &MainCopies<'_>,
 ) -> u8 {
+  let env = mains.env;
   let started = Instant::now();
   let started_ms = now_ms();
   let data = data_root();
 
   prune_logs(&logs_dir(&data), SystemTime::now());
-  let mut members = Vec::with_capacity(read.len());
-
-  for ((repo, since), mut plan) in read.into_iter().zip(plans) {
-    plan.flaky_record = Some(data.clone());
-
-    if !plan.partial {
-      plan.earlier = earlier_times(&data, &repo, &plan.since);
-    }
-
-    members.push(SetMember {
-      command: checkout_words([(repo.root.display().to_string(), &since)], false).join(" "),
-      log: default_log(&data, &repo.root, started_ms),
-      repo,
-      plan,
-    });
-  }
+  let members = set_members(read, plans, &data, started_ms);
 
   for member in members
     .iter()
@@ -987,7 +1025,8 @@ fn set_here(
   }
 
   let roots: Vec<PathBuf> = members.iter().map(|member| member.repo.root.clone()).collect();
-  let log = log.map_or_else(|| default_set_log(&data, &roots, started_ms), |log| called_from().join(log));
+  let named = log.map(|log| called_from().join(log));
+  let mut log = named.clone().unwrap_or_else(|| default_set_log(&data, &roots, started_ms));
 
   if let Some(dir) = log.parent() {
     let _ = std::fs::create_dir_all(dir);
@@ -1008,7 +1047,6 @@ fn set_here(
   let every = Duration::from_secs(SUITE.numbers.check_standing_seconds);
   let names: Vec<(PathBuf, String)> =
     members.iter().map(|member| (member.repo.root.clone(), member.repo.name())).collect();
-  let stops = consumers.as_ref().map(ConsumerRun::stops).unwrap_or_default();
   let passes: Option<HeldPasses> = consumers.is_some().then(HeldPasses::default);
   let placeable = !runs_here(env);
   let place = placeable.then(|| set_placement_of(env, &roots));
@@ -1016,40 +1054,67 @@ fn set_here(
   let kept = stays_of(env, place.as_deref(), || set_placement_of(env, &roots));
   let every_step = place.is_some_and(|place| place.sends_every_step());
   let hands = step_hands(placeable, moves, every_step, kept);
-  let checked = run_set(
-    &members,
-    &log,
-    env,
-    &stops,
-    &|root, step, stop| {
-      let step = step.clone();
-      let repository = names.iter().find(|(known, _)| known == root).map_or("", |(_, name)| name.as_str());
-      let standing = |line: &str| {
-        eprintln!("{}", fill_shown(&SUITE.check.set_line, &[("repository", &repository), ("line", &line)]));
-      };
-
-      run_standing(&step, every, &standing, || hands(root, &step, stop))
-    },
-    &|repo| {
-      Box::new(Deferred {
-        record: Arc::new(Recorded {
-          data_root: data.clone(),
-          kind: TestRunKind::Check,
-          repository_name: Some(repo.name()),
-          set: Some(seen.clone()),
-        }),
-        passed: passes.clone(),
-        told: tells(env).then(|| repo.name()),
-      })
-    },
-    &mut |line| {
-      if json {
-        eprintln!("{line}");
-      } else {
-        println!("{line}");
+  let ran = mains.run_here(|checked: &SetChecked| checked.code, &mut |again| {
+    if again {
+      // What the first run's passes stood on has moved, and the consumer check it cut is begun anew.
+      if let Some(held) = &passes {
+        write_passes(held, NOT_RUN_EXIT_CODE);
       }
-    },
-  );
+
+      consumers = consumers.take().map(ConsumerRun::again);
+
+      // The failed run's log is kept beside the second one's.
+      if named.is_none() {
+        log = default_set_log(&data, &roots, now_ms());
+      }
+    }
+
+    let stops = consumers.as_ref().map(ConsumerRun::stops).unwrap_or_default();
+
+    run_set(
+      &members,
+      &log,
+      env,
+      &stops,
+      &|root, step, stop| {
+        let step = step.clone();
+        let repository =
+          names.iter().find(|(known, _)| known == root).map_or("", |(_, name)| name.as_str());
+        let standing = |line: &str| {
+          eprintln!(
+            "{}",
+            fill_shown(&SUITE.check.set_line, &[("repository", &repository), ("line", &line)])
+          );
+        };
+
+        run_standing(&step, every, &standing, || hands(root, &step, stop))
+      },
+      &|repo| {
+        Box::new(Deferred {
+          record: Arc::new(Recorded {
+            data_root: data.clone(),
+            kind: TestRunKind::Check,
+            repository_name: Some(repo.name()),
+            set: Some(seen.clone()),
+          }),
+          passed: passes.clone(),
+          told: tells(env).then(|| repo.name()),
+        })
+      },
+      &mut |line| say_line(line, json),
+    )
+  });
+  let checked = match ran {
+    Ok(checked) => checked,
+    Err(lines) => {
+      let code = not_ready(&lines, json, started);
+
+      return consumers.map_or(code, |run| {
+        run.stops().failed.raise();
+        worse(code, said_consumers(run.finish(), json))
+      });
+    }
+  };
 
   if checked.code == 0 {
     for ((member, stood), times) in members.iter().zip(&stood).zip(&checked.times) {
@@ -1186,12 +1251,12 @@ fn static_alone(repo: &Repository, steps: &[CheckStep], json: bool) -> Said {
 
 // The change check over the files named, or every path changed since the commit named.
 fn change(
-  since: Option<String>,
-  files: Vec<String>,
+  (since, files): (Option<String>, Vec<String>),
   log: Option<PathBuf>,
   json: bool,
   repo: &Repository,
   refused: Option<String>,
+  mains: &MainCopies<'_>,
 ) -> u8 {
   let said = &VERBS.check;
   let started = Instant::now();
@@ -1229,12 +1294,14 @@ fn change(
   prune_logs(&logs_dir(&data), SystemTime::now());
   plan.flaky_record = Some(data.clone());
 
-  let log = log.map_or_else(|| default_log(&data, &repo.root, now_ms()), |log| called_from().join(log));
+  let named = log.map(|log| called_from().join(log));
+  let mut log = named.clone().unwrap_or_else(|| default_log(&data, &repo.root, now_ms()));
 
   if let Some(dir) = log.parent() {
     let _ = std::fs::create_dir_all(dir);
   }
 
+  name_mains_current([&mut plan]);
   plan.earlier = earlier_times(&data, repo, &plan.since);
 
   let stood = Standing::read(&repo.root);
@@ -1246,15 +1313,26 @@ fn change(
   let kept = stays_of(&env, place.as_deref(), || placement_of(&env, &repo.root));
   let every_step = place.is_some_and(|place| place.sends_every_step());
   let hands = step_hands(placeable, moves, every_step, kept);
-  let checked = run_check_saying(
-    &repo.root,
-    &plan,
-    &log,
-    &|root, step| {
-      run_standing(step, every, &|line| eprintln!("{line}"), || hands(root, step, &Stop::default()))
-    },
-    &mut |line| say_line(line, json),
-  );
+  let ran = mains.run_here(|checked: &Ran| checked.code, &mut |again| {
+    // The failed run's log is kept beside the second one's.
+    if again && named.is_none() {
+      log = default_log(&data, &repo.root, now_ms());
+    }
+
+    run_check_saying(
+      &repo.root,
+      &plan,
+      &log,
+      &|root, step| {
+        run_standing(step, every, &|line| eprintln!("{line}"), || hands(root, step, &Stop::default()))
+      },
+      &mut |line| say_line(line, json),
+    )
+  });
+  let checked = match ran {
+    Ok(checked) => checked,
+    Err(lines) => return not_ready(&lines, json, started),
+  };
 
   if checked.code == 0 {
     keep_times(&data, repo, &stood, &checked.times);

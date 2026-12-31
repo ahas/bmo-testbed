@@ -1540,6 +1540,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TEST_HOME` | a consumer's code under test | Set by a consumer's own tests where they stand in a home of their own: that home. A process that carries it is a test |
 | `BMO_FULL_CHECK_DIR` | `full` | The daily whole run's tree |
 | `BMO_TESTBED_SHARE` | `cargo`, `suite`, `crate-tests` | `<index>/<count>` from 1: the share of the run's tests to run (`docs/suite.md`, 「A share of a run」). Anything else that is not empty is refused |
+| `BMO_TESTBED_MAINS_CURRENT` | every run that brings the main copies up | Set by a change check for its steps, so that a testbed one of them starts moves no copy under it (`docs/checks.md`, 「The main copies」) |
 | `BMO_TESTBED_SET_SHARED` | `check quick`, `check shared-versions` | The checkouts of a set whose commit moved the shared versions, paths joined by `:`; set by `check --checkout` for the quick checks of its set |
 | `BMO_TESTBED_SET` | `nightly` | The set's folder, the index's, whose repositories directly in its group folders the nightly round reads as a release does, over the one the machine's testbed environment file names; none names no set |
 | `BMO_TESTBED_SET_WITH` | `nightly` | The set's checkouts kept outside its folder, paths joined by `:`, over the one the machine's testbed environment file names |

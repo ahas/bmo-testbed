@@ -1,6 +1,6 @@
-//! The main copies brought up to their remote main before a check reads them, and held still while a bench is
-//! laid from them (docs/checks.md, 「The main copies」). A close's check is refused where a repository it reads
-//! cannot be brought up; any other check says why and goes on.
+//! The main copies brought up to their remote main before a check or a test reads them, and held still while a
+//! bench is laid from them (docs/checks.md, 「The main copies」). A close's check is refused where a repository it
+//! reads cannot be brought up; any other run says why and goes on.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashSet;
@@ -15,10 +15,16 @@ use bmo_testbed_core::missing::MACHINE_VARIABLE;
 use bmo_testbed_core::placement::{kept_by_caller, runs_here};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::main_copy::MAIN_COPY;
-use bmo_testbed_core::turn::{Env, stands_next};
+use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, stands_next};
 use bmo_testbed_core::verb::data_root;
 use bmo_testbed_deploy::expansion::{Reach, bring_submodules, outside_trees};
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
+use bmo_testbed_suite::workspace::git_lines;
+
+use crate::check::made_ready;
+
+/// The variable a check's steps are handed, so a testbed one of them starts moves no copy under the check.
+pub(crate) const MAINS_VARIABLE: &str = "BMO_TESTBED_MAINS_CURRENT";
 
 // How often a held close line is looked at again.
 const LINE_LOOK: Duration = Duration::from_millis(500);
@@ -61,10 +67,22 @@ impl Brought {
 /// inside a run that has begun.
 pub(crate) struct MainCopies<'a> {
   roots: &'a [PathBuf],
-  env: &'a Env,
+  pub(crate) env: &'a Env,
   // The holders of close lines this check has waited its whole wait for, never waited for again.
   given_up: RefCell<HashSet<(i64, i64)>>,
   refusal: RefCell<Option<String>>,
+  // The copies as last brought up, and those moved by this check and not yet set up.
+  copies: RefCell<Vec<MainCopy>>,
+  moved: RefCell<Vec<MainCopy>>,
+  // What a failed run is told of its branch, said once more at its end.
+  behind: RefCell<Vec<String>>,
+}
+
+// Where a copy is brought to: the remote's main, asked of it, or the main this machine already knows.
+#[derive(Clone, Copy)]
+enum Ask {
+  Remote,
+  Known,
 }
 
 impl<'a> MainCopies<'a> {
@@ -74,17 +92,132 @@ impl<'a> MainCopies<'a> {
       env,
       given_up: RefCell::default(),
       refusal: RefCell::default(),
+      copies: RefCell::default(),
+      moved: RefCell::default(),
+      behind: RefCell::default(),
     }
   }
 
   /// Every main copy brought up to its remote main; the line refusing a close's check where a repository it
   /// reads cannot be.
   pub(crate) fn bring_up(&self) -> Result<(), String> {
-    if !within_a_run(self.env) {
-      self.brought()?.say();
+    self.brought_up(Ask::Remote)
+  }
+
+  /// Every main copy brought up to the main this machine already knows, no remote asked: for a command that
+  /// compiles and tests nothing.
+  pub(crate) fn bring_up_known(&self) -> Result<(), String> {
+    self.brought_up(Ask::Known)
+  }
+
+  fn brought_up(&self, ask: Ask) -> Result<(), String> {
+    if within_a_run(self.env) {
+      return Ok(());
+    }
+
+    self.brought(ask)?.say();
+
+    if !stands_next(self.env) {
+      self.say_behind();
     }
 
     Ok(())
+  }
+
+  /// `run` in this checkout, the copies it reads that were moved set up first, and once more, with `true`, where
+  /// it failed while one of them moved under it; the second answer is then the answer. The lines saying why
+  /// where a moved copy could not be set up, nothing run.
+  pub(crate) fn run_here<T>(
+    &self,
+    code_of: impl Fn(&T) -> u8,
+    run: &mut dyn FnMut(bool) -> T,
+  ) -> Result<T, Vec<String>> {
+    self.set_up_moved()?;
+
+    let before = self.heads();
+    let first = run(false);
+
+    if matches!(code_of(&first), 0 | NOT_RUN_EXIT_CODE) {
+      return Ok(first);
+    }
+
+    let under = self.read_names(
+      self
+        .copies
+        .borrow()
+        .iter()
+        .zip(&before)
+        .filter(|(copy, head)| copy.head() != **head)
+        .map(|(copy, _)| copy),
+    );
+
+    if under.is_empty() {
+      return Ok(first);
+    }
+
+    eprintln!("{}", fill_marks(&MAIN_COPY.moved_under, &[("repositories", &under.join(", "))]));
+
+    let again = self.brought(Ask::Remote).map_err(|why| vec![why]).and_then(|brought| {
+      brought.say();
+      self.set_up_moved()
+    });
+
+    match again {
+      Ok(()) => Ok(run(true)),
+      Err(lines) => {
+        lines.iter().for_each(|line| eprintln!("{line}"));
+        Ok(first)
+      }
+    }
+  }
+
+  /// Said last where a run failed on a branch behind its main that read newer commits of another repository.
+  pub(crate) fn say_end(&self, code: u8) {
+    if code != 0 && code != NOT_RUN_EXIT_CODE {
+      self.behind.borrow().iter().for_each(|line| eprintln!("{line}"));
+    }
+  }
+
+  fn heads(&self) -> Vec<Option<String>> {
+    self.copies.borrow().iter().map(MainCopy::head).collect()
+  }
+
+  // The names of those copies the checkouts read.
+  fn read_names<'c>(&self, copies: impl Iterator<Item = &'c MainCopy>) -> Vec<String> {
+    let read = OnceCell::new();
+
+    copies.filter(|copy| is_read(&read, self.roots, copy)).map(name_of).collect()
+  }
+
+  // A moved copy the checkouts read set up as a checkout is before its check.
+  pub(crate) fn set_up_moved(&self) -> Result<(), Vec<String>> {
+    let moved = self.moved.take();
+    let read = OnceCell::new();
+
+    for copy in moved.iter().filter(|copy| is_read(&read, self.roots, copy)) {
+      let repo = Repository::read(&copy.tree).map_err(|refusal| vec![refusal.0])?;
+
+      if let Some(line) = made_ready(&repo, &|line| eprintln!("{line}"))? {
+        eprintln!("{}: {line}", repo.name());
+      }
+    }
+
+    Ok(())
+  }
+
+  // Each checkout behind its main whose reading holds newer commits than its branch's base, said now and kept
+  // for the end of a failed run.
+  fn say_behind(&self) {
+    let copies = self.copies.borrow();
+
+    for root in self.roots {
+      let Some(behind) = behind_of(root, &copies) else { continue };
+      let values = behind.values();
+      let values = values.each_ref().map(|(name, value)| (*name, value.as_str()));
+
+      eprintln!("{}", fill_marks(&MAIN_COPY.behind, &values));
+      self.behind.borrow_mut().push(fill_marks(&MAIN_COPY.behind_failed, &values));
+    }
   }
 
   /// The copies brought up again and held still until the locks are dropped; none where a close's check is
@@ -105,7 +238,7 @@ impl<'a> MainCopies<'a> {
     }
 
     for round in 1..=MAIN_COPY.rounds {
-      let brought = self.brought()?;
+      let brought = self.brought(Ask::Remote)?;
 
       if brought.moved > 0 {
         brought.say();
@@ -158,7 +291,67 @@ impl<'a> MainCopies<'a> {
 }
 
 fn within_a_run(env: &Env) -> bool {
-  (runs_here(env) && !kept_by_caller(env)) || env.get(MACHINE_VARIABLE).is_some_and(|name| !name.is_empty())
+  (runs_here(env) && !kept_by_caller(env))
+    || [MACHINE_VARIABLE, MAINS_VARIABLE]
+      .iter()
+      .any(|variable| env.get(*variable).is_some_and(|value| !value.is_empty()))
+}
+
+// A checkout behind its own main, and the repositories it reads that hold commits newer than its branch's base.
+struct Behind {
+  repository: String,
+  main: String,
+  count: u64,
+  newer: Vec<String>,
+}
+
+impl Behind {
+  fn values(&self) -> [(&'static str, String); 4] {
+    [
+      ("repository", self.repository.clone()),
+      ("main", self.main.clone()),
+      ("count", self.count.to_string()),
+      ("repositories", self.newer.join(", ")),
+    ]
+  }
+}
+
+// None where the checkout stands on its main, or what it reads holds nothing newer than its base.
+fn behind_of(root: &Path, copies: &[MainCopy]) -> Option<Behind> {
+  let repo = Repository::read(root).ok()?;
+  let main = repo.declaration.check.main.clone();
+  let head = MainBranch::new(root, &main).head().ok()?;
+  let line = |dir: &Path, args: &[&str]| git_lines(dir, args).ok()?.into_iter().next();
+  let count: u64 = line(root, &["rev-list", "--count", &format!("HEAD..{head}")])?.parse().ok()?;
+
+  if count == 0 {
+    return None;
+  }
+
+  let base = line(root, &["merge-base", "HEAD", &head])?;
+  let made =
+    |dir: &Path, commit: &str| line(dir, &["log", "-1", "--format=%ct", commit])?.parse::<i64>().ok();
+  let since = made(root, &base)?;
+  let later: Vec<&MainCopy> = copies
+    .iter()
+    .filter(|copy| made(&copy.tree, "HEAD").is_some_and(|at| at > since))
+    .collect();
+
+  if later.is_empty() {
+    return None;
+  }
+
+  let read = OnceCell::new();
+  let roots = [root.to_path_buf()];
+  let newer: Vec<String> =
+    later.into_iter().filter(|copy| is_read(&read, &roots, copy)).map(name_of).collect();
+
+  (!newer.is_empty()).then(|| Behind {
+    repository: repo.name(),
+    main,
+    count,
+    newer,
+  })
 }
 
 // A close's check ends on the line; any other says it and goes on.
@@ -371,7 +564,7 @@ fn known(copy: &MainCopy) -> Option<String> {
 impl MainCopies<'_> {
   // Every remote asked first and the repositories read judged, so a refusal moves nothing; then each copy moved
   // by itself.
-  fn brought(&self) -> Result<Brought, String> {
+  fn brought(&self, ask: Ask) -> Result<Brought, String> {
     let started = Instant::now();
     let copies = match copies(self.roots, self.env) {
       Ok(copies) => copies,
@@ -381,7 +574,10 @@ impl MainCopies<'_> {
       }
     };
     let read = OnceCell::new();
-    let answers = self.asked(&copies, &read);
+    let answers = match ask {
+      Ask::Remote => self.asked(&copies, &read),
+      Ask::Known => copies.iter().map(|copy| Ok(known(copy))).collect(),
+    };
 
     for (copy, answer) in copies.iter().zip(&answers) {
       if let Err(why) = answer
@@ -405,6 +601,8 @@ impl MainCopies<'_> {
         refused(unmoved(&copies[place], &why), self.env)?;
       }
     }
+
+    *self.copies.borrow_mut() = copies.clone();
 
     Ok(Brought {
       copies,
@@ -436,6 +634,10 @@ impl MainCopies<'_> {
 
       match tried {
         Ok(did) => {
+          if did {
+            self.moved.borrow_mut().push(copy.clone());
+          }
+
           moves.count += usize::from(did);
           moves.at.push((place, commit));
         }

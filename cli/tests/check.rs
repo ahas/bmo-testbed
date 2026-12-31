@@ -1,11 +1,17 @@
 //! The `check` verb (docs/boundary.md, 「The verbs」; docs/checks.md): its words, a quick check run alone only
 //! where the declaration enables it, and the dashes of a markdown file shown and written only on asking.
 
+use std::path::Path;
+use std::process::Command;
+
 use bmo_testbed_cli::check::{checked_part, dashes};
 use bmo_testbed_cli::words::CheckPart;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::turn::Env;
 
+use crate::close_bench::{
+  home, main_copy, passed, pushed_elsewhere, read, reading_job, reading_job_running,
+};
 use crate::stand::{NO_SERVER, checkout, git, install, ran, testbed, without_server};
 
 fn words(given: &[&str]) -> Vec<String> {
@@ -1278,4 +1284,134 @@ fn a_function_added_past_the_limit_fails_the_check_and_the_pre_check_and_no_stat
   let gate = run(&["check", "static", "--since", "HEAD"]);
 
   assert_eq!(gate.code, 0, "{} {}", gate.out, gate.err);
+}
+
+// An ordinary check in the job's checkout, its home the test's.
+fn checking(home: &Path, at: &Path) -> Command {
+  let mut command = testbed(at, home, &["check"]);
+
+  command.env("HOME", home);
+  command
+}
+
+#[test]
+fn an_ordinary_check_reads_the_remote_main_of_a_copy_behind_it_and_tells_its_steps() {
+  let (_dir, home) = home();
+  let lib = main_copy(&home, "lib");
+
+  pushed_elsewhere(&home, "lib", "remote\n");
+
+  let script = "cat ../lib/word > $HOME/words; printf %s $BMO_TESTBED_MAINS_CURRENT > $HOME/told";
+  let (at, _) = reading_job_running(&home, &["lib"], script);
+
+  passed(&ran(&mut checking(&home, &at)));
+  assert_eq!(read(&home.join("words")), "remote\n");
+  assert_eq!(read(&home.join("told")), "1");
+
+  // A testbed a check's step starts moves nothing under that check.
+  pushed_elsewhere(&home, "lib", "later\n");
+  passed(&ran(checking(&home, &at).env("BMO_TESTBED_MAINS_CURRENT", "1")));
+  assert_eq!(read(&lib.join("word")), "remote\n");
+}
+
+#[test]
+fn an_ordinary_check_that_cannot_ask_a_remote_says_so_and_goes_on() {
+  let (_dir, home) = home();
+
+  main_copy(&home, "lib");
+
+  let (at, _) = reading_job(&home, &["lib"]);
+  let gone = home.join("remotes/gone.git");
+
+  git(&home.join("repos/lib"), &["remote", "set-url", "origin", &gone.to_string_lossy()]);
+
+  let done = ran(&mut checking(&home, &at));
+
+  passed(&done);
+  assert!(done.err.contains("lib") && done.err.contains("gone.git"), "{}", done.err);
+  assert_eq!(read(&home.join("words")), "before\n");
+}
+
+#[test]
+fn a_failed_check_runs_once_more_only_where_a_copy_it_reads_moved_under_it() {
+  let (_dir, home) = home();
+
+  main_copy(&home, "lib");
+
+  // Fails the first time, having moved the copy it reads.
+  let script = "echo run >> $HOME/runs; test -e $HOME/moved && exit 0; touch $HOME/moved; \
+                git -C ../lib -c user.name=T -c user.email=t@example.com commit -q --allow-empty -m on; exit 1";
+  let (at, _) = reading_job_running(&home, &["lib"], script);
+  let done = ran(&mut checking(&home, &at));
+
+  passed(&done);
+  assert_eq!(read(&home.join("runs")), "run\nrun\n");
+  assert!(done.err.contains("lib moved while this ran"), "{}", done.err);
+
+  // With the step's mark there and nothing moving, a failure is the answer at once.
+  std::fs::remove_file(home.join("runs")).unwrap();
+  std::fs::write(home.join("fail"), "").unwrap();
+  std::fs::write(at.join("testbed.toml"), read(&at.join("testbed.toml")).replace("exit 0", "exit 1"))
+    .unwrap();
+
+  let done = ran(&mut checking(&home, &at));
+
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert_eq!(read(&home.join("runs")), "run\n");
+}
+
+#[test]
+fn a_branch_behind_its_main_is_told_as_the_run_starts_and_again_where_it_fails() {
+  let (_dir, home) = home();
+
+  main_copy(&home, "lib");
+
+  let (at, _) = reading_job_running(&home, &["lib"], "test ! -e $HOME/fail");
+
+  // The branch's main moves on, and the copy it reads holds a commit made after the branch's base.
+  let app = home.join("repos/app");
+
+  std::fs::write(app.join("more"), "").unwrap();
+  git(&app, &["add", "-A"]);
+  git(&app, &["commit", "-q", "-m", "more"]);
+  pushed_elsewhere(&home, "lib", "remote\n");
+
+  let pusher = home.join("pushers/lib");
+  let dated = Command::new("git")
+    .args([
+      "-c",
+      "user.name=T",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "-q",
+      "--amend",
+      "--no-edit",
+    ])
+    .env("GIT_COMMITTER_DATE", "2099-01-01T00:00:00Z")
+    .current_dir(&pusher)
+    .status()
+    .unwrap();
+
+  assert!(dated.success());
+  git(&pusher, &["push", "-q", "--force", "origin", "HEAD:main"]);
+
+  let started = "app is 1 commit(s) behind main";
+  let ended = "rebase app onto main";
+  let done = ran(&mut checking(&home, &at));
+
+  passed(&done);
+  assert!(done.err.contains(started) && !done.err.contains(ended), "{}", done.err);
+
+  std::fs::write(home.join("fail"), "").unwrap();
+
+  let done = ran(&mut checking(&home, &at));
+
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert!(done.err.contains(started), "{}", done.err);
+  assert!(
+    done.err.trim_end().lines().last().is_some_and(|line| line.contains(ended)),
+    "{}",
+    done.err
+  );
 }
