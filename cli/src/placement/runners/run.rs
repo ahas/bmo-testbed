@@ -1254,6 +1254,7 @@ impl RunnerPlacement {
   }
 
   // The run followed for the place `at` in the race, its output printed.
+  #[allow(clippy::too_many_arguments)]
   fn followed(
     &self,
     at: usize,
@@ -1326,6 +1327,7 @@ impl RunnerPlacement {
   /// The commands run over the commits, claimed on `race` once every job is at its command: each job's
   /// result and output, the whole commands first. None where they did not go or came to no whole result,
   /// which leaves them to be run here; `off` cancels a claimed run, and `tell` hears where the run stands.
+  #[allow(clippy::too_many_arguments)]
   pub fn run_commits(
     &self,
     ask: &CommitAsk,
