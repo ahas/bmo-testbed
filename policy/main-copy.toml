@@ -1,4 +1,4 @@
-# The main copies a check brings up to the remote main before it reads them (docs/checks.md, 「The main copies」):
+# The main copies a check brings up before it reads them (docs/checks.md, 「The main copies」):
 # how long it waits, and what it says. A harness reads the words, so they are English. Each `{name}` is filled in
 # with what it names.
 

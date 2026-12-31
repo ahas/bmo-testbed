@@ -745,7 +745,7 @@ deployment's gate and the whole suite never fail on a function already on main.
   asks to hold a copy alone while holding one shared. A close's benches and a run's bench are laid with the
   copies they read held shared, so a bench holds one commit of each; a run that works in its checkout holds
   none.
-- **Where the check reads a repository whose close line is held,** the line is waited for, so a push under way
+- **Where a check that asks the remotes reads a repository whose close line is held,** the line is waited for, so a push under way
   ends; the check's own checkouts' lines are not. Past the wait, one line says so and the remote main of that
   moment is taken.
 - **A close's check ends not run where a repository it reads cannot be brought up,** its remote not answering or

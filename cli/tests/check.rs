@@ -1309,6 +1309,24 @@ fn landed(home: &Path, name: &str, word: &str) {
   git(&home.join("repos").join(name), &["fetch", "-q", "origin"]);
 }
 
+// `landed` under a commit dated past any base a branch of the test has, however fast the test ran.
+fn landed_later(home: &Path, name: &str, word: &str) {
+  pushed_elsewhere(home, name, word);
+
+  let pusher = home.join("pushers").join(name);
+  let dated = Command::new("git")
+    .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
+    .args(["commit", "-q", "--amend", "--no-edit"])
+    .env("GIT_COMMITTER_DATE", "2099-01-01T00:00:00Z")
+    .current_dir(&pusher)
+    .status()
+    .unwrap();
+
+  assert!(dated.success());
+  git(&pusher, &["push", "-q", "--force", "origin", "HEAD:main"]);
+  git(&home.join("repos").join(name), &["fetch", "-q", "origin"]);
+}
+
 #[test]
 fn an_ordinary_check_reads_the_main_this_machine_knows_of_a_copy_behind_it_and_tells_its_steps() {
   let (_dir, home) = home();
@@ -1380,10 +1398,14 @@ fn an_ordinary_run_asks_no_remote_and_learns_what_it_reads_only_once_where_a_cop
 
     let mut command = testbed(&at, &home, &["cargo", "test"]);
 
-    command.env("HOME", &home).env("PATH", &path).env_remove("CARGO");
-    passed(&ran(&mut command));
+    // The testbed runs the Cargo home's own cargo where it has one, so the test's home holds none.
+    command.env("HOME", &home).env("PATH", &path).env("CARGO_HOME", home.join("cargo-home"));
 
-    read(&home.join("calls"))
+    let done = ran(&mut command);
+    let calls = read(&home.join("calls"));
+
+    assert_eq!(done.code, 0, "{}\n{}\nCALLS\n{calls}", done.out, done.err);
+    calls
   };
   let asked_remote = |calls: &str| {
     calls.lines().any(|line| {
@@ -1401,13 +1423,28 @@ fn an_ordinary_run_asks_no_remote_and_learns_what_it_reads_only_once_where_a_cop
   std::fs::write(app.join("more"), "").unwrap();
   git(&app, &["add", "-A"]);
   git(&app, &["commit", "-q", "-m", "more"]);
-  landed(&home, "lib", "remote\n");
+  landed_later(&home, "lib", "remote\n");
 
   let first = run();
   let second = run();
 
   assert!(!asked_remote(&first) && !asked_remote(&second), "{first}\n{second}");
   assert!(learnt(&first) && !learnt(&second), "{first}\n{second}");
+
+  // The sibling's link pointed at another checkout is another reading, though its files say the same.
+  let other = home.join("jobs/other-lib");
+  let link = home.join("jobs/a/lib");
+
+  git(
+    &home,
+    &["clone", "-q", &home.join("mains/lib").to_string_lossy(), &other.to_string_lossy()],
+  );
+  std::fs::remove_file(&link).unwrap();
+  std::os::unix::fs::symlink(&other, &link).unwrap();
+
+  let repointed = run();
+
+  assert!(learnt(&repointed), "{repointed}");
 }
 
 #[test]
@@ -1452,28 +1489,7 @@ fn a_branch_behind_its_main_is_told_as_the_run_starts_and_again_where_it_fails()
   std::fs::write(app.join("more"), "").unwrap();
   git(&app, &["add", "-A"]);
   git(&app, &["commit", "-q", "-m", "more"]);
-  pushed_elsewhere(&home, "lib", "remote\n");
-
-  let pusher = home.join("pushers/lib");
-  let dated = Command::new("git")
-    .args([
-      "-c",
-      "user.name=T",
-      "-c",
-      "user.email=t@example.com",
-      "commit",
-      "-q",
-      "--amend",
-      "--no-edit",
-    ])
-    .env("GIT_COMMITTER_DATE", "2099-01-01T00:00:00Z")
-    .current_dir(&pusher)
-    .status()
-    .unwrap();
-
-  assert!(dated.success());
-  git(&pusher, &["push", "-q", "--force", "origin", "HEAD:main"]);
-  git(&home.join("repos/lib"), &["fetch", "-q", "origin"]);
+  landed_later(&home, "lib", "remote\n");
 
   let started = "app is 1 commit(s) behind main";
   let ended = "rebase app onto main";

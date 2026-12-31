@@ -14,10 +14,12 @@ use bmo_testbed_suite::workspace::git_lines;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+// The trees are kept by the paths they are named by and resolved at every read, so a link pointed elsewhere is
+// another answer.
 #[derive(Serialize, Deserialize)]
 struct Learnt {
   key: String,
-  trees: Vec<PathBuf>,
+  named: Vec<PathBuf>,
 }
 
 /// The tops of the trees the checkout at `root` reads; none where they cannot be told.
@@ -28,42 +30,45 @@ pub(crate) fn read_by(root: &Path) -> Option<HashSet<PathBuf>> {
   let known = std::fs::read(&kept)
     .ok()
     .and_then(|bytes| serde_json::from_slice::<Learnt>(&bytes).ok())
-    .filter(|learnt| key(root, &learnt.trees).as_ref() == Some(&learnt.key));
+    .and_then(|learnt| {
+      let trees = tops(&learnt.named);
 
-  if let Some(learnt) = known {
-    return Some(learnt.trees.into_iter().collect());
+      (key(root, &trees).as_ref() == Some(&learnt.key)).then_some(trees)
+    });
+
+  if let Some(trees) = known {
+    return Some(trees.into_iter().collect());
   }
 
-  let trees = learnt(root)?;
+  let named = named_by(root)?;
+  let trees = tops(&named);
 
   if let Some(key) = key(root, &trees) {
-    keep(
-      &kept,
-      &Learnt {
-        key,
-        trees: trees.clone(),
-      },
-    );
+    keep(&kept, &Learnt { key, named });
   }
 
   Some(trees.into_iter().collect())
 }
 
-fn learnt(root: &Path) -> Option<Vec<PathBuf>> {
+fn named_by(root: &Path) -> Option<Vec<PathBuf>> {
   let repo = Repository::read(root).ok()?;
   let built = outside_trees(root, root, Reach::Chained).ok()?;
   let declared = repo.declaration.test.sibling_trees.iter().map(|tree| root.join(tree));
-  let mut trees: Vec<PathBuf> = built
-    .into_iter()
-    .chain(declared)
+
+  Some(built.into_iter().chain(declared).collect())
+}
+
+// The repositories' tops the named paths stand in now; one standing nowhere reads nothing.
+fn tops(named: &[PathBuf]) -> Vec<PathBuf> {
+  let mut tops: Vec<PathBuf> = named
+    .iter()
     .filter_map(|tree| std::fs::canonicalize(tree).ok())
     .filter_map(|tree| std::fs::canonicalize(root_of(&tree)?).ok())
     .collect();
 
-  trees.sort();
-  trees.dedup();
-
-  Some(trees)
+  tops.sort();
+  tops.dedup();
+  tops
 }
 
 // What the answer rests on: the manifests, locks and declaration of the checkout and of each tree read.
