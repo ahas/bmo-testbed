@@ -156,6 +156,19 @@ fn a_failed_command_names_the_programs_it_could_not_find_on_the_runner() {
 }
 
 #[test]
+fn a_failed_command_names_the_libraries_it_could_not_open_on_the_runner() {
+  let dir = tempfile::tempdir().unwrap();
+  // The second library is one the runner's loader cache holds.
+  let script = "for one in libno-such-6002.so.1 libc.so.6; do \
+    echo \"$one: cannot open shared object file: No such file or directory\"; done; exit 1";
+
+  let (done, result, output) = job(dir.path(), script, &[]);
+
+  assert_eq!((done.code, result.ran, result.code), (1, true, Some(1)), "{output}");
+  assert_eq!(result.unfound_libraries, ["libno-such-6002.so.1"], "{output}");
+}
+
+#[test]
 fn a_setup_that_failed_is_named_and_what_it_wrote_is_kept() {
   let dir = tempfile::tempdir().unwrap();
   // The word is put together by the shell, so the line quoting the command does not hold it.

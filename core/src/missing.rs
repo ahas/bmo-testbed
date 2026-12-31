@@ -134,6 +134,31 @@ fn unfound_program(line: &str) -> Option<&str> {
   (before.ends_with("spawn") || before.ends_with("spawnSync")).then_some(name)
 }
 
+/// Every shared library `output` says the dynamic loader could not open by name, each once: none that is a path.
+pub fn unfound_libraries(output: &str) -> Vec<String> {
+  let mut seen: Vec<String> = Vec::new();
+
+  for name in output.lines().filter_map(unfound_library) {
+    if !name.is_empty() && !name.contains('/') && !seen.iter().any(|one| one == name) {
+      seen.push(name.to_owned());
+    }
+  }
+
+  seen
+}
+
+// The name in one line carrying glibc's words for a library it did not find. Bun puts the current folder before
+// the name there, so its own words are read first.
+fn unfound_library(line: &str) -> Option<&str> {
+  let (before, _) = line.split_once(": cannot open shared object file: No such file or directory")?;
+
+  if let Some((_, said)) = before.split_once("Failed to open library \"") {
+    return said.split_once('"').map(|(name, _)| name);
+  }
+
+  before.rsplit(|one: char| one.is_whitespace() || "\"'`([{=".contains(one)).next()
+}
+
 /// A line added on a line of its own at the end of `text`.
 pub fn push_line(text: &mut String, line: &str) {
   if !text.is_empty() && !text.ends_with('\n') {

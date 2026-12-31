@@ -175,7 +175,8 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   wide lane, and without the workflow's tokens, its command files and the variables that mark a CI run.
 - **`<folder>/output.log`** holds what the command said, every secret shape taken out, and nothing of it
   is printed. **`<folder>/result.json`** holds `ran`, `code`, `why`, `share`, `commits`, `testbed`,
-  `tools`, `prepare_seconds`, `run_seconds`, `lowest_free_bytes`, `lacks_program` and `unfound`.
+  `tools`, `prepare_seconds`, `run_seconds`, `lowest_free_bytes`, `lacks_program`, `unfound` and
+  `unfound_libraries`.
 - Before the job, the workflow lists what the runner holds where the plan asks (`runner-holds`, into
   `<folder>/holds.json`), sets up what the repository names (`runner-tools`) and installs the packages
   `runner-packages` names. A list that could not be made fails nothing.
@@ -186,6 +187,8 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   line naming a command that was not found, which `why` then is; 2 where the plan does not read or holds no such job.
 - `unfound` lists, for a command ending with any code but 0, each bare program name that a shell (dash, bash, zsh,
   Bun's), Python, Bun or Node says in the output it could not find and that the runner's `PATH` does not hold.
+- `unfound_libraries` lists, for such a command, each shared library named without a path that the output says
+  could not be opened for want of its file and that the runner's loader cache does not list.
 
 ### `runner-packages`
 
@@ -2206,7 +2209,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   artifacts, cancelling a run still going for the next prune to clear, and dropping a record a day old. After GitHub
   refused (403, 429) or was not reached, a push failed or the jobs did not start in five minutes, the runners
   rest ten minutes; a repository whose runner lacks a program it needs, among them one a job's `unfound` names that
-  this machine's `PATH` holds, rests a day, the run going again from its beginning without the runners, and one whose runner
+  this machine's `PATH` holds or whose job's `unfound_libraries` names one this machine's loader cache lists, rests a day, the run going again from its beginning without the runners, and one whose runner
   could not run a job, or whose run ended without being cancelled before its jobs' commands or without a job's
   result, ten minutes. A
   plan's `programs` are the check steps' declared ones, the `[test] programs` of the declaration, the programs

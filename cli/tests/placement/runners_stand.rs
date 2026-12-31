@@ -41,6 +41,10 @@ pub(crate) enum Ways {
   Lacking,
   /// The command fails there, saying it found no program of this name.
   Unfound(&'static str),
+  /// The command fails there, saying it could not open a library of this name.
+  Unopened(&'static str),
+  /// The same from the setup, so the job ran no command and says only that the setup failed.
+  UnopenedSetup(&'static str),
   /// A runner could not run the job.
   Unrun,
   /// The run ends before its jobs reach their command.
@@ -247,7 +251,7 @@ async fn archive(State(hub): State<Arc<Hub>>, Part(at): Part<usize>) -> Response
   let lacking = hub.ways == Ways::Lacking;
   let code = match hub.ways {
     Ways::Ends(code) if at + 1 == jobs.len() => code,
-    Ways::Unfound(_) => 1,
+    Ways::Unfound(_) | Ways::Unopened(_) => 1,
     _ => 0,
   };
   let share = if hub.ways == Ways::OtherShare { json!("9/9") } else { jobs[at]["share"].clone() };
@@ -257,13 +261,18 @@ async fn archive(State(hub): State<Arc<Hub>>, Part(at): Part<usize>) -> Response
     .iter()
     .map(|one| json!([one["at"], one["commit"]]))
     .collect();
-  let unrun = lacking || hub.ways == Ways::Unrun;
+  let unrun = lacking || matches!(hub.ways, Ways::Unrun | Ways::UnopenedSetup(_));
   let why = unrun.then_some(UNRUN_WHY);
   let unfound = match hub.ways {
     Ways::Unfound(program) => vec![program],
     _ => Vec::new(),
   };
-  let result = json!({"ran": !unrun, "lacks_program": lacking, "unfound": unfound, "code": code, "why": why, "share": share,
+  let unopened = match hub.ways {
+    Ways::Unopened(library) | Ways::UnopenedSetup(library) => vec![library],
+    _ => Vec::new(),
+  };
+  let result = json!({"ran": !unrun, "lacks_program": lacking, "unfound": unfound, "unfound_libraries": unopened,
+    "code": code, "why": why, "share": share,
     "commits": commits, "testbed": plan["testbed"]["commit"], "tools": [], "prepare_seconds": 1.0,
     "run_seconds": 50.0, "lowest_free_bytes": 1,
     "flaky": if at + 1 == jobs.len() { json!([["one_test", "crate/"]]) } else { json!([]) }});

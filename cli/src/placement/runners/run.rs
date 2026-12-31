@@ -21,7 +21,7 @@ use bmo_testbed_core::turn_runs::TurnRuns;
 use bmo_testbed_core::verb::BINARY;
 use bmo_testbed_deploy::deployment::BuiltAhead;
 use bmo_testbed_deploy::release::{built_from, live_release_real};
-use bmo_testbed_suite::crates::on_path;
+use bmo_testbed_suite::crates::{library_here, on_path};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::runtime::Runtime;
@@ -1414,9 +1414,8 @@ impl RunnerPlacement {
     index: usize,
     result: &JobResult,
     said: &str,
-    unsaid: &str,
+    why: &str,
   ) -> String {
-    let why = result.why.as_deref().unwrap_or(unsaid);
     let record = format!(
       "run: {run}\nrepository: {}\njob: bench {index}\nwhy: {why}\nresult: {}\noutput:\n{said}",
       sent.slug,
@@ -1463,7 +1462,8 @@ impl RunnerPlacement {
       }
 
       if result.lacks_program {
-        let why = self.unrun(sent, run, index, &result, &said, &RUNNERS.words.lacking);
+        let lacking = result.why.as_deref().unwrap_or(&RUNNERS.words.lacking);
+        let why = self.unrun(sent, run, index, &result, &said, lacking);
 
         return Err(Lost::Rest(Some(sent.slug.clone()), why, RUNNERS.send.unfit_rest_seconds));
       }
@@ -1471,14 +1471,23 @@ impl RunnerPlacement {
       // A test that found no program this machine has failed for the runner's want of it.
       if let Some(program) = result.unfound.iter().find(|program| on_path(program).is_some()) {
         let unsaid = fill_marks(&RUNNERS.words.no_program, &[("program", program)]);
-        let why = self.unrun(sent, run, index, &result, &said, &unsaid);
+        let why = self.unrun(sent, run, index, &result, &said, result.why.as_deref().unwrap_or(&unsaid));
+
+        return Err(Lost::Rest(Some(sent.slug.clone()), why, RUNNERS.send.unfit_rest_seconds));
+      }
+
+      // The same for a library, named whatever else the job said: a failed setup says only that it failed.
+      if let Some(library) = result.unfound_libraries.iter().find(|library| library_here(library)) {
+        let unopened = fill_marks(&RUNNERS.words.no_library, &[("library", library)]);
+        let why = self.unrun(sent, run, index, &result, &said, &unopened);
 
         return Err(Lost::Rest(Some(sent.slug.clone()), why, RUNNERS.send.unfit_rest_seconds));
       }
 
       // A runner that could not run the repository would fail its next run the same way.
       if !result.ran {
-        let why = self.unrun(sent, run, index, &result, &said, &RUNNERS.words.incomplete);
+        let incomplete = result.why.as_deref().unwrap_or(&RUNNERS.words.incomplete);
+        let why = self.unrun(sent, run, index, &result, &said, incomplete);
 
         return Err(Lost::Rest(Some(sent.slug.clone()), why, RUNNERS.send.rest_seconds));
       }

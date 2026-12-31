@@ -68,6 +68,7 @@ pub struct RunnerWords {
   pub no_home: String,
   pub outside: String,
   pub no_program: String,
+  pub no_library: String,
   pub no_disk: String,
   pub unplaced: String,
   pub unstarted: String,

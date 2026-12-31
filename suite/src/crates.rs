@@ -226,6 +226,20 @@ pub fn on_path(name: &str) -> Option<PathBuf> {
   })
 }
 
+/// Whether this machine's loader cache holds a shared library of this name. None is opened to tell, since that
+/// runs the library's own start-up code; a cache that cannot be listed holds none.
+pub fn library_here(name: &str) -> bool {
+  let listed = Command::new("/sbin/ldconfig").arg("-p").stderr(Stdio::null()).output();
+  let opening = format!("{name} (");
+
+  listed.is_ok_and(|done| {
+    done.status.success()
+      && String::from_utf8_lossy(&done.stdout)
+        .lines()
+        .any(|line| line.trim_start().starts_with(&opening))
+  })
+}
+
 /// The deployment's mark written afresh into a checkout's directory under the build root, where `env` stands its
 /// caller at the front: a deployment builds there now.
 pub fn mark_deployment_checkout(target: &Path, env: &Env) {

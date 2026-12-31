@@ -80,6 +80,29 @@ fn a_program_this_computer_lacks_too_leaves_the_runner_s_failure_standing() {
   assert!(resting(&stand.root).is_empty());
 }
 
+#[test]
+fn a_run_that_could_not_open_a_library_on_the_runner_runs_once_more_here() {
+  for ways in [Ways::Unopened("libc.so.6"), Ways::UnopenedSetup("libc.so.6")] {
+    let stand = stand(ways);
+
+    assert_eq!(stand.run(|| stand.told()), (None, 1));
+
+    let rests = resting(&stand.root);
+
+    assert_eq!(rests.len(), 1);
+    assert_eq!(rests[0].repository.as_deref(), Some("one/open"));
+    assert!(rests[0].why.contains("the library libc.so.6 "), "{}", rests[0].why);
+  }
+}
+
+#[test]
+fn a_library_this_computer_lacks_too_leaves_the_runner_s_failure_standing() {
+  let stand = stand(Ways::Unopened("libno-such-6002.so.1"));
+
+  assert_eq!(stand.run(|| stand.told()), (Some(1), 0));
+  assert!(resting(&stand.root).is_empty());
+}
+
 // "a claimed run called off on GitHub runs again here and rests nothing"
 #[test]
 fn a_claimed_run_called_off_without_a_result_rests_nothing() {

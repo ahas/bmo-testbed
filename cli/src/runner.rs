@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 
 use bmo_testbed_client::CommandRun;
 use bmo_testbed_core::declaration::Declaration;
-use bmo_testbed_core::missing::{missing_lines, unfound_programs};
+use bmo_testbed_core::missing::{missing_lines, unfound_libraries, unfound_programs};
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
 use bmo_testbed_core::verb::REFUSED_EXIT_CODE;
-use bmo_testbed_suite::crates::on_path;
+use bmo_testbed_suite::crates::{library_here, on_path};
 use bmo_testbed_suite::once_more::flaky_record_path;
 use bmo_testbed_suite::own_binary::running_testbed;
 use bmo_testbed_suite::prune::disk_free_bytes;
@@ -100,6 +100,10 @@ pub struct JobResult {
   /// the runner's want is for the sending machine to say, which knows what it has itself.
   #[serde(default)]
   pub unfound: Vec<String>,
+  /// The shared libraries a failed command said it could not open that the runner's loader cache does not hold,
+  /// read by the sending machine as `unfound` is.
+  #[serde(default)]
+  pub unfound_libraries: Vec<String>,
   pub code: Option<i32>,
   pub why: Option<String>,
   pub share: Option<String>,
@@ -152,6 +156,7 @@ pub fn runner(args: &RunnerArgs) -> u8 {
     ran: false,
     lacks_program,
     unfound: Vec::new(),
+    unfound_libraries: Vec::new(),
     code: None,
     why: unfit.err(),
     share: job.share.clone(),
@@ -179,6 +184,8 @@ pub fn runner(args: &RunnerArgs) -> u8 {
         if ended.code != 0 {
           result.unfound = unfound_programs(&output);
           result.unfound.retain(|program| on_path(program).is_none());
+          result.unfound_libraries = unfound_libraries(&output);
+          result.unfound_libraries.retain(|library| !library_here(library));
         }
 
         // A command or a setup that found no program ends so, naming it on a line of its own.

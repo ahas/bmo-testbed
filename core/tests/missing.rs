@@ -1,6 +1,6 @@
 //! The line naming a command that was not there, and the machine (docs/testbed.md, 「The result」).
 
-use bmo_testbed_core::missing::{missing_line, missing_lines, unfound_programs};
+use bmo_testbed_core::missing::{missing_line, missing_lines, unfound_libraries, unfound_programs};
 
 // What bash and dash each write is caught, and so is the line a run under this one already made; another exit,
 // and a 127 with no such line, are not.
@@ -36,5 +36,34 @@ Error: ENOENT: no such file or directory, open 'juliett'"#;
   assert_eq!(
     unfound_programs(output),
     ["alpha", "bravo", "charlie", "delta", "echo-tool", "foxtrot", "golf"]
+  );
+}
+
+#[test]
+fn a_library_the_loader_could_not_open_is_named_unless_it_is_a_path() {
+  let why = "cannot open shared object file: No such file or directory";
+  let output = format!(
+    r#"target/debug/main: error while loading shared libraries: libalpha.so.1: {why}
+OSError: libbravo.so: {why}
+Error: libcharlie.so.2: {why}
+error: Failed to open library "libdelta.so.3": /work/libdelta.so.3: {why}
+Err(Unloaded("libecho.so.0 is not loaded: libecho.so.0: {why}"))
+Err(DlOpen {{ source: "libfoxtrot.so: {why}" }})
+OSError: libbravo.so: {why}
+OSError: /work/target/libgolf.so: {why}
+error: Failed to open library "./libhotel.so": /work/./libhotel.so: {why}
+cat: india.so: No such file or directory"#
+  );
+
+  assert_eq!(
+    unfound_libraries(&output),
+    [
+      "libalpha.so.1",
+      "libbravo.so",
+      "libcharlie.so.2",
+      "libdelta.so.3",
+      "libecho.so.0",
+      "libfoxtrot.so"
+    ]
   );
 }
