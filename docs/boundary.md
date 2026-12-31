@@ -2255,7 +2255,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   A run and a gate take the repositories the checkout's manifests name, its declared sibling trees and the
   repository of the shared versions its declaration names, the last at its main branch's head under
   `shared/<name>` unless a tree already goes under that name. Where the file that tree would send is not that
-  head's, the run stays here.
+  head's, the run stays here. A run from a close's bench takes the bench's copy of that repository as laid in its
+  place, the file it holds there being the one asked.
 
   | Key | Type | Default | Meaning |
   |---|---|---|---|

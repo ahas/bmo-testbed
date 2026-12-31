@@ -14,7 +14,7 @@ use bmo_testbed_core::turn::Env;
 use bmo_testbed_core::turn_runs::TurnRun;
 use bmo_testbed_core::verb::BINARY;
 use bmo_testbed_deploy::expansion::{Reach, normalize, outside_trees};
-use bmo_testbed_suite::quick::shared_versions::main_shared_text;
+use bmo_testbed_suite::quick::shared_versions::checkout_shared_text;
 use bmo_testbed_suite::setup::setup_lines;
 use bmo_testbed_suite::workspace::own_projects;
 
@@ -263,9 +263,11 @@ impl Baseline {
   }
 }
 
-/// `trees` with the repository of the shared versions the declaration names, at its main branch's commit, which
-/// is what a gate here reads; none where it names none. A tree already going under that name stands for it, and
-/// refuses the run where its shared versions are not that commit's, since the check there would read them.
+/// `trees`, the checkout first, with the repository of the shared versions the declaration names, at its main
+/// branch's commit, which is what a gate here reads; none where it names none. A close's bench holds it as a copy
+/// that is no repository, which goes up as it was laid, with no commit answered. A tree already going under that
+/// name stands for it, and refuses the run where its shared versions are not the ones read here, since the check
+/// there would read them.
 pub fn with_shared(
   trees: &mut Vec<Tree>,
   declaration: &Declaration,
@@ -279,24 +281,31 @@ pub fn with_shared(
     return Err(fill_marks(&RUNNERS.words.shared_name, &[("repository", &name)]));
   }
 
-  let baseline = Baseline::of(&there.root)?;
+  let records = trees.first().map_or_else(Vec::new, |own| laid::read(&own.top));
+  let (top, laid, baseline) = match laid::copy_of(&records, &there.root) {
+    Some(copy) => (copy.top, Some(copy.content), None),
+    None => {
+      let baseline = Baseline::of(&there.root)?;
+      let top = PathBuf::from(git_line(&there.root, &["rev-parse", "--show-toplevel"])?);
+
+      (top, None, Some(baseline))
+    }
+  };
   let going = trees.iter().find(|tree| {
     let root = tree.laid.as_ref().map_or(&tree.top, |content| &content.root);
 
     Repository::read(root).is_ok_and(|repo| repo.name() == name)
   });
   let Some(going) = going else {
-    let top = PathBuf::from(git_line(&there.root, &["rev-parse", "--show-toplevel"])?);
-
     trees.push(Tree {
       origin: origin_of(&top)?,
       at: format!("{SHARED_AT}/{name}"),
       allowed: there.declaration.check.personal_data_allowed,
-      laid: None,
-      commit: Some(baseline.head.clone()),
+      laid,
+      commit: baseline.as_ref().map(|read| read.head.clone()),
       top,
     });
-    return Ok(Some(baseline));
+    return Ok(baseline);
   };
   let file = &QUICK_CHECKS.shared_versions.file;
   let sent = match (&going.commit, &going.laid) {
@@ -306,11 +315,11 @@ pub fn with_shared(
     }
   };
 
-  if sent != Some(main_shared_text(&there)?.into_bytes()) {
+  if sent != Some(checkout_shared_text(&there, env)?.into_bytes()) {
     return Err(fill_marks(&RUNNERS.words.shared_moved, &[("repository", &name)]));
   }
 
-  Ok(Some(baseline))
+  Ok(baseline)
 }
 
 // A close's bench names no remote of its own: the repository it was laid from does.

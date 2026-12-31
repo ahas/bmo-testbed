@@ -281,6 +281,29 @@ fn a_workspace_used_in_part(root: &Path, seed: &Path, work: &Path) -> String {
   "\n[check.shared_versions]\nrepository = \"shared-base\"\n".to_owned()
 }
 
+// A run inside a close's bench is handed its checkouts, the copy holding the shared versions among them, which is
+// no repository: it goes up as laid, though the shared repository's main has moved since.
+#[test]
+fn a_bench_s_shared_versions_go_up_as_they_were_laid() {
+  let mut closed = closed_over("lib", "lib", &[], a_workspace_used_in_part);
+  let root = closed.stand.root.clone();
+  let (shared, listed) = (root.join("shared"), root.join("handed.toml"));
+  let record: Value =
+    serde_json::from_slice(&std::fs::read(closed.bench.join(".git/testbed-laid.json")).unwrap()).unwrap();
+  let copy = record.as_array().unwrap().iter().find(|one| one["shared"] == true).unwrap();
+
+  write(&shared, "shared-versions.toml", "[snapshot]\nrt = \"2.0.0\"\n");
+  git(&shared, &["commit", "-q", "-a", "-m", "moved"]);
+  write(&root, "handed.toml", &format!("checkouts = [{}, {:?}]\n", copy["at"], closed.bench));
+  closed.stand.handed = vec![
+    ("BMO_TESTBED_PLACED".to_owned(), "here".to_owned()),
+    ("BMO_TESTBED_CHECKOUTS".to_owned(), listed.to_string_lossy().into_owned()),
+  ];
+
+  sent(&closed);
+  assert_eq!(holds(&shared, &pushed(&closed, "shared-base"), "shared-versions.toml"), "[snapshot]");
+}
+
 // Each tree a run from the checkout sends to the runners, as its place under their bench and its repository.
 fn placed_at(checkout: &Path, home: &Path) -> Vec<(String, String)> {
   let mut placed: Vec<(String, String)> =

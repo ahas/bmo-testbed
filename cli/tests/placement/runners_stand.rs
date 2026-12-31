@@ -316,6 +316,8 @@ pub(crate) struct Stand {
   pub api: String,
   /// The names file the runs are screened by.
   pub names: Option<PathBuf>,
+  /// What a run is handed beside this machine's own environment.
+  pub handed: Vec<(String, String)>,
 }
 
 pub(crate) fn stand(ways: Ways) -> Stand {
@@ -377,6 +379,7 @@ pub(crate) fn stand(ways: Ways) -> Stand {
     told_at: Mutex::new(told),
     api,
     names: None,
+    handed: Vec::new(),
   }
 }
 
@@ -512,6 +515,7 @@ impl Stand {
       env.insert(name.to_owned(), value.to_owned());
     }
 
+    env.extend(self.handed.iter().cloned());
     env.insert(MOVE_PACE_VARIABLE.to_owned(), "20".to_owned());
     env.insert(TURN_TIMES_VARIABLE.to_owned(), self.root.join("times").to_string_lossy().into_owned());
 

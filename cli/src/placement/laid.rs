@@ -106,8 +106,8 @@ pub(super) fn one_line(said: &str) -> String {
 /// A tree of a close's bench, which is no repository itself, as one of the repository it was laid from.
 pub(super) struct Copy<'a> {
   tree: &'a Path,
-  top: PathBuf,
-  content: Content,
+  pub(super) top: PathBuf,
+  pub(super) content: Content,
 }
 
 /// The tree as a copy the record names; none where the record names none holding it, and for the copy of a link into
