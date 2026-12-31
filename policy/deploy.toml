@@ -60,6 +60,10 @@ journal_lines = 40
 # How many hours back a gate's pass on the same commit, range, sibling heads and toolchains leaves the whole
 # gate out (docs/deploy.md, 「What the deploy run does, in order」); a pass written earlier is none.
 passed_gate_hours = 24
+# How often a deployment waiting on what its gate builds ahead of the release looks at it, in seconds, and how
+# long it waits before it goes live without it (docs/deploy.md, 「What the deploy run does, in order」).
+build_ahead_poll_seconds = 10
+build_ahead_wait_seconds = 600
 # How often a deployment waiting in the deployment line says where it stands, in seconds (docs/deploy.md,
 # 「The deployment line」).
 line_say_seconds = 60
@@ -202,6 +206,9 @@ nothing_live = "nothing deployed before"
 adopted = "the deploy tree {dir} was adopted into {release}; the directory retired to {retired}"
 adopt_failed = "the deploy tree could not be adopted into a release: {why}; no service was touched"
 gate_left_out = "the gate is left out, so no check or suite runs before the backup"
+build_ahead_waiting = "waiting for what this release runs elsewhere to be built before it goes live"
+build_ahead_failed = "what this release runs elsewhere is not built ahead, so it goes live without it: {why}"
+build_ahead_late = "what this release runs elsewhere was not built within {seconds} seconds; it goes live without it"
 gate_failed = "the deployment of {commit} did not pass its gate, so nothing went live: {reason}"
 # The gate's reason where its static check or its suite did not pass, {code} the exit.
 gate_check = "the static check ended with exit {code}"

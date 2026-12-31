@@ -237,6 +237,15 @@ pub trait Ahead {
   fn outcome(&self) -> Option<GateOutcome>;
 }
 
+/// What stands of what a release runs elsewhere, built before it goes live.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BuiltAhead {
+  Ready,
+  Going,
+  /// It is not being built ahead; the reason.
+  Failed(String),
+}
+
 /// The gate a deployment passes before anything changes: the declared static check and the suite; and the
 /// Cargo release build and the units marked for them, where the gate has other machines.
 pub trait Gate {
@@ -244,6 +253,13 @@ pub trait Gate {
 
   /// The gate started ahead of its turn; none where it runs in the line alone.
   fn ahead(&self, _: &AheadAsk<'_>) -> Option<Box<dyn Ahead>> {
+    None
+  }
+
+  /// What the release of `commit` runs elsewhere, built from the build tree at `tree` while the release before
+  /// it is live: started where it was not, else looked at. Safe to ask again; none where the release has
+  /// nothing of the kind.
+  fn build_ahead(&self, _tree: &Path, _commit: &str) -> Option<BuiltAhead> {
     None
   }
 
@@ -313,6 +329,10 @@ impl Gate for HereWork<'_> {
 
   fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
     self.work.build(ask)
+  }
+
+  fn build_ahead(&self, tree: &Path, commit: &str) -> Option<BuiltAhead> {
+    self.rest.build_ahead(tree, commit)
   }
 
   fn lay_units(&self, laid: &LaidUnits<'_>) -> Vec<(String, Result<(), String>)> {

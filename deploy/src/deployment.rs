@@ -75,9 +75,9 @@ use crate::tree::{
 };
 use crate::unit::first_chars;
 pub use gate::{
-  Ahead, AheadAsk, BuildAsk, DEPENDENTS_STEP, Gate, GateAsk, GateFault, GateFooting, GateOutcome, GateStep,
-  HereWork, LaidUnits, PROGRAMS_STEP, Passed, SuitePassed, gate_ground, gate_left_out_before, gate_passed,
-  none_earlier, passed_before, passed_suite, suite_left_out,
+  Ahead, AheadAsk, BuildAsk, BuiltAhead, DEPENDENTS_STEP, Gate, GateAsk, GateFault, GateFooting,
+  GateOutcome, GateStep, HereWork, LaidUnits, PROGRAMS_STEP, Passed, SuitePassed, gate_ground,
+  gate_left_out_before, gate_passed, none_earlier, passed_before, passed_suite, suite_left_out,
 };
 pub use machine::{DeployHands, Machine, StepAsk, StepRan, release_build, unit_files, workspace_binaries};
 use machine::{Services, listed, now_ms, under_data};
@@ -204,6 +204,8 @@ pub struct DeployAsk {
   /// How often a deployment waiting for its deploy root's turn looks (docs/deploy.md, 「The deployment
   /// line」); none is the lanes' pace. A test sets it short.
   pub root_poll: Option<Duration>,
+  /// The pause between two looks at what the gate builds ahead of the release; the policy's where none.
+  pub build_ahead_poll: Option<Duration>,
   /// The pauses between the tries of the gate's work on another machine whose connection broke under it
   /// (docs/deploy.md, 「A connection that breaks under the placed machine」), one try more than pauses; none
   /// tries once.

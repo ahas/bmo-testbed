@@ -18,12 +18,12 @@ use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::queue::now_ms;
-use bmo_testbed_deploy::deployment::{Ahead, AheadAsk, Gate, GateOutcome, Passed};
+use bmo_testbed_deploy::deployment::{Ahead, AheadAsk, BuiltAhead, Gate, GateOutcome, Passed};
 use bmo_testbed_deploy::expansion::expansion_tree;
 use bmo_testbed_record::{Record, TestRunEnd};
 use std::sync::atomic::Ordering;
 
-use crate::placement::runners_stand::{Ways, stand};
+use crate::placement::runners_stand::{Ways, built, stand, to_come, unpush};
 use crate::stand::{Ran, finished, git, install, ran, testbed, until};
 
 // A declaration whose one check runs the package its setup installs, ending 0.
@@ -566,6 +566,7 @@ fn asked_ahead(stand: &crate::placement::runners_stand::Stand) -> Box<dyn Ahead>
     inner: &Passed,
     runners: stand.runners(),
     repository: "sample".to_owned(),
+    deploys_runners: false,
   };
   let commit = git(&stand.work, &["rev-parse", "HEAD"]);
   let declaration = Repository::read(&stand.work).unwrap().declaration;
@@ -676,6 +677,7 @@ fn a_seat_that_comes_while_the_run_is_pushed_still_cancels_it_there() {
     inner: &Passed,
     runners: stand.runners(),
     repository: "sample".to_owned(),
+    deploys_runners: false,
   };
   let commit = git(&stand.work, &["rev-parse", "HEAD"]);
   let declaration = Repository::read(&stand.work).unwrap().declaration;
@@ -695,4 +697,27 @@ fn a_seat_that_comes_while_the_run_is_pushed_still_cancels_it_there() {
   drop(ahead);
 
   assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn only_the_testbed_s_own_deployment_builds_the_runners_binary_ahead() {
+  let stand = stand(Ways::Unbuilt);
+  let (tree, commit) = to_come(&stand);
+  let gate = |deploys_runners| RunnersGate {
+    inner: &Passed,
+    runners: stand.runners(),
+    repository: "sample".to_owned(),
+    deploys_runners,
+  };
+  let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+
+  runtime.block_on(async {
+    assert_eq!(gate(false).build_ahead(&tree, &commit), None);
+    assert_eq!(built(&stand), "");
+    assert_eq!(gate(true).build_ahead(&tree, &commit), Some(BuiltAhead::Going));
+    assert!(!built(&stand).is_empty());
+    unpush(&stand);
+    assert_eq!(gate(true).build_ahead(&tree, &commit), Some(BuiltAhead::Going));
+    assert_eq!(built(&stand), "");
+  });
 }

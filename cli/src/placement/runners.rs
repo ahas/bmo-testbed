@@ -24,7 +24,7 @@ pub use outage::{REST_DIR, Rest, rest, rest_of, resting};
 pub use plan::{
   Content, Tree, mean_seconds, names_a_path, needed_programs, placed_trees, shares, splits, trees,
 };
-pub use run::{Ahead, CommitAsk, RunnerPlacement, RunnersState};
+pub use run::{CommitAsk, RunnerPlacement, RunnersState};
 pub use seats::Seats;
 pub use snapshot::{Snapshot, Uploaded, held_commit, snapshot, snapshot_laid};
 pub(super) use snapshot::{ignored_above, laid_tree};

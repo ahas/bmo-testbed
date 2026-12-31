@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use bmo_testbed_client::{DeploymentHold, DeploymentUrgent};
 use bmo_testbed_core::declaration::Phase;
@@ -17,9 +18,9 @@ use serde_json::json;
 
 use super::slow_check::{CheckTime, tell_slow_check};
 use super::{
-  Ahead, Gate, GateAsk, GateFooting, GateOutcome, LaidUnits, Laying, StepAsk, SuitePassed, gate_ground,
-  gate_left_out_before, gate_passed, iso, listed, major_change, none_earlier, passed_suite, pinned_layer,
-  suite_left_out, unit_files,
+  Ahead, BuiltAhead, Gate, GateAsk, GateFooting, GateOutcome, LaidUnits, Laying, StepAsk, SuitePassed,
+  gate_ground, gate_left_out_before, gate_passed, iso, listed, major_change, none_earlier, passed_suite,
+  pinned_layer, suite_left_out, unit_files,
 };
 use crate::adopt::{Adopting, adopt};
 use crate::backup::{BackupPlan, BackupTaken, take_backup};
@@ -113,6 +114,7 @@ impl Laying<'_> {
     let changed = self.release_stage(gate, release, live.as_deref(), whole)?;
 
     drop(line);
+    self.wait_built_ahead(gate).await;
 
     // The holds are waited on past the line, so other repositories' deployments go by meanwhile, and asked again
     // once the steps before the flip have run.
@@ -253,6 +255,59 @@ impl Laying<'_> {
     (early.left || same && covers).then_some(outcome)
   }
 
+  // Whether this run judges its commit, which is when the gate may build ahead of the release.
+  fn judges(&self) -> bool {
+    self.ask.rollback.is_none() && !self.ask.no_check && self.repo.declaration.deploy.gate
+  }
+
+  // What the gate builds ahead waited for, so the release goes live with it standing. An urgent run looks once,
+  // which starts what a sibling moved since the gate asks for, and goes on.
+  async fn wait_built_ahead(&self, gate: &dyn Gate) {
+    if !self.judges() {
+      return;
+    }
+
+    let said = &DEPLOY.run;
+    let numbers = &DEPLOY.numbers;
+    let tree = expansion_tree(&self.places.deploy_dir, &self.places.source);
+    let poll = self
+      .ask
+      .build_ahead_poll
+      .unwrap_or(Duration::from_secs(numbers.build_ahead_poll_seconds));
+    let began = self.hands.now_ms();
+    let mut waiting = false;
+
+    loop {
+      match gate.build_ahead(&tree, &self.commit) {
+        None | Some(BuiltAhead::Ready) => return,
+        Some(BuiltAhead::Failed(why)) => {
+          return self.warn(fill_marks(&said.build_ahead_failed, &[("why", &why)]));
+        }
+        Some(BuiltAhead::Going) => {}
+      }
+
+      // The mark is left for the hold's watch to take, which records it and says it.
+      if self.urgent.borrow().is_some() || self.urgent_mark().is_some() {
+        return;
+      }
+
+      let waited = u64::try_from(self.hands.now_ms().saturating_sub(began)).unwrap_or_default() / 1000;
+
+      if waited >= numbers.build_ahead_wait_seconds {
+        let seconds = numbers.build_ahead_wait_seconds.to_string();
+
+        return self.warn(fill_marks(&said.build_ahead_late, &[("seconds", &seconds)]));
+      }
+
+      if !waiting {
+        self.say(&said.build_ahead_waiting);
+        waiting = true;
+      }
+
+      tokio::time::sleep(poll).await;
+    }
+  }
+
   fn gate_stage(
     &self,
     gate: &dyn Gate,
@@ -283,6 +338,8 @@ impl Laying<'_> {
       // the commit declares so a fresh tree holds the packages its check needs (docs/deploy.md, 「What the deploy
       // run does, in order」).
       let tree = self.put_commit_tree(true).and_then(|(tree, heads)| {
+        // Begun beside the gate; what it answers is read before the flip.
+        gate.build_ahead(&tree, &commit);
         self.set_up_test_tree(&repo.declaration.test.setup, &tree).map(|()| (tree, heads))
       });
       let (tree, heads) = match tree {

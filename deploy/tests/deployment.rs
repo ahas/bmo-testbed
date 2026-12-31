@@ -4,6 +4,7 @@
 
 mod ahead;
 mod build_tree;
+mod built_ahead;
 mod cancelling;
 mod connection;
 mod earlier_release;

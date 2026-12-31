@@ -16,6 +16,7 @@ use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Race, Side, TurnEntry};
 use bmo_testbed_core::turn_runs::TurnRuns;
 use bmo_testbed_core::verb::BINARY;
+use bmo_testbed_deploy::deployment::BuiltAhead;
 use bmo_testbed_deploy::release::{built_from, live_release_real};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -100,15 +101,6 @@ struct Awaited {
   testbed: Slug,
   commit: String,
   tag: String,
-}
-
-/// What stands of the binary of a release that is not live yet.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Ahead {
-  Ready,
-  Going,
-  /// No build ahead is under way; the reason.
-  Failed(String),
 }
 
 // What stands of the runners' binary.
@@ -367,11 +359,11 @@ impl RunnerPlacement {
   /// The binary of the testbed release of `commit`, not live yet, built ahead of its going live from the
   /// trees at `tree`: the build is started where none was, once more where it failed, and looked at
   /// otherwise. `commit` is the whole one the release's `built-from` will name. No rest is begun here.
-  pub async fn build_ahead(&self, tree: &Path, commit: &str) -> Ahead {
-    self.looked_ahead(tree, commit).await.unwrap_or_else(Ahead::Failed)
+  pub async fn build_ahead(&self, tree: &Path, commit: &str) -> BuiltAhead {
+    self.looked_ahead(tree, commit).await.unwrap_or_else(BuiltAhead::Failed)
   }
 
-  async fn looked_ahead(&self, tree: &Path, commit: &str) -> Result<Ahead, String> {
+  async fn looked_ahead(&self, tree: &Path, commit: &str) -> Result<BuiltAhead, String> {
     let live = self
       .deploy_tree
       .as_deref()
@@ -380,7 +372,7 @@ impl RunnerPlacement {
 
     // The live release's mark is its own: a new tag there would leave its runs waiting.
     if live.as_deref() == Some(commit) {
-      return Ok(Ahead::Ready);
+      return Ok(BuiltAhead::Ready);
     }
 
     let repositories = trees(tree, &self.home)?;
@@ -416,17 +408,17 @@ impl RunnerPlacement {
       mark.plan = Some(serde_json::to_string(&plan).map_err(|why| why.to_string())?);
       mark.why = None;
       mark.keep(&self.data_root, commit).map_err(unwritten)?;
-      return Ok(Ahead::Ready);
+      return Ok(BuiltAhead::Ready);
     }
 
     if let Some(why) = mark.why {
-      return Ok(Ahead::Failed(why));
+      return Ok(BuiltAhead::Failed(why));
     }
 
     if mark.tag.is_some() && mark.pushed.is_some() {
       let failed = failed_build(&github, &testbed, commit, &self.data_root).await;
       let Some((_, run)) = failed.map_err(|fault| fault.to_string())? else {
-        return Ok(Ahead::Going);
+        return Ok(BuiltAhead::Going);
       };
 
       if mark.tries >= 2 {
@@ -438,7 +430,7 @@ impl RunnerPlacement {
         mark.next = from_now(Duration::ZERO);
         mark.why = Some(why.clone());
         mark.keep(&self.data_root, commit).map_err(unwritten)?;
-        return Ok(Ahead::Failed(why));
+        return Ok(BuiltAhead::Failed(why));
       }
     }
 
@@ -465,7 +457,7 @@ impl RunnerPlacement {
     }
     .keep(&self.data_root, commit)
     .map_err(unwritten)?;
-    Ok(Ahead::Going)
+    Ok(BuiltAhead::Going)
   }
 
   // The run pushed to the runners; none where this side or another took it meanwhile.

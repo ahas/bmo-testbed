@@ -106,6 +106,7 @@ pub struct RunnerWords {
   pub unbuilt: String,
   pub unbuilt_why: String,
   pub binary_late: String,
+  pub ahead_lost: String,
   pub binary_failed: String,
   pub rested: String,
   pub lacking: String,

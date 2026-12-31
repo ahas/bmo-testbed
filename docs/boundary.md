@@ -2109,7 +2109,14 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   for and why, asks every minute and is sent once it
   stands, unless a seat comes here, the runners rest or 45 minutes pass first. The build's run ends successful too.
   One that ended with no release rests every repository ten minutes, `why` naming its failed step and kept log
-  as for a run's job, and the binary is built again once that has passed. A close's bench on this machine goes up as the repositories it was laid from
+  as for a run's job, and the binary is built again once that has passed.
+  The testbed's own deployment builds its release's binary before the release goes live, so runs go on meanwhile
+  on the live release and its binary (`docs/deploy.md`, 「What the deploy run does, in order」). The build begins
+  at the gate, under the tag `runner-<commit>-<12 hex>`, the hex a digest of the sibling repositories and their
+  commits, and a sibling that moved by the flip is built again under its own tag. It is pushed only where GitHub
+  confirms every repository public and the plan passes the names and secret shapes; its plan's `keep` names the
+  live release's tag. It rests no runner: one that ended with no release is started once more, and after a second
+  the live release builds at once, from the same plan. A close's bench on this machine goes up as the repositories it was laid from
   (「The close's benches」). A checkout goes up as its own commit where
   nothing is open and GitHub's main holds it, else as one commit of its whole tree under a neutral author and
   message; every line and new path it adds to that main is read for personal data, secret shapes and the listed

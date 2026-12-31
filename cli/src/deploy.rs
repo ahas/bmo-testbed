@@ -38,6 +38,7 @@ use bmo_testbed_deploy::line::{
   raise_first as raise_first_in_line,
 };
 use bmo_testbed_deploy::progress::DEPLOY_PROGRESS_VARIABLE;
+use bmo_testbed_deploy::release::live_release_real;
 use bmo_testbed_deploy::release::primary_checkout;
 use bmo_testbed_deploy::removal::{self, RemovalHands};
 use bmo_testbed_deploy::restart_turn::RestartTurn;
@@ -1245,10 +1246,17 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
     PlacedGates::new(machines, here, !no_check, here_in_order)
   });
   let gate: &dyn Gate = placed.as_ref().map_or(here, |placed| placed);
-  let ahead = runners.map(|runners| RunnersGate {
-    inner: gate,
-    runners,
-    repository: repo.name(),
+  let ahead = runners.map(|runners| {
+    let live = live_release_real(&places.deploy_dir);
+    let deploys_runners =
+      live.is_some() && runners.deploy_tree.as_deref().and_then(live_release_real) == live;
+
+    RunnersGate {
+      inner: gate,
+      runners,
+      repository: repo.name(),
+      deploys_runners,
+    }
   });
   let gate: &dyn Gate = ahead.as_ref().map_or(gate, |ahead| ahead);
   let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {

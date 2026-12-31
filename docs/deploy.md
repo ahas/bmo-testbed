@@ -997,7 +997,10 @@ flowchart TD
 3. **Pass the gate:** the declared static check and the suite over the range from the deployed commit,
    each heavy command at the front in its lane's deployment's seat (`docs/testbed.md`, 「The front of the
    line」), with what failed run once more, on a placed
-   machine where the settings name any (「Where a deployment runs」). `--no-check`
+   machine where the settings name any (「Where a deployment runs」). As the build tree stands at the commit,
+   the gate is also asked to begin what the release runs elsewhere, which its answer does not judge: the
+   testbed's own deployment begins the build of the runners' binary there (`docs/boundary.md`, 「GitHub
+   Actions' runners」). `--no-check`
    leaves it out where the caller already ran it, and so does a declaration with `gate = false`. The
    deployment asks the gate through a hand of its own, which the binary answers with the suite's
    static check and run, so a test stands in for it.
@@ -1096,8 +1099,12 @@ flowchart TD
    deployment, which goes on (「The Cargo build directory」). A
    build that fails stops the deployment with every service untouched, its line naming the step and
    the exit code it ended on, or the connection where that broke (「A connection that breaks under the
-   placed machine」). The deployment line is let go here, the holds are waited on (「A deployment that waits
-   on a hold」) and the restart turn is taken (「The restart turn」).
+   placed machine」). The deployment line is let go here, what the gate began beside it is waited for, the holds
+   are waited on (「A deployment that waits on a hold」) and the restart turn is taken (「The restart turn」).
+   - **The wait for what the gate began** asks again every ten seconds, for ten minutes at most, and says one
+     line as it begins. Where it failed or is not ready by then, the deployment warns why and goes live. An
+     urgent deployment, or one made urgent meanwhile, does not wait. A rollback, `--no-check` and
+     `gate = false` neither begin nor wait.
 7. **The steps before the flip,** declared under `[deploy]` with that phase: each runs in the release;
    one that fails stops the deployment with nothing flipped. The holds are then asked again, the restart turn
    let go where one stands. A declaration's `quiet` command is read and given no effect.

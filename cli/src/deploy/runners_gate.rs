@@ -15,13 +15,15 @@ use bmo_testbed_core::declaration::{Declaration, Repository};
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, Race, Side};
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 use bmo_testbed_core::verb::{BINARY, DATA_ROOT_VARIABLE};
 use bmo_testbed_deploy::deployment::{
-  Ahead, AheadAsk, BuildAsk, Gate, GateAsk, GateFault, GateFooting, GateOutcome, GateStep, LaidUnits,
+  Ahead, AheadAsk, BuildAsk, BuiltAhead, Gate, GateAsk, GateFault, GateFooting, GateOutcome, GateStep,
+  LaidUnits,
 };
 use bmo_testbed_deploy::expansion::{committed_head, outside_roots_ahead};
 use bmo_testbed_deploy::run::run_quiet;
@@ -59,6 +61,8 @@ pub struct RunnersGate<'a> {
   pub runners: RunnerPlacement,
   /// The deployed repository's name.
   pub repository: String,
+  /// Whether the deployment puts live the testbed whose releases the runners run.
+  pub deploys_runners: bool,
 }
 
 impl Gate for RunnersGate<'_> {
@@ -99,6 +103,23 @@ impl Gate for RunnersGate<'_> {
 
   fn pass(&self, ask: &GateAsk<'_>) -> GateOutcome {
     self.inner.pass(ask)
+  }
+
+  // The runners' binary of the release, looked at on a thread of its own: the deployment asks from inside its
+  // runtime.
+  fn build_ahead(&self, tree: &Path, commit: &str) -> Option<BuiltAhead> {
+    if !self.deploys_runners {
+      return None;
+    }
+
+    let runners = &self.runners;
+    let look = || match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+      Ok(runtime) => runtime.block_on(runners.build_ahead(tree, commit)),
+      Err(why) => BuiltAhead::Failed(why.to_string()),
+    };
+    let looked = std::thread::scope(|scope| scope.spawn(look).join());
+
+    Some(looked.unwrap_or_else(|_| BuiltAhead::Failed(RUNNERS.words.ahead_lost.clone())))
   }
 
   fn start_at(&self, seat: usize) {

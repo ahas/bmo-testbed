@@ -1,21 +1,15 @@
 //! The runners' binary is built there once, and runs stay here until it stands.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use bmo_testbed_cli::placement::runners::{Ahead, REST_DIR, resting};
+use bmo_testbed_cli::placement::runners::{REST_DIR, resting};
+use bmo_testbed_deploy::deployment::BuiltAhead;
 use serde_json::{Value, json};
 
-use super::runners_stand::{Stand, Ways, stand};
+use super::runners_stand::{Stand, Ways, as_github, built, stand, to_come, unpush};
 use super::*;
-
-fn built(stand: &Stand) -> String {
-  git(
-    &stand.testbed,
-    &["for-each-ref", "--format=%(objectname)", "refs/heads/bmo-bench-binary"],
-  )
-}
 
 // "with no file released the build is started once, and the run runs on this computer"
 #[test]
@@ -113,31 +107,7 @@ fn a_failed_build_rests_the_runners_and_is_told_once() {
   assert_eq!(stand.events(), "runners-resting\n");
 }
 
-// The testbed's tree at a release to come, a sibling beside it, and the commit it stands on.
-fn to_come(stand: &Stand) -> (PathBuf, String) {
-  let sibling = stand.root.join("sib");
-  let tree = stand.root.join("build");
-
-  checkout(&sibling, "testbed = 0\n");
-  git(&sibling, &["remote", "add", "origin", "https://github.com/one/sib.git"]);
-  git(&stand.root, &["clone", "-q", "testbed.git", "build"]);
-  std::fs::write(tree.join("testbed.toml"), "testbed = 0\n[test]\nsibling_trees = [\"../sib\"]\n").unwrap();
-  git(&tree, &["commit", "-q", "-a", "-m", "sibling"]);
-  as_github(stand, &tree);
-
-  let commit = git(&tree, &["rev-parse", "HEAD"]);
-
-  (tree, commit)
-}
-
-fn as_github(stand: &Stand, tree: &Path) {
-  let github = "https://github.com/one/testbed.git";
-
-  git(tree, &["remote", "set-url", "origin", github]);
-  git(tree, &["config", &format!("url.{}.insteadOf", stand.testbed.display()), github]);
-}
-
-fn ahead(stand: &Stand, (tree, commit): &(PathBuf, String)) -> Ahead {
+fn ahead(stand: &Stand, (tree, commit): &(PathBuf, String)) -> BuiltAhead {
   let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
 
   runtime.block_on(stand.runners().build_ahead(tree, commit))
@@ -176,11 +146,6 @@ fn pushed_plan(stand: &Stand) -> String {
   git(&stand.testbed, &["show", &format!("{}:plan.json", built(stand))])
 }
 
-// Taken away, so another push would be seen.
-fn unpush(stand: &Stand) {
-  git(&stand.testbed, &["update-ref", "-d", "refs/heads/bmo-bench-binary"]);
-}
-
 fn names(stand: &mut Stand, name: &str) {
   let file = stand.root.join("names");
 
@@ -194,7 +159,7 @@ fn a_build_ahead_is_pushed_once_for_each_state_of_the_siblings() {
   let next = to_come(&stand);
   let live = live_commit(&stand);
 
-  assert_eq!(ahead(&stand, &next), Ahead::Going);
+  assert_eq!(ahead(&stand, &next), BuiltAhead::Going);
 
   let tag = mark(&stand, &next.1)["tag"].as_str().unwrap().to_owned();
   let plan: Value = serde_json::from_str(&pushed_plan(&stand)).unwrap();
@@ -202,16 +167,19 @@ fn a_build_ahead_is_pushed_once_for_each_state_of_the_siblings() {
   assert!(tag.starts_with(&format!("runner-{}-", next.1)), "{tag}");
   assert_eq!(plan["keep"], json!([format!("runner-{live}")]));
   unpush(&stand);
-  assert_eq!((ahead(&stand, &next), built(&stand)), (Ahead::Going, String::new()));
+  assert_eq!((ahead(&stand, &next), built(&stand)), (BuiltAhead::Going, String::new()));
 
   git(&stand.root.join("sib"), &["commit", "-q", "--allow-empty", "-m", "moved"]);
-  assert_eq!(ahead(&stand, &next), Ahead::Going);
+  assert_eq!(ahead(&stand, &next), BuiltAhead::Going);
   assert!(!built(&stand).is_empty());
   assert_ne!(mark(&stand, &next.1)["tag"], json!(tag));
 
   // The live commit's runs keep the binary they have.
   unpush(&stand);
-  assert_eq!((ahead(&stand, &(next.0.clone(), live)), built(&stand)), (Ahead::Ready, String::new()));
+  assert_eq!(
+    (ahead(&stand, &(next.0.clone(), live)), built(&stand)),
+    (BuiltAhead::Ready, String::new())
+  );
 }
 
 #[test]
@@ -219,12 +187,12 @@ fn the_release_put_live_runs_the_binary_built_ahead_of_it() {
   let stand = stand(Ways::Unbuilt);
   let next = to_come(&stand);
 
-  assert_eq!(ahead(&stand, &next), Ahead::Going);
+  assert_eq!(ahead(&stand, &next), BuiltAhead::Going);
 
   let tag = mark(&stand, &next.1)["tag"].as_str().unwrap().to_owned();
 
   stand.hub.standing.lock().unwrap().push(tag.clone());
-  assert_eq!(ahead(&stand, &next), Ahead::Ready);
+  assert_eq!(ahead(&stand, &next), BuiltAhead::Ready);
   flipped(&stand, &next.1);
   stand.hub.tags.lock().unwrap().clear();
   stand.listen_again();
@@ -242,16 +210,19 @@ fn two_failed_builds_ahead_leave_the_runners_unrested_and_the_release_builds_at_
   let stand = stand(Ways::Unbuildable);
   let next = to_come(&stand);
 
-  assert_eq!(ahead(&stand, &next), Ahead::Going);
+  assert_eq!(ahead(&stand, &next), BuiltAhead::Going);
   unpush(&stand);
-  assert_eq!(ahead(&stand, &next), Ahead::Going);
+  assert_eq!(ahead(&stand, &next), BuiltAhead::Going);
   assert!(!built(&stand).is_empty());
   unpush(&stand);
 
   for _ in 0..2 {
     let given_up = ahead(&stand, &next);
 
-    assert!(matches!(&given_up, Ahead::Failed(why) if why.contains("step build")), "{given_up:?}");
+    assert!(
+      matches!(&given_up, BuiltAhead::Failed(why) if why.contains("step build")),
+      "{given_up:?}"
+    );
     assert_eq!(built(&stand), "");
   }
 
@@ -277,7 +248,7 @@ fn a_listed_name_keeps_a_build_ahead_from_going() {
 
   let held = ahead(&stand, &next);
 
-  assert!(matches!(&held, Ahead::Failed(why) if why.contains("listed name")), "{held:?}");
+  assert!(matches!(&held, BuiltAhead::Failed(why) if why.contains("listed name")), "{held:?}");
   assert_eq!(built(&stand), "");
 }
 

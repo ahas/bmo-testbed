@@ -534,3 +534,39 @@ impl Stand {
     std::fs::read_to_string(self.root.join("events")).unwrap_or_default()
   }
 }
+
+pub(crate) fn built(stand: &Stand) -> String {
+  git(
+    &stand.testbed,
+    &["for-each-ref", "--format=%(objectname)", "refs/heads/bmo-bench-binary"],
+  )
+}
+
+// The testbed's tree at a release to come, a sibling beside it, and the commit it stands on.
+pub(crate) fn to_come(stand: &Stand) -> (PathBuf, String) {
+  let sibling = stand.root.join("sib");
+  let tree = stand.root.join("build");
+
+  checkout(&sibling, "testbed = 0\n");
+  git(&sibling, &["remote", "add", "origin", "https://github.com/one/sib.git"]);
+  git(&stand.root, &["clone", "-q", "testbed.git", "build"]);
+  std::fs::write(tree.join("testbed.toml"), "testbed = 0\n[test]\nsibling_trees = [\"../sib\"]\n").unwrap();
+  git(&tree, &["commit", "-q", "-a", "-m", "sibling"]);
+  as_github(stand, &tree);
+
+  let commit = git(&tree, &["rev-parse", "HEAD"]);
+
+  (tree, commit)
+}
+
+pub(crate) fn as_github(stand: &Stand, tree: &Path) {
+  let github = "https://github.com/one/testbed.git";
+
+  git(tree, &["remote", "set-url", "origin", github]);
+  git(tree, &["config", &format!("url.{}.insteadOf", stand.testbed.display()), github]);
+}
+
+// Taken away, so another push would be seen.
+pub(crate) fn unpush(stand: &Stand) {
+  git(&stand.testbed, &["update-ref", "-d", "refs/heads/bmo-bench-binary"]);
+}
