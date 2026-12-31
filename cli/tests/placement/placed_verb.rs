@@ -1008,7 +1008,7 @@ fn a_call_s_run_reads_started_once_it_is_told_to_go_there_and_not_while_it_waits
     };
     let placed = PlacedRun::stand(&ask, &dir, "far");
     let sending = Sending {
-      made: &|_, _, _| None,
+      made: &|_, _, _| Err(bmo_testbed_core::turn::PlaceReason::Unreached),
       setup: true,
       stop: &Stop::default(),
       out: None,
