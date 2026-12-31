@@ -4,10 +4,11 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bmo_testbed_cli::placement::runners::{rest, resting};
+use bmo_testbed_cli::placement::runners::{REST_DIR, note_start, rest, rest_late, resting};
+use bmo_testbed_core::queue::now_ms;
 
-use super::git;
 use super::runners_stand::{HOLDS, UNRUN_WHY, Ways, stand};
+use super::{git, writing_hook};
 
 // "once refused, the next run asks the API nothing and runs on this computer"
 #[test]
@@ -198,4 +199,79 @@ fn a_declared_tool_counts_as_held_and_an_unlisted_package_does_not() {
   std::fs::write(stand.work.join("testbed.toml"), declared("\"mold\"")).unwrap();
   stand.listen_again();
   assert_eq!(stand.run(|| stand.told()), (Some(0), 0));
+}
+
+// A run sent before now and one sent after, whatever the clock's millisecond.
+fn late(root: &Path, sent_from_now_ms: i64) -> bool {
+  rest_late(root, &writing_hook(root), now_ms() + sent_from_now_ms, "late")
+}
+
+fn events(root: &Path) -> String {
+  std::fs::read_to_string(root.join("events")).unwrap_or_default()
+}
+
+#[test]
+fn a_late_run_rests_nothing_where_another_started_since_it_was_sent() {
+  let dir = tempfile::tempdir().unwrap();
+
+  note_start(dir.path());
+
+  assert!(!late(dir.path(), -1000));
+  assert!(resting(dir.path()).is_empty());
+  assert_eq!(events(dir.path()), "");
+}
+
+#[test]
+fn late_starts_in_a_row_rest_longer_up_to_ten_minutes_and_a_start_begins_anew() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path();
+  let rests_for = |seconds: u64| {
+    let from = ms_from_now(Duration::from_secs(seconds));
+
+    assert!(late(root, 1000));
+
+    let until = resting(root).remove(0).until;
+
+    assert!((from..=ms_from_now(Duration::from_secs(seconds))).contains(&until), "{seconds}");
+    // One standing already is neither begun again nor counted.
+    assert!(!late(root, 1000));
+    std::fs::remove_dir_all(root.join(REST_DIR)).unwrap();
+  };
+
+  for seconds in [60, 120, 240, 480, 600, 600] {
+    rests_for(seconds);
+  }
+
+  note_start(root);
+  rests_for(60);
+  assert_eq!(events(root), "runners-resting\n".repeat(7));
+}
+
+#[test]
+fn a_start_lifts_the_rest_of_a_late_run_and_no_other() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path();
+
+  assert!(late(root, 1000));
+  note_start(root);
+  assert!(resting(root).is_empty());
+
+  rest(root, &writing_hook(root), None, "refused", Duration::from_secs(600));
+  note_start(root);
+  assert_eq!(resting(root).len(), 1);
+}
+
+#[test]
+fn a_refusal_replaces_the_rest_of_a_late_run_and_is_told() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path();
+
+  assert!(late(root, 1000));
+  rest(root, &writing_hook(root), None, "refused", Duration::from_secs(600));
+
+  let rests = resting(root);
+
+  assert_eq!((rests.len(), rests[0].why.as_str()), (1, "refused"));
+  assert!(rests[0].until > ms_from_now(Duration::from_secs(500)));
+  assert_eq!(events(root), "runners-resting\n".repeat(2));
 }

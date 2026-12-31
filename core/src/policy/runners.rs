@@ -47,6 +47,8 @@ pub struct SendNumbers {
   pub lead_seconds: u64,
   /// How long the runners rest after GitHub refused or a push failed.
   pub rest_seconds: u64,
+  /// How long the runners rest after the first late start with none started beside it.
+  pub slow_rest_seconds: u64,
   /// How long a repository rests after a runner lacked a program it needs.
   pub unfit_rest_seconds: u64,
   /// How long a build of the runners' binary is waited for, and left to run before another is started.

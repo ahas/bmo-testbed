@@ -36,8 +36,8 @@ use super::plan::{
 use super::{
   BINARY_ASSET, Cleared, Fault, Github, Mark, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools,
   Pushed, Rest, Run, Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, failed_build,
-  from_now, git_line, held_commit, kept, released, rest, rest_of, resting, set_aside, snapshot,
-  snapshot_laid, start, tag_of, url,
+  from_now, git_line, held_commit, kept, note_start, released, rest, rest_late, rest_of, resting,
+  set_aside, snapshot, snapshot_laid, start, tag_of, url,
 };
 use crate::placement::{BENCH_BRANCH, LetGo, Raced, RunnerSettings, standing, words_there};
 use crate::runner::{JobResult, redacted};
@@ -135,6 +135,8 @@ struct Told<'a> {
   quiet: bool,
   begun: Cell<bool>,
   passed: Cell<bool>,
+  // Whether the send just followed was given up for starting too late.
+  late: Cell<bool>,
 }
 
 impl<'a> Told<'a> {
@@ -145,6 +147,7 @@ impl<'a> Told<'a> {
       quiet,
       begun: Cell::new(false),
       passed: Cell::new(false),
+      late: Cell::new(false),
     }
   }
 
@@ -187,13 +190,6 @@ struct Beside<'a> {
   pause: Duration,
   note: &'a (dyn Fn(PlaceReason) + Sync),
   told: Told<'a>,
-}
-
-// Waits out a rest ending at `until_ms`, or until the run is settled.
-fn rest_until(until_ms: i64, pause: Duration, race: &Race) {
-  while race.side().is_none() && now_ms() < until_ms {
-    std::thread::sleep(pause);
-  }
 }
 
 // Why the runners took a run that is not theirs to take.
@@ -398,7 +394,7 @@ impl RunnerPlacement {
           return Raced::Stayed;
         }
 
-        rest_until(rest.until, beside.pause, race);
+        self.rest_until(rest.until, beside.pause, race);
         continue;
       }
 
@@ -438,10 +434,12 @@ impl RunnerPlacement {
           beside.told.sent();
 
           let went = self.followed(at, ask, race, runtime, &github, &sent, &beside.told);
+          let late = beside.told.late.take();
 
           if went == Raced::Stayed && race.side().is_none() {
-            // A rest it began is waited out; a run called off, which rests nothing, is not sent again.
-            if outlasts_rests && rest_of(&self.data_root, Some(&sent.slug)).is_some() {
+            // A rest it began is waited out and a late start is sent again; a run called off, which rests
+            // nothing, is not.
+            if outlasts_rests && (late || rest_of(&self.data_root, Some(&sent.slug)).is_some()) {
               continue;
             }
 
@@ -460,6 +458,17 @@ impl RunnerPlacement {
     }
 
     Raced::Stayed
+  }
+
+  // Waits out a rest ending at `until_ms`, until the run is settled or a start lifts the rest.
+  fn rest_until(&self, until_ms: i64, pause: Duration, race: &Race) {
+    let stands = || resting(&self.data_root).iter().any(|rest| rest.until == until_ms);
+    // One that could not be written stands nowhere and is waited out whole.
+    let marked = stands();
+
+    while race.side().is_none() && now_ms() < until_ms && (!marked || stands()) {
+      std::thread::sleep(pause);
+    }
   }
 
   // What a send that did not go leaves the thread to do: whether it looks again.
@@ -508,7 +517,7 @@ impl RunnerPlacement {
           return false;
         };
 
-        rest_until(until, beside.pause, beside.race);
+        self.rest_until(until, beside.pause, beside.race);
       }
     }
 
@@ -1211,6 +1220,7 @@ impl RunnerPlacement {
     told: &Told<'_>,
   ) -> Option<Run> {
     let began = Instant::now();
+    let sent_ms = now_ms();
     let mut found = None;
 
     loop {
@@ -1224,6 +1234,7 @@ impl RunnerPlacement {
           found = run.as_ref().map(|run| run.id);
 
           if at_command && let Some(run) = run {
+            note_start(&self.data_root);
             return Some(run);
           }
 
@@ -1260,17 +1271,26 @@ impl RunnerPlacement {
       }
 
       if began.elapsed() >= self.start_limit {
-        let seconds = self.start_limit.as_secs().to_string();
-        let why = fill_marks(&RUNNERS.words.slow_start, &[("seconds", &seconds)]);
-
-        self.rest(None, &why, RUNNERS.send.rest_seconds);
-        told.unsendable(&why);
+        self.late(sent_ms, told);
         self.called_off(runtime, github, sent, found);
         return None;
       }
 
       std::thread::sleep(self.look);
     }
+  }
+
+  // A run sent at `sent_ms` whose jobs did not start in time: the runners rest where none has started since.
+  fn late(&self, sent_ms: i64, told: &Told<'_>) {
+    let seconds = self.start_limit.as_secs().to_string();
+    let why = fill_marks(&RUNNERS.words.slow_start, &[("seconds", &seconds)]);
+
+    if !rest_late(&self.data_root, &self.hook, sent_ms, &why) && !told.quiet {
+      eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &why)]));
+    }
+
+    told.late.set(true);
+    told.unsendable(&why);
   }
 
   // Why a run failed, `what` saying how: the failed step of the job named, else of its first failed job, with

@@ -45,6 +45,9 @@ start_seconds = 300
 # place is looked at too.
 lead_seconds = 90
 rest_seconds = 600
+# The first rest after a run whose jobs did not start while none sent since did; doubled for each such
+# start in a row, up to `rest_seconds`.
+slow_rest_seconds = 60
 unfit_rest_seconds = 86400
 binary_seconds = 2700
 release_look_seconds = 60

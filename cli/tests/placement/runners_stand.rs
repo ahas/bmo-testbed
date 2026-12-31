@@ -62,6 +62,8 @@ pub(crate) enum Ways {
   Running,
   /// Every job reaches its command, but not before it has been asked this often.
   Late(usize),
+  /// The first run's jobs reach their command only once it is cancelled, so never in time; the next one's do.
+  LateOnce,
 }
 
 /// The list a runner brings where the plan asks for one.
@@ -138,7 +140,7 @@ async fn runs(
   // A cancelled run ends.
   let going = hub.cancelled.load(Ordering::SeqCst) == 0;
   let late = matches!(hub.ways, Ways::Late(looks) if hub.looked.load(Ordering::SeqCst) < looks);
-  let status = if going && (late || matches!(hub.ways, Ways::Preparing | Ways::Running)) {
+  let status = if going && (late || matches!(hub.ways, Ways::Preparing | Ways::Running | Ways::LateOnce)) {
     "in_progress"
   } else {
     "completed"
@@ -194,7 +196,8 @@ async fn jobs(State(hub): State<Arc<Hub>>) -> Response {
   let broken = matches!(hub.ways, Ways::Broken | Ways::Unlogged | Ways::CalledOff);
   let looked = hub.looked.fetch_add(1, Ordering::SeqCst);
   let late = matches!(hub.ways, Ways::Late(looks) if looked < looks);
-  let step = if broken || late || hub.ways == Ways::Preparing {
+  let stuck = hub.ways == Ways::LateOnce && hub.cancelled.load(Ordering::SeqCst) == 0;
+  let step = if broken || late || stuck || hub.ways == Ways::Preparing {
     hub.tell();
     "queued"
   } else {

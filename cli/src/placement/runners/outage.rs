@@ -1,6 +1,7 @@
-//! The runners' rest (docs/boundary.md, 「GitHub Actions' runners」): after GitHub refused, a push failed or a
-//! runner proved unfit, no run is sent for a while and each goes on as with no runners at all. One mark a
-//! scope under the data root, told once as it begins.
+//! The runners' rest (docs/boundary.md, 「GitHub Actions' runners」): after GitHub refused, a push failed, a
+//! runner proved unfit or runs stopped starting, no run is sent for a while and each goes on as with no
+//! runners at all. One mark a scope under the data root, told once as it begins; beside them one record of the
+//! machine's recent starts, which tells a late run from runners that start none.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -18,6 +19,12 @@ use super::{Slug, alone};
 
 /// The directory under the data root the rests stand in.
 pub const REST_DIR: &str = "testbed/runners-rest";
+
+// The record of recent starts, outside `REST_DIR`, whose every file is a mark.
+const STARTS: &str = "testbed/runners-starts.json";
+
+// Held over the marks and the record alike.
+const LOCK: &str = "runners-rest";
 
 const EVENT: &str = "runners-resting";
 
@@ -65,23 +72,48 @@ pub fn rest_of(data_root: &Path, repository: Option<&Slug>) -> Option<Rest> {
     .find(|rest| rest.repository.is_none() || rest.repository == name)
 }
 
-/// The runners, or one repository on them, rested for `time`: told where no rest of that scope stood.
+/// The runners, or one repository on them, rested for `time`: told where no rest of that scope stood, or the
+/// one standing was a late start's, which any other reason replaces.
 pub fn rest(data_root: &Path, hook: &Hook, repository: Option<&Slug>, why: &str, time: Duration) {
-  let dir = data_root.join(REST_DIR);
   let name = repository.map(ToString::to_string);
-  let file = dir.join(name.as_deref().map_or_else(|| ALL.to_owned(), |name| name.replace('/', "_")));
   let rest = Rest {
     repository: name,
     why: why.to_owned(),
-    until: now_ms().saturating_add(i64::try_from(time.as_millis()).unwrap_or(i64::MAX)),
+    until: after(time),
   };
 
   // Read and written under one lock, so of those beginning it at once one alone tells.
-  if !begun(data_root, &dir, &file, &rest).unwrap_or(false) {
-    return;
+  if begun(data_root, &rest).unwrap_or(false) {
+    tell(hook, &rest);
   }
+}
 
-  let summary = fill_marks(&RUNNERS.words.rested, &[("until", &rest.ends()), ("why", why)]);
+/// Every runner rested for a run sent at `sent_ms` whose jobs did not start in time, unless another has
+/// started since or a rest of them all stands: whether it began one.
+pub fn rest_late(data_root: &Path, hook: &Hook, sent_ms: i64, why: &str) -> bool {
+  match late_begun(data_root, sent_ms, why) {
+    Ok(Some(rest)) => {
+      tell(hook, &rest);
+      true
+    }
+    Ok(None) => false,
+    Err(error) => {
+      unwritten(&data_root.join(STARTS), &error);
+      false
+    }
+  }
+}
+
+/// A run's jobs reached their command: the late starts counted so far are forgotten and the rest they began
+/// lifted.
+pub fn note_start(data_root: &Path) {
+  if let Err(error) = started(data_root) {
+    unwritten(&data_root.join(STARTS), &error);
+  }
+}
+
+fn tell(hook: &Hook, rest: &Rest) {
+  let summary = fill_marks(&RUNNERS.words.rested, &[("until", &rest.ends()), ("why", &rest.why)]);
 
   eprintln!("{summary}");
   hook.send(&Event {
@@ -114,19 +146,118 @@ pub(super) fn kept(data_root: &Path, why: &str, record: &str) -> String {
   }
 }
 
-fn read(file: &PathBuf) -> Option<Rest> {
+fn unwritten(path: &Path, error: &std::io::Error) {
+  let path = path.display().to_string();
+  let error = error.to_string();
+
+  eprintln!("{}", fill_marks(&RUNNERS.words.unwritten, &[("path", &path), ("why", &error)]));
+}
+
+fn after(time: Duration) -> i64 {
+  now_ms().saturating_add(i64::try_from(time.as_millis()).unwrap_or(i64::MAX))
+}
+
+// What the machine's processes share about recent starts.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Starts {
+  /// When a run last started, in milliseconds.
+  started: i64,
+  /// The late starts in a row since that each began a rest.
+  late: u32,
+  /// When the last of those rests ends.
+  rest_until: Option<i64>,
+}
+
+impl Starts {
+  // None read is a record of nothing.
+  fn read(data_root: &Path) -> Self {
+    std::fs::read_to_string(data_root.join(STARTS))
+      .ok()
+      .and_then(|text| serde_json::from_str(&text).ok())
+      .unwrap_or_default()
+  }
+}
+
+fn mark(data_root: &Path, repository: Option<&str>) -> PathBuf {
+  let name = repository.map_or_else(|| ALL.to_owned(), |name| name.replace('/', "_"));
+
+  data_root.join(REST_DIR).join(name)
+}
+
+fn read(file: &Path) -> Option<Rest> {
   serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
 }
 
-fn begun(data_root: &Path, dir: &Path, file: &PathBuf, rest: &Rest) -> std::io::Result<bool> {
-  let _alone = alone(data_root, "runners-rest")?;
+fn standing(file: &Path) -> Option<Rest> {
+  read(file).filter(|rest| rest.until > now_ms())
+}
 
-  if read(file).is_some_and(|standing| standing.until > now_ms()) {
+fn keep(file: &Path, value: &impl Serialize) -> std::io::Result<()> {
+  if let Some(dir) = file.parent() {
+    std::fs::create_dir_all(dir)?;
+  }
+
+  std::fs::write(file, serde_json::to_string(value).map_err(std::io::Error::other)?)
+}
+
+fn begun(data_root: &Path, rest: &Rest) -> std::io::Result<bool> {
+  let _alone = alone(data_root, LOCK)?;
+  let file = mark(data_root, rest.repository.as_deref());
+  let kept = standing(&file).is_some_and(|standing| {
+    rest.repository.is_some() || Starts::read(data_root).rest_until != Some(standing.until)
+  });
+
+  if kept {
     return Ok(false);
   }
 
-  std::fs::create_dir_all(dir)?;
-  std::fs::write(file, serde_json::to_string(rest).map_err(std::io::Error::other)?)?;
+  keep(&file, rest)?;
 
   Ok(true)
+}
+
+fn late_begun(data_root: &Path, sent_ms: i64, why: &str) -> std::io::Result<Option<Rest>> {
+  let _alone = alone(data_root, LOCK)?;
+  let file = mark(data_root, None);
+  let mut starts = Starts::read(data_root);
+
+  if starts.started >= sent_ms || standing(&file).is_some() {
+    return Ok(None);
+  }
+
+  let numbers = &RUNNERS.send;
+  let seconds = numbers
+    .slow_rest_seconds
+    .saturating_mul(2_u64.saturating_pow(starts.late))
+    .min(numbers.rest_seconds);
+  let rest = Rest {
+    repository: None,
+    why: why.to_owned(),
+    until: after(Duration::from_secs(seconds)),
+  };
+
+  keep(&file, &rest)?;
+  starts.late = starts.late.saturating_add(1);
+  starts.rest_until = Some(rest.until);
+  keep(&data_root.join(STARTS), &starts)?;
+
+  Ok(Some(rest))
+}
+
+fn started(data_root: &Path) -> std::io::Result<()> {
+  let _alone = alone(data_root, LOCK)?;
+  let file = mark(data_root, None);
+  let late_until = Starts::read(data_root).rest_until;
+
+  if standing(&file).is_some_and(|rest| Some(rest.until) == late_until) {
+    std::fs::remove_file(&file)?;
+  }
+
+  let starts = Starts {
+    started: now_ms(),
+    ..Starts::default()
+  };
+
+  keep(&data_root.join(STARTS), &starts)
 }

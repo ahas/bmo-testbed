@@ -21,7 +21,7 @@ pub use clean::{Cleared, Screen};
 pub use github::{Artifact, Fault, Github, Job, Run, Slug, Step};
 pub use left::{PUSHED_DIR, Pushed};
 use outage::kept;
-pub use outage::{REST_DIR, Rest, rest, rest_of, resting};
+pub use outage::{REST_DIR, Rest, note_start, rest, rest_late, rest_of, resting};
 pub use plan::{
   Baseline, Content, Tree, mean_seconds, names_a_path, needed_programs, placed_trees, shares, splits,
   trees, with_shared,

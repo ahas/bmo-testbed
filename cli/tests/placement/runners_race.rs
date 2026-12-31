@@ -7,11 +7,12 @@ use std::time::Duration;
 
 use bmo_testbed_cli::placement::LastResort;
 use bmo_testbed_cli::placement::runners::{
-  CommitAsk, PUSHED_DIR, Pushed, RunnerPlacement, RunnersStep, Seats, Slug, needed_programs, rest, resting,
-  trees,
+  CommitAsk, PUSHED_DIR, Pushed, REST_DIR, RunnerPlacement, RunnersStep, Seats, Slug, needed_programs,
+  note_start, rest, rest_late, resting, trees,
 };
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::runners::RUNNERS;
+use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::turn::{PlaceReason, Race, read_lane, read_turn_times};
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 use bmo_testbed_core::verb::BINARY;
@@ -550,4 +551,112 @@ fn a_run_that_rests_the_runners_says_what_rested_them() {
   assert_eq!(said.len(), 1, "{said:?}");
   assert!(said[0].starts_with(&fill_marks(&RUNNERS.words.off, &[("why", "")])), "{said:?}");
   assert!(said[0].contains("403"), "{said:?}");
+}
+
+// The stand's placement, its runners giving a run up a second after sending it.
+fn hasty(stand: &Stand, order: Vec<Ordered>, last_resort: LastResort) -> PlacedMachines {
+  let mut placement = stand.placed(order, last_resort);
+
+  placement.runners = Some(RunnerPlacement {
+    start_limit: Duration::from_secs(1),
+    ..stand.runners()
+  });
+  placement
+}
+
+fn called_off(stand: &Stand) {
+  let cancelled = || stand.hub.cancelled.load(Ordering::SeqCst) == 1;
+
+  until("the late run is called off", cancelled, Duration::from_secs(60));
+}
+
+#[test]
+fn a_late_run_beside_one_that_started_goes_on_alone_and_rests_nothing() {
+  let stand = stand(Ways::Preparing);
+  let placement = hasty(&stand, vec![Ordered::Here, Ordered::Runners], LastResort::Local);
+  let free = || {
+    stand.told();
+    note_start(&stand.root);
+    called_off(&stand);
+  };
+
+  assert_eq!(stand.run_over(&placement, WORDS, free), (None, 1));
+  assert!(resting(&stand.root).is_empty());
+}
+
+#[test]
+fn a_late_run_with_none_started_beside_it_rests_the_runners_briefly() {
+  let stand = stand(Ways::Preparing);
+  let placement = hasty(&stand, vec![Ordered::Here, Ordered::Runners], LastResort::Local);
+  let free = || {
+    stand.told();
+    until("the runners rest", || !resting(&stand.root).is_empty(), Duration::from_secs(60));
+  };
+
+  assert_eq!(stand.run_over(&placement, WORDS, free), (None, 1));
+
+  let rests = resting(&stand.root);
+
+  assert_eq!((rests.len(), rests[0].repository.as_deref()), (1, None));
+  assert!(rests[0].until <= now_ms() + 60_000);
+}
+
+#[test]
+fn a_run_that_reached_its_command_is_kept_as_a_start() {
+  let stand = stand(Ways::Ends(0));
+  let before = now_ms();
+
+  assert_eq!(stand.run(|| stand.told()), (Some(0), 0));
+  assert!(!rest_late(&stand.root, &stand.runners().hook, before, "late"));
+}
+
+#[test]
+fn a_waiting_run_late_beside_one_that_started_is_sent_again() {
+  let stand = stand(Ways::LateOnce);
+  let placement = hasty(&stand, vec![Ordered::Runners], LastResort::Wait);
+  let free = || {
+    stand.told();
+    note_start(&stand.root);
+    called_off(&stand);
+  };
+
+  assert_eq!(stand.run_over(&placement, WORDS, free), (Some(0), 0));
+  assert!(resting(&stand.root).is_empty());
+  assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_start_ends_a_waiting_run_s_wait_for_the_rest_of_a_late_one() {
+  let stand = stand(Ways::Ends(5));
+  let hook = writing_hook(&stand.root);
+
+  // Ten minutes, longer than the stand waits to be asked about a run.
+  for _ in 0..5 {
+    let _ = std::fs::remove_dir_all(stand.root.join(REST_DIR));
+    assert!(rest_late(&stand.root, &hook, now_ms() + 1000, "late"));
+  }
+
+  let mut env = data_env(&stand.root);
+
+  env.insert(
+    "BMO_TESTBED_LOCK".to_owned(),
+    stand.root.join("testbed.lock").to_string_lossy().into_owned(),
+  );
+
+  let free = || {
+    let resting = || {
+      let waiting = read_lane(&env, Lane::Wide).waiting;
+
+      waiting
+        .iter()
+        .flat_map(|entry| &entry.places)
+        .any(|at| matches!(at.why, PlaceReason::Resting { .. }))
+    };
+
+    until("the run waits out the rest", resting, Duration::from_secs(60));
+    note_start(&stand.root);
+    stand.told();
+  };
+
+  assert_eq!(off(&stand, LastResort::Wait, free), (Some(5), 0));
 }

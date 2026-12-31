@@ -2044,7 +2044,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **Where no place takes such a run, `last_resort` says what becomes of it.** `local`: once every place has
   answered and none is worth waiting for, it runs here; a place only full or loaded, a bench in use among them,
   is worth waiting for, and so is a runners' seat. `wait`: it waits on, and looks at the runners again once a
-  rest of theirs ends; where no place will ever take it, each lacking a program or not sent the run, or each
+  rest of theirs ends or after a run of its own there was late; where no place will ever take it, each lacking a program or not sent the run, or each
   has lost it once, it says so and ends not run, code 75. Under either, a run whose harness is gone while it
   waits ends so too. A set walking `combined_order` waits on under `wait` the same way.
 - **What says how long is the turns kept on the asking machine** (`docs/testbed.md`, 「The result」): of every run
@@ -2233,8 +2233,13 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   none. Each push is recorded under the data root's `testbed/runners-pushed/`, held by its run's process until
   its artifacts are gone; `prune --placed` sees to the records no process holds, removing an ended run's
   artifacts, cancelling a run still going for the next prune to clear, and dropping a record a day old. After GitHub
-  refused (403, 429) or was not reached, a push failed or the jobs did not start in five minutes, the runners
-  rest ten minutes; a repository whose runner lacks a program it needs, among them one a job's `unfound` names that
+  refused (403, 429) or was not reached or a push failed, the runners
+  rest ten minutes. **A run whose jobs have not all reached their command in five minutes is late:** it is called
+  off and goes on alone, to its next place or, waiting under `wait`, to the runners again. The runners rest for
+  it only where no run of this machine has started since it was sent: one minute, doubled with each such rest
+  in a row up to ten. A start, a run whose jobs all reached their command, lifts such a rest and begins the
+  count anew; any other reason to rest every repository replaces it. The last start and that count are kept in
+  the data root's `testbed/runners-starts.json`. A repository whose runner lacks a program it needs, among them one a job's `unfound` names that
   this machine's `PATH` holds or whose job's `unfound_libraries` names one this machine's loader cache lists, rests a day, the run going again from its beginning without the runners, and one whose runner
   could not run a job, or whose run ended without being cancelled before its jobs' commands or without a job's
   result, ten minutes. A
