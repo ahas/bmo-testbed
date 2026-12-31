@@ -635,7 +635,11 @@ impl Supervisor {
     slot.on_started.push(reply);
     slot.state.result = "success".to_owned();
 
-    let first = if service.start_conditions.is_empty() { first_of_start(service) } else { Phase::Condition(0) };
+    let first = if service.start_conditions.is_empty() {
+      first_of_start(service)
+    } else {
+      Phase::Condition(0)
+    };
 
     self.spawn_phase(name, first);
   }
