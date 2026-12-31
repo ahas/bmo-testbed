@@ -13,7 +13,7 @@ use bmo_testbed_core::answer::{Cut, cap_items};
 use bmo_testbed_core::declaration::{QuickCheck, Repository, root_of};
 use bmo_testbed_core::logs::{logs_dir, prune_logs};
 use bmo_testbed_core::placement::{
-  PLACED_HERE, PLACED_VARIABLE, PlaceAsk, SetAsk, kept_by_caller, runs_here,
+  PLACED_HERE, PLACED_VARIABLE, PlaceAsk, Placement, SetAsk, kept_by_caller, runs_here,
 };
 use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -22,7 +22,7 @@ use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, StaysKind, process_env, stands_next};
+use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, StaysKind, process_env, stands_next};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_core::witness::{
   LongSeen, Marked, RunBegun, RunEnded, RunVerdict, RunWitness, StepSeen, TELL_VARIABLE, marker_line,
@@ -32,7 +32,7 @@ use bmo_testbed_suite::built;
 use bmo_testbed_suite::check::{
   CheckAsk, CheckPlan, DATABASE_VARIABLE, PassedGround, SetAsking, SetMember, Step, StepTime, default_log,
   default_set_log, default_since, passed_ground, plan, plan_over, run_check_saying, run_set, run_standing,
-  run_step, run_step_apart,
+  run_step_apart, run_step_under,
 };
 use bmo_testbed_suite::consumers::Changed;
 use bmo_testbed_suite::crates::missing_programs;
@@ -985,7 +985,9 @@ fn set_here(
   let placeable = !runs_here(env);
   let place = placeable.then(|| set_placement_of(env, &roots));
   let moves = place.as_ref().is_some_and(|place| place.moves_set());
-  let hands = step_hands(placeable, moves, place.is_some_and(|place| place.sends_every_step()));
+  let kept = stays_of(env, place.as_deref(), || set_placement_of(env, &roots));
+  let every_step = place.is_some_and(|place| place.sends_every_step());
+  let hands = step_hands(placeable, moves, every_step, kept);
   let checked = run_set(
     &members,
     &log,
@@ -1048,13 +1050,33 @@ fn set_here(
   code
 }
 
+// Why the steps a check runs in this process stay on a machine the order leaves out: `place` is where the run
+// may be placed. It is none where the run is here already, and `placement` is read only where the caller's own
+// variable kept it.
+fn stays_of(
+  env: &Env,
+  place: Option<&dyn Placement>,
+  placement: impl FnOnce() -> Box<dyn Placement>,
+) -> Option<StaysKind> {
+  match place {
+    None => (kept_by_caller(env) && placement().leaves_here_out()).then_some(StaysKind::Caller),
+    Some(place) => place.leaves_here_out().then_some(if place.moves() {
+      StaysKind::NoPlace
+    } else {
+      StaysKind::LocalNeed
+    }),
+  }
+}
+
 // One step of a change check: where the run may be placed, and its heavy steps may move or this machine lacks a
 // program of the step, as the `step` verb of this binary, which takes one that waits for a lane's turn to the
-// machine that has it; otherwise in this process. `every_step` sends those naming no lane too.
+// machine that has it; otherwise in this process, staying for `kept`. `every_step` sends those naming no lane
+// too.
 fn step_hands(
   placeable: bool,
   moves: bool,
   every_step: bool,
+  kept: Option<StaysKind>,
 ) -> impl Fn(&Path, &Step, &Stop) -> TimedRun + Sync {
   let testbed = placeable.then(running_testbed);
 
@@ -1062,7 +1084,8 @@ fn step_hands(
     Some(testbed) if moves || !missing_programs(&step.step.programs).is_empty() => {
       run_step_apart(testbed, root, step, every_step, stop)
     }
-    _ => run_step(root, step, stop),
+    // A race of each step's own: the first seat had settles it.
+    _ => run_step_under(root, step, stop, &kept.map_or_else(Race::default, Race::kept)),
   }
 }
 
@@ -1190,7 +1213,9 @@ fn change(
   let placeable = !runs_here(&env);
   let place = placeable.then(|| placement_of(&env, &repo.root));
   let moves = place.as_ref().is_some_and(|place| place.moves());
-  let hands = step_hands(placeable, moves, place.is_some_and(|place| place.sends_every_step()));
+  let kept = stays_of(&env, place.as_deref(), || placement_of(&env, &repo.root));
+  let every_step = place.is_some_and(|place| place.sends_every_step());
+  let hands = step_hands(placeable, moves, every_step, kept);
   let checked = run_check_saying(
     &repo.root,
     &plan,

@@ -291,8 +291,8 @@ fn checked_in_turn(
   notices: Vec<String>,
 ) -> Result<ConsumersChecked, String> {
   match machine_waited_on(ask) {
-    Some(machine) => checked_on_both(&machine, ask, select, names, notices),
-    None => checked_here(ask, select, names, notices, &Race::default()),
+    Ok(machine) => checked_on_both(&machine, ask, select, names, notices),
+    Err(kept) => checked_here(ask, select, names, notices, &kept.map_or_else(Race::default, Race::kept)),
   }
 }
 

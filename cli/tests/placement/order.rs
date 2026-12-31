@@ -1244,26 +1244,41 @@ fn what_runs_on_a_left_out_machine_is_among_what_status_lists_as_staying() {
   let repo = dir.join("repo");
   // Ends by itself where a failed assertion leaves the file unwritten.
   let wait = "for _ in $(seq 2400); do [ -e go ] && exit 0; sleep 0.05; done; exit 1";
-  let cases: [(&str, &[&str], Option<&str>); 3] = [
+  // A test file that waits as `wait` does.
+  let test_file = "import { existsSync } from \"node:fs\";\nimport { test } from \"bun:test\";\n\n\
+                   test(\"held\", () => {\n  for (let left = 2400; left > 0 && !existsSync(\"go\"); left -= 1) \
+                   Bun.sleepSync(50);\n}, 120000);\n";
+  // The file a check's case changes, so that its one waiting step is planned.
+  let cases: [(&str, &[&str], Option<&str>, Option<&str>); 5] = [
     (
       "absolutePath",
       &["step", "--name", "held", "--dir", ".", "--", "sh", "-c", wait, "x", "/etc/hosts"],
+      None,
       None,
     ),
     (
       "caller",
       &["run", "--adapter", "plain", "--", "sh", "-c", wait],
       Some("BMO_TESTBED_PLACED"),
+      None,
     ),
     (
       "localNeed",
       &["run", "--adapter", "plain", "--", "sh", "-c", wait],
       Some("SAMPLE_LOCAL"),
+      None,
     ),
+    ("caller", &["check"], Some("BMO_TESTBED_PLACED"), Some("wait.test.ts")),
+    ("localNeed", &["check"], Some("SAMPLE_LOCAL"), Some("held.txt")),
   ];
 
   leaving_here_out(&dir);
-  checkout(&repo, "testbed = 0\n\n[runner]\nlocal_variables = [\"SAMPLE_LOCAL\"]\n");
+  let declared = format!(
+    "testbed = 0\n\n[runner]\nlocal_variables = [\"SAMPLE_LOCAL\"]\n\n[test]\nlanguages = [\"bun\"]\n\n\
+     [[check.step]]\nid = \"held\"\ncommand = '{wait}'\nlane = \"wide\"\nwhen = [\"held.txt\"]\n"
+  );
+
+  checkout(&repo, &declared);
 
   let status = || {
     let done = ran(
@@ -1275,8 +1290,15 @@ fn what_runs_on_a_left_out_machine_is_among_what_status_lists_as_staying() {
     serde_json::from_str::<serde_json::Value>(&done.out).unwrap()
   };
 
-  for (kind, args, variable) in cases {
-    let _ = std::fs::remove_file(repo.join("go"));
+  for (kind, args, variable, changed) in cases {
+    for file in ["go", "wait.test.ts", "held.txt"] {
+      let _ = std::fs::remove_file(repo.join(file));
+    }
+
+    if let Some(changed) = changed {
+      std::fs::write(repo.join(changed), test_file).unwrap();
+    }
+
     let mut command = testbed(&repo, &dir, args);
 
     command.env("HOME", &dir).env_remove("BMO_TESTBED_MACHINE");
@@ -1289,6 +1311,14 @@ fn what_runs_on_a_left_out_machine_is_among_what_status_lists_as_staying() {
     let holder = || status()["queues"]["items"][0]["holder"]["staysHere"].clone();
 
     until(kind, || holder() == kind, PATIENCE);
+
+    // A check's holder is its waiting step, not one of its quick checks passing through.
+    if let Some(changed) = changed {
+      let command = status()["queues"]["items"][0]["holder"]["command"].to_string();
+      let waiting = changed.strip_suffix(".txt").unwrap_or(changed);
+
+      assert!(command.contains(waiting), "{kind}: {command}");
+    }
 
     let listed = status()["staysHere"].clone();
 
@@ -1304,4 +1334,13 @@ fn what_runs_on_a_left_out_machine_is_among_what_status_lists_as_staying() {
   std::fs::write(&file, text.replace("order = [\"machine-2\"]\nlast_resort = \"wait\"\n", &left_in))
     .unwrap();
   assert_eq!(status()["staysHere"], serde_json::json!([]));
+
+  // A set may still land here by `combined_order`, so a run no place takes is one to list.
+  let lands = format!("{text}combined_order = [\"{}\"]\n", LANES.placed.here);
+
+  std::fs::write(&file, lands).unwrap();
+
+  let listed = status()["staysHere"].clone();
+
+  assert!(listed.as_array().unwrap().iter().any(|one| one == "noPlace"), "{listed}");
 }

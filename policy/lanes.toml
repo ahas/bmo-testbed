@@ -553,7 +553,7 @@ test_console = "test console"
 deploy_step = "a deployment's declared build steps"
 own_steps = "the testbed's own quick checks, and a whole run's setup commands"
 caller = "a run its caller keeps here"
-no_place = "a run no other place takes, last_resort being local"
+no_place = "a run no other place takes"
 
 [status]
 lane = "{lane} ({width} threads):"

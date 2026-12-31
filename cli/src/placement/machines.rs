@@ -237,7 +237,11 @@ impl PlacedMachines {
   /// Whether `order` leaves this machine out (docs/boundary.md, 「Placement」).
   /// What `status` lists as staying on this machine: nothing where the order leaves it in.
   pub fn stays_listed(&self) -> Vec<StaysKind> {
-    let listed = |kind: &StaysKind| *kind != StaysKind::NoPlace || self.last_resort == LastResort::Local;
+    // A set may land here by `combined_order`, and consumers are sent to no runner.
+    let no_place = self.last_resort == LastResort::Local
+      || self.combined_order.contains(&Ordered::Here)
+      || !self.order.iter().any(|ordered| matches!(ordered, Ordered::Placed(_)));
+    let listed = |kind: &StaysKind| *kind != StaysKind::NoPlace || no_place;
 
     if !self.leaves_here_out() {
       return Vec::new();

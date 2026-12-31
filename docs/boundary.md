@@ -353,7 +353,8 @@ bmo-testbed status [--json | --free [--narrow] | --fill [--narrow] [--built <che
     close entries whose check has still to pass) and `waiting` (a list of close entries waiting for their turn),
     each list in the order its closes asked, or null outside a repository.
   - `staysHere`: the kinds of run that stay on this machine where the placement order leaves it out (「Members」,
-    queue entry), `noPlace` only where `last_resort` is `local`; empty where the order leaves this machine in;
+    queue entry), `noPlace` only where `last_resort` is `local`, `combined_order` names this machine or `order` names no
+    placed machine; empty where the order leaves this machine in;
   - `deployLine`: the deployment line, with `holders` (a list of deployment tickets, one for each seat held,
     in the order their tickets stand), `holder` (the first of `holders`, or null where no seat is held)
     and `waiting` (a
@@ -1754,7 +1755,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   checkout, or its shell line does not read), `localNeed` (it needs a file or variable of this machine),
   `ignoredFolder` (started in a folder git ignores), `resultFiles` (a build whose result files must stand
   here), `testConsole`, `deployStep` (a deployment's declared build step), `ownSteps` (the testbed's own quick checks and a whole run's setup commands),
-  `caller` (its caller keeps it here) or `noPlace` (no other place took it and the last resort is here).
+  `caller` (its caller keeps it here) or `noPlace` (no other place can take it, or none took it and it is run here).
 - **Test run:** `id`, `kind` (`suite`, `command` or `check`), `checkout`, `repositoryName` (string or null),
   `commit` (the checkout's `HEAD` as the run began, or null where git could not tell), `whole` (boolean
   or null: true for a suite run of every unit, with no range, no word naming a path and no word for the

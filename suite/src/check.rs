@@ -31,7 +31,7 @@ use bmo_testbed_core::silence::Silence;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{
   BACK_ON_VARIABLE, Env, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE, Race, StaysKind, TurnAsk, process_env,
-  take_turn_until,
+  take_turn_moving,
 };
 use bmo_testbed_core::verb::local_path;
 use bmo_testbed_core::witness::{Progress, RunBegun, RunEnded, RunVerdict, RunWitness, TELL_VARIABLE};
@@ -1916,7 +1916,8 @@ pub fn run_step(root: &Path, step: &Step, stop: &Stop) -> TimedRun {
   run_step_under(root, step, stop, &Race::default())
 }
 
-fn run_step_under(root: &Path, step: &Step, stop: &Stop, race: &Race) -> TimedRun {
+/// The step `run_step` runs, its turn asked under `race`.
+pub fn run_step_under(root: &Path, step: &Step, stop: &Stop, race: &Race) -> TimedRun {
   let mut env = process_env();
 
   // A step handed the turn its caller holds takes it as its own.
@@ -1951,7 +1952,7 @@ fn run_step_under(root: &Path, step: &Step, stop: &Stop, race: &Race) -> TimedRu
     poll: None,
     notice_seconds: None,
   };
-  let turn = take_turn_until(&ask, stop);
+  let turn = take_turn_moving(&ask, stop, race);
 
   if !turn.had() {
     return TimedRun {

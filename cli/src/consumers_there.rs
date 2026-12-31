@@ -6,13 +6,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use bmo_testbed_core::placement::{PlaceAsk, runs_here};
+use bmo_testbed_core::placement::{PlaceAsk, kept_by_caller, runs_here};
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
-use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, PlaceReason, Race, process_env};
+use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, PlaceReason, Race, StaysKind, process_env};
 use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::expansion::mirrored;
@@ -186,20 +186,29 @@ pub(crate) struct NotBuilt {
   pub(crate) why: String,
 }
 
-/// The placed machines the check waits on beside this one; none where it is only this machine's to build.
-pub(crate) fn machine_waited_on(ask: &ConsumerAsk<'_>) -> Option<PlacedMachines> {
+/// The placed machines the check waits on beside this one; where it is only this machine's to build, why it
+/// stays on one the order leaves out.
+pub(crate) fn machine_waited_on(ask: &ConsumerAsk<'_>) -> Result<PlacedMachines, Option<StaysKind>> {
+  let named = || PlacedMachines::named(ask.data_root, ask.env);
+
   if runs_here(ask.env) || ask.env.get(PLACEMENT_VARIABLE).is_some_and(|endpoint| !endpoint.is_empty()) {
-    return None;
+    let kept =
+      kept_by_caller(ask.env) && matches!(named(), Some(Ok(machines)) if machines.leaves_here_out());
+
+    return Err(kept.then_some(StaysKind::Caller));
   }
 
-  match PlacedMachines::named(ask.data_root, ask.env)? {
+  match named().ok_or(None)? {
     // The check is sent only to a machine, never to the runners.
-    Ok(machines) => Some(machines).filter(|machines| {
-      machines.moves() && machines.order.iter().any(|ordered| matches!(ordered, Ordered::Placed(_)))
-    }),
+    Ok(machines)
+      if machines.moves() && machines.order.iter().any(|ordered| matches!(ordered, Ordered::Placed(_))) =>
+    {
+      Ok(machines)
+    }
+    Ok(machines) => Err(machines.leaves_here_out().then_some(StaysKind::NoPlace)),
     Err(why) => {
       eprintln!("{why}");
-      None
+      Err(None)
     }
   }
 }
@@ -359,7 +368,9 @@ pub(crate) fn checked_on_both(
   let (moved, at) = match moved {
     Moved::There(ended, at) => (ended, at),
     Moved::Here => {
-      return here.unwrap_or_else(|| checked_here(ask, select, names, notices, &Race::default()));
+      let race = machines.kept_race(StaysKind::NoPlace);
+
+      return here.unwrap_or_else(|| checked_here(ask, select, names, notices, &race));
     }
     Moved::Nowhere => return Ok(unrun(&std::mem::take(&mut *heard()), names, notices)),
   };
@@ -385,7 +396,7 @@ pub(crate) fn checked_on_both(
     return Ok(unrun(&sent, names, notices));
   }
 
-  checked_here(ask, select, names, notices, &Race::default())
+  checked_here(ask, select, names, notices, &machines.kept_race(StaysKind::NoPlace))
 }
 
 // The check of consumers no place finished and this machine does not take up, with those none of them built.
