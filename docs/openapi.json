@@ -2083,6 +2083,7 @@
     "identity",
     "install",
     "upgrade",
+    "extension",
     "remove",
     "pack",
     "supervise"
