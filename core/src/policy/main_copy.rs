@@ -9,6 +9,7 @@ pub struct MainCopyPolicy {
   pub line_seconds: u64,
   pub rounds: u32,
   pub brought: String,
+  pub brought_known: String,
   pub unmoved: String,
   pub unreadable: String,
   pub line_held: String,

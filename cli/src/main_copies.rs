@@ -19,6 +19,7 @@ use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, stands_next};
 use bmo_testbed_core::verb::data_root;
 use bmo_testbed_deploy::expansion::{Reach, bring_submodules, outside_trees};
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
+use bmo_testbed_suite::setup::{outdated, setup_lines};
 use bmo_testbed_suite::workspace::git_lines;
 
 use crate::check::made_ready;
@@ -46,12 +47,18 @@ struct Brought {
 }
 
 impl Brought {
-  fn say(&self) {
-    if !self.copies.is_empty() {
+  fn say(&self, ask: Ask) {
+    let words = match ask {
+      Ask::Remote => &MAIN_COPY.brought,
+      Ask::Known => &MAIN_COPY.brought_known,
+    };
+
+    // A command that asks no remote speaks only of a copy it moved.
+    if !self.copies.is_empty() && (self.moved > 0 || matches!(ask, Ask::Remote)) {
       eprintln!(
         "{}",
         fill_marks(
-          &MAIN_COPY.brought,
+          words,
           &[
             ("moved", &self.moved.to_string()),
             ("count", &self.copies.len().to_string()),
@@ -115,7 +122,7 @@ impl<'a> MainCopies<'a> {
       return Ok(());
     }
 
-    self.brought(ask)?.say();
+    self.brought(ask)?.say(ask);
 
     if !stands_next(self.env) {
       self.say_behind();
@@ -132,7 +139,7 @@ impl<'a> MainCopies<'a> {
     code_of: impl Fn(&T) -> u8,
     run: &mut dyn FnMut(bool) -> T,
   ) -> Result<T, Vec<String>> {
-    self.set_up_moved()?;
+    self.set_up_read()?;
 
     let before = self.heads();
     let first = run(false);
@@ -158,8 +165,8 @@ impl<'a> MainCopies<'a> {
     eprintln!("{}", fill_marks(&MAIN_COPY.moved_under, &[("repositories", &under.join(", "))]));
 
     let again = self.brought(Ask::Remote).map_err(|why| vec![why]).and_then(|brought| {
-      brought.say();
-      self.set_up_moved()
+      brought.say(Ask::Remote);
+      self.set_up_read()
     });
 
     match again {
@@ -189,13 +196,22 @@ impl<'a> MainCopies<'a> {
     copies.filter(|copy| is_read(&read, self.roots, copy)).map(name_of).collect()
   }
 
-  // A moved copy the checkouts read set up as a checkout is before its check.
-  pub(crate) fn set_up_moved(&self) -> Result<(), Vec<String>> {
+  /// The copies the checkouts read that were moved here, or whose setup another's move left behind, set up as a
+  /// checkout is before its check.
+  pub(crate) fn set_up_read(&self) -> Result<(), Vec<String>> {
     let moved = self.moved.take();
+    let data = data_root();
     let read = OnceCell::new();
 
-    for copy in moved.iter().filter(|copy| is_read(&read, self.roots, copy)) {
-      let repo = Repository::read(&copy.tree).map_err(|refusal| vec![refusal.0])?;
+    for copy in self.copies.borrow().iter() {
+      // The cheap questions first: what the checkouts read takes seconds to tell.
+      let Ok(repo) = Repository::read(&copy.tree) else { continue };
+      let due =
+        moved.iter().any(|one| one.tree == copy.tree) || outdated(&data, &copy.tree, || setup_lines(&repo));
+
+      if !due || setup_lines(&repo).is_empty() || !is_read(&read, self.roots, copy) {
+        continue;
+      }
 
       if let Some(line) = made_ready(&repo, &|line| eprintln!("{line}"))? {
         eprintln!("{}: {line}", repo.name());
@@ -241,7 +257,7 @@ impl<'a> MainCopies<'a> {
       let brought = self.brought(Ask::Remote)?;
 
       if brought.moved > 0 {
-        brought.say();
+        brought.say(Ask::Remote);
       }
 
       let (held, locked) = self.still(&brought.copies)?;

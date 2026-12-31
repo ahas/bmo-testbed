@@ -12,7 +12,7 @@ use bmo_testbed_core::turn::Env;
 use crate::close_bench::{
   home, main_copy, passed, pushed_elsewhere, read, reading_job, reading_job_running,
 };
-use crate::stand::{NO_SERVER, checkout, git, install, ran, testbed, without_server};
+use crate::stand::{NO_SERVER, Ran, checkout, git, install, ran, testbed, without_server};
 
 fn words(given: &[&str]) -> Vec<String> {
   given.iter().map(|one| (*one).to_owned()).collect()
@@ -164,13 +164,22 @@ fn a_set_plans_each_checkout_by_its_own_declaration_and_since_and_names_what_fai
   let alpha = dir.join("work/alpha");
   let beta = dir.join("base/beta");
   let data = dir.join("data");
+  let mark = dir.join("alpha-ran");
   let alpha_base = set_checkout(
     &alpha,
-    "testbed = 0\nname = \"alpha\"\n\n[[check.step]]\nid = \"alpha-step\"\ncommand = \"sh -c 'echo alpha ran'\"\n",
+    &format!(
+      "testbed = 0\nname = \"alpha\"\n\n[[check.step]]\nid = \"alpha-step\"\ncommand = \"sh -c 'touch {}'\"\n",
+      mark.display()
+    ),
   );
+  // Fails only once alpha's step has run, since a failure stops every step still to run.
   let beta_base = set_checkout(
     &beta,
-    "testbed = 0\nname = \"beta\"\n\n[[check.step]]\nid = \"beta-step\"\ncommand = \"sh -c 'exit 4'\"\n",
+    &format!(
+      "testbed = 0\nname = \"beta\"\n\n[[check.step]]\nid = \"beta-step\"\ncommand = \"sh -c 'i=0; while [ ! \
+       -e {} ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done; sleep 0.5; exit 4'\"\n",
+      mark.display()
+    ),
   );
   // Beta's change is read since its branch's first commit, so only the file a later commit changed is changed,
   // where its merge base with main would read two.
@@ -1409,9 +1418,47 @@ fn a_branch_behind_its_main_is_told_as_the_run_starts_and_again_where_it_fails()
 
   assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
   assert!(done.err.contains(started), "{}", done.err);
-  assert!(
-    done.err.trim_end().lines().last().is_some_and(|line| line.contains(ended)),
-    "{}",
-    done.err
-  );
+  let ends_told = |done: &Ran| done.err.trim_end().lines().last().is_some_and(|line| line.contains(ended));
+
+  assert!(ends_told(&done), "{}", done.err);
+
+  let since = git(&at, &["merge-base", "HEAD", "main"]);
+  let mut set = testbed(&at, &home, &["check", "--checkout", &format!(".@{since}")]);
+  let done = ran(set.env("HOME", &home));
+
+  assert_eq!(done.code, 1, "{}\n{}", done.out, done.err);
+  assert!(ends_told(&done), "{}", done.err);
+}
+
+#[test]
+fn a_copy_another_run_moved_is_set_up_again_before_a_run_reads_it() {
+  let (_dir, home) = home();
+  let lib = main_copy(&home, "lib");
+  let setup = |word: &str| {
+    format!("testbed = 0\nname = \"lib\"\n\n[test]\nsetup = [\"echo {word} >> $HOME/setups\"]\n")
+  };
+
+  pushed_declaration(&home, "lib", &setup("one"));
+
+  let (at, _) = reading_job(&home, &["lib"]);
+
+  passed(&ran(&mut checking(&home, &at)));
+  assert_eq!(read(&home.join("setups")), "one\n");
+
+  pushed_declaration(&home, "lib", &setup("two"));
+  git(&home.join("repos/lib"), &["fetch", "-q", "origin"]);
+  git(&lib, &["checkout", "-q", "--detach", "origin/main"]);
+  passed(&ran(&mut checking(&home, &at)));
+  assert_eq!(read(&home.join("setups")), "one\ntwo\n");
+}
+
+// A declaration onto the remote's main of `name` from a clone the base never hears of.
+fn pushed_declaration(home: &Path, name: &str, declaration: &str) {
+  pushed_elsewhere(home, name, declaration);
+
+  let pusher = home.join("pushers").join(name);
+
+  std::fs::write(pusher.join("testbed.toml"), declaration).unwrap();
+  git(&pusher, &["commit", "-q", "-am", "declare"]);
+  git(&pusher, &["push", "-q", "origin", "HEAD:main"]);
 }

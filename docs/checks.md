@@ -731,7 +731,8 @@ deployment's gate and the whole suite never fail on a function already on main.
   brought to their pins. One line says how many moved and how long it took. Any other Cargo command that
   compiles asks no remote and takes the main this machine already knows. A run that has already begun, in a
   bench or inside another run, moves none; a check's steps are told so.
-- **A run in its checkout sets up the moved copies it reads** as a checkout is set up before its check.
+- **A run in its checkout sets up the copies it reads that it moved, and those another's move left behind their
+  setup,** as a checkout is set up before its check. A copy never set up is set up by the run that moves it.
 - **A run in its checkout that failed while a copy it reads moved runs once more,** saying which moved, and the
   second answer is the answer. A run that ended not run is not run again.
 - **A branch behind its own main that reads commits newer than its base is told so,** as the run starts and,

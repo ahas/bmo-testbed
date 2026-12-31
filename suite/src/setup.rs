@@ -107,6 +107,15 @@ struct Mark {
   made: Vec<String>,
 }
 
+/// Whether the checkout was made ready once and its mark no longer holds.
+pub fn outdated(data_root: &Path, root: &Path, lines: impl FnOnce() -> Vec<String>) -> bool {
+  let Some(mark) = read_mark(&kept_files(data_root, root).0) else {
+    return false;
+  };
+
+  !setup_key(root, &lines()).is_ok_and(|key| holds(&mark, &key, root))
+}
+
 /// The checkout made ready: nothing where no setup is declared or its mark matches it; else, holding the
 /// checkout's setup lock, the mark read again, and where it still does not match, every step run in order
 /// through `run`, the working tree read before and after, and the mark written once they all passed and left

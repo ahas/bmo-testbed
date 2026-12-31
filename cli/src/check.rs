@@ -1140,6 +1140,7 @@ fn set_here(
     println!("{}", command_run(code, Some(&log), checked.waited_seconds, seconds, None, Vec::new()));
   }
 
+  mains.say_end(code);
   code
 }
 

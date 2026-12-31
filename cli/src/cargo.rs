@@ -237,7 +237,7 @@ fn cargo_in_place(
       run_cargo_moving(root, words, race, if again { &anew } else { built })
     })
   } else {
-    mains.set_up_moved().map(|()| run_cargo_moving(root, words, race, built))
+    mains.set_up_read().map(|()| run_cargo_moving(root, words, race, built))
   };
 
   ran.unwrap_or_else(|lines| {
