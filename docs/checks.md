@@ -726,11 +726,15 @@ deployment's gate and the whole suite never fail on a function already on main.
 - **A main copy is a work tree of a base checkout that other repositories read by path,** told by the file
   `bmo-main-copy` in its git directory. A work tree without that file is never moved: a job's checkout, a
   borrowed one and a base checkout are not. The copies known are those of the checkouts the registry names.
-- **A change check, `suite` and `cargo test` bring them up to their remote main before they read anything:**
-  every remote is asked at once, and the copies behind are fetched and checked out there, their submodules
-  brought to their pins. One line says how many moved and how long it took. Any other Cargo command that
-  compiles asks no remote and takes the main this machine already knows. A run that has already begun, in a
+- **A check, `suite` and every Cargo command that compiles bring them up before they read anything,** the
+  copies behind checked out there, their submodules brought to their pins. A run that has already begun, in a
   bench or inside another run, moves none; a check's steps are told so.
+- **A close's check and a check of several checkouts bring them to the remote main,** every remote asked at
+  once. Any other run asks no remote and takes the main git on this machine knows, which a merge made here moves
+  as it pushes.
+- **What a checkout reads is learnt only where it matters,** where a copy is busy, was moved or waits for its
+  setup, or a branch may have to be told it is behind; the answer is kept under the data root until a manifest,
+  a lock or the declaration of the checkout or of a tree it reads says otherwise.
 - **A run in its checkout sets up the copies it reads that it moved, and those another's move left behind their
   setup,** as a checkout is set up before its check. A copy never set up is set up by the run that moves it.
 - **A run in its checkout that failed while a copy it reads moved runs once more,** saying which moved, and the

@@ -1303,12 +1303,18 @@ fn checking(home: &Path, at: &Path) -> Command {
   command
 }
 
+// A commit landed on the remote's main as a merge of this machine lands it: git here knows it at once.
+fn landed(home: &Path, name: &str, word: &str) {
+  pushed_elsewhere(home, name, word);
+  git(&home.join("repos").join(name), &["fetch", "-q", "origin"]);
+}
+
 #[test]
-fn an_ordinary_check_reads_the_remote_main_of_a_copy_behind_it_and_tells_its_steps() {
+fn an_ordinary_check_reads_the_main_this_machine_knows_of_a_copy_behind_it_and_tells_its_steps() {
   let (_dir, home) = home();
   let lib = main_copy(&home, "lib");
 
-  pushed_elsewhere(&home, "lib", "remote\n");
+  landed(&home, "lib", "remote\n");
 
   let script = "cat ../lib/word > $HOME/words; printf %s $BMO_TESTBED_MAINS_CURRENT > $HOME/told";
   let (at, _) = reading_job_running(&home, &["lib"], script);
@@ -1318,13 +1324,13 @@ fn an_ordinary_check_reads_the_remote_main_of_a_copy_behind_it_and_tells_its_ste
   assert_eq!(read(&home.join("told")), "1");
 
   // A testbed a check's step starts moves nothing under that check.
-  pushed_elsewhere(&home, "lib", "later\n");
+  landed(&home, "lib", "later\n");
   passed(&ran(checking(&home, &at).env("BMO_TESTBED_MAINS_CURRENT", "1")));
   assert_eq!(read(&lib.join("word")), "remote\n");
 }
 
 #[test]
-fn an_ordinary_check_that_cannot_ask_a_remote_says_so_and_goes_on() {
+fn a_set_of_several_checkouts_that_cannot_ask_a_remote_says_so_and_goes_on() {
   let (_dir, home) = home();
 
   main_copy(&home, "lib");
@@ -1333,12 +1339,75 @@ fn an_ordinary_check_that_cannot_ask_a_remote_says_so_and_goes_on() {
   let gone = home.join("remotes/gone.git");
 
   git(&home.join("repos/lib"), &["remote", "set-url", "origin", &gone.to_string_lossy()]);
+  checkout(&home.join("jobs/a/other"), "testbed = 0\nname = \"other\"\n");
 
-  let done = ran(&mut checking(&home, &at));
+  let mut set = testbed(&at, &home, &["check", "--checkout", ".@HEAD", "--checkout", "../other@HEAD"]);
+  let done = ran(set.env("HOME", &home));
 
   passed(&done);
   assert!(done.err.contains("lib") && done.err.contains("gone.git"), "{}", done.err);
-  assert_eq!(read(&home.join("words")), "before\n");
+}
+
+// A program of `name` standing first on PATH that writes its words down and runs `then`.
+fn stood_in(bin: &Path, name: &str, then: &str) {
+  let at = bin.join(name);
+
+  std::fs::create_dir_all(bin).unwrap();
+  std::fs::write(&at, format!("#!/bin/sh\necho \"{name} $*\" >> \"$HOME/calls\"\n{then}\n")).unwrap();
+  std::fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn an_ordinary_run_asks_no_remote_and_learns_what_it_reads_only_once_where_a_copy_calls_for_it() {
+  let (_dir, home) = home();
+
+  main_copy(&home, "lib");
+
+  let (at, _) = reading_job(&home, &["lib"]);
+
+  std::fs::write(at.join("Cargo.toml"), "[workspace]\n").unwrap();
+
+  let real = Command::new("sh").args(["-c", "command -v git"]).output().unwrap();
+  let real = String::from_utf8(real.stdout).unwrap();
+  let bin = home.join("bin");
+
+  stood_in(&bin, "git", &format!("exec {} \"$@\"", real.trim()));
+  stood_in(&bin, "cargo", "case $1 in metadata) echo '{\"packages\":[]}' ;; esac");
+
+  let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+  let run = || {
+    std::fs::write(home.join("calls"), "").unwrap();
+
+    let mut command = testbed(&at, &home, &["cargo", "test"]);
+
+    command.env("HOME", &home).env("PATH", &path).env_remove("CARGO");
+    passed(&ran(&mut command));
+
+    read(&home.join("calls"))
+  };
+  let asked_remote = |calls: &str| {
+    calls.lines().any(|line| {
+      line.starts_with("git ") && line.split(' ').any(|word| ["ls-remote", "fetch"].contains(&word))
+    })
+  };
+  let learnt = |calls: &str| calls.lines().any(|line| line.starts_with("cargo metadata"));
+  let still = run();
+
+  assert!(!asked_remote(&still) && !learnt(&still), "{still}");
+
+  // The branch falls behind its main while the copy moves past its base, so what it reads is to be told.
+  let app = home.join("repos/app");
+
+  std::fs::write(app.join("more"), "").unwrap();
+  git(&app, &["add", "-A"]);
+  git(&app, &["commit", "-q", "-m", "more"]);
+  landed(&home, "lib", "remote\n");
+
+  let first = run();
+  let second = run();
+
+  assert!(!asked_remote(&first) && !asked_remote(&second), "{first}\n{second}");
+  assert!(learnt(&first) && !learnt(&second), "{first}\n{second}");
 }
 
 #[test]
@@ -1404,6 +1473,7 @@ fn a_branch_behind_its_main_is_told_as_the_run_starts_and_again_where_it_fails()
 
   assert!(dated.success());
   git(&pusher, &["push", "-q", "--force", "origin", "HEAD:main"]);
+  git(&home.join("repos/lib"), &["fetch", "-q", "origin"]);
 
   let started = "app is 1 commit(s) behind main";
   let ended = "rebase app onto main";
@@ -1439,6 +1509,7 @@ fn a_copy_another_run_moved_is_set_up_again_before_a_run_reads_it() {
   };
 
   pushed_declaration(&home, "lib", &setup("one"));
+  git(&home.join("repos/lib"), &["fetch", "-q", "origin"]);
 
   let (at, _) = reading_job(&home, &["lib"]);
 

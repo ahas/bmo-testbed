@@ -138,14 +138,12 @@ pub fn cargo(words: &[String], compile_only: bool) -> u8 {
   let roots = [root.clone()];
   let mains = MainCopies::new(&roots, &env);
 
-  // What compiles reads the neighbours: a test run asks their remotes, any other takes what is known here.
-  if cargo_compiles(words) {
-    let brought = if cargo_tests(words) { mains.bring_up() } else { mains.bring_up_known() };
-
-    if let Err(why) = brought {
-      eprintln!("{why}");
-      return NOT_RUN_EXIT_CODE;
-    }
+  // What compiles reads the neighbours.
+  if cargo_compiles(words)
+    && let Err(why) = mains.bring_up()
+  {
+    eprintln!("{why}");
+    return NOT_RUN_EXIT_CODE;
   }
 
   let code = placed_cargo(words, compile_only, &root, &env, &mains);

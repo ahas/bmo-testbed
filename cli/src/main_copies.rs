@@ -1,6 +1,7 @@
-//! The main copies brought up to their remote main before a check or a test reads them, and held still while a
-//! bench is laid from them (docs/checks.md, 「The main copies」). A close's check is refused where a repository it
-//! reads cannot be brought up; any other run says why and goes on.
+//! The main copies brought up before a check or a test reads them, and held still while a bench is laid from
+//! them (docs/checks.md, 「The main copies」): to the remote main, asked of it, for a close's check and a check of
+//! several checkouts, else to the main git here knows. A close's check is refused where a repository it reads
+//! cannot be brought up; any other run says why and goes on.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashSet;
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use bmo_testbed_core::close_line::{CloseEntry, close_line_path, read_close_line};
-use bmo_testbed_core::declaration::{Repository, root_of};
+use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::main_copy::{CopyLock, MainCopy};
 use bmo_testbed_core::missing::MACHINE_VARIABLE;
@@ -17,12 +18,13 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::main_copy::MAIN_COPY;
 use bmo_testbed_core::turn::{Env, NOT_RUN_EXIT_CODE, stands_next};
 use bmo_testbed_core::verb::data_root;
-use bmo_testbed_deploy::expansion::{Reach, bring_submodules, outside_trees};
+use bmo_testbed_deploy::expansion::bring_submodules;
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use bmo_testbed_suite::setup::{outdated, setup_lines};
 use bmo_testbed_suite::workspace::git_lines;
 
 use crate::check::made_ready;
+use crate::read_trees::read_by;
 
 /// The variable a check's steps are handed, so a testbed one of them starts moves no copy under the check.
 pub(crate) const MAINS_VARIABLE: &str = "BMO_TESTBED_MAINS_CURRENT";
@@ -105,22 +107,13 @@ impl<'a> MainCopies<'a> {
     }
   }
 
-  /// Every main copy brought up to its remote main; the line refusing a close's check where a repository it
-  /// reads cannot be.
+  /// Every main copy brought up; the line refusing a close's check where a repository it reads cannot be.
   pub(crate) fn bring_up(&self) -> Result<(), String> {
-    self.brought_up(Ask::Remote)
-  }
-
-  /// Every main copy brought up to the main this machine already knows, no remote asked: for a command that
-  /// compiles and tests nothing.
-  pub(crate) fn bring_up_known(&self) -> Result<(), String> {
-    self.brought_up(Ask::Known)
-  }
-
-  fn brought_up(&self, ask: Ask) -> Result<(), String> {
     if within_a_run(self.env) {
       return Ok(());
     }
+
+    let ask = self.ask();
 
     self.brought(ask)?.say(ask);
 
@@ -129,6 +122,12 @@ impl<'a> MainCopies<'a> {
     }
 
     Ok(())
+  }
+
+  // A merge on this machine moves the main git here knows as it pushes, so only a close's check and a check of
+  // several checkouts ask the remotes.
+  fn ask(&self) -> Ask {
+    if stands_next(self.env) || self.roots.len() > 1 { Ask::Remote } else { Ask::Known }
   }
 
   /// `run` in this checkout, the copies it reads that were moved set up first, and once more, with `true`, where
@@ -164,8 +163,9 @@ impl<'a> MainCopies<'a> {
 
     eprintln!("{}", fill_marks(&MAIN_COPY.moved_under, &[("repositories", &under.join(", "))]));
 
-    let again = self.brought(Ask::Remote).map_err(|why| vec![why]).and_then(|brought| {
-      brought.say(Ask::Remote);
+    let ask = self.ask();
+    let again = self.brought(ask).map_err(|why| vec![why]).and_then(|brought| {
+      brought.say(ask);
       self.set_up_read()
     });
 
@@ -202,14 +202,20 @@ impl<'a> MainCopies<'a> {
     let moved = self.moved.take();
     let data = data_root();
     let read = OnceCell::new();
-
-    for copy in self.copies.borrow().iter() {
-      // The cheap questions first: what the checkouts read takes seconds to tell.
-      let Ok(repo) = Repository::read(&copy.tree) else { continue };
+    let copies = self.copies.borrow();
+    // The cheap questions first: what the checkouts read takes longer to tell.
+    let due = each_at_once(&copies, |copy| {
+      let repo = Repository::read(&copy.tree).ok()?;
       let due =
         moved.iter().any(|one| one.tree == copy.tree) || outdated(&data, &copy.tree, || setup_lines(&repo));
 
-      if !due || setup_lines(&repo).is_empty() || !is_read(&read, self.roots, copy) {
+      (due && !setup_lines(&repo).is_empty()).then_some(repo)
+    });
+
+    for (copy, repo) in copies.iter().zip(due) {
+      let Some(repo) = repo else { continue };
+
+      if !is_read(&read, self.roots, copy) {
         continue;
       }
 
@@ -254,10 +260,11 @@ impl<'a> MainCopies<'a> {
     }
 
     for round in 1..=MAIN_COPY.rounds {
-      let brought = self.brought(Ask::Remote)?;
+      let ask = self.ask();
+      let brought = self.brought(ask)?;
 
       if brought.moved > 0 {
-        brought.say(Ask::Remote);
+        brought.say(ask);
       }
 
       let (held, locked) = self.still(&brought.copies)?;
@@ -348,10 +355,9 @@ fn behind_of(root: &Path, copies: &[MainCopy]) -> Option<Behind> {
   let made =
     |dir: &Path, commit: &str| line(dir, &["log", "-1", "--format=%ct", commit])?.parse::<i64>().ok();
   let since = made(root, &base)?;
-  let later: Vec<&MainCopy> = copies
-    .iter()
-    .filter(|copy| made(&copy.tree, "HEAD").is_some_and(|at| at > since))
-    .collect();
+  let newer = each_at_once(copies, |copy| made(&copy.tree, "HEAD").is_some_and(|at| at > since));
+  let later: Vec<&MainCopy> =
+    copies.iter().zip(newer).filter_map(|(copy, newer)| newer.then_some(copy)).collect();
 
   if later.is_empty() {
     return None;
@@ -395,11 +401,11 @@ fn copies(roots: &[PathBuf], env: &Env) -> Result<Vec<MainCopy>, String> {
   let checked: Vec<PathBuf> = roots.iter().filter_map(|root| std::fs::canonicalize(root).ok()).collect();
   let mut copies: Vec<MainCopy> = Vec::new();
 
-  for base in read_registry(&registry, env).map_err(|fault| unread(fault.to_string()))? {
-    for copy in MainCopy::of_base(&base) {
-      if !checked.contains(&copy.tree) && !copies.iter().any(|one| one.tree == copy.tree) {
-        copies.push(copy);
-      }
+  let bases = read_registry(&registry, env).map_err(|fault| unread(fault.to_string()))?;
+
+  for copy in each_at_once(&bases, |base| MainCopy::of_base(base)).into_iter().flatten() {
+    if !checked.contains(&copy.tree) && !copies.iter().any(|one| one.tree == copy.tree) {
+      copies.push(copy);
     }
   }
 
@@ -434,10 +440,11 @@ fn wanted(copy: &MainCopy) -> Result<Option<String>, String> {
   main.published_head().map(Some)
 }
 
-// Every remote asked at once, each answer at its copy's place.
-fn all_wanted(copies: &[MainCopy]) -> Vec<Result<Option<String>, String>> {
+// `ask` run for every item at once, each answer at its item's place.
+fn each_at_once<T: Sync, R: Send>(items: &[T], ask: impl Fn(&T) -> R + Sync) -> Vec<R> {
   std::thread::scope(|scope| {
-    let asked: Vec<_> = copies.iter().map(|copy| scope.spawn(move || wanted(copy))).collect();
+    let ask = &ask;
+    let asked: Vec<_> = items.iter().map(|item| scope.spawn(move || ask(item))).collect();
 
     asked
       .into_iter()
@@ -446,23 +453,12 @@ fn all_wanted(copies: &[MainCopy]) -> Vec<Result<Option<String>, String>> {
   })
 }
 
-// The trees the checkouts read outside themselves, by their repositories' tops; none where they cannot be
-// told, which counts every repository as read.
+// The trees the checkouts read; none where one cannot be told, which counts every repository as read.
 fn trees_read(roots: &[PathBuf]) -> Option<HashSet<PathBuf>> {
   let mut read = HashSet::new();
 
   for root in roots {
-    let repo = Repository::read(root).ok()?;
-    let built = outside_trees(root, root, Reach::Chained).ok()?;
-    let declared = repo.declaration.test.sibling_trees.iter().map(|tree| root.join(tree));
-
-    read.extend(
-      built
-        .into_iter()
-        .chain(declared)
-        .filter_map(|tree| std::fs::canonicalize(tree).ok())
-        .filter_map(|tree| std::fs::canonicalize(root_of(&tree)?).ok()),
-    );
+    read.extend(read_by(root)?);
   }
 
   Some(read)
@@ -499,7 +495,7 @@ impl MainCopies<'_> {
     read: &OnceCell<Option<HashSet<PathBuf>>>,
   ) -> Vec<Result<Option<String>, String>> {
     let before = line_holders(copies, self.roots);
-    let mut answers = all_wanted(copies);
+    let mut answers = each_at_once(copies, wanted);
     let after = line_holders(copies, self.roots);
     let data = data_root();
     let limit = Duration::from_secs(MAIN_COPY.line_seconds);
@@ -574,7 +570,9 @@ fn moved(copy: &MainCopy, commit: &str, limit: Duration) -> Result<bool, String>
 fn known(copy: &MainCopy) -> Option<String> {
   let repo = Repository::read(&copy.base).ok()?;
   let known = MainBranch::new(&copy.base, &repo.declaration.check.main).published_head().ok()?;
-  copy.precedes(&known).then_some(known)
+
+  // Most copies already stand there, which takes no git to tell.
+  (copy.head().as_ref() == Some(&known) || copy.precedes(&known)).then_some(known)
 }
 
 impl MainCopies<'_> {
@@ -592,7 +590,7 @@ impl MainCopies<'_> {
     let read = OnceCell::new();
     let answers = match ask {
       Ask::Remote => self.asked(&copies, &read),
-      Ask::Known => copies.iter().map(|copy| Ok(known(copy))).collect(),
+      Ask::Known => each_at_once(&copies, |copy| Ok(known(copy))),
     };
 
     for (copy, answer) in copies.iter().zip(&answers) {

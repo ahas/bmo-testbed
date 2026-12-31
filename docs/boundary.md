@@ -2557,7 +2557,7 @@ A change check over several checkouts that stands next in line, as a close's doe
 in benches kept for closes: on a placed machine where it goes there, and on this machine where it runs
 here. Every other run keeps its own place.
 
-- **The benches are laid from main copies brought up to the remote main and held still** until every tree is
+- **The benches are laid from main copies brought up and held still** until every tree is
   copied, so no bench holds a repository half old and half new (`docs/checks.md`, 「The main copies」).
 - **Each repository has two slots on a machine,** `<close_bench>/<repository>/<number>/`, and each checkout
   of the set takes one of its repository's, the first free, held until the run ends under a lock of this

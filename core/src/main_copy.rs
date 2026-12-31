@@ -40,7 +40,10 @@ impl Drop for CopyLock {
 impl MainCopy {
   /// The marked work trees of the repository whose base checkout stands at `base` that still stand.
   pub fn of_base(base: &Path) -> Vec<Self> {
-    let Some(common) = git_path(base, "--git-common-dir") else {
+    // A base checkout's own folder is told without asking git, which every registered base would cost.
+    let own = base.join(".git");
+    let common = if own.is_dir() { Some(own) } else { git_path(base, "--git-common-dir") };
+    let Some(common) = common else {
       return Vec::new();
     };
     let Ok(entries) = std::fs::read_dir(common.join("worktrees")) else {

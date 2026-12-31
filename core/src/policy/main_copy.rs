@@ -5,6 +5,7 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MainCopyPolicy {
+  pub read_trees_kept: String,
   pub lock_seconds: u64,
   pub line_seconds: u64,
   pub rounds: u32,

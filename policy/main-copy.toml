@@ -13,6 +13,8 @@ rounds = 3
 brought = "main copies: {moved} of {count} brought up to the remote main in {seconds}s"
 # What a command that asks no remote says where it moved a copy.
 brought_known = "main copies: {moved} of {count} brought up to the main this machine knows in {seconds}s"
+# The file under the data root's testbed folder keeping what a checkout reads.
+read_trees_kept = "read-trees-{folder}-{hash}.json"
 # A copy the check reads that could not be brought up: {why} is what git or the lock said.
 unmoved = "main copy of {repository} not brought up to the remote main: {why}"
 unreadable = "main copies not read: {why}"
