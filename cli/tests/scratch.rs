@@ -5,17 +5,13 @@ use std::process::Command;
 
 use crate::stand::{checkout, ran, testbed};
 
-// The binary with the temporary folder of the test's own, standing in no test run of the testbed above it.
-fn outside_a_run(dir: &Path, data: &Path, args: &[&str]) -> Command {
+// The binary with a temporary folder of the test's own.
+fn with_temporary(dir: &Path, data: &Path, args: &[&str]) -> Command {
   let temporary = data.join("tmp");
   std::fs::create_dir_all(&temporary).unwrap();
   let mut command = testbed(dir, data, args);
 
-  command
-    .env("TMPDIR", temporary)
-    .env_remove("BMO_TESTBED_SCRATCH")
-    .env_remove("BMO_TESTBED_TMPDIR")
-    .env_remove("LD_PRELOAD");
+  command.env("TMPDIR", temporary);
   command
 }
 
@@ -30,7 +26,7 @@ fn a_test_run_is_handed_a_scratch_folder_that_goes_with_it() {
   std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
   let path = format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap());
 
-  let done = ran(outside_a_run(dir.path(), dir.path(), &["run", "--", "cargo", "test"]).env("PATH", path));
+  let done = ran(with_temporary(dir.path(), dir.path(), &["run", "--", "cargo", "test"]).env("PATH", path));
 
   assert_eq!(done.code, 0, "{}", done.err);
   let scratch = PathBuf::from(std::fs::read_to_string(dir.path().join("said")).unwrap().trim());
@@ -54,7 +50,7 @@ fn a_suite_unit_is_handed_a_scratch_folder_that_goes_with_the_suite() {
   checkout(&repo, "testbed = 0\n\n[test]\nlanguages = [\"bun\"]\n");
   std::fs::write(repo.join("scratch.test.ts"), UNIT).unwrap();
 
-  let done = ran(&mut outside_a_run(&repo, dir.path(), &["suite"]));
+  let done = ran(&mut with_temporary(&repo, dir.path(), &["suite"]));
 
   assert_eq!(done.code, 0, "{}", done.err);
   let scratch = PathBuf::from(std::fs::read_to_string(repo.join("said")).unwrap());

@@ -41,6 +41,11 @@ pub fn testbed(dir: &Path, data: &Path, args: &[&str]) -> Command {
     .env("BMO_TESTBED_PLACED_ASK_MS", PATIENCE.as_millis().to_string())
     .env("BMO_TESTBED_PLACED_GRACE_MS", PATIENCE.as_millis().to_string())
     .env_remove("BMO_TESTBED_COMPILE_CACHE_WAIT_MS")
+    // The scratch folder of a test run above is that run's, and its library is preloaded into nothing here.
+    .env_remove("BMO_TESTBED_SCRATCH")
+    .env_remove("BMO_TESTBED_TMPDIR")
+    .env_remove("TMPDIR")
+    .env_remove("LD_PRELOAD")
     // The memory gate off, so the memory of the machine running the tests never holds a command back.
     .env("BMO_TESTBED_SEAT_FREE_GB", "0")
     .env("BMO_DATA_DIR", data)
