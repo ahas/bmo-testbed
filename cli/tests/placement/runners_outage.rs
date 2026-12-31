@@ -173,13 +173,13 @@ fn a_run_needing_what_no_runner_has_stays_here_and_rests_nothing() {
   assert_ne!(git(&stand.remote, &["rev-parse", "bmo-bench"]), pushed);
 }
 
-// "a package no runner has keeps the run here, and a program a tool gives does not"
+// "a package no runner has keeps the run here; a program a tool of the repository or the policy gives does not"
 #[test]
 fn a_declared_tool_counts_as_held_and_an_unlisted_package_does_not() {
   let stand = stand(Ways::Ends(0));
   let declared = |packages: &str| {
     format!(
-      "testbed = 0\n[test]\nprograms = [\"stand-one\"]\npackages = [{packages}]\n[[test.tool]]\n\
+      "testbed = 0\n[test]\nprograms = [\"stand-one\", \"uv\"]\npackages = [{packages}]\n[[test.tool]]\n\
        url = \"https://example.org/a.tar\"\nsha256 = \"{}\"\nprograms = {{ stand-one = \"one\" }}\n",
       "0f".repeat(32)
     )

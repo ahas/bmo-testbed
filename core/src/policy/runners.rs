@@ -1,6 +1,7 @@
 //! What a run on GitHub Actions' runners says and keeps to (`policy/runners.toml`), and the two workflows
 //! that run there, carried in the binary.
 
+use crate::declaration::Tool;
 use serde::Deserialize;
 
 /// The workflow running a plan's jobs, committed as `.github/workflows/bench.yml` onto the bench branch.
@@ -187,6 +188,7 @@ pub struct SnapshotWords {
 #[serde(deny_unknown_fields)]
 pub struct Runners {
   pub runner: RunnerNumbers,
+  pub tool: Vec<Tool>,
   pub send: SendNumbers,
   pub snapshot: SnapshotWords,
   pub clean: CleanNumbers,

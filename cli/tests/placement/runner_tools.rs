@@ -135,6 +135,8 @@ fn a_repository_naming_no_tool_asks_nothing() {
   assert_eq!(done.code, 0, "{}", done.err);
   assert_eq!(asked.load(Ordering::SeqCst), 0);
   assert!(!dir.path().join("rustup-asked").exists());
+  // Nor is a tool of the policy taken that no program of the plan names.
+  assert!(!dir.path().join(".local/bin").exists());
 }
 
 #[test]

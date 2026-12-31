@@ -103,13 +103,6 @@ jobs:
           mv "$list" out/holds.json
       - name: tools
         run: bmo-testbed runner-tools --plan plan.json --declaration testbed.toml
-      - name: uv
-        if: contains(fromJSON(steps.plan.outputs.programs), 'uv')
-        run: |
-          archive="$(mktemp)"
-          curl -fsSL --retry 3 https://github.com/astral-sh/uv/releases/download/0.12.18/uv-x86_64-unknown-linux-gnu.tar.gz -o "$archive"
-          echo "89eadd7c76fc063887959510d5ba0ab1264dfd5f1143b925ddb73021a40acf16  $archive" | sha256sum -c -
-          tar -xzf "$archive" --strip-components=1 -C "$HOME/.local/bin"
       - name: programs
         run: |
           set -o pipefail

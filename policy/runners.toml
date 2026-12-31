@@ -24,6 +24,13 @@ withheld = [
 # What every command is handed: a runner runs one job, so its one seat has the whole width.
 set = { BMO_TESTBED_SEATS = "1" }
 
+# The tools a runner takes where a plan's programs name one and the repository gives it with no tool of its
+# own, as `[[test.tool]]` writes them: what many repositories' setup lines call by name.
+[[tool]]
+url = "https://github.com/astral-sh/uv/releases/download/0.12.18/uv-x86_64-unknown-linux-gnu.tar.gz"
+sha256 = "89eadd7c76fc063887959510d5ba0ab1264dfd5f1143b925ddb73021a40acf16"
+programs = { uv = "uv-x86_64-unknown-linux-gnu/uv", uvx = "uv-x86_64-unknown-linux-gnu/uvx" }
+
 # When a waiting run goes to the runners too, and how it is split. A job of a warm cache stands about half
 # a minute before its command and builds for one more, which more shares do not shorten.
 [send]

@@ -25,10 +25,13 @@ const TOOLS_DIR: &str = "testbed/runner-tools";
 pub(crate) fn runner_tools(args: &RunnerToolsArgs) -> u8 {
   let said = &RUNNERS.words;
 
-  if let Err(why) = read_plan(&args.plan) {
-    eprintln!("{}", fill_shown(&said.unread_plan, &[("path", &args.plan.display()), ("why", &why)]));
-    return REFUSED_EXIT_CODE;
-  }
+  let plan = match read_plan(&args.plan) {
+    Ok(plan) => plan,
+    Err(why) => {
+      eprintln!("{}", fill_shown(&said.unread_plan, &[("path", &args.plan.display()), ("why", &why)]));
+      return REFUSED_EXIT_CODE;
+    }
+  };
 
   let test = match read_declaration(&args.declaration) {
     Ok(declaration) => declaration.test,
@@ -38,7 +41,7 @@ pub(crate) fn runner_tools(args: &RunnerToolsArgs) -> u8 {
     }
   };
 
-  match installed(&test.tool).and_then(|()| targets_added(&test.rust_targets)) {
+  match installed(&wanted(&test.tool, &plan.programs)).and_then(|()| targets_added(&test.rust_targets)) {
     Ok(()) => 0,
     Err(why) => {
       eprintln!("{why}");
@@ -47,7 +50,18 @@ pub(crate) fn runner_tools(args: &RunnerToolsArgs) -> u8 {
   }
 }
 
-fn installed(tools: &[Tool]) -> Result<(), String> {
+// The repository's own tools, and each of the policy's that gives a program of the plan and none the
+// repository's give.
+fn wanted<'a>(own: &'a [Tool], programs: &[String]) -> Vec<&'a Tool> {
+  let given = |name: &String| own.iter().any(|tool| tool.programs.contains_key(name));
+  let called = RUNNERS.tool.iter().filter(|tool| {
+    tool.programs.keys().any(|name| programs.contains(name)) && !tool.programs.keys().any(given)
+  });
+
+  own.iter().chain(called).collect()
+}
+
+fn installed(tools: &[&Tool]) -> Result<(), String> {
   if tools.is_empty() {
     return Ok(());
   }

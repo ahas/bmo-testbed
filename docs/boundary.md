@@ -176,8 +176,6 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
 - **`<folder>/output.log`** holds what the command said, every secret shape taken out, and nothing of it
   is printed. **`<folder>/result.json`** holds `ran`, `code`, `why`, `share`, `commits`, `testbed`,
   `tools`, `prepare_seconds`, `run_seconds`, `lowest_free_bytes` and `lacks_program`.
-- Where the plan's `programs` name `uv`, the workflow first unpacks a release of it into `~/.local/bin`, taken
-  only where its hash is the one the workflow pins.
 - Before the job, the workflow lists what the runner holds where the plan asks (`runner-holds`, into
   `<folder>/holds.json`), sets up what the repository names (`runner-tools`) and installs the packages
   `runner-packages` names. A list that could not be made fails nothing.
@@ -210,10 +208,11 @@ bmo-testbed runner-tools --plan <file> --declaration <file>
 ```
 
 - Run by the workflow before `runner`, on the runner. Hidden from the usage list.
-- Downloads the archive of each `[[test.tool]]` of the declaration and, only where its SHA-256 is the named
+- Downloads the archive of each `[[test.tool]]` of the declaration, and of each tool of the testbed's own
+  policy (`uv`) that gives a program of the plan and none the declaration's give, and, only where its SHA-256 is the named
   one, unpacks it with the system's `tar` under the data root and links each of its programs into
   `~/.local/bin`; then adds the `[test] rust_targets` with `rustup target add`, to the workflow's default
-  toolchain. Where the declaration names neither, or its file does not stand, nothing is asked of the network.
+  toolchain. Where neither the declaration nor the plan asks for any, nothing is asked of the network.
 - Exits 0; 1 with one line where a download, a hash, an unpacking, a named path, a link or a target failed; 2
   where the plan or the declaration does not read.
 
@@ -2159,9 +2158,9 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   of its `[[test.tool]]`, and those its setup lines and the run's command run by name that this machine finds as
   files, a `sh -c` script read as its own lines and `cargo X` as `cargo-X`. Where the command is the suite, or
   the run is a deployment's gate, each project's check script is read so too, and a gate's static steps'
-  commands; a name a project's own packages give is not one. The workflow installs `uv`, and the distribution
-  package of each other one its command index gives a package for. **A run needing what no runner has is not
-  sent:** where a program of the plan is neither in the kept list, `uv` nor a declared tool's, or a
+  commands; a name a project's own packages give is not one. The workflow sets up the declared tools and the
+  policy's, and installs the distribution package of each other one its command index gives a package for. **A run needing what no runner has is not
+  sent:** where a program of the plan is neither in the kept list nor a declared or policy tool's, or a
   `[test] packages` name is in no package of the list, the line names it and the run waits here, with no rest.
   The list is the data root's `testbed/runners-holds.json`, brought by the first job of a run sent while none
   is kept or the one kept is a day old; with none kept every run goes. What a test or a script starts from
