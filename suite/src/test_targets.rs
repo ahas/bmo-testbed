@@ -7,6 +7,8 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
+use tree_sitter::Node;
+
 use crate::crates::{CrateDeclaration, TestTarget};
 use crate::quick::source::{every_node, node_text, parse};
 
@@ -129,6 +131,75 @@ pub fn read_test_file(text: &str, file: &str) -> TestFileReading {
   reading.path_segments.sort();
   reading.path_segments.dedup();
   reading
+}
+
+/// The modules a Rust file declares without a body, so that other files hold them, each by its path through the
+/// inline modules around it.
+pub fn file_modules(text: &str) -> Vec<String> {
+  let Some(tree) = parse(tree_sitter_rust::LANGUAGE.into(), text) else {
+    return Vec::new();
+  };
+
+  every_node(&tree)
+    .into_iter()
+    .filter(|node| is_file_module(*node))
+    .map(|node| {
+      let mut names: Vec<&str> = std::iter::successors(Some(node), Node::parent)
+        .filter(|one| one.kind() == "mod_item")
+        .filter_map(|one| one.child_by_field_name("name"))
+        .map(|name| node_text(name, text))
+        .collect();
+
+      names.reverse();
+      names.join("::")
+    })
+    .collect()
+}
+
+/// Whether two Rust texts differ in nothing but their `mod x;` lines, those lines' attributes, comments and
+/// layout; never where either does not read whole.
+pub fn differ_in_module_lines_only(before: &str, after: &str) -> bool {
+  let before = code_beside_module_lines(before);
+
+  before.is_some() && before == code_beside_module_lines(after)
+}
+
+fn is_file_module(node: Node) -> bool {
+  node.kind() == "mod_item" && node.child_by_field_name("body").is_none()
+}
+
+// The tokens of a text, in order, leaving out its comments and its `mod x;` lines with their attributes.
+fn code_beside_module_lines(text: &str) -> Option<Vec<&str>> {
+  let tree = parse(tree_sitter_rust::LANGUAGE.into(), text).filter(|tree| !tree.root_node().has_error())?;
+  let nodes = every_node(&tree);
+  let comment = |node: &Node| matches!(node.kind(), "line_comment" | "block_comment");
+  let mut left_out = Vec::new();
+
+  for node in &nodes {
+    if comment(node) {
+      left_out.push(node.byte_range());
+    } else if is_file_module(*node) {
+      left_out.push(node.byte_range());
+      left_out.extend(
+        std::iter::successors(node.prev_sibling(), Node::prev_sibling)
+          .take_while(|one| one.kind() == "attribute_item" || comment(one))
+          .map(|one| one.byte_range()),
+      );
+    }
+  }
+
+  Some(
+    nodes
+      .iter()
+      .filter(|node| node.child_count() == 0)
+      .filter(|node| {
+        !left_out
+          .iter()
+          .any(|span| span.start <= node.start_byte() && node.end_byte() <= span.end)
+      })
+      .map(|node| node_text(*node, text))
+      .collect(),
+  )
 }
 
 fn read_at(root: &Path, file: &str) -> TestFileReading {

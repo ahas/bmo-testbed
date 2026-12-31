@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::cargo::cargo_verb_line;
-use crate::check_again::{Again, SecondRun, ran_them, second_run};
+use crate::check_again::{Again, Change, SecondRun, ran_them, second_run};
 use crate::crates::{is_cargo_path, missing_programs};
 use crate::log::{FailedTest, standing_text};
 use crate::measures::{GrownFile, grown_files};
@@ -698,7 +698,7 @@ struct FirstFailure<'a> {
 // it.
 fn attempt(
   root: &Path,
-  changed: &[String],
+  plan: &CheckPlan,
   step: &Step,
   run: &dyn Fn(&Path, &Step) -> TimedRun,
   failed_once: &mut dyn FnMut(&FirstFailure),
@@ -710,7 +710,12 @@ fn attempt(
     return once(first);
   }
 
-  let Some(second) = second_run(&step.again, &step.step.command, &first.output, changed) else {
+  let change = Change {
+    root,
+    since: &plan.since,
+    changed: &plan.changed,
+  };
+  let Some(second) = second_run(&step.again, &step.step.command, &first.output, change) else {
     return once(first);
   };
   let named = if second.tests.is_empty() { &second.files } else { &second.tests };
@@ -951,7 +956,7 @@ impl<'a> CheckGoing<'a> {
           let (root, plan) = (self.root.clone(), self.plan);
           let step_heard = self.hearing(step);
 
-          attempt(&root, &plan.changed, &step_heard, run, &mut |first| self.failed_once(step, first, say))
+          attempt(&root, plan, &step_heard, run, &mut |first| self.failed_once(step, first, say))
         }
       };
 
@@ -975,7 +980,7 @@ impl<'a> CheckGoing<'a> {
       return;
     }
 
-    let (root, changed) = (self.root.clone(), &self.plan.changed);
+    let (root, plan) = (self.root.clone(), self.plan);
     let progress = self.progress.clone();
     let going = Mutex::new((self, say));
     let strand = |steps: Vec<&Step>| {
@@ -992,7 +997,7 @@ impl<'a> CheckGoing<'a> {
           }
         }
 
-        let ran = attempt(&root, changed, &hearing(progress.as_ref(), step), run, &mut |first| {
+        let ran = attempt(&root, plan, &hearing(progress.as_ref(), step), run, &mut |first| {
           let (check, say) = &mut *held(&going);
 
           check.failed_once(step, first, &mut |line| say(line));

@@ -374,7 +374,10 @@
     failed name is no single word, or the second run would run fewer tests than failed.
   - Test files run again alone, those the output names as holding a failed test; a browser file runs as it
     ran.
-  - A failure in a test file the change itself edits stands.
+  - A failure of a test the change itself edits stands: a test held by a changed Rust file under a
+    `tests` folder of the failed crate, its inline modules included. A file that changed only in its
+    `mod x;` lines, their attributes, comments and layout edits no test, and a test of another file
+    such a line loads is not the loading file's.
   - What passed the second time is named in the check's output and kept in the flaky record.
 
 ## The daily whole run

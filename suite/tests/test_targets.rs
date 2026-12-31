@@ -3,7 +3,9 @@
 //! crate's tests whole; a Rust test file read for its tests, the module paths it walks and its `#[path]` files.
 
 use bmo_testbed_suite::crates::{CrateDeclaration, TestTarget};
-use bmo_testbed_suite::test_targets::{TargetTests, owed_tests, read_test_file};
+use bmo_testbed_suite::test_targets::{
+  TargetTests, differ_in_module_lines_only, file_modules, owed_tests, read_test_file,
+};
 
 use crate::stand::write;
 
@@ -131,4 +133,27 @@ fn a_test_file_is_read_for_its_tests_its_module_paths_and_its_path_attributes() 
 
   assert!(!plain.has_tests);
   assert!(plain.path_segments.is_empty());
+}
+
+#[test]
+fn module_lines_with_their_attributes_and_comments_are_told_from_any_other_change() {
+  let before =
+    "mod alpha;\n\n#[test]\nfn one() {\n  assert_eq!(1, 1);\n}\n\nmod inline {\n  pub fn two() {}\n}\n";
+  let listed =
+    format!("// The next module.\n#[cfg(unix)]\n#[path = \"beta.rs\"]\npub(crate) mod beta;\n{before}");
+
+  assert!(differ_in_module_lines_only(before, &listed));
+  assert!(differ_in_module_lines_only(&listed, before));
+
+  for (old, new) in [
+    ("assert_eq!(1, 1)", "assert_eq!(1, 2)"),
+    ("fn one", "fn helper() {}\n\n#[test]\nfn one"),
+    ("pub fn two() {}", "pub fn two() {}\n  mod gamma {}"),
+    ("#[test]", "#[ignore]\n#[test]"),
+  ] {
+    assert!(!differ_in_module_lines_only(before, &before.replace(old, new)), "{new}");
+  }
+
+  assert!(!differ_in_module_lines_only("fn (", "fn ("));
+  assert_eq!(file_modules("mod alpha;\nmod outer {\n  mod beta;\n}\n"), ["alpha", "outer::beta"]);
 }

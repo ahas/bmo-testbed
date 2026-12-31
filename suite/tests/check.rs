@@ -1609,19 +1609,33 @@ fn a_change_to_a_lint_or_toolchain_file_alone_formats_and_lints_the_workspace() 
   }
 }
 
-// The plan's cargo test step run alone, its runs answered in turn; what the check came to, how many runs it
-// took and the lines of the flaky record.
+// A changed file the scratch checkout lacks is made, holding the test that fails.
 fn run_twice(changed: &str, answers: &[(i32, &str)]) -> (Checked, usize, String, Vec<Vec<String>>) {
   let dir = service_checkout();
-  let repo = repo(dir.path());
+
+  if !dir.path().join(changed).exists() {
+    write(dir.path(), changed, "#[test]\nfn saves() {}\n");
+  }
+
+  run_asked(dir.path(), &files(&[changed]), answers)
+}
+
+// The first cargo test step of the plan run alone, its runs answered in turn; what the check came to, how many
+// runs it took, the lines of the flaky record and each run's command.
+fn run_asked(
+  root: &Path,
+  ask: &CheckAsk,
+  answers: &[(i32, &str)],
+) -> (Checked, usize, String, Vec<Vec<String>>) {
   let data = tempfile::tempdir().unwrap();
-  let mut planned = plan(&repo, &files(&[changed])).unwrap();
+  let mut planned = plan(&repo(root), ask).unwrap();
 
   planned.steps.retain(|step| step.name.starts_with("cargo test"));
+  planned.steps.truncate(1);
   planned.flaky_record = Some(data.path().to_path_buf());
 
   let commands = std::cell::RefCell::new(Vec::new());
-  let checked = run_check(dir.path(), &planned, &data.path().join("check.log"), &|_, step| {
+  let checked = run_check(root, &planned, &data.path().join("check.log"), &|_, step| {
     let mut commands = commands.borrow_mut();
     let (code, output) = answers[commands.len().min(answers.len() - 1)];
 
@@ -1675,12 +1689,132 @@ fn a_failed_crate_test_runs_once_more_by_name_and_no_other_failure_does() {
   assert_eq!(run_twice("tests/service.rs", &[(101, edited.as_str()), (0, PASSED)]).1, 1);
 
   // A target's own root file, `main.rs`, is that target's test file.
-  for (file, target) in [("tests/sign_in/main.rs", "sign_in"), ("part/tests/main.rs", "main")] {
-    let failed = FAILED_ONCE.replace("--lib", &format!("--test {target}"));
+  for (file, package, target) in
+    [("tests/sign_in/main.rs", "service", "sign_in"), ("part/tests/main.rs", "part", "main")]
+  {
+    let failed = FAILED_ONCE.replace("-p part --lib", &format!("-p {package} --test {target}"));
 
     assert_eq!(run_twice(file, &[(101, failed.as_str()), (0, PASSED)]).1, 1, "{file}");
     assert_eq!(run_twice("part/src/lib.rs", &[(101, failed.as_str()), (0, PASSED)]).1, 2, "{file}");
   }
+}
+
+// A scratch checkout with a harness of modules in the root crate and a file of the same name in another, all
+// committed: the commit.
+fn harness_checkout() -> (tempfile::TempDir, String) {
+  let dir = service_checkout();
+  let root = dir.path();
+
+  for (path, text) in [
+    ("tests/main.rs", "mod integration;\n\n#[test]\nfn direct() {}\n"),
+    (MODULE, HARNESS_MODULE),
+    ("tests/integration/alpha.rs", "#[test]\nfn saves() {}\n"),
+    ("part/tests/main.rs", "mod integration;\n"),
+    ("part/tests/integration/mod.rs", "mod alpha;\n"),
+    ("part/tests/integration/alpha.rs", "#[test]\nfn saves() {}\n"),
+  ] {
+    write(root, path, text);
+  }
+
+  git(root, &["init", "-q", "-b", "main"]);
+  git(root, &["add", "-A"]);
+  git(root, &["commit", "-qm", "base"]);
+
+  let base = git(root, &["rev-parse", "HEAD"]);
+
+  (dir, base)
+}
+
+const MODULE: &str = "tests/integration/mod.rs";
+const HARNESS_MODULE: &str =
+  "mod alpha;\n\nfn helper() {}\n\n#[test]\nfn listed() {}\n\nmod inline {\n  #[test]\n  fn held() {}\n}\n";
+
+// Over the harness checkout with `edits` written, how often the step ran when `test` of the service crate's
+// `target` failed once.
+fn runs_after(edits: &[(&str, &str)], target: &str, test: &str) -> usize {
+  let (dir, base) = harness_checkout();
+
+  for (path, text) in edits {
+    write(dir.path(), path, text);
+  }
+
+  let failed = FAILED_ONCE
+    .replace("test saves ...", &format!("test {test} ..."))
+    .replace("-p part --lib", &format!("-p service {target}"));
+  let passed = PASSED.replace("test saves ...", &format!("test {test} ..."));
+  let ask = CheckAsk {
+    since: Some(base),
+    files: vec![],
+  };
+  let (_, runs, _, commands) = run_asked(dir.path(), &ask, &[(101, &failed), (0, &passed)]);
+
+  if runs == 2 {
+    assert!(commands[1].ends_with(&["--".to_owned(), "--exact".to_owned(), test.to_owned()]));
+  }
+
+  runs
+}
+
+#[test]
+fn a_failed_test_the_change_did_not_edit_runs_once_more() {
+  let listing = format!("mod beta;\n{HARNESS_MODULE}");
+  let helper = HARNESS_MODULE.replace("fn helper() {}", "fn helper() -> u8 {\n  1\n}");
+  let main = "mod beta;\nmod integration;\n\n#[test]\nfn direct() {}\n";
+  let added = [(MODULE, listing.as_str()), ("tests/integration/beta.rs", "#[test]\nfn adds() {}\n")];
+  let harness = "--test main";
+  let saves = "integration::alpha::saves";
+
+  assert_eq!(runs_after(&added, harness, saves), 2);
+  assert_eq!(runs_after(&[("tests/main.rs", main)], harness, "direct"), 2);
+  assert_eq!(runs_after(&[(MODULE, &helper)], harness, saves), 2);
+  assert_eq!(
+    runs_after(
+      &[("part/tests/integration/alpha.rs", "#[test]\nfn saves() { }\n#[test]\nfn two() {}\n")],
+      harness,
+      saves
+    ),
+    2
+  );
+  // A file of the crate's `tests/` folder holds no test of its library.
+  assert_eq!(
+    runs_after(
+      &[("tests/integration/alpha.rs", "#[test]\nfn saves() {\n  assert!(true);\n}\n")],
+      "--lib",
+      saves
+    ),
+    2
+  );
+}
+
+#[test]
+fn a_failed_test_the_change_edited_stands_on_its_first_run() {
+  let edited = "#[test]\nfn saves() {\n  assert!(true);\n}\n";
+  let listed = HARNESS_MODULE.replace("fn listed() {}", "fn listed() {\n  helper();\n}");
+  let added = format!("mod beta;\n{HARNESS_MODULE}");
+  let harness = "--test main";
+
+  assert_eq!(
+    runs_after(&[("tests/integration/alpha.rs", edited)], harness, "integration::alpha::saves"),
+    1
+  );
+  assert_eq!(runs_after(&[(MODULE, &listed)], harness, "integration::listed"), 1);
+  assert_eq!(runs_after(&[(MODULE, &listed)], harness, "integration::inline::held"), 1);
+  assert_eq!(
+    runs_after(
+      &[(MODULE, &added), ("tests/integration/beta.rs", "#[test]\nfn adds() {}\n")],
+      harness,
+      "integration::beta::adds"
+    ),
+    1
+  );
+
+  // A file named as changed while it stands as it did counts as edited.
+  let (dir, _) = harness_checkout();
+  let failed = FAILED_ONCE
+    .replace("test saves ...", "test integration::listed ...")
+    .replace("-p part --lib", "-p service --test main");
+
+  assert_eq!(run_asked(dir.path(), &files(&[MODULE]), &[(101, &failed), (0, PASSED)]).1, 1);
 }
 
 // What failed and why, and that it runs once more, stand in the log and are said before the second run starts.
