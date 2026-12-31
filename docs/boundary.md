@@ -2115,7 +2115,7 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   at the gate, under the tag `runner-<commit>-<12 hex>`, the hex a digest of the sibling repositories and their
   commits, and a sibling that moved by the flip is built again under its own tag. It is pushed only where GitHub
   confirms every repository public and the plan passes the names and secret shapes; its plan's `keep` names the
-  live release's tag. It rests no runner: one that ended with no release is started once more, and after a second
+  live release's tag. Until the release is live it rests no runner: one that ended with no release is started once more, and after a second
   the live release builds at once, from the same plan. A close's bench on this machine goes up as the repositories it was laid from
   (「The close's benches」). A checkout goes up as its own commit where
   nothing is open and GitHub's main holds it, else as one commit of its whole tree under a neutral author and
