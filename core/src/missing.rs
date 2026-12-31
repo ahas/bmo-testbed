@@ -4,6 +4,8 @@
 use std::io::ErrorKind;
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
 use crate::policy::fill_marks;
 use crate::policy::lanes::LANES;
 
@@ -157,6 +159,42 @@ fn unfound_library(line: &str) -> Option<&str> {
   }
 
   before.rsplit(|one: char| one.is_whitespace() || "\"'`([{=".contains(one)).next()
+}
+
+/// A line of a command's output saying a connection was refused.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefusedLine {
+  pub line: String,
+  /// The port, where the line names one on this machine's loopback.
+  pub port: Option<u16>,
+}
+
+/// Every line of `output` saying a connection was refused, each once.
+pub fn refused_connections(output: &str) -> Vec<RefusedLine> {
+  let mut seen: Vec<RefusedLine> = Vec::new();
+
+  for line in output.lines().map(str::trim) {
+    let refused = ["Connection refused", "ConnectionRefused", "ECONNREFUSED"]
+      .iter()
+      .any(|words| line.contains(words));
+
+    if refused && !seen.iter().any(|one| one.line == line) {
+      seen.push(RefusedLine {
+        line: line.to_owned(),
+        port: loopback_port(line),
+      });
+    }
+  }
+
+  seen
+}
+
+fn loopback_port(line: &str) -> Option<u16> {
+  ["127.0.0.1:", "localhost:", "[::1]:"].iter().find_map(|host| {
+    let (_, after) = line.split_once(host)?;
+
+    after.split(|one: char| !one.is_ascii_digit()).next()?.parse().ok()
+  })
 }
 
 /// A line added on a line of its own at the end of `text`.

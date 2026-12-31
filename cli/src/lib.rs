@@ -38,6 +38,7 @@ mod removed_names;
 pub mod runner;
 pub mod runner_holds;
 mod runner_packages;
+mod runner_services;
 mod runner_tools;
 pub mod runs;
 pub mod said;

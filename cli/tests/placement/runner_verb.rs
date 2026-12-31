@@ -81,6 +81,7 @@ fn job_of(dir: &Path, declared: &str, command: &[&str], programs: &[&str]) -> (R
   command
     .args(["--out", "out"])
     .env("HOME", &home)
+    .env("PATH", format!("{}:{}", dir.join("bin").display(), std::env::var("PATH").unwrap()))
     .env("CI", "true")
     .env("GITHUB_ACTIONS", "true")
     .env("GITHUB_TOKEN", "withheld-value")
@@ -201,4 +202,63 @@ fn a_check_not_handed_its_shared_versions_did_not_run_and_names_them() {
   assert_eq!(done.code, 75, "{}\n{output}", done.err);
   assert_eq!((result.ran, result.lacks_program), (false, false), "{output}");
   assert!(why.contains("left-out"), "{why}\n{output}");
+}
+
+// Stand-ins for `dpkg-query` and `systemctl`: one package of one enabled service, whose state `state` holds.
+fn service_of(dir: &Path, state: &str) {
+  use std::os::unix::fs::PermissionsExt as _;
+
+  let bin = dir.join("bin");
+
+  std::fs::create_dir_all(&bin).unwrap();
+  std::fs::write(dir.join("state"), state).unwrap();
+
+  let units = "/usr/lib/systemd/system/sample.service\\n/usr/lib/systemd/system/sample@.service\\n";
+  let shown = format!(
+    "printf 'Type=notify\\nUnitFileState=enabled\\nActiveState=%s\\n' \"$(cat '{}')\"",
+    dir.join("state").display()
+  );
+
+  for (name, script) in [("dpkg-query", format!("printf '{units}'")), ("systemctl", shown)] {
+    std::fs::write(bin.join(name), format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+  }
+}
+
+const SERVED: &str = "testbed = 0\n[test]\npackages = [\"sample\"]\n";
+
+#[test]
+fn a_declared_package_s_service_that_is_down_runs_nothing_and_is_named() {
+  let dir = tempfile::tempdir().unwrap();
+  service_of(dir.path(), "failed");
+
+  let (done, result, output) = job_declaring(dir.path(), SERVED, "echo ran", &[]);
+  let why = result.why.unwrap_or_default();
+
+  assert_eq!(done.code, 75, "{}\n{output}", done.err);
+  assert_eq!((result.ran, result.code), (false, None));
+  assert!(why.contains("sample.service"), "{why}");
+  assert_eq!(output, "");
+}
+
+#[test]
+fn a_service_that_stops_under_a_failing_command_is_named_and_a_standing_one_is_not() {
+  let dir = tempfile::tempdir().unwrap();
+  service_of(dir.path(), "active");
+  let stops = format!("echo inactive > '{}'; exit 1", dir.path().join("state").display());
+
+  let (_, result, output) = job_declaring(dir.path(), SERVED, &stops, &[]);
+  let why = result.why.unwrap_or_default();
+
+  assert_eq!((result.ran, result.code), (false, None), "{output}");
+  assert!(why.contains("sample.service"), "{why}");
+
+  let other = tempfile::tempdir().unwrap();
+  service_of(other.path(), "active");
+  let refused = "echo 'connect ECONNREFUSED 127.0.0.1:6379'; exit 1";
+
+  let (_, result, output) = job_declaring(other.path(), SERVED, refused, &[]);
+
+  assert_eq!((result.ran, result.code), (true, Some(1)), "{output}");
+  assert_eq!(result.refused.iter().map(|one| one.port).collect::<Vec<_>>(), [Some(6379)], "{output}");
 }

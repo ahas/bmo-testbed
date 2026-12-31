@@ -60,6 +60,7 @@ pub struct SendNumbers {
   /// How often a run cancelled before GitHub lists it is looked for.
   pub cancel_looks: u64,
   pub why_characters: usize,
+  pub answer_millis: u64,
   pub log_retries: u64,
 }
 
@@ -73,6 +74,9 @@ pub struct RunnerWords {
   pub outside: String,
   pub no_program: String,
   pub no_library: String,
+  pub no_service: String,
+  pub refused_answering: String,
+  pub refused_unplaced: String,
   pub no_disk: String,
   pub unplaced: String,
   pub unstarted: String,

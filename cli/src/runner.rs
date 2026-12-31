@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use bmo_testbed_client::CommandRun;
 use bmo_testbed_core::declaration::Declaration;
-use bmo_testbed_core::missing::{missing_lines, unfound_libraries, unfound_programs};
+use bmo_testbed_core::missing::{
+  RefusedLine, missing_lines, refused_connections, unfound_libraries, unfound_programs,
+};
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::turn::NOT_RUN_EXIT_CODE;
@@ -23,6 +25,7 @@ use bmo_testbed_suite::share::SHARE_VARIABLE;
 use serde::{Deserialize, Serialize};
 
 use crate::data_root;
+use crate::runner_services::served;
 use crate::words::RunnerArgs;
 
 pub(crate) const OUTPUT_NAME: &str = "output.log";
@@ -104,6 +107,9 @@ pub struct JobResult {
   /// read by the sending machine as `unfound` is.
   #[serde(default)]
   pub unfound_libraries: Vec<String>,
+  /// The lines of a failed command's output saying a connection was refused, read by the sending machine too.
+  #[serde(default)]
+  pub refused: Vec<RefusedLine>,
   pub code: Option<i32>,
   pub why: Option<String>,
   pub share: Option<String>,
@@ -151,12 +157,16 @@ pub fn runner(args: &RunnerArgs) -> u8 {
 
   let began = Instant::now();
   let lacks_program = plan.programs.iter().any(|program| on_path(program).is_none());
-  let unfit = fitness(&plan, &bench).and_then(|()| place(&plan, &bench));
+  let declaration = bench.join(&plan.main).join("testbed.toml");
+  let unfit = fitness(&plan, &bench)
+    .and_then(|()| place(&plan, &bench))
+    .and_then(|()| served(&declaration));
   let mut result = JobResult {
     ran: false,
     lacks_program,
     unfound: Vec::new(),
     unfound_libraries: Vec::new(),
+    refused: Vec::new(),
     code: None,
     why: unfit.err(),
     share: job.share.clone(),
@@ -180,41 +190,7 @@ pub fn runner(args: &RunnerArgs) -> u8 {
       Ok(ended) => {
         output = redacted(&ended.output);
         result.lowest_free_bytes = result.lowest_free_bytes.min(ended.lowest_free_bytes);
-
-        if ended.code != 0 {
-          result.unfound = unfound_programs(&output);
-          result.unfound.retain(|program| on_path(program).is_none());
-          result.unfound_libraries = unfound_libraries(&output);
-          result.unfound_libraries.retain(|library| !library_here(library));
-        }
-
-        // A command or a setup that found no program ends so, naming it on a line of its own.
-        let missing = [i32::from(NOT_RUN_EXIT_CODE), 127]
-          .contains(&ended.code)
-          .then(|| {
-            let lines: Vec<&str> = output.lines().map(str::trim_start).collect();
-
-            missing_lines(&lines.join("\n")).into_iter().next()
-          })
-          .flatten();
-
-        if let Some(line) = missing {
-          result.lacks_program = true;
-          result.why = Some(line);
-        } else if ended.code == i32::from(NOT_RUN_EXIT_CODE) {
-          // `placed` names what failed on an unindented line, with what that step wrote indented under it; a
-          // `--json` run's last line is its result, which says no reason.
-          let failed = output.lines().rev().find(|line| {
-            !line.is_empty()
-              && !line.starts_with(char::is_whitespace)
-              && serde_json::from_str::<CommandRun>(line).is_err()
-          });
-
-          result.why = Some(failed.map_or_else(|| said.not_run.clone(), str::to_owned));
-        } else {
-          result.ran = true;
-          result.code = Some(ended.code);
-        }
+        judge(&mut result, ended.code, &output, &declaration);
       }
       Err(why) => result.why = Some(fill_shown(&said.unstarted, &[("why", &why)])),
     }
@@ -237,6 +213,53 @@ pub fn runner(args: &RunnerArgs) -> u8 {
   }
 
   result.code.map_or(NOT_RUN_EXIT_CODE, |code| u8::try_from(code).unwrap_or(1))
+}
+
+// What the command's end says of the runner and, where it says nothing against it, its code.
+fn judge(result: &mut JobResult, code: i32, output: &str, declaration: &Path) {
+  let said = &RUNNERS.words;
+
+  if code != 0 {
+    result.unfound = unfound_programs(output);
+    result.unfound.retain(|program| on_path(program).is_none());
+    result.unfound_libraries = unfound_libraries(output);
+    result.unfound_libraries.retain(|library| !library_here(library));
+    result.refused = refused_connections(output);
+
+    // A service may have stopped under the command.
+    if let Err(why) = served(declaration) {
+      result.why = Some(why);
+      return;
+    }
+  }
+
+  // A command or a setup that found no program ends so, naming it on a line of its own.
+  let missing = [i32::from(NOT_RUN_EXIT_CODE), 127]
+    .contains(&code)
+    .then(|| {
+      let lines: Vec<&str> = output.lines().map(str::trim_start).collect();
+
+      missing_lines(&lines.join("\n")).into_iter().next()
+    })
+    .flatten();
+
+  if let Some(line) = missing {
+    result.lacks_program = true;
+    result.why = Some(line);
+  } else if code == i32::from(NOT_RUN_EXIT_CODE) {
+    // `placed` names what failed on an unindented line, with what that step wrote indented under it; a
+    // `--json` run's last line is its result, which says no reason.
+    let failed = output.lines().rev().find(|line| {
+      !line.is_empty()
+        && !line.starts_with(char::is_whitespace)
+        && serde_json::from_str::<CommandRun>(line).is_err()
+    });
+
+    result.why = Some(failed.map_or_else(|| said.not_run.clone(), str::to_owned));
+  } else {
+    result.ran = true;
+    result.code = Some(code);
+  }
 }
 
 /// The tests a flaky record names, as `(test, unit)`, redacted.

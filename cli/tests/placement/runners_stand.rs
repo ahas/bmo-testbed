@@ -43,6 +43,8 @@ pub(crate) enum Ways {
   Unfound(&'static str),
   /// The command fails there, saying it could not open a library of this name.
   Unopened(&'static str),
+  /// The command fails there, a connection of its refused, to the loopback port named where it names one.
+  Refused(Option<u16>),
   /// The same from the setup, so the job ran no command and says only that the setup failed.
   UnopenedSetup(&'static str),
   /// A runner could not run the job.
@@ -68,6 +70,9 @@ pub(crate) enum Ways {
 
 /// The list a runner brings where the plan asks for one.
 pub(crate) const HOLDS: &str = r#"{"programs": ["sh"], "commands": [], "packages": ["mold"]}"#;
+
+/// The line a runner's refused connection is told in.
+pub(crate) const REFUSED_LINE: &str = "the store: Connection refused";
 
 /// The reason a runner that ran no command gives.
 pub(crate) const UNRUN_WHY: &str = "the reason it gave";
@@ -261,7 +266,7 @@ async fn archive(State(hub): State<Arc<Hub>>, Part(at): Part<usize>) -> Response
   let lacking = hub.ways == Ways::Lacking;
   let code = match hub.ways {
     Ways::Ends(code) if at + 1 == jobs.len() => code,
-    Ways::Unfound(_) | Ways::Unopened(_) => 1,
+    Ways::Unfound(_) | Ways::Unopened(_) | Ways::Refused(_) => 1,
     _ => 0,
   };
   let share = if hub.ways == Ways::OtherShare { json!("9/9") } else { jobs[at]["share"].clone() };
@@ -281,7 +286,11 @@ async fn archive(State(hub): State<Arc<Hub>>, Part(at): Part<usize>) -> Response
     Ways::Unopened(library) | Ways::UnopenedSetup(library) => vec![library],
     _ => Vec::new(),
   };
-  let result = json!({"ran": !unrun, "lacks_program": lacking, "unfound": unfound, "unfound_libraries": unopened,
+  let refused = match hub.ways {
+    Ways::Refused(port) => vec![json!({"line": REFUSED_LINE, "port": port})],
+    _ => Vec::new(),
+  };
+  let result = json!({"refused": refused, "ran": !unrun, "lacks_program": lacking, "unfound": unfound, "unfound_libraries": unopened,
     "code": code, "why": why, "share": share,
     "commits": commits, "testbed": plan["testbed"]["commit"], "tools": [], "prepare_seconds": 1.0,
     "run_seconds": 50.0, "lowest_free_bytes": 1,

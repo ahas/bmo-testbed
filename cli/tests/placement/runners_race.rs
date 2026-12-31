@@ -18,7 +18,7 @@ use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 use bmo_testbed_core::verb::BINARY;
 
 use super::fleet::{Far, far_ssh, machine};
-use super::runners_stand::{Stand, Ways, stand};
+use super::runners_stand::{REFUSED_LINE, Stand, Ways, stand};
 use super::*;
 
 const WORDS: &[&str] = &["sh", "-c", "exit 0"];
@@ -105,6 +105,33 @@ fn a_run_that_could_not_open_a_library_on_the_runner_runs_once_more_here() {
 #[test]
 fn a_library_this_computer_lacks_too_leaves_the_runner_s_failure_standing() {
   let stand = stand(Ways::Unopened("libno-such-6002.so.1"));
+
+  assert_eq!(stand.run(|| stand.told()), (Some(1), 0));
+  assert!(resting(&stand.root).is_empty());
+}
+
+#[test]
+fn a_connection_refused_on_the_runner_rests_it_by_what_this_computer_says() {
+  let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+  let answering = listener.local_addr().unwrap().port();
+  let day = RUNNERS.send.unfit_rest_seconds;
+
+  for (port, rest) in [(Some(answering), day), (None, RUNNERS.send.rest_seconds)] {
+    let stand = stand(Ways::Refused(port));
+    let before = now_ms();
+    let lasts = i64::try_from(rest).unwrap() * 1000;
+
+    assert_eq!(stand.run(|| stand.told()), (None, 1));
+
+    let rests = resting(&stand.root);
+
+    assert_eq!(rests.len(), 1);
+    assert!(rests[0].why.contains(REFUSED_LINE), "{}", rests[0].why);
+    assert!(rests[0].until >= before + lasts && rests[0].until <= now_ms() + lasts);
+  }
+
+  // Nothing listens on port 1, so the failure is not the runner's want.
+  let stand = stand(Ways::Refused(Some(1)));
 
   assert_eq!(stand.run(|| stand.told()), (Some(1), 0));
   assert!(resting(&stand.root).is_empty());

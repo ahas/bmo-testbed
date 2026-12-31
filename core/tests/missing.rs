@@ -1,6 +1,8 @@
 //! The line naming a command that was not there, and the machine (docs/testbed.md, 「The result」).
 
-use bmo_testbed_core::missing::{missing_line, missing_lines, unfound_libraries, unfound_programs};
+use bmo_testbed_core::missing::{
+  missing_line, missing_lines, refused_connections, unfound_libraries, unfound_programs,
+};
 
 // What bash and dash each write is caught, and so is the line a run under this one already made; another exit,
 // and a 127 with no such line, are not.
@@ -66,4 +68,17 @@ cat: india.so: No such file or directory"#
       "libfoxtrot.so"
     ]
   );
+}
+
+#[test]
+fn a_refused_connection_is_read_with_the_loopback_port_its_line_names() {
+  let store = "the session store: IO Error: Os { code: 111, kind: ConnectionRefused, message: \"Connection refused\" }";
+  let output = format!(
+    "{store}\nError: connect ECONNREFUSED 127.0.0.1:6379\ncurl: localhost:5432: Connection refused\n\
+     dial tcp [::1]:8080: Connection refused\nConnection refused by 10.0.0.1:25\n  {store}\nlistening on 127.0.0.1:3000\n"
+  );
+  let ports: Vec<Option<u16>> = refused_connections(&output).iter().map(|one| one.port).collect();
+
+  assert_eq!(ports, [None, Some(6379), Some(5432), Some(8080), None]);
+  assert_eq!(refused_connections(&output)[0].line, store);
 }

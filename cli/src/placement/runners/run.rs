@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 use std::io::Write as _;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 use bmo_testbed_core::call_runs;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::Hook;
+use bmo_testbed_core::missing::RefusedLine;
 use bmo_testbed_core::placement::{PlaceAsk, PlacedRun};
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
@@ -1736,6 +1738,12 @@ impl RunnerPlacement {
         return Err(Lost::Rest(Some(sent.slug.clone()), why, RUNNERS.send.unfit_rest_seconds));
       }
 
+      if let Some((refused, rest_seconds)) = refused_there(&result.refused) {
+        let why = self.unrun(sent, run, index, &result, &said, &refused);
+
+        return Err(Lost::Rest(Some(sent.slug.clone()), why, rest_seconds));
+      }
+
       // A runner that could not run the repository would fail its next run the same way.
       if !result.ran {
         let incomplete = result.why.as_deref().unwrap_or(&RUNNERS.words.incomplete);
@@ -1757,4 +1765,30 @@ impl RunnerPlacement {
 
     Ok(jobs)
   }
+}
+
+// What a runner's refused connections say of it, with how long the repository rests from the runners: a port
+// that answers here is the runner's want; a line naming no port of its loopback may be, so another machine
+// judges the run; a port that refuses here too leaves the failure standing.
+fn refused_there(refused: &[RefusedLine]) -> Option<(String, u64)> {
+  let said = &RUNNERS.words;
+  let quoted = |words: &str, one: &RefusedLine| fill_marks(words, &[("line", &one.line)]);
+
+  if let Some(one) = refused.iter().find(|one| one.port.is_some_and(answers_here)) {
+    return Some((quoted(&said.refused_answering, one), RUNNERS.send.unfit_rest_seconds));
+  }
+
+  let unplaced = refused.iter().find(|one| one.port.is_none())?;
+
+  Some((quoted(&said.refused_unplaced, unplaced), RUNNERS.send.rest_seconds))
+}
+
+fn answers_here(port: u16) -> bool {
+  let wait = Duration::from_millis(RUNNERS.send.answer_millis);
+  let loopbacks = [
+    SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+    SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
+  ];
+
+  loopbacks.iter().any(|address| TcpStream::connect_timeout(address, wait).is_ok())
 }

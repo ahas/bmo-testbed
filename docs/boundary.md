@@ -175,20 +175,27 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   wide lane, and without the workflow's tokens, its command files and the variables that mark a CI run.
 - **`<folder>/output.log`** holds what the command said, every secret shape taken out, and nothing of it
   is printed. **`<folder>/result.json`** holds `ran`, `code`, `why`, `share`, `commits`, `testbed`,
-  `tools`, `prepare_seconds`, `run_seconds`, `lowest_free_bytes`, `lacks_program`, `unfound` and
-  `unfound_libraries`.
+  `tools`, `prepare_seconds`, `run_seconds`, `lowest_free_bytes`, `lacks_program`, `unfound`,
+  `unfound_libraries` and `refused`.
 - Before the job, the workflow lists what the runner holds where the plan asks (`runner-holds`, into
   `<folder>/holds.json`), sets up what the repository names (`runner-tools`) and installs the packages
   `runner-packages` names. A list that could not be made fails nothing.
+- Before the command, each package of the main repository's `[test] packages` is asked for its system service
+  units (`dpkg-query -L`, templates aside). One that `systemctl` shows enabled, not `oneshot` and not active
+  leaves the command unrun. A command ending with any code but 0 is followed by the same look, so a service
+  that stopped under it is told the same way.
 - Ends with the command's code; 75 where the runner could not run it, `ran` false and `why` saying so: a
-  program of the plan missing, too little disk, a repository that could not be placed, or a setup that
-  failed. Where the command's run ends 75 and names no missing program, `why` is the last line, a `--json` result aside, of the
+  program of the plan missing, too little disk, a repository that could not be placed, a declared package's
+  service not running, or a setup that failed. Where the command's run ends 75 and names no missing program, `why` is the last line, a `--json` result aside, of the
   output that is neither empty nor indented. `lacks_program` is true where a program of the plan is missing, or the run ended 75 or 127 on a
   line naming a command that was not found, which `why` then is; 2 where the plan does not read or holds no such job.
 - `unfound` lists, for a command ending with any code but 0, each bare program name that a shell (dash, bash, zsh,
   Bun's), Python, Bun or Node says in the output it could not find and that the runner's `PATH` does not hold.
 - `unfound_libraries` lists, for such a command, each shared library named without a path that the output says
   could not be opened for want of its file and that the runner's loader cache does not list.
+- `refused` lists, for such a command, each line of the output saying a connection was refused (`Connection
+  refused`, `ConnectionRefused`, `ECONNREFUSED`), once, as `line` and `port`, the port where the line names one
+  on the loopback (`127.0.0.1:`, `localhost:`, `[::1]:`).
 
 ### `runner-packages`
 
@@ -2253,7 +2260,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   in a row up to ten. A start, a run whose jobs all reached their command, lifts such a rest and begins the
   count anew; any other reason to rest every repository replaces it. The last start and that count are kept in
   the data root's `testbed/runners-starts.json`. A repository whose runner lacks a program it needs, among them one a job's `unfound` names that
-  this machine's `PATH` holds or whose job's `unfound_libraries` names one this machine's loader cache lists, rests a day, the run going again from its beginning without the runners, and one whose runner
+  this machine's `PATH` holds or whose job's `unfound_libraries` names one this machine's loader cache lists, rests a day, the run going again from its beginning without the runners, as does one whose job's `refused`
+  names a port that answers on this machine. A `refused` line naming no port rests it ten minutes, the run going
+  again the same way; one whose port does not answer here either leaves the failure standing. The line of the
+  rest quotes the refused line. One whose runner
   could not run a job, or whose run ended without being cancelled before its jobs' commands or without a job's
   result, ten minutes. A
   plan's `programs` are the check steps' declared ones, the `[test] programs` of the declaration, the programs
