@@ -30,6 +30,11 @@ impl Install<'_> {
       ("PGPORT".to_owned(), self.ask.services.postgres_port.clone()),
     ];
 
+    // A fresh machine's shell may not hold the folder the account's own programs are linked into yet.
+    if let Ok(path) = crate::machine::local_first(&self.ask.home) {
+      env.push(("PATH".to_owned(), path.to_string_lossy().into_owned()));
+    }
+
     // The account's name, which a database client takes for its role, where the install's own environment lacks
     // it, as a container's command does.
     if !self.ask.user.is_empty() {
@@ -46,6 +51,24 @@ impl Install<'_> {
     }
 
     env
+  }
+
+  // What a failed command said, or, where it said nothing, its exit code, the step and where its journal is read.
+  pub(super) fn said_of(&self, unit: &Unit, step: &str, ran: &Ran) -> String {
+    if !ran.said.trim().is_empty() {
+      return quoted(&ran.said);
+    }
+
+    let units = unit.testbed.as_ref().and_then(|testbed| testbed.deploy.units.as_ref());
+    let named = units
+      .filter(|units| !units.is_empty())
+      .map_or_else(|| format!("'{}*'", unit.name), |units| units.join(" -u "));
+    let journal = mark(&INSTALL.next.journal, &[("unit", &named)]);
+
+    mark(
+      &INSTALL.detail.silent,
+      &[("code", &ran.code.to_string()), ("step", step), ("journal", &journal)],
+    )
   }
 
   // The repository's after-steps; false where one failed and the run stops.
@@ -87,7 +110,7 @@ impl Install<'_> {
       if ran.ok() {
         self.line(step, Status::Ok, mark(&said.after_ran, &id), "");
       } else {
-        let why = quoted(&ran.said);
+        let why = self.said_of(unit, &step, &ran);
 
         self.line(
           step,
@@ -125,7 +148,7 @@ impl Install<'_> {
             if ran.ok() {
               self.line(step.clone(), Status::Ok, mark(&said.health_ok, &name), "");
             } else {
-              let why = quoted(&ran.said);
+              let why = self.said_of(unit, &step, &ran);
 
               self.line(
                 step.clone(),
@@ -161,14 +184,21 @@ impl Install<'_> {
             "",
           );
         } else {
-          let why = quoted(&ran.said);
+          let why = self.said_of(unit, &step, &ran);
+          let shown = [("id", verify.id.as_str()), ("what", verify.what.as_str()), ("said", why.as_str())];
 
-          self.line(
-            step,
-            Status::Failed,
-            mark(&said.verify_failed, &[("id", &verify.id), ("what", &verify.what), ("said", &why)]),
-            &INSTALL.next.mend_and_rerun,
-          );
+          if verify.optional {
+            let turn_on = verify.mend.as_ref().unwrap_or(&verify.what);
+
+            self.line(step, Status::Ok, mark(&said.verify_resting, &shown), turn_on);
+          } else {
+            self.line(
+              step,
+              Status::Failed,
+              mark(&said.verify_failed, &shown),
+              &INSTALL.next.mend_and_rerun,
+            );
+          }
         }
       }
     }

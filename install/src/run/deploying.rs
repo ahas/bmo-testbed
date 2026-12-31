@@ -119,7 +119,7 @@ impl Install<'_> {
     if ran.ok() {
       self.line(step, Status::Ok, mark(&said.restart_done, &named), "");
     } else {
-      let why = quoted(&ran.said);
+      let why = self.said_of(unit, &step, &ran);
 
       self.line(
         step,

@@ -10,11 +10,19 @@ use super::{
   ARTIFACT_MARK, Deferred, Install, Outcome, State, Unit, artifact_of, listed, manifest_beside, mark,
   quoted, stands, write_whole,
 };
-use crate::declaration::{InstallDeclaration, Read};
+use crate::declaration::{InstallDeclaration, Need, Read};
 use crate::line::Status;
 use crate::machine::Machine;
 use crate::presets::{FILE as PRESETS_FILE, PresetsFile, Refused, Resolved};
 use crate::template::Source;
+
+// One program or check the declarations ask for, with the declaration that says what of it, and the repositories
+// that cannot do without it.
+struct Asked<'a> {
+  unit: &'a Unit,
+  need: &'a Need,
+  required: Vec<String>,
+}
 
 impl Install<'_> {
   // The preset resolved with what was added, or the refusal.
@@ -32,6 +40,8 @@ impl Install<'_> {
         resolved.features.extend(entry.features.iter().cloned());
       }
     }
+
+    presets.leave(&mut resolved, &state.left)?;
 
     Ok(resolved)
   }
@@ -115,12 +125,24 @@ impl Install<'_> {
       .map_or_else(|| index.join(name), |entry| index.join(&entry.folder))
   }
 
-  pub(super) fn install(&mut self, index: &Path, presets: &PresetsFile, state: State) -> Outcome {
+  // `asked` is the repository `--add` names, which is never left for later.
+  pub(super) fn install(
+    &mut self,
+    index: &Path,
+    presets: &PresetsFile,
+    mut state: State,
+    asked: Option<&str>,
+  ) -> Outcome {
     let said = &INSTALL.detail;
     let next = &INSTALL.next;
     self.held.clone_from(&state.held);
-    let resolved = match Self::resolved(presets, &state) {
+    let mut resolved = match Self::resolved(presets, &state) {
       Ok(resolved) => resolved,
+      Err(why) => return Self::refusal(why, &index.join(PRESETS_FILE)),
+    };
+    // What the preset itself brings, the only repositories that may be left for later.
+    let brought = match presets.resolve(&state.preset, &state.with) {
+      Ok(preset) => preset.units,
       Err(why) => return Self::refusal(why, &index.join(PRESETS_FILE)),
     };
 
@@ -154,16 +176,11 @@ impl Install<'_> {
       "",
     );
 
-    if !self.ask.dry_run {
-      let text = serde_json::to_string_pretty(&state).unwrap_or_default();
-
-      if let Err(why) = write_whole(&self.state_path(), &text, 0o600) {
-        self.line("preset", Status::Failed, why, &next.mend_and_rerun);
-        return self.finish(index, None, &[]);
-      }
+    if !self.keep_state(&state) {
+      return self.finish(index, None, &[]);
     }
 
-    let standing = self.checkouts(index, presets, &resolved);
+    let standing = self.checkouts(index, presets, &resolved, &state.left);
 
     self.register(index, presets, &standing);
 
@@ -171,15 +188,39 @@ impl Install<'_> {
       return self.finish(index, None, &[]);
     }
 
-    let units = self.declarations(index, presets, &resolved, &standing);
+    let mut units = self.declarations(index, presets, &resolved, &standing);
+    let later: BTreeSet<String> = units
+      .iter()
+      .filter(|unit| {
+        unit.declaration.later
+          && !unit.deployed(&self.ask)
+          && brought.contains(&unit.name)
+          && asked != Some(unit.name.as_str())
+      })
+      .map(|unit| unit.name.clone())
+      .collect();
 
-    let values = self.values(index, presets, &units);
-
-    if self.stops() {
-      return self.finish(index, Some(&values), &units);
+    for name in &state.left {
+      self.left_line(name, None);
     }
 
-    self.programs(index, &units);
+    let leaving = self.programs(index, &units, &later);
+
+    if !leaving.is_empty() {
+      units.retain(|unit| !leaving.contains(&unit.name));
+      state.left.extend(leaving);
+
+      if let Err(why) = presets.leave(&mut resolved, &state.left) {
+        return Self::refusal(why, &index.join(PRESETS_FILE));
+      }
+
+      if !self.keep_state(&state) {
+        return self.finish(index, None, &units);
+      }
+    }
+
+    // Read once the repositories left for later are gone, so nothing waits for what they would have made.
+    let values = self.values(index, presets, &units);
 
     // What the machine's CPU is able of, said before anything is built: a program built for a feature the CPU
     // lacks ends on an illegal instruction, and the line tells that from a fault of the code.
@@ -212,7 +253,7 @@ impl Install<'_> {
       values.named.insert(format!("port.{name}"), Source::Text(number.to_string()));
     }
 
-    self.inputs(&values, &units);
+    self.inputs(&values, &units, &later);
 
     if self.stops() {
       return self.finish(index, Some(&values), &units);
@@ -274,19 +315,37 @@ impl Install<'_> {
     self.finish(index, Some(&values), &units)
   }
 
-  // 2. The checkouts.
+  // The install's state written, but in a dry run; false where it could not be.
+  fn keep_state(&mut self, state: &State) -> bool {
+    if self.ask.dry_run {
+      return true;
+    }
+
+    let text = serde_json::to_string_pretty(state).unwrap_or_default();
+
+    match write_whole(&self.state_path(), &text, 0o600) {
+      Ok(()) => true,
+      Err(why) => {
+        self.line("preset", Status::Failed, why, &INSTALL.next.mend_and_rerun);
+        false
+      }
+    }
+  }
+
+  // 2. The checkouts, those of the repositories left for later among them, whose folders others name.
   pub(super) fn checkouts(
     &mut self,
     index: &Path,
     presets: &PresetsFile,
     resolved: &Resolved,
+    left: &[String],
   ) -> BTreeSet<String> {
     let said = &INSTALL.detail;
     let next = &INSTALL.next;
 
     let mut standing: BTreeSet<String> = BTreeSet::new();
 
-    for name in resolved.clone.iter().chain(&resolved.units) {
+    for name in resolved.clone.iter().chain(&resolved.units).chain(left) {
       let Some(entry) = presets.repository(name) else { continue };
       let path = index.join(&entry.folder);
       let shown = path.display().to_string();
@@ -295,7 +354,11 @@ impl Install<'_> {
 
       // A unit is taken from the channel's artifact; a repository the preset only checks out, a base library or a
       // content set the channel packs no artifact of, is cloned from its address.
-      let channel = self.ask.artifacts.clone().filter(|_| resolved.units.contains(name));
+      let channel = self
+        .ask
+        .artifacts
+        .clone()
+        .filter(|_| resolved.units.contains(name) || left.contains(name));
 
       if let Some(channel) = channel {
         let values = [("name", name.as_str()), ("url", channel.as_str()), ("path", shown.as_str())];
@@ -455,74 +518,169 @@ impl Install<'_> {
     units
   }
 
-  // 4. The programs.
-  fn programs(&mut self, index: &Path, units: &[Unit]) {
-    let said = &INSTALL.detail;
-    let next = &INSTALL.next;
-
-    let mut asked: BTreeSet<String> = BTreeSet::new();
+  // 4. The programs, each asked once. A repository of `later` whose required program stays missing is left for
+  // later, and named in the answer.
+  fn programs(&mut self, index: &Path, units: &[Unit], later: &BTreeSet<String>) -> Vec<String> {
+    let mut asked: Vec<Asked> = Vec::new();
 
     for unit in units {
       for need in &unit.declaration.needs {
-        let name = need.name();
-
         // A program only a build from source needs is no need of an install from artifacts.
         if need.build && self.ask.artifacts.is_some() {
           continue;
         }
 
-        if !asked.insert(name.clone()) {
-          continue;
-        }
+        let key = (&need.program, &need.check);
+        let at = asked.iter().position(|one| (&one.need.program, &one.need.check) == key);
+        let at = at.unwrap_or_else(|| {
+          asked.push(Asked {
+            unit,
+            need,
+            required: Vec::new(),
+          });
+          asked.len() - 1
+        });
+        let one = &mut asked[at];
 
-        let env = self.environment(Some(index), unit, &[]);
-        let stands = |machine: &dyn Machine| match (&need.program, &need.check) {
-          (Some(program), _) => machine.has_program(program),
-          (None, Some(check)) => machine.shell(check, &unit.checkout, &env).ok(),
-          (None, None) => true,
-        };
-        let step = format!("needs:{name}");
+        if !need.optional {
+          // What a required declaration says of it stands over an optional one's.
+          if one.need.optional {
+            one.unit = unit;
+            one.need = need;
+          }
 
-        if stands(self.machine) {
-          self.line(step, Status::Ok, mark(&said.need_stands, &[("program", &name)]), "");
-          continue;
-        }
-
-        let Some(source) = &need.source else {
-          self.line(
-            step,
-            Status::Failed,
-            mark(&said.need_missing, &[("program", &name), ("what", &need.what)]),
-            mark(&next.install_program, &[("program", &name)]),
-          );
-          continue;
-        };
-        let shown = [
-          ("program", name.as_str()),
-          ("repository", source.repository.as_str()),
-          ("rev", source.rev.as_str()),
-        ];
-
-        if self.ask.dry_run {
-          self.line(step, Status::Planned, mark(&said.need_build_planned, &shown), "");
-          continue;
-        }
-
-        let built = self.build_source(source, &env);
-
-        if built.ok() && stands(self.machine) {
-          self.line(step, Status::Ok, mark(&said.need_built, &shown), "");
-        } else {
-          let why = if built.ok() { quoted(&need.what) } else { quoted(&built.said) };
-
-          self.line(
-            step,
-            Status::Failed,
-            mark(&said.need_build_failed, &[shown[0], shown[1], shown[2], ("said", &why)]),
-            &next.mend_and_rerun,
-          );
+          one.required.push(unit.name.clone());
         }
       }
     }
+
+    let mut left: Vec<(String, String, String)> = Vec::new();
+
+    for one in &asked {
+      self.program(index, one, later, &mut left);
+    }
+
+    let mut names = Vec::new();
+
+    for (name, missing, mend) in left {
+      if !names.contains(&name) {
+        self.left_line(&name, Some((&missing, &mend)));
+        names.push(name);
+      }
+    }
+
+    names
+  }
+
+  // One need's line: asked, got or built where it is missing, and where it stays missing rested, its repositories
+  // left for later, or failed.
+  fn program(
+    &mut self,
+    index: &Path,
+    one: &Asked<'_>,
+    later: &BTreeSet<String>,
+    left: &mut Vec<(String, String, String)>,
+  ) {
+    let said = &INSTALL.detail;
+    let next = &INSTALL.next;
+    let Asked {
+      unit,
+      need,
+      required,
+    } = one;
+    let name = need.name();
+    let env = self.environment(Some(index), unit, &[]);
+    let stands = |machine: &dyn Machine| match (&need.program, &need.check) {
+      (Some(program), _) => machine.has_program(program, &env),
+      (None, Some(check)) => machine.shell(check, &unit.checkout, &env).ok(),
+      (None, None) => true,
+    };
+    let step = format!("needs:{name}");
+
+    if stands(self.machine) {
+      self.line(step, Status::Ok, mark(&said.need_stands, &[("program", &name)]), "");
+      return;
+    }
+
+    // What getting or building it came to, where either was tried and did not bring it.
+    let mut failure = None;
+
+    if let Some(get) = &need.get {
+      let shown = [("program", name.as_str()), ("command", get.as_str())];
+
+      if self.ask.dry_run {
+        self.line(step, Status::Planned, mark(&said.need_get_planned, &shown), "");
+        return;
+      }
+
+      let ran = self.machine.shell(get, &unit.checkout, &env);
+
+      if ran.ok() && stands(self.machine) {
+        self.line(step, Status::Ok, mark(&said.need_got, &shown), "");
+        return;
+      }
+
+      let why = if ran.ok() { quoted(&need.what) } else { self.said_of(unit, &step, &ran) };
+
+      failure = Some(mark(&said.need_get_failed, &[shown[0], shown[1], ("said", &why)]));
+    } else if let Some(source) = &need.source {
+      let shown = [
+        ("program", name.as_str()),
+        ("repository", source.repository.as_str()),
+        ("rev", source.rev.as_str()),
+      ];
+
+      if self.ask.dry_run {
+        self.line(step, Status::Planned, mark(&said.need_build_planned, &shown), "");
+        return;
+      }
+
+      let built = self.build_source(source, &env);
+
+      if built.ok() && stands(self.machine) {
+        self.line(step, Status::Ok, mark(&said.need_built, &shown), "");
+        return;
+      }
+
+      let why = if built.ok() { quoted(&need.what) } else { self.said_of(unit, &step, &built) };
+
+      failure = Some(mark(&said.need_build_failed, &[shown[0], shown[1], shown[2], ("said", &why)]));
+    }
+
+    let missing = [("program", name.as_str()), ("what", need.what.as_str())];
+    let mend = need
+      .mend
+      .clone()
+      .unwrap_or_else(|| if failure.is_some() { next.mend_and_rerun.clone() } else { need.what.clone() });
+
+    if required.is_empty() {
+      let detail = failure.unwrap_or_else(|| mark(&said.need_resting, &missing));
+
+      self.line(step, Status::Ok, detail, mend);
+    } else if required.iter().all(|unit| later.contains(unit)) {
+      let detail = failure.unwrap_or_else(|| mark(&said.need_missing, &missing));
+
+      self.line(step, Status::Ok, detail, "");
+      left.extend(required.iter().map(|unit| (unit.clone(), name.clone(), mend.clone())));
+    } else {
+      let detail = failure.unwrap_or_else(|| mark(&said.need_missing, &missing));
+
+      self.line(step, Status::Failed, detail, mend);
+    }
+  }
+
+  // The line of a repository left for later, with the program it waits for where one is why.
+  pub(super) fn left_line(&mut self, name: &str, missing: Option<(&str, &str)>) {
+    let add = mark(&INSTALL.next.add, &[("name", name)]);
+    let (detail, next) = match missing {
+      Some((program, mend)) => (
+        mark(&INSTALL.detail.left_missing, &[("name", name), ("program", program)]),
+        format!("{mend}; then {add}"),
+      ),
+      None => (mark(&INSTALL.detail.left, &[("name", name)]), add),
+    };
+    let status = if self.ask.dry_run { Status::Planned } else { Status::Ok };
+
+    self.line(format!("later:{name}"), status, detail, next);
   }
 }

@@ -48,6 +48,7 @@ fn the_nouns_are_printed_one_a_line() {
       "dedupe",
       "install",
       "upgrade",
+      "extension",
       "remove",
     ]
   );
@@ -80,6 +81,7 @@ fn every_noun_hands_its_words_to_the_verb_it_names() {
     (&["dedupe"], "dedupe"),
     (&["install"], "install"),
     (&["upgrade"], "upgrade"),
+    (&["extension"], "extension"),
     (&["remove"], "remove"),
   ] {
     let words: Vec<&str> = noun.iter().copied().chain(["--help"]).collect();

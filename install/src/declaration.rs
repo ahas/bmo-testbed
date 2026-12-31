@@ -20,6 +20,9 @@ pub struct InstallDeclaration {
   pub install: u64,
   pub restart: Option<String>,
   pub report: Option<String>,
+  /// Whether an install may leave the repository for later (docs/install.md, 「A repository left for later」).
+  #[serde(default)]
+  pub later: bool,
   #[serde(default)]
   pub needs: Vec<Need>,
   #[serde(default)]
@@ -61,9 +64,18 @@ pub struct Cpu {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Need {
+  /// What the need is called where its program or check would not read well.
+  pub name: Option<String>,
   pub program: Option<String>,
   pub check: Option<String>,
   pub what: String,
+  /// Whether the install goes on without it, resting what needs it.
+  #[serde(default)]
+  pub optional: bool,
+  /// The command a person runs to bring what is missing.
+  pub mend: Option<String>,
+  /// The command the install runs as its own account to bring what is missing.
+  pub get: Option<String>,
   pub source: Option<NeedSource>,
   /// Whether only a build from source needs it, so an install from an artifact channel passes it over.
   #[serde(default)]
@@ -84,9 +96,14 @@ pub struct NeedSource {
 }
 
 impl Need {
-  /// What the need is called on its line: its program, else its check.
+  /// What the need is called on its line: its name, else its program, else its check.
   pub fn name(&self) -> String {
-    self.program.clone().or_else(|| self.check.clone()).unwrap_or_default()
+    self
+      .name
+      .clone()
+      .or_else(|| self.program.clone())
+      .or_else(|| self.check.clone())
+      .unwrap_or_default()
   }
 }
 
@@ -143,6 +160,29 @@ pub struct Input {
   #[serde(default)]
   pub optional: bool,
   pub default: Option<String>,
+  /// A regular expression the whole value matches.
+  pub pattern: Option<String>,
+  /// What a value must be, in words a person reads.
+  pub rule: Option<String>,
+}
+
+impl Input {
+  fn matcher(pattern: &str) -> Result<regex::Regex, regex::Error> {
+    regex::Regex::new(&format!("^(?:{pattern})$"))
+  }
+
+  /// Whether a value fails the declared pattern.
+  pub fn refuses(&self, value: &str) -> bool {
+    self
+      .pattern
+      .as_deref()
+      .is_some_and(|pattern| !Self::matcher(pattern).is_ok_and(|matcher| matcher.is_match(value)))
+  }
+
+  /// What a value must be: the rule, else what the value is.
+  pub fn rule(&self) -> &str {
+    self.rule.as_deref().unwrap_or(&self.what)
+  }
 }
 
 #[derive(Debug, Deserialize)]
@@ -190,6 +230,11 @@ pub struct Verify {
   pub id: String,
   pub run: String,
   pub what: String,
+  /// Whether a failure only rests what it checks.
+  #[serde(default)]
+  pub optional: bool,
+  /// The command that turns on what an optional check found resting.
+  pub mend: Option<String>,
 }
 
 /// A skill the repository's service brings, which the release carries and the agency hands to a session; the install
@@ -234,6 +279,13 @@ impl InstallDeclaration {
         &INSTALL.token.short_hex,
         &[("name", &token.name), ("bytes", &bytes.to_string()), ("least", &least.to_string())],
       ));
+    }
+
+    for input in &declaration.input {
+      if let Some(pattern) = &input.pattern {
+        Input::matcher(pattern)
+          .map_err(|why| format!("input {}'s pattern does not read: {why}", input.name))?;
+      }
     }
 
     Ok(declaration)

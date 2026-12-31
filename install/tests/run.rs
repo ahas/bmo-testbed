@@ -51,7 +51,7 @@ impl Stand {
 }
 
 impl Machine for Stand {
-  fn has_program(&self, program: &str) -> bool {
+  fn has_program(&self, program: &str, _env: &[(String, String)]) -> bool {
     !self.missing.contains(program)
   }
 
@@ -1797,4 +1797,255 @@ fn an_upgrade_missing_an_input_deploys_nothing_unless_its_repository_is_held() {
   assert_eq!(machine.deployments.borrow().len(), 1);
   // Redeployed with no binary of its own changed as far as the upgrade knows, so it is restarted onto its file.
   assert!(ground.index.join("services/one/restarted").exists());
+}
+
+// The repository's declaration with more at its end, and the machine lacking `tool`.
+fn declaring(ground: &Ground, name: &str, more: &str) {
+  let declaration = ground.index.join("services").join(name).join("install.toml");
+  let text = std::fs::read_to_string(&declaration).unwrap();
+
+  std::fs::write(declaration, format!("{text}{more}")).unwrap();
+}
+
+// `two` left for later where it must be: its declaration allows it and `more` stands at its end.
+fn two_later(ground: &Ground, more: &str) {
+  declaring(ground, "two", more);
+
+  let declaration = ground.index.join("services/two/install.toml");
+  let text = std::fs::read_to_string(&declaration).unwrap();
+
+  std::fs::write(declaration, text.replacen("install = 1\n", "install = 1\nlater = true\n", 1)).unwrap();
+}
+
+fn lacking(program: &str) -> Stand {
+  Stand {
+    missing: [program.to_owned()].into(),
+    ..Stand::default()
+  }
+}
+
+fn answered(ground: &Ground) {
+  std::fs::create_dir_all(ground.data_root.join("env")).unwrap();
+  std::fs::write(ground.data_root.join("env/one-owner"), "owner\n").unwrap();
+  std::fs::write(ground.data_root.join("env/two.minted"), "minted\n").unwrap();
+}
+
+fn state(ground: &Ground) -> String {
+  std::fs::read_to_string(ground.data_root.join(STATE_FILE)).unwrap()
+}
+
+#[test]
+fn an_optional_program_missing_rests_its_feature_and_says_what_brings_it() {
+  let ground = ground();
+
+  declaring(
+    &ground,
+    "one",
+    "\n[[needs]]\nprogram = \"office\"\nname = \"an office suite\"\noptional = true\nmend = \"apt install office\"\nwhat = \"office files are opened\"\n",
+  );
+  answered(&ground);
+
+  let (outcome, lines) = run(&ground, &lacking("office"), solo(), false);
+  let rests = status_of(&lines, "needs:an office suite").unwrap();
+
+  assert_eq!(outcome, Outcome::Done, "{lines:?}");
+  assert_eq!(rests.status, Status::Ok);
+  assert!(rests.detail.contains("office files are opened"), "{rests:?}");
+  assert_eq!(rests.next, "apt install office");
+}
+
+#[test]
+fn a_required_program_missing_names_what_brings_it_never_its_check() {
+  let ground = ground();
+
+  declaring(
+    &ground,
+    "one",
+    "\n[[needs]]\ncheck = \"false\"\nname = \"the thing\"\nwhat = \"get the thing\"\n",
+  );
+
+  let (_, lines) = run(&ground, &Stand::default(), solo(), false);
+  let missing = status_of(&lines, "needs:the thing").unwrap();
+
+  assert_eq!(missing.status, Status::Failed);
+  assert_eq!(missing.next, "get the thing");
+}
+
+#[test]
+fn a_program_with_a_get_command_is_brought_by_the_install_and_asked_again() {
+  let ground = ground();
+
+  declaring(
+    &ground,
+    "one",
+    "\n[[needs]]\ncheck = \"test -f \\\"$BMO_DATA_DIR/got\\\"\"\nname = \"the tool\"\nget = \"mkdir -p \\\"$BMO_DATA_DIR\\\" && touch \\\"$BMO_DATA_DIR/got\\\"\"\nwhat = \"a tool\"\n",
+  );
+
+  let (_, lines) = run(&ground, &Stand::default(), solo(), false);
+
+  assert_eq!(status_of(&lines, "needs:the tool").unwrap().status, Status::Ok, "{lines:?}");
+  assert!(ground.data_root.join("got").exists());
+}
+
+#[test]
+fn a_program_in_the_account_s_own_folder_is_found() {
+  let ground = ground();
+  let bin = ground.home.join(".local/bin");
+
+  std::fs::create_dir_all(&bin).unwrap();
+  std::fs::write(bin.join("only-here"), "#!/bin/sh\n").unwrap();
+  std::fs::set_permissions(bin.join("only-here"), std::os::unix::fs::PermissionsExt::from_mode(0o755))
+    .unwrap();
+  declaring(
+    &ground,
+    "one",
+    "\n[[needs]]\ncheck = \"command -v only-here\"\nname = \"own\"\nwhat = \"own\"\n",
+  );
+
+  let (_, lines) = run(&ground, &Stand::default(), solo(), false);
+
+  assert_eq!(status_of(&lines, "needs:own").unwrap().status, Status::Ok, "{lines:?}");
+
+  let path = [("PATH".to_owned(), format!("{}:/usr/bin:/bin", bin.display()))];
+  let host = bmo_testbed_install::Host::new("", "");
+
+  assert!(Machine::has_program(&host, "only-here", &path));
+}
+
+#[test]
+fn a_value_its_pattern_refuses_is_asked_again_until_its_repository_is_live() {
+  let ground = ground();
+  let machine = Stand::default();
+  let pattern = |ground: &Ground| {
+    let declaration = ground.index.join("services/one/install.toml");
+    let text = std::fs::read_to_string(&declaration).unwrap();
+    let ruled = text.replacen(
+      "file = \"env/one-owner\"\n",
+      "file = \"env/one-owner\"\npattern = \".{8,}\"\nrule = \"eight characters or more\"\n",
+      1,
+    );
+
+    std::fs::write(declaration, ruled).unwrap();
+  };
+
+  answered(&ground);
+  assert_eq!(run(&ground, &machine, solo(), false).0, Outcome::Done);
+  pattern(&ground);
+
+  // The live repository's kept value is left alone.
+  assert_eq!(run(&ground, &machine, solo(), false).0, Outcome::Done);
+
+  std::fs::remove_file(ground.index.join("services/one/deploy-root/deploy")).unwrap();
+
+  let (outcome, lines) = run(&ground, &machine, solo(), false);
+  let asked = status_of(&lines, "input:one.owner").unwrap();
+
+  assert_eq!(outcome, Outcome::Waiting);
+  assert!(asked.detail.contains("eight characters or more"), "{asked:?}");
+  assert_eq!(asked.later, None);
+}
+
+#[test]
+fn a_repository_lacking_a_required_program_leaves_itself_until_it_is_added() {
+  let ground = ground();
+
+  two_later(
+    &ground,
+    "\n[[needs]]\nprogram = \"gpu\"\nmend = \"apt install gpu\"\nwhat = \"a card\"\n",
+  );
+  answered(&ground);
+
+  let machine = lacking("gpu");
+  let (outcome, lines) = run(&ground, &machine, solo(), false);
+  let left = status_of(&lines, "later:two").unwrap();
+
+  assert_eq!(outcome, Outcome::Done, "{lines:?}");
+  assert_eq!(left.next, "apt install gpu; then bmo extension add two");
+  assert_eq!(*machine.deployed.borrow(), ["one"]);
+  assert!(status_of(&lines, "verify:two:hello").is_none());
+  assert!(state(&ground).contains("left"));
+  let features = std::fs::read_to_string(ground.data_root.join("env/console-features.toml")).unwrap();
+  assert!(features.contains("study = false"), "{features}");
+
+  // Named again, the preset keeps it left, and the status passes it over.
+  let (_, lines) = run(&ground, &Stand::default(), solo(), false);
+
+  assert!(status_of(&lines, "later:two").is_some());
+  assert!(status_of(&lines, "deploy:two").is_none());
+  assert!(status_of(&run(&ground, &machine, Mode::Status, false).1, "status:two").is_none());
+
+  // Added while the program is still missing it fails, and is not quietly left again.
+  let (outcome, lines) = run(&ground, &machine, Mode::Add("two".to_owned()), false);
+
+  assert_eq!(outcome, Outcome::Failed);
+  assert_eq!(status_of(&lines, "needs:gpu").unwrap().status, Status::Failed);
+
+  let (outcome, _) = run(&ground, &Stand::default(), Mode::Add("two".to_owned()), false);
+
+  assert_eq!(outcome, Outcome::Done);
+  assert!(!state(&ground).contains("left"));
+}
+
+#[test]
+fn a_program_a_repository_that_stays_needs_too_stops_the_run() {
+  let ground = ground();
+  let need = "\n[[needs]]\nprogram = \"gpu\"\nwhat = \"a card\"\n";
+
+  declaring(&ground, "one", need);
+  two_later(&ground, need);
+  answered(&ground);
+
+  let (outcome, lines) = run(&ground, &lacking("gpu"), solo(), false);
+
+  assert_eq!(outcome, Outcome::Failed);
+  assert_eq!(status_of(&lines, "needs:gpu").unwrap().status, Status::Failed);
+  assert!(status_of(&lines, "later:two").is_none());
+}
+
+#[test]
+fn a_missing_value_offers_to_leave_its_repository_and_a_live_one_is_not_left() {
+  let ground = ground();
+  let machine = Stand::default();
+
+  two_later(&ground, "\n[[input]]\nname = \"two.key\"\nwhat = \"A key\"\nfile = \"env/two.key\"\n");
+  answered(&ground);
+
+  let (outcome, lines) = run(&ground, &machine, solo(), false);
+
+  assert_eq!(outcome, Outcome::Waiting);
+  assert_eq!(status_of(&lines, "input:two.key").unwrap().later.as_deref(), Some("two"));
+
+  assert_eq!(run(&ground, &machine, Mode::Later("two".to_owned()), false).0, Outcome::Done);
+  assert_eq!(run(&ground, &machine, solo(), false).0, Outcome::Done);
+  assert_eq!(*machine.deployed.borrow(), ["one"]);
+
+  // `one` does not say it may be left, and is live besides.
+  let refused = |ground: &Ground, name: &str| {
+    matches!(run(ground, &machine, Mode::Later(name.to_owned()), false).0, Outcome::Refused(_))
+  };
+
+  assert!(refused(&ground, "one"));
+  std::fs::write(ground.data_root.join("env/two.key"), "key\n").unwrap();
+  assert_eq!(run(&ground, &machine, Mode::Add("two".to_owned()), false).0, Outcome::Done);
+  assert!(refused(&ground, "two"));
+}
+
+#[test]
+fn an_optional_check_that_fails_rests_and_a_silent_failure_says_where_to_look() {
+  let ground = ground();
+
+  declaring(
+    &ground,
+    "two",
+    "\n[[verify]]\nid = \"proxy\"\nrun = \"exit 7\"\nwhat = \"the proxy answers\"\noptional = true\nmend = \"start the proxy\"\n",
+  );
+  answered(&ground);
+
+  let (outcome, lines) = run(&ground, &Stand::default(), solo(), false);
+  let rests = status_of(&lines, "verify:two:proxy").unwrap();
+
+  assert_eq!(outcome, Outcome::Done, "{lines:?}");
+  assert_eq!((rests.status, rests.next.as_str()), (Status::Ok, "start the proxy"));
+  assert!(rests.detail.contains("code 7"), "{rests:?}");
+  assert!(rests.detail.contains("journalctl"), "{rests:?}");
 }

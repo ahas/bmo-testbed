@@ -87,6 +87,8 @@ pub enum Verb {
   Identity(IdentityArgs),
   Install(InstallArgs),
   Upgrade(UpgradeArgs),
+  /// The package's `extension list` and `extension add` (docs/artifacts.md, 「Extensions」).
+  Extension(ExtensionArgs),
   /// The repository's deployment taken off this machine, as `deploy remove` takes it: its removal steps, its units
   /// and its deploy tree, the data root kept.
   Remove(RemoveArgs),
@@ -944,7 +946,7 @@ pub struct McpArgs {
 
 /// `install`: a preset installed, a repository added, the install's status, or an input kept (docs/install.md).
 #[derive(Debug, Args)]
-#[command(group(clap::ArgGroup::new("mode").args(["preset", "add", "status", "set", "rotate", "hold", "unhold"])))]
+#[command(group(clap::ArgGroup::new("mode").args(["preset", "add", "later", "status", "set", "rotate", "hold", "unhold"])))]
 pub struct InstallArgs {
   /// With no mode, the package's guided install takes the nightly channel (docs/artifacts.md, 「The guided install」).
   #[arg(long, conflicts_with = "mode")]
@@ -955,6 +957,9 @@ pub struct InstallArgs {
   pub with: Vec<String>,
   #[arg(long, value_parser = named)]
   pub add: Option<String>,
+  /// A repository of the preset left out until `--add` names it (docs/install.md, 「A repository left for later」).
+  #[arg(long, value_parser = named)]
+  pub later: Option<String>,
   #[arg(long)]
   pub status: bool,
   #[arg(long, value_parser = named)]
@@ -986,6 +991,12 @@ pub struct InstallArgs {
   /// The artifact channel every repository is taken from in place of a clone (docs/artifacts.md).
   #[arg(long, value_parser = named)]
   pub from: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ExtensionArgs {
+  #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+  pub words: Vec<String>,
 }
 
 /// `upgrade`: the install moved to the newest release tag, or with `--nightly` to the head of every main branch
@@ -1176,6 +1187,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     .mut_subcommand("identity", |verb| verb.override_help(usage(&said.identity)))
     .mut_subcommand("install", |verb| verb.override_help(usage(&INSTALL.usage)))
     .mut_subcommand("upgrade", |verb| verb.override_help(usage(&INSTALL.upgrade_usage)))
+    .mut_subcommand("extension", |verb| verb.override_help(usage(&INSTALL.extension_usage)))
     .mut_subcommand("remove", |verb| verb.override_help(usage(&said.remove)))
     .mut_subcommand("supervise", |verb| {
       ["serve", "status", "env", "stop-all"]

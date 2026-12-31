@@ -28,8 +28,8 @@ impl Ran {
 const SETTINGS_FILLED: &str = "--no-settings";
 
 pub trait Machine {
-  /// Whether a program stands on the `PATH`.
-  fn has_program(&self, program: &str) -> bool;
+  /// Whether a program stands on the `PATH` the variables give, or this process's where they give none.
+  fn has_program(&self, program: &str, env: &[(String, String)]) -> bool;
   /// A command run through `sh -c` from a directory, with variables added to the environment, waited for.
   fn shell(&self, command: &str, dir: &Path, env: &[(String, String)]) -> Ran;
   fn clone_repository(&self, url: &str, into: &Path) -> Ran;
@@ -105,8 +105,16 @@ fn ran(command: &mut Command) -> Ran {
 }
 
 impl Machine for Host {
-  fn has_program(&self, program: &str) -> bool {
-    ran(Command::new("sh").arg("-c").arg("command -v \"$1\"").arg("sh").arg(program)).ok()
+  fn has_program(&self, program: &str, env: &[(String, String)]) -> bool {
+    ran(
+      Command::new("sh")
+        .arg("-c")
+        .arg("command -v \"$1\"")
+        .arg("sh")
+        .arg(program)
+        .envs(env.iter().map(|(name, value)| (name, value))),
+    )
+    .ok()
   }
 
   fn shell(&self, command: &str, dir: &Path, env: &[(String, String)]) -> Ran {
@@ -382,7 +390,11 @@ impl Machine for Host {
 // a deployment's steps call, `bmo` and each unit's own, are linked and which a fresh machine's shell may not hold on
 // its PATH yet, then this process's PATH. The line naming `HOME` where none is set, or saying why the two do not join.
 fn deployment_path() -> Result<std::ffi::OsString, String> {
-  let home = bmo_testbed_core::verb::home()?;
+  local_first(&bmo_testbed_core::verb::home()?)
+}
+
+/// This process's `PATH` with `.local/bin` under the home directory before it.
+pub(crate) fn local_first(home: &Path) -> Result<std::ffi::OsString, String> {
   let path = std::env::var_os("PATH").unwrap_or_default();
   let mut paths = vec![home.join(".local/bin")];
 

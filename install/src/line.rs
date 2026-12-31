@@ -24,6 +24,9 @@ pub struct Line {
   pub status: Status,
   pub detail: String,
   pub next: String,
+  /// The repository `install --later` would leave for later in place of giving the value.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub later: Option<String>,
 }
 
 impl Line {
@@ -38,7 +41,14 @@ impl Line {
       status,
       detail: detail.into(),
       next: next.into(),
+      later: None,
     }
+  }
+
+  /// The line offering to leave a repository for later.
+  pub fn or_later(mut self, repository: Option<String>) -> Self {
+    self.later = repository;
+    self
   }
 
   /// The line as it is printed: one JSON object.

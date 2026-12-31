@@ -15,6 +15,7 @@ mod deploy_gate;
 mod deploy_history;
 mod deploy_verbs;
 mod full;
+mod guided_install;
 mod identity;
 mod imports;
 mod log;

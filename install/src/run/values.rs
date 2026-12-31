@@ -12,13 +12,13 @@ use super::{
   Deferred, Install, PORTS_FILE, Unit, Wrote, canonical, free_port, fresh_value, holds_key, mark, mode_of,
   quoted, write_whole,
 };
-use crate::line::Status;
+use crate::line::{Line, Status};
 use crate::presets::PresetsFile;
 use crate::template::{Absent, Source, Unfilled, Values, resolve};
 
 impl Install<'_> {
   // 6. The inputs.
-  pub(super) fn inputs(&mut self, values: &Values, units: &[Unit]) {
+  pub(super) fn inputs(&mut self, values: &Values, units: &[Unit], later: &BTreeSet<String>) {
     let said = &INSTALL.detail;
     let next = &INSTALL.next;
 
@@ -27,21 +27,28 @@ impl Install<'_> {
         let path = values.path(&input.file);
         let step = format!("input:{}", input.name);
         // A file holding nothing but white space gives nothing, as the template reads it.
-        let given = crate::template::read_value(&path).is_some();
+        let given = crate::template::read_value(&path);
+        // A live repository's values are not judged anew.
+        let refused =
+          given.as_deref().is_some_and(|value| input.refuses(value)) && !unit.deployed(&self.ask);
 
-        if given {
+        let set = mark(&next.set, &[("name", &input.name)]);
+        let leave = later.contains(&unit.name).then(|| unit.name.clone());
+
+        if refused {
+          let detail = mark(&said.input_refused, &[("what", &input.what), ("rule", input.rule())]);
+
+          self.tell(Line::new(step, Status::NeedsInput, detail, set).or_later(leave));
+        } else if given.is_some() {
           self.line(step, Status::Ok, mark(&said.input_given, &[("name", &input.name)]), "");
         } else if input.default.is_some() {
           self.line(step, Status::Ok, mark(&said.input_default, &[("name", &input.name)]), "");
         } else if input.optional {
           self.line(step, Status::Ok, mark(&said.input_optional, &[("name", &input.name)]), "");
         } else {
-          self.line(
-            step,
-            Status::NeedsInput,
-            mark(&said.input_needed, &[("what", &input.what)]),
-            mark(&next.set, &[("name", &input.name)]),
-          );
+          let detail = mark(&said.input_needed, &[("what", &input.what)]);
+
+          self.tell(Line::new(step, Status::NeedsInput, detail, set).or_later(leave));
         }
       }
     }

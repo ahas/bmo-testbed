@@ -26,6 +26,7 @@
 ```
 bmo-testbed install --preset <name> [--with <repository>]… [<places>] [--dry-run]
 bmo-testbed install --add <repository> [<places>] [--dry-run]
+bmo-testbed install --later <repository> [<places>] [--dry-run]
 bmo-testbed install --status [<places>]
 bmo-testbed install --set <input> [<places>]
 bmo-testbed install --rotate <token> [<places>] [--dry-run]
@@ -44,18 +45,23 @@ bmo-testbed install --unhold <repository> [<places>] [--dry-run]
   serving people it puts a new service live beside the running ones, so it is the supervising agent's alone, run
   only on the owner's approval for that one repository; an agent working on a job never runs it, and asks its
   supervisor instead.
+- **`--later`** leaves a repository of the preset out of the install until `--add` names it (「A repository left
+  for later」).
 - **`--status`** changes nothing: it prints, for every repository of the install the data root holds, whether its
   checkout stands and the commit its deployment record names, `ok` where it stands and is live or deploys nothing,
   `failed` otherwise, and then every port the install chose, one `port:<name>` line each.
 - **`--set`** stores one input's value, read whole from standard input with one last line ending taken off, where
   the declaration of the input says (「Inputs」), found among the declarations of every repository the index holds a
   checkout of, and prints one line naming where it went. The value is never an argument, so it stands in no
-  process listing and no shell history.
+  process listing and no shell history. An empty value, and one the input's `pattern` refuses, is a refusal that
+  says the input's rule, and nothing is written.
 - **`--rotate`** makes one declared token anew where its file stands (「Rotating a token」).
 - **`--hold` and `--unhold`** keep one installed repository's live release out of the install and the upgrade, and
   let it go again (「Holding a repository」).
 - **`--index`** names the index checkout. Where it is not given, `BMO_INDEX` names it, else the git top level of
-  the directory the verb runs in, where that holds the presets file. An index that cannot be found is a refusal.
+  the directory the verb runs in, where that holds the presets file. Where none is found and the data root keeps
+  the channel its install came from (`install/channel`), the verb works from that channel, as if `--from` named
+  it. An index that cannot be found is a refusal.
 - **`--data-root`** names the data root the install writes its settings, tokens and inputs into and keeps its
   own state in, over `BMO_DATA_DIR` and the default, `$HOME/.local/share/bmo/data`. Where each repository's
   services read their settings is its own declaration's (`docs/declaration.md`), so a data root other than the one
@@ -72,14 +78,16 @@ bmo-testbed install --unhold <repository> [<places>] [--dry-run]
 
 ## What it prints
 
-- **One JSON object per line on standard output, one per step,** with four members:
+- **One JSON object per line on standard output, one per step,** with four members, and `later` on a line that
+  offers to leave a repository:
 
   | Member | Meaning |
   |---|---|
   | `step` | The step's name: its kind, then a colon and what it acts on where it acts on one thing (`clone:bmo-web`, `token:web.server`) |
   | `status` | `ok` (done, now or before), `planned` (a dry run's step that would act, or a settings file or a line put off until a file it names stands, written later in the run), `needs-input` (a value is missing), `failed` (it could not be done) |
   | `detail` | One English sentence: what was done, what is missing, or what went wrong |
-  | `next` | What the agent does next, as a command where one answers it, or an empty string where nothing is owed |
+  | `next` | What the agent does next, as a command where one answers it, or an empty string where nothing is owed. On an `ok` line of a step, what turns on something resting or left for later |
+  | `later` | On a `needs-input` line alone, and only where it may: the repository `--later` would leave for later in place of the value |
 
 - **A `needs-input` line's `next` is the command that gives the value:** `bmo install --set <input>` with the
   value on standard input, and its `detail` says what the value is and where a person finds it.
@@ -107,10 +115,12 @@ bmo-testbed install --unhold <repository> [<places>] [--dry-run]
 3. **`declaration:<repository>`:** each installed repository's `install.toml` read, and its `testbed.toml` with
    it. A repository with no install declaration fails here: its settings are its own documents' to give, and the
    install does not guess them.
-4. **`needs:<program>`:** every program a declaration needs, once each, asked whether it stands. One missing whose
-   need names its source is built from it (「A program built from its source」). One missing otherwise, or whose
-   build did not make it stand, is `failed`, its `detail` saying what it is for and its `next` the declaration's
-   own words on where it comes from.
+4. **`needs:<name>`:** every program or check a declaration needs, once each, asked whether it stands. One missing
+   is brought by its need's `get` command or built from its `source` (「A program built from its source」) and asked
+   again. One still missing is `ok` where every need of it is `optional`, its `detail` saying what rests and its
+   `next` the `mend` command; where every repository that requires it may be left for later, those are left
+   (「A repository left for later」); else it is `failed`, its `next` the `mend` command, or `what` where none is
+   named.
    Then **`machine:cpu`,** one line naming which of the CPU features the testbed reports this machine's CPU holds,
    so a program that ends on an illegal instruction is told from a fault of the code before anything is built. Then
    **`cpu:<feature>`:** every CPU feature a declaration needs, once each (「A CPU feature the machine must hold」).
@@ -120,7 +130,8 @@ bmo-testbed install --unhold <repository> [<places>] [--dry-run]
 5. **`place:<repository>` and `port:<name>`:** every repository's deploy root and data root read against the
    install prefix and the data root, one standing elsewhere failed; then every port chosen (「Ports」).
 6. **`input:<name>`:** every input the installed repositories declare, read where it is kept. A required input not
-   given is `needs-input`; an optional one not given stands empty. The run stops after this stage where any is
+   given is `needs-input`, and so is a kept value its `pattern` refuses, but for a repository that is live; an
+   optional one not given stands empty. The run stops after this stage where any is
    missing, before anything is written, so the agent can gather every value at once.
 7. **`token:<name>`:** each declared token made, random, where its file does not stand, written as its encoding
    says (「Tokens」).
@@ -259,18 +270,19 @@ refused, naming it.
 | Key | Type | Meaning |
 |---|---|---|
 | `install` | integer | The major of this schema the declaration is written for: `1` |
+| `later` | boolean | Whether an install may leave the repository for later (「A repository left for later」) |
 | `restart` | command | Restarts the repository's services, run where a settings file it reads changed after its first release |
-| `[[needs]]` | table | A program the machine must hold: `program`, asked with `command -v`, or `check`, a command answering 0 where it stands; `build`, true where only building the repository from source needs it, so an install from an artifact channel (docs/artifacts.md) passes it over; `what`, what it is for and where it comes from, in English; `source`, where the install builds it from where it is missing (「A program built from its source」) |
+| `[[needs]]` | table | A program the machine must hold: `program`, asked with `command -v`, or `check`, a command answering 0 where it stands; `name`, what its line calls it; `optional`, true where the install goes on without it; `mend`, the command a person runs to bring it; `get`, a command the install runs as its own account to bring it; `build`, true where only building the repository from source needs it, so an install from an artifact channel (docs/artifacts.md) passes it over; `what`, what it is for and where it comes from, in English; `source`, where the install builds it from where it is missing (「A program built from its source」) |
 | `[[cpu]]` | table | A CPU feature the repository needs (「A CPU feature the machine must hold」): `feature`, the flag as the machine names it; `build`, true where only building from source needs it, so an install from an artifact channel passes it over; `what`, what it is for, in English |
 | `[[port]]` | table | A port the repository listens on: `name`, `number` |
 | `[[token]]` | table | A random token: `name`; `file`, where it is kept under the data root; `bytes`, its length before encoding, 32 by default; `encoding`, `hex` or `base64`, `hex` by default (「Tokens」) |
-| `[[input]]` | table | A value only a person has (「Inputs」): `name`, `what`, `file`, `secret`, `optional`, `default` |
+| `[[input]]` | table | A value only a person has (「Inputs」): `name`, `what`, `file`, `secret`, `optional`, `default`, `pattern`, a regular expression the whole value matches, and `rule`, the same said for a person |
 | `[[value]]` | table | A value of the install's own: `name`, `value`, a template |
 | `[[database]]` | table | A PostgreSQL database the settings name: `name` |
 | `[[settings]]` | table | A file written whole where it does not stand: `file`, a path read as every path here is (below); `text`, a template; `mode`, `600` by default |
 | `[[line]]` | table | A `KEY=VALUE` line added at the end of a file another declaration writes, where the file holds no line beginning with the key and `=`: `file`, `key`, `value`, a template. A line waits for its file, so one added to a file put off is put off with it |
 | `[[after]]` | table | A step run once the repository's first release is live (「After-steps」): `id`, `run`, `done`, `inputs` |
-| `[[verify]]` | table | A check run once everything is installed (「Verifications」): `id`, `run`, `what` |
+| `[[verify]]` | table | A check run once everything is installed (「Verifications」): `id`, `run`, `what`, `optional`, `mend` |
 | `[[skill]]` | table | A skill the repository's service brings: `name`; `dir`, the folder of the repository holding its `SKILL.md`. The install reads it as part of what the repository brings and runs nothing for it: the release carries the folder into the deploy tree, where the agency hands the skill to a session with the first call of the service's tools |
 | `report` | template | The address the install reports at its end, where the repository is the console (「The report」) |
 
@@ -410,6 +422,8 @@ On an install already made, a declared `[[settings]]` file that does not stand i
   any other in the same way, readable by its owner alone. `--set` writes it whole and renames it over its name.
 - **A required input that stands nowhere is `needs-input`,** its `detail` the declaration's `what`, which says what
   the value is and where a person finds it, and its `next` the `--set` command.
+- **A value is judged where it arrives:** `--set` judges every one, and a run judges the kept values of the
+  repositories not live yet. A live repository's values are never judged anew.
 - **An input with a `default`** is filled with the default where none is given, and is never asked. The default is
   a template, so it may name a port the install chose.
 
@@ -425,7 +439,8 @@ On an install already made, a declared `[[settings]]` file that does not stand i
   verification's among them, is handed `BMO_DATA_DIR` and `BMO_INSTALL_PREFIX`, the install prefix, and `USER` and
   `LOGNAME` naming the account the install runs as: `USER` where the install's environment names one, else the
   password database's name for its user id, the install refusing where neither names it, since a container's
-  command carries none and a database client takes it for its role.
+  command carries none and a database client takes it for its role. Its `PATH` holds `.local/bin` under the home
+  directory before the caller's, as the check of a need's program does.
 - **`done` is a command answering 0 where the step's work already stands,** asked first, so a rerun skips it.
   A step whose `run` ends with any other code than 0 is `failed`, and the run stops there.
 
@@ -434,7 +449,19 @@ On an install already made, a declared `[[settings]]` file that does not stand i
 - **Each installed repository's health is asked once,** the `health` its deployed declaration names
   (`docs/declaration.md`), and a repository that names none is read by its `bot` unit's state alone.
 - **Each `[[verify]]` runs once everything is installed:** a test message sent and read back, a page answered.
-  A failure is `failed` with the declaration's `what`.
+  A failure is `failed` with the declaration's `what`. One marked `optional` is `ok` instead, its `detail`
+  saying what rests and its `next` the `mend` command, or `what`.
+- **A command that fails saying nothing,** an after-step's, a health's or a verification's among them, is answered
+  with its exit code, the step and the command that reads the repository's journal.
+
+### A repository left for later
+
+- **Only a repository the preset brings, whose declaration says `later = true`, and which is not live,** is ever
+  left. It leaves itself where a program it requires stays missing; `--later` leaves it where a person has no
+  value for it yet.
+- **One left is not deployed, verified, listed by `--status`, upgraded or counted toward a console feature.** Its
+  folder stays checked out, so a path naming it still resolves. Each install run says it on a `later:<name>` line.
+- **`--add` takes it back.** The repository `--add` names is never left by that run: what it lacks fails or waits.
 
 ### The report
 
@@ -484,7 +511,7 @@ runs this verb unchanged:
 ## The install's own state
 
 - **`install/preset.json` under the data root** names the preset installed, the repositories chosen, those
-  added and those held, written once the `preset` step resolves. `--add`, `--hold`, `--unhold`, `--status` and
+  added, those held and those left for later, written once the `preset` step resolves. `--add`, `--hold`, `--unhold`, `--status` and
   `upgrade` read it, and the package's guided install goes on with the preset it names; a data root that holds none
   has no install to add to.
 - **`install/ports.json`** keeps the ports chosen (「Ports」).

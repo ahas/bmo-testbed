@@ -22,6 +22,7 @@ mod deploying;
 mod filling;
 mod finishing;
 mod hold;
+mod later;
 mod upgrade;
 mod values;
 
@@ -52,6 +53,8 @@ pub enum Mode {
     with: Vec<String>,
   },
   Add(String),
+  /// A repository of the preset left for later.
+  Later(String),
   Status,
   Set(String),
   /// A token made anew, and every settings file and line holding its old value given the new one.
@@ -184,6 +187,9 @@ pub struct State {
   /// 「Holding a repository」).
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub held: Vec<String>,
+  /// The preset's repositories left for later (docs/install.md, 「A repository left for later」).
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub left: Vec<String>,
 }
 
 // One repository the install installs.
@@ -365,9 +371,11 @@ impl<'a> Install<'a> {
     detail: impl Into<String>,
     next: impl Into<String>,
   ) {
-    let line = Line::new(step, status, detail, next);
+    self.tell(Line::new(step, status, detail, next));
+  }
 
-    match status {
+  fn tell(&mut self, line: Line) {
+    match line.status {
       Status::Failed => {
         if self.failed.is_none() {
           self.failed = Some(line.step.clone());
@@ -462,6 +470,7 @@ impl<'a> Install<'a> {
       Mode::Set(name) => self.set(&index, &presets, &name),
       Mode::Rotate(name) => self.rotate(&index, &presets, &name),
       Mode::Status => self.status(&index, &presets),
+      Mode::Later(repository) => self.later(&index, &presets, &repository),
       Mode::Upgrade { nightly } => self.upgrade(&index, &presets, nightly),
       Mode::Hold { repository, held } => self.hold(&index, &presets, &repository, held),
       Mode::Preset { name, with } => {
@@ -473,9 +482,10 @@ impl<'a> Install<'a> {
           with,
           added: kept.added,
           held: kept.held,
+          left: kept.left,
         };
 
-        self.install(&index, &presets, state)
+        self.install(&index, &presets, state, None)
       }
       Mode::Add(repository) => {
         let Some(mut state) = self.read_state() else {
@@ -489,11 +499,18 @@ impl<'a> Install<'a> {
           return Self::refusal(Refused::NoRepository(repository), &index.join(PRESETS_FILE));
         }
 
-        if !state.added.contains(&repository) {
-          state.added.push(repository);
+        state.left.retain(|name| *name != repository);
+
+        // A repository the preset brings stays the preset's, so it may be left for later again.
+        let brought = presets
+          .resolve(&state.preset, &state.with)
+          .is_ok_and(|preset| preset.units.contains(&repository));
+
+        if !brought && !state.added.contains(&repository) {
+          state.added.push(repository.clone());
         }
 
-        self.install(&index, &presets, state)
+        self.install(&index, &presets, state, Some(&repository))
       }
     }
   }
@@ -522,6 +539,16 @@ impl<'a> Install<'a> {
 
     let value = value.strip_suffix('\n').unwrap_or(&value);
     let value = value.strip_suffix('\r').unwrap_or(value);
+    let shown_rule = [("name", name), ("rule", input.rule())];
+
+    if value.trim().is_empty() {
+      return Self::refused(&mark(&INSTALL.refusal.set_empty, &shown_rule));
+    }
+
+    if input.refuses(value) {
+      return Self::refused(&mark(&INSTALL.refusal.set_refused, &shown_rule));
+    }
+
     let path = resolve(&input.file, &self.ask.data_root, &self.ask.home);
     let shown = path.display().to_string();
 

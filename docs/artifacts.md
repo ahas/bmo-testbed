@@ -42,7 +42,7 @@ A repository's `testbed.toml` names what its release runs on in an `[artifact]` 
 | `runtimes` | list of strings | The runtimes the release runs on beside its own binaries, each one the policy names (`bun`), packed into the artifact's `runtime/` folder |
 
 - **Every artifact keeps** `bin/`, `deploy/`, `runtime/`, `tools/`, `policy/`, `lang/`, `migrations/`, `testbed.toml`,
-  `install.toml` and the `LICENSE`, each where it stands.
+  `install.toml`, `bmo-extension.toml`, `relations.toml` and the `LICENSE`, each where it stands.
 - **A repository with no `[artifact]` table packs nothing:** `pack` refuses it, naming the table, so a unit
   is only offered as an artifact once its repository has said what its release runs on.
 - **Everything a deploy step builds moves to a build step.** A deploy step runs on the person's machine, so a
@@ -145,9 +145,14 @@ One JSON object beside the artifact:
 ## The guided install
 
 - **It is for a person, and asks only what a person has:** the preset, basic, all-in-one or custom (basic and the
-  extensions named), all-in-one offered only once the channel carries an artifact of every unit it names, the chat service for the basic one, the console, Telegram or Discord, and each value the
-  install verb waits for, a secret asked without being shown. It speaks Korean where the locale is Korean and
-  English otherwise.
+  extensions named), all-in-one offered only once the channel carries an artifact of every unit it names, the chat
+  service for the basic one, the console, Telegram or Discord, and each value the install verb waits for, a secret
+  asked without being shown. It speaks Korean where the locale is Korean and English otherwise.
+- **A choice is read from standard input, a value only from a terminal.** Where the input ends, or there is no
+  terminal for a value, it says what it waits for, with each value's `--set` command, and exits 3. An empty or
+  refused value is asked again on the spot with its rule; Enter leaves for later a repository that may be.
+- **It hands the verb's own words on:** `bmo install --set`, `--later` and the rest reach the verb with the
+  channel, before `bmo` stands for the account.
 - **Over an install that stands it asks no preset:** where the data root holds `install/preset.json`, it goes on with
   the preset and the choices named there, and the install keeps the repositories added and held, so running it
   again, or running it on a machine first installed from source checkouts, changes no preset. The extensions picked
@@ -159,7 +164,8 @@ One JSON object beside the artifact:
   is older, as Ubuntu 22.04's 6.0 is, gets Redis's own package from its APT repository in its place.
 - **It runs the install verb from the channel until it ends,** each step shown as it is done, the run started again
   after each value is given, then adds each extension the same way. `--nightly` takes the nightly channel.
-- **It signs nothing in and makes no supervisor:** a step that fails ends it, and once the install stands it tells the
+- **It signs nothing in and makes no supervisor:** a step that fails ends it, naming the step and the command to
+  run again. Its end lists what rests or was left for later, each with the command that turns it on, and once the install stands it tells the
   person to open the console, sign in and make their first supervisor, where a model provider is connected too.
 
 ## Extensions
@@ -167,5 +173,6 @@ One JSON object beside the artifact:
 - **An extension is any repository of the channel's presets file the install does not hold yet,** added after
   the install from the same channel: `bmo extension list` lists every one the channel carries an artifact of, the installed marked, and
   `bmo extension add <name>…` adds each as `install --add` does, each value it waits for asked as the guided
-  install asks it. The channel the guided install took is kept as `install/channel` under the data root, so an
+  install asks it. The testbed serves the `extension` noun by handing its words to the guided install, so the
+  account's own `bmo` adds extensions too. The channel the guided install took is kept as `install/channel` under the data root, so an
   extension comes from the same channel. No extension asks for sudo, so an agent adds one as a person does.

@@ -1190,6 +1190,7 @@ bmo-testbed deploy --artifact <file> --verify
 ```
 bmo-testbed install --preset <name> [--with <repository>]… [<places>] [--dry-run]
 bmo-testbed install --add <repository> [<places>] [--dry-run]
+bmo-testbed install --later <repository> [<places>] [--dry-run]
 bmo-testbed install --status [<places>]
 bmo-testbed install --set <input> [<places>]
 bmo-testbed install --rotate <token> [<places>] [--dry-run]
@@ -1207,6 +1208,9 @@ bmo-testbed install
   step is done or planned, 1 where one failed, 2 where it refuses, and 3 where it waits for input.
 - `--from` takes every repository from an artifact channel, a package host's folder or a local one, in place of
   a clone, and deploys each from its artifact (`docs/artifacts.md`, 「The channel」).
+- `--later` leaves a repository of the preset out of the install until `--add` names it, and refuses with 2 one
+  that is live, that the preset does not bring or whose declaration does not allow it (`docs/install.md`,
+  「A repository left for later」). `--set` refuses with 2 a value the input does not take.
 - `install` named with no mode hands itself to the package's guided install where one stands, and refuses with 2
   where none does (`docs/artifacts.md`, 「The package」).
 - It deploys a repository only where its deploy tree does not stand yet, through `deploy` with `--no-check`, and
@@ -1221,6 +1225,16 @@ bmo-testbed install
   repository」). `--preset` named again keeps the repositories added and held.
 - `--add` on a machine already serving people is the supervising agent's alone, on the owner's approval for that
   repository (`docs/install.md`, 「The words」).
+
+### `extension`
+
+```
+bmo-testbed extension list
+bmo-testbed extension add <name>…
+```
+
+- Hands its words to the package's guided install (`docs/artifacts.md`, 「Extensions」), and refuses with 2 where
+  no package stands.
 
 ### `upgrade`
 
@@ -1433,6 +1447,7 @@ verb's own name, and each noun takes what that verb takes.
 | `dedupe` | the words `dedupe` takes | `dedupe` |
 | `install` | the words `install` takes | `install` |
 | `upgrade` | the words `upgrade` takes | `upgrade` |
+| `extension` | the words `extension` takes | `extension` |
 | `remove` | the words `deploy remove` takes | `remove`, the same as `deploy remove` |
 
 ## The environment

@@ -118,6 +118,27 @@ impl PresetsFile {
       .collect()
   }
 
+  /// The repositories of `left` taken out of what is installed, with the console features only they turned on.
+  pub fn leave(&self, resolved: &mut Resolved, left: &[String]) -> Result<(), Refused> {
+    if left.is_empty() {
+      return Ok(());
+    }
+
+    resolved.units.retain(|unit| !left.contains(unit));
+
+    let preset = self.chain(&resolved.preset)?;
+    let units = resolved.units.iter().filter_map(|unit| self.repository(unit));
+
+    resolved.features = preset
+      .iter()
+      .flat_map(|(_, preset)| &preset.features)
+      .chain(units.flat_map(|entry| &entry.features))
+      .cloned()
+      .collect();
+
+    Ok(())
+  }
+
   // The preset and every preset it extends, the farthest first.
   fn chain(&self, name: &str) -> Result<Vec<(&str, &Preset)>, Refused> {
     let mut chain: Vec<(&str, &Preset)> = Vec::new();

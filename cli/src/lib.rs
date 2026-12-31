@@ -841,6 +841,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
     Verb::Identity(args) => identity::identity(&args, &data_root()).print(),
     Verb::Install(args) => install::install(&args),
     Verb::Upgrade(args) => install::upgrade(&args),
+    Verb::Extension(args) => install::extension(&args),
     Verb::Remove(args) => deploy::remove(&args),
     Verb::Pack(args) => pack::pack(&args),
     Verb::Supervise(args) => supervise::supervise(args.word),

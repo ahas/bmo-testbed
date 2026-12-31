@@ -19,52 +19,131 @@ esac
 say() { if [ -n "$ko" ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
 ask() { if [ -n "$ko" ]; then printf '%s ' "$2"; else printf '%s ' "$1"; fi; }
 
-# The install, run until it ends, each value it waits for asked here.
+# The verb's own words, such as `--set` and `--later`, handed on before `bmo` stands for the account.
+case "${1:-}" in
+  --preset | --add | --later | --set | --status | --rotate | --hold | --unhold)
+    exec "$testbed" install "$@" --from "$channel"
+    ;;
+esac
+
+# The end of the person's answers: what the install still waits for is said, and it stops.
+awaits() {
+  say "The install waits for $1. Run it again and answer." "$2 답을 기다려요. 다시 실행해서 답해 주세요."
+  exit 3
+}
+
+notes="$(mktemp -d)"
+trap 'rm -rf "$notes"' EXIT
+: > "$notes/resting"
+: > "$notes/open"
+tab="$(printf '\t')"
+
+field() { printf '%s' "$1" | jq -r ".$2 // empty" 2> /dev/null; }
+
+# Each value the install waits for, asked at the terminal; where there is none, each is named with its command.
+answers() {
+  if [ ! -t 3 ]; then
+    while IFS="$tab" read -r name detail later; do
+      printf '\n  ? %s\n' "$detail"
+      say "    give it on standard input to:  bmo install --set $name" "    이 명령의 표준 입력으로 주세요:  bmo install --set $name"
+      [ -z "$later" ] || say "    or leave $later for later:  bmo install --later $later" "    또는 $later 를 나중으로 미뤄요:  bmo install --later $later"
+    done < "$notes/asks"
+    say "The install waits for these values; give them, then run  $1  again." "이 값들을 기다려요. 값을 준 뒤  $1  를 다시 실행하세요."
+    exit 3
+  fi
+
+  left=" "
+  while IFS="$tab" read -r name detail later <&4; do
+    case "$left" in *" ${later:-.} "*) continue ;; esac
+    printf '\n  ? %s\n' "$detail"
+    [ -z "$later" ] || say "    (Enter leaves $later for later)" "    (Enter를 누르면 $later 는 나중으로 미뤄요)"
+    while :; do
+      ask "    >" "    >"
+      case "$name" in
+        *password* | *token* | *key* | *secret*) stty -echo <&3 2> /dev/null || true ;;
+      esac
+      ended=
+      IFS= read -r value <&3 || [ -n "$value" ] || ended=1
+      stty echo <&3 2> /dev/null || true
+      case "$name" in *password* | *token* | *key* | *secret*) echo ;; esac
+      [ -z "$ended" ] || { echo; awaits "$name" "$name"; }
+      if [ -z "$value" ] && [ -n "$later" ]; then
+        line="$("$testbed" install --later "$later" --from "$channel")" || exit 1
+        printf '  ✓ %s\n' "$(field "$line" detail)"
+        left="$left$later "
+        break
+      fi
+      # A refused value is said with its rule, and asked again.
+      if why="$(printf '%s\n' "$value" | "$testbed" install --set "$name" --from "$channel" 2>&1 > /dev/null)"; then
+        break
+      fi
+      printf '  ✗ %s\n' "$why"
+    done
+  done 4< "$notes/asks"
+}
+
+# The install, run until it ends, each value it waits for asked here; $1 is the command that runs it again.
 run() {
+  again="$1"
+  shift
   while :; do
-    log="$(mktemp)"
-    "$testbed" install "$@" --from "$channel" > "$log" 2>&1 || true
-    waiting=0
+    code=0
+    "$testbed" install "$@" --from "$channel" > "$notes/log" 2>&1 || code=$?
+    : > "$notes/asks"
+    : > "$notes/this"
+    stopped=
+    choice=
     while IFS= read -r line; do
-      step="$(printf '%s' "$line" | jq -r '.step // empty' 2> /dev/null)" || continue
-      [ -n "$step" ] || continue
-      status="$(printf '%s' "$line" | jq -r '.status')"
-      detail="$(printf '%s' "$line" | jq -r '.detail')"
+      step="$(field "$line" step)" || step=
+      # A refusal's words, which are no step's line.
+      if [ -z "$step" ]; then
+        printf '  %s\n' "$line"
+        continue
+      fi
+      status="$(field "$line" status)"
+      detail="$(field "$line" detail)"
+      next="$(field "$line" next)"
       case "$status" in
-        ok | planned) printf '  ✓ %s\n' "$detail" ;;
+        ok | planned)
+          printf '  ✓ %s\n' "$detail"
+          if [ -z "$next" ]; then
+            :
+          elif [ "$step" = done ]; then
+            printf '%s\n' "$next" > "$notes/open"
+          else
+            printf '%s\t%s\n' "$detail" "$next" >> "$notes/this"
+          fi
+          ;;
         needs-input)
-          case "$step" in input:*) ;; *) continue ;; esac
-          waiting=1
-          name="${step#input:}"
-          printf '\n  ? %s\n' "$detail"
-          case "$name" in
-            *password* | *token* | *key* | *secret*)
-              stty -echo <&3 2> /dev/null || true
-              ask "    >" "    >"
-              read -r value <&3 || { stty echo <&3 2> /dev/null || true; echo; exit 1; }
-              stty echo <&3 2> /dev/null || true
-              echo
-              ;;
+          case "$step" in
+            input:*) printf '%s\t%s\t%s\n' "${step#input:}" "$detail" "$(field "$line" later)" >> "$notes/asks" ;;
+            done) ;;
             *)
-              ask "    >" "    >"
-              read -r value <&3 || { stty echo <&3 2> /dev/null || true; echo; exit 1; }
+              printf '\n  ? %s\n' "$detail"
+              [ -z "$next" ] || printf '    → %s\n' "$next"
+              choice=1
               ;;
           esac
-          # An empty answer sets nothing, so the value is asked again on the next run.
-          [ -n "$value" ] && printf '%s\n' "$value" | "$testbed" install --set "$name" --from "$channel" > /dev/null
           ;;
         failed)
           printf '  ✗ %s\n' "$detail"
-          next="$(printf '%s' "$line" | jq -r '.next')"
-          [ -n "$next" ] && printf '    → %s\n' "$next"
+          [ -z "$next" ] || printf '    → %s\n' "$next"
+          [ "$step" = done ] || [ -n "$stopped" ] || stopped="$step"
           ;;
       esac
-    done < "$log"
-    last="$(tail -n 1 "$log")"
-    rm -f "$log"
-    [ "$waiting" = 1 ] && continue
-    [ "$(printf '%s' "$last" | jq -r '.status' 2> /dev/null)" = ok ] && return 0
-    return 1
+    done < "$notes/log"
+    if [ -n "$stopped" ] || { [ "$code" != 0 ] && [ "$code" != 3 ]; }; then
+      say "The install stopped${stopped:+ at $stopped}. Mend what is said above, then run  $again  again." \
+        "설치가 ${stopped:+$stopped 단계에서 }멈췄어요. 위에 말한 것을 고친 뒤  $again  를 다시 실행하세요."
+      return 1
+    fi
+    if [ -s "$notes/asks" ]; then
+      answers "$again"
+      continue
+    fi
+    [ -z "$choice" ] || exit 3
+    cat "$notes/this" >> "$notes/resting"
+    return 0
   done
 }
 
@@ -99,7 +178,7 @@ for entry in tomllib.loads(sys.stdin.read())["repository"]:
       shift
       for extra in "$@"; do
         say "Adding $extra" "$extra 를 더해요"
-        run --add "$extra" || exit 1
+        run "bmo extension add $extra" --add "$extra" || exit 1
       done
       ;;
     *)
@@ -226,7 +305,7 @@ print("yes" if all(carried(unit) for unit in units("all-in-one")) else "no")
   fi
   say "  3) Custom: basic, then the extensions you pick" "  3) 커스텀: 기본에 고른 익스텐션을 더해요"
   ask "[1]:" "[1]:"
-  read -r pick
+  read -r pick || [ -n "$pick" ] || { echo; awaits "which install to make, 1, 2 or 3" "어떤 설치를 할지(1, 2, 3)"; }
   preset=basic
   extras=""
   case "${pick:-1}" in
@@ -240,7 +319,7 @@ print("yes" if all(carried(unit) for unit in units("all-in-one")) else "no")
     3)
       say "Extensions, separated by spaces (e.g. bmo-research bmo-project bmo-note bmo-calendar):" \
         "익스텐션을 띄어 써서 적어 주세요(예: bmo-research bmo-project bmo-note bmo-calendar):"
-      read -r extras
+      read -r extras || [ -n "$extras" ] || { echo; awaits "the extensions' names" "익스텐션 이름"; }
       ;;
   esac
 
@@ -248,7 +327,7 @@ print("yes" if all(carried(unit) for unit in units("all-in-one")) else "no")
     say "Talk to BMO through: 1) the console only  2) Telegram  3) Discord" \
       "BMO와 어디서 대화할까요: 1) 콘솔만  2) 텔레그램  3) 디스코드"
     ask "[1]:" "[1]:"
-    read -r chat
+    read -r chat || [ -n "$chat" ] || { echo; awaits "where to talk, 1, 2 or 3" "대화할 곳(1, 2, 3)"; }
     case "${chat:-1}" in
       2) extras="$extras bmo-telegram" ;;
       3) extras="$extras bmo-discord" ;;
@@ -262,16 +341,26 @@ mkdir -p "$data/install" && printf '%s\n' "$channel" > "$kept"
 [ -n "$(echo $extras)" ] && printf '%s\n' $extras > "$pending"
 # $withs is a list of words, split on purpose.
 # shellcheck disable=SC2086
-run --preset "$preset" $withs || exit 1
+run "bmo install" --preset "$preset" $withs || exit 1
 
 for extra in $extras; do
   echo
   say "Adding $extra" "$extra 를 더해요"
-  run --add "$extra" || exit 1
+  run "bmo install" --add "$extra" || exit 1
   left="$(grep -vx "$extra" "$pending" 2> /dev/null || true)"
   if [ -n "$left" ]; then printf '%s\n' "$left" > "$pending"; else rm -f "$pending"; fi
 done
 
+# What rests or was left for later, each with the command that turns it on.
+if [ -s "$notes/resting" ]; then
+  echo
+  say "Resting for now, each with what turns it on:" "지금은 쉬는 기능이에요. 켜는 방법은 다음과 같아요:"
+  awk '!seen[$0]++' "$notes/resting" | while IFS="$tab" read -r detail next; do
+    printf '  · %s\n    → %s\n' "$detail" "$next"
+  done
+fi
+
 echo
-say "BMO is installed. Open the console at the address above, sign in and make your first supervisor; type  bmo  for its commands." \
-  "BMO 설치가 끝났어요. 위에 나온 주소로 콘솔을 열고 로그인해서 첫 감독관을 만드세요. 명령은  bmo  로 볼 수 있어요."
+[ ! -s "$notes/open" ] || cat "$notes/open"
+say "BMO is installed. Open the console, sign in and make your first supervisor; type  bmo  for its commands." \
+  "BMO 설치가 끝났어요. 콘솔을 열고 로그인해서 첫 감독관을 만드세요. 명령은  bmo  로 볼 수 있어요."

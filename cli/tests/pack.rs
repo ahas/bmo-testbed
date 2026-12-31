@@ -61,6 +61,8 @@ fn a_pack_builds_where_a_sibling_moved_past_the_lock() {
          [[package]]\nname = \"dep\"\nversion = \"0.1.0\"\n",
       ),
       ("src/main.rs", "fn main() {}\n"),
+      ("bmo-extension.toml", ""),
+      ("relations.toml", ""),
     ],
   );
   git(&app, &["add", "-A"]);
@@ -87,4 +89,15 @@ fn a_pack_builds_where_a_sibling_moved_past_the_lock() {
   assert!(done.out.contains("extra"), "{}", done.out);
   assert_eq!(git(&app, &["status", "--porcelain"]), "");
   assert!(!root.join(".pack-app").exists());
+
+  // The declarations a deployment reads travel with every artifact, unnamed by `keep`.
+  let listed = std::process::Command::new("sh")
+    .args(["-c", "tar --zstd -tf \"$1\"/*.tar.zst", "sh", out.to_str().unwrap()])
+    .output()
+    .unwrap();
+  let listed = String::from_utf8_lossy(&listed.stdout);
+
+  for name in ["bmo-extension.toml", "relations.toml"] {
+    assert!(listed.lines().any(|line| line.trim_start_matches("./") == name), "{name}: {listed}");
+  }
 }

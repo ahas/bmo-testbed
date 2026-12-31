@@ -530,6 +530,7 @@ dependencies = [
  "bmo-secret-shapes",
  "bmo-testbed-core",
  "bmo-testbed-suite",
+ "regex",
  "serde",
  "serde_json",
  "sha2",

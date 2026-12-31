@@ -4,6 +4,7 @@
 usage = """
 usage: {verb} install --preset <name> [--with <repository>]… [<places>] [--dry-run]
        {verb} install --add <repository> [<places>] [--dry-run]
+       {verb} install --later <repository> [<places>] [--dry-run]
        {verb} install --status [<places>]
        {verb} install --set <input> [<places>]
        {verb} install --rotate <token> [<places>] [--dry-run]
@@ -23,6 +24,7 @@ naming the command that gives it.
 --preset     the preset of the index's presets.toml to install
 --with       the repository chosen for one of the preset's choices; once for each choice
 --add        one more repository, into the install the data root holds
+--later      a repository of the preset left out until --add names it, where its declaration allows it
 --status     each installed repository's checkout, deployed commit and health; changes nothing
 --set        an input's value, read whole from standard input, kept where its declaration says
 --rotate     a token made anew where its file stands: every settings file and line holding the old value takes
@@ -56,6 +58,13 @@ install does. Run it outside the services it restarts: by a person, or an agent 
 
 Exit codes: 0 done, 1 a step failed, 2 refused."""
 
+extension_usage = """
+usage: {verb} extension list
+       {verb} extension add <name>…
+
+The channel's repositories the install does not hold, listed or added by the package's guided install
+(docs/artifacts.md, 「Extensions」). Refused where no package stands."""
+
 [numbers]
 # How often, in seconds, the wait for a deployment's unit asks whether it still runs. A pace, never a bound.
 deployment_poll_seconds = 5
@@ -85,7 +94,7 @@ rerun = "bmo install --preset {preset}"
 set = "bmo install --set {name}"
 choose = "bmo install --preset {preset} --with <one of {units}>"
 read_declaration = "read {file} and its repository's documents"
-install_program = "install {program}, then run the install again"
+add = "bmo extension add {name}"
 builds_against = "put what the build reads where its path names it, then run the install again"
 cpu_missing = "run the install on a machine whose CPU holds {feature}, or install from an artifact channel, which builds nothing"
 mend_and_rerun = "mend what the detail names, then run the install again"
@@ -109,6 +118,12 @@ declaration_unread = "{name}'s install.toml does not read: {why}"
 testbed_unread = "{name}'s testbed.toml does not read: {why}"
 name_twice = "{name} is declared by both {first} and {second}"
 need_stands = "{program} stands"
+need_resting = "{program} is missing, so what needs it rests: {what}"
+need_got = "{program} was missing and is brought by {command}"
+need_get_planned = "{program} is missing and would be brought by {command}"
+need_get_failed = "{program} is missing and {command} did not bring it: {said}"
+left = "{name} is left for later"
+left_missing = "{name} is left for later, since {program} is missing"
 need_missing = "{program} is missing: {what}"
 need_built = "{program} was missing and is built from {repository} at {rev}"
 need_build_planned = "{program} is missing and would be built from {repository} at {rev}"
@@ -130,6 +145,7 @@ input_given = "{name} is given"
 input_default = "{name} stands at its default"
 input_optional = "{name} is optional and not given"
 input_needed = "{what}"
+input_refused = "{what}; the value kept is not taken: {rule}"
 token_made = "{name} made at {file}"
 token_stands = "{name} stands at {file}"
 token_planned = "{name} would be made at {file}"
@@ -179,6 +195,8 @@ health_failed = "{name}'s health did not answer: {said}"
 verify_ok = "{id}: {what}"
 verify_failed = "{id} failed: {what}; it said {said}"
 verify_planned = "{id} would run: {what}"
+verify_resting = "{id} did not pass, so what it checks rests: {what}; it said {said}"
+silent = "nothing: {step} ended with code {code}; read its journal with {journal}"
 status = "{name}: {checkout}, {deployed}"
 status_cloned = "checked out"
 status_absent = "not checked out"
@@ -246,6 +264,12 @@ no_install = "the data root {dir} holds no install to add to or read; install a 
 not_installed = "{name} is not a unit of the install, so it has no live release to hold"
 no_input = "no install declaration in {index} declares an input named {name}"
 set_failed = "{file} could not be written: {said}"
+set_empty = "{name} is not kept, since the value is empty: {rule}"
+set_refused = "{name} is not kept, since the value does not fit: {rule}"
+not_brought = "{name} is not a repository the preset installs, so it is not left for later"
+not_later = "{name}'s install.toml does not say it may be left for later"
+later_deployed = "{name} is live, so it is not left for later"
 no_token = "no install declaration in {index} declares a token named {name}"
 token_absent = "{name} has no file at {file} to make anew; the install makes it where it does not stand"
-words = "one of --preset, --add, --status, --set or --rotate is named"
+no_package = "extensions come from the package's channel, and no package stands here; add a repository with bmo install --add <repository>"
+words = "one of --preset, --add, --later, --status, --set or --rotate is named"
