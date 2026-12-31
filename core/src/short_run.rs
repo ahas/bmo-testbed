@@ -3,6 +3,7 @@
 //! Cargo test run also by the kept test times of its own words.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use crate::command_record::CommandKey;
 use crate::file_runs::{FileRecords, KnownFile};
@@ -13,6 +14,27 @@ use crate::test_runs::TestRunRecord;
 use crate::turn::{Env, Lane, Seats, lane_width, machine_threads, short_command, short_seconds};
 use crate::turn_runs::TurnRuns;
 
+/// The question whether the test build of some Cargo arguments stands built in a folder, so nothing is left to
+/// compile. It is asked once for a run, its clones sharing the answer.
+#[derive(Clone, Debug)]
+pub struct BuiltAsk {
+  ask: fn(&Path, &[String]) -> bool,
+  answer: Arc<OnceLock<bool>>,
+}
+
+impl BuiltAsk {
+  pub fn new(ask: fn(&Path, &[String]) -> bool) -> Self {
+    Self {
+      ask,
+      answer: Arc::default(),
+    }
+  }
+
+  fn stands(&self, dir: &Path, args: &[String]) -> bool {
+    *self.answer.get_or_init(|| (self.ask)(dir, args))
+  }
+}
+
 /// The words a turn runs and the folder they run in.
 #[derive(Clone, Debug)]
 pub struct Invocation {
@@ -20,9 +42,8 @@ pub struct Invocation {
   pub dir: PathBuf,
   /// The words build a checkout's own testbed binary, which stands in a line of its own.
   pub own_build: bool,
-  /// Answers whether the test build of these Cargo arguments stands built in the folder, so nothing is left to
-  /// compile; none where the caller cannot ask.
-  pub stands_built: Option<fn(&Path, &[String]) -> bool>,
+  /// None where the caller cannot ask.
+  pub stands_built: Option<BuiltAsk>,
 }
 
 /// What a command is expected to be before it runs.
@@ -115,7 +136,12 @@ fn of_cargo_test(env: &Env, invocation: &Invocation, by_name: Expectation) -> Ex
     narrows_tests(invocation) || args.iter().take_while(|word| *word != "--").any(|word| word == "--no-run")
   });
 
-  if may_be_short && invocation.stands_built.is_some_and(|built| built(&invocation.dir, args)) {
+  if may_be_short
+    && invocation
+      .stands_built
+      .as_ref()
+      .is_some_and(|built| built.stands(&invocation.dir, args))
+  {
     Expectation {
       short: true,
       expected_bytes: known.and_then(|known| known.bytes),

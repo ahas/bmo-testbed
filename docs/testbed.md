@@ -129,7 +129,8 @@ flowchart TD
   `--locked`, in no turn, through a wrapper that refuses every compile Cargo asks for. An answer not had
   within `built_ask_seconds`, five, ends Cargo with everything it started, and counts as something left, as
   does a lock behind its manifests; either way the run stands in the lane asked for. It is asked only where
-  the words' record or the words themselves leave the run short.
+  the words' record or the words themselves leave the run short, and once for a run: placing it and taking its
+  turn share the answer.
 - **The build of a checkout's own testbed binary has a line of its own** (`docs/boundary.md`, 「The
   binary」), with `seats` of `[own_builds]` in the lane policy, two, so it never waits behind the heavy commands
   of either lane, full or not, and takes no short command's seat. It is not judged short, and it takes a seat's

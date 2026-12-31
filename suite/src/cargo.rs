@@ -25,7 +25,7 @@ use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::scratch;
-use bmo_testbed_core::short_run::Invocation;
+use bmo_testbed_core::short_run::{BuiltAsk, Invocation};
 use bmo_testbed_core::silence::{Output, Silence, Watch};
 use bmo_testbed_core::slow_library::slow_libraries;
 use bmo_testbed_core::step_fence::{StepFence, Stepped, start_in};
@@ -407,22 +407,25 @@ pub fn turn_name(args: &[String]) -> String {
 /// own process group, so a terminal's interrupt still reaches it; a hung one is ended with every process
 /// under it.
 pub fn run_cargo(root: &Path, args: &[String]) -> u8 {
-  run_cargo_moving(root, args, &Race::default())
+  run_cargo_moving(root, args, &Race::default(), &BuiltAsk::new(tests_stand_built))
 }
 
 /// Cargo as `run_cargo` runs it, a compiling command's turn under `race`: nothing run and `NOT_RUN_EXIT_CODE`
 /// answered where the race goes to the other side.
-pub fn run_cargo_moving(root: &Path, args: &[String], race: &Race) -> u8 {
-  run_named(root, args, race, turn_name(args), false)
+pub fn run_cargo_moving(root: &Path, args: &[String], race: &Race, built: &BuiltAsk) -> u8 {
+  run_named(root, args, race, turn_name(args), Some(built))
 }
 
 /// The build `args` of the checkout's own testbed binary as `run_cargo` runs it, its turn under a name of its
 /// own and in the line of the own builds (docs/testbed.md, 「The lanes」).
 pub fn run_own_build(root: &Path, args: &[String]) -> u8 {
-  run_named(root, args, &Race::default(), SUITE.cargo.own_build_turn.clone(), true)
+  run_named(root, args, &Race::default(), SUITE.cargo.own_build_turn.clone(), None)
 }
 
-fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build: bool) -> u8 {
+// A run with no question to ask is the build of the checkout's own binary.
+fn run_named(root: &Path, args: &[String], race: &Race, name: String, built: Option<&BuiltAsk>) -> u8 {
+  let own_build = built.is_none();
+
   provide_named_component(args, &mut |line| eprintln!("{line}"));
 
   let share = match Share::from_env() {
@@ -584,7 +587,7 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
     words: std::iter::once("cargo".to_owned()).chain(args.iter().cloned()).collect(),
     dir: root.to_path_buf(),
     own_build,
-    stands_built: Some(tests_stand_built),
+    stands_built: built.cloned(),
   });
   hands.command_fence = fence.as_ref();
   hands.race = race.clone();

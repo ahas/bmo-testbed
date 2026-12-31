@@ -23,7 +23,7 @@ use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::process::Ending;
 use bmo_testbed_core::queue::{now_ms, try_flock};
-use bmo_testbed_core::short_run::Invocation;
+use bmo_testbed_core::short_run::{BuiltAsk, Invocation};
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, StaysKind, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::deployment::DeployPlaces;
@@ -136,6 +136,8 @@ pub fn cargo(words: &[String], compile_only: bool) -> u8 {
   let env = process_env();
 
   let mut race = Race::default();
+  // Placing the run and taking its turn share the one answer.
+  let built = BuiltAsk::new(tests_stand_built);
 
   // Only a command that compiles stands in a line, so only one is placed or said to stay.
   if cargo_compiles(words) {
@@ -158,7 +160,7 @@ pub fn cargo(words: &[String], compile_only: bool) -> u8 {
           words: std::iter::once("cargo".to_owned()).chain(words.iter().cloned()).collect(),
           dir: root.clone(),
           own_build: false,
-          stands_built: Some(tests_stand_built),
+          stands_built: Some(built.clone()),
         };
         let ask = PlaceAsk {
           command: &command,
@@ -173,14 +175,15 @@ pub fn cargo(words: &[String], compile_only: bool) -> u8 {
           build: build.as_deref(),
         };
         let mut ran = NOT_RUN_EXIT_CODE;
-        let ended = place.place_moving(&ask, &mut |race| ran = run_cargo_moving(&root, words, race));
+        let ended =
+          place.place_moving(&ask, &mut |race| ran = run_cargo_moving(&root, words, race, &built));
 
         return ended.map_or(ran, |there| there.code);
       }
     }
   }
 
-  run_cargo_moving(&root, words, &race)
+  run_cargo_moving(&root, words, &race, &built)
 }
 
 pub(crate) fn gigabytes(bytes: u64) -> String {

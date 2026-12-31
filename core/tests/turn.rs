@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -25,7 +25,7 @@ use bmo_testbed_core::queue::{
   HeldSeats, LockWait, Rank, SeatWait, Spare, WaitOn, now_ms, queue_tickets, take_lock, take_seats,
   try_flock,
 };
-use bmo_testbed_core::short_run::Invocation;
+use bmo_testbed_core::short_run::{BuiltAsk, Invocation};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::test_runs::TestRunRecord;
 use bmo_testbed_core::turn::{
@@ -1011,7 +1011,7 @@ fn of_cargo_test(
       words: ["cargo", "test"].iter().chain(args).map(|word| (*word).to_owned()).collect(),
       dir: PathBuf::from(checkout),
       own_build: false,
-      stands_built: Some(stands_built),
+      stands_built: Some(BuiltAsk::new(stands_built)),
     }),
     ..of_command(lock, env.clone(), checkout, "cargo test")
   }
@@ -1093,6 +1093,38 @@ fn a_cargo_test_is_short_by_its_own_words_and_only_with_nothing_left_to_compile(
 
   drop(full);
   assert!(waiter.join().unwrap().had());
+}
+
+#[test]
+fn a_run_asks_whether_it_stands_built_once_for_its_place_and_its_turn() {
+  static ASKED: AtomicUsize = AtomicUsize::new(0);
+
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let mut env = machine(&lock, 1);
+  let checkout = repository(dir.path());
+
+  env.insert(LOADED_VARIABLE.to_owned(), "1000000".to_owned());
+
+  let asked = of_cargo_test(&lock, &env, &checkout, &["a_name"], |_, _| {
+    ASKED.fetch_add(1, Ordering::Relaxed);
+    true
+  });
+
+  assert!(takes_short_run(&PlaceAsk {
+    command: &asked.invocation.as_ref().unwrap().words,
+    adapter: None,
+    lane: Lane::Wide,
+    programs: &[],
+    cwd: PathBuf::from(&checkout),
+    env: &env,
+    turn: Some(&asked.command),
+    invocation: asked.invocation.as_ref(),
+    begun: None,
+    build: None,
+  }));
+  assert!(take_turn(&asked).had());
+  assert_eq!(ASKED.load(Ordering::Relaxed), 1);
 }
 
 #[test]
