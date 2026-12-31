@@ -929,8 +929,8 @@ fn a_consumer_that_writes_more_than_the_caller_s_memory_limit_still_builds() {
   assert!(passed_check(&dir).is_some());
 }
 
-// A build script that, in a check's fence other than the one the test itself runs in, lowers that fence's
-// ceiling to `ceiling` and writes `held` bytes; anywhere else it writes nothing.
+// A build script that has the service manager lower its check's fence to `ceiling`, so that a later change of the
+// fence's properties keeps it, and then writes `held` bytes; outside a check's fence of its own it fails.
 fn overrunning(ceiling: u64, held: u64) -> String {
   let tests = std::fs::read_to_string("/proc/self/cgroup").unwrap();
 
@@ -938,15 +938,25 @@ fn overrunning(ceiling: u64, held: u64) -> String {
     r#"fn main() {{
     let own = std::fs::read_to_string("/proc/self/cgroup").unwrap();
     let group = own.trim().trim_start_matches("0::");
+    let scope = group.rsplit('/').next().unwrap();
 
-    if own == {tests:?} || !group.rsplit('/').next().unwrap().starts_with("bmo-check-") {{
-        return;
+    assert!(own != {tests:?} && scope.starts_with("bmo-check-"), "built outside a check's fence, in {{group}}");
+
+    let lowered = std::process::Command::new("systemctl")
+        .args(["--user", "set-property", "--runtime", scope, "MemoryMax={ceiling}", "MemorySwapMax=0"])
+        .output()
+        .unwrap();
+
+    assert!(lowered.status.success(), "{{}}", String::from_utf8_lossy(&lowered.stderr));
+
+    let read = |file: &str| std::fs::read_to_string(format!("/sys/fs/cgroup{{group}}/{{file}}")).unwrap();
+    let asked = std::time::Instant::now();
+
+    while (read("memory.max").trim(), read("memory.swap.max").trim()) != ("{ceiling}", "0") {{
+        assert!(asked.elapsed().as_secs() < 60, "the ceiling was not lowered: {{}}", read("memory.max"));
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }}
 
-    let at = format!("/sys/fs/cgroup{{group}}");
-
-    std::fs::write(format!("{{at}}/memory.swap.max"), "0").unwrap();
-    std::fs::write(format!("{{at}}/memory.max"), "{ceiling}").unwrap();
     std::hint::black_box(vec![1u8; {held}]);
 }}
 "#
