@@ -10,7 +10,7 @@ use bmo_testbed_suite::dependents::read_registry;
 
 use super::{
   Deferred, Install, PORTS_FILE, Unit, Wrote, canonical, free_port, fresh_value, holds_key, mark, mode_of,
-  quoted, write_whole,
+  quoted, said_or_code, write_whole,
 };
 use crate::line::{Line, Status};
 use crate::presets::PresetsFile;
@@ -115,7 +115,7 @@ impl Install<'_> {
             if created.ok() {
               self.line(step, Status::Ok, mark(&said.database_made, &name), "");
             } else {
-              let why = quoted(&created.said);
+              let why = said_or_code(&created);
 
               self.line(
                 step,

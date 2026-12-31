@@ -8,7 +8,7 @@ use bmo_testbed_core::policy::install::INSTALL;
 
 use super::{
   ARTIFACT_MARK, Deferred, Install, Outcome, State, Unit, artifact_of, listed, manifest_beside, mark,
-  quoted, stands, write_whole,
+  quoted, said_or_code, stands, write_whole,
 };
 use crate::declaration::{InstallDeclaration, Need, Read};
 use crate::line::Status;
@@ -106,7 +106,7 @@ impl Install<'_> {
     let ran = self.machine.unpack(&archive, path);
 
     if !ran.ok() {
-      return Err(ran.said);
+      return Err(said_or_code(&ran));
     }
 
     let mark_text = serde_json::json!({
@@ -201,7 +201,7 @@ impl Install<'_> {
       .collect();
 
     for name in &state.left {
-      self.left_line(name, None);
+      self.still_left(index, presets, name);
     }
 
     let leaving = self.programs(index, &units, &later);
@@ -415,7 +415,7 @@ impl Install<'_> {
           standing.insert(name.clone());
           self.line(step, Status::Ok, mark(&said.clone_made, &values), "");
         } else {
-          let said_by = quoted(&cloned.said);
+          let said_by = said_or_code(&cloned);
 
           self.line(
             step,
@@ -666,6 +666,45 @@ impl Install<'_> {
       let detail = failure.unwrap_or_else(|| mark(&said.need_missing, &missing));
 
       self.line(step, Status::Failed, detail, mend);
+    }
+  }
+
+  // A repository left in an earlier run, said again with the program it still lacks: its needs asked, nothing got
+  // or built.
+  fn still_left(&mut self, index: &Path, presets: &PresetsFile, name: &str) {
+    let checkout = Self::checkout_of(index, presets, name);
+    let Read::Declared(declaration) = InstallDeclaration::read(&checkout) else {
+      self.left_line(name, None);
+      return;
+    };
+    let unit = Unit {
+      name: name.to_owned(),
+      checkout,
+      declaration: *declaration,
+      testbed: None,
+    };
+    let env = self.environment(Some(index), &unit, &[]);
+    let lacking = unit.declaration.needs.iter().find(|need| {
+      let asked = !need.optional
+        && need.get.is_none()
+        && need.source.is_none()
+        && !(need.build && self.ask.artifacts.is_some());
+
+      asked
+        && !match (&need.program, &need.check) {
+          (Some(program), _) => self.machine.has_program(program, &env),
+          (None, Some(check)) => self.machine.shell(check, &unit.checkout, &env).ok(),
+          (None, None) => true,
+        }
+    });
+
+    match lacking {
+      Some(need) => {
+        let mend = need.mend.as_deref().unwrap_or(&need.what);
+
+        self.left_line(name, Some((&need.name(), mend)));
+      }
+      None => self.left_line(name, None),
     }
   }
 

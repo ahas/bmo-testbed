@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::declaration::{InstallDeclaration, Read, Token};
 use crate::line::{Line, Status};
-use crate::machine::Machine;
+use crate::machine::{Machine, Ran};
 use crate::presets::{FILE as PRESETS_FILE, PresetsFile, Refused};
 use crate::template::{Values, resolve};
 
@@ -264,6 +264,15 @@ fn quoted(said: &str) -> String {
     said.to_owned()
   } else {
     said.chars().skip(count - chars).collect()
+  }
+}
+
+// What a command said, or its exit code where it said nothing.
+fn said_or_code(ran: &Ran) -> String {
+  if ran.said.trim().is_empty() {
+    mark(&INSTALL.detail.silent_exit, &[("code", &ran.code.to_string())])
+  } else {
+    quoted(&ran.said)
   }
 }
 

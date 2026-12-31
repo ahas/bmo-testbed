@@ -348,7 +348,7 @@ impl Install<'_> {
     recorded: Option<String>,
   ) -> String {
     if !ran.ok() {
-      return quoted(&ran.said);
+      return self.said_of(unit, &format!("deploy:{}", unit.name), ran);
     }
 
     if let Some(ended) = self.deployment_ended(unit, commit) {

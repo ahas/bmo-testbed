@@ -22,6 +22,7 @@ ask() { if [ -n "$ko" ]; then printf '%s ' "$2"; else printf '%s ' "$1"; fi; }
 # The verb's own words, such as `--set` and `--later`, handed on before `bmo` stands for the account.
 case "${1:-}" in
   --preset | --add | --later | --set | --status | --rotate | --hold | --unhold)
+    case " $*" in *" --from "* | *" --from="*) exec "$testbed" install "$@" ;; esac
     exec "$testbed" install "$@" --from "$channel"
     ;;
 esac
@@ -33,12 +34,22 @@ awaits() {
 }
 
 notes="$(mktemp -d)"
-trap 'rm -rf "$notes"' EXIT
+# What the script itself is at, said where a command of it fails; the verb's own stops say their own.
+stage=
+ended() {
+  code=$?
+  rm -rf "$notes"
+  [ "$code" = 0 ] || [ -z "$stage" ] ||
+    say "The install stopped at: $stage. Mend what is said above, then run  bmo install  again." \
+      "설치가 다음 단계에서 멈췄어요: $stage. 위에 말한 것을 고친 뒤  bmo install  을 다시 실행하세요."
+}
+trap ended EXIT
 : > "$notes/resting"
 : > "$notes/open"
 tab="$(printf '\t')"
 
-field() { printf '%s' "$1" | jq -r ".$2 // empty" 2> /dev/null; }
+# One line each, since the lists kept of them are a line an entry.
+field() { printf '%s' "$1" | jq -r ".$2 // empty | tostring | gsub(\"[\\n\\t]\"; \" \")" 2> /dev/null; }
 
 # Each value the install waits for, asked at the terminal; where there is none, each is named with its command.
 answers() {
@@ -201,6 +212,7 @@ redis_minor="${redis_version#* }"
 if [ -n "$redis_version" ] && { [ "$redis_major" -lt 6 ] || { [ "$redis_major" -eq 6 ] && [ "$redis_minor" -lt 2 ]; }; }; then
   say "Redis on this machine is older than 6.2; installing Redis's own newer package (sudo asks once)." \
     "이 머신의 Redis가 6.2보다 오래돼서, Redis 공식 패키지로 새로 깔아요(sudo로 한 번 물어요)."
+  stage="$(say "Redis's own package" "Redis 공식 패키지 설치")"
   curl -fsSL https://packages.redis.io/gpg | sudo gpg --dearmor --yes -o /usr/share/keyrings/redis-archive-keyring.gpg
   echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb $(. /etc/os-release && echo "$VERSION_CODENAME") main" |
     sudo tee /etc/apt/sources.list.d/redis.list > /dev/null
@@ -215,6 +227,7 @@ fi
 if ! pg_isready --quiet 2> /dev/null || ! { redis-cli ping 2> /dev/null | grep -qx PONG; }; then
   say "Starting PostgreSQL and Redis, which BMO keeps its data in (sudo asks once)." \
     "BMO가 데이터를 두는 PostgreSQL과 Redis를 켜요(sudo로 한 번 물어요)."
+  stage="$(say "starting PostgreSQL and Redis" "PostgreSQL과 Redis 켜기")"
   sudo systemctl enable --now postgresql redis-server
   for _ in 1 2 3 4 5 6 7 8 9 10; do pg_isready --quiet 2> /dev/null && break; sleep 1; done
 fi
@@ -222,12 +235,14 @@ fi
 if ! psql --dbname=postgres --no-psqlrc --tuples-only --command 'select 1' > /dev/null 2>&1; then
   say "Your account needs a PostgreSQL role that may make databases (sudo asks once)." \
     "이 계정에 데이터베이스를 만들 수 있는 PostgreSQL 역할이 필요해요(sudo로 한 번 물어요)."
+  stage="$(say "the PostgreSQL role" "PostgreSQL 역할 만들기")"
   (cd / && sudo -u postgres createuser --createdb "$(id -un)")
 fi
 
 if [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2> /dev/null)" != yes ]; then
   say "BMO keeps running after you log out; that needs lingering for your account (sudo asks once)." \
     "로그아웃해도 BMO가 계속 돌게 계정의 linger를 켜요(sudo로 한 번 물어요)."
+  stage="$(say "lingering" "linger 켜기")"
   sudo loginctl enable-linger "$(id -un)"
 fi
 
@@ -238,12 +253,16 @@ export PATH="$HOME/.local/bin:$PATH"
 
 if ! command -v litellm > /dev/null 2>&1; then
   say "Installing LiteLLM's proxy, the model gateway BMO runs (pipx)" "모델 게이트웨이(LiteLLM)를 설치해요(pipx)"
+  stage="$(say "installing LiteLLM's proxy" "LiteLLM 설치")"
   pipx install 'litellm[proxy]' > /dev/null
 fi
 
 if ! command -v claude > /dev/null 2>&1; then
   say "Installing Claude Code, the program BMO's agents run as" "BMO의 에이전트가 쓰는 Claude Code를 설치해요"
+  stage="$(say "installing Claude Code" "Claude Code 설치")"
   curl -fsSL https://claude.ai/install.sh | bash
+  # A download that failed hands bash nothing, which it runs well.
+  command -v claude > /dev/null 2>&1
   say "Connect it from the console once BMO is installed, or sign it in by running claude." \
     "로그인은 설치가 끝난 뒤 콘솔에서 연결하거나 claude 를 실행해서 해요."
 fi
@@ -253,11 +272,14 @@ fi
 if [ ! -x /usr/bin/google-chrome ] && [ ! -x /snap/bin/firefox ]; then
   say "Installing Google Chrome, the browser BMO reads hard pages with (sudo asks once)" \
     "BMO가 어려운 웹 페이지를 읽을 때 쓰는 Google Chrome을 설치해요(sudo로 한 번 물어요)"
+  stage="$(say "installing Google Chrome" "Google Chrome 설치")"
   chrome="$(mktemp -d)/google-chrome-stable_current_amd64.deb"
   curl -fsSL -o "$chrome" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
   sudo apt-get install -y -qq "$chrome" > /dev/null
   rm -f "$chrome"
 fi
+
+stage=
 
 # 3. The preset, and the chat service. An install that already stands goes on with the preset and the choices it
 # was made with, and with the extensions a stopped run had not added yet, kept in `install/extras` until each is

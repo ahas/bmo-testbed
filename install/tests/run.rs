@@ -1967,10 +1967,17 @@ fn a_repository_lacking_a_required_program_leaves_itself_until_it_is_added() {
   let features = std::fs::read_to_string(ground.data_root.join("env/console-features.toml")).unwrap();
   assert!(features.contains("study = false"), "{features}");
 
-  // Named again, the preset keeps it left, and the status passes it over.
+  // Named again, the preset keeps it left, still says what brings the program, and the status passes it over.
+  let (_, lines) = run(&ground, &machine, solo(), false);
+
+  assert_eq!(
+    status_of(&lines, "later:two").unwrap().next,
+    "apt install gpu; then bmo extension add two"
+  );
+
   let (_, lines) = run(&ground, &Stand::default(), solo(), false);
 
-  assert!(status_of(&lines, "later:two").is_some());
+  assert_eq!(status_of(&lines, "later:two").unwrap().next, "bmo extension add two");
   assert!(status_of(&lines, "deploy:two").is_none());
   assert!(status_of(&run(&ground, &machine, Mode::Status, false).1, "status:two").is_none());
 

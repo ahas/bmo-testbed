@@ -139,7 +139,7 @@ One JSON object beside the artifact:
   through it.
 - **`bmo install` before BMO stands is the guided install;** once the account holds BMO, `/usr/bin/bmo` hands every
   word to the account's own `bmo`, which the install links into `~/.local/bin`, and the testbed's `install` named
-  with no mode, `--preset`, `--add`, `--status`, `--set`, `--rotate`, `--hold` or `--unhold`, hands itself to the package's guided install where one
+  with no mode, `--preset`, `--add`, `--later`, `--status`, `--set`, `--rotate`, `--hold` or `--unhold`, hands itself to the package's guided install where one
   stands, so `bmo install` stays the guided install either way.
 
 ## The guided install

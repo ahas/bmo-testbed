@@ -79,7 +79,8 @@ impl Package {
 
   // The script run with the input piped to it: its exit code and everything it said.
   fn run(&self, script: &str, args: &[&str], input: &str) -> (i32, String) {
-    let path = format!("{}:{}", self.path("stubs").display(), std::env::var("PATH").unwrap());
+    // The system's folders alone beside the stand-ins, so no program of the account's own is reached.
+    let path = format!("{}:/usr/bin:/bin", self.path("stubs").display());
     let mut child = Command::new("sh")
       .arg(self.path("package").join(script))
       .args(args)
@@ -135,6 +136,19 @@ fn lines_left_in_a_pipe_are_never_taken_as_values() {
   assert_eq!(code, 0, "{said}");
   assert!(package.calls().contains("install --set one.owner --from"), "{}", package.calls());
   assert_eq!(std::fs::read_to_string(package.path("given")).unwrap(), "owner\n");
+}
+
+#[test]
+fn a_program_the_script_cannot_bring_names_where_it_stopped() {
+  let package = Package::new();
+
+  std::fs::remove_file(package.path("stubs").join("litellm")).unwrap();
+
+  let (code, said) = package.run("bmo-install", &[], "");
+
+  assert_eq!(code, 99, "{said}");
+  assert!(said.contains("stopped at: installing LiteLLM's proxy"), "{said}");
+  assert!(said.contains("bmo install"), "{said}");
 }
 
 // The verb those commands reach, outside an index: it reads the channel the install came from, and keeps nothing

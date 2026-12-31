@@ -217,6 +217,7 @@ pub struct Detail {
   pub verify_planned: String,
   pub verify_resting: String,
   pub silent: String,
+  pub silent_exit: String,
   pub status: String,
   pub status_cloned: String,
   pub status_absent: String,

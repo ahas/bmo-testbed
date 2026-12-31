@@ -1204,7 +1204,7 @@ bmo-testbed install
 
 - Installs a set of repositories onto this machine, or continues an install that stopped, as `docs/install.md`
   states whole: the preset an index's `presets.toml` names, each repository's own `install.toml`, one JSON line
-  per step with its `step`, `status`, `detail` and `next`, and nothing asked on a terminal. It exits 0 where every
+  per step with its `step`, `status`, `detail` and `next`, `later` on a line offering to leave a repository, and nothing asked on a terminal. It exits 0 where every
   step is done or planned, 1 where one failed, 2 where it refuses, and 3 where it waits for input.
 - `--from` takes every repository from an artifact channel, a package host's folder or a local one, in place of
   a clone, and deploys each from its artifact (`docs/artifacts.md`, 「The channel」).
