@@ -11,14 +11,16 @@
 //! registry units to the machine's store, from which a compiling command is first laid what its lock can use.
 
 use std::cell::{Cell, OnceCell};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::SystemTime;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant, SystemTime};
 
-use bmo_testbed_core::cargo_lock::{Alignment, align_path_packages};
+use bmo_testbed_core::cargo_lock::{Alignment, align_path_packages, holds_lock};
 use bmo_testbed_core::languages::{Cargo, Language as _, cargo_compiles as compiles};
 use bmo_testbed_core::left_state::{self, Ended};
 use bmo_testbed_core::memory::{MachineHands, MemoryLimits, RunEnd, run_in_turn};
+use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::queue::now_ms;
@@ -27,6 +29,8 @@ use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::silence::{Output, Silence, Watch};
 use bmo_testbed_core::slow_library::slow_libraries;
 use bmo_testbed_core::step_fence::{StepFence, Stepped, start_in};
+use bmo_testbed_core::stop::Stop;
+use bmo_testbed_core::test_runs::TestRunRecord;
 use bmo_testbed_core::turn::{
   Env, Lane, NOT_RUN_EXIT_CODE, Race, Side, TestbedTurn, lane_width, machine_threads, process_env,
 };
@@ -295,6 +299,17 @@ pub fn cargo_verb_line(args: &[impl AsRef<str>]) -> Vec<String> {
 /// Cargo is asked in no turn, with the build's own words and variables, through a wrapper that compiles
 /// nothing, so it passes only where no unit is left to compile. Nothing it says is shown.
 pub fn stands_built(root: &Path, args: &[String]) -> bool {
+  let invocation = refusing_invocation(root, args);
+  let alignment = align_path_packages(root, args, &|| invocation.program());
+  let asked = invocation.command(root).stdout(Stdio::piped()).stderr(Stdio::piped()).output();
+
+  alignment.put_back();
+
+  asked.is_ok_and(|asked| asked.status.success())
+}
+
+// The Cargo build `args` asked through the wrapper that compiles nothing.
+fn refusing_invocation(root: &Path, args: &[String]) -> CargoInvocation {
   let mut invocation = cargo_invocation(root, args);
   let wrapper = place_refusing_wrapper(&cargo_target_root().join(GATE_DIR_NAME));
 
@@ -302,13 +317,50 @@ pub fn stands_built(root: &Path, args: &[String]) -> bool {
     (WRAPPER_VARIABLE.to_owned(), wrapper.to_string_lossy().into_owned()),
     ("CARGO_BUILD_JOBS".to_owned(), "1".to_owned()),
   ]);
+  invocation
+}
 
-  let alignment = align_path_packages(root, args, &|| invocation.program());
-  let asked = invocation.command(root).stdout(Stdio::piped()).stderr(Stdio::piped()).output();
+/// Whether what the Cargo test run `args` builds in the checkout at `root` stands built, answered in no turn and
+/// within the policy's seconds.
+pub fn tests_stand_built(root: &Path, args: &[String]) -> bool {
+  tests_stand_built_within(root, args, Duration::from_secs(LANES.short_runs.built_ask_seconds))
+}
 
-  alignment.put_back();
+/// `tests_stand_built` answered within `within`: Cargo not done by then is ended with everything it started,
+/// and something counts as left to compile. The lock is left as it is, `--locked`, since the question runs in no
+/// turn; a lock behind its manifests answers that something is left.
+pub fn tests_stand_built_within(root: &Path, args: &[String], within: Duration) -> bool {
+  let Some(mut words) = reporting_args(args) else { return false };
 
-  asked.is_ok_and(|asked| asked.status.success())
+  if !holds_lock(&words) {
+    let split = words.iter().position(|word| word == "--").unwrap_or(words.len());
+
+    words.insert(split, "--locked".to_owned());
+  }
+
+  let mut command = refusing_invocation(root, &words).command(root);
+
+  command.stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+  command.spawn().is_ok_and(|child| passed_within(child, within))
+}
+
+// Whether the child, the leader of its own process group, ends well before `within` is over; its group is
+// killed where it does not.
+fn passed_within(mut child: Child, within: Duration) -> bool {
+  let deadline = Instant::now() + within;
+
+  while Instant::now() < deadline {
+    match child.try_wait() {
+      Ok(Some(status)) => return status.success(),
+      Ok(None) => std::thread::sleep(Stop::look_every().min(Duration::from_millis(20))),
+      Err(_) => break,
+    }
+  }
+
+  // SAFETY: signals the group the child was started as the leader of, which it is not yet collected from.
+  unsafe { libc::kill(-child.id().cast_signed(), libc::SIGKILL) };
+  let _ = child.wait();
+  false
 }
 
 /// The removal after a passed Cargo command `args` of the verbs, whose output went to a person: Cargo is asked
@@ -380,6 +432,7 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
       return 2;
     }
   };
+  let whole = share.is_none();
   let words =
     share.map_or_else(|| args.to_vec(), |share| share.cargo_words(args, &share_config(&running_testbed())));
   let invocation = cargo_invocation(root, &words);
@@ -406,6 +459,9 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
   let handed = OnceCell::new();
   // Taken before the first start: what a start after a kill finds compiled was compiled since then.
   let since = OnceCell::new();
+  // A test time is kept of a run made once: one made again or started after a kill spans both.
+  let attempts = Cell::new(0);
+  let timed = tests && whole && runs_its_tests(args);
   let start = |turn: Option<&TestbedTurn>| {
     let server =
       match handed.get_or_init(|| if tests { handed_test_server(&env, root) } else { Ok(Vec::new()) }) {
@@ -432,6 +488,8 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
     since.get_or_init(SystemTime::now);
 
     let mut attempt = |again: bool, say: &mut dyn FnMut(&str)| {
+      attempts.set(attempts.get() + 1);
+
       // What is built once more is built from nothing, and its time says nothing of the command's.
       if again {
         if let Some(record) = turn.and_then(TestbedTurn::timing) {
@@ -502,6 +560,10 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
 
     alignment.put_back();
 
+    if timed && attempts.get() == 1 && ended.passed() {
+      keep_test_time(&env, root, args, turn);
+    }
+
     ended
   };
 
@@ -522,6 +584,7 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
     words: std::iter::once("cargo".to_owned()).chain(args.iter().cloned()).collect(),
     dir: root.to_path_buf(),
     own_build,
+    stands_built: Some(tests_stand_built),
   });
   hands.command_fence = fence.as_ref();
   hands.race = race.clone();
@@ -542,6 +605,20 @@ fn run_named(root: &Path, args: &[String], race: &Race, name: String, own_build:
   }
 
   code
+}
+
+// A build of the test binaries alone says nothing of what these words' tests take.
+fn runs_its_tests(args: &[String]) -> bool {
+  !args.iter().take_while(|word| *word != "--").any(|word| word == "--no-run")
+}
+
+// The test time of a passed run of `args` kept, as its turn saw its tests.
+fn keep_test_time(env: &Env, root: &Path, args: &[String], turn: Option<&TestbedTurn>) {
+  if let Some(took) = turn.and_then(TestbedTurn::tests_took)
+    && let Some(record) = TestRunRecord::of(env, root, args)
+  {
+    record.keep(took);
+  }
 }
 
 // The libraries the passed build took too long to compile, in the profile directories it built in, the

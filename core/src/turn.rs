@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::command_record::CommandKey;
 use crate::languages::{FrontEnd, LANGUAGES, front_end_of};
 use crate::leftovers;
-use crate::memory_gate::{Caller, Measuring, PeakRecord, Records, Verdict};
+use crate::memory_gate::{Caller, Measuring, PeakRecord, Records, TestsTook, Verdict};
 use crate::memory_held::{Stall, Telling};
 use crate::over_line::Seat;
 use crate::placement::PLACED_VARIABLE;
@@ -225,22 +225,13 @@ pub fn short_command(
 }
 
 // The longest a short command that runs no test file runs, a type check's own where it is one.
-fn short_seconds(command: &str) -> u64 {
+pub(crate) fn short_seconds(command: &str) -> u64 {
   let type_check = shlex::split(command).and_then(|words| front_end_of(&LANGUAGES, &words));
 
   if type_check == Some(FrontEnd::TypeCheck) {
     LANES.short_runs.type_check_seconds
   } else {
     LANES.short_runs.seconds
-  }
-}
-
-// How long a short command keeps its seat before it leaves it.
-fn leave_seconds(command: &str, invocation: Option<&Invocation>) -> u64 {
-  if invocation.is_some_and(runs_test_files) {
-    LANES.short_runs.test_leave_seconds
-  } else {
-    short_seconds(command)
   }
 }
 
@@ -911,6 +902,14 @@ impl TestbedTurn {
     }
   }
 
+  /// What the command's tests have taken until now, as far as they were seen; none inside a caller's turn.
+  pub fn tests_took(&self) -> Option<TestsTook> {
+    match self {
+      Self::Own { held, .. } => held.measuring.tests_took(),
+      _ => None,
+    }
+  }
+
   /// The variable a command started under this turn is handed, so it runs inside it.
   pub fn held_variable(&self) -> Option<(&'static str, String)> {
     matches!(self, Self::Own { .. }).then(|| (HELD_VARIABLE, std::process::id().to_string()))
@@ -1210,7 +1209,7 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
   let expected = key.as_ref().map(|key| expectation(env, ask.lane, key, &ask.command, invocation));
   let short = may_be_short && expected.is_some_and(|expected| expected.short);
   // Read before the wait, while the files it names still stand as they were judged.
-  let leave = leave_seconds(&ask.command, invocation);
+  let leave = expected.map_or(0, |expected| expected.leave_seconds);
   let line = TurnLine::of(env, path, asked_seats(), short, own_build);
   // A deployment's turn, a close's and one held for others neither keep a place nor take one.
   let places = (may_be_short && !next).then(|| Places::of(env, &ask.checkout)).flatten();

@@ -74,6 +74,7 @@ pub fn step(args: StepArgs) -> u8 {
     words: step.command.clone(),
     dir: root.join(&step.dir),
     own_build: false,
+    stands_built: None,
   };
   let mut done: Option<TimedRun> = None;
   let mut here = |race: &Race| {

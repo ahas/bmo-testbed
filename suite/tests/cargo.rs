@@ -1,11 +1,13 @@
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use bmo_testbed_core::languages::cargo_compiles as compiles;
-use bmo_testbed_core::left_state::{Ended, check, guarded};
+use bmo_testbed_core::left_state::{CARGO_BUILD_LOCK_NAME, Ended, check, guarded};
 use bmo_testbed_suite::cargo::{
   CargoInvocation, WRAPPER_VARIABLE, cargo_invocation, left_state_profiles, stands_built,
+  tests_stand_built_within,
 };
 use bmo_testbed_suite::crates::checkout_target_dir;
 
@@ -144,6 +146,115 @@ fn a_build_stands_built_only_while_nothing_is_left_to_compile_and_asking_compile
 
   build();
   assert!(stands_built(root, &args));
+}
+
+// A library and a program of one workspace with their tests built, the library's build script probing the
+// compiler through the wrapper and run again once `probed` changes.
+fn tested_workspace(root: &Path) -> Built {
+  let target = Built(checkout_target_dir(root));
+  let package = |name: &str, extra: &str| {
+    format!("[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n{extra}")
+  };
+
+  write(root, "Cargo.toml", "[workspace]\nmembers = [\"low\", \"high\"]\nresolver = \"3\"\n");
+  write(root, "low/Cargo.toml", &package("low", ""));
+  write(
+    root,
+    "low/src/lib.rs",
+    "pub const PROBE: &str = env!(\"PROBE\");\n#[test]\nfn low() {}\n",
+  );
+  write(root, "low/probe.rs", "");
+  write(root, "low/probed", "1");
+  write(
+    root,
+    "low/build.rs",
+    r#"fn main() {
+  let var = |name| std::env::var(name).unwrap();
+  let answered = std::process::Command::new(var("RUSTC_WRAPPER"))
+    .arg(var("RUSTC"))
+    .args(["--crate-type=lib", "--crate-name=probe", "--emit=metadata", "probe.rs", "--out-dir", &var("OUT_DIR")])
+    .status()
+    .unwrap();
+  println!("cargo:rerun-if-changed=probed");
+  println!("cargo:rustc-env=PROBE={}", answered.success());
+}
+"#,
+  );
+  write(
+    root,
+    "high/Cargo.toml",
+    &package("high", "[dependencies]\nlow = { path = \"../low\" }\n"),
+  );
+  write(
+    root,
+    "high/src/main.rs",
+    "fn main() {\n  print!(\"{}\", low::PROBE);\n}\n#[test]\nfn high() {}\n",
+  );
+  write(
+    root,
+    "Cargo.lock",
+    "version = 4\n\n[[package]]\nname = \"high\"\nversion = \"0.0.0\"\ndependencies = [\n \"low\",\n]\n\n[[package]]\nname = \"low\"\nversion = \"0.0.0\"\n",
+  );
+  target
+}
+
+// The names of the targets a build of the tests had to compile.
+fn compiled(root: &Path) -> Vec<String> {
+  let args = words(&["test", "--locked", "--no-run", "-q", "--message-format=json"]);
+  let built = cargo_invocation(root, &args).command(root).output().unwrap();
+
+  assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+
+  let mut names: Vec<String> = String::from_utf8_lossy(&built.stdout)
+    .lines()
+    .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+    .filter(|said| said["reason"] == "compiler-artifact" && said["fresh"] == false)
+    .map(|said| said["target"]["name"].as_str().unwrap().to_owned())
+    .collect();
+
+  names.sort();
+  names.dedup();
+  names
+}
+
+#[test]
+fn asking_of_a_test_build_leaves_the_next_build_nothing_more_to_compile() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path();
+  let target = tested_workspace(root);
+  let args = words(&["test", "-p", "high", "--", "--exact", "high"]);
+  let within = Duration::from_secs(120);
+
+  assert!(!tests_stand_built_within(root, &args, within), "nothing is built yet");
+  compiled(root);
+  assert!(tests_stand_built_within(root, &args, within));
+  assert_eq!(compiled(root), Vec::<String>::new(), "after a question that found it built");
+
+  // Held as a running build holds it, so the question ends at its time and not by an answer.
+  let lock = std::fs::File::open(target.0.join("debug").join(CARGO_BUILD_LOCK_NAME)).unwrap();
+
+  lock.lock().unwrap();
+  assert!(!tests_stand_built_within(root, &args, Duration::from_millis(300)));
+  lock.unlock().unwrap();
+  assert_eq!(compiled(root), Vec::<String>::new(), "after an ended question");
+
+  write(root, "high/src/main.rs", "fn main() {}\n");
+  assert!(!tests_stand_built_within(root, &args, within), "a source changed");
+  assert_eq!(compiled(root), ["high"], "after a refused question");
+
+  // The script runs again inside the question, and its probe is answered as in a build.
+  write(root, "high/src/main.rs", "fn main() {\n  print!(\"{}\", low::PROBE);\n}\n");
+  compiled(root);
+  write(root, "low/probed", "2");
+  tests_stand_built_within(root, &args, within);
+  compiled(root);
+
+  let ran = cargo_invocation(root, &words(&["run", "-q", "--locked", "-p", "high"]))
+    .command(root)
+    .output()
+    .unwrap();
+
+  assert_eq!(String::from_utf8_lossy(&ran.stdout), "true");
 }
 
 // A crate of many modules, so that its compile writes for a while after it changed the finished session.

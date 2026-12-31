@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bmo_testbed_core::memory::proc_number;
 use bmo_testbed_core::memory_gate::{
-  PeakRecord, Readings, Running, Seated, Verdict, judge, running, short_gives_way, short_still_to_take,
-  still_to_take, unheld_pressure, with_resident,
+  PeakRecord, Readings, Running, Seated, TestSpan, TestsTook, Verdict, judge, running, short_gives_way,
+  short_still_to_take, still_to_take, unheld_pressure, with_resident,
 };
 use bmo_testbed_core::memory_held::{Holder, Stall, holders};
 use bmo_testbed_core::policy::lanes::LANES;
@@ -170,6 +170,33 @@ fn a_seat_let_go_keeps_the_peak_seen_since_its_tests_started() {
   let kept = PeakRecord::of_tests(&env, &checkout, "a check").unwrap().expected_bytes();
 
   assert!(kept.is_some_and(|bytes| bytes >= HELD_BYTES), "{kept:?}");
+}
+
+#[test]
+fn a_test_time_leaves_out_what_ran_before_the_tests_and_stands_for_tests_no_look_saw() {
+  let taken = Instant::now();
+  let at = |seconds| taken + Duration::from_secs(seconds);
+  let mut built = TestSpan::from(taken);
+
+  built.look(at(3), false, 9 * GB);
+  built.look(at(6), false, 9 * GB);
+  built.look(at(9), true, GB);
+  built.look(at(12), false, 2 * GB);
+
+  assert_eq!(
+    built.took(at(13)),
+    TestsTook {
+      seconds: 7.0,
+      bytes: Some(2 * GB),
+    }
+  );
+  assert_eq!(
+    TestSpan::from(taken).took(at(2)),
+    TestsTook {
+      seconds: 2.0,
+      bytes: None,
+    }
+  );
 }
 
 // The seated ticket of the one seat at `lock`, and what it expects its command to take.
@@ -524,6 +551,7 @@ impl Lines {
           words: vec!["cargo".to_owned(), "build".to_owned()],
           dir: PathBuf::from(&checkout),
           own_build: true,
+          stands_built: None,
         }),
         lane: Lane::Wide,
         say: &|_| {},

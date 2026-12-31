@@ -30,6 +30,7 @@ mod silence;
 mod slow_library;
 mod stand;
 mod step_fence;
+mod test_runs;
 mod turn;
 mod turn_runs;
 mod verb;

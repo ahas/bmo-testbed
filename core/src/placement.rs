@@ -405,10 +405,11 @@ pub fn takes_short_run(ask: &PlaceAsk<'_>) -> bool {
   };
   let lock = short_lock_path(env);
 
-  expectation(env, ask.lane, &key, command, ask.invocation).short
-    && lane_seats_held(&lock) < LANES.short_runs.seats
+  // The judgement last, since it may ask Cargo.
+  lane_seats_held(&lock) < LANES.short_runs.seats
     && read_queue(&lock).waiting.is_empty()
     && machine_loaded(env).is_none()
+    && expectation(env, ask.lane, &key, command, ask.invocation).short
 }
 
 /// Whether a lane takes a run from a machine standing `last` in a placement order: seats and waiters turn a

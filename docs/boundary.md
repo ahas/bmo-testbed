@@ -68,7 +68,8 @@ bmo-testbed run [--narrow] [--adapter <name>] [--json] -- <command…>
   the turn however long the line takes and running the command until it ends, or until it neither writes
   to its log nor works for the silence limit. `--guard <seconds>` and `--wait <seconds>` are read and given no
   effect.
-- A command its kept runs, or for one never run its test files' kept runs, show to be short waits for a
+- A command its kept runs, or for one never run its test files' kept runs, or for a `cargo test` its words'
+  kept test times, show to be short waits for a
   short command's seat instead of the lane's (`docs/testbed.md`, 「The lanes」).
 - A `bun test` that chooses no reporter of its own is started with a JUnit report asked for beside what it
   was given; its output and exit code are unchanged (`docs/testbed.md`, 「The result」).
@@ -965,7 +966,8 @@ bmo-testbed cargo [--compile-only] <cargo arguments…>
 ```
 
 - Runs Cargo in the checkout's own directory under the build root, in the wide
-  lane where the command compiles, or in a short command's seat where its kept runs show it to be short
+  lane where the command compiles, or in a short command's seat where its kept runs show it to be short, a
+  `test` only with nothing left to compile where its words are what show it, which Cargo is asked in no turn
   (`docs/testbed.md`, 「The lanes」), run again where the kernel killed it for want of memory, then
   removes what the build superseded and gives its registry units to the machine's store, from which a
   compiling command is first laid what its lock can use (`docs/deploy.md`, 「The Cargo build
@@ -1480,7 +1482,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_ALLOW_UNSIGNED_ARTIFACTS` | `deploy --artifact` | Set to `1`, an artifact whose manifest carries no signature is deployed; any other value or none refuses it |
 | `HOME` | the acts that read a place under the home | The account's home. Read only where a place stands under it, each refusing on a line naming it where it is unset or empty: a declared, registry or nightly set path beginning `~/`, the data root where `BMO_DATA_DIR` names none, a placed machine's benches, the supervisor's unit directory where `XDG_CONFIG_HOME` names none and its units' `%h`, a deployment's unit directory likewise, the data backup, `pack`'s cache, `install` and `upgrade`. The toolchain's home is the password database's, and `HOME`'s where it names none; a process that finds neither stops on the line naming `HOME`. Where neither it nor `BMO_DATA_DIR` names a data root, the binary and the hosted deploy tool refuse to start, naming both |
 | `BMO_NAMES_LIST` | the `names` quick check | A TOML file of the names no file of a checkout may hold (`docs/checks.md`, 「The quick checks」); unset, the check passes and says the names were not checked |
-| `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs, the record, the commands' memory peaks, each test file's kept runs under `file-runs/` and the time reports being written under `reports/`, the place each checkout keeps in line under `places/`, the list `ahead` keeps, the consumer check's passes and what stays broken of the compile cache under `testbed/`, locks under `locks/`, the data backup's, the dedupe's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
+| `BMO_DATA_DIR` | every verb, the hosted deploy tool | The testbed's data root: logs, the record, the commands' memory peaks, each test file's kept runs under `file-runs/`, each Cargo test command's test times under `test-runs/` and the time reports being written under `reports/`, the place each checkout keeps in line under `places/`, the list `ahead` keeps, the consumer check's passes and what stays broken of the compile cache under `testbed/`, locks under `locks/`, the data backup's, the dedupe's and the placement's settings under `env/`, and the install's settings, tokens, inputs and state (`docs/install.md`). Default `$HOME/.local/share/bmo/data` |
 | `TMPDIR` | the turn | Where the lane locks stand, inside a test run the folder `BMO_TESTBED_TMPDIR` names. Default `/tmp`. A test run is handed its scratch folder here |
 | `BMO_TESTBED_SCRATCH` | every test run, the preloaded library | Set for a test run: its scratch folder, whose files are not synced; a testbed under it uses the same folder (`docs/testbed.md`, 「Test scratch」) |
 | `BMO_TESTBED_TMPDIR` | the turn, the compile cache | Set for a test run: the machine's own temporary folder |
@@ -2015,7 +2017,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   its own line. `classify --json` answers a Cargo command's line before it starts
   (「`classify`」), so a caller that filters the output learns it before the wait.
 - **A short `run` or Cargo command stays here under a placed machine's settings,** unless the order leaves this
-  machine out, while a short command's seat here takes it now: its kept runs on this machine show it to be short (`docs/testbed.md`, 「The lanes」), a
+  machine out, while a short command's seat here takes it now: its kept runs on this machine, or a `cargo test`'s kept test times here with nothing left
+  to compile, show it to be short (`docs/testbed.md`, 「The lanes」), a
   seat is free with nobody waiting for one, this machine is not loaded and the run is no deployment's. The
   order is not asked. A `suite` and a change check follow the order whatever their records say.
 - **The runs that can be placed** are a `run`, a `suite`, the change check and the Cargo verb's `test`,

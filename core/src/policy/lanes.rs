@@ -128,6 +128,8 @@ pub struct ShortRunNumbers {
   pub gigabytes: u64,
   pub kept_file_runs: usize,
   pub recent_file_runs: usize,
+  pub unknown_file_percent: usize,
+  pub built_ask_seconds: u64,
   pub over_seats: usize,
   pub place_seconds: u64,
   pub place_run_seconds: u64,

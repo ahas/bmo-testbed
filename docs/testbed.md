@@ -115,12 +115,28 @@ flowchart TD
   so a few slow runs on a busy machine leave it short. A
   deployment's and a turn handed a lock of its own stand in the lane asked for. So does a seat a close holds
   through its check, which its own kept turns say nothing about.
+- **A `cargo test` is judged by its own words too,** since its time turns on what is left to compile and on
+  whether it names tests more than on the name every run of it shares. The test time and the peak of a run that
+  passed are kept by repository, folder and whole words under the data root's `testbed/test-runs/`, the last
+  `kept_file_runs`: counted from the last look before a test process was seen, so a build before the tests
+  counts in neither, and from the turn taken where no look saw one. A run made again, one of a `suite` share
+  and a `--no-run` keep none. One whose words usually ran longer than `test_seconds` or held more than
+  `gigabytes` is not short by its name. One not short by its name is short where its words usually ran within
+  both, or, never run, it names a test or says `--no-run`, and only where nothing is left to compile (below).
+  It is expected to take the largest peak of its words' last `recent_file_runs`, and leaves its seat after
+  `test_leave_seconds`.
+- **Whether a test build is left to compile is asked of Cargo,** with the command's words, `--no-run` and
+  `--locked`, in no turn, through a wrapper that refuses every compile Cargo asks for. An answer not had
+  within `built_ask_seconds`, five, ends Cargo with everything it started, and counts as something left, as
+  does a lock behind its manifests; either way the run stands in the lane asked for. It is asked only where
+  the words' record or the words themselves leave the run short.
 - **The build of a checkout's own testbed binary has a line of its own** (`docs/boundary.md`, 「The
   binary」), with `seats` of `[own_builds]` in the lane policy, two, so it never waits behind the heavy commands
   of either lane, full or not, and takes no short command's seat. It is not judged short, and it takes a seat's
   share of the wide lane's width. A deployment's stands in the wide lane.
 - **A short command past its time leaves its short command's seat,** still running: after `seconds`,
-  `type_check_seconds` for a type check or `test_leave_seconds`, sixty, for one running test files, of its
+  `type_check_seconds` for a type check or `test_leave_seconds`, sixty, for one running test files or judged
+  by its test times, of its
   turn (`BMO_TESTBED_OVERRUN_SECONDS` names another number for a
   machine or a test) it takes a seat of a line of its own, `over_seats` in `[short_runs]`, eight, and only
   then lets the short one go; while none is free it keeps the short one. There it no longer counts as short,
@@ -129,8 +145,10 @@ flowchart TD
   next one waits; with none of its own running it starts all the same, and a deployment's seat is not
   touched by it. A run's placement counts them among the seats taken.
 - **A command never run is judged by the test files it names,** a `bun test` over files that stand: it is
-  short where every one has kept runs, together they are expected to take at most `test_seconds` and, as far as
-  they were measured, at most `gigabytes`. One after another the times add up and the memory is the largest
+  short where together they are expected to take at most `test_seconds` and, as far as
+  they were measured, at most `gigabytes`. A file with no kept run is taken to run as long as the file at the
+  `unknown_file_percent` place, ninety, of the usual times of the files of its folder that have run, its memory
+  unsaid; in a folder where none has, the command stands in the lane asked for. One after another the times add up and the memory is the largest
   file's; with `--parallel` the time is the longer of the longest file and the sum over the number at once,
   and the memory is the sum of that many of the largest. A file whose memory was never measured leaves the
   command's expected memory unsaid. Anything else stands in the lane asked for: a folder, a file that is

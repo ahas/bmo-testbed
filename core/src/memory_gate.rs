@@ -6,11 +6,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::command_record::{CommandKey, keep_record};
 use crate::languages::LANGUAGES;
@@ -89,12 +89,70 @@ pub(crate) struct Records {
   pub lines: Vec<PathBuf>,
 }
 
+/// What a seat's tests have taken, as the looks at it saw them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TestsTook {
+  pub seconds: f64,
+  /// The largest held once the tests were seen; none where no look saw them.
+  pub bytes: Option<u64>,
+}
+
+/// What the looks at a seat saw of its tests. What ran before them, a build, counts in neither figure: the time
+/// is counted from the last look that saw no test, or from the seat taken.
+#[derive(Clone, Copy, Debug)]
+pub struct TestSpan {
+  quiet: Instant,
+  peak: Option<u64>,
+}
+
+impl TestSpan {
+  pub fn from(taken: Instant) -> Self {
+    Self {
+      quiet: taken,
+      peak: None,
+    }
+  }
+
+  /// One look at `at`: whether tests run now, and what the seat holds. Tests once seen are taken to run to the
+  /// end, so a build after them counts into their peak.
+  pub fn look(&mut self, at: Instant, tests: bool, held: u64) {
+    if tests || self.peak.is_some() {
+      self.peak = Some(self.peak.unwrap_or(0).max(held));
+    } else {
+      self.quiet = at;
+    }
+  }
+
+  pub fn seen(&self) -> bool {
+    self.peak.is_some()
+  }
+
+  pub fn took(&self, at: Instant) -> TestsTook {
+    TestsTook {
+      seconds: at.saturating_duration_since(self.quiet).as_secs_f64(),
+      bytes: self.peak.filter(|peak| *peak > 0),
+    }
+  }
+}
+
+// What the watcher has seen of the seat so far.
+struct Seen {
+  // The largest sum seen so far, 0 before the first.
+  peak: AtomicU64,
+  tests: Mutex<TestSpan>,
+}
+
+impl Seen {
+  fn tests(&self) -> std::sync::MutexGuard<'_, TestSpan> {
+    self.tests.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+}
+
 /// One seat's measuring, from the seat taken until it is dropped, when the peaks seen are kept. It counts the
 /// seat among this process's own whether or not there is a record to keep.
 pub(crate) struct Measuring {
   watch: Option<(mpsc::Sender<()>, JoinHandle<()>)>,
-  // The largest sum seen so far, 0 before the first.
-  peak: Arc<AtomicU64>,
+  seen: Arc<Seen>,
 }
 
 impl Measuring {
@@ -104,21 +162,29 @@ impl Measuring {
 
     // SAFETY: asks for the calling thread's own number.
     let thread = unsafe { libc::gettid() };
-    let peak = Arc::new(AtomicU64::new(0));
+    let seen = Arc::new(Seen {
+      peak: AtomicU64::new(0),
+      tests: Mutex::new(TestSpan::from(Instant::now())),
+    });
     let watch = records.map(|records| {
-      let seen = Arc::clone(&peak);
+      let seen = Arc::clone(&seen);
       let (stop, stopped) = mpsc::channel::<()>();
       let watcher = std::thread::spawn(move || watch_seat(thread, &records, &seen, &stopped));
 
       (stop, watcher)
     });
 
-    Self { watch, peak }
+    Self { watch, seen }
+  }
+
+  /// What the seat's tests have taken until now; none where the seat is not watched.
+  pub(crate) fn tests_took(&self) -> Option<TestsTook> {
+    self.watch.as_ref().map(|_| self.seen.tests().took(Instant::now()))
   }
 
   /// The largest the seat's command was seen to hold; none before a look found one.
   pub(crate) fn peak(&self) -> Option<u64> {
-    Some(self.peak.load(Ordering::Relaxed)).filter(|peak| *peak > 0)
+    Some(self.seen.peak.load(Ordering::Relaxed)).filter(|peak| *peak > 0)
   }
 }
 
@@ -134,37 +200,36 @@ impl Drop for Measuring {
   }
 }
 
-// Looks at what the seat taken on `thread` holds until told to stop, then keeps the peaks seen. The tests once
-// seen are taken to run to the end, so a build after them counts into their peak.
-fn watch_seat(thread: libc::pid_t, records: &Records, seen: &AtomicU64, stopped: &mpsc::Receiver<()>) {
+// Looks at what the seat taken on `thread` holds until told to stop, then keeps the peaks seen.
+fn watch_seat(thread: libc::pid_t, records: &Records, seen: &Seen, stopped: &mpsc::Receiver<()>) {
   let look = Duration::from_secs(LANES.memory_gate.look_seconds);
-  let mut test_peak = None;
 
   loop {
     let ended = stopped.recv_timeout(look) != Err(RecvTimeoutError::Timeout);
     let (below, held) = held_processes(thread, &seat_holders(&records.lines));
     let held = held.unwrap_or(0);
+    let started = !seen.tests().seen() && below.iter().copied().any(runs_tests);
 
-    if test_peak.is_none() && below.into_iter().any(runs_tests) {
-      test_peak = Some(0);
-
-      if let Some(ticket) = &records.lowered
-        && let Some(expected) = records.tests.expected_bytes()
-      {
-        lower_expected(ticket, expected);
-      }
+    if started
+      && let Some(ticket) = &records.lowered
+      && let Some(expected) = records.tests.expected_bytes()
+    {
+      lower_expected(ticket, expected);
     }
 
-    test_peak = test_peak.map(|peak: u64| peak.max(held));
+    seen.tests().look(Instant::now(), started, held);
     // Last, so a peak told means the look that saw it has settled the ticket.
-    seen.fetch_max(held, Ordering::Relaxed);
+    seen.peak.fetch_max(held, Ordering::Relaxed);
 
     if ended {
       break;
     }
   }
 
-  for (record, peak) in [(&records.whole, Some(seen.load(Ordering::Relaxed))), (&records.tests, test_peak)]
+  let test_peak = seen.tests().peak;
+
+  for (record, peak) in
+    [(&records.whole, Some(seen.peak.load(Ordering::Relaxed))), (&records.tests, test_peak)]
   {
     if let Some(peak) = peak.filter(|peak| *peak > 0) {
       record.keep(peak);

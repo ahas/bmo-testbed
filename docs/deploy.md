@@ -1600,8 +1600,9 @@ flowchart TD
   directory and under its own size limit (「The compile cache」); each checkout's directory still holds the
   units its builds stand on.
 - **Whether a build stands built is asked of Cargo,** with the build's own words and variables, in no turn,
-  through a second wrapper under `compile-cache/` that lets the compiler answer about itself and refuses
-  every compile: the asking passes only where nothing is left to compile.
+  through a second wrapper under `compile-cache/` that refuses every compile Cargo asks for, which it knows by
+  the message form Cargo wants, and lets the compiler answer about itself and a build script probe it: the
+  asking passes only where nothing is left to compile.
 - **One store holds each registry unit once a machine:** the profile directories standing at the build
   root. A build goes through it only where its compiler calls go through the gate's wrapper.
   - **A shared file** is a library in `deps/` or a build script's program, one file linked by the store and

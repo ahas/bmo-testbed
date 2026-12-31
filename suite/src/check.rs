@@ -1945,6 +1945,7 @@ pub fn run_step_under(root: &Path, step: &Step, stop: &Stop, race: &Race) -> Tim
       words: step.step.command.clone(),
       dir: dir.clone(),
       own_build: false,
+      stands_built: None,
     }),
     lane: Lane::Wide,
     say: &|line| eprintln!("{line}"),

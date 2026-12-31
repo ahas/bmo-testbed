@@ -14,6 +14,7 @@ use bmo_testbed_core::ahead::tell;
 use bmo_testbed_core::events::EVENT_HOOK_VARIABLE;
 use bmo_testbed_core::file_runs::{FileRecords, FileSeconds};
 use bmo_testbed_core::memory_gate::PeakRecord;
+use bmo_testbed_core::memory_gate::TestsTook;
 use bmo_testbed_core::memory_held::{HELD_DIR, HELD_EVENT};
 use bmo_testbed_core::placement::{LOADED_VARIABLE, PlaceAsk, lane_fill, takes_short_run};
 use bmo_testbed_core::places::Places;
@@ -26,6 +27,7 @@ use bmo_testbed_core::queue::{
 };
 use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::stop::Stop;
+use bmo_testbed_core::test_runs::TestRunRecord;
 use bmo_testbed_core::turn::{
   AwayWait, Env, FRONT_VARIABLE, GO_VARIABLE, HELD_VARIABLE, Lane, NEXT_VARIABLE, OVERRUN_VARIABLE,
   PlaceReason, PlaceWait, Race, SEAT_FREE_VARIABLE, SEATS_VARIABLE, Seats, Side, TestbedTurn, TurnAsk,
@@ -907,6 +909,7 @@ fn own_build_aside(lock: &Path, env: &Env, checkout: &str) -> JoinHandle<Testbed
         words: vec!["cargo".to_owned(), "build".to_owned()],
         dir: PathBuf::from(&checkout),
         own_build: true,
+        stands_built: None,
       }),
       ..of_command(&lock, env, &checkout, "cargo own-build")
     })
@@ -989,9 +992,132 @@ fn of_files(lock: &Path, env: &Env, checkout: &str, words: &[&str]) -> TurnAsk<'
       words: words.clone(),
       dir: PathBuf::from(checkout),
       own_build: false,
+      stands_built: None,
     }),
     ..of_command(lock, env.clone(), checkout, &words.join(" "))
   }
+}
+
+// A turn of `cargo test` with `args`, its turn under the name every one of them shares.
+fn of_cargo_test(
+  lock: &Path,
+  env: &Env,
+  checkout: &str,
+  args: &[&str],
+  stands_built: fn(&Path, &[String]) -> bool,
+) -> TurnAsk<'static> {
+  TurnAsk {
+    invocation: Some(Invocation {
+      words: ["cargo", "test"].iter().chain(args).map(|word| (*word).to_owned()).collect(),
+      dir: PathBuf::from(checkout),
+      own_build: false,
+      stands_built: Some(stands_built),
+    }),
+    ..of_command(lock, env.clone(), checkout, "cargo test")
+  }
+}
+
+fn kept_tests(env: &Env, checkout: &str, args: &[&str], seconds: f64) {
+  let args: Vec<String> = args.iter().map(|word| (*word).to_owned()).collect();
+
+  TestRunRecord::of(env, Path::new(checkout), &args).unwrap().keep(TestsTook {
+    seconds,
+    bytes: Some(100),
+  });
+}
+
+#[test]
+fn a_cargo_test_is_short_by_its_own_words_and_only_with_nothing_left_to_compile() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let mut env = machine(&lock, 1);
+  let checkout = repository(dir.path());
+
+  env.insert(LOADED_VARIABLE.to_owned(), "1000000".to_owned());
+  kept_tests(&env, &checkout, &["test", "-p", "sample"], 4.0);
+  kept_tests(&env, &checkout, &["test"], LANES.short_runs.test_seconds as f64 + 1.0);
+
+  let full = take_turn(&ask(&lock, env.clone()));
+  let waiter = aside(&lock, env.clone());
+
+  until("the waiter's ticket", || queue_tickets(&lock).len() == 2);
+
+  let takes = |args: &[&str], built: fn(&Path, &[String]) -> bool| {
+    let asked = of_cargo_test(&lock, &env, &checkout, args, built);
+
+    takes_short_run(&PlaceAsk {
+      command: &asked.invocation.as_ref().unwrap().words,
+      adapter: None,
+      lane: Lane::Wide,
+      programs: &[],
+      cwd: PathBuf::from(&checkout),
+      env: &env,
+      turn: Some(&asked.command),
+      invocation: asked.invocation.as_ref(),
+      begun: None,
+      build: None,
+    })
+  };
+
+  assert!(takes(&["-p", "sample"], |_, _| true), "its words ran short");
+  assert!(takes(&["a_name"], |_, _| true), "never run and naming a test");
+  assert!(takes(&["--no-run"], |_, _| true), "runs no test");
+  assert!(!takes(&["-p", "other"], |_, _| true), "never run and whole");
+  assert!(!takes(&["-p", "sample"], |_, _| false), "left to compile");
+  assert!(!takes(&[], |_, _| panic!("a long run is not asked about")));
+
+  let turn = take_turn(&of_cargo_test(&lock, &env, &checkout, &["-p", "sample"], |_, _| true));
+  let holders = read_queue(&short_lock_path(&env)).holders;
+
+  assert_eq!(
+    holders.iter().map(|one| (one.short, one.expected_bytes)).collect::<Vec<_>>(),
+    [(true, Some(100))]
+  );
+  drop(turn);
+
+  let mut overrunning = env.clone();
+
+  overrunning.insert(OVERRUN_VARIABLE.to_owned(), "0".to_owned());
+
+  let past = take_turn(&of_cargo_test(&lock, &overrunning, &checkout, &["a_name"], |_, _| true));
+
+  until("it to leave the short seat", || {
+    read_queue(&over_lock_path(&env)).holders.len() == 1
+      && read_queue(&short_lock_path(&env)).holders.is_empty()
+  });
+  drop(past);
+
+  // The name's own runs were all short, which says nothing of words seen to run long.
+  kept(&env, &checkout, "cargo test", 1, None);
+  assert!(!takes(&[], |_, _| true));
+
+  drop(full);
+  assert!(waiter.join().unwrap().had());
+}
+
+#[test]
+fn a_cargo_test_is_not_asked_about_while_no_short_seat_would_take_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let mut env = machine(&lock, 1);
+  let checkout = repository(dir.path());
+
+  env.insert(LOADED_VARIABLE.to_owned(), "0".to_owned());
+
+  let asked = of_cargo_test(&lock, &env, &checkout, &["a_name"], |_, _| panic!("asked"));
+
+  assert!(!takes_short_run(&PlaceAsk {
+    command: &asked.invocation.as_ref().unwrap().words,
+    adapter: None,
+    lane: Lane::Wide,
+    programs: &[],
+    cwd: PathBuf::from(&checkout),
+    env: &env,
+    turn: Some(&asked.command),
+    invocation: asked.invocation.as_ref(),
+    begun: None,
+    build: None,
+  }));
 }
 
 // One kept run of each file alone, its seconds and its peak.
@@ -1080,10 +1206,51 @@ fn files_unknown_long_or_large_together_and_a_command_s_own_long_run_stand_in_th
   };
 
   assert!(stands_short(&["a.test.ts"]));
-  assert!(!stands_short(&["a.test.ts", "new.test.ts"]), "a file never run");
+  assert!(
+    !stands_short(&["a.test.ts", "new.test.ts"]),
+    "a new file counts as long as those beside it"
+  );
   assert!(!stands_short(&["a.test.ts", "b.test.ts"]), "too long one after another");
   assert!(!stands_short(&["--parallel=2", "a.test.ts", "b.test.ts"]), "too large side by side");
   assert!(!stands_short(&["c.test.ts"]), "its own kept run was long");
+}
+
+#[test]
+fn a_file_never_run_counts_as_long_and_no_larger_than_the_files_of_its_folder() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let env = machine(&lock, 1);
+  let checkout = repository(dir.path());
+  let large = LANES.short_runs.gigabytes << 30;
+
+  for folder in ["quick", "slow", "bare"] {
+    std::fs::create_dir(Path::new(&checkout).join(folder)).unwrap();
+    std::fs::write(Path::new(&checkout).join(folder).join("new.test.ts"), "").unwrap();
+  }
+
+  known_files(
+    &env,
+    &checkout,
+    &[
+      ("quick/a.test.ts", 2.0, 100),
+      ("quick/b.test.ts", 3.0, 100),
+      ("slow/a.test.ts", 2.0, 100),
+      ("slow/b.test.ts", LANES.short_runs.test_seconds as f64 + 1.0, 100),
+      ("large.test.ts", 1.0, large + 1),
+    ],
+  );
+
+  let stands_short = |words: &[&str]| {
+    let turn = take_turn(&of_files(&lock, &env, &checkout, words));
+
+    assert!(turn.had());
+    !read_queue(&short_lock_path(&env)).holders.is_empty()
+  };
+
+  assert!(stands_short(&["quick/a.test.ts", "quick/new.test.ts"]));
+  assert!(!stands_short(&["slow/new.test.ts"]), "beside long files");
+  assert!(!stands_short(&["bare/new.test.ts"]), "beside no file that has run");
+  assert!(!stands_short(&["large.test.ts", "quick/new.test.ts"]), "the known memory still counts");
 }
 
 #[test]

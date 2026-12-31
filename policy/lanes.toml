@@ -182,8 +182,11 @@ seats = 2
 # held, in gigabytes. A command running whole test files it names is judged by its usual time instead, the
 # middle one of its kept runs, up to `test_seconds`. A command never run is judged by its test files: each
 # keeps its last `kept_file_runs` runs, its time the usual one of them and its memory the largest of the last
-# `recent_file_runs` alone. A short command running past its time, `test_leave_seconds` for one running test
-# files, moves to one of `over_seats` seats of a line of its own. A turn of at
+# `recent_file_runs` alone, and a file never run takes the `unknown_file_percent` place of the usual times of
+# its folder's files. A Cargo test run keeps the last `kept_file_runs` test times of its whole words too, and is
+# short by them only where Cargo answers within `built_ask_seconds` that nothing is left to compile. A short
+# command running past its time, `test_leave_seconds` for one running test files or judged by its test times,
+# moves to one of `over_seats` seats of a line of its own. A turn of at
 # most `place_run_seconds` leaves its checkout its place in line while the turns run from that place come to
 # at most `place_total_seconds`, for a test asked within `place_seconds` of its end.
 [short_runs]
@@ -195,6 +198,8 @@ test_leave_seconds = 60
 gigabytes = 2
 kept_file_runs = 10
 recent_file_runs = 3
+unknown_file_percent = 90
+built_ask_seconds = 5
 over_seats = 8
 place_seconds = 60
 place_run_seconds = 20

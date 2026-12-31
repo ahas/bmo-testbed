@@ -55,6 +55,7 @@ pub mod silence;
 pub mod slow_library;
 pub mod step_fence;
 pub mod stop;
+pub mod test_runs;
 pub mod turn;
 pub mod turn_runs;
 pub mod verb;

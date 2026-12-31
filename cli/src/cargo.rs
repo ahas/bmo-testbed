@@ -23,6 +23,7 @@ use bmo_testbed_core::policy::prune::PRUNE;
 use bmo_testbed_core::policy::verbs::VERBS;
 use bmo_testbed_core::process::Ending;
 use bmo_testbed_core::queue::{now_ms, try_flock};
+use bmo_testbed_core::short_run::Invocation;
 use bmo_testbed_core::turn::{Env, Lane, NOT_RUN_EXIT_CODE, Race, StaysKind, process_env};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::deployment::DeployPlaces;
@@ -31,7 +32,7 @@ use bmo_testbed_deploy::expansion::{
 };
 use bmo_testbed_record::{Record, say_unwritten};
 use bmo_testbed_suite::built;
-use bmo_testbed_suite::cargo::{run_cargo_moving, turn_name};
+use bmo_testbed_suite::cargo::{run_cargo_moving, tests_stand_built, turn_name};
 use bmo_testbed_suite::ceiling::{Ceiling, CeilingPlan, CeilingSetting, Enforcement, Keepers};
 use bmo_testbed_suite::crates::cargo_target_root;
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
@@ -153,6 +154,12 @@ pub fn cargo(words: &[String], compile_only: bool) -> u8 {
         let turn = turn_name(words);
         let target = env.get("CARGO_BUILD_TARGET").map(String::as_str);
         let build = built::kind(words, target);
+        let invocation = Invocation {
+          words: std::iter::once("cargo".to_owned()).chain(words.iter().cloned()).collect(),
+          dir: root.clone(),
+          own_build: false,
+          stands_built: Some(tests_stand_built),
+        };
         let ask = PlaceAsk {
           command: &command,
           adapter: None,
@@ -161,7 +168,7 @@ pub fn cargo(words: &[String], compile_only: bool) -> u8 {
           cwd: root.clone(),
           env: &env,
           turn: Some(&turn),
-          invocation: None,
+          invocation: Some(&invocation),
           begun: None,
           build: build.as_deref(),
         };

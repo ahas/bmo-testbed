@@ -1,9 +1,10 @@
 #!/bin/bash -p
-# A compiler call that only asks the compiler about itself runs; one that would compile is refused.
+# Refuses the compiles Cargo asks for, which it marks by the form it wants their messages in. A call asking the
+# compiler about itself, or a build script's own probe of it, runs, so that no script keeps a wrong answer.
 for word in "$@"; do
   case $word in
-    -vV | --version | --print | --print=*) exec "$@" ;;
+    --error-format=* | --json=*) exit 1 ;;
   esac
 done
 
-exit 1
+exec "$@"

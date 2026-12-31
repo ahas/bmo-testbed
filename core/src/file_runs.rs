@@ -102,6 +102,30 @@ impl FileRecords {
     })
   }
 
+  /// What a file never run is taken for: a high one of the usual times of the files of its folder that have run,
+  /// its memory unknown. None where none of them has, or the file is not there.
+  pub fn alike(&self, file: &str) -> Option<KnownFile> {
+    let path = self.dir.join(file);
+
+    path.is_file().then_some(())?;
+
+    let mut seconds: Vec<f64> = std::fs::read_dir(path.parent()?)
+      .ok()?
+      .flatten()
+      .filter_map(|beside| self.record(&beside.path().to_string_lossy()))
+      .filter_map(|(_, record)| usual_seconds(Self::runs(&record).iter().map(|run| run.seconds)))
+      .collect();
+
+    seconds.sort_unstable_by(f64::total_cmp);
+
+    let at = (seconds.len() * LANES.short_runs.unknown_file_percent).div_ceil(100);
+
+    Some(KnownFile {
+      seconds: *seconds.get(at.checked_sub(1)?)?,
+      bytes: None,
+    })
+  }
+
   /// One command's files kept, `bytes` its peak and `alone` whether it ran one file only.
   pub fn keep(&self, files: &[FileSeconds], bytes: Option<u64>, alone: bool) {
     let ended = now_ms();
