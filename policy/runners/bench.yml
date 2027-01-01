@@ -188,8 +188,9 @@ jobs:
           restore-keys: |
             ${{ steps.plan.outputs.cache }}-
             runner-${{ steps.plan.outputs.toolchain }}-
-      # A restore broken off leaves files cut short, which no build is to take.
-      - if: steps.cache.outcome != 'success'
+      # A restore broken off leaves files cut short, which no build is to take; the action answers one that
+      # failed as it answers none found, naming no key.
+      - if: steps.cache.outputs.cache-matched-key == ''
         run: rm -rf "$HOME/.local/share/bmo/cargo-target" "$HOME/.cargo/registry" "$HOME/.cargo/git/db"
       - name: run
         run: bmo-testbed runner --plan plan.json --job ${{ matrix.job }} --out out
