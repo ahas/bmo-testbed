@@ -5,6 +5,7 @@
 
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use crate::call_runs;
 use crate::close_line::{CloseEntry, read_close_line};
@@ -418,6 +419,7 @@ pub fn run(words: &RunWords, ground: &VerbGround<'_>) -> RunOutcome {
     here(&kept.map_or_else(Race::default, |(why, _)| ground.place.kept_race(why)));
   } else {
     let ask = PlaceAsk {
+      asked: Instant::now(),
       command: &words.command,
       adapter: words.adapter.as_deref(),
       lane: words.lane(),

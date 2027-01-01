@@ -13,6 +13,7 @@ use bmo_testbed_suite::crates::missing_programs;
 use bmo_testbed_suite::own_binary::running_testbed;
 use bmo_testbed_suite::static_check::{CheckStep, TimedRun, spawn_step_moving};
 use bmo_testbed_suite::test_server::{test_postgres, test_server_settled};
+use std::time::Instant;
 
 use crate::placement::named_paths;
 use crate::placement_of;
@@ -100,6 +101,7 @@ pub fn step(args: StepArgs) -> u8 {
 
     if wanted && held.is_none() {
       let ask = PlaceAsk {
+        asked: Instant::now(),
         command: &words,
         adapter: None,
         lane,

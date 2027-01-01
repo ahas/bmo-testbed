@@ -5,15 +5,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 use bmo_testbed_core::placement::{PlaceAsk, kept_by_caller, runs_here};
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
-use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, PlaceReason, Race, StaysKind, process_env};
-use bmo_testbed_core::turn_runs::{TurnRun, TurnRuns};
 use bmo_testbed_core::verb::{REFUSED_EXIT_CODE, data_root};
 use bmo_testbed_deploy::expansion::mirrored;
 use bmo_testbed_deploy::run::run_quiet;
@@ -222,6 +221,8 @@ struct There {
   built: Option<Built>,
   // A line that is no event leaves the whole answer unread.
   garbled: bool,
+  // The build's log as brought here, where what came back is a result.
+  log: Option<PathBuf>,
 }
 
 impl There {
@@ -240,10 +241,18 @@ impl There {
     }
   }
 
-  // The check as it ended there, its log brought here; none where what came back is no result.
-  fn checked(&mut self, ask: &ConsumerAsk<'_>, machine: &MachinePlacement) -> Option<ConsumersChecked> {
-    let built = self.built.take().filter(|_| !self.garbled)?;
-    let log = machine.bring_run_log(&built.log.to_string_lossy())?;
+  // Whether what came back is a result, its log then brought here.
+  fn answered(&mut self, machine: &MachinePlacement) -> bool {
+    let built = self.built.as_ref().filter(|_| !self.garbled);
+
+    self.log = built.and_then(|built| machine.bring_run_log(&built.log.to_string_lossy()));
+    self.log.is_some()
+  }
+
+  // The check as it ended there; none where what came back is no result.
+  fn checked(&mut self, ask: &ConsumerAsk<'_>) -> Option<ConsumersChecked> {
+    let log = self.log.take()?;
+    let built = self.built.take()?;
 
     let mut checked = ended(
       ask.changed,
@@ -296,6 +305,7 @@ fn sent_there(
       passed: BTreeSet::new(),
       built: None,
       garbled: false,
+      log: None,
     };
 
     (there, bench, words)
@@ -316,6 +326,7 @@ pub(crate) fn checked_on_both(
   let holder = &DEPENDENTS.consumers.holder;
   let command = std::slice::from_ref(holder);
   let place = PlaceAsk {
+    asked: Instant::now(),
     command,
     adapter: None,
     lane: Lane::Wide,
@@ -354,6 +365,8 @@ pub(crate) fn checked_on_both(
       there.hear(ask, line);
     }
   };
+  let answered =
+    |at: usize| heard().get_mut(&at).is_some_and(|there| there.answered(&machines.machines[at]));
   let mut here = None;
   let moved = machines.moving(
     &place,
@@ -363,10 +376,11 @@ pub(crate) fn checked_on_both(
       setup: false,
       stop: ask.stop,
       out: Some(&out),
+      answered: Some(&answered),
     }),
   );
-  let (moved, at) = match moved {
-    Moved::There(ended, at) => (ended, at),
+  let at = match moved {
+    Moved::There(_, at) => at,
     Moved::Here => {
       let race = machines.kept_race(StaysKind::NoPlace);
 
@@ -376,19 +390,7 @@ pub(crate) fn checked_on_both(
   };
   let mut sent = std::mem::take(&mut *heard());
 
-  if let Some(sent) = sent.get_mut(&at)
-    && let Some(checked) = sent.checked(ask, &machines.machines[at])
-  {
-    if let Some(runs) = TurnRuns::of(ask.env, &recorded.to_string_lossy(), holder) {
-      runs.keep(TurnRun {
-        waited_seconds: moved.waited_seconds,
-        ran_seconds: moved.ran_seconds,
-        short: false,
-        ended: now_ms(),
-        ..TurnRun::default()
-      });
-    }
-
+  if let Some(checked) = sent.get_mut(&at).and_then(|sent| sent.checked(ask)) {
     return Ok(checked);
   }
 

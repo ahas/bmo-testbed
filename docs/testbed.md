@@ -575,8 +575,9 @@ flowchart TD
 - **Every turn taken is remembered by its repository, its folder from the checkout's top and its command,**
   under `testbed/turn-runs/` in the data root, whatever checkout it ran in: what it waited and ran, whether it ran in a short command's seat, whether it built from nothing, the checkout, the placed machine that ran it, and when
   it ended, however short it was, the last ten of each machine, those that built from nothing counted apart. A
-  turn the machine failed is not remembered. A record no run has written for thirty days is taken away. A
-  consumer check that moved to a placed machine is remembered among its turns here.
+  turn the machine failed is not remembered. A record no run has written for thirty days is taken away. A run
+  that went to a placed machine is remembered once, by the machine that sent it, its wait lasting from when it
+  was asked for until its turn there came; one whose answer could not be read is not remembered.
 
 ## A run on another machine
 

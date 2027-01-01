@@ -229,6 +229,7 @@ fn placed_change(
   let build = built::whole_build(&repo.root, env);
 
   place.place(&PlaceAsk {
+    asked: Instant::now(),
     command: &command,
     adapter: None,
     lane: Lane::Wide,
@@ -470,6 +471,7 @@ fn set_run<'a>(
   env: &'a Env,
 ) -> PlaceAsk<'a> {
   PlaceAsk {
+    asked: Instant::now(),
     command,
     adapter: None,
     lane: Lane::Wide,

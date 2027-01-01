@@ -58,6 +58,9 @@ pub struct Sending<'a> {
   pub stop: &'a Stop,
   /// What takes the standard output there; none where it is this process's.
   pub out: Option<&'a Sink<'a>>,
+  /// Whether what came back from the machine at that place is a result the run is taken by, asked once it ends
+  /// there; none where every end is one. A run whose end is none is not kept among the command's turns.
+  pub answered: Option<&'a (dyn Fn(usize) -> bool + Sync)>,
 }
 
 // What one run waited for keeps from one race to the next.
@@ -203,6 +206,7 @@ impl PlacedMachines {
       setup: true,
       stop: &never,
       out: None,
+      answered: None,
     };
     // A caller sending words of its own reads the machine the race went to, so the runners take only the
     // checkout sent as it is.
@@ -792,7 +796,9 @@ impl MachinePlacement {
       self.run_racing(&bench, &words, sending, Some(placed), &heard, (race, at))
     });
 
-    if let Raced::Ended(code) = went {
+    if let Raced::Ended(code) = went
+      && sending.answered.is_none_or(|answered| answered(at))
+    {
       placed.ran(code);
     }
 

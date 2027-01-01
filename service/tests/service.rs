@@ -301,6 +301,7 @@ async fn a_run_placed_elsewhere_answers_in_its_lanes_placed_runs() {
   let command = vec!["bmo-testbed".to_owned(), "check".to_owned()];
   let _run = PlacedRun::stand(
     &PlaceAsk {
+      asked: Instant::now(),
       command: &command,
       adapter: None,
       lane: Lane::Wide,

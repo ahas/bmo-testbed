@@ -426,7 +426,9 @@ impl Job {
     let jobs = self.runners.run_commits(&ask, race, off, tell)?;
     let heads = laid.iter().map(|one| one.head.clone()).collect();
 
-    self.keep_suite_time(&jobs);
+    if let Some(settled) = race.settled_at() {
+      self.keep_suite_time(&jobs, settled.duration_since(began));
+    }
 
     Some(Came {
       outcome: outcome(&jobs, heads, &self.log_dir(), &self.commit),
@@ -436,7 +438,7 @@ impl Job {
   }
 
   // The suite's time as its shares add up, which the deployment's own record, holding the longest, does not say.
-  fn keep_suite_time(&self, jobs: &[(JobResult, String)]) {
+  fn keep_suite_time(&self, jobs: &[(JobResult, String)], waited: Duration) {
     let shares = jobs.get(1..).unwrap_or_default();
 
     if shares.is_empty() || shares.iter().any(|(result, _)| result.code != Some(0)) {
@@ -445,10 +447,11 @@ impl Job {
 
     if let Some(times) = suite_times(&self.runners.data_root, &self.root) {
       times.keep(TurnRun {
-        waited_seconds: 0.0,
+        waited_seconds: waited.as_secs_f64(),
         ran_seconds: shares.iter().map(|(result, _)| result.run_seconds).sum(),
         short: false,
         ended: now_ms(),
+        checkout: self.root.to_string_lossy().into_owned(),
         ..TurnRun::default()
       });
     }

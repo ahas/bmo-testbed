@@ -3,6 +3,7 @@
 //! least full chosen where the placement is even; and a run waiting here raced over all of them, run once.
 
 use std::io::Write as _;
+use std::time::Instant;
 
 use bmo_testbed_cli::placement::Balance;
 use bmo_testbed_core::placement::SetAsk;
@@ -113,6 +114,7 @@ fn run_in(dir: &Path, placement: &PlacedMachines, env: &Env, build: Option<&str>
     format!("echo \"$BMO_TESTBED_MACHINE\" >> '{}'; exit 7", marker.display()),
   ];
   let ask = PlaceAsk {
+    asked: Instant::now(),
     command: &command,
     adapter: Some("plain"),
     lane: Lane::Wide,
@@ -316,6 +318,7 @@ fn move_building(dir: &Path, placement: &PlacedMachines) -> String {
   env.insert(MOVE_PACE_VARIABLE.to_owned(), "60000".to_owned());
 
   let ask = PlaceAsk {
+    asked: Instant::now(),
     command: &command,
     adapter: Some("plain"),
     lane: Lane::Wide,
@@ -409,6 +412,7 @@ fn of_two_machines_freeing_together_a_waiting_run_goes_once_to_the_holder_of_its
   env.insert(MOVE_PACE_VARIABLE.to_owned(), "500".to_owned());
 
   let ask = PlaceAsk {
+    asked: Instant::now(),
     command: &command,
     adapter: Some("plain"),
     lane: Lane::Wide,
@@ -566,6 +570,7 @@ fn a_set_passes_a_machine_that_is_down_and_runs_once_on_the_next() {
   let checkouts = [dir.join("repo")];
   let ask = SetAsk {
     run: PlaceAsk {
+      asked: Instant::now(),
       command: &command,
       adapter: None,
       lane: Lane::Wide,
@@ -1047,6 +1052,7 @@ fn moved(dir: &Path, placement: &PlacedMachines, programs: &[String]) -> (Option
   env.insert(MOVE_PACE_VARIABLE.to_owned(), "50".to_owned());
 
   let ask = PlaceAsk {
+    asked: Instant::now(),
     command: &command,
     adapter: Some("plain"),
     lane: Lane::Wide,
@@ -1080,6 +1086,7 @@ fn a_machine_lacking_a_program_is_passed_over_and_none_is_asked_where_no_program
     ];
     let env = here(&dir);
     let code = placement.place(&PlaceAsk {
+      asked: Instant::now(),
       command: &command,
       adapter: Some("plain"),
       lane: Lane::Wide,
@@ -1254,6 +1261,7 @@ fn run_line(
 ) -> (Option<u8>, usize, String) {
   let command = ["sh".to_owned(), "-c".to_owned(), line.to_owned()];
   let ask = PlaceAsk {
+    asked: Instant::now(),
     command: &command,
     adapter: Some("plain"),
     lane: Lane::Wide,
@@ -1443,6 +1451,7 @@ fn place_set(
 
   placement.place_set(&SetAsk {
     run: PlaceAsk {
+      asked: Instant::now(),
       command: &command,
       adapter: None,
       lane: Lane::Wide,

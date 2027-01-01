@@ -3,6 +3,7 @@
 //! came to; and `template`, the suite's template database.
 
 use std::path::Path;
+use std::time::Instant;
 
 use bmo_testbed_core::answer::{Cut, cap_items};
 use bmo_testbed_core::call_runs;
@@ -128,6 +129,7 @@ fn placed_suite(args: SuiteArgs, repo: &Repository, env: &Env, mains: &MainCopie
     let programs: &[String] =
       if placement.sends_every_step() { &repo.declaration.test.programs } else { &[] };
     let place = PlaceAsk {
+      asked: Instant::now(),
       command: &command,
       adapter: None,
       lane: Lane::Wide,

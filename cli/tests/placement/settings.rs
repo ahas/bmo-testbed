@@ -3,6 +3,7 @@
 //! order read by name and a destination or a home that is missing.
 
 use super::*;
+use std::time::Instant;
 
 // A stand-in `ssh` whose far side is a home of its own under the directory given, with `systemctl` and
 // `loginctl` there that write down each line they are asked and answer 0.
@@ -362,6 +363,7 @@ fn home_env(dir: &Path) -> Env {
 
 fn ask<'a>(dir: &Path, env: &'a Env) -> PlaceAsk<'a> {
   PlaceAsk {
+    asked: Instant::now(),
     command: &[],
     adapter: Some("plain"),
     lane: Lane::Wide,

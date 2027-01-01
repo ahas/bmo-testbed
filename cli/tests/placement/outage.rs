@@ -3,6 +3,7 @@
 //! reading the machine's release against the live one.
 
 use super::*;
+use std::time::Instant;
 
 // "Where neither names a hook, the placed machine's events go to the owner's supervisor": through `notice`, an
 // outage reaches the receiver's instructions as one notice however many runs give up on it, and its end as one more
@@ -28,6 +29,7 @@ fn an_outage_and_its_end_reach_the_owner_s_supervisor_as_one_notice_each_through
   let command = vec!["true".to_owned()];
   let env = data_env(&dir);
   let ask = PlaceAsk {
+    asked: Instant::now(),
     command: &command,
     adapter: Some("plain"),
     lane: Lane::Wide,
@@ -128,6 +130,7 @@ fn an_outage_is_told_once_however_many_runs_pass_on_and_its_end_once_to_the_mach
   let command = vec!["touch".to_owned(), marker.to_string_lossy().into_owned()];
   let env = data_env(&dir);
   let ask = PlaceAsk {
+    asked: Instant::now(),
     command: &command,
     adapter: Some("plain"),
     lane: Lane::Wide,
@@ -248,6 +251,7 @@ fn a_run_passes_on_at_once_from_a_machine_out_of_reach() {
   let command = vec!["sh".to_owned(), "-c".to_owned(), "exit 7".to_owned()];
   let env = data_env(&dir);
   let ask = PlaceAsk {
+    asked: Instant::now(),
     command: &command,
     adapter: Some("plain"),
     lane: Lane::Wide,
@@ -285,6 +289,7 @@ fn a_run_whose_connection_breaks_under_it_passes_on() {
   let command = vec!["sh".to_owned(), "-c".to_owned(), "exit 7".to_owned()];
   let env = data_env(&dir);
   let ask = PlaceAsk {
+    asked: Instant::now(),
     command: &command,
     adapter: Some("plain"),
     lane: Lane::Wide,
@@ -408,6 +413,7 @@ fn each_machine_s_outage_is_told_and_ended_on_its_own() {
   let command = vec!["true".to_owned()];
   let env = data_env(&dir);
   let ask = PlaceAsk {
+    asked: Instant::now(),
     command: &command,
     adapter: Some("plain"),
     lane: Lane::Wide,

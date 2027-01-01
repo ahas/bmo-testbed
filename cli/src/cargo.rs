@@ -10,6 +10,7 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Instant;
 
 use bmo_testbed_core::declaration::{Repository, root_of};
 use bmo_testbed_core::events::{Event, Hook};
@@ -187,6 +188,7 @@ fn placed_cargo(
           stands_built: Some(built.clone()),
         };
         let ask = PlaceAsk {
+          asked: Instant::now(),
           command: &command,
           adapter: None,
           lane: Lane::Wide,

@@ -223,6 +223,7 @@ fn the_placed_run_is_running_once_the_far_side_says_its_turn_came() {
   let command = vec!["cargo".to_owned(), "test".to_owned()];
   let placed = PlacedRun::stand(
     &PlaceAsk {
+      asked: Instant::now(),
       command: &command,
       adapter: None,
       lane: Lane::Wide,
@@ -504,6 +505,7 @@ fn a_run_whose_output_is_slow_to_take_is_still_heard_to_wait() {
     setup: true,
     stop: &Stop::default(),
     out: Some(&slow),
+    answered: None,
   };
   let race = Race::default();
   let raced =
@@ -828,6 +830,7 @@ fn sent(placement: &MachinePlacement, bench: &ReadyBench, words: &[String], race
     setup: true,
     stop: &Stop::default(),
     out: None,
+    answered: None,
   };
 
   placement.run_racing(bench, words, &sending, None, &Default::default(), (race, 0))
@@ -945,6 +948,7 @@ fn a_run_stopped_while_it_waits_on_a_tie_that_hangs_comes_back() {
     setup: true,
     stop: &stop,
     out: None,
+    answered: None,
   };
   let race = Race::default();
   let began = std::time::Instant::now();
@@ -1006,6 +1010,7 @@ fn a_call_s_run_reads_started_once_it_is_told_to_go_there_and_not_while_it_waits
     stand(&env, &words, &dir);
 
     let ask = PlaceAsk {
+      asked: Instant::now(),
       command: &words,
       adapter: None,
       lane: Lane::Wide,
@@ -1023,6 +1028,7 @@ fn a_call_s_run_reads_started_once_it_is_told_to_go_there_and_not_while_it_waits
       setup: true,
       stop: &Stop::default(),
       out: None,
+      answered: None,
     };
 
     placement.run_racing(&bench, &words, &sending, Some(&placed), &Default::default(), (race, 0))

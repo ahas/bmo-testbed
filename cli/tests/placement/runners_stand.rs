@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
+use std::time::Instant;
 
 use axum::Router;
 use axum::extract::{Path as Part, Query, State};
@@ -599,6 +600,7 @@ impl Stand {
 
     let command: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
     let ask = PlaceAsk {
+      asked: Instant::now(),
       command: &command,
       adapter: Some("plain"),
       lane: Lane::Wide,

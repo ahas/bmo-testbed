@@ -195,17 +195,22 @@ fn what_passed_on_the_placed_machine_is_kept_here_with_the_turn_it_waited_for() 
   std::fs::remove_dir_all(apart.dir.join("data/testbed/turn-runs")).unwrap();
   apart.placed([&LANES.placed.here, "machine-2"], 1, "");
 
-  let before = apart.turn_runs().runs().len();
+  let before = apart.turn_runs().every_run().len();
   let (there, waited) = apart.moved();
 
   assert_eq!(there.code, 0, "{}\n{}", there.out, there.err);
   assert_eq!(there.out.matches("consumers: ok app, already checked").count(), 1, "{}", there.out);
   assert!(there.out.contains("consumers: ok front\n"), "{}", there.out);
 
-  let runs = apart.turn_runs().runs();
+  let runs = apart.turn_runs().every_run();
 
   assert_eq!(runs.len(), before + 1, "{runs:?}");
-  assert!(runs.last().unwrap().waited_seconds >= waited.as_secs_f64(), "{runs:?}");
+
+  let run = runs.last().unwrap();
+
+  assert_eq!(run.machine.as_deref(), Some("machine-2"), "{runs:?}");
+  assert_eq!(Path::new(&run.checkout), apart.dir.join("data/testbed/consumers"), "{runs:?}");
+  assert!(run.waited_seconds >= waited.as_secs_f64(), "{runs:?}");
 
   std::fs::remove_file(apart.dir.join("data/env/placement.toml")).unwrap();
 
@@ -302,6 +307,10 @@ fn an_answer_from_the_placed_machine_with_no_end_is_built_here_again() {
   assert!(done.err.contains("running on machine-2"), "{}", done.err);
   assert_eq!(done.out.matches("check FAILED: app: ").count(), 1, "{}", done.out);
   assert!(!done.out.contains("placed/machine-2/check-consumers"), "{}", done.out);
+
+  let runs = apart.turn_runs().every_run();
+
+  assert!(matches!(&runs[..], [run] if run.machine.is_none()), "{runs:?}");
 }
 
 impl Apart {

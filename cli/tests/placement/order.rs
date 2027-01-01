@@ -3,6 +3,7 @@
 //! the disk, a placed run's logs brought here and the even placement's least full machine.
 
 use super::*;
+use std::time::Instant;
 
 pub(crate) fn holding(lock: &Path, lane: Lane) -> TestbedTurn {
   take_lane_turn(&TurnAsk {
@@ -1161,6 +1162,7 @@ fn a_run_passes_the_machine_away_and_runs_once_on_the_next() {
     vec!["sh".to_owned(), "-c".to_owned(), format!("echo ran >> '{}'; exit 7", marker.display())];
   let env = data_env(&dir);
   let ask = PlaceAsk {
+    asked: Instant::now(),
     command: &command,
     adapter: Some("plain"),
     lane: Lane::Wide,

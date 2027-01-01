@@ -94,6 +94,7 @@ impl PlacedMachines {
       setup: true,
       stop: &never,
       out: None,
+      answered: None,
     };
     let race = Race::default();
     let started = Instant::now();

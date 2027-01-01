@@ -1046,6 +1046,7 @@ fn a_cargo_test_is_short_by_its_own_words_and_only_with_nothing_left_to_compile(
     let asked = of_cargo_test(&lock, &env, &checkout, args, built);
 
     takes_short_run(&PlaceAsk {
+      asked: Instant::now(),
       command: &asked.invocation.as_ref().unwrap().words,
       adapter: None,
       lane: Lane::Wide,
@@ -1112,6 +1113,7 @@ fn a_run_asks_whether_it_stands_built_once_for_its_place_and_its_turn() {
   });
 
   assert!(takes_short_run(&PlaceAsk {
+    asked: Instant::now(),
     command: &asked.invocation.as_ref().unwrap().words,
     adapter: None,
     lane: Lane::Wide,
@@ -1139,6 +1141,7 @@ fn a_cargo_test_is_not_asked_about_while_no_short_seat_would_take_it() {
   let asked = of_cargo_test(&lock, &env, &checkout, &["a_name"], |_, _| panic!("asked"));
 
   assert!(!takes_short_run(&PlaceAsk {
+    asked: Instant::now(),
     command: &asked.invocation.as_ref().unwrap().words,
     adapter: None,
     lane: Lane::Wide,
@@ -1191,6 +1194,7 @@ fn a_command_never_run_is_short_by_the_files_it_names() {
   let new = of_files(&lock, &env, &checkout, &["a.test.ts", "./b.test.ts"]);
 
   assert!(takes_short_run(&PlaceAsk {
+    asked: Instant::now(),
     command: &new.invocation.as_ref().unwrap().words,
     adapter: None,
     lane: Lane::Wide,

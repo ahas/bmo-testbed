@@ -41,6 +41,8 @@ pub const PLACED_HERE: &str = "here";
 
 /// A run asked about before its turn: its words, its lane and where its caller stands.
 pub struct PlaceAsk<'a> {
+  /// When the run was asked for, from which a run placed elsewhere counts its wait.
+  pub asked: Instant,
   pub command: &'a [String],
   /// The language the caller named to read the command, where it named one.
   pub adapter: Option<&'a str>,
@@ -630,6 +632,8 @@ pub struct PlacedRun<'a> {
   // The record the run's time there is kept in, where its command names one.
   record: Option<TurnRuns>,
   env: &'a Env,
+  // When the run was asked for.
+  asked: Instant,
   // When its turn there came, once it has.
   since: OnceLock<Instant>,
   // Whether it builds from nothing there, where that is known.
@@ -678,6 +682,7 @@ impl<'a> PlacedRun<'a> {
       came: AtomicBool::new(false),
       builds: ask.build.is_some(),
       env: ask.env,
+      asked: ask.asked,
       record: ask.turn.and_then(|turn| TurnRuns::of(ask.env, &ask.cwd.to_string_lossy(), turn)),
       since: OnceLock::new(),
       cold: unbuilt(checkout),
@@ -746,7 +751,8 @@ impl PlacedRun<'_> {
     self
   }
 
-  /// The run ended there on `code`: its time since its turn came is kept, unless the machine failed it.
+  /// The run ended there on `code`: its wait until its turn came and its time since are kept, unless the
+  /// machine failed it.
   pub fn ran(&self, code: u8) {
     let failed =
       [NOT_RUN_EXIT_CODE, LOADED_EXIT_CODE, HUNG_EXIT_CODE].contains(&code) || code >= SIGNALLED_EXIT_CODES;
@@ -755,6 +761,7 @@ impl PlacedRun<'_> {
     };
 
     record.keep(TurnRun {
+      waited_seconds: since.duration_since(self.asked).as_secs_f64(),
       ran_seconds: since.elapsed().as_secs_f64(),
       ended: now_ms(),
       machine: Some(self.placed.machine.clone()),

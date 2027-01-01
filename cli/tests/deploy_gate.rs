@@ -21,6 +21,9 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::queue::now_ms;
+use bmo_testbed_core::turn::Env;
+use bmo_testbed_core::turn_runs::TurnRuns;
+use bmo_testbed_core::verb::DATA_ROOT_VARIABLE;
 use bmo_testbed_deploy::deployment::{
   Ahead, AheadAsk, BuiltAhead, Gate, GateAsk, GateOutcome, Passed, none_earlier,
 };
@@ -635,6 +638,16 @@ fn every_share_passing_there_is_a_passed_gate() {
   assert!(outcome.passed, "{}", outcome.reason);
   assert!(plan.contains(r#""share":"1/2""#) && plan.contains(r#""share":"2/2""#), "{plan}");
   assert_eq!(outcome.flaky, [("one_test".to_owned(), "crate/".to_owned())]);
+
+  let data = Env::from([(DATA_ROOT_VARIABLE.to_owned(), stand.root.to_string_lossy().into_owned())]);
+  let kept = TurnRuns::of(&data, &stand.work.to_string_lossy(), "gate suite on the runners")
+    .unwrap()
+    .every_run();
+
+  assert!(
+    matches!(&kept[..], [run] if Path::new(&run.checkout) == stand.work && run.waited_seconds > 0.0),
+    "{kept:?}"
+  );
 
   // A deployment records the longest share, which leaves the next gate's split as it was.
   let mut record = Record::open(&stand.root).unwrap();

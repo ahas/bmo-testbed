@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 use std::process::Command;
+use std::time::Instant;
 
 use bmo_testbed_core::close_line::{close_line_path, lock_file_name};
 use bmo_testbed_core::placement::{DEPLOY_UNIT_VARIABLE, Local, PlaceAsk, Placement, runs_here};
@@ -90,6 +91,7 @@ fn a_run_inside_a_held_turn_or_a_unit_is_never_placed() {
 
 fn placed(env: &Env) -> PlaceAsk<'_> {
   PlaceAsk {
+    asked: Instant::now(),
     command: &[],
     adapter: None,
     lane: Lane::Wide,
