@@ -221,8 +221,6 @@ struct There {
   built: Option<Built>,
   // A line that is no event leaves the whole answer unread.
   garbled: bool,
-  // The build's log as brought here, where what came back is a result.
-  log: Option<PathBuf>,
 }
 
 impl There {
@@ -241,18 +239,17 @@ impl There {
     }
   }
 
-  // Whether what came back is a result, its log then brought here.
-  fn answered(&mut self, machine: &MachinePlacement) -> bool {
-    let built = self.built.as_ref().filter(|_| !self.garbled);
-
-    self.log = built.and_then(|built| machine.bring_run_log(&built.log.to_string_lossy()));
-    self.log.is_some()
+  // The build's end as it came back; none where what came back is no result.
+  fn result(&self) -> Option<&Built> {
+    self.built.as_ref().filter(|_| !self.garbled)
   }
 
-  // The check as it ended there; none where what came back is no result.
-  fn checked(&mut self, ask: &ConsumerAsk<'_>) -> Option<ConsumersChecked> {
-    let log = self.log.take()?;
+  // The check as it ended there, its log brought here; none where what came back is no result.
+  fn checked(&mut self, ask: &ConsumerAsk<'_>, machine: &MachinePlacement) -> Option<ConsumersChecked> {
+    self.result()?;
+
     let built = self.built.take()?;
+    let log = machine.bring_run_log(&built.log.to_string_lossy())?;
 
     let mut checked = ended(
       ask.changed,
@@ -305,7 +302,6 @@ fn sent_there(
       passed: BTreeSet::new(),
       built: None,
       garbled: false,
-      log: None,
     };
 
     (there, bench, words)
@@ -365,8 +361,7 @@ pub(crate) fn checked_on_both(
       there.hear(ask, line);
     }
   };
-  let answered =
-    |at: usize| heard().get_mut(&at).is_some_and(|there| there.answered(&machines.machines[at]));
+  let answered = |at: usize| heard().get(&at).is_some_and(|there| there.result().is_some());
   let mut here = None;
   let moved = machines.moving(
     &place,
@@ -390,7 +385,7 @@ pub(crate) fn checked_on_both(
   };
   let mut sent = std::mem::take(&mut *heard());
 
-  if let Some(checked) = sent.get_mut(&at).and_then(|sent| sent.checked(ask)) {
+  if let Some(checked) = sent.get_mut(&at).and_then(|sent| sent.checked(ask, &machines.machines[at])) {
     return Ok(checked);
   }
 
