@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use sha2::{Digest as _, Sha256};
 
 use bmo_testbed_core::declaration::{Declaration, Repository};
+use bmo_testbed_core::languages::LANGUAGES;
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::quick_checks::QUICK_CHECKS;
@@ -70,6 +71,30 @@ pub fn shares(mean: Option<f64>) -> u64 {
   mean
     .map_or(1.0, |mean| (mean / RUNNERS.send.share_seconds as f64).ceil())
     .clamp(1.0, RUNNERS.send.most_shares as f64) as u64
+}
+
+/// Every version of `package` a lockfile tracked at `commit` locks, each once and sorted; a lockfile of an
+/// installed package aside.
+pub fn locked_at(checkout: &Path, commit: &str, package: &str) -> Result<Vec<String>, String> {
+  let listed = git_line(checkout, &["ls-tree", "-r", "-z", "--name-only", commit])?;
+  let mut versions = BTreeSet::new();
+
+  for path in listed.split('\0').map(Path::new) {
+    if path.components().any(|part| part.as_os_str() == "node_modules") {
+      continue;
+    }
+
+    let name = path.file_name().and_then(|name| name.to_str());
+    let language = LANGUAGES.iter().find(|language| name.is_some() && language.lockfile() == name);
+
+    if let Some(language) = language {
+      let text = git(checkout, &["show", &format!("{commit}:{}", path.display())], &[])?;
+
+      versions.extend(language.locked_versions(&String::from_utf8_lossy(&text), package));
+    }
+  }
+
+  Ok(versions.into_iter().collect())
 }
 
 /// The mean time the past runs ran; none where there is none.

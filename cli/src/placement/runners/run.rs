@@ -33,7 +33,7 @@ use tokio::runtime::Runtime;
 use super::holds;
 use super::left::{cleared, trimmed};
 use super::plan::{
-  Tree, mean_seconds, names_a_path, needed_programs, shares, splits, tools, trees, with_shared,
+  Tree, locked_at, mean_seconds, names_a_path, needed_programs, shares, splits, tools, trees, with_shared,
 };
 use super::{
   BINARY_ASSET, Cleared, Fault, Github, JobStands, Mark, Plan, PlanJob, PlanRepository, PlanTestbed,
@@ -982,6 +982,7 @@ impl RunnerPlacement {
       },
       programs: programs.to_vec(),
       holds: holds::wanted(&self.data_root),
+      browsers: locked_at(&snapshots[0].checkout, &snapshots[0].commit, &RUNNERS.send.browser_package)?,
       jobs,
       keep: Vec::new(),
     };
@@ -1124,6 +1125,7 @@ fn binary_plan(repositories: &[Tree], testbed: PlanTestbed, tools: PlanTools) ->
     tools,
     programs: Vec::new(),
     holds: false,
+    browsers: Vec::new(),
     jobs: Vec::new(),
     keep: Vec::new(),
   })

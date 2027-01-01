@@ -70,6 +70,7 @@ fn set_up(dir: &Path, declaration: Option<&str>) -> Ran {
     },
     programs: Vec::new(),
     holds: false,
+    browsers: Vec::new(),
     jobs: Vec::new(),
     keep: Vec::new(),
   };

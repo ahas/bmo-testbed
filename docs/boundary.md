@@ -169,7 +169,8 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   folder under `~/bench`), `main` (the `at` the commands run in), `cache` (the
   family of the dependency cache's keys), `tools` (`rust`, `bun`),
   `programs` and `jobs` (each `command`, and optionally `share` and `dir`), optionally `holds`, true where the
-  first job brings the list `runner-holds` makes, and optionally `keep`, release tags a build of the testbed's
+  first job brings the list `runner-holds` makes, optionally `browsers`, the versions of `playwright-core` the
+  lockfiles of the main repository's commit lock, and optionally `keep`, release tags a build of the testbed's
   binary leaves standing.
 - The pushed commit holds the main repository's `testbed.toml` beside the plan, as the commit under test has it.
 - Every repository is placed under `~/bench` at its commit with its whole history and `origin/main`, and
@@ -185,6 +186,10 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   still lacking, it installs the packages `runner-packages` names and `libpq-dev`; else it asks no package
   mirror. Each fetch from a mirror is bounded in time and, failing, made once more without the runner
   provider's own. A list that could not be made fails nothing; an install that could not be made fails the job.
+- Where the plan holds `browsers`, the workflow restores the browsers kept for exactly those versions, else
+  has each version's own installer fetch Chromium, and the first job keeps what was fetched after its command.
+  A version that could not be prepared fails the job before its command, which the sender reads as any other
+  such failure.
 - Before the command, each package of the main repository's `[test] packages` is asked for its system service
   units (`dpkg-query -L`, templates aside). One that `systemctl` shows enabled, not `oneshot` and not active
   leaves the command unrun. A command ending with any code but 0 is followed by the same look, so a service
@@ -193,7 +198,9 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   program of the plan missing, too little disk, a repository that could not be placed, a declared package's
   service not running, or a setup that failed. Where the command's run ends 75 and names no missing program, `why` is the last line, a `--json` result aside, of the
   output that is neither empty nor indented. `lacks_program` is true where a program of the plan is missing, or the run ended 75 or 127 on a
-  line naming a command that was not found, which `why` then is; 2 where the plan does not read or holds no such job.
+  line naming a command that was not found, which `why` then is. A command ending with any code but 0 whose
+  output holds Playwright's words for a browser it could not start, missing or lacking system libraries, is not
+  run either: 75, `lacks_program` true and `why` holding that line. 2 where the plan does not read or holds no such job.
 - `unfound` lists, for a command ending with any code but 0, each bare program name that a shell (dash, bash, zsh,
   Bun's), Python, Bun or Node says in the output it could not find and that the runner's `PATH` does not hold.
 - `unfound_libraries` lists, for such a command, each shared library named without a path that the output says

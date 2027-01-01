@@ -180,6 +180,43 @@ fn a_plan_names_the_programs_the_repository_needs_on_a_runner() {
   assert_eq!(plan["programs"], serde_json::json!(["git", "stand-one", "uv"]));
 }
 
+#[test]
+fn a_plan_names_the_browser_package_versions_the_commit_locks() {
+  let bun = r#"{"lockfileVersion": 1, "packages": {
+    "playwright-core": ["playwright-core@1.50.1", "", {}, "sha512-x"],
+    "other/playwright-core": ["playwright-core@1.49.0", "", {}, "sha512-y"],
+  }}"#;
+  let npm = r#"{"packages": {"node_modules/playwright-core": {"version": "1.48.2"},
+    "node_modules/a/node_modules/playwright-core": {"version": "1.50.1"}}}"#;
+  let committed = |files: &[(&str, &str)]| {
+    let stand = stand(Ways::Ends(0));
+
+    for (path, text) in files {
+      std::fs::create_dir_all(stand.work.join(path).parent().unwrap()).unwrap();
+      std::fs::write(stand.work.join(path), text).unwrap();
+    }
+
+    git(&stand.work, &["add", "."]);
+    git(&stand.work, &["commit", "-q", "-m", "locks"]);
+    // A hash GitHub's main does not hold yet is read as a secret and keeps the run here.
+    git(&stand.work, &["push", "-q", "origin", "HEAD:main"]);
+    assert_eq!(stand.run(|| stand.told()), (Some(0), 0));
+
+    let plan = git(&stand.remote, &["show", "bmo-bench:plan.json"]);
+
+    serde_json::from_str::<serde_json::Value>(&plan).unwrap()
+  };
+
+  let plan = committed(&[("app/bun.lock", bun), ("site/package-lock.json", npm)]);
+
+  assert_eq!(plan["browsers"], serde_json::json!(["1.48.2", "1.49.0", "1.50.1"]));
+
+  let other = r#"{"lockfileVersion": 1, "packages": {"left": ["left@1.0.0", "", {}, "sha512-z"]}}"#;
+  let plan = committed(&[("app/bun.lock", other), ("site/package-lock.json", "{}")]);
+
+  assert_eq!(plan.get("browsers"), None);
+}
+
 // "what a command runs through a shell is read, and the projects' check scripts where it runs the suite"
 #[test]
 fn the_programs_a_command_and_a_project_s_check_script_run_are_needed() {

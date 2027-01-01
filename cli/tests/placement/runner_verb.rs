@@ -63,6 +63,7 @@ fn job_of(dir: &Path, declared: &str, command: &[&str], programs: &[&str]) -> (R
       bun: "1.0.0".to_owned(),
     },
     programs: words(programs),
+    browsers: Vec::new(),
     jobs: vec![PlanJob {
       command: words(command),
       share: Some("2/3".to_owned()),
@@ -167,6 +168,33 @@ fn a_failed_command_names_the_libraries_it_could_not_open_on_the_runner() {
 
   assert_eq!((done.code, result.ran, result.code), (1, true, Some(1)), "{output}");
   assert_eq!(result.unfound_libraries, ["libno-such-6002.so.1"], "{output}");
+}
+
+#[test]
+fn a_command_that_could_not_start_its_browser_did_not_run_and_says_why() {
+  // Each as Playwright prints it: after the call that failed, and inside the frame it draws.
+  let said = [
+    (
+      "error: browserType.launch: Executable doesn't exist at /none/headless_shell",
+      "Executable doesn't exist at /none/headless_shell",
+    ),
+    (
+      "\u{2551} Host system is missing dependencies to run browsers.    \u{2551}",
+      "Host system is missing dependencies to run browsers.",
+    ),
+  ];
+
+  for (line, reason) in said {
+    let dir = tempfile::tempdir().unwrap();
+    let script = format!("cat <<'SAID'\n{line}\nSAID\nexit 1");
+
+    let (done, result, output) = job(dir.path(), &script, &[]);
+    let why = result.why.unwrap_or_default();
+
+    assert_eq!(done.code, 75, "{}\n{output}", done.err);
+    assert_eq!((result.ran, result.lacks_program, result.code), (false, true, None), "{output}");
+    assert!(why.ends_with(reason), "{why}");
+  }
 }
 
 #[test]

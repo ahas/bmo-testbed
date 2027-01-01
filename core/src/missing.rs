@@ -161,6 +161,19 @@ fn unfound_library(line: &str) -> Option<&str> {
   before.rsplit(|one: char| one.is_whitespace() || "\"'`([{=".contains(one)).next()
 }
 
+/// Playwright's own words for a browser it could not start, from the first line of `output` carrying them,
+/// without the frame it draws around a message.
+pub fn unstarted_browser(output: &str) -> Option<String> {
+  const SAID: [&str; 2] =
+    ["Executable doesn't exist at ", "Host system is missing dependencies to run browsers"];
+
+  output.lines().find_map(|line| {
+    let at = SAID.iter().find_map(|words| line.find(words))?;
+
+    Some(line[at..].trim_end_matches(|one: char| one.is_whitespace() || one == '║').to_owned())
+  })
+}
+
 /// A line of a command's output saying a connection was refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefusedLine {

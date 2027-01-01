@@ -408,6 +408,24 @@ impl Language for Node {
     Some("package-lock.json")
   }
 
+  // Each key of `packages` is the folder a package is installed in.
+  fn locked_versions(&self, lockfile: &str, package: &str) -> Vec<String> {
+    let Ok(lock) = serde_json::from_str::<serde_json::Value>(lockfile) else {
+      return Vec::new();
+    };
+    let installed = format!("node_modules/{package}");
+
+    lock["packages"]
+      .as_object()
+      .into_iter()
+      .flatten()
+      .filter(|(folder, _)| **folder == installed || folder.ends_with(&format!("/{installed}")))
+      .filter_map(|(_, entry)| entry["version"].as_str())
+      .filter(|version| semver::Version::parse(version).is_ok())
+      .map(str::to_owned)
+      .collect()
+  }
+
   fn install_inputs(&self) -> &'static [&'static str] {
     &["package.json", "package-lock.json"]
   }

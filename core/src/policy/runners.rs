@@ -41,6 +41,8 @@ pub struct SendNumbers {
   pub share_seconds: u64,
   pub most_shares: u64,
   pub cache_gigabytes: u64,
+  /// The package whose locked versions say which browsers a run's tests open.
+  pub browser_package: String,
   /// A claimed run is given up no sooner than this.
   pub least_limit_seconds: u64,
   /// A run whose jobs have not all started by now is given up.
@@ -77,6 +79,7 @@ pub struct RunnerWords {
   pub no_home: String,
   pub outside: String,
   pub no_program: String,
+  pub no_browser: String,
   pub no_library: String,
   pub no_service: String,
   pub refused_answering: String,

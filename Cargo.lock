@@ -480,6 +480,7 @@ dependencies = [
  "bmo-text",
  "chrono",
  "glob",
+ "jsonc-parser",
  "libc",
  "regex",
  "roxmltree",

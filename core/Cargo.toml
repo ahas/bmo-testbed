@@ -16,6 +16,7 @@ test = false
 bmo-text.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 glob.workspace = true
+jsonc-parser.workspace = true
 libc.workspace = true
 regex.workspace = true
 roxmltree.workspace = true

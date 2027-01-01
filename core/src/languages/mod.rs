@@ -266,6 +266,11 @@ pub trait Language: Sync {
   fn lockfile(&self) -> Option<&'static str> {
     None
   }
+  /// Every registry version of `package` the text of its lockfile locks, at any depth; none for a language with
+  /// no lockfile, and for text that does not read.
+  fn locked_versions(&self, _lockfile: &str, _package: &str) -> Vec<String> {
+    Vec::new()
+  }
   /// The names of the tracked files, in whatever folder they stand, that its package installs read, so a
   /// change to one calls for a checkout's setup to run again (docs/checks.md, 「The checkout's setup」); none
   /// for a language that installs no packages.

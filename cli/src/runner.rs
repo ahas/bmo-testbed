@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use bmo_testbed_client::CommandRun;
 use bmo_testbed_core::declaration::Declaration;
 use bmo_testbed_core::missing::{
-  RefusedLine, missing_lines, refused_connections, unfound_libraries, unfound_programs,
+  RefusedLine, missing_lines, refused_connections, unfound_libraries, unfound_programs, unstarted_browser,
 };
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::runners::RUNNERS;
@@ -50,6 +50,9 @@ pub struct Plan {
   /// Whether the first job brings back the list of what a runner has or can install.
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub holds: bool,
+  /// The versions of the browser package the commit's lockfiles lock, whose browsers a job is prepared with.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub browsers: Vec<String>,
   pub jobs: Vec<PlanJob>,
   /// Release tags a build of the testbed's binary leaves standing.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -231,6 +234,13 @@ fn judge(result: &mut JobResult, code: i32, output: &str, declaration: &Path) {
       result.why = Some(why);
       return;
     }
+  }
+
+  // A browser the tests open and the runner cannot start says nothing of the code.
+  if let Some(line) = (code != 0).then(|| unstarted_browser(output)).flatten() {
+    result.lacks_program = true;
+    result.why = Some(fill_shown(&said.no_browser, &[("line", &line)]));
+    return;
   }
 
   // A command or a setup that found no program ends so, naming it on a line of its own.

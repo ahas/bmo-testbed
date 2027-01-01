@@ -50,6 +50,7 @@ fn a_runner_installs_the_listed_packages_of_the_programs_it_lacks_and_nothing_el
       bun: "1.0.0".to_owned(),
     },
     programs: programs.map(str::to_owned).to_vec(),
+    browsers: Vec::new(),
     jobs: Vec::new(),
     keep: Vec::new(),
     holds: false,

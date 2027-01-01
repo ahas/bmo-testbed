@@ -36,6 +36,8 @@ programs = { uv = "uv-x86_64-unknown-linux-gnu/uv", uvx = "uv-x86_64-unknown-lin
 # When a waiting run goes to the runners too, and how it is split. A job of a warm cache stands about half
 # a minute before its command and builds for one more, which more shares do not shorten.
 [send]
+# The browser driver the tests are written with; a lockfile holding it gets its browsers on the runner.
+browser_package = "playwright-core"
 # The jobs a free account runs at once.
 concurrent = 20
 after_seconds = 30
@@ -114,6 +116,7 @@ no_home = "runner: HOME names no folder to stand the bench under"
 outside = "runner: {at} is not a folder under the bench"
 no_program = "the program {program} is not on the runner"
 no_library = "the library {library} is not on the runner"
+no_browser = "the runner cannot start a browser the tests open: {line}"
 no_service = "the service {service} is not running on the runner"
 refused_answering = "the runner refused a connection to a port that answers here: {line}"
 refused_unplaced = "a connection was refused on the runner: {line}"

@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use jsonc_parser::ParseOptions;
 use regex::Regex;
+use serde_json::Value;
 
 use super::{
   AtOnce, Language, NamedTests, ReportedFile, Tally, TestProgress, Widened, names_flag, names_option,
@@ -345,6 +347,22 @@ impl Language for Bun {
 
   fn lockfile(&self) -> Option<&'static str> {
     Some("bun.lock")
+  }
+
+  // Each entry of `packages` opens with `name@version`, the file being JSON with trailing commas.
+  fn locked_versions(&self, lockfile: &str, package: &str) -> Vec<String> {
+    let Ok(lock) = jsonc_parser::parse_to_serde_value::<Value>(lockfile, &ParseOptions::default()) else {
+      return Vec::new();
+    };
+
+    lock["packages"]
+      .as_object()
+      .into_iter()
+      .flat_map(|packages| packages.values())
+      .filter_map(|entry| entry[0].as_str()?.rsplit_once('@'))
+      .filter(|(name, version)| *name == package && semver::Version::parse(version).is_ok())
+      .map(|(_, version)| version.to_owned())
+      .collect()
   }
 
   fn install_inputs(&self) -> &'static [&'static str] {

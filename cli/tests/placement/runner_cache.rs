@@ -47,6 +47,7 @@ impl Runner {
       },
       programs: Vec::new(),
       holds: false,
+      browsers: Vec::new(),
       jobs: Vec::new(),
       keep: Vec::new(),
     };
