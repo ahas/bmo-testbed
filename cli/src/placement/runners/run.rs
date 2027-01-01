@@ -36,10 +36,10 @@ use super::plan::{
   Tree, mean_seconds, names_a_path, needed_programs, shares, splits, tools, trees, with_shared,
 };
 use super::{
-  BINARY_ASSET, Cleared, Fault, Github, JobStands, Mark, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools,
-  Pushed, Rest, Run, Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, failed_build,
-  from_now, git_line, held_commit, kept, note_start, released, rest, rest_late, rest_of, resting,
-  set_aside, snapshot, snapshot_laid, start, tag_of, url,
+  BINARY_ASSET, Cleared, Fault, Github, JobStands, Mark, Plan, PlanJob, PlanRepository, PlanTestbed,
+  PlanTools, Pushed, Rest, Run, Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by,
+  failed_build, from_now, git_line, held_commit, kept, note_start, released, rest, rest_late, rest_of,
+  resting, set_aside, snapshot, snapshot_laid, start, tag_of, url,
 };
 use crate::placement::{BENCH_BRANCH, LetGo, Raced, RunnerSettings, standing, words_there};
 use crate::runner::{JobResult, redacted};

@@ -33,8 +33,8 @@ use bmo_testbed_record::Record;
 use super::{gate_commands, gate_programs, logged_reason, suite_reason};
 use crate::kept_here;
 use crate::placement::runners::{
-  Awaiting, Baseline, CommitAsk, JobResult, RunnerPlacement, RunnersStep, Tree, mean_seconds, needed_programs,
-  placed_trees, with_shared,
+  Awaiting, Baseline, CommitAsk, JobResult, RunnerPlacement, RunnersStep, Tree, mean_seconds,
+  needed_programs, placed_trees, with_shared,
 };
 use crate::placement::{Ordered, PlacedMachines, reads};
 

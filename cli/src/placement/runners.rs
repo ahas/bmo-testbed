@@ -20,9 +20,9 @@ pub use binary::{BINARY_ASSET, BINARY_BRANCH, Unbuilt, released};
 use binary::{Mark, failed_build, from_now, set_aside, start, tag_of, url};
 pub use clean::{Cleared, Screen};
 pub use github::{Artifact, Fault, Github, Job, Run, Slug, Step};
-pub use left::{PUSHED_DIR, Pushed};
 pub(crate) use jobs::Awaiting;
 pub use jobs::JobStands;
+pub use left::{PUSHED_DIR, Pushed};
 use outage::kept;
 pub use outage::{REST_DIR, Rest, note_start, rest, rest_late, rest_of, resting};
 pub use plan::{

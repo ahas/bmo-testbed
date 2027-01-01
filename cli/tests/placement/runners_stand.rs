@@ -157,11 +157,7 @@ async fn runs(
     hub.ways,
     Ways::Preparing | Ways::Running | Ways::LateOnce | Ways::OneSlow | Ways::OneUnstarted | Ways::OneFailed
   );
-  let status = if going && (late || waited_on) {
-    "in_progress"
-  } else {
-    "completed"
-  };
+  let status = if going && (late || waited_on) { "in_progress" } else { "completed" };
 
   axum::Json(json!({"workflow_runs": [run(&hub, &query["head_sha"], status)]})).into_response()
 }

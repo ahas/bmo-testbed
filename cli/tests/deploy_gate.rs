@@ -881,10 +881,8 @@ fn a_gate_with_one_job_late_past_the_lead_takes_the_runners_result() {
 
   Record::open(&stand.root).unwrap().write_deployment(&deployed(90_000, 0)).unwrap();
 
-  let waiting = fill_marks(
-    &RUNNERS.words.preparing_waited,
-    &[("jobs", "bench 2 (packages)"), ("seconds", "60")],
-  );
+  let waiting =
+    fill_marks(&RUNNERS.words.preparing_waited, &[("jobs", "bench 2 (packages)"), ("seconds", "60")]);
   let ahead = first_ahead(&stand, Duration::from_secs(1), Duration::ZERO);
 
   ahead.seat_came();
