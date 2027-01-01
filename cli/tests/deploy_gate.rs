@@ -876,6 +876,29 @@ fn a_gate_runners_ahead_in_the_order_pass_on_is_left_to_the_line_at_once() {
 }
 
 #[test]
+fn a_gate_with_one_job_late_past_the_lead_takes_the_runners_result() {
+  let stand = stand(Ways::OneSlow);
+
+  Record::open(&stand.root).unwrap().write_deployment(&deployed(90_000, 0)).unwrap();
+
+  let waiting = fill_marks(
+    &RUNNERS.words.preparing_waited,
+    &[("jobs", "bench 2 (packages)"), ("seconds", "60")],
+  );
+  let ahead = first_ahead(&stand, Duration::from_secs(1), Duration::ZERO);
+
+  ahead.seat_came();
+
+  let outcome = std::thread::scope(|scope| {
+    scope.spawn(|| stand.ready_once_said(&waiting));
+    ahead.outcome()
+  });
+
+  assert!(outcome.is_some_and(|outcome| outcome.passed));
+  assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 0);
+}
+
+#[test]
 fn a_gate_runners_ahead_in_the_order_do_not_start_within_their_lead_is_called_off() {
   let stand = stand(Ways::Preparing);
   let ahead = first_ahead(&stand, Duration::from_millis(500), Duration::ZERO);

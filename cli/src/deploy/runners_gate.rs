@@ -33,7 +33,7 @@ use bmo_testbed_record::Record;
 use super::{gate_commands, gate_programs, logged_reason, suite_reason};
 use crate::kept_here;
 use crate::placement::runners::{
-  Baseline, CommitAsk, JobResult, RunnerPlacement, RunnersStep, Tree, mean_seconds, needed_programs,
+  Awaiting, Baseline, CommitAsk, JobResult, RunnerPlacement, RunnersStep, Tree, mean_seconds, needed_programs,
   placed_trees, with_shared,
 };
 use crate::placement::{Ordered, PlacedMachines, reads};
@@ -263,8 +263,9 @@ impl Running {
   // Waits until the runners claim the gate, pass it on or are late, and then calls them off, saying why. A gate
   // not yet pushed is given their lead to get there.
   fn awaited(&self, first: &First) {
-    let lead = first.runners.lead;
+    let runners = &first.runners;
     let began = Instant::now();
+    let mut waiting_said = false;
     let why = loop {
       if self.race.side().is_some() {
         return;
@@ -272,25 +273,33 @@ impl Running {
 
       let ended = self.ended();
       let step = first.stands.lock().ok().and_then(|stands| stands.clone());
-      let pushed = match &step {
-        Some(RunnersStep::Sent(at)) => Some(*at),
-        _ => None,
-      };
 
       match step {
         // Why one that cannot be sent stays is said by its sender.
         Some(RunnersStep::Passed(why @ (PlaceReason::Full | PlaceReason::Resting { .. }))) => {
-          break Some(first.runners.passed_line(&why));
+          break Some(runners.passed_line(&why));
         }
         Some(RunnersStep::Passed(_)) => break None,
         _ if ended => break None,
-        _ if pushed.unwrap_or(began).elapsed() >= lead => {
-          let seconds = lead.as_secs().to_string();
+        Some(RunnersStep::Stands(at, jobs)) => match runners.awaiting(at.elapsed(), &jobs) {
+          Awaiting::Over(line) => break Some(line),
+          Awaiting::On(Some(line)) if !waiting_said => {
+            (runners.say.0)(&line);
+            waiting_said = true;
+          }
+          Awaiting::On(_) => {}
+        },
+        // Its jobs' stand is told right after.
+        Some(RunnersStep::Sent(_)) => {}
+        _ if began.elapsed() >= runners.lead => {
+          let seconds = runners.lead.as_secs().to_string();
 
-          break Some(fill_marks(&RUNNERS.words.lead_over, &[("seconds", &seconds)]));
+          break Some(fill_marks(&RUNNERS.words.unsent_over, &[("seconds", &seconds)]));
         }
-        _ => std::thread::sleep(Stop::look_every().min(Duration::from_millis(100))),
+        _ => {}
       }
+
+      std::thread::sleep(Stop::look_every().min(Duration::from_millis(100)));
     };
 
     // Claimed there meanwhile, their result is waited for and nothing is said.

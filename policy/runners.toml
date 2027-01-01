@@ -44,6 +44,9 @@ start_seconds = 300
 # Where the order names a place after the runners, how long a run sent to them is waited for before that
 # place is looked at too.
 lead_seconds = 90
+# How long after the push such a run is still waited for where its jobs are only late: every job has a runner,
+# none failed and at least half are at their command.
+preparing_seconds = 180
 rest_seconds = 600
 # The first rest after a run whose jobs did not start while none sent since did; doubled for each such
 # start in a row, up to `rest_seconds`.
@@ -179,7 +182,12 @@ one_stream = "a runner's output is one stream, so --json does not go there"
 short_run = "a short command runs here"
 own_words = "the caller sends a command of its own"
 lacks_here = "this machine lacks a program the run needs"
-lead_over = "the runners have not started the run within {seconds} seconds; the next places are looked at too"
+lead_over = "the runners have not started {unstarted} of {total} jobs within {seconds} seconds; the next places are looked at too"
+unsent_over = "the run was not pushed to the runners within {seconds} seconds; the next places are looked at too"
+preparing_waited = "preparing is late on the runners: {jobs}; waiting up to {seconds} seconds from the push"
+preparing_over = "preparing is late on the runners: {jobs} not at the command within {seconds} seconds; the next places are looked at too"
+failed_early = "a job failed on the runners before its command"
+unnamed_step = "no step named"
 kept = "{why} (what the runner said: {log})"
 early_job = "{why}: job {job} failed"
 early_step = "{why}: step {step} of job {job} failed"

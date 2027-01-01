@@ -45,6 +45,8 @@ pub struct SendNumbers {
   pub start_seconds: u64,
   /// How long a run sent ahead of the other places of its order is theirs to wait for.
   pub lead_seconds: u64,
+  /// The longer wait for such a run whose jobs are only late in preparing.
+  pub preparing_seconds: u64,
   /// How long the runners rest after GitHub refused or a push failed.
   pub rest_seconds: u64,
   /// How long the runners rest after the first late start with none started beside it.
@@ -148,6 +150,11 @@ pub struct RunnerWords {
   pub own_words: String,
   pub lacks_here: String,
   pub lead_over: String,
+  pub unsent_over: String,
+  pub preparing_waited: String,
+  pub preparing_over: String,
+  pub failed_early: String,
+  pub unnamed_step: String,
   pub kept: String,
   pub early_job: String,
   pub early_step: String,

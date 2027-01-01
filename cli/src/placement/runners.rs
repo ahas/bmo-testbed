@@ -7,6 +7,7 @@ mod clean;
 mod code;
 mod github;
 mod holds;
+mod jobs;
 mod left;
 mod outage;
 mod plan;
@@ -20,6 +21,8 @@ use binary::{Mark, failed_build, from_now, set_aside, start, tag_of, url};
 pub use clean::{Cleared, Screen};
 pub use github::{Artifact, Fault, Github, Job, Run, Slug, Step};
 pub use left::{PUSHED_DIR, Pushed};
+pub(crate) use jobs::Awaiting;
+pub use jobs::JobStands;
 use outage::kept;
 pub use outage::{REST_DIR, Rest, note_start, rest, rest_late, rest_of, resting};
 pub use plan::{

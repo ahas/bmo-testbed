@@ -452,9 +452,14 @@ fn told_of(stand: &Stand, runners: &RunnerPlacement) -> Vec<&'static str> {
   };
   let steps = RefCell::new(Vec::new());
   let came = runners.run_commits(&ask, &Race::default(), &|| false, &|step| {
+    if matches!(step, RunnersStep::Stands(..)) {
+      return;
+    }
+
     steps.borrow_mut().push(match step {
       RunnersStep::Trying => "trying",
       RunnersStep::Sent(_) => "sent",
+      RunnersStep::Stands(..) => unreachable!(),
       RunnersStep::Passed(PlaceReason::Resting { .. }) => "resting",
       RunnersStep::Passed(_) => "passed",
     });
@@ -523,17 +528,94 @@ fn runners_ahead_with_every_seat_taken_pass_the_run_on_at_once() {
   drop(held);
 }
 
-#[test]
-fn a_run_the_runners_do_not_start_within_their_lead_goes_on_and_is_called_off_there() {
-  let stand = stand(Ways::Preparing);
-  let runners = RunnerPlacement {
-    lead: Duration::from_millis(200),
-    ..stand.runners()
-  };
+// Long enough for a first look at the run's jobs to come before it on a loaded machine.
+const LEAD: Duration = Duration::from_secs(1);
 
-  assert_eq!(ahead(&stand, runners, WORDS), (None, 1));
+fn led_by(stand: &Stand, preparing: Duration) -> RunnerPlacement {
+  RunnerPlacement {
+    lead: LEAD,
+    preparing,
+    ..stand.runners()
+  }
+}
+
+fn late_line(words: &str, job: &str, seconds: &str) -> String {
+  let jobs = format!("{job} (packages)");
+
+  fill_marks(words, &[("jobs", &jobs), ("seconds", seconds)])
+}
+
+#[test]
+fn a_run_with_no_job_at_its_command_at_the_lead_goes_on_and_is_called_off_there() {
+  let stand = stand(Ways::Preparing);
+
+  assert_eq!(ahead(&stand, led_by(&stand, Duration::from_secs(60)), WORDS), (None, 1));
   assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 1);
-  assert_eq!(said(&stand), [fill_marks(&RUNNERS.words.lead_over, &[("seconds", "0")])]);
+  assert_eq!(said(&stand), [late_line(&RUNNERS.words.preparing_over, "bench 0", "1")]);
+}
+
+#[test]
+fn one_job_late_past_the_lead_is_waited_for_and_the_runners_run_it() {
+  let stand = split(Ways::OneSlow);
+  let waiting = late_line(&RUNNERS.words.preparing_waited, "bench 1", "60");
+  let ran = std::thread::scope(|scope| {
+    scope.spawn(|| stand.ready_once_said(&waiting));
+    ahead(&stand, led_by(&stand, Duration::from_secs(60)), TESTS)
+  });
+
+  assert_eq!(ran, (Some(0), 0));
+  assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 0);
+  assert_eq!(said(&stand), std::slice::from_ref(&waiting));
+}
+
+#[test]
+fn one_job_late_past_the_longer_wait_runs_once_here() {
+  let stand = split(Ways::OneSlow);
+
+  assert_eq!(ahead(&stand, led_by(&stand, LEAD * 2), TESTS), (None, 1));
+  assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 1);
+  assert_eq!(
+    said(&stand),
+    [
+      late_line(&RUNNERS.words.preparing_waited, "bench 1", "2"),
+      late_line(&RUNNERS.words.preparing_over, "bench 1", "2"),
+    ]
+  );
+}
+
+#[test]
+fn a_job_no_runner_took_passes_the_run_on_at_the_lead() {
+  let stand = split(Ways::OneUnstarted);
+  let values = [("unstarted", "1"), ("total", "2"), ("seconds", "1")];
+
+  assert_eq!(ahead(&stand, led_by(&stand, Duration::from_secs(60)), TESTS), (None, 1));
+  assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 1);
+  assert_eq!(said(&stand), [fill_marks(&RUNNERS.words.lead_over, &values)]);
+}
+
+#[test]
+fn a_job_failed_before_its_command_passes_the_run_on_at_once_and_rests_the_repository() {
+  let stand = split(Ways::OneFailed);
+  let early = [("why", RUNNERS.words.failed_early.as_str()), ("job", "bench 1")];
+
+  // The stand's lead is a minute, which this run does not wait out.
+  assert_eq!(ahead(&stand, stand.runners(), TESTS), (None, 1));
+  assert_eq!(stand.hub.cancelled.load(Ordering::SeqCst), 1);
+  assert_eq!(said(&stand), [not_sent(&fill_marks(&RUNNERS.words.early_job, &early))]);
+
+  let rests = resting(&stand.root);
+
+  assert_eq!(rests.len(), 1);
+  assert_eq!(rests[0].repository.as_deref(), Some("one/open"));
+  assert!(rests[0].why.contains("step packages of job bench 1"), "{}", rests[0].why);
+}
+
+#[test]
+fn a_run_with_one_job_late_past_the_start_limit_rests_no_runner() {
+  let stand = split(Ways::OneSlow);
+  let placement = hasty(&stand, vec![Ordered::Here, Ordered::Runners], LastResort::Local);
+  assert_eq!(stand.run_over(&placement, TESTS, || called_off(&stand)), (None, 1));
+  assert!(resting(&stand.root).is_empty());
 }
 
 #[test]

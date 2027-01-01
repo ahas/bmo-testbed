@@ -2,7 +2,7 @@
 //! commits and a plan, checked, pushed, and claimed once every job is at its command. Whatever fails before
 //! that leaves the run waiting as it was; whatever fails after it runs it again from its beginning here.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -36,7 +36,7 @@ use super::plan::{
   Tree, mean_seconds, names_a_path, needed_programs, shares, splits, tools, trees, with_shared,
 };
 use super::{
-  BINARY_ASSET, Cleared, Fault, Github, Mark, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools,
+  BINARY_ASSET, Cleared, Fault, Github, JobStands, Mark, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools,
   Pushed, Rest, Run, Screen, Seats, Slug, Snapshot, Unbuilt, Uploaded, alone, ended_by, failed_build,
   from_now, git_line, held_commit, kept, note_start, released, rest, rest_late, rest_of, resting,
   set_aside, snapshot, snapshot_laid, start, tag_of, url,
@@ -86,6 +86,8 @@ pub struct RunnerPlacement {
   pub start_limit: Duration,
   /// How long a run sent ahead of the other places of its order is theirs to wait for.
   pub lead: Duration,
+  /// The same for one whose jobs are only late in preparing.
+  pub preparing: Duration,
   pub names_file: Option<PathBuf>,
   pub token_file: Option<PathBuf>,
   pub data_root: PathBuf,
@@ -126,6 +128,8 @@ pub enum RunnersStep {
   Trying,
   /// Pushed there at this moment.
   Sent(Instant),
+  /// How the jobs of the run pushed at this moment stand, told as that changes.
+  Stands(Instant, JobStands),
   Passed(PlaceReason),
 }
 
@@ -139,6 +143,9 @@ struct Told<'a> {
   passed: Cell<bool>,
   // Whether the send just followed was given up for starting too late.
   late: Cell<bool>,
+  // When the send just followed was pushed, and how its jobs were last seen to stand.
+  pushed: Cell<Instant>,
+  jobs: RefCell<JobStands>,
 }
 
 impl<'a> Told<'a> {
@@ -150,6 +157,8 @@ impl<'a> Told<'a> {
       begun: Cell::new(false),
       passed: Cell::new(false),
       late: Cell::new(false),
+      pushed: Cell::new(Instant::now()),
+      jobs: RefCell::default(),
     }
   }
 
@@ -159,9 +168,22 @@ impl<'a> Told<'a> {
     }
   }
 
-  fn sent(&self) {
+  // A run of `total` jobs pushed, none of them taken by a runner yet.
+  fn sent(&self, total: usize) {
+    let now = Instant::now();
+
     self.passed.set(false);
-    (self.to)(RunnersStep::Sent(Instant::now()));
+    self.pushed.set(now);
+    self.jobs.take();
+    (self.to)(RunnersStep::Sent(now));
+    self.stands(JobStands::unstarted(total));
+  }
+
+  fn stands(&self, jobs: JobStands) {
+    if *self.jobs.borrow() != jobs {
+      self.jobs.replace(jobs.clone());
+      (self.to)(RunnersStep::Stands(self.pushed.get(), jobs));
+    }
   }
 
   fn passed(&self, why: PlaceReason) {
@@ -327,6 +349,7 @@ impl RunnerPlacement {
       release_look: Duration::from_secs(RUNNERS.send.release_look_seconds),
       start_limit: Duration::from_secs(RUNNERS.send.start_seconds),
       lead: Duration::from_secs(RUNNERS.send.lead_seconds),
+      preparing: Duration::from_secs(RUNNERS.send.preparing_seconds),
       names_file: settings.names_file.as_ref().map(expanded),
       token_file: settings.token_file.as_ref().map(expanded),
       data_root: data_root.to_path_buf(),
@@ -440,7 +463,7 @@ impl RunnerPlacement {
         // Whatever failed once the run was settled elsewhere failed for that.
         Err(_) if race.side().is_some() => return Raced::Stayed,
         Ok(Some((github, sent))) => {
-          beside.told.sent();
+          beside.told.sent(sent.plan.jobs.len());
 
           let went = self.followed(at, ask, race, runtime, &github, &sent, &beside.told);
           let late = beside.told.late.take();
@@ -1242,15 +1265,17 @@ impl RunnerPlacement {
       }
 
       match runtime.block_on(self.started(github, sent)) {
-        Ok((run, at_command)) => {
+        Ok((run, jobs)) => {
           found = run.as_ref().map(|run| run.id);
 
-          if at_command && let Some(run) = run {
+          if jobs.all_at_command()
+            && let Some(run) = run
+          {
             note_start(&self.data_root);
             return Some(run);
           }
 
-          if let Some(run) = run.filter(|run| run.status == "completed") {
+          if let Some(run) = run.as_ref().filter(|run| run.status == "completed") {
             if !told.quiet {
               eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &RUNNERS.words.ended_early)]));
             }
@@ -1268,6 +1293,13 @@ impl RunnerPlacement {
 
             return None;
           }
+
+          if let (Some(run), Some(job)) = (found, jobs.failed.first()) {
+            self.failed_early(runtime, github, sent, run, job, told);
+            return None;
+          }
+
+          told.stands(jobs);
         }
         Err(Lost::Rest(repository, why, seconds)) => {
           self.rest(repository.as_ref(), &why, seconds);
@@ -1292,12 +1324,41 @@ impl RunnerPlacement {
     }
   }
 
-  // A run sent at `sent_ms` whose jobs did not start in time: the runners rest where none has started since.
-  fn late(&self, sent_ms: i64, told: &Told<'_>) {
-    let seconds = self.start_limit.as_secs().to_string();
-    let why = fill_marks(&RUNNERS.words.slow_start, &[("seconds", &seconds)]);
+  // A run one of whose jobs failed before its command, given up at once: it goes on here and its repository
+  // rests.
+  fn failed_early(
+    &self,
+    runtime: &Runtime,
+    github: &Github,
+    sent: &Sent,
+    run: u64,
+    job: &str,
+    told: &Told<'_>,
+  ) {
+    let words = &RUNNERS.words;
+    let what = &words.failed_early;
+    let said = fill_marks(&words.early_job, &[("why", what), ("job", job)]);
 
-    if !rest_late(&self.data_root, &self.hook, sent_ms, &why) && !told.quiet {
+    if !told.quiet {
+      eprintln!("{}", fill_marks(&words.held, &[("why", &said)]));
+    }
+
+    told.unsendable(&said);
+    self.called_off(runtime, github, sent, Some(run));
+
+    let why = runtime.block_on(self.failure(github, &sent.slug, run, what, Some(job)));
+
+    self.rest(Some(&sent.slug), &why, RUNNERS.send.rest_seconds);
+  }
+
+  // A run sent at `sent_ms` whose jobs did not reach their command in time: where they are not only late, the
+  // runners rest unless another run has started since.
+  fn late(&self, sent_ms: i64, told: &Told<'_>) {
+    let jobs = told.jobs.borrow().clone();
+    let why = jobs.over_line(self.start_limit, &RUNNERS.words.slow_start);
+    let rested = !jobs.late_only() && rest_late(&self.data_root, &self.hook, sent_ms, &why);
+
+    if !rested && !told.quiet {
       eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &why)]));
     }
 
@@ -1496,7 +1557,7 @@ impl RunnerPlacement {
       }
     };
 
-    told.sent();
+    told.sent(sent.plan.jobs.len());
 
     let run = self.at_command(race, &runtime, &github, &sent, &told)?;
 
@@ -1560,25 +1621,14 @@ impl RunnerPlacement {
     Ok(sent.map(|sent| (ready.github, sent)))
   }
 
-  // The run of the push where GitHub lists it, and whether every job is at its command.
-  async fn started(&self, github: &Github, sent: &Sent) -> Result<(Option<Run>, bool), Lost> {
+  // The run of the push where GitHub lists it, and how its jobs stand.
+  async fn started(&self, github: &Github, sent: &Sent) -> Result<(Option<Run>, JobStands), Lost> {
+    let total = sent.plan.jobs.len();
     let found = github.run_of(&sent.slug, &sent.commit, BENCH_BRANCH, BENCH_WORKFLOW_PATH).await?;
-    let Some(run) = found else { return Ok((None, false)) };
+    let Some(run) = found else { return Ok((None, JobStands::unstarted(total))) };
     let jobs = github.jobs(&sent.slug, run.id).await?;
-    let at_command = (0..sent.plan.jobs.len()).all(|index| {
-      let name = format!("bench {index}");
 
-      jobs.iter().any(|job| {
-        job.name == name
-          && job.steps.iter().any(|step| {
-            step.name == "run"
-              && ["in_progress", "completed"].contains(&step.status.as_str())
-              && step.conclusion.as_deref() != Some("skipped")
-          })
-      })
-    });
-
-    Ok((Some(run), at_command))
+    Ok((Some(run), JobStands::of(&jobs, total)))
   }
 
   // A run no longer wanted, cancelled; one GitHub does not list yet is looked for a few times.

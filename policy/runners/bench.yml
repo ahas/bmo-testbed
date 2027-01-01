@@ -53,21 +53,8 @@ jobs:
           timeout 30 sh -c "until [ -S '$runtime/bus' ]; do sleep 1; done"
           echo "XDG_RUNTIME_DIR=$runtime" >> "$GITHUB_ENV"
           echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime/bus" >> "$GITHUB_ENV"
-      - name: packages
-        run: |
-          # The distribution's command index, which `apt-get update` then fetches beside its package lists.
-          sudo tee /etc/apt/apt.conf.d/50command-not-found > /dev/null <<'EOF'
-          Acquire::IndexTargets {
-              deb::CNF  {
-                  MetaKey "$(COMPONENT)/cnf/Commands-$(NATIVE_ARCHITECTURE)";
-                  ShortDescription "Commands-$(NATIVE_ARCHITECTURE)";
-                  Description "$(RELEASE)/$(COMPONENT) $(NATIVE_ARCHITECTURE) c-n-f Metadata";
-              };
-          };
-          EOF
-          sudo apt-get update -qq
-          sudo apt-get install -qq -y mold libpq-dev sccache
       - name: rust
+        timeout-minutes: 2
         run: |
           version="$(jq -r .tools.rust plan.json)"
           rustup toolchain install "$version" --profile minimal --component clippy,rustfmt
@@ -81,18 +68,71 @@ jobs:
         with:
           bun-version: ${{ steps.plan.outputs.bun }}
       - name: testbed
+        timeout-minutes: 2
         run: |
           mkdir -p "$HOME/.local/bin"
           curl -fsSL --retry 3 "$(jq -r .testbed.release plan.json)" -o "$HOME/.local/bin/bmo-testbed"
           chmod +x "$HOME/.local/bin/bmo-testbed"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: sccache
+        timeout-minutes: 2
+        run: |
+          release=sccache-v0.7.7-x86_64-unknown-linux-musl
+          archive="$RUNNER_TEMP/$release.tar.gz"
+          curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 30 \
+            "https://github.com/mozilla/sccache/releases/download/v0.7.7/$release.tar.gz" -o "$archive"
+          echo "ed0010b4dcaccce42b9dc8699257134a113d0ca16dfb7db890356135218322c9  $archive" | sha256sum --check --quiet
+          tar -xzf "$archive" -C "$HOME/.local/bin" --strip-components=1 "$release/sccache"
+      # apt against a mirror that at times answers nothing: each fetch is bounded, then made once more without it.
+      - name: apt
+        run: |
+          cat > "$RUNNER_TEMP/apt.sh" <<'SCRIPT'
+          #!/bin/bash
+          set -euo pipefail
+
+          get() {
+            sudo timeout -k 5 "$1" apt-get -o APT::Update::Error-Mode=any "${@:2}"
+          }
+
+          bounded() {
+            get 25 "$@" && return
+            sudo sed -i '/azure/d' /etc/apt/apt-mirrors.txt
+            get 60 "$@"
+          }
+
+          case "$1" in
+            index)
+              [ -e "$RUNNER_TEMP/apt-index" ] && exit 0
+              # The distribution's command index, which `apt-get update` then fetches beside its package lists.
+              sudo tee /etc/apt/apt.conf.d/50command-not-found > /dev/null <<'EOF'
+          Acquire::IndexTargets {
+              deb::CNF  {
+                  MetaKey "$(COMPONENT)/cnf/Commands-$(NATIVE_ARCHITECTURE)";
+                  ShortDescription "Commands-$(NATIVE_ARCHITECTURE)";
+                  Description "$(RELEASE)/$(COMPONENT) $(NATIVE_ARCHITECTURE) c-n-f Metadata";
+              };
+          };
+          EOF
+              bounded update -qq
+              touch "$RUNNER_TEMP/apt-index"
+              ;;
+            install)
+              shift
+              bounded install -qq -y --download-only --no-install-recommends -- "$@"
+              sudo apt-get install -qq -y --no-download --no-install-recommends -- "$@"
+              ;;
+          esac
+          SCRIPT
+          chmod +x "$RUNNER_TEMP/apt.sh"
       # What the runner has or can install, listed before the repository's own tools join it.
       - name: holds
         if: matrix.job == 0
         continue-on-error: true
+        timeout-minutes: 2
         run: |
           [ "$(jq -r '.holds // false' plan.json)" = true ] || exit 0
           set -o pipefail
+          "$RUNNER_TEMP/apt.sh" index
           index="$(mktemp)"
           packages="$(mktemp)"
           list="$(mktemp)"
@@ -104,15 +144,29 @@ jobs:
       - name: tools
         run: bmo-testbed runner-tools --plan plan.json --declaration testbed.toml
       - name: programs
+        timeout-minutes: 2
         run: |
           set -o pipefail
+          # Nothing lacking means no network at all.
+          programs="$(jq -r '.programs // [] | .[]' plan.json)"
+          declared="$(python3 -I -c 'import pathlib, tomllib
+          file = pathlib.Path("testbed.toml")
+          print(*(tomllib.loads(file.read_text()).get("test", {}).get("packages", []) if file.exists() else []), sep="\n")')"
+          lacking=false
+          for program in $programs; do
+            type -P "$program" > /dev/null || lacking=true
+          done
+          for package in libpq-dev $declared; do
+            [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2> /dev/null)" = installed ] || lacking=true
+          done
+          [ "$lacking" = true ] || exit 0
+          "$RUNNER_TEMP/apt.sh" index
           index="$(mktemp)"
           packages="$(mktemp)"
           apt-get indextargets --format '$(FILENAME)' 'Created-By: CNF' | xargs -r /usr/lib/apt/apt-helper cat-file > "$index"
           bmo-testbed runner-packages --plan plan.json --index "$index" --declaration testbed.toml > "$packages"
-          if [ -s "$packages" ]; then
-            xargs -a "$packages" sudo apt-get install -qq -y --no-install-recommends --
-          fi
+          echo libpq-dev >> "$packages"
+          xargs -a "$packages" "$RUNNER_TEMP/apt.sh" install
       - id: cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:

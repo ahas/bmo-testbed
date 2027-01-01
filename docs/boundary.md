@@ -178,9 +178,12 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   is printed. **`<folder>/result.json`** holds `ran`, `code`, `why`, `share`, `commits`, `testbed`,
   `tools`, `prepare_seconds`, `run_seconds`, `lowest_free_bytes`, `lacks_program`, `unfound`,
   `unfound_libraries` and `refused`.
-- Before the job, the workflow lists what the runner holds where the plan asks (`runner-holds`, into
-  `<folder>/holds.json`), sets up what the repository names (`runner-tools`) and installs the packages
-  `runner-packages` names. A list that could not be made fails nothing.
+- Before the job, the workflow takes the compile cache's release archive, checked by its hash, lists what the
+  runner holds where the plan asks (`runner-holds`, into `<folder>/holds.json`) and sets up what the
+  repository names (`runner-tools`). Where a program of the plan, a `[test] packages` name or `libpq-dev` is
+  still lacking, it installs the packages `runner-packages` names and `libpq-dev`; else it asks no package
+  mirror. Each fetch from a mirror is bounded in time and, failing, made once more without the runner
+  provider's own. A list that could not be made fails nothing; an install that could not be made fails the job.
 - Before the command, each package of the main repository's `[test] packages` is asked for its system service
   units (`dpkg-query -L`, templates aside). One that `systemctl` shows enabled, not `oneshot` and not active
   leaves the command unrun. A command ending with any code but 0 is followed by the same look, so a service
@@ -2033,12 +2036,15 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
 - **Runners the order names a place after take a run at their place in it.** A run that can be sent to them
   goes first to a place before them that takes it now, chosen by `balance`; else it is pushed to them at
   once, and they have it alone, this machine's line and every other place untouched, until they pass it on or
-  their lead after the push is over (`policy/runners.toml`, `lead_seconds`). They pass it on where no seat of
-  theirs is free, they rest, their binary is being built, the run cannot be sent or it ends there before its
-  command. It is then placed and waited for among the places as below, the runners still in the race where
+  their lead after the push is over (`policy/runners.toml`, `lead_seconds`). A run whose jobs are only late,
+  every one taken by a runner, none failed and at least half at their command, is theirs until the longer
+  `preparing_seconds` after the push, and one line says which job and step it waits on. They pass it on where no
+  seat of theirs is free, they rest, their binary is being built, the run cannot be sent, or a job of it fails
+  or the run ends before its command. It is then placed and waited for among the places as below, the runners still in the race where
   they may yet take it, and it runs once. A short run that stays here, a caller sending words of its own and,
   where the order names `local`, a run of a program this machine lacks are never sent to them. Each run that
-  does not go to them for one of these, or whose lead is over, says why in one line of its standard error.
+  does not go to them for one of these, or whose wait is over, says why in one line of its standard error,
+  jobs no runner has taken told apart from jobs late in preparing.
 - **With `balance` at `soonest`, its default, a run goes to the place it is expected to end on first.** Among
   the places that answered, are not loaded and have a seat free, this machine among them, the seconds expected
   at each are the command's usual reused seconds times the machine's pace, plus, where the run makes a Cargo
@@ -2259,9 +2265,11 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   artifacts, cancelling a run still going for the next prune to clear, and dropping a record a day old. After GitHub
   refused (403, 429) or was not reached or a push failed, the runners
   rest ten minutes. **A run whose jobs have not all reached their command in five minutes is late:** it is called
-  off and goes on alone, to its next place or, waiting under `wait`, to the runners again. The runners rest for
-  it only where no run of this machine has started since it was sent: one minute, doubled with each such rest
-  in a row up to ten. A start, a run whose jobs all reached their command, lifts such a rest and begins the
+  off and goes on alone, to its next place or, waiting under `wait`, to the runners again. One whose jobs are
+  only late rests nothing. The runners rest for
+  any other only where no run of this machine has started since it was sent: one minute, doubled with each such rest
+  in a row up to ten. **A job that fails before its command** gives the run up at once: it is called off, goes
+  on alone and rests its repository ten minutes, `why` naming the failed step as below. A start, a run whose jobs all reached their command, lifts such a rest and begins the
   count anew; any other reason to rest every repository replaces it. The last start and that count are kept in
   the data root's `testbed/runners-starts.json`. A repository whose runner lacks a program it needs, among them one a job's `unfound` names that
   this machine's `PATH` holds or whose job's `unfound_libraries` names one this machine's loader cache lists, rests a day, the run going again from its beginning without the runners, as does one whose job's `refused`

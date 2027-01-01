@@ -30,7 +30,7 @@ use super::board::Board;
 use super::choice::{Choice, Reason};
 use super::machines::Choosing;
 use super::named_paths;
-use super::runners::{RunnerPlacement, RunnersStep, Stance};
+use super::runners::{Awaiting, RunnerPlacement, RunnersStep, Stance};
 use super::{
   Answered, Balance, BenchFor, Laying, LetGo, MachinePlacement, Ordered, PlacedMachines, PlacementSettings,
   Raced, ReadyBench, standing,
@@ -90,23 +90,37 @@ impl Waited<'_> {
     }
   }
 
-  // Waits while the run is the runners' alone: until they pass it on, or their lead after it was sent is over.
+  // Waits while the run is the runners' alone: until they pass it on, or what is waited for it after it was
+  // sent is over.
   fn led(&self, runners: &RunnerPlacement, race: &Race, steps: &Receiver<RunnersStep>) {
     let pause = Stop::look_every().min(self.pace.every);
-    let mut until = None;
+    let mut sent = None;
+    let mut waiting_said = false;
 
     while race.side().is_none() && !given_up(self.ask.env, self.sending.stop) {
-      if until.is_some_and(|until| Instant::now() >= until) {
-        let seconds = runners.lead.as_secs().to_string();
+      let first = match steps.recv_timeout(pause) {
+        Err(RecvTimeoutError::Disconnected) => return,
+        step => step.ok(),
+      };
 
-        self.say_once(runners, &fill_marks(&RUNNERS.words.lead_over, &[("seconds", &seconds)]));
-        return;
+      for step in first.into_iter().chain(steps.try_iter()) {
+        match step {
+          RunnersStep::Stands(at, jobs) => sent = Some((at, jobs)),
+          RunnersStep::Passed(_) => return,
+          RunnersStep::Trying | RunnersStep::Sent(_) => {}
+        }
       }
 
-      match steps.recv_timeout(pause) {
-        Ok(RunnersStep::Sent(at)) => until = Some(at + runners.lead),
-        Ok(RunnersStep::Passed(_)) | Err(RecvTimeoutError::Disconnected) => return,
-        Ok(RunnersStep::Trying) | Err(RecvTimeoutError::Timeout) => {}
+      match sent.as_ref().map(|(at, jobs)| runners.awaiting(at.elapsed(), jobs)) {
+        Some(Awaiting::Over(line)) => {
+          self.say_once(runners, &line);
+          return;
+        }
+        Some(Awaiting::On(Some(line))) if !waiting_said => {
+          (runners.say.0)(&line);
+          waiting_said = true;
+        }
+        _ => {}
       }
 
       speak_for_holder();

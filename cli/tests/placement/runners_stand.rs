@@ -33,6 +33,12 @@ pub(crate) enum Ways {
   Skipped,
   /// The jobs never reach their command.
   Preparing,
+  /// Every job but the last is at its command; the last prepares until the stand-in is told it is ready.
+  OneSlow,
+  /// The same, no runner having taken the last.
+  OneUnstarted,
+  /// The same, the last having failed before its command.
+  OneFailed,
   /// The run ends with no result.
   Resultless,
   /// The same, the run called off on GitHub once claimed.
@@ -87,6 +93,8 @@ pub(crate) struct Hub {
   /// How often the run's jobs were asked for.
   pub looked: AtomicUsize,
   pub released: AtomicBool,
+  /// Whether the job a run of `OneSlow` waits on has reached its command.
+  pub readied: AtomicBool,
   /// The release tags asked for, in order.
   pub tags: Mutex<Vec<String>>,
   /// The tags whose release stands whatever `released` says.
@@ -145,7 +153,11 @@ async fn runs(
   // A cancelled run ends.
   let going = hub.cancelled.load(Ordering::SeqCst) == 0;
   let late = matches!(hub.ways, Ways::Late(looks) if hub.looked.load(Ordering::SeqCst) < looks);
-  let status = if going && (late || matches!(hub.ways, Ways::Preparing | Ways::Running | Ways::LateOnce)) {
+  let waited_on = matches!(
+    hub.ways,
+    Ways::Preparing | Ways::Running | Ways::LateOnce | Ways::OneSlow | Ways::OneUnstarted | Ways::OneFailed
+  );
+  let status = if going && (late || waited_on) {
     "in_progress"
   } else {
     "completed"
@@ -212,18 +224,48 @@ async fn jobs(State(hub): State<Arc<Hub>>) -> Response {
     hub.tell();
     "skipped"
   });
+  let packages = if hub.ways == Ways::Preparing { "in_progress" } else { "completed" };
   let jobs: Vec<Value> = (0..count)
     .map(|at| {
+      if at + 1 == count
+        && let Some(job) = last_job(&hub, at)
+      {
+        return job;
+      }
+
       json!({"id": at, "name": format!("bench {at}"), "status": "in_progress",
       "conclusion": (broken || hub.ways == Ways::Resultless).then_some("failure"),
       "steps": [
-        {"name": "packages", "status": "completed", "conclusion": broken.then_some("failure")},
+        {"name": "packages", "status": packages, "conclusion": broken.then_some("failure")},
         {"name": "run", "status": step, "conclusion": conclusion},
       ]})
     })
     .collect();
 
   axum::Json(json!({"total_count": count, "jobs": jobs})).into_response()
+}
+
+// The last job of a run only one job of which is not at its command.
+fn last_job(hub: &Hub, at: usize) -> Option<Value> {
+  let (status, conclusion, steps) = match hub.ways {
+    Ways::OneSlow if !hub.readied.load(Ordering::SeqCst) => (
+      "in_progress",
+      None,
+      json!([{"name": "packages", "status": "in_progress"}, {"name": "run", "status": "queued"}]),
+    ),
+    Ways::OneUnstarted => ("queued", None, json!([])),
+    Ways::OneFailed => (
+      "completed",
+      Some("failure"),
+      json!([{"name": "packages", "status": "completed", "conclusion": "failure"},
+        {"name": "run", "status": "completed", "conclusion": "skipped"}]),
+    ),
+    _ => return None,
+  };
+
+  Some(
+    json!({"id": at, "name": format!("bench {at}"), "status": status, "conclusion": conclusion, "steps": steps}),
+  )
 }
 
 async fn log(State(hub): State<Arc<Hub>>) -> Response {
@@ -394,6 +436,7 @@ pub(crate) fn stand(ways: Ways) -> Stand {
     releases: AtomicUsize::new(0),
     looked: AtomicUsize::new(0),
     released: AtomicBool::new(false),
+    readied: AtomicBool::new(false),
     tags: Mutex::default(),
     standing: Mutex::default(),
     told: Mutex::new(Some(tell)),
@@ -499,6 +542,7 @@ impl Stand {
       release_look: Duration::from_millis(20),
       start_limit: Duration::from_secs(60),
       lead: Duration::from_secs(60),
+      preparing: Duration::from_secs(60),
       names_file: self.names.clone(),
       token_file: Some(self.root.join("token")),
       data_root: self.root.clone(),
@@ -627,6 +671,14 @@ impl Stand {
 
     until("the seat is held", || !read_queue(lock).holders.is_empty(), Duration::from_secs(60));
     Held { free, child }
+  }
+
+  /// Once the run's waiters have said `line`, the job they wait on reaches its command.
+  pub fn ready_once_said(&self, line: &str) {
+    let said = || self.said.lock().unwrap().iter().any(|one| one == line);
+
+    until("the wait is said", said, Duration::from_secs(60));
+    self.hub.readied.store(true, Ordering::SeqCst);
   }
 
   // The next run is told of anew.
