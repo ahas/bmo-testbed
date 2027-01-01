@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use bmo_testbed_client::PartTime;
+use bmo_testbed_client::{LongTest, PartTime};
 
 use super::*;
 
@@ -21,12 +21,21 @@ impl Gate for Took {
     let part = |name: &str, seconds: i64| PartTime {
       name: name.to_owned(),
       millis: seconds * 1000,
+      long_tests: Vec::new(),
     };
+    let test = |name: &str, seconds: i64| LongTest {
+      name: name.to_owned(),
+      seconds,
+      running_since: None,
+    };
+    let mut app = part("app/", 400);
+
+    app.long_tests = vec![test("short", 11), test("waits", 240), test("slow", 70), test("slower", 90)];
 
     GateOutcome {
       passed: self.passed,
       reason: "failed".to_owned(),
-      parts: vec![part("lint", 5), part("app/", 400), part("build", 90), part("web/", 200)],
+      parts: vec![part("lint", 5), app, part("build", 90), part("web/", 200)],
       ..GateOutcome::default()
     }
   }
@@ -77,10 +86,20 @@ fn a_check_past_the_limit_is_told_once_with_its_longest_parts_and_the_commit_goe
   assert_eq!(
     event["detail"]["longest"],
     serde_json::json!([
-      { "name": "app/", "seconds": 400 },
-      { "name": "web/", "seconds": 200 },
-      { "name": "build", "seconds": 90 },
+      { "name": "app/", "seconds": 400, "tests": [
+        { "name": "waits", "seconds": 240 },
+        { "name": "slower", "seconds": 90 },
+        { "name": "slow", "seconds": 70 },
+      ] },
+      { "name": "web/", "seconds": 200, "tests": [] },
+      { "name": "build", "seconds": 90, "tests": [] },
     ])
+  );
+  let summary = event["summary"].as_str().unwrap();
+
+  assert!(
+    summary.contains("app/ 400 s (waits 240 s, slower 90 s, slow 70 s), web/ 200 s, build 90 s"),
+    "{summary}"
   );
   assert!(scene.names().contains(&"deployed".to_owned()), "{:?}", scene.names());
 }

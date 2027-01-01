@@ -84,7 +84,18 @@ pub(super) fn machine(dir: &Path, at: usize, far: Far) -> MachinePlacement {
 }
 
 fn fleet(dir: &Path, fars: &[Far]) -> PlacedMachines {
-  placed(fars.iter().enumerate().map(|(at, far)| machine(dir, at, *far)).collect())
+  let mut machines: Vec<_> = fars.iter().enumerate().map(|(at, far)| machine(dir, at, *far)).collect();
+
+  // Every machine, since the grace taken is the one of whichever answered first.
+  if fars.iter().any(|far| matches!(far, Far::Hung)) {
+    for machine in &mut machines {
+      machine.grace = Duration::from_secs(1);
+      // Longer than the hanging stand-in's guard, so a run that waits for its answer meets the guard.
+      machine.ask_within = PATIENCE * 2;
+    }
+  }
+
+  placed(machines)
 }
 
 // This machine's lanes empty under the directory, and no load making it loaded.
@@ -296,8 +307,6 @@ fn a_machine_that_hangs_keeps_no_building_run_from_this_machine() {
 
   placement.balance = Balance::Soonest;
   placement.order = vec![Ordered::Here, Ordered::Placed(0)];
-  placement.machines[0].grace = Duration::from_secs(1);
-  placement.machines[0].ask_within = PATIENCE * 2;
 
   let ran = run_building(&dir, &placement, Some("build:debug"));
   let waited_out = dir.join("waited-out").exists();
@@ -509,14 +518,7 @@ fn an_even_choice_of_one_two_or_five_takes_the_least_full_and_asks_them_all_at_o
 #[test]
 fn a_machine_that_hangs_keeps_no_run_from_another() {
   let (_held, dir) = scene();
-  let mut placement = fleet(&dir, &[Far::Hung, Far::Takes]);
-
-  for machine in &mut placement.machines {
-    machine.grace = Duration::from_secs(1);
-    // Longer than the hanging stand-in's guard, so a run that waits for its answer meets the guard.
-    machine.ask_within = PATIENCE * 2;
-  }
-
+  let placement = fleet(&dir, &[Far::Hung, Far::Takes]);
   let ran = run_on(&dir, &placement);
   let waited_out = dir.join("waited-out").exists();
 

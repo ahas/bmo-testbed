@@ -336,7 +336,12 @@ async fn archive(State(hub): State<Arc<Hub>>, Part(at): Part<usize>) -> Response
     "flaky": if at + 1 == jobs.len() { json!([["one_test", "crate/"]]) } else { json!([]) }});
   let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
 
-  let mut entries = vec![("result.json", result.to_string()), ("output.log", "said there\n".to_owned())];
+  // Each job ran its own share of one unit, and answers the one test of it that ran long.
+  let answered = json!({"exitCode": code, "logPath": "", "waitedMs": 0, "spentMs": 0, "testRunId": null,
+    "parts": [{"name": "crate/", "millis": 1000 * (at + 1),
+      "longTests": [{"name": format!("share::{at}"), "seconds": 100 + at, "runningSince": null}]}]});
+  let said = format!("said there\n{answered}\n");
+  let mut entries = vec![("result.json", result.to_string()), ("output.log", said)];
 
   if at == 0 && plan["holds"] == json!(true) {
     entries.push(("holds.json", HOLDS.to_owned()));

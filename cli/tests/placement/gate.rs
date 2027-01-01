@@ -118,7 +118,7 @@ fn a_placed_gate_s_failed_suite_brings_its_log_here_and_names_the_failed_test() 
       r#"#!/bin/sh
 if [ "$1" = suite ]; then
   printf 'fail 0.1s tests/unit.rs\ntest unit::a_case ... FAILED\n' > {log}
-  printf '{{"exitCode":1,"logPath":"%s","waitedMs":0,"spentMs":0,"testRunId":null}}\n' {log}
+  printf '{{"exitCode":1,"logPath":"%s","waitedMs":0,"spentMs":0,"testRunId":null,"parts":[{{"name":"crate/","millis":400000,"longTests":[{{"name":"unit::a_case","seconds":240,"runningSince":null}}]}}]}}\n' {log}
   exit 1
 fi
 exec {real} "$@"
@@ -157,6 +157,14 @@ exec {real} "$@"
     fill_marks(&said.gate_log, &[("reason", &failed), ("log", &brought.to_string_lossy())])
   );
   assert_eq!(std::fs::read_to_string(&brought).unwrap(), std::fs::read_to_string(&far_log).unwrap());
+  // The long tests the run there named come back with its parts.
+  assert!(
+    outcome.parts.iter().any(|part| {
+      part.long_tests.iter().any(|test| test.name == "unit::a_case" && test.seconds == 240)
+    }),
+    "{:?}",
+    outcome.parts
+  );
 }
 
 // "The connection counts as broken where `ssh` ends with its own code, 255 ... and runs that work again from its

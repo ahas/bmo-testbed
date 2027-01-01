@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use bmo_testbed_core::ahead::AHEAD_VARIABLE;
 use bmo_testbed_core::declaration::{QuickCheck, Repository, Test, glob_matches};
 use bmo_testbed_core::file_runs::TimeReport;
-use bmo_testbed_core::languages::{LANGUAGES, TestProgress, failures_of_log, tally_of_log};
+use bmo_testbed_core::languages::{LANGUAGES, failures_of_log, tally_of_log};
 use bmo_testbed_core::logs::{logs_dir, run_stamp};
 use bmo_testbed_core::placement::{PLACED_HERE, PLACED_VARIABLE};
 use bmo_testbed_core::policy::declaration::DECLARATION;
@@ -36,7 +36,9 @@ use bmo_testbed_core::turn::{
   take_turn_moving,
 };
 use bmo_testbed_core::verb::local_path;
-use bmo_testbed_core::witness::{Progress, RunBegun, RunEnded, RunVerdict, RunWitness, TELL_VARIABLE};
+use bmo_testbed_core::witness::{
+  LongSeen, Progress, RunBegun, RunEnded, RunVerdict, RunWitness, TELL_VARIABLE,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -240,6 +242,8 @@ impl CheckPlan {
 pub struct StepTime {
   pub step: String,
   pub took: Duration,
+  /// The tests of it that ran long, the longest first.
+  pub long_tests: Vec<LongSeen>,
 }
 
 // The lock of the checkout's own workspace, by its path from the root.
@@ -772,10 +776,10 @@ fn attempt(
   }
 }
 
-fn hearing(progress: Option<&Arc<Progress>>, step: &Step) -> Step {
+fn hearing(progress: &Arc<Progress>, step: &Step) -> Step {
   let mut step = step.clone();
 
-  step.step.heard = progress.cloned();
+  step.step.heard = Some(Arc::clone(progress));
   step
 }
 
@@ -871,8 +875,6 @@ pub struct CheckGoing<'a> {
   tested: bool,
   waited_seconds: f64,
   times: Vec<StepTime>,
-  // The tests Cargo said ran long, each with the longest it said.
-  long: BTreeMap<String, u64>,
   gone: usize,
   // The stop of the set this checkout is one of: none for a check of one checkout.
   set_stop: Option<Stop>,
@@ -880,8 +882,8 @@ pub struct CheckGoing<'a> {
   raises: Vec<Stop>,
   // Whether the stop left a step of its plan without a result.
   cut: bool,
-  // Told each step as it opens and ends, and the long tests under it; none where no run is kept.
-  progress: Option<Arc<Progress>>,
+  // Told each step as it opens and ends, and the long tests under it; where no run is kept it tells no one.
+  progress: Arc<Progress>,
 }
 
 impl<'a> CheckGoing<'a> {
@@ -901,12 +903,11 @@ impl<'a> CheckGoing<'a> {
       tested: false,
       waited_seconds: 0.0,
       times: Vec::new(),
-      long: BTreeMap::new(),
       gone: 0,
       set_stop: None,
       raises: Vec::new(),
       cut: false,
-      progress: None,
+      progress: Progress::new(|_, _| {}),
     };
 
     let left = (!plan.left.is_empty()).then(|| {
@@ -1001,7 +1002,7 @@ impl<'a> CheckGoing<'a> {
           }
         }
 
-        let ran = attempt(&root, plan, &hearing(progress.as_ref(), step), run, &mut |first| {
+        let ran = attempt(&root, plan, &hearing(&progress, step), run, &mut |first| {
           let (check, say) = &mut *held(&going);
 
           check.failed_once(step, first, &mut |line| say(line));
@@ -1020,7 +1021,7 @@ impl<'a> CheckGoing<'a> {
 
   // The step handed what hears its long tests.
   fn hearing(&self, step: &Step) -> Step {
-    hearing(self.progress.as_ref(), step)
+    hearing(&self.progress, step)
   }
 
   // Whether a step of this checkout has failed.
@@ -1042,10 +1043,7 @@ impl<'a> CheckGoing<'a> {
     self.gone += 1;
 
     let Some(LeftOut::Covered(by)) = step.step.left_out else {
-      if let Some(progress) = &self.progress {
-        progress.opened(&step.name);
-      }
-
+      self.progress.opened(&step.name);
       return true;
     };
     let left_out = fill_shown(&SUITE.check.left_out, &[("name", &step.name), ("by", &by.name())]);
@@ -1078,9 +1076,7 @@ impl<'a> CheckGoing<'a> {
     let words = &SUITE.check;
     let Attempt { done, flaky } = ran;
 
-    if let Some(progress) = &self.progress {
-      progress.closed(&step.name, done.code, done.waited_seconds, done.ran_seconds);
-    }
+    self.progress.closed(&step.name, done.code, done.waited_seconds, done.ran_seconds);
 
     self.tested |= step.tests;
 
@@ -1236,16 +1232,6 @@ impl<'a> CheckGoing<'a> {
   // What a passed step's tests took: the runners' own times, or the step's run where they counted tests and
   // said no time; a step that counted none is no test step.
   fn timed(&mut self, step: &Step, done: &TimedRun) {
-    for line in done.output.lines() {
-      for progress in LANGUAGES.iter().filter_map(|language| language.test_progress(line)) {
-        if let TestProgress::Running { test, seconds } = progress {
-          let longest = self.long.entry(test).or_default();
-
-          *longest = seconds.max(*longest);
-        }
-      }
-    }
-
     let said = LANGUAGES
       .iter()
       .filter_map(|language| language.test_seconds(&done.output))
@@ -1262,6 +1248,7 @@ impl<'a> CheckGoing<'a> {
       None => self.times.push(StepTime {
         step: name.to_owned(),
         took,
+        long_tests: Vec::new(),
       }),
     }
   }
@@ -1312,14 +1299,15 @@ impl<'a> CheckGoing<'a> {
         .map(|one| fill_shown(&words.slow_step, &[("name", &one.step), ("minutes", &minutes(one.took))])),
     );
 
-    let mut long: Vec<(&String, &u64)> = self.long.iter().collect();
+    let named: Vec<String> = self
+      .progress
+      .long_tests()
+      .iter()
+      .take(measures.numbers.slow_steps)
+      .map(|one| fill_shown(&words.slow_test, &[("name", &one.name), ("seconds", &one.seconds)]))
+      .collect();
 
-    long.sort_by_key(|one| std::cmp::Reverse(*one.1));
-
-    if !long.is_empty() {
-      let named: Vec<&str> =
-        long.iter().take(measures.numbers.slow_steps).map(|one| one.0.as_str()).collect();
-
+    if !named.is_empty() {
       lines.push(fill_marks(&words.slow_tests, &[("tests", &named.join(&words.slow_tests_joiner))]));
     }
 
@@ -1529,11 +1517,11 @@ impl<'a> SetGoing<'a> {
       shared.tell(&named, line)
     });
 
-    going.progress = begun.map(|id| {
+    if let Some(id) = begun {
       let witness = Arc::clone(&witness);
 
-      Progress::new(move |steps, long_tests| witness.progressed(id, steps, long_tests))
-    });
+      going.progress = Progress::new(move |steps, long_tests| witness.progressed(id, steps, long_tests));
+    }
     going.set_stop = Some(shared.stop.clone());
     going.raises = vec![shared.failure.clone()];
 

@@ -286,6 +286,7 @@ fn a_test_file_runs_from_the_folder_of_its_runner_s_configuration() {
   std::fs::write(
     repo.join("tests/ts/unit/reads.test.ts"),
     "import { expect, test } from \"bun:test\";\n\ntest(\"reads what the preload set\", () => {\n  \
+     console.log(\"(pass) waits for the tide [12.00s]\");\n  \
      expect(process.env.SUITE_PRELOADED).toBe(\"yes\");\n});\n",
   )
   .unwrap();
@@ -314,6 +315,17 @@ fn a_test_file_runs_from_the_folder_of_its_runner_s_configuration() {
       .parts
       .iter()
       .any(|part| part.name == "tests/ts/unit/reads.test.ts" && part.millis > 0),
+    "{:?}",
+    answer.parts
+  );
+  // The part carries the test its output said ran past the time a test is long at.
+  assert!(
+    answer.parts.iter().any(|part| {
+      part
+        .long_tests
+        .iter()
+        .any(|test| test.name == "waits for the tide" && test.seconds == 12)
+    }),
     "{:?}",
     answer.parts
   );

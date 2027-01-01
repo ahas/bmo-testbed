@@ -484,7 +484,8 @@ fn a_set_let_go_ends_the_step_that_moved() {
   let base = machine(&dir);
   let shared = dir.join("shared");
 
-  install(&far_apart(""), &ssh);
+  // Seats to spare there, so the consumer's build never waits behind the step that moved.
+  install(&far_apart("export BMO_TESTBED_SEATS=4;"), &ssh);
   settle(&data, &ssh, "stand");
 
   let file = data.join("env/placement.toml");

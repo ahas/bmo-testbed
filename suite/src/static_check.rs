@@ -858,6 +858,8 @@ pub struct StepDone {
   pub code: i32,
   pub waited_seconds: f64,
   pub ran_seconds: f64,
+  /// The tests of it that ran long, the longest first.
+  pub long_tests: Vec<LongSeen>,
 }
 
 /// A step as the check's lines name it.
@@ -907,6 +909,7 @@ pub fn run_static_check(
             code: 0,
             waited_seconds: 0.0,
             ran_seconds: 0.0,
+            long_tests: Vec::new(),
           });
           fill_marks(&said.left_out, &[("step", &step_words(step)), ("by", by.name())])
         }
@@ -919,8 +922,13 @@ pub fn run_static_check(
       continue;
     }
 
+    let heard = Progress::of_part(step.heard.as_ref());
+    let heard_step = CheckStep {
+      heard: Some(Arc::clone(&heard)),
+      ..step.clone()
+    };
     let started = Instant::now();
-    let result = run(root, step);
+    let result = run(root, &heard_step);
     let seconds = started.elapsed().as_secs_f64();
     let waited = result.waited_seconds.min(seconds);
 
@@ -929,6 +937,7 @@ pub fn run_static_check(
       code: result.code,
       waited_seconds: waited,
       ran_seconds: seconds - waited,
+      long_tests: heard.long_tests(),
     });
 
     let newline = if result.output.is_empty() || result.output.ends_with('\n') { "" } else { "\n" };

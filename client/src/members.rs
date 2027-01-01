@@ -537,4 +537,7 @@ pub struct CommandRun {
 pub struct PartTime {
   pub name: String,
   pub millis: i64,
+  /// The tests of the part that ran long, the longest first; left out where none was heard.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub long_tests: Vec<LongTest>,
 }

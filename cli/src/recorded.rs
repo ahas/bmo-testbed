@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use bmo_testbed_client::{CommandRun, PartTime, SeenCheckout, TestRun, TestRunKind, TestRunState};
+use bmo_testbed_client::{
+  CommandRun, LongTest, PartTime, SeenCheckout, TestRun, TestRunKind, TestRunState,
+};
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::placement::DEPLOY_UNIT_VARIABLE;
 use bmo_testbed_core::queue::now_ms;
@@ -243,6 +245,19 @@ pub fn part_times(times: &[StepTime]) -> Vec<PartTime> {
     .map(|one| PartTime {
       name: one.step.clone(),
       millis: i64::try_from(one.took.as_millis()).unwrap_or(i64::MAX),
+      long_tests: part_tests(&one.long_tests),
+    })
+    .collect()
+}
+
+/// The long tests of a part of a run, all ended, as its answer carries them.
+pub fn part_tests(tests: &[LongSeen]) -> Vec<LongTest> {
+  tests
+    .iter()
+    .map(|one| LongTest {
+      name: one.name.clone(),
+      seconds: one.seconds,
+      running_since: one.since,
     })
     .collect()
 }

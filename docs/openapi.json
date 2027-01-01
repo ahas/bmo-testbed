@@ -632,6 +632,13 @@
       "PartTime": {
         "description": "What one named part of a run took.",
         "properties": {
+          "longTests": {
+            "description": "The tests of the part that ran long, the longest first; left out where none was heard.",
+            "items": {
+              "$ref": "#/components/schemas/LongTest"
+            },
+            "type": "array"
+          },
           "millis": {
             "format": "int64",
             "type": "integer"

@@ -639,6 +639,19 @@ fn every_share_passing_there_is_a_passed_gate() {
   assert!(plan.contains(r#""share":"1/2""#) && plan.contains(r#""share":"2/2""#), "{plan}");
   assert_eq!(outcome.flaky, [("one_test".to_owned(), "crate/".to_owned())]);
 
+  // A part several jobs answered takes the longest time and the long tests of every one.
+  let parts: Vec<(&str, i64, Vec<&str>)> = outcome
+    .parts
+    .iter()
+    .map(|part| {
+      let tests = part.long_tests.iter().map(|test| test.name.as_str()).collect();
+
+      (part.name.as_str(), part.millis, tests)
+    })
+    .collect();
+
+  assert_eq!(parts, [("crate/", 3000, vec!["share::2", "share::1", "share::0"])]);
+
   let data = Env::from([(DATA_ROOT_VARIABLE.to_owned(), stand.root.to_string_lossy().into_owned())]);
   let kept = TurnRuns::of(&data, &stand.work.to_string_lossy(), "gate suite on the runners")
     .unwrap()

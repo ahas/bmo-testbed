@@ -1,11 +1,11 @@
 //! The check of a deployment that took far longer than it should, told to the owner's supervisor
 //! (docs/deploy.md, 「What the deploy run does, in order」). Telling it changes nothing of the deployment.
 
-use bmo_testbed_client::PartTime;
+use bmo_testbed_client::{LongTest, PartTime};
 use bmo_testbed_core::events::{Event, Hook};
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::tree::short;
 
@@ -33,16 +33,7 @@ pub(super) fn tell_slow_check(hook: Option<&Hook>, commit: &str, time: &CheckTim
   let repository = hook.repository.clone().unwrap_or_default();
   let minutes = in_minutes(time.whole_seconds);
   let preparation = (time.whole_seconds - time.stepped_seconds).max(0.0).round() as i64;
-  let longest: Vec<(&str, i64)> = longest
-    .iter()
-    .map(|part| (part.name.as_str(), (part.millis as f64 / 1000.0).round() as i64))
-    .collect();
-  let named: Vec<String> = longest
-    .iter()
-    .map(|(name, seconds)| {
-      fill_marks(&said.slow_check_part, &[("name", name), ("seconds", &seconds.to_string())])
-    })
-    .collect();
+  let (named, detail): (Vec<String>, Vec<Value>) = longest.into_iter().map(told_part).unzip();
   let listed = if named.is_empty() {
     String::new()
   } else {
@@ -66,13 +57,37 @@ pub(super) fn tell_slow_check(hook: Option<&Hook>, commit: &str, time: &CheckTim
     detail: json!({
       "minutes": minutes,
       "limit_minutes": in_minutes(limit as f64),
-      "longest": longest
-        .iter()
-        .map(|(name, seconds)| json!({ "name": name, "seconds": seconds }))
-        .collect::<Vec<_>>(),
+      "longest": detail,
       "preparation_seconds": preparation,
     }),
   });
+}
+
+// One of the longest parts as the summary names it and as the detail carries it, each with its longest tests.
+fn told_part(part: &PartTime) -> (String, Value) {
+  let said = &DEPLOY.run;
+  let seconds = (part.millis as f64 / 1000.0).round() as i64;
+  let mut tests: Vec<&LongTest> = part.long_tests.iter().collect();
+
+  tests.sort_by_key(|test| std::cmp::Reverse(test.seconds));
+  tests.truncate(DEPLOY.numbers.slow_check_tests);
+
+  let line = |name: &str, seconds: i64| {
+    fill_marks(&said.slow_check_part, &[("name", name), ("seconds", &seconds.to_string())])
+  };
+  let mut named = line(&part.name, seconds);
+
+  if !tests.is_empty() {
+    let listed: Vec<String> = tests.iter().map(|test| line(&test.name, test.seconds)).collect();
+    let listed = listed.join(&said.gate_tests_joiner);
+
+    named = fill_marks(&said.slow_check_part_tests, &[("part", &named), ("tests", &listed)]);
+  }
+
+  let tests: Vec<Value> =
+    tests.iter().map(|test| json!({ "name": test.name, "seconds": test.seconds })).collect();
+
+  (named, json!({ "name": part.name, "seconds": seconds, "tests": tests }))
 }
 
 fn in_minutes(seconds: f64) -> f64 {

@@ -11,6 +11,7 @@ use bmo_testbed_core::policy::deploy_steps::DeployStep;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::policy::static_check::STATIC_CHECK;
+use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::silence::{HUNG_EXIT_CODE, Silence};
 use bmo_testbed_core::turn::{Lane, NOT_RUN_EXIT_CODE, TURN_TIMES_VARIABLE, times_words};
 use bmo_testbed_core::witness::{LongSeen, Progress, marker_line};
@@ -971,6 +972,7 @@ command = "cargo clippy --workspace --all-targets --features x -- -D warnings"
         code: 0,
         waited_seconds: 0.0,
         ran_seconds: 0.0,
+        long_tests: Vec::new(),
       }
     );
     assert_eq!(told.len(), steps.len());
@@ -1048,5 +1050,51 @@ mod hearing_long_tests {
 
     heard_of.sort();
     assert_eq!(heard_of, ["below", "own"]);
+  }
+
+  // A step run elsewhere says a test's time as it ends and hands its output over whole afterwards, where the
+  // line saying the test still runs must not take that time back.
+  #[test]
+  fn an_ended_test_keeps_its_time_when_its_running_line_comes_late() {
+    let dir = tempfile::tempdir().unwrap();
+    let heard = Progress::new(|_, _| {});
+    let told = |seconds: i64, since: Option<i64>| {
+      let test = LongSeen {
+        name: "far".to_owned(),
+        seconds,
+        since,
+      };
+
+      marker_line(None, &[], &[test])
+    };
+    let script = "printf '%s\\n' \"$RUNNING\" \"$ENDED\"; \
+                  echo 'test far has been running for over 60 seconds'; echo 'test far ... ok'";
+    let step = CheckStep {
+      id: "slow".to_owned(),
+      dir: PathBuf::from("."),
+      command: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
+      env: vec![
+        ("RUNNING".to_owned(), told(60, Some(now_ms() - 60_000))),
+        ("ENDED".to_owned(), told(240, None)),
+      ],
+      lane: None,
+      heavy: true,
+      retry_out_of_memory: false,
+      watched: false,
+      left_out: None,
+      programs: Vec::new(),
+      heard: Some(Arc::clone(&heard)),
+    };
+    let done = spawn_step(dir.path(), &step);
+
+    assert_eq!(done.code, 0, "{}", done.output);
+    assert_eq!(
+      heard.long_tests(),
+      [LongSeen {
+        name: "far".to_owned(),
+        seconds: 240,
+        since: None,
+      }]
+    );
   }
 }

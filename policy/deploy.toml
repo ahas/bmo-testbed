@@ -43,6 +43,8 @@ dirty_shown = 10
 slow_check_seconds = 450
 # How many of the parts that took longest a check told as slow names.
 slow_check_parts = 3
+# How many of a named part's long tests a check told as slow names.
+slow_check_tests = 3
 # How many characters of what a failed command printed a line quotes.
 quoted_chars = 300
 # How many characters of a live process's command line a pinned release's account carries.
@@ -229,11 +231,13 @@ gate_tests_joiner = ", "
 gate_log = "{reason}; its log is {log}"
 # A check told as slow: {minutes} it took, {limit} the policy's, {preparation} the seconds outside the gate's steps,
 # and {longest} the line below of the parts that took longest, or nothing where none is named, each part the line
-# after it. `turn_wait_part` names the part a suite waited for the machine's turn, `far_setup_part` the part a
+# after it, followed where the part's long tests were heard by {tests}, each that same line, as
+# `slow_check_part_tests` sets them. `turn_wait_part` names the part a suite waited for the machine's turn, `far_setup_part` the part a
 # placed machine spent outside the run it was asked for.
 slow_check = "the check of {repository} at {commit} took {minutes} minutes, past {limit}; {preparation} s of preparation{longest}"
 slow_check_longest = "; longest: {parts}"
 slow_check_part = "{name} {seconds} s"
+slow_check_part_tests = "{part} ({tests})"
 turn_wait_part = "waiting for the machine's turn"
 far_setup_part = "setting up {machine}"
 # The gate's suite left out for a passed run of the whole suite on the commit: {id} the test run, {commit} a

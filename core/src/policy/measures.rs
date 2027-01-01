@@ -40,6 +40,7 @@ pub struct Words {
   pub long_tests: String,
   pub slow_step: String,
   pub slow_tests: String,
+  pub slow_test: String,
   pub slow_tests_joiner: String,
 }
 

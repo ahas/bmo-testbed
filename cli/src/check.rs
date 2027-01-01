@@ -1230,6 +1230,7 @@ fn static_alone(repo: &Repository, steps: &[CheckStep], json: bool) -> Said {
       times.push(StepTime {
         step: done.id.clone(),
         took: Duration::try_from_secs_f64(done.waited_seconds + done.ran_seconds).unwrap_or_default(),
+        long_tests: done.long_tests.clone(),
       });
     });
   let code = failed.as_ref().map_or(0, |fell| if fell.unprovided { NOT_RUN_EXIT_CODE } else { 1 });

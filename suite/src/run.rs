@@ -892,22 +892,16 @@ fn run_held(
       return 1;
     }
 
+    let part_heard = Progress::of_part(heard.as_ref());
     let unit = UnitCommand {
       silence,
-      heard: heard.clone(),
+      heard: Some(Arc::clone(&part_heard)),
       ..commands.unit_command(file)
     };
     let ran = run_unit(&unit);
 
     time_of(file, &unit, &ran);
-    let took = |seconds: f64| {
-      if let Ok(mut unit_times) = unit_times.lock() {
-        unit_times.push(StepTime {
-          step: file.clone(),
-          took: Duration::try_from_secs_f64(seconds).unwrap_or_default(),
-        });
-      }
-    };
+    let took = |seconds: f64| keep_part(&unit_times, file, seconds, &part_heard);
 
     if ran.code == 0 || !ask.again {
       skipped.fetch_add(tally_of(&ran.output).skip, Ordering::Relaxed);
@@ -928,7 +922,7 @@ fn run_held(
 
     let unit = UnitCommand {
       silence,
-      heard: heard.clone(),
+      heard: Some(Arc::clone(&part_heard)),
       ..command
     };
     let second = run_unit(&unit);
@@ -1028,12 +1022,24 @@ fn run_held(
     .then(|| StepTime {
       step: SUITE.lines.build_part.clone(),
       took: built,
+      long_tests: Vec::new(),
     })
     .into_iter()
     .chain(unit_times.into_inner().unwrap_or_default())
     .collect();
 
   (code, ran_once_more.into_inner().unwrap_or_default(), parts)
+}
+
+// What one unit took and the long tests heard of it, kept as a part of the run.
+fn keep_part(parts: &Mutex<Vec<StepTime>>, unit: &str, seconds: f64, heard: &Progress) {
+  if let Ok(mut parts) = parts.lock() {
+    parts.push(StepTime {
+      step: unit.to_owned(),
+      took: Duration::try_from_secs_f64(seconds).unwrap_or_default(),
+      long_tests: heard.long_tests(),
+    });
+  }
 }
 
 // The crates, the projects of their own and the tools a run checks, each also by the unit name it runs under.

@@ -17,6 +17,7 @@ use bmo_testbed_core::policy::suite::SUITE;
 use bmo_testbed_core::policy::{fill_marks, fill_shown};
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{BACK_ON_VARIABLE, Lane, NEXT_VARIABLE, NOT_RUN_EXIT_CODE};
+use bmo_testbed_core::witness::LongSeen;
 use bmo_testbed_suite::check::{
   CheckAsk, CheckPlan, Checked, Outside, PassedGround, SetAsking, Step, StepTime, default_log,
   default_since, kept_log, passed_ground, plan, plan_over, run_check, run_check_saying, run_standing,
@@ -1332,6 +1333,14 @@ fn a_test_run_grown_past_the_measure_is_told_and_fails_nothing() {
   let took = |seconds: u64| format!("Ran 3 tests across 1 file. [{seconds}.00s]\n");
   let checked = |planned: &CheckPlan, code: i32| {
     run_check(dir.path(), planned, &log, &|_, step| {
+      if let Some(heard) = step.step.heard.as_ref().filter(|_| step.tests) {
+        heard.long(LongSeen {
+          name: "store::waits".to_owned(),
+          seconds: 240,
+          since: None,
+        });
+      }
+
       if step.tests { ran(0, &took(limit * 2)) } else { ran(code, "fine\n") }
     })
   };
@@ -1345,7 +1354,8 @@ fn a_test_run_grown_past_the_measure_is_told_and_fails_nothing() {
     unknown.times,
     [StepTime {
       step: tests.clone(),
-      took: Duration::from_secs(limit * 2)
+      took: Duration::from_secs(limit * 2),
+      long_tests: Vec::new(),
     }]
   );
 
@@ -1361,7 +1371,11 @@ fn a_test_run_grown_past_the_measure_is_told_and_fails_nothing() {
   );
 
   assert_eq!(grown.code, 0, "{:?}", grown.lines);
-  assert_eq!(told(&grown), 2, "{:?}", grown.lines);
+  let named = fill_shown(&MEASURES.words.slow_test, &[("name", &"store::waits"), ("seconds", &240)]);
+  let long = fill_shown(&MEASURES.words.slow_tests, &[("tests", &named)]);
+
+  assert_eq!(told(&grown), 3, "{:?}", grown.lines);
+  assert!(grown.lines.contains(&long), "{:?}", grown.lines);
   assert!(grown.lines.contains(&slowest), "{:?}", grown.lines);
   assert!(std::fs::read_to_string(&log).unwrap().contains(&slowest));
   assert_eq!(told(&checked(&planned, 1)), 0);

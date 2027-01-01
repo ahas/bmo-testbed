@@ -1670,7 +1670,7 @@ keep (`docs/deploy.md`, 「The unit links」).
   | `full-suite-failed` | `head`, `log`, `step` (the failing setup or static step, or null), `verdict` (the line saying what failed), `failures`, each with `unit` and `package` |
   | `nightly-suites-failed` | `repositories` (how many the round read, the folders passed over left out), `passed`, `skipped` (each a repository's name), `failed`, each with `repository`, `root`, `commit` (or null), `outcome` (`failed`, `not-run` or `passed-again`), `verdict`, `step` (or null), `log` (or null) and `failures`, each with `unit` and `package`. A `passed-again` repository passed on its second run: it stands in `passed` as well, and its `verdict`, `step`, `log` and `failures` are its first run's. Sent once a round has ended where any repository did not pass at its first run |
   | `suite-flaky` | `tests`, each with `test` and `unit`, `units`, `log` |
-  | `deploy-check-slow` | `minutes` (from the start of the deployment's check to the gate's answer), `limit_minutes`, `longest`, each with `name` and `seconds`, the three parts that took longest, `preparation_seconds` (the time outside the gate's steps). Sent once by a deployment whose check ran past the policy's time, passed or not, to the machine's own hook with `repository` and `root` named |
+  | `deploy-check-slow` | `minutes` (from the start of the deployment's check to the gate's answer), `limit_minutes`, `longest`, each with `name`, `seconds` and `tests`, the three parts that took longest; `tests` are the part's longest three of those heard to run long, each with `name` and `seconds`, and empty where none was heard; `preparation_seconds` (the time outside the gate's steps). Sent once by a deployment whose check ran past the policy's time, passed or not, to the machine's own hook with `repository` and `root` named |
 
 ## The record
 
@@ -1863,7 +1863,10 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   elsewhere). A run that waited on several machines and went to a placed one answers its wait and its run as
   `BMO_TESTBED_TIMES` has them; a run placed without waiting here answers 0 for both. `parts`, on a
   `suite` run here and on `check static`, lists what each part took as `name` and `millis`: each unit of a
-  suite and the build before them, each step of a static check. It is left out where there is none.
+  suite and the build before them, each step of a static check. It is left out where there is none. A part
+  carries in `longTests`, the longest first, the tests of it heard to run long, each with its `name`, its
+  `seconds` and a null `runningSince`; it is left out where none was heard. Only what a test runner says of a
+  test's time is heard: Cargo names a test only once it has run past 60 seconds.
 
 ### The event stream
 

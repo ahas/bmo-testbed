@@ -674,7 +674,7 @@ deployment's gate and the whole suite never fail on a function already on main.
   commit that the commit the change is read since holds. Where every step passed, the timed steps together
   took past the policy's seconds, and those timed before grew past the policy's share over what they took, lines
   opening `notice: ` say the time of the whole and of those steps before and now, the slowest steps, and the
-  tests Cargo said ran long. A step with nothing to be held to is kept only. The steps timed are those the
+  tests heard to run long, each with its seconds. A step with nothing to be held to is kept only. The steps timed are those the
   change check ran, never the whole suite's.
 - **A failing check's log is kept apart** beside the log, named as the log is with `failed` before its
   extension. The check says where it is kept on a line before the log's own last line. A placed change

@@ -159,13 +159,45 @@ impl Progress {
     });
   }
 
+  /// The long tests heard so far, the longest first, each ended at the seconds it stands at now.
+  pub fn long_tests(&self) -> Vec<LongSeen> {
+    let now = now_ms();
+    let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut long_tests: Vec<LongSeen> = seen
+      .1
+      .iter()
+      .map(|one| LongSeen {
+        name: one.name.clone(),
+        seconds: one.seconds_at(now),
+        since: None,
+      })
+      .collect();
+
+    long_tests.sort_by_key(|one| std::cmp::Reverse(one.seconds));
+    long_tests
+  }
+
+  /// The progress of one part of a run, each long test it hears handed on to the run's, where one is kept.
+  pub fn of_part(run: Option<&Arc<Progress>>) -> Arc<Self> {
+    let run = run.cloned();
+
+    Self::new(move |_, long_tests| {
+      if let Some(run) = &run {
+        long_tests.iter().for_each(|test| run.long(test.clone()));
+      }
+    })
+  }
+
   /// A long test heard of: its own entry renewed, the longest the policy keeps left standing.
   pub fn long(&self, heard: LongSeen) {
     self.changed(|_, long_tests| {
       match long_tests.iter_mut().find(|one| one.name == heard.name) {
+        // An ended test keeps its time: a step run elsewhere says it before its output comes, whole and late.
         // A test of one name in two binaries keeps the longer of its ends.
-        Some(one) if one.since.is_none() && heard.since.is_none() => {
-          one.seconds = one.seconds.max(heard.seconds);
+        Some(one) if one.since.is_none() => {
+          if heard.since.is_none() {
+            one.seconds = one.seconds.max(heard.seconds);
+          }
         }
         Some(one) => *one = heard,
         None => long_tests.push(heard),

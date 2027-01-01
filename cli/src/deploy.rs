@@ -70,7 +70,7 @@ use crate::placement::runners::RunnerPlacement;
 use crate::placement::{
   BenchFor, FarEnd, LastResort, MachinePlacement, Ordered, PLACEMENT_VARIABLE, PlacedMachines, ReadyBench,
 };
-use crate::recorded::{part_times, suite_record};
+use crate::recorded::{part_tests, part_times, suite_record};
 use crate::settings::release_settings;
 use crate::suite::repository;
 use crate::words::{BINARY, CancelArgs, DeployFlags, FirstArgs, RemoveArgs, RollbackArgs};
@@ -174,6 +174,7 @@ impl SuiteGate<'_> {
         parts.push(PartTime {
           name: done.id.clone(),
           millis: ((done.waited_seconds + done.ran_seconds) * 1000.0).round() as i64,
+          long_tests: part_tests(&done.long_tests),
         });
         steps.push(GateStep {
           name: done.id.clone(),
@@ -226,6 +227,7 @@ impl SuiteGate<'_> {
       parts.push(PartTime {
         name: DEPLOY.run.turn_wait_part.clone(),
         millis: (ended.waited_seconds * 1000.0).round() as i64,
+        long_tests: Vec::new(),
       });
     }
 
@@ -549,6 +551,7 @@ fn far_parts(ran: &FarStep, machine: &str) -> Vec<PartTime> {
   let part = |name: &str, millis: i64| PartTime {
     name: name.to_owned(),
     millis,
+    long_tests: Vec::new(),
   };
   let named = ran.last_line.as_deref().and_then(|line| serde_json::from_str::<CommandRun>(line).ok());
   let Some(run) = named else {
@@ -575,7 +578,14 @@ fn add_setup(parts: &mut Vec<PartTime>, machine: &str, millis: i64) {
 
   match parts.iter_mut().find(|part| part.name == name) {
     Some(part) => part.millis += millis,
-    None => parts.insert(0, PartTime { name, millis }),
+    None => parts.insert(
+      0,
+      PartTime {
+        name,
+        millis,
+        long_tests: Vec::new(),
+      },
+    ),
   }
 }
 

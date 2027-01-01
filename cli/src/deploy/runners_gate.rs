@@ -11,11 +11,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use bmo_testbed_client::{CommandRun, PageQuery, PartTime};
+use bmo_testbed_client::{CommandRun, LongTest, PageQuery, PartTime};
 use bmo_testbed_core::declaration::{Declaration, Repository};
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::policy::measures::MEASURES;
 use bmo_testbed_core::policy::runners::RUNNERS;
 use bmo_testbed_core::queue::now_ms;
 use bmo_testbed_core::stop::Stop;
@@ -552,6 +553,42 @@ fn deployed_suite(data_root: &Path, repository: &str) -> Option<f64> {
   (!took.is_empty()).then(|| took.iter().sum::<f64>() / took.len() as f64)
 }
 
+// The parts of jobs that ran beside one another: a part takes its longest time, and the long tests of every
+// job, since the tests of one part are shared out among them.
+fn merged_parts(jobs: &[(JobResult, String)]) -> Vec<PartTime> {
+  let mut parts: Vec<PartTime> = Vec::new();
+
+  for (_, said) in jobs {
+    let run = said.lines().rev().find_map(|line| serde_json::from_str::<CommandRun>(line).ok());
+
+    for mut part in run.into_iter().flat_map(|run| run.parts) {
+      let tests = std::mem::take(&mut part.long_tests);
+      let at = parts.iter().position(|held| held.name == part.name).unwrap_or_else(|| {
+        parts.push(part.clone());
+        parts.len() - 1
+      });
+
+      parts[at].millis = parts[at].millis.max(part.millis);
+      keep_longest(&mut parts[at].long_tests, tests);
+    }
+  }
+
+  parts
+}
+
+// The tests added to those held, one of each name at its longer time, the longest the policy keeps standing.
+fn keep_longest(held: &mut Vec<LongTest>, more: Vec<LongTest>) {
+  for test in more {
+    match held.iter_mut().find(|one| one.name == test.name) {
+      Some(one) => one.seconds = one.seconds.max(test.seconds),
+      None => held.push(test),
+    }
+  }
+
+  held.sort_by_key(|one| std::cmp::Reverse(one.seconds));
+  held.truncate(MEASURES.numbers.long_tests_kept);
+}
+
 // The gate's answer from its jobs: the static check's first, then the suite's shares.
 fn outcome(jobs: &[(JobResult, String)], heads: Vec<String>, log_dir: &Path, commit: &str) -> GateOutcome {
   let step = |name: &str, jobs: &[(JobResult, String)]| GateStep {
@@ -590,19 +627,7 @@ fn outcome(jobs: &[(JobResult, String)], heads: Vec<String>, log_dir: &Path, com
   } else {
     suite_reason(code, log.as_deref())
   };
-  let mut parts: Vec<PartTime> = Vec::new();
-
-  // The jobs ran beside one another, so a part takes its longest.
-  for (_, said) in jobs {
-    let run = said.lines().rev().find_map(|line| serde_json::from_str::<CommandRun>(line).ok());
-
-    for part in run.into_iter().flat_map(|run| run.parts) {
-      match parts.iter_mut().find(|held| held.name == part.name) {
-        Some(held) => held.millis = held.millis.max(part.millis),
-        None => parts.push(part),
-      }
-    }
-  }
+  let parts = merged_parts(jobs);
 
   let mut toolchains: Vec<String> = jobs
     .iter()
