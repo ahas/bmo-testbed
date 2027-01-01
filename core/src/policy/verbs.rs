@@ -22,6 +22,7 @@ pub struct UsageWords {
   pub runner_packages: String,
   pub runner_tools: String,
   pub runner_holds: String,
+  pub runner_cache: String,
   pub status: String,
   pub runs: String,
   pub close_line: String,

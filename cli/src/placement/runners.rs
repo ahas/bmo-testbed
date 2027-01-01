@@ -22,12 +22,12 @@ pub use clean::{Cleared, Screen};
 pub use github::{Artifact, Fault, Github, Job, Run, Slug, Step};
 pub(crate) use jobs::Awaiting;
 pub use jobs::JobStands;
-pub use left::{PUSHED_DIR, Pushed};
+pub use left::{PUSHED_DIR, Pushed, trimmed};
 use outage::kept;
 pub use outage::{REST_DIR, Rest, note_start, rest, rest_late, rest_of, resting};
 pub use plan::{
   Baseline, Content, Tree, mean_seconds, names_a_path, needed_programs, placed_trees, shares, splits,
-  trees, with_shared,
+  tools, trees, with_shared,
 };
 pub(crate) use run::Stance;
 pub use run::{CommitAsk, RunnerPlacement, RunnersState, RunnersStep, Say};

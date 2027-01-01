@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use bmo_testbed_suite::cargo::CargoInvocation;
-use bmo_testbed_suite::shared_units::{GIVEN_NAME, LAID_NAME, Sharing, usable_units};
+use bmo_testbed_suite::shared_units::{
+  GIVEN_NAME, KeptUnits, LAID_NAME, LockedCrates, Sharing, keep_locked_units, usable_units,
+};
 
 use crate::stand::{words, write};
 
@@ -59,6 +61,7 @@ impl Machine {
     let hash = hash_of(package);
     let fingerprint = profile.join(".fingerprint").join(format!("{package}-{hash}"));
     let home = if package == "mine" { self.tree() } else { at.cargo_home.join("registry/src/index") };
+    let folder = if package == "mine" { package.to_owned() } else { format!("{package}-1.0.0") };
     let on: Vec<String> = deps.iter().map(|dep| format!("[0,\"{dep}\",false,{}]", value_of(dep))).collect();
     let recorded: String =
       value_of(package).to_le_bytes().iter().map(|byte| format!("{byte:02x}")).collect();
@@ -68,7 +71,7 @@ impl Machine {
     write(
       &profile,
       &format!("deps/{package}-{hash}.d"),
-      &format!("out: {}\n", home.join(package).join("lib.rs").display()),
+      &format!("out: {}\n", home.join(folder).join("lib.rs").display()),
     );
     write(&profile, &format!("deps/lib{package}-{hash}.rlib"), package);
   }
@@ -490,4 +493,104 @@ fn a_checkout_recorded_under_the_old_rule_gives_whole_once() {
   first.give(&mut quiet);
 
   assert!(!library(&machine.store(), "dep").exists());
+}
+
+// The store cut to the crates of the tree's lock, as a runner's cache takes it.
+fn cut(machine: &Machine, most_bytes: u64) -> KeptUnits {
+  let mut locked = LockedCrates::default();
+
+  locked.add(&machine.tree().join("Cargo.lock"));
+  keep_locked_units(&machine.store(), &machine.scratch.path().join("home"), &locked, most_bytes)
+}
+
+// A store given `dep`, `user` built on it and `other`, built in that order.
+fn stocked() -> Machine {
+  let machine = Machine::new();
+  let first = machine.checkout("first");
+
+  machine.built(&first, "dep", &[]);
+  machine.built(&first, "user", &["dep"]);
+  machine.built(&first, "other", &[]);
+
+  for (seconds, package) in ["dep", "user", "other"].into_iter().enumerate() {
+    started(&first, package, 1_000 + seconds as u64);
+  }
+
+  first.give(&mut quiet);
+  machine
+}
+
+fn stands(machine: &Machine) -> [bool; 3] {
+  ["dep", "user", "other"].map(|package| library(&machine.store(), package).exists())
+}
+
+#[test]
+fn a_cache_keeps_no_version_the_lock_left_nor_what_was_built_on_it() {
+  let machine = stocked();
+  let lock = machine.tree().join("Cargo.lock");
+  let moved = std::fs::read_to_string(&lock).unwrap().replacen("1.0.0", "1.0.1", 1);
+
+  std::fs::write(lock, moved).unwrap();
+  cut(&machine, u64::MAX);
+
+  assert_eq!(stands(&machine), [false, false, true]);
+}
+
+#[test]
+fn a_cache_keeps_nothing_but_finished_units_of_locked_crates() {
+  let machine = stocked();
+  let store = machine.store();
+  let loose = ["debug/deps/mine.o", "debug/incremental/mine/part", "scratch/left", ".mark"];
+  let own = machine.checkout("first").build_dir.join("debug/deps");
+
+  for path in loose {
+    write(&store, path, "own");
+  }
+
+  // A unit of the repository's own package, which no build gives the store.
+  let mine = Sharing {
+    build_dir: store.clone(),
+    ..machine.checkout("first")
+  };
+
+  machine.built(&mine, "mine", &[]);
+  std::fs::remove_file(fingerprint(&store, "other").join("lib")).unwrap();
+  cut(&machine, u64::MAX);
+
+  assert_eq!(stands(&machine), [true, true, false]);
+  assert!(!library(&store, "mine").exists() && !fingerprint(&store, "mine").exists());
+  assert!(loose.iter().all(|path| !store.join(path).exists()));
+  // The checkouts' build directories are no part of a cache and are left alone.
+  assert!(own.is_dir());
+}
+
+#[test]
+fn the_same_units_built_apart_name_the_same_set() {
+  let (one, two) = (stocked(), stocked());
+  let set = cut(&one, u64::MAX).set.unwrap();
+
+  assert_eq!(cut(&two, u64::MAX).set.unwrap(), set);
+  assert_eq!(cut(&one, u64::MAX).set.unwrap(), set);
+}
+
+#[test]
+fn past_its_size_a_cache_drops_the_oldest_unit_with_what_was_built_on_it() {
+  let machine = stocked();
+  let other = [library(&machine.store(), "other"), fingerprint(&machine.store(), "other")];
+  let size = |path: &Path| -> u64 {
+    if path.is_dir() {
+      std::fs::read_dir(path)
+        .unwrap()
+        .map(|file| file.unwrap().metadata().unwrap().len())
+        .sum()
+    } else {
+      std::fs::metadata(path).unwrap().len()
+    }
+  };
+  let dep_file = machine.store().join(format!("debug/deps/other-{}.d", hash_of("other")));
+  let room = other.iter().map(|path| size(path)).sum::<u64>() + size(&dep_file);
+  let kept = cut(&machine, room);
+
+  assert!(kept.capped);
+  assert_eq!(stands(&machine), [false, false, true]);
 }

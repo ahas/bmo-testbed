@@ -38,6 +38,7 @@ mod read_trees;
 pub mod recorded;
 mod removed_names;
 pub mod runner;
+pub mod runner_cache;
 pub mod runner_holds;
 mod runner_packages;
 mod runner_services;
@@ -782,6 +783,7 @@ fn answered(args: impl IntoIterator<Item = OsString>) -> u8 {
     Verb::RunnerPackages(args) => runner_packages::runner_packages(&args),
     Verb::RunnerTools(args) => runner_tools::runner_tools(&args),
     Verb::RunnerHolds(args) => runner_holds::runner_holds(&args),
+    Verb::RunnerCache(args) => runner_cache::runner_cache(&args),
     Verb::Step(args) => step::step(args),
     Verb::CrateTests(args) => match args.word {
       CrateTestsWord::Record {

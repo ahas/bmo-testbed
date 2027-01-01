@@ -42,6 +42,8 @@ pub enum Verb {
   RunnerTools(RunnerToolsArgs),
   #[command(hide = true)]
   RunnerHolds(RunnerHoldsArgs),
+  #[command(hide = true)]
+  RunnerCache(RunnerCacheArgs),
   Step(StepArgs),
   CrateTests(CrateTestsArgs),
   Status(StatusArgs),
@@ -441,6 +443,16 @@ pub struct RunnerHoldsArgs {
   /// The distribution's package names, one a line.
   #[arg(long, value_name = "PATH")]
   pub packages: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct RunnerCacheArgs {
+  /// The plan the pushed commit holds.
+  #[arg(long, value_name = "PATH")]
+  pub plan: PathBuf,
+  /// The key the run restored its cache from, empty where it restored none.
+  #[arg(long, value_name = "KEY")]
+  pub restored: String,
 }
 
 #[derive(Debug, Args)]
@@ -1128,6 +1140,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
     .mut_subcommand("runner-packages", |verb| verb.override_help(usage(&said.runner_packages)))
     .mut_subcommand("runner-tools", |verb| verb.override_help(usage(&said.runner_tools)))
     .mut_subcommand("runner-holds", |verb| verb.override_help(usage(&said.runner_holds)))
+    .mut_subcommand("runner-cache", |verb| verb.override_help(usage(&said.runner_cache)))
     .mut_subcommand("crate-tests", |verb| {
       ["record", "run", "share"]
         .iter()

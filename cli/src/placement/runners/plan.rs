@@ -5,6 +5,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use sha2::{Digest as _, Sha256};
+
 use bmo_testbed_core::declaration::{Declaration, Repository};
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::policy::fill_marks;
@@ -16,6 +18,7 @@ use bmo_testbed_core::verb::BINARY;
 use bmo_testbed_deploy::expansion::{Reach, normalize, outside_trees};
 use bmo_testbed_suite::quick::shared_versions::checkout_shared_text;
 use bmo_testbed_suite::setup::setup_lines;
+use bmo_testbed_suite::shared_units::sourced_packages;
 use bmo_testbed_suite::workspace::own_projects;
 
 use super::{PlanTools, git, git_line};
@@ -494,8 +497,12 @@ pub fn tools(checkout: &Path) -> Result<(PlanTools, String), String> {
     .and_then(|said| said.split_whitespace().nth(1).map(str::to_owned))
     .ok_or_else(|| RUNNERS.words.no_rust.clone())?;
   let bun = version("bun").unwrap_or_else(|| "latest".to_owned());
-  let lock = git_line(checkout, &["hash-object", "Cargo.lock"]).unwrap_or_default();
-  let cache = format!("runner-{rust}-{}", lock.get(..16).unwrap_or_default());
+  // The outside crates alone: a version of the repository's own packages moving leaves the cache standing.
+  let mut hash = Sha256::new();
+
+  hash.update(format!("{:?}", sourced_packages(checkout).unwrap_or_default()));
+
+  let cache = format!("runner-{rust}-{}", &format!("{:x}", hash.finalize())[..16]);
 
   Ok((PlanTools { rust, bun }, cache))
 }

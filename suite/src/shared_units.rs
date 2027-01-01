@@ -206,20 +206,25 @@ fn read_as_use(path: &Path) -> std::io::Result<String> {
   std::fs::read_to_string(path)
 }
 
-// Whether Cargo finished the unit: each JSON of its fingerprint has the hash written beside it.
-fn is_complete(fingerprint: &Path, read: Read) -> bool {
-  let hashes: Vec<bool> = entries_of(fingerprint)
+// The hash file beside each JSON of the fingerprint, by its name, empty where it does not read.
+fn hash_files(fingerprint: &Path, read: Read) -> BTreeMap<String, String> {
+  entries_of(fingerprint)
     .iter()
     .filter_map(|entry| {
       let name = name_of(entry);
       let stem = name.strip_suffix(".json").filter(|_| name != VERSION_NAME)?;
       let hash = read(&fingerprint.join(stem)).unwrap_or_default();
 
-      Some(fingerprint_value(hash.trim()).is_some())
+      Some((stem.to_owned(), hash.trim().to_owned()))
     })
-    .collect();
+    .collect()
+}
 
-  !hashes.is_empty() && hashes.iter().all(|written| *written)
+// Whether Cargo finished the unit: each JSON of its fingerprint has the hash written beside it.
+fn is_complete(fingerprint: &Path, read: Read) -> bool {
+  let hashes = hash_files(fingerprint, read);
+
+  !hashes.is_empty() && hashes.values().all(|hash| fingerprint_value(hash).is_some())
 }
 
 // Whether the dependency's last compile started after the unit's: the unit is older than what it would be said
@@ -421,6 +426,41 @@ fn place(from: &Path, to: &Path, dir: &str, linked: bool) -> std::io::Result<()>
   set_modified(to, held.modified()?)
 }
 
+// Whether `holds` is true of the root source of every compile of the unit. A build script's run compiled
+// nothing and is judged by the script it ran, a unit of the same package.
+fn compiled_from(units: &Units, unit: &Unit, holds: &dyn Fn(&Path) -> bool) -> bool {
+  let rules: Vec<bool> = unit
+    .paths
+    .iter()
+    .flat_map(|path| {
+      if path.is_dir() {
+        entries_of(path).iter().map(|entry| entry.path()).collect()
+      } else {
+        vec![path.clone()]
+      }
+    })
+    .filter(|path| path.extension().is_some_and(|extension| extension == "d"))
+    .map(|path| {
+      let mut rule = String::new();
+      let read = File::open(path).and_then(|file| BufReader::new(file).read_line(&mut rule));
+
+      read.is_ok() && rule.split_once(": ").is_some_and(|(_, sources)| holds(Path::new(sources.trim())))
+    })
+    .collect();
+
+  if !rules.is_empty() {
+    return rules.iter().all(|held| *held);
+  }
+
+  units.dependencies(unit).is_some_and(|dependencies| {
+    dependencies.iter().any(|key| {
+      let dependency = &units.by_key[key];
+
+      dependency.package == unit.package && compiled_from(units, dependency, holds)
+    })
+  })
+}
+
 // The unit's files removed, its fingerprint first, so that no build takes what is left for a finished unit.
 fn remove_unit(unit: &Unit) {
   for path in unit.fingerprint.iter().chain(&unit.paths) {
@@ -488,25 +528,46 @@ fn evict(units: &mut Units, dependents: &HashMap<String, Vec<Key>>, key: &Key) {
   }
 }
 
-// The packages the lock takes from a registry or a git source and no path package shares the name of, each with
-// its version and source; none where the tree holds no lock that reads.
-fn sourced_packages(tree: &Path) -> Option<BTreeMap<String, BTreeSet<String>>> {
-  let lock: toml::Table = std::fs::read_to_string(tree.join("Cargo.lock")).ok()?.parse().ok()?;
+// A package of a lock: its name, and its version and source where it has a source.
+struct LockPackage {
+  name: String,
+  sourced: Option<(String, String)>,
+}
+
+// The packages of the lock at `path`; none where no lock reads there.
+fn lock_packages(path: &Path) -> Option<Vec<LockPackage>> {
+  let lock: toml::Table = std::fs::read_to_string(path).ok()?.parse().ok()?;
+  let packages = lock.get("package")?.as_array()?.iter().filter_map(|package| {
+    let text = |field: &str| package.get(field).and_then(|value| value.as_str());
+    let version = text("version").unwrap_or_default();
+    let sourced = text("source").map(|source| (version.to_owned(), source.to_owned()));
+
+    Some(LockPackage {
+      name: text("name")?.to_owned(),
+      sourced,
+    })
+  });
+
+  Some(packages.collect())
+}
+
+/// The packages the lock takes from a registry or a git source and no path package shares the name of, each with
+/// its version and source; none where the tree holds no lock that reads.
+pub fn sourced_packages(tree: &Path) -> Option<BTreeMap<String, BTreeSet<String>>> {
   let mut sourced: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
   let mut pathed = HashSet::new();
 
-  for package in lock.get("package")?.as_array()? {
-    let text = |field: &str| package.get(field).and_then(|value| value.as_str());
-    let Some(name) = text("name") else { continue };
-
-    match text("source") {
-      Some(source) => {
-        let version = text("version").unwrap_or_default();
-
-        sourced.entry(name.to_owned()).or_default().insert(format!("{version} {source}"));
+  for LockPackage {
+    name,
+    sourced: source,
+  } in lock_packages(&tree.join("Cargo.lock"))?
+  {
+    match source {
+      Some((version, source)) => {
+        sourced.entry(name).or_default().insert(format!("{version} {source}"));
       }
       None => {
-        pathed.insert(name.to_owned());
+        pathed.insert(name);
       }
     }
   }
@@ -584,39 +645,8 @@ impl Sharing {
   // build script's run compiled nothing and is judged by the script it ran, a unit of the same package.
   fn is_sourced(&self, units: &Units, unit: &Unit) -> bool {
     let homes = [self.cargo_home.join("registry/src"), self.cargo_home.join("git/checkouts")];
-    let roots: Vec<bool> = unit
-      .paths
-      .iter()
-      .flat_map(|path| {
-        if path.is_dir() {
-          entries_of(path).iter().map(|entry| entry.path()).collect()
-        } else {
-          vec![path.clone()]
-        }
-      })
-      .filter(|path| path.extension().is_some_and(|extension| extension == "d"))
-      .map(|path| {
-        let mut rule = String::new();
-        let read = File::open(path).and_then(|file| BufReader::new(file).read_line(&mut rule));
 
-        read.is_ok()
-          && rule.split_once(": ").is_some_and(|(_, sources)| {
-            homes.iter().any(|home| Path::new(sources.trim()).starts_with(home))
-          })
-      })
-      .collect();
-
-    if !roots.is_empty() {
-      return roots.iter().all(|sourced| *sourced);
-    }
-
-    units.dependencies(unit).is_some_and(|dependencies| {
-      dependencies.iter().any(|key| {
-        let dependency = &units.by_key[key];
-
-        dependency.package == unit.package && self.is_sourced(units, dependency)
-      })
-    })
+    compiled_from(units, unit, &|source| homes.iter().any(|home| source.starts_with(home)))
   }
 
   // The record the build directory's file `name` holds, empty where none reads.
@@ -860,4 +890,231 @@ impl Sharing {
       self.write_record(GIVEN_NAME, record, say);
     }
   }
+}
+
+/// The crates a set of lock files takes from a registry or a git source.
+#[derive(Debug, Default)]
+pub struct LockedCrates {
+  // `<name>-<version>`, as a registry names a crate's folder and its file.
+  registry: HashSet<String>,
+  // A git source's package and the commit its lock pins.
+  git: HashSet<(String, String)>,
+}
+
+impl LockedCrates {
+  /// The crates of the lock at `path` taken in; nothing where none reads there.
+  pub fn add(&mut self, path: &Path) {
+    for LockPackage { name, sourced } in lock_packages(path).unwrap_or_default() {
+      let Some((version, source)) = sourced else { continue };
+
+      match source.strip_prefix("git+").and_then(|git| git.rsplit_once('#')) {
+        Some((_, commit)) => self.git.insert((name, commit.to_owned())),
+        None => self.registry.insert(format!("{name}-{version}")),
+      };
+    }
+  }
+
+  /// Whether a registry's `<name>-<version>` is among them.
+  pub fn holds_crate(&self, named: &str) -> bool {
+    self.registry.contains(named)
+  }
+
+  // Whether the source file under the Cargo home is one of `package` as the locks take it.
+  fn holds_source(&self, cargo_home: &Path, package: &str, source: &Path) -> bool {
+    let parts = |root: &str| {
+      let inside = source.strip_prefix(cargo_home.join(root)).ok()?;
+
+      Some(inside.components().nth(1)?.as_os_str().to_string_lossy().into_owned())
+    };
+
+    // A registry's folder is `<index>/<name>-<version>`, a git source's `<repository>/<short commit>`.
+    parts("registry/src").is_some_and(|folder| self.holds_crate(&folder))
+      || parts("git/checkouts").is_some_and(|short| {
+        self.git.iter().any(|(name, commit)| name == package && commit.starts_with(&short))
+      })
+  }
+}
+
+/// What `keep_locked_units` left in a store.
+#[derive(Debug, PartialEq, Eq)]
+pub struct KeptUnits {
+  /// The hash naming the set of units left, by their names and what Cargo says each was built from; none where
+  /// no unit is left.
+  pub set: Option<String>,
+  /// Whether units went for the size alone.
+  pub capped: bool,
+}
+
+// One unit that may stay.
+struct Keepable {
+  hash: String,
+  // The unit's words in the set's hash.
+  line: String,
+  paths: Vec<PathBuf>,
+  bytes: u64,
+  built: SystemTime,
+  on: Vec<String>,
+}
+
+fn bytes_under(path: &Path) -> u64 {
+  match std::fs::symlink_metadata(path) {
+    Ok(held) if held.is_dir() => entries_of(path).iter().map(|entry| bytes_under(&entry.path())).sum(),
+    Ok(held) => held.len(),
+    Err(_) => 0,
+  }
+}
+
+// The finished units of the profile directory `profile` of the store, each built from finished ones that are
+// locked too, read beside the host's where it is a target's.
+fn keepable(store: &Path, profile: &Path, cargo_home: &Path, locked: &LockedCrates) -> Vec<Keepable> {
+  let host = profile.file_name().map(PathBuf::from).filter(|host| host != profile);
+  let profiles: Vec<PathBuf> = host.into_iter().chain([profile.to_path_buf()]).collect();
+  let units = Units::read(store, &profiles);
+  let mut laid = HashMap::new();
+  let mut found = Vec::new();
+
+  for key in units.ordered() {
+    let unit = &units.by_key[&key];
+    let (Some(fingerprint), Some(package)) = (unit.fingerprint.as_deref(), unit.package.as_deref()) else {
+      continue;
+    };
+    let from_lock = |source: &Path| locked.holds_source(cargo_home, package, source);
+    let Some(version) = version_in(fingerprint, read_quietly).filter(|version| {
+      layable(&units, unit, version, &laid, read_quietly) && compiled_from(&units, unit, &from_lock)
+    }) else {
+      continue;
+    };
+
+    laid.insert(key.clone(), version.id);
+
+    if key.0 + 1 != profiles.len() {
+      continue;
+    }
+
+    let paths: Vec<PathBuf> = unit.paths.iter().cloned().chain([fingerprint.to_path_buf()]).collect();
+    let built = [fingerprint.join(INVOKED_NAME), fingerprint.to_path_buf()]
+      .iter()
+      .find_map(|path| std::fs::metadata(path).and_then(|held| held.modified()).ok())
+      .unwrap_or(SystemTime::UNIX_EPOCH);
+
+    found.push(Keepable {
+      line: format!(
+        "{} {package}-{} {:?}",
+        profile.display(),
+        key.1,
+        hash_files(fingerprint, read_quietly)
+      ),
+      // A folder holding the whole unit holds its fingerprint too.
+      bytes: paths
+        .iter()
+        .filter(|path| !paths.iter().any(|other| other != *path && path.starts_with(other)))
+        .map(|path| bytes_under(path))
+        .sum(),
+      built,
+      on: units.dependencies(unit).unwrap_or_default().into_iter().map(|key| key.1).collect(),
+      hash: key.1,
+      paths,
+    });
+  }
+
+  found
+}
+
+// The units left once the oldest built, each with every unit built from it, are dropped until the rest fit in
+// `most_bytes`.
+fn fitting(mut units: Vec<Keepable>, most_bytes: u64) -> Vec<Keepable> {
+  units.sort_by(|one, other| (one.built, &one.line).cmp(&(other.built, &other.line)));
+
+  let mut total: u64 = units.iter().map(|unit| unit.bytes).sum();
+  let mut built_on: HashMap<&str, Vec<usize>> = HashMap::new();
+
+  for (at, unit) in units.iter().enumerate() {
+    for hash in &unit.on {
+      built_on.entry(hash).or_default().push(at);
+    }
+  }
+
+  let mut dropped = HashSet::new();
+
+  for oldest in 0..units.len() {
+    if total <= most_bytes {
+      break;
+    }
+
+    let mut going = vec![oldest];
+
+    while let Some(at) = going.pop() {
+      if dropped.insert(at) {
+        total -= units[at].bytes;
+        going.extend(built_on.get(units[at].hash.as_str()).into_iter().flatten());
+      }
+    }
+  }
+
+  units
+    .into_iter()
+    .enumerate()
+    .filter(|(at, _)| !dropped.contains(at))
+    .map(|(_, unit)| unit)
+    .collect()
+}
+
+// Everything under `dir` removed but the paths of `kept`, the folders leading to them and Cargo's build locks
+// there. No link is followed.
+fn remove_but(dir: &Path, kept: &HashSet<PathBuf>, leading: &HashSet<PathBuf>) {
+  for entry in entries_of(dir) {
+    let path = entry.path();
+
+    if kept.contains(&path) || name_of(&entry) == CARGO_BUILD_LOCK_NAME {
+      continue;
+    }
+
+    if is_dir(&entry) && leading.contains(&path) {
+      remove_but(&path, kept, leading);
+    } else {
+      remove_path(&path);
+    }
+  }
+}
+
+/// The store at `store` left with the finished units of the crates `locked` names, each with every unit it was
+/// built from, the oldest built dropped past `most_bytes`; everything else of it is removed but the checkouts'
+/// build directories and the compile cache, which a runner's cache does not take.
+pub fn keep_locked_units(
+  store: &Path,
+  cargo_home: &Path,
+  locked: &LockedCrates,
+  most_bytes: u64,
+) -> KeptUnits {
+  let found: Vec<Keepable> = profile_dirs(store)
+    .iter()
+    .filter_map(|dir| dir.strip_prefix(store).ok())
+    .flat_map(|profile| keepable(store, profile, cargo_home, locked))
+    .collect();
+  let whole = found.len();
+  let units = fitting(found, most_bytes);
+  let capped = units.len() < whole;
+  let mut kept: HashSet<PathBuf> = units.iter().flat_map(|unit| unit.paths.iter().cloned()).collect();
+  let leading: HashSet<PathBuf> = kept
+    .iter()
+    .flat_map(|path| path.ancestors().skip(1))
+    .filter(|folder| folder.starts_with(store))
+    .map(Path::to_path_buf)
+    .collect();
+
+  kept.extend([CHECKOUTS_DIR_NAME, GATE_DIR_NAME].map(|left| store.join(left)));
+  remove_but(store, &kept, &leading);
+
+  let mut lines: Vec<&str> = units.iter().map(|unit| unit.line.as_str()).collect();
+
+  lines.sort_unstable();
+
+  let set = (!lines.is_empty()).then(|| {
+    let mut hash = Sha256::new();
+
+    hash.update(lines.join("\n"));
+    format!("{:x}", hash.finalize())[..16].to_owned()
+  });
+
+  KeptUnits { set, capped }
 }

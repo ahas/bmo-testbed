@@ -90,6 +90,7 @@ pub(crate) struct Hub {
   pub asked: AtomicUsize,
   pub cancelled: AtomicUsize,
   pub removed: AtomicUsize,
+  pub caches_kept: AtomicUsize,
   pub releases: AtomicUsize,
   /// How often the run's jobs were asked for.
   pub looked: AtomicUsize,
@@ -360,6 +361,21 @@ async fn removed(State(hub): State<Arc<Hub>>) -> StatusCode {
   StatusCode::NO_CONTENT
 }
 
+// Two caches past a repository's room, whose removal is refused.
+async fn caches() -> Response {
+  let cache = |id: u64| {
+    json!({"id": id, "ref": "refs/heads/bmo-bench", "key": "runner-a",
+    "size_in_bytes": 4_000_000_000_u64})
+  };
+
+  axum::Json(json!({"actions_caches": [cache(1), cache(2)]})).into_response()
+}
+
+async fn kept_cache(State(hub): State<Arc<Hub>>) -> StatusCode {
+  hub.caches_kept.fetch_add(1, Ordering::SeqCst);
+  StatusCode::FORBIDDEN
+}
+
 async fn cancelled(State(hub): State<Arc<Hub>>) -> StatusCode {
   hub.cancelled.fetch_add(1, Ordering::SeqCst);
   StatusCode::ACCEPTED
@@ -435,6 +451,7 @@ pub(crate) fn stand(ways: Ways) -> Stand {
     asked: AtomicUsize::new(0),
     cancelled: AtomicUsize::new(0),
     removed: AtomicUsize::new(0),
+    caches_kept: AtomicUsize::new(0),
     releases: AtomicUsize::new(0),
     looked: AtomicUsize::new(0),
     released: AtomicBool::new(false),
@@ -484,6 +501,8 @@ fn served(hub: Arc<Hub>) -> String {
         .route(&format!("{runs_at}/7/cancel"), post(cancelled))
         .route("/repos/one/open/actions/artifacts/{at}/zip", get(archive))
         .route("/repos/one/open/actions/artifacts/{at}", delete(removed))
+        .route("/repos/one/open/actions/caches", get(caches))
+        .route("/repos/one/open/actions/caches/{id}", delete(kept_cache))
         .with_state(hub);
       let listener = tokio::net::TcpListener::from_std(listener).unwrap();
 

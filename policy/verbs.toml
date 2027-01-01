@@ -507,6 +507,12 @@ usage: {verb} runner-holds --index <file> --packages <file>
 
 The programs the PATH finds, the commands of the distribution's index and its package names, as JSON.
 Exits 2 where one of the two files does not read."""
+runner_cache = """
+usage: {verb} runner-cache --plan <file> --restored <key>
+
+Cuts a GitHub Actions runner's Cargo build directory and downloaded crates to the units and crates the
+repository's lock files name, and prints key= with the cache key to save them under, empty where nothing new
+is to save. Exits 2 outside a runner, where it removes nothing, or where the plan or the locks do not read."""
 crate_tests = """
 usage: {verb} crate-tests record <record> <executable> [<argument>…]
        {verb} crate-tests run <record> <package>

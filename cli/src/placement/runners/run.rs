@@ -31,7 +31,7 @@ use sha2::{Digest, Sha256};
 use tokio::runtime::Runtime;
 
 use super::holds;
-use super::left::cleared;
+use super::left::{cleared, trimmed};
 use super::plan::{
   Tree, mean_seconds, names_a_path, needed_programs, shares, splits, tools, trees, with_shared,
 };
@@ -1699,7 +1699,8 @@ impl RunnerPlacement {
     judged
   }
 
-  // An ended run's artifacts removed, whatever they came to; its record goes once none is left.
+  // An ended run's artifacts removed, whatever they came to, and its record once none is left; then the
+  // repository's caches past their room.
   async fn emptied(&self, github: &Github, sent: &Sent, run: u64) {
     match cleared(github, &sent.slug, run).await {
       Ok(()) => {
@@ -1708,6 +1709,10 @@ impl RunnerPlacement {
         }
       }
       Err(why) => eprintln!("{why}"),
+    }
+
+    if let Err(why) = trimmed(github, &sent.slug).await {
+      eprintln!("{why}");
     }
   }
 

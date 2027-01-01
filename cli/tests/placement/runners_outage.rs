@@ -275,3 +275,11 @@ fn a_refusal_replaces_the_rest_of_a_late_run_and_is_told() {
   assert!(rests[0].until > ms_from_now(Duration::from_secs(500)));
   assert_eq!(events(root), "runners-resting\n".repeat(2));
 }
+
+#[test]
+fn a_refused_cache_removal_changes_nothing_of_the_run() {
+  let stand = stand(Ways::Ends(0));
+
+  assert_eq!(stand.run(|| stand.told()), (Some(0), 0));
+  assert_eq!(stand.hub.caches_kept.load(Ordering::SeqCst), 1);
+}

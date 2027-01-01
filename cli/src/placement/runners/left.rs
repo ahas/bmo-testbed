@@ -168,3 +168,26 @@ pub(super) async fn cleared(github: &Github, slug: &Slug, run: u64) -> Result<()
 
   stayed
 }
+
+// What every dependency cache's key starts with.
+const CACHE_PREFIX: &str = "runner-";
+
+// The repository's dependency caches past its share of GitHub's room removed, the most recently used kept; the
+// newest stays whatever its size.
+pub async fn trimmed(github: &Github, slug: &Slug) -> Result<(), Fault> {
+  let branch = format!("refs/heads/{BENCH_BRANCH}");
+  let most = RUNNERS.send.cache_gigabytes * 1_000_000_000;
+  let caches = github.caches(slug, BENCH_BRANCH, CACHE_PREFIX).await?;
+  let ours = caches.iter().filter(|one| one.branch == branch && one.key.starts_with(CACHE_PREFIX));
+  let mut held = 0;
+
+  for (at, cache) in ours.enumerate() {
+    held += cache.size_in_bytes;
+
+    if at > 0 && held > most {
+      github.remove_cache(slug, cache.id).await?;
+    }
+  }
+
+  Ok(())
+}

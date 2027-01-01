@@ -165,6 +165,23 @@ pub struct Artifact {
   pub name: String,
 }
 
+#[derive(Deserialize)]
+struct Caches {
+  actions_caches: Vec<DependencyCache>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct DependencyCache {
+  pub id: u64,
+  #[serde(rename = "ref")]
+  pub branch: String,
+  pub key: String,
+  pub size_in_bytes: u64,
+}
+
+// The most entries GitHub lists on one page.
+const PAGE: usize = 100;
+
 // The last answer to a path and its tag, answered again while GitHub says it stands.
 type Seen = HashMap<String, (String, Vec<u8>)>;
 
@@ -364,6 +381,44 @@ impl Github {
 
   pub async fn remove_artifact(&self, slug: &Slug, artifact: u64) -> Result<(), Fault> {
     let path = format!("/repos/{slug}/actions/artifacts/{artifact}");
+
+    succeeded(self.sent(Method::DELETE, &path, None).await?).map(|_| ())
+  }
+
+  /// The caches of `branch` whose key starts with `prefix`, the most recently used first.
+  pub async fn caches(
+    &self,
+    slug: &Slug,
+    branch: &str,
+    prefix: &str,
+  ) -> Result<Vec<DependencyCache>, Fault> {
+    let mut found = Vec::new();
+
+    for page in 1.. {
+      let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("ref", &format!("refs/heads/{branch}"))
+        .append_pair("key", prefix)
+        .append_pair("sort", "last_accessed_at")
+        .append_pair("direction", "desc")
+        .append_pair("per_page", &PAGE.to_string())
+        .append_pair("page", &page.to_string())
+        .finish();
+      let path = format!("/repos/{slug}/actions/caches?{query}");
+      let listed: Caches = self.read(&path).await?;
+      let more = listed.actions_caches.len() == PAGE;
+
+      found.extend(listed.actions_caches);
+
+      if !more {
+        break;
+      }
+    }
+
+    Ok(found)
+  }
+
+  pub async fn remove_cache(&self, slug: &Slug, cache: u64) -> Result<(), Fault> {
+    let path = format!("/repos/{slug}/actions/caches/{cache}");
 
     succeeded(self.sent(Method::DELETE, &path, None).await?).map(|_| ())
   }

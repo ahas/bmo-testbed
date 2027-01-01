@@ -166,7 +166,8 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
 - One job of a plan on a GitHub Actions runner, run by the workflow a plan is pushed with. Hidden from the
   usage list: nothing on a person's machine runs it.
 - **The plan** is JSON: `testbed` (`commit`, `release`), `repositories` (each `url`, `commit` and `at`, a
-  folder under `~/bench`), `main` (the `at` the commands run in), `cache_key`, `tools` (`rust`, `bun`),
+  folder under `~/bench`), `main` (the `at` the commands run in), `cache` (the
+  family of the dependency cache's keys), `tools` (`rust`, `bun`),
   `programs` and `jobs` (each `command`, and optionally `share` and `dir`), optionally `holds`, true where the
   first job brings the list `runner-holds` makes, and optionally `keep`, release tags a build of the testbed's
   binary leaves standing.
@@ -242,6 +243,22 @@ bmo-testbed runner-holds --index <file> --packages <file>
 - Prints as JSON `programs`, the names of the executables its `PATH` finds; `commands`, those the command index
   lists; and `packages`, the lines of the package file.
 - Exits 0; 2 where the index or the package file does not read.
+
+### `runner-cache`
+
+```
+bmo-testbed runner-cache --plan <file> --restored <key>
+```
+
+- Run by the workflow after `runner`, on the runner. Hidden from the usage list.
+- Cuts the Cargo build directory, but for `checkouts/` and `compile-cache/`, to the finished registry units, each
+  with every unit it was built from, of the crates named by a `Cargo.lock` the plan's `main` repository tracks or
+  holds at its top, and removes everything else there and every downloaded `.crate` file no such lock names. Past
+  `cached_units_gigabytes` of the testbed's policy the oldest built units go, with those built from them.
+- Prints `key=<key>`, the plan's `cache` and a hash of the units left, or `key=` where none is left, where that is
+  the key `--restored` names, the run id after it aside, or where units went for the size both now and from the
+  cache restored.
+- Exits 0; 2 where `GITHUB_ACTIONS` is not `true`, removing nothing, or the plan or the locks do not read.
 
 ### `step`
 
@@ -2263,7 +2280,13 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   machine; a result that does not come back whole, or
   of other commits, share or testbed, runs the run again from its beginning without the runners. The
   artifacts of a run that has ended are removed once read, whatever they came to, and a cancelled job uploads
-  none. Each push is recorded under the data root's `testbed/runners-pushed/`, held by its run's process until
+  none. **The dependency cache** holds Cargo's registry and git databases and the built registry units, nothing of
+  the repository's own. Its key is the Rust version and the locks' outside packages, which make its family, a hash
+  of the units held and the run; a run restores the newest of its family, else the newest of its Rust. A job saves
+  one only where its command ran to its end, its restore did not fail, it holds units the restored one did not, and
+  no job has saved to the family since it restored. Once a run has ended, the sender removes the repository's
+  `runner-` caches of the bench branch past `cache_gigabytes`, the least recently used first, the newest staying;
+  a removal that fails is said in a line and changes nothing of the run. Each push is recorded under the data root's `testbed/runners-pushed/`, held by its run's process until
   its artifacts are gone; `prune --placed` sees to the records no process holds, removing an ended run's
   artifacts, cancelling a run still going for the next prune to clear, and dropping a record a day old. After GitHub
   refused (403, 429) or was not reached or a push failed, the runners

@@ -9,7 +9,7 @@ use axum::extract::Path;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
-use bmo_testbed_cli::placement::runners::{Fault, Github, Slug};
+use bmo_testbed_cli::placement::runners::{Fault, Github, Slug, trimmed};
 use serde_json::{Value, json};
 use zip::write::SimpleFileOptions;
 
@@ -183,4 +183,39 @@ async fn a_job_s_log_is_read_from_another_address_that_gets_no_token() {
   let slug = Slug::of(PUBLIC).unwrap();
 
   assert_eq!(github(&api).job_log(&slug, 5).await, Ok("said there\n".to_owned()));
+}
+
+#[tokio::test]
+async fn only_the_least_used_runner_caches_past_the_repository_s_room_are_removed() {
+  let cache = |id: u64, branch: &str, key: &str, gigabytes: u64| {
+    json!({"id": id, "ref": format!("refs/heads/{branch}"), "key": key,
+      "size_in_bytes": gigabytes * 1_000_000_000})
+  };
+  // As GitHub lists them, the most recently used first.
+  let listed = json!({"actions_caches": [
+    cache(1, "bmo-bench", "runner-a", 3),
+    cache(2, "bmo-bench", "bun-a", 9),
+    cache(3, "main", "runner-b", 9),
+    cache(4, "bmo-bench", "runner-c", 2),
+    cache(5, "bmo-bench", "runner-d", 1),
+    cache(6, "bmo-bench", "runner-e", 1),
+  ]});
+  let removed = Arc::new(std::sync::Mutex::new(Vec::new()));
+  let told = Arc::clone(&removed);
+  let api = served(
+    Router::new()
+      .route("/repos/one/open/actions/caches", get(|| async { axum::Json(listed) }))
+      .route(
+        "/repos/one/open/actions/caches/{id}",
+        delete(move |Path(id): Path<u64>| async move {
+          told.lock().unwrap().push(id);
+          StatusCode::NO_CONTENT
+        }),
+      ),
+  )
+  .await;
+
+  trimmed(&github(&api), &Slug::of(PUBLIC).unwrap()).await.unwrap();
+
+  assert_eq!(*removed.lock().unwrap(), [5, 6]);
 }

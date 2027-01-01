@@ -5,6 +5,8 @@
 bench = "bench"
 # Free disk below this, in gigabytes, leaves the runner unfit for the job.
 free_disk_gigabytes = 2
+# The most of built registry units a runner's cache holds, before compression.
+cached_units_gigabytes = 3
 disk_look_seconds = 5
 # The variables of the workflow's own job no command of a plan is handed: its tokens, and the files that
 # change the steps after it.
@@ -39,6 +41,9 @@ concurrent = 20
 after_seconds = 30
 share_seconds = 60
 most_shares = 8
+# The dependency caches a repository is left with, the most recently used first: half of what GitHub keeps for
+# one, so that the jobs running beside each other have room to save.
+cache_gigabytes = 5
 least_limit_seconds = 600
 start_seconds = 300
 # Where the order names a place after the runners, how long a run sent to them is waited for before that
@@ -153,6 +158,8 @@ rested = "the runners rest until {until}: {why}"
 lacking = "a runner lacks a program the run needs"
 lacks_needed = "a runner neither has nor can install {names}"
 unread_holds = "runner-holds: {path} does not read: {why}"
+not_a_runner = "runner-cache: runs only on a GitHub Actions runner"
+unlisted_locks = "runner-cache: the Cargo.lock files of {path} could not be listed: {why}"
 unfetched = "the tool {url} was not downloaded: {why}"
 other_hash = "the tool {url} has the SHA-256 {found}, not the {named} named"
 not_unpacked = "the tool {url} was not unpacked: {why}"

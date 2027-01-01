@@ -23,6 +23,7 @@ pub const BINARY_WORKFLOW: &str =
 pub struct RunnerNumbers {
   pub bench: String,
   pub free_disk_gigabytes: u64,
+  pub cached_units_gigabytes: u64,
   pub disk_look_seconds: u64,
   pub withheld_prefixes: Vec<String>,
   pub withheld: Vec<String>,
@@ -39,6 +40,7 @@ pub struct SendNumbers {
   /// The past run time one share is given.
   pub share_seconds: u64,
   pub most_shares: u64,
+  pub cache_gigabytes: u64,
   /// A claimed run is given up no sooner than this.
   pub least_limit_seconds: u64,
   /// A run whose jobs have not all started by now is given up.
@@ -126,6 +128,8 @@ pub struct RunnerWords {
   pub lacking: String,
   pub lacks_needed: String,
   pub unread_holds: String,
+  pub not_a_runner: String,
+  pub unlisted_locks: String,
   pub unfetched: String,
   pub other_hash: String,
   pub not_unpacked: String,
