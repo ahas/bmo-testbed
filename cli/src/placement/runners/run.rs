@@ -1355,11 +1355,12 @@ impl RunnerPlacement {
   // runners rest unless another run has started since.
   fn late(&self, sent_ms: i64, told: &Told<'_>) {
     let jobs = told.jobs.borrow().clone();
-    let why = jobs.over_line(self.start_limit, &RUNNERS.words.slow_start);
+    let words = &RUNNERS.words;
+    let why = jobs.over_line(self.start_limit, &words.slow_start, &words.preparing_late);
     let rested = !jobs.late_only() && rest_late(&self.data_root, &self.hook, sent_ms, &why);
 
     if !rested && !told.quiet {
-      eprintln!("{}", fill_marks(&RUNNERS.words.held, &[("why", &why)]));
+      eprintln!("{}", fill_marks(&words.held, &[("why", &why)]));
     }
 
     told.late.set(true);

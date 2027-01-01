@@ -89,14 +89,14 @@ impl JobStands {
   }
 
   /// The line saying why a run not at its command after `limit` is given up on: the jobs no runner has taken
-  /// in `unstarted`'s words, else those still preparing.
-  pub(super) fn over_line(&self, limit: Duration, unstarted: &str) -> String {
+  /// in `unstarted`'s words, else those still preparing in `preparing`'s.
+  pub(super) fn over_line(&self, limit: Duration, unstarted: &str, preparing: &str) -> String {
     let seconds = limit.as_secs().to_string();
 
     if self.unstarted == 0 && !self.preparing.is_empty() {
       let jobs = self.late_ones();
 
-      return fill_marks(&RUNNERS.words.preparing_over, &[("jobs", &jobs), ("seconds", &seconds)]);
+      return fill_marks(preparing, &[("jobs", &jobs), ("seconds", &seconds)]);
     }
 
     let (count, total) = (self.unstarted.to_string(), self.total.to_string());
@@ -120,7 +120,9 @@ impl RunnerPlacement {
     let limit = if late { self.preparing } else { self.lead };
 
     if elapsed >= limit {
-      return Awaiting::Over(jobs.over_line(limit, &RUNNERS.words.lead_over));
+      let words = &RUNNERS.words;
+
+      return Awaiting::Over(jobs.over_line(limit, &words.lead_over, &words.preparing_over));
     }
 
     Awaiting::On((late && !jobs.preparing.is_empty() && elapsed >= self.lead).then(|| {

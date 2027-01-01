@@ -152,6 +152,7 @@ pub struct RunnerWords {
   pub lead_over: String,
   pub unsent_over: String,
   pub preparing_waited: String,
+  pub preparing_late: String,
   pub preparing_over: String,
   pub failed_early: String,
   pub unnamed_step: String,

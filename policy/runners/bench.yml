@@ -96,6 +96,7 @@ jobs:
 
           bounded() {
             get 25 "$@" && return
+            echo "::warning::apt-get $1 failed or passed 25 seconds (exit $?); once more without the Azure mirror"
             sudo sed -i '/azure/d' /etc/apt/apt-mirrors.txt
             get 60 "$@"
           }
