@@ -32,8 +32,8 @@ binary = "bun-linux-x64-baseline/bun"
 # The public keys, base64, an artifact's signatures are checked against: `public_key` is the one signing now,
 # `accepted_keys` the others accepted. An unsigned artifact is deployed only where the machine's environment
 # allows it.
-public_key = "sKkyNoVdkaheSIAKG4sJyuaZTkVjx6pT/y4WMplr4Ys="
-accepted_keys = []
+public_key = "oeAhXXum/K/w3qa+to8mzp+UH9acC7LasxPqfby6myo="
+accepted_keys = ["sKkyNoVdkaheSIAKG4sJyuaZTkVjx6pT/y4WMplr4Ys="]
 # The variable that allows an unsigned artifact on this machine, set to 1.
 allow_unsigned = "BMO_ALLOW_UNSIGNED_ARTIFACTS"
 
