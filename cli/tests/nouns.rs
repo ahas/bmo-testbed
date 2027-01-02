@@ -41,6 +41,8 @@ fn the_nouns_are_printed_one_a_line() {
       "deploy backups",
       "deploy history",
       "deploy cancel",
+      "deploy sources",
+      "deploy follow",
       "backup snapshot",
       "backup media",
       "backup drill",

@@ -240,8 +240,13 @@ fn a_build_reads_its_dep_info_into_each_sources_files_and_the_manifests_above_th
 
   write(&built.join("app.d"), &dep_info);
 
-  let read =
-    sources_read(&dir.path().join("service"), &store, &[tree.clone()], &built, &["app".to_owned()]);
+  let read = sources_read(
+    &dir.path().join("service"),
+    &store,
+    std::slice::from_ref(&tree),
+    &built,
+    &["app".to_owned()],
+  );
 
   assert_eq!(read[0].path, PathBuf::from("../lib"));
   assert_eq!(

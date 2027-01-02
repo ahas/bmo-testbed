@@ -1521,35 +1521,45 @@ impl MachinePlacement {
       return Ok(());
     }
 
-    // Every binary over one connection.
-    let ssh_command = shell_line(&connecting(&self.settings.ssh));
-    let fetched = tried(&self.pauses, None, RSYNC_BROKE, &self.let_go, || {
-      let mut rsync = Command::new("rsync");
+    let dep_infos: Vec<String> = binaries.iter().map(|binary| format!("{binary}.d")).collect();
 
-      rsync
-        .args(["-a", "-e", &ssh_command])
-        .args(binaries.iter().flat_map(|binary| {
-          [binary.clone(), format!("{binary}.d")]
-            .map(|file| format!("{}:{built}/{file}", self.settings.destination()))
-        }))
-        .arg(format!("{}/", into.display()));
-      output(&mut rsync, None, &self.let_go)
-    });
-
-    if succeeded(&fetched) {
-      // The dep-info names the bench's paths there; the sources are read through the build tree here.
-      for binary in binaries {
-        let file = into.join(format!("{binary}.d"));
-
-        std::fs::read_to_string(&file)
-          .and_then(|text| std::fs::write(&file, relocated(&text, Path::new(&whole), tree)))
-          .map_err(|why| unfetched(&why.to_string(), false))?;
-      }
-
-      Ok(())
-    } else {
-      Err(unfetched(&said(&fetched), broke_on(&fetched, RSYNC_BROKE)))
+    // An earlier build's dep-info says nothing of this one's files.
+    for file in &dep_infos {
+      let _ = std::fs::remove_file(into.join(file));
     }
+
+    // Every binary over one connection, then their dep-info, which a binary may have none of.
+    let ssh_command = shell_line(&connecting(&self.settings.ssh));
+    let read_back = |files: &[String], options: &[&str]| {
+      let fetched = tried(&self.pauses, None, RSYNC_BROKE, &self.let_go, || {
+        let mut rsync = Command::new("rsync");
+
+        rsync
+          .args(["-a", "-e", &ssh_command])
+          .args(options)
+          .args(files.iter().map(|file| format!("{}:{built}/{file}", self.settings.destination())))
+          .arg(format!("{}/", into.display()));
+        output(&mut rsync, None, &self.let_go)
+      });
+
+      if succeeded(&fetched) {
+        Ok(())
+      } else {
+        Err(unfetched(&said(&fetched), broke_on(&fetched, RSYNC_BROKE)))
+      }
+    };
+
+    read_back(binaries, &[])?;
+    read_back(&dep_infos, &["--ignore-missing-args"])?;
+
+    // The dep-info names the bench's paths there; the sources are read through the build tree here.
+    for file in dep_infos.iter().map(|file| into.join(file)).filter(|file| file.exists()) {
+      std::fs::read_to_string(&file)
+        .and_then(|text| std::fs::write(&file, relocated(&text, Path::new(&whole), tree)))
+        .map_err(|why| unfetched(&why.to_string(), false))?;
+    }
+
+    Ok(())
   }
 
   /// A run placed on the machine: its testbed brought to the live release, the bench made ready at the
