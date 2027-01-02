@@ -44,6 +44,8 @@ shell, and never by hand.
   That is no reason to pass `urgent`, which is about a repository's hold.
 - When no waiting repository is held by a goal, or a person says to deploy all of them, put every waiting main live in
   one call with `testbed/deploy_waiting`, reading its `dry_run` first.
+- A service built from another repository's code follows that code by itself once it is live; ask for nothing.
+  `bmo-testbed deploy sources` says why one waits.
 - A deployment still waiting that must not go, its batch held after it was asked: cancel it with
   `testbed/deploy_cancel` before its gate begins.
 - A deployment that went live and must be taken back: go back to a release that still stands with

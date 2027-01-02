@@ -389,7 +389,8 @@ deployment's unit it starts one, prints its name and how to read its journal, an
                 holding it, for the English reason given
 --urgent        wait on no hold, for the English reason given; so does every deployment ahead of it
                 for its repository's turn
---by            who marks it first or urgent; the account this runs as where none is named"""
+--by            who marks it first or urgent; the account this runs as where none is named
+--follow        follow the sources: build against them and deploy only where the program differs"""
 deploy_first = """
 usage: {verb} deploy first <unit> --why <why> [--by <who>]
 
@@ -420,6 +421,23 @@ unit that is not a running deployment unit and for one already urgent.
 
 --why  why it waits on no hold, in English
 --by   who makes it urgent; the account this runs as where none is named"""
+deploy_sources = """
+usage: {verb} deploy sources [--repository <name>] [--json]
+
+Prints, for every deployed repository of the machine's registry, the commit live, what each source it was
+built from stands at and why it follows that source or does not (docs/deploy.md, 「Following a source」).
+Exits 0, and 2 where the registry does not read.
+
+--repository  one repository alone, named with or without a leading bmo-
+--json        the same as one JSON array"""
+deploy_follow = """
+usage: {verb} deploy follow [--repository <name>] [--daily]
+
+Starts the follow-ups due at the hourly run, each in a deployment unit of its own, and ends (docs/deploy.md,
+「Following a source」). Exits 0, and 2 where the registry does not read.
+
+--repository  one repository alone, named with or without a leading bmo-
+--daily       the daily follow-ups instead: only inside their window, no more at once than the policy allows"""
 deploy_cancel = """
 usage: {verb} deploy cancel <unit> --why <why> [--by <who>]
 

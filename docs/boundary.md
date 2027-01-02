@@ -1140,6 +1140,9 @@ bmo-testbed deploy cancel <unit> --why <why> [--by <who>]
 bmo-testbed deploy rollback --commit <sha> --why <why> [--urgent <why>] [--by <who>]
 bmo-testbed deploy history [--repository <name>] [--limit <n>]
 bmo-testbed deploy history set|remove [<anything>…]
+bmo-testbed deploy --follow
+bmo-testbed deploy sources [--repository <name>] [--json]
+bmo-testbed deploy follow [--repository <name>] [--daily]
 bmo-testbed deploy remove [--yes]
 bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run] [--urgent <why> [--by <who>]] [--no-settings]
 bmo-testbed deploy --artifact <file> --verify
@@ -1191,6 +1194,13 @@ bmo-testbed deploy --artifact <file> --verify
   it waits for with no bound, the deployment from the release onward, with no fetch, gate or build. It exits 0 where the release went live, 1 where it failed or was rolled back, and 2 where
   it refuses the artifact, with nothing changed. With `--verify` it checks the artifact's digest, signature and
   floor alone and changes nothing: it exits 0 where they hold and 2, saying why, where they do not.
+- `deploy --follow` follows the checkout's sources (`docs/deploy.md`, 「Following a source」): it deploys only
+  where the program built from them differs. It exits 0 where it went live or nothing had to, 1 where it failed,
+  and 2 where it is refused. `deploy sources` prints, for every deployed repository of the registry, its live
+  commit, its main head, each source with the commit built from, its main head, its live commit and the files
+  changed, and the verdict; `--json` gives the same as an array. `deploy follow` starts the due hourly
+  follow-ups, with `--daily` the daily ones inside their window, each in a unit of its own, and prints a line
+  for each. All exit 2 where the registry does not read.
 - `deploy urgent` makes a deployment that waits, on a hold or for its turn, wait on no hold, by its unit, with
   every one ahead of it for its repository's turn. It prints one line naming the unit, who and why, and exits
   0. It refuses with 2 a harness's shell, a name that is no deployment unit, a unit that is not running and one
@@ -1513,6 +1523,8 @@ verb's own name, and each noun takes what that verb takes.
 | `deploy backups` | the words `backups` takes | `backups` |
 | `deploy history` | the words `deploy history` takes | `deploy history` |
 | `deploy cancel` | the words `deploy cancel` takes | `deploy cancel` |
+| `deploy sources` | the words `deploy sources` takes | `deploy sources` |
+| `deploy follow` | the words `deploy follow` takes | `deploy follow` |
 | `backup snapshot` | nothing | `backup snapshot` |
 | `backup media` | nothing | `backup media` |
 | `backup drill` | the words `backup drill` takes | `backup drill` |
@@ -1695,7 +1707,7 @@ keep (`docs/deploy.md`, 「The unit links」).
 
   | Event | `detail` |
   |---|---|
-  | `deployed` | `commit`, `message` (the reason, the commit's subject where none was given), `previous`, `flaky` (tests with `test` and `unit`), `warnings` (lines), `rollback` (with `by` and `why` where the deployment was `deploy rollback`'s, else null), `urgent` (with `by` and `why` where it was urgent, else null) |
+  | `deployed` | `commit`, `message` (the reason, the commit's subject where none was given), `previous`, `flaky` (tests with `test` and `unit`), `warnings` (lines), `rollback` (with `by` and `why` where the deployment was `deploy rollback`'s, else null), `urgent` (with `by` and `why` where it was urgent, else null); a follow-up sends none |
   | `deploy-failed` | `commit`, `stage`, `reason`, `rolled_back` (boolean), `journal` |
   | `deploy-rolled-back` | `failed_commit`, `back_to`, `reason`, `answers` (boolean), `journal` |
   | `backup-upload-failed` | `backups`, each with `name`, `step` and `said` |

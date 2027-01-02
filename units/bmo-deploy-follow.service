@@ -1,0 +1,15 @@
+[Unit]
+Description=Follow-ups due at the hourly run: services built from another repository's code
+# docs/deploy.md, 「Following a source」. Every service whose deployed source has changed files live is built again, and deployed only where its program differs.
+# Each follow-up runs in a deployment unit of its own, so this unit only starts them and ends.
+
+[Service]
+Type=oneshot
+# docs/deploy.md, 「The slices」.
+Slice=bmo-upkeep.slice
+# The deploy tree, whose binary it runs.
+WorkingDirectory=%h/.local/share/bmo-testbed/deploy
+ExecStart=%h/.local/share/bmo-testbed/deploy/bin/bmo-testbed deploy follow
+Environment=PATH=%h/.local/bin:%h/.bun/bin:%h/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# The machine's own environment, the event hook among it, where the file exists.
+EnvironmentFile=-%h/.local/share/bmo/data/env/testbed.env

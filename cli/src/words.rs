@@ -1226,6 +1226,8 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Words, clap::Err
         .mut_subcommand("first", |word| word.override_help(usage(&said.deploy_first)))
         .mut_subcommand("urgent", |word| word.override_help(usage(&said.deploy_urgent)))
         .mut_subcommand("cancel", |word| word.override_help(usage(&said.deploy_cancel)))
+        .mut_subcommand("sources", |word| word.override_help(usage(&said.deploy_sources)))
+        .mut_subcommand("follow", |word| word.override_help(usage(&said.deploy_follow)))
         .mut_subcommand("history", |word| word.override_help(usage(&said.deploy_history)))
     })
     .mut_subcommand("backups", |verb| verb.override_help(usage(&said.backups)))

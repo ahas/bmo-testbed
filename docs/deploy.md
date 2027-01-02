@@ -798,6 +798,46 @@ flowchart TD
 - **A run that is no deployment's is not tried there again:** it passes on down the order, to the next
   machine that takes it or here (`docs/boundary.md`, 「The placed machine」).
 
+## Following a source
+
+A **source** is another repository whose files a service's release is built from, read by a path. A deployment
+that follows a source is a **follow-up**. Sources are read off what the build reads and what each repository
+declares; no repository or service is named in code or policy.
+
+- **Every release records its sources** in `bin/built-sources.json`: the machine that built it, and for each
+  source the commit built, the files Cargo's dep-info names there with every manifest above them, and the
+  newest commit found to build the same program. A binary with no dep-info leaves every file read.
+- **The judgement** compares the files read between that commit and the source's main head:
+
+  | Verdict | When |
+  |---|---|
+  | nothing waits | no file read changed |
+  | waits for the source | the source is deployed and a changed file is not in its live commit |
+  | waits for an ordinary deployment | the service's main brings more than a followed `Cargo.lock` |
+  | stopped | a follow-up failed or was rolled back and the files have not changed since |
+  | follows at the next hourly run | a changed source is deployed and its change is live |
+  | waits for the daily run | every changed source is a library with no deployment, or the release has no record |
+
+- **When a follow-up goes out.** `bmo-deploy-follow.timer` starts the hourly ones. The daily ones start inside a
+  night window `policy/deploy.toml` sets, no more at once than it allows, the longest waiting first, one per
+  service a window; what does not fit waits for the next night. A service with both kinds of change goes with the
+  first that is due. `deploy --follow` in a checkout starts one at once.
+- **A deployment somebody asked for goes first.** A follow-up stands in the deployment line behind every other
+  ticket, no call attaches to it or leaves it a commit, and it gives up where a deployment of its repository is
+  asked for while it waits.
+- **A follow-up builds first and deploys only a changed program.** It builds the head against the sources with the
+  live release's version on the machine that built that release. Where every binary is byte for byte the live
+  one, the record takes the new commits and nothing else happens: no gate, backup, restart, deployment or
+  notice. Build steps are not run for the comparison.
+- **A changed program is deployed by a commit of its own:** an empty commit over the head naming each source
+  commit in a `Built-From` trailer, pushed without force through the repository's merge line, and only while the
+  main branch still stands on the head. A head that is itself new, as a followed lock's, is deployed as it stands.
+  The deployment keeps every check and hold of a deployment; its gate runs the whole suite, since the
+  repository's own files are the same.
+- **Nobody is told a follow-up went live;** the deploy history and `deploy sources` show it. A failure is told as
+  any failed deployment, once: `deploy-follow.json` under the deploy root keeps the source commits it failed on,
+  and nothing is tried again until a file read changes.
+
 ## The hosted deploy tool
 
 - **A session the verb refuses puts a commit live through the tool host.** A harness's session carries
@@ -930,7 +970,9 @@ flowchart TD
   carries (「The deployment line」), does not wait, and is passed over with a line saying so. Nor does a head
   that differs from the live commit in the root `Cargo.lock` alone with no locked registry or git package
   moved, a lock that only followed what the repository builds against (`docs/checks.md`, 「The consumer
-  check」): it goes live with the next change. A repository the
+  check」): it goes live with the next change. Where the head is live or only its lock followed, the sources
+  are judged (「Following a source」): a due follow-up reads `waits:` with why, an hourly one started through
+  `deploy follow` and not waited for, a daily one only said. A repository the
   registry lists under one name in more than one
   checkout is passed over, said as `testbed/deploy` refuses it. A repository with no live release is
   never put live by it: adding a service to the machine is `install --add`, the owner's alone.
@@ -947,7 +989,7 @@ flowchart TD
 - **What it answers:** a line for each repository of the registry, in name order: `live:` with the
   commit where it went live, `unchanged:` with what `testbed/deploy` answers where nothing was laid down,
   `not live:` with what `testbed/deploy` answers where it did not, `waits:`
-  with the live commit and the head on a dry run, `nothing waits` where its head is live or only its lock followed, and the reason
+  with the live commit and the head on a dry run or the verdict of its sources, `nothing waits` where its head is live or only its lock followed, and the reason
   where it was passed over. The answer is an error where any deployment it started or followed did not go
   live; a dry run, a repository passed over and a call where nothing waits make it none.
 - **What it refuses,** before anything starts: arguments that are not its shape or an empty `why`, and a

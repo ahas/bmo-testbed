@@ -20,6 +20,8 @@ pub const NOUNS: [&str; 25] = [
   "deploy backups",
   "deploy history",
   "deploy cancel",
+  "deploy sources",
+  "deploy follow",
   "backup snapshot",
   "backup media",
   "backup drill",

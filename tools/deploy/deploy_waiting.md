@@ -2,7 +2,14 @@
 
 Put every repository's waiting main branch live in one call. A repository waits where its main branch's head is
 not the commit live on this machine; one that differs from it in the root `Cargo.lock` alone, with no locked
-registry or git package moved, does not wait and goes live with the next change. Only a session that may use `testbed/deploy` may call it, and the same rules
+registry or git package moved, does not wait and goes live with the next change, unless its sources changed.
+
+A repository built from another repository's code also waits where files its release was built from changed
+there. Its line says why: it follows at the next hourly run, and this call starts that follow-up without waiting
+for it; it waits for the daily run at the time named; it waits for a source that is not live yet; or its last
+follow-up failed and the sources have not changed since. A follow-up deploys only where the program differs, and
+tells nobody when it goes live. `testbed/deploy_history` shows it; `bmo-testbed deploy sources` shows what each
+service was built from, and `bmo-testbed deploy --follow` in a checkout starts one at once. Only a session that may use `testbed/deploy` may call it, and the same rules
 hold: never through the shell, and only commits you may put live.
 
 ## The call

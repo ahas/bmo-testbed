@@ -3,12 +3,13 @@
 //! one call, each through `testbed/deploy`'s own start; every deployment started first, then each followed to
 //! its end.
 
-use bmo_testbed_core::cargo_lock::moved_externals;
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::policy::deploy_tool::DEPLOY_TOOL;
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_deploy::deployment::DeployPlaces;
 use bmo_testbed_deploy::going_back::held_from;
+use bmo_testbed_deploy::sources::{Class, Heads, Verdict, follows_only, judge};
 use bmo_testbed_deploy::tree::read_deploy_record;
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use serde::Deserialize;
@@ -51,22 +52,47 @@ fn carries(repo: &Repository, ground: &Ground, later: &str, earlier: &str) -> bo
     .is_ok_and(|ran| ran.status.success())
 }
 
-// Whether the root lock is all that differs between the two commits and no locked package from a registry or a
-// git source moved: a lock that only followed what the repository builds against. Anything unread says no.
-fn only_lock_followed(repo: &Repository, ground: &Ground, live: &str, head: &str) -> bool {
-  let said = |args: &[&str]| {
-    let ran = ground.command("git").args(args).current_dir(&repo.root).output().ok()?;
+// What the sources of a repository whose own head brings nothing ask, and where a follow-up is due at the next
+// hourly run, the verb's word on starting it, which is not waited for; none where no source changed.
+fn follows(repo: &Repository, places: &DeployPlaces, ground: &Ground, dry_run: bool) -> Option<String> {
+  let said = &DEPLOY_TOOL.lines;
+  let name = repo.name();
+  let data = ground.data_root();
+  let judged = judge(repo, places, &ground.env, Some(&data), &mut Heads::new());
+  let (line, words) = match &judged {
+    Ok(Some(judged)) => match judged.verdict {
+      Verdict::Nothing | Verdict::Ordinary => return None,
+      Verdict::Due(class) => {
+        let started = (class == Class::Hourly && !dry_run).then(|| started_follow(repo, ground));
+        let words = std::iter::once(judged.reason()).chain(started).collect::<Vec<_>>().join("; ");
 
-    ran.status.success().then(|| String::from_utf8_lossy(&ran.stdout).into_owned())
+        (&said.waiting_follow, words)
+      }
+      _ => (&said.waiting_source, judged.reason()),
+    },
+    Ok(None) => return None,
+    Err(why) => (&said.waiting_source, why.clone()),
   };
-  let lock = |commit: &str| said(&["show", &format!("{commit}:Cargo.lock")]);
 
-  said(&["diff", "--name-only", "--no-renames", live, head])
-    .is_some_and(|files| files.trim() == "Cargo.lock")
-    && lock(live)
-      .zip(lock(head))
-      .and_then(|(before, after)| moved_externals(&before, &after))
-      .is_some_and(|moved| moved.is_empty())
+  Some(fill_marks(line, &[("repository", &name), ("said", &words)]))
+}
+
+// What `deploy follow` says of starting the repository's follow-up.
+fn started_follow(repo: &Repository, ground: &Ground) -> String {
+  let ran = ground
+    .command(&ground.testbed)
+    .args(["deploy", "follow", "--repository", &repo.name()])
+    .current_dir(&repo.root)
+    .output();
+
+  match ran {
+    Ok(ran) => {
+      let out = [ran.stdout, ran.stderr].concat();
+
+      String::from_utf8_lossy(&out).trim().replace('\n', " ")
+    }
+    Err(why) => why.to_string(),
+  }
 }
 
 // Where the repository of the name stands, read from the one checkout the registry names for it.
@@ -96,7 +122,9 @@ fn stands(name: &str, ground: &Ground, dry_run: bool) -> Stands {
   };
 
   if head == live || carries(&repo, ground, &live, &head) {
-    return Stands::Said(fill_marks(&said.waiting_none, &[("repository", &repository), ("head", &head)]));
+    return Stands::Said(follows(&repo, &places, ground, dry_run).unwrap_or_else(|| {
+      fill_marks(&said.waiting_none, &[("repository", &repository), ("head", &head)])
+    }));
   }
 
   let carried = |later: &str, earlier: &str| carries(&repo, ground, later, earlier);
@@ -108,11 +136,10 @@ fn stands(name: &str, ground: &Ground, dry_run: bool) -> Stands {
     ));
   }
 
-  if only_lock_followed(&repo, ground, &live, &head) {
-    return Stands::Said(fill_marks(
-      &said.waiting_lock,
-      &[("repository", &repository), ("live", &live), ("head", &head)],
-    ));
+  if follows_only(&repo.root, &live, &head) {
+    return Stands::Said(follows(&repo, &places, ground, dry_run).unwrap_or_else(|| {
+      fill_marks(&said.waiting_lock, &[("repository", &repository), ("live", &live), ("head", &head)])
+    }));
   }
 
   if dry_run {

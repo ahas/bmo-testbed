@@ -295,19 +295,23 @@ pub struct Judgement {
 }
 
 impl Judgement {
-  /// The line saying the verdict, a daily follow-up with the time of its run.
+  /// The line saying the verdict of a repository.
   pub fn said(&self, repository: &str) -> String {
+    fill_marks(&DEPLOY.follow.of, &[("repository", repository), ("said", &self.reason())])
+  }
+
+  /// The verdict in words, a daily follow-up with the time of its run.
+  pub fn reason(&self) -> String {
     let said = &DEPLOY.follow;
-    let line = match &self.verdict {
+
+    match &self.verdict {
       Verdict::Nothing => said.nothing.clone(),
       Verdict::WaitsSource(names) => fill_marks(&said.waits_source, &[("sources", &names.join(", "))]),
       Verdict::Ordinary => said.ordinary.clone(),
       Verdict::Stopped => said.stopped.clone(),
       Verdict::Due(Class::Hourly) => said.due_hourly.clone(),
       Verdict::Due(Class::Daily) => fill_marks(&said.due_daily, &[("at", &said.daily_at)]),
-    };
-
-    fill_marks(&said.of, &[("repository", repository), ("said", &line)])
+    }
   }
 
   /// The source heads it was judged against, by name.

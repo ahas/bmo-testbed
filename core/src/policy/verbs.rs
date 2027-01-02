@@ -48,6 +48,8 @@ pub struct UsageWords {
   pub deploy_first: String,
   pub deploy_urgent: String,
   pub deploy_cancel: String,
+  pub deploy_sources: String,
+  pub deploy_follow: String,
   pub remove: String,
   pub deploy_history: String,
   pub backups: String,
