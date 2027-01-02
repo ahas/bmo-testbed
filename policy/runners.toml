@@ -63,9 +63,10 @@ binary_seconds = 2700
 release_look_seconds = 60
 # A push's record older than this is dropped; its artifacts are kept no longer there.
 record_seconds = 86400
-# The longest one tool's archive is downloaded for, and how old the list of what a runner holds may grow
-# before a run is asked for a new one.
-tool_seconds = 600
+# The longest one try at a tool's archive takes, and the tries made, each from where the last one stopped.
+tool_seconds = 15
+tool_tries = 3
+# How old the list of what a runner holds may grow before a run is asked for a new one.
 holds_seconds = 86400
 cancel_looks = 6
 # The most characters of a runner's reason a rest and its line carry; the log keeps it whole.
@@ -164,6 +165,11 @@ unread_holds = "runner-holds: {path} does not read: {why}"
 not_a_runner = "runner-cache: runs only on a GitHub Actions runner"
 unlisted_locks = "runner-cache: the Cargo.lock files of {path} could not be listed: {why}"
 unfetched = "the tool {url} was not downloaded: {why}"
+tool_kept = "the tool {url} is the one kept here"
+tool_fetching = "the tool {url} is being downloaded"
+tool_fetched = "the tool {url} was downloaded in {seconds} s, {bytes} bytes"
+tool_again = "the tool {url}: try {try} stopped at {seconds} s with {bytes} bytes ({why}); trying again"
+tool_overdue = "not whole within {seconds} seconds"
 other_hash = "the tool {url} has the SHA-256 {found}, not the {named} named"
 not_unpacked = "the tool {url} was not unpacked: {why}"
 not_inside = "the tool {url} holds no file {path}"

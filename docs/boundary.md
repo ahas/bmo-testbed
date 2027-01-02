@@ -182,7 +182,10 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   `unfound_libraries` and `refused`.
 - Before the job, the workflow takes the compile cache's release archive, checked by its hash, lists what the
   runner holds where the plan asks (`runner-holds`, into `<folder>/holds.json`) and sets up what the
-  repository names (`runner-tools`). Where a program of the plan, a `[test] packages` name or `libpq-dev` is
+  repository names (`runner-tools`). The archives of those tools are restored from a GitHub cache first, by
+  the key `runner-tools --key` says, else the newest of the tools' caches, and the first job saves them right
+  after they are set up where that key was not restored. A restore or save that fails or passes a minute
+  fails nothing. Where a program of the plan, a `[test] packages` name or `libpq-dev` is
   still lacking, it installs the packages `runner-packages` names and `libpq-dev`; else it asks no package
   mirror. Each fetch from a mirror is bounded in time and, failing, made once more without the runner
   provider's own. A list that could not be made fails nothing; an install that could not be made fails the job.
@@ -228,7 +231,7 @@ bmo-testbed runner-packages --plan <file> --index <file> --declaration <file>
 ### `runner-tools`
 
 ```
-bmo-testbed runner-tools --plan <file> --declaration <file>
+bmo-testbed runner-tools --plan <file> --declaration <file> [--key]
 ```
 
 - Run by the workflow before `runner`, on the runner. Hidden from the usage list.
@@ -237,8 +240,18 @@ bmo-testbed runner-tools --plan <file> --declaration <file>
   one, unpacks it with the system's `tar` under the data root and links each of its programs into
   `~/.local/bin`; then adds the `[test] rust_targets` with `rustup target add`, to the workflow's default
   toolchain. Where neither the declaration nor the plan asks for any, nothing is asked of the network.
-- Exits 0; 1 with one line where a download, a hash, an unpacking, a named path, a link or a target failed; 2
-  where the plan or the declaration does not read.
+- **Each archive is kept** as downloaded under the data root's `testbed/runner-tools/archives/`, named by its
+  SHA-256. One standing there with that hash is used without asking the network; one of another hash is
+  removed and downloaded again. Once every tool is set up, what no tool of the run names is removed.
+- **A download is bounded:** the archives are downloaded beside each other, each in three tries of 15
+  seconds at most, each try over a connection of its own and going on from what the last one received where
+  the server answers the range. A 4xx other than 408 and 429 is not tried again.
+- **Standard error says** each archive used as kept, each download's start, each try that stopped with its
+  seconds, bytes and reason, and the seconds and bytes of each download that ended.
+- **`--key`** downloads nothing and prints one line, `key=tools-` and a hash of the SHA-256s of the tools it
+  would set up, whatever their order, or `key=` where there is none.
+- Exits 0; 1 where a download, a hash, an unpacking, a named path, a link or a target failed, the last line of
+  standard error saying which; 2 where the plan or the declaration does not read.
 
 ### `runner-holds`
 

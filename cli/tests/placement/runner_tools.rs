@@ -1,10 +1,11 @@
 //! A runner's own setup from a repository's declaration (docs/boundary.md, 「`runner-tools`」), and the list it
 //! makes of what it holds.
 
-use std::path::Path;
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::routing::get;
@@ -16,8 +17,12 @@ use crate::stand::{Ran, install, ran, testbed};
 
 // An archive holding `kit/one`, served to whoever asks, each request counted.
 fn served(dir: &Path) -> (String, String, Arc<AtomicUsize>) {
+  served_holding(dir, "echo ran one")
+}
+
+fn served_holding(dir: &Path, script: &str) -> (String, String, Arc<AtomicUsize>) {
   std::fs::create_dir_all(dir.join("made/kit")).unwrap();
-  install("#!/bin/sh\necho ran one\n", &dir.join("made/kit/one"));
+  install(&format!("#!/bin/sh\n{script}\n"), &dir.join("made/kit/one"));
 
   let archive = dir.join("kit.tar.gz");
   let made = Command::new("tar")
@@ -56,6 +61,10 @@ fn served(dir: &Path) -> (String, String, Arc<AtomicUsize>) {
 
 // `runner-tools` in `dir` as the home, its `rustup` a stand-in writing down what it was asked.
 fn set_up(dir: &Path, declaration: Option<&str>) -> Ran {
+  asked_of(dir, declaration, &[])
+}
+
+fn asked_of(dir: &Path, declaration: Option<&str>, more: &[&str]) -> Ran {
   let plan = Plan {
     testbed: PlanTestbed {
       commit: "0".repeat(40),
@@ -86,6 +95,7 @@ fn set_up(dir: &Path, declaration: Option<&str>) -> Ran {
 
   let path = format!("{}:{}", dir.join("stand").display(), std::env::var("PATH").unwrap());
   let words = ["runner-tools", "--plan", "plan.json", "--declaration", "testbed.toml"];
+  let words = [&words[..], more].concat();
 
   ran(testbed(dir, &dir.join("data"), &words).env("HOME", dir).env("PATH", path))
 }
@@ -138,6 +148,148 @@ fn a_repository_naming_no_tool_asks_nothing() {
   assert!(!dir.path().join("rustup-asked").exists());
   // Nor is a tool of the policy taken that no program of the plan names.
   assert!(!dir.path().join(".local/bin").exists());
+}
+
+// The next runner: the home as a new one has it, with only the kept archives carried over.
+fn next_runner(dir: &Path) {
+  std::fs::remove_dir_all(dir.join(".local/bin")).unwrap();
+}
+
+fn archive(dir: &Path, sha256: &str) -> PathBuf {
+  dir.join("data/testbed/runner-tools/archives").join(sha256)
+}
+
+#[test]
+fn a_kept_archive_is_used_unasked_while_it_has_the_named_hash() {
+  let dir = tempfile::tempdir().unwrap();
+  let (url, sha256, asked) = served(dir.path());
+  let declaration = declaring(&url, &sha256, "kit/one");
+
+  for (damaged, requests) in [(false, 1), (false, 1), (true, 2)] {
+    if damaged {
+      std::fs::write(archive(dir.path(), &sha256), "cut short").unwrap();
+    }
+
+    let done = set_up(dir.path(), Some(&declaration));
+
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert_eq!(asked.load(Ordering::SeqCst), requests, "{}", done.err);
+    assert!(dir.path().join(".local/bin/stand-one").is_file());
+    next_runner(dir.path());
+  }
+}
+
+#[test]
+fn a_changed_hash_downloads_the_new_archive_and_drops_the_old_one() {
+  let dir = tempfile::tempdir().unwrap();
+  let (url, old, _) = served(&dir.path().join("old"));
+  let done = set_up(dir.path(), Some(&declaring(&url, &old, "kit/one")));
+
+  assert_eq!(done.code, 0, "{}", done.err);
+  next_runner(dir.path());
+  let (url, new, asked) = served_holding(&dir.path().join("new"), "echo ran two");
+  let done = set_up(dir.path(), Some(&declaring(&url, &new, "kit/one")));
+
+  assert_eq!(done.code, 0, "{}", done.err);
+  assert_eq!(asked.load(Ordering::SeqCst), 1);
+  assert!(archive(dir.path(), &new).is_file());
+  assert!(!archive(dir.path(), &old).exists());
+}
+
+// A server that closes each of its first `cuts` answers halfway through what was asked of it, and the
+// ranges it was asked for.
+fn cutting(dir: &Path, cuts: usize) -> (String, String, Arc<Mutex<Vec<Option<usize>>>>) {
+  let (_, sha256, _) = served(dir);
+  let bytes = std::fs::read(dir.join("kit.tar.gz")).unwrap();
+  let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+  let url = format!("http://{}/kit.tar.gz", listener.local_addr().unwrap());
+  let ranges = Arc::new(Mutex::new(Vec::new()));
+  let asked = Arc::clone(&ranges);
+
+  std::thread::spawn(move || {
+    for mut stream in listener.incoming().flatten() {
+      let mut head = Vec::new();
+
+      for line in BufReader::new(&stream).lines().map_while(Result::ok) {
+        if line.is_empty() {
+          break;
+        }
+
+        head.push(line.to_ascii_lowercase());
+      }
+
+      let from = head
+        .iter()
+        .find_map(|line| line.strip_prefix("range: bytes=")?.strip_suffix('-')?.parse::<usize>().ok());
+      let mut asked = asked.lock().unwrap();
+      let rest = &bytes[from.unwrap_or(0)..];
+      let status = from.map_or_else(
+        || "200 OK".to_owned(),
+        |from| {
+          format!("206 Partial Content\r\nContent-Range: bytes {from}-{}/{}", bytes.len() - 1, bytes.len())
+        },
+      );
+      let sent = if asked.len() < cuts { &rest[..rest.len() / 2] } else { rest };
+
+      asked.push(from);
+      let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        rest.len()
+      );
+      let _ = stream.write_all(sent);
+    }
+  });
+
+  (url, sha256, ranges)
+}
+
+#[test]
+fn a_download_cut_off_goes_on_from_what_it_received() {
+  let dir = tempfile::tempdir().unwrap();
+  let (url, sha256, ranges) = cutting(dir.path(), 1);
+  let done = set_up(dir.path(), Some(&declaring(&url, &sha256, "kit/one")));
+  let whole = std::fs::metadata(dir.path().join("kit.tar.gz")).unwrap().len() as usize;
+
+  assert_eq!(done.code, 0, "{}", done.err);
+  assert_eq!(*ranges.lock().unwrap(), [None, Some(whole / 2)], "{}", done.err);
+}
+
+#[test]
+fn a_download_always_cut_off_is_given_up_after_three_tries() {
+  let dir = tempfile::tempdir().unwrap();
+  let (url, sha256, ranges) = cutting(dir.path(), usize::MAX);
+  let done = set_up(dir.path(), Some(&declaring(&url, &sha256, "kit/one")));
+
+  assert_eq!(done.code, 1, "{}", done.err);
+  assert_eq!(ranges.lock().unwrap().len(), 3, "{}", done.err);
+  // The sender reads the last line as the reason.
+  assert!(done.err.lines().last().unwrap().contains(&url), "{}", done.err);
+}
+
+#[test]
+fn the_key_follows_the_tools_hashes_and_not_their_order() {
+  let dir = tempfile::tempdir().unwrap();
+  let tool = |name: &str, sha256: &str| {
+    format!(
+      "[[test.tool]]\nurl = \"https://example.org/{name}\"\nsha256 = \"{}\"\n\
+       programs = {{ {name} = \"{name}\" }}\n",
+      sha256.repeat(32)
+    )
+  };
+  let key = |tools: &[String]| {
+    let declaration = format!("testbed = 0\n[test]\n{}", tools.concat());
+    let done = asked_of(dir.path(), Some(&declaration), &["--key"]);
+
+    assert_eq!(done.code, 0, "{}", done.err);
+    done.out
+  };
+  let first = key(&[tool("one", "0a"), tool("two", "0b")]);
+
+  assert!(first.starts_with("key=tools-"), "{first}");
+  assert_eq!(first, key(&[tool("two", "0b"), tool("one", "0a")]));
+  assert_ne!(first, key(&[tool("one", "0a"), tool("two", "0c")]));
+  assert_eq!(key(&[]), "key=\n");
 }
 
 #[test]

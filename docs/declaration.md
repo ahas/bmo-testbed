@@ -51,7 +51,8 @@
 
 One table for each release archive. A run on GitHub Actions' runners downloads it, unpacks it only where its
 hash is the one named, and links each program into `~/.local/bin` (`docs/boundary.md`, 「`runner-tools`」). A
-program named here needs no entry in `programs`.
+program named here needs no entry in `programs`. The archive one runner downloaded is what the next ones
+use, until its hash here changes.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|

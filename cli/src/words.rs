@@ -462,6 +462,9 @@ pub struct RunnerPackagesArgs {
 
 #[derive(Debug, Args)]
 pub struct RunnerToolsArgs {
+  /// Only says the key the tools' archives are kept by, downloading nothing.
+  #[arg(long)]
+  pub key: bool,
   /// The plan the pushed commit holds.
   #[arg(long, value_name = "PATH")]
   pub plan: PathBuf,

@@ -531,10 +531,11 @@ The distribution packages giving the programs of a plan the PATH finds none of, 
 distribution's command index, and then those the declaration names. Exits 2 where the plan, the index or
 the declaration does not read."""
 runner_tools = """
-usage: {verb} runner-tools --plan <file> --declaration <file>
+usage: {verb} runner-tools --plan <file> --declaration <file> [--key]
 
-Downloads each release archive the declaration names, unpacks it only where its SHA-256 is the named one,
-links its programs into ~/.local/bin and adds the Rust targets it names. Exits 0, 1 where one of these
+Downloads each release archive the declaration names that is not kept here, unpacks it only where its
+SHA-256 is the named one, links its programs into ~/.local/bin and adds the Rust targets it names. With
+--key it only prints `key=` and the key the archives are kept by. Exits 0, 1 where one of these
 failed, 2 where the plan or the declaration does not read."""
 runner_holds = """
 usage: {verb} runner-holds --index <file> --packages <file>
