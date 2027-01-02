@@ -49,7 +49,8 @@ bmo-testbed install --unhold <repository> [<places>] [--dry-run]
   for later」).
 - **`--status`** changes nothing: it prints, for every repository of the install the data root holds, whether its
   checkout stands and the commit its deployment record names, `ok` where it stands and is live or deploys nothing,
-  `failed` otherwise, and then every port the install chose, one `port:<name>` line each.
+  `failed` otherwise, a live release that owes a step after its health, which the line names, or never passed its
+  health among them, and then every port the install chose, one `port:<name>` line each.
 - **`--set`** stores one input's value, read whole from standard input with one last line ending taken off, where
   the declaration of the input says (「Inputs」), found among the declarations of every repository the index holds a
   checkout of, and prints one line naming where it went. The value is never an argument, so it stands in no
@@ -142,8 +143,9 @@ bmo-testbed install --unhold <repository> [<places>] [--dry-run]
    runs is put off until that file stands (「Values」).
 10. **`console-features`:** the console features file written from the preset and the repositories installed
     (「The console features」).
-11. **For each repository in order, `deploy:<repository>`** and then each of its **`after:<repository>:<id>`**:
-    the first release put live (「Deploying」), then its after-steps (「After-steps」). Before each deployment the
+11. **For each repository, `deploy:<repository>`** and then each of its **`after:<repository>:<id>`**:
+    the first release put live (「Deploying」), then its after-steps (「After-steps」), in rounds that start in the
+    order the repositories stand (「Putting the repositories live」). Before each try the
     settings put off are written where their files now stand, and the repository whose settings changed after it
     went live is restarted by its declared `restart` command.
 12. **`verify:<repository>`:** each installed repository's declared health asked once, and its declared
@@ -178,8 +180,19 @@ bmo-testbed install --unhold <repository> [<places>] [--dry-run]
   commit, which carries its outcome and the reason it ended on, so the install's line says what stopped the run
   before any journal is opened. Where the record names no such run, the line says only that the record names
   another commit or none.
-- **The repositories deploy one at a time, in the order the preset lists them,** so one whose deploy steps call
-  another's command finds it live.
+- **The repositories deploy one at a time,** in the rounds the next section states.
+
+## Putting the repositories live
+
+- **The install and the upgrade put repositories live in rounds,** so none needs an order written down for what it
+  waits for of another. A round tries each repository left, in the order they stand; one that fails is passed over.
+- **One is tried again only once another went live or an owed step was done since its last try,** and the run ends
+  the rounds where nothing of that happened. Each one left is then `failed` once, with its last reason.
+- **A release from an artifact may be live and still owe steps after its health** (`docs/artifacts.md`, 「What a
+  deployment still owes」). Each repository's owed steps are run again whenever another moves, an
+  `owed:<repository>` line saying those done and, at the end, those still owed as `failed`.
+- **A live release that never passed its health is not live already:** it is deployed again.
+- **Two repositories that each wait for the other before their flip** stay failed: rounds give neither the other.
 
 ## Upgrading: `upgrade`
 
@@ -189,10 +202,14 @@ bmo-testbed upgrade [--nightly] [--index <dir>] [--data-root <dir>] [--prefix <d
 
 - **`upgrade` moves the install the data root holds to a newer state of the set,** every repository at once: it
   brings each checkout of the install to the one target, then puts each installed repository's commit live through
-  the deployment, one after the other in the install's order. `bmo upgrade` reaches it. It installs nothing new: a
+  the deployment, in rounds (「Putting the repositories live」). `bmo upgrade` reaches it. It installs nothing new: a
   repository the install does not hold stays out, and one more is `install --add`'s.
-- **A repository added but not live yet,** one whose install waits for its values, is left to that install: the
-  upgrade says so and goes on.
+- **A repository of the install that never went live is taken in** where every program it requires stands and every
+  input it requires is given: it goes through the install's stages from its declaration to its settings, then its
+  first release and its after-steps, within the same rounds. Until its after-steps pass it is kept under the data
+  root's `install/after-owed.json`, so a later upgrade runs them again. A live repository with an after-step whose
+  `done` check fails, one an install stopped at, is taken in the same way.
+- **One lacking a value or a program is left to the install that adds it:** the upgrade says so and goes on.
 - **A repository the install holds is left as it stands:** its checkout is not moved and its live release is not
   deployed over, and its `checkout:<repository>` line says it is held (「Holding a repository」).
 - **An install from an artifact channel moves to the channel's newest,** with `--from <channel>`, or with none where
@@ -215,14 +232,13 @@ bmo-testbed upgrade [--nightly] [--index <dir>] [--data-root <dir>] [--prefix <d
 - **Every absent settings file is written before the first deployment** (「A settings file that is absent」), from
   every moved repository's declarations at once, with the new tokens and ports of them all, so a repository
   deployed early reads what a later one declares. A value found nowhere deploys nothing. A file of a held
-  repository or of one not live yet is left alone. A file waiting for a `{{file.…}}` is tried again after each
+  repository or of one left not live is left alone; one taken in is filled with the rest. A file waiting for a `{{file.…}}` is tried again after each
   deployment. A live repository whose files were written is restarted by the command it declares, the one at
   its target already at once, and its deployments judge no settings file of their own.
 - **Each repository is deployed as a later release is,** at once: without `--no-check`'s gate, since every
   commit on a main branch and every release tag passed its suite; a repository whose live commit is the target
   already is `ok` and is not deployed again, and one that deploys nothing is `ok`. A deployment is waited for
-  until its unit ends, and one that does not go live stops the run there, its line naming the deployment's
-  journal, so no later repository goes live on a set that broke.
+  until its unit ends, and the line of one that does not go live names the deployment's journal.
 - **It prints as `install` does** (「What it prints」): a `target` line naming what it moves to, a
   `checkout:<repository>` line for every checkout of the install, cloned and installed alike, a `deploy:<repository>`
   line for every installed repository, and the step `done`. `--dry-run` fetches nothing and moves nothing: it reads
@@ -442,7 +458,8 @@ On an install already made, a declared `[[settings]]` file that does not stand i
   command carries none and a database client takes it for its role. Its `PATH` holds `.local/bin` under the home
   directory before the caller's, as the check of a need's program does.
 - **`done` is a command answering 0 where the step's work already stands,** asked first, so a rerun skips it.
-  A step whose `run` ends with any other code than 0 is `failed`, and the run stops there.
+  A step whose `run` ends with any other code than 0 is `failed`, and that repository's
+  later steps wait; it is tried again as 「Putting the repositories live」 states.
 
 ### Verifications
 
@@ -515,4 +532,6 @@ runs this verb unchanged:
   `upgrade` read it, and the package's guided install goes on with the preset it names; a data root that holds none
   has no install to add to.
 - **`install/ports.json`** keeps the ports chosen (「Ports」).
+- **`install/after-owed.json`** names the repositories an upgrade took in whose after-steps have not passed
+  (「Upgrading: `upgrade`」).
 - **Nothing else is kept:** whether a step is done is read from the machine each time.

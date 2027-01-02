@@ -1,40 +1,50 @@
-//! A deployment from an artifact (docs/artifacts.md, 「A deployment from an artifact」), stopped by a step before
-//! the flip so nothing reaches the service manager.
+//! A deployment from an artifact (docs/artifacts.md, 「A deployment from an artifact」). What reaches the service
+//! manager reaches a stub on the asking environment's `PATH`.
 
 use crate::stand::PATIENCE;
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
 use base64::Engine;
 use bmo_testbed_core::declaration::Repository;
+use bmo_testbed_core::owed::Owed;
 use bmo_testbed_core::policy::artifacts::{ARTIFACTS, Signing};
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::turn::Env;
-use bmo_testbed_deploy::artifact_deploy::{ArtifactAsk, checked, deploy_artifact, manifest_of};
+use bmo_testbed_deploy::artifact_deploy::{
+  ArtifactAsk, checked, deploy_artifact, deploy_owed, manifest_of,
+};
 use bmo_testbed_deploy::deployment::DeployPlaces;
 use bmo_testbed_deploy::line::{DeployTicket, FirstMark, RootTurn, standing, urgent_left, waiting_tickets};
 use bmo_testbed_deploy::release::release_dir;
+use bmo_testbed_deploy::tree::{DeployRecord, read_deploy_record};
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
-fn packed(dir: &Path) -> std::path::PathBuf {
+// A release of `sample` packed beside its manifest: `declared` after the deploy root and data root, and `files`.
+fn release(dir: &Path, commit: &str, declared: &str, files: &[(&str, &str)]) -> PathBuf {
   let source = dir.join("source");
+  let _ = std::fs::remove_dir_all(&source);
 
-  std::fs::create_dir_all(&source).unwrap();
+  std::fs::create_dir_all(source.join("deploy")).unwrap();
   std::fs::write(
     source.join("testbed.toml"),
     format!(
-      "testbed = 0\nname = \"sample\"\n\n[deploy]\nroot = \"{}\"\ndata_root = \"{}\"\n\n\
-       [[deploy.step]]\nid = \"stop\"\ncommand = \"exit 7\"\nphase = \"before-flip\"\n",
+      "testbed = 0\nname = \"sample\"\n\n[deploy]\nroot = \"{}\"\ndata_root = \"{}\"\n{declared}",
       dir.join("live").display(),
       dir.join("data").display(),
     ),
   )
   .unwrap();
+
+  for (name, text) in files {
+    std::fs::write(source.join(name), text).unwrap();
+  }
 
   let archive = dir.join("sample.tar.zst");
   let packed = std::process::Command::new("tar")
@@ -53,7 +63,7 @@ fn packed(dir: &Path) -> std::path::PathBuf {
   let manifest = serde_json::json!({
     "name": "sample",
     "version": "1.0.0",
-    "commit": COMMIT,
+    "commit": commit,
     "sha256": digest,
     "signature": "",
     "glibc": "2.17",
@@ -61,6 +71,141 @@ fn packed(dir: &Path) -> std::path::PathBuf {
 
   std::fs::write(manifest_of(&archive), manifest.to_string()).unwrap();
   archive
+}
+
+fn packed(dir: &Path) -> PathBuf {
+  release(
+    dir,
+    COMMIT,
+    "\n[[deploy.step]]\nid = \"stop\"\ncommand = \"exit 7\"\nphase = \"before-flip\"\n",
+    &[],
+  )
+}
+
+// A machine of a temporary directory's own, whose service manager is a stub writing what it is asked.
+struct Machine {
+  dir: tempfile::TempDir,
+  env: Env,
+}
+
+impl Machine {
+  fn new() -> Self {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let asked = dir.path().join("systemctl.log");
+
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("systemctl"), format!("#!/bin/sh\necho \"$*\" >> {}\n", asked.display()))
+      .unwrap();
+    std::fs::set_permissions(bin.join("systemctl"), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let env = Env::from([
+      ("HOME".to_owned(), dir.path().join("home").to_string_lossy().into_owned()),
+      ("XDG_CONFIG_HOME".to_owned(), dir.path().join("config").to_string_lossy().into_owned()),
+      ("PATH".to_owned(), format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())),
+      (ARTIFACTS.signing.allow_unsigned.clone(), "1".to_owned()),
+    ]);
+
+    Self { dir, env }
+  }
+
+  fn put(&self, archive: &Path, owed: bool) -> Result<String, String> {
+    let ask = ArtifactAsk {
+      archive: archive.to_path_buf(),
+      message: None,
+      dry_run: false,
+      urgent: None,
+      checkouts: Vec::new(),
+      hold_pace: None,
+      root_poll: Some(Duration::from_millis(5)),
+      line: self.dir.path().join("data/locks/deploy-line.lock"),
+      restart: None,
+      settings: None,
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+
+    if owed {
+      runtime.block_on(deploy_owed(&ask, &self.env, &|_| {}))
+    } else {
+      runtime.block_on(deploy_artifact(&ask, &self.env, &|_| {}))
+    }
+  }
+
+  fn record(&self) -> DeployRecord {
+    read_deploy_record(&self.dir.path().join("live/deployed.json")).unwrap()
+  }
+
+  fn owed(&self, commit: &str) -> Option<Owed> {
+    Owed::standing(&self.dir.path().join("live"), commit)
+  }
+}
+
+const NEXT: &str = "fedcba9876543210fedcba9876543210fedcba98";
+
+#[test]
+fn a_step_after_the_health_that_fails_stays_owed_on_the_live_release_until_it_succeeds() {
+  let machine = Machine::new();
+  let dir = machine.dir.path();
+  let there = dir.join("there");
+  let declared = format!(
+    "\n[[deploy.step]]\nid = \"first\"\ncommand = \"true\"\nphase = \"after-health\"\n\
+     \n[[deploy.step]]\nid = \"tell\"\ncommand = \"echo not yet; test -f {}\"\nphase = \"after-health\"\n\
+     \n[[deploy.step]]\nid = \"last\"\ncommand = \"true\"\nphase = \"after-health\"\n",
+    there.display()
+  );
+  let archive = release(dir, COMMIT, &declared, &[]);
+  let line = machine.put(&archive, false).unwrap();
+
+  assert!(line.contains("tell") && line.contains("not yet") && line.contains("--owed"), "{line}");
+  assert_eq!(machine.record().commit, COMMIT);
+  assert_eq!(machine.record().owed, ["tell", "last"]);
+  assert_eq!(
+    machine.owed(COMMIT).map(|owed| (owed.healthy, owed.steps)),
+    Some((true, machine.record().owed))
+  );
+  assert!(machine.put(&archive, true).is_err());
+
+  std::fs::write(there, "").unwrap();
+  machine.put(&archive, true).unwrap();
+  assert_eq!(machine.owed(COMMIT), None);
+  assert!(machine.record().owed.is_empty());
+}
+
+#[test]
+fn a_release_that_fails_its_health_goes_back_to_the_release_record_and_units_before_it() {
+  let machine = Machine::new();
+  let dir = machine.dir.path();
+  let declared = "health = \"test ! -f broken\"\nhealth_wait_seconds = 1\n";
+  let unit = (
+    "deploy/sample.service",
+    "[Service]\nExecStart=/bin/true\n\n[Install]\nX-BMO-Deploy=restart\n",
+  );
+  let first = release(dir, COMMIT, declared, &[unit]);
+
+  machine.put(&first, false).unwrap();
+
+  let before = machine.record();
+  let second = release(dir, NEXT, declared, &[unit, ("broken", "")]);
+
+  assert!(machine.put(&second, false).is_err());
+  assert_eq!(machine.record(), before);
+  assert_eq!(machine.owed(COMMIT), None);
+  assert!(!dir.join("live/deploy/broken").exists());
+
+  // Restarted onto the first release, onto the second, and onto the first again.
+  let asked = std::fs::read_to_string(dir.join("systemctl.log")).unwrap();
+
+  assert_eq!(asked.matches("restart sample.service").count(), 3, "{asked}");
+}
+
+#[test]
+fn a_first_release_that_fails_its_health_stays_unproven() {
+  let machine = Machine::new();
+  let archive = release(machine.dir.path(), COMMIT, "health = \"false\"\nhealth_wait_seconds = 1\n", &[]);
+
+  assert!(machine.put(&archive, false).is_err());
+  assert_eq!(machine.owed(COMMIT).map(|owed| owed.healthy), Some(false));
+  assert!(machine.put(&archive, true).is_err());
 }
 
 #[test]

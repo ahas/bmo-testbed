@@ -46,9 +46,9 @@ usage: {verb} upgrade [--nightly] [--index <dir>] [--data-root <dir>] [--prefix 
 
 Moves the install the data root holds to a newer state of the set (docs/install.md, 「Upgrading: `upgrade`」):
 every checkout of the install fetched and moved forward to the newest release tag, or with --nightly to the head of
-its main branch, never over changes or a diverged branch; then every installed repository deployed in the install's
-order, at once, and the run stopped at the first that does not go live. Each step prints one JSON line, as
-install does. Run it outside the services it restarts: by a person, or an agent in a terminal of its own.
+its main branch, never over changes or a diverged branch; then every installed repository deployed, at once, in
+rounds that start in the install's order: one that does not go live is tried again once another has, and what stays
+is said at the end. Each step prints one JSON line, as install does. Run it outside the services it restarts: by a person, or an agent in a terminal of its own.
 
 --nightly    the head of every main branch, the day's nightly, over the newest release tag
 --index      the index checkout; BMO_INDEX, else the checkout the verb runs in, where neither is given
@@ -182,6 +182,10 @@ deploy_no_record = "no deployment record names it"
 deploy_other_record = "the record names {live}"
 deploy_ended = "its deployment ended {outcome}: {said}"
 deploy_ended_only = "its deployment ended {outcome}"
+owed_paid = "{name} ran the steps it still owed: {steps}"
+owed_left = "{name} is live, but the steps {steps} are still owed: {said}"
+status_owed = ", steps still owed: {steps}"
+status_unproven = ", its health never passed"
 restart_done = "{name} restarted, since {file} changed after its first release"
 restart_failed = "{name} did not restart after {file} changed: {said}"
 restart_none = "{file} changed after {name}'s first release, and {name} declares no restart"

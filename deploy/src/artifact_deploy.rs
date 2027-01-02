@@ -9,10 +9,12 @@ use std::time::Duration;
 
 use base64::Engine;
 use bmo_testbed_client::{DeploymentHold, DeploymentUrgent};
-use bmo_testbed_core::declaration::{Phase, Repository};
+use bmo_testbed_core::declaration::{Deploy, Phase, Repository};
+use bmo_testbed_core::owed::{OWED_FILE, Owed};
 use bmo_testbed_core::policy::artifacts::{ARTIFACTS, Signing};
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::fill_marks;
+use bmo_testbed_core::queue::HeldLock;
 use bmo_testbed_core::turn::Env;
 use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest, Sha256};
@@ -220,12 +222,26 @@ fn step_path(release: &Path, env: &Env) -> String {
   paths.join(":")
 }
 
-fn systemctl(args: &[&str]) -> bool {
-  ran(Command::new("systemctl").arg("--user").args(args)).0 == 0
+// The service manager as the caller's `PATH` finds it.
+fn systemctl(env: &Env, args: &[&str]) -> bool {
+  let mut command = Command::new("systemctl");
+
+  if let Some(path) = env.get("PATH") {
+    command.env("PATH", path);
+  }
+
+  ran(command.arg("--user").args(args)).0 == 0
 }
 
-/// The release the artifact holds put live, as docs/artifacts.md states; the line saying it is live, or why not.
-pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -> Result<String, String> {
+// An artifact checked and placed: what it holds and where its repository's release stands.
+struct Opened {
+  name: String,
+  version: String,
+  commit: String,
+  places: DeployPlaces,
+}
+
+fn opened(ask: &ArtifactAsk, env: &Env) -> Result<Opened, String> {
   let words = &ARTIFACTS.said;
   let manifest = checked(&ask.archive, &ARTIFACTS.signing, env)?;
   let field = |name: &str| manifest[name].as_str().unwrap_or_default().to_owned();
@@ -264,6 +280,317 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
     let shown = places.deploy_root.to_string_lossy().into_owned();
     return Err(said(&DEPLOY.run.root_held, &[("root", &shown), ("holder", &holder), ("name", &name)]));
   }
+
+  Ok(Opened {
+    name,
+    version,
+    commit,
+    places,
+  })
+}
+
+// The deploy root's turn, an urgent asker's mark laid ahead of it.
+fn root_turn(ask: &ArtifactAsk, opened: &Opened, teller: &Saying<'_>) -> Option<HeldLock> {
+  let root = RootTurn {
+    poll: ask.root_poll,
+    ..RootTurn::under(&opened.places.deploy_root)
+  };
+  // No commit, so no other deployment lays this release down in its place.
+  let ticket = DeployTicket {
+    root: Some(opened.places.deploy_root.to_string_lossy().into_owned()),
+    commit: None,
+    ..DeployTicket::asked(&opened.name, &opened.commit, None)
+  };
+
+  if let Some(mark) = &ask.urgent
+    && let Err(why) = mark_urgent_ahead(&ask.line, &root.lock, None, mark)
+  {
+    teller.warn(fill_marks(&DEPLOY.hold.urgent_unwritten, &[("unit", &opened.name), ("why", &why)]));
+  }
+
+  root.take(&ticket, &|line| teller.say(line))
+}
+
+// A step's command run from `cwd` with the release's runtimes first on its `PATH`.
+fn run_step(id: &str, command: &str, cwd: &Path, path: &str) -> Result<(), String> {
+  let (code, out) = ran(Command::new("sh").arg("-c").arg(command).current_dir(cwd).env("PATH", path));
+
+  if code == 0 {
+    Ok(())
+  } else {
+    Err(said(
+      &ARTIFACTS.said.step_failed,
+      &[("id", id), ("code", &code.to_string()), ("said", &out)],
+    ))
+  }
+}
+
+// The units a release marks, as its deploy tree holds them.
+struct Units {
+  timers: Vec<String>,
+  started: Vec<String>,
+  declared: Vec<String>,
+}
+
+impl Units {
+  fn of(release: &Path, deploy: &Deploy, deploy_dir: &Path) -> Self {
+    let files = unit_files(&files_under(release), deploy.units.as_deref());
+    let read = |path: &str| std::fs::read_to_string(deploy_dir.join(path)).unwrap_or_default();
+    let marked = |suffix: &str, mark: UnitMark| marked_units(&files, &read, suffix, mark);
+    let bots = marked(".service", UnitMark::Bot);
+    let restarted = marked(".service", UnitMark::Restart);
+    let bound = marked(".service", UnitMark::Binary);
+    let timers = marked(".timer", UnitMark::Timer);
+    let linked_only: Vec<String> = [".service", ".slice"]
+      .into_iter()
+      .flat_map(|suffix| marked(suffix, UnitMark::Link))
+      .collect();
+    let declared = restarted
+      .iter()
+      .chain(&bound)
+      .chain(&timers)
+      .cloned()
+      .chain(timers.iter().map(|timer| timer_service(timer)))
+      .chain(linked_only)
+      .chain(bots.iter().cloned())
+      .collect();
+    let started = restarted.iter().chain(&bound).chain(&bots).map(|path| base_name(path)).collect();
+
+    Self {
+      timers: timers.iter().map(|path| base_name(path)).collect(),
+      started,
+      declared,
+    }
+  }
+
+  // The units linked among the user units, those the release no longer carries taken away, and each started as
+  // its mark says.
+  fn put(&self, places: &DeployPlaces, env: &Env, say: &dyn Fn(&str)) -> Result<(), String> {
+    let words = &ARTIFACTS.said;
+
+    std::fs::create_dir_all(&places.unit_dir).map_err(|why| why.to_string())?;
+    set_aside_plain_units(&places.unit_dir, &self.declared);
+
+    let installed: Vec<String> = std::fs::read_dir(&places.unit_dir)
+      .map(|entries| {
+        entries
+          .flatten()
+          .map(|entry| entry.file_name().to_string_lossy().into_owned())
+          .collect()
+      })
+      .unwrap_or_default();
+    let installs = units_to_link(&self.declared, &places.deploy_dir, &installed);
+
+    link_units(&places.unit_dir, &installs).map_err(|why| why.to_string())?;
+
+    for one in &installs {
+      say(&said(&words.unit_linked, &[("name", &one.name)]));
+    }
+
+    // A unit link into this deploy tree whose file the release no longer carries, one a person's machine leaves
+    // out, is stopped, disabled and taken away, so no link is left dangling.
+    for gone in unit_links(&places.unit_dir)
+      .into_iter()
+      .filter(|link| link.target.starts_with(&places.deploy_root) && !link.target.exists())
+    {
+      systemctl(env, &["disable", "--now", &gone.name]);
+      let _ = std::fs::remove_file(places.unit_dir.join(&gone.name));
+      say(&said(&words.unit_taken_away, &[("name", &gone.name)]));
+    }
+
+    systemctl(env, &["daemon-reload"]);
+
+    for timer in &self.timers {
+      systemctl(env, &["enable", "--now", timer]);
+    }
+
+    for unit in &self.started {
+      systemctl(env, &["enable", unit]);
+      systemctl(env, &["reset-failed", unit]);
+
+      if systemctl(env, &["restart", unit]) {
+        say(&said(&words.restarted, &[("unit", unit)]));
+      }
+    }
+
+    Ok(())
+  }
+}
+
+// What stood before the flip, which a release that fails after it goes back to.
+struct Before {
+  live: Option<PathBuf>,
+  record: Option<DeployRecord>,
+  owed: Option<Vec<u8>>,
+}
+
+impl Before {
+  fn read(places: &DeployPlaces) -> Self {
+    Self {
+      live: live_release(&places.deploy_dir),
+      record: read_deploy_record(&places.record),
+      owed: std::fs::read(places.deploy_root.join(OWED_FILE)).ok(),
+    }
+  }
+
+  fn put_owed_back(&self, places: &DeployPlaces) {
+    let path = places.deploy_root.join(OWED_FILE);
+    let _ = match &self.owed {
+      Some(bytes) => std::fs::write(path, bytes),
+      None => std::fs::remove_file(path),
+    };
+  }
+
+  // The live release flipped back to with its record, what it owed and its units. A first release has nothing to
+  // go back to and stays, owing its health.
+  fn go_back(&self, places: &DeployPlaces, env: &Env, say: &dyn Fn(&str)) {
+    let Some(live) = &self.live else { return };
+    let _ = flip(&places.deploy_dir, live);
+
+    if let Some(record) = &self.record {
+      let _ = write_deploy_record(&places.record, record);
+    }
+
+    self.put_owed_back(places);
+
+    let put = Repository::read(live).map_err(|why| format!("{why:?}")).and_then(|repository| {
+      Units::of(live, &repository.declaration.deploy, &places.deploy_dir).put(places, env, say)
+    });
+
+    if let Err(why) = put {
+      systemctl(env, &["daemon-reload"]);
+      say(&fill_marks(&DEPLOY.run.warning, &[("warning", &why)]));
+    }
+
+    say(&said(&ARTIFACTS.said.rolled_back, &[("release", &live.display().to_string())]));
+  }
+}
+
+// The live release whose steps after the health are run.
+struct Paying<'a> {
+  places: &'a DeployPlaces,
+  deploy: &'a Deploy,
+  path: String,
+  checkouts: &'a [PathBuf],
+  env: &'a Env,
+}
+
+impl Paying<'_> {
+  // Each owed step run in the declared order, dropped from what is owed once it succeeds; the first that fails
+  // stops the run, it and those after it still owed. Its id and what it said, where one failed.
+  async fn run(
+    &self,
+    owed: &mut Owed,
+    record: &mut DeployRecord,
+    teller: &Saying<'_>,
+  ) -> Option<(String, String)> {
+    let deploy_dir = &self.places.deploy_dir;
+    let run = |line: &[String]| run_quiet(line, Some(deploy_dir));
+    let now_ms = || teller.now_ms();
+    let judging = Judging {
+      run: &run,
+      now_ms: &now_ms,
+      say: teller.0,
+    };
+    let mut others = Others::new(deploy_dir, self.checkouts, self.env, &self.places.unit_dir, None);
+
+    for one in self.deploy.steps.iter().filter(|one| one.phase == Phase::AfterHealth) {
+      if !owed.steps.contains(&one.id) {
+        continue;
+      }
+
+      let named = fill_marks(&DEPLOY.run.step_named, &[("step", &one.id)]);
+      let ran = others
+        .retried(&judging, &named, async || run_step(&one.id, &one.command, deploy_dir, &self.path))
+        .await;
+
+      if let Err(failed) = ran {
+        return Some((one.id.clone(), with_waited(failed.why, failed.waited_for.as_deref())));
+      }
+
+      owed.steps.retain(|id| *id != one.id);
+      self.keep(owed, record, teller);
+    }
+
+    // A step owed that the release no longer declares is owed by nothing.
+    owed.steps.clear();
+    self.keep(owed, record, teller);
+    None
+  }
+
+  // What is owed, written to its file and to the deployment's record.
+  fn keep(&self, owed: &Owed, record: &mut DeployRecord, teller: &Saying<'_>) {
+    record.owed.clone_from(&owed.steps);
+
+    let kept = owed
+      .keep(&self.places.deploy_root)
+      .and_then(|()| write_deploy_record(&self.places.record, record));
+
+    if let Err(why) = kept {
+      teller.warn(why.to_string());
+    }
+  }
+}
+
+// The line naming the step still owed, its last lines and the words that run it again.
+fn owing(ask: &ArtifactAsk, record: &DeployRecord, id: &str, why: &str) -> String {
+  let lines: Vec<&str> = why.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+  let last = lines[lines.len().saturating_sub(ARTIFACTS.numbers.owing_lines)..].join(" / ");
+
+  said(
+    &ARTIFACTS.said.owing,
+    &[
+      ("name", &record.repository),
+      ("version", &record.version),
+      ("id", id),
+      ("steps", &record.owed.join(", ")),
+      ("said", &last),
+      ("file", &ask.archive.display().to_string()),
+    ],
+  )
+}
+
+/// The steps the live release still owes, run as a deployment runs them (docs/artifacts.md, 「What a deployment
+/// still owes」); the line saying none is owed any more, or why one still is.
+pub async fn deploy_owed(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -> Result<String, String> {
+  let words = &ARTIFACTS.said;
+  let opened = opened(ask, env)?;
+  let places = &opened.places;
+  let teller = Saying(say);
+  let _turn = root_turn(ask, &opened, &teller);
+  let named = [("name", opened.name.as_str())];
+  let Some(mut record) = read_deploy_record(&places.record) else {
+    return Ok(said(&words.owed_none, &named));
+  };
+  let Some(mut owed) = Owed::standing(&places.deploy_root, &record.commit) else {
+    return Ok(said(&words.owed_none, &named));
+  };
+
+  if !owed.healthy {
+    return Err(said(&words.owed_unproven, &named));
+  }
+
+  let repository = Repository::read(&places.deploy_dir).map_err(|why| format!("{why:?}"))?;
+  let paying = Paying {
+    places,
+    deploy: &repository.declaration.deploy,
+    path: step_path(&places.deploy_dir, env),
+    checkouts: &ask.checkouts,
+    env,
+  };
+
+  match paying.run(&mut owed, &mut record, &teller).await {
+    None => Ok(said(&words.owed_paid, &[named[0], ("version", &record.version)])),
+    Some((id, why)) => Err(owing(ask, &record, &id, &why)),
+  }
+}
+
+/// The release the artifact holds put live, as docs/artifacts.md states; the line saying it is live, or why not.
+pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -> Result<String, String> {
+  let words = &ARTIFACTS.said;
+  let opened = opened(ask, env)?;
+  let (name, version, commit) = (opened.name.clone(), opened.version.clone(), opened.commit.clone());
+  let places = &opened.places;
   let release = release_dir(&places.deploy_dir, &commit);
   let shown = release.display().to_string();
 
@@ -273,25 +600,8 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
 
   let urgent = ask.urgent.as_ref().map(urgent_of);
   let teller = Saying(say);
-  let root = RootTurn {
-    poll: ask.root_poll,
-    ..RootTurn::under(&places.deploy_root)
-  };
-  // No commit, so no other deployment lays this release down in its place.
-  let ticket = DeployTicket {
-    root: Some(places.deploy_root.to_string_lossy().into_owned()),
-    commit: None,
-    ..DeployTicket::asked(&name, &commit, None)
-  };
-
-  if let Some(mark) = &ask.urgent
-    && let Err(why) = mark_urgent_ahead(&ask.line, &root.lock, None, mark)
-  {
-    teller.warn(fill_marks(&DEPLOY.hold.urgent_unwritten, &[("unit", &name), ("why", &why)]));
-  }
-
   // Held to the end, so a rollback runs under it too.
-  let _turn = root.take(&ticket, &|line| say(line));
+  let _turn = root_turn(ask, &opened, &teller);
 
   // What is live is read before the release is laid, which may replace the live one's own folder.
   let live_installs = declaration_of(&places.deploy_dir)?;
@@ -359,16 +669,6 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
   say(&said(&words.laid, &[("name", &name), ("version", &version), ("release", &shown)]));
 
   let path = step_path(&release, env);
-  let step = |id: &str, command: &str, cwd: &Path| -> Result<(), String> {
-    let (code, out) = ran(Command::new("sh").arg("-c").arg(command).current_dir(cwd).env("PATH", &path));
-
-    if code == 0 {
-      Ok(())
-    } else {
-      Err(said(&words.step_failed, &[("id", id), ("code", &code.to_string()), ("said", &out)]))
-    }
-  };
-
   let mut holds = HoldWatch::new(&name, &ask.checkouts, env, ask.hold_pace, urgent.is_some());
 
   if let Some(urgent) = &urgent {
@@ -381,20 +681,35 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
   restarting.wait(&mut holds, &teller, &restart_ticket).await;
 
   for one in deploy.steps.iter().filter(|one| one.phase == Phase::BeforeFlip) {
-    step(&one.id, &one.command, &release)?;
+    run_step(&one.id, &one.command, &release, &path)?;
   }
 
   restarting.wait(&mut holds, &teller, &restart_ticket).await;
 
-  // The flip and the record, the live release kept to flip back to.
-  let live = live_release(&places.deploy_dir);
-  let previous = read_deploy_record(&places.record);
+  // The flip and the record, what stood before kept to go back to.
+  let before = Before::read(places);
+  let mut owed = Owed {
+    commit: commit.clone(),
+    healthy: false,
+    steps: deploy
+      .steps
+      .iter()
+      .filter(|one| one.phase == Phase::AfterHealth)
+      .map(|one| one.id.clone())
+      .collect(),
+  };
 
   std::fs::create_dir_all(&places.deploy_root).map_err(|why| why.to_string())?;
-  flip(&places.deploy_dir, &release).map_err(|why| why.to_string())?;
+  owed.keep(&places.deploy_root).map_err(|why| why.to_string())?;
+
+  if let Err(why) = flip(&places.deploy_dir, &release) {
+    before.put_owed_back(places);
+    return Err(why.to_string());
+  }
+
   say(&said(&words.flipped, &[("release", &shown)]));
 
-  let record = DeployRecord {
+  let mut record = DeployRecord {
     repository: name.clone(),
     commit: commit.clone(),
     subject: format!("{name} {version}"),
@@ -403,9 +718,14 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
     at: chrono::Utc::now().to_rfc3339(),
     backup: String::new(),
     rolled_back_from: String::new(),
+    owed: owed.steps.clone(),
+  };
+  let back = |why: String| -> String {
+    before.go_back(places, env, say);
+    why
   };
 
-  write_deploy_record(&places.record, &record).map_err(|why| why.to_string())?;
+  write_deploy_record(&places.record, &record).map_err(|why| back(why.to_string()))?;
 
   let logged = urgent.map_or_else(
     || record.subject.clone(),
@@ -422,88 +742,9 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
     .open(&places.log)
     .and_then(|mut log| std::io::Write::write_all(&mut log, line.as_bytes()));
 
-  let back = |why: String| -> String {
-    if let Some(live) = &live {
-      let _ = flip(&places.deploy_dir, live);
-
-      if let Some(previous) = &previous {
-        let _ = write_deploy_record(&places.record, previous);
-      }
-
-      systemctl(&["daemon-reload"]);
-      say(&said(&words.rolled_back, &[("release", &live.display().to_string())]));
-    }
-
-    why
-  };
-
-  // The units the release marks, linked into the user units and started as their marks say.
   let deploy_dir = &places.deploy_dir;
-  let files = unit_files(&files_under(&release), deploy.units.as_deref());
-  let read = |path: &str| std::fs::read_to_string(deploy_dir.join(path)).unwrap_or_default();
-  let marked = |suffix: &str, mark: UnitMark| marked_units(&files, &read, suffix, mark);
-  let bots = marked(".service", UnitMark::Bot);
-  let restarted = marked(".service", UnitMark::Restart);
-  let bound = marked(".service", UnitMark::Binary);
-  let timers = marked(".timer", UnitMark::Timer);
-  let linked_only: Vec<String> = [".service", ".slice"]
-    .into_iter()
-    .flat_map(|suffix| marked(suffix, UnitMark::Link))
-    .collect();
-  let declared_units: Vec<String> = restarted
-    .iter()
-    .chain(&bound)
-    .chain(&timers)
-    .cloned()
-    .chain(timers.iter().map(|timer| timer_service(timer)))
-    .chain(linked_only.iter().cloned())
-    .chain(bots.iter().cloned())
-    .collect();
 
-  std::fs::create_dir_all(&places.unit_dir).map_err(|why| why.to_string())?;
-  set_aside_plain_units(&places.unit_dir, &declared_units);
-
-  let installed: Vec<String> = std::fs::read_dir(&places.unit_dir)
-    .map(|entries| {
-      entries
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect()
-    })
-    .unwrap_or_default();
-  let installs = units_to_link(&declared_units, deploy_dir, &installed);
-
-  link_units(&places.unit_dir, &installs).map_err(|why| back(why.to_string()))?;
-
-  for one in &installs {
-    say(&said(&words.unit_linked, &[("name", &one.name)]));
-  }
-
-  // A unit link into this deploy tree whose file the release no longer carries, one a person's machine leaves out,
-  // is stopped, disabled and taken away, so no link is left dangling.
-  for gone in unit_links(&places.unit_dir)
-    .into_iter()
-    .filter(|link| link.target.starts_with(&places.deploy_root) && !link.target.exists())
-  {
-    systemctl(&["disable", "--now", &gone.name]);
-    let _ = std::fs::remove_file(places.unit_dir.join(&gone.name));
-    say(&said(&words.unit_taken_away, &[("name", &gone.name)]));
-  }
-
-  systemctl(&["daemon-reload"]);
-
-  for timer in timers.iter().map(|path| base_name(path)) {
-    systemctl(&["enable", "--now", &timer]);
-  }
-
-  for unit in restarted.iter().chain(&bound).chain(&bots).map(|path| base_name(path)) {
-    systemctl(&["enable", &unit]);
-    systemctl(&["reset-failed", &unit]);
-
-    if systemctl(&["restart", &unit]) {
-      say(&said(&words.restarted, &[("unit", &unit)]));
-    }
-  }
+  Units::of(&release, deploy, deploy_dir).put(places, env, say).map_err(back)?;
 
   // The health, then the steps after it.
   if let Some(health) = &deploy.health {
@@ -515,25 +756,21 @@ pub async fn deploy_artifact(ask: &ArtifactAsk, env: &Env, say: &dyn Fn(&str)) -
     }
   }
 
-  let run = |line: &[String]| run_quiet(line, Some(deploy_dir));
-  let now_ms = || teller.now_ms();
-  let judging = Judging {
-    run: &run,
-    now_ms: &now_ms,
-    say,
+  let paying = Paying {
+    places,
+    deploy,
+    path,
+    checkouts: &ask.checkouts,
+    env,
   };
-  let mut others = Others::new(deploy_dir, &ask.checkouts, env, &places.unit_dir, None);
 
-  for one in deploy.steps.iter().filter(|one| one.phase == Phase::AfterHealth) {
-    let named = fill_marks(&DEPLOY.run.step_named, &[("step", &one.id)]);
+  owed.healthy = true;
+  paying.keep(&owed, &mut record, &teller);
 
-    others
-      .retried(&judging, &named, async || step(&one.id, &one.command, deploy_dir))
-      .await
-      .map_err(|failed| back(with_waited(failed.why, failed.waited_for.as_deref())))?;
-  }
-
-  Ok(said(&words.live, &[("name", &name), ("version", &version)]))
+  Ok(match paying.run(&mut owed, &mut record, &teller).await {
+    None => said(&words.live, &[("name", &name), ("version", &version)]),
+    Some((id, why)) => owing(ask, &record, &id, &why),
+  })
 }
 
 // A fresh directory beside the archive to read one file of it into.

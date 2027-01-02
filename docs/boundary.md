@@ -1167,6 +1167,7 @@ bmo-testbed deploy follow [--repository <name>] [--daily]
 bmo-testbed deploy remove [--yes]
 bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run] [--urgent <why> [--by <who>]] [--no-settings]
 bmo-testbed deploy --artifact <file> --verify
+bmo-testbed deploy --artifact <file> --owed
 ```
 
 - Puts the commit live (`docs/deploy.md`). `--message` is the reason the deploy is made, written into
@@ -1213,7 +1214,11 @@ bmo-testbed deploy --artifact <file> --verify
 - `deploy --artifact` puts the release an artifact holds live, as `docs/artifacts.md` 「A deployment from an
   artifact」 states: its digest, signature and floor checked first, then, once its deploy root's turn comes, which
   it waits for with no bound, the deployment from the release onward, with no fetch, gate or build. It exits 0 where the release went live, 1 where it failed or was rolled back, and 2 where
-  it refuses the artifact, with nothing changed. With `--verify` it checks the artifact's digest, signature and
+  it refuses the artifact, with nothing changed. A release that passed its health and failed a step after it stays
+  live and exits 0, its last line naming the step still owed (`docs/artifacts.md`, 「What a deployment still
+  owes」). With `--owed` it lays nothing and runs only the steps the repository's live release still owes, under the
+  same turn of the deploy root: it exits 0 where none is owed any more, and 1 where one still is or the release
+  has not passed its health. With `--verify` it checks the artifact's digest, signature and
   floor alone and changes nothing: it exits 0 where they hold and 2, saying why, where they do not.
 - `deploy --follow` follows the checkout's sources (`docs/deploy.md`, 「Following a source」): it deploys only
   where the program built from them differs. It exits 0 where it went live or nothing had to, 1 where it failed,
@@ -1323,8 +1328,9 @@ bmo-testbed upgrade [--nightly] [--from <channel>] [--index <dir>] [--data-root 
 
 - Moves the install the data root holds to the newest release tag, or with `--nightly` to the head of each main
   branch, as `docs/install.md` 「Upgrading: `upgrade`」 states whole: every checkout of the install fetched and
-  moved forward, never over changes or a diverged branch, then every installed repository deployed in the install's
-  order, at once, without the gate, and stopping at the first that does not go live. It prints as
+  moved forward, never over changes or a diverged branch, then every installed repository deployed, at once,
+  without the gate, in rounds that start in the install's order, one that does not go live tried again once another
+  has (`docs/install.md`, 「Putting the repositories live」), those never live and ready among them. It prints as
   `install` does and exits 0 where every step is done or planned, 1 where one failed and 2 where it refuses.
   `--from` moves an install from an artifact channel to the channel's newest artifacts, an artifact whose commit
   and digest stand already left as it stands.

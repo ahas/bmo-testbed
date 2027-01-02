@@ -1,11 +1,12 @@
 //! The stages up to the programs: the preset resolved, the checkouts, their declarations and programs.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::install::INSTALL;
 
+use super::putting::{Put, Tried};
 use super::{
   ARTIFACT_MARK, Deferred, Install, Outcome, State, Unit, artifact_of, listed, manifest_beside, mark,
   quoted, said_or_code, stands, write_whole,
@@ -14,7 +15,7 @@ use crate::declaration::{InstallDeclaration, Need, Read};
 use crate::line::Status;
 use crate::machine::Machine;
 use crate::presets::{FILE as PRESETS_FILE, PresetsFile, Refused, Resolved};
-use crate::template::Source;
+use crate::template::{Source, Values};
 
 // One program or check the declarations ask for, with the declaration that says what of it, and the repositories
 // that cannot do without it.
@@ -188,7 +189,7 @@ impl Install<'_> {
       return self.finish(index, None, &[]);
     }
 
-    let mut units = self.declarations(index, presets, &resolved, &standing);
+    let mut units = self.declarations(index, presets, &resolved.units, &standing);
     let later: BTreeSet<String> = units
       .iter()
       .filter(|unit| {
@@ -267,7 +268,7 @@ impl Install<'_> {
       return self.finish(index, Some(&values), &units);
     }
 
-    let (mut deferred, owners) = self.settings(&values, &units);
+    let (deferred, owners) = self.settings(&values, &units);
 
     // 10. The console features.
     self.features(presets, &resolved);
@@ -277,42 +278,77 @@ impl Install<'_> {
     }
 
     // 11. Each repository's first release and its after-steps.
-    for at_unit in 0..units.len() {
-      deferred = self.settle(&values, &units, &owners, deferred);
+    let released = self.first_releases(index, &values, &units, &owners, deferred);
 
-      let unit = &units[at_unit];
-
-      if !self.deploy(unit) {
-        return self.finish(index, Some(&values), &units);
-      }
-
-      if !self.after(&values, index, unit) {
-        return self.finish(index, Some(&values), &units);
-      }
-    }
-
-    deferred = self.settle(&values, &units, &owners, deferred);
-
-    if !self.ask.dry_run {
-      for left in &deferred {
-        let (unit, file) = match left {
-          Deferred::Settings { unit, at } => (unit, &units[*unit].declaration.settings[*at].file),
-          Deferred::Line { unit, at } => (unit, &units[*unit].declaration.line[*at].file),
-        };
-        let shown = values.path(file).display().to_string();
-
-        self.line(
-          format!("settings:{shown}"),
-          Status::Failed,
-          mark(&said.settings_waiting, &[("file", &shown), ("waiting", &units[*unit].name)]),
-          &next.mend_and_rerun,
-        );
-      }
+    if !released {
+      return self.finish(index, Some(&values), &units);
     }
 
     // 12. The verifications.
     self.verify(&units);
     self.finish(index, Some(&values), &units)
+  }
+
+  // Every repository's first release and its after-steps, in rounds, and the files that waited on them; false
+  // where one is left, which ends the run.
+  fn first_releases(
+    &mut self,
+    index: &Path,
+    values: &Values,
+    units: &[Unit],
+    owners: &BTreeMap<PathBuf, usize>,
+    mut deferred: Vec<Deferred>,
+  ) -> bool {
+    let owing: Vec<&Unit> = units.iter().collect();
+    let rerun = INSTALL.next.mend_and_rerun.clone();
+    let released = self.put_in_rounds(units.len(), &owing, &rerun, &mut |run, at| {
+      deferred = run.settle(values, units, owners, std::mem::take(&mut deferred));
+
+      let unit = &units[at];
+      let ran = run.after_ran;
+      let ((put, done), failed) = run.keeping_back(|run| {
+        let put = run.deploy(unit);
+
+        (put, put != Put::Failed && run.after(values, index, unit))
+      });
+
+      Tried {
+        done,
+        went: put == Put::Went,
+        finished: done && run.after_ran > ran,
+        failed,
+      }
+    });
+
+    if released || self.ask.dry_run {
+      let deferred = self.settle(values, units, owners, deferred);
+
+      self.say_still_deferred(values, units, &deferred);
+    }
+
+    released || self.ask.dry_run
+  }
+
+  // The files that never found what they wait for, said.
+  pub(super) fn say_still_deferred(&mut self, values: &Values, units: &[Unit], deferred: &[Deferred]) {
+    if self.ask.dry_run {
+      return;
+    }
+
+    for left in deferred {
+      let (unit, file) = match left {
+        Deferred::Settings { unit, at } => (unit, &units[*unit].declaration.settings[*at].file),
+        Deferred::Line { unit, at } => (unit, &units[*unit].declaration.line[*at].file),
+      };
+      let shown = values.path(file).display().to_string();
+
+      self.line(
+        format!("settings:{shown}"),
+        Status::Failed,
+        mark(&INSTALL.detail.settings_waiting, &[("file", &shown), ("waiting", &units[*unit].name)]),
+        &INSTALL.next.mend_and_rerun,
+      );
+    }
   }
 
   // The install's state written, but in a dry run; false where it could not be.
@@ -431,11 +467,11 @@ impl Install<'_> {
   }
 
   // 3. The declarations.
-  fn declarations(
+  pub(super) fn declarations(
     &mut self,
     index: &Path,
     presets: &PresetsFile,
-    resolved: &Resolved,
+    names: &[String],
     standing: &BTreeSet<String>,
   ) -> Vec<Unit> {
     let said = &INSTALL.detail;
@@ -443,7 +479,7 @@ impl Install<'_> {
 
     let mut units: Vec<Unit> = Vec::new();
 
-    for name in &resolved.units {
+    for name in names {
       let checkout = Self::checkout_of(index, presets, name);
       let step = format!("declaration:{name}");
 
@@ -520,7 +556,7 @@ impl Install<'_> {
 
   // 4. The programs, each asked once. A repository of `later` whose required program stays missing is left for
   // later, and named in the answer.
-  fn programs(&mut self, index: &Path, units: &[Unit], later: &BTreeSet<String>) -> Vec<String> {
+  pub(super) fn programs(&mut self, index: &Path, units: &[Unit], later: &BTreeSet<String>) -> Vec<String> {
     let mut asked: Vec<Asked> = Vec::new();
 
     for unit in units {

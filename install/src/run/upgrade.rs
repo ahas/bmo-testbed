@@ -1,20 +1,32 @@
 //! `upgrade` (docs/install.md, 「Upgrading: `upgrade`」): every checkout of the install moved forward to one target,
 //! the newest release tag or the head of its main branch, then every installed repository deployed at its checkout's
-//! target in the install's order, the run stopping at the first that does not go live.
+//! target, in rounds that start in the install's order.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::install::INSTALL;
 use bmo_testbed_core::version::release_of_tag;
 
+use super::filling::Filling;
+use super::putting::{Put, Tried};
 use super::{Install, InstallDeclaration, Unit, mark};
 use crate::line::{Line, Status};
 use crate::machine::Ran;
-use crate::presets::{FILE as PRESETS_FILE, PresetsFile};
+use crate::presets::{FILE as PRESETS_FILE, PresetsFile, Resolved};
 
 use super::Outcome;
+
+/// What the upgrade puts live by.
+pub(super) struct Moving<'a> {
+  pub index: &'a Path,
+  pub presets: &'a PresetsFile,
+  pub resolved: &'a Resolved,
+  pub targets: &'a BTreeMap<String, String>,
+  pub rerun: &'a str,
+  pub nightly: bool,
+}
 
 /// What one checkout moves to: the commit, and the words that name it on a line.
 struct Target {
@@ -23,17 +35,6 @@ struct Target {
 }
 
 impl Unit {
-  // The commit the repository's deployment record names as live.
-  pub(super) fn live_commit(&self, ask: &super::Ask) -> Option<String> {
-    let text = std::fs::read_to_string(self.deploy_root(ask)?.join("deployed.json")).ok()?;
-
-    serde_json::from_str::<serde_json::Value>(&text)
-      .ok()?
-      .get("commit")?
-      .as_str()
-      .map(str::to_owned)
-  }
-
   // The main branch its testbed declaration names, `main` where it has none.
   fn main(&self) -> String {
     self
@@ -56,6 +57,7 @@ impl Install<'_> {
       Ok(resolved) => resolved,
       Err(why) => return Self::refusal(why, &index.join(PRESETS_FILE)),
     };
+    self.held.clone_from(&state.held);
     let rerun = mark(&said.rerun, &[("flag", if nightly { said.rerun_nightly.as_str() } else { "" })]);
 
     self.line(
@@ -93,10 +95,12 @@ impl Install<'_> {
       return self.outcome();
     }
 
+    // Those never live that have all they require fill their files with the rest and are put live among them.
+    let taken = self.ready_to_take_in(index, presets, &resolved.units);
     // 2. Every settings file the targets declare and this machine lacks, before anything is deployed.
     let filled =
       self
-        .gathered(index, presets, &resolved.units, &state, before, &rerun)
+        .gathered(index, presets, &resolved.units, &taken, before, &rerun)
         .and_then(|mut filling| {
           let found = self.fill(index, &mut filling, &rerun);
 
@@ -122,7 +126,7 @@ impl Install<'_> {
             .map(|one| one.declaration),
         };
 
-        unit.live_commit(&self.ask).as_ref() == targets.get(*name)
+        targets.get(*name).is_some_and(|target| unit.stands_at(&self.ask, target))
       })
       .cloned()
       .collect();
@@ -132,51 +136,15 @@ impl Install<'_> {
     self.restart_due(&mut filling, standing, |_| false);
 
     // 3. Every installed repository put live at its checkout's target, in the install's order.
-    let message = mark(
-      &said.message,
-      &[("target", if nightly { &said.message_nightly } else { &said.message_release })],
-    );
-    let mut count = 0usize;
-    let mut passed: Vec<String> = Vec::new();
-
-    for name in &resolved.units {
-      let checkout = Self::checkout_of(index, presets, name);
-      // A declaration this testbed cannot read, one a newer testbed wrote, stops the run rather than passing as one
-      // that deploys nothing.
-      let testbed = if checkout.join("testbed.toml").exists() {
-        match Repository::read(&checkout) {
-          Ok(repository) => Some(repository.declaration),
-          Err(why) => {
-            self.line(
-              format!("deploy:{name}"),
-              Status::Failed,
-              mark(&INSTALL.detail.testbed_unread, &[("name", name), ("why", &why.0)]),
-              &rerun,
-            );
-            break;
-          }
-        }
-      } else {
-        None
-      };
-      let unit = Unit {
-        name: name.clone(),
-        testbed,
-        checkout,
-        declaration: InstallDeclaration::default(),
-      };
-      let Some(commit) = targets.get(name) else { continue };
-
-      count += 1;
-
-      if !self.redeploy(&unit, commit, &message, &rerun) {
-        break;
-      }
-
-      passed.push(name.clone());
-      self.fill_waiting(index, &mut filling, &rerun);
-      self.restart_due(&mut filling, |name| passed.iter().any(|one| one == name), |name| !standing(name));
-    }
+    let moving = Moving {
+      index,
+      presets,
+      resolved: &resolved,
+      targets: &targets,
+      rerun: &rerun,
+      nightly,
+    };
+    let count = self.put_targets(&moving, &mut filling, &at_target, taken);
 
     // A rerun finds these files standing, so what was written is taken up now even where the run stopped short.
     self.restart_due(&mut filling, |_| true, |_| false);
@@ -481,31 +449,145 @@ impl Install<'_> {
     }
   }
 
-  // One installed repository put live at the commit; false where the run stops here.
-  fn redeploy(&mut self, unit: &Unit, commit: &str, message: &str, rerun: &str) -> bool {
+  // The repositories this machine deploys, in the install's order, each with its target. A declaration this
+  // testbed cannot read, one a newer testbed wrote, ends the list there rather than passing as one that deploys
+  // nothing.
+  fn put_list(&mut self, moving: &Moving<'_>) -> Vec<(Unit, String)> {
+    let mut units = Vec::new();
+
+    for name in &moving.resolved.units {
+      let checkout = Self::checkout_of(moving.index, moving.presets, name);
+      let testbed = if checkout.join("testbed.toml").exists() {
+        match Repository::read(&checkout) {
+          Ok(repository) => Some(repository.declaration),
+          Err(why) => {
+            self.line(
+              format!("deploy:{name}"),
+              Status::Failed,
+              mark(&INSTALL.detail.testbed_unread, &[("name", name), ("why", &why.0)]),
+              moving.rerun,
+            );
+            break;
+          }
+        }
+      } else {
+        None
+      };
+      let Some(commit) = moving.targets.get(name) else { continue };
+      let unit = Unit {
+        name: name.clone(),
+        testbed,
+        checkout,
+        declaration: InstallDeclaration::default(),
+      };
+
+      units.push((unit, commit.clone()));
+    }
+
+    units
+  }
+
+  // Every repository put live in rounds, those never live and ready for it taken in among them; how many.
+  fn put_targets(
+    &mut self,
+    moving: &Moving<'_>,
+    filling: &mut Filling,
+    at_target: &[String],
+    mut taken: BTreeSet<String>,
+  ) -> usize {
+    let standing = |name: &str| at_target.iter().any(|one| one == name);
+    let message = mark(
+      &INSTALL.upgrade.message,
+      &[(
+        "target",
+        if moving.nightly {
+          &INSTALL.upgrade.message_nightly
+        } else {
+          &INSTALL.upgrade.message_release
+        },
+      )],
+    );
+    let list = self.put_list(moving);
+    let mut intake = self.prepare_intake(moving, &taken);
+
+    // A preparation that failed deploys none of them.
+    if intake.is_none() && !self.ask.dry_run {
+      taken.clear();
+    }
+
+    let owing: Vec<&Unit> = list.iter().map(|(unit, _)| unit).collect();
+    let mut passed: Vec<String> = Vec::new();
+
+    self.put_in_rounds(list.len(), &owing, moving.rerun, &mut |run, at| {
+      let (unit, commit) = &list[at];
+      let first = taken.contains(&unit.name);
+
+      if let Some(intake) = &mut intake {
+        intake.settle(run);
+      }
+
+      let ran = run.after_ran;
+      let ((put, done), failed) = run.keeping_back(|run| {
+        let put = run.redeploy(unit, commit, &message, moving.rerun, first);
+        let done = put != Put::Failed
+          && intake.as_ref().is_none_or(|intake| intake.after(run, moving.index, &unit.name));
+
+        (put, done)
+      });
+
+      if put != Put::Failed {
+        passed.push(unit.name.clone());
+        run.fill_waiting(moving.index, filling, moving.rerun);
+        run.restart_due(filling, |name| passed.iter().any(|one| one == name), |name| !standing(name));
+      }
+
+      Tried {
+        done,
+        went: put == Put::Went,
+        finished: done && run.after_ran > ran,
+        failed,
+      }
+    });
+
+    if let Some(intake) = &mut intake {
+      intake.finish(self);
+    }
+
+    list.len()
+  }
+
+  // One installed repository put live at the commit; `first` for one never live that is taken in now.
+  fn redeploy(&mut self, unit: &Unit, commit: &str, message: &str, rerun: &str, first: bool) -> Put {
     let said = &INSTALL.upgrade;
     let step = format!("deploy:{}", unit.name);
     let at = [("name", unit.name.as_str()), ("commit", commit)];
 
     if unit.deploy_tree(&self.ask).is_none() {
       self.line(step, Status::Ok, mark(&INSTALL.detail.deploy_none, &[("name", &unit.name)]), "");
-      return true;
+      return Put::Stood;
     }
 
-    // A repository added but never live yet, one waiting for its values, is the install's to finish.
-    if !unit.deployed(&self.ask) {
+    // A repository added but never live, one lacking a value or a program, is the install's to finish.
+    if !unit.deployed(&self.ask) && !first {
       self.line(step, Status::Ok, mark(&said.not_live_yet, &[("name", &unit.name)]), "");
-      return true;
+      return Put::Stood;
     }
 
-    if unit.deployed(&self.ask) && unit.live_commit(&self.ask).as_deref() == Some(commit) {
+    if unit.stands_at(&self.ask, commit) {
       self.line(step, Status::Ok, mark(&said.deploy_live, &at), "");
-      return true;
+      return Put::Stood;
     }
 
     if self.ask.dry_run {
       self.line(step, Status::Planned, mark(&said.deploy_planned, &at), "");
-      return true;
+      return Put::Went;
+    }
+
+    if let Err(why) = self.make_data_root(unit) {
+      let detail = mark(&said.deploy_failed, &[("name", &unit.name), ("commit", commit), ("said", &why)]);
+
+      self.line(step, Status::Failed, detail, rerun);
+      return Put::Failed;
     }
 
     let (ran, deployment) = match super::artifact_of(&unit.checkout) {
@@ -513,9 +595,9 @@ impl Install<'_> {
       None => self.machine.deploy(&unit.checkout, commit, message),
     };
 
-    if ran.ok() && unit.live_commit(&self.ask).as_deref() == Some(commit) && unit.deployed(&self.ask) {
+    if ran.ok() && unit.stands_at(&self.ask, commit) {
       self.line(step, Status::Ok, mark(&said.deploy_done, &at), "");
-      return true;
+      return Put::Went;
     }
 
     let why = self.deploy_said(unit, commit, &ran, unit.live_commit(&self.ask));
@@ -528,6 +610,6 @@ impl Install<'_> {
       mark(&said.deploy_failed, &[("name", &unit.name), ("commit", commit), ("said", &why)]),
       next,
     );
-    false
+    Put::Failed
   }
 }

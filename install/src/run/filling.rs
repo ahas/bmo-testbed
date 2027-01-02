@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::policy::install::INSTALL;
 
-use super::{Install, State, Unit, mark};
+use super::{Install, Unit, mark};
 use crate::declaration::{InstallDeclaration, Read};
 use crate::line::Status;
 use crate::missing::{Coming, Judged, Reach, Site, Verdict, judge, lay};
@@ -91,15 +91,15 @@ impl Install<'_> {
     }
   }
 
-  // Every installed repository's declaration at its target: the live and moving ones filled, a held one and one not
-  // live yet only read, since their files are the person's and the install's. One that deploys nothing is filled
+  // Every installed repository's declaration at its target: the live, moving and taken-in ones filled, a held one
+  // and one left not live only read, since their files are the person's and the install's. One that deploys nothing is filled
   // against what it declared before it moved.
   pub(super) fn gathered(
     &mut self,
     index: &Path,
     presets: &PresetsFile,
     names: &[String],
-    state: &State,
+    taken: &BTreeSet<String>,
     mut before: BTreeMap<String, InstallDeclaration>,
     rerun: &str,
   ) -> Result<Filling, ()> {
@@ -120,7 +120,7 @@ impl Install<'_> {
         _ => None,
       };
 
-      if state.held.contains(name) {
+      if self.held.contains(name) {
         match live {
           Some(live) => filling.others.push(live),
           None => filling.others.extend(self.declaration_at(name, &checkout, rerun)?),
@@ -132,7 +132,7 @@ impl Install<'_> {
         continue;
       };
 
-      if tree.is_some() && !unit.deployed(&self.ask) {
+      if tree.is_some() && !unit.deployed(&self.ask) && !taken.contains(name) {
         filling.others.push(declared);
         continue;
       }

@@ -1769,9 +1769,18 @@ fn from_artifact(archive: &std::path::Path, args: &DeployFlags, env: &bmo_testbe
     Err(why) => return refused(&why.to_string()),
   };
 
-  match runtime.block_on(bmo_testbed_deploy::artifact_deploy::deploy_artifact(&ask, env, &|line| {
-    println!("{line}")
-  })) {
+  let say = |line: &str| println!("{line}");
+  let done = runtime.block_on(async {
+    use bmo_testbed_deploy::artifact_deploy::{deploy_artifact, deploy_owed};
+
+    if args.owed {
+      deploy_owed(&ask, env, &say).await
+    } else {
+      deploy_artifact(&ask, env, &say).await
+    }
+  });
+
+  match done {
     Ok(line) => {
       println!("{line}");
       0

@@ -210,6 +210,9 @@ pub struct DeployFlags {
   /// Check the artifact as a deployment of it would and change nothing.
   #[arg(long, requires = "artifact")]
   pub verify: bool,
+  /// Run only the steps the repository's live release still owes after its health.
+  #[arg(long, requires = "artifact", conflicts_with_all = ["verify", "dry_run"])]
+  pub owed: bool,
 }
 
 /// `deploy first` and `deploy urgent`: a deployment named by its unit, raised to first in the deployment line or

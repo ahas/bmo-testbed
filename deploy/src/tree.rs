@@ -45,6 +45,9 @@ pub struct DeployRecord {
   /// `deploy rollback`」): a deployment of it or of a commit it carries is refused. Empty where nothing is held.
   #[serde(default, skip_serializing_if = "String::is_empty")]
   pub rolled_back_from: String,
+  /// The steps after the health this release still owes; a release owing any is not whole.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub owed: Vec<String>,
 }
 
 /// The repository another one's deployment would take a deploy root from: the name the root's record holds, where it

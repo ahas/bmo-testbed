@@ -108,6 +108,7 @@ impl Install<'_> {
       let ran: Ran = self.machine.shell(&after.run, &unit.checkout, &env);
 
       if ran.ok() {
+        self.after_ran += 1;
         self.line(step, Status::Ok, mark(&said.after_ran, &id), "");
       } else {
         let why = self.said_of(unit, &step, &ran);
@@ -296,7 +297,18 @@ impl Install<'_> {
       if state.held.contains(name) {
         detail.push_str(&said.status_held);
       }
-      let status = if cloned && (deployed || unit.deploy_tree(&self.ask).is_none()) {
+      // A live release that has not passed its health, or owes a step after it, is not whole.
+      let owed = deployed.then(|| unit.owed(&self.ask)).flatten();
+
+      match &owed {
+        Some(owed) if owed.healthy => {
+          detail.push_str(&mark(&said.status_owed, &[("steps", &owed.steps.join(", "))]));
+        }
+        Some(_) => detail.push_str(&said.status_unproven),
+        None => {}
+      }
+
+      let status = if owed.is_none() && cloned && (deployed || unit.deploy_tree(&self.ask).is_none()) {
         Status::Ok
       } else {
         Status::Failed

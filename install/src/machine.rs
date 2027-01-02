@@ -65,6 +65,9 @@ pub trait Machine {
   /// An artifact put live by the deploy verb, waited for until it ends (docs/artifacts.md, 「A deployment from
   /// an artifact」).
   fn deploy_artifact(&self, archive: &Path, message: &str) -> Ran;
+  /// The steps the live release of an artifact's repository still owes, run by the deploy verb (docs/artifacts.md,
+  /// 「What a deployment still owes」).
+  fn deploy_owed(&self, archive: &Path) -> Ran;
 }
 
 /// This machine.
@@ -83,6 +86,26 @@ impl Host {
       testbed,
       postgres: (postgres_host.to_owned(), postgres_port.to_owned()),
     }
+  }
+}
+
+impl Host {
+  // `deploy --artifact` with the words given, outside a harness's mark.
+  fn artifact_verb(&self, archive: &Path, words: &[&str]) -> Ran {
+    let path = match deployment_path() {
+      Ok(path) => path,
+      Err(said) => return Ran { code: -1, said },
+    };
+
+    ran(
+      Command::new(&self.testbed)
+        .arg("deploy")
+        .arg("--artifact")
+        .arg(archive)
+        .args(words)
+        .env("PATH", path)
+        .env_remove("CLAUDE_PID"),
+    )
   }
 }
 
@@ -314,20 +337,11 @@ impl Machine for Host {
   }
 
   fn deploy_artifact(&self, archive: &Path, message: &str) -> Ran {
-    let path = match deployment_path() {
-      Ok(path) => path,
-      Err(said) => return Ran { code: -1, said },
-    };
+    self.artifact_verb(archive, &["--message", message, SETTINGS_FILLED])
+  }
 
-    ran(
-      Command::new(&self.testbed)
-        .arg("deploy")
-        .arg("--artifact")
-        .arg(archive)
-        .args(["--message", message, SETTINGS_FILLED])
-        .env("PATH", path)
-        .env_remove("CLAUDE_PID"),
-    )
+  fn deploy_owed(&self, archive: &Path) -> Ran {
+    self.artifact_verb(archive, &["--owed"])
   }
 
   fn deploy(&self, checkout: &Path, commit: &str, message: &str) -> (Ran, Option<String>) {

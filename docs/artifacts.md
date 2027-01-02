@@ -20,6 +20,7 @@
 bmo-testbed pack [--commit <sha>] [--out <dir>]
 bmo-testbed deploy --artifact <file> [--message <why>] [--dry-run]
 bmo-testbed deploy --artifact <file> --verify
+bmo-testbed deploy --artifact <file> --owed
 ```
 
 - **`pack`** builds the repository at the commit, `HEAD` where none is named, into a release as a
@@ -28,6 +29,8 @@ bmo-testbed deploy --artifact <file> --verify
   under `--out`, the current directory where none is named. The manifest it writes carries no signature, which
   a deployment from an artifact refuses unless the machine's settings allow unsigned artifacts.
 - **`deploy --artifact`** puts the release an artifact holds live, as 「A deployment from an artifact」 states.
+- **`deploy --artifact --owed`** runs the steps the repository's live release still owes after its health
+  (「What a deployment still owes」); the file says which repository is meant.
 - **`deploy --artifact --verify`** checks the artifact as that deployment would before it lays anything, and changes
   nothing. It reads no declaration the artifact carries, so an older testbed can check a newer release.
 
@@ -81,7 +84,9 @@ One JSON object beside the artifact:
 - **It is a deployment as the source road's is from the release onward** (`docs/deploy.md`, 「What the deploy
   run does, in order」): the data root and backup checks, the deploy root's turn, the backup, then the release
   laid, the steps before the flip, the flip, the restart, the wait for the services to stay up and the steps
-  after it, with the same record, events and rollback.
+  after it, with the same record and events. Where its health or a unit link fails, the release, the record and
+  the units go back to what stood before; a failed step after the health goes back to nothing (「What a deployment
+  still owes」).
 - **It writes the settings files the release declares and the machine lacks** before its env links are laid,
   by the source road's rules (bmo-testbed's `docs/install.md`, 「A settings file that is absent」): one it cannot
   fill and the live release did not declare stops the run.
@@ -103,6 +108,17 @@ One JSON object beside the artifact:
   link is left dangling.
 - **The runtimes it carries stand first on its steps' `PATH`,** so a step or a service that runs `bun` runs the
   one the artifact carries.
+
+## What a deployment still owes
+
+- **A release is whole once it passed its health and every step after it.** Until then `deploy-owed.json` under the
+  deploy root names the commit, whether the health passed and the steps not yet succeeded, written before the flip,
+  and the deployment record names those steps as `owed`.
+- **A step after the health that fails leaves the release live.** That step and the ones declared after it stay
+  owed, since a step may stand on the one before it, and the deployment's last line names it, its last lines and
+  the words that run it again.
+- **A release whose health did not pass is not whole.** It goes back where an earlier release stands; a first
+  release stays, unproven, and is deployed again.
 
 ## What it refuses
 

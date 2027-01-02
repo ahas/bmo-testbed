@@ -38,11 +38,45 @@ pub(crate) struct Stand {
   cpu: Vec<String>,
   /// Whether a deployment lays its tree and ends well without writing the record, as one that failed does.
   failed_deploy: bool,
+  /// A repository whose release comes up only once the other's is live at the same commit, by folder.
+  waits: BTreeMap<String, String>,
+  /// The repositories whose release never comes up.
+  broken: BTreeSet<String>,
+  /// A repository whose release comes up only once a file stands, by folder.
+  needs: BTreeMap<String, PathBuf>,
+  /// A repository whose release comes up owing a step, until the other is live, by folder.
+  owes: BTreeMap<String, String>,
+  /// Every deployment tried, by folder.
+  tries: RefCell<Vec<String>>,
 }
 
 const FIRST: &str = "0123456789abcdef";
 
+// Whether the repository beside the checkout is live at the commit.
+fn other_live(checkout: &Path, other: &str, commit: &str) -> bool {
+  std::fs::read_to_string(checkout.with_file_name(other).join("deploy-root/deployed.json"))
+    .is_ok_and(|record| record.contains(commit))
+}
+
+fn folder(checkout: &Path) -> String {
+  checkout.file_name().unwrap().to_string_lossy().into_owned()
+}
+
 impl Stand {
+  // What the release at the checkout still owes, laid as a deployment from an artifact lays it.
+  fn owing(&self, checkout: &Path, commit: &str) {
+    let path = checkout.join("deploy-root/deploy-owed.json");
+    let paid = self.owes.get(&folder(checkout)).is_none_or(|other| other_live(checkout, other, ""));
+
+    if paid {
+      let _ = std::fs::remove_file(path);
+    } else {
+      let owed = serde_json::json!({ "commit": commit, "healthy": true, "steps": ["tell"] });
+
+      std::fs::write(path, owed.to_string()).unwrap();
+    }
+  }
+
   fn origin(&self) -> String {
     let set = self.origin_main.borrow().clone();
 
@@ -149,6 +183,21 @@ impl Machine for Stand {
     }
   }
 
+  fn deploy_owed(&self, archive: &Path) -> Ran {
+    let checkout = self.unpacked_at.borrow().get(archive).cloned().unwrap();
+    let record = std::fs::read_to_string(checkout.join("deploy-root/deployed.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&record).unwrap();
+
+    self.owing(&checkout, record["commit"].as_str().unwrap());
+
+    let code = i32::from(checkout.join("deploy-root/deploy-owed.json").exists());
+
+    Ran {
+      code,
+      said: "tell is not there yet".to_owned(),
+    }
+  }
+
   fn deploy_artifact(&self, archive: &Path, message: &str) -> Ran {
     self.artifact_deploys.borrow_mut().push(archive.display().to_string());
 
@@ -209,6 +258,24 @@ impl Machine for Stand {
 
     std::fs::create_dir_all(root.join("deploy-releases/one")).unwrap();
 
+    let name = folder(checkout);
+
+    self.tries.borrow_mut().push(name.clone());
+
+    let waiting = self.waits.get(&name).is_some_and(|other| !other_live(checkout, other, commit));
+
+    let lacking = self.needs.get(&name).is_some_and(|file| !file.exists());
+
+    if waiting || lacking || self.broken.contains(&name) {
+      return (
+        Ran {
+          code: 1,
+          said: format!("{name} did not answer its health"),
+        },
+        None,
+      );
+    }
+
     // A deployment that failed after its build: the tree is made ready, and nothing is recorded live.
     if self.failed_deploy {
       self
@@ -231,6 +298,7 @@ impl Machine for Stand {
       .borrow_mut()
       .push((checkout.file_name().unwrap().to_string_lossy().into_owned(), commit.to_owned()));
     std::fs::write(root.join("deployed.json"), format!("{{\"commit\":\"{commit}\"}}")).unwrap();
+    self.owing(checkout, commit);
     self
       .deployed
       .borrow_mut()
@@ -2055,4 +2123,264 @@ fn an_optional_check_that_fails_rests_and_a_silent_failure_says_where_to_look() 
   assert_eq!((rests.status, rests.next.as_str()), (Status::Ok, "start the proxy"));
   assert!(rests.detail.contains("code 7"), "{rests:?}");
   assert!(rests.detail.contains("journalctl"), "{rests:?}");
+}
+
+fn failed<'a>(lines: &'a [Line], step: &str) -> Vec<&'a Line> {
+  lines.iter().filter(|line| line.step == step && line.status == Status::Failed).collect()
+}
+
+fn pair(one: &str, other: &str) -> BTreeMap<String, String> {
+  [(one.to_owned(), other.to_owned())].into()
+}
+
+#[test]
+fn a_repository_that_waits_for_a_later_one_goes_live_in_the_same_run() {
+  let ground = ground();
+  let machine = Stand {
+    waits: pair("one", "two"),
+    ..Stand::default()
+  };
+
+  // `two` goes live before the file its settings wait for stands, so it is restarted onto them.
+  let declaration = ground.index.join("services/two/install.toml");
+  let text = std::fs::read_to_string(&declaration).unwrap();
+
+  std::fs::write(declaration, text.replacen("install = 1\n", "install = 1\nrestart = \"true\"\n", 1))
+    .unwrap();
+  answered(&ground);
+
+  let (outcome, lines) = run(&ground, &machine, solo(), false);
+
+  assert_eq!(outcome, Outcome::Done, "{lines:?}");
+  assert_eq!(*machine.tries.borrow(), ["one", "two", "one"]);
+  assert!(failed(&lines, "deploy:one").is_empty(), "{lines:?}");
+
+  // The upgrade's releases wait on each other the same way.
+  *machine.origin_main.borrow_mut() = "1111111111111111".to_owned();
+  machine.tries.borrow_mut().clear();
+
+  let (outcome, lines) = run(&ground, &machine, upgrading(), false);
+
+  assert_eq!(outcome, Outcome::Done, "{lines:?}");
+  assert_eq!(*machine.tries.borrow(), ["one", "two", "one"]);
+}
+
+// A third repository in the preset, declared as `declaration` says.
+fn three(ground: &Ground, declaration: &str) {
+  let presets = PRESETS.replace("units = [\"one\", \"two\"]", "units = [\"one\", \"two\", \"three\"]").replace(
+    "[preset.solo]",
+    "[[repository]]\nname = \"three\"\nfolder = \"services/three\"\nurl = \"https://example.invalid/three.git\"\n\n[preset.solo]",
+  );
+  let checkout = ground.index.join("services/three");
+
+  std::fs::write(ground.index.join("presets.toml"), presets).unwrap();
+  std::fs::create_dir_all(checkout.join(".git")).unwrap();
+  std::fs::write(checkout.join("install.toml"), declaration).unwrap();
+  std::fs::write(checkout.join("testbed.toml"), testbed(&checkout)).unwrap();
+}
+
+#[test]
+fn a_repository_that_never_comes_up_is_tried_once_more_and_said_once_after_the_others() {
+  let ground = ground();
+  let machine = Stand {
+    broken: ["one".to_owned()].into(),
+    ..Stand::default()
+  };
+
+  three(&ground, "install = 1\n");
+  answered(&ground);
+
+  let (outcome, lines) = run(&ground, &machine, solo(), false);
+
+  assert_eq!(outcome, Outcome::Failed);
+  assert_eq!(*machine.tries.borrow(), ["one", "two", "three", "one"]);
+  assert_eq!(failed(&lines, "deploy:one").len(), 1, "{lines:?}");
+  assert_eq!(status_of(&lines, "deploy:three").unwrap().status, Status::Ok);
+}
+
+#[test]
+fn an_after_step_that_passes_on_a_later_try_brings_those_that_waited_for_it() {
+  let ground = ground();
+  let told = ground.data_root.join("told");
+  let machine = Stand {
+    needs: [("one".to_owned(), told.clone())].into(),
+    ..Stand::default()
+  };
+
+  three(&ground, "install = 1\n");
+  declaring(
+    &ground,
+    "two",
+    &format!(
+      "\n[[after]]\nid = \"tell\"\nrun = \"test -f {0} && touch {1}\"\ndone = \"test -f {1}\"\n",
+      ground.index.join("services/three/deploy-root/deployed.json").display(),
+      told.display()
+    ),
+  );
+  answered(&ground);
+
+  let (outcome, lines) = run(&ground, &machine, solo(), false);
+
+  assert!(failed(&lines, "deploy:one").is_empty(), "{outcome:?} {lines:?}");
+  assert_eq!(*machine.tries.borrow(), ["one", "two", "three", "one", "one"]);
+}
+
+#[test]
+fn a_live_repository_s_new_setting_may_name_a_token_of_one_taken_in() {
+  let ground = ground();
+  let machine = Stand::default();
+
+  only_one_live(&ground, &machine);
+  declaring(&ground, "two", "\n[[token]]\nname = \"two.new\"\nfile = \"env/two-new.token\"\n");
+  declare_more(
+    &ground,
+    "one",
+    "[[settings]]\nfile = \"env/uses-two.env\"\ntext = \"K={{token.two.new}}\\n\"\n",
+  );
+
+  let (outcome, lines) = run(&ground, &machine, upgrading(), false);
+
+  assert_eq!(outcome, Outcome::Done, "{lines:?}");
+  assert!(ground.data_root.join("env/uses-two.env").exists());
+}
+
+#[test]
+fn a_release_that_never_passed_its_health_is_deployed_again_though_it_is_at_the_target() {
+  let ground = ground();
+  let machine = Stand::default();
+
+  both_live(&ground, &machine);
+
+  let owed = serde_json::json!({ "commit": FIRST, "healthy": false, "steps": [] });
+
+  std::fs::write(ground.index.join("services/one/deploy-root/deploy-owed.json"), owed.to_string()).unwrap();
+
+  let (_, lines) = run(&ground, &machine, Mode::Status, false);
+
+  assert_eq!(status_of(&lines, "status:one").unwrap().status, Status::Failed, "{lines:?}");
+  assert_eq!(status_of(&lines, "status:two").unwrap().status, Status::Ok);
+
+  let (outcome, lines) = run(&ground, &machine, upgrading(), false);
+
+  assert_eq!(outcome, Outcome::Done, "{lines:?}");
+  assert_eq!(*machine.deployments.borrow(), [("one".to_owned(), FIRST.to_owned())]);
+}
+
+#[test]
+fn an_owed_step_is_run_again_once_another_repository_went_live_and_said_where_it_stays() {
+  let ground = ground();
+  let mut machine = Stand {
+    owes: pair("one", "two"),
+    ..Stand::default()
+  };
+  let channel = channel(&ground);
+  let install = |machine: &Stand, mode: Mode| {
+    let mut asked = ask(&ground, mode, false);
+
+    asked.index = None;
+    asked.prefix = ground.data_root.join("install/index");
+    asked.artifacts = Some(channel.display().to_string());
+
+    let mut lines = Vec::new();
+    let mut say = |line: &Line| lines.push(line.clone());
+    let outcome = Install::new(asked, machine, &mut say).run();
+
+    (outcome, lines)
+  };
+
+  std::fs::remove_dir_all(ground.index.join("services")).unwrap();
+  answered(&ground);
+
+  let (outcome, lines) = install(&machine, solo());
+
+  assert_eq!(outcome, Outcome::Done, "{lines:?}");
+  assert_eq!(status_of(&lines, "owed:one").unwrap().status, Status::Ok);
+
+  // A step that stays owed fails the run and the status.
+  machine.owes = pair("one", "nobody");
+
+  let owed = serde_json::json!({ "commit": "c0ffeeone", "healthy": true, "steps": ["tell"] });
+  let root = ground.data_root.join("install/index/services/one/deploy-root");
+
+  std::fs::write(root.join("deploy-owed.json"), owed.to_string()).unwrap();
+
+  let (outcome, lines) = install(&machine, Mode::Upgrade { nightly: true });
+
+  assert_eq!(outcome, Outcome::Failed);
+  assert_eq!(failed(&lines, "owed:one").len(), 1, "{lines:?}");
+  assert_eq!(
+    status_of(&install(&machine, Mode::Status).1, "status:one").unwrap().status,
+    Status::Failed
+  );
+}
+
+// Both live, then `two` taken off as though it had never gone live.
+fn only_one_live(ground: &Ground, machine: &Stand) {
+  both_live(ground, machine);
+  std::fs::remove_dir_all(ground.index.join("services/two/deploy-root")).unwrap();
+}
+
+#[test]
+fn an_upgrade_takes_in_a_repository_never_live_which_another_waits_for() {
+  let ground = ground();
+  let mut machine = Stand::default();
+
+  only_one_live(&ground, &machine);
+  *machine.origin_main.borrow_mut() = "1111111111111111".to_owned();
+  machine.waits = pair("one", "two");
+
+  // Its after-step fails the first time, and the run after runs it.
+  let there = ground.data_root.join("there");
+
+  declaring(
+    &ground,
+    "two",
+    &format!(
+      "\n[[after]]\nid = \"told\"\nrun = \"test -f {0} && touch told\"\ndone = \"test -f told\"\n",
+      there.display()
+    ),
+  );
+
+  let (outcome, lines) = run(&ground, &machine, upgrading(), false);
+
+  assert_eq!(outcome, Outcome::Failed, "{lines:?}");
+  assert_eq!(failed(&lines, "after:two:told").len(), 1, "{lines:?}");
+  assert!(failed(&lines, "deploy:one").is_empty(), "{lines:?}");
+
+  std::fs::write(there, "").unwrap();
+
+  let (outcome, lines) = run(&ground, &machine, upgrading(), false);
+
+  assert_eq!(outcome, Outcome::Done, "{lines:?}");
+  assert!(ground.index.join("services/two/told").exists());
+}
+
+#[test]
+fn an_upgrade_leaves_a_repository_never_live_that_lacks_a_value() {
+  let ground = ground();
+  let machine = Stand::default();
+
+  only_one_live(&ground, &machine);
+  declare_more(&ground, "two", NEEDS_INPUT);
+
+  let (outcome, lines) = run(&ground, &machine, upgrading(), false);
+
+  assert_eq!(outcome, Outcome::Done, "{lines:?}");
+  assert_eq!(status_of(&lines, "deploy:two").unwrap().status, Status::Ok);
+  assert!(!ground.index.join("services/two/deploy-root").exists());
+}
+
+#[test]
+fn an_upgrade_runs_the_after_step_an_install_stopped_at() {
+  let ground = ground();
+  let machine = Stand::default();
+
+  both_live(&ground, &machine);
+  std::fs::remove_file(ground.index.join("services/one/account")).unwrap();
+
+  let (outcome, lines) = run(&ground, &machine, upgrading(), false);
+
+  assert_eq!(outcome, Outcome::Done, "{lines:?}");
+  assert!(ground.index.join("services/one/account").exists(), "{lines:?}");
+  assert!(machine.deployments.borrow().is_empty());
 }

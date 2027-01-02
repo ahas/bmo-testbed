@@ -163,6 +163,7 @@ pub async fn roll_back(
     at: services.now_iso(),
     backup: failed.written.backup.clone(),
     rolled_back_from: previous.rolled_back_from.clone(),
+    owed: Vec::new(),
   };
 
   tree.record(&back, &failed.commit);

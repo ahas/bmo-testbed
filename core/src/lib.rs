@@ -43,6 +43,7 @@ pub mod memory_held;
 pub mod missing;
 pub mod open_files;
 pub mod over_line;
+pub mod owed;
 pub mod placement;
 pub mod places;
 pub mod policy;

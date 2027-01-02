@@ -12,6 +12,7 @@ pub struct Artifacts {
   pub refused: Refused,
   pub runtimes: BTreeMap<String, Runtime>,
   pub signing: Signing,
+  pub numbers: Numbers,
   pub said: Said,
 }
 
@@ -58,6 +59,13 @@ pub struct Runtime {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Numbers {
+  /// How many of a failed step's last lines the line owing it says.
+  pub owing_lines: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Said {
   pub no_table: String,
   pub building_step: String,
@@ -82,6 +90,10 @@ pub struct Said {
   pub health_failed: String,
   pub rolled_back: String,
   pub live: String,
+  pub owing: String,
+  pub owed_none: String,
+  pub owed_paid: String,
+  pub owed_unproven: String,
   pub planned: String,
   pub verified: String,
 }

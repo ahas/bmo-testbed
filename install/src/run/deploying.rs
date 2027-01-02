@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::policy::install::INSTALL;
 use bmo_testbed_suite::quick::dependencies::{Origin, checkout_outside_paths};
 
+use super::putting::Put;
 use super::{
   DEPLOY_PROGRESS, Deferred, FEATURES_FILE, Install, SOURCES_DIR, Unit, Wrote, artifact_of, canonical,
   listed, mark, quoted, write_whole,
@@ -176,7 +177,6 @@ impl Install<'_> {
     }
   }
 
-  // The repository's first release; false where the run stops here.
   /// What the machine's CPU is able of, and every feature a unit's declaration says it needs: asked before
   /// anything is built, since a program that assumed a feature this CPU lacks ends on an illegal instruction
   /// hours later. Where the machine names no features at all nothing is refused, as it told us nothing.
@@ -361,14 +361,23 @@ impl Install<'_> {
     )
   }
 
-  pub(super) fn deploy(&mut self, unit: &Unit) -> bool {
+  // The data root made where it does not stand, which a deployment refuses to go without.
+  pub(super) fn make_data_root(&self, unit: &Unit) -> Result<(), String> {
+    let Some(data_root) = unit.data_root(&self.ask) else { return Ok(()) };
+
+    std::fs::create_dir_all(&data_root)
+      .map_err(|error| format!("its data root {} could not be made: {error}", data_root.display()))
+  }
+
+  // The repository's first release, or the artifact fetched for it, put live.
+  pub(super) fn deploy(&mut self, unit: &Unit) -> Put {
     let said = &INSTALL.detail;
     let step = format!("deploy:{}", unit.name);
     let name = [("name", unit.name.as_str())];
 
     if unit.deploy_tree(&self.ask).is_none() {
       self.line(step, Status::Ok, mark(&said.deploy_none, &name), "");
-      return true;
+      return Put::Stood;
     }
 
     // A held repository's live release stands as it is, whatever the run would put live in its place.
@@ -381,17 +390,18 @@ impl Install<'_> {
         mark(&said.deploy_held, &[("name", &unit.name), ("commit", &live)]),
         "",
       );
-      return true;
+      return Put::Stood;
     }
 
     // An install from a channel puts the artifact it fetched live: a tree left by a release that did not come
-    // up, or by an older artifact, is deployed over.
+    // up, or by an older artifact, is deployed over, and so is one that never passed its health.
     let fetched = artifact_of(&unit.checkout).map(|(_, commit)| commit);
     if unit.deployed(&self.ask)
       && fetched.is_none_or(|commit| unit.live_commit(&self.ask).as_deref() == Some(commit.as_str()))
+      && unit.proven(&self.ask)
     {
       self.line(step, Status::Ok, mark(&said.deploy_live, &name), "");
-      return true;
+      return Put::Stood;
     }
 
     let main = unit
@@ -406,22 +416,17 @@ impl Install<'_> {
         mark(&said.deploy_planned, &[("name", &unit.name), ("main", &main)]),
         "",
       );
-      return true;
+      return Put::Went;
     }
 
-    // The deployment refuses a data root that does not stand; on a fresh machine nothing made it yet.
-    if let Some(data_root) = unit.data_root(&self.ask)
-      && let Err(error) = std::fs::create_dir_all(&data_root)
-    {
-      let why = format!("its data root {} could not be made: {error}", data_root.display());
-
+    if let Err(why) = self.make_data_root(unit) {
       self.line(
         step,
         Status::Failed,
         mark(&said.deploy_failed, &[("name", &unit.name), ("said", &why)]),
         &INSTALL.next.mend_and_rerun,
       );
-      return false;
+      return Put::Failed;
     }
 
     let from_artifact = artifact_of(&unit.checkout);
@@ -438,36 +443,27 @@ impl Install<'_> {
         mark(&said.deploy_failed, &[("name", &unit.name), ("said", &why)]),
         &INSTALL.next.mend_and_rerun,
       );
-      return false;
+      return Put::Failed;
     };
     let message = format!("The first install of {}", unit.name);
     let (ran, deployment) = match &from_artifact {
       Some((archive, _)) => (self.machine.deploy_artifact(archive, &message), None),
       None => self.machine.deploy(&unit.checkout, &commit, &message),
     };
-    let recorded = unit
-      .deploy_root(&self.ask)
-      .and_then(|root| std::fs::read_to_string(root.join("deployed.json")).ok())
-      .and_then(|text| {
-        serde_json::from_str::<serde_json::Value>(&text)
-          .ok()?
-          .get("commit")?
-          .as_str()
-          .map(str::to_owned)
-      });
+    let recorded = unit.live_commit(&self.ask);
     let next = deployment.as_ref().map_or_else(
       || INSTALL.next.mend_and_rerun.clone(),
       |unit| mark(&INSTALL.next.journal, &[("unit", unit)]),
     );
 
-    if ran.ok() && recorded.as_deref() == Some(commit.as_str()) && unit.deployed(&self.ask) {
+    if ran.ok() && unit.stands_at(&self.ask, &commit) {
       self.line(
         step,
         Status::Ok,
         mark(&said.deploy_done, &[("name", &unit.name), ("commit", &commit)]),
         "",
       );
-      return true;
+      return Put::Went;
     }
 
     let why = self.deploy_said(unit, &commit, &ran, recorded);
@@ -478,7 +474,7 @@ impl Install<'_> {
       mark(&said.deploy_failed, &[("name", &unit.name), ("said", &why)]),
       next,
     );
-    false
+    Put::Failed
   }
 
   /// A missing program's source cloned, or fetched where its clone stands, moved onto its revision and built; what

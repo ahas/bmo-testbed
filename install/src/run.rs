@@ -7,6 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use bmo_testbed_core::declaration::{Declaration, Repository};
+use bmo_testbed_core::owed::Owed;
 use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::install::INSTALL;
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,8 @@ mod filling;
 mod finishing;
 mod hold;
 mod later;
+mod putting;
+mod taking_in;
 mod upgrade;
 mod values;
 
@@ -222,6 +225,32 @@ impl Unit {
   fn deployed(&self, ask: &Ask) -> bool {
     self.deploy_tree(ask).is_some_and(|tree| tree.exists())
   }
+
+  // The commit the repository's deployment record names as live.
+  fn live_commit(&self, ask: &Ask) -> Option<String> {
+    let text = std::fs::read_to_string(self.deploy_root(ask)?.join("deployed.json")).ok()?;
+
+    serde_json::from_str::<serde_json::Value>(&text)
+      .ok()?
+      .get("commit")?
+      .as_str()
+      .map(str::to_owned)
+  }
+
+  // What the live release has not proven or done yet; none where it is whole.
+  fn owed(&self, ask: &Ask) -> Option<Owed> {
+    Owed::standing(&self.deploy_root(ask)?, &self.live_commit(ask)?)
+  }
+
+  // Whether the live release passed its health, as far as anything says.
+  fn proven(&self, ask: &Ask) -> bool {
+    self.owed(ask).is_none_or(|owed| owed.healthy)
+  }
+
+  // Whether the commit is live here and proven.
+  fn stands_at(&self, ask: &Ask, commit: &str) -> bool {
+    self.deployed(ask) && self.live_commit(ask).as_deref() == Some(commit) && self.proven(ask)
+  }
 }
 
 // What writing a settings file or a line came to.
@@ -250,6 +279,11 @@ pub struct Install<'a> {
   waiting: usize,
   /// The repositories the install holds, read from its state once the run reads it.
   held: Vec<String>,
+  /// How many failed lines were said or kept back, and how many after-steps ran and passed.
+  failures: usize,
+  after_ran: usize,
+  /// Where failed lines are kept back while a repository's try may still be followed by another.
+  kept_back: Option<Vec<Line>>,
 }
 
 fn mark(line: &str, values: &[(&str, &str)]) -> String {
@@ -370,6 +404,9 @@ impl<'a> Install<'a> {
       failed: None,
       waiting: 0,
       held: Vec::new(),
+      failures: 0,
+      after_ran: 0,
+      kept_back: None,
     }
   }
 
@@ -384,6 +421,15 @@ impl<'a> Install<'a> {
   }
 
   fn tell(&mut self, line: Line) {
+    self.failures += usize::from(line.status == Status::Failed);
+
+    if line.status == Status::Failed
+      && let Some(kept) = &mut self.kept_back
+    {
+      kept.push(line);
+      return;
+    }
+
     match line.status {
       Status::Failed => {
         if self.failed.is_none() {

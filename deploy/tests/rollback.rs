@@ -151,6 +151,7 @@ fn failure(live: &str, failed: &str) -> FailedDeploy {
       at: "2026-09-25T05:00:00.000Z".to_owned(),
       backup: "old-backup".to_owned(),
       rolled_back_from: String::new(),
+      owed: Vec::new(),
     }),
     written: DeployRecord {
       repository: String::new(),
@@ -161,6 +162,7 @@ fn failure(live: &str, failed: &str) -> FailedDeploy {
       at: "2026-09-25T06:59:00.000Z".to_owned(),
       backup: "new-backup".to_owned(),
       rolled_back_from: String::new(),
+      owed: Vec::new(),
     },
     before_start: false,
     unit: "app.service".to_owned(),
@@ -216,6 +218,7 @@ async fn a_failed_deployment_is_flipped_back_relinked_recorded_and_restarted() {
       at: "2026-09-25T07:00:00.000Z".to_owned(),
       backup: "new-backup".to_owned(),
       rolled_back_from: String::new(),
+      owed: Vec::new(),
     }
   );
   assert_eq!(

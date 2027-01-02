@@ -8,6 +8,7 @@ use std::time::Duration;
 use bmo_testbed_client::{DeploymentHold, DeploymentUrgent};
 use bmo_testbed_core::declaration::Phase;
 use bmo_testbed_core::events::Event;
+use bmo_testbed_core::owed::OWED_FILE;
 use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::policy::deploy_steps::DeployStep as OwnStep;
 use bmo_testbed_core::policy::fill_marks;
@@ -761,6 +762,7 @@ impl Laying<'_> {
         }
         _ => String::new(),
       },
+      owed: Vec::new(),
     };
     if let Err(why) = write_deploy_record(&record_path, &record) {
       return Err(self.failed(
@@ -847,6 +849,8 @@ impl Laying<'_> {
       ));
     }
 
+    // What an artifact's release owed is not this one's.
+    let _ = std::fs::remove_file(places.deploy_root.join(OWED_FILE));
     self.say(&fill_marks(&said.flipped, &[("release", &release.to_string_lossy())]));
 
     let dangling = relink_units(&places.unit_dir, &places.deploy_dir, relinks).unwrap_or_default();
