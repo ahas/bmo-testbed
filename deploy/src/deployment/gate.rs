@@ -355,8 +355,22 @@ impl Gate for HereWork<'_> {
     self.rest.machines()
   }
 
+  // The machine asked first is asked even from this seat, which builds where that one cannot be had.
   fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<BuiltThere, GateFault>> {
-    self.work.build(ask)
+    let machines = self.rest.machines();
+    let asked =
+      |first: &&str| machines.iter().any(|one| one == first) && !ask.skipped.iter().any(|one| one == first);
+    let Some(first) = ask.first.filter(asked) else { return self.work.build(ask) };
+    let others = machines.iter().filter(|one| *one != first);
+    let skipped: Vec<String> = others.chain(ask.skipped).cloned().collect();
+
+    match self.rest.build(&BuildAsk {
+      skipped: &skipped,
+      ..*ask
+    }) {
+      Some(Err(GateFault::Broken(_))) | None => self.work.build(ask),
+      built => built,
+    }
   }
 
   fn build_ahead(&self, tree: &Path, commit: &str) -> Option<BuiltAhead> {

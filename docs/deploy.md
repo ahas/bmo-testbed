@@ -828,8 +828,8 @@ declares; no repository or service is named in code or policy.
   turn behind every other ticket, no call attaches to it or leaves it a commit, and it gives up where a deployment of its repository is
   asked for while it waits.
 - **A follow-up builds first and deploys only a changed program.** It builds the head against the sources with the
-  live release's version, asking the machine that built that release first and the others where it cannot be
-  reached. Where every binary is byte for byte the live
+  live release's version, asking the machine that built that release first, whichever seat of the line it holds,
+  and builds elsewhere where that one cannot be reached. Where every binary is byte for byte the live
   one, the record takes the new commits and nothing else happens: no gate, backup, restart, deployment or
   notice. Build steps are not run for the comparison.
 - **A changed program is deployed by a commit of its own:** an empty commit over the head naming each source

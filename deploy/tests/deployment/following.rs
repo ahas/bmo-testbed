@@ -5,9 +5,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use bmo_testbed_deploy::deployment::follow;
-use bmo_testbed_deploy::line::{DeployTicket, standing};
+use bmo_testbed_deploy::line::{DeployLine, DeployTicket, standing};
 use bmo_testbed_deploy::restart_turn::RestartTurn;
-use bmo_testbed_deploy::sources::{Class, Heads, Verdict, judge, read_built};
+use bmo_testbed_deploy::sources::{Class, Heads, Verdict, judge, read_built, write_built};
 
 use super::*;
 use crate::stand::PATIENCE;
@@ -68,18 +68,17 @@ fn library(scene: &Scene, word: &str, comment: &str) -> String {
 }
 
 fn follow_up(scene: &Scene, gate: &dyn Gate) -> u8 {
-  follow_up_taking(scene, gate, None)
+  follow_up_asked(scene, gate, DeployAsk::default())
 }
 
-fn follow_up_taking(scene: &Scene, gate: &dyn Gate, restart: Option<RestartTurn>) -> u8 {
+fn follow_up_asked(scene: &Scene, gate: &dyn Gate, ask: DeployAsk) -> u8 {
   let env = scene.env();
   let repo = Repository::read(&scene.source).unwrap();
   let places = DeployPlaces::of(&repo, &env).unwrap();
   let ask = DeployAsk {
     follow: true,
     follow_commit: Some(pushed),
-    restart,
-    ..DeployAsk::default()
+    ..ask
   };
   let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
 
@@ -238,6 +237,11 @@ fn a_follow_up_waiting_for_the_restart_turn_stands_behind_a_deployment_asked_lat
 
   library(&scene, "two", "");
 
+  let asking = DeployAsk {
+    restart: Some(turn.clone()),
+    ..DeployAsk::default()
+  };
+
   std::thread::scope(|scope| {
     let turn = &turn;
     let order = scope.spawn(move || {
@@ -253,7 +257,68 @@ fn a_follow_up_waiting_for_the_restart_turn_stands_behind_a_deployment_asked_lat
       waiting.iter().map(|ticket| ticket.follow).collect::<Vec<_>>()
     });
 
-    assert_eq!(follow_up_taking(&scene, &Ranged::default(), Some(turn.clone())), 0);
+    assert_eq!(follow_up_asked(&scene, &Ranged::default(), asking), 0);
     assert_eq!(order.join().unwrap(), [false, true]);
   });
+}
+
+// A placed gate of one machine that is out of reach, keeping the machine each build asks first, with this
+// machine's own seat behind it.
+struct PlacedAway {
+  first: RefCell<Vec<Option<String>>>,
+  here: Passed,
+}
+
+impl Gate for PlacedAway {
+  fn pass(&self, ask: &GateAsk<'_>) -> GateOutcome {
+    self.here.pass(ask)
+  }
+
+  fn machines(&self) -> Vec<String> {
+    vec!["machine-2".to_owned()]
+  }
+
+  fn here(&self) -> Option<&dyn Gate> {
+    Some(&self.here)
+  }
+
+  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<BuiltThere, GateFault>> {
+    self.first.borrow_mut().push(ask.first.map(str::to_owned));
+    Some(Err(GateFault::Broken("connection closed".to_owned())))
+  }
+}
+
+#[test]
+fn a_follow_up_on_this_machine_s_seat_asks_the_release_s_machine_first() {
+  let scene = following();
+  let release = release_dir(&scene.deploy_dir(), &live(&scene));
+  let mut built = read_built(&release).unwrap();
+
+  built.machine = Some("machine-2".to_owned());
+  write_built(&release, &built).unwrap();
+  library(&scene, "one", "// a comment\n");
+
+  let line = DeployLine {
+    lock: scene.at("data/locks/deploy-line.lock"),
+    bound: Duration::from_secs(3600),
+    say_every: Duration::from_millis(5),
+    poll: Some(Duration::from_millis(5)),
+    seats: 2,
+    own_seat: true,
+  };
+  // The placed machine's seat is taken, so the follow-up holds this machine's.
+  let _placed = line.take(&DeployTicket::asked("other", "holder", None), &|_| {}).unwrap();
+  let gate = PlacedAway {
+    first: RefCell::default(),
+    here: Passed,
+  };
+  let asking = DeployAsk {
+    line: Some(line.clone()),
+    ..DeployAsk::default()
+  };
+
+  assert_eq!(follow_up_asked(&scene, &gate, asking), 0);
+  assert_eq!(gate.first.borrow().first(), Some(&Some("machine-2".to_owned())));
+  // Built here where that machine is away, and found the same program.
+  assert_eq!(verdict(&scene), Verdict::Nothing);
 }
