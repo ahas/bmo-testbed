@@ -2,7 +2,7 @@
 //! deployed only where it differs, told to nobody where it goes live and once where it fails.
 
 use bmo_testbed_deploy::deployment::follow;
-use bmo_testbed_deploy::sources::{Heads, Verdict, judge, read_built};
+use bmo_testbed_deploy::sources::{Class, Heads, Verdict, judge, read_built};
 
 use super::*;
 
@@ -147,4 +147,43 @@ fn a_failed_follow_up_keeps_the_release_live_and_is_told_once() {
   assert_eq!(verdict(&scene), Verdict::Stopped);
   assert_eq!(follow_up(&scene, &Ranged::default()), 0);
   assert_eq!(scene.names()[events..].iter().filter(|name| *name == "deploy-failed").count(), 1);
+}
+
+// A gate whose machine the connection never holds to.
+struct OutOfReach;
+
+impl Gate for OutOfReach {
+  fn pass(&self, _: &GateAsk<'_>) -> GateOutcome {
+    GateOutcome {
+      broken: true,
+      reason: "connection closed".to_owned(),
+      ..GateOutcome::default()
+    }
+  }
+}
+
+#[test]
+fn a_follow_up_lost_to_its_connection_is_told_once_and_tried_again() {
+  let scene = following();
+  let first = live(&scene);
+  let events = scene.names().len();
+
+  library(&scene, "two", "");
+
+  assert_eq!(follow_up(&scene, &OutOfReach), 1);
+  assert_eq!(verdict(&scene), Verdict::Due(Class::Daily));
+  assert_eq!(follow_up(&scene, &OutOfReach), 1);
+  assert_eq!(scene.names()[events..].iter().filter(|name| *name == "deploy-failed").count(), 1);
+  assert_eq!(follow_up(&scene, &Ranged::default()), 0);
+  assert_ne!(live(&scene), first);
+}
+
+#[test]
+fn a_release_with_no_record_of_its_sources_waits_for_the_daily_run() {
+  let scene = following();
+  let release = release_dir(&scene.deploy_dir(), &live(&scene));
+
+  std::fs::remove_file(release.join("bin/built-sources.json")).unwrap();
+
+  assert_eq!(verdict(&scene), Verdict::Due(Class::Daily));
 }

@@ -458,15 +458,16 @@ pub fn outside_roots(tree: &Path, checkout: &Path, reach: Reach) -> Result<Vec<P
   Ok(kept)
 }
 
-/// The trees `outside_roots_at` finds at a commit, as paths from the checkout, read from a worktree of its
-/// own name so a laying of the same commit may read beside it.
+/// The trees `outside_roots_at` finds at a commit, as paths from the checkout, read from a worktree named by
+/// `mark`, so a reading of the same commit under another mark may stand beside it.
 pub fn outside_roots_ahead(
+  mark: &str,
   checkout: &Path,
   commit: &str,
   data_root: &Path,
   run: CommandRun<'_>,
 ) -> Result<Vec<PathBuf>, String> {
-  let roots = roots_read_at("ahead", None, checkout, commit, Reach::Chained, data_root, run)?;
+  let roots = roots_read_at(mark, None, checkout, commit, Reach::Chained, data_root, run)?;
 
   Ok(
     roots

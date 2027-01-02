@@ -191,6 +191,7 @@ fn a_failed_follow_up_stops_until_a_file_read_changes_again() {
   let state = FollowState {
     failed: [("lib".to_owned(), head)].into(),
     ran: 0,
+    ..FollowState::default()
   };
 
   write_follow_state(&places.deploy_root, &state).unwrap();

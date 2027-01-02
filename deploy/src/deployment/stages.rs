@@ -461,6 +461,10 @@ impl Laying<'_> {
       }
 
       if !passed.passed {
+        if passed.broken {
+          ask.lost.happened.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+
         let reason = if passed.broken {
           fill_marks(&said.connection_lost, &[("said", &passed.reason), ("tries", &tries.to_string())])
         } else {

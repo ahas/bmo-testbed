@@ -389,6 +389,22 @@ pub struct FarRun {
   pub notices: Vec<String>,
 }
 
+// The committed trees a bench is laid with, each at its commit.
+fn committed_heads(trees: &[BenchTree]) -> Vec<LaidTree> {
+  trees
+    .iter()
+    .filter_map(|tree| match tree {
+      BenchTree::Committed {
+        repository, commit, ..
+      } => Some(LaidTree {
+        repository: std::fs::canonicalize(repository).unwrap_or_else(|_| repository.clone()),
+        commit: commit.clone(),
+      }),
+      BenchTree::AsItStands { .. } => None,
+    })
+    .collect()
+}
+
 impl MachinePlacement {
   // This machine's placement, its calls let go also once `let_go` is raised.
   fn letting_go(&self, let_go: LetGo) -> Self {
@@ -857,18 +873,7 @@ impl MachinePlacement {
       .chain(trees.iter().chain(&beside).map(|tree| tree.place().to_owned()))
       .filter(|place| !unlisted.contains(place))
       .collect();
-    let heads = trees
-      .iter()
-      .filter_map(|tree| match tree {
-        BenchTree::Committed {
-          repository, commit, ..
-        } => Some(LaidTree {
-          repository: std::fs::canonicalize(repository).unwrap_or_else(|_| repository.clone()),
-          commit: commit.clone(),
-        }),
-        BenchTree::AsItStands { .. } => None,
-      })
-      .collect();
+    let heads = committed_heads(&trees);
     let source = BenchSource {
       checkout,
       remote: &remote,

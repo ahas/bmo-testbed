@@ -891,3 +891,30 @@ fn a_waiting_ticket_is_found_under_either_name_of_its_repository() {
     assert_eq!(turns(&taken, 1), ["c1"], "the waiting one goes on once the line is free");
   });
 }
+
+#[test]
+fn a_requested_deployment_goes_ahead_of_a_follow_up_waiting_before_it() {
+  let dir = tempfile::tempdir().unwrap();
+  let line = line_in(dir.path());
+  let holder = line.take(&ticket("holder", None), &|_| {}).unwrap();
+  let (taken_by, taken) = channel();
+
+  std::thread::scope(|scope| {
+    let follow_up = DeployTicket {
+      follow: true,
+      ..ticket("follow-up", None)
+    };
+    let follows = waiter(scope, &line, follow_up, taken_by.clone());
+
+    until_said(&follows, &DEPLOY.run.line_waiting);
+
+    let asked = waiter(scope, &line, ticket("asked", None), taken_by.clone());
+
+    until_said(&asked, &DEPLOY.run.line_waiting);
+    assert_eq!(words(&standing(&line.lock).waiting), ["asked", "follow-up"]);
+
+    drop(holder);
+
+    assert_eq!(turns(&taken, 2), ["asked", "follow-up"]);
+  });
+}

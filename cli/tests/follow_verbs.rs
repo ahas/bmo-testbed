@@ -72,6 +72,8 @@ fn record(dir: &Path, name: &str, commit: &str) {
 struct Scene {
   dir: tempfile::TempDir,
   services: Vec<PathBuf>,
+  /// The time the daily window opens at, one for the scene's runs.
+  at: String,
 }
 
 impl Scene {
@@ -84,7 +86,8 @@ impl Scene {
     std::fs::create_dir_all(dir.path().join("runtime")).unwrap();
     std::fs::create_dir_all(dir.path().join("testbed-data")).unwrap();
 
-    let scene = Self { dir, services };
+    let at = Local::now().format("%H:%M").to_string();
+    let scene = Self { dir, services, at };
 
     std::fs::create_dir_all(scene.dir.path().join("bin")).unwrap();
 
@@ -139,12 +142,8 @@ impl Scene {
       .env("PATH", format!("{}:{path}", self.dir.path().join("bin").display()))
       .env("XDG_CONFIG_HOME", self.dir.path().join("config"))
       .env("BMO_TESTBED_CHECKOUTS", self.dir.path().join("checkouts.toml"))
-      .env("BMO_TESTBED_FOLLOW_AT", Self::at());
+      .env("BMO_TESTBED_FOLLOW_AT", &self.at);
     ran(&mut command)
-  }
-
-  fn at() -> String {
-    Local::now().format("%H:%M").to_string()
   }
 
   // The services a unit was started for, in order.
@@ -185,7 +184,7 @@ fn the_daily_run_starts_the_longest_waiting_up_to_its_bound_and_each_once_a_wind
   assert_eq!(scene.started(), ["oldest"]);
 
   // One whose follow-up ran in this window waits for the next.
-  let window = daily_window(&Scene::at(), &Local::now()).unwrap();
+  let window = daily_window(&scene.at, &Local::now()).unwrap();
   let state = FollowState {
     ran: window,
     ..FollowState::default()

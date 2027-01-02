@@ -16,9 +16,7 @@ use chrono::{DateTime, Days, Local, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::deployment::DeployPlaces;
-use crate::expansion::{
-  CommittedTree, LaidTree, Reach, committed_trees, normalize, outside_roots_at, upward,
-};
+use crate::expansion::{CommittedTree, LaidTree, normalize, outside_roots_ahead, upward};
 use crate::going_back::held_from;
 use crate::release::{primary_checkout, release_dir};
 use crate::run::run_quiet;
@@ -75,6 +73,9 @@ fn write_json(file: &Path, value: &impl Serialize) -> std::io::Result<()> {
 /// What follow-ups of one deploy root have come to.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FollowState {
+  /// The sources a follow-up lost to its connection was for, its loss told once.
+  #[serde(default)]
+  pub lost: BTreeMap<String, String>,
   /// The source commits of the last follow-up that failed, by source name; empty where none stands.
   #[serde(default)]
   pub failed: BTreeMap<String, String>,
@@ -299,6 +300,8 @@ pub struct Judgement {
   pub unrecorded: bool,
   /// When the oldest change waited since, in epoch seconds.
   pub waiting_since: i64,
+  /// The time of day the daily run opens at.
+  pub daily_at: String,
 }
 
 impl Judgement {
@@ -317,7 +320,7 @@ impl Judgement {
       Verdict::Ordinary => said.ordinary.clone(),
       Verdict::Stopped => said.stopped.clone(),
       Verdict::Due(Class::Hourly) => said.due_hourly.clone(),
-      Verdict::Due(Class::Daily) => fill_marks(&said.due_daily, &[("at", &said.daily_at)]),
+      Verdict::Due(Class::Daily) => fill_marks(&said.due_daily, &[("at", &self.daily_at)]),
     }
   }
 
@@ -385,16 +388,26 @@ fn live_commit(repository: &Path, env: &Env) -> Option<String> {
 // The repositories a commit of a checkout names trees of, each with an empty record.
 fn named_sources(checkout: &Path, commit: &str, places: &DeployPlaces) -> Result<Vec<BuiltSource>, String> {
   let run = |line: &[String], cwd: &Path| run_quiet(line, Some(cwd));
-  let tree = committed_trees(&places.deploy_dir);
-  let roots = outside_roots_at(&tree, checkout, commit, Reach::Chained, &places.data_root, &run)?;
+  let mark = format!("sources-{}", std::process::id());
+  let mut roots = outside_roots_ahead(&mark, checkout, commit, &places.data_root, &run)?;
+  let declared = Repository::at_commit(checkout, commit).map_err(|refused| refused.0)?;
+
+  // The trees its tests read are laid for a deployment as a named tree is.
+  roots.extend(
+    declared
+      .declaration
+      .test
+      .sibling_trees
+      .iter()
+      .map(|tree| normalize(&checkout.join(tree))),
+  );
   let mut seen = BTreeSet::new();
 
   Ok(
     roots
       .iter()
-      .filter_map(|root| upward(checkout, root))
-      .filter_map(|relative| {
-        let at = std::fs::canonicalize(checkout.join(relative)).ok()?;
+      .filter_map(|root| {
+        let at = std::fs::canonicalize(root).ok()?;
         let top = git(&at, &["rev-parse", "--show-toplevel"])?;
 
         std::fs::canonicalize(top.trim()).ok()
@@ -460,6 +473,11 @@ fn tried(
   }
 
   let named = trailers(root, head);
+
+  // A follow commit whose deployment was lost to its connection is no failure of its sources.
+  if !state.lost.is_empty() && state.lost == named {
+    return BTreeMap::new();
+  }
 
   if !named.is_empty() {
     return named;
@@ -585,6 +603,7 @@ pub fn judge(
     sources,
     unrecorded,
     waiting_since,
+    daily_at: daily_at(env).to_owned(),
   }))
 }
 

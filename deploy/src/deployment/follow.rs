@@ -2,6 +2,7 @@
 //! and deployed only where the program differs from the one live.
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::events::Hook;
@@ -11,8 +12,8 @@ use bmo_testbed_core::turn::Env;
 use bmo_testbed_core::verb::REFUSED_EXIT_CODE;
 
 use super::{
-  Compiled, DeployAsk, DeployHands, DeployPlaces, Gate, HereWork, Laying, Turns, ended, laid, listed,
-  place_refusal,
+  Compiled, DeployAsk, DeployHands, DeployPlaces, Gate, HereWork, Laying, Turns, cargo_binaries, ended,
+  laid, listed, place_refusal,
 };
 use crate::expansion::committed_trees;
 use crate::line::{DeployTicket, LineHeld, RootTurn, Waited, waiting_tickets};
@@ -79,17 +80,22 @@ async fn followed(
     Ok(judged) => judged,
     Err(code) => return code,
   };
+  let window = (judged.verdict == Verdict::Due(Class::Daily)).then(|| open_window(env)).flatten();
+  let retried = follow_state(&run.places.deploy_root).lost == judged.heads();
 
-  if judged.verdict == Verdict::Due(Class::Daily)
-    && let Some(window) = open_window(env)
-  {
-    run.keep_state(|state| state.ran = window);
-  }
+  ask.lost.told.store(retried, Ordering::Relaxed);
 
   let commit = match run.compared(gate, &turns, &judged).await {
-    Ok(Some(commit)) => commit,
-    Ok(None) => return 0,
-    Err(code) => return code,
+    Ok(Compared::Differs(commit)) => commit,
+    Ok(Compared::Same) => {
+      run.concluded(0, &judged, window);
+      return 0;
+    }
+    Ok(Compared::NotNow) => return 0,
+    Err(code) => {
+      run.concluded(code, &judged, window);
+      return code;
+    }
   };
   let follow_ask = DeployAsk {
     commit: Some(commit),
@@ -97,13 +103,17 @@ async fn followed(
   };
   let code = Box::pin(laid(repo, places, &follow_ask, env, gate, hands, hook, turns)).await;
 
-  match code {
-    0 => run.keep_state(|state| state.failed.clear()),
-    REFUSED_EXIT_CODE => {}
-    _ => run.keep_state(|state| state.failed = judged.heads()),
-  }
-
+  run.concluded(code, &judged, window);
   code
+}
+
+// What the comparison of a follow-up found.
+enum Compared {
+  Same,
+  /// Nothing could be concluded, so the next run tries again.
+  NotNow,
+  /// The program differs, and this commit deploys it.
+  Differs(String),
 }
 
 impl Laying<'_> {
@@ -163,6 +173,19 @@ impl Laying<'_> {
     })
   }
 
+  // What the follow-up keeps of how it ended: a lost connection and a refusal leave it to be tried again.
+  fn concluded(&self, code: u8, judged: &Judgement, window: Option<i64>) {
+    if self.ask.lost.happened.load(Ordering::Relaxed) {
+      self.keep_state(|state| state.lost = judged.heads());
+    } else if code != REFUSED_EXIT_CODE {
+      self.keep_state(|state| {
+        state.lost.clear();
+        state.failed = if code == 0 { Default::default() } else { judged.heads() };
+        state.ran = window.unwrap_or(state.ran);
+      });
+    }
+  }
+
   fn keep_state(&self, change: impl FnOnce(&mut crate::sources::FollowState)) {
     let mut state = follow_state(&self.places.deploy_root);
 
@@ -175,14 +198,9 @@ impl Laying<'_> {
 
   // The sources built against the live version: the commit to deploy where the program differs, none where it
   // is the one live or cannot be judged yet.
-  async fn compared(
-    &mut self,
-    gate: &dyn Gate,
-    turns: &Turns,
-    judged: &Judgement,
-  ) -> Result<Option<String>, u8> {
+  async fn compared(&mut self, gate: &dyn Gate, turns: &Turns, judged: &Judgement) -> Result<Compared, u8> {
     let Some(record) = read_deploy_record(&self.places.record) else {
-      return Ok(None);
+      return Ok(Compared::NotNow);
     };
     let release = release_dir(&self.places.deploy_dir, &record.commit);
     let before = read_built(&release);
@@ -208,47 +226,46 @@ impl Laying<'_> {
       }
     };
     let prefer = before.as_ref().map(|built| &built.machine);
-    let built = self
-      .put_commit_tree(false)
-      .and_then(|(tree, trees)| self.compile(gate, &tree, trees, prefer));
-    let compiled = match built {
-      Ok(compiled) => compiled,
-      Err(why) if self.build_broke.get() => {
-        self.say(&fill_marks(&DEPLOY.follow.compare_failed, &[("why", &why)]));
-        return Err(1);
-      }
-      Err(why) => {
-        self.keep_state(|state| state.failed = judged.heads());
-        return Err(self.failed(
-          Stage::Build,
-          fill_marks(&DEPLOY.follow.compare_failed, &[("why", &why)]),
-          Outcome::Failed,
-        ));
-      }
-    };
+    let built = self.put_commit_tree(false).and_then(|(tree, trees)| {
+      let compiled = self.compile(gate, &tree, trees, prefer)?;
+      // A binary a build step makes is not made here, so the one standing in the build tree says nothing.
+      let made = if tree.join("Cargo.toml").exists() { cargo_binaries(&tree)? } else { Vec::new() };
+
+      Ok((compiled, made))
+    });
+    let (compiled, made) = built.map_err(|why| {
+      self.failed(
+        Stage::Build,
+        fill_marks(&DEPLOY.follow.compare_failed, &[("why", &why)]),
+        Outcome::Failed,
+      )
+    })?;
     let store = committed_trees(&self.places.deploy_dir);
     let read =
       sources_read(&self.places.source, &store, &compiled.trees, &compiled.built, &compiled.binaries);
 
     if self.holds_unlive(judged, &read) {
-      return Ok(None);
+      return Ok(Compared::NotNow);
     }
 
     let differing: Vec<&String> = compiled
       .binaries
       .iter()
-      .filter(|binary| !same_bytes(&compiled.built.join(binary), &release.join("bin").join(binary)))
+      .filter(|binary| {
+        !made.contains(binary)
+          || !same_bytes(&compiled.built.join(binary), &release.join("bin").join(binary))
+      })
       .collect();
 
-    if differing.is_empty() {
+    if differing.is_empty() && !compiled.binaries.is_empty() {
       self.keep_same(&release, before, &compiled, read)?;
-      return Ok(None);
+      return Ok(Compared::Same);
     }
 
     let names: Vec<&str> = differing.into_iter().map(String::as_str).collect();
 
     self.say(&fill_marks(&DEPLOY.follow.differs, &[("binaries", &names.join(", "))]));
-    Ok(self.commit_to_follow(&record, &read))
+    Ok(self.commit_to_follow(&record, &read).map_or(Compared::NotNow, Compared::Differs))
   }
 
   // Whether a deployed source was built with changed files it has not live itself, said where it was: its
@@ -301,7 +318,6 @@ impl Laying<'_> {
     let machine = before.map_or_else(|| compiled.machine.clone(), |built| built.machine);
 
     write_built(release, &Built { machine, sources }).map_err(|why| self.refused(why.to_string()))?;
-    self.keep_state(|state| state.failed.clear());
     self.say(&DEPLOY.follow.same);
     Ok(())
   }
@@ -310,11 +326,13 @@ impl Laying<'_> {
   // failed on, else an empty commit over it naming the source commits, pushed through the merge line.
   fn commit_to_follow(&self, record: &DeployRecord, read: &[BuiltSource]) -> Option<String> {
     let head = &self.commit;
-    let failed = self
-      .ask
-      .record
-      .as_deref()
-      .is_some_and(|data| ended_failing(data, &self.repo.name(), head));
+    // A head whose deployment was lost to its connection is deployed again as it stands.
+    let failed = !self.ask.lost.told.load(Ordering::Relaxed)
+      && self
+        .ask
+        .record
+        .as_deref()
+        .is_some_and(|data| ended_failing(data, &self.repo.name(), head));
     let held = crate::going_back::held_from(record, head, &|later, earlier| self.carries(later, earlier));
 
     if !self.carries(&record.commit, head) && !failed && held.is_none() {

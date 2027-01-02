@@ -10,6 +10,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 mod follow;
@@ -160,9 +162,18 @@ impl DeployPlaces {
   }
 }
 
+/// A connection to a build or gate machine that a run was lost to, which no commit answers for.
+#[derive(Debug, Default)]
+pub struct LostConnection {
+  pub happened: AtomicBool,
+  /// An earlier follow-up of the same sources already told its loss.
+  pub told: AtomicBool,
+}
+
 /// What the caller asked of the run.
 #[derive(Debug, Clone, Default)]
 pub struct DeployAsk {
+  pub lost: Arc<LostConnection>,
   /// The commit to put live; none is the checkout's `HEAD`.
   pub commit: Option<String>,
   /// Why the deploy is made, written into the record and the event; none takes the commit's subject.
@@ -276,8 +287,6 @@ struct Laying<'a> {
   installs: Option<String>,
   /// Whether this run wrote a settings file or made a token, which every unit bound to a binary then reads anew.
   wrote: std::cell::Cell<bool>,
-  /// Whether the release build was lost to a broken connection, which no commit answers for.
-  build_broke: std::cell::Cell<bool>,
 }
 
 impl<'a> Laying<'a> {
@@ -309,7 +318,6 @@ impl<'a> Laying<'a> {
       warnings: std::cell::RefCell::new(Vec::new()),
       installs: None,
       wrote: Default::default(),
-      build_broke: Default::default(),
     }
   }
 
@@ -444,6 +452,12 @@ impl<'a> Laying<'a> {
 
     if let Some(progress) = &self.progress {
       progress.end(outcome, Some(&line));
+    }
+
+    let lost = &self.ask.lost;
+
+    if lost.happened.load(Ordering::Relaxed) && lost.told.load(Ordering::Relaxed) {
+      return 1;
     }
 
     self.hook.send(&Event {
@@ -876,24 +890,7 @@ impl<'a> Laying<'a> {
 
     let binaries = match (&build.binaries, cargo) {
       (Some(declared), _) => declared.clone(),
-      (None, true) => {
-        // What Cargo says of the workspace is its standard output alone, its warnings standing apart.
-        let read = crate::run::command(
-          &words(["cargo", "metadata", "--no-deps", "--offline", "--format-version", "1"]),
-          Some(tree),
-        )
-        .output()
-        .map_err(|why| fill_marks(&said.metadata_failed, &[("why", &why.to_string())]))?;
-
-        if !read.status.success() {
-          let why = first_chars(String::from_utf8_lossy(&read.stderr).trim(), DEPLOY.numbers.quoted_chars);
-
-          return Err(fill_marks(&said.metadata_failed, &[("why", &why)]));
-        }
-
-        workspace_binaries(&String::from_utf8_lossy(&read.stdout))
-          .map_err(|why| fill_marks(&said.metadata_failed, &[("why", &why)]))?
-      }
+      (None, true) => cargo_binaries(tree)?,
       (None, false) => Vec::new(),
     };
     // Cargo writes the `dev` profile under `debug`, every other under its own name.
@@ -1061,7 +1058,7 @@ impl<'a> Laying<'a> {
           Ok(None)
         }
         Some(Err(GateFault::Broken(broke))) => {
-          self.build_broke.set(true);
+          self.ask.lost.happened.store(true, Ordering::Relaxed);
 
           let mut lost =
             fill_marks(&said.connection_lost, &[("said", &broke), ("tries", &tries.to_string())]);
@@ -1470,6 +1467,27 @@ pub async fn deploy(
 
   ended(places, ask);
   code
+}
+
+// The binaries `cargo build` makes of the workspace laid in `tree`.
+fn cargo_binaries(tree: &Path) -> Result<Vec<String>, String> {
+  let said = &DEPLOY.run;
+  // What Cargo says of the workspace is its standard output alone, its warnings standing apart.
+  let read = crate::run::command(
+    &words(["cargo", "metadata", "--no-deps", "--offline", "--format-version", "1"]),
+    Some(tree),
+  )
+  .output()
+  .map_err(|why| fill_marks(&said.metadata_failed, &[("why", &why.to_string())]))?;
+
+  if !read.status.success() {
+    let why = first_chars(String::from_utf8_lossy(&read.stderr).trim(), DEPLOY.numbers.quoted_chars);
+
+    return Err(fill_marks(&said.metadata_failed, &[("why", &why)]));
+  }
+
+  workspace_binaries(&String::from_utf8_lossy(&read.stdout))
+    .map_err(|why| fill_marks(&said.metadata_failed, &[("why", &why)]))
 }
 
 // The marks left for the run's unit while it stood, taken away as it ends.

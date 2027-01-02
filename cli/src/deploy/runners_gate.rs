@@ -403,7 +403,7 @@ impl Job {
   fn laid(&self) -> Result<Vec<Laid>, String> {
     let run = |line: &[String], cwd: &Path| run_quiet(line, Some(cwd));
 
-    outside_roots_ahead(&self.root, &self.commit, &self.runners.data_root, &run)?
+    outside_roots_ahead("ahead", &self.root, &self.commit, &self.runners.data_root, &run)?
       .into_iter()
       .chain(reads::sibling_trees(&self.declaration, &self.root)?)
       .map(|root| committed_head(&root, &self.root).map(|(top, head)| Laid { root, top, head }))
