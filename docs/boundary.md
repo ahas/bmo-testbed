@@ -246,8 +246,9 @@ bmo-testbed runner-tools --plan <file> --declaration <file> [--key]
 - **A download is bounded:** the archives are downloaded beside each other, each in three tries of 15
   seconds at most, each try over a connection of its own and going on from what the last one received where
   the server answers the range. A 4xx other than 408 and 429 is not tried again.
-- **Standard error says** each archive used as kept, each download's start, each try that stopped with its
-  seconds, bytes and reason, and the seconds and bytes of each download that ended.
+- **Standard error says** each archive used as kept, each download's start, each stopped try that another
+  follows with its seconds, bytes and reason, the seconds and bytes of each download that ended, and the
+  address and reason of each that was given up.
 - **`--key`** downloads nothing and prints one line, `key=tools-` and a hash of the SHA-256s of the tools it
   would set up, whatever their order, or `key=` where there is none.
 - Exits 0; 1 where a download, a hash, an unpacking, a named path, a link or a target failed, the last line of

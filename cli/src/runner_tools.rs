@@ -1,6 +1,6 @@
 //! The `runner-tools` verb (docs/boundary.md, 「`runner-tools`」): the release archives a repository names,
-//! each kept under its hash, unpacked only where its hash is the named one and its programs linked into `~/.local/bin`, and the
-//! Rust targets it names.
+//! each kept under its hash, unpacked only where its hash is the named one and its programs linked into
+//! `~/.local/bin`, and the Rust targets it names.
 
 use std::collections::HashSet;
 use std::fmt::Display;

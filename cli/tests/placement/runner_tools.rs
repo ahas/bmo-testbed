@@ -187,6 +187,7 @@ fn a_changed_hash_downloads_the_new_archive_and_drops_the_old_one() {
 
   assert_eq!(done.code, 0, "{}", done.err);
   next_runner(dir.path());
+
   let (url, new, asked) = served_holding(&dir.path().join("new"), "echo ran two");
   let done = set_up(dir.path(), Some(&declaring(&url, &new, "kit/one")));
 
