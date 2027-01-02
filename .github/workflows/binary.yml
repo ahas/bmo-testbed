@@ -1,0 +1,58 @@
+# Builds the testbed's binary for the runners from the plan's commits and publishes it as a prerelease under
+# the tag the plan downloads it from, keeping the newest five and every tag the plan's keep names.
+name: binary
+
+on:
+  push:
+    branches: [bmo-bench-binary]
+
+permissions:
+  contents: write
+
+jobs:
+  binary:
+    # A failed build leaves the run successful, so GitHub mails nobody; the missing release says it failed.
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y mold libpq-dev
+          version="$(jq -r .tools.rust plan.json)"
+          rustup toolchain install "$version" --profile minimal
+          rustup default "$version"
+      - name: place
+        run: |
+          jq -r '.repositories[] | [.url, .commit, .at] | @tsv' plan.json |
+            while IFS="$(printf '\t')" read -r url commit at; do
+              git init --quiet "$HOME/bench/$at"
+              git -C "$HOME/bench/$at" fetch --quiet --depth 1 "$url" "$commit"
+              git -C "$HOME/bench/$at" checkout --quiet --detach FETCH_HEAD
+            done
+      - name: build
+        run: |
+          main="$(jq -r .main plan.json)"
+          cd "$HOME/bench/$main"
+          # The path packages of the siblings may have moved past the lock since it was written.
+          cargo update --workspace
+          cargo build --release --locked -p bmo-testbed-cli
+          cp "$HOME/bench/$main/target/release/bmo-testbed" "$GITHUB_WORKSPACE/bmo-testbed"
+      - name: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          commit="$(jq -r .testbed.commit plan.json)"
+          tag="$(jq -r '.testbed.release | split("/")[-2]' plan.json)"
+          gh release create "$tag" bmo-testbed --prerelease --latest=false --target "$commit" \
+            --title "$tag" --notes "The testbed binary the runners run."
+          keep="$(jq -c '.keep // []' plan.json)"
+          gh release list --limit 100 --json tagName,publishedAt |
+            jq -r --argjson keep "$keep" '[.[] | select(.tagName | startswith("runner-"))] | sort_by(.publishedAt)
+              | reverse | .[5:] | .[].tagName | select(IN($keep[]) | not)' |
+            xargs -r -I{} gh release delete {} --yes --cleanup-tag
