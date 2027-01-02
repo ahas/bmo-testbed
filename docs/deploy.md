@@ -625,16 +625,17 @@ flowchart TD
 - **A deployment marked first goes ahead of every deployment waiting in the line, never ahead of the
   one holding it.** The deploy verb's `--first <why>` marks it, and so does the hosted tool's `first`
   (「The hosted deploy tool」). It stands in the line ahead of every unmarked deployment waiting there, so
-  it takes the line next once the deployment holding it lets go; the holder runs on uncut, since the line
-  goes to one holder at a time and is handed on only when that one lets go. Deployments marked first
-  stand among themselves in the order they were marked. The mark orders the line alone: a deployment
+  it takes the next seat of the line let go, whatever the number of seats; every holder runs on uncut, since
+  a seat is handed on only when its holder lets go. Deployments marked first stand among themselves in the
+  order of the moments they were marked, those marked before they reached the line included. The mark orders
+  the line alone: a deployment
   still waiting for its deploy root's turn waits there first come, as before, and stands first once it
   reaches the line.
 - **A deployment already waiting is raised to first** by `deploy first <unit> --why <why>`, naming its
   unit, the one name a waiting deployment has, since it has written nothing into the testbed's record
   yet. The raise leaves a mark for the unit beside the line's lock, `deploy-line.first/<unit>.json`
   under the same `locks/`. The deployment reads it as it waits and moves itself ahead at once, its ticket
-  moved in one step (`docs/testbed.md`, 「The turn」), marked first in the order of the raise; one still waiting for its deploy root's turn reads it as it reaches
+  moved in one step (`docs/testbed.md`, 「The turn」), marked first as of the moment of the raise; one still waiting for its deploy root's turn reads it as it reaches
   the line. A raise is refused, with nothing left behind, for a unit that is not a running deployment
   unit, one the testbed's record already holds, since that one has passed the line, one holding a seat of
   the line, and one already marked first.

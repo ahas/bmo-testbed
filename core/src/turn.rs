@@ -1355,7 +1355,8 @@ fn turn_until(ask: &TurnAsk<'_>, stop: &Stop, may_be_short: bool, race: &Race) -
           Rank::Ordinary
         },
         poll: ask.poll,
-        stood: stood.moved(),
+        // A front or next ticket stands as of now, whatever place its checkout kept.
+        stood: stood.moved().filter(|_| !front && !next),
         ..LockWait::default()
       },
       seats: line.asked.then_some(&asked_seats),

@@ -22,7 +22,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::{TIED_VARIABLE, TiedMark, own_process_mark};
 use bmo_testbed_core::queue::{
-  HeldSeats, LockWait, Rank, SeatWait, Spare, WaitOn, now_ms, queue_tickets, take_lock, take_seats,
+  HeldSeats, LockWait, Raised, Rank, SeatWait, Spare, WaitOn, now_ms, queue_tickets, take_lock, take_seats,
   try_flock,
 };
 use bmo_testbed_core::short_run::{BuiltAsk, Invocation};
@@ -404,6 +404,70 @@ fn a_seated_ticket_stands_ahead_of_nobody_and_the_unseated_ones_keep_their_order
 
   assert_eq!(taken.recv_timeout(PATIENCE).unwrap(), "fourth");
   assert!(third.join().unwrap().is_some() && fourth.join().unwrap().is_some());
+}
+
+// A waiter of a lane's seats moved to the front takes the first seat let go, the holders keeping theirs
+#[test]
+fn a_seat_waiter_raised_to_the_front_takes_the_first_seat_let_go() {
+  let dir = tempfile::tempdir().unwrap();
+  let lock = lock_in(dir.path());
+  let seats = seat_paths(&lock, 2);
+  let first = take_seats(&seats, 1.0, seat_wait("first", None)).expect("a free seat is had");
+  let second = take_seats(&seats, 1.0, seat_wait("second", None)).expect("a free seat is had");
+  let marked = Arc::new(AtomicBool::new(false));
+  let (told, taken) = mpsc::channel::<&str>();
+  let waiter = |name: &'static str| {
+    let (seats, told, marked) = (seats.clone(), told.clone(), marked.clone());
+
+    std::thread::spawn(move || {
+      let mut wait_on = |_: Option<&str>| -> Option<i64> { Some(now_ms() + 10) };
+      let mut raise = || {
+        (name == "fourth" && marked.load(Ordering::SeqCst)).then(|| Raised {
+          holder: "fourth raised".to_owned(),
+          at: now_ms(),
+        })
+      };
+      let mut wait = seat_wait(name, Some(&mut wait_on));
+
+      wait.lock.raise = Some(&mut raise);
+
+      let held = take_seats(&seats, 0.01, wait);
+
+      told.send(name).unwrap();
+      held
+    })
+  };
+  let third = waiter("third");
+
+  until("the third ticket", || queue_tickets(&lock).len() == 3);
+
+  let fourth = waiter("fourth");
+
+  until("the fourth ticket", || queue_tickets(&lock).len() == 4);
+  marked.store(true, Ordering::SeqCst);
+  until("the fourth at the front", || {
+    queue_tickets(&lock)
+      .first()
+      .is_some_and(|one| one.front && one.holder == "fourth raised")
+  });
+  assert_eq!(
+    queue_tickets(&lock).iter().map(|one| one.seated).collect::<Vec<_>>(),
+    [false, true, true, false],
+    "the holders keep their seats"
+  );
+
+  drop(first);
+
+  assert_eq!(taken.recv_timeout(PATIENCE).unwrap(), "fourth");
+
+  // The third takes the seat the fourth lets go.
+  let fourth = fourth.join().unwrap();
+
+  assert!(fourth.is_some());
+  drop(fourth);
+  assert_eq!(taken.recv_timeout(PATIENCE).unwrap(), "third");
+  assert!(third.join().unwrap().is_some());
+  drop(second);
 }
 
 // A wide lane of `seats` seats, as `seated` names it, for a caller at the front.

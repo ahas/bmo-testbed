@@ -20,8 +20,8 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_core::policy::lanes::LANES;
 use bmo_testbed_core::process::own_process_mark;
 use bmo_testbed_core::queue::{
-  HeldLock, HeldSeats, LockWait, QueueTicket, Rank, SeatWait, Spare, now_ms, queue_tickets, take_lock,
-  take_seats,
+  HeldLock, HeldSeats, LockWait, QueueTicket, Raised, Rank, SeatWait, Spare, now_ms, queue_tickets,
+  take_lock, take_seats,
 };
 use bmo_testbed_core::turn::seat_paths;
 use bmo_testbed_core::verb::age;
@@ -429,16 +429,18 @@ struct RootQueue {
 
 impl RootQueue {
   // The deploy root's next waiting deployment reaching the line as the one holding its turn ends: behind every one
-  // waiting there, or, marked first, ahead of every unmarked one, after those marked before it. It then holds the
+  // waiting there, or, marked first, ahead of every unmarked one, after those marked no later than it. It then holds the
   // deploy root's turn.
   fn reach(&mut self, line: &mut VecDeque<Waiting>) {
     self.holder = self.waiting.pop_front();
 
     if let Some(ticket) = self.holder.clone() {
-      let at = if ticket.first.is_some() {
-        line.iter().take_while(|waiting| waiting.ticket.first.is_some()).count()
-      } else {
-        line.len()
+      let at = match &ticket.first {
+        Some(own) => line
+          .iter()
+          .take_while(|waiting| waiting.ticket.first.as_ref().is_some_and(|first| first.at <= own.at))
+          .count(),
+        None => line.len(),
       };
 
       line.insert(
@@ -918,14 +920,17 @@ fn millis(duration: Duration) -> i64 {
   i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
-// How many deployments the line serves before the one standing under this process's ticket: the holders, then
-// those waiting ahead of it.
-fn standing_ahead(lock: &Path) -> usize {
-  let own = i64::from(std::process::id());
+// How many deployments the line serves before this process's deployment: the holders, then those waiting ahead of
+// it.
+fn standing_ahead(lock: &Path, ticket: &DeployTicket) -> usize {
+  let own = DeployTicket {
+    pid: i64::from(std::process::id()),
+    ..ticket.clone()
+  };
   let line = standing(lock);
-  let holders = line.holders.iter().filter(|holder| holder.pid != own).count();
+  let holders = line.holders.iter().filter(|holder| !same_deployment(holder, &own)).count();
 
-  holders + line.waiting.iter().take_while(|ticket| ticket.pid != own).count()
+  holders + line.waiting.iter().take_while(|waiting| !same_deployment(waiting, &own)).count()
 }
 
 impl DeployLine {
@@ -1040,7 +1045,7 @@ impl DeployLine {
         &said.line_waiting,
         &[
           ("seconds", &((now - began) / 1000).to_string()),
-          ("ahead", &standing_ahead(&self.lock).to_string()),
+          ("ahead", &standing_ahead(&self.lock, &stood.borrow()).to_string()),
           ("holder", &holding),
         ],
       );
@@ -1053,24 +1058,29 @@ impl DeployLine {
 
       Some(now.saturating_add(millis(self.say_every)).min(bound_at))
     };
-    let mut raise = || -> Option<String> {
+    let mut raise = || -> Option<Raised> {
       let mark = self.take_mark(&stood.borrow())?;
+      let at = mark.at;
 
       say(&fill_marks(&said.first_raised, &[("by", &mark.by), ("why", &mark.why)]));
       stood.borrow_mut().first = Some(mark);
 
-      Some(stood.borrow().written())
+      Some(Raised {
+        holder: stood.borrow().written(),
+        at,
+      })
     };
     let first = self.say_every.min(self.bound).as_secs_f64();
     // Read out before the wait, so no borrow of the ticket outlives this line while the raise marks it.
     let holder = stood.borrow().written();
+    let marked_at = stood.borrow().first.as_ref().map(|first| first.at);
     let wait = LockWait {
       holder,
+      stood: marked_at,
       wait_on: Some(&mut wait_on),
       rank,
       poll: self.poll,
       raise: Some(&mut raise),
-      ..LockWait::default()
     };
     let held = if self.seats > 1 {
       let paths = seat_paths(&self.lock, self.seats);

@@ -76,6 +76,33 @@ fn until_said(heard: &Receiver<String>, line: &str) {
   assert!(found, "the waiter said {words:?}");
 }
 
+// Until the waiter says one line holding every one of the parts given, or `PATIENCE` has passed.
+fn until_said_all(heard: &Receiver<String>, parts: &[&str]) {
+  let given_up = Instant::now() + PATIENCE;
+  let found =
+    std::iter::from_fn(|| heard.recv_timeout(given_up.saturating_duration_since(Instant::now())).ok())
+      .any(|said| parts.iter().all(|part| said.contains(part)));
+
+  assert!(found, "the waiter said {parts:?} on one line");
+}
+
+// A raise of the waiting deployment named, marked at the moment given, which the line takes.
+fn raise_at(line: &DeployLine, name: &str, why: &str, at: i64) {
+  let raised = raise_first(&MarkAsk {
+    line: &line.lock,
+    unit: &format!("bmo-deploy-{name}"),
+    mark: FirstMark {
+      by: "chat".to_owned(),
+      why: why.to_owned(),
+      at,
+    },
+    running: &|_| true,
+    recorded: &|_| Ok(false),
+  });
+
+  assert!(raised.is_ok(), "{raised:?}");
+}
+
 // The line as it stands once it holds what `holds` asks for, looked at every few milliseconds: a waiter moves
 // its own ticket just after it says so.
 fn standing_until(lock: &Path, holds: impl Fn(&Standing) -> bool) -> Standing {
@@ -205,6 +232,94 @@ fn a_raise_moves_a_waiting_deployment_after_those_marked_before_it_and_its_ticke
     drop(holder);
 
     assert_eq!(turns(&taken, 3), ["marked", "late", "early"]);
+  });
+}
+
+// A line of three seats, as where several machines build: a raise moves a waiting deployment ahead of every
+// unmarked one, those raised going in the order raised, and no holder is cut.
+#[test]
+fn on_a_line_of_several_seats_the_raised_take_the_next_seats_in_the_order_raised() {
+  let dir = tempfile::tempdir().unwrap();
+  let line = DeployLine {
+    seats: 3,
+    ..line_in(dir.path())
+  };
+  let (taken_by, taken) = channel();
+
+  std::thread::scope(|scope| {
+    let mut holders: Vec<_> = ["one", "two", "three"]
+      .iter()
+      .map(|name| line.take(&ticket(name, None), &|_| {}).unwrap())
+      .collect();
+    let held = words(&standing(&line.lock).holders).join(" ");
+    let [early, late, last] = ["early", "late", "last"].map(|name| {
+      let heard = waiter(scope, &line, ticket(name, None), taken_by.clone());
+
+      until_said(&heard, &DEPLOY.run.line_waiting);
+      heard
+    });
+    let at = now_ms();
+
+    raise_at(&line, "last", "the paint fix", at);
+    raise_at(&line, "late", "the queue fix", at + 1);
+
+    for (heard, ahead, why) in [(&last, "3 ahead", "the paint fix"), (&late, "4 ahead", "the queue fix")] {
+      let marks = [("by", "chat"), ("why", why)];
+
+      until_said_all(heard, &[&fill_marks(&DEPLOY.run.first_raised, &marks)]);
+      until_said_all(heard, &[ahead, &fill_marks(&DEPLOY.run.line_first, &marks)]);
+    }
+
+    until_said_all(&early, &["5 ahead"]);
+
+    let now = standing(&line.lock);
+    let listed = status_lines(&line.lock, now_ms()).join("\n");
+    let place = |part: &str| listed.find(part).unwrap_or_else(|| panic!("{part} is listed: {listed}"));
+
+    assert_eq!(words(&now.waiting), ["last", "late", "early"]);
+    assert_eq!(words(&now.holders).join(" "), held);
+    assert!(
+      place("app last (bmo-deploy-last), first by chat: the paint fix")
+        < place("app late (bmo-deploy-late), first by chat: the queue fix")
+    );
+    assert!(place("app late (") < place("app early ("), "{listed}");
+
+    for name in ["last", "late"] {
+      let mark = dir.path().join("locks").join(FIRST_MARKS).join(format!("bmo-deploy-{name}.json"));
+
+      assert!(!mark.exists(), "{name}'s mark is taken as it is read");
+    }
+
+    drop(holders.pop());
+
+    assert_eq!(turns(&taken, 3), ["last", "late", "early"]);
+    drop(holders);
+  });
+}
+
+// "marked first in the order of the raise": a mark read later but made earlier stands ahead.
+#[test]
+fn a_raise_made_earlier_and_read_later_stands_ahead() {
+  let dir = tempfile::tempdir().unwrap();
+  let line = line_in(dir.path());
+  let holder = line.take(&ticket("holder", None), &|_| {}).unwrap();
+  let (taken_by, taken) = channel();
+
+  std::thread::scope(|scope| {
+    for name in ["early", "late"] {
+      until_said(&waiter(scope, &line, ticket(name, None), taken_by.clone()), &DEPLOY.run.line_waiting);
+    }
+
+    let at = now_ms();
+
+    raise_at(&line, "early", "the paint fix", at);
+    standing_until(&line.lock, |now| now.waiting.iter().any(|ticket| ticket.first.is_some()));
+    raise_at(&line, "late", "the queue fix", at - 1);
+    standing_until(&line.lock, |now| words(&now.waiting) == ["late", "early"]);
+
+    drop(holder);
+
+    assert_eq!(turns(&taken, 2), ["late", "early"]);
   });
 }
 
@@ -389,12 +504,21 @@ fn served_names(lock: &Path) -> Vec<String> {
     .collect()
 }
 
+// What the scene of three deploy roots saw: the order `status` reads before and after the raises, its lines, and
+// the order the line was then taken in.
+struct Followed {
+  unmarked: Vec<String>,
+  marked: Vec<String>,
+  listed: String,
+  taken_in: Vec<String>,
+}
+
 // "A deployment lets the line go at the end of its build and its deploy root's turn only at its own end, so the
 // line passes to the next one waiting there before that deploy root's next waiting deployment reaches it"; "marked
 // first, by `--first` or by a raise not yet read, ahead of every unmarked one"; "The deploy roots are found through
 // the line": the order `status` reads is the order the line is then taken in.
-#[test]
-fn the_line_is_taken_in_the_order_status_reads_those_waiting_for_their_deploy_roots_turn_included() {
+// The deployments named are raised first in the order given.
+fn followed_line(raised: &[&str]) -> Followed {
   let dir = tempfile::tempdir().unwrap();
   let line = line_in(dir.path());
   let (x, y, z) = (
@@ -423,13 +547,22 @@ fn the_line_is_taken_in_the_order_status_reads_those_waiting_for_their_deploy_ro
     }
 
     let unmarked = served_names(&line.lock);
-    let raised = raise_first(&MarkAsk {
-      line: &line.lock,
-      unit: "bmo-deploy-x2",
-      mark: FirstMark::now("ops", "the paint fix"),
-      running: &|_| true,
-      recorded: &|_| Ok(false),
+    let at = now_ms();
+
+    for (after, name) in (0..).zip(raised) {
+      raise_at(&line, name, "the paint fix", at + after);
+    }
+
+    // Those already in the line move themselves there; one before it is read from its mark.
+    standing_until(&line.lock, |now| {
+      raised.iter().all(|name| {
+        now
+          .waiting
+          .iter()
+          .all(|ticket| ticket.commit.as_deref() != Some(name) || ticket.first.is_some())
+      })
     });
+
     let marked = served_names(&line.lock);
     let listed = status_lines(&line.lock, now_ms()).join("\n");
 
@@ -463,17 +596,39 @@ fn the_line_is_taken_in_the_order_status_reads_those_waiting_for_their_deploy_ro
       let _ = tell.send(());
     }
 
-    assert!(raised.is_ok(), "{raised:?}");
-    assert_eq!(unmarked, ["y1", "z1", "root:x2", "root:y2", "root:x3"]);
-    assert_eq!(marked, ["y1", "root:x2", "z1", "root:y2", "root:x3"]);
-    assert_eq!(taken_in, ["y1", "x2", "z1", "y2", "x3"]);
-    assert!(
-      listed
-        .lines()
-        .any(|line| line.contains("app x3 (bmo-deploy-x3)") && line.ends_with(&LANES.status.for_root)),
-      "{listed}"
-    );
-  });
+    Followed {
+      unmarked,
+      marked,
+      listed,
+      taken_in,
+    }
+  })
+}
+
+#[test]
+fn the_line_is_taken_in_the_order_status_reads_those_waiting_for_their_deploy_roots_turn_included() {
+  let seen = followed_line(&["x2"]);
+
+  assert_eq!(seen.unmarked, ["y1", "z1", "root:x2", "root:y2", "root:x3"]);
+  assert_eq!(seen.marked, ["y1", "root:x2", "z1", "root:y2", "root:x3"]);
+  assert_eq!(seen.taken_in, ["y1", "x2", "z1", "y2", "x3"]);
+  assert!(
+    seen
+      .listed
+      .lines()
+      .any(|line| line.contains("app x3 (bmo-deploy-x3)") && line.ends_with(&LANES.status.for_root)),
+    "{}",
+    seen.listed
+  );
+}
+
+// One raised while it waits for its deploy root's turn stands ahead of those raised after it, in the line by then.
+#[test]
+fn a_raise_before_the_line_keeps_its_moment_against_later_raises_in_it() {
+  let seen = followed_line(&["x2", "y1", "z1"]);
+
+  assert_eq!(seen.marked, ["y1", "root:x2", "z1", "root:y2", "root:x3"]);
+  assert_eq!(seen.taken_in, ["y1", "x2", "z1", "y2", "x3"]);
 }
 
 // "The cancel leaves a mark for the unit beside the line's lock ... saying who cancelled it, why and when"; "A

@@ -8,8 +8,8 @@
 //! ahead of its own; the ticket stays while the lock is held and goes on release. A ticket's name sorts
 //! by when it was stood and ends with the process standing it; a front ticket's name opens with a mark
 //! sorting ahead of every time, and a next ticket's with one sorting behind the front's and ahead of every
-//! time. A ticket's file holds the name its taker stands under. A taker waiting for one lock may be moved to
-//! the front while it waits: it stands a front ticket of that moment, then lets its old one go.
+//! time. A ticket's file holds the name its taker stands under. A taker waiting for a lock or a lane's seats may
+//! be moved to the front while it waits: its ticket is renamed to a front one of the moment it was marked.
 //!
 //! A lane of several seats is several such locks sharing the first one's queue (docs/testbed.md, 「The
 //! turn」). A taker that has its seat marks its ticket seated, a line of its own under the name, and a seated
@@ -69,7 +69,7 @@ pub enum Rank {
   /// Behind every ticket stood before it.
   #[default]
   Ordinary,
-  /// Ahead of every ordinary ticket, in the order front tickets were stood.
+  /// Ahead of every ordinary ticket, front tickets among themselves in the order of the moments they stand as of.
   Front,
   /// Behind every front ticket and ahead of every ordinary one.
   Next,
@@ -169,13 +169,13 @@ fn stand_ticket(path: &Path, holder: &str) -> std::io::Result<()> {
 }
 
 // A ticket moved to a new name and given new words, never seen twice: the rename takes the old name away as the
-// new one stands, then the words are replaced whole. Whether it moved; words that could not be replaced leave the
-// old ones under the new name.
+// new one stands, then the words are replaced whole, the marks under them kept. Whether it moved; words that could
+// not be replaced leave the old ones under the new name.
 fn move_ticket(from: &Path, to: &Path, holder: &str) -> bool {
   let moved = std::fs::rename(from, to).is_ok();
 
   if moved {
-    let _ = stand_ticket(to, holder);
+    reword_ticket(to, holder);
   }
 
   moved
@@ -366,9 +366,15 @@ pub(crate) fn stand_together(gate: &Path, stands: &[(&Path, String)]) -> Vec<Pat
 /// in milliseconds since the epoch, one already passed waiting a look more, or none to give up.
 pub type WaitOn<'a> = &'a mut dyn FnMut(Option<&str>) -> Option<i64>;
 
-/// Asked at every look while the ticket stands behind the front: the name to stand under from now on, where
-/// the taker is to stand at the front, behind every front ticket stood before it; none to keep its place.
-pub type Raise<'a> = &'a mut dyn FnMut() -> Option<String>;
+/// A taker's move to the front: the name it stands under from now on, and the moment it was marked.
+pub struct Raised {
+  pub holder: String,
+  pub at: i64,
+}
+
+/// Asked at every look while the ticket stands behind the front: the move where the taker is to stand there,
+/// behind every front ticket standing as of an earlier moment; none to keep its place.
+pub type Raise<'a> = &'a mut dyn FnMut() -> Option<Raised>;
 
 /// How a taker waits for the lock.
 #[derive(Default)]
@@ -380,14 +386,14 @@ pub struct LockWait<'a> {
   /// give up. A wait that goes on keeps its place in the queue.
   pub wait_on: Option<WaitOn<'a>>,
   pub rank: Rank,
-  /// The moment an ordinary ticket is stood as, where its taker comes back to the place an earlier one of its
-  /// held; none stands it as of now. A taker giving one writes its process's mark in `holder`, without which a
-  /// reader takes a ticket older than its process for a gone one's.
+  /// The moment the ticket is stood as, where its taker comes back to the place an earlier one of its held or was
+  /// marked for the front before it stood; none stands it as of now. A taker giving one writes its process's mark
+  /// in `holder`, without which a reader takes a ticket older than its process for a gone one's.
   pub stood: Option<i64>,
   /// How often a queued taker looks; a test sets it short.
   pub poll: Option<Duration>,
   /// Asked at every look while the taker stands behind the front, where it may be moved there while it
-  /// waits for one lock; a lane's seats keep each ticket where it stood.
+  /// waits.
   pub raise: Option<Raise<'a>>,
 }
 
@@ -422,6 +428,46 @@ pub fn try_flock(path: &Path) -> Option<File> {
   taken.then_some(file)
 }
 
+// A waiting taker's own ticket.
+struct OwnTicket {
+  name: String,
+  path: PathBuf,
+  rank: Rank,
+}
+
+impl OwnTicket {
+  fn stand(queue: &Path, wait: &LockWait<'_>) -> Self {
+    let name = ticket_name(wait.rank, wait.stood);
+    let path = queue.join(&name);
+    let _ = stand_ticket(&path, &wait.holder);
+
+    Self {
+      name,
+      path,
+      rank: wait.rank,
+    }
+  }
+
+  // Moved to the front where `raise` says so, in one rename, so the ticket is never out of the queue meanwhile
+  // and never stands in it twice.
+  fn raise(&mut self, queue: &Path, raise: Option<&mut Raise<'_>>) {
+    if self.rank != Rank::Front
+      && let Some(raised) = raise.and_then(|raise| raise())
+    {
+      let name = ticket_name(Rank::Front, Some(raised.at));
+      let path = queue.join(&name);
+
+      if move_ticket(&self.path, &path, &raised.holder) {
+        *self = Self {
+          name,
+          path,
+          rank: Rank::Front,
+        };
+      }
+    }
+  }
+}
+
 // A look's pace in milliseconds, as a deadline counts it.
 fn poll_ms(poll: Duration) -> i64 {
   i64::try_from(poll.as_millis()).unwrap_or(i64::MAX)
@@ -433,39 +479,24 @@ pub fn take_lock(path: &Path, wait_seconds: f64, mut wait: LockWait<'_>) -> Opti
 
   let queue = queue_dir_of(path);
   let _ = std::fs::create_dir_all(&queue);
-  let mut ticket = ticket_name(wait.rank, wait.stood.filter(|_| wait.rank == Rank::Ordinary));
-  let mut ticket_path = queue.join(&ticket);
-  let mut rank = wait.rank;
+  let mut own = OwnTicket::stand(&queue, &wait);
   let poll = wait.poll.unwrap_or(Duration::from_millis(LANES.numbers.poll_milliseconds));
   let mut deadline = now_ms() + (wait_seconds.max(0.0) * 1000.0) as i64;
-
-  let _ = stand_ticket(&ticket_path, &wait.holder);
 
   // A taker goes for the lock only while no living ticket stands ahead of its own, and only without
   // waiting on it: a taker blocked inside flock would be handed the lock by the kernel over a ticket stood
   // ahead of it meanwhile.
   loop {
-    // A taker moved to the front moves its ticket to a front name of the moment in one rename, so it is never out
-    // of the queue meanwhile and never stands in it twice.
-    if rank != Rank::Front
-      && let Some(holder) = wait.raise.as_mut().and_then(|raise| raise())
-    {
-      let raised = ticket_name(Rank::Front, None);
-      let raised_path = queue.join(&raised);
+    own.raise(&queue, wait.raise.as_mut());
 
-      if move_ticket(&ticket_path, &raised_path, &holder) {
-        (ticket, ticket_path, rank) = (raised, raised_path, Rank::Front);
-      }
-    }
-
-    let ahead = ticket_ahead(&queue, &ticket, false);
+    let ahead = ticket_ahead(&queue, &own.name, false);
 
     if ahead.is_none()
       && let Some(file) = try_flock(path)
     {
       return Some(HeldLock {
         _file: file,
-        ticket: ticket_path,
+        ticket: own.path,
       });
     }
 
@@ -478,7 +509,7 @@ pub fn take_lock(path: &Path, wait_seconds: f64, mut wait: LockWait<'_>) -> Opti
       match later {
         Some(later) => deadline = later.max(now_ms() + poll_ms(poll)),
         None => {
-          let _ = std::fs::remove_file(&ticket_path);
+          let _ = std::fs::remove_file(&own.path);
 
           return None;
         }
@@ -668,12 +699,10 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
 
   let queue = queue_dir_of(first);
   let _ = std::fs::create_dir_all(&queue);
-  let ticket = ticket_name(wait.lock.rank, wait.lock.stood.filter(|_| wait.lock.rank == Rank::Ordinary));
-  let ticket_path = queue.join(&ticket);
+  let mut ticket = OwnTicket::stand(&queue, &wait.lock);
   let poll = wait.lock.poll.unwrap_or(Duration::from_millis(LANES.numbers.poll_milliseconds));
   let mut deadline = now_ms() + (wait_seconds.max(0.0) * 1000.0) as i64;
 
-  let _ = stand_ticket(&ticket_path, &wait.lock.holder);
   let mut blocked = false;
 
   // As for one lock, a seat is only ever tried without waiting on it, so the kernel never hands one to a
@@ -689,7 +718,9 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
       }
     }
 
-    let mut ahead = ticket_ahead(&queue, &ticket, true);
+    ticket.raise(&queue, wait.lock.raise.as_mut());
+
+    let mut ahead = ticket_ahead(&queue, &ticket.name, true);
 
     let look = if ahead.is_some() {
       Some(Look::Behind)
@@ -698,26 +729,26 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
         None => Some(Look::Full),
         Some((seat, file, ordinal)) => {
           // Read again with the seat in hand: a ticket may have stood ahead since the first reading.
-          ahead = ticket_ahead(&queue, &ticket, true);
+          ahead = ticket_ahead(&queue, &ticket.name, true);
 
           if ahead.is_some() {
             Some(Look::Behind)
           } else {
             match (wait.spare)() {
               Spare::Start => {
-                mark_ticket(&ticket_path, SEATED_MARK);
+                mark_ticket(&ticket.path, SEATED_MARK);
 
                 return Some(HeldSeats {
                   seat,
                   ordinal,
                   _file: file,
-                  ticket: ticket_path,
+                  ticket: ticket.path,
                 });
               }
               // Marked once, so the time it may be passed for runs from when it was first short.
               answer => {
                 if answer == Spare::Short && !blocked {
-                  mark_ticket(&ticket_path, &format!("{BLOCKED_MARK}{}", now_ms()));
+                  mark_ticket(&ticket.path, &format!("{BLOCKED_MARK}{}", now_ms()));
                   blocked = true;
                 }
 
@@ -732,7 +763,7 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
     };
 
     if let Some(words) = look.and_then(|look| wait.looked.and_then(|looked| looked(look))) {
-      reword_ticket(&ticket_path, &words);
+      reword_ticket(&ticket.path, &words);
     }
 
     if now_ms() >= deadline {
@@ -743,7 +774,7 @@ pub fn take_seats(seats: &[PathBuf], wait_seconds: f64, mut wait: SeatWait<'_>) 
       match later {
         Some(later) => deadline = later.max(now_ms() + poll_ms(poll)),
         None => {
-          let _ = std::fs::remove_file(&ticket_path);
+          let _ = std::fs::remove_file(&ticket.path);
 
           return None;
         }
