@@ -237,8 +237,13 @@ pub fn follow(args: &FollowArgs) -> u8 {
     }
   }
 
-  // The longest waiting goes first.
-  due.sort_by_key(|(_, judged)| judged.waiting_since);
+  // Those not yet tried in this window go first, the longest waiting ahead, so one that cannot go out holds no
+  // place from the others.
+  due.sort_by_key(|(service, judged)| {
+    let tried = window.is_some_and(|window| follow_state(&service.places.deploy_root).attempted == window);
+
+    (tried, judged.waiting_since)
+  });
 
   let mut free = if args.daily { free_places(&data_root()) } else { usize::MAX };
   let mut call = 0;

@@ -178,13 +178,27 @@ fn the_daily_run_starts_the_longest_waiting_up_to_its_bound_and_each_once_a_wind
   // One place held by a follow-up that runs leaves one to start.
   let locks = scene.dir.path().join("testbed-data/locks");
   std::fs::create_dir_all(&locks).unwrap();
-  let _held = try_flock(&locks.join("follow-0.lock")).unwrap();
+  let held = try_flock(&locks.join("follow-0.lock")).unwrap();
 
   scene.follow(&["deploy", "follow", "--daily"]);
   assert_eq!(scene.started(), ["oldest"]);
 
-  // One whose follow-up ran in this window waits for the next.
+  // One tried in this window without concluding goes after those not yet tried.
   let window = daily_window(&scene.at, &Local::now()).unwrap();
+  let tried = FollowState {
+    attempted: window,
+    ..FollowState::default()
+  };
+
+  write_follow_state(&scene.dir.path().join("live-oldest"), &tried).unwrap();
+  scene.follow(&["deploy", "follow", "--daily"]);
+  assert_eq!(scene.started(), ["older"]);
+
+  drop(held);
+  scene.follow(&["deploy", "follow", "--daily"]);
+  assert_eq!(scene.started(), ["older", "newest"]);
+
+  // One whose follow-up ran in this window waits for the next.
   let state = FollowState {
     ran: window,
     ..FollowState::default()
@@ -192,7 +206,7 @@ fn the_daily_run_starts_the_longest_waiting_up_to_its_bound_and_each_once_a_wind
 
   write_follow_state(&scene.dir.path().join("live-oldest"), &state).unwrap();
   scene.follow(&["deploy", "follow", "--daily"]);
-  assert_eq!(scene.started(), ["older"]);
+  assert_eq!(scene.started(), ["older", "newest"]);
 }
 
 // The follow commit goes onto main only over the head it was judged at, with nothing ahead in the merge line.

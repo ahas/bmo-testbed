@@ -179,6 +179,18 @@ fn a_follow_up_lost_to_its_connection_is_told_once_and_tried_again() {
 }
 
 #[test]
+fn a_lost_follow_up_of_a_release_with_no_record_is_tried_again() {
+  let scene = following();
+  let release = release_dir(&scene.deploy_dir(), &live(&scene));
+
+  std::fs::remove_file(release.join("bin/built-sources.json")).unwrap();
+  library(&scene, "two", "");
+
+  assert_eq!(follow_up(&scene, &OutOfReach), 1);
+  assert_eq!(verdict(&scene), Verdict::Due(Class::Daily));
+}
+
+#[test]
 fn a_release_with_no_record_of_its_sources_waits_for_the_daily_run() {
   let scene = following();
   let release = release_dir(&scene.deploy_dir(), &live(&scene));

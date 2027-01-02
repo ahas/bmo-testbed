@@ -82,6 +82,9 @@ pub struct FollowState {
   /// The start of the daily window the last daily follow-up ran in, in epoch milliseconds.
   #[serde(default)]
   pub ran: i64,
+  /// The start of the daily window a daily follow-up was last tried in, concluded or not.
+  #[serde(default)]
+  pub attempted: i64,
 }
 
 pub fn follow_state(deploy_root: &Path) -> FollowState {
@@ -475,7 +478,7 @@ fn tried(
   let named = trailers(root, head);
 
   // A follow commit whose deployment was lost to its connection is no failure of its sources.
-  if !state.lost.is_empty() && state.lost == named {
+  if !named.is_empty() && named.iter().all(|(name, commit)| state.lost.get(name) == Some(commit)) {
     return BTreeMap::new();
   }
 

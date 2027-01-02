@@ -820,7 +820,8 @@ declares; no repository or service is named in code or policy.
 
 - **When a follow-up goes out.** `bmo-deploy-follow.timer` starts the hourly ones. The daily ones start inside a
   night window `policy/deploy.toml` sets, no more at once than it allows, the longest waiting first, one per
-  service a window; what does not fit waits for the next night. A service with both kinds of change goes with the
+  service a window; one already tried that night goes after the others, and what does not fit waits for the next
+  night. A service with both kinds of change goes with the
   first that is due. `deploy --follow` in a checkout starts one at once.
 - **A deployment somebody asked for goes first.** A follow-up stands in the deployment line behind every other
   ticket, no call attaches to it or leaves it a commit, and it gives up where a deployment of its repository is
@@ -836,7 +837,9 @@ declares; no repository or service is named in code or policy.
   repository's own files are the same.
 - **Nobody is told a follow-up went live;** the deploy history and `deploy sources` show it. A failure is told as
   any failed deployment, once: `deploy-follow.json` under the deploy root keeps the source commits it failed on,
-  and nothing is tried again until a file read changes.
+  and nothing is tried again until a file read changes. A follow-up lost to the connection to its build or gate
+  machine is no failure of its sources: it is told once and tried again.
+- **A program not made by Cargo counts as changed:** a binary a build step makes, or a service declaring none.
 
 ## The hosted deploy tool
 

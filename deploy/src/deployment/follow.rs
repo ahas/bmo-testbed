@@ -85,6 +85,10 @@ async fn followed(
 
   ask.lost.told.store(retried, Ordering::Relaxed);
 
+  if let Some(window) = window {
+    run.keep_state(|state| state.attempted = window);
+  }
+
   let commit = match run.compared(gate, &turns, &judged).await {
     Ok(Compared::Differs(commit)) => commit,
     Ok(Compared::Same) => {
