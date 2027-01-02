@@ -19,6 +19,10 @@ incremental_hours = 3
 # bytes (docs/deploy.md, 「The Cargo build directory」).
 incremental_idle_hours = 1
 incremental_idle_gigabytes = 20
+# The share of the disk holding the build directory that the idle deployments' checkouts keep of it apart from the
+# others, in percent, never less than the limit above; on a disk with less free than a ceiling leaves, they share
+# that limit instead.
+incremental_idle_deployment_percent = 10
 
 # How long giving units to the shared store, or laying them from it, waits for the store's build lock before it
 # passes the step over, in seconds.

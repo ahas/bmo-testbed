@@ -51,11 +51,16 @@ fn roomy_disk(_: &Path) -> u64 {
   10_000 * 1_000_000_000
 }
 
+fn roomy_size(_: &Path) -> u64 {
+  20_000 * 1_000_000_000
+}
+
 // The ceiling the policy sets, on a roomy disk, which no directory a test makes reaches.
 fn policy_ceiling() -> CeilingAsk<'static> {
   CeilingAsk {
     setting: CeilingSetting::of(&HashMap::new()),
     free: &roomy_disk,
+    size: &roomy_size,
     floor: None,
   }
 }
@@ -69,6 +74,7 @@ fn no_room() -> CeilingAsk<'static> {
       deployments: None,
     },
     free: &roomy_disk,
+    size: &roomy_size,
     floor: None,
   }
 }
@@ -1036,6 +1042,7 @@ fn a_prune_emptied_below_its_ceiling_waits_while_the_directory_grows_a_little() 
       deployments: None,
     },
     free: &roomy_disk,
+    size: &roomy_size,
     floor: None,
   };
 

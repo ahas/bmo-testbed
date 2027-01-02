@@ -99,9 +99,7 @@ impl Ceiling {
   /// setting, never more than what leaves the room free there, the room the policy's or, where this machine is
   /// placed on under a `floor` in bytes, that floor and the policy's margin, the larger.
   pub fn of(setting: CeilingSetting, held: u64, free: u64, floor: Option<u64>) -> Self {
-    let margin = PRUNE.placed_disk_margin_gigabytes.saturating_mul(GIGABYTE);
-    let policy = PRUNE.ceiling_room_gigabytes.saturating_mul(GIGABYTE);
-    let room = floor.map_or(policy, |floor| policy.max(floor.saturating_add(margin)));
+    let room = Self::room_over(floor);
     let fits = held.saturating_add(free).saturating_sub(room);
 
     Self {
@@ -111,6 +109,14 @@ impl Ceiling {
       room,
       slack_percent: PRUNE.ceiling_slack_percent,
     }
+  }
+
+  /// The free space a ceiling always leaves on a machine placed on under `floor`, if it is.
+  pub fn room_over(floor: Option<u64>) -> u64 {
+    let margin = PRUNE.placed_disk_margin_gigabytes.saturating_mul(GIGABYTE);
+    let policy = PRUNE.ceiling_room_gigabytes.saturating_mul(GIGABYTE);
+
+    floor.map_or(policy, |floor| policy.max(floor.saturating_add(margin)))
   }
 
   // What the enforcement empties a holding of `held` to under the ceiling `limit`: the slack below it where

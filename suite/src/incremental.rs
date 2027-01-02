@@ -1,7 +1,8 @@
 //! The incremental state every prune but a clear holds down, whether or not the rest of it is due
 //! (docs/deploy.md, 「The Cargo build directory」): a crate keeps its latest finished session alone, and the
-//! checkouts whose state has stood unchanged keep no more than a limit of it together. Each removal is made
-//! through [`crate::taking`], and a profile directory a build holds is passed over.
+//! checkouts whose state has stood unchanged keep no more than a limit of it together, the deployments' checkouts
+//! a limit of their own while the disk has its room free. Each removal is made through [`crate::taking`], and a
+//! profile directory a build holds is passed over.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::left_state::{INCREMENTAL_DIR_NAME, session_name};
 use bmo_testbed_core::policy::prune::PRUNE;
 
-use crate::ceiling::{Kind, Kinds};
+use crate::ceiling::{Ceiling, Kind, Kinds};
 use crate::prune::{
   CHECKOUTS_DIR_NAME, HOUR_MS, checkout_dirs, entries_of, is_dir, last_change, name_of, profile_dirs,
 };
@@ -22,6 +23,9 @@ pub struct IncrementalTrim<'a> {
   pub now: i64,
   /// The most the idle checkouts keep together, in bytes.
   pub idle_limit: u64,
+  /// The most the idle deployments' checkouts keep apart from the others, in bytes; none where they share
+  /// `idle_limit`, as the last to give theirs up.
+  pub deployment_limit: Option<u64>,
   /// The checkouts that passed a check lately.
   pub passed: &'a [PathBuf],
 }
@@ -32,9 +36,33 @@ pub struct Trimmed {
   /// The sessions and session locks a later finished session superseded.
   pub superseded: usize,
   pub superseded_bytes: u64,
-  /// The checkouts' directories whose incremental state went whole for the limit, by name.
-  pub idle: Vec<String>,
-  pub idle_bytes: u64,
+  /// What each limit took, where it took anything.
+  pub idle: Vec<IdleTaken>,
+}
+
+/// The checkouts' directories whose incremental state went whole for one limit.
+#[derive(Debug, PartialEq, Eq)]
+pub struct IdleTaken {
+  /// Whether it is the deployments' checkouts' own limit.
+  pub deployments: bool,
+  pub limit: u64,
+  /// The directories, by name.
+  pub names: Vec<String>,
+  pub bytes: u64,
+}
+
+/// The deployments' checkouts' own limit on a disk of `size` bytes with `free` of them free, on a machine placed
+/// on under `floor`: the policy's share of the disk, never under the other checkouts' limit; none on a disk with
+/// less free than a ceiling leaves, which holds them all to that one limit.
+pub fn deployment_idle_limit(free: u64, size: u64, floor: Option<u64>) -> Option<u64> {
+  let share = size / 100 * PRUNE.incremental_idle_deployment_percent;
+
+  (free >= Ceiling::room_over(floor)).then(|| share.max(idle_limit()))
+}
+
+/// The most the idle checkouts keep together, in bytes.
+pub fn idle_limit() -> u64 {
+  PRUNE.incremental_idle_gigabytes.saturating_mul(1_000_000_000)
 }
 
 // The crate's sessions and locks but the latest finished session and its lock; none where no session finished.
@@ -172,8 +200,8 @@ impl IncrementalTrim<'_> {
     })
   }
 
-  // While the idle checkouts hold more than the limit, one's state taken whole: the working ones' first, then
-  // the close benches', the deployments' last, each kind's longest unchanged first.
+  // The idle checkouts held to their limit, the deployments' apart where they have one of their own: the working
+  // ones' first, then the close benches', the deployments' last, each kind's longest unchanged first.
   fn take_idle(&self, taker: &mut Taker<'_>, gone: &HashSet<PathBuf>, trimmed: &mut Trimmed) {
     let kinds = Kinds {
       now: self.now,
@@ -181,15 +209,44 @@ impl IncrementalTrim<'_> {
     };
     let mut idle: Vec<Idle> =
       self.checkouts().iter().filter_map(|dir| self.idle(dir, &kinds, gone)).collect();
-    let size = |idle: &Idle| idle.files.bytes();
-    let mut held: u64 = idle.iter().map(size).sum();
-
     idle.sort_by(|one, other| {
       (one.kind, one.changed, &one.dir).cmp(&(other.kind, other.changed, &other.dir))
     });
 
-    for checkout in idle {
-      if held <= self.idle_limit {
+    let (own, shared): (Vec<Idle>, Vec<Idle>) = idle
+      .into_iter()
+      .partition(|idle| self.deployment_limit.is_some() && idle.kind == Kind::Deployment);
+    let pools = [(shared, false, self.idle_limit), (own, true, self.deployment_limit.unwrap_or_default())];
+
+    for (pool, deployments, limit) in pools {
+      let taken = IdleTaken {
+        deployments,
+        limit,
+        names: Vec::new(),
+        bytes: 0,
+      };
+      let taken = self.take_over(taker, gone, &kinds, pool, taken);
+
+      if !taken.names.is_empty() {
+        trimmed.idle.push(taken);
+      }
+    }
+  }
+
+  // While `pool` holds more than the limit of `taken`, one checkout's state taken whole, in the pool's order.
+  fn take_over(
+    &self,
+    taker: &mut Taker<'_>,
+    gone: &HashSet<PathBuf>,
+    kinds: &Kinds,
+    pool: Vec<Idle>,
+    mut taken: IdleTaken,
+  ) -> IdleTaken {
+    let size = |idle: &Idle| idle.files.bytes();
+    let mut held: u64 = pool.iter().map(size).sum();
+
+    for checkout in pool {
+      if held <= taken.limit {
         break;
       }
 
@@ -202,7 +259,7 @@ impl IncrementalTrim<'_> {
       let removal = Removal::read(paths, profiles, &checkout.dir, ReadBy::EveryFile, Reading::ToCount);
 
       // A build may have run since the checkout was listed; one after this reading shows under the locks.
-      if self.idle(&checkout.dir, &kinds, gone).is_none() {
+      if self.idle(&checkout.dir, kinds, gone).is_none() {
         held = held.saturating_sub(size(&checkout));
         continue;
       }
@@ -218,10 +275,12 @@ impl IncrementalTrim<'_> {
       };
 
       held = held.saturating_sub(size(&checkout));
-      trimmed.idle_bytes += freed;
-      trimmed
-        .idle
+      taken.bytes += freed;
+      taken
+        .names
         .extend(checkout.dir.file_name().map(|name| name.to_string_lossy().into_owned()));
     }
+
+    taken
   }
 }

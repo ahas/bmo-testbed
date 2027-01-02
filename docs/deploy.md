@@ -1744,7 +1744,8 @@ flowchart TD
   - incremental state superseded or idle, before anything else and whether or not the rest is due
     (「Incremental state」 below);
   - incremental state unchanged for three hours, or `--incremental-older-than` hours, at the build root
-    and in each live checkout's directory, a deployment's checkout's counted back the same way;
+    and in each live checkout's directory, a deployment's checkout's counted back the same way, where a
+    crate's whole incremental directory goes only for a later one of its crate name (below);
   - the directory of a checkout that no longer exists, a deployment's bench removed among them, since no
     deployment builds there again, and likewise the directory of a project its checkout no longer holds;
   - the whole `target/` directory of a live checkout or of a project inside it, a stray a build typed
@@ -1765,12 +1766,16 @@ flowchart TD
   builds in its bench's directory. Such a directory is read only when its repository deploys, so the
   prune's rules judge it by their spans counted back from the mark's time instead of from now: what the
   last deployment's builds read or wrote stays however long ago that was, and what only earlier
-  deployments' builds left goes once the span before the mark has passed it. The idle limit on incremental
-  state takes from it all the same (「Incremental state」 below).
+  deployments' builds left goes once the span before the mark has passed it. A crate no deployment's build
+  compiled anew keeps a session as old as it was, so its incremental directory goes whole only where another
+  directory of the same crate name in that profile directory changed the span or longer after it. While the
+  disk has its room free, these checkouts keep their incremental state to a limit of their own
+  (「Incremental state」 below).
   - **A lock that moved leaves a crate's whole incremental directory behind.** A crate's incremental state
     stands in a directory named by the crate's hash, which changes whenever a package the crate is built
     from moves, a sibling's path package among them; Cargo opens a new directory for the new hash and
-    never removes the old one. The counted spans take those, since no build after the change writes them.
+    never removes the old one. The counted spans take those once the new hash's directory is the span
+    later, since no build after the change writes them.
   - **Once the mark is older than the span,** no deployment has built there since, and the directory is a
     working checkout's again, its spans counted from now; a deployment building there marks it again.
   - **Nothing goes from the directory a running deployment builds in,** by the rules or the ceiling: the
@@ -1799,6 +1804,10 @@ flowchart TD
     prune policy's). While they hold more, a checkout's state goes whole: the working checkouts' first, then
     those that passed a check lately, then the close benches', the deployments' checkouts' last, each
     kind's longest unchanged first;
+  - while the disk holding the build directory has free at least the room the ceiling always leaves free
+    (「Its ceiling is a setting of the machine」 below), the deployments' checkouts stand apart from that
+    20 GB and keep a tenth of the disk's size together, never less than 20 GB, their longest unchanged going
+    first. With less free than that room they share the 20 GB;
   - nothing goes from the directory a running deployment builds in, and no idle state of a checkout whose
     command holds or waits for a seat of the machine's turn, whose close stands in a close line or whose
     built program is running;

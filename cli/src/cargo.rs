@@ -38,12 +38,12 @@ use bmo_testbed_suite::ceiling::{Ceiling, CeilingPlan, CeilingSetting, Enforceme
 use bmo_testbed_suite::crates::cargo_target_root;
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use bmo_testbed_suite::fence::fence_run;
-use bmo_testbed_suite::incremental::IncrementalTrim;
+use bmo_testbed_suite::incremental::{IncrementalTrim, deployment_idle_limit, idle_limit};
 use bmo_testbed_suite::prune::{
   BUILD_LOW_SENT_MARK_NAME, DAY_MS, HOUR_MS, MINUTE_MS, OVER_SENT_MARK_NAME, PLACED_LOW_SENT_MARK_NAME,
   PLACED_SWEPT_MARK_NAME, PRUNE_LOCK_NAME, PRUNED_MARK_NAME, PrunePlan, TRIM_LOCK_NAME, TRIMMED_MARK_NAME,
-  directory_bytes, disk_free_bytes, keeps_access_times, mark, marked_at, placed_floor, plan_clear,
-  plan_prune,
+  directory_bytes, disk_free_bytes, disk_size_bytes, keeps_access_times, mark, marked_at, placed_floor,
+  plan_clear, plan_prune,
 };
 use bmo_testbed_suite::shared_units::usable_units;
 use bmo_testbed_suite::taking::{self, Reading, TakeAsk, Taker};
@@ -525,6 +525,8 @@ pub struct CeilingAsk<'a> {
   pub setting: CeilingSetting,
   /// What the filesystem holding a path has free for this account, in bytes.
   pub free: &'a dyn Fn(&Path) -> u64,
+  /// The size of that filesystem, in bytes.
+  pub size: &'a dyn Fn(&Path) -> u64,
   /// The placement floor laid at the build root, in bytes.
   pub floor: Option<u64>,
 }
@@ -536,6 +538,7 @@ impl CeilingAsk<'static> {
     Self {
       setting: CeilingSetting::of(env),
       free: &disk_free_bytes,
+      size: &disk_size_bytes,
       floor: placed_floor(root),
     }
   }
@@ -567,6 +570,7 @@ fn prune_shared(
     setting,
     free: free_of,
     floor,
+    ..
   } = ceiling;
   let said = &VERBS.prune;
   let shown = root.to_string_lossy();
@@ -861,6 +865,7 @@ pub fn not_due(args: &PruneArgs, root: &Path, ceiling: CeilingAsk<'_>, now: i64)
     setting,
     free,
     floor,
+    ..
   } = ceiling;
 
   if !args.when_due || !root.exists() {
@@ -896,7 +901,13 @@ pub fn not_due(args: &PruneArgs, root: &Path, ceiling: CeilingAsk<'_>, now: i64)
 
 // The incremental state held down (docs/deploy.md, 「The Cargo build directory」): what it says, nothing where it
 // took nothing. A clear takes none, and a prune that is to be refused removes nothing.
-fn trim_incremental(args: &PruneArgs, root: &Path, deployments: &Deployments, now: i64) -> Vec<String> {
+fn trim_incremental(
+  args: &PruneArgs,
+  root: &Path,
+  deployments: &Deployments,
+  ceiling: CeilingAsk<'_>,
+  now: i64,
+) -> Vec<String> {
   if args.all || !root.exists() || spans_refused(args).is_some() || !keeps_access_times(root) {
     return Vec::new();
   }
@@ -910,11 +921,11 @@ fn trim_incremental(args: &PruneArgs, root: &Path, deployments: &Deployments, no
     delete: &taking::delete,
     remove: !args.dry_run,
   });
-  let idle_limit = PRUNE.incremental_idle_gigabytes.saturating_mul(1_000_000_000);
   let trimmed = IncrementalTrim {
     root,
     now,
-    idle_limit,
+    idle_limit: idle_limit(),
+    deployment_limit: deployment_idle_limit((ceiling.free)(root), (ceiling.size)(root), ceiling.floor),
     passed: &passed_lately(now),
   }
   .run(&mut taker);
@@ -937,15 +948,17 @@ fn trim_incremental(args: &PruneArgs, root: &Path, deployments: &Deployments, no
     ));
   }
 
-  if !trimmed.idle.is_empty() {
+  for taken in &trimmed.idle {
+    let line = if taken.deployments { &said.idle_deployments } else { &said.idle };
+
     lines.push(fill_marks(
-      &said.idle,
+      line,
       &[
-        ("limit", &gigabytes(idle_limit)),
-        ("count", &trimmed.idle.len().to_string()),
+        ("limit", &gigabytes(taken.limit)),
+        ("count", &taken.names.len().to_string()),
         ("verb", verb),
-        ("names", &trimmed.idle.join(", ")),
-        ("size", &gigabytes(trimmed.idle_bytes)),
+        ("names", &taken.names.join(", ")),
+        ("size", &gigabytes(taken.bytes)),
       ],
     ));
   }
@@ -963,7 +976,7 @@ pub fn trim_then_not_due(
   ceiling: CeilingAsk<'_>,
   now: i64,
 ) -> (Vec<String>, Option<String>) {
-  let trimmed = trim_incremental(args, root, deployments, now);
+  let trimmed = trim_incremental(args, root, deployments, ceiling, now);
   let waits = not_due(args, root, ceiling, now);
 
   // A run with nothing due ends here, so a disk that has recovered since it was told of is forgotten here.

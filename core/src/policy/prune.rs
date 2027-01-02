@@ -12,6 +12,7 @@ pub struct Prune {
   pub incremental_hours: i64,
   pub incremental_idle_hours: i64,
   pub incremental_idle_gigabytes: u64,
+  pub incremental_idle_deployment_percent: u64,
   pub own_grace_hours: i64,
   pub shared_lock_wait_seconds: u64,
   pub deploy_build_days: i64,

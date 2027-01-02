@@ -747,44 +747,100 @@ fn plan_loose(profile: &Path, dir: &Path, cutoff: i64, reading: Reading, plan: &
   }
 }
 
-// The sessions of one crate that nothing changed within the span, or the crate's whole directory where that is
-// every one of them.
-fn plan_crate(profile: &Path, dir: &Path, krate: &Path, cutoff: i64, plan: &mut PrunePlan) {
+// One crate's incremental directory: its sessions, those nothing changed within the span apart.
+struct CrateState {
+  path: PathBuf,
+  changed: i64,
+  sessions: usize,
+  stale: Vec<(PathBuf, Gathered)>,
+}
+
+impl CrateState {
+  fn read(krate: PathBuf, cutoff: i64) -> Self {
+    let mut state = Self {
+      path: krate,
+      changed: i64::MIN,
+      sessions: 0,
+      stale: Vec::new(),
+    };
+
+    for session in entries_of(&state.path) {
+      let path = session.path();
+      let mut changed = i64::MIN;
+      let mut gathered = Gathered::default();
+
+      walk(&path, &mut |at, held| {
+        changed = changed.max(modified_ms(held));
+        gathered.note(at, held, ReadBy::EveryFile, Reading::ToCount);
+      });
+
+      state.changed = state.changed.max(changed);
+      state.sessions += 1;
+
+      if changed < cutoff {
+        state.stale.push((path, gathered));
+      }
+    }
+
+    state
+  }
+
+  // The crate its directory is named for, the hash after the last `-` left off.
+  fn name(&self) -> String {
+    let named = self.path.file_name().unwrap_or_default().to_string_lossy();
+
+    named.rsplit_once('-').map_or(&*named, |(name, _)| name).to_string()
+  }
+}
+
+// The sessions of each crate that nothing changed within the span, or the crate's whole directory where that is
+// every one of them. With `superseded_after`, a whole directory goes only where another of the same crate name
+// changed at least that long after it.
+fn plan_incremental(
+  profile: &Path,
+  dir: &Path,
+  cutoff: i64,
+  superseded_after: Option<i64>,
+  plan: &mut PrunePlan,
+) {
   let removal = |path: PathBuf, gathered: Gathered| {
     Removal::of(vec![path], vec![profile.to_path_buf()], dir, gathered).heeding(Heeds::Deployment)
   };
-  let sessions = entries_of(krate);
-  let mut stale = Vec::new();
+  let crates: Vec<CrateState> = entries_of(&profile.join("incremental"))
+    .iter()
+    .filter(|entry| is_dir(entry))
+    .map(|entry| CrateState::read(entry.path(), cutoff))
+    .collect();
+  let mut newest: HashMap<String, i64> = HashMap::new();
 
-  for session in &sessions {
-    let path = session.path();
-    let mut changed = i64::MIN;
-    let mut gathered = Gathered::default();
+  for krate in &crates {
+    let changed = newest.entry(krate.name()).or_insert(krate.changed);
 
-    walk(&path, &mut |at, held| {
-      changed = changed.max(modified_ms(held));
-      gathered.note(at, held, ReadBy::EveryFile, Reading::ToCount);
-    });
-
-    if changed < cutoff {
-      stale.push((path, gathered));
-    }
+    *changed = (*changed).max(krate.changed);
   }
 
-  if stale.len() == sessions.len() {
+  for krate in crates {
+    if krate.stale.len() < krate.sessions {
+      for (path, gathered) in krate.stale {
+        plan.incremental.push(path.clone());
+        plan.hold(removal(path, gathered));
+      }
+
+      continue;
+    }
+
+    if superseded_after.is_some_and(|span| newest[&krate.name()] < krate.changed.saturating_add(span)) {
+      continue;
+    }
+
     let mut whole = Gathered::default();
 
-    for (_, gathered) in stale {
+    for (_, gathered) in krate.stale {
       whole.add(gathered);
     }
 
-    plan.incremental.push(krate.to_path_buf());
-    plan.hold(removal(krate.to_path_buf(), whole));
-  } else {
-    for (path, gathered) in stale {
-      plan.incremental.push(path.clone());
-      plan.hold(removal(path, gathered));
-    }
+    plan.incremental.push(krate.path.clone());
+    plan.hold(removal(krate.path, whole));
   }
 }
 
@@ -795,6 +851,7 @@ fn plan_profile(
   profile: &Path,
   dir: &Path,
   cutoffs: Cutoffs,
+  superseded_after: Option<i64>,
   standing: &Standing,
   plan: &mut PrunePlan,
 ) {
@@ -810,10 +867,9 @@ fn plan_profile(
   // A build reads a crate's incremental state again only while the crate keeps its hash and its session is the
   // latest: a session and its lock go once nothing in them changed for the incremental span, judged by
   // modification time alone, since a session is written once and only read after; a crate whose every session
-  // goes goes whole, as the directory of a hash a moved lock left behind does.
-  for krate in entries_of(&profile.join("incremental")).iter().filter(|entry| is_dir(entry)) {
-    plan_crate(profile, dir, &krate.path(), incremental_cutoff, plan);
-  }
+  // goes goes whole, as the directory of a hash a moved lock left behind does. A deployment's builds leave an
+  // unchanged crate's session as old as it was, so there a whole crate goes only for a later directory of its name.
+  plan_incremental(profile, dir, incremental_cutoff, superseded_after, plan);
 
   // A checkout's own crates are the packages the records' units belong to. Their units stay while a record
   // names them or for the grace after they were built, however lately they were read; any other unit while it
@@ -909,9 +965,10 @@ fn plan_strays(root: &Path, plan: &mut PrunePlan) {
 
 /// What a prune of the build directory at `root` removes, leaving alone what was read or changed within
 /// `older_than_ms` of `now`, and incremental state changed within `incremental_older_than_ms`; a deployment's
-/// checkout counted back from its last deployment's build instead, a close bench's from its last close's, and nothing of the directories the running
-/// deployments' checkouts and build trees `deploying` build in. `reading` says whether the plan is to be carried
-/// out or only counted.
+/// checkout counted back from its last deployment's build instead, where a crate's whole incremental state goes
+/// only once a later directory of its name stands, a close bench's from its last close's, and nothing of the
+/// directories the running deployments' checkouts and build trees `deploying` build in. `reading` says whether
+/// the plan is to be carried out or only counted.
 pub fn plan_prune(
   root: &Path,
   older_than_ms: i64,
@@ -963,7 +1020,7 @@ pub fn plan_prune(
   let cutoffs = |at: i64| Cutoffs::back_from(at, older_than_ms, incremental_older_than_ms);
 
   for profile in &profile_dirs(root) {
-    plan_profile(root, profile, profile, cutoffs(now), &standing, &mut plan);
+    plan_profile(root, profile, profile, cutoffs(now), None, &standing, &mut plan);
   }
 
   // A live checkout builds in its own directory, so its files' standing there keeps none of them: what stays is
@@ -992,7 +1049,17 @@ pub fn plan_prune(
       .iter()
       .filter(|profile| !gone.iter().any(|project| profile.starts_with(project)))
     {
-      plan_profile(checkout, profile, checkout, cutoffs(counted_from), &within, &mut plan);
+      let superseded_after = deployed.map(|_| incremental_older_than_ms);
+
+      plan_profile(
+        checkout,
+        profile,
+        checkout,
+        cutoffs(counted_from),
+        superseded_after,
+        &within,
+        &mut plan,
+      );
     }
 
     for project in gone {
@@ -1112,16 +1179,19 @@ pub fn directory_bytes(root: &Path) -> u64 {
 
 /// What the disk a path stands on has free for this account, in bytes; nought where it cannot be read.
 pub fn disk_free_bytes(path: &Path) -> u64 {
-  let Ok(named) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
-    return 0;
-  };
+  disk_read(path).map_or(0, |read| read.f_bavail.saturating_mul(read.f_frsize))
+}
+
+/// The size of the disk a path stands on, in bytes; nought where it cannot be read.
+pub fn disk_size_bytes(path: &Path) -> u64 {
+  disk_read(path).map_or(0, |read| read.f_blocks.saturating_mul(read.f_frsize))
+}
+
+fn disk_read(path: &Path) -> Option<libc::statvfs> {
+  let named = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
   // SAFETY: an all-zero `statvfs` is a valid value of the plain C struct the call writes into.
   let mut read: libc::statvfs = unsafe { std::mem::zeroed() };
 
   // SAFETY: the path is a NUL-terminated string that lives through the call, and the struct is ours.
-  if unsafe { libc::statvfs(named.as_ptr(), &raw mut read) } != 0 {
-    return 0;
-  }
-
-  read.f_bavail.saturating_mul(read.f_frsize)
+  (unsafe { libc::statvfs(named.as_ptr(), &raw mut read) } == 0).then_some(read)
 }

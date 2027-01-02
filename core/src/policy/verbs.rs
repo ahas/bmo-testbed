@@ -329,6 +329,7 @@ pub struct PruneWords {
   pub store_usable: String,
   pub superseded: String,
   pub idle: String,
+  pub idle_deployments: String,
   pub placed_heading: String,
   pub placed_free: String,
   pub placed_low: String,

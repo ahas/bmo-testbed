@@ -1050,8 +1050,9 @@ bmo-testbed prune --placed
   due or not, each run logged and said on standard error (`docs/testbed.md`, 「A holder that dies lets go」);
   its exit code is not changed by it.
 - First, unless `--all` is given, takes the incremental sessions a later one superseded and holds the idle
-  checkouts' incremental state to its limit (`docs/deploy.md`, 「The Cargo build directory」); a dry run says
-  what it would take.
+  checkouts' incremental state to its limit, the deployments' checkouts to a limit of their own that follows the
+  disk's size while the disk has its room free (`docs/deploy.md`, 「The Cargo build directory」); a dry run
+  says what it would take.
 - Then, while the directory holds more than its ceiling, `BMO_CARGO_TARGET_CEILING_GB` held to what its
   filesystem can hold, removes the rebuildable output its rules name by least recent read until it holds no
   more, and sends `cargo-target-over-ceiling` where it stays over, once as it comes to stand over and again

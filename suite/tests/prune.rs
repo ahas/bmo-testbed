@@ -17,7 +17,7 @@ use bmo_testbed_suite::ceiling::Keepers;
 use bmo_testbed_suite::crates::{
   CHECKOUT_RECORD_NAME, CLOSE_MARK_NAME, DEPLOYMENT_MARK_NAME, checkout_target_name,
 };
-use bmo_testbed_suite::incremental::{IncrementalTrim, Trimmed};
+use bmo_testbed_suite::incremental::{IncrementalTrim, Trimmed, deployment_idle_limit, idle_limit};
 use bmo_testbed_suite::prune::{
   DAY_MS, HOUR_MS, PROJECTS_DIR_NAME, PRUNE_LOCK_NAME, PrunePlan, UnitFingerprint, plan_clear,
   read_fingerprint,
@@ -724,6 +724,9 @@ fn a_deployment_s_checkout_counts_its_spans_back_from_its_last_build_and_a_runni
     let current = state("own_crate-0current", at - HOUR_MS);
     let moved = state("own_crate-0moved", at - (PRUNE.incremental_hours + 1) * HOUR_MS);
 
+    // A crate no build since changed, with no later directory of its name.
+    state("unchanged-0only", at - (PRUNE.incremental_hours + 1) * HOUR_MS);
+
     (checkout, current, moved)
   };
   let (_, working_current, working_moved) = checkout("working", None);
@@ -742,6 +745,10 @@ fn a_deployment_s_checkout_counts_its_spans_back_from_its_last_build_and_a_runni
   assert!(!goes(&kept_current) && goes(&kept_moved), "{:?}", plan.incremental);
   assert!(goes(&released_current) && goes(&released_moved), "{:?}", plan.incremental);
   assert!(!goes(&bench_current) && goes(&bench_moved), "{:?}", plan.incremental);
+  let unchanged = |current: &PathBuf| goes(&current.with_file_name("unchanged-0only"));
+
+  assert!(!unchanged(&kept_current), "{:?}", plan.incremental);
+  assert!([&working_current, &released_current, &bench_current].into_iter().all(unchanged));
   assert!(
     !plan
       .paths()
@@ -879,12 +886,28 @@ fn session(profile: &Path, krate: &str, time: &str, rest: &str, bytes: usize, at
 }
 
 fn trim(root: &Path, now: i64, idle_limit: u64, keepers: &Keepers) -> Trimmed {
+  trim_apart(root, now, idle_limit, None, keepers)
+}
+
+// The names of the checkouts whose state went, over every limit.
+fn taken(trimmed: &Trimmed) -> Vec<&str> {
+  trimmed.idle.iter().flat_map(|limit| &limit.names).map(String::as_str).collect()
+}
+
+fn trim_apart(
+  root: &Path,
+  now: i64,
+  idle_limit: u64,
+  deployment_limit: Option<u64>,
+  keepers: &Keepers,
+) -> Trimmed {
   let current = || keepers.clone();
 
   IncrementalTrim {
     root,
     now,
     idle_limit,
+    deployment_limit,
     passed: &[],
   }
   .run(&mut Taker::new(TakeAsk {
@@ -952,14 +975,63 @@ fn idle_checkouts_give_up_incremental_state_down_to_the_limit_and_one_lately_wri
   // Room for three of the four idle checkouts' one block each.
   let trimmed = trim(&root, now, 3 * 4096, &keepers);
 
-  assert_eq!(trimmed.idle, ["older"]);
+  assert_eq!(taken(&trimmed), ["older"]);
   assert!(!kept(&older));
   assert!([&newer, &held, &deployment, &fresh].into_iter().all(|dir| kept(dir)));
 
   let trimmed = trim(&root, now, 0, &keepers);
 
-  assert_eq!(trimmed.idle, ["newer", "deployment"]);
+  assert_eq!(taken(&trimmed), ["newer", "deployment"]);
   assert!(kept(&held) && kept(&fresh));
+}
+
+#[test]
+fn on_a_disk_with_room_the_deployments_checkouts_keep_their_state_to_a_limit_of_their_own() {
+  let scratch = tempfile::tempdir().unwrap();
+  let now = now();
+  let idle_at = now - (PRUNE.incremental_idle_hours + 1) * HOUR_MS;
+  let root = scratch.path().join("build");
+  let checkout = |name: &str, at: i64, deployed: bool| {
+    let dir = root.join("checkouts").join(name);
+
+    std::fs::create_dir_all(dir.join("debug/.fingerprint")).unwrap();
+    session(&dir.join("debug"), "own-1", "1", "svh", 4096, at);
+
+    if deployed {
+      write(&dir.join(DEPLOYMENT_MARK_NAME), "", now);
+    }
+
+    dir
+  };
+  let working = checkout("working", idle_at, false);
+  let older = checkout("older", idle_at - HOUR_MS, true);
+  let newer = checkout("newer", idle_at, true);
+  let kept = |dir: &Path| dir.join("debug/incremental").exists();
+
+  let trimmed = trim_apart(&root, now, 0, Some(4096), &Keepers::default());
+
+  assert_eq!(taken(&trimmed), ["working", "older"]);
+  assert_eq!(trimmed.idle.iter().map(|limit| limit.limit).collect::<Vec<_>>(), [0, 4096]);
+  assert!(!kept(&working) && !kept(&older) && kept(&newer));
+}
+
+#[test]
+fn the_deployments_limit_follows_the_disk_and_is_none_where_its_room_is_taken() {
+  let gigabytes = |count: u64| count * 1_000_000_000;
+  let room = gigabytes(PRUNE.ceiling_room_gigabytes);
+  let limit = |free, size| deployment_idle_limit(free, size, None);
+
+  assert_eq!(
+    limit(room, gigabytes(1000)),
+    Some(gigabytes(10 * PRUNE.incremental_idle_deployment_percent))
+  );
+  assert_eq!(
+    limit(room, gigabytes(500)),
+    Some(gigabytes(5 * PRUNE.incremental_idle_deployment_percent))
+  );
+  assert_eq!(limit(room, gigabytes(100)), Some(idle_limit()));
+  assert_eq!(limit(room - 1, gigabytes(1000)), None);
+  assert_eq!(deployment_idle_limit(room, gigabytes(1000), Some(gigabytes(100))), None);
 }
 
 // A live checkout in a repository of its own with its build directory, and that of a project inside it.
