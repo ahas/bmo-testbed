@@ -20,6 +20,7 @@ mod release;
 mod removal;
 mod restart_turn;
 mod rollback;
+mod sources;
 mod run;
 mod stand;
 mod tree;

@@ -1,0 +1,134 @@
+//! A follow-up (docs/deploy.md, 「Following a source」): the program built from the sources as they stand,
+//! deployed only where it differs, told to nobody where it goes live and once where it fails.
+
+use bmo_testbed_deploy::deployment::follow;
+use bmo_testbed_deploy::sources::{Heads, Verdict, judge, read_built};
+
+use super::*;
+
+// The follow commit put onto main as the merge line would put it.
+fn pushed(repo: &Repository, head: &str, message: &str, _: &Env) -> Result<String, String> {
+  let tree = format!("{head}^{{tree}}");
+  let commit = must(&["commit-tree", &tree, "-p", head, "-m", message], &repo.root);
+
+  must(&["push", "--quiet", "origin", &format!("{commit}:main")], &repo.root);
+  Ok(commit)
+}
+
+// A gate that keeps the range it was asked over.
+#[derive(Default)]
+struct Ranged(RefCell<Vec<Option<String>>>);
+
+impl Gate for Ranged {
+  fn pass(&self, ask: &GateAsk<'_>) -> GateOutcome {
+    self.0.borrow_mut().push(ask.since.map(str::to_owned));
+    GateOutcome {
+      passed: true,
+      ..GateOutcome::default()
+    }
+  }
+}
+
+// A service printing its library's word, live, its deployment refused while the file `fails` stands.
+fn following() -> Scene {
+  let scene = Scene::over_an_outside_tree();
+  let declared = std::fs::read_to_string(scene.source.join("testbed.toml")).unwrap();
+
+  scene.write("app/src/main.rs", "fn main() {\n  println!(\"{}\", base_lib::word());\n}\n");
+  scene.write(
+    "testbed.toml",
+    &format!(
+      "{declared}\n[[deploy.step]]\nid = \"may\"\ncommand = \"test ! -e {}\"\nphase = \"before-flip\"\n",
+      scene.at("fails").display()
+    ),
+  );
+  library(&scene, "one", "");
+  scene.push("word");
+  assert_eq!(scene.run(&Hands::default()), 0);
+  scene
+}
+
+// The library's word and a comment, committed.
+fn library(scene: &Scene, word: &str, comment: &str) -> String {
+  let base = scene.at("base/text");
+
+  std::fs::write(
+    base.join("src/lib.rs"),
+    format!("pub fn word() -> &'static str {{\n  \"{word}\"\n}}\n{comment}"),
+  )
+  .unwrap();
+  must(&["commit", "-qam", word], &base);
+  must(&["rev-parse", "HEAD"], &base)
+}
+
+fn follow_up(scene: &Scene, gate: &dyn Gate) -> u8 {
+  let env = scene.env();
+  let repo = Repository::read(&scene.source).unwrap();
+  let places = DeployPlaces::of(&repo, &env).unwrap();
+  let ask = DeployAsk {
+    follow: true,
+    follow_commit: Some(pushed),
+    ..DeployAsk::default()
+  };
+  let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+
+  runtime.block_on(follow(&repo, &places, &ask, &env, gate, &Hands::default(), &scene.hook()))
+}
+
+fn live(scene: &Scene) -> String {
+  read_deploy_record(&scene.at("live/deployed.json")).unwrap().commit
+}
+
+fn verdict(scene: &Scene) -> Verdict {
+  let env = scene.env();
+  let repo = Repository::read(&scene.source).unwrap();
+  let places = DeployPlaces::of(&repo, &env).unwrap();
+
+  judge(&repo, &places, &env, None, &mut Heads::new()).unwrap().unwrap().verdict
+}
+
+#[test]
+fn the_same_program_deploys_nothing_and_a_changed_one_goes_live_told_to_nobody() {
+  let scene = following();
+  let first = live(&scene);
+  let release = release_dir(&scene.deploy_dir(), &first);
+  let events = scene.names().len();
+  let commented = library(&scene, "one", "// a comment\n");
+  let gate = Ranged::default();
+
+  assert_eq!(follow_up(&scene, &gate), 0);
+  assert_eq!(live(&scene), first);
+  assert_eq!(read_built(&release).unwrap().sources[0].same.as_deref(), Some(commented.as_str()));
+  assert!(gate.0.borrow().is_empty());
+  assert_eq!(scene.names().len(), events);
+  assert_eq!(verdict(&scene), Verdict::Nothing);
+
+  let changed = library(&scene, "two", "");
+
+  assert_eq!(follow_up(&scene, &gate), 0);
+
+  let second = live(&scene);
+  let built = read_built(&release_dir(&scene.deploy_dir(), &second)).unwrap();
+
+  assert_ne!(second, first);
+  assert_eq!(built.sources[0].commit, changed);
+  // No file of its own changed, so the gate takes the whole suite.
+  assert_eq!(*gate.0.borrow(), [None]);
+  assert!(!scene.names()[events..].contains(&"deployed".to_owned()), "{:?}", scene.names());
+}
+
+#[test]
+fn a_failed_follow_up_keeps_the_release_live_and_is_told_once() {
+  let scene = following();
+  let first = live(&scene);
+  let events = scene.names().len();
+
+  std::fs::write(scene.at("fails"), "").unwrap();
+  library(&scene, "two", "");
+
+  assert_eq!(follow_up(&scene, &Ranged::default()), 1);
+  assert_eq!(live(&scene), first);
+  assert_eq!(verdict(&scene), Verdict::Stopped);
+  assert_eq!(follow_up(&scene, &Ranged::default()), 0);
+  assert_eq!(scene.names()[events..].iter().filter(|name| *name == "deploy-failed").count(), 1);
+}

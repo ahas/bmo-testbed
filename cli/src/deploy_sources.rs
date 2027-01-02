@@ -199,7 +199,7 @@ fn start(service: &Service, daily: bool, call: u32, env: &Env) -> bool {
 pub fn follow(args: &FollowArgs) -> u8 {
   let env = process_env();
   let said = &DEPLOY.follow;
-  let window = args.daily.then(open_window).flatten();
+  let window = args.daily.then(|| open_window(&env)).flatten();
 
   if args.daily && window.is_none() {
     println!("{}", said.window_closed);

@@ -81,7 +81,7 @@ async fn followed(
   };
 
   if judged.verdict == Verdict::Due(Class::Daily)
-    && let Some(window) = open_window()
+    && let Some(window) = open_window(env)
   {
     run.keep_state(|state| state.ran = window);
   }

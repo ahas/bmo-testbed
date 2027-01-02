@@ -320,9 +320,17 @@ impl Judgement {
   }
 }
 
-/// The start of the daily window `now` stands in, none outside it.
-pub fn daily_window<Tz: TimeZone>(now: &DateTime<Tz>) -> Option<i64> {
-  let at = NaiveTime::parse_from_str(&DEPLOY.follow.daily_at, "%H:%M").ok()?;
+/// The variable naming the time of day the daily window opens at over the policy's.
+pub const FOLLOW_AT_VARIABLE: &str = "BMO_TESTBED_FOLLOW_AT";
+
+/// The time of day the daily window opens at: the one the environment names, else the policy's.
+pub fn daily_at(env: &Env) -> &str {
+  env.get(FOLLOW_AT_VARIABLE).filter(|at| !at.is_empty()).unwrap_or(&DEPLOY.follow.daily_at)
+}
+
+/// The start of the daily window opening at `at` that `now` stands in, none outside it.
+pub fn daily_window<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> Option<i64> {
+  let at = NaiveTime::parse_from_str(at, "%H:%M").ok()?;
   let hours = chrono::Duration::hours(DEPLOY.follow.daily_hours);
 
   [Some(now.date_naive()), now.date_naive().checked_sub_days(Days::new(1))]
@@ -334,8 +342,8 @@ pub fn daily_window<Tz: TimeZone>(now: &DateTime<Tz>) -> Option<i64> {
 }
 
 /// The start of the daily window open now on the machine's clock.
-pub fn open_window() -> Option<i64> {
-  daily_window(&Local::now())
+pub fn open_window(env: &Env) -> Option<i64> {
+  daily_window(daily_at(env), &Local::now())
 }
 
 /// The heads of the repositories already asked, so one run fetches each once.
