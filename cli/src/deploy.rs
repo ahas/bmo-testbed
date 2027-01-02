@@ -335,12 +335,13 @@ impl<'a> PlacedGates<'a> {
     }
   }
 
-  // The work sent to the machines not `skipped` and lacking none of `programs`, from the first one on, until one
-  // does it: one that answers what `unrun` reads as not run passes it on as a broken one does. A busy machine,
+  // The work sent to the machines not `skipped` and lacking none of `programs`, `first` ahead of the others and
+  // else from the gate's first one on, until one does it: one that answers what `unrun` reads as not run passes it on as a broken one does. A busy machine,
   // or one short of disk, is put behind the others and then taken as it stands.
   fn walked<T, B>(
     &self,
     skipped: &[String],
+    first: Option<&str>,
     work: &str,
     programs: &[String],
     send: impl Fn(&PlacedGate) -> Result<T, B>,
@@ -351,6 +352,12 @@ impl<'a> PlacedGates<'a> {
       .map(|step| (self.first.get() + step) % count)
       .filter(|at| !skipped.iter().any(|label| label == self.label(*at)))
       .collect();
+    let preferred = first.and_then(|label| waiting.iter().position(|at| self.label(*at) == label));
+
+    if let Some(at) = preferred.and_then(|at| waiting.remove(at)) {
+      waiting.push_front(at);
+    }
+
     let mut deferred = VecDeque::new();
     let mut unplaced = Unplaced {
       broke: Vec::new(),
@@ -383,7 +390,7 @@ impl<'a> PlacedGates<'a> {
         }
       }
 
-      if !again && another && !gate.machine.takes_run(Lane::Wide, true) {
+      if !again && another && first != Some(self.label(at)) && !gate.machine.takes_run(Lane::Wide, true) {
         deferred.push_back(at);
         continue;
       }
@@ -968,6 +975,7 @@ impl Gate for PlacedGates<'_> {
     let left: RefCell<Vec<PartTime>> = RefCell::default();
     let walked = self.walked(
       &[],
+      None,
       "gate",
       &programs,
       |machine| {
@@ -1051,7 +1059,7 @@ impl Gate for PlacedGates<'_> {
       Err(GateFault::Broken(_)) => Err(()),
       built => Ok(built),
     };
-    let built = self.walked(ask.skipped, "build", &[], send, |_| None);
+    let built = self.walked(ask.skipped, ask.first, "build", &[], send, |_| None);
 
     match built {
       Ok((at, built)) => Some(built.map(|trees| BuiltThere {

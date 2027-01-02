@@ -194,6 +194,8 @@ pub struct BuildAsk<'a> {
   pub built: &'a Path,
   /// The labels of the gate's machines no build is asked of (docs/deploy.md, 「Where a deployment runs」).
   pub skipped: &'a [String],
+  /// The machine asked ahead of the others and taken busy or not, the others where it cannot be reached.
+  pub first: Option<&'a str>,
   /// The deployed version the build compiles in, handed it as the policy's variable.
   pub version: &'a str,
   /// Takes a line the deployment warns of.

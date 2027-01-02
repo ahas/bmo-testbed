@@ -697,7 +697,8 @@ flowchart TD
 - **One deployment on the machine restarts at a time,** whatever repository it is of: the lock
   `deploy-restart.lock` under the testbed data root's `locks/`. A deployment holds it from before its steps
   before the flip to the end of its steps after the health, or, where it fails in between, to the end of its
-  rollback, so no deployment restarts a service while another one calls it. The line is let go before, so
+  rollback, so no deployment restarts a service while another one calls it. A follow-up stands behind every
+  other ticket waiting for the turn (「Following a source」). The line is let go before, so
   gates and builds go on meanwhile.
 - **While it waits it says so,** at once and then at the line's pace, naming the deployment holding the turn. An
   urgent deployment stands ahead of every other one waiting.
@@ -823,11 +824,12 @@ declares; no repository or service is named in code or policy.
   service a window; one already tried that night goes after the others, and what does not fit waits for the next
   night. A service with both kinds of change goes with the
   first that is due. `deploy --follow` in a checkout starts one at once.
-- **A deployment somebody asked for goes first.** A follow-up stands in the deployment line behind every other
-  ticket, no call attaches to it or leaves it a commit, and it gives up where a deployment of its repository is
+- **A deployment somebody asked for goes first.** A follow-up stands in the deployment line and for the restart
+  turn behind every other ticket, no call attaches to it or leaves it a commit, and it gives up where a deployment of its repository is
   asked for while it waits.
 - **A follow-up builds first and deploys only a changed program.** It builds the head against the sources with the
-  live release's version on the machine that built that release. Where every binary is byte for byte the live
+  live release's version, asking the machine that built that release first and the others where it cannot be
+  reached. Where every binary is byte for byte the live
   one, the record takes the new commits and nothing else happens: no gate, backup, restart, deployment or
   notice. Build steps are not run for the comparison.
 - **A changed program is deployed by a commit of its own:** an empty commit over the head naming each source

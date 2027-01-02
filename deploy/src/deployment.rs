@@ -903,14 +903,6 @@ impl<'a> Laying<'a> {
     };
 
     if cargo {
-      // A preferred machine is the only one asked; where this machine built last, none is.
-      let machines = gate.machines();
-      let skipped: Vec<String> = match prefer {
-        Some(Some(preferred)) if machines.contains(preferred) => {
-          machines.into_iter().filter(|machine| machine != preferred).collect()
-        }
-        _ => Vec::new(),
-      };
       let asked = BuildAsk {
         root: &self.repo.root,
         commit: &self.commit,
@@ -918,7 +910,8 @@ impl<'a> Laying<'a> {
         profile,
         binaries: &compiled.binaries,
         built: &compiled.built,
-        skipped: &skipped,
+        skipped: &[],
+        first: prefer.and_then(|machine| machine.as_deref()),
         version: &self.version,
         warn: &|line| self.warn(line),
       };

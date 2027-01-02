@@ -129,7 +129,10 @@ impl Laying<'_> {
 
     // A run carried inside its own root's running deployment would wait on its parent.
     let mut restarting = Restarting::new(self.ask.restart.as_ref().filter(|_| !carried));
-    let ticket = || DeployTicket::asked(&self.repo.name(), &self.commit, self.ask.unit.as_deref());
+    let ticket = || DeployTicket {
+      follow: self.ask.follow,
+      ..DeployTicket::asked(&self.repo.name(), &self.commit, self.ask.unit.as_deref())
+    };
 
     restarting.wait(&mut holds, self, &ticket).await;
     self.before_flip_stage(release)?;

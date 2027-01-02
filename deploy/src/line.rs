@@ -108,6 +108,12 @@ pub struct DeployTicket {
 }
 
 impl DeployTicket {
+  /// The moment a follow-up's ticket stands as of, one no later asking reaches, so every other ticket of its
+  /// queue is served ahead of it; none for a deployment somebody asked for.
+  pub(crate) fn stands_as_of(&self) -> Option<i64> {
+    self.follow.then(|| now_ms().saturating_add(FOLLOWS_BEHIND_MS))
+  }
+
   /// The ticket of a deployment of a repository's whole commit asked now, in its unit where it runs in one,
   /// its words naming the commit short.
   pub fn asked(repository: &str, commit: &str, unit: Option<&str>) -> Self {
@@ -1081,9 +1087,8 @@ impl DeployLine {
     let first = self.say_every.min(self.bound).as_secs_f64();
     // Read out before the wait, so no borrow of the ticket outlives this line while the raise marks it.
     let holder = stood.borrow().written();
-    // A follow-up stands as of a moment no later asking reaches, so every other ticket is served ahead of it.
     let marked_at = stood.borrow().first.as_ref().map(|first| first.at);
-    let marked_at = marked_at.or_else(|| ticket.follow.then(|| now_ms().saturating_add(FOLLOWS_BEHIND_MS)));
+    let marked_at = marked_at.or_else(|| ticket.stands_as_of());
     let wait = LockWait {
       holder,
       stood: marked_at,

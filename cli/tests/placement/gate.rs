@@ -223,6 +223,7 @@ fn a_deployment_s_work_comes_here_where_the_order_names_this_machine_and_its_pla
     binaries: &[],
     built: &dir.join("built"),
     skipped: &[],
+    first: None,
     version: "1.0.0-0.nightly.20261125",
     warn: &|_| {},
   });
@@ -250,6 +251,7 @@ fn a_machine_out_of_reach_answers_broken_whether_or_not_begun_there_and_nothing_
       binaries: &[],
       built: &at.join("built"),
       skipped: &[],
+      first: None,
       version: "1.0.0-0.nightly.20261125",
       warn: &|_| {},
     })
@@ -312,6 +314,7 @@ fn a_placed_build_s_slow_library_line_is_warned_of_once() {
     binaries: &[],
     built: &dir.join("built"),
     skipped: &[],
+    first: None,
     version: "1.0.0-0.nightly.20261125",
     warn: &|line| warned.borrow_mut().push(line),
   });
@@ -427,6 +430,15 @@ fn built_of(
   dir: &Path,
   skipped: &[String],
 ) -> Option<Result<BuiltThere, GateFault>> {
+  built_asking(gate, dir, skipped, None)
+}
+
+fn built_asking(
+  gate: &PlacedGates<'_>,
+  dir: &Path,
+  skipped: &[String],
+  first: Option<&str>,
+) -> Option<Result<BuiltThere, GateFault>> {
   let repo = dir.join("repo");
 
   gate.build(&BuildAsk {
@@ -437,6 +449,7 @@ fn built_of(
     binaries: &[],
     built: &dir.join("built"),
     skipped,
+    first,
     version: "1.0.0-0.nightly.20261125",
     warn: &|_| {},
   })
@@ -572,6 +585,30 @@ fn every_machine_away_answers_broken_naming_each_and_a_skipped_one_is_asked_no_b
 
   assert!(!judged.passed && judged.broken, "{judged:?}");
   assert_eq!(judged.reason, broke);
+}
+
+// The machine asked first is asked ahead of the order, and the next one where it cannot be reached, though this
+// machine builds none.
+#[test]
+fn a_build_asks_its_first_machine_ahead_and_the_others_where_that_one_is_away() {
+  let dir = tempfile::tempdir().unwrap();
+  let dir = std::fs::canonicalize(dir.path()).unwrap();
+  let machines = vec![far_machine(&dir, "machine-2", 0), far_machine(&dir, "machine-3", 0)];
+  let built = built_asking(&gate_over(&dir, "true", machines), &dir, &[], Some("machine-3"));
+
+  assert!(failed_on(&built, "machine-3"), "{built:?}");
+
+  let mut first = far_machine(&dir, "machine-4", 0);
+
+  away(&mut first, &dir);
+
+  let mut gate = gates(vec![far_machine(&dir, "machine-5", 0), first], false);
+
+  gate.here_in_order = false;
+
+  let built = built_asking(&gate, &dir, &[], Some("machine-4"));
+
+  assert!(failed_on(&built, "machine-5"), "{built:?}");
 }
 
 // "a machine that ... connection breaks under the work passes it to the next": a build no gate was passed

@@ -1,10 +1,16 @@
 //! A follow-up (docs/deploy.md, 「Following a source」): the program built from the sources as they stand,
 //! deployed only where it differs, told to nobody where it goes live and once where it fails.
 
+use std::path::Path;
+use std::time::{Duration, Instant};
+
 use bmo_testbed_deploy::deployment::follow;
+use bmo_testbed_deploy::line::{DeployTicket, standing};
+use bmo_testbed_deploy::restart_turn::RestartTurn;
 use bmo_testbed_deploy::sources::{Class, Heads, Verdict, judge, read_built};
 
 use super::*;
+use crate::stand::PATIENCE;
 
 // The follow commit put onto main as the merge line would put it.
 fn pushed(repo: &Repository, head: &str, message: &str, _: &Env) -> Result<String, String> {
@@ -62,12 +68,17 @@ fn library(scene: &Scene, word: &str, comment: &str) -> String {
 }
 
 fn follow_up(scene: &Scene, gate: &dyn Gate) -> u8 {
+  follow_up_taking(scene, gate, None)
+}
+
+fn follow_up_taking(scene: &Scene, gate: &dyn Gate, restart: Option<RestartTurn>) -> u8 {
   let env = scene.env();
   let repo = Repository::read(&scene.source).unwrap();
   let places = DeployPlaces::of(&repo, &env).unwrap();
   let ask = DeployAsk {
     follow: true,
     follow_commit: Some(pushed),
+    restart,
     ..DeployAsk::default()
   };
   let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -198,4 +209,51 @@ fn a_release_with_no_record_of_its_sources_waits_for_the_daily_run() {
   std::fs::remove_file(release.join("bin/built-sources.json")).unwrap();
 
   assert_eq!(verdict(&scene), Verdict::Due(Class::Daily));
+}
+
+// The tickets waiting for the turn once there are `count` of them.
+fn waiting_for(lock: &Path, count: usize) -> Vec<DeployTicket> {
+  let given_up = Instant::now() + PATIENCE;
+
+  loop {
+    let waiting = standing(lock).waiting;
+
+    if waiting.len() >= count {
+      return waiting;
+    }
+
+    assert!(Instant::now() < given_up, "no {count} tickets waited for the turn");
+    std::thread::sleep(Duration::from_millis(5));
+  }
+}
+
+#[test]
+fn a_follow_up_waiting_for_the_restart_turn_stands_behind_a_deployment_asked_later() {
+  let scene = following();
+  let turn = RestartTurn {
+    poll: Some(Duration::from_millis(5)),
+    ..RestartTurn::under(&scene.at("data"))
+  };
+  let holder = turn.take(&DeployTicket::asked("other", "holder", None), false, &|_| {}).unwrap();
+
+  library(&scene, "two", "");
+
+  std::thread::scope(|scope| {
+    let turn = &turn;
+    let order = scope.spawn(move || {
+      waiting_for(&turn.lock, 1);
+
+      let asked = scope.spawn(|| {
+        drop(turn.take(&DeployTicket::asked("other", "asked", None), false, &|_| {}));
+      });
+      let waiting = waiting_for(&turn.lock, 2);
+
+      drop(holder);
+      asked.join().unwrap();
+      waiting.iter().map(|ticket| ticket.follow).collect::<Vec<_>>()
+    });
+
+    assert_eq!(follow_up_taking(&scene, &Ranged::default(), Some(turn.clone())), 0);
+    assert_eq!(order.join().unwrap(), [false, true]);
+  });
 }

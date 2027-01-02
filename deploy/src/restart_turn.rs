@@ -39,8 +39,8 @@ impl RestartTurn {
     }
   }
 
-  /// The turn, stood for under the ticket given, an urgent one ahead of every other waiting: held until it is
-  /// dropped, or none where the bound passed first, said on a line naming the holder.
+  /// The turn, stood for under the ticket given, an urgent one ahead of every other waiting and a follow-up's
+  /// behind every other: held until it is dropped, or none where the bound passed first, said on a line naming the holder.
   pub fn take(&self, ticket: &DeployTicket, urgent: bool, say: &dyn Fn(&str)) -> Option<HeldLock> {
     let said = &DEPLOY.run;
     let began = now_ms();
@@ -80,6 +80,7 @@ impl RestartTurn {
         holder: ticket.written(),
         wait_on: Some(&mut wait_on),
         rank: if urgent { Rank::Front } else { Rank::Ordinary },
+        stood: ticket.stands_as_of(),
         poll: self.poll,
         ..LockWait::default()
       },
