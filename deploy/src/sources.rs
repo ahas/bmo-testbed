@@ -142,7 +142,10 @@ pub fn relocated(text: &str, there: &Path, here: &Path) -> String {
 
 // Every manifest above a file, up to its repository's top: dep-info names none.
 fn manifests_above(file: &Path) -> impl Iterator<Item = String> + '_ {
-  file.ancestors().skip(1).map(|folder| folder.join("Cargo.toml").to_string_lossy().into_owned())
+  file
+    .ancestors()
+    .skip(1)
+    .map(|folder| folder.join("Cargo.toml").to_string_lossy().into_owned())
 }
 
 /// The sources of a build: each tree laid beside `checkout` under `store`, with the files of it the dep-info of
@@ -189,7 +192,11 @@ pub fn sources_read(
       }
 
       let name = Repository::read(&tree.repository).map(|repo| repo.name()).unwrap_or_else(|_| {
-        tree.repository.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+        tree
+          .repository
+          .file_name()
+          .map(|name| name.to_string_lossy().into_owned())
+          .unwrap_or_default()
       });
 
       BuiltSource {
@@ -325,7 +332,10 @@ pub const FOLLOW_AT_VARIABLE: &str = "BMO_TESTBED_FOLLOW_AT";
 
 /// The time of day the daily window opens at: the one the environment names, else the policy's.
 pub fn daily_at(env: &Env) -> &str {
-  env.get(FOLLOW_AT_VARIABLE).filter(|at| !at.is_empty()).unwrap_or(&DEPLOY.follow.daily_at)
+  env
+    .get(FOLLOW_AT_VARIABLE)
+    .filter(|at| !at.is_empty())
+    .unwrap_or(&DEPLOY.follow.daily_at)
 }
 
 /// The start of the daily window opening at `at` that `now` stands in, none outside it.
@@ -373,11 +383,7 @@ fn live_commit(repository: &Path, env: &Env) -> Option<String> {
 }
 
 // The repositories a commit of a checkout names trees of, each with an empty record.
-fn named_sources(
-  checkout: &Path,
-  commit: &str,
-  places: &DeployPlaces,
-) -> Result<Vec<BuiltSource>, String> {
+fn named_sources(checkout: &Path, commit: &str, places: &DeployPlaces) -> Result<Vec<BuiltSource>, String> {
   let run = |line: &[String], cwd: &Path| run_quiet(line, Some(cwd));
   let tree = committed_trees(&places.deploy_dir);
   let roots = outside_roots_at(&tree, checkout, commit, Reach::Chained, &places.data_root, &run)?;
@@ -443,7 +449,8 @@ fn tried(
     return state.failed;
   }
 
-  let carries = |later: &str, earlier: &str| git(root, &["merge-base", "--is-ancestor", earlier, later]).is_some();
+  let carries =
+    |later: &str, earlier: &str| git(root, &["merge-base", "--is-ancestor", earlier, later]).is_some();
   let held = (head != record.commit).then(|| held_from(record, head, &carries)).flatten();
   let failed = held.is_some()
     || head != record.commit && data_root.is_some_and(|data| ended_failing(data, name, head));
@@ -495,14 +502,15 @@ pub fn judge(
   let mut since = Vec::new();
 
   for source in listed {
-    let repository = std::fs::canonicalize(normalize(&checkout.join(&source.path)))
-      .map_err(|why| fill_marks(&DEPLOY.follow.source_gone, &[("source", &source.name), ("why", &why.to_string())]))?;
+    let repository = std::fs::canonicalize(normalize(&checkout.join(&source.path))).map_err(|why| {
+      fill_marks(&DEPLOY.follow.source_gone, &[("source", &source.name), ("why", &why.to_string())])
+    })?;
     let head = main_head(&repository, heads)?;
     let source_live = live_commit(&repository, env);
     let base = (!unrecorded).then(|| source.same.clone().unwrap_or_else(|| source.commit.clone()));
     let changed_files = match &base {
       Some(base) => changed(&repository, base, &head, &source.files),
-      None => source.files.clone(),
+      None => vec!["*".to_owned()],
     };
 
     if let Some(source_live) = &source_live
@@ -520,7 +528,8 @@ pub fn judge(
 
       words.extend(changed_files.iter().map(String::as_str));
       since.extend(
-        git(&repository, &words).and_then(|times| times.lines().last().and_then(|time| time.trim().parse::<i64>().ok())),
+        git(&repository, &words)
+          .and_then(|times| times.lines().last().and_then(|time| time.trim().parse::<i64>().ok())),
       );
     }
 
@@ -535,9 +544,10 @@ pub fn judge(
     });
   }
 
-  let waiting_since = since.into_iter().min().unwrap_or_else(|| {
-    DateTime::parse_from_rfc3339(&record.at).map_or(0, |at| at.timestamp())
-  });
+  let waiting_since = since
+    .into_iter()
+    .min()
+    .unwrap_or_else(|| DateTime::parse_from_rfc3339(&record.at).map_or(0, |at| at.timestamp()));
   let moved: Vec<&SourceState> = sources.iter().filter(|source| !source.changed.is_empty()).collect();
   let own_ahead = head != live
     && git(&checkout, &["merge-base", "--is-ancestor", &head, &live]).is_none()

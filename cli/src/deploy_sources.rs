@@ -16,9 +16,7 @@ use bmo_testbed_deploy::line::{RootTurn, standing};
 use bmo_testbed_deploy::sources::{
   Class, Heads, Judgement, Verdict, follow_state, judge, open_window, shown,
 };
-use bmo_testbed_deploy::unit::{
-  DEPLOY_SLICE, DeployUnitStart, deploy_unit_name, hand_off, this_again,
-};
+use bmo_testbed_deploy::unit::{DEPLOY_SLICE, DeployUnitStart, deploy_unit_name, hand_off, this_again};
 use bmo_testbed_suite::dependents::{read_registry, registry_path};
 use serde_json::json;
 
@@ -59,7 +57,11 @@ fn services(named: Option<&str>, env: &Env) -> Result<Vec<Service>, String> {
         let places = DeployPlaces::of(&repo, env).ok()?;
         let judged = judge(&repo, &places, env, Some(&data), &mut heads);
 
-        Some(Service { repo, places, judged })
+        Some(Service {
+          repo,
+          places,
+          judged,
+        })
       })
       .collect(),
   )
@@ -76,7 +78,11 @@ fn described(service: &Service) -> String {
   };
   let mut lines = vec![fill_marks(
     &said.service,
-    &[("repository", &name), ("live", &shown(Some(&judged.live))), ("head", &shown(Some(&judged.head)))],
+    &[
+      ("repository", &name),
+      ("live", &shown(Some(&judged.live))),
+      ("head", &shown(Some(&judged.head))),
+    ],
   )];
 
   if judged.unrecorded {
@@ -166,9 +172,11 @@ fn free_places(data_root: &Path) -> usize {
 fn deploying(service: &Service) -> bool {
   let turn = standing(&RootTurn::under(&service.places.deploy_root).lock);
 
-  turn.holders.iter().chain(&turn.waiting).any(|ticket| {
-    ticket.repository.as_deref().is_some_and(|own| same_name(own, &service.repo.name()))
-  })
+  turn
+    .holders
+    .iter()
+    .chain(&turn.waiting)
+    .any(|ticket| ticket.repository.as_deref().is_some_and(|own| same_name(own, &service.repo.name())))
 }
 
 // The follow-up of a service started in a unit of its own; whether it started.

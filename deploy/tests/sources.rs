@@ -71,8 +71,11 @@ struct Scene {
 impl Scene {
   fn new() -> Self {
     let dir = tempfile::tempdir().unwrap();
-    let (library, built) =
-      repository(dir.path(), "lib", &[("src/lib.rs", "one"), ("Cargo.toml", "[package]"), ("README", "r")]);
+    let (library, built) = repository(
+      dir.path(),
+      "lib",
+      &[("src/lib.rs", "one"), ("Cargo.toml", "[package]"), ("README", "r")],
+    );
     let declared = declaration(dir.path(), "service");
     let (service, live) = repository(dir.path(), "service", &[("testbed.toml", declared.as_str())]);
     let scene = Self {
@@ -118,7 +121,10 @@ impl Scene {
 
   // The library changing one of its files.
   fn change(&self, file: &str) -> String {
-    write(&self.library.join(file), &format!("changed {file} {}", must(&["rev-parse", "HEAD"], &self.library)));
+    write(
+      &self.library.join(file),
+      &format!("changed {file} {}", must(&["rev-parse", "HEAD"], &self.library)),
+    );
     commit(&self.library, file)
   }
 
@@ -233,12 +239,19 @@ fn a_build_reads_its_dep_info_into_each_sources_files_and_the_manifests_above_th
 
   write(&built.join("app.d"), &dep_info);
 
-  let read = sources_read(&dir.path().join("service"), &store, &[tree.clone()], &built, &["app".to_owned()]);
+  let read =
+    sources_read(&dir.path().join("service"), &store, &[tree.clone()], &built, &["app".to_owned()]);
 
   assert_eq!(read[0].path, PathBuf::from("../lib"));
   assert_eq!(
     read[0].files,
-    ["Cargo.toml", "crate/Cargo.toml", "crate/src/Cargo.toml", "crate/src/lib.rs", "crate/words.json"]
+    [
+      "Cargo.toml",
+      "crate/Cargo.toml",
+      "crate/src/Cargo.toml",
+      "crate/src/lib.rs",
+      "crate/words.json"
+    ]
   );
 
   let unread = sources_read(&dir.path().join("service"), &store, &[tree], &built, &["other".to_owned()]);

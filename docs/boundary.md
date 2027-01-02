@@ -1609,6 +1609,7 @@ verb's own name, and each noun takes what that verb takes.
 | `BMO_TESTBED_SET` | `nightly` | The set's folder, the index's, whose repositories directly in its group folders the nightly round reads as a release does, over the one the machine's testbed environment file names; none names no set |
 | `BMO_TESTBED_SET_WITH` | `nightly` | The set's checkouts kept outside its folder, paths joined by `:`, over the one the machine's testbed environment file names |
 | `BMO_TESTBED_NIGHTLY_AT` | `nightly` | The time of day the nightly round is due at, `HH:MM` on the machine's clock, over the one the machine's testbed environment file names; anything else means the policy's, 03:00 |
+| `BMO_TESTBED_FOLLOW_AT` | `deploy` | The time of day the daily follow-ups' window opens at, `HH:MM` on the machine's clock, over the policy's |
 | `BMO_DEPLOY_DIR` | every process of a release | The release a process reads; handed on to what it starts. `deploy` never takes its deploy tree from it |
 | `BMO_TESTBED_CALLED_FROM` | every verb a checkout runs its own of | Set by the hand-over to a checkout's own binary: the directory the words were given in, which a path among them is read from |
 | `BMO_DEPLOY_UNIT` | `deploy`, `full`, `nightly` | Set inside a deployment's, a whole run's or a nightly round's unit: its name. A run finding it runs where it is, unless `BMO_TESTBED_PLACED` is `here` |

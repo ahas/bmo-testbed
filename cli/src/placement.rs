@@ -860,7 +860,9 @@ impl MachinePlacement {
     let heads = trees
       .iter()
       .filter_map(|tree| match tree {
-        BenchTree::Committed { repository, commit, .. } => Some(LaidTree {
+        BenchTree::Committed {
+          repository, commit, ..
+        } => Some(LaidTree {
           repository: std::fs::canonicalize(repository).unwrap_or_else(|_| repository.clone()),
           commit: commit.clone(),
         }),

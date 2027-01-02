@@ -122,9 +122,10 @@ fn stands(name: &str, ground: &Ground, dry_run: bool) -> Stands {
   };
 
   if head == live || carries(&repo, ground, &live, &head) {
-    return Stands::Said(follows(&repo, &places, ground, dry_run).unwrap_or_else(|| {
-      fill_marks(&said.waiting_none, &[("repository", &repository), ("head", &head)])
-    }));
+    return Stands::Said(
+      follows(&repo, &places, ground, dry_run)
+        .unwrap_or_else(|| fill_marks(&said.waiting_none, &[("repository", &repository), ("head", &head)])),
+    );
   }
 
   let carried = |later: &str, earlier: &str| carries(&repo, ground, later, earlier);

@@ -266,7 +266,9 @@ fn the_binaries_are_read_back_past_a_refused_connection_and_a_missing_one_is_ask
   std::fs::remove_file(dir.join("count-0")).unwrap();
   refusing_ssh(&dir, &[("rsync --server", 0)]);
 
-  let missing = machine.fetch_binaries(&bench, "release", &["absent".to_owned()], &into, &into).unwrap_err();
+  let missing = machine
+    .fetch_binaries(&bench, "release", &["absent".to_owned()], &into, &into)
+    .unwrap_err();
 
   assert_eq!((missing.broken, counted(&dir, 0)), (false, 1), "{}", missing.said);
 

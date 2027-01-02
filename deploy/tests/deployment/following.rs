@@ -115,6 +115,22 @@ fn the_same_program_deploys_nothing_and_a_changed_one_goes_live_told_to_nobody()
   // No file of its own changed, so the gate takes the whole suite.
   assert_eq!(*gate.0.borrow(), [None]);
   assert!(!scene.names()[events..].contains(&"deployed".to_owned()), "{:?}", scene.names());
+
+  // Going back reads the older release's record, and the follow-up taken back is not made again.
+  let back = DeployAsk {
+    commit: Some(first.clone()),
+    no_check: true,
+    rollback: Some(DeploymentRollback {
+      by: "tester".to_owned(),
+      why: "Back".to_owned(),
+    }),
+    ..DeployAsk::default()
+  };
+
+  assert_eq!(scene.run_with(&back, &Passed, &Hands::default(), &scene.env()), 0);
+  assert_eq!(live(&scene), first);
+  assert_eq!(read_built(&release).unwrap().sources[0].same.as_deref(), Some(commented.as_str()));
+  assert_eq!(verdict(&scene), Verdict::Stopped);
 }
 
 #[test]

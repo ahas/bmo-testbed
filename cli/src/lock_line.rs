@@ -10,7 +10,7 @@ use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, harness_pid};
-use bmo_testbed_core::verb::data_root;
+use bmo_testbed_core::verb::data_root_of;
 use bmo_testbed_deploy::run::run_quiet;
 
 use crate::consumers::Pushed;
@@ -125,20 +125,12 @@ pub(crate) fn push_in_line(
 
 /// An empty commit carrying `message` over `head`, pushed without force where the repository's merge line holds
 /// nothing ahead and its main branch still stands on `head`: the commit, or why none was pushed.
-pub(crate) fn follow_commit(
-  repo: &Repository,
-  head: &str,
-  message: &str,
-  env: &Env,
-) -> Result<String, String> {
+pub fn follow_commit(repo: &Repository, head: &str, message: &str, env: &Env) -> Result<String, String> {
   let words = &DEPLOY.follow;
-  let line = close_line_of(&data_root(), &repo.root).ok_or_else(|| words.line_busy.clone())?;
-  let mut stand = CloseStand::follow(&[line], env, Some(false));
+  let line = close_line_of(&data_root_of(env)?, &repo.root).ok_or_else(|| words.line_busy.clone())?;
+  let mut stand = CloseStand::follow(&[line], env, None);
 
-  stand.onto(0);
-  stand.checked();
-
-  if stand.behind() || !stand.try_hold() {
+  if stand.behind() || !(stand.holds() || stand.try_hold()) {
     return Err(words.line_busy.clone());
   }
 
@@ -151,7 +143,8 @@ pub(crate) fn follow_commit(
   }
 
   let tree = format!("{head}^{{tree}}");
-  let line: Vec<String> = ["git", "commit-tree", &tree, "-p", head, "-m", message].map(str::to_owned).to_vec();
+  let line: Vec<String> =
+    ["git", "commit-tree", &tree, "-p", head, "-m", message].map(str::to_owned).to_vec();
   let made = run_quiet(&line, Some(&repo.root));
 
   if !made.ok {

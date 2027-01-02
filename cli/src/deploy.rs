@@ -2,10 +2,10 @@
 //! transient unit of its own and run there, its gate answered by the suite crate; and the backups sent away
 //! and rotated, one run at a time. The runs themselves are the deploy crate's; this is the verbs' side.
 
-use bmo_testbed_deploy::deployment::{FollowCommit, follow};
 use crate::deploy_sources::daily_place;
 use crate::lock_line::follow_commit;
 use bmo_testbed_deploy::deployment::BuiltThere;
+use bmo_testbed_deploy::deployment::{FollowCommit, follow};
 use bmo_testbed_deploy::expansion::LaidTree;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, VecDeque};

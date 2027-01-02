@@ -53,7 +53,11 @@ fn the_repositorys_deployment_keeps_its_timed_services_and_their_timers() {
     ("units/bmo-data-backup-media.timer", "bmo-data-backup-media.service", " backup media"),
     ("units/bmo-data-backup.timer", "bmo-data-backup.service", " backup snapshot"),
     ("units/bmo-dedupe.timer", "bmo-dedupe.service", " dedupe"),
-    ("units/bmo-deploy-follow-daily.timer", "bmo-deploy-follow-daily.service", " deploy follow --daily"),
+    (
+      "units/bmo-deploy-follow-daily.timer",
+      "bmo-deploy-follow-daily.service",
+      " deploy follow --daily",
+    ),
     ("units/bmo-deploy-follow.timer", "bmo-deploy-follow.service", " deploy follow"),
     ("units/bmo-disk-trim.timer", "bmo-disk-trim.service", " prune --trim"),
     ("units/bmo-nightly-suites.timer", "bmo-nightly-suites.service", " nightly --when-due"),

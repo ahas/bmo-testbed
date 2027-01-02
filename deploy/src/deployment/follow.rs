@@ -109,9 +109,8 @@ async fn followed(
 impl Laying<'_> {
   // The judgement where a follow-up is due; the code the run ends with, its verdict said, where none is.
   fn due(&self) -> Result<Judgement, u8> {
-    let judged =
-      judge(&self.repo, &self.places, self.env, self.ask.record.as_deref(), &mut Heads::new())
-        .map_err(|why| self.refused(why))?;
+    let judged = judge(&self.repo, &self.places, self.env, self.ask.record.as_deref(), &mut Heads::new())
+      .map_err(|why| self.refused(why))?;
     let name = self.repo.name();
     let Some(judged) = judged else {
       return Err(self.refused(fill_marks(&DEPLOY.follow.never, &[("repository", &name)])));
@@ -214,6 +213,10 @@ impl Laying<'_> {
       .and_then(|(tree, trees)| self.compile(gate, &tree, trees, prefer));
     let compiled = match built {
       Ok(compiled) => compiled,
+      Err(why) if self.build_broke.get() => {
+        self.say(&fill_marks(&DEPLOY.follow.compare_failed, &[("why", &why)]));
+        return Err(1);
+      }
       Err(why) => {
         self.keep_state(|state| state.failed = judged.heads());
         return Err(self.failed(
@@ -283,10 +286,7 @@ impl Laying<'_> {
     let sources = read
       .into_iter()
       .map(|now| {
-        let earlier = before
-          .iter()
-          .flat_map(|built| &built.sources)
-          .find(|source| source.name == now.name);
+        let earlier = before.iter().flat_map(|built| &built.sources).find(|source| source.name == now.name);
 
         match earlier {
           Some(earlier) => BuiltSource {
@@ -300,8 +300,7 @@ impl Laying<'_> {
       .collect();
     let machine = before.map_or_else(|| compiled.machine.clone(), |built| built.machine);
 
-    write_built(release, &Built { machine, sources })
-      .map_err(|why| self.refused(why.to_string()))?;
+    write_built(release, &Built { machine, sources }).map_err(|why| self.refused(why.to_string()))?;
     self.keep_state(|state| state.failed.clear());
     self.say(&DEPLOY.follow.same);
     Ok(())
@@ -326,8 +325,10 @@ impl Laying<'_> {
       self.say(&DEPLOY.follow.not_push);
       return None;
     };
-    let trailers: Vec<String> =
-      read.iter().map(|source| format!("{TRAILER}: {}@{}", source.name, source.commit)).collect();
+    let trailers: Vec<String> = read
+      .iter()
+      .map(|source| format!("{TRAILER}: {}@{}", source.name, source.commit))
+      .collect();
     let message = format!("{}\n\n{}", DEPLOY.follow.subject, trailers.join("\n"));
 
     match push(&self.repo, head, &message, self.env) {

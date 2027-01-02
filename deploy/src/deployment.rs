@@ -70,8 +70,8 @@ use crate::rollback::{
   roll_back, rolled_back_detail,
 };
 use crate::run::{Ran, shell_words, words};
-use crate::sources::{Built, sources_read, write_built};
 use crate::settings::{SettingsAsk, SettingsHand, SettingsSaid, declaration_of};
+use crate::sources::{Built, sources_read, write_built};
 use crate::tree::{
   CommitStanding, DEPLOY_LOG, DEPLOY_RECORD, DeployRecord, commit_standing, mark_built_from,
   read_deploy_record, root_held_by_other, short, shown_names, tree_fault, unit_dir_under, unit_link_plan,
@@ -80,9 +80,10 @@ use crate::tree::{
 use crate::unit::first_chars;
 pub use follow::{FollowCommit, follow};
 pub use gate::{
-  Ahead, AheadAsk, BuildAsk, BuildFallback, BuiltAhead, BuiltThere, DEPENDENTS_STEP, Gate, GateAsk, GateFault,
-  GateFooting, GateOutcome, GateStep, HereWork, LaidUnits, PROGRAMS_STEP, Passed, SuitePassed, gate_ground,
-  gate_left_out_before, gate_passed, none_earlier, passed_before, passed_suite, suite_left_out,
+  Ahead, AheadAsk, BuildAsk, BuildFallback, BuiltAhead, BuiltThere, DEPENDENTS_STEP, Gate, GateAsk,
+  GateFault, GateFooting, GateOutcome, GateStep, HereWork, LaidUnits, PROGRAMS_STEP, Passed, SuitePassed,
+  gate_ground, gate_left_out_before, gate_passed, none_earlier, passed_before, passed_suite,
+  suite_left_out,
 };
 pub use machine::{DeployHands, Machine, StepAsk, StepRan, release_build, unit_files, workspace_binaries};
 use machine::{Services, listed, now_ms, under_data};
@@ -275,6 +276,8 @@ struct Laying<'a> {
   installs: Option<String>,
   /// Whether this run wrote a settings file or made a token, which every unit bound to a binary then reads anew.
   wrote: std::cell::Cell<bool>,
+  /// Whether the release build was lost to a broken connection, which no commit answers for.
+  build_broke: std::cell::Cell<bool>,
 }
 
 impl<'a> Laying<'a> {
@@ -306,6 +309,7 @@ impl<'a> Laying<'a> {
       warnings: std::cell::RefCell::new(Vec::new()),
       installs: None,
       wrote: Default::default(),
+      build_broke: Default::default(),
     }
   }
 
@@ -822,7 +826,8 @@ impl<'a> Laying<'a> {
     let bin = release.join("bin");
     let changed = place_binaries(&binaries, &built, live.map(|live| live.join("bin")).as_deref(), &bin)
       .map_err(|why| fill_marks(&said.place_failed, &[("why", &why.to_string())]))?;
-    let read = sources_read(&places.source, &committed_trees(&places.deploy_dir), &trees, &built, &binaries);
+    let read =
+      sources_read(&places.source, &committed_trees(&places.deploy_dir), &trees, &built, &binaries);
 
     write_built(
       release,
@@ -1056,6 +1061,8 @@ impl<'a> Laying<'a> {
           Ok(None)
         }
         Some(Err(GateFault::Broken(broke))) => {
+          self.build_broke.set(true);
+
           let mut lost =
             fill_marks(&said.connection_lost, &[("said", &broke), ("tries", &tries.to_string())]);
 
@@ -1909,8 +1916,8 @@ async fn laid(
   let line_taken_now = held_line.is_none() && ask.line.is_some();
   // The gate run ahead of its turn while the line is waited for, under the root's turn, which keeps what is
   // live as it stands.
-  let since = read_deploy_record(&places.record)
-    .and_then(|previous| run.gate_since(&previous.commit, &commit));
+  let since =
+    read_deploy_record(&places.record).and_then(|previous| run.gate_since(&previous.commit, &commit));
   let ahead =
     (line_taken_now && !carried && !ask.no_check && ask.rollback.is_none() && repo.declaration.deploy.gate)
       .then(|| {

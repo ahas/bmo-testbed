@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bmo_testbed_client::{Deployment, DeploymentState};
+use bmo_testbed_deploy::release::release_dir;
 use bmo_testbed_record::{Record, record_path as deployments_path};
 use serde_json::json;
 
@@ -225,4 +226,47 @@ fn a_main_that_only_followed_its_lock_does_not_wait() {
 
     assert!(said.starts_with(expected), "{changes:?}: {said}");
   }
+}
+
+// "`Cargo.lock` alone differs and a source changed": the repository waits, its follow-up said.
+#[test]
+fn a_repository_whose_source_changed_waits_though_its_own_head_brings_only_its_lock() {
+  let dir = tempfile::tempdir().unwrap();
+  let bin = dir.path().join("bin");
+  let (library, built) = repository(dir.path(), "lib", "base-lib", 1, None);
+  let (root, _) = repository(dir.path(), "job", "bmo-job", 1, None);
+  let lock = |text: &str| {
+    write(&root.join("Cargo.lock"), text);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "lock"]);
+    git(&root, &["push", "-q", "origin", "HEAD:main"]);
+    git(&root, &["rev-parse", "HEAD"])
+  };
+  let live = lock("version = 4\n");
+
+  lock("version = 4\n\n");
+  write(
+    &record_path(dir.path(), "job"),
+    &record(&live, "Work", "Because", "2026-11-01T10:00:00Z"),
+  );
+  let release = release_dir(&dir.path().join("job-deploy/deploy"), &live);
+  let sources =
+    json!({ "sources": [{ "name": "base-lib", "path": "../lib", "commit": built, "files": [""] }] });
+
+  write(&release.join("bin/built-sources.json"), &sources.to_string());
+  write(&library.join("work.txt"), "changed");
+  git(&library, &["add", "."]);
+  git(&library, &["commit", "-q", "-m", "change"]);
+  git(&library, &["push", "-q", "origin", "HEAD:main"]);
+  testbed(&bin, "exit 0");
+
+  let at = registry(dir.path(), &[&root]);
+  let answer = tool(
+    &call_of("testbed/deploy_waiting", json!({ "why": "Batch", "dry_run": true })).to_string(),
+    &env(dir.path(), &bin, &at),
+  )
+  .answer();
+
+  assert!(text(&answer).starts_with("bmo-job: waits: waits for the daily run"), "{answer}");
+  assert!(logged(dir.path(), "words").is_empty(), "nothing is started on a dry run");
 }

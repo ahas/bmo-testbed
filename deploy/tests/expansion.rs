@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use bmo_testbed_core::process::{boot_mark, process_mark};
 use bmo_testbed_deploy::deployment::DeployPlaces;
 use bmo_testbed_deploy::expansion::{
-  PinnedHeads, Reach, TreeStore, build_target, clear_mirror_folder, committed_tree, idle_build_target,
-  last_deployed_ms, lay_outside_trees, lay_sibling_trees, LaidTree, mirrored, remove_build_target,
+  LaidTree, PinnedHeads, Reach, TreeStore, build_target, clear_mirror_folder, committed_tree,
+  idle_build_target, last_deployed_ms, lay_outside_trees, lay_sibling_trees, mirrored, remove_build_target,
 };
 
 use crate::stand::{names_in, symlink};

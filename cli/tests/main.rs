@@ -14,6 +14,7 @@ mod dependents;
 mod deploy_gate;
 mod deploy_history;
 mod deploy_verbs;
+mod follow_verbs;
 mod full;
 mod guided_install;
 mod identity;
