@@ -33,7 +33,7 @@ binary = "bun-linux-x64-baseline/bun"
 # `accepted_keys` the others accepted. An unsigned artifact is deployed only where the machine's environment
 # allows it.
 public_key = "oeAhXXum/K/w3qa+to8mzp+UH9acC7LasxPqfby6myo="
-accepted_keys = ["sKkyNoVdkaheSIAKG4sJyuaZTkVjx6pT/y4WMplr4Ys="]
+accepted_keys = []
 # The variable that allows an unsigned artifact on this machine, set to 1.
 allow_unsigned = "BMO_ALLOW_UNSIGNED_ARTIFACTS"
 
