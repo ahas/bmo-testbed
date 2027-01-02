@@ -189,3 +189,25 @@ fn the_caches_family_follows_the_outside_crates_alone() {
   assert_eq!(family("0.2.0", "1.0.0"), first);
   assert_ne!(family("0.1.0", "1.0.1"), first);
 }
+
+// A crate fetched anew changes no unit, and would be fetched on every runner were the store not saved.
+#[test]
+fn a_locked_crate_new_to_the_cache_saves_it_with_no_unit_new() {
+  let runner = Runner::new();
+  let main = runner.path().join("bench/main");
+  let lock = |version: &str| {
+    format!("[[package]]\nname = \"other\"\nversion = \"{version}\"\nsource = \"registry+x\"\n")
+  };
+
+  runner.holds("dep", 1);
+  write(&main, "inner/Cargo.lock", &lock("1.0.0"));
+  git(&main, &["add", "."]);
+
+  let saved = format!("{}-77", runner.key(""));
+
+  assert_eq!(runner.key(&saved), "");
+
+  write(&main, "inner/Cargo.lock", &lock("1.0.1"));
+
+  assert!(runner.key(&saved).starts_with(&format!("{FAMILY}-")));
+}

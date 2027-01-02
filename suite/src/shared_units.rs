@@ -938,8 +938,8 @@ impl LockedCrates {
 /// What `keep_locked_units` left in a store.
 #[derive(Debug, PartialEq, Eq)]
 pub struct KeptUnits {
-  /// The hash naming the set of units left, by their names and what Cargo says each was built from; none where
-  /// no unit is left.
+  /// The hash naming the set of units left, by their names and what Cargo says each was built from, and the
+  /// crates the locks take from outside; none where no unit is left.
   pub set: Option<String>,
   /// Whether units went for the size alone.
   pub capped: bool,
@@ -1109,10 +1109,22 @@ pub fn keep_locked_units(
 
   lines.sort_unstable();
 
+  // The downloads saved beside the units are named too, so a crate fetched anew is saved with no unit new.
+  let mut downloads: Vec<String> = locked
+    .registry
+    .iter()
+    .cloned()
+    .chain(locked.git.iter().map(|(name, commit)| format!("{name} {commit}")))
+    .collect();
+
+  downloads.sort_unstable();
+
   let set = (!lines.is_empty()).then(|| {
     let mut hash = Sha256::new();
 
     hash.update(lines.join("\n"));
+    hash.update("\n\n");
+    hash.update(downloads.join("\n"));
     format!("{:x}", hash.finalize())[..16].to_owned()
   });
 

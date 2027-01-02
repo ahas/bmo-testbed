@@ -1,8 +1,7 @@
 //! The `runner-cache` verb (docs/boundary.md, 「`runner-cache`」): the runner's store and downloaded crates cut to
-//! what the next run's cache should hold, and the key that names it.
+//! what the next run's cache should hold, and the key that names it: by the units held and the locked crates.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use bmo_testbed_core::policy::fill_shown;
 use bmo_testbed_core::policy::runners::RUNNERS;
@@ -11,6 +10,7 @@ use bmo_testbed_suite::crates::{cargo_target_root, toolchain_environment};
 use bmo_testbed_suite::shared_units::{LockedCrates, keep_locked_units};
 
 use crate::runner::Plan;
+use crate::runner_crates::locks;
 use crate::words::RunnerCacheArgs;
 
 // The file in the store, and so in its cache, saying units were dropped from it for its size.
@@ -82,32 +82,6 @@ fn key(args: &RunnerCacheArgs) -> Result<String, String> {
     .filter(|key| args.restored != *key && !args.restored.starts_with(&format!("{key}-")));
 
   Ok(key.unwrap_or_default())
-}
-
-// Every lock the repository at `main` tracks, and the one at its top, which it may leave untracked.
-fn locks(main: &Path) -> Result<Vec<PathBuf>, String> {
-  let unlisted =
-    |why: &str| fill_shown(&RUNNERS.words.unlisted_locks, &[("path", &main.display()), ("why", &why)]);
-  let listed = Command::new("git")
-    .arg("-C")
-    .arg(main)
-    .args(["ls-files", "-z", "--", ":(glob)**/Cargo.lock"])
-    .output()
-    .map_err(|why| unlisted(&why.to_string()))?;
-
-  if !listed.status.success() {
-    return Err(unlisted(String::from_utf8_lossy(&listed.stderr).trim()));
-  }
-
-  let tracked = String::from_utf8_lossy(&listed.stdout);
-
-  Ok(
-    tracked
-      .split_terminator('\0')
-      .chain(["Cargo.lock"])
-      .map(|lock| main.join(lock))
-      .collect(),
-  )
 }
 
 // The downloaded crates no lock names removed.

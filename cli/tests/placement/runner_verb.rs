@@ -4,7 +4,7 @@ use std::path::Path;
 
 use bmo_testbed_cli::runner::{JobResult, Plan, PlanJob, PlanRepository, PlanTestbed, PlanTools};
 
-use crate::stand::{Ran, checkout, ended, git, testbed};
+use crate::stand::{Ran, checkout, ended, git, testbed, with_toolchain};
 
 fn words(given: &[&str]) -> Vec<String> {
   given.iter().map(|word| (*word).to_owned()).collect()
@@ -72,14 +72,20 @@ fn job_of(dir: &Path, declared: &str, command: &[&str], programs: &[&str]) -> (R
     keep: Vec::new(),
     holds: false,
   };
+  run_plan(dir, &plan)
+}
+
+// The plan's one job run by the binary with a home and a Cargo home of its own, both empty at first.
+fn run_plan(dir: &Path, plan: &Plan) -> (Ran, JobResult, String) {
   let home = dir.join("home");
 
   std::fs::create_dir_all(&home).unwrap();
-  std::fs::write(dir.join("plan.json"), serde_json::to_string(&plan).unwrap()).unwrap();
+  std::fs::write(dir.join("plan.json"), serde_json::to_string(plan).unwrap()).unwrap();
 
   let mut command = testbed(dir, &dir.join("data"), &["runner", "--plan", "plan.json", "--job", "0"]);
 
-  command
+  with_toolchain(&mut command)
+    .env("CARGO_HOME", dir.join("cargo-home"))
     .args(["--out", "out"])
     .env("HOME", &home)
     .env("PATH", format!("{}:{}", dir.join("bin").display(), std::env::var("PATH").unwrap()))
@@ -289,4 +295,109 @@ fn a_service_that_stops_under_a_failing_command_is_named_and_a_standing_one_is_n
 
   assert_eq!((result.ran, result.code), (true, Some(1)), "{output}");
   assert_eq!(result.refused.iter().map(|one| one.port).collect::<Vec<_>>(), [Some(6379)], "{output}");
+}
+
+// A crate in a git repository of its own, standing in for one fetched over the network.
+fn outside_crate(dir: &Path) -> String {
+  std::fs::create_dir_all(dir.join("src")).unwrap();
+  std::fs::write(dir.join("src/lib.rs"), "").unwrap();
+  std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"outside\"\nversion = \"0.1.0\"\n").unwrap();
+  git(dir, &["init", "-q", "-b", "main"]);
+  git(dir, &["add", "."]);
+  git(dir, &["commit", "-q", "-m", "crate"]);
+  format!("git+file://{}", dir.display())
+}
+
+// A workspace at `dir` depending on that crate, locked with a Cargo home no job reads.
+fn locked_workspace(dir: &Path, name: &str, source: &str, cargo_home: &Path) {
+  let url = source.strip_prefix("git+").unwrap();
+
+  std::fs::create_dir_all(dir.join("src")).unwrap();
+  std::fs::write(dir.join("src/lib.rs"), "").unwrap();
+  std::fs::write(
+    dir.join("Cargo.toml"),
+    format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[dependencies]\noutside = {{ git = \"{url}\" }}\n[workspace]\n"),
+  )
+  .unwrap();
+
+  let mut command = std::process::Command::new("cargo");
+  let done = with_toolchain(&mut command)
+    .args(["generate-lockfile", "--quiet"])
+    .env("CARGO_HOME", cargo_home)
+    .current_dir(dir)
+    .output()
+    .unwrap();
+
+  assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+}
+
+// A job of one repository holding a workspace at its top and one in a folder, both locking the outside crate.
+fn locking_job(dir: &Path, command: &[&str], before_run: impl FnOnce()) -> (Ran, JobResult, String) {
+  let source = outside_crate(&dir.join("outside"));
+  let main = dir.join("main");
+
+  checkout(&main, "testbed = 0\n");
+  locked_workspace(&main, "top", &source, &dir.join("locking"));
+  locked_workspace(&main.join("inner"), "inner", &source, &dir.join("locking"));
+  git(&main, &["add", "."]);
+  git(&main, &["commit", "-q", "-m", "locks"]);
+  before_run();
+
+  let plan = Plan {
+    testbed: PlanTestbed {
+      commit: "0".repeat(40),
+      release: "https://example.org/bmo-testbed".to_owned(),
+    },
+    repositories: vec![PlanRepository {
+      url: format!("file://{}", main.display()),
+      commit: committed(&main),
+      at: "services/main".to_owned(),
+    }],
+    main: "services/main".to_owned(),
+    cache: "key".to_owned(),
+    tools: PlanTools {
+      rust: "1.0.0".to_owned(),
+      bun: "1.0.0".to_owned(),
+    },
+    programs: Vec::new(),
+    browsers: Vec::new(),
+    jobs: vec![PlanJob {
+      command: words(command),
+      share: None,
+      dir: None,
+    }],
+    keep: Vec::new(),
+    holds: false,
+  };
+
+  run_plan(dir, &plan)
+}
+
+#[test]
+fn a_command_building_offline_finds_every_locked_crate() {
+  let dir = tempfile::tempdir().unwrap();
+  let script = "cargo metadata --offline --locked --format-version 1 >/dev/null && \
+    cargo metadata --offline --locked --format-version 1 --manifest-path inner/Cargo.toml >/dev/null && \
+    git status --porcelain";
+
+  let (done, result, output) = locking_job(dir.path(), &["sh", "-c", script], || {});
+
+  assert_eq!((done.code, result.ran), (0, true), "{}\n{output}\n{:?}", done.err, result.why);
+  assert!(!output.contains("Cargo.lock"), "{output}");
+}
+
+#[test]
+fn a_locked_crate_that_cannot_be_fetched_leaves_the_runner_unfit() {
+  let dir = tempfile::tempdir().unwrap();
+  let outside = dir.path().join("outside");
+
+  let (done, result, output) = locking_job(dir.path(), &["echo", "ran"], || {
+    std::fs::remove_dir_all(&outside).unwrap();
+  });
+  let why = result.why.unwrap_or_default();
+
+  assert_eq!(done.code, 75, "{}\n{output}", done.err);
+  assert_eq!((result.ran, result.lacks_program, result.code), (false, false, None));
+  assert!(why.contains("Cargo.lock"), "{why}");
+  assert_eq!(output, "");
 }

@@ -8,6 +8,10 @@ free_disk_gigabytes = 2
 # The most of built registry units a runner's cache holds, before compression.
 cached_units_gigabytes = 3
 disk_look_seconds = 5
+# The longest the fetch of a repository's locked crates takes before a job's command, all its locks together,
+# and how long past it a Cargo that does not end is killed.
+crates_seconds = 180
+crates_kill_seconds = 5
 # The variables of the workflow's own job no command of a plan is handed: its tokens, and the files that
 # change the steps after it.
 withheld_prefixes = ["ACTIONS_"]
@@ -124,6 +128,9 @@ refused_unplaced = "a connection was refused on the runner: {line}"
 no_disk = "the runner has {free} bytes of disk free, below the floor"
 unplaced = "{url} at {commit} could not be placed: {why}"
 unstarted = "the command could not be started: {why}"
+crates_unfetched = "the crates of {lock} were not fetched: {why}"
+crates_overdue = "the crates of {lock} were not fetched within {seconds} seconds"
+crates_fetched = "runner: the crates of {lock} were fetched in {seconds} s"
 not_run = "the run was not run here: the checkout's setup or its turn failed"
 unwritten = "runner: {path} could not be written: {why}"
 git_failed = "git {command} failed: {said}"
@@ -163,7 +170,7 @@ lacking = "a runner lacks a program the run needs"
 lacks_needed = "a runner neither has nor can install {names}"
 unread_holds = "runner-holds: {path} does not read: {why}"
 not_a_runner = "runner-cache: runs only on a GitHub Actions runner"
-unlisted_locks = "runner-cache: the Cargo.lock files of {path} could not be listed: {why}"
+unlisted_locks = "the Cargo.lock files of {path} could not be listed: {why}"
 unfetched = "the tool {url} was not downloaded: {why}"
 tool_kept = "the tool {url} is the one kept here"
 tool_fetching = "the tool {url} is being downloaded"

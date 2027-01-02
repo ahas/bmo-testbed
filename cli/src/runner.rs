@@ -25,6 +25,7 @@ use bmo_testbed_suite::share::SHARE_VARIABLE;
 use serde::{Deserialize, Serialize};
 
 use crate::data_root;
+use crate::runner_crates::fetch_locked;
 use crate::runner_services::served;
 use crate::words::RunnerArgs;
 
@@ -163,6 +164,7 @@ pub fn runner(args: &RunnerArgs) -> u8 {
   let declaration = bench.join(&plan.main).join("testbed.toml");
   let unfit = fitness(&plan, &bench)
     .and_then(|()| place(&plan, &bench))
+    .and_then(|()| fetch_locked(&bench.join(&plan.main)))
     .and_then(|()| served(&declaration));
   let mut result = JobResult {
     ran: false,

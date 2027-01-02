@@ -219,7 +219,8 @@ jobs:
           done
       # The registry, and the store of registry units beside the checkouts' own build directories. The paths
       # of the three cache steps read alike, since a cache is found by them too. A key is the family, the outside
-      # crates' hash under one Rust, then the hash of the units held; the newest of the family is restored.
+      # crates' hash under one Rust, then the hash of the units held and of every locked crate; the newest of the
+      # family is restored.
       - id: cache
         continue-on-error: true
         timeout-minutes: 5

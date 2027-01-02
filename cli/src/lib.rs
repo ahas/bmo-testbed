@@ -40,6 +40,7 @@ pub mod recorded;
 mod removed_names;
 pub mod runner;
 pub mod runner_cache;
+mod runner_crates;
 pub mod runner_holds;
 mod runner_packages;
 mod runner_services;

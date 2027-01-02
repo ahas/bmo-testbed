@@ -174,8 +174,12 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   binary leaves standing.
 - The pushed commit holds the main repository's `testbed.toml` beside the plan, as the commit under test has it.
 - Every repository is placed under `~/bench` at its commit with its whole history and `origin/main`, and
-  the job's command runs through `placed --setup`, with the share as `BMO_TESTBED_SHARE`, one seat of the
+  the crates the main repository locks are fetched, the job's command runs through `placed --setup`, with the share as `BMO_TESTBED_SHARE`, one seat of the
   wide lane, and without the workflow's tokens, its command files and the variables that mark a CI run.
+- **Every locked crate is fetched before the command:** `cargo fetch --locked`, for every platform, in the
+  folder of each `Cargo.lock` the `main` repository tracks or holds at its top with a `Cargo.toml` beside it,
+  the lock's path packages brought to their manifests for it and the lock put back after. All of them together
+  have the `crates_seconds` of the testbed's policy. Standard error says each lock's seconds.
 - **`<folder>/output.log`** holds what the command said, every secret shape taken out, and nothing of it
   is printed. **`<folder>/result.json`** holds `ran`, `code`, `why`, `share`, `commits`, `testbed`,
   `tools`, `prepare_seconds`, `run_seconds`, `lowest_free_bytes`, `lacks_program`, `unfound`,
@@ -198,8 +202,9 @@ bmo-testbed runner --plan <file> --job <number> --out <folder>
   leaves the command unrun. A command ending with any code but 0 is followed by the same look, so a service
   that stopped under it is told the same way.
 - Ends with the command's code; 75 where the runner could not run it, `ran` false and `why` saying so: a
-  program of the plan missing, too little disk, a repository that could not be placed, a declared package's
-  service not running, or a setup that failed. Where the command's run ends 75 and names no missing program, `why` is the last line, a `--json` result aside, of the
+  program of the plan missing, too little disk, a repository that could not be placed, a locked crate that was not
+  fetched or not within the limit, `why` naming the lock, a declared package's service not running, or a setup
+  that failed. Where the command's run ends 75 and names no missing program, `why` is the last line, a `--json` result aside, of the
   output that is neither empty nor indented. `lacks_program` is true where a program of the plan is missing, or the run ended 75 or 127 on a
   line naming a command that was not found, which `why` then is. A command ending with any code but 0 whose
   output holds Playwright's words for a browser it could not start, missing or lacking system libraries, is not
@@ -276,7 +281,8 @@ bmo-testbed runner-cache --plan <file> --restored <key>
   with every unit it was built from, of the crates named by a `Cargo.lock` the plan's `main` repository tracks or
   holds at its top, and removes everything else there and every downloaded `.crate` file no such lock names. Past
   `cached_units_gigabytes` of the testbed's policy the oldest built units go, with those built from them.
-- Prints `key=<key>`, the plan's `cache` and a hash of the units left, or `key=` where none is left, where that is
+- Prints `key=<key>`, the plan's `cache` and a hash of the units left and of the crates those locks take from a
+  registry or a git source, or `key=` where none is left, where that is
   the key `--restored` names, the run id after it aside, or where units went for the size both now and from the
   cache restored.
 - Exits 0; 2 where `GITHUB_ACTIONS` is not `true`, removing nothing, or the plan or the locks do not read.
@@ -2342,8 +2348,8 @@ Every member has one shape wherever it is answered: alone, in a page, inside an 
   artifacts of a run that has ended are removed once read, whatever they came to, and a cancelled job uploads
   none. **The dependency cache** holds Cargo's registry and git databases and the built registry units, nothing of
   the repository's own. Its key is the Rust version and the locks' outside packages, which make its family, a hash
-  of the units held and the run; a run restores the newest of its family, else the newest of its Rust. A job saves
-  one only where its command ran to its end, its restore did not fail, it holds units the restored one did not, and
+  of the units held and the locked crates, and the run; a run restores the newest of its family, else the newest of its Rust. A job saves
+  one only where its command ran to its end, its restore did not fail, its units or locked crates differ from the restored one's, and
   no job has saved to the family since it restored. Once a run has ended, the sender removes the repository's
   `runner-` caches of the bench branch past `cache_gigabytes`, the least recently used first, the newest staying;
   a removal that fails is said in a line and changes nothing of the run. Each push is recorded under the data root's `testbed/runners-pushed/`, held by its run's process until
