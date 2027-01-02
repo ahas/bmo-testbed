@@ -267,6 +267,7 @@ fn a_follow_up_waiting_for_the_restart_turn_stands_behind_a_deployment_asked_lat
 struct PlacedAway {
   first: RefCell<Vec<Option<String>>>,
   here: Passed,
+  fallback: BuildFallback,
 }
 
 impl Gate for PlacedAway {
@@ -280,6 +281,10 @@ impl Gate for PlacedAway {
 
   fn here(&self) -> Option<&dyn Gate> {
     Some(&self.here)
+  }
+
+  fn build_fallback(&self) -> BuildFallback {
+    self.fallback
   }
 
   fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<BuiltThere, GateFault>> {
@@ -311,6 +316,7 @@ fn a_follow_up_on_this_machine_s_seat_asks_the_release_s_machine_first() {
   let gate = PlacedAway {
     first: RefCell::default(),
     here: Passed,
+    fallback: BuildFallback::Here,
   };
   let asking = DeployAsk {
     line: Some(line.clone()),
@@ -321,4 +327,20 @@ fn a_follow_up_on_this_machine_s_seat_asks_the_release_s_machine_first() {
   assert_eq!(gate.first.borrow().first(), Some(&Some("machine-2".to_owned())));
   // Built here where that machine is away, and found the same program.
   assert_eq!(verdict(&scene), Verdict::Nothing);
+}
+
+// An order leaving this machine out comes here as its last resort, which says nothing of the next build.
+#[test]
+fn a_release_built_here_as_the_last_resort_asks_the_placed_machines_again() {
+  let scene = following();
+  let gate = PlacedAway {
+    first: RefCell::default(),
+    here: Passed,
+    fallback: BuildFallback::NextThenHere,
+  };
+
+  library(&scene, "one", "// a comment\n");
+
+  assert_eq!(follow_up(&scene, &gate), 0);
+  assert!(!gate.first.borrow().is_empty());
 }

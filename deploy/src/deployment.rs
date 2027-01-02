@@ -916,8 +916,7 @@ impl<'a> Laying<'a> {
         warn: &|line| self.warn(line),
       };
       let elsewhere = match prefer {
-        // A release built here is built here again, where this machine is in the order.
-        Some(None) if gate.build_fallback() != BuildFallback::NextOnly => None,
+        Some(None) if gate.build_fallback() == BuildFallback::Here => None,
         _ => self.built_elsewhere(gate, asked)?,
       };
       let here = elsewhere.is_none();
