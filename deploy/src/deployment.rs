@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+mod follow;
 mod gate;
 mod machine;
 mod slow_check;
@@ -47,7 +48,7 @@ use crate::boot::{
 };
 use crate::console::PinnedLayer;
 use crate::expansion::{
-  BuildTree, PinnedHeads, Reach, TreeStore, bring_submodules, build_target, clear_mirror_folder,
+  BuildTree, LaidTree, PinnedHeads, Reach, TreeStore, bring_submodules, build_target, clear_mirror_folder,
   committed_trees, expansion_folder, expansion_tree, lay_outside_trees, lay_sibling_trees, link_releases,
   put_build_tree,
 };
@@ -69,6 +70,7 @@ use crate::rollback::{
   roll_back, rolled_back_detail,
 };
 use crate::run::{Ran, shell_words, words};
+use crate::sources::{Built, sources_read, write_built};
 use crate::settings::{SettingsAsk, SettingsHand, SettingsSaid, declaration_of};
 use crate::tree::{
   CommitStanding, DEPLOY_LOG, DEPLOY_RECORD, DeployRecord, commit_standing, mark_built_from,
@@ -76,8 +78,9 @@ use crate::tree::{
   unit_links,
 };
 use crate::unit::first_chars;
+pub use follow::{FollowCommit, follow};
 pub use gate::{
-  Ahead, AheadAsk, BuildAsk, BuildFallback, BuiltAhead, DEPENDENTS_STEP, Gate, GateAsk, GateFault,
+  Ahead, AheadAsk, BuildAsk, BuildFallback, BuiltAhead, BuiltThere, DEPENDENTS_STEP, Gate, GateAsk, GateFault,
   GateFooting, GateOutcome, GateStep, HereWork, LaidUnits, PROGRAMS_STEP, Passed, SuitePassed, gate_ground,
   gate_left_out_before, gate_passed, none_earlier, passed_before, passed_suite, suite_left_out,
 };
@@ -223,6 +226,11 @@ pub struct DeployAsk {
   /// How the settings files the commit declares are judged and written; none leaves them to the caller, as an
   /// install's or an upgrade's deployment does.
   pub settings: Option<SettingsHand>,
+  /// The run follows the repository's sources (docs/deploy.md, 「Following a source」): it tells nobody it went
+  /// live and gives way to a deployment somebody asked for.
+  pub follow: bool,
+  /// How a follow commit is put onto the main branch; none makes none.
+  pub follow_commit: Option<FollowCommit>,
 }
 
 /// A moment, epoch milliseconds, as an ISO 8601 time in UTC.
@@ -270,6 +278,37 @@ struct Laying<'a> {
 }
 
 impl<'a> Laying<'a> {
+  fn new(
+    repo: &Repository,
+    places: &DeployPlaces,
+    ask: &'a DeployAsk,
+    env: &'a Env,
+    hands: &'a dyn DeployHands,
+    hook: &'a Hook,
+  ) -> Self {
+    Self {
+      repo: repo.clone(),
+      places: places.clone(),
+      ask,
+      hands,
+      hook,
+      progress: None,
+      commit: String::new(),
+      subject: String::new(),
+      version: String::new(),
+      previous: None,
+      restarted_at: std::cell::Cell::new(0),
+      rolling_back: std::cell::Cell::new(false),
+      step_failed: std::cell::RefCell::new(None),
+      waited_for: std::cell::RefCell::new(None),
+      urgent: std::cell::RefCell::new(ask.urgent.as_ref().map(urgent_of)),
+      env,
+      warnings: std::cell::RefCell::new(Vec::new()),
+      installs: None,
+      wrote: Default::default(),
+    }
+  }
+
   fn say(&self, line: &str) {
     self.hands.say(line);
 
@@ -645,6 +684,16 @@ impl<'a> Laying<'a> {
     })
   }
 
+  // The start of the range the gate judges: what was live, none where the repository's own files are the same
+  // since, as a deployment that follows its sources has them, whose suite then runs whole.
+  fn gate_since(&self, live: &str, commit: &str) -> Option<String> {
+    let args = ["diff", "--name-only", "--no-renames", live, commit];
+    let ran = self.git(&args, &self.places.source);
+    let own = !ran.ok || ran.out.lines().any(|file| file != "Cargo.lock");
+
+    own.then(|| live.to_owned())
+  }
+
   // Whether `later` carries `earlier`, as the repository's primary checkout reads it.
   fn carries(&self, later: &str, earlier: &str) -> bool {
     self.git(&["merge-base", "--is-ancestor", earlier, later], &self.places.source).ok
@@ -674,7 +723,7 @@ impl<'a> Laying<'a> {
   // The trees the workspace names outside the repository, as far as `reach` follows them, laid beside `tree`
   // as links into their committed trees, each repository put at its main head in the committed trees' folder
   // (docs/deploy.md, 「The releases」).
-  fn lay_committed_trees(&self, tree: &Path, reach: Reach) -> Result<Vec<String>, String> {
+  fn lay_committed_trees(&self, tree: &Path, reach: Reach) -> Result<Vec<LaidTree>, String> {
     let run = |line: &[String], cwd: &Path| self.hands.run(line, cwd);
     let store = committed_trees(&self.places.deploy_dir);
 
@@ -693,7 +742,7 @@ impl<'a> Laying<'a> {
 
   // The trees the tests read by a path no manifest names, laid beside `tree` as the trees a manifest names
   // are, which the gate reads and no build does.
-  fn lay_committed_siblings(&self, tree: &Path) -> Result<Vec<String>, String> {
+  fn lay_committed_siblings(&self, tree: &Path) -> Result<Vec<LaidTree>, String> {
     let run = |line: &[String], cwd: &Path| self.hands.run(line, cwd);
     let store = committed_trees(&self.places.deploy_dir);
 
@@ -713,7 +762,7 @@ impl<'a> Laying<'a> {
   // The build tree put at the commit with its outside trees laid at their committed heads and the releases
   // folder's link beside it, which the gate on this machine and the release build read: its path, and the heads
   // laid beside it.
-  fn put_commit_tree(&self, fresh: bool) -> Result<(PathBuf, Vec<String>), String> {
+  fn put_commit_tree(&self, fresh: bool) -> Result<(PathBuf, Vec<LaidTree>), String> {
     let places = &self.places;
     let tree = expansion_tree(&places.deploy_dir, &places.source);
     let run = |line: &[String], cwd: &Path| self.hands.run(line, cwd);
@@ -744,64 +793,14 @@ impl<'a> Laying<'a> {
     let said = &DEPLOY.run;
     let places = &self.places;
     let build = &self.repo.declaration.build;
-    let (tree, _) = self.put_commit_tree(false)?;
-
-    let profile = &build.cargo_profile;
-    let target = build_target(&places.deploy_dir, &places.source);
-    let cargo = tree.join("Cargo.toml").exists();
-
-    // Marked before anything is built into it, so the prune never reads it as a stray `target/` from here until
-    // the binaries are placed, while no Cargo process works in the tree (docs/deploy.md, 「The releases」).
-    mark_release_target(&target).map_err(|why| {
-      fill_marks(
-        &said.target_unmarked,
-        &[("target", &target.to_string_lossy()), ("why", &why.to_string())],
-      )
-    })?;
-
-    let binaries = match (&build.binaries, cargo) {
-      (Some(declared), _) => declared.clone(),
-      (None, true) => {
-        // What Cargo says of the workspace is its standard output alone, its warnings standing apart.
-        let read = crate::run::command(
-          &words(["cargo", "metadata", "--no-deps", "--offline", "--format-version", "1"]),
-          Some(&tree),
-        )
-        .output()
-        .map_err(|why| fill_marks(&said.metadata_failed, &[("why", &why.to_string())]))?;
-
-        if !read.status.success() {
-          let why = first_chars(String::from_utf8_lossy(&read.stderr).trim(), DEPLOY.numbers.quoted_chars);
-
-          return Err(fill_marks(&said.metadata_failed, &[("why", &why)]));
-        }
-
-        workspace_binaries(&String::from_utf8_lossy(&read.stdout))
-          .map_err(|why| fill_marks(&said.metadata_failed, &[("why", &why)]))?
-      }
-      (None, false) => Vec::new(),
-    };
-    // Cargo writes the `dev` profile under `debug`, every other under its own name.
-    let built = target.join(if profile == "dev" { "debug" } else { profile.as_str() });
-
-    if cargo {
-      let asked = BuildAsk {
-        root: &self.repo.root,
-        commit: &self.commit,
-        tree: &tree,
-        profile,
-        binaries: &binaries,
-        built: &built,
-        skipped: &[],
-        version: &self.version,
-        warn: &|line| self.warn(line),
-      };
-      let here = self.built_elsewhere(gate, asked)?;
-
-      if here {
-        self.build_here(profile, &tree, &target, &built, stays.map(|_| StaysKind::NoPlace))?;
-      }
-    }
+    let (tree, trees) = self.put_commit_tree(false)?;
+    let compiled = self.compile(gate, &tree, trees, None)?;
+    let Compiled {
+      binaries,
+      built,
+      machine,
+      trees,
+    } = compiled;
 
     for one in &build.steps {
       let ask = StepAsk {
@@ -823,7 +822,16 @@ impl<'a> Laying<'a> {
     let bin = release.join("bin");
     let changed = place_binaries(&binaries, &built, live.map(|live| live.join("bin")).as_deref(), &bin)
       .map_err(|why| fill_marks(&said.place_failed, &[("why", &why.to_string())]))?;
+    let read = sources_read(&places.source, &committed_trees(&places.deploy_dir), &trees, &built, &binaries);
 
+    write_built(
+      release,
+      &Built {
+        machine,
+        sources: read,
+      },
+    )
+    .map_err(|why| fill_marks(&said.place_failed, &[("why", &why.to_string())]))?;
     mark_built_from(&bin, Some(&self.commit))
       .map_err(|why| fill_marks(&said.place_failed, &[("why", &why.to_string())]))?;
     self.say(&fill_marks(
@@ -832,6 +840,103 @@ impl<'a> Laying<'a> {
     ));
 
     Ok(changed)
+  }
+
+  // The Cargo release build of the commit laid in `tree`, on the machine preferred where one is: the binaries,
+  // the folder they stand in, the machine that built them and the trees it built against. Where the commit has
+  // no Cargo workspace nothing is compiled.
+  fn compile(
+    &self,
+    gate: &dyn Gate,
+    tree: &Path,
+    trees: Vec<LaidTree>,
+    prefer: Option<&Option<String>>,
+  ) -> Result<Compiled, String> {
+    let stays = (gate.build_fallback() != BuildFallback::Here).then_some(StaysKind::DeployStep);
+    let said = &DEPLOY.run;
+    let places = &self.places;
+    let build = &self.repo.declaration.build;
+    let profile = &build.cargo_profile;
+    let target = build_target(&places.deploy_dir, &places.source);
+    let cargo = tree.join("Cargo.toml").exists();
+
+    // Marked before anything is built into it, so the prune never reads it as a stray `target/` from here until
+    // the binaries are placed, while no Cargo process works in the tree (docs/deploy.md, 「The releases」).
+    mark_release_target(&target).map_err(|why| {
+      fill_marks(
+        &said.target_unmarked,
+        &[("target", &target.to_string_lossy()), ("why", &why.to_string())],
+      )
+    })?;
+
+    let binaries = match (&build.binaries, cargo) {
+      (Some(declared), _) => declared.clone(),
+      (None, true) => {
+        // What Cargo says of the workspace is its standard output alone, its warnings standing apart.
+        let read = crate::run::command(
+          &words(["cargo", "metadata", "--no-deps", "--offline", "--format-version", "1"]),
+          Some(tree),
+        )
+        .output()
+        .map_err(|why| fill_marks(&said.metadata_failed, &[("why", &why.to_string())]))?;
+
+        if !read.status.success() {
+          let why = first_chars(String::from_utf8_lossy(&read.stderr).trim(), DEPLOY.numbers.quoted_chars);
+
+          return Err(fill_marks(&said.metadata_failed, &[("why", &why)]));
+        }
+
+        workspace_binaries(&String::from_utf8_lossy(&read.stdout))
+          .map_err(|why| fill_marks(&said.metadata_failed, &[("why", &why)]))?
+      }
+      (None, false) => Vec::new(),
+    };
+    // Cargo writes the `dev` profile under `debug`, every other under its own name.
+    let built = target.join(if profile == "dev" { "debug" } else { profile.as_str() });
+    let mut compiled = Compiled {
+      binaries,
+      built,
+      machine: None,
+      trees,
+    };
+
+    if cargo {
+      // A preferred machine is the only one asked; where this machine built last, none is.
+      let machines = gate.machines();
+      let skipped: Vec<String> = match prefer {
+        Some(Some(preferred)) if machines.contains(preferred) => {
+          machines.into_iter().filter(|machine| machine != preferred).collect()
+        }
+        _ => Vec::new(),
+      };
+      let asked = BuildAsk {
+        root: &self.repo.root,
+        commit: &self.commit,
+        tree,
+        profile,
+        binaries: &compiled.binaries,
+        built: &compiled.built,
+        skipped: &skipped,
+        version: &self.version,
+        warn: &|line| self.warn(line),
+      };
+      let elsewhere = match prefer {
+        Some(None) if gate.build_fallback() == BuildFallback::Here => None,
+        _ => self.built_elsewhere(gate, asked)?,
+      };
+      let here = elsewhere.is_none();
+
+      if let Some(there) = elsewhere {
+        compiled.machine = Some(there.machine);
+        compiled.trees = there.trees;
+      }
+
+      if here {
+        self.build_here(profile, tree, &target, &compiled.built, stays.map(|_| StaysKind::NoPlace))?;
+      }
+    }
+
+    Ok(compiled)
   }
 
   // The Cargo release build on this machine, each library it was slow to compile warned of; `stays` is what its
@@ -892,8 +997,9 @@ impl<'a> Laying<'a> {
     Ok(())
   }
 
-  // The release build `ask` names asked of the gate's machines: whether it is still to be built here.
-  fn built_elsewhere(&self, gate: &dyn Gate, ask: BuildAsk<'_>) -> Result<bool, String> {
+  // The release build `ask` names asked of the gate's machines: what built it there, none where it is still to
+  // be built here.
+  fn built_elsewhere(&self, gate: &dyn Gate, ask: BuildAsk<'_>) -> Result<Option<BuiltThere>, String> {
     let said = &DEPLOY.run;
     let step = OwnStep::CargoRelease.name();
     // A machine whose last build of this repository asked for a newer C library than this machine's, which this
@@ -904,10 +1010,10 @@ impl<'a> Laying<'a> {
 
     loop {
       let marked = built_here(&self.places.deploy_root, &has, &machines);
-      let skipped: Vec<String> = marked.keys().cloned().collect();
+      let skipped: Vec<String> = marked.keys().chain(ask.skipped).cloned().collect();
 
       if !machines.is_empty() && machines.iter().all(|machine| marked.contains_key(machine)) {
-        return self.every_machine_above(fallback, &has, marked).map(|()| true);
+        return self.every_machine_above(fallback, &has, marked).map(|()| None);
       }
 
       let ask = BuildAsk {
@@ -924,14 +1030,15 @@ impl<'a> Laying<'a> {
       );
 
       return match elsewhere {
-        Some(Ok(machine)) => {
-          let above = self.built_above_c_library(&machines, &machine, ask.binaries, ask.built, fallback);
+        Some(Ok(there)) => {
+          let above =
+            self.built_above_c_library(&machines, &there.machine, ask.binaries, ask.built, fallback);
 
           if above && fallback != BuildFallback::Here {
             continue;
           }
 
-          Ok(above)
+          Ok((!above).then_some(there))
         }
         Some(Err(GateFault::Failed {
           code: Some(code),
@@ -946,7 +1053,7 @@ impl<'a> Laying<'a> {
         })) => Err(fill_marks(&said.build_unfinished, &[("step", step), ("said", &why)])),
         Some(Err(GateFault::Broken(broke))) if fallback == BuildFallback::NextThenHere => {
           self.say(&fill_marks(&said.build_comes_here, &[("said", &broke), ("tries", &tries.to_string())]));
-          Ok(true)
+          Ok(None)
         }
         Some(Err(GateFault::Broken(broke))) => {
           let mut lost =
@@ -964,7 +1071,7 @@ impl<'a> Laying<'a> {
 
           Err(fill_marks(&said.build_unfinished, &[("step", step), ("said", &lost)]))
         }
-        None => Ok(true),
+        None => Ok(None),
       };
     }
   }
@@ -1202,6 +1309,14 @@ impl<'a> Laying<'a> {
   }
 }
 
+// What a Cargo release build came to.
+struct Compiled {
+  binaries: Vec<String>,
+  built: PathBuf,
+  machine: Option<String>,
+  trees: Vec<LaidTree>,
+}
+
 // The release of the console layer the shared versions a declaration names pin, read as the caller reads them,
 // which the console probe reads a manifest by and holds its layer to (docs/deploy.md, 「The console probe」).
 fn pinned_layer(repo: &Repository, ask: &DeployAsk, env: &Env) -> PinnedLayer {
@@ -1346,6 +1461,12 @@ pub async fn deploy(
 ) -> u8 {
   let code = laid(repo, places, ask, env, gate, hands, hook, Turns::default()).await;
 
+  ended(places, ask);
+  code
+}
+
+// The marks left for the run's unit while it stood, taken away as it ends.
+fn ended(places: &DeployPlaces, ask: &DeployAsk) {
   if let Some(unit) = ask.unit.as_deref() {
     crate::line::later_taken(&RootTurn::under(&places.deploy_root).lock, unit);
 
@@ -1357,8 +1478,6 @@ pub async fn deploy(
       crate::line::urgent_taken(&line.lock, unit);
     }
   }
-
-  code
 }
 
 // The commit a deployment waiting for the deploy root's turn asks for that carries the one in hand, the furthest
@@ -1466,27 +1585,7 @@ async fn laid(
   } = turns;
   let said = &DEPLOY.run;
   let original = places.clone();
-  let mut run = Laying {
-    repo: repo.clone(),
-    places: places.clone(),
-    ask,
-    hands,
-    hook,
-    progress: None,
-    commit: String::new(),
-    subject: String::new(),
-    version: String::new(),
-    previous: None,
-    restarted_at: std::cell::Cell::new(0),
-    rolling_back: std::cell::Cell::new(false),
-    step_failed: std::cell::RefCell::new(None),
-    waited_for: std::cell::RefCell::new(None),
-    urgent: std::cell::RefCell::new(ask.urgent.as_ref().map(urgent_of)),
-    env,
-    warnings: std::cell::RefCell::new(Vec::new()),
-    installs: None,
-    wrote: Default::default(),
-  };
+  let mut run = Laying::new(repo, places, ask, env, hands, hook);
 
   // 1. Where it stands.
   if let Some(refusal) = place_refusal(places, env) {
@@ -1686,6 +1785,7 @@ async fn laid(
     before_start: ask.before_start.is_some(),
     no_check: ask.no_check,
     rollback: ask.rollback.is_some(),
+    follow: ask.follow,
     root: Some(places.deploy_root.to_string_lossy().into_owned()),
     ..DeployTicket::asked(&repo.name(), &commit, ask.unit.as_deref())
   };
@@ -1809,7 +1909,8 @@ async fn laid(
   let line_taken_now = held_line.is_none() && ask.line.is_some();
   // The gate run ahead of its turn while the line is waited for, under the root's turn, which keeps what is
   // live as it stands.
-  let since = read_deploy_record(&places.record).map(|previous| previous.commit);
+  let since = read_deploy_record(&places.record)
+    .and_then(|previous| run.gate_since(&previous.commit, &commit));
   let ahead =
     (line_taken_now && !carried && !ask.no_check && ask.rollback.is_none() && repo.declaration.deploy.gate)
       .then(|| {

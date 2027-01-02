@@ -3,6 +3,7 @@
 //! the commits the gate in line would judge. Whatever does not come to a whole result leaves the gate to the line.
 //! Under an order naming a place after the runners, the gate is sent to them at once and waited for.
 
+use bmo_testbed_deploy::deployment::BuiltThere;
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -155,7 +156,7 @@ impl Gate for RunnersGate<'_> {
     self.inner.machines()
   }
 
-  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
+  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<BuiltThere, GateFault>> {
     self.inner.build(ask)
   }
 

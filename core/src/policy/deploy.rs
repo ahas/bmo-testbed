@@ -404,6 +404,45 @@ pub struct Deploy {
   pub removal: RemovalWords,
   pub restarts: RestartWords,
   pub console: ConsoleWords,
+  pub follow: FollowWords,
+}
+
+/// Following a source (docs/deploy.md, 「Following a source」).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FollowWords {
+  pub daily_at: String,
+  pub daily_hours: i64,
+  pub at_once: usize,
+  pub of: String,
+  pub none: String,
+  pub nothing: String,
+  pub waits_source: String,
+  pub ordinary: String,
+  pub stopped: String,
+  pub due_hourly: String,
+  pub due_daily: String,
+  pub source_gone: String,
+  pub yields: String,
+  pub same: String,
+  pub differs: String,
+  pub busy: String,
+  pub line_busy: String,
+  pub moved: String,
+  pub subject: String,
+  pub compare_failed: String,
+  pub no_slot: String,
+  pub not_push: String,
+  pub started: String,
+  pub start_failed: String,
+  pub standing: String,
+  pub unread: String,
+  pub never: String,
+  pub nothing_due: String,
+  pub window_closed: String,
+  pub source: String,
+  pub service: String,
+  pub unrecorded: String,
 }
 
 /// What going back says (docs/deploy.md, 「Going back: `deploy rollback`」).

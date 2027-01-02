@@ -6,6 +6,8 @@
 //! While the run lasts it stands here as a placed run of its lane, running once the far side says its turn
 //! there came (docs/boundary.md, 「A run placed elsewhere stands here too」).
 
+use bmo_testbed_deploy::expansion::LaidTree;
+use bmo_testbed_deploy::sources::relocated;
 use std::io::{BufRead as _, BufReader, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -858,7 +860,10 @@ impl MachinePlacement {
     let heads = trees
       .iter()
       .filter_map(|tree| match tree {
-        BenchTree::Committed { commit, .. } => Some(commit.clone()),
+        BenchTree::Committed { repository, commit, .. } => Some(LaidTree {
+          repository: std::fs::canonicalize(repository).unwrap_or_else(|_| repository.clone()),
+          commit: commit.clone(),
+        }),
         BenchTree::AsItStands { .. } => None,
       })
       .collect();
@@ -1480,6 +1485,7 @@ impl MachinePlacement {
     profile: &str,
     binaries: &[String],
     into: &Path,
+    tree: &Path,
   ) -> Result<(), Unfetched> {
     let words = &LANES.placed;
     let unfetched = |what: &str, broken: bool| Unfetched {
@@ -1515,16 +1521,24 @@ impl MachinePlacement {
 
       rsync
         .args(["-a", "-e", &ssh_command])
-        .args(
-          binaries
-            .iter()
-            .map(|binary| format!("{}:{built}/{binary}", self.settings.destination())),
-        )
+        .args(binaries.iter().flat_map(|binary| {
+          [binary.clone(), format!("{binary}.d")]
+            .map(|file| format!("{}:{built}/{file}", self.settings.destination()))
+        }))
         .arg(format!("{}/", into.display()));
       output(&mut rsync, None, &self.let_go)
     });
 
     if succeeded(&fetched) {
+      // The dep-info names the bench's paths there; the sources are read through the build tree here.
+      for binary in binaries {
+        let file = into.join(format!("{binary}.d"));
+
+        std::fs::read_to_string(&file)
+          .and_then(|text| std::fs::write(&file, relocated(&text, Path::new(&whole), tree)))
+          .map_err(|why| unfetched(&why.to_string(), false))?;
+      }
+
       Ok(())
     } else {
       Err(unfetched(&said(&fetched), broke_on(&fetched, RSYNC_BROKE)))

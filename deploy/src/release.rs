@@ -3,6 +3,7 @@
 //! placed — before the link is moved onto it by one rename, so every reader sees one release or the other
 //! and a running process keeps the release it started from.
 
+use crate::sources::SOURCES_FILE;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -280,7 +281,7 @@ pub fn same_place(one: &Path, other: &Path) -> bool {
 }
 
 // Whether two files hold the same bytes: the same file by its inode, or equal read whole.
-fn same_bytes(one: &Path, other: &Path) -> bool {
+pub(crate) fn same_bytes(one: &Path, other: &Path) -> bool {
   use std::os::unix::fs::MetadataExt;
 
   match (std::fs::metadata(one), std::fs::metadata(other)) {
@@ -352,7 +353,7 @@ pub fn place_binaries(
 }
 
 /// The binaries whose bytes differ between two releases' `bin/`, one missing from either counting; the
-/// mark of what each was built from is not a binary.
+/// mark of what each was built from and the record of its sources are not binaries.
 pub fn differing_binaries(one: &Path, other: &Path) -> Vec<String> {
   let names = |bin: &Path| -> BTreeSet<String> {
     std::fs::read_dir(bin)
@@ -361,7 +362,7 @@ pub fn differing_binaries(one: &Path, other: &Path) -> Vec<String> {
           .flatten()
           .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
           .map(|entry| entry.file_name().to_string_lossy().into_owned())
-          .filter(|name| name != BUILT_FROM && !name.ends_with(".new"))
+          .filter(|name| name != BUILT_FROM && name != SOURCES_FILE && !name.ends_with(".new"))
           .collect()
       })
       .unwrap_or_default()

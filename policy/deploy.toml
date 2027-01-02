@@ -615,3 +615,42 @@ urgent_not_running = "{unit} is no running deployment unit, so nothing waits und
 urgent_unwritten = "the urgent mark of {unit} could not be written: {why}"
 urgent_harness = "deploy urgent is refused from a harness's shell; a session puts an urgent commit live through the hosted tool testbed/deploy with urgent"
 unregistered = "the checkout registry {file} does not read, so no hold is asked: {why}"
+
+# Following a source (docs/deploy.md, 「Following a source」): when a follow-up goes out, how many go at once,
+# and the lines saying why a service does or does not follow.
+[follow]
+# The time of day the daily follow-ups start, `HH:MM` on the machine's clock, and for how many hours one may
+# still start: early enough for the last to end before the night's publishing.
+daily_at = "00:30"
+daily_hours = 4
+# How many daily follow-ups run at once.
+at_once = 2
+of = "{repository}: {said}"
+none = "none"
+nothing = "nothing waits: no file its release was built from has changed"
+waits_source = "waits for {sources}: changed files there are not live yet"
+ordinary = "waits for an ordinary deployment: its own main holds changes that are not live"
+stopped = "stopped: the last follow-up failed and the sources have not changed since"
+due_hourly = "follows at the next hourly run"
+due_daily = "waits for the daily run at {at}"
+source_gone = "the source {source} does not stand beside the checkout: {why}"
+yields = "follow-up given up: a deployment of the repository was asked for and goes first"
+same = "follow-up ended: the program built from the new sources is the one already live"
+differs = "follow-up: the program changes in {binaries}"
+busy = "follow-up not pushed: {why}"
+line_busy = "the merge line of the repository is not empty"
+moved = "its main branch moved"
+subject = "Follow the sources"
+compare_failed = "the comparison build of a follow-up failed: {why}"
+no_slot = "follow-up not started: {count} daily follow-ups run already"
+not_push = "follow-up not made: this run has no way onto main"
+started = "{repository}: follow-up started as {unit}"
+start_failed = "{repository}: follow-up not started: {why}"
+standing = "{repository}: a deployment of it stands already"
+unread = "{repository}: not judged: {why}"
+never = "{repository}: nothing of it is live"
+nothing_due = "follow: no service is to follow now"
+window_closed = "follow: the daily window is not open"
+source = "  {source}: built from {built}, main {head}, live {live}; changed: {changed}"
+service = "{repository}: live {live}, main {head}"
+unrecorded = "  its live release carries no record of its sources"

@@ -20,6 +20,7 @@ pub mod delete_log;
 pub mod dependents;
 pub mod deploy;
 pub mod deploy_history;
+mod deploy_sources;
 pub mod drill_watch;
 pub mod full;
 pub mod identity;
@@ -731,6 +732,8 @@ fn run_deploy(args: DeployArgs) -> u8 {
     Some(DeployWord::Rollback(args)) => deploy::rollback(&args),
     Some(DeployWord::History(args)) => deploy_history::history(&args),
     Some(DeployWord::Remove(args)) => deploy::remove(&args),
+    Some(DeployWord::Sources(args)) => deploy_sources::sources(&args),
+    Some(DeployWord::Follow(args)) => deploy_sources::follow(&args),
     None => deploy::deploy(&args.flags),
   }
 }

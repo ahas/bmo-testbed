@@ -9,6 +9,7 @@ mod cancelling;
 mod connection;
 mod earlier_release;
 mod failing;
+mod following;
 mod gate_left_out;
 mod going_live;
 mod holding;
@@ -42,7 +43,7 @@ use bmo_testbed_core::turn::Env;
 use bmo_testbed_core::version::platform_day;
 use bmo_testbed_deploy::console::{ConsoleHands, MachineConsole};
 use bmo_testbed_deploy::deployment::{
-  BuildAsk, BuildFallback, DeployAsk, DeployHands, DeployPlaces, Gate, GateAsk, GateFault, GateFooting,
+  BuildAsk, BuildFallback, BuiltThere, DeployAsk, DeployHands, DeployPlaces, Gate, GateAsk, GateFault, GateFooting,
   GateOutcome, HereWork, LaidUnits, Machine, Passed, StepAsk, StepRan, SuitePassed, deploy, gate_ground,
   major_change, none_earlier, passed_before, release_build, version_major, workspace_binaries,
 };
@@ -61,6 +62,14 @@ use serde_json::Value;
 
 use crate::console::Face;
 use crate::stand::{must, symlink};
+
+// What a stand-in's placed machine answers a build with, no tree of a source beside it.
+fn there(machine: String) -> BuiltThere {
+  BuiltThere {
+    machine,
+    trees: Vec::new(),
+  }
+}
 
 // The service manager's stand-in, which says every unit runs, and the machine's own hands for the rest.
 #[derive(Default)]

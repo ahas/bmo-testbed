@@ -23,14 +23,14 @@ impl Gate for BuiltElsewhere {
     }
   }
 
-  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
+  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<BuiltThere, GateFault>> {
     self
       .0
       .borrow_mut()
       .push((ask.commit.to_owned(), ask.profile.to_owned(), ask.binaries.to_vec()));
     std::fs::create_dir_all(ask.built).unwrap();
     std::fs::write(ask.built.join("app"), "built elsewhere").unwrap();
-    Some(Ok("machine-2".to_owned()))
+    Some(Ok(there("machine-2".to_owned())))
   }
 }
 
@@ -60,7 +60,7 @@ impl Gate for BuiltAgainstACLibrary {
     (2..3 + self.further).map(|number| format!("machine-{number}")).collect()
   }
 
-  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
+  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<BuiltThere, GateFault>> {
     let machine = self.machines().into_iter().find(|machine| !ask.skipped.contains(machine))?;
 
     if self.away == Some(machine.as_str()) {
@@ -76,7 +76,7 @@ impl Gate for BuiltAgainstACLibrary {
       std::fs::copy(std::env::current_exe().unwrap(), ask.built.join("app")).unwrap();
     }
 
-    Some(Ok(machine))
+    Some(Ok(there(machine)))
   }
 
   fn build_fallback(&self) -> BuildFallback {

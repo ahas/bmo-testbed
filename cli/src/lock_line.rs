@@ -2,12 +2,16 @@
 //! made on the commit of the closes ahead it can stand on, and pushed once it is first and the remote's main is
 //! what it was made over.
 
-use bmo_testbed_core::close_line::{CloseStand, LineOf, Notice, look_interval};
+use bmo_testbed_core::close_line::{CloseStand, LineOf, Notice, close_line_of, look_interval};
+use bmo_testbed_core::declaration::Repository;
 use bmo_testbed_core::main_branch::MainBranch;
 use bmo_testbed_core::policy::dependents::DEPENDENTS;
+use bmo_testbed_core::policy::deploy::DEPLOY;
 use bmo_testbed_core::process::process_alive;
 use bmo_testbed_core::stop::Stop;
 use bmo_testbed_core::turn::{Env, harness_pid};
+use bmo_testbed_core::verb::data_root;
+use bmo_testbed_deploy::run::run_quiet;
 
 use crate::consumers::Pushed;
 
@@ -117,4 +121,43 @@ pub(crate) fn push_in_line(
 
     std::thread::sleep(look_interval());
   }
+}
+
+/// An empty commit carrying `message` over `head`, pushed without force where the repository's merge line holds
+/// nothing ahead and its main branch still stands on `head`: the commit, or why none was pushed.
+pub(crate) fn follow_commit(
+  repo: &Repository,
+  head: &str,
+  message: &str,
+  env: &Env,
+) -> Result<String, String> {
+  let words = &DEPLOY.follow;
+  let line = close_line_of(&data_root(), &repo.root).ok_or_else(|| words.line_busy.clone())?;
+  let mut stand = CloseStand::follow(&[line], env, Some(false));
+
+  stand.onto(0);
+  stand.checked();
+
+  if stand.behind() || !stand.try_hold() {
+    return Err(words.line_busy.clone());
+  }
+
+  let main = MainBranch::new(&repo.root, &repo.declaration.check.main);
+
+  main.fetch()?;
+
+  if main.published_head()? != head {
+    return Err(words.moved.clone());
+  }
+
+  let tree = format!("{head}^{{tree}}");
+  let line: Vec<String> = ["git", "commit-tree", &tree, "-p", head, "-m", message].map(str::to_owned).to_vec();
+  let made = run_quiet(&line, Some(&repo.root));
+
+  if !made.ok {
+    return Err(made.out);
+  }
+
+  main.push(&made.out)?;
+  Ok(made.out)
 }

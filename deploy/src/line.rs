@@ -101,6 +101,10 @@ pub struct DeployTicket {
   /// none (docs/deploy.md, 「Going back: `deploy rollback`」).
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub rollback: bool,
+  /// It follows its sources on its own, so every deployment somebody asked for is served ahead of it, and no
+  /// call attaches to it or leaves it a commit.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub follow: bool,
 }
 
 impl DeployTicket {
@@ -123,6 +127,7 @@ impl DeployTicket {
       before_start: false,
       no_check: false,
       rollback: false,
+      follow: false,
     }
   }
 
@@ -933,6 +938,9 @@ fn standing_ahead(lock: &Path, ticket: &DeployTicket) -> usize {
   holders + line.waiting.iter().take_while(|waiting| !same_deployment(waiting, &own)).count()
 }
 
+// Far past any moment a deployment is asked at.
+const FOLLOWS_BEHIND_MS: i64 = 1 << 50;
+
 impl DeployLine {
   /// A deploy root's turn enrolled beside the line, by a file named for its lock's path and naming it, so the
   /// line's service order reads the deployments waiting for it (docs/deploy.md, 「The deployment line」). One
@@ -1073,7 +1081,9 @@ impl DeployLine {
     let first = self.say_every.min(self.bound).as_secs_f64();
     // Read out before the wait, so no borrow of the ticket outlives this line while the raise marks it.
     let holder = stood.borrow().written();
+    // A follow-up stands as of a moment no later asking reaches, so every other ticket is served ahead of it.
     let marked_at = stood.borrow().first.as_ref().map(|first| first.at);
+    let marked_at = marked_at.or_else(|| ticket.follow.then(|| now_ms().saturating_add(FOLLOWS_BEHIND_MS)));
     let wait = LockWait {
       holder,
       stood: marked_at,

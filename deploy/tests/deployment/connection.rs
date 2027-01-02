@@ -29,7 +29,7 @@ impl Gate for Breaking {
     }
   }
 
-  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
+  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<BuiltThere, GateFault>> {
     let asked = self.builds.get();
 
     self.builds.set(asked + 1);
@@ -40,7 +40,7 @@ impl Gate for Breaking {
 
     std::fs::create_dir_all(ask.built).unwrap();
     std::fs::write(ask.built.join("app"), "built elsewhere").unwrap();
-    Some(Ok("machine-2".to_owned()))
+    Some(Ok(there("machine-2".to_owned())))
   }
 }
 
@@ -55,7 +55,7 @@ impl Gate for FailsBuildThere {
     }
   }
 
-  fn build(&self, _: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
+  fn build(&self, _: &BuildAsk<'_>) -> Option<Result<BuiltThere, GateFault>> {
     Some(Err(GateFault::Failed {
       code: Some(101),
       said: "it ran on machine-2 in the bench".to_owned(),

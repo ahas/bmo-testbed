@@ -10,7 +10,7 @@ use bmo_testbed_core::process::{boot_mark, process_mark};
 use bmo_testbed_deploy::deployment::DeployPlaces;
 use bmo_testbed_deploy::expansion::{
   PinnedHeads, Reach, TreeStore, build_target, clear_mirror_folder, committed_tree, idle_build_target,
-  last_deployed_ms, lay_outside_trees, lay_sibling_trees, mirrored, remove_build_target,
+  last_deployed_ms, lay_outside_trees, lay_sibling_trees, LaidTree, mirrored, remove_build_target,
 };
 
 use crate::stand::{names_in, symlink};
@@ -78,6 +78,10 @@ fn committed(dir: &Path) -> String {
 }
 
 // The places a test lays its trees with, under the folder given: the committed trees' folder and the data root.
+fn commits(laid: Vec<LaidTree>) -> Vec<String> {
+  laid.into_iter().map(|tree| tree.commit).collect()
+}
+
 struct Laid {
   store: PathBuf,
   data_root: PathBuf,
@@ -93,11 +97,11 @@ impl Laid {
     }
   }
 
-  fn lay(&self, tree: &Path, checkout: &Path) -> Result<Vec<String>, String> {
+  fn lay(&self, tree: &Path, checkout: &Path) -> Result<Vec<LaidTree>, String> {
     self.lay_reaching(tree, checkout, Reach::Chained)
   }
 
-  fn lay_reaching(&self, tree: &Path, checkout: &Path, reach: Reach) -> Result<Vec<String>, String> {
+  fn lay_reaching(&self, tree: &Path, checkout: &Path, reach: Reach) -> Result<Vec<LaidTree>, String> {
     lay_outside_trees(
       tree,
       checkout,
@@ -111,7 +115,7 @@ impl Laid {
     )
   }
 
-  fn lay_siblings(&self, tree: &Path, checkout: &Path, siblings: &[&str]) -> Result<Vec<String>, String> {
+  fn lay_siblings(&self, tree: &Path, checkout: &Path, siblings: &[&str]) -> Result<Vec<LaidTree>, String> {
     let siblings: Vec<PathBuf> = siblings.iter().map(PathBuf::from).collect();
 
     lay_sibling_trees(
@@ -179,7 +183,7 @@ fn a_sibling_tree_is_laid_beside_the_tree_at_its_main_head() {
   std::fs::create_dir_all(&checkout).unwrap();
   std::fs::create_dir_all(&tree).unwrap();
 
-  assert_eq!(laid.lay_siblings(&tree, &checkout, &["../ui"]).unwrap(), vec![head]);
+  assert_eq!(commits(laid.lay_siblings(&tree, &checkout, &["../ui"]).unwrap()), vec![head]);
 
   let link = root.path().join("runs/chat/ui");
 
@@ -213,7 +217,7 @@ fn a_pinned_repository_is_laid_at_its_commit_and_another_at_its_main_head() {
   laid.heads.insert(std::fs::canonicalize(&pinned).unwrap(), early.clone());
 
   assert_eq!(
-    laid.lay_siblings(&tree, &checkout, &["../ui", "../web"]).unwrap(),
+    commits(laid.lay_siblings(&tree, &checkout, &["../ui", "../web"]).unwrap()),
     vec![early.clone(), newest]
   );
   assert_eq!(git_in(&tree.join("../ui"), &["rev-parse", "HEAD"]), early);

@@ -181,7 +181,10 @@ fn a_worktree_deploys_from_its_repositorys_one_bench_and_the_bench_another_check
 
   assert_eq!(Path::new(&bench.path), one);
   assert_eq!(git(&one, &["rev-parse", "HEAD"]), deployed);
-  assert_eq!(bench.heads, [git(&base, &["rev-parse", "main"])]);
+  assert_eq!(
+    bench.heads.iter().map(|tree| tree.commit.clone()).collect::<Vec<_>>(),
+    [git(&base, &["rev-parse", "main"])]
+  );
   assert!(!left.exists());
   assert_eq!(git(&laid, &["rev-parse", "HEAD"]), git(&base, &["rev-parse", "main"]));
   assert!(!dir.join("deploy-bench/consumer/consumer-w2").exists());

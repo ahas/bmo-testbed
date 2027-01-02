@@ -10,6 +10,7 @@ use bmo_testbed_core::policy::fill_marks;
 use bmo_testbed_record::{GateGround, GatePass, Record};
 
 use super::iso;
+use crate::expansion::LaidTree;
 use crate::tree::short;
 
 /// What the gate is asked: the commit, in the checkout it is taken from, over the range from what was live,
@@ -208,6 +209,13 @@ pub enum GateFault {
   Broken(String),
 }
 
+/// A release build a placed machine made: its label and the trees it built against, at their commits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuiltThere {
+  pub machine: String,
+  pub trees: Vec<LaidTree>,
+}
+
 /// The units a live release marks for the placed machines, asked of the gate: each by its unit name with the
 /// release's text of it, and the timers to start there (docs/deploy.md, 「The unit links」).
 pub struct LaidUnits<'a> {
@@ -286,8 +294,8 @@ pub trait Gate {
   }
 
   /// The Cargo release build run elsewhere, its binaries brought into the directory asked, answered with the
-  /// label of the machine that built them; none where the build runs here.
-  fn build(&self, _: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
+  /// machine that built them; none where the build runs here.
+  fn build(&self, _: &BuildAsk<'_>) -> Option<Result<BuiltThere, GateFault>> {
     None
   }
 
@@ -345,7 +353,7 @@ impl Gate for HereWork<'_> {
     self.rest.machines()
   }
 
-  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
+  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<BuiltThere, GateFault>> {
     self.work.build(ask)
   }
 

@@ -61,7 +61,9 @@ pub fn standing_for(
     .into_iter()
     .chain(root.waiting)
     .filter(|ticket| {
-      ticket.repository.as_deref().is_some_and(|own| same_name(own, repository)) && ticket.unit.is_some()
+      !ticket.follow
+        && ticket.repository.as_deref().is_some_and(|own| same_name(own, repository))
+        && ticket.unit.is_some()
     })
     .find(|ticket| ticket.commit.as_deref().is_some_and(of_commit))
 }
@@ -87,7 +89,7 @@ pub fn waiting_behind(
     .filter(|ticket| {
       ticket.repository.as_deref().is_some_and(|own| same_name(own, repository)) && ticket.unit.is_some()
     })
-    .filter(|ticket| !ticket.before_start && !ticket.no_check)
+    .filter(|ticket| !ticket.before_start && !ticket.no_check && !ticket.follow)
     .find(|ticket| {
       ticket
         .commit

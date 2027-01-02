@@ -2,6 +2,11 @@
 //! transient unit of its own and run there, its gate answered by the suite crate; and the backups sent away
 //! and rotated, one run at a time. The runs themselves are the deploy crate's; this is the verbs' side.
 
+use bmo_testbed_deploy::deployment::{FollowCommit, follow};
+use crate::deploy_sources::daily_place;
+use crate::lock_line::follow_commit;
+use bmo_testbed_deploy::deployment::BuiltThere;
+use bmo_testbed_deploy::expansion::LaidTree;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -746,7 +751,7 @@ impl PlacedGate {
     let toolchains = self.machine.read(bench, &[self.testbed(), "toolchain".to_owned()])?;
 
     Some(GateFooting {
-      heads: bench.heads.clone(),
+      heads: bench.heads.iter().map(|tree| tree.commit.clone()).collect(),
       toolchains,
       machine: Some(self.machine.settings.label().to_owned()),
     })
@@ -893,7 +898,7 @@ impl PlacedGate {
   }
 
   // The release build on this machine, its binaries read back.
-  fn built(&self, ask: &BuildAsk<'_>) -> Result<(), GateFault> {
+  fn built(&self, ask: &BuildAsk<'_>) -> Result<Vec<LaidTree>, GateFault> {
     let broke = || GateFault::Broken(self.machine.broke());
     let bench = self.bench(ask.root, ask.commit)?;
     // The deployed version goes with the build to the machine it runs on (docs/deploy.md, 「The deployed version」).
@@ -920,10 +925,10 @@ impl PlacedGate {
       });
     }
 
-    match self.machine.fetch_binaries(&bench, ask.profile, ask.binaries, ask.built) {
+    match self.machine.fetch_binaries(&bench, ask.profile, ask.binaries, ask.built, ask.tree) {
       Ok(()) => {
         built.notices.into_iter().for_each(ask.warn);
-        Ok(())
+        Ok(bench.heads)
       }
       // A connection that broke is no failed build, whether or not the machine answers by now.
       Err(unfetched) if unfetched.broken => {
@@ -1036,7 +1041,7 @@ impl Gate for PlacedGates<'_> {
     }
   }
 
-  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<String, GateFault>> {
+  fn build(&self, ask: &BuildAsk<'_>) -> Option<Result<BuiltThere, GateFault>> {
     // No machine to ask: only an order whose last resort is this machine names none.
     if self.machines.is_empty() {
       return None;
@@ -1049,7 +1054,10 @@ impl Gate for PlacedGates<'_> {
     let built = self.walked(ask.skipped, "build", &[], send, |_| None);
 
     match built {
-      Ok((at, built)) => Some(built.map(|()| self.label(at).to_owned())),
+      Ok((at, built)) => Some(built.map(|trees| BuiltThere {
+        machine: self.label(at).to_owned(),
+        trees,
+      })),
       Err(unplaced) if self.left_out.is_some() => Some(Err(GateFault::Broken(self.broke(&unplaced.broke)))),
       Err(unplaced) if self.comes_here("build", &unplaced.broke) => None,
       // A machine skipped for its C library has its build here anyway, so the others being away keeps nothing.
@@ -1088,7 +1096,7 @@ pub fn brings_testbed(env: &Env) -> bool {
 
 // The variables a unit of the run is handed so it aims at what this caller aimed at: the places resolved,
 // and whatever of the testbed's own the caller named.
-fn handed(places: &DeployPlaces, env: &Env) -> Vec<(String, String)> {
+pub(crate) fn handed(places: &DeployPlaces, env: &Env) -> Vec<(String, String)> {
   let shown = |path: &Path| path.to_string_lossy().into_owned();
   let mut handed = vec![
     (DEPLOY_PROGRESS_VARIABLE.to_owned(), shown(&places.progress)),
@@ -1196,7 +1204,9 @@ pub fn deploy(args: &DeployFlags) -> u8 {
   let unit = deploy_unit_of_process();
 
   if unit.is_none() && !args.dry_run {
-    if let Some(code) = asked_again(args, &repo, &places, &env) {
+    if !args.follow
+      && let Some(code) = asked_again(args, &repo, &places, &env)
+    {
       return code;
     }
 
@@ -1211,7 +1221,22 @@ pub fn deploy(args: &DeployFlags) -> u8 {
     return hand_off(&start, env.get("PATH").map_or("", String::as_str), &|line| println!("{line}"));
   }
 
+  // A scheduled daily follow-up holds one of the daily run's places as long as it lives.
+  let _place = if args.daily {
+    let Some(place) = daily_place(&data_root()) else {
+      let count = DEPLOY.follow.at_once.to_string();
+
+      println!("{}", fill_marks(&DEPLOY.follow.no_slot, &[("count", &count)]));
+      return 0;
+    };
+
+    Some(place)
+  } else {
+    None
+  };
   let ask = DeployAsk {
+    follow: args.follow,
+    follow_commit: args.follow.then_some(follow_commit as FollowCommit),
     settings: (!args.no_settings).then_some(release_settings as SettingsHand),
     commit: args.commit.clone(),
     message: args.message.clone(),
@@ -1392,7 +1417,11 @@ fn run_here(repo: &Repository, places: &DeployPlaces, ask: DeployAsk, env: &Env)
     Err(why) => return refused(&why.to_string()),
   };
 
-  runtime.block_on(deploy_run(repo, places, &ask, env, gate, &Machine, &hook))
+  if ask.follow {
+    runtime.block_on(follow(repo, places, &ask, env, gate, &Machine, &hook))
+  } else {
+    runtime.block_on(deploy_run(repo, places, &ask, env, gate, &Machine, &hook))
+  }
 }
 
 // The checkouts of the machine's registry, whose live releases declare the holds; a registry that does not read

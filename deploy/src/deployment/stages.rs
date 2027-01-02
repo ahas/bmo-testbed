@@ -353,8 +353,10 @@ impl Laying<'_> {
       // build tree put at the commit with its outside and sibling trees laid at their committed heads, set up by
       // the steps the commit declares so a fresh tree holds the packages its check needs (docs/deploy.md, 「What
       // the deploy run does, in order」).
-      let tree = self.put_commit_tree(true).and_then(|(tree, mut heads)| {
-        heads.extend(self.lay_committed_siblings(&tree)?);
+      let tree = self.put_commit_tree(true).and_then(|(tree, mut laid)| {
+        laid.extend(self.lay_committed_siblings(&tree)?);
+        let heads: Vec<String> = laid.into_iter().map(|tree| tree.commit).collect();
+
         // Begun beside the gate; what it answers is read before the flip.
         gate.build_ahead(&tree, &commit);
         self.set_up_test_tree(&repo.declaration.test.setup, &tree).map(|()| (tree, heads))
@@ -370,7 +372,7 @@ impl Laying<'_> {
         }
       };
 
-      let since = self.previous.as_ref().map(|previous| previous.commit.clone());
+      let since = self.previous.as_ref().and_then(|previous| self.gate_since(&previous.commit, &commit));
       // A passed run of the whole suite on the commit, in this machine's own record, leaves the gate's suite
       // out; the gate asks its own machine's record where it stands elsewhere.
       let passed_here = ask
@@ -1329,6 +1331,11 @@ impl Laying<'_> {
     // deployment and its end.
     if let Some(progress) = &self.progress {
       progress.end(Outcome::Live, None);
+    }
+
+    // A follow-up stands in the history alone: nobody asked for it, so nobody is told it went live.
+    if ask.follow {
+      return;
     }
 
     self.hook.send(&Event {

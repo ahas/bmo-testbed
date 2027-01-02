@@ -4,6 +4,7 @@
 //! names this machine and the placed one is away. Of two machines and more, the one that is away or breaks passes
 //! the work to the next, and one that is busy is gone to after the others.
 
+use bmo_testbed_deploy::deployment::BuiltThere;
 use super::*;
 
 // A deployment's gate on the placed machine whose `ssh` drops the first `drops` runs there, its testbed this
@@ -421,7 +422,7 @@ fn judged_on(outcome: &bmo_testbed_deploy::deployment::GateOutcome) -> Option<&s
 }
 
 // The build of the scene's checkout, which holds no Cargo workspace, so a machine that is asked it fails it.
-fn built_of(gate: &PlacedGates<'_>, dir: &Path, skipped: &[String]) -> Option<Result<String, GateFault>> {
+fn built_of(gate: &PlacedGates<'_>, dir: &Path, skipped: &[String]) -> Option<Result<BuiltThere, GateFault>> {
   let repo = dir.join("repo");
 
   gate.build(&BuildAsk {
@@ -437,7 +438,7 @@ fn built_of(gate: &PlacedGates<'_>, dir: &Path, skipped: &[String]) -> Option<Re
   })
 }
 
-fn failed_on(built: &Option<Result<String, GateFault>>, label: &str) -> bool {
+fn failed_on(built: &Option<Result<BuiltThere, GateFault>>, label: &str) -> bool {
   matches!(built, Some(Err(GateFault::Failed { said, .. })) if said.contains(label))
 }
 

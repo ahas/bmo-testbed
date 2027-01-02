@@ -27,6 +27,7 @@ pub mod restart_turn;
 pub mod rollback;
 pub mod run;
 pub mod settings;
+pub mod sources;
 pub mod tree;
 pub mod unit;
 pub mod upload;

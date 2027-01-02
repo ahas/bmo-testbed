@@ -192,6 +192,15 @@ pub struct DeployFlags {
   /// Who marks it first or urgent; the account the verb runs as where none is named.
   #[arg(long, value_parser = named, requires = "marked")]
   pub by: Option<String>,
+  /// Follow the sources: build against them and deploy only where the program differs.
+  #[arg(
+    long,
+    conflicts_with_all = ["commit", "no_check", "before_start", "force_live", "local_commit", "first", "artifact"]
+  )]
+  pub follow: bool,
+  /// A daily follow-up the schedule started, which holds one of the daily run's places.
+  #[arg(long, requires = "follow", hide = true)]
+  pub daily: bool,
   /// An artifact to put live in place of a commit of the checkout (docs/artifacts.md).
   #[arg(
     long,
@@ -264,6 +273,29 @@ pub enum DeployWord {
   History(HistoryArgs),
   /// The repository's deployment taken off this machine: its removal steps, its units and its deploy tree.
   Remove(RemoveArgs),
+  /// What each deployed service was built from, and why it follows or does not.
+  Sources(SourcesArgs),
+  /// The follow-ups due now started, each in a unit of its own.
+  Follow(FollowArgs),
+}
+
+/// `deploy sources`: every deployed service of the registry, one where named.
+#[derive(Debug, Args)]
+pub struct SourcesArgs {
+  #[arg(long, value_parser = named)]
+  pub repository: Option<String>,
+  #[arg(long)]
+  pub json: bool,
+}
+
+/// `deploy follow`: the follow-ups due at the hourly run, or the daily ones.
+#[derive(Debug, Args)]
+pub struct FollowArgs {
+  #[arg(long, value_parser = named)]
+  pub repository: Option<String>,
+  /// The daily run's: only where its window is open, and no more at once than the policy allows.
+  #[arg(long)]
+  pub daily: bool,
 }
 
 /// `deploy remove`: planned by default, made with `--yes`.

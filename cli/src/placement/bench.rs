@@ -1,5 +1,6 @@
 //! A bench on the far machine: what a run is for, where its copy of the checkout stands and how it is made ready.
 
+use bmo_testbed_deploy::expansion::LaidTree;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
@@ -616,7 +617,7 @@ pub struct ReadyBench {
   pub hold: Option<BenchHold>,
   pub path: String,
   pub checkouts: Vec<String>,
-  pub heads: Vec<String>,
+  pub heads: Vec<LaidTree>,
   pub within: String,
   /// How the words spell the checkout's top, each written there as the bench's top.
   pub from: Vec<String>,

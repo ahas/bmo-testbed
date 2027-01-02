@@ -672,6 +672,13 @@ fn head_of_main(tree: &Path, top: &Path) -> Result<String, String> {
   main.head().map_err(|why| not_committed(tree, &why))
 }
 
+/// A tree laid beside another: the repository holding it, by its canonical root, and the commit it was laid at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaidTree {
+  pub repository: PathBuf,
+  pub commit: String,
+}
+
 /// The commit to lay each repository at, by its root's canonical path, in place of its main branch's head.
 pub type PinnedHeads = BTreeMap<PathBuf, String>;
 
@@ -706,15 +713,15 @@ pub struct TreeStore<'a> {
 /// so each tree laid at the path it has from the checkout stands at its own path, and a tree two manifests
 /// name is one path; `reach` says whether the trees named in turn are laid too.
 ///
-/// The heads the trees were laid at, one for each tree laid.
+/// Each tree laid, with its repository and the commit it was laid at.
 pub fn lay_outside_trees(
   tree: &Path,
   checkout: &Path,
   reach: Reach,
   store: &TreeStore<'_>,
   run: CommandRun<'_>,
-) -> Result<Vec<String>, String> {
-  let mut heads = Vec::new();
+) -> Result<Vec<LaidTree>, String> {
+  let mut laid = Vec::new();
   // A release and the build tree are worktrees of the checkout's repository at the commit they stand on, whose
   // workspace is what names their trees; a tree that is none names no commit of it.
   let head = git(run, &["rev-parse", "HEAD"], tree);
@@ -729,7 +736,7 @@ pub fn lay_outside_trees(
       continue;
     };
 
-    heads.push(lay_committed_tree(
+    laid.push(lay_committed_tree(
       tree,
       &normalize(&tree.join(relative)),
       &source,
@@ -739,7 +746,7 @@ pub fn lay_outside_trees(
     )?);
   }
 
-  Ok(heads)
+  Ok(laid)
 }
 
 /// The trees outside the repository its tests read by a path no manifest names — the declaration's `[test]
@@ -748,14 +755,14 @@ pub fn lay_outside_trees(
 /// (docs/declaration.md, `sibling_trees`). A tree that does not stand beside the checkout, or that no
 /// repository holds, refuses the laying, naming it.
 ///
-/// The heads the trees were laid at, one for each tree laid.
+/// Each tree laid, with its repository and the commit it was laid at.
 pub fn lay_sibling_trees(
   tree: &Path,
   checkout: &Path,
   siblings: &[PathBuf],
   store: &TreeStore<'_>,
   run: CommandRun<'_>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<LaidTree>, String> {
   siblings
     .iter()
     .map(|sibling| {
@@ -782,7 +789,7 @@ fn lay_committed_tree(
   checkout: &Path,
   store: &TreeStore<'_>,
   run: CommandRun<'_>,
-) -> Result<String, String> {
+) -> Result<LaidTree, String> {
   let (repository, inside) = holding_repository(source, checkout)?;
   let head = match store.heads.get(&repository) {
     Some(pinned) => pinned.clone(),
@@ -794,6 +801,10 @@ fn lay_committed_tree(
     inside,
   };
   let worktree = committed.worktree(store.store);
+  let laid = LaidTree {
+    repository: committed.repository.clone(),
+    commit: committed.head.clone(),
+  };
 
   put_build_tree(
     &BuildTree {
@@ -820,12 +831,12 @@ fn lay_committed_tree(
   // What is not the laying's own is nobody's to replace.
   if std::fs::symlink_metadata(place).is_ok_and(|meta| !meta.file_type().is_symlink()) && !links_only(place)
   {
-    return Ok(committed.head);
+    return Ok(laid);
   }
 
   put_link(place, &committed.within(store.store)).map_err(|why| unlinked(why.to_string()))?;
 
-  Ok(committed.head)
+  Ok(laid)
 }
 
 // The tree to lay for one a manifest names: the root of the Cargo workspace it is a member of, on
@@ -968,8 +979,8 @@ fn path_dependencies(package: &Value, with_dev: bool) -> impl Iterator<Item = Pa
     .map(|path| normalize(Path::new(path)))
 }
 
-// The path from one absolute directory to another, a step up for each folder between them.
-fn upward(from: &Path, to: &Path) -> Option<PathBuf> {
+/// The path from one absolute directory to another, a step up for each folder between them.
+pub fn upward(from: &Path, to: &Path) -> Option<PathBuf> {
   let from: Vec<Component<'_>> = from.components().collect();
   let to: Vec<Component<'_>> = to.components().collect();
   let shared = from.iter().zip(&to).take_while(|(one, other)| one == other).count();
