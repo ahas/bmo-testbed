@@ -21,6 +21,7 @@ use bmo_testbed_core::release_target::is_release_target;
 use serde_json::Value;
 
 use crate::compile_cache::GATE_DIR_NAME;
+use crate::compiles::Compile;
 use crate::crates::{
   CHECKOUT_RECORD_NAME, checkout_target_name, close_built_at, deployment_built_at, is_deployment_checkout,
   put_in_place, resolved,
@@ -248,7 +249,7 @@ pub(crate) fn walk_where(
   }
 }
 
-fn modified_ms(held: &Metadata) -> i64 {
+pub(crate) fn modified_ms(held: &Metadata) -> i64 {
   held.mtime() * 1000 + held.mtime_nsec() / 1_000_000
 }
 
@@ -648,6 +649,7 @@ struct UnitFiles {
   built: i64,
   // Held by a hard link in a live checkout's target directory.
   live: bool,
+  fingerprint: Option<PathBuf>,
   gathered: Gathered,
 }
 
@@ -699,6 +701,7 @@ fn read_units(
       used: i64::MIN,
       built: i64::MIN,
       live: false,
+      fingerprint: None,
       gathered: Gathered::default(),
     });
 
@@ -716,6 +719,7 @@ fn read_units(
 
     if let Some(dir) = found.fingerprint {
       fingerprints.insert(found.hash.clone(), read_fingerprint(&dir));
+      unit.fingerprint = Some(dir);
     }
 
     if let Some(package) = found.package {
@@ -794,15 +798,8 @@ impl CrateState {
 }
 
 // The sessions of each crate that nothing changed within the span, or the crate's whole directory where that is
-// every one of them. With `superseded_after`, a whole directory goes only where another of the same crate name
-// changed at least that long after it.
-fn plan_incremental(
-  profile: &Path,
-  dir: &Path,
-  cutoff: i64,
-  superseded_after: Option<i64>,
-  plan: &mut PrunePlan,
-) {
+// every one of them and none of `writers` may have written it.
+fn plan_incremental(profile: &Path, dir: &Path, cutoff: i64, writers: &[Compile], plan: &mut PrunePlan) {
   let removal = |path: PathBuf, gathered: Gathered| {
     Removal::of(vec![path], vec![profile.to_path_buf()], dir, gathered).heeding(Heeds::Deployment)
   };
@@ -811,13 +808,6 @@ fn plan_incremental(
     .filter(|entry| is_dir(entry))
     .map(|entry| CrateState::read(entry.path(), cutoff))
     .collect();
-  let mut newest: HashMap<String, i64> = HashMap::new();
-
-  for krate in &crates {
-    let changed = newest.entry(krate.name()).or_insert(krate.changed);
-
-    *changed = (*changed).max(krate.changed);
-  }
 
   for krate in crates {
     if krate.stale.len() < krate.sessions {
@@ -829,7 +819,9 @@ fn plan_incremental(
       continue;
     }
 
-    if superseded_after.is_some_and(|span| newest[&krate.name()] < krate.changed.saturating_add(span)) {
+    let name = krate.name();
+
+    if writers.iter().any(|writer| writer.may_have_written(&name, krate.changed)) {
       continue;
     }
 
@@ -844,6 +836,37 @@ fn plan_incremental(
   }
 }
 
+// The units `roots` name with every unit those were built from, followed through the fingerprint values their
+// fingerprints name.
+fn with_built_from<'a>(
+  roots: impl Iterator<Item = &'a str>,
+  fingerprints: &'a HashMap<String, UnitFingerprint>,
+  by_value: &HashMap<&str, &'a str>,
+) -> HashSet<&'a str> {
+  let mut found: HashSet<&str> = HashSet::new();
+  let mut pending: Vec<&str> = roots.collect();
+
+  while let Some(hash) = pending.pop() {
+    if !found.insert(hash) {
+      continue;
+    }
+
+    for value in fingerprints
+      .get(hash)
+      .map(|fingerprint| fingerprint.dependencies.as_slice())
+      .unwrap_or_default()
+    {
+      if let Some(dependency) = by_value.get(value.as_str())
+        && !found.contains(dependency)
+      {
+        pending.push(dependency);
+      }
+    }
+  }
+
+  found
+}
+
 // `base` is the build directory the profile stands in, which the records name its profile from, and `dir` the
 // directory a deployment keeps it by.
 fn plan_profile(
@@ -851,7 +874,7 @@ fn plan_profile(
   profile: &Path,
   dir: &Path,
   cutoffs: Cutoffs,
-  superseded_after: Option<i64>,
+  deployment: bool,
   standing: &Standing,
   plan: &mut PrunePlan,
 ) {
@@ -863,13 +886,6 @@ fn plan_profile(
   let (mut units, fingerprints, packages) = read_units(profile, standing);
 
   plan_loose(profile, dir, cutoff, standing.reading, plan);
-
-  // A build reads a crate's incremental state again only while the crate keeps its hash and its session is the
-  // latest: a session and its lock go once nothing in them changed for the incremental span, judged by
-  // modification time alone, since a session is written once and only read after; a crate whose every session
-  // goes goes whole, as the directory of a hash a moved lock left behind does. A deployment's builds leave an
-  // unchanged crate's session as old as it was, so there a whole crate goes only for a later directory of its name.
-  plan_incremental(profile, dir, incremental_cutoff, superseded_after, plan);
 
   // A checkout's own crates are the packages the records' units belong to. Their units stay while a record
   // names them or for the grace after they were built, however lately they were read; any other unit while it
@@ -890,38 +906,34 @@ fn plan_profile(
     }
   };
 
-  // What stays, with every unit those were built from, followed through the fingerprint values their
-  // fingerprints name.
+  // What stays, with every unit those were built from.
   let by_value: HashMap<&str, &str> = fingerprints
     .iter()
     .flat_map(|(hash, fingerprint)| {
       fingerprint.values.iter().map(move |value| (value.as_str(), hash.as_str()))
     })
     .collect();
-  let mut kept: HashSet<&str> = HashSet::new();
-  let mut pending: Vec<&str> = units
-    .iter()
-    .filter(|(hash, unit)| stays(hash, unit))
-    .map(|(hash, _)| hash.as_str())
-    .collect();
+  let staying = units.iter().filter(|(hash, unit)| stays(hash, unit)).map(|(hash, _)| hash.as_str());
+  let kept = with_built_from(staying, &fingerprints, &by_value);
 
-  while let Some(hash) = pending.pop() {
-    if !kept.insert(hash) {
-      continue;
-    }
+  // A build reads a crate's incremental state again only while the crate keeps its hash and its session is the
+  // latest: a session and its lock go once nothing in them changed for the incremental span, judged by
+  // modification time alone, since a session is written once and only read after; a crate whose every session
+  // goes goes whole, as the directory of a hash a moved lock left behind does. A deployment's builds leave an
+  // unchanged crate's session as old as it was, so there a whole crate stays while a unit the records name, or
+  // one such is built from, may have written it.
+  let writers: Vec<Compile> = if deployment {
+    let named = units.keys().map(String::as_str).filter(|hash| named(hash));
 
-    for value in fingerprints
-      .get(hash)
-      .map(|fingerprint| fingerprint.dependencies.as_slice())
-      .unwrap_or_default()
-    {
-      if let Some(dependency) = by_value.get(value.as_str())
-        && !kept.contains(dependency)
-      {
-        pending.push(dependency);
-      }
-    }
-  }
+    with_built_from(named, &fingerprints, &by_value)
+      .into_iter()
+      .filter_map(|hash| Compile::read(units.get(hash)?.fingerprint.as_deref()?))
+      .collect()
+  } else {
+    Vec::new()
+  };
+
+  plan_incremental(profile, dir, incremental_cutoff, &writers, plan);
 
   let gone: Vec<String> = units.keys().filter(|hash| !kept.contains(hash.as_str())).cloned().collect();
 
@@ -965,8 +977,8 @@ fn plan_strays(root: &Path, plan: &mut PrunePlan) {
 
 /// What a prune of the build directory at `root` removes, leaving alone what was read or changed within
 /// `older_than_ms` of `now`, and incremental state changed within `incremental_older_than_ms`; a deployment's
-/// checkout counted back from its last deployment's build instead, where a crate's whole incremental state goes
-/// only once a later directory of its name stands, a close bench's from its last close's, and nothing of the
+/// checkout counted back from its last deployment's build instead, where a crate's whole incremental state stays
+/// while a unit the checkout stands on may have written it, a close bench's from its last close's, and nothing of the
 /// directories the running deployments' checkouts and build trees `deploying` build in. `reading` says whether
 /// the plan is to be carried out or only counted.
 pub fn plan_prune(
@@ -1020,7 +1032,7 @@ pub fn plan_prune(
   let cutoffs = |at: i64| Cutoffs::back_from(at, older_than_ms, incremental_older_than_ms);
 
   for profile in &profile_dirs(root) {
-    plan_profile(root, profile, profile, cutoffs(now), None, &standing, &mut plan);
+    plan_profile(root, profile, profile, cutoffs(now), false, &standing, &mut plan);
   }
 
   // A live checkout builds in its own directory, so its files' standing there keeps none of them: what stays is
@@ -1049,17 +1061,9 @@ pub fn plan_prune(
       .iter()
       .filter(|profile| !gone.iter().any(|project| profile.starts_with(project)))
     {
-      let superseded_after = deployed.map(|_| incremental_older_than_ms);
+      let at = cutoffs(counted_from);
 
-      plan_profile(
-        checkout,
-        profile,
-        checkout,
-        cutoffs(counted_from),
-        superseded_after,
-        &within,
-        &mut plan,
-      );
+      plan_profile(checkout, profile, checkout, at, deployed.is_some(), &within, &mut plan);
     }
 
     for project in gone {

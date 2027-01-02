@@ -1745,7 +1745,7 @@ flowchart TD
     (「Incremental state」 below);
   - incremental state unchanged for three hours, or `--incremental-older-than` hours, at the build root
     and in each live checkout's directory, a deployment's checkout's counted back the same way, where a
-    crate's whole incremental directory goes only for a later one of its crate name (below);
+    crate's whole incremental directory stays while a unit the checkout stands on may have written it (below);
   - the directory of a checkout that no longer exists, a deployment's bench removed among them, since no
     deployment builds there again, and likewise the directory of a project its checkout no longer holds;
   - the whole `target/` directory of a live checkout or of a project inside it, a stray a build typed
@@ -1767,15 +1767,17 @@ flowchart TD
   prune's rules judge it by their spans counted back from the mark's time instead of from now: what the
   last deployment's builds read or wrote stays however long ago that was, and what only earlier
   deployments' builds left goes once the span before the mark has passed it. A crate no deployment's build
-  compiled anew keeps a session as old as it was, so its incremental directory goes whole only where another
-  directory of the same crate name in that profile directory changed the span or longer after it. While the
-  disk has its room free, these checkouts keep their incremental state to a limit of their own
+  compiled anew keeps a session as old as it was, so its incremental directory stays while a unit may have
+  written it that the records name or that such a unit is built from, as the fingerprints name it. A unit may
+  have written a directory of its target's crate name last changed within the unit's last compile, from its
+  `invoked.timestamp` to its outputs, or before it where that compile did not succeed. While the disk has its
+  room free, these checkouts keep their incremental state to a limit of their own
   (「Incremental state」 below).
   - **A lock that moved leaves a crate's whole incremental directory behind.** A crate's incremental state
     stands in a directory named by the crate's hash, which changes whenever a package the crate is built
     from moves, a sibling's path package among them; Cargo opens a new directory for the new hash and
-    never removes the old one. The counted spans take those once the new hash's directory is the span
-    later, since no build after the change writes them.
+    never removes the old one. The counted spans take those, since no build after the change writes them and,
+    in a deployment's checkout, no record names the old hash's unit.
   - **Once the mark is older than the span,** no deployment has built there since, and the directory is a
     working checkout's again, its spans counted from now; a deployment building there marks it again.
   - **Nothing goes from the directory a running deployment builds in,** by the rules or the ceiling: the

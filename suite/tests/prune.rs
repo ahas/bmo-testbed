@@ -724,9 +724,6 @@ fn a_deployment_s_checkout_counts_its_spans_back_from_its_last_build_and_a_runni
     let current = state("own_crate-0current", at - HOUR_MS);
     let moved = state("own_crate-0moved", at - (PRUNE.incremental_hours + 1) * HOUR_MS);
 
-    // A crate no build since changed, with no later directory of its name.
-    state("unchanged-0only", at - (PRUNE.incremental_hours + 1) * HOUR_MS);
-
     (checkout, current, moved)
   };
   let (_, working_current, working_moved) = checkout("working", None);
@@ -745,10 +742,6 @@ fn a_deployment_s_checkout_counts_its_spans_back_from_its_last_build_and_a_runni
   assert!(!goes(&kept_current) && goes(&kept_moved), "{:?}", plan.incremental);
   assert!(goes(&released_current) && goes(&released_moved), "{:?}", plan.incremental);
   assert!(!goes(&bench_current) && goes(&bench_moved), "{:?}", plan.incremental);
-  let unchanged = |current: &PathBuf| goes(&current.with_file_name("unchanged-0only"));
-
-  assert!(!unchanged(&kept_current), "{:?}", plan.incremental);
-  assert!([&working_current, &released_current, &bench_current].into_iter().all(unchanged));
   assert!(
     !plan
       .paths()
@@ -916,6 +909,98 @@ fn trim_apart(
     delete: &taking::delete,
     remove: true,
   }))
+}
+
+// A unit of `package` compiling `target` from `from` to `to`, built from the units of the values `built_from`.
+fn compiled(
+  profile: &Path,
+  index: u64,
+  package: &str,
+  target: &str,
+  from: i64,
+  to: i64,
+  built_from: &[u64],
+) {
+  let fingerprint = profile.join(".fingerprint").join(format!("{package}-{index:016x}"));
+  let deps: Vec<String> =
+    built_from.iter().map(|one| format!("[1,\"dep\",false,{}]", value_of(*one))).collect();
+
+  write(&fingerprint.join("invoked.timestamp"), "", from);
+  write(&fingerprint.join(target), &hex_of(value_of(index)), to);
+  write(
+    &fingerprint.join(format!("{target}.json")),
+    &format!("{{\"deps\":[{}]}}", deps.join(",")),
+    to,
+  );
+}
+
+#[test]
+fn a_deployment_s_checkout_keeps_the_state_its_units_wrote_and_not_a_moved_hash_s() {
+  let scratch = tempfile::tempdir().unwrap();
+  let now = now();
+  let root = scratch.path().join("build");
+  let hours = |count: i64| now - count * HOUR_MS;
+  let checkout = |name: &str, deployed: bool| {
+    let source = scratch.path().join(name);
+    let dir = root.join("checkouts").join(checkout_target_name(&source));
+    let profile = dir.join("debug");
+    // State a compile that began at `from` wrote a minute later.
+    let state = |krate: &str, from: i64| {
+      let crate_dir = profile.join("incremental").join(krate);
+      let at = from + 60_000;
+
+      write(&crate_dir.join("s-one/dep-graph.bin"), "", at);
+      date_dirs(&crate_dir, at);
+      crate_dir
+    };
+    let ran = |index, package: &str, target: &str, from: i64, built_from: &[u64]| {
+      compiled(&profile, index, package, target, from, from + 120_000, built_from);
+    };
+
+    std::fs::create_dir_all(&source).unwrap();
+    write(&dir.join(CHECKOUT_RECORD_NAME), &source.to_string_lossy(), now);
+
+    if deployed {
+      write(&dir.join(DEPLOYMENT_MARK_NAME), "", now);
+    }
+
+    // A library, and a binary of the same crate name in another package built long after it.
+    ran(1, "server", "lib-agency_server", hours(20), &[4, 6]);
+    let library = state("agency_server-0lib", hours(20));
+    ran(2, "programs", "bin-agency-server", hours(1), &[1]);
+    let binary = state("agency_server-0bin", hours(1));
+    // The same library under the hash it had before its dependencies moved.
+    ran(3, "server", "lib-agency_server", hours(40), &[]);
+    let moved = state("agency_server-0old", hours(40));
+    // A sibling repository's package, which no record names, the library is built from.
+    ran(4, "sibling", "lib-sibling", hours(30), &[]);
+    let sibling = state("sibling-0sib", hours(30));
+    // A unit whose last compile failed, its state from the one before.
+    compiled(&profile, 5, "broken", "lib-broken", hours(5), hours(5), &[]);
+    write(&profile.join(format!(".fingerprint/broken-{:016x}/lib-broken", 5)), "", hours(5));
+    let broken = state("broken-0bad", hours(50));
+    let unrecorded = state("agency_server-0gone", hours(60));
+    // A build script of another package, named like a crate whose state no unit wrote.
+    ran(6, "native", "build-script-build-script-main", hours(70), &[]);
+    let namesake = state("main-0gone", hours(70));
+    let record = format!(
+      "{{\"shape\":{{\"at\":0,\"wrapper\":\"\",\"generation\":\"\",\"places\":{{\"a\":\"debug:{:016x}\",\"b\":\"debug:{:016x}\",\"c\":\"debug:{:016x}\"}}}}}}",
+      1, 2, 5
+    );
+
+    write(&dir.join(BUILT_UNITS_NAME), &record, now);
+
+    (library, binary, moved, sibling, broken, unrecorded, namesake)
+  };
+  let deployed = checkout("deployed", true);
+  let working = checkout("working", false);
+  let plan = plan_prune(&root, now);
+  let goes = |path: &PathBuf| plan.incremental.contains(path);
+  let (library, binary, moved, sibling, broken, unrecorded, namesake) = deployed;
+
+  assert!(![&library, &binary, &sibling, &broken].into_iter().any(goes), "{:?}", plan.incremental);
+  assert!([&moved, &unrecorded, &namesake].into_iter().all(goes), "{:?}", plan.incremental);
+  assert!(goes(&working.0) && goes(&working.3), "{:?}", plan.incremental);
 }
 
 #[test]
