@@ -319,7 +319,10 @@ fn locked_workspace(dir: &Path, name: &str, source: &str, cargo_home: &Path) {
     format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[dependencies]\noutside = {{ git = \"{url}\" }}\n[workspace]\n"),
   )
   .unwrap();
+  lock(dir, cargo_home);
+}
 
+fn lock(dir: &Path, cargo_home: &Path) {
   let mut command = std::process::Command::new("cargo");
   let done = with_toolchain(&mut command)
     .args(["generate-lockfile", "--quiet"])
@@ -343,17 +346,25 @@ fn locking_job(dir: &Path, command: &[&str], before_run: impl FnOnce()) -> (Ran,
   git(&main, &["commit", "-q", "-m", "locks"]);
   before_run();
 
-  let plan = Plan {
+  run_plan(dir, &plan_of(&[(&main, "services/main")], command))
+}
+
+// A plan of one job over repositories as committed, each placed at its folder; the first is the main one.
+fn plan_of(repositories: &[(&Path, &str)], command: &[&str]) -> Plan {
+  Plan {
     testbed: PlanTestbed {
       commit: "0".repeat(40),
       release: "https://example.org/bmo-testbed".to_owned(),
     },
-    repositories: vec![PlanRepository {
-      url: format!("file://{}", main.display()),
-      commit: committed(&main),
-      at: "services/main".to_owned(),
-    }],
-    main: "services/main".to_owned(),
+    repositories: repositories
+      .iter()
+      .map(|(dir, at)| PlanRepository {
+        url: format!("file://{}", dir.display()),
+        commit: committed(dir),
+        at: (*at).to_owned(),
+      })
+      .collect(),
+    main: repositories[0].1.to_owned(),
     cache: "key".to_owned(),
     tools: PlanTools {
       rust: "1.0.0".to_owned(),
@@ -368,9 +379,7 @@ fn locking_job(dir: &Path, command: &[&str], before_run: impl FnOnce()) -> (Ran,
     }],
     keep: Vec::new(),
     holds: false,
-  };
-
-  run_plan(dir, &plan)
+  }
 }
 
 #[test]
@@ -400,4 +409,43 @@ fn a_locked_crate_that_cannot_be_fetched_leaves_the_runner_unfit() {
   assert_eq!((result.ran, result.lacks_program, result.code), (false, false, None));
   assert!(why.contains("Cargo.lock"), "{why}");
   assert_eq!(output, "");
+}
+
+#[test]
+fn a_sibling_whose_version_moved_past_the_lock_is_fetched_for_and_the_lock_put_back() {
+  let dir = tempfile::tempdir().unwrap();
+  let source = outside_crate(&dir.path().join("outside"));
+  let main = dir.path().join("services/main");
+  let side = dir.path().join("base/side");
+  let sided = |version: &str| {
+    let manifest = format!("[package]\nname = \"side\"\nversion = \"{version}\"\n");
+
+    std::fs::write(side.join("Cargo.toml"), manifest).unwrap();
+  };
+
+  checkout(&side, "testbed = 0\n");
+  std::fs::create_dir_all(side.join("src")).unwrap();
+  std::fs::write(side.join("src/lib.rs"), "").unwrap();
+  sided("0.1.0");
+  checkout(&main, "testbed = 0\n");
+  locked_workspace(&main, "top", &source, &dir.path().join("locking"));
+
+  let manifest = std::fs::read_to_string(main.join("Cargo.toml"))
+    .unwrap()
+    .replace("[workspace]", "side = { path = \"../../base/side\" }\n[workspace]");
+
+  std::fs::write(main.join("Cargo.toml"), manifest).unwrap();
+  lock(&main, &dir.path().join("locking"));
+  git(&main, &["add", "."]);
+  git(&main, &["commit", "-q", "-m", "lock"]);
+  sided("0.2.0");
+  git(&side, &["add", "."]);
+  git(&side, &["commit", "-q", "-m", "moved"]);
+
+  let repositories = [(main.as_path(), "services/main"), (side.as_path(), "base/side")];
+  let plan = plan_of(&repositories, &["git", "status", "--porcelain"]);
+  let (done, result, output) = run_plan(dir.path(), &plan);
+
+  assert_eq!((done.code, result.ran), (0, true), "{}\n{output}\n{:?}", done.err, result.why);
+  assert!(!output.contains("Cargo.lock"), "{output}");
 }
